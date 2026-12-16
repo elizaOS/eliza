@@ -171,12 +171,12 @@ public final class SmsSendJournalTest {
   SmsSendJournal.Record later = watermark.beginDispatch("later", one, "later", 3, new int[] { 1 }, 1000 + 600000 + 10, 7);
   require(!watermark.ambiguousProviderOwner(later, 0, 600000), "records after the window attribute again");
   require(new SmsSendJournal(new File(dir, "watermark")).ambiguousProviderOwner(nearPruned, 0, 600000), "watermark survives reload");
-  // A journal saved before the watermark existed keeps attribution off once anything was pruned.
-  File legacyFile = new File(dir, "legacy");
-  Files.write(legacyFile.toPath(), ("t1|old|" + xHash + "\n").getBytes("UTF-8"));
-  SmsSendJournal legacyJournal = new SmsSendJournal(legacyFile);
-  SmsSendJournal.Record legacyLater = legacyJournal.beginDispatch("legacy-later", one, "x", 3, new int[] { 1 }, 999999999, 7);
-  require(legacyJournal.ambiguousProviderOwner(legacyLater, 0, 600000), "legacy pruned journal never guesses attribution");
+  // A journal without a watermark keeps attribution off once anything was pruned.
+  File unwatermarkedFile = new File(dir, "unwatermarked");
+  Files.write(unwatermarkedFile.toPath(), ("t1|old|" + xHash + "\n").getBytes("UTF-8"));
+  SmsSendJournal unwatermarkedJournal = new SmsSendJournal(unwatermarkedFile);
+  SmsSendJournal.Record afterUnwatermarked = unwatermarkedJournal.beginDispatch("after-unwatermarked", one, "x", 3, new int[] { 1 }, 999999999, 7);
+  require(unwatermarkedJournal.ambiguousProviderOwner(afterUnwatermarked, 0, 600000), "unwatermarked pruned journal never guesses attribution");
   SmsSendJournal failing = new SmsSendJournal(new SmsSendJournal.Storage() {
    public String read() { return null; }
    public void write(String value) throws java.io.IOException { throw new java.io.IOException("secure storage failed"); }
@@ -272,18 +272,18 @@ public final class SmsSendJournalTest {
   require(journal.settledRow("own-3", 0) == null && journal.settledRow("missing", 0) == null && journal.settledRow("own-1", 9) == null, "cancelled, unknown and out-of-range parts have no row");
  }
 
- /** The retired-ID filter is salted by the host namespace: a host keeps the namespace its installed journal used. */
- @Test public void retiredFilterNamespaceIsMigrationSensitive() throws Exception {
+ /** The retired-ID filter is salted by the host namespace: keep the namespace stable. */
+ @Test public void retiredFilterNamespaceIsStable() throws Exception {
   final String[] memory = { null };
   SmsSendJournal.Storage storage = new SmsSendJournal.Storage() {
    public String read() { return memory[0]; }
    public void write(String value) { memory[0] = value; }
   };
   String[] one = { "+15555550100" };
-  SmsSendJournal legacy = new SmsSendJournal(storage, "legacy-sms-operation:v1:");
-  for (int i = 0; i < SmsSendJournal.MAX_RECORDS + SmsSendJournal.MAX_TOMBSTONES + 1; i++) legacy.decide("id" + i, one, "x", 3, "cancelled", i + 1, 7);
-  require(legacy.retiredCount() == 1 && legacy.isRetired("id0"), "oldest tombstone compacted");
-  require(new SmsSendJournal(storage, "legacy-sms-operation:v1:").isRetired("id0"), "same namespace keeps refusing the compacted ID");
+  SmsSendJournal custom = new SmsSendJournal(storage, "custom-sms-operation:v1:");
+  for (int i = 0; i < SmsSendJournal.MAX_RECORDS + SmsSendJournal.MAX_TOMBSTONES + 1; i++) custom.decide("id" + i, one, "x", 3, "cancelled", i + 1, 7);
+  require(custom.retiredCount() == 1 && custom.isRetired("id0"), "oldest tombstone compacted");
+  require(new SmsSendJournal(storage, "custom-sms-operation:v1:").isRetired("id0"), "same namespace keeps refusing the compacted ID");
   require(!new SmsSendJournal(storage, SmsSendJournal.DEFAULT_RETIRED_NAMESPACE).isRetired("id0"), "a different namespace would forget it");
   throwsOn(() -> { try { new SmsSendJournal(storage, "Bad Namespace"); } catch (java.io.IOException e) { throw new RuntimeException(e); } }, "namespace grammar");
  }

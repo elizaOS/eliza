@@ -38,7 +38,7 @@ export const deviceOperationTypes: readonly DeviceOperationType[] = [...readers.
 export interface CheckedOperation {
   readonly operation: DeviceOperation
   readonly opType: OperationType
-  readonly versionTwo: boolean
+  readonly extendedForm: boolean
   readonly need: Need
 }
 
@@ -47,8 +47,8 @@ export function readOperation(input: unknown): CheckedOperation | undefined {
   const reader = typeof type === "string" ? readers.get(type) : undefined
   const operation = reader === undefined ? Option.none() : reader.operation(input)
   if (reader === undefined || Option.isNone(operation)) return undefined
-  const { opType, versionTwo } = reader.schema.classify(operation.value)
-  return { operation: operation.value, opType, versionTwo, need: operationNeed(opType, versionTwo) }
+  const { opType, extendedForm } = reader.schema.classify(operation.value)
+  return { operation: operation.value, opType, extendedForm, need: operationNeed(opType, extendedForm) }
 }
 
 export function operationOf<T extends DeviceOperationType>(input: unknown, type: T): Extract<DeviceOperation, { type: T }> | undefined {
@@ -70,13 +70,13 @@ export function capabilityNamesOf(checked: CheckedOperation): { readonly require
 export function validate(input: unknown, negotiation: Negotiation, binding: ReadBinding): CheckedOperation | undefined {
   const checked = readOperation(input)
   if (checked === undefined) return undefined
-  const proposal = { opType: checked.opType, versionTwo: checked.versionTwo, binding, shapeValid: true }
-  const versionTwo = proposalVersion(proposal, negotiation)
-  return admitted(proposal, negotiation) ? { ...checked, versionTwo, need: operationNeed(checked.opType, versionTwo) } : undefined
+  const proposal = { opType: checked.opType, extendedForm: checked.extendedForm, binding, shapeValid: true }
+  const extendedForm = proposalVersion(proposal, negotiation)
+  return admitted(proposal, negotiation) ? { ...checked, extendedForm, need: operationNeed(checked.opType, extendedForm) } : undefined
 }
 
 export function mayRunDirectly(checked: CheckedOperation, binding: ReadBinding, boundToCurrentMessage: boolean): boolean {
-  return runsDirectly({ opType: checked.opType, versionTwo: checked.versionTwo, binding, shapeValid: true }, boundToCurrentMessage)
+  return runsDirectly({ opType: checked.opType, extendedForm: checked.extendedForm, binding, shapeValid: true }, boundToCurrentMessage)
 }
 
 export function opensWebPage(checked: CheckedOperation): boolean {
@@ -118,7 +118,7 @@ function evidenceOf(checked: CheckedOperation, receipt: DeviceReceipt): { readon
   const decoded = reader?.result === undefined ? Option.none() : reader.result(receipt.result)
   const shown = reader === undefined || reader.schema.result === undefined || Option.isNone(decoded)
     ? undefined
-    : reader.schema.evidence(decoded.value, checked.operation, { operationId: receipt.operationId, versionTwo: checked.versionTwo })
+    : reader.schema.evidence(decoded.value, checked.operation, { operationId: receipt.operationId, extendedForm: checked.extendedForm })
   return shown === undefined
     ? { evidence: { tag: "InvalidResult" }, result: undefined }
     : { evidence: { tag: "ValidResult", shows: shown.shows, nothingSubmitted: shown.nothingSubmitted }, result: Option.getOrUndefined(decoded) }

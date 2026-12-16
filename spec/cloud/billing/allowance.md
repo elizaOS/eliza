@@ -6,18 +6,11 @@ by the environment and the invoice id, and each month of a grant opens one,
 keyed by the grant id and the month number (`spec/cloud/billing/grantCodes.md`).
 Holds take their allowance part from the period that covers the call
 (`spec/cloud/shared/metering.md`), in the same transaction as the hold step.
-Sources are develop `packages/cloud/shared/src/db/repositories/subscription-allowance.ts`
-(reserve, settle, retire), `subscription-grants.ts` (`grantAllowanceSchedule`),
-`organization-upgrade-allowance-posting.ts` and
-`lib/services/subscription-allowance-proration.ts`, the period table of
-migration `0373_subscription_authority.sql`, and the Quint model
-`subscription_funding_reservations`. Downstream readers show
-`allowance.amountUsd` and the remaining allowance with its reset time.
+Downstream readers show `allowance.amountUsd` and the remaining allowance with its reset time.
 
 The shell keeps the calendar: it computes each grant month's bounds by UTC
 calendar months and passes them in. A refused event (a refund of a period
 already expired, say) moves nothing, and the shell answers it as applied.
-Develop's app-scoped periods, trial claims and import entries are gone.
 
 ## Story: Spend my plan's allowance before my credits, and never carry it over
 

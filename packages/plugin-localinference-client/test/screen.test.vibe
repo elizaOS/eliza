@@ -38,7 +38,7 @@ effect function phoneLayer(phone: Phone) {
 }
 
 it.live(`Choose where my speech goes: a restart keeps only the account and the disclosure answer, and the phone's sign-in moves the route (spec/localInference/screen/index.md, "Story: Choose where my speech goes"; spec/localInference/screen/index.md, "After a restart only the account and the owner's answer to the disclosure remain"; spec/localInference/screen/index.md, "Signing in, out or to another account changes the route, invalidates warmup, and ends a running conversation"; spec/localInference/screen/index.md, "The speech pipeline warms on startup, foreground return and account readiness without opening the microphone")`, effect () => {
-  const earlier = JSON.stringify({
+  const stored = JSON.stringify({
     ...VoiceScreen.initial,
     recorder: { ...VoiceScreen.initial.recorder, stage: "Ready", field: "ComposerField", ticket: 4 },
     permission: { grant: "Granted", asked: true },
@@ -48,7 +48,7 @@ it.live(`Choose where my speech goes: a restart keeps only the account and the d
   const device = try phoneLayer(phone)
   provide KeyValueStore.layerMemory {
     const store = try KeyValueStore.KeyValueStore
-    try store.set("voice@1", earlier)
+    try store.set("voice@1", stored)
     provide Layer.merge(storedVoice("voice@2", ["voice@1"]), device.layer) {
       const voice = try VoiceScreen.Machine
       try voice.send({ type: "restart" })
@@ -58,7 +58,7 @@ it.live(`Choose where my speech goes: a restart keeps only the account and the d
         ["Closed", { grant: "Granted", asked: true }, true, "SignedOut"],
       ))
       const untouched = try store.get("voice@1")
-      try Effect.try(() => assert.strictEqual(untouched, earlier))
+      try Effect.try(() => assert.strictEqual(untouched, stored))
 
       for (const { follow } of voiceFollowers) try forkChild(follow)
       const warmed = try until(voice.changes, (state) => state.warmed)
@@ -88,12 +88,12 @@ it.live(`Choose where my speech goes: a restart keeps only the account and the d
       ...VoiceScreen.initial,
       route: { ...VoiceScreen.initial.route, account: "CloudAccount", key, consent: true, limited: true, holdKey: key, holdUntil: 1000 },
     })
-    for (const next of ["voice@adopted", "voice@current"]) {
-      const earlierKeys = next === "voice@adopted" ? ["voice@prior"] : []
-      try store.set(earlierKeys[0] ?? next, oldLimit)
-      provide storedVoice(next, earlierKeys) {
+    for (const next of ["voice@imported", "voice@current"]) {
+      const fallbackKeys = next === "voice@imported" ? ["voice@saved"] : []
+      try store.set(fallbackKeys[0] ?? next, oldLimit)
+      provide storedVoice(next, fallbackKeys) {
         const voice = try VoiceScreen.Machine
-        if (earlierKeys.length === 0) try voice.send({ type: "restart" })
+        if (fallbackKeys.length === 0) try voice.send({ type: "restart" })
         const ready = try voice.get()
         const warming = try voice.send({ type: "prewarm", now: 0 })
         try Effect.try(() => assert.deepStrictEqual(
@@ -102,8 +102,8 @@ it.live(`Choose where my speech goes: a restart keeps only the account and the d
         ))
       }
     }
-    const prior = try store.get("voice@prior")
-    try Effect.try(() => assert.strictEqual(prior, oldLimit))
+    const saved = try store.get("voice@saved")
+    try Effect.try(() => assert.strictEqual(saved, oldLimit))
   }
 })
 

@@ -76,7 +76,7 @@ it.live('Envelopes and a pseudonym map that node:crypto wrote still open, ids an
   const toHex = (bytes: Uint8Array) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")
   const salt = "fixture-private-salt-5b2e"
   const v2Envelope = "v2:00112233445566778899aabb:14e068184b1883184cab8b491aa2cd7ee92bb5c7:45c50104db1337129d17ef696fcddaf6"
-  const v1Envelope = "0f0e0d0c0b0a09080706050403020100:051e28df09c03f5d1e6b17602ec3bd5988eec6405ec0d9d6e8e4ddf2f0222e25"
+  const v1Envelope = "0f0e0d0c0b0a09080706050403020100:d3b228f3911f4e2aa7aad2beb3ce4887e5eff298450f5b43ed05243324ef6cb1"
   const mapBlob = "v2:a1a2a3a4a5a6a7a8a9aaabac:ae7d2a4af8314fc193b681c546f33096849724e414b8d5a4c1df0b42a253faafe8b49666f5cddcb82f27cfe32bf6f9ab7a088f6f9d32:3478cc31b6516ba713e237809415d217"
   const stored = new Map<string, unknown>([["pii:pseudonym-map:v1", mapBlob]])
   const cache = {
@@ -137,7 +137,7 @@ it.live('Envelopes and a pseudonym map that node:crypto wrote still open, ids an
     refusedLengths,
     refused,
   }, {
-    opened: { v2: "sk-fixture-v2-\u00e9\u{1F511}", v1: "legacy-cbc-fixture-value", map: { version: 1, salt: "fixture-mint-salt", clusters: [] } },
+    opened: { v2: "sk-fixture-v2-\u00e9\u{1F511}", v1: "aes-cbc-fixture-value", map: { version: 1, salt: "fixture-mint-salt", clusters: [] } },
     reopened: "sk-fixture-v2-\u00e9\u{1F511}",
     nist: [
       "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662",
@@ -206,7 +206,7 @@ const startInChild = [
   "await runtime.close()",
 ].join("\n")
 
-// spec/core/runtime.md, "Story: Initialize an explicit host composition"; spec/core/runtime.md, "Initialization releases waiters on success and failure"; spec/core/runtime.md, "Only open ingress admits new turns"; spec/core/runtime.md, "Story: Retire every owned operation"; spec/core/runtime.md, "Stop closes admissions and prepares services once"; spec/core/runtime.md, "Strict retirement succeeds only when original work is drained"; spec/core/runtimeShutdown.md, "Story: Join one active shutdown attempt"; spec/core/runtimeShutdown.md, "Stop ownership is published before service preparation"; spec/core/runtimeShutdown.md, "Story: Establish strict quiescence after bounded shutdown"; spec/core/runtimeShutdown.md, "All strict callers share the original strict result"; spec/core/adapterOwnership.md, "Registration captures object references and rollback preserves close ordering"; spec/core/adapterOwnership.md, "Story: Preserve adapter identity through plugin failure and migrations"; spec/core/settings.md, "Story: Resolve the same setting in every host"; spec/core/settings.md, "Resolution preserves precedence and valid false zero and empty values"; spec/core/settings.md, "Setting and clearing align live secret and constructor slots"; spec/core/connectionLocks.md, "Story: Reconcile overlapping records without lost in-process updates"; spec/core/entities.md, "Story: Observe committed mutations through fresh runtime reads"; spec/core/index.md, "Compatibility translates asynchronous results without losing failures"; spec/core/diagnostics.md, "A structured failure retains its identity and an unclassified one gets a code"; spec/core/index.md, "Story: Compose a kernel through explicit services"; spec/core/settings.md, "Story: Isolate settings between agents and keys"; spec/core/memoConcurrency.md, "Story: Read after a completed mutation without receiving an older snapshot"; spec/core/serviceStopObservation.md, "Story: Continue best-effort shutdown with its failures retained"; spec/core/retirementTracker.md, "Story: Drain every owned retirement operation and report retained failures"
+// spec/core/runtime.md, "Story: Initialize an explicit host composition"; spec/core/runtime.md, "Initialization releases waiters on success and failure"; spec/core/runtime.md, "Only open ingress admits new turns"; spec/core/runtime.md, "Story: Retire every owned operation"; spec/core/runtime.md, "Stop closes admissions and prepares services once"; spec/core/runtime.md, "Strict retirement succeeds only when original work is drained"; spec/core/runtimeShutdown.md, "Story: Join one active shutdown attempt"; spec/core/runtimeShutdown.md, "Stop ownership is published before service preparation"; spec/core/runtimeShutdown.md, "Story: Establish strict quiescence after bounded shutdown"; spec/core/runtimeShutdown.md, "All strict callers share the original strict result"; spec/core/adapterOwnership.md, "Registration captures object references and rollback preserves close ordering"; spec/core/adapterOwnership.md, "Story: Preserve adapter identity through plugin failure and migrations"; spec/core/settings.md, "Story: Resolve the same setting in every host"; spec/core/settings.md, "Resolution preserves precedence and valid false zero and empty values"; spec/core/settings.md, "Setting and clearing align live secret and constructor slots"; spec/core/connectionLocks.md, "Story: Reconcile overlapping records without lost in-process updates"; spec/core/entities.md, "Story: Observe committed mutations through fresh runtime reads"; spec/core/index.md, "Promise entry points translate asynchronous results without losing failures"; spec/core/diagnostics.md, "A structured failure retains its identity and an unclassified one gets a code"; spec/core/index.md, "Story: Compose a kernel through explicit services"; spec/core/settings.md, "Story: Isolate settings between agents and keys"; spec/core/memoConcurrency.md, "Story: Read after a completed mutation without receiving an older snapshot"; spec/core/serviceStopObservation.md, "Story: Continue best-effort shutdown with its failures retained"; spec/core/retirementTracker.md, "Story: Drain every owned retirement operation and report retained failures"
 it.live("Host a runtime from construction to close and restart (spec/core/runtime.md, \"Story: Initialize an explicit host composition\"; spec/core/runtime.md, \"Story: Retire every owned operation\")", () => effect {
   const agentId = try Effect.try(() => stringToUuid("j01-agent"))
   const userId = try Effect.try(() => stringToUuid("j01-user"))
@@ -378,7 +378,7 @@ it.live("Host a runtime from construction to close and restart (spec/core/runtim
     earlier: (try host(() => earlier))?.names,
   }
 
-  // spec/core/index.md, "Compatibility translates asynchronous results without losing failures"; spec/core/diagnostics.md, "A structured failure retains its identity and an unclassified one gets a code"
+  // spec/core/index.md, "Promise entry points translate asynchronous results without losing failures"; spec/core/diagnostics.md, "A structured failure retains its identity and an unclassified one gets a code"
   const noModel = try Effect.flip(host(() => runtime.useModel(ModelType.TEXT_SMALL, { prompt: "hello" })))
   const modelFailure = [noModel instanceof NoModelProviderConfiguredError, noModel instanceof ElizaError, isElizaError(noModel), described(noModel)]
 
@@ -1343,7 +1343,7 @@ it.live("Dispatch a model request through failover, swaps, streams, cancellation
 
   const journey = try Effect.scoped(effect {
     const runtime = try kernel({ store, character: { name: "Eliza", secrets: { OPENAI_API_KEY: KEY } }, plugins: [alpha.plugin, beta.plugin] })
-    // spec/core/index.md, "Compatibility translates asynchronous results without losing failures"
+    // spec/core/index.md, "Promise entry points translate asynchronous results without losing failures"
     class RecognizerPort extends Service {
       static serviceType = "pii_entity_recognizer"
       capabilityDescription = "j03 recognizer host port"
@@ -1388,7 +1388,7 @@ it.live("Dispatch a model request through failover, swaps, streams, cancellation
     try host(() => runtime.unloadPlugin(localModel.plugin.name))
     try Effect.try(() => assert.deepStrictEqual([pinnedRemote.parsed, pinnedRemote.attempts, localModel.seen.length], [{ ok: true }, 2, 0]))
 
-    // spec/core/index.md, "Compatibility translates asynchronous results without losing failures"; spec/core/diagnostics.md, "Story: Observe a failure without failing the reporting path"
+    // spec/core/index.md, "Promise entry points translate asynchronous results without losing failures"; spec/core/diagnostics.md, "Story: Observe a failure without failing the reporting path"
     class TrajectoryPort extends Service {
       static serviceType = "trajectories"
       capabilityDescription = "j03 host trajectory port"
@@ -2382,8 +2382,8 @@ it.effect('detectPii and SecretSwapSession detect and swap hyphen-terminated cre
       restored: try Effect.try(() => swap.restoreText(substituted)) === input,
     }, { spans: [[label.length, label.length + value.length]], hidden: true, prose: true, restored: true })
   }
-  for (const legacy of ["ZZ66" + "0".repeat(24), "PL04" + "0".repeat(20)]) {
-    assert.strictEqual(detectPii(legacy).some(({ kind, value }) => kind === "iban" && value === legacy), true)
+  for (const sampleIban of ["ZZ66" + "0".repeat(24), "PL04" + "0".repeat(20)]) {
+    assert.strictEqual(detectPii(sampleIban).some(({ kind, value }) => kind === "iban" && value === sampleIban), true)
   }
 
   const alias = "Review the xoxb-build-fixture123_notes label today."
@@ -2451,19 +2451,19 @@ it.effect('detectPii and SecretSwapSession detect and swap hyphen-terminated cre
   assert.strictEqual(cardSwapped.includes(visa19Grouped), false)
   assert.strictEqual(try Effect.try(() => cardSwap.restoreText(cardSwapped)), cardInput)
 
-  const slackLegacyToken = ["xoxo-", "123456789012-", "abcdefghij1234"].join("")
+  const slackOauthToken = ["xoxo-", "123456789012-", "abcdefghij1234"].join("")
   const slackRefreshToken = ["xoxe-", "1-", "abcdefghij1234567890"].join("")
   const slackBotToken = ["xoxb-", "123456789012-", "1234567890123-", "AbCdEfGhIjKlMnOpQrStUv"].join("")
   assert.deepStrictEqual(
     {
-      slackLegacy: detectPii(`Token ${slackLegacyToken} end`).map((m) => [m.kind, m.value]),
+      slackOauth: detectPii(`Token ${slackOauthToken} end`).map((m) => [m.kind, m.value]),
       slackRefresh: detectPii(`Token ${slackRefreshToken} end`).map((m) => [m.kind, m.value]),
       slackBot: detectPii(`Token ${slackBotToken} end`).map((m) => [m.kind, m.value]),
       slackShort: detectPii("Token xoxe-1-abc end").map((m) => [m.kind, m.value]),
       slackWord: detectPii("say xoxo to your friends").map((m) => [m.kind, m.value]),
     },
     {
-      slackLegacy: [["slack-token", slackLegacyToken]],
+      slackOauth: [["slack-token", slackOauthToken]],
       slackRefresh: [["slack-token", slackRefreshToken]],
       slackBot: [["slack-token", slackBotToken]],
       slackShort: [],
@@ -2471,9 +2471,9 @@ it.effect('detectPii and SecretSwapSession detect and swap hyphen-terminated cre
     },
   )
   const slackSwap = new SecretSwapSession()
-  const slackInput = `Deploy with ${slackLegacyToken} today.`
+  const slackInput = `Deploy with ${slackOauthToken} today.`
   const slackSwapped = try Effect.try(() => slackSwap.substituteText(slackInput))
-  assert.strictEqual(slackSwapped.includes(slackLegacyToken), false)
+  assert.strictEqual(slackSwapped.includes(slackOauthToken), false)
   assert.strictEqual(try Effect.try(() => slackSwap.restoreText(slackSwapped)), slackInput)
 
   const emptyUserGitUrl = "https://:tok_secret_12345@github.com/org/repo.git"
@@ -2778,16 +2778,16 @@ it.live("Get a whole answer from a busy provider: no setting caps output, an old
   const waited = Date.now() - began
   const refused = try host(() => runExtractorPipeline({ runtime, prompt: "Plan another.", parser }).then(() => "resolved", (error: unknown) => (error as { status?: unknown }).status))
   const sent = models.seen.map(({ params }) => params as { prompt?: unknown; maxTokens?: unknown; temperature?: unknown; providerOptions?: { eliza?: { modelInputBudget?: unknown } } })
-  const legacy = parseAndValidateCharacter(JSON.stringify({ name: "legacy-character", settings: { defaultMaxTokens: 16, defaultTemperature: 0.25 } }))
+  const stripped = parseAndValidateCharacter(JSON.stringify({ name: "stripped-character", settings: { defaultMaxTokens: 16, defaultTemperature: 0.25 } }))
   try Effect.try(() => assert.deepStrictEqual({
-    legacy: { success: legacy.success, settings: legacy.data?.settings },
+    stripped: { success: stripped.success, settings: stripped.data?.settings },
     repaired, refused, waitedForBoth: waited >= 400,
     sent: sent.map(({ prompt, maxTokens, temperature, providerOptions: options }) => {
       const { modelInputBudget: _budget, ...eliza } = options?.eliza ?? {}
       return { prompt, capped: maxTokens !== undefined, temperature, options: Object.keys(eliza).length ? { ...options, eliza } : undefined }
     }),
   }, {
-    legacy: { success: true, settings: { defaultTemperature: 0.25 } },
+    stripped: { success: true, settings: { defaultTemperature: 0.25 } },
     repaired: { parsed: "ok", raw: "ok", repaired: true }, refused: 429, waitedForBoth: true,
     sent: [
       { prompt: "Plan the reminder.", capped: false, temperature: 0.2, options: providerOptions },
@@ -3084,7 +3084,7 @@ it.live("Load, reload and unload plugins, services and hooks (spec/core/plugins.
     ],
   ]))
 
-  // spec/core/plugins.md, "Cleanup removes only owned contributions"; spec/core/index.md, "Compatibility translates asynchronous results without losing failures"
+  // spec/core/plugins.md, "Cleanup removes only owned contributions"; spec/core/index.md, "Promise entry points translate asynchronous results without losing failures"
   const guardedInitialization: unknown[] = []
   for (const mode of ["missing", "callable", "config-error"] as const) {
     const events: string[] = []
@@ -3228,7 +3228,7 @@ function peopleKnowledgeService(
   }
 }
 
-// spec/core/storage.md, "Story: Publish complete immutable source revisions"; spec/core/storage.md, "Every page read checks current authorization and expected revision"; spec/core/storage.md, "Story: Preserve storage compatibility without hiding unsupported operations"; spec/core/storage.md, "A stale or malformed revision, or invalid pagination, exposes no page"; spec/core/ingressSnapshots.md, "Story: Preserve a durable original through prompt-only augmentation"; spec/core/authorization.md, "Story: Read only the authorized records"; spec/core/embeddingSpace.md, "Story: Keep stored vectors in their verified representation"; spec/core/embeddingSpace.md, "A probe prepares dimensions and representation before pinning"; spec/core/embeddingService.md, "Story: Activate once and retain every distinct source snapshot"; spec/core/embeddingService.md, "Initialization has one shared promise and a failed activation can retry"; spec/core/batchQueue.md, "A batched call settles successful items before retrying failures"; spec/core/factWrites.md, "Story: Merge every contribution once into its canonical fact"; spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/privacy.md, "A marker follows successful scrub and persisted pseudonym assignments"; spec/core/privacyService.md, "Story: Share service startup while keeping independent scrub attempts"; spec/core/ingressSnapshots.md, "Reuse requires exact redacted content and every projected stored segment"; spec/core/secretSession.md, "Story: Restore known placeholders while keeping credentials out of replies"
+// spec/core/storage.md, "Story: Publish complete immutable source revisions"; spec/core/storage.md, "Every page read checks current authorization and expected revision"; spec/core/storage.md, "Story: Enforce storage contracts without hiding unsupported operations"; spec/core/storage.md, "A stale or malformed revision, or invalid pagination, exposes no page"; spec/core/ingressSnapshots.md, "Story: Preserve a durable original through prompt-only augmentation"; spec/core/authorization.md, "Story: Read only the authorized records"; spec/core/embeddingSpace.md, "Story: Keep stored vectors in their verified representation"; spec/core/embeddingSpace.md, "A probe prepares dimensions and representation before pinning"; spec/core/embeddingService.md, "Story: Activate once and retain every distinct source snapshot"; spec/core/embeddingService.md, "Initialization has one shared promise and a failed activation can retry"; spec/core/batchQueue.md, "A batched call settles successful items before retrying failures"; spec/core/factWrites.md, "Story: Merge every contribution once into its canonical fact"; spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/privacy.md, "A marker follows successful scrub and persisted pseudonym assignments"; spec/core/privacyService.md, "Story: Share service startup while keeping independent scrub attempts"; spec/core/ingressSnapshots.md, "Reuse requires exact redacted content and every projected stored segment"; spec/core/secretSession.md, "Story: Restore known placeholders while keeping credentials out of replies"
 it.live("Remember segmented messages, embeddings, facts and privacy (spec/core/storage.md, \"Story: Publish complete immutable source revisions\")", () => effect {
   try withEnv({ SECRET_SALT: "j05-pseudonym-map-salt" })
   const People = peopleKnowledgeService("People the host knows", { "Priya Raman": "priya" }, 0.99, ["j05-roster"])
@@ -3325,7 +3325,7 @@ it.live("Remember segmented messages, embeddings, facts and privacy (spec/core/s
     stored: try host(() => runtime.getMemoryById(messageId)),
   }
 
-  // spec/core/authorization.md, "Memory and artifact scopes preserve their distinct compatibility decisions"
+  // spec/core/authorization.md, "Memory and artifact scopes enforce their distinct access rules"
   const sharedText = "Synthetic shared message"
   const sharedReads: string[] = []
   for (const restricted of [false, true]) {
@@ -3391,7 +3391,7 @@ it.live("Remember segmented messages, embeddings, facts and privacy (spec/core/s
     },
   }))
 
-  // spec/core/authorization.md, "Story: Read only the authorized records"; spec/core/storage.md, "Story: Preserve storage compatibility without hiding unsupported operations"
+  // spec/core/authorization.md, "Story: Read only the authorized records"; spec/core/storage.md, "Story: Enforce storage contracts without hiding unsupported operations"
   const eighths = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => n / 8)
   const note = (id: string, author: UUID, scope: string, embedding: number[]): Memory => ({ id: stringToUuid(id), agentId, entityId: author, roomId, content: { text: id }, embedding, metadata: { type: "custom", scope } as Memory["metadata"] })
   for (const memory of [
@@ -4042,7 +4042,7 @@ it.live("Story: Execute due work within its owning agent, across scheduler stora
     const serviceA = (try host(() => runtimeA.getServiceLoadPromise(ServiceType.TASK))) as TaskService
     try host(() => runtimeB.getServiceLoadPromise(ServiceType.TASK))
 
-    // spec/core/index.md, "Compatibility translates asynchronous results without losing failures"
+    // spec/core/index.md, "Promise entry points translate asynchronous results without losing failures"
     const preflights: unknown[] = []
     for (const [index, next] of [undefined, null].entries()) {
       const name = `J07_PREFLIGHT_${index}`
@@ -4956,34 +4956,34 @@ it.live("Notify the owner and bridge agent events across a restart (spec/core/no
     const inbox = (try host(() => runtime.getServiceLoadPromise(ServiceType.NOTIFICATION))) as NotificationService
     const restarted = { titles: shown(inbox.listIncludingExpired()), page: try host(() => inbox.listNativePage()) }
 
-    const legacy = [
+    const unindexed = [
       { id: "10000000-0000-0000-0000-000000000001", title: "First stored", body: "  exact  ", category: "reminder", priority: "high", source: "fixture", createdAt: 500, data: { secret: "kept" } },
       { id: "10000000-0000-0000-0000-000000000002", title: "Second stored", category: "general", priority: "normal", source: "fixture", createdAt: 1, expiresAt: 0 },
     ]
-    try host(() => runtime.setCache(key, legacy))
+    try host(() => runtime.setCache(key, unindexed))
     try Effect.try(() => adapter.fault("setCaches", { resolve: false }))
-    const unmigrated = failureOf(try Effect.flip(host(() => NotificationService.start(runtime))))
-    const keptLegacy = try host(() => runtime.getCache(key))
-    const migrated = (try host(() => NotificationService.start(runtime))) as NotificationService
-    const migratedPage = try host(() => migrated.listNativePage())
-    const migratedRows = (try host(() => runtime.getCache<NotificationInboxSnapshot>(key)))!.notifications
+    const unindexedRejection = failureOf(try Effect.flip(host(() => NotificationService.start(runtime))))
+    const keptUnindexed = try host(() => runtime.getCache(key))
+    const indexed = (try host(() => NotificationService.start(runtime))) as NotificationService
+    const indexedPage = try host(() => indexed.listNativePage())
+    const indexedRows = (try host(() => runtime.getCache<NotificationInboxSnapshot>(key)))!.notifications
     const noWrite = new Error("no write expected")
     try Effect.try(() => adapter.fault("setCaches", { reject: noWrite }))
     const again = (try host(() => NotificationService.start(runtime))) as NotificationService
     const againPage = try host(() => again.listNativePage())
-    const faultStillArmed = (try Effect.flip(host(() => runtime.setCache(key, legacy)))) === noWrite
+    const faultStillArmed = (try Effect.flip(host(() => runtime.setCache(key, unindexed)))) === noWrite
     const rebroadcast = seen.map((event) => ({ ...event }))
 
-    const draining = try Effect.try(() => migrated.notify({ title: "Queued before close" }))
-    const closing = try Effect.try(() => migrated.stop())
-    const lateWrite = failureOf(try Effect.flip(host(() => migrated.notify({ title: "After close" }))))
-    const lateRead = failureOf(try Effect.flip(host(() => migrated.listNativePage())))
+    const draining = try Effect.try(() => indexed.notify({ title: "Queued before close" }))
+    const closing = try Effect.try(() => indexed.stop())
+    const lateWrite = failureOf(try Effect.flip(host(() => indexed.notify({ title: "After close" }))))
+    const lateRead = failureOf(try Effect.flip(host(() => indexed.listNativePage())))
     try host(() => closing)
     const durableAtClose = (try host(() => runtime.getCache<NotificationInboxSnapshot>(key)))!.notifications.some((row) => row.title === "Queued before close")
     const drained = (try host(() => draining)).title
     try host(() => again.stop())
 
-    try host(() => runtime.setCache(key, [legacy[0], legacy[0]]))
+    try host(() => runtime.setCache(key, [unindexed[0], unindexed[0]]))
     const duplicate = failureOf(try Effect.flip(host(() => NotificationService.start(runtime))))
     const readFailure = new Error("cache read refused at start")
     try Effect.try(() => adapter.fault("getCaches", { reject: readFailure }))
@@ -4996,10 +4996,10 @@ it.live("Notify the owner and bridge agent events across a restart (spec/core/no
       whileLoading,
       restarted: { titles: restarted.titles, page: restarted.page },
       rebroadcast,
-      unmigrated,
-      keptLegacy,
-      migratedPage: migratedPage.notifications.map((row) => [row.title, row.nativeSequence]),
-      migratedRows,
+      unindexedRejection,
+      keptUnindexed,
+      indexedPage: indexedPage.notifications.map((row) => [row.title, row.nativeSequence]),
+      indexedRows,
       againPage,
       faultStillArmed,
       closed: { durableAtClose, drained, lateWrite, lateRead },
@@ -5010,11 +5010,11 @@ it.live("Notify the owner and bridge agent events across a restart (spec/core/no
       whileLoading: [null, "registering", "registering"],
       restarted: before,
       rebroadcast: [],
-      unmigrated: { name: "Error", message: "[NotificationService] notification cache persistence was rejected" },
-      keptLegacy: legacy,
-      migratedPage: [["First stored", 1], ["Second stored", 2]],
-      migratedRows: legacy,
-      againPage: migratedPage,
+      unindexedRejection: { name: "Error", message: "[NotificationService] notification cache persistence was rejected" },
+      keptUnindexed: unindexed,
+      indexedPage: [["First stored", 1], ["Second stored", 2]],
+      indexedRows: unindexed,
+      againPage: indexedPage,
       faultStillArmed: true,
       closed: {
         durableAtClose: true,
@@ -5658,61 +5658,13 @@ it.effect('An expired proposal takes its preview\'s row and the legend says a ne
   assert.isFalse(folded.some((segment) => segment.content.includes("Authoritative later proposal state")))
 })
 
-// spec/core/media.md, "Fetching requires a screened endpoint and finishing requires complete bounded bytes"; spec/core/release.md, "Story: Install the replacement through existing npm entry points"; spec/core/release.md, "Every release check names the candidate it actually examined"; spec/core/packageExports.md, "Story: Preserve the imported core surface in the consumer build and the npm package"; spec/core/packageExports.md, "An admitted pack serves exactly the declared leaves, each free of host-only code"; spec/core/index.md, "Compatibility translates asynchronous results without losing failures"; spec/core/accountBridges.md, "Each bridge slot preserves the last installed object identity"; spec/core/ambientManagers.md, "Story: Share injected managers across bundled core copies"; spec/core/accountBridges.md, "Story: Install and clear shared account-selection contracts"; spec/core/catalog.md, "A valid runtime registration overrides its id and invalidates cached indexes"; spec/core/contexts.md, "The first-party contexts are one closed list"; spec/core/roles.md, "Gate role names map USER to MEMBER and rank unknown names zero"
-it.live('the packed tarball installs, imports, compiles and shares state across copies (spec/core/release.md, "Story: Install the replacement through existing npm entry points"; spec/core/packageExports.md, "Story: Preserve the imported core surface in the consumer build and the npm package"; spec/core/consumerContracts.md, "Story: Replace an imported Eliza contract from a reviewed consumer trace"; spec/core/taskEventReader.md, "Story: Observe complete task history without stale page replacement"; spec/core/valueGuards.md, "Plain records require the intrinsic object prototype or a null prototype")', () => effect {
-  const movedToCoreNode = new Set([
-    "CachedImageDescription", "DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES", "DEFAULT_MEDIA_FETCH_TIMEOUT_MS",
-    "FetchMediaOptions", "FetchMediaResult", "GuardedFetchOptions", "GuardedFetchResult", "HookService",
-    "LocalRequestTrustPolicy", "MediaFetchError", "MediaFetchErrorCode", "PinnedLookupFetchLike",
-    "PinnedLookupFetchParams", "RawConnectorAttachment", "ResolveOutboundAttachmentOptions",
-    "ResolvedAttachmentBytes", "VISION_IMAGE_FETCH_TIMEOUT_MS", "VISION_IMAGE_MAX_BYTES",
-    "contentTypeForMime", "copy", "createHash", "createValidatedLookup", "describeImageCached",
-    "ensureDir", "ensureSymlink", "fetchRemoteMedia", "fetchWithSsrfGuard", "firstHeaderValue",
-    "getElizaNamespace", "getLocalServerUrl", "getOptimizationRootDir", "getProvidedApiToken",
-    "isLoopbackRemoteAddress", "isRemoteAddressInCidrList", "isTrustedLocalRequest", "loadRegistry",
-    "nodeLookupFn", "nodePinnedFetch", "normalizeImageDescription", "pathExists",
-    "proxyClientHeaderBlocksLocalTrust", "readErrorBodySnippet", "readFile", "readJson", "readJsonFile",
-    "readResponseWithLimit", "readdir", "registerRegistryEntry", "remove", "resolveAttachmentBytes",
-    "resolveOAuthDir", "resolveOutboundAttachmentBytes", "resolveStateDir", "resolveUserPath",
-    "rmdir", "stat", "summarizeOutboundAttachmentUrl", "toMedia", "tokenMatches",
-    "trustedLocalMediaUrl", "unlink", "validateMcpServerConfig", "writeJson", "writeJsonAtomic",
-    "writeJsonAtomicSync",
-  ])
+// spec/core/media.md, "Fetching requires a screened endpoint and finishing requires complete bounded bytes"; spec/core/release.md, "Story: Install the package through its declared npm entry points"; spec/core/release.md, "Every release check names the candidate it actually examined"; spec/core/packageExports.md, "Story: Preserve the imported core surface in the consumer build and the npm package"; spec/core/packageExports.md, "An admitted pack serves exactly the declared leaves, each free of host-only code"; spec/core/index.md, "Promise entry points translate asynchronous results without losing failures"; spec/core/accountBridges.md, "Each bridge slot preserves the last installed object identity"; spec/core/ambientManagers.md, "Story: Share injected managers across bundled core copies"; spec/core/accountBridges.md, "Story: Install and clear shared account-selection contracts"; spec/core/catalog.md, "A valid runtime registration overrides its id and invalidates cached indexes"; spec/core/contexts.md, "The first-party contexts are one closed list"; spec/core/roles.md, "Gate role names map USER to MEMBER and rank unknown names zero"
+it.live('the packed tarball installs, imports, compiles and shares state across copies (spec/core/release.md, "Story: Install the package through its declared npm entry points"; spec/core/packageExports.md, "Story: Preserve the imported core surface in the consumer build and the npm package"; spec/core/taskEventReader.md, "Story: Observe complete task history without stale page replacement"; spec/core/valueGuards.md, "Plain records require the intrinsic object prototype or a null prototype")', () => effect {
   const retiredCodeSubpaths = [
     "./logging", "./view-interaction", "./protocol", "./permissions", "./security/redact",
     "./speech", "./task-events", "./task-widgets", "./read-memo", "./schema-types",
     "./runtime/prepared-model-request",
   ]
-  const BASELINE = `import fs from "node:fs"; import path from "node:path"; import { consumerContracts } from "./consumer-contracts.ts";
-const scratch = JSON.parse(process.argv[1]);
-const spec = path.resolve("../../spec");
-const read = (name) => JSON.parse(fs.readFileSync(path.join(spec, "core/baseline", name), "utf8"));
-const surface = read("core-public-surface.json");
-const broken = path.join(scratch, "spec/core/baseline");
-fs.cpSync(spec, path.join(scratch, "spec"), { recursive: true, filter: file => file !== path.join(spec, "core/baseline") });
-const reminder = path.join(scratch, "spec/assistant/reminderPresentation.md");
-fs.writeFileSync(reminder, fs.readFileSync(reminder, "utf8").replace(/^### /gm, "### Superseded "));
-fs.mkdirSync(broken, { recursive: true });
-const write = (name, data) => fs.writeFileSync(path.join(broken, name), JSON.stringify(data));
-const contracts = read("source-contract-map.json");
-contracts.sources.find(entry => entry.source === surface.entrypoints[0].source).rules.push("A missing second owner");
-write("source-contract-map.json", contracts);
-write("core-public-surface.json", surface);
-write("core-consumers.json", { ...read("core-consumers.json"), sourceCommit: "another-producer" });
-const rejected = consumerContracts(path.join(scratch, "packages/core")).contractProblems;
-console.log(JSON.stringify({
-  ...consumerContracts(),
-  rejected,
-  entrypoints: surface.entrypoints.map(({ entry, conditions, exports }) => ({
-    entry, conditions, exports: [
-      ...exports.map(({ name, typeOnly }) => ({ name, typeOnly })),
-      ...(entry === "." ? [{ name: "PrivacyMode", typeOnly: true }, { name: "privacyPlugin", typeOnly: false }] : []),
-      ...(entry === "." || entry === "./protocol" ? [{ name: "modelAttemptCapture", typeOnly: false }] : []),
-    ],
-  })),
-  files: surface.files.map(({ path, sha256 }) => ({ path, sha256 })),
-  values: Object.fromEntries(surface.entrypoints[0].exports.filter(({ name }) => name === "FIRST_PARTY_CONTEXT_IDS" || name === "CANONICAL_ROLE_RANK").map(({ name, declarations }) => [name, declarations[0].signature])),
-}));`
   const NAMES = `const entries = JSON.parse(process.argv[1]); const names = {};
 for (const entry of entries) names[entry] = Object.keys(await import("@elizaos/core" + entry.slice(1), entry.endsWith(".json") ? { with: { type: "json" } } : undefined)).sort();
 console.log(JSON.stringify(names));`
@@ -5933,48 +5885,6 @@ try {
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }`
-  const INSPECT = `import fs from "node:fs"; import path from "node:path"; import ts from "typescript";
-const [dir, core, moved] = JSON.parse(process.argv[1]); const file = path.join(dir, "entries.ts");
-const movedSet = new Set(moved);
-const surface = JSON.parse(fs.readFileSync(path.resolve(core, "../../spec/core/baseline/core-public-surface.json"), "utf8"));
-fs.writeFileSync(file, "import \\"@elizaos/core\\";\\nexport {};\\n");
-const program = ts.createProgram([file], { module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext, target: ts.ScriptTarget.ES2024, strict: true, noEmit: true, types: ["node"] });
-const checker = program.getTypeChecker();
-const statement = program.getSourceFile(file).statements.find(ts.isImportDeclaration);
-const symbol = checker.getSymbolAtLocation(statement.moduleSpecifier);
-const packed = symbol === undefined ? new Map() : new Map(checker.getExportsOfModule(symbol).map((item) => [item.name, item]));
-const names = { ".": [...packed.keys()].sort() };
-const keyOf = (name) => name !== undefined && (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name)) ? name.text : undefined;
-const tagOf = (node, source) => node === undefined || !ts.isLiteralTypeNode(node) ? undefined : ts.isStringLiteral(node.literal) || ts.isNoSubstitutionTemplateLiteral(node.literal) ? JSON.stringify(node.literal.text) : node.literal.getText(source);
-const differences = [];
-const checked = new Set();
-for (const { entry, exports } of surface.entrypoints) {
-  for (const { name, declarations = [] } of exports) {
-    if (movedSet.has(name) || checked.has(name)) continue;
-    checked.add(name);
-    const required = new Map();
-    for (const { kind, signature } of declarations) {
-      if (kind !== "InterfaceDeclaration" && kind !== "TypeAliasDeclaration") continue;
-      const source = ts.createSourceFile("baseline.ts", signature, ts.ScriptTarget.Latest, true); const declaration = source.statements[0];
-      const members = declaration !== undefined && ts.isInterfaceDeclaration(declaration) ? declaration.members : declaration !== undefined && ts.isTypeAliasDeclaration(declaration) && ts.isTypeLiteralNode(declaration.type) ? declaration.type.members : [];
-      for (const member of members) {
-        const key = keyOf(member.name);
-        if ((ts.isPropertySignature(member) || ts.isMethodSignature(member)) && member.questionToken === undefined && key !== undefined) required.set(key, ts.isPropertySignature(member) ? tagOf(member.type, source) : undefined);
-      }
-    }
-    if (required.size === 0) continue;
-    const exported = packed.get(name); if (exported === undefined) { differences.push(entry + " " + name + ": not exported"); continue; }
-    const type = checker.getDeclaredTypeOfSymbol(exported.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported);
-    for (const [key, tag] of required) {
-      const property = checker.getPropertyOfType(type, key);
-      const actual = property === undefined ? undefined : checker.typeToString(checker.getTypeOfSymbol(property));
-      if (property === undefined) differences.push(entry + " " + name + "." + key + ": missing");
-      else if (property.flags & ts.SymbolFlags.Optional) differences.push(entry + " " + name + "." + key + ": optional");
-      else if (tag !== undefined && actual !== tag) differences.push(entry + " " + name + "." + key + ": " + actual + " instead of " + tag);
-    }
-  }
-}
-console.log(JSON.stringify({ names, fields: differences }));`
   const WRITE = `import fs from "node:fs"; import path from "node:path";
 const [dir, files] = JSON.parse(process.argv[1]);
 for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), text);
@@ -6020,14 +5930,6 @@ console.log(JSON.stringify({
   const consumer = `${root}/consumer`
   const packed = try acquireRelease(host(() => packCandidate(coreDir)), (made) => orDie(host(() => made.remove())))
   const selection = { attemptId: packed.attemptId, revision: packed.revision }
-  const { entrypoints: baseline, files: baselineFiles, imports: consumerImports, values: baselineValues, contractProblems, rejected } = (try node(packed.sourceDir, BASELINE, root)) as {
-    contractProblems: string[]
-    rejected: string[]
-    entrypoints: Array<{ entry: string; conditions: Record<string, string>; exports: Array<{ name: string; typeOnly: boolean }> }>
-    files: Array<{ path: string; sha256: string }>
-    values: Record<"FIRST_PARTY_CONTEXT_IDS" | "CANONICAL_ROLE_RANK", string>
-    imports: Array<{ name: string; typeOnly: boolean }>
-  }
   const selected = { ...selection, artifactDigest: packed.sha256 }
   const examined = effect {
     return { attemptId: selected.attemptId, revision: selected.revision, artifactDigest: try host(() => sha256File(packed.tarball)) }
@@ -6045,12 +5947,6 @@ console.log(JSON.stringify({
     "./catalog/short-id-plugin-map.json",
     "./restart-exit-code.json",
   ]
-  const expectedRootRuntime = [...new Set(
-    baseline.flatMap((entry) => entry.exports.filter((symbol) => !symbol.typeOnly && !movedToCoreNode.has(symbol.name)).map((symbol) => symbol.name)),
-  )]
-  const expectedRootDeclared = [...new Set(
-    baseline.flatMap((entry) => entry.exports.filter((symbol) => !movedToCoreNode.has(symbol.name)).map((symbol) => symbol.name)),
-  )]
 
   const exportMap = try record("PackedImports", "export map", [
     ...(manifest.private !== undefined ? ["packed manifest must not be private"] : []),
@@ -6062,13 +5958,13 @@ console.log(JSON.stringify({
   ])
 
   const runtimeNames = (try node(consumer, NAMES, ["."])) as Record<string, string[]>
-  const names = try record("PackedImports", "runtime names",
-    expectedRootRuntime.filter((name) => !runtimeNames["."].includes(name)).map((name) => `.: missing ${name}`))
-
   const packedValues = (try node(consumer, VALUES, null)) as { contexts: string[]; ranks: string[] }
+  const sourceValues = (try node(consumer, VALUES, null, ["eliza-source"])) as { contexts: string[]; ranks: string[] }
   const generatedValues = try record("PackedImports", "spec-generated values", [
-    ...differences("FIRST_PARTY_CONTEXT_IDS", packedValues.contexts, [...baselineValues.FIRST_PARTY_CONTEXT_IDS.matchAll(/"([a-z_]+)"/g)].map((found) => found[1])),
-    ...differences("CANONICAL_ROLE_RANK", packedValues.ranks, [...baselineValues.CANONICAL_ROLE_RANK.matchAll(/([A-Z]+): (\d)/g)].map((found) => `${found[1]}=${found[2]}`)),
+    ...(packedValues.contexts.length === 0 ? ["FIRST_PARTY_CONTEXT_IDS is empty"] : []),
+    ...(packedValues.ranks.length === 0 ? ["CANONICAL_ROLE_RANK is empty"] : []),
+    ...differences("FIRST_PARTY_CONTEXT_IDS", packedValues.contexts, sourceValues.contexts),
+    ...differences("CANONICAL_ROLE_RANK", packedValues.ranks, sourceValues.ranks),
   ])
 
   const sourceNames = (try node(consumer, NAMES, expectedEntries, ["eliza-source"])) as Record<string, string[]>
@@ -6095,9 +5991,12 @@ console.log(JSON.stringify({
     retiredResults: Record<string, string>
     guard: string
   }
+  const sourceDigests = Object.fromEntries(try Effect.forEach(catalogs, ([entry]) => effect {
+    return [entry, try host(() => sha256File(`${coreDir}/src${entry.slice(1)}`))] as const
+  }))
   const assetChecks = try record("PackedImports", "json assets and private subpath", [
     ...(JSON.stringify(assets.restart) === JSON.stringify({ restartExitCode: 75 }) ? [] : [`restart-exit-code.json: ${JSON.stringify(assets.restart)}`]),
-    ...catalogs.map(([entry]) => [entry, assets.digests[entry], baselineFiles.find((file) => file.path === `packages/core/src${entry.slice(1)}`)?.sha256]).filter(([, actual, expected]) => actual !== expected).map(([entry, actual]) => `${entry}: sha256 ${actual}`),
+    ...catalogs.map(([entry]) => [entry, assets.digests[entry], sourceDigests[entry]]).filter(([, actual, expected]) => actual !== expected).map(([entry, actual]) => `${entry}: sha256 ${actual}`),
     ...retiredCodeSubpaths.filter((entry) => assets.retiredResults[entry] !== "ERR_PACKAGE_PATH_NOT_EXPORTED").map((entry) => `${entry}: ${assets.retiredResults[entry]}`),
     ...(assets.guard === "function" ? [] : [`createPreparedModelRequestGuard: ${assets.guard}`]),
   ])
@@ -6112,25 +6011,22 @@ console.log(JSON.stringify({
   const rootBoundary = try record("PackedImports", "root boundary", closures["."].filter((specifier) =>
     specifier.startsWith("@elizaos/") || specifier.startsWith("node:") || !(packageName(specifier) in (manifest.dependencies ?? {}))).map((specifier) => `.: imports ${specifier}`))
 
-  const required = consumerImports.filter((symbol) => !movedToCoreNode.has(symbol.name))
-  const importsTs = required.map((symbol, index) => `import { ${symbol.typeOnly ? "type " : ""}${symbol.name} as required${index} } from "@elizaos/core";`).concat([
-    `import { privacyPlugin, Service, type Action, type IAgentRuntime, type Plugin, type PrivacyMode, type Provider } from "@elizaos/core";`,
+  const importsTs = [
+    `import { AgentRuntime, ElizaError, modelAttemptCapture, privacyPlugin, Service, type Action, type IAgentRuntime, type Plugin, type PrivacyMode, type Provider } from "@elizaos/core";`,
+    `export const runtimeClass = AgentRuntime;`,
+    `export const errorClass = ElizaError;`,
+    `export const capture = modelAttemptCapture;`,
     `const privacy: PrivacyMode = { secretSwap: true, piiSwap: true };`,
     `export const protectedAgent: Plugin = privacyPlugin(privacy);`,
     `const action = { name: "JOURNEY", description: "journey", validate: async () => true, handler: async () => ({ success: true }) } satisfies Action;`,
     `const provider = { name: "JOURNEY", get: async () => ({ text: "" }) } satisfies Provider;`,
     `class JourneyService extends Service { static override serviceType = "journey"; capabilityDescription = "journey"; static override async start(runtime: IAgentRuntime): Promise<Service> { return new JourneyService(runtime); } async stop(): Promise<void> {} }`,
     `export const plugin = { name: "journey", description: "journey", actions: [action], providers: [provider], services: [JourneyService] } satisfies Plugin;`,
-  ]).join("\n")
+  ].join("\n")
   const tsconfig = JSON.stringify({ compilerOptions: { module: "nodenext", moduleResolution: "nodenext", target: "es2024", strict: true, noEmit: true, types: ["node"] }, files: ["imports.ts"] })
   try node(consumer, WRITE, [consumer, { "imports.ts": importsTs, "tsconfig.json": tsconfig }])
   const compiled = try host(() => runNode({ file: `${consumer}/node_modules/typescript/bin/tsc`, args: ["--noEmit", "-p", consumer], cwd: consumer, timeoutMs: 300_000 }))
   const consumerTypes = try record("PackedTypes", "consumer compilation", [
-    ...contractProblems,
-    ...(rejected.some((message) => message.includes("same producer")) ? [] : ["an inventory from another producer was admitted"]),
-    ...(rejected.some((message) => message.includes("A missing second owner")) ? [] : ["a declaration with an unresolved second owner was admitted"]),
-    ...(rejected.some((message) => message.includes("spec/assistant/reminderPresentation.md")) ? [] : ["a rule present only outside the candidate was admitted"]),
-    ...(required.length === 0 ? ["the consumer baseline supplied no live imports to compile"] : []),
     ...compiled.stdout.split("\n").filter((line) => line.includes("error TS")),
     ...(compiled.status === 0 ? [] : [`tsc exit ${compiled.status}`]),
   ])
@@ -6139,14 +6035,6 @@ console.log(JSON.stringify({
     ...sourceCompiled.stdout.split("\n").filter((line) => line.includes("error TS")),
     ...(sourceCompiled.status === 0 ? [] : [`tsc exit ${sourceCompiled.status}`]),
   ])
-  const inspection = Schema.Struct({
-    names: Schema.Record(Schema.String, Schema.NullOr(Schema.Array(Schema.String))),
-    fields: Schema.Array(Schema.String),
-  })
-  const declared = try Schema.decodeUnknownEffect(inspection)(try node(consumer, INSPECT, [consumer, packed.sourceDir, [...movedToCoreNode]]))
-  const declarations = try record("PackedTypes", "declaration names",
-    expectedRootDeclared.filter((name) => !(declared.names["."] ?? []).includes(name)).map((name) => `.: missing ${name}`))
-  const fields = try record("PackedTypes", "required fields and discriminants", [...declared.fields])
 
   const other = `${root}/other`
   const otherInstalled = try host(() => installPacked(packed, other))
@@ -6165,9 +6053,8 @@ console.log(JSON.stringify({
   ])
 
   const passed = (kind: string, check: string) => ({ kind, check, candidate: selected, ok: true, detail: [] as string[] })
-  try Effect.try(() => assert.deepStrictEqual([exportMap, names, generatedValues, sourceImports, nativeRecordChecks, endpointChecks, readerRecoveryChecks, assetChecks, browserSafe, rootBoundary, consumerTypes, sourceTypes, declarations, fields, copies], [
+  try Effect.try(() => assert.deepStrictEqual([exportMap, generatedValues, sourceImports, nativeRecordChecks, endpointChecks, readerRecoveryChecks, assetChecks, browserSafe, rootBoundary, consumerTypes, sourceTypes, copies], [
     passed("PackedImports", "export map"),
-    passed("PackedImports", "runtime names"),
     passed("PackedImports", "spec-generated values"),
     passed("PackedImports", "source-condition imports"),
     passed("PackedImports", "native record observations"),
@@ -6178,8 +6065,6 @@ console.log(JSON.stringify({
     passed("PackedImports", "root boundary"),
     passed("PackedTypes", "consumer compilation"),
     passed("PackedTypes", "source-condition compilation"),
-    passed("PackedTypes", "declaration names"),
-    passed("PackedTypes", "required fields and discriminants"),
     passed("PackedImports", "two copies"),
   ]))
 }, 600_000)

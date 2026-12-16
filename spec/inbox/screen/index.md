@@ -667,20 +667,19 @@ pure def chooseAccount(s: Mailbox, account: int): Moved =
   if (readable(placed)) asking(0, placed) else { state: emptied(account, placed), out: List() }
 ```
 
-### The account the owner last chose in the earlier version is chosen once, where the accounts have answered and none is selected, while it is connected
+### An imported account choice is chosen once, where the accounts have answered and none is selected, while it is connected
 
-The earlier version kept the Gmail connection last chosen for each cloud
-owner (the cloud environment, user and organization) in the page's
-storage. It moves as the host's adoption of earlier storage allows: a
-connection no longer
+A stored Gmail connection choice for each cloud owner (the cloud
+environment, user and organization) can be imported from page storage
+once accounts have loaded and none is selected: a connection no longer
 connected, or a value that cannot be read, stays where it was.
 
 ```quint
-pure def takesTheEarlierChoice(s: Mailbox, account: int): bool =
+pure def takesTheImportedChoice(s: Mailbox, account: int): bool =
   s.accounts.status == R::Loaded and s.selected.account == 0 and canChooseAccount(s, account)
 
-pure def lawAnEarlierChoiceNeverReplacesTheOwnersOwn(s: Mailbox, account: int): bool =
-  s.selected.account != 0 implies not(takesTheEarlierChoice(s, account))
+pure def lawAnImportedChoiceNeverReplacesTheOwnersOwn(s: Mailbox, account: int): bool =
+  s.selected.account != 0 implies not(takesTheImportedChoice(s, account))
 ```
 
 ### A new cloud session starts from nothing, and checks the accounts only once signed in

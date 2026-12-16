@@ -160,8 +160,7 @@ async function ensureEspeakNg({ dir, abi, ndk, forkSrc }) {
     die("fork tools/misaki-g2p/pins.json has no espeak_ng pin");
   }
   const stamp = path.join(dir, abi, "pin.sha256");
-  // The stamp names the build options too, so an older build (160-byte
-  // N_PATH_HOME) is rebuilt.
+  // Include build options in the stamp so changed options trigger a rebuild.
   const stampValue = `${pin.sha256} N_PATH_HOME=${ESPEAK_PATH_HOME}`;
   // Reuse needs the compiled data too: a pin that adds a language (es_dict)
   // keeps the same archive and library stamp.

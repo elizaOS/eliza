@@ -28,7 +28,7 @@ import {
   handleBlooioRequest,
   handleIMessageRoute,
   imessageActions,
-  imessageCanonicalAction,
+  imessageAction,
   imessageCapabilitiesProvider,
   imessageContextProvider,
   imessageDataRoutes,
@@ -438,7 +438,7 @@ async function runNativeChatDbJourney(): Promise<void> {
       IMESSAGE_GROUP_POLICY: "disabled",
       IMESSAGE_ALLOW_FROM: "+1 (555) 123-4567",
       IMESSAGE_AUTO_REPLY: "false",
-      ELIZA_LIFEOPS_PASSIVE_CONNECTORS: "true",
+      ELIZA_PASSIVE_CONNECTORS: "true",
     })
     const storedMedia: Array<{ size: number; mimeType: string }> = []
     harness.services.set(ServiceType.REMOTE_FILES, {
@@ -705,14 +705,14 @@ async function runActionsProvidersRoutesJourney(): Promise<void> {
     const service = await IMessageService.start(harness.runtime, { nativeExecutor: executor, skipMacOsCheck: true })
     harness.services.set(IMessageService.serviceType, service)
 
-    const schema = actionToJsonSchema(imessageCanonicalAction)
-    const paramNames = (imessageCanonicalAction.parameters ?? []).map((p) => p.name)
+    const schema = actionToJsonSchema(imessageAction)
+    const paramNames = (imessageAction.parameters ?? []).map((p) => p.name)
     assert.deepStrictEqual(paramNames, [...paramNames].sort((a, b) => a.localeCompare(b)))
     assert.strictEqual(schema.type, "object")
-    assert.isTrue(validateToolArgs(imessageCanonicalAction, { action: "send", to: "+15551234567", text: "Hi" }).valid)
-    assert.strictEqual(imessageCanonicalAction.private, true)
-    assert.strictEqual(imessageCanonicalAction.roleGate?.minRole, "OWNER")
-    assert.strictEqual(imessageCanonicalAction.disclosureGate, OWNER_EXCLUSIVE_DISCLOSURE_GATE)
+    assert.isTrue(validateToolArgs(imessageAction, { action: "send", to: "+15551234567", text: "Hi" }).valid)
+    assert.strictEqual(imessageAction.private, true)
+    assert.strictEqual(imessageAction.roleGate?.minRole, "OWNER")
+    assert.strictEqual(imessageAction.disclosureGate, OWNER_EXCLUSIVE_DISCLOSURE_GATE)
     assert.strictEqual(imessageActions.length, 7)
     assert.isTrue(imessageActions.every((a) => a.roleGate?.minRole === "OWNER" && a.disclosureGate === OWNER_EXCLUSIVE_DISCLOSURE_GATE))
 
@@ -733,7 +733,7 @@ async function runActionsProvidersRoutesJourney(): Promise<void> {
     const sendLocalBlocked = await sendVirtual.handler(harness.runtime, dummyMsg, dummyState, {
       parameters: { to: "+15551234567", mediaUrl: attFile },
     })
-    assert.isString(imessageCanonicalAction.summarize?.(statusRes, { action: "status" }))
+    assert.isString(imessageAction.summarize?.(statusRes, { action: "status" }))
     assert.strictEqual(statusRes.success, true)
     assert.strictEqual(listRes.success, true)
     assert.strictEqual(searchRes.success, true)
@@ -815,8 +815,8 @@ async function runActionsProvidersRoutesJourney(): Promise<void> {
       rawBody: "x".repeat(256 * 1024 + 1),
     })
     assert.strictEqual(localWebhookTooLarge.status, 413)
-    let legacyJson: unknown = null
-    const legacyMatched = await handleIMessageRoute(
+    let routeJson: unknown = null
+    const routeMatched = await handleIMessageRoute(
       { url: "/api/imessage/status" },
       {},
       "/api/imessage/status",
@@ -824,14 +824,14 @@ async function runActionsProvidersRoutesJourney(): Promise<void> {
       { runtime: harness.runtime },
       {
         json: (_res, payload) => {
-          legacyJson = payload
+          routeJson = payload
         },
         error: () => undefined,
         readJsonBody: async () => null,
       },
     )
-    assert.strictEqual(legacyMatched, true)
-    assert.isNotNull(legacyJson)
+    assert.strictEqual(routeMatched, true)
+    assert.isNotNull(routeJson)
     assert.strictEqual(parseIMessageContactId("/api/imessage/contacts/..%2Fetc").ok, false)
     assert.strictEqual(parseIMessageContactId("/api/imessage/contacts/person-1").ok, true)
 

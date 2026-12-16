@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //
-// eliza_voice_shim.cpp — C ABI implementation bridging eliza_voice.h to
+// eliza_voice_bridge.cpp — C ABI implementation bridging eliza_voice.h to
 // elizaOS/llama.cpp's kokoro_lib, paradee_lib, misaki_g2p (0 GPL), and
 // eliza_voice_classifiers (Silero VAD v5).
 //

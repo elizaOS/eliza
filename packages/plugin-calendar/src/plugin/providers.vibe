@@ -1,4 +1,4 @@
-// spec/calendar/actions.md, "An event is shown only from a listed calendar of the active account"; spec/calendar/actions.md, "A write goes to the active account's writable calendar, at once only for the resident calendar"; spec/calendar/seriesScope.md, "A write names its scope: this event, this and following, or all"; spec/calendar/seriesScope.md, "An occurrence becomes a standalone override or an exclusion under its series"; spec/calendar/residentStore.md, "Story: Keep the calendar events I saved before this version"; spec/calendar/residentStore.md, "The earlier events are imported once, exactly, and never over the series rows"; spec/calendar/actions.md, "Only an invitee answers an invitation, and an invitee's delete is a decline"; spec/calendar/actions.md, "Attendees hear of a change only when the owner asked and the calendar can tell them"; spec/calendar/actions.md, "A new event's guests and a change of guests are the ones the owner's words give"; spec/calendar/actions.md, "The managed Google calendar is read and changed as one of the active account's calendars"
+// spec/calendar/actions.md, "An event is shown only from a listed calendar of the active account"; spec/calendar/actions.md, "A write goes to the active account's writable calendar, at once only for the resident calendar"; spec/calendar/seriesScope.md, "A write names its scope: this event, this and following, or all"; spec/calendar/seriesScope.md, "An occurrence becomes a standalone override or an exclusion under its series"; spec/calendar/residentStore.md, "Story: Import saved flat resident calendar events"; spec/calendar/residentStore.md, "Saved flat events are imported once, exactly, and never over the series rows"; spec/calendar/actions.md, "Only an invitee answers an invitation, and an invitee's delete is a decline"; spec/calendar/actions.md, "Attendees hear of a change only when the owner asked and the calendar can tell them"; spec/calendar/actions.md, "A new event's guests and a change of guests are the ones the owner's words give"; spec/calendar/actions.md, "The managed Google calendar is read and changed as one of the active account's calendars"
 import { sha256Hex } from "@elizaos/core"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { type CalendarEvent, type CalendarEventFields, type CalendarProvider, type CalendarSourceKey, type CalendarSummary, CalendarWriteNotAccepted, CalendarWriteUnconfirmed, type CalendarAnswerScope, type CalendarInvitationResponse, expandDocumentCalendar, findRow, type InvalidSeriesTime, removeScoped, saveScopedEdit, ScopeMismatch, SeriesChanged, type CalendarRow, type CalendarRowFields, type CalendarWriteScope, CalendarRowRecord, EventRecord, recurrenceLines, rowRecurrence, type CalendarRecurrence } from "@elizaos/plugin-calendar-client"
@@ -91,16 +91,16 @@ type ResidentDocument = typeof ResidentDocument.Type
 const decodeDocument = Schema.decodeUnknownEffect(Schema.fromJsonString(ResidentDocument))
 const admitDocument = Schema.decodeUnknownOption(ResidentDocument)
 const emptyDocument: ResidentDocument = { revision: 0, rows: [], changedAt: {}, replays: {}, imported: null }
-const PriorDocument = Schema.Struct({
+const FlatResidentDocument = Schema.Struct({
   revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   events: Schema.Array(EventRecord),
   replays: Schema.Record(Schema.String, Schema.String),
 })
-const decodePrior = Schema.decodeUnknownOption(Schema.fromJsonString(PriorDocument))
+const decodeFlatResident = Schema.decodeUnknownOption(Schema.fromJsonString(FlatResidentDocument))
 
 export error ResidentNeedsReview { reason: string }
 
-function priorRow(event: CalendarEvent): CalendarRow | undefined {
+function flatRow(event: CalendarEvent): CalendarRow | undefined {
   const begin = Date.parse(event.startAt)
   const end = Date.parse(event.endAt)
   const revision = eventVersion(event)
@@ -109,17 +109,17 @@ function priorRow(event: CalendarEvent): CalendarRow | undefined {
     allDay: event.isAllDay, ...(event.timezone === null ? {} : { timeZone: event.timezone }) }
 }
 
-export function importPriorResident(raw: string): ResidentDocument | undefined {
-  const prior = decodePrior(raw)
-  if (Option.isNone(prior)) return undefined
-  const rows = prior.value.events.map(priorRow)
+export function importResidentDocument(raw: string): ResidentDocument | undefined {
+  const flat = decodeFlatResident(raw)
+  if (Option.isNone(flat)) return undefined
+  const rows = flat.value.events.map(flatRow)
   if (rows.some((row) => row === undefined) || new Set(rows.map((row) => row?.id)).size !== rows.length) return undefined
   const imported = admitDocument({
-    revision: residentImportedRevision(prior.value.revision),
+    revision: residentImportedRevision(flat.value.revision),
     rows,
-    changedAt: Object.fromEntries(prior.value.events.map((event) => [event.id, event.updatedAt])),
-    replays: prior.value.replays,
-    imported: { format: "resident-events-1", revision: prior.value.revision, sha256: sha256Hex(raw), events: rows.length },
+    changedAt: Object.fromEntries(flat.value.events.map((event) => [event.id, event.updatedAt])),
+    replays: flat.value.replays,
+    imported: { format: "resident-events-1", revision: flat.value.revision, sha256: sha256Hex(raw), events: rows.length },
   })
   return Option.isSome(imported) ? imported.value : undefined
 }
@@ -147,22 +147,22 @@ export effect function residentCalendar(): CalendarProviderPort!!KeyValueStore.K
   const serialize = (try Semaphore.make(1)).withPermits(1)
   const accountScope = (account: CalendarAccount) => `${encodeURIComponent(account.agentId)}.${encodeURIComponent(account.accountId)}`
   const documentKey = (account: CalendarAccount) => `calendar.resident.rows.${accountScope(account)}`
-  const priorKey = (account: CalendarAccount) => `calendar.resident.${accountScope(account)}`
+  const flatKey = (account: CalendarAccount) => `calendar.resident.${accountScope(account)}`
   const refused = (code: string, message: string) => new CalendarWriteNotAccepted({ failure: { code, message, retryable: false } })
 
   effect function load(account: CalendarAccount) {
     const saved = try mapError(store.get(documentKey(account)), () => new ResidentNeedsReview({ reason: "The resident calendar could not be read" }))
-    const prior = saved === undefined ? (store.get(priorKey(account)) catch () => null) : undefined
-    const imported = typeof prior === "string" ? importPriorResident(prior) : undefined
+    const flat = saved === undefined ? (store.get(flatKey(account)) catch () => null) : undefined
+    const imported = typeof flat === "string" ? importResidentDocument(flat) : undefined
     const step = residentImport(saved === undefined ? "NothingSaved" : "SavedRows",
-      prior === undefined ? "PriorAbsent" : prior === null ? "PriorUnreadable" : imported === undefined ? "PriorInvalid" : "PriorValid")
+      flat === undefined ? "SourceAbsent" : flat === null ? "SourceUnreadable" : imported === undefined ? "SourceInvalid" : "SourceValid")
     switch (step) {
       case "KeepRows": return try mapError(decodeDocument(saved ?? ""), () => new ResidentNeedsReview({ reason: "The resident calendar's saved rows are not valid" }))
       case "StartEmpty": return emptyDocument
-      case "ImportNeedsReview": throw new ResidentNeedsReview({ reason: "The resident calendar's earlier events could not be read or kept exactly" })
-      case "ImportPrior": {
+      case "ImportNeedsReview": throw new ResidentNeedsReview({ reason: "The resident calendar's flat events could not be read or kept exactly" })
+      case "ImportSource": {
         const rows = imported ?? emptyDocument
-        try mapError(store.set(documentKey(account), JSON.stringify(rows)), () => new ResidentNeedsReview({ reason: "The resident calendar's earlier events could not be saved as series rows" }))
+        try mapError(store.set(documentKey(account), JSON.stringify(rows)), () => new ResidentNeedsReview({ reason: "The resident calendar's flat events could not be saved as series rows" }))
         return rows
       }
     }

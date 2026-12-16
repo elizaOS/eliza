@@ -100,7 +100,7 @@ export effect function assertMemoriesInProject<T extends WorldScopedMemory>(memo
 
 module edge {
   import { ElizaError } from "../errors.vibe"
-  import { asLegacy, runDetachedSync } from "../edge.vibe"
+  import { toError, runDetachedSync } from "../edge.vibe"
   import {
     assertMemoriesInProject,
     type ProjectScopeOptions,
@@ -112,17 +112,17 @@ module edge {
 
   /** @throws {ElizaError} */
   export function scopeMemoryFilterToProjectOrThrow<T extends WorldScopedFilter>(filter: T, opts: ProjectScopeOptions): T {
-    return runDetachedSync(asLegacy(TypeError, scopeMemoryFilterToProject(filter, opts), ElizaError))
+    return runDetachedSync(toError(TypeError, scopeMemoryFilterToProject(filter, opts), ElizaError))
   }
 
   /** @throws {ElizaError} */
   export function scopeMemoryToProjectOrThrow<T extends WorldScopedMemory>(memory: T, opts: ProjectScopeOptions): T {
-    return runDetachedSync(asLegacy(TypeError, scopeMemoryToProject(memory, opts), ElizaError))
+    return runDetachedSync(toError(TypeError, scopeMemoryToProject(memory, opts), ElizaError))
   }
 
   /** @throws {ElizaError} */
   export function assertMemoriesInProjectOrThrow<T extends WorldScopedMemory>(memories: readonly T[], opts: ProjectScopeOptions): readonly T[] {
-    return runDetachedSync(asLegacy(TypeError, assertMemoriesInProject(memories, opts), ElizaError))
+    return runDetachedSync(toError(TypeError, assertMemoriesInProject(memories, opts), ElizaError))
   }
 }
 import { assertMemoriesInProjectOrThrow, scopeMemoryFilterToProjectOrThrow, scopeMemoryToProjectOrThrow } from edge

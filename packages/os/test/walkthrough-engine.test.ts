@@ -160,7 +160,7 @@ const fixtures: Record<string, string> = {
       <label id="upload-trigger" for="hidden-file" style="display:inline-block;padding:4px 8px;border:1px solid #333">Upload insurance card</label>
       <input id="hidden-file" type="file" accept=".pdf,image/*" style="display:none">
       <input id="visible-file" type="file" accept=".pdf" aria-label="Attach lab report">
-      <table id="legacy-form">
+      <table id="table-form">
         <tbody>
           <tr><td>Payee Name:</td><td><input id="payee-name" name="payee.name" type="text"></td></tr>
           <tr><td>Demo Only:</td><td><input id="readonly-demo" type="text" readonly value="ReadonlyUser" placeholder="Username"></td></tr>

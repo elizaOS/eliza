@@ -292,7 +292,7 @@ function parseApprovalPreset(raw: string | undefined): ApprovalPreset {
   return "standard"
 }
 
-export function looksLikePersonalLifeOpsTask(text: string): boolean {
+export function looksLikePersonalAssistantTask(text: string): boolean {
   const lower = text.trim().toLowerCase()
   if (!lower) return false
   const taskType = detectTaskType(lower)
@@ -390,7 +390,7 @@ async function handleCreate(
   const agentsRaw = strParam(bag, "agents")
   const rawTask = strParam(bag, "task") ?? strParam(bag, "title") ?? agentsRaw
   if (!rawTask) return failResult("create", "EMPTY_TASK_PROMPT", "Task description is required.")
-  if (looksLikePersonalLifeOpsTask(rawTask)) return failResult("create", "NOT_CODING_TASK", "Use a reminder, note or personal task action for this request.")
+  if (looksLikePersonalAssistantTask(rawTask)) return failResult("create", "NOT_CODING_TASK", "Use a reminder, note or personal task action for this request.")
   const parts = agentsRaw ? agentsRaw.split("|").map((part) => part.trim()) : [rawTask]
   if (parts.length > 8 || parts.some((part) => !part)) {
     return failResult("create", "LANE_PLAN_INVALID", "Provide one to eight nonempty lane tasks.")
@@ -1433,7 +1433,7 @@ export const tasksAction: Action = {
       return op === "history" && getTaskService(runtime) !== undefined
     }
     const text = typeof message.content?.text === "string" ? message.content.text : ""
-    if (op === "create" && looksLikePersonalLifeOpsTask(strParam(bag, "task") ?? text)) {
+    if (op === "create" && looksLikePersonalAssistantTask(strParam(bag, "task") ?? text)) {
       return false
     }
     return true

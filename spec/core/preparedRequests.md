@@ -147,7 +147,7 @@ cache fallback, uses the same context and prefill vector. The guard separately
 checks the serialized projection before dispatch. The adapter must establish
 that the counted vector is the one submitted to native prefill. Device
 conformance must exercise tokenization and prefill on the loaded model and
-native library. [Pinned AOSP source](https://github.com/elizaOS/eliza/blob/72fed7e4069ecd35d61d886ab6eec5c02c137517/plugins/plugin-native-inference/src/aosp-local-inference-bootstrap.ts#L3075-L3176)
+native library.
 
 ```quint
 pure val preparationValues = Set(
@@ -249,7 +249,6 @@ when the caller leaves the output cap omitted. The decoder can still use its
 calculated remaining context. The preliminary AOSP budget calculation can
 accept an exact fit. The prepared guard rejects that case under its strict
 threshold when the supplied context and reserve equal the calculation inputs.
-[Pinned AOSP budget calculation](https://github.com/elizaOS/eliza/blob/72fed7e4069ecd35d61d886ab6eec5c02c137517/plugins/plugin-native-inference/src/aosp-local-inference-bootstrap.ts#L552-L596)
 
 The adapter identifies missing, invalid and positive finite numeric inputs.
 A positive fraction is floored for the reported budget, including fractions

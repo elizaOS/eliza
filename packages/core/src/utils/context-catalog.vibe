@@ -2,7 +2,7 @@
 import { FIRST_PARTY_CONTEXT_IDS } from "../runtime/context-normalization.vibe"
 import type { Action, AgentContext, Provider } from "../types/components.vibe"
 
-const LEGACY_ACTION_CONTEXT_FALLBACK: Record<string, AgentContext[]> = {
+const DEFAULT_ACTION_CONTEXT_FALLBACK: Record<string, AgentContext[]> = {
   NONE: ["general"],
   IGNORE: ["general"],
   CONTINUE: ["general"],
@@ -228,7 +228,7 @@ export function resolveActionContexts(action: Action): AgentContext[] {
   }
 
   return (
-    LEGACY_ACTION_CONTEXT_FALLBACK[action.name.toUpperCase()] ?? ["general"]
+    DEFAULT_ACTION_CONTEXT_FALLBACK[action.name.toUpperCase()] ?? ["general"]
   )
 }
 

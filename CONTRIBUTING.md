@@ -415,7 +415,7 @@ other spec cache entries. The check computes its own keys and recomputes a
 missing or unreadable result.
 
 Turborepo caches `gen`, `build`, `typecheck`, tests, selftest and lint according
-to `turbo.json`. When a legacy generation config excludes proof paths, the
+to `turbo.json`. When a generation config excludes proof paths, the
 task entry point includes the spec ownership layout and any Markdown under
 those proof-named directories in the generation key. Dependent task keys
 follow these changes. The task entry point fingerprints Node, VibeLang, Dafny, Z3

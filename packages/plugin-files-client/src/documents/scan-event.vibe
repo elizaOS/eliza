@@ -42,7 +42,7 @@ module edge {
   const zoneAreas = "Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc|US|Canada"
   const abbreviation = /\b(?:[ECMP](?:[DS])?T|AK[DS]T|HST|CET|CEST|BST|IST|JST|KST|MSK)\b/i
   const ianaPattern = new RegExp(`\\b(?:${zoneAreas})\\/[A-Za-z_]+(?:\\/[A-Za-z_]+)?`, "g")
-  const legacyZoned = new RegExp(`\\b(?:UTC|GMT|[ECMP](?:[DS])?T|AK[DS]T|HST|CET|CEST|BST|IST|JST|KST|MSK|(?:${zoneAreas})\\/[A-Za-z_/-]+)\\b|\\btime\\s*zone\\s*:`, "i")
+  const untaggedZoned = new RegExp(`\\b(?:UTC|GMT|[ECMP](?:[DS])?T|AK[DS]T|HST|CET|CEST|BST|IST|JST|KST|MSK|(?:${zoneAreas})\\/[A-Za-z_/-]+)\\b|\\btime\\s*zone\\s*:`, "i")
   const isoZoned = /\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})\b/i
   const trailingZone = new RegExp(`\\s*(\\(?\\s*(?:Z|(?:UTC|GMT)(?:\\s*[+-]\\s*\\d{1,2}(?::?\\d{2})?)?|[+-]\\d{2}:?\\d{2}|(?:${zoneAreas})\\/[A-Za-z_]+(?:\\/[A-Za-z_]+)?)\\s*\\)?)$`, "i")
   const monthPattern = "(" + months.map((month) => month === "september" ? "sep(?:t(?:ember)?)?" : `${month.slice(0, 3)}(?:${month.slice(3)})?`).join("|") + ")\\.?"
@@ -184,7 +184,7 @@ module edge {
       const abbreviations = line.replace(/\b(?:UTC|GMT)\b/gi, "").match(new RegExp(abbreviation.source, "gi"))
       if (abbreviations !== null) ambiguous.push(...abbreviations)
     }
-    if (explicit.length === 0 && ambiguous.length === 0 && legacyZoned.test(text)) ambiguous.push("time zone")
+    if (explicit.length === 0 && ambiguous.length === 0 && untaggedZoned.test(text)) ambiguous.push("time zone")
     return { explicit, ambiguous }
   }
 
@@ -290,7 +290,7 @@ module edge {
     const explicit = [...new Map(zones.explicit.map((zone) => [zone.iana ?? `offset:${zone.offset}`, zone])).values()]
     const zoneOne = explicit[0]
     const zone: ZoneFacts = context === undefined
-      ? (legacyZoned.test(text) || isoZoned.test(text) ? "ZoneAmbiguous" : "NoZonePrinted")
+      ? (untaggedZoned.test(text) || isoZoned.test(text) ? "ZoneAmbiguous" : "NoZonePrinted")
       : zones.ambiguous.length > 0 ? "ZoneAmbiguous" : explicit.length > 1 ? "ZonesConflict" : zoneOne !== undefined ? "OneZonePrinted" : "NoZonePrinted"
     const instant = zone === "OneZonePrinted" && zoneOne !== undefined && dateClear ? sourceInstant(dates[0]?.value ?? "", printed, zoneOne) : undefined
     let date = dateClear ? dates.find(({ value }) => value !== undefined)?.value ?? "" : ""

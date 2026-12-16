@@ -114,7 +114,7 @@ it.effect("Generate my app's Android host from data: a complete schema-2 profile
   try Effect.try(() => assert.deepStrictEqual(clock.osModules.slice(-2).map((entry) => [entry.module, entry.project, entry.directory]), [["clock", "eliza-clock", `${OS}/android/clock`], ["secure-store", "eliza-secure-store", `${OS}/android/secure-store`]], "the clock rings over the secure store's frame"))
 })
 
-it.effect("Each broken rule refuses the profile by name (spec/os/build/androidHost.md, \"A profile is admitted only when every rule holds, and a refusal names the first one broken\"; spec/os/build/androidHost.md, \"Version override and release signing each name all of their distinct environment variables or none\"; spec/os/build/androidHost.md, \"A schema-1 field without a successor is refused when it is set, and an upstream source becomes the os module its path lies in\")", () => effect {
+it.effect("Each broken rule refuses the profile by name (spec/os/build/androidHost.md, \"A profile is admitted only when every rule holds, and a refusal names the first one broken\"; spec/os/build/androidHost.md, \"Version override and release signing each name all of their distinct environment variables or none\"; spec/os/build/androidHost.md, \"A removed schema-1 field is refused when it is set, and an upstream source becomes the os module its path lies in\")", () => effect {
   const cases: Record<HostRefusal, { readonly profile: Readonly<Record<string, unknown>>; readonly setting?: Partial<HostSetting> }> = {
     ProfileMalformed: { profile: { ...PROFILE, embeddedAgent: AGENT } },
     FieldDropped: { profile: { ...PROFILE, schema: 1, agent: undefined, agentService: undefined, osModules: undefined, modules: [], generationInputs: [consumer("app.json")] } },
@@ -189,7 +189,7 @@ const shape = (profile: AndroidHostProfile) => ({
   admission: profile.admission.map((step) => `${step.task}: ${step.argv.join(" ")}`),
 })
 
-it.effect("Keep my schema-1 profile readable through one fixed map: profiles shaped like each consumer's map onto schema 2 (spec/os/build/androidHost.md, \"Story: Keep my schema-1 profile readable through one fixed map\"; spec/os/build/androidHost.md, \"A schema-1 field without a successor is refused when it is set, and an upstream source becomes the os module its path lies in\")", () => effect {
+it.effect("Keep my schema-1 profile readable through one fixed map: profiles shaped like each consumer's map onto schema 2 (spec/os/build/androidHost.md, \"Story: Keep my schema-1 profile readable through one fixed map\"; spec/os/build/androidHost.md, \"A removed schema-1 field is refused when it is set, and an upstream source becomes the os module its path lies in\")", () => effect {
   const embedded = try admitHostProfile({
     ...SCHEMA_ONE,
     embeddedAgent: AGENT,

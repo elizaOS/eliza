@@ -1,6 +1,6 @@
 # Runtime capability strategy selection
 
-The source is `packages/core/src/services/runtime-capability-service.ts:70-177` at `72fed7e4069ecd35d61d886ab6eec5c02c137517`. Strategies and fallback are runtime-replaceable references. The service owns no strategy teardown: stopping it neither stops strategies nor alters the table, so stop is not an event here. A strategy says which implementation backs a capability on this device; [capability routing](./capabilityRouting.md) then decides whether a request runs on the local runner those strategies serve or on a remote runner.
+The source is `packages/core/src/services/runtime-capability-service.vibe`. Strategies and fallback are runtime-replaceable references. The service owns no strategy teardown: stopping it neither stops strategies nor alters the table, so stop is not an event here. A strategy says which implementation backs a capability on this device; [capability routing](./capabilityRouting.md) then decides whether a request runs on the local runner those strategies serve or on a remote runner.
 
 ## Story: Select the first available implementation of each capability
 

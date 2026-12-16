@@ -2,7 +2,7 @@
 
 ## Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows
 
-> As the owner, importing a completed Zoom cloud meeting enforces strict per-file and total byte limits and validates the canonical artifact before writing any bytes to the media store; retrieving a transcript always returns a bounded segment/character window rather than dumping unbounded text into context.
+> As the owner, importing a completed Zoom cloud meeting enforces strict per-file and total byte limits and validates the artifact before writing any bytes to the media store; retrieving a transcript always returns a bounded segment/character window rather than dumping unbounded text into context.
 
 ### Transcript retrieval windows stay strictly bounded in segment count and character budget
 

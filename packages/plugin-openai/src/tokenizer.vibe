@@ -73,7 +73,7 @@ const VALID_ENCODINGS: ReadonlySet<string> = new Set([
   "p50k_edit",
 ])
 
-function isModernO200kModel(modelName: string): boolean {
+function isO200kModel(modelName: string): boolean {
   const normalized = modelName.trim().toLowerCase()
   return (
     normalized.includes("4o")
@@ -84,7 +84,7 @@ function isModernO200kModel(modelName: string): boolean {
 }
 
 export function resolveTokenizerEncodingName(modelName: string): SupportedTiktokenEncoding {
-  const fallback = openAiFallbackEncoding(isModernO200kModel(modelName))
+  const fallback = openAiFallbackEncoding(isO200kModel(modelName))
   const resolved = openAiTokenizerKey(lookupModelEncoding(modelName), fallback)
   return VALID_ENCODINGS.has(resolved) ? (resolved as SupportedTiktokenEncoding) : "cl100k_base"
 }

@@ -66,7 +66,7 @@ class AppBlockerForegroundService : Service() {
                 cancelScheduledStop()
                 stopPolling()
                 hideBlockingOverlay()
-                stopForegroundCompat()
+                stopForegroundService()
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -97,7 +97,7 @@ class AppBlockerForegroundService : Service() {
                     AppBlockerStateStore.clear(this)
                     stopPolling()
                     hideBlockingOverlay()
-                    stopForegroundCompat()
+                    stopForegroundService()
                     stopSelf()
                 }
                 scheduledStop = stop
@@ -142,7 +142,7 @@ class AppBlockerForegroundService : Service() {
         if (saved == null || saved.packageNames.isEmpty()) {
             hideBlockingOverlay()
             stopPolling()
-            stopForegroundCompat()
+            stopForegroundService()
             stopSelf()
             return
         }
@@ -350,7 +350,7 @@ class AppBlockerForegroundService : Service() {
             .build()
     }
 
-    private fun stopForegroundCompat() {
+    private fun stopForegroundService() {
         if (Build.VERSION.SDK_INT >= 24) {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } else {

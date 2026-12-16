@@ -10,35 +10,35 @@ export interface KeptClock {
   readonly world: WorldClock
 }
 
-export error ClockEarlierUnreadable { reason: string }
+export error ClockImportUnreadable { reason: string }
 
 export const emptyClock: KeptClock = { alarms: noAlarms, timers: noTimers, world: noCities }
 
 const Count = Schema.Number.check(Schema.isFinite())
 const Instant = Schema.optionalKey(Schema.NullOr(Count))
-const EarlierAlarm = Schema.Struct({
+const ImportedAlarm = Schema.Struct({
   hour: Count, minute: Count, daysMask: Schema.optionalKey(Count), label: Schema.optionalKey(Schema.String), sound: Schema.optionalKey(Schema.String),
   vibrate: Schema.optionalKey(Schema.Boolean), enabled: Schema.optionalKey(Schema.Boolean), snoozeMinutes: Schema.optionalKey(Count),
   phase: Schema.optionalKey(Schema.String), fireAtMs: Instant, snoozeUntilMs: Instant, missed: Schema.optionalKey(Schema.Boolean), revision: Schema.optionalKey(Count),
 })
-const EarlierTimer = Schema.Struct({
+const ImportedTimer = Schema.Struct({
   durationMs: Count, remainingMs: Schema.optionalKey(Count), label: Schema.optionalKey(Schema.String), status: Schema.optionalKey(Schema.String),
   startedAtMs: Instant, endAtMs: Instant, ringStartedAtMs: Instant, revision: Schema.optionalKey(Count),
 })
-schema EarlierCity {
+schema ImportedCity {
   readonly city: string
   readonly timeZone: string
 }
-const EarlierClock = Schema.Struct({
+const ImportedClock = Schema.Struct({
   alarms: Schema.optionalKey(Schema.Array(Schema.Unknown)), timers: Schema.optionalKey(Schema.Array(Schema.Unknown)), world: Schema.optionalKey(Schema.Array(Schema.Unknown)),
 })
-const readAlarm = Schema.decodeUnknownOption(EarlierAlarm)
-const readTimer = Schema.decodeUnknownOption(EarlierTimer)
-const readCity = Schema.decodeUnknownOption(EarlierCity)
-const readClock = Schema.decodeUnknownOption(EarlierClock)
+const readAlarm = Schema.decodeUnknownOption(ImportedAlarm)
+const readTimer = Schema.decodeUnknownOption(ImportedTimer)
+const readCity = Schema.decodeUnknownOption(ImportedCity)
+const readClock = Schema.decodeUnknownOption(ImportedClock)
 
-type EarlierAlarm = typeof EarlierAlarm.Type
-type EarlierTimer = typeof EarlierTimer.Type
+type ImportedAlarm = typeof ImportedAlarm.Type
+type ImportedTimer = typeof ImportedTimer.Type
 
 const whole = (value: number | null | undefined, low: number, high: number, fallback: number) =>
   value === undefined || value === null ? fallback : Math.max(low, Math.min(high, Math.trunc(value)))
@@ -50,7 +50,7 @@ function present<A>(rows: readonly unknown[] | undefined, read: (row: unknown) =
   return (rows ?? []).flatMap((row) => Option.toArray(read(row)))
 }
 
-function adoptAlarm(row: EarlierAlarm, id: number, at: Moment): Alarm {
+function importAlarm(row: ImportedAlarm, id: number, at: Moment): Alarm {
   const enabled = row.enabled ?? true
   const hour = whole(row.hour, 0, 23, 0)
   const minute = whole(row.minute, 0, 59, 0)
@@ -67,7 +67,7 @@ function adoptAlarm(row: EarlierAlarm, id: number, at: Moment): Alarm {
   }
 }
 
-function adoptTimer(row: EarlierTimer, id: number, at: Moment): Timer {
+function importTimer(row: ImportedTimer, id: number, at: Moment): Timer {
   const durationMs = whole(row.durationMs, 1000, maxDurationMs, 60_000)
   const remainingMs = whole(row.remainingMs, 0, maxDurationMs, durationMs)
   const startedAt = whole(row.startedAtMs, 0, Number.MAX_SAFE_INTEGER, 0)
@@ -83,13 +83,13 @@ function adoptTimer(row: EarlierTimer, id: number, at: Moment): Timer {
   }
 }
 
-export effect function adoptEarlierClock(text: string, at: Moment) {
+export effect function importClockSnapshot(text: string, at: Moment) {
   const parsed = Effect.try((): unknown => JSON.parse(text)) catch () => undefined
-  const earlier = Option.getOrUndefined(readClock(parsed))
-  if (earlier === undefined) throw new ClockEarlierUnreadable({ reason: "The earlier Clock snapshot is not a Clock records snapshot." })
-  const alarms = present(earlier.alarms, readAlarm).slice(0, maxAlarms).map((row, index) => adoptAlarm(row, index + 1, at))
-  const timers = present(earlier.timers, readTimer).slice(0, maxTimers).map((row, index) => adoptTimer(row, index + 1, at))
-  const cities = [...new Set(present(earlier.world, readCity).flatMap((row) => cityForZone(row.timeZone, row.city)?.id ?? []))].slice(0, maxCities)
+  const snapshot = Option.getOrUndefined(readClock(parsed))
+  if (snapshot === undefined) throw new ClockImportUnreadable({ reason: "The Clock snapshot is not a valid Clock records snapshot." })
+  const alarms = present(snapshot.alarms, readAlarm).slice(0, maxAlarms).map((row, index) => importAlarm(row, index + 1, at))
+  const timers = present(snapshot.timers, readTimer).slice(0, maxTimers).map((row, index) => importTimer(row, index + 1, at))
+  const cities = [...new Set(present(snapshot.world, readCity).flatMap((row) => cityForZone(row.timeZone, row.city)?.id ?? []))].slice(0, maxCities)
   return {
     alarms: decodeAlarms({ ...noAlarms, issued: alarms.length, items: alarms }) catch () => noAlarms,
     timers: decodeTimers({ issued: timers.length, items: timers }) catch () => noTimers,

@@ -1,4 +1,4 @@
-// spec/notes/draftRecovery.md, "Story: Keep the unsaved text from my previous notes"; spec/notes/listFilter.md, "Story: Let the agent narrow my Notes list only after I review it"; spec/notes/client.md, "Story: Read and save a note under the current connection"; spec/notes/audioCustody.md, "Story: Retain a finished recording for the same note and recover interrupted metadata"; spec/notes/audioCustody.md, "Story: Change only the exact reviewed recording and retain its operation receipt"; spec/notes/audioCustody.md, "Story: Transcribe only a bounded window of the recording I selected"; spec/notes/audioCustody.md, "Story: Keep a stopped recording until it is claimed for its note"
+// spec/notes/draftRecovery.md, "Story: Keep the unsaved text from my saved notes"; spec/notes/listFilter.md, "Story: Let the agent narrow my Notes list only after I review it"; spec/notes/client.md, "Story: Read and save a note under the current connection"; spec/notes/audioCustody.md, "Story: Retain a finished recording for the same note and recover interrupted metadata"; spec/notes/audioCustody.md, "Story: Change only the exact reviewed recording and retain its operation receipt"; spec/notes/audioCustody.md, "Story: Transcribe only a bounded window of the recording I selected"; spec/notes/audioCustody.md, "Story: Keep a stopped recording until it is claimed for its note"
 import { assert, it } from "@effect/vitest"
 import {
   NOTES_LIST_FILTER_CAPABILITY,
@@ -12,7 +12,7 @@ import {
   notesAudioCustodySession,
   notesListFilterSession,
   notesViewController,
-  openPreviousNotes,
+  openSavedNotes,
   planAudioRetention,
   resetFixtureDraft,
   retainFailedSaveDraft,
@@ -35,11 +35,11 @@ const sampleNote = (id: string, title: string, body: string): StickyNote => ({
   updatedAt: "2026-12-01T00:00:00.000Z",
 })
 
-it.effect('Draft recovery opens previous notes safely, merges failed saves across CAS retries, and gates fixture resets (spec/notes/draftRecovery.md, "Story: Keep the unsaved text from my previous notes")', () => effect {
-  const retired = openPreviousNotes({ ownerCurrent: false, collection: "SavedPreviousNotes", draftSlot: "DraftReadable" })
-  const draftOnly = openPreviousNotes({ ownerCurrent: true, collection: "NoPreviousNotes", draftSlot: "DraftReadable" })
-  const readOnly = openPreviousNotes({ ownerCurrent: true, collection: "SavedPreviousNotes", draftSlot: "DraftInvalid" })
-  const withDraft = openPreviousNotes({ ownerCurrent: true, collection: "SavedPreviousNotes", draftSlot: "DraftReadable" })
+it.effect('Draft recovery opens saved notes safely, merges failed saves across CAS retries, and gates fixture resets (spec/notes/draftRecovery.md, "Story: Keep the unsaved text from my saved notes")', () => effect {
+  const retired = openSavedNotes({ ownerCurrent: false, collection: "SavedNotesPresent", draftSlot: "DraftReadable" })
+  const draftOnly = openSavedNotes({ ownerCurrent: true, collection: "NoSavedNotes", draftSlot: "DraftReadable" })
+  const readOnly = openSavedNotes({ ownerCurrent: true, collection: "SavedNotesPresent", draftSlot: "DraftInvalid" })
+  const withDraft = openSavedNotes({ ownerCurrent: true, collection: "SavedNotesPresent", draftSlot: "DraftReadable" })
 
   let slotRaw: string | null = '{"n1":"older"}'
   let slotChanges: DraftChangeMap = { n1: { tag: "AddedDraftNote", authored: "older" }, n2: { tag: "AddedDraftNote", authored: "untouched" } }
@@ -63,7 +63,7 @@ it.effect('Draft recovery opens previous notes safely, merges failed saves acros
   const reverted = try retainFailedSaveDraft(casSlot, {
     editorChanges: { n3: { tag: "AddedDraftNote", authored: "fresh" } },
     lastStoredRaw: slotRaw,
-    earlierSessionChanges: { n2: { tag: "AddedDraftNote", authored: "earlier" } },
+    sessionChanges: { n2: { tag: "AddedDraftNote", authored: "session" } },
     encode: (changes) => JSON.stringify(changes),
   })
 
@@ -104,8 +104,8 @@ it.effect('Draft recovery opens previous notes safely, merges failed saves acros
     }
     assert.strictEqual(reverted.status, "saved")
     if (reverted.status === "saved") {
-      assert.strictEqual(reverted.choice, "EarlierSessionDraft")
-      assert.deepStrictEqual(reverted.changes.n2, { tag: "AddedDraftNote", authored: "earlier" })
+      assert.strictEqual(reverted.choice, "SessionDraft")
+      assert.deepStrictEqual(reverted.changes.n2, { tag: "AddedDraftNote", authored: "session" })
       assert.deepStrictEqual(reverted.changes.n3, { tag: "AddedDraftNote", authored: "fresh" })
     }
     assert.strictEqual(blocked.status, "blocked")
@@ -119,22 +119,22 @@ it.effect('Draft recovery opens previous notes safely, merges failed saves acros
   })
 })
 
-it.effect('Notes list filter machine admits valid canonical-list proposals and refuses scope changes before apply (spec/notes/listFilter.md, "Story: Let the agent narrow my Notes list only after I review it")', () => effect {
-  const canonical = { view: "notes", sensitive: false, selectedObject: { kind: "canonical-note-source", id: "notes", revision: "4" } }
+it.effect('Notes list filter machine admits valid list proposals and refuses scope changes before apply (spec/notes/listFilter.md, "Story: Let the agent narrow my Notes list only after I review it")', () => effect {
+  const notesList = { view: "notes", sensitive: false, selectedObject: { kind: "saved-note-source", id: "notes", revision: "4" } }
   const good = try notesListFilterSession()
-  const proposed = try good.propose({ type: "notes_list_filter", text: "groceries", kind: "list" }, canonical, [NOTES_LIST_FILTER_CAPABILITY])
+  const proposed = try good.propose({ type: "notes_list_filter", text: "groceries", kind: "list" }, notesList, [NOTES_LIST_FILTER_CAPABILITY])
   const reviewed = try good.review()
   const applied = try good.apply()
 
   const moved = try notesListFilterSession()
-  try moved.propose({ type: "notes_list_filter", text: "trips" }, canonical, [NOTES_LIST_FILTER_CAPABILITY])
+  try moved.propose({ type: "notes_list_filter", text: "trips" }, notesList, [NOTES_LIST_FILTER_CAPABILITY])
   try moved.review()
   try moved.moveScope("EditorOrTrash")
-  try moved.moveScope("CanonicalList")
+  try moved.moveScope("NotesList")
   const staleApplied = try moved.apply()
 
   const rejected = try notesListFilterSession()
-  const invalidProposed = try rejected.propose({ type: "notes_list_filter", folder: "Work" }, canonical, [NOTES_LIST_FILTER_CAPABILITY])
+  const invalidProposed = try rejected.propose({ type: "notes_list_filter", folder: "Work" }, notesList, [NOTES_LIST_FILTER_CAPABILITY])
 
   try Effect.try(() => {
     assert.isTrue(proposed?.proposalAdmitted)
@@ -147,7 +147,7 @@ it.effect('Notes list filter machine admits valid canonical-list proposals and r
   })
 })
 
-it.effect('Notes client controller tracks owner binding, reads, drafts, and canonical receipt targets on gen/notes__client (spec/notes/client.md, "Story: Read and save a note under the current connection")', () => effect {
+it.effect('Notes client controller tracks owner binding, reads, drafts, and receipt targets on gen/notes__client (spec/notes/client.md, "Story: Read and save a note under the current connection")', () => effect {
   const note1 = sampleNote("note-1", "Shopping", "milk")
   const initialSnap: NotesSnapshot = { notes: [note1], revision: 1, deleteAtRevision: true, trash: [] }
   const updatedNote = sampleNote("note-1", "Shopping", "oat milk")

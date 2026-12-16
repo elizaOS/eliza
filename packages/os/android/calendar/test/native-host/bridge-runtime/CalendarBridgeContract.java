@@ -67,13 +67,13 @@ public final class CalendarBridgeContract {
   PluginCall timed=call(new JSObject().put("title","Timed event").put("begin",1000L).put("end",2000L).put("calendarId","1").put("creationId",timedId));plugin.save(timed);status(timed,"unknown");int writes=host.provider.inserts;
   beforeCross=snapshot(host);
   PluginCall crossOptions=call(new JSObject().put("event",event).put("calendarId","1").put("creationId",timedId).put("separateCreation",true));dispatch(plugin,"saveOptions",crossOptions);require(crossOptions.error!=null&&host.provider.inserts==writes,"A timed identity was reused for an option creation");require(beforeCross.equals(snapshot(host)),"Refused option collision rewrote a journal");
-  // Seed a legacy collision through the old journal helpers. The new bridge must not choose one.
+  // Seed a cross-journal collision through the separate journal helpers. The bridge must not choose one.
   java.lang.reflect.Field configuration=CalendarPlugin.class.getDeclaredField("configuration");configuration.setAccessible(true);CalendarConfiguration config=(CalendarConfiguration)configuration.get(plugin);
-  String legacyId="afc732b3-416e-4dd3-98ce-0bd854106c48";ContentValues legacy=ai.eliza.plugins.calendar.write.CalendarEventOptions.parse(event).values(1L);host.provider.readback=true;
-  new CalendarCreationStore(config).create(host,legacyId,legacy,true);new ai.eliza.plugins.calendar.write.CalendarOptionCreationStore(config).create(host,legacyId,legacy,true);
-  Map<String,Map<String,String>> legacyBefore=snapshot(host);
-  PluginCall legacyAck=call(new JSObject().put("creationId",legacyId));plugin.acknowledgeCreation(legacyAck);require(legacyAck.error!=null,"Legacy cross-journal collision was silently acknowledged");require(legacyBefore.equals(snapshot(host)),"Legacy collision acknowledgement changed receipt bytes");
-  PluginCall legacyPending=call(new JSObject());plugin.pendingCreations(legacyPending);int duplicates=0;org.json.JSONArray receipts=legacyPending.result.getJSONArray("creations");for(int i=0;i<receipts.length();i++)if(legacyId.equals(receipts.getJSONObject(i).getString("creationId")))duplicates++;require(duplicates==2,"A colliding legacy receipt was erased");
+  String collisionId="afc732b3-416e-4dd3-98ce-0bd854106c48";ContentValues collisionValues=ai.eliza.plugins.calendar.write.CalendarEventOptions.parse(event).values(1L);host.provider.readback=true;
+  new CalendarCreationStore(config).create(host,collisionId,collisionValues,true);new ai.eliza.plugins.calendar.write.CalendarOptionCreationStore(config).create(host,collisionId,collisionValues,true);
+  Map<String,Map<String,String>> collisionBefore=snapshot(host);
+  PluginCall collisionAck=call(new JSObject().put("creationId",collisionId));plugin.acknowledgeCreation(collisionAck);require(collisionAck.error!=null,"Cross-journal collision was silently acknowledged");require(collisionBefore.equals(snapshot(host)),"Collision acknowledgement changed receipt bytes");
+  PluginCall collisionPending=call(new JSObject());plugin.pendingCreations(collisionPending);int duplicates=0;org.json.JSONArray receipts=collisionPending.result.getJSONArray("creations");for(int i=0;i<receipts.length();i++)if(collisionId.equals(receipts.getJSONObject(i).getString("creationId")))duplicates++;require(duplicates==2,"A colliding receipt was erased");
   for(boolean optionWrite:new boolean[]{true,false}){
    String other=optionWrite?journal:journal+"-options",prior=host.stores.get(other).values.get("operations");host.stores.get(other).values.put("operations","{unreadable");
    Map<String,Map<String,String>> damaged=snapshot(host);int effects=host.provider.inserts;String fresh=optionWrite?"afc732b3-416e-4dd3-98ce-0bd854106c49":"afc732b3-416e-4dd3-98ce-0bd854106c50";

@@ -5,12 +5,7 @@ with one environment of the deployment: its client id, its exact return URLs,
 its Android package and signing certificates, and the lifetime of the device
 keys it receives. Every native entry point reads the same registration, the
 config read describes it to the app, and `/.well-known/assetlinks.json`
-publishes its Android association. Sources are develop
-`packages/cloud/shared/src/lib/services/mobile-client-registry.ts`,
-`mobile-app-auth.ts` (`admitMobileAppAuthRegistration`,
-`validateMobileAppAuthClientBinding`), `lib/auth/android-asset-links.ts`,
-`api/v1/app-auth/mobile/config/route.ts` and the Quint model
-`quint/MobileAppClientRegistration.qnt`; downstream readers are the products'
+publishes its Android association. Downstream readers are the products'
 registration, asset-link and readiness scripts and their sign-in plugins.
 
 This library has no state. Registrations live in the environment's own

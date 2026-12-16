@@ -53,8 +53,8 @@ pure def deleteResult(s: ApprovalServiceState, id: str, succeeded: bool): Approv
   val outcomeState = if (succeeded) A::deleted(record.approval) else A::deleteFailed(record.approval)
   { ...replaceApproval({ ...record, approval: outcomeState, timeoutArmed: outcomeState.phase == A::Pending and record.timeoutMs > 0, timeoutRemaining: if (outcomeState.phase == A::Pending and record.expiresAt > s.now) record.expiresAt - s.now else 0 }, s), pendingIds: if (outcomeState.phase == A::Pending) s.pendingIds.union(Set(id)) else s.pendingIds.exclude(Set(id)) }
 }
-pure def canLegacyCancel(s: ApprovalServiceState, id: str): bool = A::canLegacyCancel(approvalAt(s, id).approval)
-pure def legacyCancel(s: ApprovalServiceState, id: str): ApprovalServiceState = { ...replaceApproval({ ...approvalAt(s, id), approval: A::legacyCancel(approvalAt(s, id).approval), timeoutArmed: false }, s), pendingIds: s.pendingIds.exclude(Set(id)) }
+pure def canDirectCancel(s: ApprovalServiceState, id: str): bool = A::canDirectCancel(approvalAt(s, id).approval)
+pure def directCancel(s: ApprovalServiceState, id: str): ApprovalServiceState = { ...replaceApproval({ ...approvalAt(s, id), approval: A::directCancel(approvalAt(s, id).approval), timeoutArmed: false }, s), pendingIds: s.pendingIds.exclude(Set(id)) }
 pure def canStop(s: ApprovalServiceState): bool = not(s.stopping)
 pure def stop(s: ApprovalServiceState): ApprovalServiceState = { ...s, stopping: true, pendingIds: Set(), records: s.records.listMap(record => { ...record, approval: A::stop(record.approval), timeoutArmed: false }) }
 pure def canRetire(s: ApprovalServiceState): bool = s.stopping and not(s.retired) and s.records.every(record => record.approval.phase == A::Terminal)

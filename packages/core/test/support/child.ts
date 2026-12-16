@@ -1,4 +1,4 @@
-// spec/core/release.md, "Story: Install the replacement through existing npm entry points"; spec/core/release.md, "Every release check names the candidate it actually examined"; spec/core/atomicWriters.md, "Story: Publish whole snapshots despite interleaved processes"
+// spec/core/release.md, "Story: Install the package through its declared npm entry points"; spec/core/release.md, "Every release check names the candidate it actually examined"; spec/core/atomicWriters.md, "Story: Publish whole snapshots despite interleaved processes"
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
@@ -172,7 +172,7 @@ async function producerFiles(packageDir: string): Promise<string[]> {
   const workspace = path.resolve(packageDir, "../..");
   const spec = path.join(workspace, "spec");
   const rootFiles = ["package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml", "tsconfig.base.json", "LICENSE"];
-  const packageFiles = ["package.json", "consumer-contracts.ts", ...(await readdir(packageDir)).filter((name) => /^tsconfig(?:\..+)?\.json$/.test(name)), ...["LICENSE", "NOTICE", "README.md"].filter((name) => existsSync(path.join(packageDir, name)))];
+  const packageFiles = ["package.json", ...(await readdir(packageDir)).filter((name) => /^tsconfig(?:\..+)?\.json$/.test(name)), ...["LICENSE", "NOTICE", "README.md"].filter((name) => existsSync(path.join(packageDir, name)))];
   return [
     ...rootFiles.map((file) => path.join(workspace, file)),
     ...packageFiles.map((file) => path.join(packageDir, file)),

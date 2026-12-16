@@ -6,10 +6,7 @@ the device profiles the os package pins: a Pixel 10a (`stallion`), Pixel 10
 partition, or the Cuttlefish x86_64 (`cf_x86_64_phone`) or arm64
 (`cf_arm64_phone`) phone. The os package names no product and ships no default
 identity. The writer is `composeProduct` and `enrollUpdater` in
-`src/image/compose-product.vibe`, exported from `@elizaos/os`; the
-sources are develop's `pixel10a-product.ts`, `pixel10a-brand-assets.mjs`,
-`cuttlefish-product.mjs`, `system-updater-staging.mjs`,
-`build-bootanimation.ts` and the brand-config schema.
+`src/image/compose-product.vibe`, exported from `@elizaos/os`.
 
 The shell parses the descriptor (schema 1) and checks the syntax of every
 name in it (`syntaxValid`: vendor directory and product name tokens, package
@@ -325,7 +322,7 @@ pure def lawEnabledOrChangedUpdaterIsNeverStaged(c: CompositionCall): bool =
 
 A product builder can supply the UTC build date used by Android for the image.
 The updater's package version is the elapsed whole seconds since January 1,
-2020 UTC. The first accepted code is 38, above the historical platform code.
+2020 UTC. The first accepted code is 38, above the reserved platform floor.
 The largest is Android's signed integer limit. A dated build outside these
 bounds is refused. Owners who updated the built-in app through Android Files
 can then receive the newer system copy when a later image boots.

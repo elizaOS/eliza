@@ -3,7 +3,7 @@ import { alarmEvent, deviceZone, nextAlarmAt, timerEvent, worldEvent, type Alarm
 import { canAutoSilence, canCommitDelete, canReschedule, canRezone, canTrigger, decodeState as decodeAlarms, machineOver as alarmsOver, nextWake, type Alarms, type Event as AlarmEvent } from "../gen/clock__alarms.effect.vibe"
 import { canFinish, decodeState as decodeTimers, machineOver as timersOver, nextTimerWake, type Event as TimerEvent, type Timers } from "../gen/clock__timers.effect.vibe"
 import { decodeState as decodeWorld, machineOver as worldOver, type Event as WorldEvent } from "../gen/clock__world.effect.vibe"
-import { adoptEarlierClock, emptyClock } from "./adopt.vibe"
+import { importClockSnapshot, emptyClock } from "./import.vibe"
 
 export error ClockChangeRefused { kind: "alarm" | "timer" | "world"; event: string }
 
@@ -23,7 +23,7 @@ export interface ClockNotice {
 
 export interface ClockKeeperOptions {
   readonly directory: string
-  readonly earlierSnapshot?: string
+  readonly importSnapshot?: string
   readonly now?: number!!
   readonly zone?: () => string
   readonly notices: ClockNotices
@@ -53,14 +53,14 @@ function earliest(...instants: readonly number[]): number {
   return instants.filter((instant) => instant > 0).reduce((soonest, instant) => soonest === 0 || instant < soonest ? instant : soonest, 0)
 }
 
-effect function readEarlier(file: string | undefined, at: Moment) {
+effect function readImport(file: string | undefined, at: Moment) {
   if (file === undefined) return undefined
   const fs = try FileSystem.FileSystem
   const text = fs.readFileString(file) catch effect (failure) => {
     if (failure.reason._tag === "NotFound") return undefined
     throw failure
   }
-  return text === undefined ? undefined : try adoptEarlierClock(text, at)
+  return text === undefined ? undefined : try importClockSnapshot(text, at)
 }
 
 effect function readKept<S>(file: string, decode: (input: unknown) => S!unknown) {
@@ -101,7 +101,7 @@ effect function keeping<S>(file: string, found: S | undefined, start: S, touched
   }
 }
 
-effect function machinesAt(directory: string, earlierFile: string | undefined, touched: Ref.Ref<boolean>, at: Moment) {
+effect function machinesAt(directory: string, importFile: string | undefined, touched: Ref.Ref<boolean>, at: Moment) {
   try (try FileSystem.FileSystem).makeDirectory(directory, { recursive: true })
   const file = (name: string) => `${directory}/${name}.json`
   const found = {
@@ -110,7 +110,7 @@ effect function machinesAt(directory: string, earlierFile: string | undefined, t
     world: try openKept(file("world"), decodeWorld, at.now),
   }
   const whole = found.alarms !== undefined && found.timers !== undefined && found.world !== undefined
-  const start = whole ? emptyClock : (try readEarlier(earlierFile, at)) ?? emptyClock
+  const start = whole ? emptyClock : (try readImport(importFile, at)) ?? emptyClock
   const alarms = try keeping(file("alarms"), found.alarms, start.alarms, touched)
   const timers = try keeping(file("timers"), found.timers, start.timers, touched)
   const world = try keeping(file("world"), found.world, start.world, touched)
@@ -131,7 +131,7 @@ export effect function openClockKeeper(options: ClockKeeperOptions) {
   }
   const opened = try moment()
   const touched = try Ref.make(false)
-  const { alarms, timers, world, notified } = try machinesAt(options.directory, options.earlierSnapshot, touched, opened)
+  const { alarms, timers, world, notified } = try machinesAt(options.directory, options.importSnapshot, touched, opened)
   const turn = (try Semaphore.make(1)).withPermits(1)
   const poke = try Queue.unbounded<void>()
   const shown = try Ref.make(notified)

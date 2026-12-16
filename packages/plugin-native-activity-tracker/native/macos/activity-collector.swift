@@ -69,7 +69,7 @@ func emit(event: String, bundleId: String, appName: String, windowTitle: String?
     FileHandle.standardOutput.write(line.data(using: .utf8) ?? Data())
 }
 
-// Emit a periodic HID idle sample so LifeOps can infer passive-media vs
+// Emit a periodic HID idle sample so Eliza can infer passive-media vs
 // away-from-keyboard without depending on a desktop app bridge.
 // CGEventSourceSecondsSinceLastEventType is session-bound; it reports the
 // idle time for the active console session which is exactly what we want
@@ -244,7 +244,7 @@ signal(SIGINT, SIG_IGN)
 let collector = Collector()
 collector.start()
 
-// Periodic HID idle sampling. 30s cadence is cheap and gives the LifeOps
+// Periodic HID idle sampling. 30s cadence is cheap and gives the assistant
 // scorer enough resolution to distinguish passive-media from away-from-desk
 // (20 min idle is the awake_state timeout in `sleep-wake-spec.md`).
 let hidIdleTimer = DispatchSource.makeTimerSource(queue: .main)

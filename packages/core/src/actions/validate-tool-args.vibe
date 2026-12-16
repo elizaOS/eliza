@@ -1,7 +1,7 @@
-// spec/core/actionPlanning.md, "Only a registered action with valid arguments and a permitted role is invoked"; spec/core/index.md, "Compatibility translates asynchronous results without losing failures"
+// spec/core/actionPlanning.md, "Only a registered action with valid arguments and a permitted role is invoked"; spec/core/index.md, "Promise entry points translate asynchronous results without losing failures"
 import { formatError } from "../utils/errors.vibe"
 import { toActionParameterValue } from "../action-parameter-value.vibe"
-import { asLegacy, type Foreign, thrown, thrownValue } from "../edge.vibe"
+import { toError, type Foreign, thrown, thrownValue } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
 import type { Action } from "../types/components.vibe"
 import { defineOwnValue, isObjectRecord as isRecord } from "../utils/type-guards.vibe"
@@ -433,7 +433,7 @@ effect function normalizeModelParameters(
   return normalized
 }
 
-function admitLegacyRequiredAlternatives(
+function admitRequiredAlternatives(
   action: Action,
   schema: ActionParametersJsonSchema,
   args: Record<string, unknown>,
@@ -443,7 +443,7 @@ function admitLegacyRequiredAlternatives(
     const parameter = action.parameters?.find((entry) => entry.name === name)
     const canonical = schema.properties[name]
     if (canonical?.type !== "string") return true
-    return !parameter?.legacyRequiredAlternatives?.some((alternative) => {
+    return !parameter?.requiredAlternatives?.some((alternative) => {
       if (
         !Object.hasOwn(schema.properties, alternative)
         || !Object.hasOwn(args, alternative)
@@ -472,7 +472,7 @@ export effect function validateToolArgs(
   action: Action,
   args: unknown,
 ): ValidateToolArgsResult!(ElizaError | Foreign) {
-  const schema = try Effect.catchCause(asLegacy(Error, actionToJsonSchema(action), ElizaError), (failure) => {
+  const schema = try Effect.catchCause(toError(Error, actionToJsonSchema(action), ElizaError), (failure) => {
     const cause = Cause.squash(failure)
     return Effect.fail(new ElizaError(
       `The definition for action ${action.name} is invalid.`,
@@ -495,7 +495,7 @@ export effect function validateToolArgs(
   }
 
   const normalizedArgs = try normalizeModelParameters(action, args, schema)
-  const admissionSchema = admitLegacyRequiredAlternatives(
+  const admissionSchema = admitRequiredAlternatives(
     action,
     schema,
     normalizedArgs,

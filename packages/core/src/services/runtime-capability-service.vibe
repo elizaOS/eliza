@@ -36,7 +36,7 @@ export interface RuntimeCapabilityServiceOptions {
 export class RuntimeCapabilityService extends Service implements ElizaCapabilityRouter {
   static override serviceType = CAPABILITY_ROUTER_SERVICE_TYPE
 
-  override capabilityDescription = "Unified capability router. Dispatches fs / pty / git / model / plugin "
+  override capabilityDescription = "Capability router. Dispatches fs / pty / git / model / plugin "
     + "invocations to whichever strategy (local remote-mode plugin or remote "
     + "HTTPS endpoint) is configured for the capability."
 

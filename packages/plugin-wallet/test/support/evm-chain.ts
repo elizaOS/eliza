@@ -228,11 +228,11 @@ export async function startChain(chainId = 31337n): Promise<Chain> {
 export interface Scratch {
   readonly directory: string;
   /** @throws {never} */
-  asPreviousFormat(): string;
+  asUnsealedFormat(): string;
   /** @throws {never} */
   keepDesk(): void;
   /** @throws {never} */
-  writeLegacyDesk(recipient: string): void;
+  writeSimpleDesk(recipient: string): void;
   /** @throws {never} */
   restoreDesk(journalFormat?: "previous"): void;
   /** @throws {never} */
@@ -255,7 +255,7 @@ export function scratch(): Scratch {
   const desk = join(directory, "wallet", "state", "requests");
   return {
     directory,
-    asPreviousFormat: () => {
+    asUnsealedFormat: () => {
       const file = join(directory, "wallet", "keys.sealed");
       const sealed = readFileSync(join(file, "payload"), "utf8");
       rmSync(file, { recursive: true });
@@ -264,7 +264,7 @@ export function scratch(): Scratch {
       return sealed;
     },
     keepDesk: () => copyFileSync(desk, `${desk}.kept`),
-    writeLegacyDesk: (recipient) => writeFileSync(desk, JSON.stringify({
+    writeSimpleDesk: (recipient) => writeFileSync(desk, JSON.stringify({
       issued: 1, waiting: [{ id: 1, family: "EvmWallet", assetId: "native", symbol: "ETH", recipient, amount: "0.001", asker: "OwnerAsks" }],
     }), { mode: 0o600 }),
     restoreDesk: (journalFormat) => {

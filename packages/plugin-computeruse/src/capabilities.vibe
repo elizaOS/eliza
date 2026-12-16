@@ -1,13 +1,13 @@
 // spec/computerUse/index.md, "Story: Control an authorized computer session"
 
-export type ParityMatrixStatus = "have" | "partial" | "na"
+export type CapabilityStatus = "have" | "partial" | "na"
 export type OsName = "windows" | "linux" | "macos" | "aosp"
 export type OsCoverage = "covered" | "planned" | "na"
 
-export interface ParityCapability {
+export interface DesktopCapability {
   readonly id: string
   readonly elizaVerb?: string
-  readonly status: ParityMatrixStatus
+  readonly status: CapabilityStatus
   readonly os: Readonly<Record<OsName, OsCoverage>>
   readonly note?: string
 }
@@ -19,7 +19,7 @@ const DESKTOP_COVERED: Readonly<Record<OsName, OsCoverage>> = {
   aosp: "na",
 }
 
-export const PARITY_MATRIX: readonly ParityCapability[] = [
+export const CAPABILITY_MATRIX: readonly DesktopCapability[] = [
   { id: "screenshot", elizaVerb: "COMPUTER_USE", status: "have", os: { ...DESKTOP_COVERED, aosp: "covered" } },
   { id: "left_click", elizaVerb: "COMPUTER_USE", status: "have", os: { ...DESKTOP_COVERED, aosp: "covered" } },
   { id: "right_click", elizaVerb: "COMPUTER_USE", status: "have", os: DESKTOP_COVERED },
@@ -45,20 +45,20 @@ export const PARITY_MATRIX: readonly ParityCapability[] = [
   { id: "autonomous_agent_loop", elizaVerb: "COMPUTER_USE_AGENT", status: "have", os: { ...DESKTOP_COVERED, aosp: "covered" } },
 ]
 
-export interface ParityValidationProblem {
+export interface CapabilityValidationProblem {
   readonly capabilityId: string
   readonly message: string
 }
 
-export interface ParityValidationResult {
+export interface CapabilityValidationResult {
   readonly valid: boolean
-  readonly problems: readonly ParityValidationProblem[]
+  readonly problems: readonly CapabilityValidationProblem[]
 }
 
-export function validateParityMatrix(registeredActionNames: readonly string[]): ParityValidationResult {
+export function validateCapabilityMatrix(registeredActionNames: readonly string[]): CapabilityValidationResult {
   const registered = new Set(registeredActionNames)
-  const problems: ParityValidationProblem[] = []
-  for (const cap of PARITY_MATRIX) {
+  const problems: CapabilityValidationProblem[] = []
+  for (const cap of CAPABILITY_MATRIX) {
     if ((cap.status === "have" || cap.status === "partial") && cap.elizaVerb && !registered.has(cap.elizaVerb)) {
       problems.push({ capabilityId: cap.id, message: `Missing registered action "${cap.elizaVerb}"` })
     }
@@ -66,30 +66,30 @@ export function validateParityMatrix(registeredActionNames: readonly string[]): 
   return { valid: problems.length === 0, problems }
 }
 
-export function parityMatrixSummary(): { readonly total: number; readonly have: number; readonly partial: number; readonly na: number } {
+export function capabilityMatrixSummary(): { readonly total: number; readonly have: number; readonly partial: number; readonly na: number } {
   let have = 0
   let partial = 0
   let na = 0
-  for (const cap of PARITY_MATRIX) {
+  for (const cap of CAPABILITY_MATRIX) {
     if (cap.status === "have") have += 1
     else if (cap.status === "partial") partial += 1
     else na += 1
   }
-  return { total: PARITY_MATRIX.length, have, partial, na }
+  return { total: CAPABILITY_MATRIX.length, have, partial, na }
 }
 
-export interface ParityCoverageByOs {
+export interface CapabilityCoverageByOs {
   readonly covered: number
   readonly planned: number
   readonly na: number
 }
 
-export function parityCoverageByOs(): Record<OsName, ParityCoverageByOs> {
-  const tally = (os: OsName): ParityCoverageByOs => {
+export function capabilityCoverageByOs(): Record<OsName, CapabilityCoverageByOs> {
+  const tally = (os: OsName): CapabilityCoverageByOs => {
     let covered = 0
     let planned = 0
     let na = 0
-    for (const cap of PARITY_MATRIX) {
+    for (const cap of CAPABILITY_MATRIX) {
       if (cap.os[os] === "covered") covered += 1
       else if (cap.os[os] === "planned") planned += 1
       else na += 1
@@ -104,6 +104,6 @@ export function parityCoverageByOs(): Record<OsName, ParityCoverageByOs> {
   }
 }
 
-export function validateParityCoverage(registeredActionNames: readonly string[]): ParityValidationResult {
-  return validateParityMatrix(registeredActionNames)
+export function validateCapabilityCoverage(registeredActionNames: readonly string[]): CapabilityValidationResult {
+  return validateCapabilityMatrix(registeredActionNames)
 }

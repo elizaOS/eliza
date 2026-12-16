@@ -1,11 +1,8 @@
 # Plan catalog
 
 The plans the cloud sells, what each includes and the request rates each
-allows. The catalog (`v1`) is fixed in code: an operator changes it only with
-a release. Sources are develop
-`packages/cloud/shared/src/lib/services/subscription-catalog.ts` (plans,
-prices, allowances), `org-rate-limits.ts` (rates per class) and
-`lib/voice-session/config.ts` (the realtime speech day). Downstream readers
+allows. The catalog is fixed in code: an operator changes it only with
+a release. Downstream readers
 are the products' plan screens, which list the paid plans by price and choose
 an upgrade or a downgrade by order. `spec/cloud/deployment.md` checks at
 start-up that the payment provider sells each paid plan at these terms;

@@ -47,9 +47,10 @@ public final class ReviewedSmsSend {
  public interface Callback { void finished(String status); }
 
  /**
-  * The host's journal identity. Migration-sensitive like {@link SmsTelephonyConfiguration}: keep the
-  * slot and namespace once shipped. The slot must differ from any {@link SmsTelephonyConfiguration}
-  * slot of the same host, whose receipts arrive through its manifest receiver instead.
+  * The host's journal identity. Keep the slot and namespace stable like
+  * {@link SmsTelephonyConfiguration}. The slot must differ from any
+  * {@link SmsTelephonyConfiguration} slot of the same host, whose receipts arrive through its
+  * manifest receiver instead.
   */
  public static final class Host {
   final String journalSlot, retiredNamespace;

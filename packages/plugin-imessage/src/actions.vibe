@@ -14,7 +14,7 @@ import {
 import type { MaybeInt, MaybeText, MaybeTexts } from "../gen/core__actionInput.effect.vibe"
 import {
   clampMessagesLimit,
-  imessageAction,
+  imessageAction as imessageActionBound,
   imessageContactsAction as imessageContactsActionBound,
 } from "../gen/imessage__context.effect.vibe"
 import {
@@ -88,7 +88,7 @@ function summarizeIMessageResult(
   return `IMESSAGE(${op}): ${previewText(result.text ?? "ok")}`
 }
 
-export const imessageCanonicalAction: Action = defineAction(imessageAction, {
+export const imessageAction: Action = defineAction(imessageActionBound, {
   private: true,
   description: "Send or read iMessages, list chats, or inspect iMessage transport status.",
   descriptionCompressed: "Send/read/search iMessages, list chats, or check status.",
@@ -158,7 +158,7 @@ export const imessageCanonicalAction: Action = defineAction(imessageAction, {
         sent: true,
       }
       return {
-        filed: [imessageAction.debt("imessage.send")] as const,
+        filed: [imessageActionBound.debt("imessage.send")] as const,
         resourceId: sent.messageId ?? resolvedChatId,
         text: `Sent iMessage to ${resolvedChatId}.`,
         promptData: data,
@@ -326,7 +326,7 @@ export const imessageContactsAction: Action = defineAction(imessageContactsActio
 })
 
 export const imessageActions: readonly Action[] = [
-  ...promoteSubactionsToActions(imessageCanonicalAction, {
+  ...promoteSubactionsToActions(imessageAction, {
     overrides: {
       list_chats: {
         description: "List recent iMessage and SMS conversations.",

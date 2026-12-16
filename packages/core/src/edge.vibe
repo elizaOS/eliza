@@ -1,4 +1,4 @@
-// spec/core/index.md, "Compatibility translates asynchronous results without losing failures"; spec/core/index.md, "Each boundary operation has one owning layer"
+// spec/core/index.md, "Promise entry points translate asynchronous results without losing failures"; spec/core/index.md, "Each boundary operation has one owning layer"
 
 export error Foreign { cause: unknown }
 
@@ -63,26 +63,26 @@ module edge {
   }
 
   /** @throws {never} */
-  export function asLegacy<A, E extends Error, R>(
-    Legacy: new (message: string, options?: ErrorOptions) => Error,
+  export function toError<A, E extends Error, R>(
+    Target: new (message: string, options?: ErrorOptions) => Error,
     effect: Effect.Effect<A, E, R>,
     ...kept: ReadonlyArray<abstract new (...args: never[]) => Error>
   ): Effect.Effect<A, Error, R> {
     const unchanged: ReadonlyArray<abstract new (...args: never[]) => Error> = [Foreign, ...kept]
     return Effect.mapError(effect, (error): Error => {
-      const passes = error.constructor === Legacy || unchanged.some((Kind) => error instanceof Kind)
+      const passes = error.constructor === Target || unchanged.some((Kind) => error instanceof Kind)
       if (passes) return error
-      return error.cause === undefined ? new Legacy(error.message) : new Legacy(error.message, { cause: error.cause })
+      return error.cause === undefined ? new Target(error.message) : new Target(error.message, { cause: error.cause })
     })
   }
 
   /** @throws {never} */
   export function failingAs<Args extends readonly unknown[], A, E extends Error>(
-    Legacy: new (message: string, options?: ErrorOptions) => Error,
+    Target: new (message: string, options?: ErrorOptions) => Error,
     run: (...args: Args) => Effect.Effect<A, E>,
     ...kept: ReadonlyArray<abstract new (...args: never[]) => Error>
   ): (...args: Args) => Effect.Effect<A, Error> {
-    return (...args) => asLegacy(Legacy, run(...args), ...kept)
+    return (...args) => toError(Target, run(...args), ...kept)
   }
 
   /** @throws {never} */
@@ -95,5 +95,5 @@ module edge {
     return (...args) => runDetachedSync(run(...args))
   }
 }
-import { Kernel, asLegacy, failingAs, promised, runDetached, runDetachedSync, thrown } from edge
-export { Kernel, asLegacy, failingAs, promised, runDetached, runDetachedSync, thrown }
+import { Kernel, toError, failingAs, promised, runDetached, runDetachedSync, thrown } from edge
+export { Kernel, toError, failingAs, promised, runDetached, runDetachedSync, thrown }

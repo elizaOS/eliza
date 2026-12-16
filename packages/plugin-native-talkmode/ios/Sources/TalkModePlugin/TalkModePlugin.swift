@@ -1523,12 +1523,9 @@ public class TalkModePlugin: CAPPlugin, CAPBridgedPlugin {
         @unknown default: speechStatus = "prompt"
         }
 
-        // TalkModeBridgeContract.permissionPayload defines the canonical shape
-        // ([String: Any] for parity with the other payloads + their tests). A
+        // TalkModeBridgeContract.permissionPayload returns [String: Any], while a
         // Capacitor JSObject is [String: any JSValue], so bridge the contract's
-        // String fields explicitly rather than returning [String: Any] directly
-        // (Any does not conform to JSValue — the implicit conversion fails to
-        // type-check).
+        // String fields explicitly.
         var result = JSObject()
         for (key, value) in TalkModeBridgeContract.permissionPayload(
             microphone: micStatus,

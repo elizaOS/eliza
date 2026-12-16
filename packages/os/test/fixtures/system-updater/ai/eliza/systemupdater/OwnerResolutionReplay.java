@@ -94,7 +94,7 @@ public final class OwnerResolutionReplay {
                 request.digest, boot, request.timestamp, crowded, true)), "an unrecordable recovery was admitted");
 
         Path data = Files.createDirectories(Path.of(args[0]));
-        legacyOwnerDecisions(data, pending, request, signature, recovery, recoverySignature);
+        inlineWithdrawalDecisions(data, pending, request, signature, recovery, recoverySignature);
         Path interrupted = Files.createDirectories(data.resolve("interrupted"));
         Files.writeString(interrupted.resolve("journal.json.new"), "{\"schema\":4,\"phase\":\"DOWNLOADING\"");
         require(new JournalStore(interrupted.toFile()).read().phase == UpdateJournal.Phase.IDLE,
@@ -127,56 +127,56 @@ public final class OwnerResolutionReplay {
                 .put("recovered", retained.phase.name()).put("newer", advanced.phase.name()).toString());
     }
 
-    private static void legacyOwnerDecisions(Path data, UpdateJournal ready, OwnerResolution finish, byte[] finishSignature,
+    private static void inlineWithdrawalDecisions(Path data, UpdateJournal ready, OwnerResolution finish, byte[] finishSignature,
             OwnerResolution recovery, byte[] recoverySignature) throws Exception {
         OwnerResolution.Device device = recovery.device;
-        Path signed = Files.createDirectory(data.resolve("legacy-signed-withdrawal"));
+        Path signed = Files.createDirectory(data.resolve("inline-signed-withdrawal"));
         writeSchemaThree(signed, ready);
-        writeLegacyDecision(signed, recovery, recoverySignature, 1, true);
+        writeInlineDecision(signed, recovery, recoverySignature, 1, true);
         JournalStore signedJournal = new JournalStore(signed.toFile());
         UpdateJournal held = new OwnerResolutionStore(signed.toFile()).readJournal(signedJournal, () -> device);
         require(held.withdrawn && held.phase == UpdateJournal.Phase.REBOOT_READY && signedJournal.read().withdrawn,
-                "an old accepted withdrawal was not durably held");
-        refused(() -> held.rebootIntent(true, true), "an old accepted withdrawal admitted restart");
+                "an accepted inline withdrawal was not durably held");
+        refused(() -> held.rebootIntent(true, true), "an accepted inline withdrawal admitted restart");
 
-        Path unsigned = Files.createDirectory(data.resolve("legacy-reexported-withdrawal"));
+        Path unsigned = Files.createDirectory(data.resolve("inline-reexported-withdrawal"));
         writeSchemaThree(unsigned, ready);
-        writeLegacyDecision(unsigned, recovery, new byte[0], 1, true);
+        writeInlineDecision(unsigned, recovery, new byte[0], 1, true);
         JournalStore unsignedJournal = new JournalStore(unsigned.toFile());
         var unsignedOwner = new OwnerResolutionStore(unsigned.toFile());
         UpdateJournal exported = unsignedOwner.readJournal(unsignedJournal, () -> device);
-        require(exported.withdrawn && unsignedOwner.read() == null, "re-export discarded or reopened the old withdrawal");
+        require(exported.withdrawn && unsignedOwner.read() == null, "re-export discarded or reopened the inline withdrawal");
         OwnerResolution.Device later = new OwnerResolution.Device(device.product(), device.device(), device.id(),
                 "boot-24", device.installed());
         UpdateJournal review = new OwnerResolutionStore(unsigned.toFile()).readJournal(unsignedJournal, () -> later);
         require(review.withdrawn && review.phase == UpdateJournal.Phase.UNKNOWN && unsignedJournal.read().phase == review.phase,
-                "a legacy hold authorized an unconfirmed reset after a later boot");
+                "an inline hold authorized an unconfirmed reset after a later boot");
 
-        Path finishOnly = Files.createDirectory(data.resolve("legacy-finish"));
+        Path finishOnly = Files.createDirectory(data.resolve("inline-finish"));
         writeSchemaThree(finishOnly, ready);
-        writeLegacyDecision(finishOnly, finish, finishSignature, Long.MAX_VALUE, false);
+        writeInlineDecision(finishOnly, finish, finishSignature, Long.MAX_VALUE, false);
         var finishOwner = new OwnerResolutionStore(finishOnly.toFile());
         require(!finishOwner.readJournal(new JournalStore(finishOnly.toFile()), () -> device).withdrawn,
-                "an old finish approved a withdrawal");
+                "an inline finish approved a withdrawal");
         var pendingFinish = finishOwner.read();
         require(pendingFinish != null && pendingFinish.approved() && pendingFinish.challenge().matches(ready, device)
                 && Arrays.equals(pendingFinish.signature(), finishSignature), "an existing approved finish was lost");
         finishOwner.write(null);
-        require(new OwnerResolutionStore(finishOnly.toFile()).read() == null, "a consumed legacy finish was replayed");
+        require(new OwnerResolutionStore(finishOnly.toFile()).read() == null, "a consumed inline finish was replayed");
 
-        Path unrelated = Files.createDirectory(data.resolve("legacy-withdrawal-for-another-package"));
+        Path unrelated = Files.createDirectory(data.resolve("inline-withdrawal-for-another-package"));
         writeSchemaThree(unrelated, new UpdateJournal(ready.phase, ready.sourceBuild, ready.targetBuild,
                 "a".repeat(64), ready.intentBoot, ready.targetTimestamp));
-        writeLegacyDecision(unrelated, recovery, recoverySignature, 1, true);
+        writeInlineDecision(unrelated, recovery, recoverySignature, 1, true);
         require(!new OwnerResolutionStore(unrelated.toFile()).readJournal(new JournalStore(unrelated.toFile()), () -> device).withdrawn,
-                "a legacy withdrawal crossed its package identity");
+                "an inline withdrawal crossed its package identity");
 
-        Path bad = Files.createDirectory(data.resolve("unreadable-legacy-decision"));
+        Path bad = Files.createDirectory(data.resolve("unreadable-inline-decision"));
         writeSchemaThree(bad, ready);
         Files.write(bad.resolve("owner-resolution.v1"), new byte[]{0, 0});
         try {
             new OwnerResolutionStore(bad.toFile()).readJournal(new JournalStore(bad.toFile()), () -> device);
-            throw new AssertionError("an unreadable old decision cleared restart admission");
+            throw new AssertionError("an unreadable inline decision cleared restart admission");
         } catch (IOException refused) { }
     }
 
@@ -187,7 +187,7 @@ public final class OwnerResolutionReplay {
                 .put("recovered", new JSONArray()).toString());
     }
 
-    private static void writeLegacyDecision(Path directory, OwnerResolution challenge, byte[] signature, long elapsed, boolean withdrawn)
+    private static void writeInlineDecision(Path directory, OwnerResolution challenge, byte[] signature, long elapsed, boolean withdrawn)
             throws IOException {
         try (var output = new DataOutputStream(Files.newOutputStream(directory.resolve("owner-resolution.v1")))) {
             byte[] bytes = challenge.bytes();

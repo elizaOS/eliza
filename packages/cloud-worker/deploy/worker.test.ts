@@ -20,7 +20,7 @@ import type { ObservedInferenceGrant } from "../dist/src/services/inference-admi
 import { publicInferenceCapacity, reconcilePublicPermit, requirePublicInferenceCapacity } from "../dist/src/services/public-inference-capacity.js"
 import { Store, storeLayer } from "../dist/src/store/store.js"
 import { cachedCloudWorker } from "../dist/src/worker.js"
-import { warmCredential } from "../dist/src/worker/canonical.js"
+import { warmCredential } from "../dist/src/worker/table.js"
 import { serveInferenceCache } from "../test/support/database.ts"
 import { llmFake } from "../test/support/llm-fake.ts"
 import { oneSecondWav, recordingForm } from "../test/support/recording.ts"

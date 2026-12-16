@@ -71,9 +71,9 @@ public final class NativeNotificationInbox {
         JSONObject copy = checked(notification);
         return locked(state -> {
             String id = copy.getString("id");
-            JSONObject seen = state.getJSONObject("seen"), legacy = state.getJSONObject("legacySeen");
+            JSONObject seen = state.getJSONObject("seen"), imported = state.getJSONObject("importedSeen");
             if (seen.has(id)) return outcome(id, seen.getJSONObject(id).getString("phase"), false, true);
-            if (legacy.has(id)) return outcome(id, legacy.getString(id), false, true);
+            if (imported.has(id)) return outcome(id, imported.getString(id), false, true);
             JSONObject buffered = state.getJSONObject("buffered");
             if (buffered.has(id)) return outcome(id, "buffered", false, true);
             if (copy.getString("nativeEpoch").equals(state.optString("nativeEpoch"))
@@ -118,18 +118,18 @@ public final class NativeNotificationInbox {
             String epoch = page.getString("nativeEpoch");
             if (!epoch.equals(state.optString("nativeEpoch"))) {
                 boolean changedEpoch = !state.isNull("nativeEpoch");
-                JSONObject old = state.getJSONObject("seen"), previous = state.getJSONObject("legacySeen"), legacy = new JSONObject();
-                for (java.util.Iterator<String> keys = old.keys(); keys.hasNext();) {
-                    String id = keys.next(); legacy.put(id, old.getJSONObject(id).getString("phase"));
+                JSONObject currentSeen = state.getJSONObject("seen"), previous = state.getJSONObject("importedSeen"), imported = new JSONObject();
+                for (java.util.Iterator<String> keys = currentSeen.keys(); keys.hasNext();) {
+                    String id = keys.next(); imported.put(id, currentSeen.getJSONObject(id).getString("phase"));
                 }
-                // The newest epoch's receipts come first; older ambiguous ones outrank older terminal ones.
+                // The newest epoch's receipts come first; ambiguous ones outrank terminal ones.
                 for (boolean ambiguous : new boolean[]{true, false}) {
-                    for (java.util.Iterator<String> keys = previous.keys(); keys.hasNext() && legacy.length() < MAX_SEEN;) {
+                    for (java.util.Iterator<String> keys = previous.keys(); keys.hasNext() && imported.length() < MAX_SEEN;) {
                         String id = keys.next(), phase = previous.getString(id);
-                        if (!legacy.has(id) && ambiguous == ("unknown".equals(phase) || "dispatched".equals(phase))) legacy.put(id, phase);
+                        if (!imported.has(id) && ambiguous == ("unknown".equals(phase) || "dispatched".equals(phase))) imported.put(id, phase);
                     }
                 }
-                state.put("seen", new JSONObject()).put("legacySeen", legacy).put("nativeEpoch", epoch)
+                state.put("seen", new JSONObject()).put("importedSeen", imported).put("nativeEpoch", epoch)
                     .put("closedThroughSequence", 0);
                 if (changedEpoch) state.put("initialized", false);
             }
@@ -156,7 +156,7 @@ public final class NativeNotificationInbox {
                     JSONObject arrival = buffered.getJSONObject(id);
                     if (!arrival.has("nativeEpoch") || epoch.equals(arrival.optString("nativeEpoch"))) {
                         arrival.put("readAt", item.get("readAt")).put("expiresAt", item.get("expiresAt"));
-                        // Migrated v1 arrivals obtain authoritative coordinates;
+                        // Unassigned arrivals obtain authoritative coordinates;
                         // a different epoch's retained arrival stays unresolved.
                         arrival.put("nativeEpoch", epoch).put("nativeSequence", item.getLong("nativeSequence"));
                         matches.put(id, new JSONObject().put("nativeEpoch", epoch).put("throughSequence", through)
@@ -164,7 +164,7 @@ public final class NativeNotificationInbox {
                         save(state); matched = true;
                     }
                 }
-                if (!matched && !seen.has(id) && !state.getJSONObject("legacySeen").has(id)) {
+                if (!matched && !seen.has(id) && !state.getJSONObject("importedSeen").has(id)) {
                     if (initial) remember(state, item, "baseline");
                     else project(state, item, presentRecord);
                 }
@@ -221,8 +221,8 @@ public final class NativeNotificationInbox {
     public JSONObject status() throws Exception {
         return locked(state -> {
             int accepted = 0, declined = 0, unknown = 0;
-            JSONObject seen = state.getJSONObject("seen"), legacy = state.getJSONObject("legacySeen");
-            for (JSONObject receipts : new JSONObject[]{seen, legacy}) {
+            JSONObject seen = state.getJSONObject("seen"), imported = state.getJSONObject("importedSeen");
+            for (JSONObject receipts : new JSONObject[]{seen, imported}) {
                 for (java.util.Iterator<String> keys = receipts.keys(); keys.hasNext();) {
                     String id = keys.next();
                     String phase = receipts == seen ? receipts.getJSONObject(id).getString("phase") : receipts.getString(id);
@@ -235,7 +235,7 @@ public final class NativeNotificationInbox {
                     .put("baselineReady", state.getBoolean("baselineReady"))
                     .put("nativeEpoch", state.get("nativeEpoch")).put("closedThroughSequence", state.getLong("closedThroughSequence"))
                     .put("pendingBuffered", state.getJSONObject("buffered").length())
-                    .put("seenCount", seen.length()).put("legacySeenCount", legacy.length())
+                    .put("seenCount", seen.length()).put("importedSeenCount", imported.length())
                     .put("receiptCapacity", MAX_SEEN).put("liveBufferCapacity", MAX_BUFFERED).put("journalMaximumBytes", MAX_BYTES)
                     .put("acceptedCount", accepted).put("declinedCount", declined).put("unknownCount", unknown);
         });
@@ -243,7 +243,7 @@ public final class NativeNotificationInbox {
 
     private void project(JSONObject state, JSONObject item, Projector present) throws Exception {
         String id = item.getString("id");
-        if (state.getJSONObject("seen").has(id) || state.getJSONObject("legacySeen").has(id)) return;
+        if (state.getJSONObject("seen").has(id) || state.getJSONObject("importedSeen").has(id)) return;
         if (ignored(item)) { remember(state, item, "ignored"); save(state); return; }
         remember(state, item, "dispatched"); save(state);
         boolean accepted;
@@ -345,7 +345,7 @@ public final class NativeNotificationInbox {
     }
     private JSONObject load() throws Exception {
         if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return new JSONObject().put("version", 2).put("owner", owner)
-                .put("initialized", false).put("baselineReady", false).put("seen", new JSONObject()).put("legacySeen", new JSONObject())
+                .put("initialized", false).put("baselineReady", false).put("seen", new JSONObject()).put("importedSeen", new JSONObject())
                 .put("nativeEpoch", JSONObject.NULL).put("closedThroughSequence", 0).put("page", JSONObject.NULL).put("buffered", new JSONObject()).put("bufferedMatches", new JSONObject());
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > MAX_BYTES) throw new IOException("Invalid inbox journal");
         JSONObject state = new JSONObject(new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
@@ -353,12 +353,12 @@ public final class NativeNotificationInbox {
         if ((version != 1 && version != 2) || !owner.equals(state.getString("owner"))) throw new SecurityException("Notification inbox owner changed");
         if (state.getJSONObject("seen").length() > MAX_SEEN || state.getJSONObject("buffered").length() > MAX_BUFFERED) throw new IOException("Inbox journal capacity exceeded");
         if (version == 1) {
-            state.put("legacySeen", state.getJSONObject("seen")).put("seen", new JSONObject()).put("version", 2)
+            state.put("importedSeen", state.getJSONObject("seen")).put("seen", new JSONObject()).put("version", 2)
                 .put("nativeEpoch", JSONObject.NULL).put("closedThroughSequence", 0).put("page", JSONObject.NULL);
         }
         if (!state.has("bufferedMatches")) state.put("bufferedMatches", new JSONObject());
         NativeNotificationWire.sequence(state, "closedThroughSequence", true);
-        for (String field : new String[]{"seen", "legacySeen"}) {
+        for (String field : new String[]{"seen", "importedSeen"}) {
             JSONObject receipts = state.getJSONObject(field);
             for (java.util.Iterator<String> keys = receipts.keys(); keys.hasNext();) {
                 String id = keys.next();

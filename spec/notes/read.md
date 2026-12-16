@@ -1,8 +1,8 @@
 # Notes search, selected read and content contracts
 
-The agent searches the owner's canonical Notes through the
+The agent searches the owner's Notes through the
 `notes.query.v1` operation, and shares only the note the owner selects
-and reviews. The [canonical editor](./client.md) owns the save lifecycle
+and reviews. The [Notes editor](./client.md) owns the save lifecycle
 and [Trash](./trash.md) owns deletion.
 
 ## Story: Search private notes and share only what I select
@@ -131,7 +131,7 @@ inputs stay on the device. The shared titles contract allows 1–50 entries,
 with each reviewed title at most 500 units, an explicit truncated flag
 when more titles exist, and no note bodies.
 
-Canonical rich format uses exact kind and data fields. Kinds are text,
+Rich format uses exact kind and data fields. Kinds are text,
 list, voice and link. JSON data is copied without coercion, with limits
 of 10,000 nodes, depth 24 and 262,144 serialized UTF-16 units.
 Only plain objects and finite numbers are accepted. Its authored projection keeps only
@@ -176,42 +176,42 @@ pure def lawUnsafeFormatFails(nodes: int, depth: int, encodedUnits: int): bool =
 A turn offers the phone's Notes operations from its own observation.
 A lookup the phone resolves itself (a title or latest query, a content or
 titles search, a named delete) is offered from Home or the Notes view,
-never while a canonical Notes record or source is selected. Sharing,
+never while an app Notes record or source is selected. Sharing,
 deleting, moving or editing one exact note is offered only in the Notes
 view with a phone note selected whose target reads as a note target. The
-canonical list filter is offered only while the canonical Notes list is
+Notes list filter is offered only while the Notes list is
 shown. Filtering by folder or kind, creating a folder, restoring and
 recording are offered by their capabilities alone on a turn with no
 observation, and otherwise only where [organizing](./organize.md) admits
 them: never on a sensitive screen, recording only in Notes, the rest only
 in Home or Notes. With no observation, on a sensitive screen, or in the
 Notes view with a phone Notes selection that does not read, nothing else is
-offered. Every operation also needs what its device-action need names; a
-canonical Notes request uses the agent's own Notes actions.
+offered. Every operation also needs what its device-action need names; an
+app Notes request uses the agent's own Notes actions.
 
 ```quint
 type PhoneScreen = PhoneHome | PhoneNotes | PhoneElsewhere
-type NotesSelection = NothingSelected | PhoneNoteSelected | PhoneSourceSelected | UnreadablePhoneSelection | CanonicalNotesSelected | OtherRecordSelected
-type PhoneNotesReach = ResolvedByPhone | ExactPhoneNote | CanonicalListOnly | ByCapability
+type NotesSelection = NothingSelected | PhoneNoteSelected | PhoneSourceSelected | UnreadablePhoneSelection | SavedNotesSelected | OtherRecordSelected
+type PhoneNotesReach = ResolvedByPhone | ExactPhoneNote | NotesListOnly | ByCapability
 pure def phoneNotesReadable(sensitive: bool, screen: PhoneScreen, selection: NotesSelection): bool =
   not(sensitive) and not(screen == PhoneNotes and selection == UnreadablePhoneSelection)
-pure def phoneNotesOffered(reach: PhoneNotesReach, observed: bool, sensitive: bool, screen: PhoneScreen, selection: NotesSelection, canonicalList: bool, organizeAdmitted: bool): bool =
+pure def phoneNotesOffered(reach: PhoneNotesReach, observed: bool, sensitive: bool, screen: PhoneScreen, selection: NotesSelection, notesList: bool, organizeAdmitted: bool): bool =
   if (reach == ByCapability) not(observed) or organizeAdmitted
   else if (not(observed) or not(phoneNotesReadable(sensitive, screen, selection))) false
   else if (reach == ExactPhoneNote) screen == PhoneNotes and selection == PhoneNoteSelected
-  else if (reach == CanonicalListOnly) screen == PhoneNotes and canonicalList
-  else (screen == PhoneHome or screen == PhoneNotes) and selection != CanonicalNotesSelected
-pure def lawAnExactNoteIsTheOpenPhoneNote(observed: bool, sensitive: bool, screen: PhoneScreen, selection: NotesSelection, canonicalList: bool, organizeAdmitted: bool): bool =
-  phoneNotesOffered(ExactPhoneNote, observed, sensitive, screen, selection, canonicalList, organizeAdmitted) implies
+  else if (reach == NotesListOnly) screen == PhoneNotes and notesList
+  else (screen == PhoneHome or screen == PhoneNotes) and selection != SavedNotesSelected
+pure def lawAnExactNoteIsTheOpenPhoneNote(observed: bool, sensitive: bool, screen: PhoneScreen, selection: NotesSelection, notesList: bool, organizeAdmitted: bool): bool =
+  phoneNotesOffered(ExactPhoneNote, observed, sensitive, screen, selection, notesList, organizeAdmitted) implies
     (observed and not(sensitive) and screen == PhoneNotes and selection == PhoneNoteSelected)
-pure def lawASensitiveScreenOffersNoPhoneRecord(reach: PhoneNotesReach, observed: bool, screen: PhoneScreen, selection: NotesSelection, canonicalList: bool, organizeAdmitted: bool): bool =
-  reach != ByCapability implies not(phoneNotesOffered(reach, observed, true, screen, selection, canonicalList, organizeAdmitted))
-pure def lawAnObservedScreenGatesOrganizing(sensitive: bool, screen: PhoneScreen, selection: NotesSelection, canonicalList: bool): bool =
-  not(phoneNotesOffered(ByCapability, true, sensitive, screen, selection, canonicalList, false))
-pure def lawACanonicalSelectionKeepsPhoneLookupsOff(observed: bool, sensitive: bool, screen: PhoneScreen, canonicalList: bool, organizeAdmitted: bool): bool =
-  not(phoneNotesOffered(ResolvedByPhone, observed, sensitive, screen, CanonicalNotesSelected, canonicalList, organizeAdmitted))
+pure def lawASensitiveScreenOffersNoPhoneRecord(reach: PhoneNotesReach, observed: bool, screen: PhoneScreen, selection: NotesSelection, notesList: bool, organizeAdmitted: bool): bool =
+  reach != ByCapability implies not(phoneNotesOffered(reach, observed, true, screen, selection, notesList, organizeAdmitted))
+pure def lawAnObservedScreenGatesOrganizing(sensitive: bool, screen: PhoneScreen, selection: NotesSelection, notesList: bool): bool =
+  not(phoneNotesOffered(ByCapability, true, sensitive, screen, selection, notesList, false))
+pure def lawASavedNoteSelectionKeepsPhoneLookupsOff(observed: bool, sensitive: bool, screen: PhoneScreen, notesList: bool, organizeAdmitted: bool): bool =
+  not(phoneNotesOffered(ResolvedByPhone, observed, sensitive, screen, SavedNotesSelected, notesList, organizeAdmitted))
 pure def lawALookupWorksFromHome(selection: NotesSelection, organizeAdmitted: bool): bool =
-  selection != CanonicalNotesSelected implies phoneNotesOffered(ResolvedByPhone, true, false, PhoneHome, selection, false, organizeAdmitted)
+  selection != SavedNotesSelected implies phoneNotesOffered(ResolvedByPhone, true, false, PhoneHome, selection, false, organizeAdmitted)
 ```
 
 ### A phone note proposal names only words the owner said and only the note the owner has open

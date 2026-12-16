@@ -3,7 +3,7 @@
 import { formatError } from "../utils/errors.vibe"
 import { delayMs } from "../../gen/core__notifications__recovery.effect.vibe"
 import { keptLink, nativeRoute, type LinkText, type RouteText } from "../../gen/core__notifications.effect.vibe"
-import { asLegacy, Foreign, foreign, foreignSync, runDetached, thrownValue } from "../edge.vibe"
+import { toError, Foreign, foreign, foreignSync, runDetached, thrownValue } from "../edge.vibe"
 import { loadService, serviceContractKey, serviceOf } from "../kinds/service.vibe"
 import { logger } from "../logger.vibe"
 import {
@@ -339,12 +339,12 @@ function inboxUnavailable(): NotificationNativeError {
   return new NotificationNativeError("NOTIFICATION_INBOX_UNAVAILABLE", "Notification inbox is not durably available", 503)
 }
 
-function legacyOf(failure: Foreign | PersistRejected | NotificationNativeError): unknown {
+function publicErrorOf(failure: Foreign | PersistRejected | NotificationNativeError): unknown {
   return failure instanceof PersistRejected ? new Error(failure.message) : thrownValue(failure)
 }
 
 function settled<A, E extends Error>(effect: A!E): Promise<A> {
-  return runDetached(asLegacy(
+  return runDetached(toError(
     Error,
     Effect.mapError(effect, (failure): Error =>
       failure instanceof PersistenceUnreconciled
@@ -478,7 +478,7 @@ effect function reconcilePersistFailure(inbox: Inbox) {
 effect function persistMutation(inbox: Inbox) {
   persist(inbox) catch effect (cause) => {
     reconcilePersistFailure(inbox) catch effect (reconcileCause) => {
-      throw new PersistenceUnreconciled({ errors: [legacyOf(cause), legacyOf(reconcileCause)] })
+      throw new PersistenceUnreconciled({ errors: [publicErrorOf(cause), publicErrorOf(reconcileCause)] })
     }
     throw cause
   }
@@ -532,7 +532,7 @@ effect function notifySerialized(inbox: Inbox, input: NotificationInput, coalesc
     id: try asUUID(randomUuid()),
     title,
     body: input.body?.trim()
-      ? category === "reminder" && input.source === "lifeops"
+      ? category === "reminder" && input.source === "assistant"
         ? input.body
         : input.body.trim()
       : undefined,

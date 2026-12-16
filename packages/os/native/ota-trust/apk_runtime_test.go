@@ -333,7 +333,7 @@ func TestPackagerProducedRuntimeInventory(t *testing.T) {
 		t.Fatalf("packager-produced runtime rejected: %v", err)
 	}
 	for name, mutate := range map[string]func(map[string][]byte){
-		"legacy-inventory-path": func(files map[string][]byte) {
+		"wrong-inventory-path": func(files map[string][]byte) {
 			files["assets/runtime-payload.tsv"] = files[runtimeInventoryAsset]
 			delete(files, runtimeInventoryAsset)
 		},
@@ -349,7 +349,7 @@ func TestPackagerProducedRuntimeInventory(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			apk := packagedRuntimeAPK(t, mutate)
-			if name == "tampered-listed-asset" || name == "legacy-inventory-path" {
+			if name == "tampered-listed-asset" || name == "wrong-inventory-path" {
 				// Expectations come from the untampered inventory, as a signed release would.
 				metadata, _ := json.Marshal(preparationArtifact(t, packagedRuntimeAPK(t, nil), release.Candidate))
 				var artifact releaseArtifact
@@ -407,12 +407,12 @@ func TestNodeRuntimeInventoryForCompiledHost(t *testing.T) {
 	if err := json.Unmarshal(admissionVectors(t)[0].Release, &release); err != nil {
 		t.Fatal(err)
 	}
-	legacyAPK, legacyReceipt := runtimeAPKFixture(t, "")
-	legacy := compiledHostPolicyBase64
-	t.Cleanup(func() { compiledHostPolicyBase64 = legacy })
+	schemaTwoAPK, schemaTwoReceipt := runtimeAPKFixture(t, "")
+	schemaTwoPolicy := compiledHostPolicyBase64
+	t.Cleanup(func() { compiledHostPolicyBase64 = schemaTwoPolicy })
 	compiledHostPolicyBase64 = base64.RawURLEncoding.EncodeToString([]byte(`{"schema":3,"product":"example-app","package":"com.example.app","cohortDomain":"example-app-ota-v1"}`))
-	if err := VerifyRuntimeArtifact(legacyAPK, legacyReceipt, hosts, abi); err == nil {
-		t.Fatal("Node host admitted a Bun receipt")
+	if err := VerifyRuntimeArtifact(schemaTwoAPK, schemaTwoReceipt, hosts, abi); err == nil {
+		t.Fatal("Node host admitted a schema-2 receipt")
 	}
 
 	artifactFor := func(t *testing.T, files map[string][]byte, excluded string) (string, releaseArtifact) {
@@ -475,7 +475,7 @@ func TestNodeRuntimeInventoryForCompiledHost(t *testing.T) {
 	mixed.Runtime.Gateway = strings.Repeat("a", 64)
 	mixed.Runtime.Policy = strings.Repeat("b", 64)
 	if err := verify(t, name, mixed); err == nil {
-		t.Fatal("Node host admitted Bun runtime claims")
+		t.Fatal("Node host admitted schema-2 runtime claims")
 	}
 	for _, vacancy := range []string{"assets/agent/pglite.wasm", "assets/agent/initdb.wasm", "assets/agent/pglite.data", "assets/agent/pglite-migrated.bin"} {
 		t.Run(vacancy, func(t *testing.T) {
@@ -520,11 +520,11 @@ func TestNodeRuntimeInventoryForCompiledHost(t *testing.T) {
 			t.Fatalf("mixed runtime contents produced: %v", err)
 		}
 	})
-	compiledHostPolicyBase64 = legacy
-	if err := VerifyRuntimeArtifact(legacyAPK, legacyReceipt, hosts, abi); err != nil {
-		t.Fatalf("historical Bun receipt refused: %v", err)
+	compiledHostPolicyBase64 = schemaTwoPolicy
+	if err := VerifyRuntimeArtifact(schemaTwoAPK, schemaTwoReceipt, hosts, abi); err != nil {
+		t.Fatalf("schema-2 receipt refused: %v", err)
 	}
 	if err := verify(t, name, artifact); err == nil {
-		t.Fatal("Bun host admitted a Node receipt")
+		t.Fatal("schema-2 host admitted a Node receipt")
 	}
 }

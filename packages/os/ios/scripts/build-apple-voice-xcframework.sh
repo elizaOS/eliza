@@ -23,8 +23,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IOS_PKG_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 LOCK_FILE="$(cd "${IOS_PKG_DIR}/../android/local-inference" && pwd)/engine.lock.json"
 OUT_XCFRAMEWORK="${IOS_PKG_DIR}/Artifacts/ElizaVoice.xcframework"
-SHIM_SRC="${IOS_PKG_DIR}/Sources/CElizaVoice/shim/eliza_voice_shim.cpp"
-SHIM_INC="${IOS_PKG_DIR}/Sources/CElizaVoice/include"
+BRIDGE_SRC="${IOS_PKG_DIR}/Sources/CElizaVoice/bridge/eliza_voice_bridge.cpp"
+BRIDGE_INC="${IOS_PKG_DIR}/Sources/CElizaVoice/include"
 BUILD_ROOT="${ELIZA_VOICE_BUILD_ROOT:-/tmp/eliza-voice-apple-build}"
 JOBS="${ELIZA_VOICE_JOBS:-$(sysctl -n hw.logicalcpu)}"
 
@@ -36,8 +36,8 @@ if [[ ! -f "${LOCK_FILE}" ]]; then
     exit 1
 fi
 
-if [[ ! -f "${SHIM_SRC}" ]]; then
-    echo "[eliza-voice-apple] ERROR: C ABI shim source not found at ${SHIM_SRC}" >&2
+if [[ ! -f "${BRIDGE_SRC}" ]]; then
+    echo "[eliza-voice-apple] ERROR: C ABI bridge source not found at ${BRIDGE_SRC}" >&2
     exit 1
 fi
 
@@ -231,7 +231,7 @@ build_slice() {
         --target kokoro_lib paradee_lib misaki_g2p eliza_voice_classifiers \
         -j "${JOBS}"
 
-    echo "[eliza-voice-apple] Compiling eliza_voice_shim.cpp for ${slice}..."
+    echo "[eliza-voice-apple] Compiling eliza_voice_bridge.cpp for ${slice}..."
     xcrun --sdk "${sdk_name}" clang++ \
         -std=c++17 \
         -O3 \
@@ -241,23 +241,23 @@ build_slice() {
         -isysroot "${sdk_path}" \
         "${min_os_flag}" \
         -DGGML_MAX_NAME=128 \
-        -I"${SHIM_INC}" \
+        -I"${BRIDGE_INC}" \
         -I"${LLAMA_SRC}/ggml/include" \
         -I"${LLAMA_SRC}/tools/kokoro/include" \
         -I"${LLAMA_SRC}/tools/paradee/include" \
         -I"${LLAMA_SRC}/tools/misaki-g2p/include" \
         -I"${LLAMA_SRC}/tools/omnivoice/src/voice-classifiers/vad/include" \
-        -c "${SHIM_SRC}" \
-        -o "${stage_dir}/eliza_voice_shim.o"
+        -c "${BRIDGE_SRC}" \
+        -o "${stage_dir}/eliza_voice_bridge.o"
 
-    xcrun ar rcs "${stage_dir}/libeliza_voice_shim.a" "${stage_dir}/eliza_voice_shim.o"
+    xcrun ar rcs "${stage_dir}/libeliza_voice_bridge.a" "${stage_dir}/eliza_voice_bridge.o"
 
     local slice_libs=(
         "${build_dir}/tools/kokoro/libkokoro_lib.a"
         "${build_dir}/tools/paradee/libparadee_lib.a"
         "${build_dir}/tools/misaki-g2p/libmisaki_g2p.a"
         "${build_dir}/tools/omnivoice/libeliza_voice_classifiers.a"
-        "${stage_dir}/libeliza_voice_shim.a"
+        "${stage_dir}/libeliza_voice_bridge.a"
     )
 
     for lib in "${slice_libs[@]}"; do

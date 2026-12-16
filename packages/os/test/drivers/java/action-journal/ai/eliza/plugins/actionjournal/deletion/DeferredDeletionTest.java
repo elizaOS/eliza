@@ -689,16 +689,16 @@ public final class DeferredDeletionTest {
   refuses(SecurityException.class, () -> afterLoss.stageRecord("message", record("stale"), agent, "op_stale_owner"));
   check(afterLoss.receipt("message", "op_stale_owner") == null);
 
-  Store legacy = new Store();
-  DeferredDeletionJournal before = new DeferredDeletionJournal(legacy);
-  before.stage("legacy", "calendar", object("owner"), object("event"), new DeletionDeadline("boot", 100, 1000));
-  JSONObject stored = new JSONObject(legacy.saved);
-  stored.getJSONObject("records").getJSONObject("legacy").remove("kind");
-  legacy.saved = stored.toString();
-  DeferredDeletionJournal reread = new DeferredDeletionJournal(legacy);
+  Store untyped = new Store();
+  DeferredDeletionJournal before = new DeferredDeletionJournal(untyped);
+  before.stage("untyped", "calendar", object("owner"), object("event"), new DeletionDeadline("boot", 100, 1000));
+  JSONObject stored = new JSONObject(untyped.saved);
+  stored.getJSONObject("records").getJSONObject("untyped").remove("kind");
+  untyped.saved = stored.toString();
+  DeferredDeletionJournal reread = new DeferredDeletionJournal(untyped);
   check(reread.list("boot", 200).getJSONObject(0).getString("kind").equals("calendar"));
-  refuses(IllegalArgumentException.class, () -> reread.stage("legacy", "message", object("owner"), object("event"), new DeletionDeadline("boot", 100, 1000)));
-  check(reread.stage("legacy", "calendar", object("owner"), object("event"), new DeletionDeadline("boot", 100, 1000)).getString("phase").equals("queued"));
+  refuses(IllegalArgumentException.class, () -> reread.stage("untyped", "message", object("owner"), object("event"), new DeletionDeadline("boot", 100, 1000)));
+  check(reread.stage("untyped", "calendar", object("owner"), object("event"), new DeletionDeadline("boot", 100, 1000)).getString("phase").equals("queued"));
   for (String malformed : new String[] {"", "Message", "sms-thread", "x".repeat(17)})
    refuses(IllegalArgumentException.class, () -> reread.stage("kinds", malformed, object("owner"), object("event"), new DeletionDeadline("boot", 100, 1000)));
   refuses(IllegalArgumentException.class, () -> reread.stage("kinds", null, object("owner"), object("event"), new DeletionDeadline("boot", 100, 1000)));

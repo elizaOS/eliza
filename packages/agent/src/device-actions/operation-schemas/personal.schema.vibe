@@ -318,14 +318,14 @@ export type ReminderOperation = typeof ReminderOperation.Type
 export type ReminderResult = typeof ReminderResult.Type
 export type ReminderSchedule = typeof ReminderSchedule.Type
 
-export function reminderVersionTwo(op: ReminderOperation) {
+export function reminderExtendedForm(op: ReminderOperation) {
   return op.target.timingVersion === 2 || (op.type === "reminder_update" && op.fields.schedule?.alertMinutes !== undefined)
 }
 
 function reminderMatches(result: ReminderResult, op: ReminderOperation) {
   const schedule = op.type === "reminder_update" ? op.fields.schedule : undefined
   const bound = result.kind === op.type && result.sourceId === op.target.sourceId && result.reminderId === op.target.reminderId
-    && (result.alertMinutes !== undefined) === reminderVersionTwo(op)
+    && (result.alertMinutes !== undefined) === reminderExtendedForm(op)
     && (schedule?.alertMinutes === undefined || (result.dueAt === schedule.dueAt && result.alertMinutes === schedule.alertMinutes && result.at === schedule.at))
   if (!bound) return false
   switch (op.type) {
@@ -658,13 +658,13 @@ function clockShows(result: ClockHandoffResult, op: ClockHandoff): Evidence | un
 
 const applied: Evidence = { shows: "ReportsApplied", nothingSubmitted: false }
 const drafted = ({ status }: typeof CalendarDrafted.Type): Evidence => status === "unavailable" ? { shows: "ReportsFailed", nothingSubmitted: false } : applied
-const as = (opType: OperationType, versionTwo = false): Classification => ({ opType, versionTwo })
+const as = (opType: OperationType, extendedForm = false): Classification => ({ opType, extendedForm })
 
 function reads<Op extends WireOperation, R>(
   operation: Schema.Decoder<Op>, result: Schema.Decoder<R>, opType: OperationType, matches: (result: NoInfer<R>, op: NoInfer<Op>) => boolean,
-  versionTwo: (op: NoInfer<Op>) => boolean = () => false,
+  extendedForm: (op: NoInfer<Op>) => boolean = () => false,
 ): OperationSchema<Op, R> {
-  return { operation, result, classify: (op) => as(opType, versionTwo(op)), evidence: (shown, op) => matches(shown, op) ? applied : undefined }
+  return { operation, result, classify: (op) => as(opType, extendedForm(op)), evidence: (shown, op) => matches(shown, op) ? applied : undefined }
 }
 
 function unread<Op extends WireOperation>(operation: Schema.Decoder<Op>, opType: OperationType): OperationSchema<Op> {
@@ -672,7 +672,7 @@ function unread<Op extends WireOperation>(operation: Schema.Decoder<Op>, opType:
 }
 
 const reminderReads = <Op extends ReminderOperation, R extends ReminderResult>(operation: Schema.Decoder<Op>, result: Schema.Decoder<R>, opType: OperationType) =>
-  reads(operation, result, opType, reminderMatches, reminderVersionTwo)
+  reads(operation, result, opType, reminderMatches, reminderExtendedForm)
 
 export const personalFamilies = {
   calendar_create_local: { operation: CalendarCreateLocal, result: CalendarDrafted, classify: () => as("CalendarCreateLocal"), evidence: drafted },

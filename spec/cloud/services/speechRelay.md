@@ -1,7 +1,7 @@
 # Speech relay protocol
 
-Develop's wire on the one socket of a minted speech session (plan decision
-D41), and that session's durable consent, windows and receipts. `relayStep`
+The wire protocol on the one socket of a minted speech session, and that
+session's durable consent, windows and receipts. `relayStep`
 answers one device frame or one provider or session edge; the shell sends
 those frames before reading the next input. Each socket holds a `Relay`
 value, while the generated `Session` machine owns the persisted lifecycle.
@@ -25,7 +25,7 @@ The speech profile's `realtimeUrl` is the provider's WebSocket base, such as
 Control frames are JSON; device-to-relay control frames are at most 8192
 UTF-8 bytes. The device sends
 `{t: "hello", token, errorReasons?: true, extend?: true}` (token 1 to 6144
-chars, no other key; develop's `timings` flag is gone), `{t: "prepare" |
+chars, no other key), `{t: "prepare" |
 "finish" | "cancel", id}`, `{t: "tts", id, text, flush?}` (text 1 to 1024
 chars, not blank), `{t: "stop"}`, and binary PCM16 LE chunks (even, 2 to 3200
 bytes). The relay sends `{t: "ready", version: 1, sampleRate: 16000,
@@ -176,7 +176,7 @@ its `errorReasons` and `extend` flags hold for the socket. Binary audio
 first is `unavailable`; anything else first is `unauthorized`. The session
 then admits the first window and starts the providers, and only then is
 `ready` sent, once, followed by the edges held while opening (so an early
-`connected` follows `ready` at once). As in develop, a device frame sent
+`connected` follows `ready` at once). A device frame sent
 while the relay is opening is refused as `unavailable`. `connected` is sent
 once, and no turn event before it (a transcript over 16384 chars is a
 provider failure). The shell forwards uplink audio to the provider only
@@ -239,7 +239,7 @@ protocol. Provider audio is forwarded for an open or finishing utterance; a
 flush is acknowledged only after audio forwarded since the last
 acknowledgement; the provider's completion is answered with `complete` and
 ends the utterance, even before `finish` (the session then marks that TTS
-settlement uncertain, as in develop). A renewed window is announced only to
+settlement uncertain). A renewed window is announced only to
 a hello with `extend`.
 
 ```quint

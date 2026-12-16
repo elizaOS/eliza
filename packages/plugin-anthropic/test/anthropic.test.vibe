@@ -1000,10 +1000,10 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
             toolCalls: [
               { id: "absent", name: "weather", arguments: "null" },
               { id: "invalid", name: "weather", arguments: "{unparsed" },
-              { id: "legacy", name: "weather", arguments: { units: "metric" } },
+              { id: "object-args", name: "weather", arguments: { units: "metric" } },
             ],
           },
-          { role: "tool", content: ["city", "batch", "encoded", "absent", "invalid", "legacy"].map((id) => ({
+          { role: "tool", content: ["city", "batch", "encoded", "absent", "invalid", "object-args"].map((id) => ({
             type: "tool_result", tool_use_id: id, content: "done",
           })) },
         ],
@@ -1016,7 +1016,7 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
         { type: "tool_use", id: "encoded", name: "weather", input: {} },
         { type: "tool_use", id: "absent", name: "weather", input: {} },
         { type: "tool_use", id: "invalid", name: "weather", input: { raw: "{unparsed" } },
-        { type: "tool_use", id: "legacy", name: "weather", input: { units: "metric" } },
+        { type: "tool_use", id: "object-args", name: "weather", input: { units: "metric" } },
       ])
 
       const described = await handleImageDescription(rt, { imageUrl: "https://example.com/bridge.png" })

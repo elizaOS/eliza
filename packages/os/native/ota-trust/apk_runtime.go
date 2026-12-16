@@ -84,10 +84,10 @@ func VerifyRuntimeArtifact(name string, artifactJSON []byte, approvedHosts, abi 
 	if host.Schema == 3 {
 		return verifyNodeRuntime(entries, artifact)
 	}
-	return verifyLegacyRuntime(entries, artifact, host, abi)
+	return verifySchemaTwoRuntime(entries, artifact, host, abi)
 }
 
-func verifyLegacyRuntime(entries map[string]*zip.File, artifact releaseArtifact, host hostPolicy, abi string) error {
+func verifySchemaTwoRuntime(entries map[string]*zip.File, artifact releaseArtifact, host hostPolicy, abi string) error {
 	machine, loader, otherLoader := uint16(183), "libeliza_ld_musl_aarch64.so", "libeliza_ld_musl_x86_64.so"
 	if abi == "x86_64" {
 		machine, loader, otherLoader = 62, otherLoader, loader

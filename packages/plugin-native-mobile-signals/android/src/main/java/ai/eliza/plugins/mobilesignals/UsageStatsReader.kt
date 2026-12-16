@@ -13,11 +13,11 @@ import java.time.Duration
  * [MobileSignalsPlugin] exposes — the AppOps `GET_USAGE_STATS` access check, the
  * last-24h foreground-usage summary, and the idle-time computation.
  *
- * Extracted from the Capacitor plugin so the real [UsageStatsManager] /
- * [AppOpsManager] queries can be exercised by an instrumented `androidTest`,
- * without a Capacitor `Bridge`/WebView (issue #9967). The plugin delegates its
- * access check + usage summary here (single source); the reader returns plain
- * Kotlin data classes and the plugin marshals them into the unchanged JS shape.
+ * Keeps the real [UsageStatsManager] / [AppOpsManager] queries directly
+ * exercisable by an instrumented `androidTest` without a Capacitor
+ * `Bridge`/WebView. The plugin delegates its access check and usage summary
+ * here; the reader returns plain Kotlin data classes and the plugin marshals
+ * them into the JS shape.
  *
  * `PACKAGE_USAGE_STATS` is a special-access permission not grantable via a
  * runtime dialog — the test grants it host-side with

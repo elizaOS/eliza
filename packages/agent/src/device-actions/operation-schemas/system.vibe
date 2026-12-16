@@ -39,17 +39,17 @@ export type SystemTextSizeResult = typeof SystemTextSizeResult.Type
 export const systemOperations = {
   system_volume: {
     operation: SystemVolume, result: SystemVolumeResult,
-    classify: () => ({ opType: "SystemVolume", versionTwo: false }),
+    classify: () => ({ opType: "SystemVolume", extendedForm: false }),
     evidence: (result, operation) => result.stream === operation.stream && systemVolumeReadback(result.percent) ? applied : undefined,
   } satisfies OperationSchema<typeof SystemVolume.Type, SystemVolumeResult>,
   system_appearance: {
     operation: SystemAppearance, result: SystemAppearanceResult,
-    classify: () => ({ opType: "SystemAppearance", versionTwo: false }),
+    classify: () => ({ opType: "SystemAppearance", extendedForm: false }),
     evidence: (result, operation) => result.theme === operation.theme ? applied : undefined,
   } satisfies OperationSchema<typeof SystemAppearance.Type, SystemAppearanceResult>,
   system_text_size: {
     operation: SystemTextSize, result: SystemTextSizeResult,
-    classify: () => ({ opType: "SystemTextSize", versionTwo: false }),
+    classify: () => ({ opType: "SystemTextSize", extendedForm: false }),
     evidence: () => applied,
   } satisfies OperationSchema<typeof SystemTextSize.Type, SystemTextSizeResult>,
 } satisfies FamilySchemas

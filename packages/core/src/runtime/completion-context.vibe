@@ -68,7 +68,7 @@ export const COMPLETION_CONTEXT_SCHEMA = {
         "full",
       ],
       description:
-        "relevant_prior_dialogue is the completed relevance review, including a reviewed empty selection. all_prior_dialogue is for unresolved dialogue dependencies, exhaustive conversation coverage/counting, or no source set. This selects prior messages, never live app records or tool results. selected/full are legacy aliases.",
+        "relevant_prior_dialogue is the completed relevance review, including a reviewed empty selection. all_prior_dialogue is for unresolved dialogue dependencies, exhaustive conversation coverage/counting, or no source set. This selects prior messages, never live app records or tool results. selected/full are shorthand aliases.",
     },
     sourceSetId: {
       type: "string",

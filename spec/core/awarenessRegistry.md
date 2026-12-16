@@ -1,7 +1,6 @@
 # Awareness registry
 
-The source is `packages/core/src/awareness.ts` at
-`72fed7e4069ecd35d61d886ab6eec5c02c137517`. The registry orders contributors
+The source is `packages/core/src/awareness.ts`. The registry orders contributors
 and gives each registered contributor one [summary cache](./awareness.md),
 with separate rows for runtime identities. Its summary and detail boundaries
 report contributor errors and render the declared unavailable marker while

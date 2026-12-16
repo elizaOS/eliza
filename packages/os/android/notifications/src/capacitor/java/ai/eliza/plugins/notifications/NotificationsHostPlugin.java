@@ -34,8 +34,8 @@ import org.json.JSONObject;
  *
  * <p>Hosts subclass this with their own {@code @CapacitorPlugin(name=...)} (the annotation is not
  * inherited) and supply only installed identities: product label and scope, the durable credential
- * slots behind {@link #noticeStorage()}, and the ledger, route and poster configurations. Those
- * values are migration-sensitive; a host keeps the ones it already deployed.
+ * slots behind {@link #noticeStorage()}, and the ledger, route and poster configurations. Keep
+ * those storage identifiers stable.
  *
  * <p>Semantics every host gets:
  * <ul>

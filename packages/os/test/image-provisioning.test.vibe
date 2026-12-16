@@ -301,14 +301,14 @@ it.effect.skipIf(skipped !== null)(`Check that a staged launcher holds each perm
     const path = try Path.Path
     const files = try FileSystem.FileSystem
     const OWN = `${PACKAGE}.permission.OWN`
-    const MODERN = `${PACKAGE}.permission.MODERN`
+    const SDK23_BOUNDED = `${PACKAGE}.permission.SDK23_BOUNDED`
     const CAMERA = "android.permission.CAMERA"
     const PRIVILEGED = "android.permission.READ_PRIVILEGED_PHONE_STATE"
     const OVERLAY = "android.permission.SYSTEM_ALERT_WINDOW"
     const listen = `    <service android:name=".Listen" android:exported="true" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">\n      <intent-filter><action android:name="android.service.notification.NotificationListenerService" /></intent-filter>\n    </service>`
     const requests = [CAMERA, PRIVILEGED, ALL_FILES, OVERLAY, "android.permission.INTERNET", "android.permission.ACCESS_NOTIFICATION_POLICY", OWN]
     const manifest = launcher([home(), assist(false), autofill(AUTOFILL), listen], requests)
-      .replace("</manifest>", `    <uses-permission-sdk-23 android:name="${MODERN}" android:maxSdkVersion="35" />\n</manifest>`)
+      .replace("</manifest>", `    <uses-permission-sdk-23 android:name="${SDK23_BOUNDED}" android:maxSdkVersion="35" />\n</manifest>`)
     const built = try Effect.try(() => buildApk(tools, { directory: path.join(k.work, "apks"), manifest, signer: null, name: "held" }))
     const tree = try aaptManifestTree(built.apk, { aapt: tools.aapt })
     const staged = try k.product("held")
@@ -342,7 +342,7 @@ it.effect.skipIf(skipped !== null)(`Check that a staged launcher holds each perm
     assert.deepStrictEqual((try check(try source("own-dangerous", { [OWN]: "dangerous" }))).problems, ["DangerousNotGranted"])
     assert.deepStrictEqual((try check(try source("own-privileged", { [OWN]: "signature|privileged" }))).problems, ["PrivilegeUnlisted"])
     assert.deepStrictEqual((try check(try source("own-signature", { [OWN]: "signature" }))).problems, ["FrameworkPermissionUnverified"])
-    const requestedFor = effect (sdk: number) => (try check(aospSource, undefined, sdk)).requested.map((permission) => permission.name).includes(MODERN)
+    const requestedFor = effect (sdk: number) => (try check(aospSource, undefined, sdk)).requested.map((permission) => permission.name).includes(SDK23_BOUNDED)
     assert.deepStrictEqual([try requestedFor(22), try requestedFor(23), try requestedFor(35), try requestedFor(36)], [false, true, true, false])
     const appOp = try source("own-app-op", { [OWN]: "signature|appop" })
     assert.deepStrictEqual((try check(appOp)).problems, ["AppOpWithoutAWay"])
