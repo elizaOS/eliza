@@ -54,6 +54,22 @@ it.effect('providerRetryAfterMs reads Fetch Headers/Map instances and skips blan
     providerRetryAfterMs({ responseHeaders: makeThrowingHeaders("6") }, now),
     6_000,
   )
+  assert.strictEqual(
+    providerRetryAfterMs({ responseHeaders: makeHeaders({ "Retry-After-Ms": "99999999999" }) }, now),
+    3_600_000,
+  )
+  assert.strictEqual(
+    providerRetryAfterMs({ responseHeaders: makeHeaders({ "Retry-After": "99999999" }) }, now),
+    3_600_000,
+  )
+  assert.strictEqual(
+    providerRetryAfterMs({ responseHeaders: makeHeaders({ "Retry-After": "Thu, 01 Jan 2099 00:00:00 GMT" }) }, now),
+    3_600_000,
+  )
+  assert.strictEqual(
+    providerRateLimitRetryAt({ status: 429, retryAfterMs: 99_999_999_999 }, now),
+    now + 3_600_000,
+  )
 })
 
 it.effect('parseProviderResetAt rejects impossible calendar dates and out-of-range offsets instead of rolling over (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', effect () => {
@@ -72,4 +88,37 @@ it.effect('parseProviderResetAt rejects impossible calendar dates and out-of-ran
     resetAfterSeconds: 60,
   })
   assert.deepStrictEqual(parsed, { kind: "rate_limited", retryAfterMs: 1_000 })
+})
+
+it.effect('providerRateLimitRetryAt bounds explicit retryAfterMs and falls back to the header for invalid values (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', effect () => {
+  const now = 1_700_000_000_000
+  assert.strictEqual(
+    providerRateLimitRetryAt({ status: 429, retryAfterMs: "60000", responseHeaders: { "retry-after": "5" } }, now),
+    now + 5_000,
+  )
+  assert.strictEqual(
+    providerRateLimitRetryAt({ status: 429, retryAfterMs: -1, responseHeaders: { "retry-after": "5" } }, now),
+    now + 5_000,
+  )
+  assert.strictEqual(
+    providerRateLimitRetryAt({ status: 429, retryAfterMs: Infinity, responseHeaders: { "retry-after": "5" } }, now),
+    now + 5_000,
+  )
+  assert.strictEqual(
+    providerRateLimitRetryAt({ status: 429, retryAfterMs: NaN, responseHeaders: { "retry-after": "5" } }, now),
+    now + 5_000,
+  )
+  // An explicit 0 is honored rather than falling back, so no future deadline.
+  assert.strictEqual(
+    providerRateLimitRetryAt({ status: 429, retryAfterMs: 0, responseHeaders: { "retry-after": "5" } }, now),
+    undefined,
+  )
+  assert.strictEqual(
+    providerRateLimitRetryAt({ status: 429, retryAfterMs: 1_250.2 }, now),
+    now + 1_251,
+  )
+  assert.strictEqual(
+    providerRateLimitRetryAt({ status: 429, retryAfterMs: 3_600_001 }, now),
+    now + 3_600_000,
+  )
 })
