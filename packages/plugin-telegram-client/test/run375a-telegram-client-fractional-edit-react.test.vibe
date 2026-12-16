@@ -11,11 +11,18 @@ describe("telegramAccountClient fractional edit and react", () => {
       },
     }
     const client = telegramAccountClient(transport as never)
-    client.edit("user:2001", 41.9, "fixed") catch () => undefined
-    client.react("user:2001", 42.9, "ok") catch () => undefined
-    try Effect.try(() => assert.deepStrictEqual(bodies, [
-      { chat: "user:2001", message: 41, text: "fixed" },
-      { chat: "user:2001", message: 42, emoji: "ok" },
-    ]))
+    const fractional = client.edit("user:2001", 41.9, "fixed") catch () => "refused"
+    const negative = client.react("user:2001", -1, "ok") catch () => "refused"
+    const infinite = client.remove("user:2001", [Number.POSITIVE_INFINITY]) catch () => "refused"
+    const nan = client.pin({ chat: "user:2001", message: Number.NaN }) catch () => "refused"
+    client.edit("user:2001", 41, "fixed") catch () => undefined
+    client.react("user:2001", 42, "ok") catch () => undefined
+    try Effect.try(() => {
+      assert.deepStrictEqual([fractional, negative, infinite, nan], ["refused", "refused", "refused", "refused"])
+      assert.deepStrictEqual(bodies, [
+        { chat: "user:2001", message: 41, text: "fixed" },
+        { chat: "user:2001", message: 42, emoji: "ok" },
+      ])
+    })
   })
 })

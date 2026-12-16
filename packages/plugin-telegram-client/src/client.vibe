@@ -135,6 +135,26 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
     return (Schema.decodeUnknownEffect(schema)(reply.body) catch effect () => { throw new TelegramAccountInvalid({ path }) })
   }
   const status = (path: string, body: unknown = {}) => call(StatusWire, "POST", path, body)
+  effect function wholeMessage(path: string, message: number): number!TelegramAccountFailure {
+    if (!Number.isSafeInteger(message) || message < 0) throw new TelegramAccountInvalid({ path })
+    return message
+  }
+  effect function editMessage(chat: string, message: number, text: string): Change!TelegramAccountFailure {
+    const id = try wholeMessage("/edit", message)
+    return try call(ChangeWire, "POST", "/edit", { chat, message: id, text })
+  }
+  effect function reactMessage(chat: string, message: number, emoji: string): Change!TelegramAccountFailure {
+    const id = try wholeMessage("/react", message)
+    return try call(ChangeWire, "POST", "/react", { chat, message: id, emoji })
+  }
+  effect function removeMessages(chat: string, messages: readonly number[]): Change!TelegramAccountFailure {
+    for (const message of messages) try wholeMessage("/delete", message)
+    return try call(ChangeWire, "POST", "/delete", { chat, messages })
+  }
+  effect function pinMessage(input: PinMessageInput): TelegramPinResult!TelegramAccountFailure {
+    try wholeMessage("/pin", input.message)
+    return try call(PinResultWire, "POST", "/pin", input)
+  }
   return {
     status: () => call(StatusWire, "GET", "/status"),
     sendPhone: (phone) => status("/sign-in/phone", { phone }),
@@ -151,11 +171,11 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
     search: (text, chat, cursor, limit) => call(SearchPageWire, "GET", `/search${query({ query: text, chat, cursor, limit })}`),
     send: (chat, text, key, replyTo) => call(ChangeWire, "POST", "/send", { chat, text, key, ...(replyTo === undefined ? {} : { replyTo }) }),
     sendMedia: (input) => call(ChangeWire, "POST", "/send-media", input),
-    edit: (chat, message, text) => call(ChangeWire, "POST", "/edit", { chat, message: Math.max(0, Math.floor(message)), text }),
-    remove: (chat, messages) => call(ChangeWire, "POST", "/delete", { chat, messages }),
-    react: (chat, message, emoji) => call(ChangeWire, "POST", "/react", { chat, message: Math.max(0, Math.floor(message)), emoji }),
+    edit: editMessage,
+    remove: removeMessages,
+    react: reactMessage,
     forward: (input) => call(ForwardResultWire, "POST", "/forward", input),
-    pin: (input) => call(PinResultWire, "POST", "/pin", input),
+    pin: pinMessage,
     botCallback: (input) => call(BotCallbackAnswerWire, "POST", "/bot-callback", input),
     botCommands: (chat) => call(BotCommandsWire, "GET", `/bot-commands${query({ chat })}`),
     requestWebApp: (input) => call(WebAppWire, "POST", "/web-app", input),
