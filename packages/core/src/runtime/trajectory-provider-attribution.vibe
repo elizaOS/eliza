@@ -83,6 +83,10 @@ export function omitUnvalidatedProviderSpans(
   })
 }
 
+export function snapshotTextWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 function providerSnapshotsFromState(state: State | undefined): {
   providerOrder: string[]
   snapshots: ProviderTextSnapshot[]
@@ -109,7 +113,7 @@ function providerSnapshotsFromState(state: State | undefined): {
     const text = (provider as { text?: unknown }).text
     if (typeof text !== "string") continue
     const trimmed = text.trim()
-    if (trimmed === "") continue
+    if (!snapshotTextWritten(trimmed)) continue
     snapshots.push({ providerName, text: trimmed, position: snapshots.length })
   }
   return { providerOrder, snapshots }
