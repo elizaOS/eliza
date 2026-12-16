@@ -117,7 +117,7 @@ export effect function receiveCollectorEvent(input: unknown) {
 
 export effect function parseCollectorLine(line: string, generation: number) {
   const current = try currentCollectorState()
-  const decoded = Schema.decodeUnknownOption(CollectorEvent)(line)
+  const decoded = Schema.decodeUnknownOption(CollectorEvent)(line.replace(/^[\uFEFF\u200B-\u200D]+/, ""))
   if (Option.isNone(decoded)) {
     mayPublishCollectorLine(current, generation, { tag: "MalformedLine" })
     return Option.none<ActivityObservation>()
@@ -152,7 +152,7 @@ export effect function* observeActivity(
       }
     })
     for try (const line of Stream.splitLines(Stream.decodeText(child.stdout))) {
-      const decoded = Schema.decodeUnknownOption(CollectorEvent)(line)
+      const decoded = Schema.decodeUnknownOption(CollectorEvent)(line.replace(/^[\uFEFF\u200B-\u200D]+/, ""))
       if (Option.isNone(decoded)) continue
       const value = decoded.value
       if (mayPublishCollectorLine(state, generation, collectorLine(value))) yield value

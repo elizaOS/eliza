@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { activityCollectorMachine, parseCollectorLine, startActivityCollector, stopActivityCollector } from "../src/index.vibe"
+
+describe("parseCollectorLine byte order mark", () => {
+  it.effect("publishes the collector line its byte order mark opens", effect () => {
+    provide activityCollectorMachine() {
+      const started = try startActivityCollector("MacCollector", true)
+      const marked = try parseCollectorLine('\uFEFF{"ts":1714000000000,"event":"activate","bundleId":"com.apple.Safari","appName":"Safari"}', started.generation)
+      const malformed = try parseCollectorLine('\uFEFFnot json', started.generation)
+      try stopActivityCollector()
+      try Effect.try(() => {
+        assert.strictEqual(Option.isSome(marked), true)
+        assert.strictEqual(Option.isNone(malformed), true)
+      })
+    }
+  })
+})
