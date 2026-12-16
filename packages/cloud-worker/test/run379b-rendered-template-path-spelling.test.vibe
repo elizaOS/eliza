@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { renderedTemplate } from "../src/pages/rendered.vibe"
+
+it("A return page serves however its file name is spelled", async () => {
+  const plain = await renderedTemplate("return-to-app.html")
+  assert.ok(plain)
+  assert.strictEqual(await renderedTemplate("./return-to-app.html"), plain)
+  assert.strictEqual(await renderedTemplate("/RETURN-TO-APP.HTML?probe=1"), plain)
+  assert.strictEqual(await renderedTemplate("return-to-\u2066app.html"), plain)
+  assert.strictEqual(await renderedTemplate("return-to-\u2069app.html"), plain)
+  assert.strictEqual(await renderedTemplate("no-such-page.html"), undefined)
+})

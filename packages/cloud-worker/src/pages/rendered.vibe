@@ -4,8 +4,9 @@ module edge {
   const rendered = new Map<string, Promise<string | undefined>>()
 
   export function renderedTemplate(file: string): Promise<string | undefined> {
-    const known = rendered.get(file) ?? import("./render.tsx").then(({ renderPages }) => renderPages("").find((page) => page.fileName === file)?.source)
-    rendered.set(file, known)
+    const spelled = file.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().split(/[?#]/)[0]?.replace(/\\/g, "/").replace(/^(?:\.?\/)+/, "").toLowerCase() ?? ""
+    const known = rendered.get(spelled) ?? import("./render.tsx").then(({ renderPages }) => renderPages("").find((page) => page.fileName === spelled)?.source)
+    rendered.set(spelled, known)
     return known
   }
 }
