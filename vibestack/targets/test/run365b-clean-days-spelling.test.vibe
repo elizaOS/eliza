@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { cleanDaysOf } from "../../worktrees.ts"
+
+it("Clean days read only as the flag names", () => {
+  assert.isNaN(cleanDaysOf("0x10"))
+  assert.isNaN(cleanDaysOf("1e1"))
+  assert.strictEqual(cleanDaysOf("30"), 30)
+})
