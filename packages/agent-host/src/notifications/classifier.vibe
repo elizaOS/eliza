@@ -238,7 +238,7 @@ function replaceAsciiControlChars(text: string): string {
 }
 
 function stripHiddenChars(text: string, replacement: string): string {
-  return stripInvisibleFormatChars(text, replacement).replace(/[\u200c\u200d]/g, replacement)
+  return stripInvisibleFormatChars(text, replacement).replace(/[\u200c\u200d\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/gu, replacement)
 }
 
 function normalizeScreenField(field: string, replaceHiddenWithSpace: boolean): string {
