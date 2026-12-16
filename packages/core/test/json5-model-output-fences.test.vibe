@@ -237,6 +237,9 @@ it.effect("parseJsonObject repairs fullwidth punctuation in model output (spec/c
     fullwidthProseBraces: parseJsonObject('｛hello｝'),
     missingValue: parseJsonObject('{"a":}'),
     plainProse: parseJsonObject('plain prose ： ， ｛'),
+    badEscapeFullwidthColon: parseJsonObject('{"a"："bad\\q"}'),
+    trailingBackslashFullwidth: parseJsonObject('{"a":"bad\\"，"b"：2}'),
+    trailingBackslashFullwidthProse: parseJsonObject('Here: {"a":"bad\\"，"b"：2} done'),
   }, {
     fullwidthColon: { a: 1 },
     fullwidthComma: { a: 1, b: 2 },
@@ -258,5 +261,8 @@ it.effect("parseJsonObject repairs fullwidth punctuation in model output (spec/c
     fullwidthProseBraces: null,
     missingValue: null,
     plainProse: null,
+    badEscapeFullwidthColon: { a: "bad\\q" },
+    trailingBackslashFullwidth: { a: "bad\\", b: 2 },
+    trailingBackslashFullwidthProse: { a: "bad\\", b: 2 },
   })
 })
