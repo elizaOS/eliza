@@ -26,13 +26,15 @@ describe("workerArtifactClosure zero-width owning version", () => {
     const dir = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))
     try promise(() => writeFiles(dir.path, {
       "package.json": JSON.stringify({ name: "fake-worker", type: "module" }),
-      "dist/src/worker/main.js": 'import "zw-dep"\n',
-      "node_modules/zw-dep/package.json": JSON.stringify({ name: "zw-dep", version: "1.0\u200b.0", main: "./index.js" }),
+      "dist/src/worker/main.js": 'import "zw-dep"\nimport "zw-empty"\n',
+      "node_modules/zw-dep/package.json": JSON.stringify({ name: "zw\u200b-dep", version: "1.0\u200b\ufe0f.0", main: "./index.js" }),
       "node_modules/zw-dep/index.js": "export const value = 1\n",
+      "node_modules/zw-empty/package.json": JSON.stringify({ name: "zw-empty", version: "\u200b", main: "./index.js" }),
+      "node_modules/zw-empty/index.js": "export const value = 2\n",
     }))
     const closure = try workerArtifactClosure(dir.path)
     try Effect.try(() => {
-      assert.deepStrictEqual(closure.dependencies, { "zw-dep": "1.0.0" })
+      assert.deepStrictEqual(closure.dependencies, { "zw-dep": "1.0.0", "zw-empty": "0.0.0" })
       assert.isTrue(closure.entries.some((entry) => entry.path === "node_modules/zw-dep/index.js"))
     })
   })

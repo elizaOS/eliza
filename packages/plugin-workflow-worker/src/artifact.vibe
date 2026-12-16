@@ -171,7 +171,9 @@ module node {
     for (let directory = dirname(path); ; directory = dirname(directory)) {
       if (await exists(join(directory, "package.json"))) {
         const manifest = JSON.parse(await readFile(join(directory, "package.json"), "utf8")) as { name?: unknown; version?: unknown }
-        if (typeof manifest.name === "string") return { root: directory, name: manifest.name, version: typeof manifest.version === "string" ? manifest.version.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() : "0.0.0" }
+        const clean = (value: string) => value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\u{e0100}-\u{e01ef}]/gu, "").trim()
+        const name = typeof manifest.name === "string" ? clean(manifest.name) : ""
+        if (name !== "") return { root: directory, name, version: typeof manifest.version === "string" ? clean(manifest.version) || "0.0.0" : "0.0.0" }
       }
       if (dirname(directory) === directory) return undefined
     }
