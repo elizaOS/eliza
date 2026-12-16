@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { targetOf } from "../src/models/cloud-link.vibe"
+
+it("A cloud origin reads past its trailing slash", () => {
+  assert.strictEqual(targetOf("https://cloud.example/", "/api/v1/chat")?.href, "https://cloud.example/api/v1/chat")
+  assert.strictEqual(targetOf(" https://cloud.example// ", "/api/v1/chat")?.href, "https://cloud.example/api/v1/chat")
+  assert.strictEqual(targetOf("https://cloud\u2066.example/", "/api/v1/chat")?.href, "https://cloud.example/api/v1/chat")
+  assert.strictEqual(targetOf("https://cloud.example", "/api\u2069/v1/chat")?.href, "https://cloud.example/api/v1/chat")
+  assert.strictEqual(targetOf("https://cloud.example", "//evil.example/chat"), undefined)
+})

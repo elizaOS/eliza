@@ -77,12 +77,16 @@ effect function send(link: Link, request: CloudLinkRequest, target: URL) {
 module edge {
   /** @throws {never} */
   export function targetOf(origin: string, path: string): URL | undefined {
-    if (!path.startsWith("/") || path.startsWith("//")) return undefined
-    const target = URL.parse(path, origin)
-    return target !== null && target.origin === origin ? target : undefined
+    const spelledOrigin = origin.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8\u0000-\u001f\u007f-\u009f]/gu, "").trim().replace(/\/+$/, "")
+    const spelledPath = path.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+    if (!spelledPath.startsWith("/") || spelledPath.startsWith("//")) return undefined
+    const target = URL.parse(spelledPath, spelledOrigin)
+    return target !== null && target.origin === spelledOrigin ? target : undefined
   }
 }
 import { targetOf } from edge
+
+export { targetOf }
 
 export function cloudLinkServices(launch: LaunchDocument, credential: () => Redacted.Redacted<string>): ServiceClass[] {
   const backend = backendOf(launch.model)
