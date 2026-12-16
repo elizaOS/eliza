@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { messageBodyText } from "../src/device-actions/proposal/telephony/grounding.vibe"
+
+it("A message body reads past characters that render as nothing", () => {
+  assert.strictEqual(messageBodyText("call\u2066 me"), "call me")
+  assert.strictEqual(messageBodyText("call me"), "call me")
+  assert.strictEqual(messageBodyText("\u2069"), "")
+})

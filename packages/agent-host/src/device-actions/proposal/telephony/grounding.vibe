@@ -90,8 +90,12 @@ function bodyOccurrences(text: string, body: string): number[] {
   return found
 }
 
+export function messageBodyText(body: string | undefined): string {
+  return (body ?? "").replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8]/gu, "").trim()
+}
+
 function textWithoutBody(text: string, body: string | undefined, keeps: (rest: string) => boolean = () => true): { readonly text: string; readonly bodyNumbers: readonly string[] } {
-  const trimmed = body?.trim() ?? ""
+  const trimmed = messageBodyText(body)
   if (trimmed === "") return { text, bodyNumbers: [] }
   const cuts = bodyOccurrences(text, trimmed).map((at) => `${text.slice(0, at)} ${text.slice(at + trimmed.length)}`).reverse()
   const [last] = cuts
