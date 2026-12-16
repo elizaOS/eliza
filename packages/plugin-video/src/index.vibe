@@ -225,7 +225,8 @@ function directAudio(raw: unknown): URL | undefined {
   if (Option.isNone(offered)) return undefined
   for (const candidate of offered.value.formats.toReversed()) {
     const format = Schema.decodeUnknownOption(AudioFormat)(candidate)
-    if (Option.isSome(format) && format.value.acodec !== "none" && format.value.acodec !== "") {
+    const acodec = Option.isSome(format) ? format.value.acodec.trim().toLowerCase() : ""
+    if (Option.isSome(format) && acodec !== "none" && acodec !== "") {
       const url = approvedVideoSource(format.value.url)
       if (url !== undefined) return url
     }
