@@ -226,7 +226,7 @@ function globClassToRegExp(pattern: string, openIndex: number): { readonly regex
         continue
       }
     }
-    if (negated || content[i] !== "/") atoms.push({ char: content[i] as string })
+    atoms.push({ char: content[i] as string })
   }
   if (atoms.length === 0) return { regex: "[^\\s\\S]", next: close + 1 }
   const escapeChar = (char: string) => (/[\\[\]^]/.test(char) ? `\\${char}` : char)
@@ -244,7 +244,10 @@ function globClassToRegExp(pattern: string, openIndex: number): { readonly regex
       body += atom.fragment
     }
   }
-  return { regex: negated ? `[^/${body}]` : `[${body}]`, next: close + 1 }
+  // A class names one path segment: keep ranges/fragments whole (so [+-/]
+  // still names "," and ".") and exclude "/" structurally, since a range or
+  // POSIX fragment spanning "/" would otherwise leak the separator back in.
+  return { regex: negated ? `[^/${body}]` : `(?:(?![/])[${body}])`, next: close + 1 }
 }
 
 function findMatchingBrace(pattern: string, openIndex: number): number {
