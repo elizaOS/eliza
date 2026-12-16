@@ -51,3 +51,16 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(todoNearMissOfferText("\u180B"), undefined)
   assert.strictEqual(todoNearMissOfferText("\u034F"), undefined)
 })
+
+it("a dangling mark does not anchor a selector or extender", () => {
+  assert.strictEqual(todoNearMissOfferText("Buy milk \u0301\uFE0F"), "Buy milk")
+  assert.strictEqual(todoNearMissOfferText("a\u200B\u0301\u034F"), "a")
+  assert.strictEqual(todoNearMissOfferText("a\uFE0F\u0301\u034F"), "a\uFE0F")
+  assert.strictEqual(todoNearMissOfferText("e\u0301\uFE0F"), "e\u0301\uFE0F")
+})
+
+it("an offered status is read by visible content", () => {
+  assert.strictEqual(todoNearMissOfferTodo({ todoId: 1, content: "Ship it", todoStatus: "\u200bTodoPending" } as never)?.todoStatus, "TodoPending")
+  assert.strictEqual(todoNearMissOfferTodo({ todoId: 2, content: "Ship it", todoStatus: "\u2800" } as never), undefined)
+  assert.strictEqual(todoNearMissOfferTodo({ todoId: 3, content: "Ship it", todoStatus: "Todo\u200bPending" } as never), undefined)
+})
