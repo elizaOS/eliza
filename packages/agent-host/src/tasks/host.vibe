@@ -129,10 +129,14 @@ function modelTask(task: InteractiveTask | null, clock: number): Interactive {
   }
 }
 
+export function evidenceRefWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 function coreOutcome(reported: Reported): TaskOutcome {
   if (reported.result === "Succeeded") return { status: "succeeded", evidenceRef: reported.evidenceRef }
   if (reported.result === "Failed") return { status: "failed", evidenceRef: reported.evidenceRef }
-  return reported.evidenceRef === "" ? { status: "unknown" } : { status: "unknown", evidenceRef: reported.evidenceRef }
+  return evidenceRefWritten(reported.evidenceRef) ? { status: "unknown", evidenceRef: reported.evidenceRef } : { status: "unknown" }
 }
 
 function codeOf(value: unknown): string {
