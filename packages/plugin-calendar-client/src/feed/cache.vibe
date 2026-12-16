@@ -50,10 +50,24 @@ type Reading =
   | { readonly clock: "ClockAbsent" | "ClockInvalid"; readonly iso?: never }
   | { readonly clock: "ClockRecent"; readonly iso: string }
 
+const ISO_DAY_PREFIX = /^(\d{4})-(\d{2})-(\d{2})(?=$|[Tt ])/
+
+function namesRealDay(value: string): boolean {
+  const matched = ISO_DAY_PREFIX.exec(value.trim())
+  if (matched === null) return true
+  const year = Number(matched[1])
+  const month = Number(matched[2])
+  const day = Number(matched[3])
+  if (month < 1 || month > 12 || day < 1) return false
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  const daysInMonth = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1] ?? 0
+  return day <= daysInMonth
+}
+
 function reading(metadata: Readonly<Record<string, unknown>>, keys: readonly string[]): Reading {
   const value = keys.map((key) => metadata[key]).find((candidate) => candidate !== undefined && candidate !== null)
   if (value === undefined) return { clock: "ClockAbsent" }
-  const stamp = typeof value === "string" ? Date.parse(value) : Number.NaN
+  const stamp = typeof value === "string" && namesRealDay(value) ? Date.parse(value) : Number.NaN
   return Number.isFinite(stamp) ? { clock: "ClockRecent", iso: new Date(stamp).toISOString() } : { clock: "ClockInvalid" }
 }
 
