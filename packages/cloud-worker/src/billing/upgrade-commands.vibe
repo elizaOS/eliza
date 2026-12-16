@@ -189,14 +189,18 @@ effect function findUpgrade(authorization: string | undefined, commandId: string
   return try store.transaction((tx) => commandFor(tx, own.organizationId, commandId, false))
 }
 
-function hostedPayment(url: string | null | undefined) {
+export function hostedPaymentUrl(url: string | null | undefined): string | undefined {
   if (url === undefined || url === null) return undefined
   try {
     const parsed = new URL(url)
-    return parsed.origin === "https://invoice.stripe.com" && !parsed.username && !parsed.password && parsed.pathname.startsWith("/i/") ? url : undefined
+    return parsed.origin === "https://invoice.stripe.com" && !parsed.username && !parsed.password && /^\/i\/[^/]+/.test(parsed.pathname) ? url : undefined
   } catch {
     return undefined
   }
+}
+
+function hostedPayment(url: string | null | undefined) {
+  return hostedPaymentUrl(url)
 }
 
 effect function upgradePayment(authorization: string | undefined, commandId: string) {
