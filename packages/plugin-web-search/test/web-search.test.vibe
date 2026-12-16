@@ -377,6 +377,10 @@ describe("Keyless search and public article fetch transport", () => {
       fetchImpl: async () => httpResponse(`: hb\ndata: ${envelope}\n\ndata: ${envelope}\n\n`, { headers: { "Content-Type": "text/event-stream" } }),
     })
     expect(sseOk?.text).toBe("sse-ok")
+    const bomSse = await fetchKeylessWeb(["https://publisher.example/a"], {
+      fetchImpl: async () => httpResponse(`\uFEFFdata: ${envelope}\n\n`, { headers: { "Content-Type": "text/event-stream" } }),
+    })
+    expect(bomSse?.text).toBe("sse-ok")
     await expect(
       fetchKeylessWeb(["https://publisher.example/a"], {
         fetchImpl: async () => httpResponse(`data: ${envelope}\n\ndata: ${conflicting}\n\n`, { headers: { "Content-Type": "text/event-stream" } }),

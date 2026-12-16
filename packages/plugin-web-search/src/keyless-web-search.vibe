@@ -134,13 +134,14 @@ module node {
   }
 
   function parseSseData(body: string): string[] {
+    const stream = body.startsWith("\uFEFF") ? body.slice(1) : body
     const events: string[] = []
     let data: string[] | undefined
     const flush = () => {
       if (data) events.push(data.join("\n"))
       data = undefined
     }
-    for (const line of body.split(/\r\n|\r|\n/)) {
+    for (const line of stream.split(/\r\n|\r|\n/)) {
       if (line === "") {
         flush()
         continue
