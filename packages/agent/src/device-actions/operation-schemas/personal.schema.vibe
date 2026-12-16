@@ -10,8 +10,8 @@ import type { Classification, Evidence, FamilySchemas, OperationSchema, WireOper
 
 export const day = 86_400_000
 
-function plainText(value: string, max: number, blank: boolean) {
-  return fieldTextAdmitted(value.length, max, value.trim() === "", blank, value.includes("\0"))
+export function plainText(value: string, max: number, blank: boolean) {
+  return fieldTextAdmitted(value.length, max, value.replace(/[\u200b-\u200d\ufeff]/g, "").trim() === "", blank, value.includes("\0"))
 }
 
 export function isoInstant(value: string) {
