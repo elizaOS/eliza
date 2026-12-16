@@ -270,8 +270,9 @@ export function filterMatches(filter: FilesFilter, entry: StorageEntry): boolean
 const KIND_LABELS: Readonly<Record<FilterKind, string>> = { image: "Images", video: "Videos", audio: "Audio", document: "Documents", pdf: "PDFs", folder: "Folders" }
 
 export function filterLabel(filter: FilesFilter): string {
+  const text = filter.text?.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2800\u3164\ufeff]/gu, "").trim()
   return [
-    filter.text === undefined ? "" : `“${filter.text}”`,
+    text === undefined || text === "" ? "" : `“${text}”`,
     filter.kind === undefined ? "" : KIND_LABELS[filter.kind],
     filter.folder === undefined ? "" : `in ${baseName(filter.folder) || "Internal storage"}`,
     filter.from === undefined && filter.to === undefined ? "" : [filter.from?.slice(0, 10), filter.to?.slice(0, 10)].filter((day) => day !== undefined).join(" – "),

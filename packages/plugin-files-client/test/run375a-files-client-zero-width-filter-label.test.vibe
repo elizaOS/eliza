@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { filterLabel } from "../src/storage/model.vibe"
+
+describe("filterLabel zero-width text", () => {
+  it.effect("labels a file filter by the text its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(filterLabel({ text: "rep\u200bort", kind: "image" }), "\u201creport\u201d \u00b7 Images")
+      assert.strictEqual(filterLabel({ text: "\u200b", kind: "image" }), "Images")
+    })
+  })
+})
