@@ -77,8 +77,35 @@ function formatGoalLine(row: GoalViewRow): string {
   return `- "${row.title}" [${row.goalId}] (${formatStatus(row.goalStatus)}, ${row.goalReview})`
 }
 
+const GOAL_HISTORY_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+const GOAL_HISTORY_BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, lone surrogates, private-use or
+// unassigned code points, noncharacters) name nothing here: a value made only
+// of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; blank edges are stripped and a
+// visible value is otherwise returned unmutated. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible. A lone mark
+// dangling after whitespace at the trailing edge is stripped with it.
+export function goalHistoryText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(GOAL_HISTORY_BLANK_EDGE, "").replace(/\s[\p{M}\s]*$/u, "")
+  return cleaned.replace(GOAL_HISTORY_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+export function goalHistoryId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (goalHistoryText(trimmed) !== trimmed) return undefined
+  return trimmed.replace(GOAL_HISTORY_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 function formatHistoryLine(entry: GoalReviewEntry): string {
-  return `- [${entry.recordedAt}] ${entry.reviewText}`
+  return `- [${entry.recordedAt}] ${goalHistoryText(entry.reviewText) ?? entry.reviewText}`
 }
 
 const ownerRefused: Refused = { refused: "Only the configured owner may view or import goals." }
@@ -122,10 +149,11 @@ export const goalViewsAction: Action = defineAction(goalViewsActionInstance, {
         }
       }, () => undefined))
       if (entries === undefined) return { refused: "Could not read check-in history from storage." }
-      const text = entries.length === 0
+      const visibleEntries = entries.filter((entry) => goalHistoryText(entry.reviewText) !== undefined)
+      const text = visibleEntries.length === 0
         ? `No check-in history recorded for goal "${goalId}".`
-        : [`Check-in history for "${goalId}":`, ...entries.map(formatHistoryLine)].join("\n")
-      return { text, data: { ownerId, goalId, entries }, filed: [] } satisfies Handled<readonly []>
+        : [`Check-in history for "${goalId}":`, ...visibleEntries.map(formatHistoryLine)].join("\n")
+      return { text, data: { ownerId, goalId, entries: visibleEntries }, filed: [] } satisfies Handled<readonly []>
     },
     ImportGoal: async (input, { runtime, message }) => {
       const ownerId = isOwnerMessage(runtime, message)
