@@ -208,9 +208,13 @@ export function cargoHasUniffiFeature(dir: string): boolean {
   return Boolean(featuresBlock && /^\s*uniffi\s*=/m.test(featuresBlock));
 }
 
+export function cargoTargetWritten(value: string): boolean {
+  return value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim().length > 0;
+}
+
 function resolveUniffiTargetBase(crateDir: string, appDir: string): string {
   const envTarget = process.env.CARGO_TARGET_DIR?.trim();
-  if (envTarget) {
+  if (envTarget && cargoTargetWritten(envTarget)) {
     return path.isAbsolute(envTarget)
       ? envTarget
       : (path.relative(crateDir, path.resolve(crateDir, envTarget)) || "target");
