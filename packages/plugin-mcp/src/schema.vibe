@@ -156,10 +156,17 @@ function parameterShape(node: unknown, depth: number, inUnion = false, unionDept
     if (type === "object") {
       const properties = has("NestedProperties") && isSchemaNode(node.properties) ? node.properties : {}
       const required = has("RequiredNames") && Array.isArray(node.required) ? node.required : []
+      const seen = new Set<string>()
+      const cleanedProperties = Object.fromEntries(Object.entries(properties).flatMap(([name, child]) => {
+        const cleaned = mcpSchemaRequiredText(name)
+        if (cleaned === undefined || seen.has(cleaned)) return []
+        seen.add(cleaned)
+        return [[cleaned, parameterShape(child, depth + 1, false, unionDepth)]]
+      }))
       return {
         type,
-        properties: Object.fromEntries(Object.entries(properties).map(([name, child]) => [name, parameterShape(child, depth + 1, false, unionDepth)])),
-        required: mcpSchemaRequiredNames(required, properties),
+        properties: cleanedProperties,
+        required: mcpSchemaRequiredNames(required, cleanedProperties),
         additionalProperties: !has("OtherNames") || node.patternProperties !== undefined || node.additionalProperties === true
           ? true
           : isSchemaNode(node.additionalProperties) ? parameterShape(node.additionalProperties, depth + 1, false, unionDepth) : false,
@@ -202,7 +209,7 @@ function collectConstraints(node: unknown, depth: number, all: Set<SchemaConstra
     if (keyword === "description" || keyword === "title") continue
     if (keyword === "required") {
       all.add("RequiredConstraint")
-      if (Array.isArray(value) && value.some((name) => { const cleaned = mcpSchemaRequiredName(name); return cleaned === undefined || !isSchemaNode(node.properties) || !Object.hasOwn(node.properties, cleaned) })) {
+      if (Array.isArray(value) && value.some((name) => { const cleaned = mcpSchemaRequiredName(name); return cleaned === undefined || !isSchemaNode(node.properties) || !Object.keys(node.properties).some((key) => mcpSchemaRequiredText(key) === cleaned) })) {
         omitted.add("RequiredConstraint")
       }
       continue

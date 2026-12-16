@@ -1,6 +1,6 @@
 // spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"; spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"
 import { assert, it } from "@effect/vitest"
-import { mcpSchemaRequiredId, mcpSchemaRequiredText, mcpSchemaRequiredName, mcpSchemaRequiredNames } from "../src/schema.vibe"
+import { mcpSchemaRequiredId, mcpSchemaRequiredText, mcpSchemaRequiredName, mcpSchemaRequiredNames, mcpToolParameters } from "../src/schema.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(mcpSchemaRequiredText("\u200b"), undefined)
@@ -46,4 +46,12 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(mcpSchemaRequiredText("Buy milk \uFE0F\u0301"), "Buy milk")
   assert.strictEqual(mcpSchemaRequiredText("\u180B"), undefined)
   assert.strictEqual(mcpSchemaRequiredText("\u034F"), undefined)
+})
+
+it("a nested property name with blank-rendering edges keeps its required entry", () => {
+  const parameters = mcpToolParameters({ type: "object", properties: { config: { type: "object", properties: { "\u200bquery": { type: "string" } }, required: ["query"] } }, required: ["config"] })
+  assert.strictEqual(JSON.stringify(parameters).includes("\"query\":{\"type\":\"string\"}"), true)
+  assert.strictEqual(JSON.stringify(parameters).includes("\"required\":[\"query\"]"), true)
+  const blankEdgedRequired = mcpToolParameters({ type: "object", properties: { config: { type: "object", properties: { "\u200bquery": { type: "string" } }, required: ["\u200bquery"] } }, required: ["config"] })
+  assert.strictEqual(JSON.stringify(blankEdgedRequired).includes("\"required\":[\"query\"]"), true)
 })
