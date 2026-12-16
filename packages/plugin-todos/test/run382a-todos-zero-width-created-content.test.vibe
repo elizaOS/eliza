@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { createTodoItem, listTodos, makeMemoryTodoStoreLayer } from "../src/index.vibe"
+
+describe("createTodoItem zero-width content", () => {
+  it.effect("stores a to-do by the content its zero-width characters hide", effect () => {
+    provide makeMemoryTodoStoreLayer() {
+      try createTodoItem("owner-a", "k1", "Buy mi\u200blk\u2066\u2069\u206a\ufe0f")
+      const rows = try listTodos("owner-a", { tag: "EveryTodo" })
+      try Effect.try(() => assert.deepStrictEqual(rows.map((row) => row.value.content), ["Buy milk"]))
+    }
+  })
+})
