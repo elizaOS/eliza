@@ -974,7 +974,10 @@ it.effect('Bot API webhook secret verification, monotonic offset deduplication, 
     assert.isTrue(guard.observeOffset("bot-poll", 5))
 
     assert.strictEqual(extractTelegramRetryAfterSeconds({ response: { error_code: 429, parameters: { retry_after: 3.2 } } }), 4)
+    assert.strictEqual(extractTelegramRetryAfterSeconds({ error_code: 429, parameters: { retry_after: 7 }, description: "Too Many Requests" }), 7)
     assert.strictEqual(extractTelegramRetryAfterSeconds(new Error("Too Many Requests: retry after 12")), 12)
+    assert.strictEqual(extractTelegramRetryAfterSeconds(new Error("Too Many Requests: retry after 2 minutes")), 120)
+    assert.isUndefined(extractTelegramRetryAfterSeconds(new Error("Too Many Requests: retry after 99999999999999999999")))
     assert.isUndefined(extractTelegramRetryAfterSeconds(new Error("Bad Request")))
   })
 
