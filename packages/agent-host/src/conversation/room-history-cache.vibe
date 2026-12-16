@@ -15,8 +15,11 @@ interface MutableRoomHistory {
   readonly limit: number
 }
 
+const uuidShape = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 export function roomHistoryKey(roomId: unknown): string {
-  return String(roomId).replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase()
+  const text = String(roomId)
+  return uuidShape.test(text) ? text.toLowerCase() : text
 }
 
 function compareDesc(left: Memory, right: Memory): number {
