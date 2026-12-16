@@ -34,9 +34,9 @@ function keyed(request: HttpClientRequest.HttpClientRequest, key: string, body?:
 export function reminderWriteRequest(write: ReminderWrite, key: string): HttpClientRequest.HttpClientRequest {
   switch (write.kind) {
     case "createItem":
-      return keyed(HttpClientRequest.post(`${remindersRoutePrefix}/items`), key, { ...write.item, ...(write.createOnly === true ? { createOnly: true } : {}) })
+      return keyed(HttpClientRequest.post(`${remindersRoutePrefix}/items`), key, { ...write.item, title: write.item.title.replace(/[\u200B-\u200D\uFEFF]/g, "").trim(), ...(write.createOnly === true ? { createOnly: true } : {}) })
     case "updateItem":
-      return keyed(HttpClientRequest.patch(itemPath(write.id)), key, write.item)
+      return keyed(HttpClientRequest.patch(itemPath(write.id)), key, write.item.title === undefined ? write.item : { ...write.item, title: write.item.title.replace(/[\u200B-\u200D\uFEFF]/g, "").trim() })
     case "completeItem":
       return keyed(HttpClientRequest.post(itemPath(write.id, "complete")), key, {})
     case "reopenItem":
@@ -52,9 +52,9 @@ export function reminderWriteRequest(write: ReminderWrite, key: string): HttpCli
     case "deleteItem":
       return keyed(HttpClientRequest.delete(itemPath(write.id)), key)
     case "createList":
-      return keyed(HttpClientRequest.post(`${remindersRoutePrefix}/lists`), key, write.list)
+      return keyed(HttpClientRequest.post(`${remindersRoutePrefix}/lists`), key, { ...write.list, name: write.list.name.replace(/[\u200B-\u200D\uFEFF]/g, "").trim() })
     case "updateList":
-      return keyed(HttpClientRequest.patch(listPath(write.id)), key, write.list)
+      return keyed(HttpClientRequest.patch(listPath(write.id)), key, write.list.name === undefined ? write.list : { ...write.list, name: write.list.name.replace(/[\u200B-\u200D\uFEFF]/g, "").trim() })
     case "deleteList":
       return keyed(HttpClientRequest.delete(listPath(write.id), { urlParams: { mode: write.removal } }), key)
   }
