@@ -108,7 +108,6 @@ it.effect('providerRateLimitRetryAt bounds explicit retryAfterMs and falls back 
     providerRateLimitRetryAt({ status: 429, retryAfterMs: NaN, responseHeaders: { "retry-after": "5" } }, now),
     now + 5_000,
   )
-  // An explicit 0 is honored rather than falling back, so no future deadline.
   assert.strictEqual(
     providerRateLimitRetryAt({ status: 429, retryAfterMs: 0, responseHeaders: { "retry-after": "5" } }, now),
     undefined,
