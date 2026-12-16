@@ -42,7 +42,7 @@ export type Caller =
 
 export type Signed = Exclude<Caller, { readonly kind: "anonymous" }>
 
-const deviceKeyPattern = /^eliza_mobile_[0-9a-f]{64}$/
+const deviceKeyPattern = /^eliza_mobile_[0-9a-fA-F]{64}$/
 const sessionTokenPattern = /^eliza_session_[A-Za-z0-9_-]{43}$/
 
 export const deviceKeyPerMinute = 120
@@ -173,8 +173,10 @@ export interface InferenceCredential {
 }
 
 export function inferenceCredential(authorization: string | undefined): InferenceCredential | undefined {
-  const token = bearerToken(authorization)
-  if (token === undefined) return undefined
+  const presented = bearerToken(authorization)
+  if (presented === undefined) return undefined
+  const spelled = presented.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "")
+  const token = deviceKeyPattern.test(spelled) ? spelled.toLowerCase() : spelled
   const kind = deviceKeyPattern.test(token) ? "deviceKey" : sessionTokenPattern.test(token) ? "session" : leaseAccessPattern.test(token) ? "lease" : undefined
   return kind === undefined ? undefined : { kind, digest: tokenDigest(token) }
 }
