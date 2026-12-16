@@ -4,6 +4,7 @@ import { NOT_DISPATCHED } from "@elizaos/agent"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { TestClock } from "effect/testing"
 import { savedPlaces } from "../src/client/saved-places.vibe"
+import { pointIn } from "../src/screen/geometry.vibe"
 import { withMapsNavigationRelay } from "../src/client/device-navigation.vibe"
 import {
   Atlas, type GuidanceEnded, type Heard, type LocationGrant, MapsConnection, MapsCredits, MapsReads, cameraSettled, mapTile, MapsGuidance, MapsScreenLocation, MapsScreen, MapsScreenHost,
@@ -751,4 +752,11 @@ it.live(`See the map, show the right copyright for the view, keep only saved pla
       accountReset: ["Stopped", 0, 0],
     })
   }
+})
+
+it.live(`Coordinates typed into Search drop a pin (spec/maps/screen/index.md, "Coordinates typed into Search drop a pin")`, effect () => {
+  try Effect.try(() => assert.deepStrictEqual(
+    [pointIn("+37.7749, -122.4194+"), pointIn("+-33.8688, 151.2093+"), pointIn("+91, 0+"), pointIn("37.7749, -122.4194+")],
+    [{ lat: 37_774_900, lng: -122_419_400 }, { lat: -33_868_800, lng: 151_209_300 }, undefined, undefined],
+  ))
 })
