@@ -54,3 +54,17 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(mcpToolResultDataText("\u180B"), undefined)
   assert.strictEqual(mcpToolResultDataText("\u034F"), undefined)
 })
+
+it("a dangling mark does not anchor a selector or extender", () => {
+  assert.strictEqual(mcpToolResultDataText("Buy milk \u0301\uFE0F"), "Buy milk")
+  assert.strictEqual(mcpToolResultDataText("a\u200B\u0301\u034F"), "a")
+  assert.strictEqual(mcpToolResultDataText("a\uFE0F\u0301\u034F"), "a\uFE0F")
+  assert.strictEqual(mcpToolResultDataText("e\u0301\uFE0F"), "e\u0301\uFE0F")
+})
+
+it("grapheme keys survive and all-blank keys are dropped", () => {
+  assert.deepStrictEqual(mcpToolResultDataValue({ "\u2764\uFE0F": 1, "\u2764": 2 }), { "\u2764\uFE0F": 1, "\u2764": 2 })
+  assert.deepStrictEqual(mcpToolResultDataValue({ "1\uFE0F\u20E3": 1, "1": 2 }), { "1\uFE0F\u20E3": 1, "1": 2 })
+  assert.deepStrictEqual(mcpToolResultDataValue({ "\u200b": 1, query: "Ship" }), { query: "Ship" })
+  assert.strictEqual(mcpToolResultDataName("\u2764\uFE0F"), "\u2764\uFE0F")
+})
