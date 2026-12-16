@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { slackConversationDeepLink } from "../src/index.vibe"
+
+describe("slackConversationDeepLink zero-width account channel", () => {
+  it.effect("links a Slack conversation by the account and channel their zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(slackConversationDeepLink("acct\u200b-1\u206a\ufe0f", "gen\u2066eral", "1\u2069"), "/slack/conversations/acct-1/general/1")
+      assert.strictEqual(slackConversationDeepLink("acct-1", "general"), "/slack/conversations/acct-1/general")
+    })
+  })
+})
