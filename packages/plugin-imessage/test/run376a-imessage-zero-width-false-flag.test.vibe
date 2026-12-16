@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { shouldEnableIMessage } from "../src/accounts.vibe"
+
+describe("shouldEnableIMessage zero-width false flag", () => {
+  it.effect("enables no iMessage connector switched off past its zero-width characters", effect () => {
+    try Effect.try(() => {
+      assert.isFalse(shouldEnableIMessage({ env: { IMESSAGE_ENABLED: "fal\u200bse" }, config: {} }))
+      assert.isFalse(shouldEnableIMessage({ env: { IMESSAGE_ENABLED: "fal\u2066se\u2069\u206a\ufe0f" }, config: {} }))
+      assert.isTrue(shouldEnableIMessage({ env: { IMESSAGE_ENABLED: "on" }, config: {} }))
+    })
+  })
+})
