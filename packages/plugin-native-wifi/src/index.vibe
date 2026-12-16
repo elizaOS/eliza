@@ -20,14 +20,15 @@ export effect function joinNativeWifi(network: ConnectOptions, device: WiFiClien
     return { receipt, report: wifiJoinReport(network.ssid, panel === "Opened", { tag: "WifiNoAnswer" }) }
   }
   const receipt = try tryPromise(() => device.addNetworkWithApproval(network))
-  if (receipt.status === "savedNetwork") {
+  const receiptStatus = ({ connected: "connected", captiveportal: "captivePortal", savednetwork: "savedNetwork", declined: "declined", notconnected: "notConnected", wrongpassword: "wrongPassword" } as Record<string, string>)[receipt.status.toLowerCase()] ?? receipt.status
+  if (receiptStatus === "savedNetwork") {
     const panel = capabilities?.internetPanel === false
       ? ("Refused" as const)
       : (tryPromise(() => device.openInternetPanel()) catch () => "Refused" as const)
     return { receipt, report: wifiJoinReport(network.ssid, panel === "Opened", { tag: "WifiNoAnswer" }) }
   }
-  if (receipt.status !== "connected" && receipt.status !== "captivePortal") {
-    const disconnected = receipt.status === "declined" || receipt.status === "notConnected" || receipt.status === "wrongPassword"
+  if (receiptStatus !== "connected" && receiptStatus !== "captivePortal") {
+    const disconnected = receiptStatus === "declined" || receiptStatus === "notConnected" || receiptStatus === "wrongPassword"
     return { receipt, report: wifiJoinReport(network.ssid, false, disconnected ? { tag: "WifiDisconnected" } : { tag: "WifiNoAnswer" }) }
   }
   const read = tryPromise(() => device.getConnectivity()) catch () => undefined
