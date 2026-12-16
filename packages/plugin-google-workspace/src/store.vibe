@@ -57,6 +57,7 @@ export const DEFAULT_GOOGLE_API_ENDPOINTS: GoogleApiEndpoints = {
 
 const SCOPE_TO_URI: Readonly<Record<GoogleScope, string>> = {
   GmailRead: "https://www.googleapis.com/auth/gmail.readonly",
+  GmailSend: "https://www.googleapis.com/auth/gmail.send",
   GmailWrite: "https://www.googleapis.com/auth/gmail.modify",
   CalendarRead: "https://www.googleapis.com/auth/calendar.readonly",
   CalendarWrite: "https://www.googleapis.com/auth/calendar.events",
@@ -68,10 +69,10 @@ const SCOPE_TO_URI: Readonly<Record<GoogleScope, string>> = {
 
 const URI_TO_SCOPES: Readonly<Record<string, readonly GoogleScope[]>> = {
   "https://www.googleapis.com/auth/gmail.readonly": ["GmailRead"],
-  "https://www.googleapis.com/auth/gmail.send": ["GmailWrite"],
-  "https://www.googleapis.com/auth/gmail.compose": ["GmailWrite"],
-  "https://www.googleapis.com/auth/gmail.modify": ["GmailRead", "GmailWrite"],
-  "https://mail.google.com/": ["GmailRead", "GmailWrite"],
+  "https://www.googleapis.com/auth/gmail.send": ["GmailSend"],
+  "https://www.googleapis.com/auth/gmail.compose": ["GmailSend", "GmailWrite"],
+  "https://www.googleapis.com/auth/gmail.modify": ["GmailRead", "GmailSend", "GmailWrite"],
+  "https://mail.google.com/": ["GmailRead", "GmailSend", "GmailWrite"],
   "https://www.googleapis.com/auth/calendar.readonly": ["CalendarRead"],
   "https://www.googleapis.com/auth/calendar.events": ["CalendarRead", "CalendarWrite"],
   "https://www.googleapis.com/auth/calendar": ["CalendarRead", "CalendarWrite"],
