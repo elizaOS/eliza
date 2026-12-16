@@ -1,6 +1,10 @@
 // spec/core/hooks.md, "Each phase dispatch captures the current handler identities"; spec/core/hooks.md, "Mutators and serial readers complete before concurrent readers"; spec/core/hooks.md, "A captured hook dispatch eventually settles under fair handlers"; spec/core/concurrentHooks.md, "A call captures exactly the memo visible at its own start"
-import { toError, foreign, type Foreign, runDetached } from "../edge.vibe"
-import { guardOutboundEnvelopeText } from "../security/outbound-envelope-guard.vibe"
+import { toError, foreign, foreignSync, type Foreign, runDetached, thrown } from "../edge.vibe"
+import { ElizaError } from "../errors.vibe"
+import {
+  guardOutboundEnvelopeAttachments,
+  guardOutboundEnvelopeText,
+} from "../security/outbound-envelope-guard.vibe"
 import { sanitizeOutboundText } from "../security/outbound-sanitize.vibe"
 import { EventType } from "../types/events.vibe"
 import {
@@ -17,7 +21,7 @@ import type {
   PipelineHookSpec,
   ResolvedPipelineHook,
 } from "../types/pipeline-hooks.vibe"
-import type { UUID } from "../types/primitives.vibe"
+import { DEFAULT_UUID, type UUID } from "../types/primitives.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 import { isUnavailableLocalModel, TEXT_GENERATION_MODEL_KEYS } from "./model-policy.vibe"
 import { formatError } from "../utils/errors.vibe"
@@ -43,18 +47,219 @@ const PIPELINE_HOOK_SKIP_FLAGS: Partial<Record<PipelineHookPhase, string>> = {
   after_memory_persisted: "skipAfterMemoryPersistedHooks",
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null
+}
+
+function isKnownPipelinePhase(phase: unknown): phase is PipelineHookPhase {
+  return typeof phase === "string" && Object.hasOwn(PIPELINE_HOOK_LOG_LABELS, phase)
+}
+
+effect function validatePipelineHookSpec(spec: PipelineHookSpec) {
+  if (!isRecord(spec)) {
+    throw new ElizaError("Pipeline hook spec must be an object", {
+      code: "INVALID_PIPELINE_HOOK",
+    })
+  }
+  if (typeof spec.id !== "string" || spec.id.trim().length === 0) {
+    throw new ElizaError("Pipeline hook id must be a non-empty string", {
+      code: "INVALID_PIPELINE_HOOK",
+    })
+  }
+  if (!isKnownPipelinePhase(spec.phase)) {
+    throw new ElizaError(`Unknown pipeline hook phase: ${String(spec.phase)}`, {
+      code: "INVALID_PIPELINE_HOOK",
+    })
+  }
+  if (typeof spec.handler !== "function") {
+    throw new ElizaError(`Pipeline hook "${spec.id}" requires a function handler`, {
+      code: "INVALID_PIPELINE_HOOK",
+    })
+  }
+  if (
+    spec.position !== undefined
+    && (typeof spec.position !== "number" || !Number.isFinite(spec.position))
+  ) {
+    throw new ElizaError(`Pipeline hook "${spec.id}" position must be a finite number`, {
+      code: "INVALID_PIPELINE_HOOK",
+    })
+  }
+  if (
+    spec.schedule !== undefined
+    && spec.schedule !== "serial"
+    && spec.schedule !== "concurrent"
+  ) {
+    throw new ElizaError(`Pipeline hook "${spec.id}" has invalid schedule: ${String(spec.schedule)}`, {
+      code: "INVALID_PIPELINE_HOOK",
+    })
+  }
+  if (spec.mutatesPrimary !== undefined && typeof spec.mutatesPrimary !== "boolean") {
+    throw new ElizaError(`Pipeline hook "${spec.id}" mutatesPrimary must be a boolean`, {
+      code: "INVALID_PIPELINE_HOOK",
+    })
+  }
+  return spec
+}
+
+effect function normalizeResolvedPipelineHook(entry: ResolvedPipelineHook) {
+  if (!isRecord(entry)) {
+    throw new ElizaError("Resolved pipeline hook entry must be an object", {
+      code: "INVALID_PIPELINE_HOOK",
+    })
+  }
+  if (typeof entry.id !== "string" || entry.id.trim().length === 0) {
+    throw new ElizaError("Pipeline hook id must be a non-empty string", {
+      code: "INVALID_PIPELINE_HOOK",
+    })
+  }
+  if (!isKnownPipelinePhase(entry.phase)) {
+    throw new ElizaError(`Unknown pipeline hook phase: ${String(entry.phase)}`, {
+      code: "INVALID_PIPELINE_HOOK",
+    })
+  }
+  if (typeof entry.handler !== "function") {
+    throw new ElizaError(`Pipeline hook "${entry.id}" requires a function handler`, {
+      code: "INVALID_PIPELINE_HOOK",
+    })
+  }
+  if (typeof entry.position !== "number" || !Number.isFinite(entry.position)) {
+    throw new ElizaError(`Pipeline hook "${entry.id}" position must be a finite number`, {
+      code: "INVALID_PIPELINE_HOOK",
+    })
+  }
+  if (entry.schedule !== "serial" && entry.schedule !== "concurrent") {
+    throw new ElizaError(`Pipeline hook "${entry.id}" has invalid schedule: ${String(entry.schedule)}`, {
+      code: "INVALID_PIPELINE_HOOK",
+    })
+  }
+  if (typeof entry.mutatesPrimary !== "boolean") {
+    throw new ElizaError(`Pipeline hook "${entry.id}" mutatesPrimary must be a boolean`, {
+      code: "INVALID_PIPELINE_HOOK",
+    })
+  }
+  return Object.freeze({
+    id: entry.id,
+    phase: entry.phase,
+    position: Object.is(entry.position, -0) ? 0 : entry.position,
+    schedule: entry.schedule,
+    mutatesPrimary: entry.mutatesPrimary,
+    handler: entry.handler,
+  })
+}
+
+const validatePipelineHookSpecSync = thrown(validatePipelineHookSpec)
+
+const normalizeResolvedPipelineHookSync = thrown(normalizeResolvedPipelineHook)
+
 function skipFlagMetadata(ctx: PipelineHookContext): unknown {
   if (ctx.phase === "after_memory_persisted") {
-    return ctx.memory.content.metadata
+    return isRecord(ctx.memory) && isRecord(ctx.memory.content)
+      ? ctx.memory.content.metadata
+      : undefined
   }
-  return "message" in ctx ? ctx.message?.content.metadata : undefined
+  const message = "message" in ctx ? ctx.message : undefined
+  return isRecord(message) && isRecord(message.content)
+    ? message.content.metadata
+    : undefined
+}
+
+function safeMetricRoomId(ctx: PipelineHookContext): UUID {
+  if (ctx.phase === "compose_state_providers") {
+    return isRecord(ctx.message) && typeof ctx.message.roomId === "string" && ctx.message.roomId.length > 0
+      ? (ctx.message.roomId as UUID)
+      : DEFAULT_UUID
+  }
+  if (ctx.phase === "after_memory_persisted") {
+    return isRecord(ctx.memory) && typeof ctx.memory.roomId === "string" && ctx.memory.roomId.length > 0
+      ? (ctx.memory.roomId as UUID)
+      : DEFAULT_UUID
+  }
+  const roomId = pipelineHookMetricRoomId(ctx)
+  return typeof roomId === "string" && roomId.length > 0 ? roomId : DEFAULT_UUID
+}
+
+function safeDiagnosticText(value: unknown): string {
+  try {
+    return String(value)
+  } catch {
+    return "[unstringifiable]"
+  }
+}
+
+function safeOutboundText(value: unknown): string {
+  if (typeof value === "string") return value
+  if (value === undefined || value === null || typeof value === "symbol") return ""
+  try {
+    return String(value)
+  } catch {
+    return ""
+  }
+}
+
+function safeOutboundReporter(runtime: IAgentRuntime): Pick<IAgentRuntime, "reportError"> {
+  return {
+    reportError(source, error, context) {
+      try {
+        if (typeof runtime?.reportError === "function") {
+          runtime.reportError(source, error, context)
+        }
+      } catch {
+        // Keep outbound envelope blocking/filtering intact if reportError throws
+      }
+    },
+  }
 }
 
 error PipelinePhaseMismatch { message: string }
 error UnknownPipelinePhase { message: string }
 
 function elapsedMs(startedAt: bigint, endedAt: bigint): number {
-  return Math.round(Number(endedAt - startedAt) / 1_000_000)
+  const ms = Math.round(Number(endedAt - startedAt) / 1_000_000)
+  return Number.isFinite(ms) && ms > 0 ? ms : 0
+}
+
+effect function safeHookLog(
+  runtime: IAgentRuntime,
+  level: "debug" | "warn" | "error",
+  fields: Record<string, unknown>,
+  message: string,
+): void!! {
+  foreignSync(() => {
+    const logger = runtime?.logger
+    const fn = isRecord(logger) ? logger[level] : undefined
+    if (typeof fn === "function") {
+      fn.call(logger, fields, message)
+    }
+  }) catch () => undefined
+}
+
+effect function safeHookReportError(
+  runtime: IAgentRuntime,
+  source: string,
+  error: unknown,
+  context: Record<string, unknown>,
+): void!! {
+  foreignSync(() => {
+    if (typeof runtime?.reportError === "function") {
+      runtime.reportError(source, error, context)
+    }
+  }) catch () => undefined
+}
+
+effect function validatePhaseAndContext(
+  phase: PipelineHookPhase,
+  ctx: PipelineHookContext,
+  methodName: string,
+): void!(PipelinePhaseMismatch | UnknownPipelinePhase) {
+  const ctxPhase = isRecord(ctx) ? ctx.phase : undefined
+  if (ctxPhase !== phase) {
+    throw new PipelinePhaseMismatch({
+      message: `${methodName}: phase mismatch (expected ${safeDiagnosticText(phase)}, ctx.phase=${safeDiagnosticText(ctxPhase)})`,
+    })
+  }
+  if (!isKnownPipelinePhase(phase)) {
+    throw new UnknownPipelinePhase({ message: `Unknown pipeline hook phase: ${safeDiagnosticText(phase)}` })
+  }
 }
 
 effect function runPipelineHook(
@@ -78,7 +283,9 @@ effect function runPipelineHook(
       throw failure
     }
     const message = formatError(error)
-    runtime.logger.error(
+    try safeHookLog(
+      runtime,
+      "error",
       {
         src: "agent",
         agentId: runtime.agentId,
@@ -88,7 +295,7 @@ effect function runPipelineHook(
       },
       `${logLabel} threw; continuing`,
     )
-    runtime.reportError("AgentRuntime.pipelineHook", error, {
+    try safeHookReportError(runtime, "AgentRuntime.pipelineHook", error, {
       hookId: entry.id,
       phase: entry.phase,
     })
@@ -105,16 +312,20 @@ effect function runPipelineHook(
     durationMs,
   }
   if (pipelineHookTelemetry && durationMs >= PIPELINE_HOOK_DEBUG_LOG_MS) {
-    runtime.logger.debug(fields, "Pipeline hook timing")
+    try safeHookLog(runtime, "debug", fields, "Pipeline hook timing")
   }
   if (slow) {
-    runtime.logger.warn(
+    try safeHookLog(
+      runtime,
+      "warn",
       fields,
       `PIPELINE HOOK SLOW (${durationMs}ms): ${entry.id} phase=${phase}`,
     )
   }
   if (durationMs >= PIPELINE_HOOK_ERROR_LOG_MS) {
-    runtime.logger.error(
+    try safeHookLog(
+      runtime,
+      "error",
       fields,
       `PIPELINE HOOK VERY SLOW (${durationMs}ms): ${entry.id} phase=${phase}`,
     )
@@ -133,8 +344,10 @@ effect function runPipelineHook(
       slow,
       ...(errorMessage !== undefined ? { error: errorMessage } : {}),
     })
-  ) catch ({ cause: metricError }) => {
-    runtime.logger.debug(
+  ) catch effect ({ cause: metricError }) => {
+    try safeHookLog(
+      runtime,
+      "debug",
       {
         src: "pipeline_hook",
         agentId: runtime.agentId,
@@ -144,7 +357,8 @@ effect function runPipelineHook(
       },
       "PIPELINE_HOOK_METRIC listener failed",
     )
-    runtime.reportError(
+    try safeHookReportError(
+      runtime,
       "AgentRuntime.pipelineHookMetric",
       metricError,
       {
@@ -164,7 +378,7 @@ effect function invokeHooks(
   pipelineHookTelemetry: boolean,
 ): void!Foreign {
   if (hooks.length === 0) return
-  const roomId = pipelineHookMetricRoomId(ctx)
+  const roomId = safeMetricRoomId(ctx)
   const run = (entry: ResolvedPipelineHook) =>
     runPipelineHook(runtime, entry, phase, ctx, logLabel, pipelineHookTelemetry, roomId)
   const runTogether = effect (group: readonly ResolvedPipelineHook[]): void!Foreign => {
@@ -183,10 +397,29 @@ effect function invokeHooks(
   for (const entry of hooks.filter((h) => h.mutatesPrimary)) {
     try run(entry)
   }
-  for (const entry of hooks.filter((h) => !h.mutatesPrimary && h.schedule === "serial")) {
+  for (const entry of hooks.filter((h) => !h.mutatesPrimary && h.schedule !== "concurrent")) {
     try run(entry)
   }
   try runTogether(hooks.filter((h) => !h.mutatesPrimary && h.schedule === "concurrent"))
+}
+
+effect function invokeValidatedHooks(
+  runtime: IAgentRuntime,
+  hooks: RuntimePipelineHooks,
+  phase: PipelineHookPhase,
+  ctx: PipelineHookContext,
+  logLabel: string,
+  pipelineHookTelemetry: boolean,
+) {
+  try validatePhaseAndContext(phase, ctx, "invokePipelineHooks")
+  try invokeHooks(
+    runtime,
+    hooks.hooksForPhase(phase),
+    phase,
+    ctx,
+    logLabel,
+    pipelineHookTelemetry,
+  )
 }
 
 effect function applyHooks(
@@ -196,30 +429,28 @@ effect function applyHooks(
   ctx: PipelineHookContext,
   pipelineHookTelemetry: boolean | undefined,
 ) {
-  if (ctx.phase !== phase) {
-    throw new PipelinePhaseMismatch({
-      message: `applyPipelineHooks: phase mismatch (expected ${phase}, ctx.phase=${ctx.phase})`,
-    })
-  }
+  try validatePhaseAndContext(phase, ctx, "applyPipelineHooks")
 
   const hookTelemetry = pipelineHookTelemetry ?? phase !== "model_stream_chunk"
-  if (!Object.hasOwn(PIPELINE_HOOK_LOG_LABELS, phase)) {
-    throw new UnknownPipelinePhase({ message: `Unknown pipeline hook phase: ${String(phase)}` })
-  }
   const phaseHooks = hooks.hooksForPhase(phase)
   if (phaseHooks.length > 0) {
-    const skipFlag = PIPELINE_HOOK_SKIP_FLAGS[phase]
+    const skipFlag = Object.hasOwn(PIPELINE_HOOK_SKIP_FLAGS, phase)
+      ? PIPELINE_HOOK_SKIP_FLAGS[phase]
+      : undefined
     if (skipFlag) {
       const metadata = skipFlagMetadata(ctx)
       if (
-        typeof metadata === "object"
-        && metadata !== null
-        && (metadata as Record<string, unknown>)[skipFlag] === true
+        isRecord(metadata)
+        && Object.hasOwn(metadata, skipFlag)
+        && metadata[skipFlag] === true
       ) {
         return
       }
     }
-    const messageId = ctx.phase === "incoming_before_compose" ? ctx.message.id : undefined
+    const messageId =
+      ctx.phase === "incoming_before_compose" && isRecord(ctx.message) && typeof ctx.message.id === "string"
+        ? ctx.message.id
+        : undefined
     try invokeHooks(
       runtime,
       phaseHooks,
@@ -229,18 +460,28 @@ effect function applyHooks(
       hookTelemetry,
     )
     if (messageId) {
-      runtime.stateCache.delete(messageId)
-      runtime.stateCache.delete(`${messageId}_action_results`)
+      foreignSync(() => {
+        runtime.stateCache?.delete(messageId)
+        runtime.stateCache?.delete(`${messageId}_action_results`)
+      }) catch () => undefined
     }
   }
-  if (ctx.phase === "outgoing_before_deliver") {
+  if (ctx.phase === "outgoing_before_deliver" && isRecord(ctx.content)) {
+    const reporter = safeOutboundReporter(runtime)
     ctx.content.text = guardOutboundEnvelopeText(
-      runtime,
+      reporter,
       runtime.redactSecrets(
-        try sanitizeOutboundText(String(ctx.content.text ?? "")),
+        try sanitizeOutboundText(safeOutboundText(ctx.content.text)),
       ),
       "outgoing_before_deliver",
     )
+    if (Array.isArray(ctx.content.attachments)) {
+      ctx.content.attachments = guardOutboundEnvelopeAttachments(
+        reporter,
+        ctx.content.attachments,
+        "outgoing_before_deliver",
+      )
+    }
   }
 }
 
@@ -257,6 +498,9 @@ export class RuntimePipelineHooks {
   >()
 
   hooksForPhase(phase: PipelineHookPhase): ResolvedPipelineHook[] {
+    if (!isKnownPipelinePhase(phase)) {
+      return []
+    }
     let hooks = this.pipelineHooksByPhase.get(phase)
     if (!hooks) {
       hooks = sortPipelineHooksByPosition(
@@ -264,18 +508,19 @@ export class RuntimePipelineHooks {
       )
       this.pipelineHooksByPhase.set(phase, hooks)
     }
-    return hooks
+    return [...hooks]
   }
 
   upsertPipelineHook(entry: ResolvedPipelineHook): void {
+    const normalized = normalizeResolvedPipelineHookSync(entry)
     this.pipelineHooksByPhase.clear()
-    const existing = this.pipelineHookIdToIndex.get(entry.id)
+    const existing = this.pipelineHookIdToIndex.get(normalized.id)
     if (existing !== undefined) {
-      this.pipelineHookEntries[existing] = entry
+      this.pipelineHookEntries[existing] = normalized
       return
     }
-    this.pipelineHookIdToIndex.set(entry.id, this.pipelineHookEntries.length)
-    this.pipelineHookEntries.push(entry)
+    this.pipelineHookIdToIndex.set(normalized.id, this.pipelineHookEntries.length)
+    this.pipelineHookEntries.push(normalized)
   }
 
   invokePipelineHooks(
@@ -284,14 +529,29 @@ export class RuntimePipelineHooks {
     logLabel: string,
     pipelineHookTelemetry = true,
   ): Promise<void> {
-    return runDetached(invokeHooks(this.runtime, this.hooksForPhase(phase), phase, ctx, logLabel, pipelineHookTelemetry))
+    return runDetached(
+      asLegacy(
+        Error,
+        invokeValidatedHooks(
+          this.runtime,
+          this,
+          phase,
+          ctx,
+          logLabel,
+          pipelineHookTelemetry,
+        ),
+      ),
+    )
   }
 
   registerPipelineHook(spec: PipelineHookSpec): void {
-    this.upsertPipelineHook(resolvePipelineHookSpec(spec))
+    this.upsertPipelineHook(resolvePipelineHookSpec(validatePipelineHookSpecSync(spec)))
   }
 
   unregisterPipelineHook(id: string): void {
+    if (typeof id !== "string" || id.length === 0) {
+      return
+    }
     const idx = this.pipelineHookIdToIndex.get(id)
     if (idx === undefined) {
       return
