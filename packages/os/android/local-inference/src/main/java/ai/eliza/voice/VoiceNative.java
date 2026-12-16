@@ -26,8 +26,16 @@ final class VoiceNative {
 
     /** KOKORO_NUM_THREADS: the speech thread count, read when the first voice loads. */
     static void setSpeechThreads(int threads) {
+        setSpeechThreads(threads, true);
+    }
+
+    static void setDefaultSpeechThreads(int threads) {
+        setSpeechThreads(threads, false);
+    }
+
+    private static void setSpeechThreads(int threads, boolean overwrite) {
         try {
-            android.system.Os.setenv("KOKORO_NUM_THREADS", Integer.toString(threads), true);
+            android.system.Os.setenv("KOKORO_NUM_THREADS", Integer.toString(threads), overwrite);
         } catch (android.system.ErrnoException unset) {
             throw new IllegalStateException("Cannot set the speech thread count", unset);
         }
@@ -202,4 +210,16 @@ final class VoiceNative {
 
     static native String nativeDescribeImage(
             long ctxHandle, byte[] imageBytes, String mmprojPath, String prompt);
+
+    static native int nativePiiSupported();
+
+    static native int nativePiiLoad(long ctxHandle, String routerPathOrNull, String detectorPath, int nGpuLayers);
+
+    static native void nativePiiUnload(long ctxHandle);
+
+    static native String nativePiiScanUtf8(
+            long ctxHandle, byte[] utf8Text, float routeThreshold, float nerThreshold, boolean recallFirst);
+
+    static native String nativePiiScanBatchUtf8(
+            long ctxHandle, byte[][] utf8Texts, float routeThreshold, float nerThreshold, boolean recallFirst);
 }

@@ -113,8 +113,7 @@ export function createTypingCallbacks(
   const onReplyStart = () => runDetached(reportFailure(foreign(() => params.start()), params.onStartError))
   const onIdle = stop
     ? () => {
-      const pending = stop()
-      void runDetached(reportFailure(foreign(() => pending), params.onStopError ?? params.onStartError))
+      void runDetached(reportFailure(foreign(() => stop()), params.onStopError ?? params.onStartError))
     }
     : undefined
   return { onReplyStart, onIdle }
@@ -176,7 +175,7 @@ export function shouldAckReactionForWhatsApp(params: {
   wasMentioned: boolean
   groupActivated: boolean
 }): boolean {
-  if (!params.emoji) {
+  if (!params.emoji.trim()) {
     return false
   }
   if (params.isDirect) {
@@ -321,14 +320,16 @@ type ResolvedLocation = NormalizedLocation & {
 }
 
 function resolveLocation(location: NormalizedLocation): ResolvedLocation {
+  const name = normalizeLabel(location.name)
+  const address = normalizeLabel(location.address)
   const source = location.source
     ?? (location.isLive
       ? "live"
-      : location.name || location.address
+      : name || address
       ? "place"
       : "pin")
   const isLive = Boolean(location.isLive ?? source === "live")
-  return { ...location, source, isLive }
+  return { ...location, name, address, source, isLive }
 }
 
 function formatAccuracy(accuracy?: number): string {

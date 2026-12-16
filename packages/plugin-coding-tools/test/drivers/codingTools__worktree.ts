@@ -1,5 +1,5 @@
 // spec/codingTools/worktree.md, "Story: Enter and exit git worktrees without losing the previous working directory"
-import type { IAgentRuntime, UUID } from "@elizaos/core"
+import { AgentRuntime, type IAgentRuntime } from "@elizaos/core"
 import type { Driver } from "../../gen/codingTools__worktree.conformance.ts"
 import type { Event, WorktreeSession } from "../../gen/codingTools__worktree.ts"
 import { SessionCwdService } from "../../src/index.vibe"
@@ -8,11 +8,10 @@ let service: SessionCwdService | undefined
 const initialized = new Set<string>()
 
 function createRuntime(): IAgentRuntime {
-  return {
-    agentId: "00000000-0000-0000-0000-000000000001" as UUID,
-    getSetting: () => undefined,
-    getService: () => null,
-  } as unknown as IAgentRuntime
+  return new AgentRuntime({
+    logLevel: "fatal",
+    character: { name: "WorktreeDriver", bio: [] },
+  })
 }
 
 function ensureKey(svc: SessionCwdService, key: string): void {

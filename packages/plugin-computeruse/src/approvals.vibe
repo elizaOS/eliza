@@ -6,9 +6,9 @@ import {
   type ApprovalMode as SpecApprovalMode,
   type ApprovalQueue,
   type CommandRisk,
-  type Event as ApprovalEvent,
+  type Event as ApprovalEvent, type ApprovalVerdict,
 } from "../gen/computerUse__approvals.effect.vibe"
-import { createDeferredPromise } from "./platform-native.ts"
+import { createDeferredPromise } from "./platform-native.vibe"
 import type { ApprovalMode, ApprovalResolution, ApprovalSnapshot, PendingApproval } from "./types.vibe"
 
 const READ_ONLY_COMMANDS = new Set<string>([
@@ -158,7 +158,7 @@ export class ComputerUseApprovalManager {
     return this.getSnapshot()
   }
 
-  evaluateCommand(command: string): "AutoApproved" | "NeedsApproval" | "AutoDenied" {
+  evaluateCommand(command: string): ApprovalVerdict {
     return evaluateApprovalPolicy(this.queueState.mode, classifyCommandRisk(command))
   }
 

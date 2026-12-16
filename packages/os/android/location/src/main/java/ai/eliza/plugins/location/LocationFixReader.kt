@@ -1,8 +1,3 @@
-/**
- * Reads Android framework locations without requiring Google Play Services.
- * Registration and cancellation run on the main looper; each one-shot request
- * owns its timeout and listener, and cached fixes use monotonic age.
- */
 package ai.eliza.plugins.location
 
 import android.Manifest
@@ -19,6 +14,8 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class LocationFixReader(private val context: Context) {
     data class ProviderStatus(
@@ -127,23 +124,35 @@ class LocationFixReader(private val context: Context) {
 
     private val handler = Handler(Looper.getMainLooper())
 
-    class RequestHandle(private val cleanup: () -> Unit) {
-        private var active = true
+    private companion object {
+        val providers = Executors.newFixedThreadPool(2)
+        val removal = Executors.newSingleThreadExecutor()
+    }
 
+    class RequestHandle internal constructor(private var cancelRequest: (() -> Unit)?) {
         fun cancel() {
             check(Looper.myLooper() == Looper.getMainLooper())
-            if (!active) return
-            active = false
-            cleanup()
+            val cancel = cancelRequest ?: return
+            cancelRequest = null
+            cancel()
         }
     }
 
-    private fun selectProvider(accuracy: String): String {
-        require(accuracy in setOf("best", "high", "medium", "low", "passive")) {
-            "accuracy must be best, high, medium, low, or passive"
-        }
+    private sealed class Mode(val intervalMs: Long, val distanceMeters: Float) {
+        class Once(val timeoutMs: Long) : Mode(0, 0f)
+        class Watch(intervalMs: Long, distanceMeters: Float) : Mode(intervalMs, distanceMeters)
+    }
+
+    private class Callbacks(
+        val registered: () -> Unit,
+        val fix: (Location, Boolean) -> Unit,
+        val error: (String, String) -> Unit,
+    )
+
+    private fun selectProvider(service: LocationManager, accuracy: String): String {
         val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
+        if (!fine && !hasForegroundPermission()) throw SecurityException("Location permission required")
         val candidates = when {
             accuracy == "passive" -> listOf(LocationManager.PASSIVE_PROVIDER)
             !fine -> listOf(LocationManager.NETWORK_PROVIDER, "fused")
@@ -151,9 +160,135 @@ class LocationFixReader(private val context: Context) {
                 listOf(LocationManager.GPS_PROVIDER, "fused", LocationManager.NETWORK_PROVIDER)
             else -> listOf(LocationManager.NETWORK_PROVIDER, "fused", LocationManager.GPS_PROVIDER)
         }
-        val enabled = manager.getProviders(true)
+        val enabled = service.getProviders(true)
         return candidates.firstOrNull { it in enabled }
             ?: throw IllegalStateException("No enabled location provider supports the requested accuracy and permission")
+    }
+
+    private inner class Request(
+        private val mode: Mode,
+        private val accuracy: String,
+        private val maxAgeMs: Long,
+        callbacks: Callbacks,
+    ) : LocationListener {
+        @Volatile private var active: Callbacks? = callbacks
+        private var registration: LocationManager? = null
+        private var ready = false
+        private var deliveredLive = false
+        private val timeout = Runnable { fail("TIMEOUT", "Location request timed out") }
+
+        fun start(): RequestHandle {
+            check(Looper.myLooper() == handler.looper)
+            require(accuracy in setOf("best", "high", "medium", "low", "passive")) {
+                "accuracy must be best, high, medium, low, or passive"
+            }
+            require(maxAgeMs >= 0) { "maxAge must be non-negative" }
+            if (mode is Mode.Once) handler.postDelayed(timeout, mode.timeoutMs)
+            lookUp(maxAgeMs > 0)
+            return RequestHandle(::retire)
+        }
+
+        private fun fresh(location: Location): Boolean {
+            val age = SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos
+            return age in 0..TimeUnit.MILLISECONDS.toNanos(maxAgeMs)
+        }
+
+        private fun lookUp(allowCache: Boolean) {
+            providers.execute {
+                if (active == null) return@execute
+                try {
+                    val service = manager
+                    if (active == null) return@execute
+                    val provider = selectProvider(service, accuracy)
+                    if (active == null) return@execute
+                    if (allowCache && mode is Mode.Once) {
+                        val cached = service.getLastKnownLocation(provider)
+                        if (cached != null && fresh(cached)) {
+                            handler.post {
+                                if (active != null) {
+                                    if (fresh(cached)) deliver(cached, true) else lookUp(false)
+                                }
+                            }
+                            return@execute
+                        }
+                    }
+                    if (active == null) return@execute
+                    service.requestLocationUpdates(provider, mode.intervalMs, mode.distanceMeters, this, handler.looper)
+                    handler.post {
+                        if (active == null) remove(service)
+                        else {
+                            registration = service
+                            registered()
+                        }
+                    }
+                    if (mode is Mode.Watch && allowCache && active != null) {
+                        val cached = service.getLastKnownLocation(provider) ?: return@execute
+                        handler.post { if (!deliveredLive && fresh(cached)) deliver(cached, true) }
+                    }
+                } catch (denied: SecurityException) {
+                    handler.post { fail("PERMISSION_DENIED", "Location permission required") }
+                } catch (unavailable: RuntimeException) {
+                    handler.post {
+                        if (registration == null) fail("POSITION_UNAVAILABLE", "Location provider unavailable")
+                    }
+                }
+            }
+        }
+
+        private fun registered() {
+            if (ready) return
+            ready = true
+            active?.registered?.invoke()
+        }
+
+        private fun deliver(location: Location, cached: Boolean) {
+            val callbacks = active ?: return
+            if (mode is Mode.Once) retire()
+            callbacks.fix(location, cached)
+        }
+
+        private fun fail(code: String, message: String) {
+            val callbacks = active ?: return
+            retire()
+            callbacks.error(code, message)
+        }
+
+        private fun remove(service: LocationManager) {
+            removal.execute {
+                try {
+                    service.removeUpdates(this)
+                } catch (unavailable: RuntimeException) {
+                    return@execute
+                }
+            }
+        }
+
+        private fun retire() {
+            active = null
+            handler.removeCallbacks(timeout)
+            registration?.let(::remove)
+            registration = null
+        }
+
+        override fun onLocationChanged(location: Location) {
+            registered()
+            deliveredLive = true
+            deliver(location, false)
+        }
+
+        override fun onProviderDisabled(provider: String) {
+            val message = "Location provider $provider was disabled"
+            if (mode is Mode.Once) fail("POSITION_UNAVAILABLE", message)
+            else {
+                registered()
+                active?.error?.invoke("POSITION_UNAVAILABLE", message)
+            }
+        }
+
+        override fun onProviderEnabled(provider: String) = Unit
+
+        @Deprecated("Required on older Android releases")
+        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
     }
 
     fun watchPosition(
@@ -162,79 +297,35 @@ class LocationFixReader(private val context: Context) {
         distanceMeters: Float,
         onLocation: (Location) -> Unit,
         onUnavailable: (String) -> Unit,
+    ): RequestHandle = watchPosition(accuracy, intervalMs, distanceMeters, 0, {},
+        { location, _ -> onLocation(location) }, { _, message -> onUnavailable(message) })
+
+    internal fun watchPosition(
+        accuracy: String,
+        intervalMs: Long,
+        distanceMeters: Float,
+        maxAgeMs: Long,
+        onRegistered: () -> Unit,
+        onLocation: (Location, Boolean) -> Unit,
+        onError: (String, String) -> Unit,
     ): RequestHandle {
-        check(Looper.myLooper() == Looper.getMainLooper())
         require(intervalMs >= 0) { "minInterval must be non-negative" }
         require(distanceMeters.isFinite() && distanceMeters >= 0) { "minDistance must be non-negative and finite" }
-        val provider = selectProvider(accuracy)
-        var active = true
-        val listener = object : LocationListener {
-            override fun onLocationChanged(location: Location) {
-                if (active) onLocation(location)
-            }
-            override fun onProviderDisabled(provider: String) {
-                if (active) onUnavailable("Location provider $provider was disabled")
-            }
-            override fun onProviderEnabled(provider: String) = Unit
-            @Deprecated("Required on older Android releases")
-            override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
-        }
-        manager.requestLocationUpdates(provider, intervalMs, distanceMeters, listener, Looper.getMainLooper())
-        return RequestHandle {
-            active = false
-            manager.removeUpdates(listener)
-        }
+        return Request(Mode.Watch(intervalMs, distanceMeters), accuracy, maxAgeMs,
+            Callbacks(onRegistered, onLocation, onError)).start()
     }
 
+    @JvmOverloads
     fun getCurrentPosition(
         accuracy: String,
         timeoutMs: Long,
         maxAgeMs: Long,
         onLocation: (Location, Boolean) -> Unit,
         onError: (String, String) -> Unit,
+        onRegistered: () -> Unit = {},
     ): RequestHandle {
-        check(Looper.myLooper() == Looper.getMainLooper())
         require(timeoutMs > 0) { "timeout must be positive" }
-        require(maxAgeMs >= 0) { "maxAge must be non-negative" }
-        val provider = selectProvider(accuracy)
-        if (maxAgeMs > 0) {
-            val cached = manager.getLastKnownLocation(provider)
-            if (cached != null) {
-                val ageNanos = SystemClock.elapsedRealtimeNanos() - cached.elapsedRealtimeNanos
-                if (ageNanos >= 0 && ageNanos / 1_000_000 <= maxAgeMs) {
-                    onLocation(cached, true)
-                    return RequestHandle { }
-                }
-            }
-        }
-        var settled = false
-        lateinit var subscription: RequestHandle
-        lateinit var timeout: Runnable
-        fun finish() {
-            settled = true
-            handler.removeCallbacks(timeout)
-            subscription.cancel()
-        }
-        timeout = Runnable {
-            if (!settled) {
-                finish()
-                onError("TIMEOUT", "Location request timed out")
-            }
-        }
-        subscription = watchPosition(accuracy, 0, 0f, { location ->
-            if (!settled) {
-                finish()
-                onLocation(location, false)
-            }
-        }, { message ->
-            if (!settled) {
-                finish()
-                onError("POSITION_UNAVAILABLE", message)
-            }
-        })
-        handler.postDelayed(timeout, timeoutMs)
-        return RequestHandle {
-            if (!settled) finish()
-        }
+        return Request(Mode.Once(timeoutMs), accuracy, maxAgeMs,
+            Callbacks(onRegistered, onLocation, onError)).start()
     }
 }

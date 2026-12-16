@@ -1,0 +1,41 @@
+// spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
+
+module node {
+  import { Redacted } from "effect"
+  import { fetchWithConfidentialInference } from "@elizaos/core"
+  import { declassifyToEmbeddingAuthorization } from "../gen/embeddings.effect.vibe"
+  import type { EmbeddingApiKey } from "./config.vibe"
+
+  /** @throws {never} */
+  export function requestEmbedding(
+    url: string,
+    model: string,
+    apiKey: EmbeddingApiKey | undefined,
+    input: string | readonly string[],
+    width: number | undefined,
+    signal: AbortSignal,
+    callerSignal: AbortSignal | undefined,
+    timeoutMs: number,
+  ): Promise<Response> {
+    const signals = callerSignal === undefined
+      ? [signal, AbortSignal.timeout(timeoutMs)]
+      : [signal, callerSignal, AbortSignal.timeout(timeoutMs)]
+    return fetchWithConfidentialInference(
+      url,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(apiKey === undefined ? {} : { Authorization: `Bearer ${declassifyToEmbeddingAuthorization(Redacted.value(apiKey))}` }) },
+        body: JSON.stringify({
+          model,
+          input,
+          ...(width === undefined ? {} : { dimensions: width }),
+        }),
+        redirect: "error",
+        signal: AbortSignal.any(signals),
+      },
+      globalThis.fetch,
+    )
+  }
+}
+
+export { requestEmbedding } from node

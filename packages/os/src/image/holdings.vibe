@@ -1,0 +1,256 @@
+// spec/os/image/provisioning.md, "Story: Check that my launcher holds everything it asks for"; spec/os/image/provisioning.md, "A staged launcher is a privileged product app holding each permission it asks for in a way Android allows"; spec/os/image/provisioning.md, "A built product holds the staged launcher in its product priv-app directory and keeps each default the launcher needs after every overlay Android applies"
+import {
+  builtProblems,
+  holdingProblems,
+  wayOf,
+  type BuiltDefault,
+  type HoldingPolicy,
+  type Holdings,
+  type LauncherHeld,
+  type Protection,
+  type Requested,
+} from "../../gen/os__image__provisioning.effect.vibe"
+import { dumpAndroidArtifactBadging, parseAaptAttributeValue, parseXmlTree, toolOutput, type ManifestNode } from "./apk.vibe"
+
+module node {
+  import { createHash } from "node:crypto"
+
+  /** @throws {never} */
+  export function sha256Of(bytes: Uint8Array): string {
+    return createHash("sha256").update(bytes).digest("hex")
+  }
+}
+import { sha256Of } from node
+export { sha256Of }
+
+export interface LauncherHoldingsOptions {
+  readonly staged: string
+  readonly apk: string
+  readonly aospSource: string
+  readonly packageName: string
+  readonly imageSdk: number
+  readonly policy: HoldingPolicy
+  readonly aapt: string
+}
+
+export interface BuiltLauncherOptions {
+  readonly out: string
+  readonly apk: string
+  readonly moduleName: string
+  readonly packageName: string
+  readonly required: readonly LauncherHeld[]
+  readonly aapt2: string
+}
+
+export interface AppliedResourcesOptions {
+  readonly out: string
+  readonly aapt2: string
+  readonly target: string
+  readonly base: string
+  readonly resources: readonly string[]
+}
+
+export interface AppliedResource {
+  readonly base: string | undefined
+  readonly layers: readonly { readonly overlay: string; readonly value: string }[]
+}
+
+error FrameworkManifestUnread { file: string; message: string }
+
+export type { FrameworkManifestUnread }
+
+const FRAMEWORK_MANIFEST = "frameworks/base/core/res/AndroidManifest.xml"
+const FRAMEWORK_RES = "system/framework/framework-res.apk"
+const OVERLAY_PARTITIONS = ["system", "vendor", "odm", "oem", "product", "system_ext"] as const
+const PARTITION_ORDER = "product/overlay/partition_order.xml"
+const FRAMEWORK_DEFAULTS: Readonly<Partial<Record<LauncherHeld, string>>> = {
+  AssistantHeld: "string/config_defaultAssistant",
+  DialerHeld: "string/config_defaultDialer",
+  SmsHeld: "string/config_defaultSms",
+  AutofillHeld: "string/config_defaultAutofillService",
+  ListenerAccessHeld: "string/config_defaultListenerAccessPackages",
+  DndAccessHeld: "string/config_defaultDndAccessPackages",
+}
+
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+function defaultNamesPackage(held: LauncherHeld, value: string, packageName: string): boolean {
+  if (held === "ListenerAccessHeld" || held === "DndAccessHeld") return value.split(":").includes(packageName)
+  if (held === "AutofillHeld") {
+    const [owner, component, ...extra] = value.split("/")
+    return owner === packageName && component !== undefined && /^[\w.$]+$/.test(component) && extra.length === 0
+  }
+  return value === packageName
+}
+
+export function frameworkProtections(manifestXml: string): ReadonlyMap<string, Protection> {
+  const protections = new Map<string, Protection>()
+  for (const [, attributes = ""] of manifestXml.replace(/<!--[\s\S]*?-->/g, "").matchAll(/<permission\s([^>]*?)\/?>/g)) {
+    const name = /android:name="([^"]+)"/.exec(attributes)?.[1]
+    if (name === undefined) continue
+    const flags = (/android:protectionLevel="([^"]+)"/.exec(attributes)?.[1] ?? "normal")
+      .split("|")
+      .map((flag) => flag.trim())
+      .filter(Boolean)
+    const base = flags[0] ?? "normal"
+    protections.set(name, flags.includes("dangerous") ? "DangerousPermission"
+      : flags.includes("signatureOrSystem") || flags.includes("privileged") ? "PrivilegedPermission"
+      : flags.includes("appop") ? "AppOpPermission"
+      : base === "normal" ? "NormalPermission" : "UnverifiedFrameworkPermission")
+  }
+  return protections
+}
+
+export function requestedPermissions(badging: string, imageSdk: number): readonly string[] {
+  return [...badging.matchAll(/^uses-permission(-sdk-23)?: name='([^']+)'(?: maxSdkVersion='(\d+)')?/gm)]
+    .filter(([, fromSdk23, , maxSdk]) => (fromSdk23 === undefined || imageSdk >= 23) && (maxSdk === undefined || Number(maxSdk) >= imageSdk))
+    .map(([, , name = ""]) => name)
+}
+
+function stagedPolicy(xml: readonly string[], packageName: string): Pick<Holdings, "allowList" | "grants" | "access"> {
+  const uncommented = xml.map((text) => text.replace(/<!--[\s\S]*?-->/g, ""))
+  const pkg = escapeRegExp(packageName)
+  const listed = (element: string) => uncommented.flatMap((text) => [...text.matchAll(new RegExp(`<${element} package="${pkg}">([\\s\\S]*?)</${element}>`, "g"))]
+    .flatMap(([, body = ""]) => [...body.matchAll(/<permission name="([^"]+)"/g)].map(([, name = ""]) => name)))
+  const values = (key: string) => uncommented.flatMap((text) => [...text.matchAll(new RegExp(`<string name="${key}"[^>]*>([^<]*)</string>`, "g"))].map(([, value = ""]) => value.trim()))
+  const named = (key: string, held: LauncherHeld) => values(key).length > 0 && values(key).every((value) => defaultNamesPackage(held, value, packageName))
+  const held: Readonly<Record<LauncherHeld, boolean>> = {
+    HomeHeld: uncommented.some((text) => text.includes("<preferred-activities>") && new RegExp(`<item name="${pkg}/[^"]+"`).test(text) && text.includes("android.intent.category.HOME")),
+    AssistantHeld: named("config_defaultAssistant", "AssistantHeld"),
+    DialerHeld: named("config_defaultDialer", "DialerHeld"),
+    SmsHeld: named("config_defaultSms", "SmsHeld"),
+    AutofillHeld: named("config_defaultAutofillService", "AutofillHeld"),
+    ListenerAccessHeld: named("config_defaultListenerAccessPackages", "ListenerAccessHeld"),
+    DndAccessHeld: named("config_defaultDndAccessPackages", "DndAccessHeld"),
+    PowerSaveHeld: uncommented.some((text) => text.includes(`<allow-in-power-save package="${packageName}" />`)),
+    ImageFeatureHeld: uncommented.some((text) => text.includes(`<feature name="${packageName}.aosp_image"`)),
+  }
+  return { allowList: listed("privapp-permissions"), grants: listed("exception"), access: (Object.keys(held) as LauncherHeld[]).filter((key) => held[key]) }
+}
+
+function privilegedProductModule(rulesFile: string, rules: string): boolean {
+  return rulesFile.endsWith(".bp")
+    ? [...rules.matchAll(/android_app_import \{([\s\S]*?)\n\}/g)].some(([, body = ""]) => body.includes('apk: "Launcher.apk"') && body.includes("privileged: true,") && body.includes("product_specific: true,"))
+    : rules.includes("LOCAL_SRC_FILES := Launcher.apk") && rules.includes("LOCAL_PRIVILEGED_MODULE := true") && rules.includes("LOCAL_PRODUCT_MODULE := true")
+}
+
+function resourceValue(dump: string, resource: string): string | undefined {
+  const lines = dump.split("\n")
+  const at = lines.findIndex((line) => new RegExp(`^\\s+resource 0x[0-9a-f]+ ${escapeRegExp(resource)}(?:\\s|$)`).test(line))
+  if (at < 0) return undefined
+  const next = lines.slice(at + 1).findIndex((line) => /^\s+resource |^\s*type /.test(line))
+  const entries = lines.slice(at + 1, next < 0 ? undefined : at + 1 + next).map((line) => line.trim())
+  const value = entries.find((entry) => entry.startsWith("() "))?.slice(3)
+  if (value === undefined) return undefined
+  return /^"(.*)"$/.exec(value)?.[1] ?? value
+}
+
+function firstNamed(node: ManifestNode, name: string): ManifestNode | undefined {
+  for (const child of node.children) {
+    const found = child.name === name ? child : firstNamed(child, name)
+    if (found !== undefined) return found
+  }
+  return undefined
+}
+
+effect function filesUnder(directory: string) {
+  const files = try FileSystem.FileSystem
+  const path = try Path.Path
+  if (!(try files.exists(directory))) return []
+  const names = try files.readDirectory(directory, { recursive: true })
+  return names.map((name) => path.join(directory, name)).sort()
+}
+
+effect function sameFile(left: string, right: string) {
+  const files = try FileSystem.FileSystem
+  if (!(try files.exists(left)) || !(try files.exists(right))) return false
+  return sha256Of(try files.readFile(left)) === sha256Of(try files.readFile(right))
+}
+
+export effect function stagedHoldings(staged: string, apk: string, packageName: string) {
+  const files = try FileSystem.FileSystem
+  const path = try Path.Path
+  const all = try filesUnder(staged)
+  const xml: string[] = []
+  for (const file of all.filter((name) => name.endsWith(".xml"))) xml.push(try files.readFileString(file))
+  const modules: boolean[] = []
+  for (const file of all.filter((name) => /\/Android\.(bp|mk)$/.test(name))) {
+    if (try sameFile(path.join(path.dirname(file), "Launcher.apk"), apk)) modules.push(privilegedProductModule(file, try files.readFileString(file)))
+  }
+  return { productPrivApp: modules.includes(true), ...stagedPolicy(xml, packageName) }
+}
+
+export effect function launcherHoldings(options: LauncherHoldingsOptions) {
+  const files = try FileSystem.FileSystem
+  const path = try Path.Path
+  const manifestFile = path.join(options.aospSource, FRAMEWORK_MANIFEST)
+  const manifest = try mapError(files.readFileString(manifestFile), (cause) => new FrameworkManifestUnread({ file: manifestFile, message: `Could not read the frameworks manifest ${manifestFile}: ${cause.message}` }))
+  const protections = frameworkProtections(manifest)
+  const requested = requestedPermissions(try dumpAndroidArtifactBadging(options.aapt, options.apk), options.imageSdk)
+    .map((name): Requested => ({ name, protection: protections.get(name) ?? "OtherPermission" }))
+  const staged = try stagedHoldings(options.staged, options.apk, options.packageName)
+  const holdings: Holdings = { ...staged, requested }
+  return {
+    packageName: options.packageName,
+    ...staged,
+    requested: requested.map((permission) => ({ ...permission, way: wayOf(permission, holdings, options.policy) })),
+    problems: [...holdingProblems(holdings, options.policy)],
+  }
+}
+
+effect function overlayTarget(aapt2: string, apk: string) {
+  const overlay = firstNamed(parseXmlTree(try toolOutput(aapt2, ["dump", "xmltree", "--file", "AndroidManifest.xml", apk], undefined), { decodeAttribute: parseAaptAttributeValue }), "overlay")
+  if (overlay === undefined) return undefined
+  const parsedPriority = Number(overlay.attrs.priority ?? "0")
+  return { target: overlay.attrs.targetPackage ?? "", isStatic: overlay.attrs.isStatic === "true", priority: Number.isFinite(parsedPriority) ? parsedPriority : 0 }
+}
+
+export effect function appliedResources(options: AppliedResourcesOptions) {
+  const files = try FileSystem.FileSystem
+  const path = try Path.Path
+  const baseApk = path.join(options.out, options.base)
+  const baseDump = (try files.exists(baseApk)) ? (try toolOutput(options.aapt2, ["dump", "resources", baseApk], undefined)) : ""
+  const layers = new Map<string, { readonly overlay: string; readonly value: string }[]>(options.resources.map((resource) => [resource, []]))
+  const unread: string[] = []
+  if (try files.exists(path.join(options.out, PARTITION_ORDER))) unread.push(`/${PARTITION_ORDER}`)
+  for (const partition of OVERLAY_PARTITIONS) {
+    const directory = path.join(options.out, partition, "overlay")
+    if (try files.exists(path.join(directory, "config", "config.xml"))) unread.push(`/${partition}/overlay/config/config.xml`)
+    const overlays: { readonly apk: string; readonly onDevice: string; readonly priority: number }[] = []
+    for (const apk of (try filesUnder(directory)).filter((file) => file.endsWith(".apk"))) {
+      const overlay = try overlayTarget(options.aapt2, apk)
+      if (overlay !== undefined && overlay.target === options.target && overlay.isStatic) overlays.push({ apk, onDevice: `/${path.relative(options.out, apk)}`, priority: overlay.priority })
+    }
+    overlays.sort((left, right) => left.priority - right.priority || (left.onDevice < right.onDevice ? -1 : left.onDevice > right.onDevice ? 1 : 0))
+    for (const overlay of overlays) {
+      const dump = try toolOutput(options.aapt2, ["dump", "resources", overlay.apk], undefined)
+      for (const resource of options.resources) {
+        const value = resourceValue(dump, resource)
+        if (value !== undefined) layers.get(resource)?.push({ overlay: overlay.onDevice, value })
+      }
+    }
+  }
+  const applied: Record<string, AppliedResource> = Object.fromEntries(options.resources.map((resource) => [resource, { base: resourceValue(baseDump, resource), layers: layers.get(resource) ?? [] }]))
+  return { applied, unread }
+}
+
+export effect function builtLauncher(options: BuiltLauncherOptions) {
+  const path = try Path.Path
+  const installed = try sameFile(path.join(options.out, "product/priv-app", options.moduleName, `${options.moduleName}.apk`), options.apk)
+  const wanted = options.required.flatMap((held) => {
+    const resource = FRAMEWORK_DEFAULTS[held]
+    return resource === undefined ? [] : [{ held, resource }]
+  })
+  const read = try appliedResources({ out: options.out, aapt2: options.aapt2, target: "android", base: FRAMEWORK_RES, resources: wanted.map(({ resource }) => resource) })
+  const defaults = wanted.map(({ held, resource }) => {
+    const found = read.applied[resource]
+    const values = [...(found?.base === undefined ? [] : [found.base]), ...(found?.layers ?? []).map((layer) => layer.value)]
+    return { held, resource, value: values.at(-1) ?? null, from: found?.layers.at(-1)?.overlay ?? FRAMEWORK_RES, applied: values.map((value) => defaultNamesPackage(held, value, options.packageName)) }
+  })
+  const built = { installed, orderUnread: read.unread.length > 0, defaults: defaults.map(({ held, applied }): BuiltDefault => ({ held, applied })) }
+  return {
+    installed,
+    unread: read.unread,
+    defaults: defaults.map(({ held, resource, value, from }) => ({ held, resource, value, from })),
+    problems: [...builtProblems(built)],
+  }
+}

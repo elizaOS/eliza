@@ -1,0 +1,35 @@
+// spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket"
+
+module edge {
+  import type { Socket } from "effect/socket"
+
+  export function headerWebSocket(url: string, options?: Socket.WebSocketConstructorOptions): globalThis.WebSocket {
+    const created: unknown = Reflect.construct(globalThis.WebSocket, options === undefined ? [url] : [url, options])
+    if (created instanceof globalThis.WebSocket) return created
+    throw new TypeError("WebSocket constructor did not return a WebSocket")
+  }
+
+  export class ClosedSocketWrite extends Error {}
+
+  export function guardProviderWebSocket(socket: WebSocket): Socket.WebSocketLike & Pick<WebSocket, "binaryType"> {
+    return {
+      get readyState() { return socket.readyState },
+      get binaryType() { return socket.binaryType },
+      set binaryType(value: BinaryType) {
+        if ("binaryType" in socket) socket.binaryType = value
+      },
+      addEventListener: socket.addEventListener.bind(socket),
+      removeEventListener: socket.removeEventListener.bind(socket),
+      close: socket.close.bind(socket),
+      send(frame) {
+        const ready = socket.readyState
+        if (ready === WebSocket.CLOSING || ready === WebSocket.CLOSED) throw new ClosedSocketWrite()
+        socket.send(frame)
+      }
+    }
+  }
+}
+
+import { ClosedSocketWrite, guardProviderWebSocket, headerWebSocket } from edge
+
+export { ClosedSocketWrite, guardProviderWebSocket, headerWebSocket }

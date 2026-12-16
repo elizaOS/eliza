@@ -1,0 +1,43 @@
+// spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"
+import { assert, it } from "@effect/vitest"
+import {
+  assertPublicHttpsEndpointOrThrow,
+  isPublicInternetAddress,
+} from "../src/network/public-endpoint.vibe"
+
+const refused = (fn: () => unknown): boolean => {
+  try {
+    fn()
+    return false
+  } catch {
+    return true
+  }
+}
+
+it('public-endpoint rejects unmatched or IPv4 brackets, zero-group IPv6 :: compression, and empty-userinfo @ authorities (spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary")', () => {
+  assert.deepStrictEqual(
+    [
+      isPublicInternetAddress("8.8.8.8", 4),
+      isPublicInternetAddress("2606:4700:4700::1111", 6),
+      isPublicInternetAddress("[2606:4700:4700::1111]", 6),
+      isPublicInternetAddress("[2606:4700:4700::1111", 6),
+      isPublicInternetAddress("2606:4700:4700::1111]", 6),
+      isPublicInternetAddress("[8.8.8.8]"),
+      isPublicInternetAddress("[8.8.8.8", 4),
+      isPublicInternetAddress("2606:4700:4700:0:0:0:1111::1111", 6),
+      isPublicInternetAddress("2606:4700:4700:0:0:0::8.8.8.8", 6),
+    ],
+    [true, true, true, false, false, false, false, false, false],
+  )
+
+  assert.deepStrictEqual(
+    [
+      assertPublicHttpsEndpointOrThrow("https://example.org/discovery", "endpoint").hostname,
+      assertPublicHttpsEndpointOrThrow("https://example.org./discovery", "endpoint").hostname,
+      refused(() => assertPublicHttpsEndpointOrThrow("https://:@example.org/discovery", "endpoint")),
+      refused(() => assertPublicHttpsEndpointOrThrow("https://@example.org/discovery", "endpoint")),
+      refused(() => assertPublicHttpsEndpointOrThrow("https://user:pass@example.org/discovery", "endpoint")),
+    ],
+    ["example.org", "example.org.", true, true, true],
+  )
+})

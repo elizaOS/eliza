@@ -1,0 +1,362 @@
+// spec/browser/arbitration.md, "Story: Follow the browser the person can see"; spec/browser/arbitration.md, "Story: Keep task binding authority on its original browser"; spec/browser/arbitration.md, "A trusted owned browser can participate on-device, and the visible WebView is read first"; spec/browser/arbitration.md, "An operation uses the target it found before awaiting a visibility read"; spec/browser/arbitration.md, "A delayed binding response cannot restore a superseded or revoked numeric epoch"; spec/browser/arbitration.md, "Bounded local records and malformed numbers do not substitute for peer authority"; spec/browser/arbitration.md, "Revocation keeps the local fence and forwards the peer outcomes"
+import * as Arbitration from "../gen/browser__arbitration.effect.vibe"
+import {
+  arbitrationFenceEviction,
+  isNumberedArbitrationEpoch,
+  malformedArbitrationRemovesBinding,
+  refreshArbitrationKeyOrder,
+  resolveRevokeOutcome,
+  routeCurrentPageRead,
+  routePeerOperation,
+  selectActivePeer,
+  selectGuideComposition,
+  trimArbitrationBindings,
+  type ArbitrationCompetingBinding,
+  type ArbitrationEvent,
+  type ArbitrationGuideComposition,
+  type ArbitrationPeer,
+  type ArbitrationRevokePeer,
+  type ArbitrationState,
+} from "@elizaos/plugin-browser-client"
+
+export interface PeerReadResult {
+  readonly ok: boolean
+  readonly page?: string
+  readonly errorKind?: string
+  readonly errorCode?: string
+  readonly message?: string
+}
+
+export interface PeerCallResult {
+  readonly accepted: boolean
+  readonly kindPresent?: boolean
+  readonly kind?: string
+  readonly code?: string
+  readonly message?: string
+}
+
+export interface BrowserPeerPort {
+  readonly hasProfile: () => boolean
+  readonly readCurrentPage: () => PeerReadResult!!
+  readonly bind: (bindingKey: string, epoch: number) => PeerCallResult!!
+  readonly runOperation: (bindingKey: string, operation: unknown) => PeerCallResult!!
+  readonly revoke: (bindingKey: string, epoch: number) => PeerCallResult!!
+  readonly stop: () => void!!
+}
+
+export interface ArbitratorConfig {
+  readonly nativeHost: boolean
+  readonly embeddedConstructor: boolean
+  readonly trustValue: string
+  readonly owned?: BrowserPeerPort
+  readonly embedded?: BrowserPeerPort
+}
+
+export type CurrentPageOutcome =
+  | { readonly kind: "page"; readonly peer: ArbitrationPeer; readonly page: string }
+  | { readonly kind: "none" }
+  | { readonly kind: "error"; readonly peer: ArbitrationPeer; readonly errorKind: string; readonly errorCode: string; readonly message: string }
+
+export type OperationOutcome =
+  | { readonly kind: "sent"; readonly peer: ArbitrationPeer; readonly result: PeerCallResult }
+  | { readonly kind: "stale-ref" }
+  | { readonly kind: "read-failed"; readonly errorKind: string; readonly errorCode: string; readonly message: string }
+
+export type BindOutcome =
+  | { readonly kind: "bound"; readonly peer: ArbitrationPeer; readonly state: ArbitrationState }
+  | { readonly kind: "refused"; readonly reason: string; readonly state: ArbitrationState }
+
+export type RevokeDispatchOutcome =
+  | { readonly kind: "accepted"; readonly peer: ArbitrationPeer; readonly result: PeerCallResult }
+  | { readonly kind: "refused"; readonly peer: ArbitrationPeer; readonly result: PeerCallResult }
+  | { readonly kind: "stale-ref" }
+
+export interface BrowserArbitrator {
+  readonly composition: ArbitrationGuideComposition
+  activePeer(): ArbitrationPeer!!
+  stateFor(taskKey: string): ArbitrationState!!
+  step(taskKey: string, event: ArbitrationEvent): (ArbitrationState | undefined)!!
+  receive(taskKey: string, input: unknown): (ArbitrationState | undefined)!!
+  readCurrentPage(): CurrentPageOutcome!!
+  bindTask(taskKey: string, bindingKey: string, epoch: number): BindOutcome!!
+  recordCompetingBind(taskKey: string, competitor: ArbitrationCompetingBinding): (ArbitrationState | undefined)!!
+  dispatchOperation(taskKey: string, bindingKey: string, operation: unknown, options?: { readonly cleanup?: boolean }): OperationOutcome!!
+  revokeTask(taskKey: string, bindingKey: string, epoch: number): RevokeDispatchOutcome!!
+  stopAll(): void!!
+  bindingKeys(): readonly string[]!!
+  fenceKeys(): readonly string[]!!
+}
+
+interface TaskEntry {
+  readonly machine: Arbitration.Machine.Shape
+  readonly bindings: Map<string, ArbitrationPeer>
+}
+
+const ABSENT_REVOKE_PEER: ArbitrationRevokePeer = { reached: false, accepted: false, kindPresent: false, kind: "", code: "" }
+
+effect function probeRevokePeer(
+  port: BrowserPeerPort | undefined,
+  bindingKey: string,
+  epoch: number,
+): { readonly peer: ArbitrationRevokePeer; readonly answer?: PeerCallResult }!! {
+  if (port === undefined || !port.hasProfile()) return { peer: ABSENT_REVOKE_PEER }
+  const answer = try port.revoke(bindingKey, epoch)
+  return {
+    peer: {
+      reached: true,
+      accepted: answer.accepted,
+      kindPresent: answer.kindPresent === true || answer.kind !== undefined,
+      kind: answer.kind ?? "",
+      code: answer.code ?? "",
+    },
+    answer,
+  }
+}
+
+function toRevokeDispatchOutcome(
+  ownedEval: ArbitrationRevokePeer,
+  embeddedEval: ArbitrationRevokePeer,
+  ownedAnswer: PeerCallResult | undefined,
+  embeddedAnswer: PeerCallResult | undefined,
+): RevokeDispatchOutcome {
+  const outcome = resolveRevokeOutcome(ownedEval, embeddedEval)
+  if (outcome === "OwnedAccepted" && ownedAnswer !== undefined) return { kind: "accepted", peer: "OwnedPeer", result: ownedAnswer }
+  if (outcome === "EmbeddedAccepted" && embeddedAnswer !== undefined) return { kind: "accepted", peer: "EmbeddedPeer", result: embeddedAnswer }
+  if (outcome === "OwnedRefusal" && ownedAnswer !== undefined) return { kind: "refused", peer: "OwnedPeer", result: ownedAnswer }
+  if (outcome === "EmbeddedRefusal" && embeddedAnswer !== undefined) return { kind: "refused", peer: "EmbeddedPeer", result: embeddedAnswer }
+  return { kind: "stale-ref" }
+}
+
+export effect function makeBrowserArbitrator(config: ArbitratorConfig): BrowserArbitrator!! {
+  const composition = selectGuideComposition(config.nativeHost, config.embeddedConstructor, config.trustValue)
+  const ownedPort = composition === "OwnedOnly" || composition === "DualTargets" ? config.owned : undefined
+  const embeddedPort = composition === "EmbeddedOnly" || composition === "DualTargets" ? config.embedded : undefined
+  const scope = try Scope.make()
+  const tasks = new Map<string, TaskEntry>()
+  const bindingOwner = new Map<string, string>()
+  let bindingOrder: readonly string[] = []
+  let fenceOrder: readonly string[] = []
+  let lastPeer: ArbitrationPeer = "NoPeer"
+
+  effect function ensureTask(taskKey: string): TaskEntry!! {
+    const existing = tasks.get(taskKey)
+    if (existing !== undefined) return existing
+    const built = try Layer.buildWithScope(Arbitration.machine(Arbitration.initial), scope)
+    const entry: TaskEntry = { machine: Context.get(built, Arbitration.Machine), bindings: new Map() }
+    tasks.set(taskKey, entry)
+    return entry
+  }
+
+  function recordFenceOrder(taskKey: string): void {
+    const evicted = arbitrationFenceEviction([...fenceOrder], taskKey)
+    const refreshed = refreshArbitrationKeyOrder([...fenceOrder], taskKey)
+    fenceOrder = evicted.length > 0 ? refreshed.slice(1) : refreshed
+    if (evicted.length > 0) {
+      const removed = tasks.get(evicted)
+      if (removed !== undefined) {
+        for (const bKey of removed.bindings.keys()) {
+          bindingOwner.delete(bKey)
+        }
+        bindingOrder = bindingOrder.filter((key) => !removed.bindings.has(key))
+        tasks.delete(evicted)
+      }
+    }
+  }
+
+  function recordBindingKey(taskKey: string, bindingKey: string, peer: ArbitrationPeer): void {
+    const entry = tasks.get(taskKey)
+    if (entry === undefined) return
+    const nextOrder = trimArbitrationBindings([...bindingOrder], bindingKey)
+    const kept = new Set(nextOrder)
+    for (const previousKey of bindingOrder) {
+      if (!kept.has(previousKey)) {
+        const owner = bindingOwner.get(previousKey)
+        if (owner !== undefined) tasks.get(owner)?.bindings.delete(previousKey)
+        bindingOwner.delete(previousKey)
+      }
+    }
+    bindingOrder = nextOrder
+    entry.bindings.set(bindingKey, peer)
+    bindingOwner.set(bindingKey, taskKey)
+  }
+
+  function currentActivePeer(): ArbitrationPeer {
+    const ownedProfile = ownedPort?.hasProfile() === true
+    const embeddedProfile = embeddedPort?.hasProfile() === true
+    if (!ownedProfile && !embeddedProfile) return "NoPeer"
+    return selectActivePeer(lastPeer, ownedProfile, embeddedProfile)
+  }
+
+  effect function readCurrentPage(): CurrentPageOutcome!! {
+    const embeddedProfile = embeddedPort?.hasProfile() === true
+    const ownedProfile = ownedPort?.hasProfile() === true
+    let embeddedRead: PeerReadResult = { ok: false }
+    if (embeddedProfile && embeddedPort !== undefined) {
+      embeddedRead = try embeddedPort.readCurrentPage()
+    }
+    const route = routeCurrentPageRead({
+      embeddedProfile,
+      ownedProfile,
+      gotPage: embeddedRead.ok && typeof embeddedRead.page === "string" && embeddedRead.page.length > 0,
+      failed: embeddedProfile && !embeddedRead.ok,
+      errorKind: embeddedRead.errorKind ?? "",
+      errorCode: embeddedRead.errorCode ?? "",
+    })
+    if (route === "PropagateRead") {
+      return {
+        kind: "error",
+        peer: "EmbeddedPeer",
+        errorKind: embeddedRead.errorKind ?? "READ_FAILED",
+        errorCode: embeddedRead.errorCode ?? "READ_FAILED",
+        message: embeddedRead.message ?? "Embedded browser read failed",
+      }
+    }
+    if (route === "EmbeddedPage") {
+      lastPeer = "EmbeddedPeer"
+      return { kind: "page", peer: "EmbeddedPeer", page: embeddedRead.page ?? "" }
+    }
+    if (route === "ReadOwned" && ownedPort !== undefined) {
+      const ownedRead = try ownedPort.readCurrentPage()
+      if (!ownedRead.ok) {
+        return {
+          kind: "error",
+          peer: "OwnedPeer",
+          errorKind: ownedRead.errorKind ?? "READ_FAILED",
+          errorCode: ownedRead.errorCode ?? "READ_FAILED",
+          message: ownedRead.message ?? "Owned browser read failed",
+        }
+      }
+      if (typeof ownedRead.page === "string" && ownedRead.page.length > 0) {
+        lastPeer = "OwnedPeer"
+        return { kind: "page", peer: "OwnedPeer", page: ownedRead.page }
+      }
+    }
+    return { kind: "none" }
+  }
+
+  effect function step(taskKey: string, event: ArbitrationEvent): (ArbitrationState | undefined)!! {
+    const entry = try ensureTask(taskKey)
+    return effect {
+      const next = try entry.machine.send(event)
+      if (event.type === "beginBind" || event.type === "revokeBrowser" || event.type === "otherBind") recordFenceOrder(taskKey)
+      return next
+    } catch () => undefined
+  }
+
+  effect function receive(taskKey: string, input: unknown): (ArbitrationState | undefined)!! {
+    const entry = try ensureTask(taskKey)
+    return effect {
+      const next = try entry.machine.receive(input)
+      return next
+    } catch () => undefined
+  }
+
+  effect function bindTask(taskKey: string, bindingKey: string, epoch: number): BindOutcome!! {
+    const entry = try ensureTask(taskKey)
+    if (!isNumberedArbitrationEpoch(epoch)) {
+      const targetPeer = currentActivePeer()
+      const targetPort = targetPeer === "EmbeddedPeer" ? embeddedPort : targetPeer === "OwnedPeer" ? ownedPort : undefined
+      const peerResult = targetPort === undefined ? { accepted: false } : try targetPort.bind(bindingKey, epoch)
+      if (malformedArbitrationRemovesBinding(false, true, false, peerResult.accepted)) {
+        for (const existingKey of [...entry.bindings.keys()]) {
+          if (existingKey !== bindingKey) {
+            entry.bindings.delete(existingKey)
+            bindingOwner.delete(existingKey)
+            bindingOrder = bindingOrder.filter((key) => key !== existingKey)
+          }
+        }
+      }
+      const snapshot = try entry.machine.get()
+      return { kind: "refused", reason: "UNNUMBERED_EPOCH", state: snapshot }
+    }
+    const begun = try step(taskKey, { type: "beginBind", epoch })
+    if (begun === undefined) return { kind: "refused", reason: "EPOCH_FENCE", state: try entry.machine.get() }
+    const pageRead = try readCurrentPage()
+    const observed: ArbitrationPeer = pageRead.kind === "page" ? pageRead.peer : pageRead.kind === "error" ? "UnreadablePeer" : currentActivePeer()
+    const chosen = try step(taskKey, { type: "choosePeer", active: observed === "NoPeer" ? "UnreadablePeer" : observed })
+    if (chosen === undefined || chosen.phase !== "PeerCall") {
+      return { kind: "refused", reason: chosen?.phase ?? "WRONG_PEER", state: try entry.machine.get() }
+    }
+    const targetPort = chosen.chosenPeer === "EmbeddedPeer" ? embeddedPort : ownedPort
+    const peerResult = targetPort === undefined ? { accepted: false } : try targetPort.bind(bindingKey, epoch)
+    const finished = try step(taskKey, { type: "finishBind", peerAccepted: peerResult.accepted })
+    if (finished === undefined || finished.phase !== "Bound") {
+      return { kind: "refused", reason: finished?.phase ?? "BIND_REFUSED", state: try entry.machine.get() }
+    }
+    recordBindingKey(taskKey, bindingKey, finished.boundPeer)
+    return { kind: "bound", peer: finished.boundPeer, state: finished }
+  }
+
+  effect function dispatchOperation(taskKey: string, bindingKey: string, operation: unknown, options?: { readonly cleanup?: boolean }): OperationOutcome!! {
+    const entry = tasks.get(taskKey)
+    const matchedPeer = entry?.bindings.get(bindingKey) ?? "NoPeer"
+    const cleanup = options?.cleanup === true
+    let readFailed = false
+    let observedPeer: ArbitrationPeer = matchedPeer
+    let readError = { errorKind: "", errorCode: "", message: "" }
+    if (matchedPeer !== "NoPeer" && !cleanup) {
+      const read = try readCurrentPage()
+      if (read.kind === "error") {
+        readFailed = true
+        readError = { errorKind: read.errorKind, errorCode: read.errorCode, message: read.message }
+      } else if (read.kind === "page") {
+        observedPeer = read.peer
+      } else {
+        observedPeer = currentActivePeer()
+      }
+    }
+    const routed = routePeerOperation({ matchedPeer, cleanup, readFailed, observedPeer })
+    if (routed.tag === "StaleRef") return { kind: "stale-ref" }
+    if (routed.tag === "PropagateFailure") return { kind: "read-failed", ...readError }
+    const targetPeer = routed.peer
+    const targetPort = targetPeer === "EmbeddedPeer" ? embeddedPort : ownedPort
+    if (targetPort === undefined) return { kind: "stale-ref" }
+    const result = try targetPort.runOperation(bindingKey, operation)
+    return { kind: "sent", peer: targetPeer, result }
+  }
+
+  effect function revokeTask(taskKey: string, bindingKey: string, epoch: number): RevokeDispatchOutcome!! {
+    const entry = try ensureTask(taskKey)
+    if (isNumberedArbitrationEpoch(epoch)) {
+      try step(taskKey, { type: "revokeBrowser", epoch })
+    } else if (malformedArbitrationRemovesBinding(true, false, true, false)) {
+      entry.bindings.delete(bindingKey)
+      bindingOwner.delete(bindingKey)
+      bindingOrder = bindingOrder.filter((key) => key !== bindingKey)
+    }
+    const owned = try probeRevokePeer(ownedPort, bindingKey, epoch)
+    const embedded = try probeRevokePeer(embeddedPort, bindingKey, epoch)
+    return toRevokeDispatchOutcome(owned.peer, embedded.peer, owned.answer, embedded.answer)
+  }
+
+  effect function stopAll(): void!! {
+    for (const [taskKey, entry] of tasks.entries()) {
+      entry.bindings.clear()
+      try step(taskKey, { type: "stopTargets" })
+    }
+    bindingOwner.clear()
+    bindingOrder = []
+    if (ownedPort !== undefined) {
+      try Effect.exit(ownedPort.stop())
+    }
+    if (embeddedPort !== undefined) {
+      try Effect.exit(embeddedPort.stop())
+    }
+  }
+
+  return {
+    composition,
+    activePeer: () => Effect.sync(currentActivePeer),
+    stateFor: effect (taskKey) => try (try ensureTask(taskKey)).machine.get(),
+    step,
+    receive,
+    readCurrentPage,
+    bindTask,
+    recordCompetingBind: (taskKey, competitor) => step(taskKey, { type: "otherBind", competitor }),
+    dispatchOperation,
+    revokeTask,
+    stopAll,
+    bindingKeys: () => Effect.sync(() => [...bindingOrder]),
+    fenceKeys: () => Effect.sync(() => [...fenceOrder]),
+  }
+}

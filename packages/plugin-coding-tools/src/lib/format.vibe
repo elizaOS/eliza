@@ -1,6 +1,6 @@
 // spec/codingTools/index.md, "Bounded output projection never exceeds line or byte ceilings and spills to an artifact when truncated"
-import type { ActionResult, IAgentRuntime, ProviderDataRecord } from "@elizaos/core"
-import { toWellFormedUnicode } from "@elizaos/core"
+import type { ActionResult, Handled, IAgentRuntime, ProviderDataRecord, Refused } from "@elizaos/core"
+import { tailWellFormed, toWellFormedUnicode, truncateWellFormed } from "@elizaos/core"
 import { projectOutput } from "../../gen/codingTools.effect.vibe"
 import { FAILURE_TEXT_PREFIX, type ActionResultData, type ToolFailure } from "../types.vibe"
 
@@ -20,8 +20,14 @@ export interface TruncationResult {
   readonly endLine: number
 }
 
-function utf8ByteLength(value: string): number {
+export function utf8ByteLength(value: string): number {
   return new TextEncoder().encode(value).byteLength
+}
+
+export function lineCount(text: string, trimFinalNewline = false): number {
+  let lines = text.length === 0 || (trimFinalNewline && text.endsWith("\n")) ? 0 : 1
+  for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) lines++
+  return lines
 }
 
 function sliceUtf8Head(value: string, maxBytes: number): string {
@@ -30,7 +36,7 @@ function sliceUtf8Head(value: string, maxBytes: number): string {
   if (bytes.byteLength <= maxBytes) return value
   let end = maxBytes
   while (end > 0 && (bytes[end] & 0xc0) === 0x80) end -= 1
-  return new TextDecoder("utf-8", { fatal: false }).decode(bytes.subarray(0, end))
+  return new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes.subarray(0, end))
 }
 
 function sliceUtf8Tail(value: string, maxBytes: number): string {
@@ -50,24 +56,26 @@ function truncateWindow(
 ): TruncationResult {
   const effectiveMaxLines = Math.min(Math.max(1, maxLines), HARD_OUTPUT_MAX_LINES)
   const effectiveMaxBytes = Math.min(Math.max(64, maxBytes), HARD_OUTPUT_MAX_BYTES)
-  const lines = input.length === 0 ? [] : input.split("\n")
   const totalBytes = utf8ByteLength(input)
-  const projection = projectOutput(lines.length, totalBytes, effectiveMaxLines, effectiveMaxBytes)
+  const terminalNewline = direction === "tail" && input.endsWith("\n") ? 1 : 0
+  const totalLines = lineCount(input, direction === "tail")
+  const projection = projectOutput(totalLines, totalBytes, effectiveMaxLines, effectiveMaxBytes)
   if (!projection.truncated) {
     return {
       text: input,
       truncated: false,
-      totalLines: lines.length,
+      totalLines,
       totalBytes,
-      shownLines: lines.length,
+      shownLines: totalLines,
       shownBytes: totalBytes,
-      startLine: lines.length === 0 ? 0 : 1,
-      endLine: lines.length,
+      startLine: totalLines === 0 ? 0 : 1,
+      endLine: totalLines,
     }
   }
   const kept: string[] = []
   let bytesUsed = 0
   if (direction === "head") {
+    const lines = truncateWellFormed(input, effectiveMaxBytes + 2).split("\n", effectiveMaxLines)
     for (let i = 0; i < Math.min(lines.length, effectiveMaxLines); i += 1) {
       const piece = (i === 0 ? "" : "\n") + lines[i]
       const pieceBytes = utf8ByteLength(piece)
@@ -82,7 +90,7 @@ function truncateWindow(
     return {
       text,
       truncated: true,
-      totalLines: lines.length,
+      totalLines,
       totalBytes,
       shownLines: kept.length,
       shownBytes: utf8ByteLength(text),
@@ -90,28 +98,32 @@ function truncateWindow(
       endLine: kept.length,
     }
   }
-  const floor = Math.max(0, lines.length - effectiveMaxLines)
-  for (let i = lines.length - 1; i >= floor; i -= 1) {
+  const lines = tailWellFormed(input, effectiveMaxBytes + 2).split("\n")
+  const end = lines.length - terminalNewline
+  const floor = Math.max(0, end - effectiveMaxLines)
+  const lineBudget = effectiveMaxBytes - terminalNewline
+  for (let i = end - 1; i >= floor; i -= 1) {
     const piece = (kept.length === 0 ? "" : "\n") + lines[i]
     const pieceBytes = utf8ByteLength(piece)
-    if (bytesUsed + pieceBytes > effectiveMaxBytes) {
-      if (kept.length === 0) kept.push(sliceUtf8Tail(lines[i], effectiveMaxBytes))
+    if (bytesUsed + pieceBytes > lineBudget) {
+      if (kept.length === 0) kept.push(sliceUtf8Tail(lines[i], lineBudget))
       break
     }
     kept.push(lines[i])
     bytesUsed += pieceBytes
   }
   kept.reverse()
-  const text = kept.join("\n")
-  const endLine = lines.length
+  const text = kept.join("\n") + (terminalNewline === 1 && kept.length > 0 ? "\n" : "")
+  const endLine = totalLines
+  const shownLines = kept.length
   return {
     text,
     truncated: true,
-    totalLines: lines.length,
+    totalLines,
     totalBytes,
-    shownLines: kept.length,
+    shownLines,
     shownBytes: utf8ByteLength(text),
-    startLine: Math.max(1, endLine - kept.length + 1),
+    startLine: shownLines === 0 ? 0 : endLine - shownLines + 1,
     endLine,
   }
 }
@@ -122,6 +134,25 @@ export function truncateHead(
   maxBytes = DEFAULT_OUTPUT_MAX_BYTES,
 ): TruncationResult {
   return truncateWindow(input, "head", maxLines, maxBytes)
+}
+
+export function truncateHeadWithFooter(input: string): TruncationResult {
+  const bounded = truncateHead(input)
+  if (!bounded.truncated) return bounded
+  const footerReserve = `[Truncated: showing ${bounded.totalLines}/${bounded.totalLines} lines (${bounded.totalBytes}/${bounded.totalBytes} bytes)]`.length + 1
+  const reserved = truncateHead(input, DEFAULT_OUTPUT_MAX_LINES - 1, DEFAULT_OUTPUT_MAX_BYTES - footerReserve)
+  const text = `${reserved.text}\n[Truncated: showing ${reserved.shownLines}/${reserved.totalLines} lines (${reserved.shownBytes}/${reserved.totalBytes} bytes)]`
+  return { ...reserved, text }
+}
+
+export function outputPage(content: string, offset: number, total: number, footer: (next: number) => string, quantum = 1) {
+  if (offset + content.length === total && !truncateHead(content).truncated) return { text: content, nextOffset: total }
+  const reserve = footer(total).length + 1
+  const page = truncateHead(content, DEFAULT_OUTPUT_MAX_LINES - 1, DEFAULT_OUTPUT_MAX_BYTES - reserve)
+  const end = page.text.length - (page.text.length % quantum)
+  const shown = end === 0 && content.startsWith("\n") ? "\n" : page.text.slice(0, end)
+  const nextOffset = offset + shown.length
+  return { text: `${shown}\n${footer(nextOffset)}`, nextOffset }
 }
 
 export function truncateTail(
@@ -147,10 +178,12 @@ export function fencePreformatted(text: string): string {
 
 export function capTranscriptForChat(text: string, maxChars = 1500): string {
   if (text.length <= maxChars) return text
-  const headBudget = Math.floor(maxChars * 0.65)
-  const tailBudget = maxChars - headBudget
-  const head = text.slice(0, headBudget)
-  const tail = text.slice(-tailBudget)
+  const reserve = `\n... [${text.length + 1} lines omitted] ...\n`.length
+  if (maxChars <= reserve) return truncateWellFormed(text, maxChars)
+  const headBudget = Math.floor((maxChars - reserve) * 0.65)
+  const tailBudget = maxChars - reserve - headBudget
+  const head = truncateWellFormed(text, headBudget)
+  const tail = tailWellFormed(text, tailBudget)
   const headEnd = head.lastIndexOf("\n")
   const tailStart = tail.indexOf("\n")
   const headPart = headEnd > 0 ? head.slice(0, headEnd) : head
@@ -159,56 +192,29 @@ export function capTranscriptForChat(text: string, maxChars = 1500): string {
     .slice(headPart.length, text.length - tailPart.length)
     .replace(/^\n/, "")
     .replace(/\n$/, "")
-  const omitted = middle.length === 0 ? 0 : middle.split("\n").length
+  const omitted = lineCount(middle)
   return `${headPart}\n... [${omitted} lines omitted] ...\n${tailPart}`
 }
 
-export function readParam(options: unknown, name: string): unknown {
-  if (typeof options !== "object" || options === null) return undefined
-  const record = options as Record<string, unknown>
-  const nested = record.parameters
-  if (typeof nested === "object" && nested !== null && Object.hasOwn(nested, name)) {
-    return (nested as Record<string, unknown>)[name]
-  }
-  if (Object.hasOwn(record, name)) return record[name]
-  return undefined
+export function given<M extends { readonly tag: string }>(maybe: M): Extract<M, { readonly given: unknown }>["given"] | undefined {
+  return "given" in maybe ? (maybe as Extract<M, { readonly given: unknown }>).given : undefined
 }
 
-export function readStringParam(options: unknown, name: string): string | undefined {
-  const value = readParam(options, name)
-  return typeof value === "string" ? value : undefined
+export function refusedBy(result: ActionResult): Refused {
+  const { success: _success, text, error: _error, effectReceipts: _receipts, userFacingEffectReceiptIds: _ids, ...told } = result
+  return { ...told, refused: text ?? "" }
 }
 
-export function readNumberParam(options: unknown, name: string): number | undefined {
-  const value = readParam(options, name)
-  if (typeof value === "number" && Number.isFinite(value)) return value
-  if (typeof value === "string" && value.trim() !== "") {
-    const parsed = Number(value)
-    if (Number.isFinite(parsed)) return parsed
-  }
-  return undefined
+export function filedBy<R>(result: ActionResult, resourceId: string, receipt: () => R): Handled<readonly [R]> | Refused {
+  if (result.success === false) return refusedBy(result)
+  const { success: _success, error: _error, effectReceipts: _receipts, userFacingEffectReceiptIds: _ids, ...told } = result
+  return { ...told, filed: [receipt()], resourceId }
 }
 
-export function readBoolParam(options: unknown, name: string): boolean | undefined {
-  const value = readParam(options, name)
-  if (typeof value === "boolean") return value
-  if (typeof value === "string") {
-    const normalized = value.trim().toLowerCase()
-    if (normalized === "true" || normalized === "1") return true
-    if (normalized === "false" || normalized === "0") return false
-  }
-  return undefined
-}
-
-export function readArrayParam(options: unknown, name: string): readonly unknown[] | undefined {
-  const value = readParam(options, name)
-  return Array.isArray(value) ? value : undefined
-}
-
-export function readStringArrayParam(options: unknown, name: string): string[] | undefined {
-  const items = readArrayParam(options, name)
-  if (!items) return undefined
-  return items.filter((item): item is string => typeof item === "string")
+export function settled(result: ActionResult): Handled<readonly []> | Refused {
+  if (result.success === false) return refusedBy(result)
+  const { success: _success, error: _error, effectReceipts: _receipts, userFacingEffectReceiptIds: _ids, ...told } = result
+  return { ...told, data: { ...told.data, readOnlyOperation: true }, filed: [] }
 }
 
 export function readPositiveIntSetting(runtime: IAgentRuntime, key: string): number | undefined {
@@ -287,7 +293,6 @@ export function finalLineEnding(text: string): "crlf" | "lf" | "none" {
 }
 
 export function formatNumberedLines(text: string, startLineOneBased: number): string {
-  if (text.length === 0) return ""
   const lines = text.split("\n")
   return lines.map((line, idx) => `${startLineOneBased + idx}|${line}`).join("\n")
 }
@@ -299,7 +304,23 @@ export function formatCompactEditDiff(
   newText: string,
   maxLines = 24,
 ): string {
-  const removed = oldText.split("\n").slice(0, Math.floor(maxLines / 2)).map((l) => `-${l}`)
-  const added = newText.split("\n").slice(0, Math.floor(maxLines / 2)).map((l) => `+${l}`)
-  return [`@@ ${basename(filePath)}:${firstLine} @@`, ...removed, ...added].join("\n")
+  const perSide = Math.floor(maxLines / 2)
+  const splitLines = (text: string) => {
+    const lines = text.split("\n")
+    if (lines[lines.length - 1] === "") lines.pop()
+    return lines
+  }
+  const oldLines = splitLines(oldText)
+  const newLines = splitLines(newText)
+  const removed = oldLines.slice(0, perSide).map((l) => `-${l}`)
+  const added = newLines.slice(0, perSide).map((l) => `+${l}`)
+  const removedOmitted = oldLines.length - removed.length
+  const addedOmitted = newLines.length - added.length
+  return [
+    `@@ ${basename(filePath)}:${firstLine} @@`,
+    ...removed,
+    ...(removedOmitted > 0 ? [`… ${removedOmitted} more removed line${removedOmitted === 1 ? "" : "s"}`] : []),
+    ...added,
+    ...(addedOmitted > 0 ? [`… ${addedOmitted} more added line${addedOmitted === 1 ? "" : "s"}`] : []),
+  ].join("\n")
 }

@@ -1,6 +1,6 @@
 // spec/pdf/index.md, "Story: Read text and metadata from a PDF"; spec/pdf/index.md, "Story: Extract a complete document while my request is active"
 import { ModelType, Service, ServiceType, type IAgentRuntime, type Plugin } from "@elizaos/core"
-import { Machine, machine, normalizedPdfLast, type PdfReadMode, type TextRun } from "../gen/pdf.effect.vibe"
+import { Machine, machine, normalizedPdfLast, validPdfWindow, type PdfRead, type PdfReadMode, type TextRun } from "../gen/pdf.effect.vibe"
 
 module node {
   import { getDocumentProxy, renderPageAsImage } from "unpdf"
@@ -17,7 +17,19 @@ module node {
 }
 import { openPdf, pngBytes, renderPdfPage } from node
 
-export error PdfExtractionFailed { reason: string; cause?: unknown }
+export error PdfExtractionFailed { reason: string; cancelled?: boolean; cause?: unknown }
+
+export interface PdfDocumentMetadata {
+  readonly title?: string
+  readonly author?: string
+  readonly subject?: string
+  readonly keywords?: string
+  readonly creator?: string
+  readonly producer?: string
+  readonly creationDate?: string
+  readonly modificationDate?: string
+  readonly pdfFormatVersion?: string
+}
 
 export interface PdfReadOptions {
   readonly startPage?: number
@@ -28,6 +40,7 @@ export interface PdfReadOptions {
   readonly ocrPage?: (input: { pageNumber: number; pngBytes: Uint8Array }) => Promise<string>
   readonly onPageComplete?: (page: PdfReadPage) => void | Promise<void>
   readonly visionPrompt?: string
+  readonly session?: PdfReadSession
 }
 
 export interface PdfReadPage {
@@ -46,6 +59,41 @@ export interface PdfDocumentExtraction {
   readonly pageCount: number
   readonly pages: readonly PdfReadPage[]
   readonly text: string
+  readonly metadata: PdfDocumentMetadata
+}
+
+function readInfoText(info: Record<string, unknown>, key: string): string | undefined {
+  const value = info[key]
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  return trimmed === "" ? undefined : trimmed
+}
+
+function normalizeMetadata(raw: unknown): PdfDocumentMetadata {
+  if (typeof raw !== "object" || raw === null || !("info" in raw)) return {}
+  const infoValue = (raw as { readonly info?: unknown }).info
+  if (typeof infoValue !== "object" || infoValue === null) return {}
+  const info = infoValue as Record<string, unknown>
+  const title = readInfoText(info, "Title")
+  const author = readInfoText(info, "Author")
+  const subject = readInfoText(info, "Subject")
+  const keywords = readInfoText(info, "Keywords")
+  const creator = readInfoText(info, "Creator")
+  const producer = readInfoText(info, "Producer")
+  const creationDate = readInfoText(info, "CreationDate")
+  const modificationDate = readInfoText(info, "ModDate")
+  const pdfFormatVersion = readInfoText(info, "PDFFormatVersion")
+  return {
+    ...(title !== undefined ? { title } : {}),
+    ...(author !== undefined ? { author } : {}),
+    ...(subject !== undefined ? { subject } : {}),
+    ...(keywords !== undefined ? { keywords } : {}),
+    ...(creator !== undefined ? { creator } : {}),
+    ...(producer !== undefined ? { producer } : {}),
+    ...(creationDate !== undefined ? { creationDate } : {}),
+    ...(modificationDate !== undefined ? { modificationDate } : {}),
+    ...(pdfFormatVersion !== undefined ? { pdfFormatVersion } : {}),
+  }
 }
 
 function textRun(item: unknown): TextRun[] {
@@ -63,15 +111,15 @@ function hasHeader(input: Uint8Array): boolean {
 }
 
 effect function ensureCurrent(options: PdfReadOptions) {
-  if (options.signal?.aborted) throw new PdfExtractionFailed({ reason: "PDF extraction was cancelled." })
+  if (options.signal?.aborted) throw new PdfExtractionFailed({ reason: "PDF extraction was cancelled.", cancelled: true })
   if (options.assertActive !== undefined) {
     const assertActive = options.assertActive
     try tryPromise({ try: async () => { await assertActive() }, catch: (cause) => new PdfExtractionFailed({ reason: "PDF access expired.", cause }) })
   }
-  if (options.signal?.aborted) throw new PdfExtractionFailed({ reason: "PDF extraction was cancelled." })
+  if (options.signal?.aborted) throw new PdfExtractionFailed({ reason: "PDF extraction was cancelled.", cancelled: true })
 }
 
-effect function extractPdf(runtime: IAgentRuntime, bytes: Uint8Array, options: PdfReadOptions, mode: PdfReadMode) {
+effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, options: PdfReadOptions, mode: PdfReadMode) {
   if (!hasHeader(bytes)) throw new PdfExtractionFailed({ reason: "The input is not a PDF." })
   try ensureCurrent(options)
   const document = try tryPromise({
@@ -84,14 +132,19 @@ effect function extractPdf(runtime: IAgentRuntime, bytes: Uint8Array, options: P
     const first = complete ? 1 : options.startPage ?? 1
     const last = complete ? pageCount : options.endPage ?? pageCount
     const scale = options.renderScale ?? 2
-    if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || !Number.isFinite(scale) || scale <= 0) {
+    if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || !validPdfWindow({ first, lastPage: normalizedPdfLast(last, pageCount) }, pageCount) || !Number.isFinite(scale) || scale <= 0) {
       throw new PdfExtractionFailed({ reason: "PDF extraction settings are invalid." })
     }
-    const pages: PdfReadPage[] = []
+    const read = try Machine
     const documentRef = "active"
-    provide machine() {
-      const read = try Machine
-      try read.send({ type: "beginPdfRead", kind: mode, document: documentRef, first, lastPage: last, pageCount, authorized: true })
+    try read.send({ type: "beginPdfRead", kind: mode, document: documentRef, first, lastPage: last, pageCount, authorized: true })
+    const work = effect {
+      const rawMetadata = try tryPromise({
+        try: () => document.getMetadata(),
+        catch: (cause) => new PdfExtractionFailed({ reason: "PDF metadata could not be read.", cause }),
+      })
+      const metadata = normalizeMetadata(rawMetadata)
+      const pages: PdfReadPage[] = []
       for (let pageNumber = first; pageNumber <= normalizedPdfLast(last, pageCount); pageNumber++) {
         try ensureCurrent(options)
         const page = try tryPromise({
@@ -160,14 +213,103 @@ effect function extractPdf(runtime: IAgentRuntime, bytes: Uint8Array, options: P
       }
       try ensureCurrent(options)
       try read.send({ type: "publishPdfRead", authorized: true })
-      return { pageCount, pages, text: pages.map((page) => page.text).join("\n\n") } satisfies PdfDocumentExtraction
+      return { pageCount, pages, text: pages.map((page) => page.text).join("\n\n"), metadata } satisfies PdfDocumentExtraction
     }
-  }, tryPromise(() => document.loadingTask.destroy()).pipe(Effect.ignore))
+    return try onExit(work, (outcome) => effect {
+      if (Exit.isSuccess(outcome)) return
+      const current = try read.get()
+      if (current.phase !== "ReadingPdf") return
+      const squashed = Cause.squash(outcome.cause)
+      const cancelled = options.signal?.aborted === true ||
+        Cause.hasInterrupts(outcome.cause) ||
+        (squashed instanceof PdfExtractionFailed && squashed.cancelled === true)
+      if (cancelled) {
+        (read.send({ type: "cancelPdfRead" })) catch () => undefined
+      } else {
+        (read.send({ type: "failPdfRead" })) catch () => undefined
+      }
+    })
+  }, effect {
+    (tryPromise(() => document.loadingTask.destroy())) catch () => undefined
+  })
+}
+
+export class PdfReadSession {
+  readonly #runtime = ManagedRuntime.make(machine())
+
+  state(): Promise<PdfRead> {
+    return this.#runtime.runPromise(effect {
+      const read = try Machine
+      return try read.get()
+    })
+  }
+
+  begin(input: {
+    readonly kind: PdfReadMode
+    readonly document: string
+    readonly first: number
+    readonly lastPage: number
+    readonly pageCount: number
+    readonly authorized: boolean
+  }): Promise<PdfRead> {
+    return this.#runtime.runPromise(effect {
+      const read = try Machine
+      return try read.send({ type: "beginPdfRead", ...input })
+    })
+  }
+
+  recordPage(input: {
+    readonly document: string
+    readonly pageNumber: number
+    readonly visualSucceeded: boolean
+    readonly authorized: boolean
+  }): Promise<PdfRead> {
+    return this.#runtime.runPromise(effect {
+      const read = try Machine
+      return try read.send({ type: "recordPdfPage", ...input })
+    })
+  }
+
+  fail(): Promise<PdfRead> {
+    return this.#runtime.runPromise(effect {
+      const read = try Machine
+      return try read.send({ type: "failPdfRead" })
+    })
+  }
+
+  cancel(): Promise<PdfRead> {
+    return this.#runtime.runPromise(effect {
+      const read = try Machine
+      return try read.send({ type: "cancelPdfRead" })
+    })
+  }
+
+  publish(authorized: boolean): Promise<PdfRead> {
+    return this.#runtime.runPromise(effect {
+      const read = try Machine
+      return try read.send({ type: "publishPdfRead", authorized })
+    })
+  }
+
+  receive(raw: unknown): Promise<PdfRead> {
+    return this.#runtime.runPromise(effect {
+      const read = try Machine
+      return try read.receive(raw)
+    })
+  }
+
+  extract(runtime: IAgentRuntime, bytes: Uint8Array, options: PdfReadOptions, mode: PdfReadMode): Promise<PdfDocumentExtraction> {
+    return this.#runtime.runPromise(extractPdfOnMachine(runtime, bytes, { ...options }, mode), { signal: options.signal })
+  }
+
+  dispose(): Promise<void> {
+    return this.#runtime.dispose()
+  }
 }
 
 export class PdfService extends Service {
   static override serviceType = ServiceType.PDF
-  override capabilityDescription = "Extracts native or complete visual PDF text."
+  override capabilityDescription = "Extracts native or complete visual PDF text and metadata."
 
   static override start(runtime: IAgentRuntime): Promise<PdfService> {
     return Promise.resolve(new PdfService(runtime))
@@ -177,12 +319,28 @@ export class PdfService extends Service {
     return Promise.resolve()
   }
 
-  extractCompleteDocument(input: Uint8Array, options: PdfReadOptions = {}): Promise<PdfDocumentExtraction> {
-    return runPromise(extractPdf(this.runtime, input, { ...options }, "CompleteDocument"), { signal: options.signal })
+  async extractCompleteDocument(input: Uint8Array, options: PdfReadOptions = {}): Promise<PdfDocumentExtraction> {
+    if (options.session !== undefined) {
+      return options.session.extract(this.runtime, input, options, "CompleteDocument")
+    }
+    const session = new PdfReadSession()
+    try {
+      return await session.extract(this.runtime, input, options, "CompleteDocument")
+    } finally {
+      await session.dispose()
+    }
   }
 
-  extractText(input: Uint8Array, options: PdfReadOptions = {}): Promise<PdfDocumentExtraction> {
-    return runPromise(extractPdf(this.runtime, input, { ...options }, "NativeText"), { signal: options.signal })
+  async extractText(input: Uint8Array, options: PdfReadOptions = {}): Promise<PdfDocumentExtraction> {
+    if (options.session !== undefined) {
+      return options.session.extract(this.runtime, input, options, "NativeText")
+    }
+    const session = new PdfReadSession()
+    try {
+      return await session.extract(this.runtime, input, options, "NativeText")
+    } finally {
+      await session.dispose()
+    }
   }
 
   async convertPdfToText(input: Uint8Array): Promise<string> {
@@ -192,7 +350,7 @@ export class PdfService extends Service {
 
 export const plugin: Plugin = {
   name: "@elizaos/plugin-pdf",
-  description: "Native PDF text extraction and authorized visual transcription of complete documents.",
+  description: "Native PDF text extraction, metadata normalization, and authorized visual transcription of complete documents.",
   services: [PdfService],
 }
 

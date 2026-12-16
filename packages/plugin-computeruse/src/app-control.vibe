@@ -1,5 +1,5 @@
 // spec/computerUse/index.md, "A command is scoped to one session generation, surface and authorized operation"; spec/computerUse/index.md, "A pending operation accepts only the observation for its own identifier and session generation"
-import { nextUniqueId } from "./platform-native.ts"
+import { nextUniqueId } from "./platform-native.vibe"
 import { enumerateApps } from "./scene.vibe"
 
 export type AppControlRouteId =

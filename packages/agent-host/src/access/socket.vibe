@@ -349,10 +349,11 @@ module node {
     const connection: Connection = { conn, socket, handler }
     socket.on("error", () => undefined)
     socket.once("close", () => { exchanges.peerClose(conn); handler.abort() })
-    socket.setTimeout(10_000, () => socket.destroy())
+    const readDeadline = new AbortController()
     const chunks: Buffer[] = []
     let size = 0
     let received = false
+    Effect.runFork(Effect.sleep("10 seconds").pipe(Effect.andThen(Effect.sync(() => { if (!received) socket.destroy() }))), { signal: AbortSignal.any([handler.signal, readDeadline.signal]) })
     socket.on("data", (bytes: Buffer) => {
       if (received) { if (!socket.writableEnded) socket.destroy(); return }
       const end = bytes.indexOf(10)
@@ -360,14 +361,15 @@ module node {
       size += data.length
       if (size > frameLimitBytes) {
         received = true
+        readDeadline.abort()
         exchanges.receive(conn, undefined, { tag: "Unreadable" }, { refusal: "unreadable" })
         return
       }
       chunks.push(data)
       if (end < 0) return
       received = true
+      readDeadline.abort()
       if (end + 1 !== bytes.length) { socket.destroy(); return }
-      socket.setTimeout(0)
       receive(exchanges, connection, parseFrame(Buffer.concat(chunks, size)), route, feeds)
     })
   }

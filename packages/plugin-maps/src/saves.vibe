@@ -1,8 +1,7 @@
 // spec/maps/savedPlaces.md, "A save under a known key repeats its first outcome, and only a new change writes"
-import type { AgentRuntime, EffectReceipt } from "@elizaos/core"
+import type { AgentRuntime, AppliedEffectReceipt, EffectReceipt } from "@elizaos/core"
 import { agentChangesLimit, agentPlacesLimit, saveCommitted, saveCourse } from "../gen/maps__savedPlaces.effect.vibe"
-import { boundedText, MapsFailure } from "@elizaos/plugin-maps-client"
-import { AgentPlaceRef } from "@elizaos/plugin-maps-client"
+import { AgentPlaceRef, boundedText, MapsFailure } from "@elizaos/plugin-maps-client"
 
 module node {
   /** @throws {never} */
@@ -81,14 +80,12 @@ export interface AgentSavedPlaceStore {
 }
 
 const Label = Schema.String.check(Schema.makeFilter((value: string) => boundedText(value, 120)))
+const PlaceRef = AgentPlaceRef
 
-export const AgentSavedPlace = Schema.Struct({ id: Schema.String, ownerEntityId: Schema.String, place: AgentPlaceRef, label: Label, createdAt: Schema.String, updatedAt: Schema.String })
-export type AgentSavedPlace = typeof AgentSavedPlace.Type
+export schema AgentSavedPlace { id: string; ownerEntityId: string; place: PlaceRef; label: Label; createdAt: string; updatedAt: string }
 
-const Change = Schema.Struct({ key: Schema.String, digest: Schema.String, mutationId: Schema.String, committedAt: Schema.String, result: AgentSavedPlace })
-type Change = typeof Change.Type
-const Saves = Schema.Struct({ version: Schema.Literal(1), ownerEntityId: Schema.String, savedPlaces: Schema.Array(AgentSavedPlace), changes: Schema.Array(Change) })
-type Saves = typeof Saves.Type
+schema Change { key: string; digest: string; mutationId: string; committedAt: string; result: AgentSavedPlace }
+schema Saves { version: 1; ownerEntityId: string; savedPlaces: readonly AgentSavedPlace[]; changes: readonly Change[] }
 const decodeSaves = Schema.decodeUnknownEffect(Schema.fromJsonString(Saves))
 
 export interface SaveOutcome {
@@ -147,6 +144,25 @@ function applied(change: Change, saves: Saves): boolean {
   return current !== undefined && JSON.stringify(current) === JSON.stringify(change.result)
 }
 
+function savedPlaceReceipt(
+  kind: "save" | "remove",
+  commit: string,
+  id: string,
+  key: string | null,
+  committedAt: string,
+): AppliedEffectReceipt {
+  return {
+    receiptId: `maps:${kind}:${commit}`,
+    operation: `maps.saved-place.${kind}`,
+    resource: { kind: "maps.saved-place", id },
+    artifacts: [],
+    idempotency: { key, replayed: false },
+    observedAt: committedAt,
+    outcome: "applied",
+    commit: { kind: "durable", id: commit, committedAt },
+  }
+}
+
 export function agentSaves(store: AgentSavedPlaceStore) {
   effect function load(ownerEntityId: string): { readonly revision: number | undefined; readonly saves: Saves }!MapsFailure {
     const stored = try store.read(ownerEntityId)
@@ -201,10 +217,7 @@ export function agentSaves(store: AgentSavedPlaceStore) {
       if (!saveCommitted(course, written)) continue
       return {
         savedPlace, replayed: false, commitId: commit, committedAt, key, currentlyApplied: true, current: savedPlace,
-        receipt: {
-          receiptId: `maps:save:${commit}`, operation: "maps.saved-place.save", resource: { kind: "maps.saved-place", id }, artifacts: [],
-          idempotency: { key, replayed: false }, observedAt: committedAt, outcome: "applied", commit: { kind: "durable", id: commit, committedAt },
-        },
+        receipt: savedPlaceReceipt("save", commit, id, key, committedAt),
       }
     }
     throw storage("Saved-place persistence remained contended.")
@@ -214,7 +227,25 @@ export function agentSaves(store: AgentSavedPlaceStore) {
     return (try load(ownerEntityId)).saves.savedPlaces
   }
 
-  return { save, list }
+  effect function remove(ownerEntityId: string, id: string): RemoveOutcome!MapsFailure {
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const { revision, saves } = try load(ownerEntityId)
+      const removed = saves.savedPlaces.find((saved) => saved.id === id)
+      if (removed === undefined) return undefined
+      const now = try Clock.currentTimeMillis
+      const latest = saves.changes.at(-1)?.committedAt
+      const committedAt = isoTime(Math.max(now, latest === undefined ? 0 : Date.parse(latest) + 1))
+      const commit = mutationId()
+      const next: Saves = { ...saves, savedPlaces: saves.savedPlaces.filter((saved) => saved.id !== id) }
+      if (!(try store.write(ownerEntityId, revision, JSON.stringify(next)))) continue
+      return { removed, receipt: savedPlaceReceipt("remove", commit, id, null, committedAt) }
+    }
+    throw storage("Saved-place persistence remained contended.")
+  }
+
+  return { save, list, remove }
 }
+
+type RemoveOutcome = { readonly removed: AgentSavedPlace; readonly receipt: AppliedEffectReceipt } | undefined
 
 export type AgentSaves = ReturnType<typeof agentSaves>

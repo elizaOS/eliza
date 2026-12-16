@@ -1,7 +1,7 @@
-// spec/agent/schedule/scheduledTasks.md, "Story: Keep a recurring task exact through retries, races and restarts"; spec/agent/schedule/scheduledTasks.md, "Every change commits against the revision it read"; spec/agent/schedule/scheduledTasks.md, "An occurrence is delivered at most once"; spec/agent/schedule/scheduledTasks.md, "A delivery that cannot happen now is retried at most three times, then the occurrence fails"; spec/agent/schedule/scheduledTasks.md, "An occurrence of a recurring task that came due before the agent started is recorded once as missed and never runs"; spec/agent/schedule/scheduledTasks.md, "A keyed verb applies once per key"; spec/agent/schedule/scheduledTasks.md, "Each verb does only what it names, and only to a row it applies to"; spec/agent/schedule/scheduledTasks.md, "A verb's reply says whether it was applied, refused, or reached no task"; spec/agent/schedule/scheduledTasks.md, "Fire now reports fired, skipped, deferred, failed or raced"; spec/core/taskServiceOwners.md, "Exclusive tasks observe every active invocation of the same task"; spec/core/taskServiceOwners.md, "Stop joins scheduler drain, current tick, and then its pending-operation snapshot"; spec/core/scheduling.md, "Story: Execute due work within its owning agent"; spec/workflow/schedule.md, "Story: An automation runs at its reviewed local time or records why it skipped"
+// spec/agent/schedule/scheduledTasks.md, "Story: Keep a recurring task exact through retries, races and restarts"; spec/agent/schedule/scheduledTasks.md, "Every change commits against the revision it read"; spec/agent/schedule/scheduledTasks.md, "An occurrence is delivered at most once"; spec/agent/schedule/scheduledTasks.md, "The owner's run delivers once more and leaves the schedule as it was"; spec/agent/schedule/scheduledTasks.md, "A delivery that cannot happen now is retried at most three times, then the occurrence fails"; spec/agent/schedule/scheduledTasks.md, "An occurrence of a recurring task that came due before the agent started is recorded once as missed and never runs"; spec/agent/schedule/scheduledTasks.md, "A keyed verb applies once per key"; spec/agent/schedule/scheduledTasks.md, "Each verb does only what it names, and only to a row it applies to"; spec/agent/schedule/scheduledTasks.md, "A verb's reply says whether it was applied, refused, or reached no task"; spec/agent/schedule/scheduledTasks.md, "Fire now reports fired, skipped, failed or raced"; spec/core/taskServiceOwners.md, "Exclusive tasks observe every active invocation of the same task"; spec/core/taskServiceOwners.md, "Stop joins scheduler drain, current tick, and then its pending-operation snapshot"; spec/core/scheduling.md, "Story: Execute due work within its owning agent"; spec/workflow/schedule.md, "Story: An automation runs at its reviewed local time or records why it skipped"
 import {
-  ServiceType, agentProcessStartedAtMs, computeNextCronRunAtMs, parseCronExpression,
-  type IAgentRuntime, type IDatabaseAdapter, type NotificationService, type TaskWorker,
+  agentProcessStartedAtMs, computeNextCronRunAtMs, notificationServiceKey, parseCronExpression, serviceOf,
+  type IAgentRuntime, type IDatabaseAdapter, type TaskWorker,
 } from "@elizaos/core"
 import {
   canFire, claimOutcome, dueInstant, fireReply, fireable, initial, isReplay, keyUsed, machineOver, ownerFireEnded, verbReply,
@@ -159,22 +159,24 @@ function fireLog(outcome: FireOutcome, now: number, delivery: Delivery, note: Fi
 }
 
 function eventLog(event: Event, before: ScheduledTask, next: ScheduledTask): Partial<ScheduledTaskDetails> {
-  return event.type === "applyVerb" ? verbLog(event.verb, next)
-    : fireLog(claimOutcome(before, event.manual, event.now, event.processStart, event.following, event.delivery), event.now, event.delivery, {})
+  switch (event.type) {
+    case "applyVerb": return verbLog(event.verb, next)
+    case "fire": return fireLog(claimOutcome(before, event.now, event.processStart, event.following, event.delivery), event.now, event.delivery, {})
+    case "runNow": return {}
+  }
+}
+
+function ownerRunLog(outcome: FireOutcome, now: number, note: FireNote): Partial<ScheduledTaskDetails> {
+  return outcome === "FireDelivered" ? { firedAt: now, lastDecisionLog: "fired" } : { lastDecisionLog: `dispatch_failed: ${note.error ?? note.reason ?? "undeliverable"}` }
 }
 
 function undeliverable(cause: unknown): DeliveryResult {
   return { kind: "undeliverable", error: cause instanceof Error ? cause.message : String(cause) }
 }
 
-function notWaiting(task: ScheduledTask): string {
-  if (task.status === "Dismissed") return "dismissed"
-  return task.due.tag === "Manual" ? "not_waiting" : "no_more_occurrences"
-}
-
 function notificationDelivery(runtime: IAgentRuntime): DeliveryPort {
   return async (task) => {
-    const notifications = runtime.getService<NotificationService>(ServiceType.NOTIFICATION)
+    const notifications = serviceOf(runtime, notificationServiceKey)
     if (notifications === null) return { kind: "undeliverable", error: "No notification service is registered" }
     await notifications.notify({
       title: task.promptInstructions, category: "reminder", source: "scheduled-task", groupKey: task.taskId,
@@ -222,36 +224,43 @@ export function scheduledTaskService(host: ScheduledTaskHost) {
     }
   }
 
-  effect function fireRow(taskId: string, seenRevision: number | undefined, manual: boolean) {
+  effect function fireRow(taskId: string) {
     const row = try getScheduledTask(adapter, taskId)
     if (row === undefined) return { kind: "notFound" } satisfies FireResult
     const task = row.state
-    const seen = seenRevision ?? task.revision
     const trigger = row.details.trigger
     const now = try Clock.currentTimeMillis
     const following = nextDue(trigger, Math.max(now, dueInstant(task.due)))
-    const ready = manual ? fireReply(task, seen, now, processStart, following, delivered)
-      : canFire(task, seen, false, now, processStart, following, delivered) ? claimOutcome(task, false, now, processStart, following, delivered)
-      : "FireRaced"
-    if (ready === "FireRaced") return { kind: "answered", outcome: "FireRaced", task: view(row) } satisfies FireResult
-    if (ready === "FireSkipped" && ownerFireEnded(task)) {
-      return { kind: "answered", outcome: "FireSkipped", task: view(row), reason: notWaiting(task) } satisfies FireResult
-    }
-    if (ready === "FireSkipped") {
+    if (!canFire(task, task.revision, now, processStart, following, delivered)) return { kind: "answered", outcome: "FireRaced", task: view(row) } satisfies FireResult
+    if (claimOutcome(task, now, processStart, following, delivered) === "FireSkipped") {
       const skipped: Delivery = { tag: "Undeliverable" }
-      const event: Event = { type: "fire", seenRevision: seen, manual, now, processStart, following: nextDue(trigger, processStart - 1), delivery: skipped }
+      const event: Event = { type: "fire", seenRevision: task.revision, now, processStart, following: nextDue(trigger, processStart - 1), delivery: skipped }
       const after = try commit(taskId, event, fireLog("FireSkipped", now, skipped, {}))
       return { kind: "answered", outcome: "FireSkipped", task: after, reason: missedOccurrenceLog } satisfies FireResult
     }
     const { delivery, note } = try deliver(view(row), now)
-    const outcome = claimOutcome(task, manual, now, processStart, following, delivery)
-    const after = try commit(taskId, { type: "fire", seenRevision: seen, manual, now, processStart, following, delivery }, fireLog(outcome, now, delivery, note))
+    const outcome = claimOutcome(task, now, processStart, following, delivery)
+    const after = try commit(taskId, { type: "fire", seenRevision: task.revision, now, processStart, following, delivery }, fireLog(outcome, now, delivery, note))
     const failed = outcome === "FireFailed" ? note.error ?? note.reason : undefined
     return {
       kind: "answered", outcome, task: after,
       ...(outcome === "FireDeferred" && delivery.tag === "RetryAt" ? { reason: note.reason ?? "retry", nextAttemptAt: delivery.retryAt } : {}),
       ...(failed === undefined ? {} : { error: failed }),
     } satisfies FireResult
+  }
+
+  effect function runRow(taskId: string, seenRevision: number | undefined) {
+    const row = try getScheduledTask(adapter, taskId)
+    if (row === undefined) return { kind: "notFound" } satisfies FireResult
+    const task = row.state
+    const seen = seenRevision ?? task.revision
+    if (seen !== task.revision) return { kind: "answered", outcome: "FireRaced", task: view(row) } satisfies FireResult
+    if (ownerFireEnded(task)) return { kind: "answered", outcome: "FireSkipped", task: view(row), reason: "dismissed" } satisfies FireResult
+    const now = try Clock.currentTimeMillis
+    const { delivery, note } = try deliver(view(row), now)
+    const outcome = fireReply(task, seen, delivery)
+    const after = try commit(taskId, { type: "runNow", seenRevision: seen }, ownerRunLog(outcome, now, note))
+    return { kind: "answered", outcome, task: after, ...(outcome === "FireFailed" ? { error: note.error ?? note.reason ?? "undeliverable" } : {}) } satisfies FireResult
   }
 
   effect function verbRow(taskId: string, request: VerbRequest, key: RequestKey, seenRevision: number | undefined) {
@@ -317,7 +326,7 @@ export function scheduledTaskService(host: ScheduledTaskHost) {
       return locked(taskId, verbRow(taskId, request, key, seenRevision))
     },
     fire(taskId: string, seenRevision?: number) {
-      return locked(taskId, fireRow(taskId, seenRevision, true))
+      return locked(taskId, runRow(taskId, seenRevision))
     },
     step(taskId: string, event: Event) {
       return locked(taskId, commit(taskId, event, (before, next) => eventLog(event, before, next)))
@@ -328,7 +337,7 @@ export function scheduledTaskService(host: ScheduledTaskHost) {
         .filter(({ state }) => fireable(state, false, now))
       const fired: FireOutcome[] = []
       for (const row of due) {
-        const result = try locked(row.taskId, fireRow(row.taskId, undefined, false))
+        const result = try locked(row.taskId, fireRow(row.taskId))
         if (result.kind === "answered" && result.outcome !== "FireRaced") fired.push(result.outcome)
       }
       return fired

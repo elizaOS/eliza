@@ -213,3 +213,14 @@ pure def sometimesAlarmPriorityOverTimer(s: ClockView): bool =
 
 pure def sometimesMutedAlert(s: ClockView): bool = s.muted and not(s.soundOn)
 ```
+
+### The owner's Clock is offered to the owner in the Clock context
+
+The device's local time, the alarms ringing or coming up, the running timers
+and the pinned world clock cities are offered to the owner, in the `clock`
+context the Clock plugin registers.
+
+```quint
+import agent.* from "../kinds/agent"
+pure val clockContextProvider: Provider = { name: "CLOCK_CONTEXT", contexts: Set(), ownContexts: Set("clock"), role: Z::Owner, ownerOnly: false }
+```

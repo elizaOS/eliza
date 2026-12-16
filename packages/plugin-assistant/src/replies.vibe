@@ -1,5 +1,5 @@
 // spec/assistant/replies.md, "Story: Hear what this turn proves about my request"; spec/assistant/replies.md, "A claim that something was done needs a result that applied it to that record"; spec/assistant/replies.md, "A claim that something was not done needs a cited result that failed and was not superseded"
-import { revertedEffectReceiptIds, type ActionResult, type EffectReceipt, type ProviderDataRecord } from "@elizaos/core"
+import { revertedEffectReceiptIds, type ActionResult, type EffectReceipt, type Handled, type ProviderDataRecord, type Refused } from "@elizaos/core"
 import { claimSupported, type ResultEnd, type TurnResult } from "../gen/assistant__replies.effect.vibe"
 
 export type { TurnResult }
@@ -96,4 +96,22 @@ export function unchangedReceipt(facts: ReceiptFacts, reason: string): EffectRec
 
 export function previewReceipt(facts: ReceiptFacts): EffectReceipt {
   return { ...base(facts, false, "preview"), outcome: "preview" }
+}
+
+export function settledActionResult(result: ActionResult, fallback: string): Handled<readonly []> | Refused {
+  return result.success === false
+    ? {
+        refused: result.text ?? fallback,
+        ...(result.data === undefined ? {} : { data: result.data }),
+        ...(result.userFacingText === undefined ? {} : { userFacingText: result.userFacingText }),
+        ...(result.verifiedUserFacing === undefined ? {} : { verifiedUserFacing: result.verifiedUserFacing }),
+      }
+    : {
+        ...(result.text === undefined ? {} : { text: result.text }),
+        ...(result.data === undefined ? {} : { data: result.data }),
+        ...(result.values === undefined ? {} : { values: result.values }),
+        ...(result.userFacingText === undefined ? {} : { userFacingText: result.userFacingText }),
+        ...(result.verifiedUserFacing === undefined ? {} : { verifiedUserFacing: result.verifiedUserFacing }),
+        filed: [] as const,
+      }
 }

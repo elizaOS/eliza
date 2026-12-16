@@ -11,7 +11,7 @@ import { Service } from "../types/service.vibe"
 import { type BatchItemOutcome, BatchQueue, disposeBatchQueue, startBatchQueue } from "../utils/batch-queue.vibe"
 import { isExpectedLocalEmbeddingUnavailability } from "../utils/expected-local-embedding-unavailability.vibe"
 import { isModelFundingAuthorityError } from "../utils/model-errors.vibe"
-import { errorText, asError } from "../utils/errors.vibe"
+import { formatError, asError } from "../utils/errors.vibe"
 
 const SRC = "plugin:basic-capabilities:service:embedding"
 const EMBEDDING_DRAIN_TASK = "EMBEDDING_DRAIN"
@@ -280,7 +280,7 @@ effect function generateEmbedding(embedding: Embedding, item: EmbeddingQueueItem
       runtime.reportError("EmbeddingService.generate", error, { memoryId: memory.id })
     }
     runtime.logger.error(
-      { src: SRC, agentId: runtime.agentId, memoryId: memory.id, error: errorText(error) },
+      { src: SRC, agentId: runtime.agentId, memoryId: memory.id, error: formatError(error) },
       "Failed to generate embedding",
     )
     throw failure
@@ -392,7 +392,7 @@ effect function stopEmbedding(embedding: Embedding) {
   if (initialization) {
     Deferred.await(initialization) catch (failure) => {
       runtime.logger.debug(
-        { src: SRC, agentId: runtime.agentId, error: errorText(thrownBy(failure)) },
+        { src: SRC, agentId: runtime.agentId, error: formatError(thrownBy(failure)) },
         "Activation failed while stopping; nothing to dispose",
       )
     }

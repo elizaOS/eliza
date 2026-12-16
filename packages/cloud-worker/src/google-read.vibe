@@ -2,6 +2,7 @@
 // spec/cloud/services/google/mailRead.md, "Story: Read my mail through the grant I chose"; spec/cloud/services/google/mailRead.md, "A message row hints at attachments from the outer MIME part"
 import { Result } from "effect"
 import { Base64Url } from "effect/encoding"
+import { parseCalendarWindowBound } from "./services/google/calendar-time.vibe"
 import { attachmentHint, htmlMaxBytes, htmlViewOf, listCount, mailMaxBytes, needsReply, searchOutcome, triageImportant, triageReasons, triageScore, type Continuation, type MailList, type TriageReason } from "../gen/cloud__services__google__mailRead.effect.vibe"
 
 export type GoogleReadApi<E, R> = (url: string, maxBytes?: number) => unknown!E!R
@@ -271,7 +272,6 @@ export effect function scanMailParts(root: MailPart | undefined, order: "breadth
   let firstGroup = 0
   const depthFirst = order === "depth-first"
   const decodePart = Schema.decodeUnknownOption(MailPart)
-  // The provider JSON byte envelope bounds the traversal. Queue groups keep their original arrays.
   while (firstGroup < pending.length) {
     const frame = pending[depthFirst ? pending.length - 1 : firstGroup]
     if (frame.next === frame.parts.length) {
@@ -499,8 +499,11 @@ export effect function googleCalendarFeed<E, R>(api: GoogleReadApi<E, R>, url: U
   const timeMin = url.searchParams.get("timeMin")
   const timeMax = url.searchParams.get("timeMax")
   const calendarId = url.searchParams.get("calendarId") ?? "primary"
-  if (!timeMin || !timeMax || !isoDateTime.test(timeMin) || !isoDateTime.test(timeMax) || calendarId !== "primary") throw new GoogleReadInput()
-  const duration = Date.parse(timeMax) - Date.parse(timeMin)
+  if (!timeMin || !timeMax || calendarId !== "primary") throw new GoogleReadInput()
+  const earliest = parseCalendarWindowBound(timeMin, 3)
+  const latest = parseCalendarWindowBound(timeMax, 3)
+  if (earliest === undefined || latest === undefined) throw new GoogleReadInput()
+  const duration = latest - earliest
   if (!(duration > 0 && duration <= 95 * 24 * 60 * 60 * 1000)) throw new GoogleReadInput()
   const query = new URLSearchParams({ timeMin, timeMax, maxResults: "250", singleEvents: "true", orderBy: "startTime" })
   paging(url.searchParams, query)

@@ -7,12 +7,13 @@ import { copyIn, sealedFor } from "./support/task-record.vibe"
 module node {
   import { randomBytes } from "node:crypto"
   import { spawnSync } from "node:child_process"
-  import { chmodSync, existsSync, readdirSync, renameSync, writeFileSync } from "node:fs"
+  import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs"
   import { join } from "node:path"
   import { DatabaseSync } from "node:sqlite"
   import { Redacted, Result } from "effect"
   import { createInteractiveTask, ElizaError, transitionInteractiveTask, type InteractiveTask, type TaskEvent, type TaskTransition } from "@elizaos/core"
-  import { decodeTaskRecord, decodeTaskRecordResult, openNodeTaskDatabase, storageKeySource, type TaskDatabaseOpener, type TaskRecord } from "../src/tasks/store.vibe"
+  import { processAlive, processStart } from "../src/host/process-owner.vibe"
+  import { decodeTaskRecord, decodeTaskRecordResult, openNodeTaskDatabase, releaseLock, storageKeySource, takeLock, UNPARSEABLE_LOCK_GRACE_MS, type TaskDatabaseOpener, type TaskRecord } from "../src/tasks/store.vibe"
   import { launchAccount } from "../src/tasks/launch-owner.auth.vibe"
 
   const owner = { agentId: "agent-1", actorId: "owner-1", connector: { source: "device", accountId: "device" } }
@@ -116,6 +117,113 @@ module node {
     replaceLock(directory, process.pid)
   }
 
+  export function lockStats(directory: string): { exists: boolean; isFile: boolean; mode: number; nlink: number } {
+    const status = lstatSync(join(directory, "tasks.sqlite.lock"), { throwIfNoEntry: false })
+    if (status === undefined) return { exists: false, isFile: false, mode: 0, nlink: 0 }
+    return { exists: true, isFile: status.isFile(), mode: status.mode & 0o777, nlink: status.nlink }
+  }
+
+  export function plantSymlinkLock(directory: string): string {
+    mkdirSync(directory, { recursive: true, mode: 0o700 })
+    const target = join(directory, "outside-target.txt")
+    writeFileSync(target, "untouched", { mode: 0o600 })
+    symlinkSync(target, join(directory, "tasks.sqlite.lock"))
+    return target
+  }
+
+  export function removeLockPath(directory: string): void {
+    unlinkSync(join(directory, "tasks.sqlite.lock"))
+  }
+
+  export function readText(file: string): string {
+    return readFileSync(file, "utf8")
+  }
+
+  export function plantEmptyLock(directory: string, ageMs: number): { lockFile: string; ino: number } {
+    mkdirSync(directory, { recursive: true, mode: 0o700 })
+    const lockFile = join(directory, "tasks.sqlite.lock")
+    writeFileSync(lockFile, "", { mode: 0o600 })
+    if (ageMs > 0) {
+      const target = new Date(Date.now() - ageMs)
+      utimesSync(lockFile, target, target)
+    }
+    return { lockFile, ino: lstatSync(lockFile).ino }
+  }
+
+  export function tryFreshEmptyLock(directory: string) {
+    const fresh = plantEmptyLock(directory, 0)
+    const attempt = takeLock(fresh.lockFile)
+    const stats = lstatSync(fresh.lockFile)
+    const content = readFileSync(fresh.lockFile, "utf8")
+    return {
+      returnedUndefined: attempt === undefined,
+      keptIno: stats.ino === fresh.ino,
+      stillEmpty: content === "",
+    }
+  }
+
+  export function reclaimAgedEmptyLock(directory: string) {
+    const aged = plantEmptyLock(directory, UNPARSEABLE_LOCK_GRACE_MS + 2_000)
+    const reclaimed = takeLock(aged.lockFile)
+    const stats = lstatSync(aged.lockFile)
+    const payload = JSON.parse(readFileSync(aged.lockFile, "utf8")) as { pid?: unknown; owner?: unknown }
+    if (reclaimed !== undefined) releaseLock(reclaimed)
+    return {
+      reclaimedHeld: reclaimed !== undefined,
+      replacedIno: stats.ino !== aged.ino,
+      pidMatches: payload.pid === process.pid,
+      ownerMatches: reclaimed !== undefined && payload.owner === reclaimed.owner,
+      releasedRemoved: !existsSync(aged.lockFile),
+    }
+  }
+
+  export function lockState(file: string): { ino: number; text: string; pidMatches: boolean } {
+    const text = readFileSync(file, "utf8")
+    const ino = lstatSync(file).ino
+    try {
+      return { ino, text, pidMatches: (JSON.parse(text) as { pid?: unknown }).pid === process.pid }
+    } catch {
+      return { ino, text, pidMatches: false }
+    }
+  }
+
+  export function lockGracePastMs(): number {
+    return UNPARSEABLE_LOCK_GRACE_MS + 2_000
+  }
+
+  function errno(code: string): Error & { code: string } {
+    return Object.assign(new Error(code), { code })
+  }
+
+  function statLine(pid: number, state: string, startTick: string): string {
+    const fields = Array.from({ length: 20 }, () => "0")
+    fields[0] = state
+    fields[19] = startTick
+    return `${pid} (node) ${fields.join(" ")}`
+  }
+
+  export function processOwnerChecks() {
+    const selfPid = 4242
+    const otherPid = 7777
+    const ownStat = statLine(selfPid, "S", "1001")
+    const throwEperm = () => { throw errno("EPERM") }
+    const throwEsrch = () => { throw errno("ESRCH") }
+    const throwEacces = () => { throw errno("EACCES") }
+    const readOwnOrDenyOther = (pid: number): string => pid === selfPid ? ownStat : throwEacces()
+    return {
+      otherUidDeniedRecycled: processAlive(otherPid, "555", { selfPid, signal: throwEperm, readStat: readOwnOrDenyOther }),
+      sameUidDeniedNonDumpable: processAlive(otherPid, "555", { selfPid, signal: () => {}, readStat: readOwnOrDenyOther }),
+      selfStatDeniedStart: processStart(selfPid, throwEacces),
+      selfStatDeniedAlive: processAlive(otherPid, "555", { selfPid, signal: throwEperm, readStat: throwEacces }),
+      zombieStart: processStart(otherPid, () => statLine(otherPid, "Z", "555")),
+      zombieAlive: processAlive(otherPid, "555", { selfPid, signal: () => {}, readStat: (pid) => pid === selfPid ? ownStat : statLine(otherPid, "Z", "555") }),
+      sameStartAlive: processAlive(otherPid, "555", { selfPid, signal: () => {}, readStat: (pid) => pid === selfPid ? ownStat : statLine(otherPid, "S", "555") }),
+      differentStartDead: processAlive(otherPid, "555", { selfPid, signal: () => {}, readStat: (pid) => pid === selfPid ? ownStat : statLine(otherPid, "S", "999") }),
+      esrchDead: processAlive(otherPid, "555", { selfPid, signal: throwEsrch, readStat: () => ownStat }),
+      noStartEpermAlive: processAlive(otherPid, undefined, { selfPid, signal: throwEperm, readStat: readOwnOrDenyOther }),
+    }
+  }
+
   export function stealingDatabase(directory: string) {
     let armed: "run" | "all" | undefined
     const steal = (during: "run" | "all") => {
@@ -142,8 +250,9 @@ module node {
 }
 
 import {
-  account, stranger, cancelled, closePermissions, decodes, exists, keyFor, laterBuild, leftUnderThisPid, newKey, openPermissions, replaceLock,
-  stealingDatabase, storedIds, task, unknownOutcome,
+  account, stranger, cancelled, closePermissions, decodes, exists, keyFor, laterBuild, leftUnderThisPid, lockGracePastMs, lockState, lockStats, newKey,
+  openPermissions, plantEmptyLock, plantSymlinkLock, processOwnerChecks, readText, reclaimAgedEmptyLock, removeLockPath, replaceLock, stealingDatabase,
+  storedIds, task, tryFreshEmptyLock, unknownOutcome,
 } from node
 
 effect function support<A>(step: string, call: () => A) {
@@ -338,4 +447,111 @@ it.effect('An accepted unknown outcome stays accepted across a restart and frees
     after: { marker: true, current: null, next: undefined },
     markedLive: "TASK_INVALID",
   }))
+})
+
+it.effect('Exclusive task lock acquires a private regular file without hardlinks, refuses symlinks, and handles hidepid EACCES safely (spec/agent/tasks/store.md, "Storage opens only with a private path, the exclusive lock, a 32-byte key and the launch account")', effect () => {
+  const state = try scratch("task-store-android-lock")
+  const directory = state.file("tasks")
+  const key = try support("key", () => newKey())
+  const target = try support("plant symlink", () => plantSymlinkLock(directory))
+
+  const symlinkRefused = try outcome((try storeIn(directory, key)).open(account))
+  const targetAfterRefusal = try support("read symlink target", () => readText(target))
+  try support("remove symlink", () => removeLockPath(directory))
+
+  const store = try storeIn(directory, key)
+  try store.open(account)
+  const heldStats = try support("lock stats while open", () => lockStats(directory))
+  try store.close()
+  const closedStats = try support("lock stats after close", () => lockStats(directory))
+  const ownership = try support("process ownership checks", () => processOwnerChecks())
+
+  try Effect.try(() => assert.deepStrictEqual(
+    { symlinkRefused, targetAfterRefusal, heldStats, closedStats, ownership },
+    {
+      symlinkRefused: "StorageUnavailable",
+      targetAfterRefusal: "untouched",
+      heldStats: { exists: true, isFile: true, mode: 0o600, nlink: 1 },
+      closedStats: { exists: false, isFile: false, mode: 0, nlink: 0 },
+      ownership: {
+        otherUidDeniedRecycled: false,
+        sameUidDeniedNonDumpable: true,
+        selfStatDeniedStart: undefined,
+        selfStatDeniedAlive: true,
+        zombieStart: undefined,
+        zombieAlive: false,
+        sameStartAlive: true,
+        differentStartDead: false,
+        esrchDead: false,
+        noStartEpermAlive: true,
+      },
+    },
+  ))
+})
+
+it.effect('A fresh empty lock file is not thrown on or stolen within the unparseable lock grace window (spec/agent/tasks/store.md, "Storage opens only with a private path, the exclusive lock, a 32-byte key and the launch account")', effect () => {
+  const directState = try scratch("task-store-fresh-empty-lock-direct")
+  const direct = try support("direct takeLock on fresh empty lock", () => tryFreshEmptyLock(directState.file("tasks")))
+
+  const storeState = try scratch("task-store-fresh-empty-lock-store")
+  const storeDir = storeState.file("tasks")
+  const key = try support("key", () => newKey())
+  const planted = try support("plant fresh empty lock", () => plantEmptyLock(storeDir, 0))
+  const store = try storeIn(storeDir, key)
+  const openOutcome = try outcome(store.open(account))
+  const after = try support("fresh lock preserved", () => lockState(planted.lockFile))
+
+  try Effect.try(() => assert.deepStrictEqual(
+    { direct, openOutcome, keptIno: after.ino === planted.ino, afterText: after.text },
+    {
+      direct: {
+        returnedUndefined: true,
+        keptIno: true,
+        stillEmpty: true,
+      },
+      openOutcome: "StorageUnavailable",
+      keptIno: true,
+      afterText: "",
+    },
+  ))
+})
+
+it.effect('An aged empty lock file past the unparseable lock grace window is reclaimed atomically (spec/agent/tasks/store.md, "Storage opens only with a private path, the exclusive lock, a 32-byte key and the launch account")', effect () => {
+  const directState = try scratch("task-store-aged-empty-lock-direct")
+  const direct = try support("direct takeLock on aged empty lock", () => reclaimAgedEmptyLock(directState.file("tasks")))
+
+  const storeState = try scratch("task-store-aged-empty-lock-store")
+  const storeDir = storeState.file("tasks")
+  const key = try support("key", () => newKey())
+  const planted = try support("plant aged empty lock", () => plantEmptyLock(storeDir, lockGracePastMs()))
+  const store = try storeIn(storeDir, key)
+  try store.open(account)
+  const openState = try support("reclaimed lock state", () => lockState(planted.lockFile))
+  const status = try store.storageStatus()
+  try store.create(try support("task", () => task("reclaimed-1")))
+  const currentId = (try store.current())?.task.id
+  try store.close()
+
+  try Effect.try(() => assert.deepStrictEqual(
+    {
+      direct,
+      replacedIno: openState.ino !== planted.ino,
+      reclaimedPidMatches: openState.pidMatches,
+      status,
+      currentId,
+    },
+    {
+      direct: {
+        reclaimedHeld: true,
+        replacedIno: true,
+        pidMatches: true,
+        ownerMatches: true,
+        releasedRemoved: true,
+      },
+      replacedIno: true,
+      reclaimedPidMatches: true,
+      status: "ok",
+      currentId: "reclaimed-1",
+    },
+  ))
 })

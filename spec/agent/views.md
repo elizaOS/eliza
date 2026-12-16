@@ -43,7 +43,7 @@ installationId}`; the shell refuses any other `viewType`. Wire shapes:
 
 ### Views are declared once at boot with distinct ids, paths and names, and never change after
 
-A launch declaration (`launch.views`, at most 32 entries and 16384 bytes)
+A launch declaration (`launch.views`, at most 48 entries and 16384 bytes)
 is exactly `{id, label, path, aliases?}`: `id` matches
 `^[a-z][a-z0-9_-]{0,63}$`; `label` is trimmed, nonempty, at most 80
 characters, with no control character; `path` matches
@@ -100,6 +100,19 @@ pure def namesDeclaredView(views: List[DeclaredView], id: str, w: Waiter): bool 
     and w.req.phase != V::Available and (pending(w) iff w.outcome == Waiting) and ((w.req.phase == V::Delivered) iff (w.outcome == Replied))
 pure def alwaysRequestsAreListed(h: ViewHost): bool = h.requestIds.every(id => h.waiters.keys().contains(id))
 pure def alwaysWaitersNameDeclaredViews(h: ViewHost): bool = h.requestIds.every(id => namesDeclaredView(h.views, id, waiterAt(h, id)))
+```
+
+### The views service reads the names declared for its running agent
+
+The view service exposes the IDs, labels and aliases of its own declared
+views while serving. Before boot and after closing it returns no names.
+Reading the names changes nothing.
+
+```quint
+import service.* from "../kinds/service"
+pure val declaredViewsService: Service = { key: "agent_view_host", allowsMultiple: false, drives: Map(), reads: Set("declaredNames"), machine: reflected }
+pure def declaredNamesOf(h: ViewHost): List[str] =
+  if (h.phase == Serving) h.views.foldl(List(), (names, view) => names.concat(namesOf(view))) else List()
 ```
 
 ## Story: Switch to the view the agent named
@@ -183,6 +196,27 @@ no prepared handoff. The renderer applies the navigation only after the
 reply is shown, and a screen that cannot show the view stays where it is,
 so the show action's text says the view opens once the reply is shown and
 is not open yet: the reply then never says the view already opened.
+
+When the prepared destination is the app's `updates` view and the action
+answers in one hop, the owner's enrolled phone may report what its last
+check found. Use only validated `phoneStatus.app` from that same live
+turn and renderer with an explicitly non-sensitive screen. The reply may
+name a higher build by number, distinguishing a different signing key,
+or report that the last check failed or found nothing newer. It never
+quotes status text or says a new check or installation has finished.
+Without that evidence, keep the ordinary navigation reply.
+
+On an enrolled, attested private owner turn from Alpha Home or Settings,
+a standalone app update check, up-to-date question or install request
+asks for the app's offered `updates` view. Its last channel result cannot
+answer a fresh request. When the current renderer offers the view and the
+phone reports its build, a missing lookup is asked for again once under
+the [planning rule](./conversation/planning.md). The action prepares only
+navigation. The owner decides whether to install. An Android system
+update request cannot use the app channel. Installation help and release
+notes ask for information without a press or navigation. Quoted, mixed,
+sensitive and unbound turns carry no such obligation.
+
 When the turn's renderer says which views it can show now (`uiViews`,
 `spec/agent/conversation/turnContext.md`), a view outside that list, a
 saved Notes editor included as the Notes view, is refused before anything
@@ -204,15 +238,31 @@ pure def lawASilentRendererKeepsEveryView(stated: bool): bool =
   not(stated) implies screenCanShow(stated, List(), "messages")
 ```
 
+### VIEWS shows one of the owner's views by its name and files nothing
+
+`VIEWS` is offered in the general context to the owner. It takes the name
+of the view to show and, for the saved Notes editor alone, the note to open,
+which may be left out. It prepares a navigation as above and files nothing,
+since a prepared navigation proves no switch.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as O from "../core/actionInput"
+type ViewsActionInput = | Show({ view: str, note: O::MaybeText })
+pure val viewsAction: Action = { name: "VIEWS", contexts: Set(C::General), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+```
+
 ### The model is told every declared view by its names, and on a bound turn the view the owner's screen showed
 
 The show action's description names every declared view by its label,
 with its aliases, and says that a view is a screen of the app on the
-owner's device: going to a view by its name, such as going home, is
-showing that view, and only directions, a route or travel to a place
-belong to Maps. On a turn bound to a renderer, its
-turn note names the declared view the turn's observation says the screen
-showed as the message was sent, as the only view showing now; a turn whose
+owner's device. Going to a view by name, such as going home, shows that
+view. Directions, routes and travel to a place belong to Maps. The
+description directs a request to tap, press or click a listed control to
+the device proposal's [screen press](./deviceActions/operations.md). On a
+turn bound to a renderer for completed actions, the view note uses the
+turn's observation to name the one declared view showing as the message
+was sent. A turn whose
 observation names no declared view gets no such line. So the model picks a
 view among those that exist, by what is on screen now, not by a name it
 guessed, a screen an earlier turn showed, or a place the view shares a
@@ -272,13 +322,13 @@ pure def savedNoteResultAllowed(expected: str, refused: bool, shown: str): bool 
 A request is answered only after its claim, and a claim never changes.
 
 ```quint
-type Binding = { requestId: str, clientId: str, viewId: str, installationId: str }
-pure def boundTo(w: Waiter, binding: Binding): bool = V::canDeliver(w.req, binding.requestId, binding.clientId, binding.installationId, binding.viewId)
-pure def canClaimRequest(h: ViewHost, binding: Binding, claimId: str): bool = {
+type RequestBinding = { requestId: str, clientId: str, viewId: str, installationId: str }
+pure def boundTo(w: Waiter, binding: RequestBinding): bool = V::canDeliver(w.req, binding.requestId, binding.clientId, binding.installationId, binding.viewId)
+pure def canClaimRequest(h: ViewHost, binding: RequestBinding, claimId: str): bool = {
   val w = waiterAt(h, binding.requestId)
   h.phase == Serving and known(h, binding.requestId) and boundTo(w, binding) and not(isClaimed(w.claim)) and claimId != ""
 }
-pure def claimRequest(h: ViewHost, binding: Binding, claimId: str): ViewHost =
+pure def claimRequest(h: ViewHost, binding: RequestBinding, claimId: str): ViewHost =
   withWaiter(binding.requestId, { ...waiterAt(h, binding.requestId), claim: Claimed({ claimId: claimId }) }, h)
 pure def stepClaimIsFinal(before: ViewHost, after: ViewHost): bool =
   before.requestIds.every(id => isClaimed(waiterAt(before, id).claim) implies waiterAt(after, id).claim == waiterAt(before, id).claim)
@@ -299,11 +349,11 @@ The shell decodes a navigation's `{success, result: {switched}}` into
 type Reply = Switched | NotSwitched | Answered
 pure def replyFits(kind: WaiterKind, reply: Reply): bool = (kind == Navigation) iff (reply != Answered)
 pure def claimIdOf(c: Claim): str = match c { | Claimed(x) => x.claimId | Unclaimed => "" }
-pure def canAnswerRequest(h: ViewHost, binding: Binding, claimId: str, reply: Reply): bool = {
+pure def canAnswerRequest(h: ViewHost, binding: RequestBinding, claimId: str, reply: Reply): bool = {
   val w = waiterAt(h, binding.requestId)
   h.phase == Serving and known(h, binding.requestId) and boundTo(w, binding) and isClaimed(w.claim) and claimIdOf(w.claim) == claimId and replyFits(w.kind, reply)
 }
-pure def answerRequest(h: ViewHost, binding: Binding, claimId: str, reply: Reply): ViewHost = {
+pure def answerRequest(h: ViewHost, binding: RequestBinding, claimId: str, reply: Reply): ViewHost = {
   val w = waiterAt(h, binding.requestId)
   withWaiter(binding.requestId, { ...w, req: V::deliver(w.req, binding.requestId, binding.clientId, binding.installationId, binding.viewId), outcome: Replied }, h)
 }

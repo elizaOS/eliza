@@ -1,0 +1,130 @@
+{
+  "schemaVersion": 1,
+  "devices": {
+    "pixel10a": {
+      "target": "pixel10a",
+      "sourceProfile": "pixel10a",
+      "codename": "stallion",
+      "boardPlatform": "zumapro",
+      "marketingName": "Pixel 10a",
+      "formFactor": "phone",
+      "hasCellular": true,
+      "shippingApiLevel": 36,
+      "vendorApiLevel": "202604",
+      "observedSku": "GE1GQ",
+      "characteristics": "nosdcard",
+      "fstabs": [
+        "vendor/etc/fstab.zuma",
+        "vendor/etc/fstab.zumapro",
+        "vendor_ramdisk/system/etc/fstab.zuma",
+        "vendor_ramdisk/system/etc/fstab.zumapro",
+        "recovery/system/etc/recovery.fstab"
+      ],
+      "factoryImages": {
+        "android17_cp3a": {
+          "buildId": "CP3A.261005.005",
+          "adevtoolCommit": "17df3b79a73e67ad68387b35c7d41c85e1d8103c"
+        }
+      }
+    },
+    "pixel10": {
+      "target": "pixel10",
+      "sourceProfile": "pixel10",
+      "codename": "frankel",
+      "boardPlatform": "laguna",
+      "marketingName": "Pixel 10",
+      "formFactor": "phone",
+      "hasCellular": true,
+      "shippingApiLevel": 36,
+      "vendorApiLevel": "202604",
+      "observedSku": "GLBW0",
+      "skus": ["GLBW0", "GL066", "GK2MP"],
+      "characteristics": "nosdcard",
+      "fastbootMaxDownloadSize": "0x10000000",
+      "otaArgs": "--disable_ublk",
+      "fstabs": [
+        "vendor/etc/fstab.laguna",
+        "vendor_ramdisk/system/etc/fstab.laguna",
+        "vendor/etc/fstab.laguna-fips",
+        "vendor_ramdisk/system/etc/fstab.laguna-fips",
+        "recovery/system/etc/recovery.fstab"
+      ],
+      "factoryImages": {
+        "android17_cp3a": {
+          "buildId": "CP3A.261005.005",
+          "filename": "frankel-cp3a.261005.005-factory-3721e6ac.zip",
+          "url": "https://dl.google.com/dl/android/aosp/frankel-cp3a.261005.005-factory-3721e6ac.zip",
+          "sha256": "3721e6accc2e87d851ee7966d794318078ec74c7cc32343daa10968264d6bb62",
+          "adevtoolCommit": "17df3b79a73e67ad68387b35c7d41c85e1d8103c"
+        },
+        "android17_cp4a": {
+          "buildId": "CP4A.261205.008.B3",
+          "filename": "frankel-cp4a.261205.008.b3-factory-0705902e.zip",
+          "url": "https://dl.google.com/dl/android/aosp/frankel-cp4a.261205.008.b3-factory-0705902e.zip",
+          "sha256": "0705902e807015e82fd3190b17f848419eee19bbb35a293c9b41f8f1a000f74d",
+          "adevtoolCommit": "c5f0dbd5396d"
+        }
+      }
+    },
+    "pixel_tablet": {
+      "target": "pixel_tablet",
+      "sourceProfile": "pixel_tablet",
+      "codename": "tangorpro",
+      "boardPlatform": "gs201",
+      "marketingName": "Pixel Tablet",
+      "formFactor": "tablet",
+      "hasCellular": false,
+      "shippingApiLevel": 33,
+      "vendorApiLevel": "202604",
+      "observedSku": "GTU8P",
+      "skus": ["GTU8P"],
+      "characteristics": "tablet,nosdcard",
+      "screenDensity": 320,
+      "fastbootMaxDownloadSize": "0xf900000",
+      "disableFips": true,
+      "fstabs": [
+        "vendor/etc/fstab.gs201",
+        "vendor_ramdisk/system/etc/fstab.gs201",
+        "vendor/etc/fstab.gs201-fips",
+        "vendor_ramdisk/system/etc/fstab.gs201-fips",
+        "recovery/system/etc/recovery.fstab"
+      ],
+      "factoryImages": {
+        "android17_cp3a": {
+          "buildId": "CP3A.261005.002.A1",
+          "filename": "tangorpro-cp3a.261005.002.a1-factory-09b4f2ca.zip",
+          "url": "https://dl.google.com/dl/android/aosp/tangorpro-cp3a.261005.002.a1-factory-09b4f2ca.zip",
+          "sha256": "09b4f2ca8cbfe6f82eb5f07b3d87b2f532829ea68ee877fdd7ca4364e7b07df2",
+          "adevtoolCommit": "17df3b79a73e67ad68387b35c7d41c85e1d8103c"
+        },
+        "android17_cp4a": {
+          "buildId": "CP4A.261205.008.B2",
+          "filename": "tangorpro-cp4a.261205.008.b2-factory-0b18094c.zip",
+          "url": "https://dl.google.com/dl/android/aosp/tangorpro-cp4a.261205.008.b2-factory-0b18094c.zip",
+          "sha256": "0b18094cabd834f3ef9b346425b52f666d608fa03ac7a681f480f7a62d31fc36",
+          "adevtoolCommit": "c5f0dbd5396d"
+        }
+      }
+    },
+    "cuttlefish_x86_64": {
+      "target": "cuttlefish_x86_64",
+      "sourceProfile": "cuttlefish",
+      "codename": "vsoc_x86_64_only",
+      "lockTarget": "cf_x86_64_phone",
+      "productMakefile": "device/google/cuttlefish/vsoc_x86_64_only/phone/aosp_cf.mk",
+      "marketingName": "Cuttlefish x86_64",
+      "formFactor": "phone",
+      "hasCellular": true
+    },
+    "cuttlefish_arm64": {
+      "target": "cuttlefish_arm64",
+      "sourceProfile": "cuttlefish",
+      "codename": "vsoc_arm64",
+      "lockTarget": "cf_arm64_phone",
+      "productMakefile": "device/google/cuttlefish/vsoc_arm64/phone/aosp_cf.mk",
+      "marketingName": "Cuttlefish arm64",
+      "formFactor": "phone",
+      "hasCellular": true
+    }
+  }
+}

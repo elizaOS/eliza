@@ -20,7 +20,7 @@ import type {
 import type { UUID } from "../types/primitives.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 import { isUnavailableLocalModel, TEXT_GENERATION_MODEL_KEYS } from "./model-policy.vibe"
-import { errorText } from "../utils/errors.vibe"
+import { formatError } from "../utils/errors.vibe"
 
 const PIPELINE_HOOK_LOG_LABELS: Readonly<Record<PipelineHookPhase, string>> = {
   incoming_before_compose: "Incoming pipeline hook",
@@ -77,7 +77,7 @@ effect function runPipelineHook(
     ) {
       throw failure
     }
-    const message = errorText(error)
+    const message = formatError(error)
     runtime.logger.error(
       {
         src: "agent",
@@ -140,7 +140,7 @@ effect function runPipelineHook(
         agentId: runtime.agentId,
         hookId: entry.id,
         phase,
-        error: errorText(metricError),
+        error: formatError(metricError),
       },
       "PIPELINE_HOOK_METRIC listener failed",
     )

@@ -9,6 +9,7 @@ import { browserConnectRoutes, browserConnectSweep } from "../../services/google
 import { mailHistoryRoutes } from "../../services/google/mail-history.vibe"
 import { mailReadRoutes } from "../../services/google/mail-read.vibe"
 import { calendarRoutes, calendarSweeps } from "../../services/google/calendar.vibe"
+import { driveRoutes } from "../../services/google/drive.vibe"
 import { mailOperationRoutes, mailOperationSweeps } from "../../services/google/mail-operations.vibe"
 
 effect function status(context: RouteContext) {
@@ -75,6 +76,7 @@ export const area: Area = {
     ...mailReadRoutes,
     ...mailHistoryRoutes,
     ...calendarRoutes,
+    ...driveRoutes,
     ...mailOperationRoutes
   ],
   sweeps: [

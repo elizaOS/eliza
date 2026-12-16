@@ -1,6 +1,6 @@
 // spec/agent/conversation/replyStream.md, "Story: See a reply as it is written"; spec/agent/conversation/replyStream.md, "The frames written rebuild exactly the text the client holds"; spec/agent/conversation/replyStream.md, "The acknowledgment is written at most once, before the text and progress waiting with it, and only its own frame clears it"; spec/agent/conversation/replyStream.md, "A frame marks its text provisional while any of it may be taken back, and only a whole text clears the mark"; spec/agent/conversation/replyStream.md, "Every stream that is not dropped ends with exactly one done or error frame, after which nothing is written"; spec/agent/client/turns.md, "A stream that drops before its terminal frame is resent once without streaming under the same clientMessageId"
 import { applyFrame, markOf, type Frame } from "../../gen/agent__conversation__replyStream.effect.vibe"
-import { ReplyFrame, type ActionResultFrame, type DoneFrame } from "./reply-frame.schema.vibe"
+import { ReplyFrame, type ActionResultFrame, type DoneFrame, type ShownStep } from "./reply-frame.schema.vibe"
 import { textOf, unitsOf } from "../conversation/code-units.vibe"
 
 export const REPLY_STREAM_PROTOCOL = "REPLY_STREAM_PROTOCOL"
@@ -10,7 +10,50 @@ export interface ReplyStreamHooks {
   readonly onAcknowledgment?: (text: string) => void
   readonly onStatus?: (activity: string) => void
   readonly onTool?: (name: string, label: string | undefined) => void
+  readonly onSteps?: (steps: readonly ShownStep[]) => void
   readonly onReady?: (fullText: string, actionResults: readonly ActionResultFrame[]) => void
+}
+
+export function actionIntent(name: string, label: string): string {
+  const app = label.startsWith("Using ") ? label.slice(6) : undefined
+  switch (name) {
+    case "VIEWS": return app === undefined ? "check the view" : `open ${app}`
+    case "PROPOSE_DEVICE_ACTION": return "prepare the phone action"
+    case "DECIDE_PENDING_REVIEW": return "check the pending review"
+    case "DISCOVER_ACTIONS": return "check which actions I can use"
+    case "INBOX_COMPOSE_EMAIL": return "prepare the email draft"
+    case "SLACK_SEND_MESSAGE":
+    case "TELEGRAM_SEND_MESSAGE": return app === undefined ? "prepare the message" : `prepare the message in ${app}`
+    case "NOTES_LIST": return "check your notes"
+    case "NOTES_GET": return "look up the note"
+    case "NOTES_CREATE": return "create the note"
+    case "NOTES_UPDATE": return "update the note"
+    case "NOTES_DELETE":
+    case "REMINDERS_DELETE": return "work on that deletion"
+    case "NOTES_MOVE": return "move the note"
+    case "NOTES_RESTORE": return "restore the note"
+    case "CLOCK_STATE": return "check Clock"
+    case "CLOCK_TIMER": return "work on the timer"
+    case "CLOCK_ALARM": return "work on the alarm"
+    case "REMINDERS_LIST": return "check your reminders"
+    case "REMINDERS_CREATE": return "add the reminder"
+    case "REMINDERS_COMPLETE": return "mark the reminder complete"
+    case "CALENDAR_LIST": return "check your calendar"
+    case "CALENDAR_CREATE": return "create the calendar event"
+    case "MEMORY_GRAPH_SEARCH": if (app === "Photos") return "search your photo library"; break
+    case "MEMORY_GRAPH_INSIGHTS": if (app === "Photos") return "check your photo library"; break
+    case "MEMORY_GRAPH_ASK": if (app === "Photos") return "look that up in Photos"; break
+    case "SAFARI_COPILOT_STATUS": return "check Safari"
+    case "SAFARI_COPILOT_PAGES": return "check your Safari pages"
+    case "MAPS_ROUTE": return "look up the route"
+    case "MAPS_PLACE": return "look up the place"
+    case "WEB_SEARCH": return "search the web"
+  }
+  if (app === undefined) return "work on that"
+  const words = name.split("_")
+  if (words.includes("SEARCH")) return `search ${app}`
+  if (words.some((word) => word === "LIST" || word === "GET" || word === "READ")) return `check ${app}`
+  return `work in ${app}`
 }
 
 export type StreamedReply = Omit<DoneFrame, "type" | "fullText"> & { readonly text: string }
@@ -28,7 +71,7 @@ error StreamBroken { cause: unknown }
 
 const isRefusal = Schema.is(RefusedRequest)
 const decodeFrame = Schema.decodeUnknownOption(Schema.fromJsonString(ReplyFrame), { onExcessProperty: "error" })
-const knownTypes: ReadonlySet<string> = new Set(["token", "acknowledgment", "status", "tool", "reply_ready", "done", "error"])
+const knownTypes: ReadonlySet<string> = new Set(["token", "acknowledgment", "status", "tool", "steps", "reply_ready", "done", "error"])
 const typeOf = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ type: Schema.String })))
 const malformed: ReplyOutcome = { kind: "Failed", code: REPLY_STREAM_PROTOCOL, message: "A reply stream frame does not match the reply protocol" }
 const afterEnd: ReplyOutcome = { kind: "Failed", code: REPLY_STREAM_PROTOCOL, message: "A reply stream frame came after its terminal frame" }
@@ -82,6 +125,7 @@ effect function read(bytes: AsyncIterable<Uint8Array>, hooks: ReplyStreamHooks):
       case "acknowledgment": hooks.onAcknowledgment?.(frame.text); break
       case "status": hooks.onStatus?.(frame.activity); break
       case "tool": hooks.onTool?.(frame.name, frame.label); break
+      case "steps": hooks.onSteps?.(frame.steps); break
       case "reply_ready": hooks.onReady?.(frame.fullText, frame.actionResults); break
       case "done": ending = done(frame); break
       case "error": ending = { kind: "Failed", code: frame.code, message: frame.message }; break

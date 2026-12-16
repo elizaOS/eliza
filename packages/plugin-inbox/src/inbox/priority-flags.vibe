@@ -1,0 +1,94 @@
+// spec/inbox/triage.md, "Classifier output is accepted only with closed reasoning and structured JSON, and degraded platforms never claim a clean empty inbox"
+
+export const MAX_INBOX_PRIORITY_FLAGS_DEPTH = 32
+export const MAX_INBOX_PRIORITY_FLAGS_NODES = 2_048
+export const MAX_INBOX_PRIORITY_FLAGS_OUTPUT = 2_048
+export const INBOX_PRIORITY_FLAGS_UNBOUNDED = "INBOX_PRIORITY_FLAGS_UNBOUNDED"
+
+export error PriorityFlagsUnbounded { readonly reason: string; readonly context: Readonly<Record<string, unknown>> }
+
+interface WalkContext {
+  visits: number
+  outputs: number
+  readonly visiting: WeakSet<object>
+}
+
+effect function reserve(ctx: WalkContext, count: number): void!PriorityFlagsUnbounded {
+  if (count > MAX_INBOX_PRIORITY_FLAGS_NODES - ctx.visits) {
+    throw new PriorityFlagsUnbounded({ reason: INBOX_PRIORITY_FLAGS_UNBOUNDED, context: { visits: ctx.visits + count, maxNodes: MAX_INBOX_PRIORITY_FLAGS_NODES } })
+  }
+  ctx.visits += count
+}
+
+effect function inspectRecord<T>(operation: string, inspect: () => T): T!PriorityFlagsUnbounded {
+  return try Effect.try({
+    try: inspect,
+    catch: () => new PriorityFlagsUnbounded({ reason: INBOX_PRIORITY_FLAGS_UNBOUNDED, context: { inspection: operation } }),
+  })
+}
+
+effect function parseFlagsInner(value: unknown, depth: number, ctx: WalkContext, visitAlreadyReserved: boolean): string[]!PriorityFlagsUnbounded {
+  if (depth > MAX_INBOX_PRIORITY_FLAGS_DEPTH) {
+    throw new PriorityFlagsUnbounded({ reason: INBOX_PRIORITY_FLAGS_UNBOUNDED, context: { depth, max: MAX_INBOX_PRIORITY_FLAGS_DEPTH } })
+  }
+  if (typeof value === "string") {
+    if (!visitAlreadyReserved) try reserve(ctx, 1)
+    const trimmed = value.trim()
+    if (trimmed.length === 0 || trimmed === "[]" || trimmed.toLowerCase() === "null" || trimmed.toLowerCase() === "none") return []
+    const remainingOutputs = MAX_INBOX_PRIORITY_FLAGS_OUTPUT - ctx.outputs
+    const flags: string[] = []
+    let segmentStart = 0
+    for (let index = 0; index <= trimmed.length; index += 1) {
+      const ch = trimmed[index]
+      if (index < trimmed.length && ch !== "|" && ch !== ",") continue
+      const flag = trimmed.slice(segmentStart, index).replace(/^["'`]+|["'`]+$/g, "").trim()
+      segmentStart = index + 1
+      if (flag.length === 0) continue
+      if (flags.length >= remainingOutputs) {
+        throw new PriorityFlagsUnbounded({ reason: INBOX_PRIORITY_FLAGS_UNBOUNDED, context: { outputs: ctx.outputs + flags.length + 1, maxOutputs: MAX_INBOX_PRIORITY_FLAGS_OUTPUT } })
+      }
+      flags.push(flag)
+    }
+    ctx.outputs += flags.length
+    return flags
+  }
+  const isArr = try inspectRecord("isArray", () => Array.isArray(value))
+  if (!isArr) return []
+  const arr = value as unknown[]
+  if (!visitAlreadyReserved) try reserve(ctx, 1)
+  if (ctx.visiting.has(arr)) {
+    throw new PriorityFlagsUnbounded({ reason: INBOX_PRIORITY_FLAGS_UNBOUNDED, context: { cycle: true } })
+  }
+  ctx.visiting.add(arr)
+  return try ensuring(effect {
+    const lengthDesc = try inspectRecord("getOwnPropertyDescriptor", () => Object.getOwnPropertyDescriptor(arr, "length"))
+    if (!lengthDesc || !("value" in lengthDesc)) {
+      throw new PriorityFlagsUnbounded({ reason: INBOX_PRIORITY_FLAGS_UNBOUNDED, context: { invalidArrayLength: true } })
+    }
+    const len = lengthDesc.value
+    if (typeof len !== "number" || !Number.isSafeInteger(len) || len < 0) {
+      throw new PriorityFlagsUnbounded({ reason: INBOX_PRIORITY_FLAGS_UNBOUNDED, context: { invalidArrayLength: true } })
+    }
+    try reserve(ctx, len)
+    const flags: string[] = []
+    for (let index = 0; index < len; index += 1) {
+      const descriptor = try inspectRecord("getOwnPropertyDescriptor", () => Object.getOwnPropertyDescriptor(arr, String(index)))
+      if (!descriptor) continue
+      if (!("value" in descriptor)) {
+        throw new PriorityFlagsUnbounded({ reason: INBOX_PRIORITY_FLAGS_UNBOUNDED, context: { accessor: true, side: "array" } })
+      }
+      flags.push(...(try parseFlagsInner(descriptor.value, depth + 1, ctx, true)))
+    }
+    return flags
+  }, sync(() => { ctx.visiting.delete(arr) }))
+}
+
+export effect function parseFlagsEffect(value: unknown): string[]!PriorityFlagsUnbounded {
+  return try parseFlagsInner(value, 0, { visits: 0, outputs: 0, visiting: new WeakSet<object>() }, false)
+}
+
+export function parseFlags(value: unknown): string[] {
+  const result = Effect.runSyncExit(parseFlagsEffect(value))
+  if (result._tag === "Success") return result.value
+  return []
+}

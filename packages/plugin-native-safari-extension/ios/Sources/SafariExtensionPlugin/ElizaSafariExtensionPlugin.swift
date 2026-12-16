@@ -98,7 +98,12 @@ public class ElizaSafariExtensionPlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("Missing required Safari action fields")
             return
         }
-        let targetDomain = SafariAllowlistPolicy().normalizedDomain(domain)
+        let policy = SafariBridgeStore.loadPolicy()
+        let targetDomain = policy.normalizedDomain(domain)
+        guard !targetDomain.isEmpty, policy.isAllowed(targetDomain) else {
+            call.reject("Target domain is not permitted by Safari policy")
+            return
+        }
         let action = SafariActionRequest(
             id: call.getString("id") ?? UUID().uuidString,
             kind: kind,

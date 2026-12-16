@@ -51,6 +51,7 @@ module node {
         const path = `/api/conversations/${encodeURIComponent(conversationId)}/messages`
         const answer = accepted(path, await post(path, {
           text: turn.text, channelType: turn.channelType, metadata: turn.metadata, clientMessageId: turn.clientMessageId,
+          ...(turn.supersedes === undefined ? {} : { supersedes: turn.supersedes }),
         }, signal))
         const reply = decodeReply(answer.body)
         if (Option.isNone(reply)) throw new VoiceRouteRefused(path, answer.status)

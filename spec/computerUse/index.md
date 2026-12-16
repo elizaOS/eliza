@@ -96,3 +96,82 @@ pure def hostWindowActionSupported(tool: HostWindowTool, windowAction: HostWindo
 pure def lawArrangeIsNeverReportedDone(tool: HostWindowTool): bool =
   not(hostWindowActionSupported(tool, WindowArrange))
 ```
+
+### COMPUTER_USE, WINDOW, CLIPBOARD and COMPUTER_USE_AGENT act on the owner's computer
+
+Only the owner drives the computer. COMPUTER_USE runs one desktop verb, or a
+batch of steps in one turn. Its verbs read the screen, move or press the
+pointer at a point, type text, press keys, and open, launch or end apps, each
+with the fields a batch step of that verb reads. A screenshot is the verb when
+the model names none. An approve or deny reply that the owner sends in
+chat resolves its pending command before any verb runs. Each of
+`resolve_approval`, `approve` and `deny` reads the decision in the owner's
+reply and only settles the pending command named there. WINDOW lists and
+queries windows and can focus, switch
+to, move, resize, minimize, maximize, restore or close them where the host
+supports the operation. The arrangement request is unsupported on every
+host. CLIPBOARD reads or writes the host clipboard. COMPUTER_USE_AGENT
+pursues one goal, observing and acting until it finishes or a budget stops
+it. Each command waits on the approval mode. The host takes input, window and clipboard
+commands without a receipt that a later turn could check, so each action
+files nothing.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as O from "../core/actionInput"
+import observation as V from "./observation"
+import batching as B from "./batching"
+type ComputerUseInput =
+  | Approve
+  | Batch({ steps: List[B::BatchStep], stopOnError: O::MaybeFlag })
+  | Click({ button: B::MaybeButton, coordinate: List[int], displayId: O::MaybeInt })
+  | ClickWithModifiers({ coordinate: List[int], displayId: O::MaybeInt, modifiers: B::MaybeModifiers })
+  | Deny
+  | DetectElements
+  | DoubleClick({ coordinate: List[int], displayId: O::MaybeInt })
+  | Drag({ button: B::MaybeButton, coordinate: V::MaybePoint, displayId: O::MaybeInt, path: V::MaybePath, startCoordinate: V::MaybePoint })
+  | GetCursorPosition
+  | Key({ key: str })
+  | KeyCombo({ key: str })
+  | KeyDown({ key: str })
+  | KeyUp({ key: str })
+  | KillApp({ app: str })
+  | Launch({ app: str, appArgs: O::MaybeTexts })
+  | MiddleClick({ coordinate: List[int], displayId: O::MaybeInt })
+  | MouseDown({ button: B::MaybeButton, coordinate: List[int], displayId: O::MaybeInt })
+  | MouseMove({ coordinate: List[int], displayId: O::MaybeInt })
+  | MouseUp({ button: B::MaybeButton, coordinate: List[int], displayId: O::MaybeInt })
+  | Ocr
+  | Open({ target: str })
+  | ResolveApproval
+  | RightClick({ coordinate: List[int], displayId: O::MaybeInt })
+  | Screenshot
+  | Scroll({ coordinate: V::MaybePoint, displayId: O::MaybeInt, scrollAmount: O::MaybeInt, scrollDirection: V::MaybeScrollDirection })
+  | SetValue({ text: str })
+  | Type({ text: str })
+type Arrangement = Cascade | Horizontal | Tile | Vertical
+type MaybeArrangement = NoArrangement | SomeArrangement({ given: Arrangement })
+type WindowToolInput =
+  | Arrange({ arrangement: MaybeArrangement })
+  | Close({ appName: O::MaybeText, windowId: O::MaybeText, windowTitle: O::MaybeText })
+  | Focus({ appName: O::MaybeText, windowId: O::MaybeText, windowTitle: O::MaybeText })
+  | GetApplicationWindows({ appName: str })
+  | GetCurrentWindowId
+  | GetWindowPosition({ appName: O::MaybeText, windowId: O::MaybeText, windowTitle: O::MaybeText })
+  | GetWindowSize({ appName: O::MaybeText, windowId: O::MaybeText, windowTitle: O::MaybeText })
+  | ListWindows
+  | Maximize({ appName: O::MaybeText, windowId: O::MaybeText, windowTitle: O::MaybeText })
+  | Minimize({ appName: O::MaybeText, windowId: O::MaybeText, windowTitle: O::MaybeText })
+  | Move({ appName: O::MaybeText, windowId: O::MaybeText, windowTitle: O::MaybeText, x: int, y: int })
+  | Restore({ appName: O::MaybeText, windowId: O::MaybeText, windowTitle: O::MaybeText })
+  | SetBounds({ appName: O::MaybeText, height: int, width: int, windowId: O::MaybeText, windowTitle: O::MaybeText, x: int, y: int })
+  | Switch({ appName: O::MaybeText, windowId: O::MaybeText, windowTitle: O::MaybeText })
+type ClipboardToolInput = Read | Write({ text: str })
+type ImagePolicy = Always | Never | OnEscalation
+type MaybeImagePolicy = NoImagePolicy | SomeImagePolicy({ given: ImagePolicy })
+type ComputerUseAgentInput = PursueGoal({ goal: str, imagePolicy: MaybeImagePolicy, imageRetentionLast: O::MaybeInt, maxDurationMs: O::MaybeInt, maxSteps: O::MaybeInt, streamProgress: O::MaybeFlag })
+pure val computerUse: Action = { name: "COMPUTER_USE", contexts: Set(C::Admin, C::Automation, C::Browser, C::Files, C::ScreenTime, C::Terminal), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val windowTool: Action = { name: "WINDOW", contexts: Set(C::Automation, C::ScreenTime), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val clipboardTool: Action = { name: "CLIPBOARD", contexts: Set(C::Automation, C::Files, C::ScreenTime), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val computerUseAgent: Action = { name: "COMPUTER_USE_AGENT", contexts: Set(C::Admin, C::Automation, C::ScreenTime), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+```

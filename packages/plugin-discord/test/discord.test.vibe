@@ -1,44 +1,209 @@
-// spec/discord/index.md, "Each Discord reply part is stored once even when its send is repeated"
+// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"; spec/discord/index.md, "Story: Keep Discord replies useful as the conversation moves on"; spec/discord/index.md, "Story: Manage only the Discord server I authorized"; spec/discord/debouncer.md, "Story: Batch inbound Discord bursts and drain active turns cleanly on shutdown"; spec/discord/guildManagement.md, "Story: Enforce fail-closed guild management gates and rate-limited owner pairing"; spec/discord/voice.md, "Story: Manage Discord voice claims, lane playback, and live transcription without leaks"; spec/discord/coordination.md, "Story: Coordinate multi-bot speaker leases and token-bound account disable policy"
 import { assert, describe, it } from "@effect/vitest"
-import { postDiscordPart } from "../src/index.vibe"
+import { actionToTool, AgentRuntime, ServiceType, setConnectorAdminWhitelist, stringToUuid, type Memory, type State } from "@elizaos/core"
+import { Schemas } from "../gen/discord.effect.vibe"
+import * as From from "../src/senders.auth.vibe"
+import {
+  addCommand,
+  applyDiscordStalenessGuard,
+  AttachmentManager,
+  AudioMonitor,
+  buildDiscordAvatarCacheFileName,
+  buildDiscordReplyPayload,
+  checkDiscordDmAccess,
+  chunkDiscordText,
+  chunkDiscordTextWithMode,
+  compareDiscordSnowflake,
+  createChannelDebouncer,
+  createDiscordAdmissionMachine,
+  createDiscordConnectorAccountProvider,
+  createDiscordDmSensitiveRequestAdapter,
+  createDiscordTargetSource,
+  createDraftStreamController,
+  createStatusReactionController,
+  createTurnDrainRegistry,
+  deterministicDiscordNonce,
+  DISCORD_PARITY_MATRIX,
+  discordAccountsProvider,
+  discordCapabilitiesProvider,
+  discordChannelStateProvider,
+  discordDataRoutes,
+  discordDeliveryGuardEvaluator,
+  DiscordGroupCoordinator,
+  DiscordLocalService,
+  discordMessageAction,
+  discordPcmToPipelineFrame,
+  discordPlugin,
+  discordServerAction,
+  DiscordService,
+  discordSetupAction,
+  discordSetupRoutes,
+  discordVoiceAction,
+  dispatchDiscordInteraction,
+  DmChannelRegistry,
+  encodeCommandArgValue,
+  executeGuildManagement,
+  formatCoalescedDiscordMessages,
+  formatInboundEnvelope,
+  generateAllInviteUrls,
+  getDiscordActions,
+  getDiscordSettings,
+  getPreset,
+  handleElizaPairCommand,
+  handleSlashCommand,
+  isDiscordAccountDisabledByPolicy,
+  isDiscordAvatarUrl,
+  isDiscordUserAddressed,
+  isSafeRemoteAttachmentUrl,
+  listDiscordAccountIds,
+  mapDiscordMemoryToRef,
+  normalizeDiscordAllowList,
+  normalizeDiscordMessageText,
+  normalizePermissionList,
+  operationToManagementKind,
+  persistDiscordAccountDisabled,
+  postDiscordPart,
+  readDiscordAccountPolicy,
+  readDiscordConnection,
+  reconcileStrandedStatusReactions,
+  removeCommand,
+  renderDiscordInteractions,
+  resetPairRateLimitStateForTesting,
+  resolveDiscordAllowListMatch,
+  resolveDiscordChannelConfig,
+  resolveDiscordCommandAuthorized,
+  resolveDiscordGuildEntry,
+  resolveDiscordManageServerDestination,
+  resolveDiscordShouldRequireMention,
+  resolveGuildManagementGates,
+  shouldEnable,
+  transformCommandToDiscordApi,
+  validateGuildTemplate,
+  BUILT_IN_GUILD_TEMPLATES,
+  type DiscordRouteRequest,
+  type DiscordRouteResponse,
+  type ManageableGuildBackend,
+} from "../src/index.vibe"
 
 module node {
   import { createServer } from "node:http"
   import { once } from "node:events"
-  import { Effect } from "effect"
+  import { mkdtempSync, rmSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+  import { AgentRuntime, stringToUuid, type IAgentRuntime, type Service, type ServiceTypeName } from "@elizaos/core"
+  import { Effect, Fiber } from "effect"
   import { Client, type SendableChannels } from "discord.js"
 
+  export function createTestRuntime(
+    settings: Record<string, unknown> = {},
+    services: Record<string, unknown> = {},
+  ): IAgentRuntime {
+    const stringSettings: Record<string, string | boolean | number> = {}
+    for (const [key, val] of Object.entries(settings)) {
+      if (typeof val === "string" || typeof val === "boolean" || typeof val === "number") {
+        stringSettings[key] = val
+      }
+    }
+    const runtime = new AgentRuntime({
+      agentId: stringToUuid("discord-test-agent"),
+      character: { name: "ElizaDiscordTest", bio: [], settings: {} },
+      logLevel: "fatal",
+      settings: stringSettings,
+    })
+    const cache = new Map<string, unknown>()
+    for (const [name, svc] of Object.entries(services)) {
+      runtime.services.set(name as ServiceTypeName, [svc as Service])
+    }
+    return Object.assign(runtime, {
+      getCache: async <T>(key: string) => cache.get(key) as T | undefined,
+      setCache: async (key: string, val: unknown) => {
+        cache.set(key, val)
+        return true
+      },
+    })
+  }
+
   export type LostAnswer = "502" | "timeout"
-  export interface DiscordApi { readonly creates: number; readonly kept: readonly { id: string; content: string; nonce: unknown }[]; channel(): Promise<SendableChannels>; close(): void }
+  export interface DiscordApi {
+    readonly creates: number
+    readonly kept: readonly { readonly id: string; readonly content: string; readonly nonce: unknown; readonly replyTo?: string }[]
+    channel(): Promise<SendableChannels>
+    close(): Promise<void>
+  }
+
+  export function createTempPath(prefix: string): { readonly dir: string; cleanup(): void } {
+    const dir = mkdtempSync(join(tmpdir(), prefix))
+    return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) }
+  }
 
   const author = { id: "999", username: "bot", discriminator: "0", avatar: null, bot: true }
-  const message = (id: string, content: string) => ({ id, channel_id: "111", content, author, timestamp: new Date(0).toISOString(), edited_timestamp: null, tts: false, mention_everyone: false, mentions: [], mention_roles: [], attachments: [], embeds: [], pinned: false, type: 0 })
+  const message = (id: string, content: string) => ({
+    id,
+    channel_id: "111",
+    content,
+    author,
+    timestamp: new Date(0).toISOString(),
+    edited_timestamp: null,
+    tts: false,
+    mention_everyone: false,
+    mentions: [],
+    mention_roles: [],
+    attachments: [],
+    embeds: [],
+    pinned: false,
+    type: 0,
+  })
 
   export async function discordApi(lost: LostAnswer): Promise<DiscordApi> {
-    const kept: { id: string; content: string; nonce: unknown }[] = []
+    const kept: { id: string; content: string; nonce: unknown; replyTo?: string }[] = []
+    const activeFibers = new Set<Fiber.Fiber<void, never>>()
     let creates = 0
     const server = createServer(async (request, response) => {
-      const answer = (status: number, body: unknown) => { response.writeHead(status, { "content-type": "application/json" }); response.end(JSON.stringify(body)) }
+      const answer = (status: number, body: unknown) => {
+        if (response.writableEnded) return
+        response.writeHead(status, { "content-type": "application/json", connection: "close" })
+        response.end(JSON.stringify(body))
+      }
       const path = request.url ?? ""
-      if (request.method === "GET" && path.endsWith("/channels/111")) return answer(200, { id: "111", type: 1, last_message_id: null, recipients: [{ id: "222", username: "member", discriminator: "0", avatar: null }] })
-      if (request.method !== "POST" || !path.endsWith("/channels/111/messages")) return answer(404, { message: "not found", code: 0 })
+      if (request.method === "GET" && path.endsWith("/channels/111")) {
+        return answer(200, {
+          id: "111",
+          type: 1,
+          last_message_id: null,
+          recipients: [{ id: "222", username: "member", discriminator: "0", avatar: null }],
+        })
+      }
+      if (request.method !== "POST" || !path.endsWith("/channels/111/messages")) {
+        return answer(404, { message: "not found", code: 0 })
+      }
       creates += 1
       let raw = ""
       for await (const chunk of request) raw += String(chunk)
-      const body: { content?: string; nonce?: unknown; enforce_nonce?: boolean } = JSON.parse(raw)
-      const prior = body.enforce_nonce === true ? kept.find(entry => entry.nonce !== undefined && entry.nonce === body.nonce) : undefined
+      const body: { content?: string; nonce?: unknown; enforce_nonce?: boolean; message_reference?: { message_id?: string } } = JSON.parse(raw)
+      const prior = body.enforce_nonce === true
+        ? kept.find((entry) => entry.nonce !== undefined && entry.nonce === body.nonce)
+        : undefined
       if (prior !== undefined) return answer(200, message(prior.id, prior.content))
       const id = String(1000 + kept.length)
-      kept.push({ id, content: body.content ?? "", nonce: body.nonce })
+      kept.push({ id, content: body.content ?? "", nonce: body.nonce, replyTo: body.message_reference?.message_id })
       if (creates === 1 && lost === "502") return answer(502, { message: "upstream", code: 0 })
-      if (creates === 1) await Effect.runPromise(Effect.sleep("700 millis"))
+      if (creates === 1) {
+        const sleepFiber = Effect.runFork(Effect.sleep("700 millis"))
+        activeFibers.add(sleepFiber)
+        await Effect.runPromise(Fiber.await(sleepFiber)).catch(() => undefined)
+        activeFibers.delete(sleepFiber)
+      }
       return answer(200, message(id, body.content ?? ""))
     })
     server.listen(0, "127.0.0.1")
     await once(server, "listening")
-    const address = server.address()
-    const port = typeof address === "object" && address !== null ? address.port : 0
-    const client = new Client({ intents: [], rest: { api: `http://127.0.0.1:${port}/api`, ...(lost === "timeout" ? { timeout: 300 } : {}) } })
+    const listeningAddress = server.address()
+    const port = listeningAddress && typeof listeningAddress === "object" ? listeningAddress.port : 0
+    const client = new Client({
+      intents: [],
+      rest: { api: `http://127.0.0.1:${port}/api`, ...(lost === "timeout" ? { timeout: 300 } : {}) },
+    })
     client.rest.setToken("local-discord-token")
     return {
       get creates() { return creates },
@@ -48,11 +213,37 @@ module node {
         if (channel === null || !channel.isSendable()) throw new Error("The local Discord channel is not sendable")
         return channel
       },
-      close() { void client.destroy(); server.close() },
+      async close() {
+        for (const f of activeFibers) {
+          await Effect.runPromise(Fiber.interrupt(f)).catch(() => undefined)
+        }
+        activeFibers.clear()
+        await client.destroy().catch(() => undefined)
+        server.closeAllConnections?.()
+        await new Promise<void>((resolve) => server.close(() => resolve()))
+      },
     }
   }
 }
-import { discordApi, type LostAnswer } from node
+import { createTempPath, createTestRuntime, discordApi, type LostAnswer } from node
+
+effect function makeRuntime(
+  settings: Record<string, unknown> = {},
+  services: Record<string, unknown> = {},
+) {
+  return try Effect.try(() => createTestRuntime(settings, services))
+}
+
+function makeMemory(text: string, metadata: Record<string, string | number | boolean> = {}): Memory {
+  return {
+    id: stringToUuid("discord-test-memory"),
+    agentId: stringToUuid("discord-test-agent"),
+    entityId: stringToUuid("discord-test-entity"),
+    roomId: stringToUuid("discord-test-room"),
+    createdAt: Date.now(),
+    content: { text, source: "discord", metadata },
+  }
+}
 
 describe("Keep Discord replies useful as the conversation moves on (spec/discord/index.md, \"Story: Keep Discord replies useful as the conversation moves on\")", () => {
   const cases: readonly [LostAnswer, string][] = [["502", "a server error"], ["timeout", "a timeout"]]
@@ -60,9 +251,1000 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
     it.live(`A reply Discord kept is stored once when ${label} makes the client send it again (spec/discord/index.md, "Each Discord reply part is stored once even when its send is repeated")`, () => effect {
       const api = try promise(() => discordApi(lost))
       const channel = try promise(() => api.channel())
-      const id = try ensuring(postDiscordPart(channel, "Your transfer of 5 USDC was submitted.", []), sync(() => api.close()))
+      const id = try ensuring(postDiscordPart(channel, "Your transfer of 5 USDC was submitted.", [], "777"), promise(() => api.close()))
       const [only] = api.kept
-      try Effect.try(() => assert.deepStrictEqual({ creates: api.creates, kept: api.kept.length, id, nonceLength: typeof only?.nonce === "string" ? only.nonce.length : 0 }, { creates: 2, kept: 1, id: "1000", nonceLength: 24 }))
+      try Effect.try(() => assert.deepStrictEqual(
+        { creates: api.creates, kept: api.kept.length, id, nonceLength: typeof only?.nonce === "string" ? only.nonce.length : 0, replyTo: only?.replyTo },
+        { creates: 2, kept: 1, id: "1000", nonceLength: 24, replyTo: "777" },
+      ))
     }, 20_000)
   }
+
+  it.effect("Chunks long code-fenced text within 2000-char limit without losing content and bounds nested structured payloads (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+    const codeLines = Array.from({ length: 40 }, (_, i) => `const value_${i} = "${"x".repeat(40)}";`).join("\n")
+    const fenced = `\`\`\`ts\n${codeLines}\n\`\`\``
+    const parts = try Effect.try(() => chunkDiscordText(fenced, { maxChars: 400, maxLines: 12 }))
+    const tightFenced = `\`\`\`typescript\n${"a".repeat(80)}\n${"b".repeat(80)}\n\`\`\``
+    const tightParts = try Effect.try(() => chunkDiscordText(tightFenced, { maxChars: 60, maxLines: 12 }))
+    const tightCombined = tightParts.join("\n")
+    const modeParts = try Effect.try(() => chunkDiscordTextWithMode("Para one.\n\nPara two.\n\nPara three.", { maxChars: 20, chunkMode: "newline" }))
+    let nested: Record<string, unknown> = { text: "leaf" }
+    for (let i = 0; i < 60; i += 1) nested = { content: nested }
+    const boundedText = normalizeDiscordMessageText(nested)
+    const coalesced = formatCoalescedDiscordMessages("123456789012345678", [
+      { id: "1001", authorName: "Alice", text: "first", attachments: [{ id: "att-1", url: "https://cdn.discordapp.com/a.png", title: "a.png", source: "discord" }] },
+      { id: "1002", authorName: "Bob", text: "second", attachments: [{ id: "att-2", url: "https://cdn.discordapp.com/b.png", title: "b.png", source: "discord" }] },
+    ])
+    const staleTag = applyDiscordStalenessGuard({ enabled: true, behavior: "tag", threshold: 2 }, 1, 5, { text: "hello" })
+    const staleSkip = applyDiscordStalenessGuard({ enabled: true, behavior: "skip", threshold: 2 }, 1, 5, { text: "hello" })
+    const staleIgnore = applyDiscordStalenessGuard({ enabled: true, behavior: "ignore", threshold: 2 }, 1, 5, { text: "hello" })
+    try Effect.try(() => {
+      assert.isTrue(parts.length > 2)
+      assert.isTrue(parts.every((p) => p.length <= 400 && p.startsWith("```ts") && p.endsWith("```")))
+      assert.isTrue(tightParts.length >= 4 && tightParts.every((p) => p.length <= 60))
+      assert.strictEqual((tightCombined.match(/a/g) ?? []).length, 80)
+      assert.strictEqual((tightCombined.match(/b/g) ?? []).length, 80)
+      assert.isTrue(modeParts.length >= 2 && modeParts.every((p) => p.length <= 20))
+      assert.strictEqual(boundedText, "")
+      assert.deepStrictEqual(coalesced?.meta.originalIds, ["1001", "1002"])
+      assert.deepStrictEqual(coalesced?.meta.attachmentIds, ["att-1", "att-2"])
+      assert.strictEqual(staleTag.content.text, "(catching up:) hello")
+      assert.strictEqual(staleSkip.decision, "DiscordSuppressReply")
+      assert.strictEqual(staleIgnore.decision, "DiscordSendFresh")
+    })
+  })
+
+  it.effect("Clips CHOICE values and labels without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+    const rendered = try Effect.try(() => renderDiscordInteractions(`Pick one\n[CHOICE:pick]\n${"x".repeat(99)}😀=${"x".repeat(79)}😀${"y".repeat(10)}\n[/CHOICE]`))
+    try Effect.try(() => {
+      assert.strictEqual(rendered.blocks.length, 1)
+      assert.strictEqual(rendered.blocks[0]?.choices[0]?.value, "x".repeat(99))
+      assert.strictEqual(rendered.blocks[0]?.choices[0]?.label, "x".repeat(79))
+      assert.strictEqual(rendered.blocks[0]?.choices[0]?.value, rendered.blocks[0]?.choices[0]?.value?.toWellFormed())
+      assert.strictEqual(rendered.blocks[0]?.choices[0]?.label, rendered.blocks[0]?.choices[0]?.label?.toWellFormed())
+      assert.strictEqual(rendered.components.length, 1)
+    })
+  })
+
+  it.effect("Clips read-history and search message content at 240 chars without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+    const astralContent = "x".repeat(239) + "\u{1F600}"
+    const asciiContent = "y".repeat(300)
+    const stubMessages = [
+      { id: "msg-1", channelId: "800000000000000001", authorId: "111111111111111111", authorName: "Alice", content: astralContent, createdTimestamp: 1, attachments: [] },
+      { id: "msg-2", channelId: "800000000000000001", authorId: "222222222222222222", authorName: "Bob", content: asciiContent, createdTimestamp: 2, attachments: [] },
+    ]
+    const actionRuntimeBase = try makeRuntime({ DISCORD_APPLICATION_ID: "123456789012345678" })
+    const stubService = new DiscordService(actionRuntimeBase)
+    stubService.fetchConnectorMessages = async () => stubMessages
+    stubService.searchConnectorMessages = async () => stubMessages
+    const actionRuntime = try makeRuntime(
+      { DISCORD_APPLICATION_ID: "123456789012345678" },
+      { discord: stubService },
+    )
+    const historyRes = try promise(() => discordMessageAction.handler(actionRuntime, makeMemory("history"), {} as State, { parameters: { op: "read_history", channelId: "800000000000000001" } }))
+    const searchRes = try promise(() => discordMessageAction.handler(actionRuntime, makeMemory("search"), {} as State, { parameters: { op: "search", channelId: "800000000000000001", query: "x" } }))
+    try Effect.try(() => {
+      assert.isTrue(historyRes.success)
+      assert.isTrue(searchRes.success)
+      const expected = `[msg-1] Alice: ${"x".repeat(239)}\n[msg-2] Bob: ${"y".repeat(240)}`
+      assert.strictEqual(historyRes.text, expected)
+      assert.strictEqual(searchRes.text, expected)
+      assert.strictEqual(historyRes.text, historyRes.text?.toWellFormed())
+      assert.strictEqual(searchRes.text, searchRes.text?.toWellFormed())
+    })
+  })
+
+  it.effect("Clips a search-result hit at 180 chars without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+    const astralHit = "x".repeat(179) + "\u{1F600}"
+    const searchSvc = {
+      searchConnectorMessages: async () => [{ id: "msg-1", authorName: "Alice", content: astralHit }],
+      getAccountSettings: () => ({ dmPolicy: "DiscordDmPairing", groupMode: "DiscordGroupAllowlist", shouldRespondOnlyToMentions: false, shouldIgnoreBotMessages: false }),
+      voice: {},
+    }
+    const searchRuntime = try makeRuntime(
+      { DISCORD_APPLICATION_ID: "123456789012345678" },
+      { discord: searchSvc },
+    )
+    const searchReplies: string[] = []
+    const searchRes = try promise(() => handleSlashCommand("search", {
+      runtime: searchRuntime,
+      accountId: "default",
+      userId: "123456789012345678",
+      username: "alice",
+      channelId: "222222222222222222",
+      role: "USER",
+      options: { query: "x" },
+      reply: async (text) => { searchReplies.push(text) },
+    }))
+    try Effect.try(() => {
+      assert.isTrue(searchRes.handled)
+      assert.strictEqual(searchReplies.length, 1)
+      assert.strictEqual(searchReplies[0], `- **Alice** (msg-1): ${"x".repeat(179)}`)
+      assert.strictEqual(searchReplies[0]?.length, 200)
+      assert.strictEqual(searchReplies[0], searchReplies[0]?.toWellFormed())
+    })
+  })
+})
+
+describe("Route Discord messages and commands through the account that received them (spec/discord/index.md, \"Story: Route Discord messages and commands through the account that received them\")", () => {
+  it.effect("Enforces allowlists, mention rules, DM policy, avatar/SSRF guards, and DM registry persistence (spec/discord/index.md, \"Account DM and guild rules decide admission before an agent turn\")", () => effect {
+    const runtime = try makeRuntime({
+      DISCORD_API_TOKEN: "Bot test-token-123",
+      DISCORD_DM_POLICY: "allowlist",
+      DISCORD_ALLOW_FROM: "123456789012345678",
+    })
+    const allowList = normalizeDiscordAllowList(["<@!123456789012345678>", "discord:999999999999999999", "alice-smith"])
+    const matchById = allowList ? resolveDiscordAllowListMatch(allowList, { id: "123456789012345678" }) : { allowed: false }
+    const prefixedMentionList = normalizeDiscordAllowList(["user:<@444444444444444444>", "discord:<@!555555555555555555>", "pk:<@666666666666666666>"])
+    const matchPrefixedMention = prefixedMentionList ? resolveDiscordAllowListMatch(prefixedMentionList, { id: "444444444444444444" }) : { allowed: false }
+    const matchPrefixedBangMention = prefixedMentionList ? resolveDiscordAllowListMatch(prefixedMentionList, { id: "555555555555555555" }) : { allowed: false }
+    const matchPrefixedPkMention = prefixedMentionList ? resolveDiscordAllowListMatch(prefixedMentionList, { id: "666666666666666666" }) : { allowed: false }
+    const channelCfg = resolveDiscordChannelConfig(
+      { channels: { "general": { allow: true, requireMention: false } } },
+      { id: "555555555555555555", name: "general" },
+    )
+    const autoThreadMention = resolveDiscordShouldRequireMention({
+      isDirect: false,
+      isThread: true,
+      botAutoThread: true,
+      channelRequireMention: true,
+      defaultRequireMention: true,
+    })
+    const cmdBlocked = resolveDiscordCommandAuthorized({
+      isDirect: true,
+      dmPolicy: "DiscordDmDisabled",
+      groupPolicy: "DiscordGroupOpen",
+      guildAllowed: true,
+      channelListConfigured: false,
+      channelAllowed: true,
+      actorAllowed: true,
+      admin: true,
+      paired: true,
+      commandAllowed: true,
+    })
+    const dmAllowed = try promise(() => checkDiscordDmAccess(
+      runtime,
+      { dmPolicy: "allowlist", dmAllowFrom: ["123456789012345678"], shouldIgnoreDirectMessages: false },
+      { id: "123456789012345678", username: "owner" },
+    ))
+    const dmBlocked = try promise(() => checkDiscordDmAccess(
+      runtime,
+      { dmPolicy: "disabled", dmAllowFrom: ["123456789012345678"], shouldIgnoreDirectMessages: false },
+      { id: "123456789012345678", username: "owner" },
+    ))
+    setConnectorAdminWhitelist(runtime, { discord: ["999999999999999991"] })
+    const adminBlockedInAllowlist = try promise(() => checkDiscordDmAccess(
+      runtime,
+      { dmPolicy: "allowlist", dmAllowFrom: ["123456789012345678"], shouldIgnoreDirectMessages: false },
+      { id: "999999999999999991", username: "admin-not-in-allowlist" },
+    ))
+    const adminAllowedInPairing = try promise(() => checkDiscordDmAccess(
+      runtime,
+      { dmPolicy: "pairing", dmAllowFrom: ["123456789012345678"], shouldIgnoreDirectMessages: false },
+      { id: "999999999999999991", username: "admin-in-pairing" },
+    ))
+    const addressed = isDiscordUserAddressed(
+      { content: "hey <@111111111111111111> check this", mentions: { users: new Map() } as never, reference: null },
+      "111111111111111111",
+    )
+    const tmp = try Effect.try(() => createTempPath("discord-dm-reg-"))
+    const registry = new DmChannelRegistry(`${tmp.dir}/dm.json`)
+    registry.record("222222222222222222", "123456789012345678", 1000)
+    const reloaded = new DmChannelRegistry(`${tmp.dir}/dm.json`)
+    const storedEntry = reloaded.get("222222222222222222")
+    try Effect.try(() => tmp.cleanup())
+    const ssrfLoopback = isSafeRemoteAttachmentUrl("http://127.0.0.1/secret.txt")
+    const ssrfMetadata = isSafeRemoteAttachmentUrl("http://169.254.169.254/latest/meta-data/")
+    const avatarValid = isDiscordAvatarUrl("https://cdn.discordapp.com/avatars/123456789012345678/abc.png")
+    const avatarInvalid = isDiscordAvatarUrl("https://evil.example.com/avatars/123.png")
+    const avatarFile = buildDiscordAvatarCacheFileName("../evil", "https://cdn.discordapp.com/avatars/1/a.webp")
+    const envSummary = formatInboundEnvelope({ text: "hello", senderName: "Ada", chatType: "channel", guildName: "HQ", channelName: "ops" })
+    const attachMgr = new AttachmentManager(runtime)
+    const rejectedLocalAtt = try promise(() => attachMgr.processAttachment({ id: "att-bad", url: "http://127.0.0.1/a.png", size: 100, contentType: "image/png", name: "a.png" } as never))
+
+    try Effect.try(() => {
+      assert.isTrue(matchById.allowed && matchById.matchSource === "id")
+      assert.isTrue(matchPrefixedMention.allowed && matchPrefixedMention.matchSource === "id")
+      assert.isTrue(matchPrefixedBangMention.allowed && matchPrefixedBangMention.matchSource === "id")
+      assert.isTrue(matchPrefixedPkMention.allowed && matchPrefixedPkMention.matchSource === "id")
+      assert.isTrue(channelCfg?.allowed === true && channelCfg.requireMention === false)
+      for (const protoName of ["constructor", "toString", "valueOf", "hasOwnProperty"]) {
+        assert.isNull(resolveDiscordChannelConfig({ channels: { "123456": { allow: true } } }, { id: "999999", name: protoName }))
+        assert.isNull(resolveDiscordChannelConfig({ channels: { "123456": { allow: true } } }, { id: "999999", name: "other", parentId: protoName }))
+        assert.isNull(resolveDiscordGuildEntry({ "111": { requireMention: true } }, { id: "222", name: protoName }))
+      }
+      assert.isFalse(autoThreadMention)
+      assert.isFalse(cmdBlocked)
+      assert.isTrue(dmAllowed.allowed)
+      assert.isFalse(dmBlocked.allowed)
+      assert.isFalse(adminBlockedInAllowlist.allowed)
+      assert.isTrue(adminAllowedInPairing.allowed)
+      assert.isTrue(addressed)
+      assert.strictEqual(storedEntry?.userId, "123456789012345678")
+      assert.isFalse(ssrfLoopback)
+      assert.isFalse(ssrfMetadata)
+      assert.isTrue(avatarValid)
+      assert.isFalse(avatarInvalid)
+      assert.isFalse(avatarFile.includes(".."))
+      assert.include(envSummary.text, "[HQ #ops | Ada]")
+      assert.isNull(rejectedLocalAtt)
+      assert.isTrue(shouldEnable({ DISCORD_API_TOKEN: "tok" }, {}))
+      assert.deepStrictEqual(listDiscordAccountIds(runtime), ["default"])
+      assert.strictEqual(getDiscordSettings(runtime).textChunkLimit, 2000)
+    })
+  })
+
+  it.effect("Truncates a slash-command reply at the Discord limit without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+    addCommand({
+      name: "astralcap",
+      description: "Test astral cap",
+      minRole: "GUEST",
+      execute: async () => "x".repeat(1999) + "\u{1F600}",
+    })
+    const runtime = try makeRuntime({ DISCORD_APPLICATION_ID: "123456789012345678" })
+    const discordSvc = new DiscordService(runtime)
+    const astralRuntime = try makeRuntime(
+      {
+        ELIZA_DISCORD_OWNER_USER_IDS_JSON: '["123456789012345678"]',
+        ELIZA_APP_URL: "https://app.eliza.local",
+      },
+      {
+        discord: discordSvc,
+        [ServiceType.PAIRING]: {
+          isAllowed: async (_channel: string, senderId: string) => senderId === "222222222222222222",
+          upsertRequest: async () => ({ code: "PAIR-9999", created: true }),
+          claimPairingReply: () => true,
+        },
+      },
+    )
+    const testSecretToken = Redacted.make(try Effect.try(() => Schema.decodeUnknownSync(Schemas.SecretDiscordToken)("test-token")))
+    const astralConfig = {
+      accountId: "default",
+      token: testSecretToken,
+      channelIds: new Set<string>(),
+      guildIds: new Set(["900000000000000001"]),
+      directSenderIds: new Set<string>(),
+      dmMode: "DiscordDmPairing" as const,
+      groupMode: "DiscordGroupAllowlist" as const,
+      requireMention: false,
+      replyMode: "DiscordIgnoreStale" as const,
+      replyThreshold: 3,
+      allowAutoThreads: false,
+    }
+    const astralReplies: { readonly id: string; readonly content: string; readonly ephemeral?: boolean }[] = []
+    const astralAdmission = try createDiscordAdmissionMachine()
+    const astralStep = try astralAdmission.send({ type: "connectDiscord", accountId: "default" }, From.gateway)
+    try dispatchDiscordInteraction(
+      astralRuntime,
+      astralConfig,
+      astralAdmission,
+      astralStep.state.epoch,
+      {
+        id: "int-astral-cap",
+        commandName: "astralcap",
+        guildId: "900000000000000001",
+        channelId: "222222222222222222",
+        user: { id: "123456789012345678", username: "tester", displayName: "Tester" },
+        options: { data: [] },
+        replied: false,
+        deferred: false,
+        isChatInputCommand: () => true,
+        reply: async (arg: { readonly content: string; readonly ephemeral?: boolean }) => {
+          astralReplies.push({ id: "int-astral-cap", content: arg.content, ephemeral: arg.ephemeral })
+        },
+        followUp: async (arg: { readonly content: string; readonly ephemeral?: boolean }) => {
+          astralReplies.push({ id: "int-astral-cap", content: arg.content, ephemeral: arg.ephemeral })
+        },
+      } as never,
+    )
+    removeCommand("astralcap")
+    try Effect.try(() => {
+      const reply = astralReplies.find((r) => r.id === "int-astral-cap")
+      assert.strictEqual(reply?.content, "x".repeat(1999))
+      assert.strictEqual(reply?.content.length, 1999)
+      assert.strictEqual(reply?.content, reply?.content.toWellFormed())
+    })
+  })
+
+  it.effect('Refuses a Discord edit longer than 2000 characters instead of silently truncating it (spec/discord/index.md, "Outbound payload limits enforce message length and attachment bounds")', () =>
+    effect {
+      const service = new DiscordService()
+      let content = "original"
+      let editCalls = 0
+      const fakeMessage = {
+        content,
+        edit: async (opts: { content: string }) => {
+          editCalls += 1
+          content = opts.content
+          return fakeMessage
+        },
+      }
+      const fakeChannel = { messages: { fetch: async (_id: string) => fakeMessage } }
+      const fakeClient = { channels: { fetch: async (_id: string) => fakeChannel } }
+      service.pool.set(service.getDefaultAccountId(), {
+        accountId: service.getDefaultAccountId(),
+        account: {} as never,
+        client: fakeClient as never,
+        settings: {} as never,
+        dynamicChannelIds: new Set(),
+        clientReadyPromise: null,
+        loginFailed: false,
+        connected: true,
+        epoch: 0,
+      } as never)
+      const longText = "x".repeat(2001)
+      const refused = try promise(() => service.editConnectorMessage("800000000000000001", "900000000000000001", longText))
+      try Effect.try(() => assert.isFalse(refused))
+      try Effect.try(() => assert.strictEqual(editCalls, 0))
+      try Effect.try(() => assert.strictEqual(content, "original"))
+      const exactText = "y".repeat(2000)
+      const ok = try promise(() => service.editConnectorMessage("800000000000000001", "900000000000000001", exactText))
+      try Effect.try(() => assert.isTrue(ok))
+      try Effect.try(() => assert.strictEqual(editCalls, 1))
+      try Effect.try(() => assert.strictEqual(content, exactText))
+      const multiline = Array.from({ length: 25 }, (_, i) => `line ${i + 1}`).join("\n")
+      const multilineOk = try promise(() => service.editConnectorMessage("800000000000000001", "900000000000000001", multiline))
+      try Effect.try(() => assert.isTrue(multilineOk))
+      try Effect.try(() => assert.strictEqual(editCalls, 2))
+      try Effect.try(() => assert.strictEqual(content, multiline))
+      const trailingNewline = "x".repeat(2000) + "\n"
+      const trailingRefused = try promise(() => service.editConnectorMessage("800000000000000001", "900000000000000001", trailingNewline))
+      try Effect.try(() => assert.isFalse(trailingRefused))
+      try Effect.try(() => assert.strictEqual(editCalls, 2))
+      try Effect.try(() => assert.strictEqual(content, multiline))
+    },
+  )
+
+  it.effect('Clips a thread name at 100 chars without splitting an astral character (spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair")', () => effect {
+    const service = new DiscordService()
+    let createdName = ""
+    const fakeChannel = {
+      threads: {
+        create: async (opts: { name: string }) => {
+          createdName = opts.name
+          return { id: "900000000000000001", name: opts.name }
+        },
+      },
+    }
+    const fakeClient = { channels: { fetch: async (_id: string) => fakeChannel } }
+    service.pool.set(service.getDefaultAccountId(), {
+      accountId: service.getDefaultAccountId(),
+      account: {} as never,
+      client: fakeClient as never,
+      settings: {} as never,
+      dynamicChannelIds: new Set(),
+      clientReadyPromise: null,
+      loginFailed: false,
+      connected: true,
+      epoch: 0,
+    } as never)
+    const astral = try promise(() =>
+      service.createConnectorThread({ channelId: "800000000000000001", name: "x".repeat(99) + "\u{1F600}" + "y".repeat(50) }),
+    )
+    const astralName = astral?.name ?? ""
+    try Effect.try(() => assert.isTrue(astral !== null))
+    try Effect.try(() => assert.strictEqual(astralName, "x".repeat(99)))
+    try Effect.try(() => assert.strictEqual(astralName, astralName.toWellFormed()))
+    try Effect.try(() => assert.strictEqual(createdName, "x".repeat(99)))
+    const ascii = try promise(() =>
+      service.createConnectorThread({ channelId: "800000000000000001", name: "y".repeat(150) }),
+    )
+    const asciiName = ascii?.name ?? ""
+    try Effect.try(() => assert.strictEqual(asciiName, "y".repeat(100)))
+    try Effect.try(() => assert.strictEqual(asciiName, asciiName.toWellFormed()))
+  })
+})
+
+describe("Batch inbound bursts, drain turns, coordinate leases, and manage guilds/voice (spec/discord/debouncer.md, \"Story: Batch inbound Discord bursts and drain active turns cleanly on shutdown\")", () => {
+  it.live("Debounces bursts, reconciles reactions, and drains in-flight turns cleanly (spec/discord/debouncer.md, \"Channel batching, pointer context, and turn drain obey strict capacity and shutdown bounds\")", () => effect {
+    const flushed: string[][] = []
+    const debouncer = createChannelDebouncer((msgs) => {
+      flushed.push(msgs.map((m) => m.id))
+    }, { debounceMs: 50, maxBatch: 2 })
+    debouncer.enqueue({ id: "m1", channelId: "c1", content: "hi", mentions: { users: new Map() }, reference: null } as never)
+    debouncer.enqueue({ id: "m2", channelId: "c1", content: "there", mentions: { users: new Map() }, reference: null } as never)
+    debouncer.destroy()
+
+    const reacted: string[] = []
+    const removed: string[] = []
+    const reactionCtrl = createStatusReactionController({
+      react: async (e) => { reacted.push(e) },
+      removeReaction: async (e) => { removed.push(e) },
+    })
+    try promise(() => reactionCtrl.setInProgress("👀"))
+    const drainRegistry = createTurnDrainRegistry()
+    try Effect.try(() => drainRegistry.trackTurn("m1", Promise.resolve("done")))
+    drainRegistry.trackStatusReaction("m1", reactionCtrl)
+    const drained = try promise(() => drainRegistry.drain(200))
+
+    const edits: string[] = []
+    const draft = createDraftStreamController({
+      sendInitial: async (t) => { edits.push(`init:${t}`); return "draft-1" },
+      editMessage: async (id, t) => { edits.push(`edit:${id}:${t}`) },
+      minIntervalMs: 1000,
+    })
+    try promise(() => draft.update("drafting"))
+    const finalId = try promise(() => draft.finalize("final answer"))
+
+    const recon = try promise(() => reconcileStrandedStatusReactions({
+      channelIds: ["c1"],
+      fetchRecent: async () => [{
+        id: "old-msg",
+        createdTimestamp: Date.now() - 1000,
+        hasBotReaction: (e) => e === "👀",
+        removeBotReaction: async (e) => { removed.push(`recon:${e}`) },
+      }],
+      isPending: () => false,
+    }))
+
+    try Effect.try(() => {
+      assert.deepStrictEqual(flushed, [["m1", "m2"]])
+      assert.strictEqual(drained.observedCount, 1)
+      assert.isFalse(drained.timedOut)
+      assert.deepStrictEqual(drained.abandonedMessageIds, ["m1"])
+      assert.isTrue(reactionCtrl.isTerminal())
+      assert.strictEqual(finalId, "draft-1")
+      assert.deepStrictEqual(edits, ["init:drafting", "edit:draft-1:final answer"])
+      assert.strictEqual(recon.reconciledReactions, 1)
+    })
+  })
+
+  it.effect("Clips command and option descriptions at 100 chars without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+    const payload = try Effect.try(() => transformCommandToDiscordApi({
+      name: "ask",
+      description: "x".repeat(99) + "😀" + "y".repeat(50),
+      options: [{ name: "q", description: "x".repeat(99) + "😀" + "y".repeat(50), type: "string", required: true }],
+      execute: async () => "ok",
+    } as never))
+    try Effect.try(() => {
+      assert.strictEqual(payload.description, "x".repeat(99))
+      assert.strictEqual(payload.description, (payload.description as string).toWellFormed())
+      const opt = (payload.options as readonly { description: string }[])[0]
+      assert.strictEqual(opt?.description, "x".repeat(99))
+      assert.strictEqual(opt?.description, opt?.description.toWellFormed())
+    })
+  })
+
+  it.effect("Enforces guild management gates, Admin rejection, templates, slash commands, and pairing rate limits (spec/discord/guildManagement.md, \"Structural guild writes fail closed and Administrator permission is never granted\")", () => effect {
+    resetPairRateLimitStateForTesting()
+    const createdChannels: string[] = []
+    const backend: ManageableGuildBackend = {
+      id: "900000000000000001",
+      name: "Test Guild",
+      createCategory: async (name) => ({ id: "cat-1", name }),
+      createChannel: async (input) => { createdChannels.push(input.name); return { id: "ch-1", name: input.name } },
+      editChannel: async (id, patch) => ({ id, name: patch.name ?? "edited" }),
+      deleteChannel: async () => undefined,
+      createRole: async (input) => ({ id: "role-1", name: input.name }),
+      editRole: async (id, patch) => ({ id, name: patch.name ?? "edited" }),
+      deleteRole: async () => undefined,
+      editPermissions: async () => undefined,
+      assignRole: async () => undefined,
+      removeRole: async () => undefined,
+      createInvite: async () => ({ code: "abc", url: "https://discord.gg/abc" }),
+      kickMember: async () => undefined,
+      banMember: async () => undefined,
+      unbanMember: async () => undefined,
+      timeoutMember: async () => undefined,
+    }
+    const grant = { forAccount: "default", forGuild: backend.id, requestedBy: "admin-1", operation: "DiscordManageChannels" as const }
+    const closedResult = try promise(() => executeGuildManagement(backend, {
+      accountId: "default",
+      guildId: backend.id,
+      requesterId: "admin-1",
+      grant,
+      providerAllows: true,
+      gates: resolveGuildManagementGates(undefined),
+      operation: "create_channel",
+      name: "ops",
+      auditReason: "setup",
+    }))
+    const adminRejected = try promise(() => executeGuildManagement(backend, {
+      accountId: "default",
+      guildId: backend.id,
+      requesterId: "admin-1",
+      grant: { ...grant, operation: "DiscordManageRoles" },
+      providerAllows: true,
+      gates: resolveGuildManagementGates({ roles: true }),
+      operation: "create_role",
+      name: "Super",
+      permissions: ["Administrator"],
+      auditReason: "setup",
+    }))
+    const allowedCreate = try promise(() => executeGuildManagement(backend, {
+      accountId: "default",
+      guildId: backend.id,
+      requesterId: "admin-1",
+      grant,
+      providerAllows: true,
+      gates: resolveGuildManagementGates({ channels: true }),
+      operation: "create_channel",
+      name: "ops-alerts",
+      auditReason: "Requested by server owner",
+    }))
+    const tplValid = BUILT_IN_GUILD_TEMPLATES.every((t) => validateGuildTemplate(t).valid)
+    const permCheck = normalizePermissionList(["SendMessages", "Administrator"])
+
+    const runtime = try makeRuntime({ DISCORD_APPLICATION_ID: "123456789012345678" })
+    const dest = try promise(() => resolveDiscordManageServerDestination(runtime, { serverId: backend.id }, "default"))
+    const pairUnavailable = try promise(() => handleElizaPairCommand({
+      runtime,
+      userId: "123456789012345678",
+      displayHandle: "alice",
+      code: "PAIR-1234",
+      now: 1000,
+    }))
+    let rateLimitedMsg = ""
+    for (let i = 0; i < 5; i += 1) {
+      const res = try promise(() => handleElizaPairCommand({
+        runtime,
+        userId: "123456789012345678",
+        displayHandle: "alice",
+        code: "PAIR-1234",
+        now: 1000 + i,
+      }))
+      rateLimitedMsg = res.message
+    }
+
+    const replies: string[] = []
+    const discordSvcForSlash = new DiscordService(runtime)
+    const slashRuntime = try makeRuntime(
+      { DISCORD_APPLICATION_ID: "123456789012345678", ELIZA_APP_URL: "https://app.eliza.local" },
+      { discord: discordSvcForSlash },
+    )
+    const slashRes = try promise(() => handleSlashCommand("help", {
+      runtime: slashRuntime,
+      accountId: "default",
+      userId: "123456789012345678",
+      username: "alice",
+      channelId: "222222222222222222",
+      role: "GUEST",
+      options: {},
+      reply: async (text) => { replies.push(text) },
+    }))
+    const voiceJoinSlash = try promise(() => handleSlashCommand("voice", {
+      runtime: slashRuntime,
+      accountId: "default",
+      userId: "123456789012345678",
+      username: "alice",
+      channelId: "333333333333333333",
+      guildId: "900000000000000001",
+      role: "USER",
+      options: { mode: "join" },
+      reply: async (text) => { replies.push(text) },
+    }))
+    const transcribeStartSlash = try promise(() => handleSlashCommand("transcribe", {
+      runtime: slashRuntime,
+      accountId: "default",
+      userId: "123456789012345678",
+      username: "alice",
+      channelId: "333333333333333333",
+      guildId: "900000000000000001",
+      role: "USER",
+      options: { mode: "start" },
+      reply: async (text) => { replies.push(text) },
+    }))
+    const settingsSlash = try promise(() => handleSlashCommand("settings", {
+      runtime: slashRuntime,
+      accountId: "default",
+      userId: "123456789012345678",
+      username: "alice",
+      channelId: "222222222222222222",
+      role: "ADMIN",
+      options: { action: "view" },
+      reply: async (text) => { replies.push(text) },
+    }))
+    const deniedSlash = try promise(() => handleSlashCommand("settings", {
+      runtime: slashRuntime,
+      accountId: "default",
+      userId: "123456789012345678",
+      username: "alice",
+      channelId: "222222222222222222",
+      role: "USER",
+      options: {},
+      reply: async () => undefined,
+    }))
+    const rendered = renderDiscordInteractions("Confirm?\n[CHOICE:confirm id=c1]\nyes=Approve\nno=Deny\n[/CHOICE]")
+    const payload = buildDiscordReplyPayload("Confirm?\n[CHOICE:confirm]\nyes=Approve\n[/CHOICE]")
+
+    const interactionAdmission = try createDiscordAdmissionMachine()
+    const connectedStep = try interactionAdmission.send({ type: "connectDiscord", accountId: "default" }, From.gateway)
+    const interactionRuntime = try makeRuntime(
+      {
+        ELIZA_DISCORD_OWNER_USER_IDS_JSON: '["123456789012345678"]',
+        ELIZA_APP_URL: "https://app.eliza.local",
+      },
+      {
+        discord: discordSvcForSlash,
+        [ServiceType.PAIRING]: {
+          isAllowed: async (_channel: string, senderId: string) => senderId === "222222222222222222",
+          upsertRequest: async () => ({ code: "PAIR-9999", created: true }),
+          claimPairingReply: () => true,
+        },
+      },
+    )
+    const testSecretToken = Redacted.make(try Effect.try(() => Schema.decodeUnknownSync(Schemas.SecretDiscordToken)("test-token")))
+    const interactionConfig = {
+      accountId: "default",
+      token: testSecretToken,
+      channelIds: new Set<string>(),
+      guildIds: new Set(["900000000000000001"]),
+      directSenderIds: new Set<string>(),
+      dmMode: "DiscordDmPairing" as const,
+      groupMode: "DiscordGroupAllowlist" as const,
+      requireMention: false,
+      replyMode: "DiscordIgnoreStale" as const,
+      replyThreshold: 3,
+      allowAutoThreads: false,
+    }
+    const interactionReplies: { readonly id: string; readonly content: string; readonly ephemeral?: boolean }[] = []
+    const makeChatInteraction = (params: {
+      readonly id: string
+      readonly commandName: string
+      readonly userId: string
+      readonly guildId: string | null
+    }) => ({
+      id: params.id,
+      commandName: params.commandName,
+      guildId: params.guildId,
+      channelId: "222222222222222222",
+      user: { id: params.userId, username: "tester", displayName: "Tester" },
+      options: { data: [] },
+      replied: false,
+      deferred: false,
+      isChatInputCommand: () => true,
+      reply: async (arg: { readonly content: string; readonly ephemeral?: boolean }) => {
+        interactionReplies.push({ id: params.id, content: arg.content, ephemeral: arg.ephemeral })
+      },
+      followUp: async (arg: { readonly content: string; readonly ephemeral?: boolean }) => {
+        interactionReplies.push({ id: params.id, content: arg.content, ephemeral: arg.ephemeral })
+      },
+    })
+    try dispatchDiscordInteraction(
+      interactionRuntime,
+      interactionConfig,
+      interactionAdmission,
+      connectedStep.state.epoch,
+      makeChatInteraction({ id: "int-owner-setup", commandName: "setup", userId: "123456789012345678", guildId: "900000000000000001" }) as never,
+    )
+    try dispatchDiscordInteraction(
+      interactionRuntime,
+      interactionConfig,
+      interactionAdmission,
+      connectedStep.state.epoch,
+      makeChatInteraction({ id: "int-user-setup", commandName: "setup", userId: "333333333333333333", guildId: "900000000000000001" }) as never,
+    )
+    try dispatchDiscordInteraction(
+      interactionRuntime,
+      interactionConfig,
+      interactionAdmission,
+      connectedStep.state.epoch,
+      makeChatInteraction({ id: "int-paired-dm", commandName: "status", userId: "222222222222222222", guildId: null }) as never,
+    )
+    try dispatchDiscordInteraction(
+      interactionRuntime,
+      interactionConfig,
+      interactionAdmission,
+      connectedStep.state.epoch,
+      makeChatInteraction({ id: "int-unpaired-dm", commandName: "status", userId: "444444444444444444", guildId: null }) as never,
+    )
+
+    try Effect.try(() => {
+      assert.isFalse(closedResult.ok)
+      assert.strictEqual(closedResult.error, "DISCORD_GUILD_GATE_DENIED")
+      assert.isFalse(adminRejected.ok)
+      assert.isTrue(permCheck.rejectedAdmin)
+      assert.isTrue(allowedCreate.ok)
+      assert.deepStrictEqual(createdChannels, ["ops-alerts"])
+      assert.isTrue(tplValid)
+      assert.strictEqual(dest.serverId, backend.id)
+      assert.strictEqual(operationToManagementKind("create_role"), "DiscordManageRoles")
+      assert.strictEqual(operationToManagementKind("kick"), "DiscordManageMembers")
+      assert.strictEqual(operationToManagementKind("apply_template"), "DiscordApplyTemplate")
+      assert.isFalse(pairUnavailable.success)
+      assert.include(rateLimitedMsg, "Too many pairing attempts")
+      assert.isTrue(slashRes.handled && replies.length === 4)
+      assert.include(voiceJoinSlash.reply, "Joined voice channel")
+      assert.isTrue(discordSvcForSlash.voice.registry.isClaimed("900000000000000001", "333333333333333333"))
+      assert.include(transcribeStartSlash.reply, "Started live transcription")
+      assert.include(settingsSlash.reply, "DM policy")
+      assert.include(deniedSlash.reply, "ADMIN")
+      assert.strictEqual(rendered.blocks.length, 1)
+      assert.strictEqual(payload.components.length, 1)
+      assert.isDefined(getPreset("github"))
+      assert.include(generateAllInviteUrls("123456789012345678").basic, "client_id=123456789012345678")
+      const ownerSetupReply = interactionReplies.find((r) => r.id === "int-owner-setup")
+      const userSetupReply = interactionReplies.find((r) => r.id === "int-user-setup")
+      const pairedDmReply = interactionReplies.find((r) => r.id === "int-paired-dm")
+      const unpairedDmReply = interactionReplies.find((r) => r.id === "int-unpaired-dm")
+      assert.include(ownerSetupReply?.content ?? "", "Available presets:")
+      assert.strictEqual(userSetupReply?.content, "Not authorized to run commands here.")
+      assert.include(pairedDmReply?.content ?? "", "ElizaDiscordTest")
+      assert.include(unpairedDmReply?.content ?? "", "PAIR-9999")
+    })
+  })
+
+  it.effect("Clips triage preview at 240 chars without splitting an astral character (spec/core/unicode.md, \"Prefix and suffix boundaries cannot introduce a split surrogate pair\")", () => effect {
+    const memory = (text: string) => ({
+      id: "00000000-0000-0000-0000-000000000001",
+      agentId: "00000000-0000-0000-0000-000000000002",
+      roomId: "800000000000000001",
+      content: { text },
+      createdAt: 1,
+    }) as Memory
+    try Effect.try(() => {
+      const astralRef = mapDiscordMemoryToRef(memory("x".repeat(239) + "\u{1F600}" + "y".repeat(50)))
+      assert.strictEqual(astralRef.preview, "x".repeat(239))
+      assert.strictEqual(astralRef.preview, astralRef.preview.toWellFormed())
+      const asciiRef = mapDiscordMemoryToRef(memory("y".repeat(300)))
+      assert.strictEqual(asciiRef.preview, "y".repeat(240))
+      assert.strictEqual(asciiRef.preview, asciiRef.preview.toWellFormed())
+    })
+  })
+
+  it.effect("Enforces voice exclusivity, lane priority, PCM resampling, speaker leases, and token-bound disable policy (spec/discord/voice.md, \"Story: Manage Discord voice claims, lane playback, and live transcription without leaks\")", () => effect {
+    const runtime = try makeRuntime({ DISCORD_API_TOKEN: "tok-alpha" })
+    const service = new DiscordService(runtime)
+    try Effect.try(() => runtime.services.set("discord" as never, [service as never]))
+    const join1 = try promise(() => service.voice.joinChannel({ accountId: "default", guildId: "g1", channelId: "v1" }))
+    const joinConflict = try promise(() => service.voice.joinChannel({ accountId: "alt", guildId: "g1", channelId: "v1" }))
+    const sink = service.voice.getAudioSink(join1.targetId)
+    const musicHandle = sink ? try promise(() => sink.play("track.mp3", { lane: "music" })) : undefined
+    const ttsHandle = sink ? try promise(() => sink.play("hello", { lane: "tts" })) : undefined
+    const startedTx = service.voice.startTranscription("default", "g1", "v1")
+    service.voice.recordTranscriptUtterance("g1", "v1", { speakerId: "u1", speakerName: "Ada", text: "Ship it", timestamp: 1000 })
+    const stoppedEntries = service.voice.stopTranscription("default", "g1", "v1")
+    const left = try promise(() => service.voice.leaveChannel("default", "g1", "v1"))
+    const badJoin = try promise(() => discordVoiceAction.handler(runtime, makeMemory("voice"), {} as State, {
+      parameters: { op: "join", guildId: "general", channelId: "not-a-snowflake" },
+    }))
+    const badPlay = try promise(() => discordVoiceAction.handler(runtime, makeMemory("voice"), {} as State, {
+      parameters: { op: "play_audio", guildId: "general", channelId: "not-a-snowflake", source: "hello" },
+    }))
+    const badTx = try promise(() => discordVoiceAction.handler(runtime, makeMemory("voice"), {} as State, {
+      parameters: { op: "transcribe_start", guildId: "general", channelId: "not-a-snowflake" },
+    }))
+    const goodJoin = try promise(() => discordVoiceAction.handler(runtime, makeMemory("voice"), {} as State, {
+      parameters: { op: "join", guildId: "900000000000000001", channelId: "333333333333333333" },
+    }))
+    const goodLeave = try promise(() => discordVoiceAction.handler(runtime, makeMemory("voice"), {} as State, {
+      parameters: { op: "leave", guildId: "900000000000000001", channelId: "333333333333333333" },
+    }))
+    const paddedJoin = try promise(() => discordVoiceAction.handler(runtime, makeMemory("voice"), {} as State, {
+      parameters: { op: "join", guildId: " 900000000000000001 ", channelId: " 333333333333333333 " },
+    }))
+    const paddedConflict = try promise(() => discordVoiceAction.handler(runtime, makeMemory("voice"), {} as State, {
+      parameters: { op: "join", guildId: "900000000000000001", channelId: "333333333333333333" },
+    }))
+    const paddedLeave = try promise(() => discordVoiceAction.handler(runtime, makeMemory("voice"), {} as State, {
+      parameters: { op: "leave", guildId: "900000000000000001", channelId: "333333333333333333" },
+    }))
+
+    const monitor = new AudioMonitor(64)
+    monitor.push(new Uint8Array(40))
+    monitor.push(new Uint8Array(40))
+    const bufLen = monitor.getBufferFromStart().byteLength
+    monitor.stop()
+    const pcm48k = new Uint8Array(48 * 2 * 2)
+    const frame16k = discordPcmToPipelineFrame(pcm48k, 16000)
+
+    const coord = new DiscordGroupCoordinator()
+    const claim1 = coord.claimLease("ch-1", "bot-a", 10_000, 1000)
+    const claim2 = coord.claimLease("ch-1", "bot-b", 10_000, 1500)
+    const released = coord.releaseLease("ch-1", "bot-a", 2000)
+    const suppressed = coord.shouldSuppressBotReply("ch-1")
+    coord.recordHumanEdge("ch-1", "200000000000000002", "human-1", 2500)
+    const afterHuman = coord.shouldSuppressBotReply("ch-1")
+
+    try promise(() => persistDiscordAccountDisabled(runtime, { accountId: "default", token: "tok-alpha" }, 1000))
+    const policy = try promise(() => readDiscordAccountPolicy(runtime))
+    const disabledOld = isDiscordAccountDisabledByPolicy(policy, { accountId: "default", token: "tok-alpha" })
+    const disabledNew = isDiscordAccountDisabledByPolicy(policy, { accountId: "default", token: "tok-beta" })
+
+    try Effect.try(() => {
+      assert.isTrue(join1.ok)
+      assert.isFalse(joinConflict.ok)
+      assert.strictEqual(musicHandle?.lane, "music")
+      assert.strictEqual(ttsHandle?.lane, "tts")
+      assert.isTrue(startedTx)
+      assert.strictEqual(stoppedEntries.length, 1)
+      assert.isTrue(left)
+      assert.isFalse(service.voice.registry.isClaimed("g1", "v1"))
+      assert.isFalse(badJoin.success)
+      assert.include(badJoin.error ?? "", "snowflake")
+      assert.isFalse(service.voice.registry.isClaimed("general", "not-a-snowflake"))
+      assert.isFalse(badPlay.success)
+      assert.isFalse(badTx.success)
+      assert.isTrue(goodJoin.success)
+      assert.include(goodJoin.text ?? "", "Joined voice channel 333333333333333333")
+      assert.isTrue(goodLeave.success)
+      assert.isTrue(paddedJoin.success)
+      assert.include(paddedJoin.text ?? "", "Joined voice channel 333333333333333333")
+      assert.isFalse(paddedConflict.success)
+      assert.isTrue(paddedLeave.success)
+      assert.isFalse(service.voice.registry.isClaimed("900000000000000001", "333333333333333333"))
+      assert.strictEqual(bufLen, 40)
+      assert.isTrue(frame16k.length > 0)
+      assert.strictEqual(claim1.outcome, "won")
+      assert.strictEqual(claim2.outcome, "lost")
+      assert.isTrue(released)
+      assert.isTrue(suppressed)
+      assert.isFalse(afterHuman)
+      assert.strictEqual(compareDiscordSnowflake("100", "200"), -1)
+      assert.strictEqual(deterministicDiscordNonce("seed").length, 24)
+      assert.isTrue(disabledOld)
+      assert.isFalse(disabledNew)
+    })
+  })
+
+  it.effect("Verifies consolidated wire-strict actions, promoted virtuals, providers, routes, and evaluator (spec/discord/index.md, \"Story: Route Discord messages and commands through the account that received them\")", () => effect {
+    const localService = new DiscordLocalService()
+    localService.seedInventory(
+      [{ id: "900000000000000001", name: "HQ" }],
+      { "900000000000000001": [{ id: "800000000000000001", name: "general", type: "text" }] },
+    )
+    const discordService = new DiscordService()
+    const runtime = try makeRuntime(
+      { DISCORD_LOCAL_CLIENT_ID: "cid", DISCORD_LOCAL_CLIENT_SECRET: "csec", DISCORD_APPLICATION_ID: "123456789012345678" },
+      { discord: discordService, "discord-local": localService },
+    )
+
+    const actions = getDiscordActions()
+    const actionNames = actions.map((a) => a.name)
+    const publicActions = actions.filter((a) => a.private !== true)
+    const tools = actions.map((a) => actionToTool(a))
+    const capRes = try promise(() => discordCapabilitiesProvider.get(runtime, makeMemory("hi"), {} as State))
+    const chRes = try promise(() => discordChannelStateProvider.get(runtime, makeMemory("hi", { channelId: "800000000000000001" }), {} as State))
+    const accRes = try promise(() => discordAccountsProvider.get(runtime, makeMemory("hi"), {} as State))
+    const evalShouldRun = try promise(() => discordDeliveryGuardEvaluator.shouldRun({ runtime, message: makeMemory("hi"), options: {} }))
+    const evalOut = discordDeliveryGuardEvaluator.resolveOutput?.({ runtime, message: makeMemory("hi"), state: {} as State, prepared: undefined, options: {} })
+    const setupRes = try promise(() => discordSetupAction.handler(runtime, makeMemory("setup"), {} as State, { parameters: { op: "list_presets" } }))
+    const voiceStatus = try promise(() => discordVoiceAction.handler(runtime, makeMemory("voice"), {} as State, { parameters: { op: "status" } }))
+    const serverList = try promise(() => discordServerAction.handler(runtime, makeMemory("servers"), {} as State, { parameters: { op: "list_servers" } }))
+    const unauthManage = try promise(() => discordServerAction.handler(runtime, makeMemory("manage"), {} as State, {
+      parameters: { op: "manage_server", guildId: "900000000000000001", operation: "create_channel", name: "x", auditReason: "test" },
+    }))
+    const badMsg = try promise(() => discordMessageAction.handler(runtime, makeMemory("msg"), {} as State, { parameters: { op: "send", channelId: "bad" } }))
+
+    let capturedStatus = 0
+    let capturedBody: unknown
+    const mockRes: DiscordRouteResponse = {
+      status(code: number) { capturedStatus = code; return mockRes },
+      json(body: unknown) { capturedBody = body },
+    }
+    const channelsRoute = discordDataRoutes.find((r) => r.path === "/api/discord/channels")
+    try promise(() => Promise.resolve(channelsRoute?.handler(
+      { method: "GET", query: { guildId: "900000000000000001" } } as DiscordRouteRequest,
+      mockRes,
+      runtime,
+    )))
+    const statusRoute = discordSetupRoutes.find((r) => r.path === "/api/setup/discord/status")
+    let setupStatus = 0
+    try promise(() => Promise.resolve(statusRoute?.handler(
+      { method: "GET" } as DiscordRouteRequest,
+      { status(code: number) { setupStatus = code; return this }, json() {} },
+      runtime,
+    )))
+
+    const providerAdapter = createDiscordConnectorAccountProvider(runtime)
+    const oauthInfo = try promise(() => providerAdapter.startOAuth!({} as never, {} as never))
+    const noAppIdRuntime = try makeRuntime({})
+    const noAppIdProvider = createDiscordConnectorAccountProvider(noAppIdRuntime)
+    const oauthRefusal = try promise(() => noAppIdProvider.startOAuth!({} as never, {} as never).then(
+      () => "resolved",
+      (error) => error instanceof Error ? error.message : String(error),
+    ))
+    const blankAppIdRuntime = try makeRuntime({ DISCORD_APPLICATION_ID: "   " })
+    const blankAppIdProvider = createDiscordConnectorAccountProvider(blankAppIdRuntime)
+    const oauthBlankRefusal = try promise(() => blankAppIdProvider.startOAuth!({} as never, {} as never).then(
+      () => "resolved",
+      (error) => error instanceof Error ? error.message : String(error),
+    ))
+    const targetSrc = createDiscordTargetSource(runtime)
+    const facts = try promise(() => targetSrc.facts())
+    const dmAdapter = createDiscordDmSensitiveRequestAdapter(runtime)
+    const dmDeliver = try promise(() => dmAdapter.deliver({ request: { id: "sr-1", kind: "secret" }, runtime }))
+    try promise(() => Promise.resolve(discordPlugin.init?.({}, runtime)))
+    try promise(() => Promise.resolve(discordPlugin.dispose?.(runtime)))
+
+    try Effect.try(() => {
+      assert.strictEqual(discordPlugin.name, "@elizaos/plugin-discord")
+      assert.strictEqual(new Set(actionNames).size, actionNames.length)
+      assert.isTrue(discordMessageAction.private === true)
+      assert.isTrue(discordServerAction.private === true)
+      assert.isTrue(publicActions.length >= 10)
+      assert.strictEqual(tools.length, actions.length)
+      const sendAction = publicActions.find((a) => a.name === "DISCORD_MESSAGE_SEND")
+      const searchAction = publicActions.find((a) => a.name === "DISCORD_MESSAGE_SEARCH")
+      const manageAction = publicActions.find((a) => a.name === "DISCORD_SERVER_MANAGE_SERVER")
+      assert.strictEqual(sendAction?.modelClass, "TEXT_LARGE")
+      assert.strictEqual(searchAction?.modelClass, "TEXT_SMALL")
+      assert.strictEqual(manageAction?.roleGate?.minRole, "ADMIN")
+      assert.strictEqual(discordAccountsProvider.roleGate?.minRole, "ADMIN")
+      for (const action of publicActions) {
+        assert.isTrue(typeof action.descriptionCompressed === "string" && action.descriptionCompressed.length > 0)
+        assert.isFalse(action.description.endsWith('".'))
+        assert.isTrue(action.toolSchemaStrict === true)
+      }
+      for (const action of [discordMessageAction, discordServerAction, discordVoiceAction, discordSetupAction]) {
+        const names = (action.parameters ?? []).map((p) => p.name)
+        assert.strictEqual(names[0], "action")
+        assert.deepStrictEqual(names.slice(1), [...names.slice(1)].sort())
+        assert.isDefined(action.summarize)
+        assert.isDefined(action.contextGate)
+      }
+      assert.isTrue(discordCapabilitiesProvider.cacheStable === true)
+      assert.include(capRes.discoveryText ?? "", "2000 chars")
+      assert.isDefined(chRes.discoveryText)
+      assert.isDefined(accRes.discoveryText)
+      assert.isTrue(evalShouldRun)
+      assert.isDefined(evalOut)
+      assert.isTrue(setupRes.success)
+      assert.isTrue(voiceStatus.success)
+      assert.isTrue(serverList.success)
+      assert.isFalse(unauthManage.success)
+      assert.isFalse(badMsg.success)
+      assert.strictEqual(capturedStatus, 200)
+      assert.isTrue(Array.isArray((capturedBody as { channels?: unknown[] })?.channels))
+      assert.strictEqual(setupStatus, 200)
+      assert.include(oauthInfo.authUrl, "discord.com/oauth2/authorize")
+      assert.strictEqual(oauthRefusal, "DISCORD_APPLICATION_ID is not set.")
+      assert.strictEqual(oauthBlankRefusal, "DISCORD_APPLICATION_ID is not set.")
+      assert.isTrue(Array.isArray(facts))
+      assert.isFalse(dmDeliver.delivered)
+      assert.strictEqual(DISCORD_PARITY_MATRIX.length, 14)
+    })
+  })
+
+  it.effect('Respects stored DM, guild and mention settings (spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn")', effect () => {
+    const runtime = try Effect.try(() => new AgentRuntime({ character: {
+      name: "Discord policy test",
+      bio: [],
+      secrets: { DISCORD_API_TOKEN: "  bot-test-token\n" },
+    } }))
+    const defaults = readDiscordConnection(runtime)
+    runtime.setSetting("DISCORD_DM_POLICY", "  DISABLED ")
+    runtime.setSetting("DISCORD_GROUP_POLICY", " OPEN\t")
+    runtime.setSetting("DISCORD_REQUIRE_MENTION", "false")
+    const config = readDiscordConnection(runtime)
+    assert.ok(defaults !== undefined)
+    assert.ok(config !== undefined)
+    assert.deepStrictEqual([
+      [defaults.dmMode, defaults.groupMode, defaults.requireMention],
+      [config.dmMode, config.groupMode, config.requireMention],
+    ], [
+      ["DiscordDmPairing", "DiscordGroupAllowlist", true],
+      ["DiscordDmDisabled", "DiscordGroupOpen", false],
+    ])
+  })
+
+  it.effect("Clips a command-arg custom id without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+    const encoded = try Effect.try(() => encodeCommandArgValue("search", "q", `${"x".repeat(83)}😀${"y".repeat(10)}`))
+    try Effect.try(() => {
+      assert.strictEqual(encoded, `cmdarg:search:q:${"x".repeat(83)}`)
+      assert.strictEqual(encoded, encoded.toWellFormed())
+    })
+  })
+
+  it.effect("Clips Discord action summaries at 160 chars without splitting an astral character (spec/core/unicode.md, \"Prefix and suffix boundaries cannot introduce a split surrogate pair\")", () => effect {
+    const astralText = (pad: number) => "x".repeat(pad) + "\u{1F600}" + "y".repeat(50)
+    try Effect.try(() => {
+      const messageSummary = discordMessageAction.summarize?.({ success: true, text: astralText(121) } as never, { action: "read_history", channelId: "123" } as never)
+      const serverSummary = discordServerAction.summarize?.({ success: true, text: astralText(129) } as never, { action: "list_servers" } as never)
+      const voiceSummary = discordVoiceAction.summarize?.({ success: true, text: astralText(136) } as never, { action: "status" } as never)
+      const setupSummary = discordSetupAction.summarize?.({ success: true, text: astralText(136) } as never, { action: "status" } as never)
+      assert.strictEqual(messageSummary, `DISCORD_MESSAGE(read_history ch=123): ${"x".repeat(121)}`)
+      assert.strictEqual(serverSummary, `DISCORD_SERVER(list_servers): ${"x".repeat(129)}`)
+      assert.strictEqual(voiceSummary, `DISCORD_VOICE(status): ${"x".repeat(136)}`)
+      assert.strictEqual(setupSummary, `DISCORD_SETUP(status): ${"x".repeat(136)}`)
+      for (const summary of [messageSummary, serverSummary, voiceSummary, setupSummary]) {
+        assert.isDefined(summary)
+        assert.strictEqual(summary?.length, 159)
+        assert.strictEqual(summary, summary?.toWellFormed())
+      }
+      const asciiSummary = discordMessageAction.summarize?.({ success: true, text: "a".repeat(300) } as never, { action: "send", channelId: "1" } as never)
+      assert.strictEqual(asciiSummary?.length, 160)
+      assert.strictEqual(asciiSummary, `DISCORD_MESSAGE(send ch=1): ${"a".repeat(132)}`)
+    })
+  })
 })

@@ -1,3 +1,4 @@
+// spec/os/browser/tabHost/reading.md, "Only an announcement from the shown HTTPS main-frame document makes the page readable"
 package ai.eliza.plugins.browsersurface;
 
 import android.net.Uri;

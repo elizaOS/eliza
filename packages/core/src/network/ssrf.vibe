@@ -55,6 +55,25 @@ export function isLoopbackHost(hostname: string): boolean {
   const normalized = normalizeIpForPolicy(hostname)
   if (normalized === "localhost" || normalized === "::1") return true
 
+  if (normalized.includes(":")) {
+    const hextets = parseIpv6Hextets(normalized)
+    if (hextets) {
+      const [h0, h1, h2, h3, h4, h5, h6, h7] = hextets
+      if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0 && h6 === 0 && h7 === 1) {
+        return true
+      }
+      if (
+        h0 === 0
+        && h1 === 0
+        && h2 === 0
+        && h3 === 0
+        && ((h4 === 0 && h5 === 0xffff) || (h4 === 0xffff && h5 === 0))
+      ) {
+        return ((h6 >> 8) & 0xff) === 127
+      }
+    }
+  }
+
   const mapped = normalized.startsWith("::ffff:")
     ? parseIpv4FromMappedIpv6(normalized.slice("::ffff:".length))
     : null
@@ -228,7 +247,7 @@ function parseIpv6Hextets(address: string): number[] | null {
   if (input.includes(".")) {
     const colon = input.lastIndexOf(":")
     if (colon === -1) return null
-    const ipv4 = parseIpv4(input.slice(colon + 1))
+    const ipv4 = parseIpv4(input.slice(colon + 1)) ?? parseIpv4Loose(input.slice(colon + 1))
     if (!ipv4) return null
     input = `${input.slice(0, colon + 1)}${(((ipv4[0] << 8) | ipv4[1]) & 0xffff).toString(16)}:${
       (((ipv4[2] << 8) | ipv4[3]) & 0xffff).toString(16)

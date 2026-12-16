@@ -4,6 +4,7 @@
  * lets a surface id be created again, where the below-host input router goes, what a
  * paused page does with its dialogs and with taps, and how a tapped new window is requested.
  */
+// spec/os/index.md, "Protected sign-in opens in a new temporary browser profile"; spec/os/browser/surface/lifecycle.md, "Story: Let the page take input only where and when I can see it"
 package ai.eliza.plugins.browsersurface
 
 import android.os.Bundle

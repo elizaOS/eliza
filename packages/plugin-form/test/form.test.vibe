@@ -1,0 +1,359 @@
+// spec/form/index.md, "Story: Complete a form across several turns"; spec/form/index.md, "Story: Guide a conversational form through agent actions, context, evaluation, and service"
+import { assert, describe, it } from "@effect/vitest"
+import { serviceOf, type Memory, type State, type UUID } from "@elizaos/core"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import {
+  editForm,
+  evaluateFormVisibility,
+  expireFormSession,
+  formCancelAction,
+  formContextProvider,
+  formEvaluator,
+  formPlugin,
+  formRestoreAction,
+  FormService,
+  formServiceKey,
+  formStashAction,
+  formSubmitAction,
+  normalizeControlPath,
+  readForm,
+  resolveFormDefinition,
+  startFormSession,
+  type FormDefinitionInput,
+} from "../src/index.vibe"
+
+module node {
+  import { AgentRuntime, type IAgentRuntime, type UUID } from "@elizaos/core"
+
+  /** @throws {never} */
+  export function makeFormStubRuntime(
+    entries: Map<string, unknown>,
+    getSvc: (name: string) => unknown,
+  ): IAgentRuntime {
+    const runtime = new AgentRuntime({ agentId: "00000000-0000-4000-8000-000000000001" as UUID, character: { name: "FormTest", bio: [] }, logLevel: "fatal" })
+    runtime.getCache = async <T,>(k: string) => entries.get(k) as T | undefined
+    runtime.setCache = async <T,>(k: string, v: T) => { entries.set(k, v); return true }
+    runtime.getService = (<T,>(name: string) => (getSvc(name) ?? null) as T | null)
+    runtime.getServiceLoadPromise = (<T,>(name: string) => Promise.resolve(getSvc(name) as T))
+    return runtime
+  }
+}
+import { makeFormStubRuntime } from node
+
+function formRuntime(nowMs: () => number) {
+  const entries = new Map<string, unknown>()
+  let activeService: FormService | null = null
+  const runtime = makeFormStubRuntime(entries, (name) => (name === FormService.serviceType ? activeService : null))
+  const formService = new FormService(runtime, { getCache: (k) => runtime.getCache(k), setCache: (k, v) => runtime.setCache(k, v), now: sync(nowMs) })
+  activeService = formService
+  return { runtime, formService }
+}
+
+const emptyState: State = { text: "", values: {}, data: {} }
+
+function participantMessage(entityId: string, text: string): Memory {
+  return {
+    content: { text, source: "client_chat" },
+    agentId: "00000000-0000-4000-8000-000000000001" as UUID,
+    roomId: "00000000-0000-4000-8000-0000000000bb" as UUID,
+    entityId: entityId as UUID,
+    id: "00000000-0000-4000-8000-000000000099" as UUID,
+  }
+}
+
+describe("Composite controls and dependency graph (spec/form/index.md, \"Composite controls normalize nested field paths and require an acyclic dependency graph\")", () => {
+  it.effect("Normalizes nested composite control paths, evaluates acyclic dependencies, and rejects cycles (spec/form/index.md, \"Composite controls normalize nested field paths and require an acyclic dependency graph\")", () => effect {
+    const normalized = try normalizeControlPath([" billing ", "address.zip"])
+    try Effect.try(() => assert.strictEqual(normalized, "billing.address.zip"))
+
+    const invalidPath = try exit(normalizeControlPath(["billing", "   "]))
+    try Effect.try(() => assert.strictEqual(Exit.isFailure(invalidPath), true))
+
+    for (const name of ["billing..zip", ".billing", "billing."]) {
+      const emptySegment = try exit(resolveFormDefinition({ formId: "empty-segment", controls: [{ name }] }))
+      try Effect.try(() => assert.strictEqual(Exit.isFailure(emptySegment), true))
+    }
+
+    const intakeDefinition: FormDefinitionInput = {
+      formId: "onboarding",
+      title: "Customer onboarding",
+      controls: [
+        { name: "name", required: true },
+        {
+          name: "billing",
+          children: [
+            { name: "country", required: true, dependsOn: ["name"] },
+            {
+              name: "address",
+              dependsOn: ["billing.country"],
+              children: [
+                { name: "city", required: true },
+                { name: "zip", required: true, dependsOn: ["billing.address.city"] },
+              ],
+            },
+          ],
+        },
+      ],
+    }
+
+    const resolved = try resolveFormDefinition(intakeDefinition)
+    try Effect.try(() => assert.deepStrictEqual(resolved.order, [
+      "name",
+      "billing.country",
+      "billing.address.city",
+      "billing.address.zip",
+    ]))
+
+    const step0 = evaluateFormVisibility(resolved, [])
+    try Effect.try(() => assert.deepStrictEqual(step0, { visible: ["name"], required: ["name"] }))
+
+    const step1 = evaluateFormVisibility(resolved, [{ question: "name", answerText: "Ada", certainty: "ConfirmedAnswer" }])
+    try Effect.try(() => assert.deepStrictEqual(step1, {
+      visible: ["name", "billing.country"],
+      required: ["name", "billing.country"],
+    }))
+
+    const step2 = evaluateFormVisibility(resolved, [
+      { question: "name", answerText: "Ada", certainty: "ConfirmedAnswer" },
+      { question: "billing.country", answerText: "US", certainty: "ConfirmedAnswer" },
+      { question: "billing.address.city", answerText: "Austin", certainty: "ConfirmedAnswer" },
+    ])
+    try Effect.try(() => assert.deepStrictEqual(step2, {
+      visible: ["name", "billing.country", "billing.address.city", "billing.address.zip"],
+      required: ["name", "billing.country", "billing.address.city", "billing.address.zip"],
+    }))
+
+    const cyclic = try exit(resolveFormDefinition({
+      formId: "broken",
+      controls: [
+        { name: "a", dependsOn: ["b"] },
+        { name: "b", dependsOn: ["a"] },
+      ],
+    }))
+    try Effect.try(() => assert.strictEqual(Exit.isFailure(cyclic), true))
+
+    const selfLoop = try exit(resolveFormDefinition({
+      formId: "self-loop",
+      controls: [{ name: "a", dependsOn: ["a"] }],
+    }))
+    try Effect.try(() => assert.strictEqual(Exit.isFailure(selfLoop), true))
+
+  const duplicateParent = try exit(resolveFormDefinition({
+    formId: "duplicate-parent",
+    controls: [
+      { name: "billing", children: [{ name: "country" }] },
+      { name: "billing", children: [{ name: "zip" }] },
+    ],
+  }))
+  try Effect.try(() => assert.strictEqual(Exit.isFailure(duplicateParent), true))
+
+  const parentThenLeaf = try exit(resolveFormDefinition({
+    formId: "parent-then-leaf",
+    controls: [
+      { name: "billing", children: [{ name: "zip" }] },
+      { name: "billing" },
+    ],
+  }))
+  try Effect.try(() => assert.strictEqual(Exit.isFailure(parentThenLeaf), true))
+
+    const protoNamed = try resolveFormDefinition({
+      formId: "proto-named",
+      controls: [
+        { name: "__proto__", required: true },
+        { name: "after", dependsOn: ["__proto__"] },
+      ],
+    })
+    try Effect.try(() => {
+      assert.deepStrictEqual(protoNamed.order, ["__proto__", "after"])
+      assert.strictEqual(Object.hasOwn(protoNamed.ranks, "__proto__"), true)
+      assert.strictEqual(protoNamed.ranks["__proto__"], 0)
+      assert.strictEqual(protoNamed.ranks["after"], 1)
+    })
+  })
+})
+
+describe("Multi-turn conversational form lifecycle with service, provider, evaluator, actions, and callbacks (spec/form/index.md, \"Story: Complete a form across several turns\"; spec/form/index.md, \"Story: Guide a conversational form through agent actions, context, evaluation, and service\")", () => {
+  it.effect("Guides a participant from start through evaluation, stash/restore, confirmation, submission, and callback dispatch (spec/form/index.md, \"Each captured answer belongs to one field in the participant's current form\"; spec/form/index.md, \"Only a complete, current form can be submitted, and its result is frozen\"; spec/form/index.md, \"The participant can shelve and resume an unexpired form, cancel it, or let it expire\"; spec/form/index.md, \"External submission callbacks fire only for active registrations matching a submitted form\"; spec/form/index.md, \"Form sessions are managed by one form service, exposed in turn context, updated by the evaluator, and controlled by form actions\")", () => effect {
+    let clock = 1_000
+    const { runtime, formService } = formRuntime(() => clock)
+    const lookedUp = serviceOf(runtime, formServiceKey)
+    try Effect.try(() => assert.strictEqual(lookedUp, formService))
+
+    try formService.registerDefinitionEffect({
+      formId: "intake",
+      ttlMs: 10_000,
+      controls: [
+        { name: "name", required: true, requiresConfirmation: true },
+        { name: "contact.email", required: true, dependsOn: ["name"] },
+      ],
+    })
+
+    const fired: string[] = []
+    try formService.registerSubmissionCallbackEffect("cb-active", "intake", ({ sessionId, answers }) => {
+      fired.push(`active:${sessionId}:${answers.name}:${answers["contact.email"]}`)
+    })
+    try formService.registerSubmissionCallbackEffect("cb-inactive", "intake", () => {
+      fired.push("inactive")
+    })
+    formService.unregisterSubmissionCallback("cb-inactive")
+    try formService.registerSubmissionCallbackEffect(" cb-spaced ", " intake ", () => {
+      fired.push("spaced")
+    })
+    try Effect.try(() => {
+      assert.strictEqual(formService.unregisterSubmissionCallback(" cb-spaced "), true)
+      assert.strictEqual(formService.listSubmissionCallbacks(" intake ").some((cb) => cb.callbackId === "cb-spaced" && !cb.active), true)
+    })
+    try formService.registerSubmissionCallbackEffect("cb-other", "different-form", () => {
+      fired.push("other")
+    })
+
+    const ownerId = "00000000-0000-4000-8000-0000000000aa"
+    const started = try formService.startSessionEffect({ ownerId, sessionId: "s-1" }, { formId: "intake" })
+    try Effect.try(() => assert.deepStrictEqual({
+      phase: started.session.formPhase,
+      visible: started.session.visibleFields,
+      required: started.session.requiredFields,
+    }, {
+      phase: "WorkingForm",
+      visible: ["name"],
+      required: ["name"],
+    }))
+
+    const msg = participantMessage(ownerId, "My name is Ada")
+    const beforeContext = try promise(() => formContextProvider.get(runtime, msg, emptyState))
+    try Effect.try(() => {
+      assert.strictEqual(beforeContext.values?.hasActiveForm, true)
+      assert.strictEqual(beforeContext.text?.includes("Active form: intake"), true)
+    })
+
+    const shouldEval = try promise(() => Promise.resolve(formEvaluator.shouldRun?.({ runtime, message: msg, state: emptyState, options: {} })))
+    try Effect.try(() => assert.strictEqual(shouldEval, true))
+
+    const parsedCapture = formEvaluator.parse?.({ kind: "capture_answer", question: "name", answerText: "Ada", confirmed: false })
+    try Effect.try(() => assert.notStrictEqual(parsedCapture, null))
+    const captureProcessor = formEvaluator.processors?.[0]
+    try Effect.try(() => assert.notStrictEqual(captureProcessor, undefined))
+    const captured = try promise(() => captureProcessor === undefined ? Promise.resolve(undefined) : captureProcessor.process({
+      evaluatorName: formEvaluator.name,
+      runtime,
+      message: msg,
+      state: emptyState,
+      options: {},
+      output: parsedCapture,
+      prepared: undefined,
+    }))
+    try Effect.try(() => {
+      assert.strictEqual(captured?.success, true)
+      assert.strictEqual(captured?.effectReceipts?.[0]?.operation, "form.record_answer")
+    })
+
+    const prematureSubmit = try promise(() => formSubmitAction.handler(runtime, msg, emptyState, { parameters: {} }, undefined))
+    try Effect.try(() => {
+      assert.strictEqual(prematureSubmit.success, false)
+      assert.deepStrictEqual(fired, [])
+    })
+
+    const parsedConfirm = formEvaluator.parse?.({ kind: "confirm_answer", question: "name" })
+    const confirmed = try promise(() => captureProcessor === undefined ? Promise.resolve(undefined) : captureProcessor.process({
+      evaluatorName: formEvaluator.name,
+      runtime,
+      message: participantMessage(ownerId, "Yes, Ada is right"),
+      state: emptyState,
+      options: {},
+      output: parsedConfirm,
+      prepared: undefined,
+    }))
+    try Effect.try(() => {
+      assert.strictEqual(confirmed?.success, true)
+      assert.strictEqual(confirmed?.effectReceipts?.[0]?.operation, "form.confirm_answer")
+    })
+
+    const stashed = try promise(() => formStashAction.handler(runtime, msg, emptyState, { parameters: {} }, undefined))
+    try Effect.try(() => {
+      assert.strictEqual(stashed.success, true)
+      assert.strictEqual(stashed.effectReceipts?.[0]?.operation, "form.stash")
+    })
+
+    const stashedContext = try promise(() => formContextProvider.get(runtime, msg, emptyState))
+    try Effect.try(() => assert.strictEqual(stashedContext.values?.stashedFormCount, 1))
+
+    const restored = try promise(() => formRestoreAction.handler(runtime, msg, emptyState, { parameters: {} }, undefined))
+    try Effect.try(() => {
+      assert.strictEqual(restored.success, true)
+      assert.strictEqual(restored.effectReceipts?.[0]?.operation, "form.restore")
+    })
+
+    const emailCaptured = try formService.recordAnswerEffect(
+      { ownerId, sessionId: "s-1" },
+      { question: "contact.email", answerText: "ada@example.com", confirmed: true },
+    )
+    try Effect.try(() => assert.strictEqual(emailCaptured.session.answers.length, 2))
+
+    const submitted = try promise(() => formSubmitAction.handler(runtime, msg, emptyState, { parameters: {} }, undefined))
+    try Effect.try(() => {
+      assert.strictEqual(submitted.success, true)
+      assert.strictEqual(submitted.effectReceipts?.[0]?.operation, "form.submit")
+      assert.deepStrictEqual(fired, ["active:s-1:Ada:ada@example.com"])
+    })
+
+    const frozenEdit = try exit(formService.recordAnswerEffect(
+      { ownerId, sessionId: "s-1" },
+      { question: "name", answerText: "Grace", confirmed: true },
+    ))
+    try Effect.try(() => assert.strictEqual(Exit.isFailure(frozenEdit), true))
+  })
+
+  it.effect("Supports cancelling and expiring sessions as well as KeyValueStore session helpers (spec/form/index.md, \"The participant can shelve and resume an unexpired form, cancel it, or let it expire\")", () => effect {
+    let clock = 500
+    const { runtime, formService } = formRuntime(() => clock)
+    const ownerId = "00000000-0000-4000-8000-0000000000ab"
+    const msg = participantMessage(ownerId, "cancel")
+
+    try formService.startSessionEffect(
+      { ownerId, sessionId: "s-cancel" },
+      { formId: "survey", visible: ["q1"], required: ["q1"], deadline: 2_000 },
+    )
+    const cancelled = try promise(() => formCancelAction.handler(runtime, msg, emptyState, { parameters: { sessionId: "s-cancel" } }, undefined))
+    try Effect.try(() => {
+      assert.strictEqual(cancelled.success, true)
+      assert.strictEqual(cancelled.effectReceipts?.[0]?.operation, "form.cancel")
+    })
+
+    try formService.startSessionEffect(
+      { ownerId, sessionId: "s-expire" },
+      { formId: "survey", visible: ["q1"], required: ["q1"], deadline: 1_000 },
+    )
+    const tooEarly = try exit(formService.expireSessionEffect({ ownerId, sessionId: "s-expire" }))
+    try Effect.try(() => assert.strictEqual(Exit.isFailure(tooEarly), true))
+
+    clock = 1_500
+    const expired = try formService.expireSessionEffect({ ownerId, sessionId: "s-expire" })
+    try Effect.try(() => assert.strictEqual(expired.session.formPhase, "ExpiredForm"))
+
+    provide KeyValueStore.layerMemory {
+      const ref = { ownerId: "person", sessionId: "kv-1" }
+      try startFormSession(ref, { formId: "kv-intake", fields: ["name", "email"], required: ["name"], deadline: 5_000 })
+      const recorded = try editForm(ref, 1, {
+        type: "recordAnswer",
+        question: "name",
+        answerText: "Ada",
+        confirmed: true,
+        visible: ["name"],
+        required: ["name"],
+      })
+      try Effect.try(() => assert.strictEqual(recorded.answers.length, 1))
+      const read = try readForm(ref)
+      try Effect.try(() => assert.strictEqual(read.formPhase, "WorkingForm"))
+      const earlyExpire = try exit(expireFormSession(ref))
+      try Effect.try(() => assert.strictEqual(Exit.isFailure(earlyExpire), true))
+    }
+
+    try Effect.try(() => {
+      assert.strictEqual(formPlugin.name, "@elizaos/plugin-form")
+      assert.strictEqual(formPlugin.services?.length, 1)
+      assert.strictEqual(formPlugin.actions?.length, 4)
+      assert.strictEqual(formPlugin.providers?.length, 1)
+      assert.strictEqual(formPlugin.evaluators?.length, 1)
+    })
+  })
+})

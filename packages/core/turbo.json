@@ -4,6 +4,9 @@
     "build": {
       "dependsOn": ["//#gen", "^build"],
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/*/registry-entry.json", "$TURBO_ROOT$/plugins/*/registry-entry.json", "!test/**", "!vitest.config.ts"]
+    },
+    "test": {
+      "inputs": ["$TURBO_EXTENDS$", "$TURBO_ROOT$/spec/**/*.md", "$TURBO_ROOT$/spec/core/**/*.json", "$TURBO_ROOT$/spec/core/**/*.dfy"]
     }
   }
 }

@@ -170,7 +170,7 @@ needs `secure-store`.
 
 ```quint
 pure val osModuleNames = List("agent-service", "runtime-files", "sign-in", "secure-store", "system", "camera", "browser-surface", "calendar", "contacts", "reminders",
-  "action-journal", "notifications", "messages", "phone", "passwords", "media", "filesystem", "location", "wifi", "network-policy", "voice-io", "local-inference", "cloud-speech", "app-update", "clock")
+  "action-journal", "notifications", "messages", "phone", "passwords", "media", "filesystem", "location", "wifi", "network-policy", "voice-io", "local-inference", "cloud-speech", "app-update", "launcher-update", "clock")
 type OsModuleEntry = { osModule: str, sources: List[List[str]] }
 pure def builtAsProject(entry: OsModuleEntry): bool = not(entry.sources.some(s => s.nthOr(1, "") == "main"))
 pure def moduleNeeds(osModule: str): List[str] =

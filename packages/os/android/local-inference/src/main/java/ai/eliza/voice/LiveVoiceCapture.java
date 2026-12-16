@@ -1,4 +1,4 @@
-// spec/os/voice/microphone.md, "One user holds the slot, and every other reservation is refused while it does"; spec/os/voice/microphone.md, "The slot is freed only by the release receipt of its own token"; spec/os/voice/microphone.md, "A closing capture always reports its outcome"; spec/os/voice/liveCapture.md, "Only a speech segment and its short pre-roll leave the capture, and nothing is stored"
+// spec/os/voice/microphone.md, "One user holds the slot, and every other reservation is refused while it does"; spec/os/voice/microphone.md, "The slot is freed only by the release receipt of its own token"; spec/os/voice/microphone.md, "A closing capture always reports its outcome"; spec/os/voice/liveCapture.md, "Only a speech segment and its short pre-roll leave the capture, and nothing is stored"; spec/os/voice/liveCapture.md, "Over a playing reply, sustained voice asks the owner's agent for the words heard so far, and only those words are reported"
 package ai.eliza.voice;
 
 import android.content.Context;
@@ -9,8 +9,8 @@ import android.media.MediaRecorder;
 import android.media.audiofx.AcousticEchoCanceler;
 import android.media.audiofx.AudioEffect;
 import android.media.audiofx.NoiseSuppressor;
-import android.util.Base64;
 import java.util.ArrayDeque;
+import java.util.Base64;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -131,11 +131,11 @@ public final class LiveVoiceCapture implements LiveCaptureController.Capture {
 
  /** The conversation (echoCancel) or dictation microphone capture with VAD from {@code inference}. */
  public LiveVoiceCapture(Context context,InferenceSession inference,String captureId,LiveCaptureController.Sink sink,boolean echoCancel){this(context,inference,captureId,sink,LiveCaptureOptions.of(echoCancel));}
- /** As above, with the gate timing and barge-in reports of {@code options}. */
+ /** As above, with the gate timing and so-far asks of {@code options}. */
  public LiveVoiceCapture(Context context,InferenceSession inference,String captureId,LiveCaptureController.Sink sink,LiveCaptureOptions options){this(context,captureId,sink,options.echoCancel?CONVERSATION:DICTATION,()->new MicrophoneSource(context,options.echoCancel),detectors(inference),options);}
  /** {@code pipeline} labels the latency trials this capture opens ({@link #CONVERSATION} for a conversation). */
  public LiveVoiceCapture(Context context,String captureId,LiveCaptureController.Sink sink,String pipeline,SourceFactory sources,DetectorFactory detectors){this(context,captureId,sink,pipeline,sources,detectors,LiveCaptureOptions.of(false));}
- /** {@code options}: only its gate timing and barge-in reports apply here; {@code sources} already chose the microphone path. */
+ /** {@code options}: only its gate timing and so-far asks apply here; {@code sources} already chose the microphone path. */
  public LiveVoiceCapture(Context context,String captureId,LiveCaptureController.Sink sink,String pipeline,SourceFactory sources,DetectorFactory detectors,LiveCaptureOptions options){this(context,captureId,sink,pipeline,sources,detectors,options,LocalMicrophoneLease.PROCESS);}
  /** As above, holding the microphone through {@code slot} as a live capture. */
  public LiveVoiceCapture(Context context,String captureId,LiveCaptureController.Sink sink,String pipeline,SourceFactory sources,DetectorFactory detectors,LiveCaptureOptions options,LocalMicrophoneLease.Slot slot){
@@ -219,7 +219,7 @@ public final class LiveVoiceCapture implements LiveCaptureController.Capture {
   byte[] bytes=null;
   try{
    LiveVadGate gate=new LiveVadGate(options.startWindows,options.endWindows);
-   boolean bargeReported=false;
+   SoFarClock clock=SoFarClock.first(options.bargeInWindows);
    preroll=new ArrayDeque<>();
    JSONArray frames=new JSONArray(),edges=new JSONArray();
    window=new short[LiveVadGate.WINDOW];
@@ -243,7 +243,7 @@ public final class LiveVoiceCapture implements LiveCaptureController.Capture {
     for(int i=0;i<window.length;i++){short sample=window[i];pcm[i]=sample/32768f;bytes[i*2]=(byte)(sample&0xff);bytes[i*2+1]=(byte)((sample>>8)&0xff);peak=Math.max(peak,Math.abs(pcm[i]));}
     float[] probability=vad.process(pcm);
     JSONObject frame=new JSONObject();
-    frame.put("pcm16",Base64.encodeToString(bytes,Base64.NO_WRAP));frame.put("sampleRate",SAMPLE_RATE);frame.put("channels",1);frame.put("samples",window.length);frame.put("timestamp",at);
+    frame.put("pcm16",Base64.getEncoder().encodeToString(bytes));frame.put("sampleRate",SAMPLE_RATE);frame.put("channels",1);frame.put("samples",window.length);frame.put("timestamp",at);
     float speech=probability!=null&&probability.length>0?probability[0]:0f;
     LiveVadGate.Edge edge=gate.accept(speech);
     if((gate.speaking()||edge==LiveVadGate.Edge.SPEECH_START)&&speech>=LiveVadGate.END){lastSpeechNs=windowEndNs;lastSpeechClock=windowClock;}
@@ -255,15 +255,12 @@ public final class LiveVoiceCapture implements LiveCaptureController.Capture {
     }else if(gate.speaking()){frames.put(frame);}
     else if(edge==LiveVadGate.Edge.SPEECH_END){frames.put(frame);edges.put(new JSONObject().put("type","speech-end").put("timestampMs",at));}
     else{preroll.addLast(frame);while(preroll.size()>LiveVadGate.PREROLL_WINDOWS)preroll.removeFirst();}
-    if(++windows>=EMIT_WINDOWS||edges.length()>0){
+    SoFarClock.Step step=clock.window(gate.speaking(),speech>=LiveVadGate.START,()->options.bargeIn&&sink.canHearSoFar(captureId));
+    if(++windows>=EMIT_WINDOWS||edges.length()>0||step.ask()){
      sink.frames(captureId,frames,edges,Math.min(1f,peak));
      frames=new JSONArray();edges=new JSONArray();windows=0;peak=0f;
     }
-    // After the frames, so a barge-in report never precedes the speech-start edge of its segment.
-    if(options.bargeIn){
-     int run=gate.speechRun();
-     if(run==0)bargeReported=false;else if(!bargeReported&&run>=options.bargeInWindows)bargeReported=sink.bargeIn(captureId,at);
-    }
+    clock=step.ask()&&sink.hearSoFar(captureId)?step.taken():step.clock();
    }
    // Frames of an open segment read before the stop still belong to the utterance.
    if(frames.length()>0||edges.length()>0)sink.frames(captureId,frames,edges,Math.min(1f,peak));

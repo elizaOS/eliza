@@ -1,7 +1,8 @@
 # Managed Calendar provider feed, cache drain and mapped pull
 
 The resident calendar reads a managed account's calendar from the Cloud
-through the agent's [cloud link](../agent/models/binding.md), caches what it read under its exact source, and pulls provider edits of
+through the device's loopback broker ([cloud requests](../os/signIn/cloudRequests.md))
+when the host names one, and otherwise through the agent's [cloud link](../agent/models/binding.md), caches what it read under its exact source, and pulls provider edits of
 mapped events. [Linked control](./linkedSync.md)
 owns user commands and control receipts, the Cloud side of the read is
 [managed Google calendar](../cloud/index.md#an-approved-connection-grants-the-owner-only-the-selected-reads), and
@@ -14,9 +15,10 @@ owns user commands and control receipts, the Cloud side of the read is
 
 ### The resident accepts only a whole Cloud answer for the exact selected calendar
 
-The managed calendar is reached only through the agent's cloud link, never
-with a credential or address of its own, so an agent without the link has
-no managed calendar. Its sources are the calendars the Cloud lists as
+The managed calendar is reached only through the device's loopback read broker
+when the host names one, or through the agent's cloud link when no broker is
+named, never with a credential or address of its own, so an agent with neither
+has no managed calendar. Its sources are the calendars the Cloud lists as
 readable for each connected Google account that holds calendar read; a
 catalog holds at most 1,000 rows, each calendar once per account, and a
 row is writable only when the Cloud says its grant may write it. A read
@@ -44,6 +46,55 @@ pure val correctAnswer: ManagedCalendarAnswer = { grantListed: true, answered: t
 pure val answerValues = Set(correctAnswer, { ...correctAnswer, grantListed: false }, { ...correctAnswer, answered: false },
   { ...correctAnswer, shapeValid: false }, { ...correctAnswer, exactCalendar: false }, { ...correctAnswer, exactEvents: false })
 pure val rowCountValues = Set(0, 1, 1000, 1001)
+```
+
+### The agent reads managed calendars through the device's broker when the host names one, and otherwise through its cloud link
+
+When the host names the device's loopback Google broker
+([cloud requests](../os/signIn/cloudRequests.md)) in
+`ELIZA_MANAGED_CALENDAR_READ_BROKER`, the agent sends every managed calendar
+read there and none through its own cloud link: the broker attaches the mail
+lease, which the agent never holds, where the cloud refuses the device key the
+agent holds. The broker is named only as `http://127.0.0.1:<port>/__owner-gmail`
+with a bearer of 64 URL-safe characters in
+`ELIZA_MANAGED_CALENDAR_READ_BROKER_TOKEN`; any other address or bearer offers
+no managed calendar, and the agent does not fall back to its cloud link.
+Through the broker the agent only reads: a write never goes to the broker and
+is delegated only to the agent's cloud link when present (else refused as edits
+off). A host that names no broker leaves the agent reading through its cloud
+link with the credential it was launched with. With neither, the agent has no
+managed Google calendar.
+
+```quint
+type CalendarReader = DeviceCalendarBroker | CloudCalendarLinkMode | CalendarNotOffered
+pure def calendarReaderOf(brokerNamed: bool, brokerPrivate: bool, cloudLinked: bool): CalendarReader =
+  if (brokerNamed) (if (brokerPrivate) DeviceCalendarBroker else CalendarNotOffered)
+  else if (cloudLinked) CloudCalendarLinkMode
+  else CalendarNotOffered
+pure def lawANamedBrokerIsTheOnlyCalendarReader(brokerNamed: bool, brokerPrivate: bool, cloudLinked: bool): bool =
+  brokerNamed implies calendarReaderOf(brokerNamed, brokerPrivate, cloudLinked) != CloudCalendarLinkMode
+pure def lawCalendarIsReadThroughABrokerOnlyWhenItIsPrivate(brokerNamed: bool, brokerPrivate: bool, cloudLinked: bool): bool =
+  (calendarReaderOf(brokerNamed, brokerPrivate, cloudLinked) == DeviceCalendarBroker) iff (brokerNamed and brokerPrivate)
+pure def lawWithoutABrokerTheCloudLinkReadsCalendar(brokerNamed: bool, brokerPrivate: bool, cloudLinked: bool): bool =
+  (calendarReaderOf(brokerNamed, brokerPrivate, cloudLinked) == CloudCalendarLinkMode) iff (not(brokerNamed) and cloudLinked)
+```
+
+### The calendar broker's bearer leaves only to its shape check and the authorization header of a broker read
+
+`ELIZA_MANAGED_CALENDAR_READ_BROKER_TOKEN` is a secret setting the calendar
+plugin owns, which the process environment, where the host names the broker,
+may supply. The runtime never reads it as text. The agent takes it in as a
+`SecretCalendarBrokerBearer` and lets it out only to two sinks. Through
+`declassifyToCalendarBrokerBearerShape` it checks for 64 URL-safe characters.
+Through `declassifyToCalendarBrokerAuthorization` it sets the `Bearer` in the
+`authorization` header of a read sent to the broker.
+
+```quint
+import setting.* from "../kinds/setting"
+type SecretCalendarBrokerBearer = str
+pure val managedCalendarReadBrokerToken: Setting = { key: "ELIZA_MANAGED_CALENDAR_READ_BROKER_TOKEN", aliases: [], secret: true, fromProcess: true }
+pure def declassifyToCalendarBrokerBearerShape(b: SecretCalendarBrokerBearer): str = b
+pure def declassifyToCalendarBrokerAuthorization(b: SecretCalendarBrokerBearer): str = b
 ```
 
 ### A purge drains preexisting writes for its grant before acknowledging local removal

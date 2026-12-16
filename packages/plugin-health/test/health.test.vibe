@@ -1,0 +1,482 @@
+// spec/health/index.md, "Story: Review recorded sleep and device activity"; spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"; spec/health/index.md, "An inactivity signal does not count as active use"; spec/health/index.md, "HEALTH_SUMMARY reads sleep, screen, and activity intervals for the owner"; spec/health/index.md, "The owner's recent health summary is offered in the health and screen-time contexts"
+import { assert, describe, it } from "@effect/vitest"
+import type { Memory, State, UUID } from "@elizaos/core"
+import type { HealthObservation } from "../gen/health.effect.vibe"
+import {
+  classifyScreenSignal,
+  createHealthPlugin,
+  createMemoryHealthCache,
+  decodeAppleHealthPayload,
+  decodeGoogleFitPayload,
+  decodeHealthConnectPayload,
+  healthPlugin,
+  healthSummaryAction,
+  healthSummaryProvider,
+  inMemoryHealthConnectorLayer,
+  isValidTimeZone,
+  localDayOfInstant,
+  localDayWindow,
+  runtimeHealthConnectorLayer,
+  runtimeHealthStore,
+  screenBreakdown,
+  screenSignalIsActive,
+  splitObservationByLocalDay,
+  summarizeIntervals,
+} from "../src/index.vibe"
+
+const ownerId: UUID = "00000000-0000-4000-8000-0000000000aa"
+const otherId: UUID = "00000000-0000-4000-8000-0000000000bb"
+const roomId: UUID = "00000000-0000-4000-8000-0000000000cc"
+
+module node {
+  import { AgentRuntime, type UUID } from "@elizaos/core"
+
+  export class CacheBackedRuntime extends AgentRuntime {
+    readonly #cache = new Map<string, unknown>()
+
+    constructor(adminOwnerId: UUID) {
+      super({
+        character: {
+          name: "HealthTestAgent",
+          bio: ["Health test agent"],
+          settings: { ELIZA_ADMIN_ENTITY_ID: adminOwnerId },
+        },
+      })
+    }
+
+    override getCache<T>(key: string): Promise<T | undefined> {
+      return Promise.resolve(this.#cache.get(key) as T | undefined)
+    }
+
+    override setCache<T>(key: string, value: T): Promise<boolean> {
+      this.#cache.set(key, value)
+      return Promise.resolve(true)
+    }
+
+    override deleteCache(key: string): Promise<boolean> {
+      return Promise.resolve(this.#cache.delete(key))
+    }
+  }
+
+  export function makeRuntime(adminOwnerId: UUID): AgentRuntime {
+    return new CacheBackedRuntime(adminOwnerId)
+  }
+}
+import { makeRuntime } from node
+
+function messageFrom(entityId: UUID, text: string): Memory {
+  return {
+    id: "00000000-0000-4000-8000-000000000077",
+    entityId,
+    roomId,
+    content: { text, source: "client_chat" },
+  }
+}
+
+describe("Health connectors, interval summaries, and screen-time classification (spec/health/index.md, \"Story: Review recorded sleep and device activity\")", () => {
+  it.effect("Decodes Apple Health, Health Connect, and Google Fit payloads and deduplicates overlapping coverage (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const t0 = Date.UTC(2026, 2, 10, 0, 0, 0)
+    const t1 = Date.UTC(2026, 2, 10, 4, 0, 0)
+    const t2 = Date.UTC(2026, 2, 10, 6, 0, 0)
+    const t3 = Date.UTC(2026, 2, 10, 8, 0, 0)
+
+    const apple = try decodeAppleHealthPayload(ownerId, {
+      samples: [
+        {
+          type: "HKCategoryTypeIdentifierSleepAnalysis",
+          value: "asleepDeep",
+          startDate: new Date(t0).toISOString(),
+          endDate: new Date(t2).toISOString(),
+          sourceRevision: { source: { bundleIdentifier: "com.apple.health.watch" } },
+        },
+        {
+          type: "HKCategoryTypeIdentifierSleepAnalysis",
+          value: "awake",
+          startDate: new Date(t2).toISOString(),
+          endDate: new Date(t3).toISOString(),
+          sourceName: "Apple Watch",
+        },
+        {
+          type: "HKQuantityTypeIdentifierStepCount",
+          startDate: t2,
+          endDate: t3,
+          sourceName: "iPhone 16",
+        },
+      ],
+      workouts: [
+        {
+          workoutActivityType: "HKWorkoutActivityTypeRunning",
+          startDate: Date.UTC(2026, 2, 10, 9, 0, 0),
+          endDate: Date.UTC(2026, 2, 10, 9, 45, 0),
+          sourceName: "Apple Watch",
+        },
+      ],
+    })
+
+    const android = try decodeHealthConnectPayload(ownerId, {
+      sleepSessions: [
+        {
+          startTime: new Date(t1).toISOString(),
+          endDate: undefined,
+          endTime: new Date(t3).toISOString(),
+          metadata: { dataOrigin: { packageName: "com.oura.ring" } },
+        },
+      ],
+      exerciseSessions: [
+        {
+          startTime: Date.UTC(2026, 2, 10, 9, 15, 0),
+          endTime: Date.UTC(2026, 2, 10, 10, 0, 0),
+          metadata: { dataOrigin: { packageName: "com.strava" } },
+        },
+      ],
+      screenEvents: [
+        {
+          startTime: Date.UTC(2026, 2, 10, 11, 0, 0),
+          endTime: Date.UTC(2026, 2, 10, 11, 30, 0),
+          packageName: "com.example.reader",
+          foreground: true,
+          metadata: { dataOrigin: { packageName: "com.android.usage" } },
+        },
+        {
+          startTime: Date.UTC(2026, 2, 10, 11, 30, 0),
+          endTime: Date.UTC(2026, 2, 10, 12, 0, 0),
+          packageName: "com.android.systemui.keyguard",
+          foreground: true,
+          metadata: { dataOrigin: { packageName: "com.android.usage" } },
+        },
+      ],
+    })
+
+    const googleFit = try decodeGoogleFitPayload(ownerId, {
+      bucket: [
+        {
+          dataset: [
+            {
+              dataSourceId: "derived:com.google.step_count.delta:com.google.android.gms:estimated_steps",
+              point: [
+                {
+                  startTimeNanos: `${Date.UTC(2026, 2, 10, 14, 0, 0)}000000`,
+                  endTimeNanos: `${Date.UTC(2026, 2, 10, 14, 30, 0)}000000`,
+                  dataTypeName: "com.google.step_count.delta",
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      session: [
+        {
+          startTimeMillis: Date.UTC(2026, 2, 10, 2, 0, 0),
+          endTimeMillis: Date.UTC(2026, 2, 10, 5, 0, 0),
+          activityType: 72,
+          name: "Night Sleep",
+          application: { packageName: "com.google.android.apps.fitness" },
+        },
+      ],
+    })
+
+    const cache = createMemoryHealthCache()
+    const store = try runtimeHealthStore(cache)
+    try store.addObservations(ownerId, [...apple.observations, ...android.observations, ...googleFit.observations])
+    try store.addObservations(otherId, [{
+      subjectId: otherId,
+      sourceId: "apple-health:other",
+      kind: "SleepInterval",
+      span: { fromMs: t0, untilMs: t3 },
+    }])
+
+    const layer = runtimeHealthConnectorLayer(cache)
+    const dayWindow = { fromMs: t0, untilMs: Date.UTC(2026, 2, 11, 0, 0, 0) }
+    provide layer {
+      const sleep = try summarizeIntervals(ownerId, dayWindow, "SleepInterval")
+      const activity = try summarizeIntervals(ownerId, dayWindow, "ActivityInterval")
+      const screen = try summarizeIntervals(ownerId, dayWindow, "ScreenInterval")
+      const invalidExit = try exit(summarizeIntervals(ownerId, { fromMs: 100, untilMs: 100 }, "SleepInterval"))
+      try Effect.try(() => {
+        assert.strictEqual(sleep.observations.length, 3)
+        assert.strictEqual(sleep.coveredMs, 8 * 3_600_000)
+        assert.strictEqual(activity.observations.length, 4)
+        assert.strictEqual(activity.coveredMs, 210 * 60_000)
+        assert.strictEqual(screen.observations.length, 1)
+        assert.strictEqual(screen.coveredMs, 30 * 60_000)
+        assert.strictEqual(Exit.isFailure(invalidExit), true)
+      })
+    }
+  })
+
+  it.effect("Google Fit sleep segments skip awake and out-of-bed stages (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const ownerId = "owner-1"
+    const t0 = Date.UTC(2026, 2, 10, 0, 0, 0)
+    const hour = 3_600_000
+    const segment = (stage: number, startHour: number) => ({
+      startTimeNanos: `${t0 + startHour * hour}000000`,
+      endTimeNanos: `${t0 + (startHour + 1) * hour}000000`,
+      dataTypeName: "com.google.sleep.segment",
+      value: [{ intVal: stage }],
+    })
+    const decoded = try decodeGoogleFitPayload(ownerId, {
+      dataset: [{
+        dataSourceId: "derived:com.google.sleep.segment:com.google.android.gms:estimated_sleep",
+        point: [
+          segment(1, 0),
+          segment(3, 1),
+          segment(2, 2),
+          segment(4, 3),
+          segment(5, 4),
+          segment(6, 5),
+        ],
+      }],
+    })
+    try Effect.try(() => {
+      assert.strictEqual(decoded.observations.length, 4)
+      assert.ok(decoded.observations.every((item) => item.kind === "SleepInterval"))
+      assert.deepStrictEqual(
+        decoded.observations.map((item) => item.span.fromMs),
+        [t0 + 2 * hour, t0 + 3 * hour, t0 + 4 * hour, t0 + 5 * hour],
+      )
+    })
+  })
+
+  it.effect("Classifies platform lock, screen-blank, inactivity placeholders, and unconfirmed signals as non-active use (spec/health/index.md, \"An inactivity signal does not count as active use\")", () => effect {
+    const window = { fromMs: 1000, untilMs: 10_000 }
+    const classified = {
+      iosLock: classifyScreenSignal({ platform: "ios", bundleId: "com.apple.springboard.lockscreen", foreground: true }),
+      androidKeyguard: classifyScreenSignal({ platform: "android", appId: "com.android.systemui.keyguard", foreground: true }),
+      macosLogin: classifyScreenSignal({ platform: "macos", appId: "com.apple.loginwindow" }),
+      windowsLock: classifyScreenSignal({ platform: "windows", processName: "LockApp.exe" }),
+      screenBlank: classifyScreenSignal({ platform: "macos", screenOn: false, foreground: true }),
+      screensaver: classifyScreenSignal({ platform: "macos", appId: "com.apple.screensaver.engine" }),
+      idlePlaceholder: classifyScreenSignal({ platform: "ios", appId: "com.apple.springboard.home", foreground: true }),
+      androidLauncher: classifyScreenSignal({ platform: "android", appId: "com.android.launcher" }),
+      unconfirmed: classifyScreenSignal({ platform: "ios", appId: "com.example.notes" }),
+      foreground: classifyScreenSignal({ platform: "ios", appId: "com.example.notes", foreground: true }),
+    }
+    const breakdown = screenBreakdown(ownerId, window, [
+      { subjectId: ownerId, sourceId: "ios", fromMs: 1000, untilMs: 4000, appId: "com.example.notes", foreground: true },
+      { subjectId: ownerId, sourceId: "macos", fromMs: 3000, untilMs: 5000, appId: "com.example.editor", foreground: true },
+      { subjectId: ownerId, sourceId: "ios", fromMs: 5000, untilMs: 7000, appId: "com.apple.springboard.lockscreen", foreground: true },
+      { subjectId: ownerId, sourceId: "macos", fromMs: 7000, untilMs: 8000, screenOn: false, foreground: true },
+      { subjectId: ownerId, sourceId: "android", fromMs: 8000, untilMs: 9000, appId: "com.android.launcher" },
+      { subjectId: ownerId, sourceId: "ios", fromMs: 9000, untilMs: 10_000, appId: "com.example.unknown" },
+    ])
+
+    try Effect.try(() => {
+      assert.strictEqual(classified.iosLock, "DeviceLocked")
+      assert.strictEqual(classified.androidKeyguard, "DeviceLocked")
+      assert.strictEqual(classified.macosLogin, "DeviceLocked")
+      assert.strictEqual(classified.windowsLock, "DeviceLocked")
+      assert.strictEqual(classified.screenBlank, "ScreenBlank")
+      assert.strictEqual(classified.screensaver, "ScreenBlank")
+      assert.strictEqual(classified.idlePlaceholder, "InactivityPlaceholder")
+      assert.strictEqual(classified.androidLauncher, "InactivityPlaceholder")
+      assert.strictEqual(classified.unconfirmed, "UnconfirmedUse")
+      assert.strictEqual(classified.foreground, "ForegroundUse")
+      assert.strictEqual(screenSignalIsActive("ForegroundUse"), true)
+      assert.strictEqual(screenSignalIsActive("DeviceLocked"), false)
+      assert.strictEqual(screenSignalIsActive("ScreenBlank"), false)
+      assert.strictEqual(screenSignalIsActive("InactivityPlaceholder"), false)
+      assert.strictEqual(screenSignalIsActive("UnconfirmedUse"), false)
+      assert.strictEqual(breakdown.activeMs, 4000)
+      assert.strictEqual(breakdown.excludedCount, 4)
+      assert.deepStrictEqual(breakdown.signalCounts, {
+        ForegroundUse: 2,
+        DeviceLocked: 1,
+        ScreenBlank: 1,
+        InactivityPlaceholder: 1,
+        UnconfirmedUse: 1,
+      })
+    })
+  })
+
+  it.effect("Normalizes local calendar day boundaries across DST transitions and splits midnight-crossing spans (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const springForward = localDayWindow("2026-03-08", "America/New_York")
+    const fallBack = localDayWindow("2026-11-01", "America/New_York")
+    const invalidDate = localDayWindow("2026-02-30", "UTC")
+    const invalidZone = localDayWindow("2026-03-08", "Mars/Olympus")
+    const overnightSleep: HealthObservation = {
+      subjectId: ownerId,
+      sourceId: "apple-health:watch",
+      kind: "SleepInterval",
+      span: {
+        fromMs: Date.UTC(2026, 2, 10, 2, 0, 0),
+        untilMs: Date.UTC(2026, 2, 10, 10, 0, 0),
+      },
+    }
+    const slices = splitObservationByLocalDay(overnightSleep, "America/New_York")
+    const totalSliceMs = slices.reduce((sum, slice) => sum + (slice.observation.span.untilMs - slice.observation.span.fromMs), 0)
+
+    try Effect.try(() => {
+      assert.strictEqual(isValidTimeZone("America/New_York"), true)
+      assert.strictEqual(isValidTimeZone("Not/AZone"), false)
+      assert.strictEqual(invalidDate, undefined)
+      assert.strictEqual(invalidZone, undefined)
+      assert.ok(springForward !== undefined)
+      assert.ok(fallBack !== undefined)
+      assert.strictEqual(springForward.untilMs - springForward.fromMs, 23 * 3_600_000)
+      assert.strictEqual(fallBack.untilMs - fallBack.fromMs, 25 * 3_600_000)
+      assert.strictEqual(localDayOfInstant(Date.UTC(2026, 2, 10, 2, 0, 0), "America/New_York"), "2026-03-09")
+      assert.strictEqual(slices.length, 2)
+      assert.deepStrictEqual(slices.map((slice) => slice.day), ["2026-03-09", "2026-03-10"])
+      assert.strictEqual(totalSliceMs, 8 * 3_600_000)
+    })
+  })
+
+  it.effect("Starts a local day at its first instant when DST skips midnight (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const dayBefore = localDayWindow("2024-09-07", "America/Santiago")
+    const skippedMidnight = localDayWindow("2024-09-08", "America/Santiago")
+    const overnight: HealthObservation = {
+      subjectId: ownerId,
+      sourceId: "apple-health:watch",
+      kind: "SleepInterval",
+      span: {
+        fromMs: Date.UTC(2024, 8, 8, 2, 0, 0),
+        untilMs: Date.UTC(2024, 8, 8, 6, 0, 0),
+      },
+    }
+    const slices = splitObservationByLocalDay(overnight, "America/Santiago")
+
+    try Effect.try(() => {
+      assert.ok(dayBefore !== undefined)
+      assert.ok(skippedMidnight !== undefined)
+      assert.strictEqual(dayBefore.untilMs, Date.UTC(2024, 8, 8, 4, 0, 0))
+      assert.strictEqual(skippedMidnight.fromMs, Date.UTC(2024, 8, 8, 4, 0, 0))
+      assert.strictEqual(skippedMidnight.untilMs - skippedMidnight.fromMs, 23 * 3_600_000)
+      assert.deepStrictEqual(slices.map((slice) => slice.day), ["2024-09-07", "2024-09-08"])
+      assert.strictEqual(
+        slices.reduce((sum, slice) => sum + (slice.observation.span.untilMs - slice.observation.span.fromMs), 0),
+        4 * 3_600_000,
+      )
+    })
+  })
+
+  it.effect("Runs HEALTH_SUMMARY action, health-summary provider, and HTTP routes end-to-end (spec/health/index.md, \"HEALTH_SUMMARY reads sleep, screen, and activity intervals for the owner\"; spec/health/index.md, \"The owner's recent health summary is offered in the health and screen-time contexts\")", () => effect {
+    const runtime = try Effect.try(() => makeRuntime(ownerId))
+    const plugin = createHealthPlugin()
+    const summaryRoute = plugin.routes.find((route) => route.path === "/api/health/summary")
+    const ingestRoute = plugin.routes.find((route) => route.path === "/api/health/ingest")
+    const screenRoute = plugin.routes.find((route) => route.path === "/api/health/screen-time")
+
+    const beforeInit = try tryPromise(() => summaryRoute!.handler({ parameters: new Map(), query: new Map(), body: undefined }))
+    try Effect.try(() => {
+      assert.strictEqual(healthPlugin.name, "@elizaos/plugin-health")
+      assert.strictEqual(beforeInit.status, 503)
+    })
+
+    if (plugin.init !== undefined) try tryPromise(() => Promise.resolve(plugin.init!({}, runtime)))
+
+    const dayStart = Date.UTC(2026, 2, 15, 0, 0, 0)
+    const dayEnd = Date.UTC(2026, 2, 16, 0, 0, 0)
+
+    const ingestReply = try tryPromise(() => ingestRoute!.handler({
+      parameters: new Map(),
+      query: new Map(),
+      body: {
+        provider: "apple_health",
+        payload: {
+          samples: [
+            {
+              type: "HKCategoryTypeIdentifierSleepAnalysis",
+              value: "asleepCore",
+              startDate: Date.UTC(2026, 2, 1, 1, 0, 0),
+              endDate: Date.UTC(2026, 2, 1, 8, 30, 0),
+              sourceName: "Apple Watch",
+            },
+            {
+              type: "HKCategoryTypeIdentifierSleepAnalysis",
+              value: "asleepCore",
+              startDate: Date.UTC(2026, 2, 15, 1, 0, 0),
+              endDate: Date.UTC(2026, 2, 15, 8, 30, 0),
+              sourceName: "Apple Watch",
+            },
+            {
+              type: "HKCategoryTypeIdentifierScreenUse",
+              startDate: Date.UTC(2026, 2, 15, 9, 0, 0),
+              endDate: Date.UTC(2026, 2, 15, 10, 0, 0),
+              bundleId: "com.apple.safari",
+              foreground: true,
+              sourceName: "iPhone",
+            },
+            {
+              type: "HKCategoryTypeIdentifierScreenUse",
+              startDate: Date.UTC(2026, 2, 15, 10, 0, 0),
+              endDate: Date.UTC(2026, 2, 15, 11, 0, 0),
+              bundleId: "com.apple.springboard.lockscreen",
+              foreground: true,
+              sourceName: "iPhone",
+            },
+          ],
+        },
+      },
+    }))
+    const badIngest = try tryPromise(() => ingestRoute!.handler({
+      parameters: new Map(),
+      query: new Map(),
+      body: { provider: "unknown", payload: {} },
+    }))
+    const summaryReply = try tryPromise(() => summaryRoute!.handler({
+      parameters: new Map(),
+      query: new Map([["day", "2026-03-15"], ["timeZone", "UTC"]]),
+      body: undefined,
+    }))
+    const screenReply = try tryPromise(() => screenRoute!.handler({
+      parameters: new Map(),
+      query: new Map([["fromMs", String(dayStart)], ["untilMs", String(dayEnd)]]),
+      body: undefined,
+    }))
+    const badWindowReply = try tryPromise(() => summaryRoute!.handler({
+      parameters: new Map(),
+      query: new Map([["fromMs", "500"], ["untilMs", "200"]]),
+      body: undefined,
+    }))
+
+    const ownerMsg = messageFrom(ownerId, "show my health summary")
+    const otherMsg = messageFrom(otherId, "show owner health summary")
+
+    const refusedOther = try tryPromise(() => healthSummaryAction.handler(runtime, otherMsg, undefined, {
+      parameters: { action: "summarize_day", day: "2026-03-15", timeZone: "UTC" },
+    }))
+    const dayAction = try tryPromise(() => healthSummaryAction.handler(runtime, ownerMsg, undefined, {
+      parameters: { action: "summarize_day", day: "2026-03-15", timeZone: "UTC" },
+    }))
+    const rangeAction = try tryPromise(() => healthSummaryAction.handler(runtime, ownerMsg, undefined, {
+      parameters: { action: "summarize_range", fromMs: dayStart, untilMs: dayEnd, kind: "sleep_interval" },
+    }))
+    const screenAction = try tryPromise(() => healthSummaryAction.handler(runtime, ownerMsg, undefined, {
+      parameters: { action: "screen_breakdown", fromMs: dayStart, untilMs: dayEnd },
+    }))
+    const emptyState: State = { values: {}, data: {}, text: "" }
+    const providerResult = try tryPromise(() => healthSummaryProvider.get(runtime, ownerMsg, emptyState))
+
+    const directLayer = inMemoryHealthConnectorLayer([{
+      subjectId: ownerId,
+      sourceId: "google-fit:pixel",
+      kind: "ActivityInterval",
+      span: { fromMs: 100, untilMs: 500 },
+    }])
+    provide directLayer {
+      const direct = try summarizeIntervals(ownerId, { fromMs: 0, untilMs: 1000 }, "ActivityInterval")
+      try Effect.try(() => {
+        assert.strictEqual(direct.coveredMs, 400)
+      })
+    }
+
+    try Effect.try(() => {
+      assert.strictEqual(ingestReply.status, 201)
+      assert.strictEqual(badIngest.status, 400)
+      assert.strictEqual(summaryReply.status, 200)
+      assert.strictEqual(screenReply.status, 200)
+      assert.strictEqual(badWindowReply.status, 400)
+      assert.strictEqual(refusedOther.success, false)
+      assert.strictEqual(dayAction.success, true)
+      assert.ok(dayAction.text?.includes("Sleep: 7h 30m"))
+      assert.ok(dayAction.text?.includes("Screen use: 1h 0m"))
+      assert.strictEqual(rangeAction.success, true)
+      assert.ok(rangeAction.text?.includes("Sleep: 7h 30m"))
+      assert.strictEqual(screenAction.success, true)
+      assert.ok(screenAction.text?.includes("1h 0m active"))
+      assert.ok(screenAction.text?.includes("1 inactivity/unconfirmed excluded"))
+      assert.strictEqual(healthSummaryProvider.disclosureGate?.require, "owner_exclusive")
+      assert.ok(providerResult.text?.includes("Sleep: 7h 30m"))
+    })
+  })
+})

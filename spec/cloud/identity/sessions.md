@@ -4,8 +4,9 @@ The one session issuer of the cloud. A sign-in starts a session family: a
 15-minute access token and a refresh token, rotated together on every
 refresh; a browser family ends 30 days after its sign-in. A tablet's
 native shell holds a second kind of family, a device lease bound to one
-device key, which only mail and calendar routes admit and which stays
-signed in as long as it is refreshed within 90 days. The shell maps a
+device key. Only MailAccess routes admit the lease, including Gmail,
+calendar and Drive reads. The lease stays signed in as long as it is
+refreshed within 90 days. The shell maps a
 presented token's digest to its family and generation; a digest with no row
 answers `credential_unknown` before this machine. Tokens never enter the
 model: the shell mints them, stores only their digests and hands them out
@@ -488,16 +489,17 @@ The canonical mobile endpoints use the deployment's existing sealing keyring.
 
 ### A mail or calendar route admits a session or a device lease, and refuses the device key
 
-The Google status, accounts, and Google mail and calendar content reads use
-MailAccess. Starting a Google connection (`connect/initiate`, `connect/native`)
-and disconnecting one admit the device key or a session, bound to the
-credential's own owner and organization. A browser connection the device
-key starts is always bound to the owner's own signed email: Google's answer
-for any other mailbox ends as `google_account_mismatch` and stores nothing, and
-an account with no signed email is refused, so the on-device agent can never
-link a Google account the owner does not hold. A session may bind a mailbox
-or leave the choice to the owner at Google. Changing mail or calendar
-requires a signed-in browser session. An active account's
+Google status, accounts, browser connect initiation (`connect/initiate`),
+and Gmail, calendar and Drive reads use MailAccess. Starting a native
+Google connection (`connect/native`) and disconnecting one admit the device
+key or a session, bound to the credential's own owner and organization.
+Because `connect/initiate` uses MailAccess, it admits a signed-in browser
+session or the tablet's device lease and refuses the on-device agent's device
+key (`403 access_denied` with reason `device_key_not_allowed`), so the
+on-device agent can never start a Google link, while a session or device lease
+may bind a mailbox (`emailBinding`) or leave the choice to the owner at Google
+for additional Google accounts and phone-only accounts. Changes to Gmail,
+calendar or Drive require a signed-in browser session. An active account's
 device key on a mail route is refused `403 access_denied` with reason `device_key_not_allowed`: the
 on-device agent holds that key and reads untrusted mail, so it can never read
 or send mail with it. A device lease passes only a MailAccess route; on any
@@ -519,4 +521,31 @@ pure def lawALeasePassesOnlyAMailRoute(principal: RequestPrincipal, route: Route
   (principal.credential == LeasePrincipal and admitPrincipal(principal, route, now) == CredentialAccepted) implies route == MailAccess
 pure def lawASessionPassesAMailRoute(principal: RequestPrincipal, now: Millis): bool =
   (principal.accountStatus == RequestAccountActive and principal.credential != DevicePrincipal and principal.credential != LeasePrincipal) implies admitPrincipal(principal, MailAccess, now) == CredentialAccepted
+```
+
+### Asking whose a credential is admits it only while live, under its own kind's route class
+
+A process that holds the identity store may ask in-process who a presented
+credential belongs to. A device key is admitted as on a ServiceAccess route, a
+session as on a SignedSession route and a device lease as on a MailAccess
+route; the asker never chooses the class, and the answer is never anonymous.
+Every expiry, revocation, epoch and account check is the request's own, and an
+offered lease pair is committed as a request would commit it. No route serves
+this question. It is not a request, so it does not count against the
+credential's requests a minute and is not refused when they are used up; the
+asking process must bound its lookups by what it knows before the credential
+is read, such as the caller's network address, and its admission runs before
+anything is looked up. The answer is the account, its organization, the
+credential's kind and, for a device key or lease, its grant and the client ID
+the grant was made for. The client ID is reported data: it proves nothing
+about the caller, and admission never reads it.
+
+```quint
+pure def introspectionClass(kind: RequestCredentialKind): RouteClass =
+  if (kind == RequestSession) SignedSession else if (kind == RequestLease) MailAccess else ServiceAccess
+pure def lawAnIntrospectedCredentialIsAdmittedExactlyWhenLive(view: CredentialView, now: Millis): bool = {
+  val reason = credentialRefusal(view, now)
+  admitRequest(view, introspectionClass(view.kind), now) ==
+    (if (reason == NoReason) CredentialAccepted else RequestRefused({ refusal: refuseFor(AuthenticationRequired, reason) }))
+}
 ```

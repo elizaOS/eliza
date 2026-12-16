@@ -7,7 +7,7 @@ import {
   shouldReuseCachedPlan,
   type ImageAttachPolicy,
 } from "../gen/computerUse__observation.effect.vibe"
-import { base64ToBytes, parseJsonSafe } from "./platform-native.ts"
+import { base64ToBytes, parseJsonSafe } from "./platform-native.vibe"
 import { type DisplayCapture } from "./platform.vibe"
 import { BRAIN_PIXELS_PER_IMAGE_TOKEN, frameDhash, hamming, serializeSceneForPrompt } from "./scene.vibe"
 import { buildComputerUseAgentStepTrajectoryPayload } from "./security.vibe"
@@ -655,17 +655,26 @@ export function createTrajectoryMiddleware(sink: Array<Record<string, unknown>>)
             rationale: ctx.proposed.proposed.rationale.slice(0, 256),
             success: ctx.dispatchSuccess,
           }
-      sink.push(payload as unknown as Record<string, unknown>)
+      sink.push(Object.fromEntries(Object.entries(payload)))
     },
   }
 }
 
-let registeredActor: Actor = new OcrCoordinateGroundingActor()
+const actorsByScope = new WeakMap<object, Actor>()
 
-export function setActor(actor: Actor): void {
-  registeredActor = actor
+export function setActor(actor: Actor | null, scope?: object): void {
+  if (!scope) return
+  if (actor) {
+    actorsByScope.set(scope, actor)
+  } else {
+    actorsByScope.delete(scope)
+  }
 }
 
-export function getRegisteredActor(): Actor {
-  return registeredActor
+export function getRegisteredActor(scope?: object): Actor {
+  if (scope) {
+    const found = actorsByScope.get(scope)
+    if (found) return found
+  }
+  return new OcrCoordinateGroundingActor()
 }

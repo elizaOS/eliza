@@ -1,0 +1,17 @@
+// spec/telegram/index.md, "The bot token leaves only to the bot client and the poller's credential fingerprint"
+import { Telegraf } from "telegraf"
+import { declassifyToTelegramBot, type SecretTelegramBotToken } from "../gen/telegram.effect.vibe"
+
+module node {
+  import { createHash, randomUUID } from "node:crypto"
+  import { Redacted } from "effect"
+  import { declassifyToTelegramPollerFingerprint, type SecretTelegramBotToken } from "../gen/telegram.effect.vibe"
+  export function pollerIdentity(token: Redacted.Redacted<SecretTelegramBotToken>): { fingerprint: string; instanceId: string } {
+    return { fingerprint: createHash("sha256").update(declassifyToTelegramPollerFingerprint(Redacted.value(token))).digest("hex"), instanceId: randomUUID() }
+  }
+}
+export { pollerIdentity } from node
+
+export function telegramBot(token: Redacted.Redacted<SecretTelegramBotToken>, apiRoot: string | undefined): Telegraf {
+  return new Telegraf(declassifyToTelegramBot(Redacted.value(token)), apiRoot === undefined ? {} : { telegram: { apiRoot } })
+}

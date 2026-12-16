@@ -89,18 +89,38 @@ public class ElizaTasksPlugin: CAPPlugin, CAPBridgedPlugin {
         let beginDate = Date(timeIntervalSinceNow: normalizedBegin)
 
         let refreshResult = submitRefreshRequest(beginDate: beginDate)
-        if alsoProcessing {
-            _ = submitProcessingRequest(beginDate: beginDate)
+        let processingResult = alsoProcessing ? submitProcessingRequest(beginDate: beginDate) : nil
+        if refreshResult.scheduled, processingResult?.scheduled == false {
+            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.refreshIdentifier)
+            UserDefaults.standard.set(false, forKey: Self.refreshScheduledKey)
+        } else if !refreshResult.scheduled, processingResult?.scheduled == true {
+            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.processingIdentifier)
+            UserDefaults.standard.set(false, forKey: Self.processingScheduledKey)
         }
+        let allScheduled = refreshResult.scheduled && (processingResult?.scheduled ?? true)
+        let combinedReason: String?
+        if let refreshReason = refreshResult.reason, let processingReason = processingResult?.reason {
+            combinedReason = "\(refreshReason); \(processingReason)"
+        } else {
+            combinedReason = refreshResult.reason ?? processingResult?.reason
+        }
+        let reportedIdentifier = (!refreshResult.scheduled || processingResult?.scheduled != false)
+            ? Self.refreshIdentifier
+            : Self.processingIdentifier
 
-        call.resolve([
-            "scheduled": refreshResult.scheduled,
-            "identifier": Self.refreshIdentifier,
-            "earliestBeginAtMs": refreshResult.scheduled
+        var payload: [String: Any] = [
+            "scheduled": allScheduled,
+            "identifier": reportedIdentifier,
+            "earliestBeginAtMs": allScheduled
                 ? Int64(beginDate.timeIntervalSince1970 * 1000)
                 : NSNull(),
-            "reason": refreshResult.reason as Any? ?? NSNull(),
-        ])
+            "reason": combinedReason as Any? ?? NSNull(),
+        ]
+        if let processingResult = processingResult {
+            payload["processingScheduled"] = allScheduled && processingResult.scheduled
+            payload["processingReason"] = processingResult.reason as Any? ?? NSNull()
+        }
+        call.resolve(payload)
     }
 
     @objc func getStatus(_ call: CAPPluginCall) {

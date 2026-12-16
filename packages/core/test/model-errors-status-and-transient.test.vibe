@@ -1,0 +1,48 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  isModelProviderError,
+  isTransientModelError,
+  modelProviderErrorDetail,
+  readHttpStatus,
+} from "../src/utils/model-errors.vibe"
+
+describe("model-errors transient status boundaries and HTTP status fallback", () => {
+  it("does not misclassify non-transient error messages whose numeric IDs, counts, or amounts contain 502/503/504/529", () => {
+    assert.isFalse(isTransientModelError(new Error("Request id 15024 failed with 400 Bad Request")))
+    assert.isFalse(isTransientModelError(new Error("Prompt has 15040 tokens (max 8192)")))
+    assert.isFalse(isTransientModelError(new Error("Invalid parameter at line 5030")))
+    assert.isFalse(isTransientModelError(new Error("Model cost $0.0529 exceeds budget")))
+
+    assert.isTrue(isTransientModelError(new Error("HTTP 503 Service Unavailable")))
+    assert.isTrue(isTransientModelError(new Error("Upstream gateway returned 502")))
+    assert.isTrue(isTransientModelError(new Error("Provider error 529 overloaded")))
+    assert.isTrue(isTransientModelError(new Error("504 Gateway Timeout")))
+    assert.isTrue(isTransientModelError(new Error("Provider failed with HTTP503")))
+    assert.isTrue(isTransientModelError(new Error("gateway error_503")))
+    assert.isFalse(isTransientModelError(new Error("Latency 503ms exceeded budget")))
+  })
+
+  it("ignores non-positive and non-integer HTTP status values so readHttpStatus falls back to status", () => {
+    assert.strictEqual(readHttpStatus({ statusCode: 0, status: 503 }), 503)
+    assert.strictEqual(readHttpStatus({ statusCode: -1, status: "502" }), 502)
+    assert.strictEqual(readHttpStatus({ statusCode: 200.5, status: 429 }), 429)
+    assert.isTrue(isModelProviderError({ statusCode: 0, status: 503 }))
+  })
+
+  it("extracts providerMessage from a cause responseBody when the outer wrapper responseBody is non-JSON", () => {
+    const inner = Object.assign(new Error("upstream failure"), {
+      status: 429,
+      responseBody: JSON.stringify({ error: { message: "Quota exceeded for model" } }),
+    })
+    const outer = Object.assign(new Error("provider wrapper"), {
+      responseBody: "Bad Gateway",
+      cause: inner,
+    })
+
+    const detail = modelProviderErrorDetail(outer)
+    assert.strictEqual(detail?.status, 429)
+    assert.strictEqual(detail?.responseBodyExcerpt, "Bad Gateway")
+    assert.strictEqual(detail?.providerMessage, "Quota exceeded for model")
+  })
+})

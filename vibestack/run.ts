@@ -5,7 +5,10 @@ import fs from "node:fs";
 import type { Socket } from "node:net";
 import os, { availableParallelism } from "node:os";
 import path from "node:path";
+import { isPidAlive, requestMemory, programKey, tryLock, writeWhole, type Lease } from "./memory.ts";
 import type { Job, Said } from "./simulator.ts";
+
+export { isPidAlive, tryLock, writeWhole };
 
 // --- running tools -------------------------------------------------------------
 
@@ -61,81 +64,25 @@ export function relativeTo(root: string, text: string): string {
   }
   return text.replace(pattern, (at) => /[\\/]$/.test(at) ? "" : ".");
 }
-/** Write a file whole or not at all: to a file of its own beside it, then renamed into place. */
-export function writeWhole(file: string, text: string | Uint8Array) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temporary = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
-  try {
-    fs.writeFileSync(temporary, text);
-    fs.renameSync(temporary, file);
-  } finally {
-    fs.rmSync(temporary, { force: true });
-  }
-}
-
-/** Whether a process with id `pid` is still running (`EPERM` counts as alive: another user's live process). */
-export function isPidAlive(pid: number): boolean {
-  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
-/**
- * Take `file` as a lock held by this process, taking over one whose holder has ended; returns what releases it, or the
- * holder's process id when a running process holds it.
- */
-export function tryLock(file: string): (() => void) | number {
-  const holderOf = (lock: string) => { try { return parseInt(fs.readFileSync(lock, "utf8"), 10); } catch { return NaN; /* removed in the meantime */ } };
-  for (let attempt = 0; ; attempt++) {
-    const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
-    try {
-      fs.writeFileSync(tmp, `${process.pid}\n`);
-      fs.linkSync(tmp, file);
-      return () => fs.rmSync(file, { force: true });
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-    } finally {
-      fs.rmSync(tmp, { force: true });
-    }
-    const holder = holderOf(file);
-    if (isPidAlive(holder) || attempt) return holder;
-    // A rename moves the stale lock away for one process only. One that moved the lock of a process that had just
-    // taken over instead puts it back.
-    const stale = `${file}.${process.pid}.stale`;
-    try { fs.renameSync(file, stale); } catch { continue; }
-    const moved = holderOf(stale);
-    if (isPidAlive(moved)) {
-      try { fs.linkSync(stale, file); } catch { /* taken again in the meantime */ }
-      fs.rmSync(stale, { force: true });
-      return moved;
-    }
-    fs.rmSync(stale, { force: true });
-  }
-}
-
 /** Format stat fields that change whenever a file or link is written again. */
-export const formatStamp = (s: fs.BigIntStats) => `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`;
+export const formatStamp = (s: fs.BigIntStats) => `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}:${s.mode & 0o700n}`;
 
 /** Installed files as they are: a reinstall writes them again, at a new inode, size or modification or change time, which a copy or an archive cannot set back. */
 export const stamp = (files: string[]) => files.map((f) => formatStamp(fs.statSync(f, { bigint: true }))).join(" ");
 
 /** An executable from the toolchain's dependencies, wherever npm put it: beside the tools, or in the project. */
 export function findBin(cmd: string, root: string): string | undefined {
+  return localBin(cmd, path.join(import.meta.dirname, "..")) ?? localBin(cmd, root);
+}
+
+export function localBin(cmd: string, root: string): string | undefined {
   // On Windows pnpm installs a `.cmd` shim beside the extensionless shell script, and only the shim runs there.
   const name = WINDOWS ? `${cmd}.cmd` : cmd;
-  for (let dir of [path.join(import.meta.dirname, ".."), root]) {
-    for (;;) {
-      const candidate = path.join(dir, "node_modules/.bin", name);
-      if (fs.existsSync(candidate)) return candidate;
-      if (dir === path.dirname(dir)) break;
-      dir = path.dirname(dir);
-    }
+  for (let dir = root; ; dir = path.dirname(dir)) {
+    const candidate = path.join(dir, "node_modules/.bin", name);
+    if (fs.existsSync(candidate)) return candidate;
+    if (dir === path.dirname(dir)) return undefined;
   }
-  return undefined;
 }
 export function bin(cmd: string, root: string): string {
   const exe = findBin(cmd, root);
@@ -353,16 +300,33 @@ function endsWithTheCheck(child: ChildProcess, name: NodeJS.Signals) {
   for (const over of ["close", "error"] as const) child.once(over, () => ending.delete(child));
 }
 
-export function startAttached(exe: string, args: string[], cwd: string, stdio: StdioOptions = "inherit") {
-  const child = spawn(exe, args, { cwd, stdio, detached: !WINDOWS });
-  endsWithTheCheck(child, "SIGTERM");
+export function startAttached(exe: string, args: string[], cwd: string, stdio: StdioOptions = "inherit", env?: NodeJS.ProcessEnv, endSignal: "SIGTERM" | "SIGKILL" = "SIGTERM") {
+  const child = spawn(exe, args, { cwd, env, stdio, detached: !WINDOWS });
+  endsWithTheCheck(child, endSignal);
   return child;
+}
+
+export function stopAttached(child: ChildProcess): void {
+  if (!ending.has(child) || !child.pid) return;
+  const table = processes();
+  if (child.exitCode !== null || child.signalCode !== null) {
+    signal(child, "SIGKILL", table);
+    return;
+  }
+  const finish = () => {
+    clearTimeout(timer);
+    child.off("exit", finish);
+    signal(child, "SIGKILL", table);
+  };
+  const timer = setTimeout(finish, 5_000);
+  child.once("exit", finish);
+  signal(child, "SIGTERM", table);
 }
 
 /** How many programs run at once; the others wait for one to end, higher priority first. */
 type Priority = 0 | 1 | 2;
-export interface SlotOptions { global?: boolean; slots?: number }
-interface SlotWaiter { global: boolean; want: number; grant: (owned: { count: number; slots: number[] }) => void }
+export interface SlotOptions { global?: boolean; slots?: number; memoryKey?: string }
+interface SlotWaiter { global: boolean; want: number; ready: () => boolean; grant: (owned: { count: number; slots: number[] }) => void }
 const SLOTS = availableParallelism();
 const LEAF_TOOLS = new Set(["dafny", "quint", "lsc", "vibelang", "tsc", "bombadil"]);
 let busy = 0;
@@ -376,14 +340,17 @@ const globalSlots = (() => {
   let disabled = false;
   let watcher: fs.FSWatcher | undefined;
   let watchedDir: string | undefined;
+  let watcherGraceTimer: NodeJS.Timeout | undefined;
   let pollTimer: NodeJS.Timeout | undefined;
   let wakeQueued = false;
+  let wakeTimer: NodeJS.Timeout | undefined;
   let waiterFile: string | undefined;
   let foreignWaiters = false;
   let foreignWaitersDirty = true;
   let lastForeignScan = 0;
   let activeFile: string | undefined;
   let activeRefs = 0;
+  const PERMANENT_ERRNOS = new Set(["EACCES", "EPERM", "EROFS", "ENOSPC", "ENOTDIR"]);
   const readLockPid = (file: string): { pid: number; fresh: boolean } | undefined => {
     try {
       const stat = fs.statSync(file);
@@ -402,7 +369,7 @@ const globalSlots = (() => {
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code;
       if (code === "EEXIST" || code === "ENOENT") return code;
-      disabled = true;
+      if (!code || PERMANENT_ERRNOS.has(code)) disabled = true;
       return false;
     }
   };
@@ -410,7 +377,11 @@ const globalSlots = (() => {
     let opened = openExclusive(file);
     if (opened === true) return true;
     if (opened === "ENOENT") {
-      try { fs.mkdirSync(path.dirname(file), { recursive: true }); } catch { disabled = true; return false; }
+      try { fs.mkdirSync(path.dirname(file), { recursive: true }); } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code;
+        if (!code || PERMANENT_ERRNOS.has(code)) disabled = true;
+        return false;
+      }
       opened = openExclusive(file);
       if (opened === true) return true;
     }
@@ -433,19 +404,40 @@ const globalSlots = (() => {
     fs.rmSync(stale, { force: true });
     return openExclusive(file) === true;
   };
+  const cancelWatchGrace = () => {
+    if (watcherGraceTimer) { clearTimeout(watcherGraceTimer); watcherGraceTimer = undefined; }
+  };
   const stopWatch = () => {
+    cancelWatchGrace();
     if (watcher) { watcher.close(); watcher = undefined; watchedDir = undefined; }
     if (pollTimer) { clearTimeout(pollTimer); pollTimer = undefined; }
+    if (wakeTimer) { clearTimeout(wakeTimer); wakeTimer = undefined; wakeQueued = false; }
+  };
+  const scheduleStopWatch = () => {
+    if (!watcher || watcherGraceTimer) return;
+    watcherGraceTimer = setTimeout(() => {
+      watcherGraceTimer = undefined;
+      if (!held.size && !waiterFile) stopWatch();
+    }, 2000);
+    watcherGraceTimer.unref();
   };
   const scheduleWake = () => {
     if (wakeQueued) return;
     wakeQueued = true;
-    setImmediate(() => {
+    const run = () => {
       wakeQueued = false;
+      wakeTimer = undefined;
       pumpWaiters();
-    });
+    };
+    if (foreignWaiters) {
+      wakeTimer = setTimeout(run, Math.floor(Math.random() * 12));
+      wakeTimer.unref();
+    } else {
+      setImmediate(run);
+    }
   };
   const ensureWatch = (dir: string) => {
+    cancelWatchGrace();
     if (watcher && watchedDir === dir) return;
     stopWatch();
     try {
@@ -474,8 +466,8 @@ const globalSlots = (() => {
   const hasForeignWaiter = (): boolean => {
     if (disabled) return false;
     const dir = dirOf();
-    if (watcher && watchedDir === dir && !foreignWaitersDirty) return foreignWaiters;
     const now = Date.now();
+    if (watcher && watchedDir === dir && !foreignWaitersDirty && (!foreignWaiters || now - lastForeignScan < 1000)) return foreignWaiters;
     if (!watcher && !foreignWaitersDirty && now - lastForeignScan < 250) return foreignWaiters;
     let found = false;
     try {
@@ -519,7 +511,7 @@ const globalSlots = (() => {
       held.delete(id);
       if (file) try { fs.rmSync(file, { force: true }); } catch { /* ignore */ }
     }
-    if (!held.size && !waiterFile) stopWatch();
+    if (!held.size && !waiterFile) scheduleStopWatch();
   };
   const updateWaiting = (isWaiting: boolean) => {
     if (disabled) return;
@@ -531,8 +523,9 @@ const globalSlots = (() => {
           fs.mkdirSync(dir, { recursive: true });
           fs.writeFileSync(file, `${process.pid}\n`);
           waiterFile = file;
-        } catch {
-          disabled = true;
+        } catch (e) {
+          const code = (e as NodeJS.ErrnoException).code;
+          if (!code || PERMANENT_ERRNOS.has(code)) disabled = true;
           scheduleWake();
           return;
         }
@@ -545,7 +538,7 @@ const globalSlots = (() => {
         waiterFile = undefined;
       }
       if (pollTimer) { clearTimeout(pollTimer); pollTimer = undefined; }
-      if (!held.size) stopWatch();
+      if (!held.size) scheduleStopWatch();
     }
   };
   const registerActive = () => {
@@ -611,7 +604,7 @@ export const registerActivePeer = () => globalSlots.registerActive();
 export const activePeerCount = () => globalSlots.activeCount();
 
 function hasGlobalWaiter(): boolean {
-  for (const queue of waiting) for (const w of queue) if (w.global) return true;
+  for (const queue of waiting) for (const w of queue) if (w.global && w.ready()) return true;
   return false;
 }
 
@@ -619,13 +612,15 @@ function totalWaiting(): number {
   return waiting[0].size + waiting[1].size + waiting[2].size;
 }
 
-function waitForSlot(signal: AbortSignal | undefined, priority: Priority, global: boolean, want: number): Promise<{ count: number; slots: number[] } | undefined> {
+function waitForSlot(signal: AbortSignal | undefined, priority: Priority, global: boolean, want: number, ready: () => boolean, claim: () => void): Promise<{ count: number; slots: number[] } | undefined> {
   const queue = waiting[priority];
   return new Promise((settle) => {
     const waiter: SlotWaiter = {
       global,
       want,
+      ready,
       grant: (owned) => {
+        claim();
         subscription?.[Symbol.dispose]();
         settle(owned);
       },
@@ -637,7 +632,7 @@ function waitForSlot(signal: AbortSignal | undefined, priority: Priority, global
       }
     });
     queue.add(waiter);
-    if (global) globalSlots.updateWaiting(true);
+    if (global) globalSlots.updateWaiting(hasGlobalWaiter());
   });
 }
 
@@ -647,6 +642,7 @@ function pumpWaiters() {
   outer: while (busy < limit) {
     for (const queue of waiting) {
       for (const next of queue) {
+        if (!next.ready()) continue;
         if (next.global) {
           if (globalFull) continue;
           const first = globalSlots.tryAcquireOne();
@@ -655,14 +651,15 @@ function pumpWaiters() {
           busy++;
           const slots = first >= 0 ? [first] : [];
           let count = 1;
-          if (next.want > 1 && totalWaiting() === 0 && !globalSlots.hasForeignWaiter()) {
-            while (count < next.want && busy < limit) {
-              const extra = globalSlots.tryAcquireOne();
-              if (extra === undefined) break;
-              busy++;
-              count++;
-              if (extra >= 0) slots.push(extra);
-            }
+          const maxGrant = next.want > 1 && !globalSlots.hasForeignWaiter()
+            ? Math.min(next.want, 1 + Math.max(0, limit - busy - totalWaiting()))
+            : 1;
+          while (count < maxGrant && busy < limit) {
+            const extra = globalSlots.tryAcquireOne();
+            if (extra === undefined) break;
+            busy++;
+            count++;
+            if (extra >= 0) slots.push(extra);
           }
           next.grant({ count, slots });
           continue outer;
@@ -679,14 +676,15 @@ function pumpWaiters() {
 }
 
 function releaseSlot(count: number, ownedSlots: number[]) {
+  const limit = Math.max(1, SLOTS);
   if (ownedSlots.length > 0 && globalSlots.hasForeignWaiter()) {
     globalSlots.releaseSlots(ownedSlots);
     busy -= count;
     // Grant any local non-global waiters immediately; let global waiters compete fairly on next tick.
-    const limit = Math.max(1, SLOTS);
     outer: while (busy < limit) {
       for (const queue of waiting) {
         for (const next of queue) {
+          if (!next.ready()) continue;
           if (next.global) continue;
           queue.delete(next);
           busy++;
@@ -705,21 +703,47 @@ function releaseSlot(count: number, ownedSlots: number[]) {
   outer: while (remaining > 0) {
     for (const queue of waiting) {
       for (const next of queue) {
+        if (!next.ready()) continue;
         if (next.global) {
           if (ownedSlots.length > 0) {
             queue.delete(next);
-            const take = totalWaiting() === 0 ? Math.min(next.want, ownedSlots.length, remaining) : 1;
+            const otherWaiters = totalWaiting();
+            const budget = next.want > 1 && !globalSlots.hasForeignWaiter()
+              ? Math.max(1, Math.min(next.want, limit - (busy - remaining) - otherWaiters))
+              : 1;
+            const take = Math.min(budget, ownedSlots.length, remaining);
             const handed = ownedSlots.splice(0, take);
             remaining -= take;
-            next.grant({ count: take, slots: handed });
+            let granted = take;
+            while (granted < budget && !globalFull && busy < limit) {
+              const extra = globalSlots.tryAcquireOne();
+              if (extra === undefined) { globalFull = true; break; }
+              busy++;
+              granted++;
+              if (extra >= 0) handed.push(extra);
+            }
+            next.grant({ count: granted, slots: handed });
             continue outer;
           }
           if (globalFull) continue;
           const first = globalSlots.tryAcquireOne();
           if (first === undefined) { globalFull = true; continue; }
           queue.delete(next);
+          const budget = next.want > 1 && !globalSlots.hasForeignWaiter()
+            ? Math.max(1, Math.min(next.want, limit - (busy - remaining) - totalWaiting()))
+            : 1;
           remaining--;
-          next.grant({ count: 1, slots: first >= 0 ? [first] : [] });
+          const slots = first >= 0 ? [first] : [];
+          let granted = 1;
+          while (granted < budget && busy - remaining < limit) {
+            const extra = globalSlots.tryAcquireOne();
+            if (extra === undefined) { globalFull = true; break; }
+            if (remaining > 0) remaining--;
+            else busy++;
+            granted++;
+            if (extra >= 0) slots.push(extra);
+          }
+          next.grant({ count: granted, slots });
           continue outer;
         }
         if (ownedSlots.length > 0) globalSlots.releaseSlots([ownedSlots.pop()!]);
@@ -733,22 +757,25 @@ function releaseSlot(count: number, ownedSlots: number[]) {
   }
   if (ownedSlots.length > 0) globalSlots.releaseSlots(ownedSlots);
   busy -= remaining;
-  globalSlots.updateWaiting(hasGlobalWaiter());
+  if (busy < limit && totalWaiting() > 0) pumpWaiters();
+  else globalSlots.updateWaiting(hasGlobalWaiter());
 }
 
 /** What a program said: its exit status, all it wrote, and why it was stopped, if it was. */
 export interface Outcome { status: number; stdout: string; stderr: string; stopped?: string }
 
 /** Do `work` once fewer than SLOTS programs are running, unless `cancellation` comes first. */
-async function inSlot(cancellation: AbortSignal | undefined, priority: Priority, work: (granted: number) => Promise<Outcome>, options?: SlotOptions): Promise<Outcome> {
+async function inSlot(cancellation: AbortSignal | undefined, priority: Priority, work: (granted: number) => Promise<Outcome | undefined>, options: SlotOptions, heavy: string | undefined, park: () => void): Promise<Outcome | undefined> {
   const canceled = { status: -1, stdout: "", stderr: "", stopped: "proof work was canceled after simulation failed" };
   if (cancellation?.aborted) return canceled;
   const limit = Math.max(1, SLOTS);
   const want = Math.max(1, Math.min(limit, options?.slots ?? 1));
   const wantGlobal = options?.global ?? false;
+  const ready = () => heavy === undefined || (heavyJobs.get(heavy) ?? 0) < maxHeavy;
+  const claim = () => { if (heavy !== undefined) heavyJobs.set(heavy, (heavyJobs.get(heavy) ?? 0) + 1); };
   let count = 0;
   let slots: number[] = [];
-  if (busy < limit) {
+  if (busy < limit && ready()) {
     if (!wantGlobal) {
       count = 1;
       busy++;
@@ -758,20 +785,23 @@ async function inSlot(cancellation: AbortSignal | undefined, priority: Priority,
         count = 1;
         busy++;
         if (first >= 0) slots.push(first);
-        if (want > 1 && totalWaiting() === 0 && !globalSlots.hasForeignWaiter()) {
-          while (count < want && busy < limit) {
-            const extra = globalSlots.tryAcquireOne();
-            if (extra === undefined) break;
-            count++;
-            busy++;
-            if (extra >= 0) slots.push(extra);
-          }
+        const maxGrant = want > 1 && !globalSlots.hasForeignWaiter()
+          ? Math.min(want, 1 + Math.max(0, limit - busy - totalWaiting()))
+          : 1;
+        while (count < maxGrant && busy < limit) {
+          const extra = globalSlots.tryAcquireOne();
+          if (extra === undefined) break;
+          count++;
+          busy++;
+          if (extra >= 0) slots.push(extra);
         }
       }
     }
   }
-  if (count === 0) {
-    const acquired = await waitForSlot(cancellation, priority, wantGlobal, want);
+  if (count > 0) claim();
+  else {
+    park();
+    const acquired = await waitForSlot(cancellation, priority, wantGlobal, want, ready, claim);
     if (!acquired) return canceled;
     count = acquired.count;
     slots = acquired.slots;
@@ -779,6 +809,11 @@ async function inSlot(cancellation: AbortSignal | undefined, priority: Priority,
   try {
     return cancellation?.aborted ? canceled : await work(count);
   } finally {
+    if (heavy !== undefined) {
+      const active = heavyJobs.get(heavy)! - 1;
+      if (active === 0) heavyJobs.delete(heavy);
+      else heavyJobs.set(heavy, active);
+    }
     releaseSlot(count, slots);
   }
 }
@@ -858,19 +893,29 @@ function supervise(child: ChildProcess, name: string, cancellation: AbortSignal 
   return { take, close, outcome };
 }
 
+export function quoteCmdArg(a: string): string {
+  if (/[\r\n\0]/.test(a)) throw new Error("command argument contains a control character that cannot be passed through cmd.exe");
+  if (a === "") return '""';
+  if (!/[\s"&|<>^%()!,;=]/.test(a)) return a;
+  const escaped = a.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1");
+  return `"${escaped.replace(/%/g, '"^%"')}"`;
+}
+
 /**
  * Run a program to the end, once fewer than SLOTS are running, and return what it wrote. One that cannot be started
  * is an error; one that writes too much, runs too long or is killed by a signal is stopped, and `stopped` says so.
  */
-export function exec(exe: string, args: string[] | ((slots: number) => string[]), cwd: string, env?: NodeJS.ProcessEnv, input?: string, cancellation?: AbortSignal, priority: Priority = 1, slotOptions?: SlotOptions): Promise<Outcome> {
+export function exec(exe: string, args: string[] | ((slots: number) => string[]), cwd: string, env?: NodeJS.ProcessEnv, input?: string | Uint8Array, cancellation?: AbortSignal, priority: Priority = 1, slotOptions?: SlotOptions): Promise<Outcome> {
   const leaf = LEAF_TOOLS.has(path.basename(exe).replace(/\.(?:cmd|exe)$/i, "").toLowerCase());
   const options: SlotOptions = { global: slotOptions?.global ?? leaf, slots: slotOptions?.slots };
-  return inSlot(cancellation, priority, (granted) => new Promise((resolve, reject) => {
+  const memKey = slotOptions?.memoryKey ?? memoryKey(exe, args);
+  return withProgramCapacity(memKey, cancellation, priority, options, undefined, (held, granted) => new Promise((resolve, reject) => {
     const resolvedArgs = typeof args === "function" ? args(granted) : args;
     // On Windows anything but an .exe (an npm .cmd shim, or a name on the PATH) needs a shell, which reads each argument quoted for cmd.exe.
     const shell = WINDOWS && !/\.exe$/i.test(exe);
-    const quote = (a: string) => (shell && (a === "" || /[\s"&|<>^%()!,;=]/.test(a)) ? `"${a.replace(/"/g, '""')}"` : a);
+    const quote = (a: string) => (shell ? quoteCmdArg(a) : a);
     const child = spawn(quote(exe), resolvedArgs.map(quote), { cwd, env, shell, detached: !WINDOWS });
+    held.track(child.pid);
     endsWithTheCheck(child, "SIGTERM");
     const run = supervise(child, path.basename(exe).replace(/\.cmd$/, ""), cancellation, () => {
       child.stdout.destroy();
@@ -885,8 +930,30 @@ export function exec(exe: string, args: string[] | ((slots: number) => string[])
     child.once("close", (code, by) => resolve(run.outcome(code ?? -1, by)));
     // A tool may exit before reading its input; its exit status still reports the failure.
     if (input !== undefined) { child.stdin.on("error", () => {}); child.stdin.end(input); }
-  }), options);
+  }));
 }
+
+async function withProgramCapacity(key: string, cancellation: AbortSignal | undefined, priority: Priority, slots: SlotOptions, heavy: string | undefined, start: (held: Lease, count: number) => Promise<Outcome>): Promise<Outcome> {
+  const memory = requestMemory(key);
+  try {
+    for (;;) {
+      const outcome = await inSlot(cancellation, priority, async (count) => {
+        const held = memory.tryAcquire();
+        if (!held) return undefined;
+        try { return await start(held, count); } finally { held.release(); }
+      }, slots, heavy, memory.park);
+      if (outcome) return outcome;
+      await memory.retry(cancellation);
+    }
+  } finally { memory.park(); }
+}
+
+/** What a program's memory is learned under: the project it runs for, the program and what it was asked to do. */
+const memoryKey = (exe: string, args: string[] | ((slots: number) => string[])) => {
+  const tool = path.basename(exe).replace(/\.(?:cmd|exe)$/i, "");
+  const sub = typeof args === "function" ? "" : args.find((arg) => !arg.startsWith("-")) ?? "";
+  return programKey(tool, sub ? path.basename(sub) : "");
+};
 
 /**
  * A Node process that runs one job after another (simulator.ts), for the program it was started for, as that program was
@@ -954,7 +1021,7 @@ process.on("beforeExit", () => {
 
 function startWorker(owner: object, key: string, script: string, flags: string[], env: NodeJS.ProcessEnv | undefined, heavy: boolean): Worker {
   if (workers.size >= SLOTS) {
-    const idle = [...workers].find((w) => !w.job);
+    const idle = [...workers].filter((w) => !w.job).sort((a, b) => (Number(a.heavy) - Number(b.heavy)) || (a.idleSince - b.idleSince))[0];
     if (idle) retire(idle);
   }
   const child = spawn(process.execPath, [...flags, script], { cwd: path.dirname(script), env, stdio: ["ignore", "pipe", "pipe", "ipc"], detached: !WINDOWS });
@@ -965,10 +1032,16 @@ function startWorker(owner: object, key: string, script: string, flags: string[]
   child.on("message", (said: Said) => {
     if ("ready" in said) {
       worker.ready = true;
-      if (worker.queued) child.send(worker.queued);
+      const queued = worker.queued;
       worker.queued = undefined;
+      if (queued) {
+        try { child.send(queued); } catch (error) { worker.job?.fail(error as Error); }
+      }
     } else if ("stream" in said) worker.job?.take(said.stream, said.chunk);
-    else worker.job?.end(said.status);
+    else {
+      if (said.retire) retire(worker);
+      worker.job?.end(said.status);
+    }
   });
   child.on("error", (error) => {
     if (child.pid !== undefined) return;
@@ -982,24 +1055,36 @@ function startWorker(owner: object, key: string, script: string, flags: string[]
   return worker;
 }
 
+const maxHeavy = Math.min(SLOTS, Math.max(2, Math.min(4, Math.ceil(SLOTS / 2))));
+const heavyJobs = new Map<string, number>();
+
 /**
  * Run `job` on a worker started from `script` for `owner`, once fewer than SLOTS programs are running, and return what it
  * wrote, as `exec` does for a program it starts. A worker that is stopped, or that ends during a job, is replaced by a
  * new one for the next job.
  */
-export function serve(owner: object, script: string, flags: string[], env: NodeJS.ProcessEnv | undefined, job: Job, cancellation?: AbortSignal, priority: Priority = 1, scriptStamp?: string): Promise<Outcome> {
-  return inSlot(cancellation, priority, () => new Promise((resolve, reject) => {
-    const key = `${JSON.stringify([process.execPath, script, scriptStamp ?? stamp([script]), flags])}\0${envKeyFor(env)}`;
-    const wantsHeavy = job.args[0] !== "run";
+export async function serve(owner: object, script: string, flags: string[], env: NodeJS.ProcessEnv | undefined, job: Job, cancellation?: AbortSignal, priority: Priority = 1, scriptStamp?: string, memKey?: string): Promise<Outcome> {
+  const key = `${JSON.stringify([process.execPath, script, scriptStamp ?? stamp([script]), flags])}\0${envKeyFor(env)}`;
+  const wantsHeavy = job.args[0] !== "run";
+  const workerMemKey = memKey ?? programKey(path.basename(script, path.extname(script)), job.args[0] ?? "");
+  return withProgramCapacity(workerMemKey, cancellation, priority, { global: true, slots: 1 }, wantsHeavy ? key : undefined, (held) => new Promise<Outcome>((resolve, reject) => {
     let matched: Worker | undefined;
     for (const w of workers) {
       if (w.job || !w.child.connected || w.owner !== owner || w.key !== key) continue;
-      if (w.heavy === wantsHeavy) { matched = w; break; }
-      matched ??= w;
+      if (w.heavy === wantsHeavy) {
+        if (!matched || matched.heavy !== wantsHeavy || w.idleSince > matched.idleSince) matched = w;
+      } else if (!matched || (matched.heavy !== wantsHeavy && w.idleSince > matched.idleSince)) {
+        matched = w;
+      }
     }
     const worker = matched ?? startWorker(owner, key, script, flags, env, wantsHeavy);
     if (wantsHeavy) worker.heavy = true;
-    const run = supervise(worker.child, path.basename(script, path.extname(script)), cancellation, () => workers.delete(worker), true);
+    held.track(worker.child.pid);
+    const run = supervise(worker.child, path.basename(script, path.extname(script)), cancellation, () => {
+      workers.delete(worker);
+      worker.child.stdout?.destroy();
+      worker.child.stderr?.destroy();
+    }, true);
     const settle = () => {
       worker.job = undefined;
       worker.idleSince = performance.now();
@@ -1012,9 +1097,12 @@ export function serve(owner: object, script: string, flags: string[], env: NodeJ
       fail: (error) => { settle(); run.close(); reject(error); },
     };
     hold(worker, true);
-    if (worker.ready) worker.child.send(job);
-    else worker.queued = job;
-  }), { global: true, slots: 1 });
+    if (worker.ready) {
+      try { worker.child.send(job); } catch (error) { worker.job?.fail(error as Error); }
+    } else {
+      worker.queued = job;
+    }
+  }));
 }
 
 /** A shell command in a process group of its own, so that stopping it stops what it started too; `stop` waits until it has closed. */
@@ -1031,8 +1119,23 @@ export function startGroup(command: string, cwd: string, env?: NodeJS.ProcessEnv
   return { child, closed, stop };
 }
 
+export async function runDriver(
+  root: string, name: string, command: string, cwd: string,
+  check: (child: ReturnType<typeof startGroup>["child"]) => Promise<string | undefined>,
+): Promise<string | undefined> {
+  const outcome = await withProgramCapacity(programKey("driver", name, root), undefined, 1, { global: false }, "external-driver", async (held) => {
+    const { child, stop } = startGroup(command, cwd);
+    try {
+      held.track(child.pid);
+      const problem = await check(child);
+      return { status: problem === undefined ? 0 : 1, stdout: "", stderr: problem ?? "" };
+    } finally { await stop(); }
+  });
+  return outcome.status === 0 ? undefined : outcome.stderr;
+}
+
 /** What the proof stage needs installed. */
-export const NEEDS_DAFNY = "the proof stage needs Dafny 4.11 on PATH or installed via `vibestack doctor --install-dafny`: https://github.com/dafny-lang/dafny/releases";
+export const NEEDS_DAFNY = "the proof stage needs Dafny 4.11 on PATH or installed via `pnpm exec vibestack doctor --install-dafny`: https://github.com/dafny-lang/dafny/releases";
 
 /** Run a tool from the toolchain, or Dafny, and return whether it succeeded and all it wrote. */
 export async function run(cmd: string, args: string[], cwd: string, input?: string): Promise<{ ok: boolean; out: string; status: number; stderr: string }> {
@@ -1041,4 +1144,69 @@ export async function run(cmd: string, args: string[], cwd: string, input?: stri
     throw new Error(`${cmd} could not be run (${exe}): ${e.message}${cmd === "dafny" ? `; ${NEEDS_DAFNY}` : "; run pnpm install"}`);
   });
   return { ok: r.status === 0 && !r.stopped, out: `${r.stdout}${r.stderr}${r.stopped ? `\n${r.stopped}\n` : ""}`, status: r.status, stderr: r.stderr };
+}
+
+export interface ParsedCommand {
+  readonly command: string;
+  readonly args: string[];
+  readonly env: Record<string, string>;
+}
+
+const LEADING_ENV_ASSIGN_RE = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s;
+
+/** Split a configured command string into `{ command, args, env }`, extracting leading `KEY=VALUE` assignments without invoking a shell. */
+export function parseCommandString(command: string): ParsedCommand | undefined {
+  const tokens: Array<{ readonly value: string; readonly quotedBeforeEq: boolean }> = [];
+  let current = "";
+  let quote: "'" | '"' | null = null;
+  let inToken = false;
+  let sawEq = false;
+  let quotedBeforeEq = false;
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i]!;
+    if (quote) {
+      if (ch === "\\" && quote === '"' && i + 1 < command.length) {
+        current += command[++i];
+      } else if (ch === quote) {
+        quote = null;
+      } else {
+        current += ch;
+      }
+    } else if (ch === "'" || ch === '"') {
+      if (!sawEq) quotedBeforeEq = true;
+      quote = ch;
+      inToken = true;
+    } else if (/\s/.test(ch)) {
+      if (inToken) {
+        tokens.push({ value: current, quotedBeforeEq });
+        current = "";
+        inToken = false;
+        sawEq = false;
+        quotedBeforeEq = false;
+      }
+    } else {
+      if (ch === "=") sawEq = true;
+      current += ch;
+      inToken = true;
+    }
+  }
+  if (inToken) tokens.push({ value: current, quotedBeforeEq });
+  if (tokens.length === 0) return undefined;
+
+  const env: Record<string, string> = {};
+  let idx = 0;
+  while (idx < tokens.length) {
+    const tok = tokens[idx]!;
+    if (tok.quotedBeforeEq) break;
+    const match = LEADING_ENV_ASSIGN_RE.exec(tok.value);
+    if (!match) break;
+    env[match[1]!] = match[2]!;
+    idx += 1;
+  }
+  if (idx >= tokens.length) return undefined;
+  return {
+    command: tokens[idx]!.value,
+    args: tokens.slice(idx + 1).map((t) => t.value),
+    env,
+  };
 }

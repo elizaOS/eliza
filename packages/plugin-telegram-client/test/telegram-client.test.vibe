@@ -1,0 +1,353 @@
+// spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/agent.md, "Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing"; spec/telegram/notices.md, "The chat the owner opens on the device, or reads, has its notice withdrawn, and a report of the open chat holds for five minutes"
+import { assert, it } from "@effect/vitest"
+import {
+  chatListScreen, conversationScreen, failureOf, isHttpsUrl, parseTelegramUrl, readAccountEvent,
+  telegramAccountClient, telegramAccountEvent, telegramAccountFeed, telegramAccountRoot,
+  TelegramAccountInvalid, TelegramAccountRefused, TelegramAccountUnreachable,
+  telegramChatDeepLink, telegramProposalDeepLink,
+  type ChatPage, type MessagePage, type Status, type TelegramAccountReply, type TelegramChat, type TelegramMessage,
+} from "../src/index.vibe"
+
+const sampleAuth: Status["auth"] = {
+  stage: "Authenticated",
+  work: "Idle",
+  ticket: 3,
+  account: 1001,
+  credentialRev: 1,
+  floodUntil: 0,
+  resendAt: 0,
+  qrExpiresAt: 0,
+  clock: 100,
+  trouble: "Fine",
+}
+
+const sampleStatus: Status = {
+  configured: true,
+  auth: sampleAuth,
+  now: 100,
+  user: { id: 1001, firstName: "Ana", lastName: "Silva", username: "anasilva" },
+}
+
+const chatBo: TelegramChat = {
+  chat: "user:2001",
+  title: "Bo Chen",
+  kind: "DirectMessage",
+  username: "bochen",
+  unread: 2,
+  mentions: 0,
+  pinned: true,
+  archived: false,
+  muteUntil: 0,
+  canPost: true,
+  readInboxMaxId: 10,
+}
+
+const chatFamily: TelegramChat = {
+  chat: "chat:3001",
+  title: "Family",
+  kind: "GroupChat",
+  unread: 1,
+  mentions: 1,
+  pinned: false,
+  archived: false,
+  muteUntil: 0,
+  canPost: true,
+  readInboxMaxId: 20,
+}
+
+const msgOne: TelegramMessage = {
+  id: 102,
+  chat: "user:2001",
+  from: "user:2001",
+  fromName: "Bo Chen",
+  date: 1730001060,
+  text: "See you at noon",
+  out: false,
+  mentioned: false,
+  reactions: [],
+}
+
+const msgOlder: TelegramMessage = {
+  id: 101,
+  chat: "user:2001",
+  from: "user:1001",
+  fromName: "Ana Silva",
+  date: 1730001000,
+  text: "Lunch today?",
+  out: true,
+  mentioned: false,
+  reactions: [],
+}
+
+it.effect(`telegramAccountClient encodes routes, decodes replies, maps failures, parses SSE frames, and formats deep links (spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/agent.md, "Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing")`, () => effect {
+  const calls: Array<{ readonly method: "GET" | "POST"; readonly path: string; readonly body?: unknown }> = []
+  let nextReply: (() => TelegramAccountReply!TelegramAccountUnreachable) | undefined
+
+  const client = telegramAccountClient({
+    effect request(method, path, body) {
+      calls.push({ method, path, ...(body === undefined ? {} : { body }) })
+      if (nextReply !== undefined) {
+        const handler = nextReply
+        nextReply = undefined
+        return try handler()
+      }
+      if (path.endsWith("/status") || path.includes("/sign-in/") || path.endsWith("/sign-out")) {
+        return { status: 200, body: sampleStatus }
+      }
+      if (path.includes("/proposals/approve")) {
+        return { status: 200, body: { id: 7, told: "Delivered" } }
+      }
+      if (path.includes("/proposals/decline")) {
+        return { status: 200, body: { id: 7, told: "NotDelivered" } }
+      }
+      if (path.endsWith("/proposals")) {
+        return { status: 200, body: { pending: { id: 7, chat: "user:2001", title: "Bo Chen", text: "On my way", revision: 1 } } }
+      }
+      if (path.endsWith("/front")) {
+        return { status: 200, body: { chat: "user:2001" } }
+      }
+      if (path.includes("/chats")) {
+        const page: ChatPage = { chats: [chatBo], folders: [{ id: 2, title: "Work" }], cursor: "c1", found: 1, unread: 2, mentions: 0, now: 100 }
+        return { status: 200, body: page }
+      }
+      if (path.includes("/history")) {
+        const page: MessagePage = { messages: [msgOne], cursor: "h1", unread: 1, readUpTo: 10 }
+        return { status: 200, body: page }
+      }
+      return { status: 200, body: {} }
+    },
+  })
+
+  const status = try client.status()
+  try client.sendPhone("+15550100")
+  try client.resendCode()
+  try client.verifyCode("11111")
+  try client.checkPassword("cloud-pass")
+  try client.qr()
+  try client.backToPhone()
+  try client.signOut()
+  const chats = try client.chats({ filter: "folder", folderId: 2, query: "bo", cursor: "c0", limit: 10 })
+  const history = try client.history("user:2001", "h0", 20)
+  try client.front("user:2001")
+  const proposals = try client.proposals()
+  const approved = try client.approve(7, 1)
+  const declined = try client.decline(7)
+
+  try Effect.try(() => {
+    assert.strictEqual(status.user?.id, 1001)
+    assert.strictEqual(chats.chats.length, 1)
+    assert.strictEqual(history.messages[0]?.id, 102)
+    assert.strictEqual(proposals.pending?.id, 7)
+    assert.deepStrictEqual([approved.told, declined.told], ["Delivered", "NotDelivered"])
+    assert.include(calls.map((c) => `${c.method} ${c.path}`), `GET ${telegramAccountRoot}/chats?filter=folder&folder=2&query=bo&cursor=c0&limit=10`)
+    assert.include(calls.map((c) => `${c.method} ${c.path}`), `GET ${telegramAccountRoot}/history?chat=user%3A2001&cursor=h0&limit=20`)
+    assert.strictEqual(telegramAccountFeed, "module")
+    assert.strictEqual(telegramChatDeepLink("user:2001"), "/telegram/chats/user:2001")
+    assert.strictEqual(telegramProposalDeepLink(7), "/telegram/proposals/7")
+    assert.isTrue(isHttpsUrl("https://mini.example.test/app"))
+    assert.isFalse(isHttpsUrl("http://mini.example.test/app"))
+    assert.isDefined(parseTelegramUrl("https://mini.example.test/app"))
+    assert.isUndefined(parseTelegramUrl("not a url"))
+  })
+
+  nextReply = () => Effect.succeed({ status: 409, body: { error: { code: "TELEGRAM_SIGNED_OUT", message: "Signed out" } } })
+  const refused = try Effect.flip(client.status())
+  nextReply = () => Effect.succeed({ status: 500, body: "oops" })
+  const fallbackRefused = try Effect.flip(client.status())
+  nextReply = () => Effect.succeed({ status: 200, body: { malformed: true } })
+  const invalid = try Effect.flip(client.status())
+  nextReply = () => Effect.fail(new TelegramAccountUnreachable({ reason: "offline" }))
+  const unreachable = try Effect.flip(client.status())
+
+  try Effect.try(() => {
+    assert.instanceOf(refused, TelegramAccountRefused)
+    assert.strictEqual(failureOf(refused), "Revoked")
+    assert.instanceOf(fallbackRefused, TelegramAccountRefused)
+    assert.strictEqual(failureOf(fallbackRefused), "Unreachable")
+    assert.instanceOf(invalid, TelegramAccountInvalid)
+    assert.strictEqual(failureOf(invalid), "Unreachable")
+    assert.instanceOf(unreachable, TelegramAccountUnreachable)
+    assert.strictEqual(failureOf(unreachable), "Offline")
+  })
+
+  const statusFrame = readAccountEvent({ stream: telegramAccountEvent, payload: { kind: "status", status: sampleStatus } })
+  const messageFrame = readAccountEvent({ stream: telegramAccountEvent, payload: { kind: "messages", chat: "user:2001" } })
+  const chatsFrame = readAccountEvent({ stream: telegramAccountEvent, payload: { kind: "chats" } })
+  const proposalFrame = readAccountEvent({ stream: telegramAccountEvent, payload: { kind: "proposal", decided: { id: 7, told: "Delivered" } } })
+  const wrongStream = readAccountEvent({ stream: "other:event", payload: { kind: "chats" } })
+  const badPeer = readAccountEvent({ stream: telegramAccountEvent, payload: { kind: "messages", chat: "invalid" } })
+
+  try Effect.try(() => {
+    assert.strictEqual(statusFrame?.kind, "status")
+    assert.strictEqual(messageFrame?.kind, "messages")
+    assert.strictEqual(chatsFrame?.kind, "chats")
+    assert.strictEqual(proposalFrame?.kind, "proposal")
+    assert.isUndefined(wrongStream)
+    assert.isUndefined(badPeer)
+  })
+})
+
+it.effect(`chatListScreen enforces single-use cursors, mute confirmation, stale offline counts, and sign-out wipe (spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/chats.md, "Each cursor is spent by the page it loads and never asked again"; spec/telegram/chats.md, "Muting or unmuting a chat is one attempt at a time, and the switch follows only Telegram's confirmed answer")`, () => effect {
+  let chatsMode: "ok" | "offline" | "revoked" = "ok"
+  let muteMode: "delivered" | "unknown" = "delivered"
+
+  const client = telegramAccountClient({
+    effect request(_method, path, body) {
+      if (path.includes("/chats")) {
+        if (chatsMode === "offline") throw new TelegramAccountUnreachable({ reason: "down" })
+        if (chatsMode === "revoked") {
+          return { status: 409, body: { error: { code: "TELEGRAM_SIGNED_OUT", message: "revoked" } } }
+        }
+        if (path.includes("cursor=p1")) {
+          const second: ChatPage = { chats: [chatFamily], folders: [{ id: 2, title: "Work" }], cursor: "p1", found: 1, unread: 3, mentions: 1, now: 200 }
+          return { status: 200, body: second }
+        }
+        const first: ChatPage = { chats: [chatBo], folders: [{ id: 2, title: "Work" }], cursor: "p1", found: 1, unread: 3, mentions: 1, now: 100 }
+        return { status: 200, body: first }
+      }
+      if (path.includes("/mute")) {
+        const req = typeof body === "object" && body !== null && "chat" in body && typeof body.chat === "string" ? body.chat : "user:2001"
+        return {
+          status: 200,
+          body: { outcome: muteMode, chat: req, muteUntil: muteMode === "delivered" ? 2147483647 : 0 },
+        }
+      }
+      return { status: 200, body: {} }
+    },
+  })
+
+  const screen = try chatListScreen(client, 10)
+  const before = try screen.view()
+  try Effect.try(() => {
+    assert.strictEqual(before.attention.standing, "SignedOut")
+    assert.deepStrictEqual(before.chats, [])
+  })
+
+  assert.isTrue(try screen.send({ type: "sessionChanged", credentialRev: 1, signedIn: true }))
+  const page1 = try screen.view()
+  try Effect.try(() => {
+    assert.deepStrictEqual([page1.chats.map((c) => c.chat), page1.attention.standing, page1.attention.unread, page1.attention.mentions], [["user:2001"], "Ready", 3, 1])
+  })
+
+  assert.isTrue(try screen.can({ type: "loadMore" }))
+  assert.isTrue(try screen.send({ type: "loadMore" }))
+  const page2 = try screen.view()
+  try Effect.try(() => {
+    assert.deepStrictEqual([page2.chats.map((c) => c.chat), page2.state.pages, page2.state.cursor], [["user:2001", "chat:3001"], 2, ""])
+  })
+  assert.isFalse(try screen.can({ type: "loadMore" }))
+
+  muteMode = "unknown"
+  assert.isTrue(try screen.send({ type: "toggleMute", chat: "chat:3001", muted: true }))
+  assert.deepStrictEqual((try screen.view()).state.mutedChats, [])
+  muteMode = "delivered"
+  assert.isTrue(try screen.send({ type: "toggleMute", chat: "chat:3001", muted: true }))
+  assert.deepStrictEqual((try screen.view()).state.mutedChats, ["chat:3001"])
+
+  chatsMode = "offline"
+  assert.isTrue(try screen.send({ type: "refresh" }))
+  const stale = try screen.view()
+  try Effect.try(() => {
+    assert.strictEqual(stale.attention.standing, "Stale")
+    assert.strictEqual(stale.chats.length, 2)
+  })
+
+  chatsMode = "revoked"
+  assert.isTrue(try screen.send({ type: "refresh" }))
+  const revoked = try screen.view()
+  try Effect.try(() => {
+    assert.deepStrictEqual([revoked.state.failure, revoked.chats, revoked.folders], ["Revoked", [], []])
+  })
+
+  assert.isTrue(try screen.send({ type: "sessionChanged", credentialRev: 1, signedIn: false }))
+  assert.strictEqual((try screen.view()).attention.standing, "SignedOut")
+})
+
+it.effect(`conversationScreen marks read only when visible, gates deletes behind review, and blocks read-only channels (spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/conversation.md, "Only the newest read's answer is taken, and the chat is marked read only when its newest page is shown in front"; spec/telegram/conversation.md, "A send, an edit, a reviewed delete or a reaction is one attempt at a time, under its own number, with an honest outcome"; spec/telegram/notices.md, "The chat the owner opens on the device, or reads, has its notice withdrawn, and a report of the open chat holds for five minutes")`, () => effect {
+  const fronts: string[] = []
+  const reads: Array<{ readonly chat: string; readonly upTo: number }> = []
+  let sendFails = false
+
+  const client = telegramAccountClient({
+    effect request(_method, path, body) {
+      if (path.endsWith("/front")) {
+        const chat = typeof body === "object" && body !== null && "chat" in body && typeof body.chat === "string" ? body.chat : ""
+        fronts.push(chat)
+        return { status: 200, body: { chat } }
+      }
+      if (path.endsWith("/read")) {
+        const req = typeof body === "object" && body !== null ? body as { readonly chat: string; readonly upTo: number } : { chat: "user:2001", upTo: 0 }
+        reads.push(req)
+        return { status: 200, body: { chat: req.chat, unread: 0, readUpTo: req.upTo } }
+      }
+      if (path.includes("/history")) {
+        if (path.includes("cursor=older")) {
+          return { status: 200, body: { messages: [msgOlder], cursor: "", unread: 0, readUpTo: 0 } }
+        }
+        return { status: 200, body: { messages: [msgOne], cursor: "older", unread: 2, readUpTo: 10 } }
+      }
+      if (path.endsWith("/send")) {
+        if (sendFails) throw new TelegramAccountUnreachable({ reason: "lost" })
+        const sent: TelegramMessage = { ...msgOlder, id: 105, text: "New reply", replyTo: 102 }
+        return { status: 200, body: { outcome: "delivered", message: sent } }
+      }
+      if (path.endsWith("/edit")) {
+        const edited: TelegramMessage = { ...msgOlder, id: 105, text: "Edited reply" }
+        return { status: 200, body: { outcome: "delivered", message: edited } }
+      }
+      if (path.endsWith("/react")) {
+        const reacted: TelegramMessage = { ...msgOlder, id: 105, text: "Edited reply", reactions: [{ emoji: "👍", count: 1, chosen: true }] }
+        return { status: 200, body: { outcome: "delivered", message: reacted } }
+      }
+      if (path.endsWith("/delete")) {
+        return { status: 200, body: { outcome: "delivered" } }
+      }
+      return { status: 200, body: {} }
+    },
+  })
+
+  const screen = try conversationScreen(client)
+  assert.isTrue(try screen.send({ type: "sessionChanged", signedIn: true }))
+  assert.isTrue(try screen.send({ type: "openChat", chat: "user:2001", kind: "DirectMessage", canPost: true, front: false }))
+  const background = try screen.view()
+  try Effect.try(() => {
+    assert.deepStrictEqual([background.state.unread, reads.length, background.messages.map((m) => m.id)], [2, 0, [102]])
+  })
+
+  assert.isTrue(try screen.send({ type: "visibilityChanged", front: true, upTo: 102 }))
+  const foreground = try screen.view()
+  try Effect.try(() => {
+    assert.deepStrictEqual([foreground.state.unread, reads, fronts.at(-1)], [0, [{ chat: "user:2001", upTo: 102 }], "user:2001"])
+  })
+
+  assert.isTrue(try screen.send({ type: "loadOlder" }))
+  assert.deepStrictEqual((try screen.view()).messages.map((m) => m.id), [102, 101])
+
+  assert.isTrue(try screen.send({ type: "setReply", msg: 102 }))
+  assert.isTrue(try screen.send({ type: "send", text: "New reply" }))
+  assert.strictEqual((try screen.view()).messages[0]?.id, 105)
+
+  assert.isTrue(try screen.send({ type: "edit", msg: 105, text: "Edited reply" }))
+  assert.isTrue(try screen.send({ type: "react", msg: 105, emoji: "👍" }))
+  assert.strictEqual((try screen.view()).messages[0]?.reactions[0]?.emoji, "👍")
+
+  assert.isFalse(try screen.can({ type: "confirmDelete" }))
+  assert.isTrue(try screen.send({ type: "askDelete", msg: 105 }))
+  assert.isTrue(try screen.send({ type: "dismissDelete" }))
+  assert.isFalse(try screen.can({ type: "confirmDelete" }))
+  assert.isTrue(try screen.send({ type: "askDelete", msg: 105 }))
+  assert.isTrue(try screen.send({ type: "confirmDelete" }))
+  assert.isFalse((try screen.view()).messages.some((m) => m.id === 105))
+
+  sendFails = true
+  assert.isTrue(try screen.send({ type: "send", text: "Uncertain" }))
+  assert.strictEqual((try screen.view()).told?.outcome, "unknown")
+
+  assert.isTrue(try screen.send({ type: "openChat", chat: "channel:4002", kind: "BroadcastChannel", canPost: false, front: true }))
+  assert.isFalse(try screen.can({ type: "send", text: "Nope" }))
+  assert.isFalse(try screen.can({ type: "setReply", msg: 102 }))
+  assert.isTrue(try screen.send({ type: "closeChat" }))
+  try Effect.try(() => {
+    assert.strictEqual(fronts.at(-1), "")
+  })
+})

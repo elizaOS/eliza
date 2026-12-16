@@ -31,7 +31,7 @@ pure def alwaysSegmentsInDeclaredOrder(s: Composition): bool = strictlyRanked(s.
 
 ### A composition includes exactly the providers whose gate admits the caller
 
-A provider's gate names the lowest caller role that may see it. Composing for a caller includes every registered provider that admits that role and none that does not, so owner-only state never reaches a guest's prompt and nothing admitted is skipped.
+A provider's gate names the lowest caller role that may see it. A caller must pass both the provider and context role gates when both exist. Only providers selected and admitted for this composition contribute text, values or data, including when parts of the previous composition were cached. The input registry for this composition is the authorized selection. Composing for a caller includes every provider in that selection that admits the role and none that does not, so owner-only state never reaches a guest's prompt and nothing admitted is skipped.
 
 ```quint
 pure val roleValues = Set(0, 1)
@@ -77,4 +77,21 @@ pure def alwaysDispatchWithinBudget(s: Composition): bool =
 pure def stepDispatchNeverTruncates(before: Composition, via: str, after: Composition): bool = via == "dispatch" implies after.segments == before.segments
 pure def sometimesDispatched(s: Composition): bool = s.outcome == Dispatched and s.segments.length() > 1
 pure def sometimesRefusedOverBudget(s: Composition): bool = s.outcome == RefusedOverBudget
+```
+
+### Core's own providers are offered in their contexts, the session to users and recent failures to any caller
+
+Recent runtime failures reported outside the action path, deduplicated by
+code, are offered in the system context and name no role, so they are
+offered to guests. The current session, the skills active in it and its send
+policy are offered to users, in the general context, beside the messaging
+context for the session and its send policy and the agent's internal context
+for its skills. None composes what only the owner may hear.
+
+```quint
+import agent.* from "../kinds/agent"
+pure val recentErrorsProvider: Provider = { name: "RECENT_ERRORS", contexts: Set(C::System), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
+pure val sessionProvider: Provider = { name: "session", contexts: Set(C::General, C::Messaging), ownContexts: Set(), role: Z::User, ownerOnly: false }
+pure val sessionSkillsProvider: Provider = { name: "sessionSkills", contexts: Set(C::General, C::AgentInternal), ownContexts: Set(), role: Z::User, ownerOnly: false }
+pure val sendPolicyProvider: Provider = { name: "sendPolicy", contexts: Set(C::General, C::Messaging), ownContexts: Set(), role: Z::User, ownerOnly: false }
 ```

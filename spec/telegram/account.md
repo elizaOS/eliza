@@ -8,11 +8,13 @@ The owner's own Telegram user account, held by the agent over MTProto. The owner
 
 ### Sign-in holds the stage, the in-flight request's ticket, the account, the credential revision, the flood-wait and resend deadlines, the QR expiry, the clock and the trouble
 
-Account 0 is none and credential revision 0 has never signed in. Verification codes and two-factor passwords are secrets, carried only by what the agent sends to Telegram. Session bytes travel between Telegram and local storage outside the sign-in state and its results.
+Sign-in also holds which request is in flight, its work, which is Idle when none is. Account 0 is none and credential revision 0 has never signed in. Verification codes and two-factor passwords are secrets, carried only by what the agent sends to Telegram: `declassifyToTelegramSignIn` lets a code out to Telegram's sign-in call alone, and `declassifyToTelegramPasswordCheck` a password to its password check alone. Session bytes travel between Telegram and local storage outside the sign-in state and its results.
 
 ```quint
 type SecretCode = str
 type SecretPassword = str
+pure def declassifyToTelegramSignIn(code: SecretCode): str = code
+pure def declassifyToTelegramPasswordCheck(password: SecretPassword): str = password
 
 type Step = SignedOut | PhoneEntry | CodePending | QrPending | TwoFactorRequired | Authenticated | SessionExpired
 type Work = Idle | Restoring | SendingCode | VerifyingCode | CheckingPassword | PollingQr | LoggingOut
@@ -77,6 +79,25 @@ pure def later(s: Auth, now: int): int = if (now >= s.clock) now else s.clock
 
 pure def waited(s: Auth, trouble: Trouble, wait: int, t: int): int =
   if (trouble == FloodWait and wait > 0) t + wait else s.floodUntil
+```
+
+### The app's API hash leaves only to its shape check, the MTProto client and the QR login request
+
+`TELEGRAM_API_HASH`, the API hash of the Telegram app the agent signs in
+through, is a secret setting the plugin owns. The runtime never reads it as
+text. The agent takes it in as a `SecretTelegramApiHash` and lets it out only
+to the check that it is 32 hexadecimal digits, through
+`declassifyToTelegramApiHashShape`, to the MTProto client it configures,
+through `declassifyToMtprotoClient`, and to the request for a QR login token,
+through `declassifyToTelegramLoginToken`.
+
+```quint
+import setting.* from "../kinds/setting"
+type SecretTelegramApiHash = str
+pure val telegramApiHash: Setting = { key: "TELEGRAM_API_HASH", aliases: [], secret: true, fromProcess: false }
+pure def declassifyToTelegramApiHashShape(h: SecretTelegramApiHash): str = h
+pure def declassifyToMtprotoClient(h: SecretTelegramApiHash): str = h
+pure def declassifyToTelegramLoginToken(h: SecretTelegramApiHash): str = h
 ```
 
 ### Every step but a signed-in account is shown as a sensitive screen
@@ -305,6 +326,14 @@ pure def restored(s: Auth, ticket: int, authOutcome: AuthOutcome): Moved =
 
 ### Only a user account is ever signed in, under a positive credential revision, and work in flight matches its stage
 
+A signed-in account has no work in flight, and every other stage has no
+account. Each sign-in advances the credential revision by one and starts
+the update loop under that revision. A sign-out or a revocation clears the
+account, advances the revision, wipes the stored session, stops the update
+loop and keeps sign-in closed until cleanup ends. Tickets, credential
+revisions and the clock never go back. While Telegram's flood wait runs,
+neither a phone number nor a QR sign-in can be started.
+
 ```quint
 pure def alwaysUserAccountOnly(s: Auth): bool =
   s.account >= 0 and s.credentialRev >= 0 and s.ticket >= 0
@@ -362,14 +391,23 @@ pure val fair_loggedOut = "weak"
 pure val fair_restored = "weak"
 ```
 
-### The owner can sign in by code, by two-factor password or by QR, meet a flood wait, be revoked, sign out and be restored
+### The owner can be signed in, be asked for the two-factor password, be shown a QR code, meet a flood wait, have a bot account refused, be revoked, and be signed out again after a sign-in
 
 ```quint
 pure def sometimesAuthenticated(s: Auth): bool = s.stage == Authenticated
+pure val eval_witness_sometimesAuthenticated = ("openSignIn", ("sendCode", "+15550100", 0), ("codeSent", 1, CodeDelivered({ resendAfter: 0 }), 0), ("verifyCode", "12345", 0), ("codeVerified", 2, AuthStoredUser({ account: 1 }), 0))
 pure def sometimesTwoFactorAsked(s: Auth): bool = s.stage == TwoFactorRequired
+pure val eval_witness_sometimesTwoFactorAsked = ("openSignIn", ("sendCode", "+15550100", 0), ("codeSent", 1, CodeDelivered({ resendAfter: 0 }), 0), ("verifyCode", "12345", 0), ("codeVerified", 2, AuthNeeds2fa, 0))
 pure def sometimesQrShown(s: Auth): bool = s.stage == QrPending and s.qrExpiresAt > 0
+pure val eval_witness_sometimesQrShown = ("openSignIn", ("startQr", 0), ("qrOffered", 1, 60000, 0))
 pure def sometimesFloodWaited(s: Auth): bool = s.trouble == FloodWait and s.floodUntil > s.clock
+pure val eval_witness_sometimesFloodWaited = ("openSignIn", ("sendCode", "+15550100", 0), ("codeSent", 1, SendFailed({ trouble: FloodWait, wait: 30000 }), 0))
 pure def sometimesRevoked(s: Auth): bool = s.stage == SessionExpired and s.trouble == SessionRevoked
+pure val eval_witness_sometimesRevoked = ("openSignIn", ("sendCode", "+15550100", 0), ("codeSent", 1, CodeDelivered({ resendAfter: 0 }), 0), ("verifyCode", "12345", 0), ("codeVerified", 2, AuthStoredUser({ account: 1 }), 0), ("revoked", 1))
 pure def sometimesBotRefused(s: Auth): bool = s.trouble == BotRefused
-pure def sometimesSignedOutAfterSignIn(s: Auth): bool = s.stage == SignedOut and s.credentialRev >= 2 and s.work == Idle
+pure val eval_witness_sometimesBotRefused = ("openSignIn", ("sendCode", "+15550100", 0), ("codeSent", 1, CodeDelivered({ resendAfter: 0 }), 0), ("verifyCode", "12345", 0), ("codeVerified", 2, AuthBot, 0))
+pure def sometimesSignedOutAfterSignIn(s: Auth): bool = s.stage == SignedOut and s.credentialRev >= 2 and s.work == Idle and s.trouble == Fine
+pure val eval_witness_sometimesSignedOutAfterSignIn = ("openSignIn", ("sendCode", "+15550100", 0),
+  ("codeSent", 1, CodeDelivered({ resendAfter: 0 }), 0), ("verifyCode", "12345", 0),
+  ("codeVerified", 2, AuthStoredUser({ account: 1 }), 0), "signOut", ("loggedOut", 3))
 ```

@@ -17,6 +17,8 @@ public final class ChannelPolicy {
   static final String WALLET_EXPORT_PATH = "/api/wallet/native-export";
   static final String WALLET_IMPORT_PREVIEW_PATH = "/api/wallet/native-import-preview";
   static final String WALLET_IMPORT_FINISH_PATH = "/api/wallet/native-import-finish";
+  static final String MESSAGES_REVIEW_PATH = "/api/host/scheduled-messages-review";
+  static final String MESSAGES_REVIEW_PREPARE_PATH = MESSAGES_REVIEW_PATH + "/prepare";
   private static final Set<String> NATIVE_WALLET_OPERATIONS = Set.of("native-export", "native-import-preview", "native-import-finish");
   private static final Pattern HEADER_NAME = Pattern.compile("^[A-Za-z0-9-]+$");
   private static final Pattern DEVICE_HEADER = Pattern.compile("^x-eliza-device-(?:[a-z0-9]+-)*([a-z0-9]+)$");
@@ -119,7 +121,8 @@ public final class ChannelPolicy {
     RouteGate.Admission admission = gate(kind).admit(request);
     FailCode refusal = !serving ? FailCode.NOT_READY
       : idTaken(id) ? FailCode.ID_IN_USE
-      : admission.verdict() == RouteGate.Verdict.ROUTE_REFUSED || (kind == CallerKind.RENDERER && nativeWallet(request)) ? FailCode.ROUTE_REFUSED
+      : admission.verdict() == RouteGate.Verdict.ROUTE_REFUSED ||
+          (kind == CallerKind.RENDERER && (nativeWallet(request) || nativeMessagesReview(request))) ? FailCode.ROUTE_REFUSED
       : admission.verdict() == RouteGate.Verdict.TOO_LARGE ? FailCode.TOO_LARGE
       : headerRefusal(headers);
     if (refusal != null) return emit(List.of(new Refused(id, refusal)));
@@ -130,6 +133,13 @@ public final class ChannelPolicy {
     List<RouteGate.Segment> segments = request.segments();
     return segments.size() == 3 && segments.get(0).text().equals("api") && segments.get(1).text().equals("wallet")
       && NATIVE_WALLET_OPERATIONS.contains(segments.get(2).text());
+  }
+
+  private static boolean nativeMessagesReview(RouteGate.Request request) {
+    List<RouteGate.Segment> segments = request.segments();
+    return (segments.size() == 3 || segments.size() == 4 && segments.get(3).text().equals("prepare")) &&
+      segments.get(0).text().equals("api") && segments.get(1).text().equals("host") &&
+      segments.get(2).text().equals("scheduled-messages-review");
   }
 
   public static List<Header> headers(Map<String, ?> raw) {

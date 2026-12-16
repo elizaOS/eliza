@@ -368,3 +368,38 @@ pure def leadsToRingingSettles(s: Alarms, later: Alarms): bool =
 pure val fair_dismiss = "weak"
 pure val fair_autoSilence = "weak"
 ```
+
+### CLOCK_ALARM creates, changes, rings off, deletes and lists my alarms for me
+
+The owner's agent offers `CLOCK_ALARM` to the owner alone, in the general
+context. It creates an alarm at an hour, and may be told its minute, repeat
+days, label and snooze length. With no days the alarm rings once. An update
+uses the alarm's id, or the only alarm when there is one, and treats its
+label and time as the new values. To toggle, snooze, dismiss or delete,
+an id identifies the alarm. A label, a time, or both must match one alarm
+when there is no id. With none of those, it uses the only alarm, or for
+snooze and dismiss, the only ringing alarm if there is one. Listing reads
+the alarms and changes nothing. Each change files the receipt of its effect
+on the alarm. The keeper sends the change's event to this machine and keeps
+the state it leads to, but returns its snapshot, not the event's proof, so
+each effect is filed as a debt until it does.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as AI from "../core/actionInput"
+type ClockAlarmInput = Create({ hour: AI::MaybeInt, minute: AI::MaybeInt, days: AI::MaybeTexts, label: AI::MaybeText, snoozeMinutes: AI::MaybeInt })
+  | Update({ id: AI::MaybeInt, hour: AI::MaybeInt, minute: AI::MaybeInt, days: AI::MaybeTexts, label: AI::MaybeText, snoozeMinutes: AI::MaybeInt })
+  | Toggle({ id: AI::MaybeInt, hour: AI::MaybeInt, minute: AI::MaybeInt, label: AI::MaybeText, enabled: AI::MaybeFlag })
+  | Snooze({ id: AI::MaybeInt, hour: AI::MaybeInt, minute: AI::MaybeInt, label: AI::MaybeText })
+  | Dismiss({ id: AI::MaybeInt, hour: AI::MaybeInt, minute: AI::MaybeInt, label: AI::MaybeText })
+  | Delete({ id: AI::MaybeInt, hour: AI::MaybeInt, minute: AI::MaybeInt, label: AI::MaybeText })
+  | ListAlarms
+pure val keeperKeepsNoProof = "the keeper sends this event and returns its snapshot, not the event's proof"
+pure val clockAlarm: Action = { name: "CLOCK_ALARM", contexts: Set(C::General), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [
+  { name: "alarm.create", on: "Create", resource: "clock.alarm", binding: Unmodeled(keeperKeepsNoProof), commit: Durable },
+  { name: "alarm.update", on: "Update", resource: "clock.alarm", binding: Unmodeled(keeperKeepsNoProof), commit: Durable },
+  { name: "alarm.toggle", on: "Toggle", resource: "clock.alarm", binding: Unmodeled(keeperKeepsNoProof), commit: Durable },
+  { name: "alarm.snooze", on: "Snooze", resource: "clock.alarm", binding: Unmodeled(keeperKeepsNoProof), commit: Durable },
+  { name: "alarm.dismiss", on: "Dismiss", resource: "clock.alarm", binding: Unmodeled(keeperKeepsNoProof), commit: Durable },
+  { name: "alarm.delete", on: "Delete", resource: "clock.alarm", binding: Unmodeled(keeperKeepsNoProof), commit: Durable } ] }
+```

@@ -1,0 +1,210 @@
+// spec/nativeWebsiteblocker/index.md, "Story: See which websites my device is actually blocking"
+import { assert, it } from "@effect/vitest"
+import {
+  WebsiteBlockSelectionRefused,
+  applyWebsiteBlock,
+  blockWebsite,
+  getStatus,
+  matchesDomain,
+  stopBlock,
+  type WebsiteBlockerPermissionResult,
+  type WebsiteBlockerPlugin,
+  type WebsiteBlockerStatus,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+function makeStatus(overrides: Partial<WebsiteBlockerStatus> = {}): WebsiteBlockerStatus {
+  return {
+    status: "inactive",
+    available: true,
+    active: false,
+    hostsFilePath: null,
+    endsAt: null,
+    websites: [],
+    requestedWebsites: [],
+    blockedWebsites: [],
+    allowedWebsites: [],
+    matchMode: "subdomain",
+    canUnblockEarly: true,
+    requiresElevation: false,
+    engine: "vpn-dns",
+    platform: "android",
+    supportsElevationPrompt: false,
+    elevationPromptMethod: "vpn-consent",
+    permissionStatus: "granted",
+    ...overrides,
+  }
+}
+
+function createFakeWebsiteBlocker(initialStatus: WebsiteBlockerStatus, permissionOverrides: Partial<WebsiteBlockerPermissionResult> = {}) {
+  let current = initialStatus
+  const permission: WebsiteBlockerPermissionResult = {
+    status: "granted",
+    canRequest: false,
+    canOpenSettings: false,
+    settingsTarget: null,
+    engine: initialStatus.engine,
+    ...permissionOverrides,
+  }
+  const calls: string[] = []
+  const port: WebsiteBlockerPlugin = {
+    getStatus: async () => {
+      calls.push("getStatus")
+      return current
+    },
+    startBlock: async (options) => {
+      const list = Array.isArray(options.websites) ? options.websites : []
+      const minutes = typeof options.durationMinutes === "number" ? options.durationMinutes : null
+      calls.push(`startBlock:${list.join(",")}:${minutes ?? "indefinite"}`)
+      const endsAt = minutes === null ? null : new Date(minutes * 60000).toISOString()
+      current = {
+        ...current,
+        status: "active",
+        active: true,
+        endsAt,
+        websites: list,
+        requestedWebsites: list,
+        blockedWebsites: list,
+      }
+      return {
+        success: true,
+        endsAt,
+        request: { websites: list, durationMinutes: minutes },
+      }
+    },
+    stopBlock: async () => {
+      calls.push("stopBlock")
+      current = {
+        ...current,
+        status: "inactive",
+        active: false,
+        endsAt: null,
+        websites: [],
+        blockedWebsites: [],
+      }
+      return {
+        success: true,
+        removed: true,
+        status: {
+          active: false,
+          endsAt: null,
+          websites: [],
+          canUnblockEarly: current.canUnblockEarly,
+          requiresElevation: current.requiresElevation,
+        },
+      }
+    },
+    checkPermissions: async () => {
+      calls.push("checkPermissions")
+      return permission
+    },
+    requestPermissions: async () => permission,
+    openSettings: async () => ({ opened: true, target: "vpn", actualTarget: "vpn", reason: null }),
+  }
+  return { port, calls, setStatus: (next: WebsiteBlockerStatus) => { current = next } }
+}
+
+it.effect('Domain matching enforces exact vs subdomain scope and explicit allow rules override blocked domains (spec/nativeWebsiteblocker/index.md, "A block is authorized only by the selected engine and its normalized domain scope")', effect () => {
+  const { port } = createFakeWebsiteBlocker(makeStatus({
+    status: "active",
+    active: true,
+    matchMode: "subdomain",
+    blockedWebsites: ["example.com"],
+    allowedWebsites: ["docs.example.com"],
+  }))
+
+  const exactSub = matchesDomain("sub.example.com", "example.com", "ExactDomain")
+  const exactSame = matchesDomain("Example.COM.", "example.com", "ExactDomain")
+  const includeSub = matchesDomain("m.example.com", "example.com", "IncludeSubdomains")
+  const unrelated = matchesDomain("notexample.com", "example.com", "IncludeSubdomains")
+  const unicodeDotSame = matchesDomain("example\u3002com", "example.com", "ExactDomain")
+  const idnSame = matchesDomain("m\u00fcnchen.de", "xn--mnchen-3ya.de", "ExactDomain")
+  const leadingDotSame = matchesDomain(".example.com", "example.com", "ExactDomain")
+  const emptyLabel = matchesDomain("example..com", "example..com", "ExactDomain")
+
+  const rootBlocked = try blockWebsite("example.com", port)
+  const subBlocked = try blockWebsite("news.example.com", port)
+  const allowedNotBlocked = try blockWebsite("docs.example.com", port)
+  const allowedChildNotBlocked = try blockWebsite("api.docs.example.com", port)
+
+  try equal({
+    exactSub,
+    exactSame,
+    includeSub,
+    unrelated,
+    unicodeDotSame,
+    idnSame,
+    leadingDotSame,
+    emptyLabel,
+    rootBlocked,
+    subBlocked,
+    allowedNotBlocked,
+    allowedChildNotBlocked,
+  }, {
+    exactSub: false,
+    exactSame: true,
+    includeSub: true,
+    unrelated: false,
+    unicodeDotSame: true,
+    idnSame: true,
+    leadingDotSame: true,
+    emptyLabel: false,
+    rootBlocked: true,
+    subBlocked: true,
+    allowedNotBlocked: false,
+    allowedChildNotBlocked: false,
+  })
+})
+
+it.effect('Policy installation, expiry reflection, and stopBlock enforce grants, active window, and early unblock policy (spec/nativeWebsiteblocker/index.md, "A block is authorized only by the selected engine and its normalized domain scope")', effect () => {
+  const { port, calls } = createFakeWebsiteBlocker(makeStatus({ matchMode: "exact" }))
+
+  const started = try applyWebsiteBlock({ domains: [" Social.Example ", "social.example."], durationMinutes: 10 }, port)
+  const blockedNow = try blockWebsite("social.example", port)
+  const subExactNotBlocked = try blockWebsite("m.social.example", port)
+
+  try TestClock.adjust("10 minutes")
+  const statusAfterExpiry = try getStatus(port)
+  const blockedAfterExpiry = try blockWebsite("social.example", port)
+  const stopped = try stopBlock(port)
+
+  const denied = createFakeWebsiteBlocker(makeStatus(), { status: "denied" })
+  const deniedRefused = applyWebsiteBlock({ domains: ["example.com"] }, denied.port) catch (error) => error instanceof WebsiteBlockSelectionRefused ? "refused" : "unexpected"
+
+  const locked = createFakeWebsiteBlocker(makeStatus({ status: "active", active: true, canUnblockEarly: false }))
+  const lockedStopRefused = stopBlock(locked.port) catch (error) => error instanceof WebsiteBlockSelectionRefused ? "refused" : "unexpected"
+
+  const idnStarted = try applyWebsiteBlock({ domains: ["m\u00fcnchen.de", "example\u3002com"] }, port)
+  const emptyLabelRefused = applyWebsiteBlock({ domains: ["example..com"] }, port) catch (error) => error instanceof WebsiteBlockSelectionRefused ? "refused" : "unexpected"
+
+  try equal({
+    startedSuccess: started.success,
+    blockedNow,
+    subExactNotBlocked,
+    activeAfterExpiry: statusAfterExpiry.active,
+    statusAfterExpiry: statusAfterExpiry.status,
+    blockedAfterExpiry,
+    stoppedSuccess: stopped.success,
+    deniedRefused,
+    lockedStopRefused,
+    idnStartedSuccess: idnStarted.success,
+    idnStartedNormalized: calls.includes("startBlock:xn--mnchen-3ya.de,example.com:indefinite"),
+    emptyLabelRefused,
+    startedNormalized: calls.includes("startBlock:social.example:10"),
+  }, {
+    startedSuccess: true,
+    blockedNow: true,
+    subExactNotBlocked: false,
+    activeAfterExpiry: false,
+    statusAfterExpiry: "inactive",
+    blockedAfterExpiry: false,
+    stoppedSuccess: true,
+    deniedRefused: "refused",
+    lockedStopRefused: "refused",
+    idnStartedSuccess: true,
+    idnStartedNormalized: true,
+    emptyLabelRefused: "refused",
+    startedNormalized: true,
+  })
+})

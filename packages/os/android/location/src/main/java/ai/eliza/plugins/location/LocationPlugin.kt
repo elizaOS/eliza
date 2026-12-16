@@ -1,8 +1,3 @@
-/**
- * Exposes foreground Android framework location reads and watches to Capacitor.
- * Each native request owns cancellation, permission errors and its completion;
- * all lifecycle state is confined to the main looper.
- */
 package ai.eliza.plugins.location
 
 import android.Manifest
@@ -17,6 +12,7 @@ import com.getcapacitor.annotation.CapacitorPlugin
 import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
 import java.util.UUID
+import java.util.concurrent.Executors
 
 @CapacitorPlugin(
     name = "ElizaLocation",
@@ -26,65 +22,65 @@ import java.util.UUID
     ])],
 )
 class LocationPlugin : Plugin() {
-    private val reader by lazy { LocationFixReader(context) }
+    private enum class Action { CHECK, REQUEST, CURRENT, WATCH }
+    private class Pending(val call: PluginCall, val action: Action)
+
+    private val reader by lazy { LocationFixReader(context.applicationContext) }
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val permissions = Executors.newSingleThreadExecutor()
     private val watches = mutableMapOf<String, LocationFixReader.RequestHandle>()
     private val requests = mutableMapOf<String, Pair<PluginCall, LocationFixReader.RequestHandle>>()
-    private val pendingActions = mutableMapOf<String, Pair<String, PluginCall>>()
+    private val pendingActions = mutableMapOf<String, Pending>()
     private var destroyed = false
 
     @PluginMethod
-    fun getCurrentPosition(call: PluginCall) = runLocationCall(call) {
-        if (!hasRequiredPermissions()) {
-            pendingActions[call.callbackId] = "getCurrentPosition" to call
-            requestPermissionForAlias("location", call, "handlePermissionResult")
-            return@runLocationCall
-        }
-        getCurrentPositionInternal(call)
-    }
+    fun getCurrentPosition(call: PluginCall) = checkAccess(call, Action.CURRENT)
 
-    private fun getCurrentPositionInternal(call: PluginCall) = runLocationCall(call) {
+    private fun getCurrentPositionInternal(call: PluginCall) {
         val timeout = duration(call, "timeout", 10000.0, positive = true)
         val maxAge = duration(call, "maxAge", 0.0)
-        var completed = false
+        val key = call.callbackId
         val request = reader.getCurrentPosition(call.getString("accuracy") ?: "high", timeout, maxAge,
             { location, cached ->
-                completed = true
-                requests.remove(call.callbackId)
-                call.resolve(buildLocationResult(location, cached))
+                requests.remove(key)?.first?.resolve(buildLocationResult(location, cached))
             },
             { code, message ->
-                completed = true
-                requests.remove(call.callbackId)
-                rejectLocation(call, code, message)
+                requests.remove(key)?.first?.let { rejectLocation(it, code, message) }
             },
         )
-        if (!completed) requests[call.callbackId] = call to request
+        requests[key] = call to request
     }
 
     @PluginMethod
-    fun watchPosition(call: PluginCall) = runLocationCall(call) {
-        if (!hasRequiredPermissions()) {
-            pendingActions[call.callbackId] = "watchPosition" to call
-            requestPermissionForAlias("location", call, "handlePermissionResult")
-            return@runLocationCall
-        }
-        watchPositionInternal(call)
-    }
+    fun watchPosition(call: PluginCall) = checkAccess(call, Action.WATCH)
 
-    private fun watchPositionInternal(call: PluginCall) = runLocationCall(call) {
+    private fun watchPositionInternal(call: PluginCall) {
         val interval = duration(call, "minInterval", 0.0)
         val distance = number(call, "minDistance", 0.0)
         require(distance.isFinite() && distance >= 0 && distance <= Float.MAX_VALUE) {
             "minDistance must be non-negative and finite"
         }
+        val accuracy = call.getString("accuracy") ?: "high"
+        val maxAge = duration(call, "maxAge", 0.0)
         val watchId = UUID.randomUUID().toString()
-        val request = reader.watchPosition(call.getString("accuracy") ?: "high", interval, distance.toFloat(),
-            { location -> notifyListeners("locationChange", buildLocationResult(location, false)) },
-            { message -> notifyListeners("error", buildErrorEvent("POSITION_UNAVAILABLE", message)) },
+        val key = call.callbackId
+        val request = reader.watchPosition(accuracy, interval, distance.toFloat(), maxAge,
+            onRegistered = {
+                requests.remove(key)?.let { (pending, handle) ->
+                    watches[watchId] = handle
+                    pending.resolve(JSObject().apply { put("watchId", watchId) })
+                }
+            },
+            onLocation = { location, cached ->
+                notifyListeners("locationChange", buildLocationResult(location, cached))
+            },
+            onError = { code, message ->
+                val pending = requests.remove(key)
+                if (pending == null) notifyListeners("error", buildErrorEvent(code, message))
+                else rejectLocation(pending.first, code, message)
+            },
         )
-        watches[watchId] = request
-        call.resolve(JSObject().apply { put("watchId", watchId) })
+        requests[key] = call to request
     }
 
     @PluginMethod
@@ -110,8 +106,9 @@ class LocationPlugin : Plugin() {
         return value.toLong()
     }
 
-    private fun runLocationCall(call: PluginCall, operation: () -> Unit) {
+    private fun runLocationCall(call: PluginCall, expected: Pending? = null, operation: () -> Unit) {
         mainHandler.post {
+            if (expected != null && !pendingActions.remove(call.callbackId, expected)) return@post
             if (destroyed) {
                 call.reject("Location plugin was destroyed", "CANCELLED")
                 return@post
@@ -137,73 +134,65 @@ class LocationPlugin : Plugin() {
     }
 
     @PluginMethod
-    override fun checkPermissions(call: PluginCall) {
-        call.resolve(buildPermissionResult())
-    }
+    override fun checkPermissions(call: PluginCall) = checkAccess(call, Action.CHECK)
 
     @PluginMethod
-    override fun requestPermissions(call: PluginCall) = runLocationCall(call) {
-        if (hasRequiredPermissions()) {
-            call.resolve(buildPermissionResult())
-            return@runLocationCall
-        }
-        pendingActions[call.callbackId] = "requestPermissions" to call
-        requestPermissionForAlias("location", call, "handlePermissionResult")
-    }
+    override fun requestPermissions(call: PluginCall) = checkAccess(call, Action.REQUEST)
 
     @PermissionCallback
-    private fun handlePermissionResult(call: PluginCall) {
-        val pendingAction = pendingActions.remove(call.callbackId)?.first ?: return
-        if (hasRequiredPermissions()) {
-            when (pendingAction) {
-                "getCurrentPosition" -> {
-                    getCurrentPositionInternal(call)
-                }
-                "watchPosition" -> {
-                    watchPositionInternal(call)
-                }
-                else -> {
-                    call.resolve(buildPermissionResult())
-                }
+    private fun handlePermissionResult(call: PluginCall?) {
+        val pending = pendingActions.remove(call?.callbackId ?: return) ?: return
+        checkAccess(pending.call, pending.action, prompted = true)
+    }
+
+    private fun checkAccess(call: PluginCall, action: Action, prompted: Boolean = false) = runLocationCall(call) {
+        val key = call.callbackId
+        val pending = Pending(call, action)
+        pendingActions[key] = pending
+        permissions.execute {
+            val access = try {
+                readAccess()
+            } catch (unavailable: RuntimeException) {
+                null
             }
-        } else {
-            notifyListeners("error", buildErrorEvent("PERMISSION_DENIED", "Location permission denied"))
-            if (pendingAction == "requestPermissions") {
-                call.resolve(buildPermissionResult())
-            } else {
-                call.reject("Location permission denied")
+            runLocationCall(call, pending) answered@{
+                if (access == null) {
+                    rejectLocation(call, "POSITION_UNAVAILABLE", "Location permission unavailable")
+                    return@answered
+                }
+                val granted = access == Access.PRECISE || access == Access.APPROXIMATE
+                if (action != Action.CHECK && !granted && !prompted) {
+                    requestPermissionForAlias("location", call, "handlePermissionResult")
+                    pendingActions[key] = pending
+                } else if (action == Action.CHECK || action == Action.REQUEST) {
+                    if (prompted && !granted) notifyListeners("error", buildErrorEvent("PERMISSION_DENIED", "Location permission denied"))
+                    call.resolve(JSObject().apply {
+                        put("location", access.status)
+                        put("accuracy", access.accuracy)
+                    })
+                } else if (!granted) {
+                    rejectLocation(call, "PERMISSION_DENIED", "Location permission denied")
+                } else if (action == Action.CURRENT) getCurrentPositionInternal(call)
+                else watchPositionInternal(call)
             }
         }
     }
 
-    override fun hasRequiredPermissions(): Boolean {
-        // Android's approximate-location choice grants COARSE while denying
-        // FINE. Either grant is sufficient for every foreground read path.
-        return reader.hasForegroundPermission()
+    override fun hasRequiredPermissions(): Boolean = reader.hasForegroundPermission()
+
+    private enum class Access(val status: String, val accuracy: String) {
+        PRECISE("granted", "precise"),
+        APPROXIMATE("granted", "approximate"),
+        PROMPT("prompt", "none"),
+        DENIED("denied", "none"),
     }
 
-    private fun buildPermissionResult(): JSObject {
-        val locationStatus = if (reader.hasForegroundPermission()) {
-            "granted"
-        } else {
-            when (getPermissionState("location")) {
-                com.getcapacitor.PermissionState.DENIED -> "denied"
-                else -> "prompt"
-            }
-        }
-        val accuracy = when {
-            androidx.core.content.ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.ACCESS_FINE_LOCATION,
-            ) == android.content.pm.PackageManager.PERMISSION_GRANTED -> "precise"
-            reader.hasForegroundPermission() -> "approximate"
-            else -> "none"
-        }
-
-        return JSObject().apply {
-            put("location", locationStatus)
-            put("accuracy", accuracy)
-        }
+    private fun readAccess(): Access = when {
+        androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED -> Access.PRECISE
+        reader.hasForegroundPermission() -> Access.APPROXIMATE
+        getPermissionState("location") == com.getcapacitor.PermissionState.DENIED -> Access.DENIED
+        else -> Access.PROMPT
     }
 
     private fun buildLocationResult(location: Location, cached: Boolean): JSObject {
@@ -250,8 +239,9 @@ class LocationPlugin : Plugin() {
         requests.clear()
         for (request in watches.values) request.cancel()
         watches.clear()
-        pendingActions.values.forEach { (_, call) -> call.reject("Location plugin was destroyed", "CANCELLED") }
+        pendingActions.values.forEach { it.call.reject("Location plugin was destroyed", "CANCELLED") }
         pendingActions.clear()
+        permissions.shutdownNow()
         super.handleOnDestroy()
     }
 }

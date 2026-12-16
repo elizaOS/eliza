@@ -58,31 +58,71 @@ lemma NetworkLeapYearFromIsTheFirst(year: int)
   NetworkRemainderOfNatural(year, 4);
   NetworkRemainderOfNatural(4 - year % 4, 4);
   var fourth := year + (4 - year % 4) % 4;
+  assert fourth % 4 == 0;
+  assert (fourth + 4) % 4 == 0;
+  if fourth % 100 == 0 {
+    assert (fourth + 4) % 100 == 4;
+  }
   NetworkLeapYearOfNatural(fourth);
   NetworkLeapYearOfNatural(fourth + 4);
   forall between | year <= between < networkLeapYearFrom(year)
     ensures !networkLeapYear(between)
   {
     NetworkLeapYearOfNatural(between);
+    if between < fourth {
+      assert between % 4 != 0;
+    } else if between > fourth {
+      assert between < fourth + 4;
+      assert between % 4 != 0;
+    }
   }
 }
 
 lemma lawANamedMonthDayIsItsNextOccurrence_ensures(now: NetworkCivilDay, dayOfMonth: int, namedMonth: int)
   ensures (lawANamedMonthDayIsItsNextOccurrence(now, dayOfMonth, namedMonth) == true)
 {
+  var stated := nextNetworkDayOfMonth(now, dayOfMonth, InMonth(namedMonth));
+  assert stated == nextNetworkDayOfNamedMonth(now, dayOfMonth, namedMonth);
   if networkCivilDate(now) && now.year >= 0 && 1 <= namedMonth <= 12 && 1 <= dayOfMonth <= networkLongestMonth(namedMonth) {
-    var year := if namedMonth > now.month || (namedMonth == now.month && dayOfMonth >= now.day) then now.year else now.year + 1;
-    var stated := nextNetworkDayOfMonth(now, dayOfMonth, InMonth(namedMonth));
+    var after := namedMonth > now.month || (namedMonth == now.month && dayOfMonth >= now.day);
+    var year := if after then now.year else now.year + 1;
     if namedMonth == 2 && dayOfMonth == 29 {
       NetworkLeapYearFromIsTheFirst(year);
-      assert stated == NetworkCivilDay(networkLeapYearFrom(year), 2, 29);
+      var leap := networkLeapYearFrom(year);
+      assert stated == NetworkCivilDay(leap, 2, 29);
+      assert networkLeapYear(leap);
+      assert networkDaysInMonth(leap, 2) == 29;
+      assert networkCivilDate(stated);
+      assert !networkCivilBefore(stated, now);
+      forall sooner | sooner in [1, 2, 3, 4, 5, 6, 7, 8]
+        ensures (leap - sooner < now.year) || !networkCivilDate(NetworkCivilDay(leap - sooner, 2, 29)) || networkCivilBefore(NetworkCivilDay(leap - sooner, 2, 29), now)
+      {
+        var earlier := leap - sooner;
+        if earlier >= now.year {
+          if earlier >= year {
+            assert !networkLeapYear(earlier);
+            assert networkDaysInMonth(earlier, 2) == 28;
+          } else {
+            assert earlier == now.year && !after;
+            assert networkCivilBefore(NetworkCivilDay(earlier, 2, 29), now);
+          }
+        }
+      }
     } else {
       assert stated == NetworkCivilDay(year, namedMonth, dayOfMonth);
+      assert dayOfMonth <= networkDaysInMonth(year, namedMonth);
+      assert networkCivilDate(stated);
+      assert !networkCivilBefore(stated, now);
+      forall sooner | sooner in [1, 2, 3, 4, 5, 6, 7, 8]
+        ensures (year - sooner < now.year) || !networkCivilDate(NetworkCivilDay(year - sooner, namedMonth, dayOfMonth)) || networkCivilBefore(NetworkCivilDay(year - sooner, namedMonth, dayOfMonth), now)
+      {
+        if year - sooner >= now.year {
+          assert year == now.year + 1 && sooner == 1 && !after;
+          assert networkCivilBefore(NetworkCivilDay(now.year, namedMonth, dayOfMonth), now);
+        }
+      }
     }
-    assert networkCivilDate(stated);
-    forall sooner | sooner in [1, 2, 3, 4, 5, 6, 7, 8]
-      ensures (stated.year - sooner < now.year) || !networkCivilDate(NetworkCivilDay(stated.year - sooner, namedMonth, dayOfMonth)) || networkCivilBefore(NetworkCivilDay(stated.year - sooner, namedMonth, dayOfMonth), now)
-    {
-    }
+    assert stated.month == namedMonth;
+    assert stated != noNetworkCivilDay;
   }
 }

@@ -1,14 +1,17 @@
 # Local models
 
-The device keeps a curated catalog of models it may run. A model is
-downloaded, verified and installed; assigned to the model slots the agent
-uses (small and large text, embeddings, speech output and transcription);
-and one installed model is active, loaded into the inference engine. The
-agent host's model settings read this state; a client changes it only
-through these events.
+The device keeps a curated catalog of models it may run. The owner can
+download, verify and install a model and assign it to one or more slots.
+The slots cover small and large text, embeddings, speech output,
+transcription, local PII routing and local PII detection. At most one
+installed chat model can be active in the text engine. The agent host
+reads this state through model settings. Clients change it through the
+events below.
 
-Each catalog model has a role: a chat model serves every slot, an
-embedding model only the embedding slot. The model's manifest records
+Each catalog model has a role: a chat model serves every slot but the two
+PII slots, an embedding model only the embedding slot, a PII router
+model only the PII router slot, and a PII detector model only the PII
+detector slot. The model's manifest records
 whether its evaluations passed; a model whose evaluations failed is a
 candidate that may be installed and inspected but never activated.
 
@@ -21,17 +24,21 @@ candidate that may be installed and inspected but never activated.
 ### Only a model in the curated catalog is downloaded, and only when it is not already present
 
 ```quint
-type ModelRole = ChatRole | EmbeddingRole
+type ModelRole = ChatRole | EmbeddingRole | PiiRouterRole | PiiDetectorRole
 type InstallPhase = NotInstalled | Downloading | Installed | Unreadable
 type LocalModel = { role: ModelRole, install: InstallPhase, evalsPassed: bool }
-type ModelSlot = TextSmallSlot | TextLargeSlot | EmbeddingSlot | SpeechSlot | TranscriptionSlot
+type ModelSlot = TextSmallSlot | TextLargeSlot | EmbeddingSlot | SpeechSlot | TranscriptionSlot | PiiRouterSlot | PiiDetectorSlot
 type ActiveStatus = ActiveIdle | ActiveLoading | ActiveReady | ActiveFailed
 type LocalModels = { models: str -> LocalModel, active: str, activeStatus: ActiveStatus, assignments: ModelSlot -> str, assignmentsReadable: bool }
-pure val catalog = Set("model1", "model2")
+pure val catalog = Set("model1", "model2", "model3", "model4")
 pure val absentModel: LocalModel = { role: ChatRole, install: NotInstalled, evalsPassed: false }
-pure val allSlots = List(TextSmallSlot, TextLargeSlot, EmbeddingSlot, SpeechSlot, TranscriptionSlot)
+pure val allSlots = List(TextSmallSlot, TextLargeSlot, EmbeddingSlot, SpeechSlot, TranscriptionSlot, PiiRouterSlot, PiiDetectorSlot)
 pure val initial: LocalModels = {
-  models: Map().put("model1", { role: ChatRole, install: NotInstalled, evalsPassed: false }).put("model2", { role: EmbeddingRole, install: NotInstalled, evalsPassed: false }),
+  models: Map()
+    .put("model1", { role: ChatRole, install: NotInstalled, evalsPassed: false })
+    .put("model2", { role: EmbeddingRole, install: NotInstalled, evalsPassed: false })
+    .put("model3", { role: PiiRouterRole, install: NotInstalled, evalsPassed: false })
+    .put("model4", { role: PiiDetectorRole, install: NotInstalled, evalsPassed: false }),
   active: "", activeStatus: ActiveIdle, assignments: Map(), assignmentsReadable: true
 }
 pure def modelOf(s: LocalModels, modelId: str): LocalModel = s.models.getOr(modelId, absentModel)
@@ -39,7 +46,7 @@ pure def installed(s: LocalModels, modelId: str): bool = catalog.contains(modelI
 pure def assignedTo(s: LocalModels, slot: ModelSlot): str = s.assignments.getOr(slot, "")
 pure def withInstall(modelId: str, s: LocalModels, install: InstallPhase, evalsPassed: bool): LocalModels =
   { ...s, models: s.models.put(modelId, { ...modelOf(s, modelId), install: install, evalsPassed: evalsPassed }) }
-pure val modelIdValues = Set("model1", "model2", "model3")
+pure val modelIdValues = Set("", "model1", "model2", "model3", "model4", "model5")
 pure def canStartDownload(s: LocalModels, modelId: str): bool = catalog.contains(modelId) and modelOf(s, modelId).install == NotInstalled
 pure def startDownload(s: LocalModels, modelId: str): LocalModels = withInstall(modelId, s, Downloading, false)
 ```
@@ -60,21 +67,31 @@ pure def finishDownload(s: LocalModels, modelId: str, digestMatches: bool, evals
 
 ### A slot is assigned only to an installed model whose role serves it, one slot per change
 
-An embedding model serves only the embedding slot. Assigning or clearing
+An embedding model serves only the embedding slot, a PII router model
+serves only the PII router slot, and a PII detector model serves only
+the PII detector slot. Assigning or clearing
 one slot reads, changes and writes the assignments under one lock, so two
 changes never lose one another and no other slot changes.
 
 ```quint
-pure def servesSlot(role: ModelRole, slot: ModelSlot): bool = role == ChatRole or slot == EmbeddingSlot
+pure def servesSlot(role: ModelRole, slot: ModelSlot): bool =
+  if (role == EmbeddingRole) slot == EmbeddingSlot
+  else if (role == PiiRouterRole) slot == PiiRouterSlot
+  else if (role == PiiDetectorRole) slot == PiiDetectorSlot
+  else slot != PiiRouterSlot and slot != PiiDetectorSlot
 pure def canAssignModel(s: LocalModels, slot: ModelSlot, modelId: str): bool =
   s.assignmentsReadable and installed(s, modelId) and servesSlot(modelOf(s, modelId).role, slot)
 pure def assignModel(s: LocalModels, slot: ModelSlot, modelId: str): LocalModels = { ...s, assignments: s.assignments.put(slot, modelId) }
 pure def canClearAssignment(s: LocalModels, slot: ModelSlot): bool = s.assignmentsReadable
 pure def clearAssignment(s: LocalModels, slot: ModelSlot): LocalModels = { ...s, assignments: s.assignments.put(slot, "") }
+pure def canSetAssignment(s: LocalModels, slot: ModelSlot, modelId: str): bool =
+  if (modelId == "") canClearAssignment(s, slot) else canAssignModel(s, slot, modelId)
+pure def setAssignment(s: LocalModels, slot: ModelSlot, modelId: str): LocalModels =
+  if (modelId == "") clearAssignment(s, slot) else assignModel(s, slot, modelId)
 pure def slotsChanged(before: LocalModels, after: LocalModels): int =
   allSlots.foldl(0, (n, slot) => if (assignedTo(before, slot) != assignedTo(after, slot)) n + 1 else n)
 pure def stepOneAssignmentPerChange(before: LocalModels, via: str, after: LocalModels): bool =
-  (via == "assignModel" or via == "clearAssignment") implies slotsChanged(before, after) <= 1
+  (via == "assignModel" or via == "clearAssignment" or via == "setAssignment") implies slotsChanged(before, after) <= 1
 pure def alwaysSlotsMatchTheirModelsRole(s: LocalModels): bool =
   allSlots.foldl(true, (ok, slot) => ok and (assignedTo(s, slot) == "" or servesSlot(modelOf(s, assignedTo(s, slot)).role, slot)))
 ```
@@ -96,14 +113,17 @@ pure def stepUnreadableAssignmentsAreKept(before: LocalModels, after: LocalModel
 
 ### Only an installed model whose evaluations passed is activated
 
-Activation assigns the model to every slot its role serves and starts
+Only a chat model can be active in the text engine. An embedding model,
+PII router or PII detector runs through its assigned slot independently.
+Activation assigns the chat model to every slot its role serves and starts
 loading it. Loading ends ready or failed. An idle engine has no active
 model; a failed load retains the selected model and its failed status, so
 requests can report that it is unavailable.
 
 ```quint
 pure def canActivateModel(s: LocalModels, modelId: str): bool =
-  installed(s, modelId) and modelOf(s, modelId).evalsPassed and s.assignmentsReadable and s.activeStatus != ActiveLoading
+  installed(s, modelId) and modelOf(s, modelId).role == ChatRole and modelOf(s, modelId).evalsPassed and
+  s.assignmentsReadable and s.activeStatus != ActiveLoading
 pure def activateModel(s: LocalModels, modelId: str): LocalModels = {
   val role = modelOf(s, modelId).role
   { ...s, active: modelId, activeStatus: ActiveLoading,
@@ -114,7 +134,8 @@ pure def finishLoading(s: LocalModels, loaded: bool): LocalModels = { ...s, acti
 pure def canDeactivateModel(s: LocalModels): bool = s.active != ""
 pure def deactivateModel(s: LocalModels): LocalModels = { ...s, active: "", activeStatus: ActiveIdle }
 pure def alwaysActiveModelPassedItsChecks(s: LocalModels): bool =
-  (s.active == "") == (s.activeStatus == ActiveIdle) and (s.active != "" implies (installed(s, s.active) and modelOf(s, s.active).evalsPassed))
+  (s.active == "") == (s.activeStatus == ActiveIdle) and
+  (s.active != "" implies (installed(s, s.active) and modelOf(s, s.active).role == ChatRole and modelOf(s, s.active).evalsPassed))
 ```
 
 ### Removing a model first unloads it and clears every slot that named it
@@ -167,7 +188,26 @@ pure def leadsToLoadingSettles(s: LocalModels, later: LocalModels): bool =
 pure def sometimesActiveModelReady(s: LocalModels): bool = s.activeStatus == ActiveReady
 pure def sometimesLoadFailed(s: LocalModels): bool = s.activeStatus == ActiveFailed
 pure def sometimesEmbeddingModelAssigned(s: LocalModels): bool = assignedTo(s, EmbeddingSlot) == "model2"
+pure def sometimesPiiDetectorAssigned(s: LocalModels): bool = assignedTo(s, PiiDetectorSlot) == "model4"
 pure def sometimesUnreadableAssignmentsKept(s: LocalModels): bool = not(s.assignmentsReadable) and assignedTo(s, TextLargeSlot) != ""
 pure def sometimesCandidateInstalled(s: LocalModels): bool = installed(s, "model1") and not(modelOf(s, "model1").evalsPassed)
 pure def sometimesModelUnreadable(s: LocalModels): bool = modelOf(s, "model2").install == Unreadable and installed(s, "model1")
+```
+
+### Each change to the local models has a route of its own that sends its step, and the models are read over one more
+
+The owner's client reads the models with a GET that sends nothing, and each
+other route sends the one step it names. Scoring the end of a spoken turn
+sends no step, so that route is not declared here.
+
+```quint
+import endpoint.* from "../kinds/endpoint"
+pure val modelsRoute: Endpoint = { method: Get, path: "/api/local-inference/models", does: "", as: "", machine: reflected }
+pure val downloadRoute: Endpoint = { method: Post, path: "/api/local-inference/downloads", does: "startDownload", as: "", machine: reflected }
+pure val cancelDownloadRoute: Endpoint = { method: Delete, path: "/api/local-inference/downloads/{modelId}", does: "cancelDownload", as: "", machine: reflected }
+pure val assignRoute: Endpoint = { method: Post, path: "/api/local-inference/assignments", does: "setAssignment", as: "", machine: reflected }
+pure val repairRoute: Endpoint = { method: Post, path: "/api/local-inference/assignments/repair", does: "assignmentsRepaired", as: "", machine: reflected }
+pure val activateRoute: Endpoint = { method: Post, path: "/api/local-inference/active", does: "activateModel", as: "", machine: reflected }
+pure val deactivateRoute: Endpoint = { method: Delete, path: "/api/local-inference/active", does: "deactivateModel", as: "", machine: reflected }
+pure val uninstallRoute: Endpoint = { method: Delete, path: "/api/local-inference/installed/{modelId}", does: "uninstallModel", as: "", machine: reflected }
 ```

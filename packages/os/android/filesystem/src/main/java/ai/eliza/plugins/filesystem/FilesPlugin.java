@@ -273,11 +273,15 @@ public class FilesPlugin extends Plugin {
             JSObject out = new JSObject();
             if (Boolean.TRUE.equals(call.getBoolean("folders", false))) {
                 JSArray rows = new JSArray();
-                for (StorageBrowser.Row r : primary().folders(call.getString("folder", ""), call.getString("text"), since, until, StorageCatalog.QUERY_MAX, StorageBrowser.WALK_MAX)) rows.put(row(r));
+                java.util.List<StorageBrowser.Row> found = primary().folders(call.getString("folder", ""), call.getString("text"), since, until, StorageCatalog.QUERY_MAX + 1, StorageBrowser.WALK_MAX);
+                for (StorageBrowser.Row r : found.subList(0, Math.min(found.size(), StorageCatalog.QUERY_MAX))) rows.put(row(r));
                 out.put("entries", rows);
+                out.put("truncated", found.size() > StorageCatalog.QUERY_MAX);
             } else {
-                out.put("entries", StorageCatalog.query(resolver(), call.getString("text"), call.getString("mimePrefix"),
-                    Boolean.TRUE.equals(call.getBoolean("documents", false)), call.getString("folder"), since, until));
+                JSObject found = StorageCatalog.query(resolver(), call.getString("text"), call.getString("mimePrefix"),
+                    Boolean.TRUE.equals(call.getBoolean("documents", false)), call.getString("folder"), since, until);
+                out.put("entries", found.optJSONArray("entries"));
+                out.put("truncated", found.optBoolean("truncated", false));
             }
             return out;
         });
@@ -383,9 +387,14 @@ public class FilesPlugin extends Plugin {
     }
 
     private File regularFile(StorageBrowser browser, String path) throws Exception {
+        refuseHidden(path);
         File file = browser.resolve(path, false);
         if (!file.isFile()) throw new FileNotFoundException();
         return file;
+    }
+
+    private static void refuseHidden(String path) {
+        if (path != null) for (String segment : path.split("/")) if (segment.startsWith(".")) throw new IllegalArgumentException("Invalid path");
     }
 
     private boolean postChooser(Intent intent) throws InterruptedException {
@@ -415,6 +424,7 @@ public class FilesPlugin extends Plugin {
             ArrayList<Uri> uris = new ArrayList<>();
             Set<String> types = new HashSet<>();
             for (String path : request.selection()) {
+                refuseHidden(path);
                 File file = request.browser().resolve(path, false);
                 if (file.isDirectory()) return result("unsupported", "Select files without folders to share.");
                 if (!file.isFile()) throw new FileNotFoundException();

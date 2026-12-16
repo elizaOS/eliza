@@ -1,6 +1,6 @@
 // spec/calendar/linkedSync.md, "Story: Link my resident calendar to a verified provider destination"; spec/calendar/linkedSync.md, "Story: Keep a link local or move it to the selected destination only while sync is drained"
 import { assert, it } from "@effect/vitest"
-import type { CalendarEvent, CalendarSummary } from "@elizaos/plugin-calendar-client"
+import { chooseLinkDestination, type CalendarEvent, type CalendarSummary } from "@elizaos/plugin-calendar-client"
 import { calendarHost } from "../src/plugin/host.vibe"
 import { linkedCalendarRoutes } from "../src/plugin/linked-routes.vibe"
 import type { CalendarAccount, CalendarProviderPort } from "../src/plugin/providers.vibe"
@@ -8,8 +8,16 @@ import type { CalendarRouteInput } from "../src/plugin/routes.vibe"
 import { memoryCache } from "./support/memory-cache.ts"
 
 const owner: CalendarAccount = { agentId: "agent", ownerId: "owner", accountId: "google-account" }
-const summary = (provider: "eliza" | "google", calendarId: string, accessRole: string, primary: boolean): CalendarSummary => ({
-  provider, side: "owner", grantId: "grant", connectorAccountId: owner.accountId, calendarId, accountEmail: "owner@example.com", summary: calendarId,
+const summary = (
+  provider: "eliza" | "google",
+  calendarId: string,
+  accessRole: string,
+  primary: boolean,
+  grantId = "grant",
+  accountEmail = "owner@example.com",
+  label = calendarId,
+): CalendarSummary => ({
+  provider, side: "owner", grantId, connectorAccountId: owner.accountId, calendarId, accountEmail, summary: label,
   description: null, primary, accessRole, timeZone: "UTC", selected: true, includeInFeed: true,
 })
 const standup: CalendarEvent = {
@@ -76,6 +84,10 @@ it.effect('Link my resident calendar to a verified provider destination, then ke
   assert.deepEqual([resumed.status, "paused" in resumed.body && resumed.body.paused], [200, false])
   assert.deepEqual((try call("GET", "/sync-control/report", ask(undefined, { expectedRevision: "2" }))).body, { report: "unconfirmed" })
   assert.deepEqual((try call("GET", "/sync-control/report", ask(undefined, { expectedRevision: "1" }))).body, { report: "changed" })
+  assert.equal((try call("GET", "/sync-control/report", ask(undefined))).status, 400)
+  assert.equal((try call("GET", "/sync-control/report", ask(undefined, { expectedRevision: "" }))).status, 400)
+  assert.equal((try call("GET", "/sync-control/report", ask(undefined, { expectedRevision: "0x2" }))).status, 400)
+  assert.equal((try call("GET", "/sync-control/report", ask(undefined, { expectedRevision: "2e0" }))).status, 400)
 
   const { event: _event, ...reviewed } = view
   const early = try call("POST", "/links/{linkId}/disconnect", ask({ expectedRevision: 2, reviewed }, {}, { linkId: reviewed.linkId }))
@@ -90,4 +102,55 @@ it.effect('Link my resident calendar to a verified provider destination, then ke
   try host.bindAccount(undefined)
   const signedOut = try call("GET", "/sync-control", ask(undefined))
   assert.deepEqual([signedOut.status, "code" in signedOut.body && signedOut.body.code], [409, "CALENDAR_NO_ACCOUNT"])
+})
+
+it.effect('Choose and resume a verified linked destination across two connected Google accounts sharing calendarId "primary" (spec/calendar/linkedSync.md, "Story: Link my resident calendar to a verified provider destination"; spec/calendar/linkedSync.md, "A link writes only to a verified owner destination, and a saved destination never switches")', effect () => {
+  const cache = memoryCache()
+  const host = try calendarHost({ cache, agentId: "agent", approvals: () => undefined })
+  try host.register(port("eliza", [summary("eliza", "resident", "owner", false)], [standup]))
+  try host.register(port("google", [
+    summary("google", "primary", "owner", true, "grant-personal", "personal@example.com", "Personal"),
+    summary("google", "primary", "owner", true, "grant-work", "work@example.com", "Work"),
+  ], []))
+  try host.bindAccount(owner)
+  const routes = linkedCalendarRoutes(async () => ({ host, cache, agentId: "agent" }))
+  const call = (method: string, path: string, input: CalendarRouteInput) => {
+    const found = routes.find((candidate) => candidate.method === method && candidate.path === `/api/lifeops/calendar${path}`)
+    return tryPromise(() => found === undefined ? Promise.resolve({ status: 404, body: { code: "NO_ROUTE" } }) : found.handler(input))
+  }
+
+  const offered = try call("GET", "/sync-control/destinations", ask(undefined))
+  const candidates = "candidates" in offered.body && Array.isArray(offered.body.candidates) ? offered.body.candidates : []
+  assert.deepEqual(
+    [offered.status, "choice" in offered.body && offered.body.choice, candidates.map((row: Record<string, unknown>) => [row.grantId, row.accountEmail, row.summary, row.providerCalendarId])],
+    [200, "ChooseDestination", [["grant-personal", "personal@example.com", "Personal", "primary"], ["grant-work", "work@example.com", "Work", "primary"]]],
+  )
+
+  const workDestination = { connectorAccountId: owner.accountId, providerCalendarId: "primary", grantId: "grant-work" }
+  const bogus = try call("POST", "/sync-control", ask({ operation: "select", expectedRevision: 0, idempotencyKey: "select-bogus", destination: { ...workDestination, grantId: "grant-stranger" } }))
+  assert.deepEqual([bogus.status, "code" in bogus.body && bogus.body.code], [409, "LINKED_CALENDAR_CONTROL_TRANSITION_REJECTED"])
+
+  const selected = try call("POST", "/sync-control", ask({ operation: "select", expectedRevision: 0, idempotencyKey: "select-work", destination: workDestination }))
+  assert.deepEqual([selected.status, "revision" in selected.body && selected.body.revision, "destination" in selected.body && selected.body.destination], [200, 1, workDestination])
+
+  const resumedOffer = try call("GET", "/sync-control/destinations", ask(undefined))
+  assert.deepEqual(
+    [resumedOffer.status, "choice" in resumedOffer.body && resumedOffer.body.choice, "destination" in resumedOffer.body && resumedOffer.body.destination],
+    [200, "ResumeDestination", workDestination],
+  )
+
+  const legacySaved = { connectorAccountId: owner.accountId, providerCalendarId: "primary" }
+  const twoPrimaryCandidates = [
+    { connectorAccountId: owner.accountId, providerCalendarId: "primary", grantId: "grant-personal", side: "owner" as const, accessRole: "owner", primary: true, accountEmail: "personal@example.com", summary: "Personal" },
+    { connectorAccountId: owner.accountId, providerCalendarId: "primary", grantId: "grant-work", side: "owner" as const, accessRole: "owner", primary: true, accountEmail: "work@example.com", summary: "Work" },
+  ]
+  assert.equal(chooseLinkDestination(legacySaved, [twoPrimaryCandidates[0]], ["personal@example.com"]).choice, "ResumeDestination")
+  assert.equal(chooseLinkDestination(legacySaved, twoPrimaryCandidates, ["personal@example.com", "work@example.com"]).choice, "RefuseDestination")
+
+  const wrongGrantLink = try call("POST", "/links", ask({ localEventId: standup.id, connectorAccountId: owner.accountId, providerCalendarId: "primary", grantId: "grant-personal", expectedLocalRevision: "local-1", idempotencyKey: "link-wrong" }))
+  assert.equal(wrongGrantLink.status, 409)
+  const omittedGrantLink = try call("POST", "/links", ask({ localEventId: standup.id, connectorAccountId: owner.accountId, providerCalendarId: "primary", expectedLocalRevision: "local-1", idempotencyKey: "link-omitted" }))
+  assert.deepEqual([omittedGrantLink.status, "code" in omittedGrantLink.body && omittedGrantLink.body.code], [409, "LINKED_CALENDAR_DESTINATION_NOT_SELECTED"])
+  const linked = try call("POST", "/links", ask({ localEventId: standup.id, ...workDestination, expectedLocalRevision: "local-1", idempotencyKey: "link-work" }))
+  assert.equal(linked.status, 201)
 })

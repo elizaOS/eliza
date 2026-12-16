@@ -1,6 +1,6 @@
 // spec/os/android/calendar.md, "Story: Read my calendar and open Android's editor"; spec/os/android/calendar.md, "Story: Change exactly the event I reviewed"; spec/os/android/calendar.md, "Story: Delete the event, one occurrence or the whole series as I chose"
 import type { HandoffOutcome, WriteGate, WriteOutcome } from "../../../gen/os__android__bridge.ts";
-import type { CalendarEdit, LiveException, ProviderChange, SelectedRow, SeriesSync } from "../../../gen/os__android__calendar.ts";
+import type { CalendarEdit, ProviderChange, Readback, ScopeEvidence } from "../../../gen/os__android__calendar.ts";
 import type { DeletionClock, DeletionDeadline } from "../../../gen/os__android__deletionWindow.ts";
 
 export interface AndroidCalendarExpected {
@@ -69,19 +69,6 @@ export type AndroidCalendarDeletionScope = "event" | "occurrence" | "series";
 
 export type AndroidCalendarRecurrence = "one-off" | "rule" | "date-list";
 
-export interface AndroidCalendarScopeEvidence {
-  selectedRow: SelectedRow;
-  sync: SeriesSync;
-  sourceCurrent: boolean;
-  bounded: boolean;
-  otherExceptions: boolean;
-  liveException: LiveException;
-  instances: number;
-  begin: number;
-  finish: number;
-  exceptionOriginal: number;
-}
-
 export interface AndroidCalendarDeletionTarget {
   id: string;
   calendarId: string;
@@ -89,14 +76,6 @@ export interface AndroidCalendarDeletionTarget {
   sourceRevision: string;
   change: Exclude<ProviderChange, "UpdateFields">;
   originalStart: number;
-}
-
-export interface AndroidCalendarReadback {
-  parentAfter: "ParentGone" | "ParentLive";
-  fieldsMatch: boolean;
-  exclusionExact: boolean;
-  cancelledAtStart: number;
-  instanceRemains: boolean;
 }
 
 export type AndroidCalendarAccess = { status: "granted" | "denied" };
@@ -122,12 +101,12 @@ export type AndroidCalendarDeletionInspection =
       writable: boolean;
       revision: string;
       sourceRevision: string;
-      evidence: AndroidCalendarScopeEvidence;
+      evidence: ScopeEvidence;
     }
   | { status: "permission-required" | "unavailable" | "conflict" };
 
 export type AndroidCalendarDeletionReply =
-  | { status: "committed"; readback: AndroidCalendarReadback }
+  | { status: "committed"; readback: Readback }
   | { status: "permission-required" | "conflict" | "unknown" };
 
 export type AndroidCalendarInsertHandoff =

@@ -1,5 +1,5 @@
 // spec/cloud/billing/grantCodes.md, "A code is 16 Crockford base32 characters, read without case, spaces or hyphens, with I and L read as 1 and O as 0"
-import { declassifyGrantCodeValid, normalizeGrantCodeUnits } from "../../gen/cloud__billing__grantCodes.ts"
+import { declassifyCanonicalGrantCode, encodeGrantCodeDraws, normalizeGrantCodeUnits, Schemas } from "../../gen/cloud__billing__grantCodes.effect.vibe"
 
 module node {
   /** @throws {never} */
@@ -15,10 +15,18 @@ module node {
   }
 }
 import { readUnits, writeGrantCodeUnits } from node
-export { writeGrantCodeUnits } from node
+
+const secretUnits = Schema.decodeUnknownSync(Schemas.SecretCodeUnits)
+
+function canonical(units: ReadonlyArray<number>): string | null {
+  return units.length ? writeGrantCodeUnits(units) : null
+}
 
 export function normalizeSubscriptionCode(text: unknown): string | null {
   if (typeof text !== "string") return null
-  const normalized = normalizeGrantCodeUnits(readUnits(text))
-  return declassifyGrantCodeValid(normalized) ? writeGrantCodeUnits(normalized) : null
+  return canonical(declassifyCanonicalGrantCode(normalizeGrantCodeUnits(secretUnits(readUnits(text)))))
+}
+
+export function grantCodeFromDraws(draws: ReadonlyArray<number>): string | null {
+  return canonical(declassifyCanonicalGrantCode(encodeGrantCodeDraws(secretUnits(draws))))
 }

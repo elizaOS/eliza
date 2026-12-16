@@ -195,6 +195,62 @@ pure def lawAReadNeverCarriesAReceipt(op: ManageOp, succeeded: bool): bool =
   readsOnly(op) implies not(carriesReceipt(op, succeeded))
 ```
 
+### REMINDERS_MANAGE lists, finds, makes, changes and deletes my reminders and lists for me
+
+The owner's agent offers `REMINDERS_MANAGE` to the owner alone, in the general
+context and the plugin's own `reminders` context. Listing and searching read
+the reminders of a smart view, a list or a search text and change nothing.
+Making a reminder needs its title, and may be told its notes, due day, due
+time, repeat, priority, flag and list. Every other change to a reminder names
+it by its id or its title, and says what changes: an update its new title,
+notes, due day and time, repeat, priority, flag or list, a flag whether it is
+flagged, a move its list, a snooze how many minutes, a subtask its title.
+Making, renaming and deleting a list name it. Each change files a receipt
+for the reminder or list it changed. A reminder receipt carries its revision
+as the version. The reminder store keeps each change, so the action files
+the receipt as an unmodeled effect.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as O from "../core/actionInput"
+import recurrence as R from "./recurrence"
+type ReminderView = All | Today | Scheduled | Flagged | Overdue | Completed
+type MaybeReminderView = NoView | SomeView({ given: ReminderView })
+type ReminderPriority = None | Low | Medium | High
+type MaybeReminderPriority = NoPriority | SomePriority({ given: ReminderPriority })
+type MaybeRepeat = NoRepeatGiven | SomeRepeat({ given: R::Repeat })
+type RemindersManageInput = ListReminders({ view: MaybeReminderView, query: O::MaybeText, listName: O::MaybeText })
+  | Query({ view: MaybeReminderView, query: O::MaybeText, listName: O::MaybeText })
+  | Create({ title: str, notes: O::MaybeText, dueDate: O::MaybeText, dueTime: O::MaybeText, dueMinute: O::MaybeInt, recurrence: MaybeRepeat, priority: MaybeReminderPriority, flagged: O::MaybeFlag, listName: O::MaybeText })
+  | Update({ id: O::MaybeText, title: O::MaybeText, newTitle: O::MaybeText, notes: O::MaybeText, dueDate: O::MaybeText, dueTime: O::MaybeText, dueMinute: O::MaybeInt, recurrence: MaybeRepeat, priority: MaybeReminderPriority, flagged: O::MaybeFlag, listName: O::MaybeText })
+  | Complete({ id: O::MaybeText, title: O::MaybeText })
+  | Reopen({ id: O::MaybeText, title: O::MaybeText })
+  | Snooze({ id: O::MaybeText, title: O::MaybeText, minutes: O::MaybeInt })
+  | Flag({ id: O::MaybeText, title: O::MaybeText, flagged: O::MaybeFlag })
+  | Move({ id: O::MaybeText, title: O::MaybeText, listName: O::MaybeText })
+  | Delete({ id: O::MaybeText, title: O::MaybeText })
+  | AddSubtask({ id: O::MaybeText, title: O::MaybeText, subtaskTitle: O::MaybeText })
+  | ToggleSubtask({ id: O::MaybeText, title: O::MaybeText, subtaskTitle: O::MaybeText })
+  | CreateList({ name: O::MaybeText, listName: O::MaybeText })
+  | RenameList({ listName: O::MaybeText, name: O::MaybeText })
+  | DeleteList({ listName: O::MaybeText })
+pure val storeKeepsNoProof = "the reminder store keeps the change, and no machine of this spec steps it"
+pure val remindersManage: Action = { name: "REMINDERS_MANAGE", contexts: Set(C::General), ownContexts: Set("reminders"), role: Z::Owner, via: Map(), machine: reflected, effects: [
+  { name: "reminders.create", on: "Create", resource: "reminders.reminder", binding: Unmodeled(storeKeepsNoProof), commit: Durable },
+  { name: "reminders.update", on: "Update", resource: "reminders.reminder", binding: Unmodeled(storeKeepsNoProof), commit: Durable },
+  { name: "reminders.complete", on: "Complete", resource: "reminders.reminder", binding: Unmodeled(storeKeepsNoProof), commit: Durable },
+  { name: "reminders.reopen", on: "Reopen", resource: "reminders.reminder", binding: Unmodeled(storeKeepsNoProof), commit: Durable },
+  { name: "reminders.snooze", on: "Snooze", resource: "reminders.reminder", binding: Unmodeled(storeKeepsNoProof), commit: Durable },
+  { name: "reminders.flag", on: "Flag", resource: "reminders.reminder", binding: Unmodeled(storeKeepsNoProof), commit: Durable },
+  { name: "reminders.move", on: "Move", resource: "reminders.reminder", binding: Unmodeled(storeKeepsNoProof), commit: Durable },
+  { name: "reminders.delete", on: "Delete", resource: "reminders.reminder", binding: Unmodeled(storeKeepsNoProof), commit: Durable },
+  { name: "reminders.add_subtask", on: "AddSubtask", resource: "reminders.reminder", binding: Unmodeled(storeKeepsNoProof), commit: Durable },
+  { name: "reminders.toggle_subtask", on: "ToggleSubtask", resource: "reminders.reminder", binding: Unmodeled(storeKeepsNoProof), commit: Durable },
+  { name: "reminders.create_list", on: "CreateList", resource: "reminders.list", binding: Unmodeled(storeKeepsNoProof), commit: Durable },
+  { name: "reminders.rename_list", on: "RenameList", resource: "reminders.list", binding: Unmodeled(storeKeepsNoProof), commit: Durable },
+  { name: "reminders.delete_list", on: "DeleteList", resource: "reminders.list", binding: Unmodeled(storeKeepsNoProof), commit: Durable } ] }
+```
+
 ## Story: Keep the reminders I saved before this version
 
 > As the owner, when the agent first keeps my Reminders app's lists itself,
@@ -226,4 +282,14 @@ pure def lawCurrentListsAreNeverReplaced(earlier: Earlier): bool =
 
 pure def lawAnUnreadableEarlierDocumentNeverStartsEmpty(saved: bool): bool =
   adoption(saved, EarlierUnreadable) != StartEmpty
+```
+
+### The owner's reminders are offered to the owner in the general and Reminders contexts
+
+What is overdue or due today, what is flagged, the lists and the reminder
+selected on the owner's screen are offered to the owner, in the general
+context and the `reminders` context the Reminders plugin registers.
+
+```quint
+pure val remindersSummaryProvider: Provider = { name: "REMINDERS_SUMMARY", contexts: Set(C::General), ownContexts: Set("reminders"), role: Z::Owner, ownerOnly: false }
 ```

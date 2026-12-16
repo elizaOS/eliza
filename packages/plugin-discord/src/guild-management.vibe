@@ -1,0 +1,588 @@
+// spec/discord/index.md, "A structural server operation matches the account, guild, requester, and granted operation"; spec/discord/guildManagement.md, "Story: Enforce fail-closed guild management gates and rate-limited owner pairing"
+import {
+  authorizeManageServerDestination,
+  createUniqueUuid,
+  ElizaError,
+  stringToUuid,
+  type IAgentRuntime,
+  type MessageConnectorManageServerAuthorization,
+  type MessageConnectorManageServerDestination,
+  type TargetInfo,
+} from "@elizaos/core"
+import {
+  mayManageDiscord,
+  type DiscordManagement,
+  type DiscordManagementKind,
+} from "../gen/discord.effect.vibe"
+import {
+  guildOperationAdmitted,
+  MAX_TEMPLATE_CATEGORIES,
+  MAX_TEMPLATE_CHANNELS,
+  MAX_TEMPLATE_ROLES,
+  templateWithinLimits,
+  type GuildGateConfig,
+  type GuildGateKind,
+} from "../gen/discord__guildManagement.effect.vibe"
+import { isValidSnowflake, type DiscordActionConfig } from "./types.vibe"
+
+export type GuildManagementGates = GuildGateConfig
+
+export const GUILD_MANAGEMENT_OPERATIONS = [
+  "list_templates",
+  "create_category",
+  "create_channel",
+  "edit_channel",
+  "delete_channel",
+  "create_role",
+  "edit_role",
+  "delete_role",
+  "edit_permissions",
+  "assign_role",
+  "remove_role",
+  "create_invite",
+  "kick",
+  "ban",
+  "unban",
+  "timeout",
+  "apply_template",
+] as const
+
+export type GuildManagementOperation = (typeof GUILD_MANAGEMENT_OPERATIONS)[number]
+
+export const OPERATION_GATES: Readonly<Record<GuildManagementOperation, GuildGateKind>> = {
+  list_templates: "GateReadOnly",
+  create_category: "GateChannels",
+  create_channel: "GateChannels",
+  edit_channel: "GateChannels",
+  delete_channel: "GateChannels",
+  create_role: "GateRoles",
+  edit_role: "GateRoles",
+  delete_role: "GateRoles",
+  edit_permissions: "GatePermissions",
+  assign_role: "GateRoles",
+  remove_role: "GateRoles",
+  create_invite: "GateInvites",
+  kick: "GateModeration",
+  ban: "GateModeration",
+  unban: "GateModeration",
+  timeout: "GateModeration",
+  apply_template: "GateTemplates",
+}
+
+const OP_TO_MANAGEMENT_KIND: Readonly<Record<GuildManagementOperation, DiscordManagementKind>> = {
+  list_templates: "DiscordApplyTemplate",
+  create_category: "DiscordManageChannels",
+  create_channel: "DiscordManageChannels",
+  edit_channel: "DiscordManageChannels",
+  delete_channel: "DiscordManageChannels",
+  create_role: "DiscordManageRoles",
+  edit_role: "DiscordManageRoles",
+  delete_role: "DiscordManageRoles",
+  edit_permissions: "DiscordManageChannels",
+  assign_role: "DiscordManageRoles",
+  remove_role: "DiscordManageRoles",
+  create_invite: "DiscordManageInvites",
+  kick: "DiscordManageMembers",
+  ban: "DiscordManageMembers",
+  unban: "DiscordManageMembers",
+  timeout: "DiscordManageMembers",
+  apply_template: "DiscordApplyTemplate",
+}
+
+export function operationToManagementKind(operation: GuildManagementOperation): DiscordManagementKind {
+  return OP_TO_MANAGEMENT_KIND[operation]
+}
+
+const REQUIRED_DISCORD_PERM_BY_OP: Readonly<Record<GuildManagementOperation, string | null>> = {
+  list_templates: null,
+  create_category: "ManageChannels",
+  create_channel: "ManageChannels",
+  edit_channel: "ManageChannels",
+  delete_channel: "ManageChannels",
+  create_role: "ManageRoles",
+  edit_role: "ManageRoles",
+  delete_role: "ManageRoles",
+  edit_permissions: "ManageRoles",
+  assign_role: "ManageRoles",
+  remove_role: "ManageRoles",
+  create_invite: "CreateInstantInvite",
+  kick: "KickMembers",
+  ban: "BanMembers",
+  unban: "BanMembers",
+  timeout: "ModerateMembers",
+  apply_template: "ManageChannels",
+}
+
+export function requiredDiscordPermissionForOperation(operation: GuildManagementOperation): string | null {
+  return REQUIRED_DISCORD_PERM_BY_OP[operation]
+}
+
+const KNOWN_PERMISSIONS: Readonly<Record<string, string>> = {
+  viewchannel: "ViewChannel",
+  sendmessages: "SendMessages",
+  sendmessagesinthreads: "SendMessagesInThreads",
+  createthreads: "CreatePublicThreads",
+  createpublicthreads: "CreatePublicThreads",
+  createprivatethreads: "CreatePrivateThreads",
+  embedlinks: "EmbedLinks",
+  attachfiles: "AttachFiles",
+  readmessagehistory: "ReadMessageHistory",
+  addreactions: "AddReactions",
+  managemessages: "ManageMessages",
+  managechannels: "ManageChannels",
+  manageroles: "ManageRoles",
+  managethreads: "ManageThreads",
+  createinstantinvite: "CreateInstantInvite",
+  connect: "Connect",
+  speak: "Speak",
+  stream: "Stream",
+  mutemembers: "MuteMembers",
+  deafenmembers: "DeafenMembers",
+  movemembers: "MoveMembers",
+  kickmembers: "KickMembers",
+  banmembers: "BanMembers",
+  moderatemembers: "ModerateMembers",
+  administrator: "Administrator",
+}
+
+export function resolveGuildManagementGates(actions?: DiscordActionConfig): GuildManagementGates {
+  return {
+    channels: actions?.channels === true,
+    roles: actions?.roles === true,
+    permissions: actions?.permissions === true,
+    invites: actions?.invites === true,
+    moderation: actions?.moderation === true,
+    templates: actions?.templates === true,
+  }
+}
+
+export function normalizeGuildManagementOperation(raw: string): GuildManagementOperation | undefined {
+  const norm = raw.trim().toLowerCase().replace(/[\s-]+/g, "_")
+  return (GUILD_MANAGEMENT_OPERATIONS as readonly string[]).includes(norm)
+    ? (norm as GuildManagementOperation)
+    : undefined
+}
+
+export function normalizePermissionName(raw: string): string | undefined {
+  const key = raw.trim().toLowerCase().replace(/[\s_-]+/g, "")
+  return KNOWN_PERMISSIONS[key]
+}
+
+export function normalizePermissionList(raw: readonly string[] | undefined): {
+  readonly valid: boolean
+  readonly permissions: readonly string[]
+  readonly rejectedAdmin: boolean
+  readonly unknown: readonly string[]
+} {
+  if (!raw || raw.length === 0) {
+    return { valid: true, permissions: [], rejectedAdmin: false, unknown: [] }
+  }
+  const out: string[] = []
+  const unknown: string[] = []
+  let rejectedAdmin = false
+  for (const item of raw) {
+    const mapped = normalizePermissionName(item)
+    if (!mapped) {
+      unknown.push(item)
+    } else if (mapped === "Administrator") {
+      rejectedAdmin = true
+    } else if (!out.includes(mapped)) {
+      out.push(mapped)
+    }
+  }
+  return {
+    valid: !rejectedAdmin && unknown.length === 0,
+    permissions: out,
+    rejectedAdmin,
+    unknown,
+  }
+}
+
+export async function resolveDiscordManageServerDestination(
+  runtime: IAgentRuntime,
+  params: { readonly target?: TargetInfo; readonly serverId: string },
+  accountId: string,
+): Promise<MessageConnectorManageServerDestination> {
+  const serverId = params.serverId.trim()
+  if (!isValidSnowflake(serverId)) {
+    throw new ElizaError(
+      "Discord server management requires an exact guild snowflake; display names are not authorized.",
+      { code: "DISCORD_MANAGE_SERVER_ID_REQUIRED", context: { accountId } },
+    )
+  }
+  if (params.target?.source && params.target.source !== "discord") {
+    throw new ElizaError(
+      "Discord server management received a target from another connector source.",
+      { code: "DISCORD_MANAGE_SERVER_SOURCE_MISMATCH", context: { accountId, targetSource: params.target.source } },
+    )
+  }
+  if (params.target?.accountId && params.target.accountId !== accountId) {
+    throw new ElizaError(
+      "Discord server management target account does not match the selected connector account.",
+      { code: "DISCORD_MANAGE_SERVER_ACCOUNT_MISMATCH", context: { accountId, targetAccountId: params.target.accountId } },
+    )
+  }
+  if (params.target?.serverId && params.target.serverId !== serverId) {
+    throw new ElizaError(
+      "Discord server management target does not match the requested guild.",
+      { code: "DISCORD_MANAGE_SERVER_BINDING_MISMATCH", context: { accountId, serverId } },
+    )
+  }
+  return {
+    source: "discord",
+    accountId,
+    serverId,
+    messageServerId: stringToUuid(serverId),
+    destinationWorldId: createUniqueUuid(runtime, serverId),
+    target: {
+      ...params.target,
+      source: "discord",
+      accountId,
+      serverId,
+    },
+  }
+}
+
+export async function revalidateDiscordManageServerAuthorization(
+  runtime: IAgentRuntime,
+  authorization: MessageConnectorManageServerAuthorization,
+  accountId: string,
+  guildId: string,
+): Promise<MessageConnectorManageServerAuthorization> {
+  if (
+    authorization.source !== "discord"
+    || authorization.accountId !== accountId
+    || authorization.target.source !== "discord"
+    || authorization.target.accountId !== accountId
+    || authorization.serverId !== guildId
+    || authorization.target.serverId !== guildId
+  ) {
+    throw new ElizaError(
+      "Discord server management authorization does not match the live mutation destination.",
+      { code: "DISCORD_MANAGE_SERVER_PROVENANCE_MISMATCH", context: { accountId, guildId } },
+    )
+  }
+  const expected = await resolveDiscordManageServerDestination(
+    runtime,
+    { target: authorization.target, serverId: guildId },
+    accountId,
+  )
+  if (
+    authorization.messageServerId !== expected.messageServerId
+    || authorization.destinationWorldId !== expected.destinationWorldId
+  ) {
+    throw new ElizaError(
+      "Discord server management authorization does not match expected durable destination ids.",
+      { code: "DISCORD_MANAGE_SERVER_PROVENANCE_MISMATCH", context: { accountId, guildId } },
+    )
+  }
+  return authorizeManageServerDestination(runtime, authorization.requesterEntityId, expected)
+}
+
+export interface GuildTemplateRole {
+  readonly name: string
+  readonly color?: number
+  readonly hoist?: boolean
+  readonly mentionable?: boolean
+  readonly permissions?: readonly string[]
+}
+
+export interface GuildTemplateChannel {
+  readonly name: string
+  readonly type: "text" | "voice" | "announcement" | "forum" | "stage"
+  readonly category?: string
+  readonly topic?: string
+}
+
+export interface GuildTemplate {
+  readonly id: string
+  readonly name: string
+  readonly description: string
+  readonly roles: readonly GuildTemplateRole[]
+  readonly categories: readonly string[]
+  readonly channels: readonly GuildTemplateChannel[]
+}
+
+export const GUILD_TEMPLATE_LIMITS = {
+  maxRoles: MAX_TEMPLATE_ROLES,
+  maxCategories: MAX_TEMPLATE_CATEGORIES,
+  maxChannels: MAX_TEMPLATE_CHANNELS,
+} as const
+
+export const BUILT_IN_GUILD_TEMPLATES: readonly GuildTemplate[] = [
+  {
+    id: "community",
+    name: "Community Server",
+    description: "General community hub with announcements, general chat, and voice lounge.",
+    roles: [
+      { name: "Moderator", hoist: true, permissions: ["ManageMessages", "KickMembers", "ModerateMembers"] },
+      { name: "Member", permissions: ["ViewChannel", "SendMessages", "AddReactions", "Connect", "Speak"] },
+    ],
+    categories: ["Info", "Community", "Voice"],
+    channels: [
+      { name: "announcements", type: "announcement", category: "Info", topic: "Official server updates" },
+      { name: "rules", type: "text", category: "Info", topic: "Community guidelines" },
+      { name: "general", type: "text", category: "Community", topic: "General discussion" },
+      { name: "introductions", type: "text", category: "Community", topic: "Say hello" },
+      { name: "lounge", type: "voice", category: "Voice" },
+    ],
+  },
+  {
+    id: "engineering",
+    name: "Engineering Team",
+    description: "Structured workspace for specs, triage, deploys, and standups.",
+    roles: [
+      { name: "Maintainer", hoist: true, permissions: ["ManageChannels", "ManageThreads", "ManageMessages"] },
+      { name: "Contributor", permissions: ["ViewChannel", "SendMessages", "CreatePublicThreads", "AttachFiles"] },
+    ],
+    categories: ["Planning", "Engineering", "Voice"],
+    channels: [
+      { name: "roadmap", type: "text", category: "Planning", topic: "Milestones and releases" },
+      { name: "architecture", type: "forum", category: "Engineering", topic: "Design docs and RFCs" },
+      { name: "builds", type: "text", category: "Engineering", topic: "CI and deployment updates" },
+      { name: "standup", type: "voice", category: "Voice" },
+    ],
+  },
+  {
+    id: "support",
+    name: "Support Desk",
+    description: "Helpdesk layout with FAQ, ticket intake, and escalation channels.",
+    roles: [
+      { name: "Support Lead", hoist: true, permissions: ["ManageThreads", "ManageMessages"] },
+      { name: "User", permissions: ["ViewChannel", "SendMessages", "CreatePublicThreads"] },
+    ],
+    categories: ["Resources", "Helpdesk"],
+    channels: [
+      { name: "faq", type: "text", category: "Resources", topic: "Frequently asked questions" },
+      { name: "help", type: "forum", category: "Helpdesk", topic: "Open a support thread" },
+      { name: "status", type: "announcement", category: "Resources", topic: "Service status notices" },
+    ],
+  },
+]
+
+export function renderTemplateString(template: string, variables: Readonly<Record<string, string>>): string {
+  return template.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_m, key: string) => variables[key] ?? "")
+}
+
+export function validateGuildTemplate(template: GuildTemplate): { readonly valid: boolean; readonly errors: readonly string[] } {
+  const errors: string[] = []
+  if (!templateWithinLimits(template.roles.length, template.categories.length, template.channels.length)) {
+    errors.push(
+      `Template exceeds limits (max ${MAX_TEMPLATE_ROLES} roles, ${MAX_TEMPLATE_CATEGORIES} categories, ${MAX_TEMPLATE_CHANNELS} channels).`,
+    )
+  }
+  for (const role of template.roles) {
+    const perms = normalizePermissionList(role.permissions)
+    if (!perms.valid) {
+      errors.push(`Role "${role.name}" has disallowed permissions (Administrator is forbidden).`)
+    }
+  }
+  return { valid: errors.length === 0, errors }
+}
+
+export interface ManageableGuildBackend {
+  readonly id: string
+  readonly name: string
+  createCategory(name: string, reason: string): Promise<{ readonly id: string; readonly name: string }>
+  createChannel(input: { readonly name: string; readonly type: string; readonly parentId?: string; readonly topic?: string; readonly reason: string }): Promise<{ readonly id: string; readonly name: string }>
+  editChannel(channelId: string, patch: { readonly name?: string; readonly topic?: string; readonly parentId?: string; readonly reason: string }): Promise<{ readonly id: string; readonly name: string }>
+  deleteChannel(channelId: string, reason: string): Promise<void>
+  createRole(input: { readonly name: string; readonly permissions: readonly string[]; readonly color?: number; readonly hoist?: boolean; readonly mentionable?: boolean; readonly reason: string }): Promise<{ readonly id: string; readonly name: string }>
+  editRole(roleId: string, patch: { readonly name?: string; readonly permissions?: readonly string[]; readonly color?: number; readonly reason: string }): Promise<{ readonly id: string; readonly name: string }>
+  deleteRole(roleId: string, reason: string): Promise<void>
+  editPermissions(channelId: string, targetId: string, allow: readonly string[], deny: readonly string[], reason: string): Promise<void>
+  assignRole(memberId: string, roleId: string, reason: string): Promise<void>
+  removeRole(memberId: string, roleId: string, reason: string): Promise<void>
+  createInvite(channelId: string, maxAgeSeconds: number, maxUses: number, reason: string): Promise<{ readonly code: string; readonly url: string }>
+  kickMember(memberId: string, reason: string): Promise<void>
+  banMember(memberId: string, reason: string, deleteMessageSeconds?: number): Promise<void>
+  unbanMember(userId: string, reason: string): Promise<void>
+  timeoutMember(memberId: string, durationSeconds: number, reason: string): Promise<void>
+}
+
+export interface GuildManagementExecutionInput {
+  readonly accountId: string
+  readonly guildId: string
+  readonly requesterId: string
+  readonly grant: DiscordManagement
+  readonly providerAllows: boolean
+  readonly gates: GuildManagementGates
+  readonly operation: GuildManagementOperation
+  readonly auditReason?: string
+  readonly name?: string
+  readonly channelId?: string
+  readonly channelType?: string
+  readonly parentId?: string
+  readonly topic?: string
+  readonly roleId?: string
+  readonly memberId?: string
+  readonly targetId?: string
+  readonly permissions?: readonly string[]
+  readonly allowPermissions?: readonly string[]
+  readonly denyPermissions?: readonly string[]
+  readonly color?: number
+  readonly hoist?: boolean
+  readonly mentionable?: boolean
+  readonly maxAgeSeconds?: number
+  readonly maxUses?: number
+  readonly durationSeconds?: number
+  readonly templateId?: string
+}
+
+export interface GuildManagementExecutionResult {
+  readonly ok: boolean
+  readonly operation: GuildManagementOperation
+  readonly guildId: string
+  readonly summary: string
+  readonly data?: Record<string, unknown>
+  readonly error?: string
+}
+
+export async function executeGuildManagement(
+  backend: ManageableGuildBackend,
+  input: GuildManagementExecutionInput,
+): Promise<GuildManagementExecutionResult> {
+  const gateKind = OPERATION_GATES[input.operation]
+  const reason = (input.auditReason ?? "").trim()
+
+  const permChecks = [
+    normalizePermissionList(input.permissions),
+    normalizePermissionList(input.allowPermissions),
+    normalizePermissionList(input.denyPermissions),
+  ]
+  const requestsAdminPerm = permChecks.some((c) => c.rejectedAdmin)
+  const unknownPerms = permChecks.flatMap((c) => c.unknown)
+  if (unknownPerms.length > 0) {
+    return { ok: false, operation: input.operation, guildId: input.guildId, summary: `Unknown permissions: ${unknownPerms.join(", ")}`, error: "DISCORD_UNKNOWN_PERMISSION" }
+  }
+
+  if (!guildOperationAdmitted(input.gates, gateKind, requestsAdminPerm, reason.length > 0)) {
+    const why = requestsAdminPerm
+      ? "Administrator permission is permanently rejected."
+      : gateKind !== "GateReadOnly" && reason.length === 0
+        ? "Mutating guild operations require a non-empty audit reason."
+        : `Operation "${input.operation}" is blocked by closed guild management gate (${gateKind}).`
+    return { ok: false, operation: input.operation, guildId: input.guildId, summary: why, error: "DISCORD_GUILD_GATE_DENIED" }
+  }
+
+  if (gateKind !== "GateReadOnly") {
+    const proposal: DiscordManagement = {
+      forAccount: input.accountId,
+      forGuild: input.guildId,
+      requestedBy: input.requesterId,
+      operation: OP_TO_MANAGEMENT_KIND[input.operation],
+    }
+    if (!mayManageDiscord(proposal, input.grant, input.providerAllows)) {
+      return {
+        ok: false,
+        operation: input.operation,
+        guildId: input.guildId,
+        summary: "Guild management authorization mismatch or provider denied permission.",
+        error: "DISCORD_GUILD_AUTH_DENIED",
+      }
+    }
+  }
+
+  switch (input.operation) {
+    case "list_templates":
+      return {
+        ok: true,
+        operation: input.operation,
+        guildId: input.guildId,
+        summary: `${BUILT_IN_GUILD_TEMPLATES.length} built-in guild templates available.`,
+        data: { templates: BUILT_IN_GUILD_TEMPLATES.map((t) => ({ id: t.id, name: t.name, description: t.description })) },
+      }
+    case "create_category": {
+      const created = await backend.createCategory(input.name ?? "Category", reason)
+      return { ok: true, operation: input.operation, guildId: input.guildId, summary: `Created category ${created.name} (${created.id}).`, data: { ...created } }
+    }
+    case "create_channel": {
+      const created = await backend.createChannel({ name: input.name ?? "channel", type: input.channelType ?? "text", parentId: input.parentId, topic: input.topic, reason })
+      return { ok: true, operation: input.operation, guildId: input.guildId, summary: `Created channel #${created.name} (${created.id}).`, data: { ...created } }
+    }
+    case "edit_channel": {
+      if (!input.channelId) return { ok: false, operation: input.operation, guildId: input.guildId, summary: "channelId is required.", error: "DISCORD_MISSING_CHANNEL_ID" }
+      const updated = await backend.editChannel(input.channelId, { name: input.name, topic: input.topic, parentId: input.parentId, reason })
+      return { ok: true, operation: input.operation, guildId: input.guildId, summary: `Updated channel #${updated.name} (${updated.id}).`, data: { ...updated } }
+    }
+    case "delete_channel": {
+      if (!input.channelId) return { ok: false, operation: input.operation, guildId: input.guildId, summary: "channelId is required.", error: "DISCORD_MISSING_CHANNEL_ID" }
+      await backend.deleteChannel(input.channelId, reason)
+      return { ok: true, operation: input.operation, guildId: input.guildId, summary: `Deleted channel ${input.channelId}.` }
+    }
+    case "create_role": {
+      const created = await backend.createRole({ name: input.name ?? "Role", permissions: permChecks[0].permissions, color: input.color, hoist: input.hoist, mentionable: input.mentionable, reason })
+      return { ok: true, operation: input.operation, guildId: input.guildId, summary: `Created role ${created.name} (${created.id}).`, data: { ...created } }
+    }
+    case "edit_role": {
+      if (!input.roleId) return { ok: false, operation: input.operation, guildId: input.guildId, summary: "roleId is required.", error: "DISCORD_MISSING_ROLE_ID" }
+      const updated = await backend.editRole(input.roleId, { name: input.name, permissions: input.permissions ? permChecks[0].permissions : undefined, color: input.color, reason })
+      return { ok: true, operation: input.operation, guildId: input.guildId, summary: `Updated role ${updated.name} (${updated.id}).`, data: { ...updated } }
+    }
+    case "delete_role": {
+      if (!input.roleId) return { ok: false, operation: input.operation, guildId: input.guildId, summary: "roleId is required.", error: "DISCORD_MISSING_ROLE_ID" }
+      await backend.deleteRole(input.roleId, reason)
+      return { ok: true, operation: input.operation, guildId: input.guildId, summary: `Deleted role ${input.roleId}.` }
+    }
+    case "edit_permissions": {
+      if (!input.channelId || !input.targetId) return { ok: false, operation: input.operation, guildId: input.guildId, summary: "channelId and targetId are required.", error: "DISCORD_MISSING_TARGET" }
+      await backend.editPermissions(input.channelId, input.targetId, permChecks[1].permissions, permChecks[2].permissions, reason)
+      return { ok: true, operation: input.operation, guildId: input.guildId, summary: `Updated permission overwrites on ${input.channelId} for ${input.targetId}.` }
+    }
+    case "assign_role": {
+      if (!input.memberId || !input.roleId) return { ok: false, operation: input.operation, guildId: input.guildId, summary: "memberId and roleId are required.", error: "DISCORD_MISSING_TARGET" }
+      await backend.assignRole(input.memberId, input.roleId, reason)
+      return { ok: true, operation: input.operation, guildId: input.guildId, summary: `Assigned role ${input.roleId} to member ${input.memberId}.` }
+    }
+    case "remove_role": {
+      if (!input.memberId || !input.roleId) return { ok: false, operation: input.operation, guildId: input.guildId, summary: "memberId and roleId are required.", error: "DISCORD_MISSING_TARGET" }
+      await backend.removeRole(input.memberId, input.roleId, reason)
+      return { ok: true, operation: input.operation, guildId: input.guildId, summary: `Removed role ${input.roleId} from member ${input.memberId}.` }
+    }
+    case "create_invite": {
+      if (!input.channelId) return { ok: false, operation: input.operation, guildId: input.guildId, summary: "channelId is required.", error: "DISCORD_MISSING_CHANNEL_ID" }
+      const invite = await backend.createInvite(input.channelId, input.maxAgeSeconds ?? 86400, input.maxUses ?? 0, reason)
+      return { ok: true, operation: input.operation, guildId: input.guildId, summary: `Created invite ${invite.url}.`, data: { ...invite } }
+    }
+    case "kick": {
+      if (!input.memberId) return { ok: false, operation: input.operation, guildId: input.guildId, summary: "memberId is required.", error: "DISCORD_MISSING_MEMBER_ID" }
+      await backend.kickMember(input.memberId, reason)
+      return { ok: true, operation: input.operation, guildId: input.guildId, summary: `Kicked member ${input.memberId}.` }
+    }
+    case "ban": {
+      if (!input.memberId) return { ok: false, operation: input.operation, guildId: input.guildId, summary: "memberId is required.", error: "DISCORD_MISSING_MEMBER_ID" }
+      await backend.banMember(input.memberId, reason)
+      return { ok: true, operation: input.operation, guildId: input.guildId, summary: `Banned member ${input.memberId}.` }
+    }
+    case "unban": {
+      if (!input.memberId) return { ok: false, operation: input.operation, guildId: input.guildId, summary: "memberId is required.", error: "DISCORD_MISSING_MEMBER_ID" }
+      await backend.unbanMember(input.memberId, reason)
+      return { ok: true, operation: input.operation, guildId: input.guildId, summary: `Unbanned user ${input.memberId}.` }
+    }
+    case "timeout": {
+      if (!input.memberId) return { ok: false, operation: input.operation, guildId: input.guildId, summary: "memberId is required.", error: "DISCORD_MISSING_MEMBER_ID" }
+      const secs = Math.max(10, Math.min(input.durationSeconds ?? 300, 28 * 86400))
+      await backend.timeoutMember(input.memberId, secs, reason)
+      return { ok: true, operation: input.operation, guildId: input.guildId, summary: `Timed out member ${input.memberId} for ${secs}s.` }
+    }
+    case "apply_template": {
+      const tpl = BUILT_IN_GUILD_TEMPLATES.find((t) => t.id === input.templateId)
+      if (!tpl) return { ok: false, operation: input.operation, guildId: input.guildId, summary: `Unknown template "${input.templateId ?? ""}".`, error: "DISCORD_UNKNOWN_TEMPLATE" }
+      const validation = validateGuildTemplate(tpl)
+      if (!validation.valid) return { ok: false, operation: input.operation, guildId: input.guildId, summary: validation.errors.join(" "), error: "DISCORD_INVALID_TEMPLATE" }
+      const catIds = new Map<string, string>()
+      for (const role of tpl.roles) {
+        const perms = normalizePermissionList(role.permissions).permissions
+        await backend.createRole({ name: role.name, permissions: perms, color: role.color, hoist: role.hoist, mentionable: role.mentionable, reason })
+      }
+      for (const cat of tpl.categories) {
+        const created = await backend.createCategory(cat, reason)
+        catIds.set(cat, created.id)
+      }
+      for (const ch of tpl.channels) {
+        await backend.createChannel({ name: ch.name, type: ch.type, parentId: ch.category ? catIds.get(ch.category) : undefined, topic: ch.topic, reason })
+      }
+      return { ok: true, operation: input.operation, guildId: input.guildId, summary: `Applied guild template "${tpl.id}" (${tpl.roles.length} roles, ${tpl.categories.length} categories, ${tpl.channels.length} channels).` }
+    }
+  }
+}

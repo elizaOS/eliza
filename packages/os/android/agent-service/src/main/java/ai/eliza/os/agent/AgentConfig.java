@@ -32,7 +32,7 @@ public final class AgentConfig {
   private static final Pattern VIEW_ID = Pattern.compile("[a-z][a-z0-9_-]{0,63}");
   private static final Pattern VIEW_PATH = Pattern.compile("/(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+");
   private static final Pattern VIEW_ALIAS = Pattern.compile("[a-z](?:[a-z0-9 _-]{0,30}[a-z0-9])?");
-  private static final int MAX_VIEWS = 32, MAX_VIEW_BYTES = 16384;
+  private static final int MAX_VIEWS = 64, MAX_VIEW_BYTES = 16384;
   private static final int OWN_KEY_MAX_UNITS = 1024;
   private static final BigDecimal SAFE_INTEGER = BigDecimal.valueOf(9007199254740991L);
   private static final Set<String> HOST_KEYS = Set.of("schema", "service", "notification", "routes", "nativeRoutes", "cloud", "model", "embeddings",
@@ -48,7 +48,9 @@ public final class AgentConfig {
   public record Notification(Words status, Words failure) {}
 
   /** What the owner allowed the agent to change in Google, as the service subclass keeps it for the next launch. */
-  public record GoogleConsent(boolean gmailChanges, boolean calendarEdits) {}
+  public record GoogleConsent(boolean gmailChanges, boolean calendarEdits, boolean driveChanges) {
+    public GoogleConsent(boolean gmailChanges, boolean calendarEdits) { this(gmailChanges, calendarEdits, false); }
+  }
 
   public record WorkflowWorker(String runtimeDir, String executable, String sha256) {
     public WorkflowWorker {
@@ -120,7 +122,7 @@ public final class AgentConfig {
     for (Map.Entry<String, Object> entry : launch.entrySet()) if (!entry.getKey().equals("model")) document.put(entry.getKey(), entry.getValue());
     String deviceZone = ZoneId.systemDefault().getId();
     if (!launch.containsKey("timeZone") && namedZone(deviceZone)) document.put("timeZone", deviceZone);
-    if (consent != null) document.put("google", ordered("gmailChanges", consent.gmailChanges(), "calendarEdits", consent.calendarEdits()));
+    if (consent != null) document.put("google", ordered("gmailChanges", consent.gmailChanges(), "calendarEdits", consent.calendarEdits(), "driveChanges", consent.driveChanges()));
     if (workflowWorker != null)
       document.put("workflowWorker", ordered("runtimeDir", workflowWorker.runtimeDir(), "executable", workflowWorker.executable(), "sha256", workflowWorker.sha256()));
     return json(document);
@@ -151,7 +153,7 @@ public final class AgentConfig {
 
   private static String words(Map<String, Object> words, String key, String name) throws Refused {
     if (!(words.get(key) instanceof String value)) throw new Refused("The agent " + name + " needs a " + key);
-    String trimmed = value.trim();
+    String trimmed = trimLikeJs(value);
     if (trimmed.isEmpty() || trimmed.length() > NOTIFICATION_TEXT_LIMIT) throw new Refused("The agent " + name + " " + key + " is not 1 to 200 characters");
     return trimmed;
   }
@@ -236,8 +238,8 @@ public final class AgentConfig {
       launch.put("timeZone", zone);
     }
     if (host.containsKey("hostContextRevision")) launch.put("hostContextRevision", positiveInteger(host.get("hostContextRevision"), "hostContextRevision"));
-    if (host.containsKey("privacy")) launch.put("privacy", switches(host.get("privacy"), "secretSwap", "piiSwap"));
-    if (host.containsKey("google")) launch.put("google", switches(host.get("google"), "gmailChanges", "calendarEdits"));
+    if (host.containsKey("privacy")) launch.put("privacy", switches(host, "privacy", "secretSwap", "piiSwap", "localPiiRedaction"));
+    if (host.containsKey("google")) launch.put("google", switches(host, "google", "gmailChanges", "calendarEdits", "driveChanges"));
     if (host.containsKey("retention")) launch.put("retention", retention(host.get("retention")));
     if (host.containsKey("environment")) launch.put("environment", environment(host.get("environment")));
     return launch;
@@ -286,15 +288,28 @@ public final class AgentConfig {
     int start = "https://".length(), end = start;
     while (end < url.length() && url.charAt(end) != '/') end++;
     String authority = url.substring(start, end);
-    int colon = authority.lastIndexOf(':');
+    if (authority.startsWith("[")) {
+      int close = authority.indexOf(']');
+      if (close < 2 || !authority.substring(1, close).matches("[0-9A-Fa-f:.]+")
+          || !authority.substring(1, close).contains(":"))
+        return false;
+      if (close == authority.length() - 1) return true;
+      return authority.charAt(close + 1) == ':' && validPort(authority.substring(close + 2));
+    }
+    int colon = authority.indexOf(':');
     if (colon < 0) return !authority.isEmpty();
-    String port = authority.substring(colon + 1);
-    return colon > 0 && !port.isEmpty() && port.length() <= 5 && port.chars().allMatch(Character::isDigit) && Integer.parseInt(port) <= 65535;
+    if (authority.indexOf(':', colon + 1) >= 0) return false;
+    return colon > 0 && validPort(authority.substring(colon + 1));
+  }
+
+  private static boolean validPort(String port) {
+    return !port.isEmpty() && port.length() <= 5 && port.chars().allMatch(Character::isDigit)
+        && Integer.parseInt(port) <= 65535;
   }
 
   private static List<Object> views(Object value) throws Refused {
     List<Object> views = list(value);
-    if (views == null || views.size() > MAX_VIEWS) throw new Refused("The agent views are a list of at most 32");
+    if (views == null || views.size() > MAX_VIEWS) throw new Refused("The agent views are a list of at most 64");
     Set<String> names = new HashSet<>(), paths = new HashSet<>();
     List<Object> out = new ArrayList<>();
     for (Object item : views) {
@@ -322,10 +337,16 @@ public final class AgentConfig {
     return out;
   }
 
-  private static Map<String, Object> switches(Object value, String first, String second) throws Refused {
-    Map<String, Object> switches = exact(value, Set.of(first, second), first + " and " + second);
-    if (!(switches.get(first) instanceof Boolean) || !(switches.get(second) instanceof Boolean)) throw new Refused("The agent " + first + " and " + second + " are true or false");
-    return ordered(first, switches.get(first), second, switches.get(second));
+  private static Map<String, Object> switches(Map<String, Object> host, String key, String first, String second, String optional) throws Refused {
+    Map<String, Object> switches = exactOptional(host.get(key), Set.of(first, second, optional), key);
+    if (!(switches.get(first) instanceof Boolean) || !(switches.get(second) instanceof Boolean))
+      throw new Refused("The agent " + first + " and " + second + " are true or false");
+    Map<String, Object> out = ordered(first, switches.get(first), second, switches.get(second));
+    if (switches.containsKey(optional)) {
+      if (!(switches.get(optional) instanceof Boolean)) throw new Refused("The agent " + optional + " is true or false");
+      out.put(optional, switches.get(optional));
+    }
+    return out;
   }
 
   private static Map<String, Object> retention(Object value) throws Refused {
@@ -373,6 +394,13 @@ public final class AgentConfig {
   }
 
   private static boolean trimmedLikeJs(String text) { return !jsSpace(text.charAt(0)) && !jsSpace(text.charAt(text.length() - 1)); }
+
+  private static String trimLikeJs(String text) {
+    int start = 0, end = text.length();
+    while (start < end && jsSpace(text.charAt(start))) start++;
+    while (end > start && jsSpace(text.charAt(end - 1))) end--;
+    return text.substring(start, end);
+  }
 
   private static boolean jsSpace(char c) {
     return c == ' ' || (c >= 0x09 && c <= 0x0d) || c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a)

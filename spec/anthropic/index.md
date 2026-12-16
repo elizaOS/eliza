@@ -57,6 +57,22 @@ pure def lawAutoCapUsesFullCapacity(capacity: int): bool =
   capacity > 0 implies anthropicOutputBudget(capacity, AutoCap) == capacity
 ```
 
+### The API key leaves only in the x-api-key header of a request to the selected endpoint
+
+`ANTHROPIC_API_KEY`, also configured as `CLAUDE_API_KEY`, is a secret setting
+the plugin owns, which the process environment may supply. The runtime never
+reads it as text; the plugin takes it in through `SecretAnthropicApiKey`, as
+does a vision provider given a key by its caller, and lets it out only in the
+`x-api-key` header of a request it makes with API-key authentication, through
+`declassifyToAnthropicApiKeyHeader`.
+
+```quint
+import setting.* from "../kinds/setting"
+type SecretAnthropicApiKey = str
+pure val anthropicApiKey: Setting = { key: "ANTHROPIC_API_KEY", aliases: ["CLAUDE_API_KEY"], secret: true, fromProcess: true }
+pure def declassifyToAnthropicApiKeyHeader(k: SecretAnthropicApiKey): str = k
+```
+
 ### Temperature and nucleus sampling are mutually exclusive
 
 If both are requested, temperature wins. Extended or adaptive thinking

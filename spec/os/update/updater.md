@@ -33,8 +33,8 @@ settled.
 type JournalPhase = Idle | Downloading | Verified | ApplyIntent | Applying | RebootReady | RebootIntent | RecoveryIntent | Complete | SourceRetained | Failed | Unknown
 type RestartHold = NotHeld | HeldForConditions | HeldOfferUnavailable | HeldNoOffer | HeldOfferChanged | HeldForEngine | HeldOwnerWithdrawal
 type RecoveredCandidate = { source: str, target: str, digest: str }
-type SystemUpdate = { phase: JournalPhase, source: str, target: str, digest: str, intentBoot: str, applyCalls: int, restartHold: RestartHold, withdrawn: bool, recovered: List[RecoveredCandidate] }
-pure val initial: SystemUpdate = { phase: Idle, source: "", target: "", digest: "", intentBoot: "", applyCalls: 0, restartHold: NotHeld, withdrawn: false, recovered: List() }
+type SystemUpdate = { phase: JournalPhase, source: str, target: str, digest: str, intentBoot: str, applyCalls: int, restartHold: RestartHold, withdrawn: bool, spentFinishNonce: str, recovered: List[RecoveredCandidate] }
+pure val initial: SystemUpdate = { phase: Idle, source: "", target: "", digest: "", intentBoot: "", applyCalls: 0, restartHold: NotHeld, withdrawn: false, spentFinishNonce: "", recovered: List() }
 pure def movedTo(p: JournalPhase, s: SystemUpdate): SystemUpdate = { ...s, phase: p, restartHold: NotHeld }
 pure def bootBound(p: JournalPhase): bool = p == ApplyIntent or p == Applying or p == RebootReady or p == RebootIntent or p == RecoveryIntent
 pure def alwaysJournalBound(s: SystemUpdate): bool =
@@ -274,7 +274,7 @@ outcome.
 Finishing a superseded build requires the normal idle conditions,
 `UPDATED_NEED_REBOOT` and an exact newer offer that still matches the
 signed decision; when that offer is gone, the normal restart rules apply.
-The updater consumes the decision before it persists the restart intent.
+The updater keeps the signed decision across process death until it durably records the restart intent and the spent nonce together. A canceled or uncertain restart keeps that nonce spent, including when the sidecar containing the signature still exists. A fresh signed request can authorize another finish.
 Neither decision applies the payload again.
 
 The journal excludes the recovered source, target and package digest if
@@ -295,10 +295,11 @@ rechecks the receipt, recovers at once, or finishes when idle.
 
 ```quint
 type OwnerAction = FinishSuperseded | RecoverWithdrawn
-type OwnerProof = { decision: OwnerAction, source: str, target: str, digest: str, boot: str, signature: bool, currentDevice: bool, fresh: bool, unused: bool }
-pure val ownerRecoveryProof: OwnerProof = { decision: RecoverWithdrawn, source: "b1", target: "b2", digest: "d1", boot: "boot1", signature: true, currentDevice: true, fresh: true, unused: true }
+type OwnerProof = { decision: OwnerAction, source: str, target: str, digest: str, boot: str, nonce: str, signature: bool, currentDevice: bool, fresh: bool, unused: bool }
+pure val ownerRecoveryProof: OwnerProof = { decision: RecoverWithdrawn, source: "b1", target: "b2", digest: "d1", boot: "boot1", nonce: "n1", signature: true, currentDevice: true, fresh: true, unused: true }
+pure val ownerFinishProof: OwnerProof = { ...ownerRecoveryProof, decision: FinishSuperseded }
 pure val proofValues = Set(
-  ownerRecoveryProof, { ...ownerRecoveryProof, decision: FinishSuperseded }, { ...ownerRecoveryProof, signature: false })
+  ownerRecoveryProof, ownerFinishProof, { ...ownerRecoveryProof, signature: false })
 pure def ownerMatches(proof: OwnerProof, boot: str, s: SystemUpdate): bool =
   proof.signature and proof.currentDevice and proof.fresh and proof.unused and proof.source == s.source and proof.target == s.target and proof.digest == s.digest and proof.boot == boot and boot == s.intentBoot
 pure def canOwnerWithdrawal(s: SystemUpdate, conditions: DeviceConditions, engine: EngineStatus, boot: str, proof: OwnerProof): bool =
@@ -306,9 +307,9 @@ pure def canOwnerWithdrawal(s: SystemUpdate, conditions: DeviceConditions, engin
 pure def ownerWithdrawal(s: SystemUpdate, conditions: DeviceConditions, engine: EngineStatus, boot: str, proof: OwnerProof): SystemUpdate =
   { ...s, withdrawn: true, restartHold: HeldOwnerWithdrawal }
 pure def canOwnerRebootIntent(s: SystemUpdate, conditions: DeviceConditions, offer: Offer, engine: EngineStatus, boot: str, proof: OwnerProof, successorMatches: bool): bool =
-  s.phase == RebootReady and not(s.withdrawn) and installAllowed(conditions) and engine == EngineNeedsReboot and ownerMatches(proof, boot, s) and proof.decision == FinishSuperseded and successorMatches and
+  s.phase == RebootReady and not(s.withdrawn) and installAllowed(conditions) and engine == EngineNeedsReboot and ownerMatches(proof, boot, s) and proof.decision == FinishSuperseded and proof.nonce != "" and proof.nonce != s.spentFinishNonce and successorMatches and
     (match offer { | Offered(o) => o.fingerprint != s.target and o.digest != s.digest | _ => false })
-pure def ownerRebootIntent(s: SystemUpdate, conditions: DeviceConditions, offer: Offer, engine: EngineStatus, boot: str, proof: OwnerProof, successorMatches: bool): SystemUpdate = movedTo(RebootIntent, s)
+pure def ownerRebootIntent(s: SystemUpdate, conditions: DeviceConditions, offer: Offer, engine: EngineStatus, boot: str, proof: OwnerProof, successorMatches: bool): SystemUpdate = { ...movedTo(RebootIntent, s), spentFinishNonce: proof.nonce }
 pure def canOwnerRecoveryIntent(s: SystemUpdate, conditions: DeviceConditions, engine: EngineStatus, boot: str, proof: OwnerProof): bool =
   s.phase == RebootReady and s.withdrawn and downloadAllowed(conditions) and engine == EngineNeedsReboot and ownerMatches(proof, boot, s) and proof.decision == RecoverWithdrawn
 pure def ownerRecoveryIntent(s: SystemUpdate, conditions: DeviceConditions, engine: EngineStatus, boot: str, proof: OwnerProof): SystemUpdate = movedTo(RecoveryIntent, s)
@@ -321,6 +322,9 @@ pure def alwaysWithdrawalOnlyForApplied(s: SystemUpdate): bool =
   (s.withdrawn implies s.applyCalls == 1) and (s.phase == RecoveryIntent implies s.withdrawn)
 pure def stepOwnerDecisionNeverReapplies(before: SystemUpdate, via: str, after: SystemUpdate): bool =
   (via == "ownerWithdrawal" or via == "ownerRebootIntent" or via == "ownerRecoveryIntent" or via == "confirmOwnerRecovery") implies (before.applyCalls == 1 and after.applyCalls == before.applyCalls and after.target == before.target and after.digest == before.digest)
+pure def stepFinishNonceSurvivesRestart(before: SystemUpdate, via: str, after: SystemUpdate): bool =
+  (via == "ownerRebootIntent" implies (after.spentFinishNonce != "" and after.spentFinishNonce != before.spentFinishNonce and after.phase == RebootIntent)) and
+  ((via != "ownerRebootIntent" and via != "download" and via != "withdraw") implies after.spentFinishNonce == before.spentFinishNonce)
 pure def stepOwnerWithdrawalBlocksRestart(before: SystemUpdate, via: str, after: SystemUpdate): bool =
   before.withdrawn implies after.phase != RebootIntent
 pure def stepWithdrawalClearsOnlyForANewCandidate(before: SystemUpdate, via: str, after: SystemUpdate): bool =
@@ -331,11 +335,19 @@ pure def stepRecoveryExcludesExactCandidate(before: SystemUpdate, via: str, afte
   (via == "download" implies not(candidateRecovered(before, after.source, after.target, after.digest))) and
   ((not(recoverySettled(before, after)) and (via != "reconcile" or after.phase != Complete)) implies before.recovered == after.recovered)
 pure def sometimesOwnerRecoveryRequested(s: SystemUpdate): bool = s.phase == RecoveryIntent
+pure def sometimesFinishSpentAfterRestart(s: SystemUpdate): bool = s.phase == RebootReady and s.spentFinishNonce == ownerFinishProof.nonce
 pure def sometimesRecoveryRetriedInALaterBoot(s: SystemUpdate): bool = s.phase == SourceRetained and s.withdrawn and s.intentBoot == "boot1" and s.recovered.length() > 0
 pure val ownerTarget = { ...installedRelease, fingerprint: "b2", buildDate: 20260201 }
 pure val ownerTargetOffer = Offered({ fingerprint: "b2", digest: "d1" })
 pure val ownerSuccessor = { ...installedRelease, fingerprint: "b3", buildDate: 20260301 }
 pure val ownerSuccessorOffer = Offered({ fingerprint: "b3", digest: "d2" })
+pure val eval_witness_sometimesFinishSpentAfterRestart = (
+  ("download", installedRelease, ownerTarget, "d1", goodManifest, idlePhone),
+  ("verify", installedRelease, ownerTarget, "d1"),
+  ("applyIntent", "boot1", EngineIdle, idlePhone, ownerTargetOffer),
+  ("applyAccepted", "boot1"), ("completedApply", "boot1", 0),
+  ("ownerRebootIntent", idlePhone, ownerSuccessorOffer, EngineNeedsReboot, "boot1", ownerFinishProof, true),
+  ("reconcile", "b1", "boot1"))
 pure val eval_witness_sometimesOwnerRecoveryRequested = (
   ("download", installedRelease, ownerTarget, "d1", goodManifest, idlePhone),
   ("verify", installedRelease, ownerTarget, "d1"),
@@ -368,6 +380,44 @@ pure val eval_witness_sometimesDifferentUpdateAfterOwnerRecovery = (
   ("verify", installedRelease, ownerSuccessor, "d2"),
   ("applyIntent", "boot2", EngineIdle, idlePhone, ownerSuccessorOffer),
   ("applyAccepted", "boot2"), ("completedApply", "boot2", 0))
+```
+
+### An owner's withdrawal ends with the source build kept once the engine's reset returns
+
+After a signed withdrawal is recorded, the updater writes its recovery
+intent and calls the engine's reset; the reset is assumed to return, with
+the engine idle while the source build runs. The journal then reaches
+`SourceRetained`. A withdrawal kept from the previous updater has no recovery
+intent written with it: for that hold, the outcome also assumes the owner
+gives the fresh signed recovery decision in the original boot while the
+phone and the engine allow it. Only a restart before that settles it otherwise: booting
+the withdrawn candidate is `Complete`, and an unreadable boot or an
+unreadable or unexpected build is `Unknown`, for review. A withdrawn candidate is never left waiting for a
+restart that will not come.
+
+```quint
+pure val fair_ownerRecoveryIntent = "weak"
+pure val fair_confirmOwnerRecovery = "weak"
+pure def leadsToRecoverySettled(s: SystemUpdate, later: SystemUpdate): bool =
+  (s.withdrawn and (s.phase == RebootReady or s.phase == RecoveryIntent)) implies
+    (later.phase == SourceRetained or later.phase == Complete or later.phase == Unknown)
+```
+
+### A held restart is requested once the phone, the engine and the offer or a finish decision allow it again and again
+
+An applied candidate that is not withdrawn is never held for ever by a
+journal state: if the phone is idle, the engine reports
+`UPDATED_NEED_REBOOT` and the channel offers the exact candidate, or a newer
+build that a valid, unspent finish decision names, again and again, the
+restart intent is written. Otherwise only the owner's withdrawal or another
+boot's verdict (`Complete` or `Unknown`) ends the hold.
+
+```quint
+pure val fair_rebootIntent = "strong"
+pure val fair_ownerRebootIntent = "strong"
+pure def leadsToRestartRequested(s: SystemUpdate, later: SystemUpdate): bool =
+  (s.phase == RebootReady and not(s.withdrawn)) implies
+    (later.phase == RebootIntent or later.withdrawn or later.phase == Complete or later.phase == Unknown)
 ```
 
 ### After a restart the journal follows the booted build, and an unknown outcome is never replayed

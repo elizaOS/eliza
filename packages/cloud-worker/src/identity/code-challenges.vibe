@@ -3,6 +3,7 @@ import {
   apply, canExpire, codeLength, decodeState, initial, isConsumed, provesPhoneFor, sendAllowed, sendLimits, sendPerDestination, smsBudgetRefusal, smsSendBudget, verifyPerDestination, verifyPerIp, verifyRefusal,
   Rejected, type Challenge, type ChallengeEffect, type ChallengePhase, type ChallengeStep, type CodePurpose, type Event, type NotAState
 } from "../../gen/cloud__identity__codeChallenges.effect.vibe"
+import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import type { FirstFactorOutcome } from "../../gen/cloud__identity__secondFactor.effect.vibe"
 import { refused, Refused, type Refusal } from "../http/refusal.vibe"
 import { json, sessionReply, jsonBody, type Route, type RouteContext, type Sweep } from "../http/routes.vibe"
@@ -68,7 +69,12 @@ const EmailSend = Schema.Struct({ email: Email, ...Challenged })
 const EmailVerify = Schema.Struct({ email: Email, ...Proved })
 const PhoneSend = Schema.Struct({ phone: Phone, ...Challenged })
 const PhoneVerify = Schema.Struct({ phone: Phone, ...Proved })
-const LinkSend = Schema.Struct({ phone: Phone, clientId: ClientId, codeChallenge: Challenged.codeChallenge })
+const CodeChallenge = Challenged.codeChallenge
+schema LinkSend {
+  readonly phone: Phone
+  readonly clientId: ClientId
+  readonly codeChallenge: CodeChallenge
+}
 const LinkVerify = Schema.Struct({ phone: Phone, ...Proved })
 
 const signInCode: CodePurpose = { tag: "SignInCode" }
@@ -78,12 +84,14 @@ const phaseColumn: Readonly<Record<ChallengePhase["tag"], string>> = {
 }
 const keptFor = 24 * 60 * 60_000
 
-effect function applyAt(challenge: Challenge, timed: Timed): ChallengeStep!Rejected {
+type ChallengeStepped = Proven<ChallengeStep, "cloud__identity__codeChallenges", Event>
+
+effect function applyAt(challenge: Challenge, timed: Timed): ChallengeStepped!Rejected {
   const current = timed.now > challenge.now ? (try apply(challenge, { type: "elapse", elapsed: timed.now - challenge.now })).state : challenge
   return try apply(current, timed.event)
 }
 
-export const challengeRows: MachineRows<Challenge, Timed, ChallengeStep, Rejected, NotAState> = { table: "code_challenges", initial, decodeState, apply: applyAt, next: (stepped) => stepped.state }
+export const challengeRows: MachineRows<Challenge, Timed, ChallengeStepped, Rejected, NotAState> = { table: "code_challenges", initial, decodeState, apply: applyAt, next: (stepped) => stepped.state }
 
 export function clientAddress(context: RouteContext): string {
   return Option.getOrElse(context.request.remoteAddress, () => "unknown")
@@ -132,8 +140,7 @@ effect function admitSmsBudget(hourlyBudget: number): void!Refused!Store {
   }
 }
 
-effect function deliverCode(destination: string, code: string, due: ChallengeEffect, now: number) {
-  if (due.tag !== "DeliverCode") return
+effect function deliverCode(destination: string, code: string, due: Extract<ChallengeEffect, { tag: "DeliverCode" }>, now: number) {
   const text = `Your code is ${code}. It expires in ${Math.round((due.expiresAt - now) / 60_000)} minutes. Do not share it.`
   if (due.method === "PhoneSignIn") try deliverSms({ to: destination, text })
   else try deliverMail({ to: destination, subject: "Your sign-in code", text })
@@ -171,7 +178,11 @@ effect function sendCode(request: SendRequest) {
     when Rejected: throw refused("InvalidRequest");
     default: throw failure;
   }
-  for (const due of sent.out.out) try deliverCode(request.destination, code, due, request.now)
+  for (const due of sent.out.out) {
+    if (due.tag !== "DeliverCode") continue
+    try deliverCode(request.destination, code, due, request.now)
+    fileReceipt("cloud__identity__codeChallenges", due.tag, sent.out)
+  }
   return { expiresAt: sent.state.expiresAt, codeLength }
 }
 
@@ -214,7 +225,8 @@ effect function attempt<A, E, R>(tx: Tx, request: VerifyRequest, digest: string,
     try step(tx, key, verifying("SessionStarts"), request.now)
     return refusedBy(finished.refusal)
   }
-  try step(tx, key, verifying(finished.factorOutcome), request.now)
+  const consumed = try step(tx, key, verifying(finished.factorOutcome), request.now)
+  for (const done of consumed.out.out) fileReceipt("cloud__identity__codeChallenges", done.tag, consumed.out)
   return { kind: "done", value: finished.value } as const
 }
 
@@ -230,7 +242,9 @@ effect function verifyCode<A, E, R>(request: VerifyRequest, finish: (tx: Tx, con
 effect function signIn(request: VerifyRequest) {
   return try verifyCode(request, effect (tx: Tx) => {
     const verifiedEmail = request.method === "EmailSignIn" ? request.destination : undefined
-    const landed = try landAccount(tx, { method: request.method, subject: request.destination }, verifiedEmail, request.now)
+    const domain = (try Deployment).settings.billing?.lifetimeProEmailDomain
+    const landed = try landAccount(tx, { method: request.method, subject: request.destination }, verifiedEmail, request.now, undefined,
+      domain === undefined ? undefined : { emailDomain: domain })
     const answer = try afterFirstFactor(tx, landed, request.clientId, request.now)
     const factorOutcome: FirstFactorOutcome = answer.status === "mfa_required" ? "SecondFactorRequired" : "SessionStarts"
     return { value: answer, factorOutcome }

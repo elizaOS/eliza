@@ -6,8 +6,8 @@ import { cloudFake, deviceKey, startInProcess } from "./support/kernel.vibe"
 
 module node {
   import { readdirSync, readFileSync, statSync } from "node:fs"
+  import { createRequire } from "node:module"
   import { join } from "node:path"
-  import { pathToFileURL } from "node:url"
   import { actionToJsonSchema, validateToolArgs, type Action } from "@elizaos/core"
 
   let packages = ""
@@ -33,7 +33,7 @@ module node {
       } catch {
         return []
       }
-    }).filter((path) => /\bparameters\b/u.test(readFileSync(path, "utf8")))
+    }).filter((path) => /\b(?:parameters|defineAction)\b/u.test(readFileSync(path, "utf8")))
   }
 
   /** @throws {never} */
@@ -120,13 +120,15 @@ module node {
 
   /** @throws {never} */
   export async function audit(registered: readonly Action[], testDirectory: string): Promise<Audit> {
+    const load = createRequire(join(testDirectory, "..", "package.json"))
+    load("vibelang/register")
     packages = join(testDirectory, "..", "..")
     const found = new Map<string, [string, Action]>()
     const unloaded: string[] = []
     for (const path of candidateFiles()) {
       const where = path.slice(packages.length + 1)
       try {
-        const loaded = await import(pathToFileURL(path).href) as Record<string, unknown>
+        const loaded: Record<string, unknown> = load(path)
         for (const [name, value] of Object.entries(loaded)) {
           for (const action of [...actionsIn(value), ...await built(name, value, unloaded)]) found.set(`${where} ${action.name}`, [where, action])
         }
@@ -167,7 +169,7 @@ it.live(`Every action's parameters name their fields, so the runtime's argument 
   })
   const registered: readonly Action[] = agent.agent.runtime.actions
   const found = try Effect.promise(() => audit(registered, import.meta.dirname))
-  const expected = ["BROWSER_OPEN", "CALENDAR", "INBOX_READ", "MAPS_PLACE", "NOTES_UPDATE", "OWNER_REMINDERS", "OWNER_ROUTINES", "PROPOSE_DEVICE_ACTION", "WALLET", "WORKFLOW"]
+  const expected = ["BROWSER", "BROWSER_OPEN", "CALENDAR", "CLOUD_ACCOUNT_STATUS", "INBOX_READ", "MAPS_PLACE", "NOTES_UPDATE", "OWNER_REMINDERS", "OWNER_ROUTINES", "PROPOSE_DEVICE_ACTION", "PTY_SESSION", "SAFARI_PROPOSE_ACTION", "VISION", "WALLET", "WORKFLOW"]
   try Effect.try(() => assert.deepStrictEqual({
     enough: found.actions >= 40, missing: expected.filter((name) => !found.names.includes(name)), unloaded: found.unloaded, bare: found.bare, refused: found.refused,
   }, { enough: true, missing: [], unloaded: [], bare: [], refused: [] }))

@@ -1,0 +1,11 @@
+// spec/inbox/managedRead.md, "The broker's bearer leaves only to its shape check and the authorization header of a broker read"
+import { HttpClientRequest } from "effect/http"
+import { declassifyToBrokerAuthorization, declassifyToBrokerBearerShape, type SecretBrokerBearer } from "../../gen/inbox__managedRead.effect.vibe"
+
+export function brokerBearerWellFormed(bearer: Redacted.Redacted<SecretBrokerBearer>): boolean {
+  return /^[A-Za-z0-9_-]{64}$/.test(declassifyToBrokerBearerShape(Redacted.value(bearer)))
+}
+
+export function brokerAuthorized(request: HttpClientRequest.HttpClientRequest, bearer: Redacted.Redacted<SecretBrokerBearer>): HttpClientRequest.HttpClientRequest {
+  return HttpClientRequest.setHeader(request, "authorization", `Bearer ${declassifyToBrokerAuthorization(Redacted.value(bearer))}`)
+}

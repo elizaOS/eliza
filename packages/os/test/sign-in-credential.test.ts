@@ -41,6 +41,14 @@ describe("Keep me signed in without a second copy of my key", () => {
     expect(seen.leaseNotices).toEqual([announce(6), announce(7), announce(8), announce(9), { tag: "SignedOutNotice" }]);
   });
 
+  it('keeps an owner generation through renewal and restart, and retires it when custody ends (spec/os/signIn/credential.md, "A key becomes active only when the cloud acknowledges it, and each new key is announced once")', () => {
+    const seen = journey();
+    expect([seen.explicitSignInReplacedOwnerGeneration, seen.legacyOwnerGenerationAdoptedTheActiveVersion,
+      seen.renewalsKeptOwnerGeneration, seen.restartKeptOwnerGeneration, seen.signOutEndedOwnerGeneration,
+      seen.sameAccountAfterSignOutGotNewOwnerGeneration, seen.expiryEndedOwnerGeneration, seen.revokedLeaseEndedOwnerGeneration,
+      seen.resetEndedOwnerGeneration]).toEqual(Array(9).fill(true));
+  });
+
   it("asks a renewal's lost acknowledgement again instead of stranding or signing out, and ends a lease refresh a renewal overtook", () => {
     const seen = journey();
     expect([seen.lostRenewalAckAskedAgain, seen.rotationAfterRenewalAck]).toEqual(["8/cred-14/user-1", "true/REFUSED/true"]);
@@ -48,6 +56,13 @@ describe("Keep me signed in without a second copy of my key", () => {
 });
 
 describe("Sign out or reset cleanly", () => {
+  // spec/os/signIn/credential.md, "Android removes only the credential and generation reviewed for sign-out"
+  it("refuses a queued sign-out after replacement and removes the reviewed credential only once", () => {
+    const seen = journey();
+    expect([seen.staleSignOutKeptReplacement, seen.reviewedSignOutOnce]).toEqual([true, true]);
+    expect(seen.signOutDuringRefresh).toBe(true);
+  });
+
   it("stores the revoke duty with the sign-out, asks three times offline and once more at the next start", () => {
     const seen = journey();
     expect([seen.dutyStoredWithSignOut, seen.offlineRevokeAsks, seen.dutiesKeptOffline]).toEqual([true, 3, 1]);

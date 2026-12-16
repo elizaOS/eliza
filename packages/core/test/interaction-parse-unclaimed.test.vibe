@@ -1,0 +1,31 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { normalizeContentInteractions } from "../src/index.vibe"
+import { stripUnclaimedInteractionMarkup } from "../src/messaging/interaction-parse.vibe"
+
+it('stripUnclaimedInteractionMarkup keeps a claimed block followed by a marker-looking tail line (spec/core/messaging.md, "Story: Dispatch through a selected connector account")', () => {
+  const text = "Pick one:\n[CHOICE: scope]\nred=Red\nblue=Blue\n[/CHOICE]\n[NOTE]"
+  assert.strictEqual(stripUnclaimedInteractionMarkup(text), text)
+  const normalized = normalizeContentInteractions({ text })
+  assert.strictEqual(normalized.interactions?.length, 1)
+  assert.strictEqual(normalized.interactions?.[0].kind, "choice")
+})
+
+it('stripUnclaimedInteractionMarkup keeps a claimed block followed by an option-looking tail line (spec/core/messaging.md, "Story: Dispatch through a selected connector account")', () => {
+  const text = "Pick one:\n[CHOICE: scope]\nred=Red\nblue=Blue\n[/CHOICE]\nx=1"
+  assert.strictEqual(stripUnclaimedInteractionMarkup(text), text)
+  assert.strictEqual(
+    normalizeContentInteractions({ text }).interactions?.length,
+    1,
+  )
+})
+
+it('stripUnclaimedInteractionMarkup still strips a genuinely unclaimed block (spec/core/messaging.md, "Story: Dispatch through a selected connector account")', () => {
+  const text = "Pick one:\n[CHOICE: scope]\nred=Red\nblue=Blue"
+  assert.strictEqual(stripUnclaimedInteractionMarkup(text), "Pick one:")
+  assert.strictEqual(
+    normalizeContentInteractions({ text }).interactions?.length ?? 0,
+    0,
+  )
+})
+    

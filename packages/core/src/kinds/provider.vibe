@@ -1,0 +1,30 @@
+// spec/kinds/agent.md, "A provider is offered in contexts to callers of a least role, and what it composes may be for the owner alone"
+import type { Role } from "../../gen/core__roles.effect.vibe"
+import type { Context } from "../../gen/core__contexts.effect.vibe"
+import type { RoleGateRole } from "../access-control/role-primitives.vibe"
+import type { Provider } from "../types/components.vibe"
+import type { AgentContext } from "../types/contexts.vibe"
+import { snake } from "./action.vibe"
+
+export interface ProviderInstance {
+  readonly name: string
+  readonly contexts: readonly Context[]
+  readonly ownContexts: readonly string[]
+  readonly role: Role
+  readonly ownerOnly: boolean
+}
+
+export type ProviderShell = Omit<Provider, "name" | "contexts" | "contextGate" | "roleGate" | "disclosureGate">
+
+export function defineProvider(bound: { readonly instance: ProviderInstance }, shell: ProviderShell): Provider {
+  const { instance } = bound
+  const contexts: AgentContext[] = [...instance.contexts.map((context) => snake(context) as AgentContext), ...instance.ownContexts]
+  return {
+    ...shell,
+    name: instance.name,
+    contexts,
+    contextGate: { anyOf: [...contexts] },
+    roleGate: { minRole: instance.role.toUpperCase() as RoleGateRole },
+    ...(instance.ownerOnly ? { disclosureGate: { require: "owner_exclusive" as const } } : {}),
+  }
+}

@@ -164,3 +164,46 @@ pure def routineNamed(matches: int): RoutineNamed =
 pure def lawOnlyOneNamedRoutineChanges(matches: int): bool = (routineNamed(matches) == OneRoutineNamed) iff (matches == 1)
 pure def lawSeveralNamedRoutinesAreAQuestion(matches: int): bool = (routineNamed(matches) == SeveralRoutinesNamed) iff (matches > 1)
 ```
+
+### The owner's routines are offered to a turn that asks for them
+
+The owner's routines, with their status, times and ids, are offered in the general context. The provider names no role, so it is
+offered to guests, and a turn reads it only when it asks for it by name.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as AI from "../core/actionInput"
+pure val ownerRoutinesProvider: Provider = { name: "PERSONAL_ASSISTANT_ROUTINES", contexts: Set(C::General), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
+```
+
+### OWNER_ROUTINES manages the owner's recurring habits and routines for the owner alone
+
+The owner's agent offers `OWNER_ROUTINES` to the owner alone, in the tasks, health, automation and general contexts, to create, pause, resume, archive, delete, list, complete, skip, snooze, mute or unmute routines.
+
+```quint
+type RoutineActionWindow = Morning | Afternoon | Evening | Night
+type MaybeRoutineActionWindows = NoRoutineActionWindows | SomeRoutineActionWindows({ given: List[RoutineActionWindow] })
+type RoutineActionDay = Mon | Tue | Wed | Thu | Fri | Sat | Sun
+type MaybeRoutineActionDays = NoRoutineActionDays | SomeRoutineActionDays({ given: List[RoutineActionDay] })
+type OwnerRoutinesActionInput =
+  | Create({ title: AI::MaybeText, windows: MaybeRoutineActionWindows, times: AI::MaybeTexts, days: MaybeRoutineActionDays })
+  | Pause({ target: AI::MaybeText })
+  | Resume({ target: AI::MaybeText })
+  | Archive({ target: AI::MaybeText })
+  | Delete({ target: AI::MaybeText })
+  | ListRoutines
+  | Complete({ target: AI::MaybeText })
+  | Skip({ target: AI::MaybeText })
+  | Snooze({ target: AI::MaybeText })
+  | Mute({ target: AI::MaybeText })
+  | Unmute({ target: AI::MaybeText })
+pure val ownerRoutinesAction: Action = {
+  name: "OWNER_ROUTINES",
+  contexts: Set(C::Tasks, C::Health, C::Automation, C::General),
+  ownContexts: Set(),
+  role: Z::Owner,
+  via: Map(),
+  machine: reflected,
+  effects: [],
+}
+```

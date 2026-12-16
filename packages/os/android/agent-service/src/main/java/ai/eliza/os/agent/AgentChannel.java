@@ -178,6 +178,17 @@ public final class AgentChannel {
     return request(kind, method, path, body, Map.of());
   }
 
+  CompletableFuture<Response> requestInLaunch(long epoch, String method, String path, byte[] body) {
+    synchronized (policy) {
+      if (policy.servingEpoch() != epoch) {
+        CompletableFuture<Response> retired = new CompletableFuture<>();
+        retired.completeExceptionally(new Unanswered(Outcome.failed(FailCode.RESTARTED)));
+        return retired;
+      }
+      return request(CallerKind.NATIVE, method, path, body);
+    }
+  }
+
   public CompletableFuture<Response> request(CallerKind kind, String method, String path, byte[] body, Map<String, ?> headers) {
     CompletableFuture<Response> answer = new CompletableFuture<>();
     FailCode refused = ask(kind, NATIVE_OWNER, UUID.randomUUID().toString(), method, path, false, body, named(headers), new Listener() {

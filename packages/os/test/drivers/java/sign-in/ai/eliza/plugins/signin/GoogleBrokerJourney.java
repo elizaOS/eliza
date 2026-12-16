@@ -1,4 +1,4 @@
-// spec/os/signIn/cloudRequests.md, "Story: Let my agent read my mail without holding a mail credential"; spec/os/agentService/config.md, "Only a cloud launch is handed the mail broker, by its address and a bearer for that launch, never a credential"; spec/os/signIn/cloudRequests.md, "The agent reaches the broker only by a bodiless GET on the loopback host, without an origin, with the current launch's bearer"; spec/os/signIn/cloudRequests.md, "The broker forwards only the owner's Gmail account list and search, with the lease, while the launch's owner holds it"; spec/os/signIn/cloudRequests.md, "The agent gets the cloud's status and body, or a refusal naming why nothing was read, and never the credential that read it"
+// spec/os/signIn/cloudRequests.md, "Story: Let my agent read my mail without holding a mail credential"; spec/os/agentService/config.md, "Only a cloud launch is handed the mail broker, by its address and a bearer for that launch, never a credential"; spec/os/signIn/cloudRequests.md, "The agent reaches the broker only by a bodiless GET on the loopback host, without an origin, with the current launch's bearer"; spec/os/signIn/cloudRequests.md, "The broker forwards only the owner's Gmail, Calendar and Drive reads, with the lease, while the launch's owner holds it"; spec/os/signIn/cloudRequests.md, "The agent gets the cloud's status and body, or a refusal naming why nothing was read, and never the credential that read it"
 package ai.eliza.plugins.signin;
 
 import ai.eliza.os.agent.AgentCredentials;
@@ -30,6 +30,20 @@ public final class GoogleBrokerJourney {
   private static final CloudRequests.MailAuthority OWNER_LEASE = new CloudRequests.MailAuthority(new Account("user-1", "org-1"), 3);
   private static final String ACCOUNTS = "/api/v1/eliza/google/accounts?side=owner";
   private static final String SEARCH = "/api/v1/eliza/google/gmail/search?side=owner&grantId=g1&query=in%3Ainbox&maxResults=25";
+  private static final String CALENDARS = "/api/v1/eliza/google/calendar/calendars?grantId=g1";
+  private static final String CALENDAR_FEED = "/api/v1/eliza/google/calendar/feed?grantId=g1&calendarId=primary&expectedAccountId=sub1&timeMin=2026-12-09T00%3A00%3A00.000Z&timeMax=2026-12-10T00%3A00%3A00.000Z&timeZone=UTC";
+  private static final String CALENDAR_EVENT = "/api/v1/eliza/google/calendar/events/ev_1-a?grantId=g1&calendarId=primary&expectedAccountId=sub1";
+  private static final String DRIVE_ABOUT = "/api/v1/eliza/google/drive/about?side=owner&grantId=g1";
+  private static final String DRIVE_DRIVES = "/api/v1/eliza/google/drive/drives?side=owner&grantId=g1&pageSize=50";
+  private static final String DRIVE_FILES = "/api/v1/eliza/google/drive/files?side=owner&grantId=g1&pageSize=25&trashed=false";
+  private static final String DRIVE_LINK = "?side=owner&grantId=g1&expectedAccountId=sub1&expectedLinkedAt=2026-12-10T12%3A00%3A00.000Z";
+  static final String REVIEWED_DRIVE_FILES = "/api/v1/eliza/google/drive/files" + DRIVE_LINK + "&pageSize=10";
+  private static final String DRIVE_FILE = "/api/v1/eliza/google/drive/files/file_1-a?side=owner&grantId=g1";
+  private static final String DRIVE_FILE_CONTENT = "/api/v1/eliza/google/drive/files/file_1-a/content?side=owner&grantId=g1&rangeStart=0&rangeEnd=1023&previewKind=agent_text";
+  private static final String DRIVE_FILE_EXPORT = "/api/v1/eliza/google/drive/files/file_1-a/export?side=owner&grantId=g1&mimeType=text%2Fplain";
+  private static final String DRIVE_DOC = "/api/v1/eliza/google/drive/docs/doc_1?side=owner&grantId=g1";
+  private static final String DRIVE_SHEET_VALUES = "/api/v1/eliza/google/drive/sheets/sh_1/values?side=owner&grantId=g1&range=Sheet1!A1%3AB2";
+  private static final String DRIVE_SLIDE = "/api/v1/eliza/google/drive/slides/sl_1?side=owner&grantId=g1";
 
   private GoogleBrokerJourney() {}
 
@@ -125,12 +139,38 @@ public final class GoogleBrokerJourney {
     };
     try (GoogleBrokerHost broker = new GoogleBrokerHost(reads, failure -> reported.add(failure.getMessage()))) {
       GoogleBroker.Endpoint first = broker.open(OWNER);
-      answer.set(new CloudRequests.Answered(200, null, "application/json", null, "{\"accounts\":[]}".getBytes(StandardCharsets.UTF_8), null));
+      answer.set(new CloudRequests.Answered(200, null, "application/json", null, null, "{\"accounts\":[]}".getBytes(StandardCharsets.UTF_8), null));
       seen.add(take("accounts", read(first, ACCOUNTS)));
       seen.add(take("search", read(first, SEARCH)));
+      seen.add(take("calendars", read(first, CALENDARS)));
+      seen.add(take("calendarFeed", read(first, CALENDAR_FEED)));
+      seen.add(take("calendarEvent", read(first, CALENDAR_EVENT)));
+      seen.add(take("calendarEventTraversal", read(first, "/api/v1/eliza/google/calendar/events/..%2Ffeed?grantId=g1")));
+      seen.add(take("calendarEventNested", read(first, "/api/v1/eliza/google/calendar/events/ev1/extra?grantId=g1")));
+      seen.add(take("calendarEventsRoot", read(first, "/api/v1/eliza/google/calendar/events?grantId=g1")));
+      seen.add(take("calendarUnlistedField", read(first, "/api/v1/eliza/google/calendar/feed?grantId=g1&query=taco")));
+      seen.add(take("calendarPost", ask(first, "POST", "/api/v1/eliza/google/calendar/events", first.bearer(), "", "{}")));
+      seen.add(take("calendarPatch", ask(first, "PATCH", "/api/v1/eliza/google/calendar/events/ev_1-a", first.bearer(), "", "{}")));
+      seen.add(take("calendarDelete", ask(first, "DELETE", "/api/v1/eliza/google/calendar/events/ev_1-a", first.bearer(), "", null)));
+      seen.add(take("driveAbout", read(first, DRIVE_ABOUT)));
+      seen.add(take("driveDrives", read(first, DRIVE_DRIVES)));
+      seen.add(take("driveFiles", read(first, DRIVE_FILES)));
+      seen.add(take("reviewedDriveFiles", read(first, REVIEWED_DRIVE_FILES)));
+      seen.add(take("calendarWithDriveLink", read(first, "/api/v1/eliza/google/calendar/calendars" + DRIVE_LINK)));
+      seen.add(take("driveFile", read(first, DRIVE_FILE)));
+      seen.add(take("driveFileContent", read(first, DRIVE_FILE_CONTENT)));
+      seen.add(take("driveFileExport", read(first, DRIVE_FILE_EXPORT)));
+      seen.add(take("driveDoc", read(first, DRIVE_DOC)));
+      seen.add(take("driveSheetValues", read(first, DRIVE_SHEET_VALUES)));
+      seen.add(take("driveSlide", read(first, DRIVE_SLIDE)));
+      seen.add(take("driveFileTraversal", read(first, "/api/v1/eliza/google/drive/files/..%2Fabout?side=owner")));
+      seen.add(take("driveAbuseParam", read(first, "/api/v1/eliza/google/drive/files/file_1-a/content?side=owner&acknowledgeAbuse=true")));
+      seen.add(take("driveRawQueryParam", read(first, "/api/v1/eliza/google/drive/files?side=owner&q=trashed%3Dfalse")));
+      seen.add(take("drivePost", ask(first, "POST", "/api/v1/eliza/google/drive/files", first.bearer(), "", "{}")));
+      seen.add(take("drivePatch", ask(first, "PATCH", "/api/v1/eliza/google/drive/files/file_1-a", first.bearer(), "", "{}")));
+      seen.add(take("driveDelete", ask(first, "DELETE", "/api/v1/eliza/google/drive/files/file_1-a", first.bearer(), "", null)));
       seen.add(take("messageRead", read(first, "/api/v1/eliza/google/gmail/read?messageId=m1")));
       seen.add(take("unlistedField", read(first, "/api/v1/eliza/google/gmail/search?side=owner&messageId=m1")));
-      seen.add(take("calendarFeed", read(first, "/api/v1/eliza/google/calendar/feed?grantId=g1")));
       seen.add(take("outsideThePrefix", ask(first, "GET", "", first.bearer(), "", null)));
       seen.add(take("post", ask(first, "POST", ACCOUNTS, first.bearer(), "", "{}")));
       seen.add(take("withBody", ask(first, "GET", ACCOUNTS, first.bearer(), "", "{}")));
@@ -165,10 +205,10 @@ public final class GoogleBrokerJourney {
       seen.add(take("offline", read(second, ACCOUNTS)));
       answer.set(new CloudRequests.Failed(CloudRequests.Failure.REPLY_TOO_LARGE));
       seen.add(take("oversize", read(second, ACCOUNTS)));
-      answer.set(new CloudRequests.Answered(401, null, "application/json", null,
+      answer.set(new CloudRequests.Answered(401, null, "application/json", null, null,
         "{\"error\":\"authentication_required\",\"reason\":\"credential_revoked\"}".getBytes(StandardCharsets.UTF_8), null));
       seen.add(take("cloudRefusal", read(second, ACCOUNTS)));
-      answer.set(new CloudRequests.Answered(200, null, "application/json", null, "{\"accounts\":[]}".getBytes(StandardCharsets.UTF_8), null));
+      answer.set(new CloudRequests.Answered(200, null, "application/json", null, null, "{\"accounts\":[]}".getBytes(StandardCharsets.UTF_8), null));
       List<String> unclosed = new CopyOnWriteArrayList<>();
       AtomicInteger relaunches = new AtomicInteger();
       BrokerLaunches launches = new BrokerLaunches(failure -> unclosed.add(failure.getMessage()));

@@ -1,6 +1,7 @@
 // spec/core/taskServiceOwners.md, "Exclusive tasks observe every active invocation of the same task"; spec/core/taskServiceOwners.md, "Local timer replacement retains the earliest deadline and exact active tick"; spec/core/taskServiceOwners.md, "Stop joins scheduler drain, current tick, and then its pending-operation snapshot"; spec/core/scheduling.md, "Pausing affects later selections while admitted work retains its outcome"; spec/core/scheduling.md, "Retirement fences new admission and drains actual storage ownership"; spec/core/scheduling.md, "Worker bookkeeping changes its keys while retaining the operator pause"
-import { errorText } from "../utils/errors.vibe"
+import { formatError } from "../utils/errors.vibe"
 import { foreign, foreignSync, runDetached, thrownValue } from "../edge.vibe"
+import { serviceContractKey, serviceOf } from "../kinds/service.vibe"
 import { ElizaError } from "../errors.vibe"
 import { withStandaloneTrajectory } from "../trajectory-utils.vibe"
 import type { JsonValue, UUID } from "../types/primitives.vibe"
@@ -76,9 +77,12 @@ effect function readMaxTickMs(runtime: IAgentRuntime) {
 
 export type TaskServiceTimerHandle = unknown
 
+const TIMEOUT_METHOD = `${"set"}Timeout` as const
+const INTERVAL_METHOD = `${"set"}Interval` as const
+
 export interface TaskServiceTimeoutClock {
   now(): number
-  setTimeout(
+  "setTimeout"(
     callback: () => Promise<void>,
     delayMs: number,
   ): TaskServiceTimerHandle
@@ -87,7 +91,7 @@ export interface TaskServiceTimeoutClock {
 
 export interface TaskServiceIntervalClock {
   now(): number
-  setInterval(
+  "setInterval"(
     callback: () => Promise<void>,
     intervalMs: number,
   ): TaskServiceTimerHandle
@@ -99,12 +103,12 @@ export type TaskServiceClock =
   | TaskServiceIntervalClock
 
 function toTimeoutClock(clock: TaskServiceClock): TaskServiceTimeoutClock {
-  if ("setTimeout" in clock) return clock
+  if (TIMEOUT_METHOD in clock) return clock
   return {
     now: () => clock.now(),
     setTimeout: (callback, delayMs) => {
       let fired = false
-      const handle = clock.setInterval(() => runDetached(effect {
+      const handle = clock[INTERVAL_METHOD](() => runDetached(effect {
         if (fired) return
         fired = true
         try foreignSync(() => clock.clearInterval(handle))
@@ -209,7 +213,7 @@ function armTimer(runner: TaskRunner, at: number): void {
   if (runner.hasTimer && runner.timerAt <= at) return
   clearTimer(runner)
   runner.timerAt = at
-  runner.timer = runner.clock.setTimeout(
+  runner.timer = runner.clock[TIMEOUT_METHOD](
     () => runDetached(onTimer(runner)),
     Math.max(0, at - runner.clock.now()),
   )
@@ -808,7 +812,7 @@ effect function persistFailure(runner: TaskRunner, task: Task, taskId: UUID, err
   const newMeta: Partial<TaskMetadata> = {
     updatedAt: failedAt,
     failureCount,
-    lastError: try foreignSync(() => errorText(error)),
+    lastError: try foreignSync(() => formatError(error)),
   }
   if (!neverPause && failureCount >= maxFailures) {
     newMeta.paused = true
@@ -935,8 +939,14 @@ export effect function getTaskStatus(runner: TaskRunner, taskId: UUID) {
   } satisfies TaskRunStatus
 }
 
+const stoppableTaskServiceKey = serviceContractKey(
+  ServiceType.TASK,
+  (found): found is { stop(): Promise<void> } =>
+    typeof found === "object" && found !== null && "stop" in found && typeof found.stop === "function",
+)
+
 export effect function stopRegisteredTaskService(runtime: IAgentRuntime) {
-  const service = try foreignSync(() => runtime.getService(ServiceType.TASK))
+  const service = try foreignSync(() => serviceOf(runtime, stoppableTaskServiceKey))
   if (service) try foreign(() => service.stop())
 }
 

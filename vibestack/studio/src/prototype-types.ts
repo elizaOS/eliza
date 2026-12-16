@@ -7,6 +7,7 @@ export interface PrototypeFile {
   readonly file: string;
   readonly title: string;
   readonly openNotes: number;
+  readonly stories?: readonly string[];
 }
 
 export interface PrototypeNote {
@@ -22,6 +23,7 @@ export interface PrototypeNote {
 
 export interface PrototypesSnapshot {
   readonly slot: number;
+  readonly token: string;
   readonly exists: boolean;
   readonly filesStamp: string;
   readonly notesStamp: string;

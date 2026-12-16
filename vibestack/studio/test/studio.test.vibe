@@ -9,16 +9,20 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest"
 import { chromium, type Browser } from "playwright"
 import { ChildProcess } from "effect/process"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
+import { ExperimentalNodeProcess } from "vibelang-runtime/experimental/platform-node"
+import { EXPOSURE, accepts, lanAddresses } from "../../device.ts"
 import { acceptReviews, readSpecs, type Result } from "../../pipeline.ts"
 import { manifestOf, nodesOf } from "../src/doc.ts"
 import { NODE, REPO_ROOT, STUDIO_ROOT, TOOLS, type Snapshot } from "../src/project.ts"
 import type { PrototypesSnapshot } from "../src/prototype-types.ts"
 import type { ComponentIndex } from "../../stories/emit.ts"
-import { serve, startStudio } from "../src/server.vibe"
+import { serve, servingAt, startStudio } from "../src/server.vibe"
 import { agents, scratch } from "./served.vibe"
 
-const services = Layer.merge(NodeServices.layer, NodeHttpClient.layerNodeHttp)
-const check = (f: () => void) => Effect.try(f)
+const services = Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp, ExperimentalNodeProcess.layer)
+error JourneyFailed { message: string; cause: unknown }
+const failure = (cause: unknown) => new JourneyFailed({ message: cause instanceof Error ? cause.message : String(cause), cause })
+const check = (f: () => void) => Effect.try({ try: f, catch: failure })
 
 /** How a page talks to a studio at `url`: an answer's status and body. */
 effect function client(url: string) {
@@ -51,6 +55,21 @@ effect function until<A>(get: () => A!unknown, ok: (a: A) => boolean, show: (a: 
   return last
 }
 
+error StudioStartFailed { exitCode: number }
+
+effect function launchStudio(command: ChildProcess.Command) {
+  const spawner = try ChildProcessSpawner
+  const child = try spawner.spawn(command)
+  const line = try Stream.runHead(Stream.filter(Stream.splitLines(Stream.decodeText(child.stdout)), (l) => l.startsWith("studio: ")))
+  if (Option.isNone(line)) {
+    const code = try child.exitCode
+    throw new StudioStartFailed({ exitCode: code })
+  }
+  const url = line.value.slice("studio: ".length)
+  const base = try Effect.try(() => new URL(url).origin.replace("localhost", "127.0.0.1"))
+  return { url, base }
+}
+
 /** The studio on one project, and how to talk to it as its page does. */
 effect function studioOn(root: string) {
   const { url } = try startStudio({ projects: [{ id: ".", name: "Door", root }], port: 0, agents })
@@ -76,11 +95,58 @@ effect function browse(url: string) {
   const context = try acquireRelease(tryPromise(() => browser.newContext()), (c) => promise(() => c.close()))
   const page = try tryPromise(() => context.newPage())
   try tryPromise(() => page.goto(url))
-  return { page, on: <A>(f: () => Promise<A>) => tryPromise(f) }
+  const bound = (file: string, story: string) => (action: string) => page.locator(`[data-story='spec/${file}.md, "Story: ${story}"'][data-quint="${action}"]`)
+  const on = <A>(f: () => Promise<A>) => Effect.tryPromise({ try: f, catch: failure })
+  const issue = (story: string, action: string, name: string, route = action) => on(async () => {
+    const [response] = await Promise.all([
+      page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/" + route),
+      bound("index", story)(action).and(page.getByRole("button", { name, exact: true })).first().click(),
+    ])
+    return response.status()
+  })
+  return { page, on, bound, issue }
 }
 
-/** An app at its boundary: a development server that says where it serves, as Vite does, and answers every request. */
-const APP = `require("node:http").createServer((_, res) => res.end("door app")).listen(0, "127.0.0.1", function () { console.log("  Local: http://localhost:" + this.address().port + "/") })`
+/**
+ * An app at its boundary: a development server that says where it serves and which folder, as Vite with `vibestack/vite`
+ * does, and answers every other request. It serves this computer alone on a free port, or the address and port it is
+ * given, over https with the certificate in its folder when it is told to.
+ */
+const APP = `const answer = (req, res) => res.end(req.url === "/__vibestack/app-dir" ? process.cwd() : "door app"); const tls = process.argv[4] === "https"; (tls ? require("node:https").createServer({ key: require("node:fs").readFileSync("key.pem"), cert: require("node:fs").readFileSync("cert.pem") }, answer) : require("node:http").createServer(answer)).listen(Number(process.argv[3] ?? 0), process.argv[2] ?? "127.0.0.1", function () { console.log("  Local: " + (tls ? "https" : "http") + "://localhost:" + this.address().port + "/") })`
+
+const HOLDING = "node -e \"const fs = require('node:fs'); if (fs.existsSync('hold')) { fs.rmSync('hold'); fs.writeFileSync('held', ''); setTimeout(() => {}, 600000) }\""
+
+/** A project whose app is `APP`, started by its `start` script, with a `pnpm cli` and a build. */
+const DOOR = { "spec/index.md": "# Door\n", "app.js": APP, "package.json": JSON.stringify({
+  name: "door", scripts: { test: HOLDING, start: "node app.js", cli: "node -e 0", build: "node -e \"require('node:fs').writeFileSync('built.txt', 'door')\"" },
+}) }
+
+const HELD_DOOR_MODEL = `import { existsSync, watch, writeFileSync } from "node:fs";
+export * from "../../gen/door.ts";
+const root = new URL("../../", import.meta.url);
+const release = new URL("release-simulation", root);
+await new Promise((resolve) => {
+  const done = () => {
+    if (!existsSync(release)) return;
+    watcher.close();
+    clearInterval(poll);
+    resolve(undefined);
+  };
+  const watcher = watch(root, done);
+  const poll = setInterval(done, 25);
+  writeFileSync(new URL("simulation-started", root), "");
+  done();
+});
+`
+
+/** What `/api/device` answered, with only the first network address, and whether a QR code of it was drawn. */
+const firstOnNetwork = (found: any) => ({ ...found, network: { urls: found.network?.urls.slice(0, 1), warning: found.network?.warning, drawn: found.network?.qr.size > 0 && found.network?.qr.modules !== "" } })
+
+/** The first of Vite's ports 5173 to 5192 that nothing on this computer accepts on. */
+const freeVitePort = () => tryPromise(async () => {
+  for (const at of Array.from({ length: 20 }, (_, offset) => 5173 + offset)) if (!(await accepts("localhost", at))) return at
+  throw new Error("Vite's ports 5173 to 5192 are all taken")
+})
 
 describe.concurrent("Studio through its server, its files and a browser", () => {
   it.live('a spec is published with its origins, checked, and synced by an agent (spec/index.md, "Story: Edit, then publish"; spec/index.md, "Story: Sync with an agent")', effect () => { provide services { try scoped(effect {
@@ -88,7 +154,7 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
     const root = try scratch({ "spec/door.md": try fs.readFileString(`${REPO_ROOT}/vibestack/fixtures/door.md`),
       "packages/kit/package.json": "{}", "packages/kit/design.md": "", "packages/kit/generated/stories/catalog.json": JSON.stringify({ version: 1, components: [
         { id: "kit-bell", name: "Bell", source: { file: "src/Bell.tsx", line: 1 }, model: { spec: "spec/door.md" }, design: ["design.md#bell"] }] }) })
-    const { get, post, project, settled } = try studioOn(root)
+    const { url, get, post, project, settled } = try studioOn(root)
 
     // The Components view's catalog names each file from the project root: a package's own, or the root's spec.
     const components = (try get("/api/components")).body.components
@@ -106,11 +172,13 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
     const refused = [
       (try post("check", {}, { origin: "https://untrusted.example" })).status,
       (try get("/api/project", { host: "untrusted.example" })).status,
+      (try get("/api/project", { host: "localhost.untrusted.example:4321" })).status,
       (try post("check", {}, { "content-type": "text/plain" })).status,
     ]
+    const forwarded = (try get("/api/project", { host: "localhost:51739" })).status
     try check(() => assert.deepStrictEqual(
-      { assets: [assets.some((a) => a.endsWith(".js")), assets.some((a) => a.endsWith(".css")), loaded.every((s) => s === 200)], hidden, refused },
-      { assets: [true, true, true], hidden: [404, 404, 404, 404, 404], refused: [403, 403, 415] },
+      { assets: [assets.some((a) => a.endsWith(".js")), assets.some((a) => a.endsWith(".css")), loaded.every((s) => s === 200)], hidden, refused, forwarded },
+      { assets: [true, true, true], hidden: [404, 404, 404, 404, 404], refused: [403, 403, 403, 415], forwarded: 200 },
     ))
 
     // spec/index.md, "A new session has nothing to do"; spec/outline.md, "A story and its rules"
@@ -152,7 +220,7 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
     // spec/index.md, "Sign-off needs a check that left only review, nothing unpublished and nothing waiting"
     const signOff = try post("accept", {})
     try check(() => assert.deepStrictEqual(
-      { verdict: checked.session.verdict, next: /pnpm accept/.test(checked.check!.next!), signOff: signOff.status },
+      { verdict: checked.session.verdict, next: /vibestack accept.*explicit user request/.test(checked.check!.next!), signOff: signOff.status },
       { verdict: "Reviewable", next: true, signOff: 409 },
     ))
 
@@ -166,12 +234,14 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
     ))
 
     // spec/index.md, "A sync that ends well leaves nothing waiting and checks again"
-    const started = try post("agent", { agent: "fake" })
+    const { page, on, issue } = try browse(url)
+    try on(() => page.getByRole("button", { name: "Session pipeline" }).click())
+    const started = try issue("Sync with an agent", "sync", "Run Fake", "agent")
     const synced = try settled()
     const prompt = try fs.readFileString(`${root}/prompt.txt`)
     const manifestLeft = try fs.exists(`${root}/.studio/manifest.json`)
     try check(() => assert.deepStrictEqual({
-      started: started.status,
+      started,
       agent: [synced.jobs.agent!.status, synced.jobs.agent!.log, synced.session.waiting, synced.session.verdict],
       prompt: /~ rule spec\/door\.md: .*\(prose\)/.test(prompt),
       manifestLeft,
@@ -182,11 +252,10 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
   it.live('sign-off records the review and a disk write rechecks it (spec/index.md, "Story: Sign off"; spec/index.md, "Story: Check")', effect () => { provide services { try scoped(effect {
     const fs = try FileSystem.FileSystem
     const text = "# Door\n"
-    // The tests a check runs: the first run after `hold` is written holds the check until it is stopped.
-    const holding = "node -e \"const fs = require('node:fs'); if (fs.existsSync('hold')) { fs.rmSync('hold'); fs.writeFileSync('held', ''); setTimeout(() => {}, 600000) }\""
-    const root = try scratch({ "spec/door.md": text, "vibestack.json": JSON.stringify({ signOff: true }), "package.json": JSON.stringify({ name: "door", private: true, scripts: { test: holding } }) })
-    const { post, project, settled } = try studioOn(root)
-    const checking = (try post("check", {})).status
+    const root = try scratch({ "spec/door.md": text, "vibestack.json": JSON.stringify({ signOff: true }), "package.json": JSON.stringify({ name: "door", private: true, scripts: { test: HOLDING } }) })
+    const { url, post, project, settled } = try studioOn(root)
+    const { page, on, issue } = try browse(url)
+    const checking = try issue("Check", "check", "Run check")
     const checked = try settled()
     try check(() => assert.deepStrictEqual(
       [checking, checked.session.verdict, checked.session.waiting, checked.review.length > 0],
@@ -194,11 +263,13 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
     ))
 
     // spec/index.md, "A sign-off is checked again when it ends": what waited for review is recorded, and the check is green.
-    const signed = (try post("accept", {})).status
+    try on(() => page.getByRole("button", { name: /^Review [0-9]+$/ }).click())
+    const signed = try issue("Sign off", "signOff", "Sign off", "accept")
     const green = try settled()
     const ledger = try fs.exists(`${root}/spec/lock.json`)
     // spec/index.md, "A change to the specs on disk makes the last verdict unknown"; spec/index.md, "A change to the specs on disk is checked when no job runs and nothing is unpublished"
-    try fs.writeFileString(`${root}/spec/door.md`, text)
+    try fs.writeFileString(`${root}/door.tmp`, text)
+    try fs.rename(`${root}/door.tmp`, `${root}/spec/door.md`)
     const touched = try until(project, (p) => p.session.job === "Checking", (p) => p.session)
     const rechecked = try settled()
     // A check already running when the specs change starts again on them, so its verdict is about what is on disk now:
@@ -216,7 +287,10 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
       },
       { signed: [200, "passed", "Green", [], true], touched: ["Unknown", "Green", true], restarted: [200, "Reviewable", true] },
     ))
+  }) } }, 4 * 120_000)
 
+  it.live('unsigned projects record reviews automatically and preview specs under spec.dir (spec/index.md, "Story: Sign off"; spec/index.md, "Story: Check")', effect () => { provide services { try scoped(effect {
+    const fs = try FileSystem.FileSystem
     // spec/index.md, "Story: Sign off": without sign-off the check records the review itself, and no sign-off is offered.
     // Its specs are the tree the check reads, at the project's `spec.dir` and without what `spec.exclude` names: a change
     // to an excluded file checks nothing, one to a read spec checks again (spec/index.md, "A change to the specs on disk
@@ -236,34 +310,57 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
     try until(studio.project, (p) => p.session.job === "Checking", (p) => p.session)
     const reread = try studio.settled()
     const door = reread.specs[0]
-    const previewed = (try studio.post("sim", { module: door.module })).body
+    try fs.makeDirectory(`${unsigned}/.spec-cache/oracle`, { recursive: true })
+    try fs.writeFileString(`${unsigned}/.spec-cache/oracle/door.ts`, HELD_DOOR_MODEL)
+    const scope = try Scope.Scope
+    const simulation = try scoped(effect {
+      try studioOn(try scratch(DOOR))
+      const running = try Effect.forkIn(studio.post("sim", { module: door.module }), scope)
+      try timeout(until(effect () => try fs.exists(`${unsigned}/simulation-started`), Boolean, (started) => started), "10 seconds")
+      return running
+    })
+    try fs.writeFileString(`${unsigned}/release-simulation`, "")
+    const previewed = (join simulation).body
     const publishedHere = (try studio.post("publish", { files: [{ file: door.file, base: door.hash, text: model }], origins: (try Effect.try(() => nodesOf(door.file, model))).map((n) => [n.id, n.id]) })).status
     try check(() => assert.deepStrictEqual(
       [recheck, recorded.signOff, recorded.session.verdict, recorded.review, recordedLedger, refused,
         unread.check!.finished === recorded.check!.finished, reread.check!.finished! > recorded.check!.finished!, reread.session.verdict,
-        door.module, reread.graphs[door.file].module, [previewed.available, previewed.activeNode], publishedHere],
-      [200, false, "Green", [], true, 409, true, true, "Green", "door", "door", [true, "Closed"], 200],
+        door.module, reread.graphs[door.file].module, [previewed.available, previewed.activeNode, previewed.error], publishedHere],
+      [200, false, "Green", [], true, 409, true, true, "Green", "door", "door", [true, "Closed", undefined], 200],
     ))
-  }) } }, 7 * 120_000)
+  }) } }, 4 * 120_000)
 
   it.live('the app runs beside a check, can be built, and a running check can be stopped (spec/index.md, "Story: Preview the app"; spec/index.md, "Story: Build the app"; spec/index.md, "Story: Check")', effect () => { provide services { try scoped(effect {
     const fs = try FileSystem.FileSystem
-    const root = try scratch({ "spec/index.md": "# Door\n", "app.js": APP, "package.json": JSON.stringify({
-      name: "door", scripts: { start: "node app.js", build: "node -e \"require('node:fs').writeFileSync('built.txt', 'door')\"" },
-    }) })
-    const { send, post, project, settled } = try studioOn(root)
+    const root = try scratch(DOOR)
+    const { url, get, send, post, project, settled } = try studioOn(root)
     // spec/index.md, "The app can be started and stopped whenever, beside any job": the project's start script runs,
     // says where it serves, and keeps serving while a check runs.
-    const startedApp = (try post("app", { start: true })).status
+    // spec/index.md, "Story: Preview the app": with no app of the project answering, and none at apps/app, the studio
+    // offers no command, since the project's command would refuse it.
+    const unnamed = (try get("/api/device")).body
+    const { page: app, on, issue } = try browse(url)
+    try on(() => app.getByRole("button", { name: "App", exact: true }).click())
+    const startedApp = try issue("Preview the app", "preview", "Start app", "app")
     const serving = try until(project, (p) => Boolean(p.app.url), (p) => p.app)
     const page = try send(HttpClientRequest.get(serving.app.url!))
+    // spec/index.md, "Story: Preview the app": the studio finds the app on this computer alone, and offers the project's
+    // commands that serve it to a phone or open it in a simulator or an emulator.
+    const device = (try get("/api/device")).body
+    const opens = (flags: string) => `pnpm cli device${flags} --app .`
+    const onMac = (try (try Experimental.Process.Process).platform) === "darwin"
+    try check(() => assert.deepStrictEqual({ unnamed, device }, { unnamed: { commands: [] }, device: { local: serving.app.url, commands: [
+      { device: "phone", command: opens("") },
+      ...(onMac ? [{ device: "ios", command: opens(" --ios --host 127.0.0.1") }] : []),
+      { device: "android", command: opens(" --android --host 127.0.0.1") },
+    ] } }))
     const checkBeside = (try post("check", {})).status
     // spec/index.md, "Running the app changes nothing else"
     const beside = try project()
-    const stopped = (try post("app", { start: false })).status
+    const stopped = try issue("Preview the app", "endPreview", "Stop app", "app")
     const gone = (try settled()).session
     // spec/index.md, "Story: Build the app": the project's build script runs as a job, and the session is idle after.
-    const building = (try post("build", {})).status
+    const building = try issue("Build the app", "build", "Build app")
     const builtState = try settled()
     const output = try fs.readFileString(`${root}/built.txt`)
     try check(() => assert.deepStrictEqual(
@@ -274,25 +371,89 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
       { app: [200, "start", "door app", 200, 200], beside: [true, "Checking"], gone: false, build: [200, true, "passed", "Idle", "door"] },
     ))
     // spec/index.md, "A running job can be stopped, and then nothing is known of its result"
-    const stops = [(try post("check", {})).status, (try post("stop", {})).status, (try post("stop", {})).status]
+    try fs.writeFileString(`${root}/hold`, "")
+    const running = try issue("Check", "check", "Run check")
+    try until(effect () => try fs.exists(`${root}/held`), (held) => held, (held) => held)
+    const stops = [running, try issue("Check", "stop", "Stop"), (try post("stop", {})).status]
     const halted = try project()
     try check(() => assert.deepStrictEqual([stops, halted.session.job, halted.session.verdict, halted.jobs.check!.status], [[200, 200, 409], "Idle", "Unknown", "stopped"]))
-  }) } })
+  }) } }, 120_000)
 
-  // spec/index.md, "Story: Edit, then publish"; spec/outline.md, "Story: Group rules under stories"
+  // spec/index.md, "Story: Preview the app": while an app of the project answers on this computer's networks, the
+  // studio shows its address there with the warning and its QR code, and no phone's command: over http, the commands
+  // that open that same server in a simulator or an emulator, and over https, which those commands refuse, the ones
+  // that start a server of their own on 127.0.0.1. Its App drawer shows the same. A computer on no network has no
+  // address to check, and the test says it skipped.
+  it.live.skipIf(lanAddresses().length === 0)('the App drawer shows the app on the network and how a simulator or an emulator opens it (spec/index.md, "Story: Preview the app")', effect () => { provide services { try scoped(effect {
+    const root = try scratch(DOOR)
+    const { url, get } = try studioOn(root)
+    const [firstAddress] = try Effect.try(() => lanAddresses())
+    const onMac = (try (try Experimental.Process.Process).platform) === "darwin"
+    const spawner = try ChildProcessSpawner
+    effect function onNetwork(protocol: "http" | "https", host = "0.0.0.0") {
+      const port = try freeVitePort()
+      const app = try spawner.spawn(ChildProcess.make(NODE, ["app.js", host, String(port), protocol], { cwd: root }))
+      try Stream.runHead(Stream.filter(Stream.splitLines(Stream.decodeText(app.stdout)), (l) => l.startsWith("  Local: ")))
+      return { port, found: (try get("/api/device")).body }
+    }
+    const simulators = (flags: string) => [...(onMac ? [{ device: "ios", command: `pnpm cli device --ios${flags}` }] : []), { device: "android", command: `pnpm cli device --android${flags}` }]
+
+    const plain = try scoped(effect {
+      const { port, found } = try onNetwork("http")
+      const { page, on } = try browse(`${url}/?project=.`)
+      try on(() => page.getByRole("button", { name: "App", exact: true }).click())
+      const group = () => page.getByRole("group", { name: "On a device" })
+      try on(() => group().waitFor())
+      const drawer = {
+        link: try on(() => group().getByRole("link").first().textContent()),
+        qr: try on(() => group().getByRole("img").getAttribute("aria-label")),
+        commands: try on(() => group().locator("code").allTextContents()),
+      }
+      return { port, found, drawer }
+    })
+    const plainUrl = `http://${firstAddress}:${String(plain.port)}/`
+    const plainCommands = simulators(` --app . --port ${String(plain.port)}`)
+    try check(() => assert.deepStrictEqual({ found: firstOnNetwork(plain.found), drawer: plain.drawer }, {
+      found: { local: `http://localhost:${String(plain.port)}/`, network: { urls: [plainUrl], warning: EXPOSURE, drawn: true }, commands: plainCommands },
+      drawer: { link: plainUrl, qr: `QR code for ${plainUrl}`, commands: plainCommands.map(({ command }) => command) },
+    }))
+
+    const networkOnly = try scoped(onNetwork("http", firstAddress))
+    try check(() => assert.deepStrictEqual(firstOnNetwork(networkOnly.found), {
+      network: { urls: [`http://${firstAddress}:${String(networkOnly.port)}/`], warning: EXPOSURE, drawn: true },
+      commands: simulators(" --host 127.0.0.1 --app ."),
+    }))
+
+    const certified = try spawner.exitCode(ChildProcess.make("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "key.pem", "-out", "cert.pem", "-days", "1", "-subj", "/CN=localhost"], { cwd: root }))
+    const secure = try scoped(onNetwork("https"))
+    try check(() => assert.deepStrictEqual({ certified, ...firstOnNetwork(secure.found) }, {
+      certified: 0,
+      local: `https://localhost:${String(secure.port)}/`,
+      network: { urls: [`https://${firstAddress}:${String(secure.port)}/`], warning: EXPOSURE, drawn: true },
+      commands: simulators(" --host 127.0.0.1 --app ."),
+    }))
+  }) } }, 120_000)
+
+  // spec/index.md, "Story: Edit, then publish"; spec/outline.md, "Story: Group rules under stories"; spec/outline.md, "Story: Shape the outline"
   it.live("a rule is edited, a story added and both published from the page", () => effect { provide services { try scoped(effect {
     const fs = try FileSystem.FileSystem
     const root = try scratch({ "spec/door.md": try fs.readFileString(`${REPO_ROOT}/vibestack/fixtures/door.md`) })
     const { url, settled } = try studioOn(root)
-    const { page, on } = try browse(`${url}/?project=.`)
+    const { page, on, bound, issue } = try browse(`${url}/?project=.`)
+    const edit = bound("index", "Edit, then publish")
+    const shape = bound("outline", "Shape the outline")
+    const rules = bound("outline", "Group rules under stories")
+    const storyTitle = () => shape("editStory").and(page.getByLabel("Story: As a … I want …"))
+    const publishOne = () => edit("canPublish").and(page.getByRole("button", { name: "Publish 1", exact: true }))
+    const confirm = () => edit("publish").and(page.getByRole("dialog").getByRole("button", { name: "Publish" }))
     // A story opens to its rules; a rule opens for editing, and its heading changes as it is typed.
     try on(() => page.getByText("Story: Use the door", { exact: true }).click())
     try on(() => page.getByRole("button", { name: "Edit rule" }).first().click())
-    try on(() => page.getByLabel("One checkable sentence").fill("Anyone can switch the alarm whenever they like"))
+    try on(() => rules("editRule").and(page.getByLabel("One checkable sentence")).fill("Anyone can switch the alarm whenever they like"))
     try on(() => page.keyboard.press("Escape"))
     // A new story, at the end of the spec.
-    try on(() => page.getByRole("button", { name: "Story", exact: true }).click())
-    try on(() => page.getByLabel("Story: As a … I want …").fill("Story: Ring the bell"))
+    try on(() => page.getByRole("button", { name: "Story", exact: true }).and(shape("addStory")).click())
+    try on(() => storyTitle().fill("Story: Ring the bell"))
     try on(() => page.getByRole("button", { name: "Done" }).click())
     // spec/index.md, "Only edits can be published, and not while a job runs": publishing shows the diff first.
     let received!: () => void
@@ -306,12 +467,12 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
       await route.fulfill({ response })
     }))
     try on(() => page.keyboard.press("ControlOrMeta+s"))
-    try on(() => page.getByRole("dialog").getByRole("button", { name: "Publish" }).click())
+    try on(() => confirm().click())
     try on(() => receiving)
     // spec/index.md, "Edits stay in the page until they are published or discarded": a real publish response is held
     // at the network boundary while another edit is typed, then that edit survives the reload as unpublished.
     try on(() => page.getByRole("button", { name: "Edit story", exact: true }).last().click())
-    try on(() => page.getByLabel("Story: As a … I want …").fill("Story: Keep ringing the bell"))
+    try on(() => storyTitle().fill("Story: Keep ringing the bell"))
     try Effect.try(() => release())
     try on(() => page.getByText("Published").waitFor())
     const written = try fs.readFileString(`${root}/spec/door.md`)
@@ -321,8 +482,8 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
       stories: published.specs[0].outline.stories.map((s) => s.title),
       waiting: published.session.waiting,
     }, { written: [true, true], stories: ["Domain", "Story: Use the door", "Story: Ring the bell"], waiting: 2 }))
-    const kept = try on(() => page.getByLabel("Story: As a … I want …").inputValue())
-    const unpublished = try on(() => page.getByRole("button", { name: "Publish 1", exact: true }).count())
+    const kept = try on(() => storyTitle().inputValue())
+    const unpublished = try on(() => publishOne().count())
     const conflicts = try on(() => page.getByRole("button", { name: "Keep mine", exact: true }).count())
     try check(() => {
       assert.equal(kept, "Story: Keep ringing the bell")
@@ -331,13 +492,78 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
     })
     try on(() => page.unroute("**/api/publish?*"))
     try on(() => page.getByRole("button", { name: "Done", exact: true }).click())
-    try on(() => page.getByRole("button", { name: "Publish 1", exact: true }).click())
-    try on(() => page.getByRole("dialog").getByRole("button", { name: "Publish" }).click())
+    try on(() => publishOne().click())
+    try on(() => confirm().click())
     try on(() => page.getByText("Published").waitFor())
     try settled()
     const savedAgain = try fs.readFileString(`${root}/spec/door.md`)
     try check(() => assert.match(savedAgain, /## Story: Keep ringing the bell\n/))
+    try on(() => page.getByRole("button", { name: "Session pipeline" }).click())
+    const synced = try issue("Sync with an agent", "markSynced", "Mark synced", "synced")
+    const afterSync = try settled()
+    try check(() => assert.deepStrictEqual([synced, afterSync.session.waiting], [200, 0]))
   }) } }, 180_000)
+
+  // spec/index.md, "Story: Edit, then publish"; spec/outline.md, "Story: Shape the outline"; spec/outline.md, "Story: Group rules under stories"; spec/outline.md, "Story: Publish only what reads as a spec"
+  it.live("an invalid outline cannot publish and discarding restores the story and rule order", effect () => { provide services { try scoped(effect {
+    const fs = try FileSystem.FileSystem
+    const text = try fs.readFileString(`${REPO_ROOT}/vibestack/fixtures/door.md`)
+    const root = try scratch({ "spec/door.md": text })
+    const { url } = try studioOn(root)
+    const { page, on, bound } = try browse(url)
+    const edit = bound("index", "Edit, then publish")
+    const outline = bound("outline", "Shape the outline")
+    const group = bound("outline", "Group rules under stories")
+    const headings = () => outline("moveStory").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label")))
+    const door = () => outline("moveStory").and(page.getByRole("region", { name: "Story: Use the door", exact: true }))
+    const rows = () => door().locator(group("moveRule")).locator("[data-row]")
+    const ruleTitles = async () => {
+      await rows().nth(1).waitFor()
+      return rows().allTextContents()
+    }
+    try on(() => door().getByText("Story: Use the door").click())
+    const before = try on(ruleTitles)
+    try on(() => door().locator(group("moveRule")).last().locator("[data-row]").press("Alt+ArrowUp"))
+    const moved = try until(effect () => try on(ruleTitles), (titles) => titles[0] === before[1], (titles) => titles)
+    try on(() => door().locator("[data-row]").first().press("Alt+ArrowUp"))
+    const reordered = try until(effect () => try on(headings), (titles) => titles[0] === "Story: Use the door", (titles) => titles)
+    try check(() => {
+      assert.equal(before.length, 2)
+      assert.deepStrictEqual(moved, [...before].reverse())
+      assert.deepStrictEqual(reordered, ["Story: Use the door", "Domain"])
+    })
+    try on(() => door().locator(group("addRule")).and(page.getByRole("button", { name: "Add rule", exact: true })).click())
+    try on(() => group("editRule").fill("Draft rule"))
+    try on(() => page.keyboard.press("Escape"))
+    const draft = () => group("moveRule").filter({ hasText: "Draft rule" })
+    try on(() => draft().locator(group("removeRule")).click())
+    try on(() => draft().waitFor({ state: "detached" }))
+    try on(() => door().locator(outline("removeStory")).click())
+    try on(() => door().waitFor({ state: "detached" }))
+    const removed = try on(headings)
+    try check(() => assert.deepStrictEqual(removed, ["Domain"]))
+    try on(() => page.getByRole("button", { name: "Edit title and introduction" }).click())
+    try on(() => outline("retitle").fill("Draft title"))
+    try on(() => page.keyboard.press("Escape"))
+    try on(() => page.getByRole("heading", { name: /Draft title/ }).waitFor())
+    try on(() => outline("addStory").click())
+    try on(() => outline("editStory").fill("Domain"))
+    try on(() => page.keyboard.press("Escape"))
+    try on(() => edit("canPublish").click())
+    const problem = try on(() => bound("outline", "Publish only what reads as a spec")("headingsAreSound").textContent())
+    const blocked = try on(() => edit("publish").isDisabled())
+    try check(() => assert.deepStrictEqual([problem, blocked], ["spec/door.md", true]))
+    try on(() => page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click())
+    try on(() => edit("canDiscard").click())
+    try on(() => edit("discard").click())
+    try on(() => door().waitFor())
+    try on(() => page.getByRole("heading", { name: /Door/ }).first().waitFor())
+    const restored = try on(headings)
+    if ((try on(() => door().locator("[data-row]").first().getAttribute("aria-expanded"))) === "false") try on(() => door().getByText("Story: Use the door").click())
+    const rules = try on(ruleTitles)
+    const disk = try fs.readFileString(`${root}/spec/door.md`)
+    try check(() => assert.deepStrictEqual([restored, rules, disk], [["Domain", "Story: Use the door"], before, text]))
+  }) } }, 120_000)
 
   // spec/components.md, "Story: Inspect a component and its stories"
   it.live("component controls follow the selected story and clear overrides when another preview is chosen", effect () => { provide services { try scoped(effect {
@@ -352,27 +578,31 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
     })) }
     const root = try scratch({ "spec/door.md": try fs.readFileString(`${REPO_ROOT}/vibestack/fixtures/door.md`), "generated/stories/catalog.json": JSON.stringify(catalog), "design.md": "# Preview\n" })
     const { url } = try studioOn(root)
-    const { page, on } = try browse(url)
+    const { page, on, bound } = try browse(url)
+    const select = bound("components", "Inspect a component and its stories")
+    const choose = (name: string, action: string) => select(action).and(page.getByRole("button", { name, exact: true })).click()
     try on(() => page.getByRole("button", { name: /^Components/ }).click())
     const value = try Effect.try(() => page.getByRole("spinbutton", { name: "amount", exact: true }))
     try on(() => value.waitFor())
     const values = [try on(() => value.inputValue())]
     // spec/components.md, "Choosing a story stays within its component and clears prop overrides"
-    try on(() => page.getByRole("button", { name: "More", exact: true }).click())
+    try on(() => choose("More", "chooseStory"))
     values.push(try on(() => value.inputValue()))
     try on(() => value.fill("9"))
     values.push(try on(() => value.inputValue()))
     // spec/components.md, "Choosing a component selects its first story and clears prop overrides"
-    try on(() => page.getByRole("button", { name: "Second", exact: true }).click())
+    try on(() => choose("Second", "chooseComponent"))
     values.push(try on(() => value.inputValue()))
-    try on(() => page.getByRole("button", { name: "More", exact: true }).click())
+    try on(() => choose("More", "chooseStory"))
     values.push(try on(() => value.inputValue()))
     try on(() => value.fill("8"))
     const refreshed = try Effect.try(() => page.waitForResponse((response) => response.url().includes("/api/components") && response.status() === 200))
     try fs.writeFileString(`${root}/spec/door.md`, (try fs.readFileString(`${root}/spec/door.md`)) + "\n")
     try on(async () => { await (await refreshed).finished() })
     values.push(try on(() => value.inputValue()))
-    try on(() => page.getByRole("button", { name: "First", exact: true }).click())
+    try on(() => page.getByRole("button", { name: "Hide sidebar" }).click())
+    try on(() => page.getByRole("navigation", { name: "Component switcher" }).waitFor())
+    try on(() => choose("First", "chooseComponent"))
     values.push(try on(() => value.inputValue()))
     const design = try on(() => page.getByRole("link", { name: "design.md#preview", exact: true }).getAttribute("href"))
     try check(() => {
@@ -381,10 +611,12 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
     })
   }) } })
 
-  // spec/components.md, "Story: Inspect a component and its stories"
+  // spec/components.md, "Story: Inspect a component and its stories"; spec/index.md, "Story: Preview the app"
   it.live("a model-bound preview follows the simulation in the split view", effect () => { provide services { try scoped(effect {
     const fs = try FileSystem.FileSystem
     const spawner = try ChildProcessSpawner
+    const door = try fs.readFileString(`${REPO_ROOT}/vibestack/fixtures/door.md`)
+    const unlock = "A locked door must be unlocked before it opens"
     const catalog: ComponentIndex = { version: 1, components: [{
       id: "DoorView", name: "DoorView", package: "fixture", title: "DoorView", description: "", source: { file: "src/DoorView.tsx", line: 1 },
       props: [{ name: "door", kind: "object", required: true }], diagnostics: [],
@@ -392,14 +624,14 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
       stories: [{ id: "DoorView-model", name: "Model", kind: "model", args: { door: { mode: "Closed", opened: 0, alarm: false } } }],
     }] }
     const root = try scratch({
-      "spec/door.md": try fs.readFileString(`${REPO_ROOT}/vibestack/fixtures/door.md`), "generated/stories/catalog.json": JSON.stringify(catalog),
+      "spec/door.md": door.replace("### " + unlock, "## Story: Unlock the door\n\n### " + unlock),
+      "generated/stories/catalog.json": JSON.stringify(catalog),
+      "prototype/index.html": '<!doctype html><title>Door</title><button data-story="spec/door.md, &quot;Story: Use the door&quot;" data-quint="setAlarm">Alarm</button><button data-story="spec/door.md, &quot;Story: Unlock the door&quot;" data-quint="move">Unlock</button>',
       "src/DoorView.tsx": 'export function DoorView({ door }: { door: { alarm: boolean } }) { return <output>{door.alarm ? "alarm on" : "alarm off"}</output>; }\n',
     })
-    const generated = try spawner.exitCode(ChildProcess.make(NODE, [`${TOOLS}/spec.ts`, "gen"], { cwd: root, stdout: "ignore", stderr: "ignore" }))
+    const generated = try spawner.exitCode(ChildProcess.make(NODE, [`${TOOLS}/spec.ts`, "gen"], { cwd: root, stdout: "ignore", stderr: "inherit" }))
     // The simulation loads the project's generated module, which only Studio's own program can: `spec studio`, as a person starts it.
-    const child = try spawner.spawn(ChildProcess.make(NODE, [`${TOOLS}/spec.ts`, "studio", "--port", "0"], { cwd: root }))
-    const line = try Stream.runHead(Stream.filter(Stream.splitLines(Stream.decodeText(child.stdout)), (l) => l.startsWith("studio: ")))
-    const studioUrl = Option.getOrThrow(line).match(/studio: (http:\/\/localhost:\d+)/)![1].replace("localhost", "127.0.0.1")
+    const { base: studioUrl } = try launchStudio(ChildProcess.make(NODE, [`${TOOLS}/spec.ts`, "studio", "--port", "0"], { cwd: root, stderr: "inherit" }))
     const { page, on } = try browse(studioUrl)
     try on(() => page.getByRole("tab", { name: "Split", exact: true }).click())
     const shown = () => page.frameLocator("iframe").getByRole("status")
@@ -412,9 +644,19 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
     const traversal = (try previewApi.get("/@studio-preview/meta?file=../../package.json")).body as { metaFile: string | null }
     const crossOrigin = (try previewApi.get("/@studio-preview/meta?file=src/DoorView.tsx", { origin: "https://evil.example" })).status
     try check(() => assert.deepStrictEqual({ generated, before, traversal: traversal.metaFile, crossOrigin }, { generated: 0, before: "alarm off", traversal: null, crossOrigin: 403 }))
+    try on(() => page.getByRole("tab", { name: /^Prototypes/ }).click())
+    try on(() => page.getByRole("combobox", { name: "Open linked story" }).selectOption('spec/door.md, "Story: Unlock the door"'))
+    const story = () => page.getByRole("region", { name: "Story: Unlock the door", exact: true })
+    try on(() => story().getByRole("button", { name: "move", exact: true }).click())
+    const inspector = () => page.getByRole("complementary", { name: "State machine inspector" })
+    try on(() => inspector().getByText(unlock, { exact: true }).waitFor())
+    try on(() => inspector().getByRole("button", { name: "View in Story" }).click())
+    try on(() => story().getByRole("button", { name: unlock, expanded: true }).waitFor())
+    try on(() => story().getByRole("button", { name: "Open prototype Door" }).click())
+    try on(() => page.frameLocator("iframe").getByRole("button", { name: "Unlock", exact: true }).waitFor())
   }) } }, 120_000)
 
-  // spec/index.md, "Story: Edit, then publish"
+  // spec/index.md, "Story: Edit, then publish"; spec/outline.md, "Story: Publish only what reads as a spec"
   it.live("new and nested specs are published, deleted specs leave their ledger for review, and paths stay inside spec/", effect () => { provide services { try scoped(effect {
     const fs = try FileSystem.FileSystem
     const root = try scratch({
@@ -551,15 +793,17 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
     ]
     effect function opensProject([cwd, target, expected]: [string, string | undefined, string]) { try scoped(effect {
       // `spec studio`, as a person starts it: the tools' command, which starts Studio's own program.
-      const child = try spawner.spawn(ChildProcess.make(NODE, [`${TOOLS}/spec.ts`, "studio", ...(target === undefined ? [] : [target]), "--port", "0"], { cwd }))
-      const line = try Stream.runHead(Stream.filter(Stream.splitLines(Stream.decodeText(child.stdout)), (l) => l.startsWith("studio: ")))
-      const url = Option.getOrThrow(line).match(/studio: (http:\/\/localhost:\d+)/)![1].replace("localhost", "127.0.0.1")
-      const page = try client(url)
+      const { base } = try launchStudio(ChildProcess.make(NODE, [`${TOOLS}/spec.ts`, "studio", ...(target === undefined ? [] : [target]), "--port", "0"], { cwd, stderr: "inherit" }))
+      const page = try client(base)
       const root = try fs.realPath(expected)
       const pkg = (try fs.exists(path.join(root, "package.json"))) ? try fs.readFileString(path.join(root, "package.json")) : ""
       const name = pkg ? (try Effect.try(() => JSON.parse(pkg))).name : path.basename(root)
       const projects = (try page.get("/api/projects")).body
       const current = try page.project()
+      if (expected === STUDIO_ROOT) {
+        const story = current.graphs["spec/index.md"].stories["## Story: Edit, then publish"]
+        try check(() => assert.include(story.tests, "test/studio.test.vibe"))
+      }
       const specs: string[][] = []
       for (const s of try Effect.try(() => readSpecs(root))) if (s.file.startsWith("spec/")) specs.push([s.file, try fs.readFileString(path.join(root, s.file))])
       const other = (try page.get("/api/project?project=examples/order")).status
@@ -578,24 +822,22 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
     const invalid = try scratch({ "plain.txt": "not a project", "file-spec/spec": "not a directory" })
     for (const target of [invalid, path.join(invalid, "file-spec")]) failures.push(try Effect.flip(serve(repo, [target, "--port", "0"])))
     try check(() => assert.deepStrictEqual(failures.map((e) => (e as Error).message.replace(/^.*: /, "")),
-      ["not an existing project directory", "not an existing project directory", "no spec/ directory; run `spec init` in the project first", "no spec/ directory; run `spec init` in the project first"]))
+      ["not an existing project directory", "not an existing project directory", "no spec/ directory; run `pnpm exec vibestack init` in the project first", "no spec/ directory; run `pnpm exec vibestack init` in the project first"]))
 
     // `spec studio --open`, as `pnpm dev` starts it where its output is no terminal: the browser opens on the project,
     // and `.studio/serving.json` names the address while Studio serves, in place of one a stopped Studio left. A second
     // `spec studio`, as a second `pnpm dev`, shows and opens that address and stops, leaving the file to the first.
-    const opener = "#!/bin/sh\nprintf '%s' \"$1\" > \"$(dirname \"$0\")/opened\"\n"
+    const opener = "#!/bin/sh\nd=\"$(dirname \"$0\")\"\nprintf '%s' \"$1\" > \"$d/opened.tmp\" && mv \"$d/opened.tmp\" \"$d/opened\"\n"
     const bin = try scratch({ "open": opener, "xdg-open": opener })
     for (const name of ["open", "xdg-open"]) try fs.chmod(path.join(bin, name), 0o755)
     const opening = try scratch({ "spec/index.md": "# Opened\n", ".studio/serving.json": '{"url":"http://localhost:1/?project=."}\n' })
     const servingFile = path.join(opening, ".studio/serving.json")
     const searched = try Config.String("PATH")
     const studioCommand = ChildProcess.make(NODE, [`${TOOLS}/spec.ts`, "studio", "--open", "--port", "0"], {
-      cwd: opening, extendEnv: true, env: { PATH: `${bin}:${searched}` },
+      cwd: opening, stderr: "inherit", extendEnv: true, env: { PATH: `${bin}:${searched}` },
     })
     const served = try scoped(effect {
-      const child = try spawner.spawn(studioCommand)
-      const line = try Stream.runHead(Stream.filter(Stream.splitLines(Stream.decodeText(child.stdout)), (l) => l.startsWith("studio: ")))
-      const url = Option.getOrThrow(line).slice("studio: ".length)
+      const { url } = try launchStudio(studioCommand)
       try until(() => fs.exists(path.join(bin, "opened")), (opened) => opened, (opened) => opened)
       const serving = try fs.readFileString(servingFile)
       const opened = try fs.readFileString(path.join(bin, "opened"))
@@ -617,7 +859,7 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
   it.live('prototypes appear live without rechecking specs, support click-to-comment notes, and sync in-frame navigation (spec/index.md, "Story: Preview the app"; spec/index.md, "A change to the specs on disk makes the last verdict unknown")', effect () => { provide services { try scoped(effect {
     const fs = try FileSystem.FileSystem
     const http = try HttpClient.HttpClient
-    const root = try scratch({ "spec/door.md": "# Door\n", "vibestack.json": "{}" })
+    const root = try scratch({ "spec/door.md": try fs.readFileString(`${REPO_ROOT}/vibestack/fixtures/door.md`), "vibestack.json": "{}" })
     const { url, get, post, project, settled } = try studioOn(root)
     const base = url.replace("localhost", "127.0.0.1")
 
@@ -636,7 +878,7 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
       try sleep("50 millis")
       try fs.makeDirectory(`${root}/prototype`, { recursive: true })
       try fs.writeFileString(`${root}/prototype/style.css`, '[data-proto-id="hero-cta"] { background-color: rgb(12, 34, 56); color: rgb(255, 255, 255); }\n')
-      try fs.writeFileString(`${root}/prototype/index.html`, '<!doctype html><html><head><title>Home</title><link rel="stylesheet" href="./style.css"></head><body><button data-proto-id="hero-cta">Start trial</button><a href="settings.html">Settings</a></body></html>\n')
+      try fs.writeFileString(`${root}/prototype/index.html`, '<!doctype html><html><head><title>Home</title><link rel="stylesheet" href="./style.css"></head><body><button data-proto-id="hero-cta" data-story="spec/door.md, &quot;Story: Use the door&quot;" data-quint="move">Start trial</button><a href="settings.html">Settings</a></body></html>\n')
       try fs.writeFileString(`${root}/prototype/settings.html`, '<!doctype html><html><head><title>Settings</title></head><body><h1>Settings</h1></body></html>\n')
       try until(effect () => sseLines.includes("event: prototypes"), (ok) => ok, () => sseLines)
     })
@@ -669,6 +911,9 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
     try on(() => railSettings().waitFor())
     const railInitial = [try on(() => railHome().getAttribute("aria-current")), try on(() => railSettings().getAttribute("aria-current"))]
 
+    try on(() => page.getByRole("button", { name: "Story: Use the door", exact: true }).click())
+    try on(() => page.getByRole("button", { name: "Open prototype Home", exact: true }).click())
+    try on(() => protoTab().locator("xpath=self::*[@aria-selected='true']").waitFor())
     const iframe = () => page.locator("iframe")
     try on(() => iframe().waitFor())
     const iframeSandbox = try on(() => iframe().getAttribute("sandbox"))
@@ -712,6 +957,7 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
 
     try on(() => noteCard().getByRole("button", { name: "Resolve note", exact: true }).click())
     try on(() => notesAside().getByText("No notes").waitFor())
+    try on(() => frame().getByRole("button", { name: "Note 1", exact: true }).waitFor({ state: "detached" }))
     const unlinkedAfterDelete = try fs.exists(notesPath)
     const pinsAfterDelete = try on(() => shadowHost().evaluate((host) => host.shadowRoot?.querySelectorAll("button.pin").length ?? -1))
 
@@ -740,7 +986,7 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
     try check(() => assert.deepStrictEqual({
       tabSelected,
       railInitial,
-      iframe: [iframeSandbox, /^\/prototypes\/0\/index\.html\?h=/.test(iframeSrc ?? ""), ctaBg],
+      iframe: [iframeSandbox, iframeSrc?.startsWith(`/prototypes/${listed.token}/0/index.html?h=`) ?? false, ctaBg],
       anchorVisible,
       stored: [stored.v, stored.notes.length, Object.keys(firstNote), firstNote.id, firstNote.file, firstNote.sel, firstNote.txt, inRangePair(firstNote.xy), inRangePair(firstNote.at), firstNote.note],
       pinAndNoReload: [pinText, tokenAfterAdd, tokenAfterNotes],
@@ -772,25 +1018,33 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
     try fs.symlink(`${root}/spec`, `${root}/prototype/linked`)
     const { get, post, project } = try studioOn(root)
 
-    const served = try get("/prototypes/0/index.html")
+    const listedSnap = (try get("/api/prototypes")).body as PrototypesSnapshot
+    const listedFiles = listedSnap.files.map((f) => f.file)
+    const token = listedSnap.token
+
+    const tokenChecks = [
+      /^[a-f0-9]{32}$/.test(token),
+      (try get("/prototypes/0/index.html")).status,
+      (try get("/prototypes/0/index.html", { origin: "null" })).status,
+      (try get("/prototypes/deadbeef/0/index.html", { origin: "null" })).status,
+    ]
+    const served = try get(`/prototypes/${token}/0/index.html`)
     const csp = served.headers["content-security-policy"] ?? ""
-    const nullOriginProto = (try get("/prototypes/0/index.html", { origin: "null" })).status
-    const foreignRefererProto = (try get("/prototypes/0/index.html", { referer: "https://evil.example/attack" })).status
+    const nullOriginProto = (try get(`/prototypes/${token}/0/index.html`, { origin: "null" })).status
+    const foreignRefererProto = (try get(`/prototypes/${token}/0/index.html`, { referer: "https://evil.example/attack" })).status
     const nullOriginApi = [
       (try get("/api/prototypes", { origin: "null" })).status,
       (try post("prototypes/notes", { op: "add", file: "index.html", xy: [10, 10], note: "nope" }, { origin: "null" })).status,
       (try post("publish", { files: [{ file: "spec/index.md", base: (try project()).specs[0].hash, text: "# Changed\n" }], origins: [] }, { origin: "null" })).status,
     ]
     const blockedPaths = [
-      (try get("/prototypes/0/../spec/index.md")).status,
-      (try get("/prototypes/0/%2e%2e/spec/index.md")).status,
-      (try get("/prototypes/0/..%5cspec%5cindex.md")).status,
-      (try get("/prototypes/0/.notes.json")).status,
-      (try get("/prototypes/0/escape.html")).status,
-      (try get("/prototypes/0/linked/index.md")).status,
+      (try get(`/prototypes/${token}/0/../spec/index.md`)).status,
+      (try get(`/prototypes/${token}/0/%2e%2e/spec/index.md`)).status,
+      (try get(`/prototypes/${token}/0/..%5cspec%5cindex.md`)).status,
+      (try get(`/prototypes/${token}/0/.notes.json`)).status,
+      (try get(`/prototypes/${token}/0/escape.html`)).status,
+      (try get(`/prototypes/${token}/0/linked/index.md`)).status,
     ]
-    const listedSnap = (try get("/api/prototypes")).body as PrototypesSnapshot
-    const listedFiles = listedSnap.files.map((f) => f.file)
 
     const nonHtmlNote = (try post("prototypes/notes", { op: "add", file: "style.css", xy: [10, 10], note: "css note" })).status
     const oversizedNote = (try post("prototypes/notes", { op: "add", file: "index.html", xy: [10, 10], note: "a".repeat(2001) })).status
@@ -804,6 +1058,7 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
     const malformedPreserved = try fs.readFileString(notesPath)
 
     try check(() => assert.deepStrictEqual({
+      tokenChecks,
       served: [served.status, csp.includes("sandbox allow-scripts allow-forms"), csp.includes("frame-ancestors 'self'"), served.headers["x-content-type-options"]],
       originChecks: [nullOriginProto, foreignRefererProto],
       nullOriginApi,
@@ -812,6 +1067,7 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
       validation: [nonHtmlNote, oversizedNote, oversizedPayload],
       malformed: [malformedGet.status, Boolean(malformedGet.body.notesError), malformedGet.body.notes, malformedPost, malformedPreserved],
     }, {
+      tokenChecks: [true, 403, 403, 403],
       served: [200, true, true, "nosniff"],
       originChecks: [200, 403],
       nullOriginApi: [403, 403, 403],
@@ -819,6 +1075,80 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
       listedFiles: ["index.html"],
       validation: [400, 400, 413],
       malformed: [200, true, [], 409, malformedRaw],
+    }))
+  }) } })
+
+  it.live('enforces dirty session state, custom spec.dir publishing, GET-only events, and loopback servingAt validation (spec/index.md, "Story: Edit, then publish")', effect () => { provide services { try scoped(effect {
+    const fs = try FileSystem.FileSystem
+    const root = try scratch({
+      "vibestack.json": JSON.stringify({ spec: { dir: "my-specs" } }),
+      "my-specs/index.md": "# Custom\n",
+    })
+    const { post, project, settled } = try studioOn(root)
+    const initial = try project()
+    const badEventsMethod = (try post("events", {})).status
+    const setDirty = try post("dirty", { unpublished: true })
+    const syncWhileDirty = (try post("agent", { agent: "fake" })).status
+    const clearDirty = try post("dirty", { unpublished: false })
+    const published = try post("publish", {
+      files: [{ file: "my-specs/index.md", base: initial.specs[0].hash, text: "# Custom\n\nUpdated.\n" }],
+      origins: [],
+    })
+    const afterPublish = try settled()
+
+    const evilServingRoot = try scratch({
+      "spec/index.md": "# Evil\n",
+      ".studio/serving.json": JSON.stringify({ url: "https://evil.example/?project=." }),
+    })
+    const nonLoopbackServing = servingAt(evilServingRoot) catch () => "rejected"
+    const writtenCustom = try fs.readFileString(`${root}/my-specs/index.md`)
+
+    try check(() => assert.deepStrictEqual({
+      specDir: initial.specDir,
+      badEventsMethod,
+      dirty: [setDirty.status, setDirty.body?.session?.unpublished, syncWhileDirty, clearDirty.status, clearDirty.body?.session?.unpublished],
+      published: [published.status, afterPublish.specDir, writtenCustom],
+      nonLoopbackServing,
+    }, {
+      specDir: "my-specs",
+      badEventsMethod: 405,
+      dirty: [200, true, 409, 200, false],
+      published: [200, "my-specs", "# Custom\n\nUpdated.\n"],
+      nonLoopbackServing: "rejected",
+    }))
+  }) } })
+
+  it.live('runs configured studio.check and studio.dev commands with inline ENV=VAL prefixes (spec/index.md, "Story: Preview the app")', effect () => { provide services { try scoped(effect {
+    const root = try scratch({
+      "spec/index.md": "# Door\n",
+      "check-runner.mjs": 'console.log("custom-check:" + process.env.CHECK_TOKEN)\n',
+      "dev-runner.mjs": 'console.log("Local: http://127.0.0.1:43210/ (" + process.env.PYTHONPATH + ")")\nsetInterval(() => {}, 1000)\n',
+      "vibestack.json": JSON.stringify({
+        studio: {
+          check: `CHECK_TOKEN="ok-42" "${NODE}" check-runner.mjs`,
+          dev: `PYTHONPATH=.:src "${NODE}" dev-runner.mjs`,
+        },
+      }),
+    })
+    const { post, settled, project } = try studioOn(root)
+    try post("check", {})
+    const afterCheck = try settled()
+    try post("app", { start: true })
+    const afterApp = try until(project, (s) => Boolean(s.app.url), (s) => s.app)
+    try post("app", { start: false })
+
+    try check(() => assert.deepStrictEqual({
+      verdict: afterCheck.session.verdict,
+      checkPassed: afterCheck.jobs.check?.status,
+      checkLogHasEnv: afterCheck.jobs.check?.log.some((l) => l.includes("custom-check:ok-42")),
+      appUrl: afterApp.app.url,
+      appLogHasEnv: afterApp.app.log.some((l) => l.includes(".:src")),
+    }, {
+      verdict: "Green",
+      checkPassed: "passed",
+      checkLogHasEnv: true,
+      appUrl: "http://127.0.0.1:43210/",
+      appLogHasEnv: true,
     }))
   }) } })
 })

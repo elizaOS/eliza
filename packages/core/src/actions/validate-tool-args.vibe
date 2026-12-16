@@ -1,5 +1,5 @@
 // spec/core/actionPlanning.md, "Only a registered action with valid arguments and a permitted role is invoked"; spec/core/index.md, "Compatibility translates asynchronous results without losing failures"
-import { errorText } from "../utils/errors.vibe"
+import { formatError } from "../utils/errors.vibe"
 import { toActionParameterValue } from "../action-parameter-value.vibe"
 import { asLegacy, type Foreign, thrown, thrownValue } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
@@ -32,7 +32,7 @@ function compilePattern(pattern: string): RegExp | { invalid: string } {
   try {
     compiled = new RegExp(pattern)
   } catch (err) {
-    compiled = { invalid: errorText(err) }
+    compiled = { invalid: formatError(err) }
   }
   if (compiledPatterns.size >= MAX_COMPILED_PATTERNS) compiledPatterns.clear()
   compiledPatterns.set(pattern, compiled)
@@ -380,12 +380,22 @@ export function validateSchema(
 effect function normalizeModelParameters(
   action: Action,
   args: Record<string, unknown>,
+  toolSchema: ActionParametersJsonSchema,
 ) {
   let normalized = args
   for (const parameter of action.parameters ?? []) {
     if (!Object.hasOwn(args, parameter.name)) continue
     const suppliedValue = args[parameter.name]
     const schema = parameter.schema
+    let value = suppliedValue
+    if (parameter.caseInsensitiveEnum && typeof suppliedValue === "string") {
+      const choices = toolSchema.properties[parameter.name]?.enum
+      if (choices !== undefined && !choices.includes(suppliedValue)) {
+        const folded = suppliedValue.trim().toLowerCase()
+        const matches = choices.filter((choice) => typeof choice === "string" && choice.trim().toLowerCase() === folded)
+        if (matches.length === 1) value = matches[0]
+      }
+    }
     const requiresObject = schema.type === "object"
       || (schema.type === undefined
         && Boolean(schema.anyOf?.length || schema.oneOf?.length)
@@ -394,16 +404,16 @@ effect function normalizeModelParameters(
 
     if (requiresObject && typeof suppliedValue === "string") {
       const parsed = Effect.try(() => JSON.parse(suppliedValue) as unknown) catch () => undefined
-      if (isRecord(parsed)) {
-        const value = try toActionParameterValue(parsed)
-        if (normalized === args) normalized = { ...args }
-        Object.defineProperty(normalized, parameter.name, {
-          value,
-          enumerable: true,
-          configurable: true,
-          writable: true,
-        })
-      }
+      if (isRecord(parsed)) value = try toActionParameterValue(parsed)
+    }
+    if (!Object.is(value, suppliedValue)) {
+      if (normalized === args) normalized = { ...args }
+      Object.defineProperty(normalized, parameter.name, {
+        value,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      })
     }
     if (
       parameter.required
@@ -484,7 +494,7 @@ export effect function validateToolArgs(
     }
   }
 
-  const normalizedArgs = try normalizeModelParameters(action, args)
+  const normalizedArgs = try normalizeModelParameters(action, args, schema)
   const admissionSchema = admitLegacyRequiredAlternatives(
     action,
     schema,

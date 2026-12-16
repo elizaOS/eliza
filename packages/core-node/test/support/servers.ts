@@ -153,6 +153,7 @@ function serverNameOf(request: IncomingMessage): string | null {
 async function start(scheme: "http" | "https", make: (listener: Handler) => Server, handler: Handler): Promise<Loopback> {
   const requests: Recorded[] = [];
   const closings: Promise<void>[] = [];
+  const closingBySocket = new WeakMap<Socket, Promise<void>>();
   const listener: Handler = (request, response) => {
     const record: Recorded = {
       method: request.method ?? "",
@@ -167,14 +168,14 @@ async function start(scheme: "http" | "https", make: (listener: Handler) => Serv
     request.on("data", (chunk: string) => {
       record.body += chunk;
     });
-    closings.push(
-      new Promise((resolve) => {
-        request.socket.once("close", () => {
-          record.closed = true;
-          resolve();
-        });
-      }),
-    );
+    let closing = closingBySocket.get(request.socket);
+    if (!closing) {
+      closing = new Promise<void>((resolve) => request.socket.once("close", () => resolve()));
+      closingBySocket.set(request.socket, closing);
+    }
+    closings.push(closing.then(() => {
+      record.closed = true;
+    }));
     handler(request, response);
   };
   const sockets = new Set<Socket>();

@@ -57,6 +57,15 @@ class WiFiPluginGateTest {
     }
 
     @Test
+    fun approvedJoin_admitsOneRequestAtATime() {
+        val plugin = WiFiPlugin()
+        assertTrue(plugin.beginApprovedJoin())
+        assertFalse("a second join must wait for the first to answer", plugin.beginApprovedJoin())
+        plugin.endApprovedJoin()
+        assertTrue("the slot frees once the first join answers", plugin.beginApprovedJoin())
+    }
+
+    @Test
     fun disabledHost_dropsTheApprovedJoinPassword() {
         val call = RecordedCall(JSObject().put("ssid", "cafe").put("password", "cafe-secret"))
         DisabledHost().addNetworkWithApproval(call)

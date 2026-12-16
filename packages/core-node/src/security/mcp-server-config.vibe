@@ -1,4 +1,4 @@
-// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/security.md, "A spawned process never inherits a blocked environment key"
 import { foreign, promised } from "@elizaos/core"
 import { nodeLookupFn } from "../network/node-pinned-fetch.vibe"
 import { isBlockedHostname, isPrivateIpAddress, normalizeHostLike } from "@elizaos/core"
@@ -44,7 +44,8 @@ const INTERPRETER_MCP_COMMANDS = new Set([
   "uv",
 ])
 
-const PACKAGE_RUNNER_MCP_COMMANDS = new Set(["npx", "bunx", "uvx"])
+const PACKAGE_RUNNER_MCP_COMMANDS = new Set(["npx", "bunx", "uvx", "uv", "bun"])
+const UV_MCP_COMMANDS = new Set(["uv", "uvx"])
 const CONTAINER_MCP_COMMANDS = new Set(["docker", "podman"])
 
 const BLOCKED_INTERPRETER_FLAGS = new Set([
@@ -67,6 +68,8 @@ const BLOCKED_INTERPRETER_FLAGS = new Set([
   "--inspect-publish-uid",
   "--experimental-policy",
   "--diagnostic-dir",
+  "--env-file",
+  "--env-file-if-exists",
 ])
 
 const BLOCKED_PACKAGE_RUNNER_FLAGS = new Set([
@@ -77,6 +80,7 @@ const BLOCKED_PACKAGE_RUNNER_FLAGS = new Set([
   "--registry",
   "--userconfig",
   "--globalconfig",
+  "--index",
   "--index-url",
   "--extra-index-url",
   "--default-index",
@@ -101,7 +105,18 @@ const BLOCKED_CONTAINER_FLAGS = new Set([
   "--userns",
   "--cgroupns",
 ])
-const BLOCKED_DENO_SUBCOMMANDS = new Set(["eval"])
+const BLOCKED_UV_SHORT_FLAGS = new Set(["-i", "-f"])
+const DENO_REQUIRED_VALUE_FLAGS = new Set([
+  "-c",
+  "-l",
+  "--log-level",
+  "--config",
+  "--import-map",
+  "--ext",
+  "--seed",
+  "--cert",
+  "--location",
+])
 
 const BLOCKED_DENO_FLAGS = new Set([
   "-A",
@@ -134,6 +149,9 @@ function blockedMcpEnvPrefix(upperKey: string): string | null {
 }
 
 function rejectMcpEnvEntry(key: string, value: string): string | null {
+  if (key.length === 0 || key !== key.trim() || key.includes("\0") || key.includes("=")) {
+    return `env variable name "${key}" is invalid and not allowed`
+  }
   if (isBlockedObjectKey(key)) {
     return `env key "${key}" is blocked for security reasons`
   }
@@ -162,6 +180,13 @@ function shortOptionCluster(arg: string, valueFlagLetters: string): string {
   return valueAt === -1 ? letters : letters.slice(0, valueAt + 1)
 }
 
+function normalizeLongOption(trimmed: string): string | null {
+  if (!trimmed.startsWith("--")) return null
+  const eqIndex = trimmed.indexOf("=")
+  const head = eqIndex === -1 ? trimmed : trimmed.slice(0, eqIndex)
+  return `--${head.slice(2).toLowerCase().replace(/_/g, "-")}`
+}
+
 function hasBlockedFlag(
   args: string[],
   blockedFlags: ReadonlySet<string>,
@@ -169,9 +194,13 @@ function hasBlockedFlag(
 ): string | null {
   for (const arg of args) {
     const trimmed = arg.trim()
+    const normalizedLong = normalizeLongOption(trimmed)
     const shortCluster = shortOptionCluster(trimmed, valueFlagLetters)
     for (const flag of blockedFlags) {
       if (trimmed === flag || trimmed.startsWith(`${flag}=`)) {
+        return flag
+      }
+      if (normalizedLong !== null && flag.startsWith("--") && normalizedLong === flag.toLowerCase()) {
         return flag
       }
       if (
@@ -188,11 +217,31 @@ function hasBlockedFlag(
   return null
 }
 
-function firstPositionalArg(args: string[]): string | null {
-  for (const arg of args) {
-    const trimmed = arg.trim()
-    if (!trimmed || trimmed === "--" || trimmed.startsWith("-")) continue
-    return trimmed.toLowerCase()
+const BLOCKED_DENO_SUBCOMMANDS = new Set(["eval"])
+
+function hasBlockedDenoSubcommand(args: string[]): string | null {
+  for (let index = 0; index < args.length; index += 1) {
+    const trimmed = args[index].trim()
+    if (!trimmed || trimmed === "--") continue
+    if (trimmed.startsWith("-")) {
+      const normalized = normalizeLongOption(trimmed) ?? trimmed.toLowerCase()
+      const takesNextArg =
+        !trimmed.includes("=")
+        && (
+          DENO_REQUIRED_VALUE_FLAGS.has(normalized)
+          || /^-[A-Za-z]*[cL]$/.test(trimmed)
+        )
+      if (takesNextArg) {
+        const nextVal = args[index + 1]?.trim().toLowerCase()
+        if (nextVal && BLOCKED_DENO_SUBCOMMANDS.has(nextVal)) {
+          return nextVal
+        }
+        index += 1
+      }
+      continue
+    }
+    const sub = trimmed.toLowerCase()
+    return BLOCKED_DENO_SUBCOMMANDS.has(sub) ? sub : null
   }
   return null
 }
@@ -202,9 +251,10 @@ function hasBlockedFlagPrefix(
   blockedPrefixes: readonly string[],
 ): string | null {
   for (const arg of args) {
-    const trimmed = arg.trim().toLowerCase()
+    const trimmed = arg.trim()
+    const normalized = normalizeLongOption(trimmed) ?? trimmed.toLowerCase()
     for (const prefix of blockedPrefixes) {
-      if (trimmed === prefix || trimmed.startsWith(`${prefix}-`)) {
+      if (normalized === prefix || normalized.startsWith(`${prefix}-`)) {
         return prefix
       }
     }
@@ -212,26 +262,27 @@ function hasBlockedFlagPrefix(
   return null
 }
 
-function collectRemoteUrlArgs(args: string[]): string[] {
-  const urls: string[] = []
+function argValues(args: string[]): string[] {
+  const values: string[] = []
   for (const arg of args) {
     const trimmed = arg.trim()
     if (!trimmed || trimmed === "--") continue
     if (trimmed.startsWith("-")) {
       const eqIndex = trimmed.indexOf("=")
-      if (eqIndex !== -1) {
-        const value = trimmed.slice(eqIndex + 1).trim()
-        if (/^https?:\/\//i.test(value)) {
-          urls.push(value)
-        }
-      }
+      if (eqIndex !== -1) values.push(trimmed.slice(eqIndex + 1).trim())
       continue
     }
-    if (/^https?:\/\//i.test(trimmed)) {
-      urls.push(trimmed)
-    }
+    values.push(trimmed)
   }
-  return urls
+  return values
+}
+
+function hasDataUriArg(args: string[]): boolean {
+  return argValues(args).some((value) => /^data:/i.test(value))
+}
+
+function collectRemoteUrlArgs(args: string[]): string[] {
+  return argValues(args).filter((value) => /^https?:\/\//i.test(value))
 }
 
 effect function resolveMcpRemoteUrlRejection(rawUrl: string) {
@@ -306,6 +357,9 @@ effect function validateMcpServerConfig(
         if (typeof arg !== "string") {
           return "Each arg must be a string"
         }
+        if (arg.includes("\0")) {
+          return "Args must not contain null bytes"
+        }
       }
       const args = config.args as string[]
       if (INTERPRETER_MCP_COMMANDS.has(normalizedCommand)) {
@@ -320,6 +374,12 @@ effect function validateMcpServerConfig(
           return `Flag "${blocked}" is not allowed for ${normalizedCommand} MCP servers`
         }
       }
+      if (UV_MCP_COMMANDS.has(normalizedCommand)) {
+        const blockedUv = hasBlockedFlag(args, BLOCKED_UV_SHORT_FLAGS, "")
+        if (blockedUv) {
+          return `Flag "${blockedUv}" is not allowed for ${normalizedCommand} MCP servers`
+        }
+      }
       if (CONTAINER_MCP_COMMANDS.has(normalizedCommand)) {
         const blocked = hasBlockedFlag(args, BLOCKED_CONTAINER_FLAGS, "")
         if (blocked) {
@@ -327,9 +387,9 @@ effect function validateMcpServerConfig(
         }
       }
       if (normalizedCommand === "deno") {
-        const subcommand = firstPositionalArg(args)
-        if (subcommand && BLOCKED_DENO_SUBCOMMANDS.has(subcommand)) {
-          return `Subcommand "${subcommand}" is not allowed for deno MCP servers`
+        const blockedSubcommand = hasBlockedDenoSubcommand(args)
+        if (blockedSubcommand) {
+          return `Subcommand "${blockedSubcommand}" is not allowed for deno MCP servers`
         }
         const blockedDenoFlag = hasBlockedFlag(args, BLOCKED_DENO_FLAGS, "")
         if (blockedDenoFlag) {
@@ -341,6 +401,9 @@ effect function validateMcpServerConfig(
         )
         if (blockedDenoFlagPrefix) {
           return `Flag "${blockedDenoFlagPrefix}" is not allowed for deno MCP servers`
+        }
+        if (hasDataUriArg(args)) {
+          return "data: URIs are not allowed for deno MCP servers"
         }
         for (const remoteUrlArg of collectRemoteUrlArgs(args)) {
           const urlRejection = try resolveMcpRemoteUrlRejection(remoteUrlArg)
@@ -375,8 +438,13 @@ effect function validateMcpServerConfig(
     }
   }
 
-  if (config.cwd !== undefined && typeof config.cwd !== "string") {
-    return "cwd must be a string"
+  if (config.cwd !== undefined) {
+    if (typeof config.cwd !== "string") {
+      return "cwd must be a string"
+    }
+    if (config.cwd.includes("\0")) {
+      return "cwd must not contain null bytes"
+    }
   }
 
   if (config.timeoutInMillis !== undefined) {

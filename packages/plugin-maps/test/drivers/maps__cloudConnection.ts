@@ -1,7 +1,7 @@
 // spec/maps/cloudConnection.md, "Story: Keep Cloud Maps on the account that requested it"
 import { Effect, Exit, Fiber } from "effect";
 import type { Driver, Options } from "../../gen/maps__cloudConnection.conformance.ts";
-import type { MapsBinding, MapsConnection } from "../../gen/maps__cloudConnection.ts";
+import type { MapsBinding, MapsConnection, CoverageReply } from "../../gen/maps__cloudConnection.ts";
 import { cloudMaps, type CloudMaps, type MapsCloud } from "@elizaos/plugin-maps-client";
 import { cloudFailure, heldCloud, offer } from "../support/cloud.ts";
 import { until } from "../support/gates.ts";
@@ -21,7 +21,7 @@ const signedOut: MapsBinding = { session: 0, credential: 0, client: 0 };
 interface Phone {
   readonly maps: CloudMaps;
   readonly clients: Map<number, ReturnType<typeof heldCloud>>;
-  readonly reads: Map<number, { readonly answer: (reply: "ValidCoverage" | "InvalidCoverage" | "CoverageUnavailable" | "CoverageCancelled") => Promise<void>; readonly fiber: Fiber.Fiber<void> }>;
+  readonly reads: Map<number, { readonly answer: (reply: CoverageReply) => Promise<void>; readonly fiber: Fiber.Fiber<void> }>;
   binding: MapsBinding;
 }
 

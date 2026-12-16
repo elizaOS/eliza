@@ -1,9 +1,10 @@
 // spec/inbox/reads.md, "Pages keep their first read's identity and expose mailbox shifts"; spec/inbox/reads.md, "An attachment hint is kept only as Cloud sent it"; spec/inbox/drafts.md, "Recovery reads the recorded request and cannot resend it"; spec/inbox/outgoing.md, "A saved attachment of any type is a checked byte copy, never opened"; spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+// spec/inbox/managedRead.md, "A day recap reads a bounded Gmail page per selected account and reports omissions"
 import { attachmentMark } from "../../gen/inbox__reads.effect.vibe"
 import { reviewOpaqueAttachment, type MailAttachmentReviewer, type OpaqueMailAttachment, type ReviewedMailAttachment } from "../mailbox/attachments.vibe"
 import { utf8Length } from "../mailbox/digest.vibe"
 import { MailProtocolFailed, type MailFailure, type MailUnreachable } from "../mailbox/failures.vibe"
-import { linkifyMailText } from "../mailbox/links.vibe"
+import { extractMailLinks } from "../mailbox/links.vibe"
 import type {
   GmailAccount, GmailDraftContent, GmailDraftSummary, GmailInboxCapabilities, GmailInboxOperationKind, GmailInboxReceipt, GmailMessage,
   GmailReadResult, GmailSearchPage, GmailThreadPage, GoogleConnection,
@@ -78,7 +79,7 @@ function accountOf(row: typeof ConnectionWire.Type): GmailAccount {
 }
 
 effect function readOf(value: typeof MessageWire.Type, historyId: string | null): GmailReadResult!MailProtocolFailed {
-  const links = linkifyMailText(value.bodyText)
+  const extracted = extractMailLinks(value.bodyText, maxLinks)
   const html = value.bodyHtml
   const shownHtml = html !== null && value.bodyHtmlStatus === "available" && utf8Length(html) <= maxHtmlBytes ? html : undefined
   return {
@@ -86,8 +87,8 @@ effect function readOf(value: typeof MessageWire.Type, historyId: string | null)
     bodyText: value.bodyText,
     ...(shownHtml === undefined ? {} : { bodyHtml: shownHtml }),
     ...(shownHtml === undefined && (value.bodyHtmlStatus === "too_large" || html !== null) ? { bodyHtmlOmitted: true } : {}),
-    links: links.slice(0, maxLinks),
-    ...(links.length > maxLinks ? { omittedLinks: links.length - maxLinks } : {}),
+    links: extracted.links,
+    ...(extracted.omitted > 0 ? { omittedLinks: extracted.omitted } : {}),
     historyId,
     attachments: value.attachments.map((row) => ({ ...row })),
     authenticationResults: value.authenticationResults ?? null,
@@ -174,8 +175,16 @@ export function managedGmailClient(transport: ManagedGmailTransport) {
       const page = try decoded(SearchWire, try call(`${google}/gmail/search?${query({ side: "owner", grantId: try present(grantId), query: try present(search), maxResults: String(maxResults), pageToken: token })}`))
       if (!revision.test(page.mailboxHistoryId) || page.messages.length > maxResults) throw invalid()
       const messages: GmailMessage[] = []
-      for (const card of page.messages) messages.push(try messageOf(card))
-      return { messages, syncedAt: try present(page.syncedAt), nextPageToken: try nextToken(page.nextPageToken, token), mailboxHistoryId: page.mailboxHistoryId, supportsSpamTrash: page.supportsSpamTrash }
+      const sentIds: string[] = []
+      const draftIds: string[] = []
+      for (const card of page.messages) {
+        const message = try messageOf(card)
+        messages.push(message)
+        if (card.labels.includes("SENT")) sentIds.push(message.id)
+        if (card.labels.includes("DRAFT")) draftIds.push(message.id)
+      }
+      return { messages, syncedAt: try present(page.syncedAt), nextPageToken: try nextToken(page.nextPageToken, token), mailboxHistoryId: page.mailboxHistoryId,
+        supportsSpamTrash: page.supportsSpamTrash, ...(sentIds.length === 0 ? {} : { sentIds }), ...(draftIds.length === 0 ? {} : { draftIds }) }
     },
 
     effect gmailRead(grantId: string, messageId: string): GmailReadResult!MailFailure {

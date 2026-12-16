@@ -40,7 +40,7 @@ lemma lawAGroupRetryAtItsTimeIsAdmitted_ensures(checks: seq<Check>, now: int)
         assert retry >= c.window.end;
       } else if retry < c.window.end {
         assert now < c.window.end;
-        assert admits(c.window.count, c.rule);
+        assert admitsAnother(c.window.count, c.rule);
       }
     }
     assert admitsAll(checks, retry);

@@ -9,6 +9,7 @@ lemma restartText_ensures(s: ReplyStream, units: seq<int>, provisional: bool)
   ensures (inv(s) ==> canRestartText(s) ==> stepMarkFollowsTheText(s, restartText(s, units, provisional).state, restartText(s, units, provisional).out))
   ensures (inv(s) ==> canRestartText(s) ==> stepOnlyARestartShortensTheText(s, "restartText", restartText(s, units, provisional).state))
   ensures (inv(s) ==> canRestartText(s) ==> stepCadenceSnapshotsAtLeastDouble(s, restartText(s, units, provisional).state, restartText(s, units, provisional).out))
+  ensures (inv(s) ==> canRestartText(s) ==> stepStepsNeverReplaceProgress(s, "restartText", restartText(s, units, provisional).state))
   ensures (inv(s) ==> canRestartText(s) ==> stepProgressNeverTouchesTheText(s, "restartText", restartText(s, units, provisional).state))
   ensures (inv(s) ==> canRestartText(s) ==> stepAcknowledgedAtMostOnce(s, restartText(s, units, provisional).state, restartText(s, units, provisional).out))
   ensures (inv(s) ==> canRestartText(s) ==> stepAWaitingAcknowledgmentLeavesOnlyAsItsFrame(s, restartText(s, units, provisional).state, restartText(s, units, provisional).out))
@@ -17,9 +18,37 @@ lemma restartText_ensures(s: ReplyStream, units: seq<int>, provisional: bool)
   ensures (inv(s) ==> canRestartText(s) ==> stepNothingAfterTheEnd(s, restartText(s, units, provisional).state, restartText(s, units, provisional).out))
   ensures (inv(s) ==> canRestartText(s) ==> stepLeavingAbortsOnlyAnOwnRunningTurn(s, "restartText", restartText(s, units, provisional).state, restartText(s, units, provisional).out))
 {
-  ReplyStreamRestartReadiness(s, units, provisional);
-  ReplyStreamRestartOutput(s, units, provisional);
-  ReplyStreamRestartAck(s, units, provisional);
+  reveal restartText();
+  if inv(s) && canRestartText(s) {
+    var phase := if provisional then s.phase else Open(SettlementQueued);
+    assert isOpen(phase) by { reveal canRestartText(); reveal isPreview(); reveal isOpen(); }
+    ReplyStreamTextUpdate(s, units, provisional, phase);
+  }
+}
+
+lemma {:induction false} ReplyStreamTextUpdate(s: ReplyStream, units: seq<int>, provisional: bool, phase: Phase)
+  ensures (inv(s) ==> canRestartText(s) ==> isOpen(phase) ==> alwaysOnlyAStreamingTurnCarriesText(writeText(units, provisional, phase, s).state))
+  ensures (inv(s) ==> canRestartText(s) ==> isOpen(phase) ==> alwaysCaughtUpWhenFree(writeText(units, provisional, phase, s).state))
+  ensures (inv(s) ==> canRestartText(s) ==> isOpen(phase) ==> alwaysSnapshotCadence(writeText(units, provisional, phase, s).state))
+  ensures (inv(s) ==> canRestartText(s) ==> isOpen(phase) ==> alwaysAnAnnouncedReplyEndsAnswered(writeText(units, provisional, phase, s).state))
+  ensures (inv(s) ==> canRestartText(s) ==> isOpen(phase) ==> stepOneFrameInFlight(s, "restartText", writeText(units, provisional, phase, s).state, writeText(units, provisional, phase, s).out))
+  ensures (inv(s) ==> canRestartText(s) ==> isOpen(phase) ==> stepFramesRebuildTheText(s, writeText(units, provisional, phase, s).state, writeText(units, provisional, phase, s).out))
+  ensures (inv(s) ==> canRestartText(s) ==> isOpen(phase) ==> stepAppendsNeverClearTheMark(s, writeText(units, provisional, phase, s).state, writeText(units, provisional, phase, s).out))
+  ensures (inv(s) ==> canRestartText(s) ==> isOpen(phase) ==> stepMarkFollowsTheText(s, writeText(units, provisional, phase, s).state, writeText(units, provisional, phase, s).out))
+  ensures (inv(s) ==> canRestartText(s) ==> isOpen(phase) ==> stepOnlyARestartShortensTheText(s, "restartText", writeText(units, provisional, phase, s).state))
+  ensures (inv(s) ==> canRestartText(s) ==> isOpen(phase) ==> stepCadenceSnapshotsAtLeastDouble(s, writeText(units, provisional, phase, s).state, writeText(units, provisional, phase, s).out))
+  ensures (inv(s) ==> canRestartText(s) ==> isOpen(phase) ==> stepStepsNeverReplaceProgress(s, "restartText", writeText(units, provisional, phase, s).state))
+  ensures (inv(s) ==> canRestartText(s) ==> isOpen(phase) ==> stepProgressNeverTouchesTheText(s, "restartText", writeText(units, provisional, phase, s).state))
+  ensures (inv(s) ==> canRestartText(s) ==> isOpen(phase) ==> stepAcknowledgedAtMostOnce(s, writeText(units, provisional, phase, s).state, writeText(units, provisional, phase, s).out))
+  ensures (inv(s) ==> canRestartText(s) ==> isOpen(phase) ==> stepAWaitingAcknowledgmentLeavesOnlyAsItsFrame(s, writeText(units, provisional, phase, s).state, writeText(units, provisional, phase, s).out))
+  ensures (inv(s) ==> canRestartText(s) ==> isOpen(phase) ==> stepAcknowledgingNeverTouchesTheText(s, "restartText", writeText(units, provisional, phase, s).state))
+  ensures (inv(s) ==> canRestartText(s) ==> isOpen(phase) ==> stepReadyAtMostOnce(s, writeText(units, provisional, phase, s).state, writeText(units, provisional, phase, s).out))
+  ensures (inv(s) ==> canRestartText(s) ==> isOpen(phase) ==> stepNothingAfterTheEnd(s, writeText(units, provisional, phase, s).state, writeText(units, provisional, phase, s).out))
+  ensures (inv(s) ==> canRestartText(s) ==> isOpen(phase) ==> stepLeavingAbortsOnlyAnOwnRunningTurn(s, "restartText", writeText(units, provisional, phase, s).state, writeText(units, provisional, phase, s).out))
+{
+  ReplyStreamTextUpdateReadiness(s, units, provisional, phase);
+  ReplyStreamTextUpdateOutput(s, units, provisional, phase);
+  ReplyStreamTextUpdateAck(s, units, provisional, phase);
 }
 
 lemma {:induction false} ReplyStreamWriteNextAck(left: bool, x: ReplyStream)
@@ -75,6 +104,12 @@ lemma {:induction false} ReplyStreamWriteNextAck(left: bool, x: ReplyStream)
     ReplyStreamTerminalFoldLeftWrites(frame);
     assert !isAckFrame(frame) by { reveal isAckFrame(); }
     assert !(exists f :: f in written(r.out) && isAckFrame(f));
+  } else if !free.steps.NoProgress? {
+    var frame := Progressed(free.steps);
+    assert r.out == [Write(frame)] && r.state.ack == x.ack;
+    ReplyStreamTerminalFoldLeftWrites(frame);
+    assert !isAckFrame(frame) by { reveal isAckFrame(); }
+    assert !(exists f :: f in written(r.out) && isAckFrame(f));
   } else {
     assert r.out == [] && r.state.ack == x.ack;
     assert written(r.out) == [] by {
@@ -99,20 +134,20 @@ lemma {:induction false} ReplyStreamAckKept(before: ReplyStream, via: string, af
   reveal stepAWaitingAcknowledgmentLeavesOnlyAsItsFrame();
 }
 
-lemma {:induction false} ReplyStreamRestartAck(s: ReplyStream, units: seq<int>, provisional: bool)
-  ensures (inv(s) ==> canRestartText(s) ==> stepAcknowledgingNeverTouchesTheText(s, "restartText", restartText(s, units, provisional).state))
-  ensures (inv(s) ==> canRestartText(s) ==> stepAcknowledgedAtMostOnce(s, restartText(s, units, provisional).state, restartText(s, units, provisional).out))
-  ensures (inv(s) ==> canRestartText(s) ==> stepAWaitingAcknowledgmentLeavesOnlyAsItsFrame(s, restartText(s, units, provisional).state, restartText(s, units, provisional).out))
+lemma {:induction false} ReplyStreamTextUpdateAck(s: ReplyStream, units: seq<int>, provisional: bool, phase: Phase)
+  ensures (inv(s) ==> canRestartText(s) ==> isOpen(phase) ==> stepAcknowledgingNeverTouchesTheText(s, "restartText", writeText(units, provisional, phase, s).state))
+  ensures (inv(s) ==> canRestartText(s) ==> isOpen(phase) ==> stepAcknowledgedAtMostOnce(s, writeText(units, provisional, phase, s).state, writeText(units, provisional, phase, s).out))
+  ensures (inv(s) ==> canRestartText(s) ==> isOpen(phase) ==> stepAWaitingAcknowledgmentLeavesOnlyAsItsFrame(s, writeText(units, provisional, phase, s).state, writeText(units, provisional, phase, s).out))
 {
   hide *;
-  if inv(s) && canRestartText(s) {
-    var next := s.(text := units, held := provisional);
-    var result := restartText(s, units, provisional);
-    assert result == writeNext(false, next) by { reveal restartText(); }
+  if inv(s) && canRestartText(s) && isOpen(phase) {
+    var next := s.(text := units, held := provisional, phase := phase);
+    var result := writeText(units, provisional, phase, s);
+    assert result == writeNext(false, next) by { reveal writeText(); }
     if !s.inFlight {
       assert !ackWaiting(next.ack) by {
         reveal inv();
-        reveal canRestartText();
+        reveal canRestartText(); reveal isPreview();
         reveal alwaysCaughtUpWhenFree();
         reveal isOpen();
       }
@@ -124,25 +159,27 @@ lemma {:induction false} ReplyStreamRestartAck(s: ReplyStream, units: seq<int>, 
 }
 
 lemma finish_ensures(s: ReplyStream, reply: int, units: seq<int>, kind: agent__conversation__turns_ReplyKind, results: int)
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> alwaysOnlyAStreamingTurnCarriesText(finish(s, reply, units, kind, results).state))
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> alwaysCaughtUpWhenFree(finish(s, reply, units, kind, results).state))
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> alwaysSnapshotCadence(finish(s, reply, units, kind, results).state))
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> alwaysAnAnnouncedReplyEndsAnswered(finish(s, reply, units, kind, results).state))
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> stepOneFrameInFlight(s, "finish", finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> stepFramesRebuildTheText(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> stepAppendsNeverClearTheMark(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> stepMarkFollowsTheText(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> stepOnlyARestartShortensTheText(s, "finish", finish(s, reply, units, kind, results).state))
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> stepCadenceSnapshotsAtLeastDouble(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> stepProgressNeverTouchesTheText(s, "finish", finish(s, reply, units, kind, results).state))
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> stepAcknowledgedAtMostOnce(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> stepAWaitingAcknowledgmentLeavesOnlyAsItsFrame(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> stepAcknowledgingNeverTouchesTheText(s, "finish", finish(s, reply, units, kind, results).state))
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> stepReadyAtMostOnce(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> stepNothingAfterTheEnd(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> stepLeavingAbortsOnlyAnOwnRunningTurn(s, "finish", finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> alwaysOnlyAStreamingTurnCarriesText(finish(s, reply, units, kind, results).state))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> alwaysCaughtUpWhenFree(finish(s, reply, units, kind, results).state))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> alwaysSnapshotCadence(finish(s, reply, units, kind, results).state))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> alwaysAnAnnouncedReplyEndsAnswered(finish(s, reply, units, kind, results).state))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> stepOneFrameInFlight(s, "finish", finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> stepFramesRebuildTheText(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> stepAppendsNeverClearTheMark(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> stepMarkFollowsTheText(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> stepOnlyARestartShortensTheText(s, "finish", finish(s, reply, units, kind, results).state))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> stepCadenceSnapshotsAtLeastDouble(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> stepStepsNeverReplaceProgress(s, "finish", finish(s, reply, units, kind, results).state))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> stepProgressNeverTouchesTheText(s, "finish", finish(s, reply, units, kind, results).state))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> stepAcknowledgedAtMostOnce(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> stepAWaitingAcknowledgmentLeavesOnlyAsItsFrame(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> stepAcknowledgingNeverTouchesTheText(s, "finish", finish(s, reply, units, kind, results).state))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> stepReadyAtMostOnce(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> stepNothingAfterTheEnd(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> stepLeavingAbortsOnlyAnOwnRunningTurn(s, "finish", finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
 {
   hide *;
+  reveal stepStepsNeverReplaceProgress();
   ReplyStreamState_finish_ensures(s, reply, units, kind, results);
   ReplyStreamDelivery_finish_ensures(s, reply, units, kind, results);
   ReplyStreamMarks_finish_ensures(s, reply, units, kind, results);
@@ -162,6 +199,7 @@ lemma answerError_ensures(s: ReplyStream, code: string)
   ensures (inv(s) ==> canAnswerError(s, code) ==> stepMarkFollowsTheText(s, answerError(s, code).state, answerError(s, code).out))
   ensures (inv(s) ==> canAnswerError(s, code) ==> stepOnlyARestartShortensTheText(s, "answerError", answerError(s, code).state))
   ensures (inv(s) ==> canAnswerError(s, code) ==> stepCadenceSnapshotsAtLeastDouble(s, answerError(s, code).state, answerError(s, code).out))
+  ensures (inv(s) ==> canAnswerError(s, code) ==> stepStepsNeverReplaceProgress(s, "answerError", answerError(s, code).state))
   ensures (inv(s) ==> canAnswerError(s, code) ==> stepProgressNeverTouchesTheText(s, "answerError", answerError(s, code).state))
   ensures (inv(s) ==> canAnswerError(s, code) ==> stepAcknowledgedAtMostOnce(s, answerError(s, code).state, answerError(s, code).out))
   ensures (inv(s) ==> canAnswerError(s, code) ==> stepAWaitingAcknowledgmentLeavesOnlyAsItsFrame(s, answerError(s, code).state, answerError(s, code).out))
@@ -171,6 +209,7 @@ lemma answerError_ensures(s: ReplyStream, code: string)
   ensures (inv(s) ==> canAnswerError(s, code) ==> stepLeavingAbortsOnlyAnOwnRunningTurn(s, "answerError", answerError(s, code).state, answerError(s, code).out))
 {
   hide *;
+  reveal stepStepsNeverReplaceProgress();
   ReplyStreamState_answerError_ensures(s, code);
   ReplyStreamDelivery_answerError_ensures(s, code);
   ReplyStreamMarks_answerError_ensures(s, code);
@@ -185,7 +224,7 @@ lemma ReplyStreamState_answerError_ensures(s: ReplyStream, code: string)
   ensures (inv(s) ==> canAnswerError(s, code) ==> stepOnlyARestartShortensTheText(s, "answerError", answerError(s, code).state))
   ensures (inv(s) ==> canAnswerError(s, code) ==> stepProgressNeverTouchesTheText(s, "answerError", answerError(s, code).state))
 {
-  ReplyStreamTerminalWrite(s.(progress := Progress.NoProgress, phase := Finishing(Errored(code))), Errored(code));
+  ReplyStreamTerminalWrite(s.(progress := Progress.NoProgress, steps := Progress.NoProgress, phase := Finishing(Errored(code))), Errored(code));
 }
 
 lemma ReplyStreamDelivery_answerError_ensures(s: ReplyStream, code: string)
@@ -193,7 +232,7 @@ lemma ReplyStreamDelivery_answerError_ensures(s: ReplyStream, code: string)
   ensures (inv(s) ==> canAnswerError(s, code) ==> stepFramesRebuildTheText(s, answerError(s, code).state, answerError(s, code).out))
   ensures (inv(s) ==> canAnswerError(s, code) ==> stepNothingAfterTheEnd(s, answerError(s, code).state, answerError(s, code).out))
 {
-  ReplyStreamTerminalWrite(s.(progress := Progress.NoProgress, phase := Finishing(Errored(code))), Errored(code));
+  ReplyStreamTerminalWrite(s.(progress := Progress.NoProgress, steps := Progress.NoProgress, phase := Finishing(Errored(code))), Errored(code));
 }
 
 lemma ReplyStreamMarks_answerError_ensures(s: ReplyStream, code: string)
@@ -202,14 +241,14 @@ lemma ReplyStreamMarks_answerError_ensures(s: ReplyStream, code: string)
   ensures (inv(s) ==> canAnswerError(s, code) ==> stepMarkFollowsTheText(s, answerError(s, code).state, answerError(s, code).out))
   ensures (inv(s) ==> canAnswerError(s, code) ==> stepCadenceSnapshotsAtLeastDouble(s, answerError(s, code).state, answerError(s, code).out))
 {
-  ReplyStreamTerminalWrite(s.(progress := Progress.NoProgress, phase := Finishing(Errored(code))), Errored(code));
+  ReplyStreamTerminalWrite(s.(progress := Progress.NoProgress, steps := Progress.NoProgress, phase := Finishing(Errored(code))), Errored(code));
 }
 
 lemma ReplyStreamReadiness_answerError_ensures(s: ReplyStream, code: string)
   ensures (inv(s) ==> canAnswerError(s, code) ==> alwaysAnAnnouncedReplyEndsAnswered(answerError(s, code).state))
   ensures (inv(s) ==> canAnswerError(s, code) ==> stepReadyAtMostOnce(s, answerError(s, code).state, answerError(s, code).out))
 {
-  ReplyStreamTerminalWrite(s.(progress := Progress.NoProgress, phase := Finishing(Errored(code))), Errored(code));
+  ReplyStreamTerminalWrite(s.(progress := Progress.NoProgress, steps := Progress.NoProgress, phase := Finishing(Errored(code))), Errored(code));
 }
 
 lemma ReplyStreamAck_answerError_ensures(s: ReplyStream, code: string)
@@ -217,7 +256,7 @@ lemma ReplyStreamAck_answerError_ensures(s: ReplyStream, code: string)
   ensures (inv(s) ==> canAnswerError(s, code) ==> stepAWaitingAcknowledgmentLeavesOnlyAsItsFrame(s, answerError(s, code).state, answerError(s, code).out))
   ensures (inv(s) ==> canAnswerError(s, code) ==> stepAcknowledgingNeverTouchesTheText(s, "answerError", answerError(s, code).state))
 {
-  var next := s.(progress := Progress.NoProgress, phase := Finishing(Errored(code)));
+  var next := s.(progress := Progress.NoProgress, steps := Progress.NoProgress, phase := Finishing(Errored(code)));
   ReplyStreamTerminalWrite(next, Errored(code));
   assert answerError(s, code) == writeNext(false, next);
   ReplyStreamAckKept(s, "answerError", writeNext(false, next).state, writeNext(false, next).out);
@@ -230,7 +269,7 @@ lemma CombinedReplyStreamClause27_answerError_ensures(s: ReplyStream, code: stri
   reveal answerError();
   reveal stepLeavingAbortsOnlyAnOwnRunningTurn();
   var end := Errored(code);
-  ReplyStreamTerminalWrite(s.(progress := Progress.NoProgress, phase := Finishing(end)), end);
+  ReplyStreamTerminalWrite(s.(progress := Progress.NoProgress, steps := Progress.NoProgress, phase := Finishing(end)), end);
   var result := answerError(s, code);
   assert result.out == (if s.inFlight then [] else [Write(Final(end))]);
   forall e | e in result.out
@@ -267,22 +306,22 @@ lemma {:induction false} ReplyStreamTerminalFoldLeftApplies(shown: seq<int>, fra
   ReplyStreamTerminalFoldLeftSingleton((acc: seq<int>, f: Frame) => applyFrame(acc, f), shown, frame);
 }
 
-lemma {:induction false} ReplyStreamRestartReadiness(s: ReplyStream, units: seq<int>, provisional: bool)
-  ensures (inv(s) ==> canRestartText(s) ==> stepReadyAtMostOnce(s, restartText(s, units, provisional).state, restartText(s, units, provisional).out))
+lemma {:induction false} ReplyStreamTextUpdateReadiness(s: ReplyStream, units: seq<int>, provisional: bool, phase: Phase)
+  ensures (inv(s) ==> canRestartText(s) ==> isOpen(phase) ==> stepReadyAtMostOnce(s, writeText(units, provisional, phase, s).state, writeText(units, provisional, phase, s).out))
 {
   hide *;
   reveal inv();
-  reveal canRestartText();
+  reveal canRestartText(); reveal isPreview();
   reveal isOpen();
   reveal isFinishing();
   reveal alwaysCaughtUpWhenFree();
   reveal readyPending();
-  reveal restartText();
+  reveal writeText();
   reveal writeNext();
   reveal stepReadyAtMostOnce();
-  if inv(s) && canRestartText(s) {
-    var next := s.(text := units, held := provisional);
-    var result := restartText(s, units, provisional);
+  if inv(s) && canRestartText(s) && isOpen(phase) {
+    var next := s.(text := units, held := provisional, phase := phase);
+    var result := writeText(units, provisional, phase, s);
     assert next.phase.Open?;
     assert result == writeNext(false, next);
     if s.inFlight {
@@ -372,22 +411,22 @@ lemma {:induction false} ReplyStreamSliceAt(xs: seq<int>, split: int)
   assert xs[..split] + xs[split..] == xs;
 }
 
-lemma {:induction false} ReplyStreamRestartOutput(s: ReplyStream, units: seq<int>, provisional: bool)
-  ensures (inv(s) ==> canRestartText(s) ==> stepOneFrameInFlight(s, "restartText", restartText(s, units, provisional).state, restartText(s, units, provisional).out))
-  ensures (inv(s) ==> canRestartText(s) ==> stepFramesRebuildTheText(s, restartText(s, units, provisional).state, restartText(s, units, provisional).out))
-  ensures (inv(s) ==> canRestartText(s) ==> stepAppendsNeverClearTheMark(s, restartText(s, units, provisional).state, restartText(s, units, provisional).out))
-  ensures (inv(s) ==> canRestartText(s) ==> stepMarkFollowsTheText(s, restartText(s, units, provisional).state, restartText(s, units, provisional).out))
-  ensures (inv(s) ==> canRestartText(s) ==> stepCadenceSnapshotsAtLeastDouble(s, restartText(s, units, provisional).state, restartText(s, units, provisional).out))
-  ensures (inv(s) ==> canRestartText(s) ==> stepNothingAfterTheEnd(s, restartText(s, units, provisional).state, restartText(s, units, provisional).out))
+lemma {:induction false} ReplyStreamTextUpdateOutput(s: ReplyStream, units: seq<int>, provisional: bool, phase: Phase)
+  ensures (inv(s) ==> canRestartText(s) ==> isOpen(phase) ==> stepOneFrameInFlight(s, "restartText", writeText(units, provisional, phase, s).state, writeText(units, provisional, phase, s).out))
+  ensures (inv(s) ==> canRestartText(s) ==> isOpen(phase) ==> stepFramesRebuildTheText(s, writeText(units, provisional, phase, s).state, writeText(units, provisional, phase, s).out))
+  ensures (inv(s) ==> canRestartText(s) ==> isOpen(phase) ==> stepAppendsNeverClearTheMark(s, writeText(units, provisional, phase, s).state, writeText(units, provisional, phase, s).out))
+  ensures (inv(s) ==> canRestartText(s) ==> isOpen(phase) ==> stepMarkFollowsTheText(s, writeText(units, provisional, phase, s).state, writeText(units, provisional, phase, s).out))
+  ensures (inv(s) ==> canRestartText(s) ==> isOpen(phase) ==> stepCadenceSnapshotsAtLeastDouble(s, writeText(units, provisional, phase, s).state, writeText(units, provisional, phase, s).out))
+  ensures (inv(s) ==> canRestartText(s) ==> isOpen(phase) ==> stepNothingAfterTheEnd(s, writeText(units, provisional, phase, s).state, writeText(units, provisional, phase, s).out))
 {
   hide *;
   reveal inv();
-  reveal canRestartText();
+  reveal canRestartText(); reveal isPreview();
   reveal isOpen();
   reveal isFinishing();
   reveal alwaysCaughtUpWhenFree();
   reveal readyPending();
-  reveal restartText();
+  reveal writeText();
   reveal writeNext();
   reveal textPending();
   reveal stepOneFrameInFlight();
@@ -396,9 +435,9 @@ lemma {:induction false} ReplyStreamRestartOutput(s: ReplyStream, units: seq<int
   reveal stepMarkFollowsTheText();
   reveal stepCadenceSnapshotsAtLeastDouble();
   reveal stepNothingAfterTheEnd();
-  if inv(s) && canRestartText(s) {
-    var next := s.(text := units, held := provisional);
-    var result := restartText(s, units, provisional);
+  if inv(s) && canRestartText(s) && isOpen(phase) {
+    var next := s.(text := units, held := provisional, phase := phase);
+    var result := writeText(units, provisional, phase, s);
     assert s.phase.Open?;
     assert !isEnded(s.phase) by { reveal isEnded(); }
     if !s.inFlight {
@@ -499,62 +538,62 @@ lemma {:induction false} ReplyStreamTerminalWrite(s: ReplyStream, e: Ending)
 }
 
 lemma ReplyStreamState_finish_ensures(s: ReplyStream, reply: int, units: seq<int>, kind: agent__conversation__turns_ReplyKind, results: int)
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> alwaysOnlyAStreamingTurnCarriesText(finish(s, reply, units, kind, results).state))
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> alwaysCaughtUpWhenFree(finish(s, reply, units, kind, results).state))
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> stepOnlyARestartShortensTheText(s, "finish", finish(s, reply, units, kind, results).state))
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> stepProgressNeverTouchesTheText(s, "finish", finish(s, reply, units, kind, results).state))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> alwaysOnlyAStreamingTurnCarriesText(finish(s, reply, units, kind, results).state))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> alwaysCaughtUpWhenFree(finish(s, reply, units, kind, results).state))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> stepOnlyARestartShortensTheText(s, "finish", finish(s, reply, units, kind, results).state))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> stepProgressNeverTouchesTheText(s, "finish", finish(s, reply, units, kind, results).state))
 {
   var end := Done(reply, units, results, agent__conversation__turns_failureKind(kind));
-  ReplyStreamTerminalWrite(s.(progress := Progress.NoProgress, phase := Finishing(end)), end);
+  ReplyStreamTerminalWrite(s.(progress := Progress.NoProgress, steps := Progress.NoProgress, phase := Finishing(end)), end);
 }
 
 lemma ReplyStreamDelivery_finish_ensures(s: ReplyStream, reply: int, units: seq<int>, kind: agent__conversation__turns_ReplyKind, results: int)
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> stepOneFrameInFlight(s, "finish", finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> stepFramesRebuildTheText(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> stepNothingAfterTheEnd(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> stepOneFrameInFlight(s, "finish", finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> stepFramesRebuildTheText(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> stepNothingAfterTheEnd(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
 {
   var end := Done(reply, units, results, agent__conversation__turns_failureKind(kind));
-  ReplyStreamTerminalWrite(s.(progress := Progress.NoProgress, phase := Finishing(end)), end);
+  ReplyStreamTerminalWrite(s.(progress := Progress.NoProgress, steps := Progress.NoProgress, phase := Finishing(end)), end);
 }
 
 lemma ReplyStreamMarks_finish_ensures(s: ReplyStream, reply: int, units: seq<int>, kind: agent__conversation__turns_ReplyKind, results: int)
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> alwaysSnapshotCadence(finish(s, reply, units, kind, results).state))
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> stepAppendsNeverClearTheMark(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> stepMarkFollowsTheText(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> stepCadenceSnapshotsAtLeastDouble(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> alwaysSnapshotCadence(finish(s, reply, units, kind, results).state))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> stepAppendsNeverClearTheMark(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> stepMarkFollowsTheText(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> stepCadenceSnapshotsAtLeastDouble(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
 {
   var end := Done(reply, units, results, agent__conversation__turns_failureKind(kind));
-  ReplyStreamTerminalWrite(s.(progress := Progress.NoProgress, phase := Finishing(end)), end);
+  ReplyStreamTerminalWrite(s.(progress := Progress.NoProgress, steps := Progress.NoProgress, phase := Finishing(end)), end);
 }
 
 lemma ReplyStreamReadiness_finish_ensures(s: ReplyStream, reply: int, units: seq<int>, kind: agent__conversation__turns_ReplyKind, results: int)
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> alwaysAnAnnouncedReplyEndsAnswered(finish(s, reply, units, kind, results).state))
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> stepReadyAtMostOnce(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> alwaysAnAnnouncedReplyEndsAnswered(finish(s, reply, units, kind, results).state))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> stepReadyAtMostOnce(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
 {
   var end := Done(reply, units, results, agent__conversation__turns_failureKind(kind));
-  ReplyStreamTerminalWrite(s.(progress := Progress.NoProgress, phase := Finishing(end)), end);
+  ReplyStreamTerminalWrite(s.(progress := Progress.NoProgress, steps := Progress.NoProgress, phase := Finishing(end)), end);
 }
 
 lemma ReplyStreamAck_finish_ensures(s: ReplyStream, reply: int, units: seq<int>, kind: agent__conversation__turns_ReplyKind, results: int)
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> stepAcknowledgingNeverTouchesTheText(s, "finish", finish(s, reply, units, kind, results).state))
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> stepAcknowledgedAtMostOnce(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> stepAWaitingAcknowledgmentLeavesOnlyAsItsFrame(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> stepAcknowledgingNeverTouchesTheText(s, "finish", finish(s, reply, units, kind, results).state))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> stepAcknowledgedAtMostOnce(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> stepAWaitingAcknowledgmentLeavesOnlyAsItsFrame(s, finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
 {
   var end := Done(reply, units, results, agent__conversation__turns_failureKind(kind));
-  var next := s.(progress := Progress.NoProgress, phase := Finishing(end));
+  var next := s.(progress := Progress.NoProgress, steps := Progress.NoProgress, phase := Finishing(end));
   ReplyStreamTerminalWrite(next, end);
   assert finish(s, reply, units, kind, results) == writeNext(false, next);
   ReplyStreamAckKept(s, "finish", writeNext(false, next).state, writeNext(false, next).out);
 }
 
 lemma CombinedReplyStreamClause27_finish_ensures(s: ReplyStream, reply: int, units: seq<int>, kind: agent__conversation__turns_ReplyKind, results: int)
-  ensures (inv(s) ==> canFinish(s, reply, kind, results) ==> stepLeavingAbortsOnlyAnOwnRunningTurn(s, "finish", finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
+  ensures (inv(s) ==> canFinish(s, reply, units, kind, results) ==> stepLeavingAbortsOnlyAnOwnRunningTurn(s, "finish", finish(s, reply, units, kind, results).state, finish(s, reply, units, kind, results).out))
 {
   hide *;
   reveal finish();
   reveal stepLeavingAbortsOnlyAnOwnRunningTurn();
   var end := Done(reply, units, results, agent__conversation__turns_failureKind(kind));
-  ReplyStreamTerminalWrite(s.(progress := Progress.NoProgress, phase := Finishing(end)), end);
+  ReplyStreamTerminalWrite(s.(progress := Progress.NoProgress, steps := Progress.NoProgress, phase := Finishing(end)), end);
   var result := finish(s, reply, units, kind, results);
   assert result.out == (if s.inFlight then [] else [Write(Final(end))]);
   forall e | e in result.out
@@ -576,6 +615,7 @@ lemma admit_ensures(s: ReplyStream, verdict: agent__conversation__turns_Admissio
   ensures (inv(s) ==> canAdmit(s) ==> stepMarkFollowsTheText(s, admit(s, verdict).state, admit(s, verdict).out))
   ensures (inv(s) ==> canAdmit(s) ==> stepOnlyARestartShortensTheText(s, "admit", admit(s, verdict).state))
   ensures (inv(s) ==> canAdmit(s) ==> stepCadenceSnapshotsAtLeastDouble(s, admit(s, verdict).state, admit(s, verdict).out))
+  ensures (inv(s) ==> canAdmit(s) ==> stepStepsNeverReplaceProgress(s, "admit", admit(s, verdict).state))
   ensures (inv(s) ==> canAdmit(s) ==> stepProgressNeverTouchesTheText(s, "admit", admit(s, verdict).state))
   ensures (inv(s) ==> canAdmit(s) ==> stepAcknowledgedAtMostOnce(s, admit(s, verdict).state, admit(s, verdict).out))
   ensures (inv(s) ==> canAdmit(s) ==> stepAWaitingAcknowledgmentLeavesOnlyAsItsFrame(s, admit(s, verdict).state, admit(s, verdict).out))
@@ -585,6 +625,7 @@ lemma admit_ensures(s: ReplyStream, verdict: agent__conversation__turns_Admissio
   ensures (inv(s) ==> canAdmit(s) ==> stepLeavingAbortsOnlyAnOwnRunningTurn(s, "admit", admit(s, verdict).state, admit(s, verdict).out))
 {
   hide *;
+  reveal stepStepsNeverReplaceProgress();
   if inv(s) && canAdmit(s) {
     ReplyStreamAdmitState(s, verdict);
     ReplyStreamAdmitDelivery(s, verdict);
@@ -594,7 +635,7 @@ lemma admit_ensures(s: ReplyStream, verdict: agent__conversation__turns_Admissio
 
 lemma {:induction false} ReplyStreamAdmitShape(s: ReplyStream, verdict: agent__conversation__turns_Admission)
   requires inv(s) && canAdmit(s)
-  ensures s.phase.Open? && !s.inFlight
+  ensures s.phase == Open(Preview) && !s.inFlight
   ensures s.text == [] && s.shown == [] && !s.held && !s.shownHeld
   ensures s.ready.NotReady? && s.progress.NoProgress? && s.ack.Unacknowledged?
   ensures s.sinceSnapshot == 0 && s.lastSnapshot == 0
@@ -609,7 +650,8 @@ lemma {:induction false} ReplyStreamAdmitShape(s: ReplyStream, verdict: agent__c
   reveal canAdmit();
   reveal alwaysOnlyAStreamingTurnCarriesText();
   reveal isOpen();
-  assert s.phase.Open? && !s.inFlight;
+  reveal isPreview();
+  assert s.phase == Open(Preview) && !s.inFlight;
   assert s.text == [] && s.shown == [] && !s.held && !s.shownHeld;
   assert s.ready.NotReady? && s.progress.NoProgress? && s.ack.Unacknowledged?;
   reveal roleFor();
@@ -618,6 +660,7 @@ lemma {:induction false} ReplyStreamAdmitShape(s: ReplyStream, verdict: agent__c
     reveal writeNext();
     reveal isFinishing();
     reveal textPending();
+    reveal settlementQueued();
     reveal readyPending();
     reveal ackWaiting();
   }
@@ -663,6 +706,8 @@ lemma {:induction false} ReplyStreamAdmitState(s: ReplyStream, verdict: agent__c
   reveal alwaysSnapshotCadence();
   reveal alwaysAnAnnouncedReplyEndsAnswered();
   reveal isOpen();
+  reveal isPreview();
+  reveal settlementQueued();
   reveal isFinishing();
   reveal isSent();
   if roleFor(verdict).Streams? {
@@ -734,6 +779,7 @@ lemma clientLeft_ensures(s: ReplyStream)
   ensures (inv(s) ==> canClientLeft(s) ==> stepMarkFollowsTheText(s, clientLeft(s).state, clientLeft(s).out))
   ensures (inv(s) ==> canClientLeft(s) ==> stepOnlyARestartShortensTheText(s, "clientLeft", clientLeft(s).state))
   ensures (inv(s) ==> canClientLeft(s) ==> stepCadenceSnapshotsAtLeastDouble(s, clientLeft(s).state, clientLeft(s).out))
+  ensures (inv(s) ==> canClientLeft(s) ==> stepStepsNeverReplaceProgress(s, "clientLeft", clientLeft(s).state))
   ensures (inv(s) ==> canClientLeft(s) ==> stepProgressNeverTouchesTheText(s, "clientLeft", clientLeft(s).state))
   ensures (inv(s) ==> canClientLeft(s) ==> stepAcknowledgedAtMostOnce(s, clientLeft(s).state, clientLeft(s).out))
   ensures (inv(s) ==> canClientLeft(s) ==> stepAWaitingAcknowledgmentLeavesOnlyAsItsFrame(s, clientLeft(s).state, clientLeft(s).out))
@@ -743,6 +789,7 @@ lemma clientLeft_ensures(s: ReplyStream)
   ensures (inv(s) ==> canClientLeft(s) ==> stepLeavingAbortsOnlyAnOwnRunningTurn(s, "clientLeft", clientLeft(s).state, clientLeft(s).out))
 {
   hide *;
+  reveal stepStepsNeverReplaceProgress();
   if inv(s) && canClientLeft(s) {
     ReplyStreamClientLeftViews(s);
     ReplyStreamAckKept(s, "clientLeft", clientLeft(s).state, clientLeft(s).out);
@@ -803,6 +850,7 @@ lemma appendText_ensures(s: ReplyStream, units: seq<int>, provisional: bool)
   ensures (inv(s) ==> canAppendText(s, units) ==> stepMarkFollowsTheText(s, appendText(s, units, provisional).state, appendText(s, units, provisional).out))
   ensures (inv(s) ==> canAppendText(s, units) ==> stepOnlyARestartShortensTheText(s, "appendText", appendText(s, units, provisional).state))
   ensures (inv(s) ==> canAppendText(s, units) ==> stepCadenceSnapshotsAtLeastDouble(s, appendText(s, units, provisional).state, appendText(s, units, provisional).out))
+  ensures (inv(s) ==> canAppendText(s, units) ==> stepStepsNeverReplaceProgress(s, "appendText", appendText(s, units, provisional).state))
   ensures (inv(s) ==> canAppendText(s, units) ==> stepProgressNeverTouchesTheText(s, "appendText", appendText(s, units, provisional).state))
   ensures (inv(s) ==> canAppendText(s, units) ==> stepAcknowledgedAtMostOnce(s, appendText(s, units, provisional).state, appendText(s, units, provisional).out))
   ensures (inv(s) ==> canAppendText(s, units) ==> stepAWaitingAcknowledgmentLeavesOnlyAsItsFrame(s, appendText(s, units, provisional).state, appendText(s, units, provisional).out))
@@ -812,15 +860,17 @@ lemma appendText_ensures(s: ReplyStream, units: seq<int>, provisional: bool)
   ensures (inv(s) ==> canAppendText(s, units) ==> stepLeavingAbortsOnlyAnOwnRunningTurn(s, "appendText", appendText(s, units, provisional).state, appendText(s, units, provisional).out))
 {
   hide *;
+  reveal stepStepsNeverReplaceProgress();
   if inv(s) && canAppendText(s, units) {
     assert canRestartText(s) by { reveal canAppendText(); reveal canRestartText(); }
     var nextText := s.text + units;
     var nextHeld := s.held || provisional;
     var result := appendText(s, units, provisional);
-    assert result == restartText(s, nextText, nextHeld) by { reveal appendText(); reveal restartText(); }
-    restartText_ensures(s, nextText, nextHeld);
-    ReplyStreamWriteKeepsText(false, s.(text := nextText, held := nextHeld));
-    assert result.state.text == nextText by { reveal appendText(); }
+    assert isOpen(s.phase) by { reveal canRestartText(); reveal isPreview(); reveal isOpen(); }
+    assert result == writeText(nextText, nextHeld, s.phase, s) by { reveal appendText(); }
+    ReplyStreamTextUpdate(s, nextText, nextHeld, s.phase);
+    ReplyStreamWriteKeepsText(false, s.(text := nextText, held := nextHeld, phase := s.phase));
+    assert result.state.text == nextText by { reveal writeText(); }
     assert |result.state.text| >= |s.text|;
     reveal stepOneFrameInFlight();
     reveal stepOnlyARestartShortensTheText();
@@ -841,6 +891,7 @@ lemma replaceText_ensures(s: ReplyStream, units: seq<int>, provisional: bool)
   ensures (inv(s) ==> canReplaceText(s) ==> stepMarkFollowsTheText(s, replaceText(s, units, provisional).state, replaceText(s, units, provisional).out))
   ensures (inv(s) ==> canReplaceText(s) ==> stepOnlyARestartShortensTheText(s, "replaceText", replaceText(s, units, provisional).state))
   ensures (inv(s) ==> canReplaceText(s) ==> stepCadenceSnapshotsAtLeastDouble(s, replaceText(s, units, provisional).state, replaceText(s, units, provisional).out))
+  ensures (inv(s) ==> canReplaceText(s) ==> stepStepsNeverReplaceProgress(s, "replaceText", replaceText(s, units, provisional).state))
   ensures (inv(s) ==> canReplaceText(s) ==> stepProgressNeverTouchesTheText(s, "replaceText", replaceText(s, units, provisional).state))
   ensures (inv(s) ==> canReplaceText(s) ==> stepAcknowledgedAtMostOnce(s, replaceText(s, units, provisional).state, replaceText(s, units, provisional).out))
   ensures (inv(s) ==> canReplaceText(s) ==> stepAWaitingAcknowledgmentLeavesOnlyAsItsFrame(s, replaceText(s, units, provisional).state, replaceText(s, units, provisional).out))
@@ -850,6 +901,7 @@ lemma replaceText_ensures(s: ReplyStream, units: seq<int>, provisional: bool)
   ensures (inv(s) ==> canReplaceText(s) ==> stepLeavingAbortsOnlyAnOwnRunningTurn(s, "replaceText", replaceText(s, units, provisional).state, replaceText(s, units, provisional).out))
 {
   hide *;
+  reveal stepStepsNeverReplaceProgress();
   if inv(s) && canReplaceText(s) {
     assert canRestartText(s) by { reveal canReplaceText(); reveal canRestartText(); }
     var result := replaceText(s, units, provisional);
@@ -857,10 +909,11 @@ lemma replaceText_ensures(s: ReplyStream, units: seq<int>, provisional: bool)
       assert result == StreamStep(s, []) by { reveal replaceText(); }
       ReplyStreamNoChange(s, result, "replaceText");
     } else {
-      assert result == restartText(s, units, provisional) by { reveal replaceText(); reveal restartText(); }
-      restartText_ensures(s, units, provisional);
+      assert isOpen(s.phase) by { reveal canRestartText(); reveal isPreview(); reveal isOpen(); }
+      assert result == writeText(units, provisional, s.phase, s) by { reveal replaceText(); }
+      ReplyStreamTextUpdate(s, units, provisional, s.phase);
       ReplyStreamWriteKeepsText(false, s.(text := units, held := provisional));
-      assert result.state.text == units by { reveal restartText(); }
+      assert result.state.text == units by { reveal writeText(); }
     }
     reveal stepOneFrameInFlight();
     reveal stepOnlyARestartShortensTheText();
@@ -921,6 +974,7 @@ lemma showProgress_ensures(s: ReplyStream, progress: Progress)
   ensures (inv(s) ==> canShowProgress(s, progress) ==> stepMarkFollowsTheText(s, showProgress(s, progress).state, showProgress(s, progress).out))
   ensures (inv(s) ==> canShowProgress(s, progress) ==> stepOnlyARestartShortensTheText(s, "showProgress", showProgress(s, progress).state))
   ensures (inv(s) ==> canShowProgress(s, progress) ==> stepCadenceSnapshotsAtLeastDouble(s, showProgress(s, progress).state, showProgress(s, progress).out))
+  ensures (inv(s) ==> canShowProgress(s, progress) ==> stepStepsNeverReplaceProgress(s, "showProgress", showProgress(s, progress).state))
   ensures (inv(s) ==> canShowProgress(s, progress) ==> stepProgressNeverTouchesTheText(s, "showProgress", showProgress(s, progress).state))
   ensures (inv(s) ==> canShowProgress(s, progress) ==> stepAcknowledgedAtMostOnce(s, showProgress(s, progress).state, showProgress(s, progress).out))
   ensures (inv(s) ==> canShowProgress(s, progress) ==> stepAWaitingAcknowledgmentLeavesOnlyAsItsFrame(s, showProgress(s, progress).state, showProgress(s, progress).out))
@@ -930,6 +984,7 @@ lemma showProgress_ensures(s: ReplyStream, progress: Progress)
   ensures (inv(s) ==> canShowProgress(s, progress) ==> stepLeavingAbortsOnlyAnOwnRunningTurn(s, "showProgress", showProgress(s, progress).state, showProgress(s, progress).out))
 {
   hide *;
+  reveal stepStepsNeverReplaceProgress();
   if inv(s) && canShowProgress(s, progress) {
     ReplyStreamShowProgressShape(s, progress);
     ReplyStreamControlViews(s.shown, showProgress(s, progress).out, Progressed(progress));
@@ -962,26 +1017,28 @@ lemma showProgress_ensures(s: ReplyStream, progress: Progress)
 }
 
 lemma announceReply_ensures(s: ReplyStream, units: seq<int>, results: int)
-  ensures (inv(s) ==> canAnnounceReply(s) ==> alwaysOnlyAStreamingTurnCarriesText(announceReply(s, units, results).state))
-  ensures (inv(s) ==> canAnnounceReply(s) ==> alwaysCaughtUpWhenFree(announceReply(s, units, results).state))
-  ensures (inv(s) ==> canAnnounceReply(s) ==> alwaysSnapshotCadence(announceReply(s, units, results).state))
-  ensures (inv(s) ==> canAnnounceReply(s) ==> alwaysAnAnnouncedReplyEndsAnswered(announceReply(s, units, results).state))
-  ensures (inv(s) ==> canAnnounceReply(s) ==> stepOneFrameInFlight(s, "announceReply", announceReply(s, units, results).state, announceReply(s, units, results).out))
-  ensures (inv(s) ==> canAnnounceReply(s) ==> stepFramesRebuildTheText(s, announceReply(s, units, results).state, announceReply(s, units, results).out))
-  ensures (inv(s) ==> canAnnounceReply(s) ==> stepAppendsNeverClearTheMark(s, announceReply(s, units, results).state, announceReply(s, units, results).out))
-  ensures (inv(s) ==> canAnnounceReply(s) ==> stepMarkFollowsTheText(s, announceReply(s, units, results).state, announceReply(s, units, results).out))
-  ensures (inv(s) ==> canAnnounceReply(s) ==> stepOnlyARestartShortensTheText(s, "announceReply", announceReply(s, units, results).state))
-  ensures (inv(s) ==> canAnnounceReply(s) ==> stepCadenceSnapshotsAtLeastDouble(s, announceReply(s, units, results).state, announceReply(s, units, results).out))
-  ensures (inv(s) ==> canAnnounceReply(s) ==> stepProgressNeverTouchesTheText(s, "announceReply", announceReply(s, units, results).state))
-  ensures (inv(s) ==> canAnnounceReply(s) ==> stepAcknowledgedAtMostOnce(s, announceReply(s, units, results).state, announceReply(s, units, results).out))
-  ensures (inv(s) ==> canAnnounceReply(s) ==> stepAWaitingAcknowledgmentLeavesOnlyAsItsFrame(s, announceReply(s, units, results).state, announceReply(s, units, results).out))
-  ensures (inv(s) ==> canAnnounceReply(s) ==> stepAcknowledgingNeverTouchesTheText(s, "announceReply", announceReply(s, units, results).state))
-  ensures (inv(s) ==> canAnnounceReply(s) ==> stepReadyAtMostOnce(s, announceReply(s, units, results).state, announceReply(s, units, results).out))
-  ensures (inv(s) ==> canAnnounceReply(s) ==> stepNothingAfterTheEnd(s, announceReply(s, units, results).state, announceReply(s, units, results).out))
-  ensures (inv(s) ==> canAnnounceReply(s) ==> stepLeavingAbortsOnlyAnOwnRunningTurn(s, "announceReply", announceReply(s, units, results).state, announceReply(s, units, results).out))
+  ensures (inv(s) ==> canAnnounceReply(s, units) ==> alwaysOnlyAStreamingTurnCarriesText(announceReply(s, units, results).state))
+  ensures (inv(s) ==> canAnnounceReply(s, units) ==> alwaysCaughtUpWhenFree(announceReply(s, units, results).state))
+  ensures (inv(s) ==> canAnnounceReply(s, units) ==> alwaysSnapshotCadence(announceReply(s, units, results).state))
+  ensures (inv(s) ==> canAnnounceReply(s, units) ==> alwaysAnAnnouncedReplyEndsAnswered(announceReply(s, units, results).state))
+  ensures (inv(s) ==> canAnnounceReply(s, units) ==> stepOneFrameInFlight(s, "announceReply", announceReply(s, units, results).state, announceReply(s, units, results).out))
+  ensures (inv(s) ==> canAnnounceReply(s, units) ==> stepFramesRebuildTheText(s, announceReply(s, units, results).state, announceReply(s, units, results).out))
+  ensures (inv(s) ==> canAnnounceReply(s, units) ==> stepAppendsNeverClearTheMark(s, announceReply(s, units, results).state, announceReply(s, units, results).out))
+  ensures (inv(s) ==> canAnnounceReply(s, units) ==> stepMarkFollowsTheText(s, announceReply(s, units, results).state, announceReply(s, units, results).out))
+  ensures (inv(s) ==> canAnnounceReply(s, units) ==> stepOnlyARestartShortensTheText(s, "announceReply", announceReply(s, units, results).state))
+  ensures (inv(s) ==> canAnnounceReply(s, units) ==> stepCadenceSnapshotsAtLeastDouble(s, announceReply(s, units, results).state, announceReply(s, units, results).out))
+  ensures (inv(s) ==> canAnnounceReply(s, units) ==> stepStepsNeverReplaceProgress(s, "announceReply", announceReply(s, units, results).state))
+  ensures (inv(s) ==> canAnnounceReply(s, units) ==> stepProgressNeverTouchesTheText(s, "announceReply", announceReply(s, units, results).state))
+  ensures (inv(s) ==> canAnnounceReply(s, units) ==> stepAcknowledgedAtMostOnce(s, announceReply(s, units, results).state, announceReply(s, units, results).out))
+  ensures (inv(s) ==> canAnnounceReply(s, units) ==> stepAWaitingAcknowledgmentLeavesOnlyAsItsFrame(s, announceReply(s, units, results).state, announceReply(s, units, results).out))
+  ensures (inv(s) ==> canAnnounceReply(s, units) ==> stepAcknowledgingNeverTouchesTheText(s, "announceReply", announceReply(s, units, results).state))
+  ensures (inv(s) ==> canAnnounceReply(s, units) ==> stepReadyAtMostOnce(s, announceReply(s, units, results).state, announceReply(s, units, results).out))
+  ensures (inv(s) ==> canAnnounceReply(s, units) ==> stepNothingAfterTheEnd(s, announceReply(s, units, results).state, announceReply(s, units, results).out))
+  ensures (inv(s) ==> canAnnounceReply(s, units) ==> stepLeavingAbortsOnlyAnOwnRunningTurn(s, "announceReply", announceReply(s, units, results).state, announceReply(s, units, results).out))
 {
   hide *;
-  if inv(s) && canAnnounceReply(s) {
+  reveal stepStepsNeverReplaceProgress();
+  if inv(s) && canAnnounceReply(s, units) {
     ReplyStreamAnnounceReplyShape(s, units, results);
     ReplyStreamControlViews(s.shown, announceReply(s, units, results).out, ReadyFrame(units, results));
     assert announceReply(s, units, results).state.ack == s.ack;
@@ -1035,7 +1092,7 @@ lemma {:induction false} ReplyStreamShowProgressShape(s: ReplyStream, progress: 
 }
 
 lemma {:induction false} ReplyStreamAnnounceReplyShape(s: ReplyStream, units: seq<int>, results: int)
-  requires inv(s) && canAnnounceReply(s)
+  requires inv(s) && canAnnounceReply(s, units)
   ensures s.role.Streams? && s.phase.Open? && s.ready.NotReady?
   ensures announceReply(s, units, results) ==
     (if s.inFlight then StreamStep(s.(ready := ReadyPending(units, results)), [])
@@ -1090,6 +1147,7 @@ lemma frameFlushed_ensures(s: ReplyStream)
   ensures (inv(s) ==> canFrameFlushed(s) ==> stepMarkFollowsTheText(s, frameFlushed(s).state, frameFlushed(s).out))
   ensures (inv(s) ==> canFrameFlushed(s) ==> stepOnlyARestartShortensTheText(s, "frameFlushed", frameFlushed(s).state))
   ensures (inv(s) ==> canFrameFlushed(s) ==> stepCadenceSnapshotsAtLeastDouble(s, frameFlushed(s).state, frameFlushed(s).out))
+  ensures (inv(s) ==> canFrameFlushed(s) ==> stepStepsNeverReplaceProgress(s, "frameFlushed", frameFlushed(s).state))
   ensures (inv(s) ==> canFrameFlushed(s) ==> stepProgressNeverTouchesTheText(s, "frameFlushed", frameFlushed(s).state))
   ensures (inv(s) ==> canFrameFlushed(s) ==> stepAcknowledgedAtMostOnce(s, frameFlushed(s).state, frameFlushed(s).out))
   ensures (inv(s) ==> canFrameFlushed(s) ==> stepAWaitingAcknowledgmentLeavesOnlyAsItsFrame(s, frameFlushed(s).state, frameFlushed(s).out))
@@ -1099,25 +1157,37 @@ lemma frameFlushed_ensures(s: ReplyStream)
   ensures (inv(s) ==> canFrameFlushed(s) ==> stepLeavingAbortsOnlyAnOwnRunningTurn(s, "frameFlushed", frameFlushed(s).state, frameFlushed(s).out))
 {
   hide *;
+  reveal stepStepsNeverReplaceProgress();
   if inv(s) && canFrameFlushed(s) {
     reveal inv();
     reveal alwaysSnapshotCadence();
     var result := frameFlushed(s);
     var free := s.(inFlight := false);
-    if s.phase.Open? && ackWaiting(s.ack) {
+    if (s.phase.Open? || successfulFinish(s.phase)) && ackWaiting(s.ack) {
+      reveal successfulFinish();
       assert s.inFlight by { reveal canFrameFlushed(); }
       assert !s.ack.AckSent? by { reveal ackWaiting(); }
-      ReplyStreamFlushedAckShape(s);
+      if s.phase.Open? {
+        ReplyStreamFlushedAckShape(s);
+      } else {
+        assert result == StreamStep(s.(ack := AckSent), [Write(AckFrame(s.ack.cue))]) by {
+          reveal frameFlushed();
+          reveal successfulFinish();
+          reveal ackFrame();
+          reveal ackWaiting();
+        }
+      }
       assert s.role.Streams? by {
         reveal alwaysOnlyAStreamingTurnCarriesText();
         reveal ackWaiting();
       }
       ReplyStreamAckFrameStep(s, "frameFlushed", result.state, result.out, s.ack.cue);
     } else if s.phase.Open? && textPending(s) {
-      var base := free.(text := s.shown, held := s.shownHeld, ready := Readiness.NotReady, progress := Progress.NoProgress);
+      var base := free.(text := s.shown, held := s.shownHeld, phase := Open(Preview), ready := Readiness.NotReady, progress := Progress.NoProgress, steps := Progress.NoProgress);
       ReplyStreamFlushedTextShape(s, base);
-      restartText_ensures(base, s.text, s.held);
-      assert alwaysSnapshotCadence(restartText(base, s.text, s.held).state);
+      assert isOpen(s.phase) by { reveal isOpen(); }
+      ReplyStreamTextUpdate(base, s.text, s.held, s.phase);
+      assert alwaysSnapshotCadence(writeText(s.text, s.held, s.phase, base).state);
       assert alwaysSnapshotCadence(result.state);
       var frame := textFrame(free);
       ReplyStreamTerminalFoldLeftWrites(frame);
@@ -1132,6 +1202,7 @@ lemma frameFlushed_ensures(s: ReplyStream)
       var end := s.phase.end;
       assert result == writeNext(false, free) by {
         reveal frameFlushed();
+        reveal successfulFinish();
         reveal writeNext();
       }
       ReplyStreamTerminalWrite(free, end);
@@ -1141,8 +1212,10 @@ lemma frameFlushed_ensures(s: ReplyStream)
       ReplyStreamFlushedControlShape(s);
       if s.phase.Open? && s.ready.ReadyPending? {
         ReplyStreamControlViews(s.shown, result.out, ReadyFrame(s.ready.text, s.ready.results));
-      } else {
+      } else if !s.progress.NoProgress? {
         ReplyStreamControlViews(s.shown, result.out, Progressed(s.progress));
+      } else {
+        ReplyStreamControlViews(s.shown, result.out, Progressed(s.steps));
       }
       assert result.state.ack == s.ack;
       assert !(exists f :: f in written(result.out) && isAckFrame(f)) by { reveal isAckFrame(); }
@@ -1182,12 +1255,13 @@ lemma frameFlushed_ensures(s: ReplyStream)
 
 lemma {:induction false} ReplyStreamFlushedTextShape(s: ReplyStream, base: ReplyStream)
   requires inv(s) && canFrameFlushed(s) && s.phase.Open? && !ackWaiting(s.ack) && textPending(s)
-  requires base == s.(inFlight := false, text := s.shown, held := s.shownHeld, ready := Readiness.NotReady, progress := Progress.NoProgress)
+  requires base == s.(inFlight := false, text := s.shown, held := s.shownHeld, phase := Open(Preview), ready := Readiness.NotReady, progress := Progress.NoProgress, steps := Progress.NoProgress)
   ensures inv(base) && canRestartText(base)
-  ensures frameFlushed(s).out == restartText(base, s.text, s.held).out
-  ensures frameFlushed(s).state == restartText(base, s.text, s.held).state.(ready := s.ready, progress := s.progress)
+  ensures frameFlushed(s).out == writeText(s.text, s.held, s.phase, base).out
+  ensures frameFlushed(s).state == writeText(s.text, s.held, s.phase, base).state.(ready := s.ready, progress := s.progress, steps := s.steps)
   ensures frameFlushed(s).state.inFlight
-  ensures s.role.Streams? && frameFlushed(s).state.role == s.role && frameFlushed(s).state.phase == s.phase
+  ensures s.role.Streams? && frameFlushed(s).state.role == s.role
+  ensures frameFlushed(s).state.phase == (if settlementQueued(s.phase) then Open(SettlementWritten) else s.phase)
   ensures frameFlushed(s).state.text == s.text && frameFlushed(s).state.held == s.held
   ensures frameFlushed(s).state.ready == s.ready
   ensures frameFlushed(s).out == [Write(textFrame(s.(inFlight := false)))]
@@ -1206,11 +1280,14 @@ lemma {:induction false} ReplyStreamFlushedTextShape(s: ReplyStream, base: Reply
   reveal isFinishing();
   reveal isSent();
   reveal canRestartText();
+  reveal isPreview();
+  reveal settlementQueued();
   assert base.ack == s.ack;
   assert inv(base) && canRestartText(base);
 
   reveal frameFlushed();
-  reveal restartText();
+  reveal successfulFinish();
+  reveal writeText();
   reveal writeNext();
   reveal textPending();
   reveal appendable();
@@ -1225,10 +1302,13 @@ lemma {:induction false} ReplyStreamFlushedControlShape(s: ReplyStream)
       StreamStep(s.(inFlight := true, ready := ReadySent(s.ready.results)), [Write(ReadyFrame(s.ready.text, s.ready.results))])
      else if s.phase.Open? && !s.progress.NoProgress? then
       StreamStep(s.(inFlight := true, progress := Progress.NoProgress), [Write(Progressed(s.progress))])
+     else if s.phase.Open? && !s.steps.NoProgress? then
+      StreamStep(s.(inFlight := true, steps := Progress.NoProgress), [Write(Progressed(s.steps))])
      else StreamStep(s.(inFlight := false), []))
 {
   hide *;
   reveal frameFlushed();
+  reveal successfulFinish();
   reveal writeNext();
   reveal textPending();
   reveal isOpen();
@@ -1245,6 +1325,7 @@ lemma {:induction false} ReplyStreamFlushedAckShape(s: ReplyStream)
 {
   hide *;
   reveal frameFlushed();
+  reveal successfulFinish();
   ReplyStreamWriteNextAck(true, s);
   assert s.(inFlight := true, ack := AckSent) == s.(ack := AckSent);
 }
@@ -1253,7 +1334,7 @@ lemma {:induction false} ReplyStreamAckFrameStep(before: ReplyStream, via: strin
   requires out == [Write(AckFrame(cue))]
   requires after == before.(inFlight := true, ack := AckSent)
   requires !before.ack.AckSent?
-  requires before.role.Streams? && before.phase.Open?
+  requires before.role.Streams? && (before.phase.Open? || (before.phase.Finishing? && alwaysAnAnnouncedReplyEndsAnswered(before)))
   requires !before.inFlight || via == "frameFlushed"
   requires via != "clientLeft"
   requires alwaysSnapshotCadence(before)
@@ -1318,6 +1399,7 @@ lemma acknowledge_ensures(s: ReplyStream, units: seq<int>)
   ensures (inv(s) ==> canAcknowledge(s, units) ==> stepMarkFollowsTheText(s, acknowledge(s, units).state, acknowledge(s, units).out))
   ensures (inv(s) ==> canAcknowledge(s, units) ==> stepOnlyARestartShortensTheText(s, "acknowledge", acknowledge(s, units).state))
   ensures (inv(s) ==> canAcknowledge(s, units) ==> stepCadenceSnapshotsAtLeastDouble(s, acknowledge(s, units).state, acknowledge(s, units).out))
+  ensures (inv(s) ==> canAcknowledge(s, units) ==> stepStepsNeverReplaceProgress(s, "acknowledge", acknowledge(s, units).state))
   ensures (inv(s) ==> canAcknowledge(s, units) ==> stepProgressNeverTouchesTheText(s, "acknowledge", acknowledge(s, units).state))
   ensures (inv(s) ==> canAcknowledge(s, units) ==> stepAcknowledgedAtMostOnce(s, acknowledge(s, units).state, acknowledge(s, units).out))
   ensures (inv(s) ==> canAcknowledge(s, units) ==> stepAWaitingAcknowledgmentLeavesOnlyAsItsFrame(s, acknowledge(s, units).state, acknowledge(s, units).out))
@@ -1327,6 +1409,7 @@ lemma acknowledge_ensures(s: ReplyStream, units: seq<int>)
   ensures (inv(s) ==> canAcknowledge(s, units) ==> stepLeavingAbortsOnlyAnOwnRunningTurn(s, "acknowledge", acknowledge(s, units).state, acknowledge(s, units).out))
 {
   hide *;
+  reveal stepStepsNeverReplaceProgress();
   if inv(s) && canAcknowledge(s, units) {
     var next := s.(ack := AckWaiting(units));
     var result := acknowledge(s, units);
@@ -1376,5 +1459,92 @@ lemma acknowledge_ensures(s: ReplyStream, units: seq<int>)
       assert result == StreamStep(s.(inFlight := true, ack := AckSent), [Write(AckFrame(units))]);
       ReplyStreamAckFrameStep(s, "acknowledge", result.state, result.out, units);
     }
+  }
+}
+
+lemma lawTheHandoffToTheSecondStepRequiresTheFirstToSettle_ensures(previousRunning: bool)
+  ensures (lawTheHandoffToTheSecondStepRequiresTheFirstToSettle(previousRunning) == true)
+{
+  var running := (r: bool) => r;
+  ProofLib.FilterNil(running, []);
+  ProofLib.FilterCons(running, [true]);
+  ProofLib.FilterCons(running, [previousRunning, true]);
+  assert [true][1..] == [];
+  assert [previousRunning, true][1..] == [true];
+}
+
+lemma showSteps_ensures(s: ReplyStream, shownSteps: seq<agent__conversation__planning_ShownStep>)
+  ensures (inv(s) ==> canShowSteps(s, shownSteps) ==> alwaysOnlyAStreamingTurnCarriesText(showSteps(s, shownSteps).state))
+  ensures (inv(s) ==> canShowSteps(s, shownSteps) ==> alwaysCaughtUpWhenFree(showSteps(s, shownSteps).state))
+  ensures (inv(s) ==> canShowSteps(s, shownSteps) ==> alwaysSnapshotCadence(showSteps(s, shownSteps).state))
+  ensures (inv(s) ==> canShowSteps(s, shownSteps) ==> alwaysAnAnnouncedReplyEndsAnswered(showSteps(s, shownSteps).state))
+  ensures (inv(s) ==> canShowSteps(s, shownSteps) ==> stepOneFrameInFlight(s, "showSteps", showSteps(s, shownSteps).state, showSteps(s, shownSteps).out))
+  ensures (inv(s) ==> canShowSteps(s, shownSteps) ==> stepFramesRebuildTheText(s, showSteps(s, shownSteps).state, showSteps(s, shownSteps).out))
+  ensures (inv(s) ==> canShowSteps(s, shownSteps) ==> stepAppendsNeverClearTheMark(s, showSteps(s, shownSteps).state, showSteps(s, shownSteps).out))
+  ensures (inv(s) ==> canShowSteps(s, shownSteps) ==> stepMarkFollowsTheText(s, showSteps(s, shownSteps).state, showSteps(s, shownSteps).out))
+  ensures (inv(s) ==> canShowSteps(s, shownSteps) ==> stepOnlyARestartShortensTheText(s, "showSteps", showSteps(s, shownSteps).state))
+  ensures (inv(s) ==> canShowSteps(s, shownSteps) ==> stepCadenceSnapshotsAtLeastDouble(s, showSteps(s, shownSteps).state, showSteps(s, shownSteps).out))
+  ensures (inv(s) ==> canShowSteps(s, shownSteps) ==> stepStepsNeverReplaceProgress(s, "showSteps", showSteps(s, shownSteps).state))
+  ensures (inv(s) ==> canShowSteps(s, shownSteps) ==> stepProgressNeverTouchesTheText(s, "showSteps", showSteps(s, shownSteps).state))
+  ensures (inv(s) ==> canShowSteps(s, shownSteps) ==> stepAcknowledgedAtMostOnce(s, showSteps(s, shownSteps).state, showSteps(s, shownSteps).out))
+  ensures (inv(s) ==> canShowSteps(s, shownSteps) ==> stepAWaitingAcknowledgmentLeavesOnlyAsItsFrame(s, showSteps(s, shownSteps).state, showSteps(s, shownSteps).out))
+  ensures (inv(s) ==> canShowSteps(s, shownSteps) ==> stepAcknowledgingNeverTouchesTheText(s, "showSteps", showSteps(s, shownSteps).state))
+  ensures (inv(s) ==> canShowSteps(s, shownSteps) ==> stepReadyAtMostOnce(s, showSteps(s, shownSteps).state, showSteps(s, shownSteps).out))
+  ensures (inv(s) ==> canShowSteps(s, shownSteps) ==> stepNothingAfterTheEnd(s, showSteps(s, shownSteps).state, showSteps(s, shownSteps).out))
+  ensures (inv(s) ==> canShowSteps(s, shownSteps) ==> stepLeavingAbortsOnlyAnOwnRunningTurn(s, "showSteps", showSteps(s, shownSteps).state, showSteps(s, shownSteps).out))
+{
+  hide *;
+  reveal stepStepsNeverReplaceProgress();
+  if inv(s) && canShowSteps(s, shownSteps) {
+    ReplyStreamShowStepsShape(s, shownSteps);
+    ReplyStreamControlViews(s.shown, showSteps(s, shownSteps).out, Progressed(Steps(shownSteps)));
+    assert showSteps(s, shownSteps).state.ack == s.ack;
+    assert !(exists f :: f in written(showSteps(s, shownSteps).out) && isAckFrame(f)) by { reveal isAckFrame(); }
+    ReplyStreamAckKept(s, "showSteps", showSteps(s, shownSteps).state, showSteps(s, shownSteps).out);
+    reveal inv();
+    reveal alwaysOnlyAStreamingTurnCarriesText();
+    reveal alwaysCaughtUpWhenFree();
+    reveal alwaysSnapshotCadence();
+    reveal alwaysAnAnnouncedReplyEndsAnswered();
+    reveal isOpen();
+    reveal isFinishing();
+    reveal isSent();
+    reveal stepOneFrameInFlight();
+    reveal stepFramesRebuildTheText();
+    reveal stepAppendsNeverClearTheMark();
+    reveal stepMarkFollowsTheText();
+    reveal isTextFrame();
+    reveal stepOnlyARestartShortensTheText();
+    reveal stepCadenceSnapshotsAtLeastDouble();
+    reveal stepProgressNeverTouchesTheText();
+    reveal stepReadyAtMostOnce();
+    reveal isReadySent();
+    reveal isReadyFrame();
+    reveal stepNothingAfterTheEnd();
+    reveal isEnded();
+    reveal stepLeavingAbortsOnlyAnOwnRunningTurn();
+  }
+}
+
+lemma {:induction false} ReplyStreamShowStepsShape(s: ReplyStream, shownSteps: seq<agent__conversation__planning_ShownStep>)
+  requires inv(s) && canShowSteps(s, shownSteps)
+  ensures s.role.Streams? && s.phase.Open?
+  ensures s.inFlight || s.progress.NoProgress?
+  ensures showSteps(s, shownSteps) ==
+    (if s.inFlight then StreamStep(s.(steps := Steps(shownSteps)), [])
+     else StreamStep(s.(inFlight := true), [Write(Progressed(Steps(shownSteps)))]))
+{
+  hide *;
+  reveal canShowSteps();
+  reveal isOpen();
+  reveal showSteps();
+  reveal writeNext();
+  if !s.inFlight {
+    reveal inv();
+    reveal alwaysCaughtUpWhenFree();
+    reveal isFinishing();
+    reveal textPending();
+    reveal readyPending();
+    reveal ackWaiting();
   }
 }

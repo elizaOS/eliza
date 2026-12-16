@@ -3,7 +3,11 @@
 import { dirname, relative, resolve } from "node:path";
 import { type InitialObservation, type Options, generator, listener, outOf, stampObserved } from "./emit.ts";
 
-export interface Watcher { on(event: string, listener: (file: string) => void): unknown }
+export interface Watcher {
+  on(event: string, listener: (file: string) => void): unknown;
+  off?(event: string, listener: (file: string) => void): unknown;
+  removeListener?(event: string, listener: (file: string) => void): unknown;
+}
 export interface ServerLike { watcher: Watcher; httpServer?: { once(event: string, listener: () => void): unknown } | null }
 
 /**
@@ -43,8 +47,13 @@ export function defineMain(dir: string, options: Omit<Options, "root"> = {}) {
               const seeded = initialObserved;
               initialObserved = undefined;
               const changed = listener(root, options.out, run, seeded);
-              release = changed.close;
-              for (const event of ["add", "change", "unlink"]) server.watcher.on(event, changed.change);
+              const events = ["add", "change", "unlink"] as const;
+              for (const event of events) server.watcher.on(event, changed.change);
+              release = () => {
+                const detach = server.watcher.off ?? server.watcher.removeListener;
+                if (detach) for (const event of events) detach.call(server.watcher, event, changed.change);
+                changed.close();
+              };
               server.httpServer?.once("close", cleanup);
             },
             closeWatcher() { cleanup(); },

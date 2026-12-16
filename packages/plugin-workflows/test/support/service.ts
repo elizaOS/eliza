@@ -7,12 +7,12 @@ import type { WorkflowHost } from "../../src/service/host.vibe";
 import { workflowOwner } from "../../src/owner.auth.vibe";
 import type { Sender } from "../../gen/_machine.ts";
 
-interface OpenedService {
+export interface OpenedService {
   readonly service: WorkflowService;
   close(): Promise<void>;
 }
 
-async function openDriverService(owner = workflowOwner("owner")): Promise<OpenedService> {
+export async function openDriverService(owner = workflowOwner("owner")): Promise<OpenedService> {
   const db = new PGlite();
   const wakeups = new Map<string, number>();
   const host: WorkflowHost = {
@@ -25,7 +25,7 @@ async function openDriverService(owner = workflowOwner("owner")): Promise<Opened
       clear: (key) => Effect.sync(() => { wakeups.delete(key); }),
       keys: Effect.sync(() => [...wakeups.keys()]),
     },
-    nextCron: (expression, after, timeZone) => computeNextCronRunAtMs(expression, after, timeZone) ?? undefined,
+    nextCron: (expression, after, timeZone, before) => computeNextCronRunAtMs(expression, after, timeZone, before) ?? undefined,
     processStartedAt: 0,
   };
   const service = await Effect.runPromise(openWorkflows(host));

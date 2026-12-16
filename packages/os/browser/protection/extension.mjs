@@ -6,7 +6,6 @@ import {
   exceptionRule,
   installThreatRules,
   neverBlockHosts,
-  parseThreatDomains,
   plausibleTime,
   RULE_BASE,
 } from "./policy.mjs";
@@ -36,14 +35,14 @@ export function installBrowserProtection({
     : null;
   const HOUR = 3600000;
   async function source(feed) {
-    const { body, downloadedAt, publishedAt } = await downloadThreatFeed(
+    const { domains, downloadedAt, publishedAt } = await downloadThreatFeed(
       { ...feed, mirror: feed.mirror ?? feed.id === "phishing" },
       { fetchImpl: fetch },
     );
-    const publication = Number.isFinite(publishedAt)
+    const publication = plausibleTime(publishedAt, downloadedAt)
       ? { tag: "PublishedAt", at: publishedAt }
       : { tag: "UnknownPublication" };
-    return { domains: [...parseThreatDomains(body)], downloadedAt, publication };
+    return { domains: [...domains], downloadedAt, publication };
   }
   const installed = (rules, protection) =>
     protection?.ruleCount > 0 &&
@@ -141,6 +140,7 @@ export function installBrowserProtection({
         removeRuleIds: [1],
       });
   });
+  // spec/os/browser/protection.md, "A temporary exception is granted only to the warning page of a tab, for one plain web address of at most 800 units"
   // Only a top-level extension warning page can request an exception. A website,
   // content script or embedded warning frame cannot grant itself permission.
   chrome.runtime.onMessage.addListener((message, sender, respond) => {

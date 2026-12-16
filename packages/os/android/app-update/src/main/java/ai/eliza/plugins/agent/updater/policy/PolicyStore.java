@@ -1,3 +1,4 @@
+// spec/os/appUpdate/policy.md, "The ledger keeps the pending activation and the check ages in signed time"
 package ai.eliza.plugins.agent.updater.policy;
 
 import java.io.ByteArrayInputStream;

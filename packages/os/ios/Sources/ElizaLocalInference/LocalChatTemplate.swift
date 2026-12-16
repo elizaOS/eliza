@@ -171,7 +171,7 @@ public enum LocalChatTemplate {
         switch normalizeFamily(familyOrModelId) {
         case .qwen35:
             return ["<|im_end|>", "<|endoftext|>"]
-        case .gemma4, .embedding:
+        case .gemma4, .embedding, .modernBert, .bert:
             return ["<end_of_turn>", "<eos>"]
         }
     }
@@ -185,7 +185,7 @@ public enum LocalChatTemplate {
         switch normalizeFamily(familyOrModelId) {
         case .qwen35:
             return formatQwenPrompt(messages: messages, tools: tools)
-        case .gemma4, .embedding:
+        case .gemma4, .embedding, .modernBert, .bert:
             return formatGemma4Prompt(messages: messages, tools: tools)
         }
     }
@@ -224,7 +224,7 @@ public enum LocalChatTemplate {
         switch family {
         case .qwen35:
             visibleText = extractQwenCalls(cleaned, allowedToolNames: allowedToolNames, out: &calls)
-        case .gemma4, .embedding:
+        case .gemma4, .embedding, .modernBert, .bert:
             visibleText = extractGemmaCalls(cleaned, allowedToolNames: allowedToolNames, out: &calls)
         }
 

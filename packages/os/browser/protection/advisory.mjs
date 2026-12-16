@@ -45,15 +45,22 @@ export function renderProtectionAdvisory(state) {
   words.append(title, detail);
   const button = document.createElement("button");
   button.type = "button";
+  for (const element of [words, button]) {
+    element.dataset.story = 'spec/os/browser/protection.md, "Story: Check a site against the lists this device has loaded"';
+    element.dataset.quint = "pageAdvice";
+  }
   let current = state;
   let advice = "";
   let failed = false;
+  let stale = false;
   let pending = false;
   const write = (node, text) => {
     // Rewriting equal text still mutates the live region, which some screen readers announce.
     if (node.textContent !== text) node.textContent = text;
   };
   const update = (next) => {
+    if (next.revision !== current.revision) failed = false;
+    if (next.nonce !== current.nonce) stale = false;
     current = next;
     const heading = next.marked ? next.copy.marked : next.title;
     const body = `${location.host} · ${next.marked ? next.copy.notScanned : next.detail}`;
@@ -65,13 +72,14 @@ export function renderProtectionAdvisory(state) {
     write(title, heading);
     write(detail, failed ? next.copy.failed : body);
     write(button, next.marked ? next.copy.undo : next.copy.mark);
-    button.disabled = pending || !next.canMark;
+    button.disabled = pending || stale || !next.canMark;
     // A page that removed the bar gets it back; one still in place is not moved.
     if (!host.isConnected) document.documentElement.prepend(host);
   };
   button.addEventListener("click", async (event) => {
     if (!event.isTrusted || button.disabled) return;
     const chosen = current;
+    const displayed = advice;
     pending = true;
     button.disabled = true;
     try {
@@ -83,11 +91,14 @@ export function renderProtectionAdvisory(state) {
       if (!result?.accepted) throw Error("Acknowledgement unavailable");
     } catch {
       // The website stays usable. A failed acknowledgement is never reported as saved.
-      failed = true;
-      write(detail, current.copy.failed);
+      if (chosen.revision === current.revision && displayed === advice) {
+        failed = true;
+        stale = chosen.nonce === current.nonce;
+        write(detail, current.copy.failed);
+      }
     } finally {
       pending = false;
-      button.disabled = !current.canMark;
+      button.disabled = stale || !current.canMark;
     }
   });
   section.append(words, button);
@@ -144,10 +155,11 @@ export function createProtectionAdvisory(
   let owner = null;
   let epoch = 0;
   const acknowledgements = new Map();
+  const pending = new Map();
   const displays = new Map();
   const tickets = new Map();
   const renders = new Map();
-  async function show(tabId, address) {
+  async function show(tabId, address, change) {
     const ticket = (tickets.get(tabId) ?? 0) + 1;
     tickets.set(tabId, ticket);
     const revision = epoch;
@@ -165,9 +177,11 @@ export function createProtectionAdvisory(
     }
     if (address.startsWith(`${api.runtime.getURL(warningPage)}#`)) {
       try {
-        acknowledgements.delete(
-          new URL(address.slice(address.indexOf("#") + 1)).origin,
-        );
+        const blockedOrigin = new URL(
+          address.slice(address.indexOf("#") + 1),
+        ).origin;
+        acknowledgements.delete(blockedOrigin);
+        pending.delete(blockedOrigin);
       } catch {
         /* Invalid warning address has no acknowledgement. */
       }
@@ -203,8 +217,12 @@ export function createProtectionAdvisory(
     if (
       acknowledgements.has(url.origin) &&
       acknowledgements.get(url.origin) !== evidence
-    )
+    ) {
       acknowledgements.delete(url.origin);
+    }
+    if (pending.has(url.origin) && pending.get(url.origin).evidence !== evidence)
+      pending.delete(url.origin);
+    if (change && pending.get(url.origin) !== change) return;
     if (replaced()) return;
     if (revision !== epoch) return again();
     const nonce = crypto.randomUUID();
@@ -213,6 +231,7 @@ export function createProtectionAdvisory(
         ? null
         : {
             nonce,
+            revision,
             origin: url.origin,
             copy: labels,
             title: similar
@@ -226,16 +245,18 @@ export function createProtectionAdvisory(
                 ? labels.outdatedDetail
                 : labels.unavailableDetail,
             marked:
-              owner !== null && acknowledgements.get(url.origin) === evidence,
+              owner !== null &&
+              (change ? change.marked : acknowledgements.get(url.origin) === evidence),
             canMark: owner !== null,
           };
     // Bind the injection to the current URL before it starts. The page receipt is
     // checked again below; an origin change never inherits an acknowledgement.
     const tab = await api.tabs.get(tabId);
-    if (tab.url !== address || replaced()) return;
+    if (!tab || tab.url !== address || replaced()) return;
     if (revision !== epoch) return again();
     const frame = await api.webNavigation.getFrame({ tabId, frameId: 0 });
     if (!frame?.documentId || frame.url !== address) return;
+    if (change && frame.documentId !== change.documentId) return;
     const work = (renders.get(tabId) ?? Promise.resolve())
       .catch(() => {})
       .then(async () => {
@@ -252,8 +273,10 @@ export function createProtectionAdvisory(
     if (renders.get(tabId) === work) renders.delete(tabId);
     if (replaced()) return;
     if (revision !== epoch) return again();
-    const result = results.find((value) => value.frameId === 0);
-    if (typeof result?.documentId !== "string") return;
+    const result = Array.isArray(results)
+      ? results.find((value) => value?.frameId === 0)
+      : undefined;
+    if (result?.documentId !== frame.documentId) return;
     if (!state) return true;
     displays.set(tabId, {
       nonce,
@@ -321,16 +344,37 @@ export function createProtectionAdvisory(
       return;
     }
     if (origin !== shown.origin) return;
-    if (message.marked) acknowledgements.set(origin, shown.evidence);
-    else acknowledgements.delete(origin);
+    const revision = epoch;
+    const change = { ...shown, marked: message.marked };
+    pending.set(origin, change);
     const tabId = sender.tab.id;
-    void refreshAll(tabId).catch(() => {});
-    void show(tabId, sender.url).then(
-      (drawn) => respond({ accepted: drawn === true }),
-      () => {
-        displays.delete(tabId);
-        respond({ accepted: false });
+    const render = show(tabId, sender.url, change);
+    const ticket = tickets.get(tabId);
+    const refuse = async () => {
+      if (pending.get(origin) === change) pending.delete(origin);
+      if (epoch === revision && tickets.get(tabId) === ticket) {
+        await show(tabId, sender.url).catch(() => undefined);
+      }
+      respond({ accepted: false });
+    };
+    void render.then(
+      (drawn) => {
+        if (
+          drawn === true &&
+          epoch === revision &&
+          tickets.get(tabId) === ticket &&
+          pending.get(origin) === change
+        ) {
+          pending.delete(origin);
+          if (change.marked) acknowledgements.set(origin, shown.evidence);
+          else acknowledgements.delete(origin);
+          void refreshAll(tabId).catch(() => {});
+          respond({ accepted: true });
+          return;
+        }
+        return refuse();
       },
+      refuse,
     );
     return true;
   });
@@ -349,6 +393,7 @@ export function createProtectionAdvisory(
     owner = value;
     epoch++;
     acknowledgements.clear();
+    pending.clear();
     displays.clear();
     return refreshAll();
   }

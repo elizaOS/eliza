@@ -200,7 +200,9 @@ effect function unseal(key: Aead.Key, encoded: string, aad: Uint8Array) {
 
 export effect function openLegacyRefreshToken(origin: string, rawKey: string | undefined, connection: LegacyGoogleCustody) {
   const key = try tokenKey(rawKey)
-  return try Effect.provide(unseal(key, connection.refresh_cipher, credentialContext({ PUBLIC_API_ORIGIN: origin }, connection.account_id, connection.subject, connection)), providerLayer)
+  provide providerLayer {
+    return try unseal(key, connection.refresh_cipher, credentialContext({ PUBLIC_API_ORIGIN: origin }, connection.account_id, connection.subject, connection))
+  }
 }
 
 effect function status(db: Client, env: GoogleEnv, account: string) {
@@ -300,22 +302,33 @@ effect function complete(request: Request, url: URL, env: GoogleEnv, db: Client,
   const identity = intended.provider === "google"
     ? { expected: intended.provider_subject, returned: profile.sub }
     : { expected: intended.expected_email ?? "", returned: profile.email }
-  const granted = new Set((credentials.scope ?? "").split(/\s+/))
   const stored = nativeConnectStores(identity.expected, identity.returned, true, {
     readMail: intended.mail, sendMail: intended.send_mail, trashMail: intended.trash_mail,
     readCalendar: intended.calendar, writeCalendar: intended.write_calendar
-  }, {
+  }, grantedCapabilities(credentials.scope))
+  if (!nativeConnectStoresAny(stored)) throw new AuthorizationFailed()
+  try link(env, config, db, account, profile, storedToCapabilities(stored), refreshToken, stateHash)
+}
+
+function grantedCapabilities(scope: string | undefined) {
+  const granted = new Set((scope ?? "").split(/\s+/))
+  return {
     readMail: granted.has(scopeByCapability.mail),
     sendMail: granted.has(scopeByCapability.send_mail),
     trashMail: granted.has(scopeByCapability.trash_mail),
     readCalendar: granted.has(scopeByCapability.calendar),
-    writeCalendar: granted.has(scopeByCapability.write_calendar)
-  })
-  if (!nativeConnectStoresAny(stored)) throw new AuthorizationFailed()
-  try link(env, config, db, account, profile, {
-    mail: stored.readMail, send_mail: stored.sendMail, trash_mail: stored.trashMail,
-    calendar: stored.readCalendar, write_calendar: stored.writeCalendar
-  }, refreshToken, stateHash)
+    writeCalendar: granted.has(scopeByCapability.write_calendar),
+  }
+}
+
+function storedToCapabilities(stored: ReturnType<typeof nativeConnectStores>): Capabilities {
+  return {
+    mail: stored.readMail,
+    send_mail: stored.sendMail,
+    trash_mail: stored.trashMail,
+    calendar: stored.readCalendar,
+    write_calendar: stored.writeCalendar,
+  }
 }
 
 effect function verifiedProfile(credentials: OAuthResult) {
@@ -383,19 +396,10 @@ effect function connectNative(request: Request, env: GoogleEnv, db: Client, acco
   const config = try googleConfig(env)
   const credentials = try oauthToken(config, new URLSearchParams({ grant_type: "authorization_code", code: action.serverAuthCode, redirect_uri: "" }))
   const refreshToken = credentials.refresh_token ?? ""
-  const granted = new Set((credentials.scope ?? "").split(/\s+/))
   const profile = try verifiedProfile(credentials)
-  const stored = nativeConnectStores(signedInSubject, profile.sub, refreshToken !== "", selected, {
-    readMail: granted.has(scopeByCapability.mail),
-    sendMail: granted.has(scopeByCapability.send_mail),
-    trashMail: granted.has(scopeByCapability.trash_mail),
-    readCalendar: granted.has(scopeByCapability.calendar),
-    writeCalendar: granted.has(scopeByCapability.write_calendar)
-  })
+  const stored = nativeConnectStores(signedInSubject, profile.sub, refreshToken !== "", selected, grantedCapabilities(credentials.scope))
   if (!nativeConnectStoresAny(stored)) throw new AuthorizationFailed()
-  try link(env, config, db, account, profile, {
-    mail: stored.readMail, send_mail: stored.sendMail, trash_mail: stored.trashMail, calendar: stored.readCalendar, write_calendar: stored.writeCalendar
-  }, refreshToken, null, device)
+  try link(env, config, db, account, profile, storedToCapabilities(stored), refreshToken, null, device)
   return try status(db, env, account)
 }
 

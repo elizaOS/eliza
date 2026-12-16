@@ -671,7 +671,7 @@ pure def decisionAccountMatches(accountId: str, decisionExpected: DecisionExpect
 }
 pure def decisionHeldHits(counter: DecisionCounter, decisionNow: Millis): int = if (decisionNow >= counter.expiresAt) 0 else counter.hits
 pure def decisionCounterFits(counter: DecisionCounter, rule: DecisionLimits::RateLimit, decisionNow: Millis): bool =
-  counter.hits >= 0 and counter.expiresAt >= 0 and decisionNow >= 0 and DecisionLimits::admits(decisionHeldHits(counter, decisionNow), rule)
+  counter.hits >= 0 and counter.expiresAt >= 0 and decisionNow >= 0 and DecisionLimits::admitsAnother(decisionHeldHits(counter, decisionNow), rule)
 pure def decisionCounted(counter: DecisionCounter, rule: DecisionLimits::RateLimit, decisionNow: Millis): DecisionCounter =
   { hits: decisionHeldHits(counter, decisionNow) + 1, expiresAt: if (decisionNow >= counter.expiresAt) decisionNow + rule.windowMs else counter.expiresAt }
 pure def decisionContinuation(counts: DecisionCounts, decisionFunding: DecisionFunding, decisionNow: Millis): DecisionDispatch = match decisionFunding {

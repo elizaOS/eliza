@@ -28,7 +28,7 @@ lemma NavigateHistoryBridge(s: SurfaceCommands, realm: os__browser__surface__lif
      if (exists c :: c in local_3 && c.dialogOpen) then
        CommandChange(s, [HistoryRefused(id, HistoryRefusal.DialogOpen)])
      else
-       CommandChange(s.(controls := (var s_map := s.controls; seq(|s_map|, i_map requires 0 <= i_map < |s_map| => var c := s_map[i_map]; (if forId(s, id, c) then c.(history := HistoryObservation.NotObserved) else c)))), [(if (exists c :: c in local_3 && (c.history == typed0_os__browser__surface__commands(ObservedAt(ref)))) then HistoryStepped(id, ref) else HistoryRefused(id, HistoryRefusal.StaleRef))]))
+       CommandChange(s.(controls := (var s_map := s.controls; seq(|s_map|, i_map requires 0 <= i_map < |s_map| => var c := s_map[i_map]; (if forId(s, id, c) then c.(history := HistoryObservation.NotObserved) else c)))), [(if (exists c :: c in local_3 && (c.history == ObservedAt(ref))) then HistoryStepped(id, ref) else HistoryRefused(id, HistoryRefusal.StaleRef))]))
 {}
 
 lemma PageNavigatesBridge(s: SurfaceCommands, id: string, href: string, origin: string)
@@ -813,7 +813,7 @@ lemma NavigateHistoryStepRule(s: SurfaceCommands, realm: os__browser__surface__l
   ensures stepAHeldNavigationIsReportedAndChangesNothing(s, "navigateHistory", navigateHistory(s, realm, id, ref).state, navigateHistory(s, realm, id, ref).out)
 {
   hide *;
-  reveal inv, canNavigateHistory, os__browser__surface__lifecycle_owns, os__browser__surface__lifecycle_alwaysIssuedOnce, forId, ready, shownAndLoaded, typed0_os__browser__surface__commands, alwaysObservationsAreOnReadyPages, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing;
+  reveal inv, canNavigateHistory, os__browser__surface__lifecycle_owns, os__browser__surface__lifecycle_alwaysIssuedOnce, forId, ready, shownAndLoaded, alwaysObservationsAreOnReadyPages, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing;
   OneRecordBridge(s);
   NavigateHistoryBridge(s, realm, id, ref);
   var after := navigateHistory(s, realm, id, ref);
@@ -912,7 +912,7 @@ lemma PageNavigatesUnheldOrigin(s: SurfaceCommands, id: string, href: string, or
   RecordOfBridge(s, id);
   var predRec := (c: SurfaceControl) => forId(s, id, c);
   forall c, b | c in after.controls && b in s.controls && b.gen == c.gen && b.origin != c.origin && interceptsAt(s.host, b.gen)
-    ensures b.approval == typed1_os__browser__surface__commands(ApprovedOrigin(c.origin))
+    ensures b.approval == ApprovedOrigin(c.origin)
   {
     var m :| m in mid.controls && m.gen == c.gen && c.origin == m.origin;
     var mi :| 0 <= mi < |s.controls| && mid.controls[mi] == m;

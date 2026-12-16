@@ -1,0 +1,248 @@
+// spec/discord/index.md, "Each Discord reply part is stored once even when its send is repeated"; spec/discord/voice.md, "Story: Manage Discord voice claims, lane playback, and live transcription without leaks"
+module node {
+  import { createHash, randomBytes } from "node:crypto"
+  import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+  import { homedir } from "node:os"
+  import { basename, dirname, join, resolve } from "node:path"
+
+  export function nextDiscordNonce(): string {
+    return randomBytes(12).toString("hex")
+  }
+
+  export function sha256Hex(input: string): string {
+    return createHash("sha256").update(input, "utf8").digest("hex")
+  }
+
+  export function readEnvValue(key: string): string | undefined {
+    const val = process.env[key]
+    return typeof val === "string" && val.trim().length > 0 ? val.trim() : undefined
+  }
+
+  export function defaultDiscordStateDir(): string {
+    return join(process.env.ELIZA_STATE_DIR?.trim() || join(homedir(), ".eliza"), "discord")
+  }
+
+  export function safeResolveChildPath(baseDir: string, fileName: string): string | undefined {
+    const cleanName = basename(fileName)
+    if (!cleanName || cleanName === "." || cleanName === ".." || cleanName !== fileName) {
+      return undefined
+    }
+    const baseResolved = resolve(baseDir)
+    const target = resolve(baseResolved, cleanName)
+    if (!target.startsWith(`${baseResolved}/`) && target !== baseResolved) {
+      return undefined
+    }
+    return target
+  }
+
+  export function readJsonFileSyncSafe(filePath: string): unknown {
+    try {
+      if (!existsSync(filePath)) return undefined
+      const raw = readFileSync(filePath, "utf8")
+      return JSON.parse(raw)
+    } catch {
+      return undefined
+    }
+  }
+
+  export function writeJsonFileAtomicSyncSafe(filePath: string, payload: unknown): boolean {
+    try {
+      mkdirSync(dirname(filePath), { recursive: true })
+      const tmp = `${filePath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`
+      writeFileSync(tmp, JSON.stringify(payload), "utf8")
+      renameSync(tmp, filePath)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  export function writeBinaryFileAtomicSyncSafe(filePath: string, data: Uint8Array): boolean {
+    try {
+      mkdirSync(dirname(filePath), { recursive: true })
+      const tmp = `${filePath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`
+      writeFileSync(tmp, data)
+      renameSync(tmp, filePath)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  export function fileExistsSyncSafe(filePath: string): boolean {
+    try {
+      return existsSync(filePath)
+    } catch {
+      return false
+    }
+  }
+
+  export interface BoundedJsonProbeOptions {
+    readonly url: string
+    readonly method?: "GET" | "POST"
+    readonly headers?: Readonly<Record<string, string>>
+    readonly body?: string
+    readonly timeoutMs: number
+    readonly maxBytes: number
+  }
+
+  export type BoundedJsonProbeResult =
+    | { readonly ok: true; readonly status: number; readonly data: unknown }
+    | { readonly ok: false; readonly kind: "timeout" | "response" | "network"; readonly status?: number }
+
+  function isJsonContentType(contentType: string | null): boolean {
+    if (!contentType) return false
+    const mediaType = contentType.split(";", 1)[0]?.trim().toLowerCase() ?? ""
+    return mediaType === "application/json" || mediaType.endsWith("+json")
+  }
+
+  export async function boundedJsonProbe(opts: BoundedJsonProbeOptions): Promise<BoundedJsonProbeResult> {
+    const signal = AbortSignal.timeout(Math.max(100, opts.timeoutMs))
+    let response: Response
+    try {
+      response = await globalThis.fetch(opts.url, {
+        method: opts.method ?? "GET",
+        headers: opts.headers ? { ...opts.headers } : undefined,
+        body: opts.body,
+        redirect: "error",
+        signal,
+      })
+    } catch {
+      return { ok: false, kind: signal.aborted ? "timeout" : "network" }
+    }
+
+    const contentLength = response.headers.get("content-length")
+    if (contentLength !== null) {
+      if (!/^\d+$/.test(contentLength) || Number(contentLength) > opts.maxBytes) {
+        await response.body?.cancel().catch(() => undefined)
+        return { ok: false, kind: "response", status: response.status }
+      }
+    }
+
+    if (!isJsonContentType(response.headers.get("content-type"))) {
+      await response.body?.cancel().catch(() => undefined)
+      return { ok: false, kind: "response", status: response.status }
+    }
+
+    const reader = response.body?.getReader()
+    if (!reader) {
+      return { ok: false, kind: "response", status: response.status }
+    }
+
+    const chunks: Uint8Array[] = []
+    let total = 0
+    try {
+      for (;;) {
+        const step = await reader.read()
+        if (step.done) break
+        if (step.value) {
+          total += step.value.byteLength
+          if (total > opts.maxBytes) {
+            await reader.cancel().catch(() => undefined)
+            return { ok: false, kind: "response", status: response.status }
+          }
+          chunks.push(step.value)
+        }
+      }
+    } catch {
+      await reader.cancel().catch(() => undefined)
+      return { ok: false, kind: signal.aborted ? "timeout" : "network", status: response.status }
+    }
+
+    const merged = Buffer.concat(chunks, total).toString("utf8")
+    try {
+      const data: unknown = JSON.parse(merged)
+      return { ok: true, status: response.status, data }
+    } catch {
+      return { ok: false, kind: "response", status: response.status }
+    }
+  }
+
+  export interface DynamicVoiceModule {
+    readonly joinVoiceChannel?: (options: Record<string, unknown>) => unknown
+    readonly getVoiceConnection?: (guildId: string) => unknown
+    readonly createAudioPlayer?: () => unknown
+    readonly createAudioResource?: (input: unknown, options?: Record<string, unknown>) => unknown
+  }
+
+  let voiceModuleCache: Promise<DynamicVoiceModule | null> | undefined
+
+  export async function loadOptionalDiscordVoiceModule(): Promise<DynamicVoiceModule | null> {
+    if (!voiceModuleCache) {
+      voiceModuleCache = (async () => {
+        try {
+          const modName = "@discordjs/voice"
+          const loaded: unknown = await import(modName)
+          if (loaded && typeof loaded === "object") {
+            return loaded
+          }
+          return null
+        } catch {
+          return null
+        }
+      })()
+    }
+    return voiceModuleCache
+  }
+}
+
+export function pcm16ToFloat32(pcm: Uint8Array): Float32Array {
+  const sampleCount = Math.floor(pcm.byteLength / 2)
+  const out = new Float32Array(sampleCount)
+  const view = new DataView(pcm.buffer, pcm.byteOffset, sampleCount * 2)
+  for (let i = 0; i < sampleCount; i += 1) {
+    out[i] = view.getInt16(i * 2, true) / 32768
+  }
+  return out
+}
+
+export function resampleLinear(
+  samples: Float32Array,
+  fromRate: number,
+  toRate: number,
+): Float32Array {
+  if (samples.length === 0 || fromRate <= 0 || toRate <= 0 || fromRate === toRate) {
+    return samples
+  }
+  const ratio = fromRate / toRate
+  const targetLen = Math.max(1, Math.round(samples.length / ratio))
+  const out = new Float32Array(targetLen)
+  for (let i = 0; i < targetLen; i += 1) {
+    const srcIdx = i * ratio
+    const lo = Math.floor(srcIdx)
+    const hi = Math.min(samples.length - 1, lo + 1)
+    const frac = srcIdx - lo
+    out[i] = samples[lo] * (1 - frac) + samples[hi] * frac
+  }
+  return out
+}
+
+export function discordPcmToPipelineFrame(
+  pcmStereo48k: Uint8Array,
+  targetSampleRate = 16000,
+): Float32Array {
+  const interleaved = pcm16ToFloat32(pcmStereo48k)
+  const monoLen = Math.floor(interleaved.length / 2)
+  const mono = new Float32Array(monoLen)
+  for (let i = 0; i < monoLen; i += 1) {
+    mono[i] = (interleaved[i * 2] + interleaved[i * 2 + 1]) * 0.5
+  }
+  return resampleLinear(mono, 48000, targetSampleRate)
+}
+
+export {
+  boundedJsonProbe,
+  defaultDiscordStateDir,
+  fileExistsSyncSafe,
+  loadOptionalDiscordVoiceModule,
+  nextDiscordNonce,
+  readEnvValue,
+  readJsonFileSyncSafe,
+  safeResolveChildPath,
+  sha256Hex,
+  writeBinaryFileAtomicSyncSafe,
+  writeJsonFileAtomicSyncSafe,
+  type BoundedJsonProbeOptions,
+  type BoundedJsonProbeResult,
+  type DynamicVoiceModule,
+} from node

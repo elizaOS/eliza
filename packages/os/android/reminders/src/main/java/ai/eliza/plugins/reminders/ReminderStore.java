@@ -1,3 +1,4 @@
+// spec/os/android/deepLinks.md, "An alert uses the saved occurrence and the host's existing alarm capability"; spec/os/android/reminderAlarms.md, "Story: Finish or put off a reminder without losing track of it"
 package ai.eliza.plugins.reminders;
 
 import android.Manifest;
@@ -298,7 +299,7 @@ final class ReminderStore {
    try {
     JSONObject value=read(context,key);
     if(deletionSuspended(value)){cancelAlarm(context,key,value.optString("occurrenceId",null));cancelAlarm(context,key,null);cancelNotification(context,key);continue;}
-    if(value!=null && !noAlert(value) && "scheduled".equals(value.optString("status"))) arm(context,value.getString("id"),value.getLong("at"));
+    if(value!=null && !noAlert(value) && ("scheduled".equals(value.optString("status"))||"scheduling-failed".equals(value.optString("status")))) arm(context,value.getString("id"),value.getLong("at"));
     else if(repost && value!=null && !noAlert(value) && "posted".equals(value.optString("status"))) {
      anyPosted = true;
      if (permitted) postNotification(context, value.getString("id"), value, value.optString("occurrenceId", null)); else failed = true;
@@ -313,7 +314,7 @@ final class ReminderStore {
   if (!validId(id)) return;
   try {
    JSONObject value = read(context, id);
-   if (value == null || deletionSuspended(value) || noAlert(value) || !"scheduled".equals(value.optString("status"))) return;
+   if (value == null || deletionSuspended(value) || noAlert(value) || (!"scheduled".equals(value.optString("status")) && !"scheduling-failed".equals(value.optString("status")))) return;
    if(value.has("occurrenceId")&&!value.getString("occurrenceId").equals(occurrence)){
     if(occurrence!=null||!value.optBoolean("legacyAlarm"))return;
    }

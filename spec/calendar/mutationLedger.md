@@ -178,3 +178,14 @@ pure def leadsToClaimSettles(s: MutationLedger, later: MutationLedger): bool =
 pure def leadsToReconciliationSettles(s: MutationLedger, later: MutationLedger): bool =
   s.approval == ReconciliationRequired implies later.approval != ReconciliationRequired
 ```
+
+### Other packages reach the calendar host and event facts through the calendar service
+
+The runtime serves the calendar under the key `calendar`, with one service
+instance per runtime. Callers read event facts in a window through
+`eventsBetween` and reach the started host through `currentHost`.
+
+```quint
+import service.* from "../kinds/service"
+pure val calendarService: Service = { key: "calendar", allowsMultiple: false, drives: Map(), reads: Set("eventsBetween", "currentHost"), machine: reflected }
+```

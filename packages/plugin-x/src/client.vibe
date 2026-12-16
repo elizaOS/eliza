@@ -1,0 +1,1036 @@
+// spec/x/index.md, "The app and account credentials leave only to the X client and broker the connector opens"; spec/x/auth.md, "Writes never retry and credentials stay confined to verified endpoints and matching OAuth state"; spec/x/engagement.md, "Pagination tracks seen cursors and refuses cycles while engagement barriers prevent duplicate writes"; spec/x/threads.md, "Duplicate detection catches exact repeats and 90% word-overlap posts while page limits stay within endpoint bounds"
+import { ApiResponseError, type TwitterApi } from "twitter-api-v2"
+import { ElizaError, logger } from "@elizaos/core"
+import { xMayRetryRequest } from "../gen/x__auth.effect.vibe"
+import { sameXCredentials, xClient } from "./client.egress.vibe"
+import {
+  maxResultsFor,
+  parseIsoTimestampSec,
+  quoteTweetText,
+} from "./limits-and-text.vibe"
+import {
+  assertPublicXEndpoint,
+  classifyTwitterError,
+  extractProviderStatusChain,
+  isTransientXReadError,
+  validatePublicXEndpoint,
+  xDmRefusal,
+} from "./security.vibe"
+import {
+  NO_REQUEST_RETRY,
+  SearchMode,
+  X_RECENT_SEARCH_MIN_RESULTS,
+  X_USER_TWEETS_MIN_RESULTS,
+  type DirectMessageEvent,
+  type MediaData,
+  type Photo,
+  type PollData,
+  type QueryProfilesResponse,
+  type QueryTweetsResponse,
+  type RequestRetryPolicy,
+  type Retweeter,
+  type SentTweet,
+  type Tweet,
+  type TwitterProfile,
+  type Video,
+  type XCredentials,
+} from "./types.vibe"
+
+export interface RawTweetV2 {
+  readonly id: string
+  readonly text?: string
+  readonly note_tweet?: { readonly text?: string }
+  readonly author_id?: string
+  readonly conversation_id?: string
+  readonly created_at?: string
+  readonly referenced_tweets?: readonly { readonly type: string; readonly id: string }[]
+  readonly entities?: {
+    readonly hashtags?: readonly { readonly tag: string }[]
+    readonly mentions?: readonly { readonly id?: string; readonly username?: string }[]
+    readonly urls?: readonly { readonly url?: string; readonly expanded_url?: string }[]
+  }
+  readonly public_metrics?: {
+    readonly like_count?: number
+    readonly retweet_count?: number
+    readonly reply_count?: number
+    readonly quote_count?: number
+    readonly impression_count?: number
+  }
+  readonly attachments?: {
+    readonly media_keys?: readonly string[]
+    readonly poll_ids?: readonly string[]
+  }
+}
+
+export interface RawIncludesV2 {
+  readonly users?: readonly {
+    readonly id: string
+    readonly username?: string
+    readonly name?: string
+    readonly description?: string
+    readonly profile_image_url?: string
+    readonly public_metrics?: {
+      readonly followers_count?: number
+      readonly following_count?: number
+      readonly tweet_count?: number
+    }
+  }[]
+  readonly media?: readonly {
+    readonly media_key: string
+    readonly type: string
+    readonly url?: string
+    readonly preview_image_url?: string
+    readonly alt_text?: string
+  }[]
+  readonly polls?: readonly {
+    readonly id: string
+    readonly options?: readonly { readonly position?: number; readonly label: string; readonly votes?: number }[]
+    readonly duration_minutes?: number
+    readonly end_datetime?: string
+    readonly voting_status?: string
+  }[]
+  readonly tweets?: readonly RawTweetV2[]
+}
+
+const TWEET_FIELDS_LIST = [
+  "id",
+  "text",
+  "note_tweet",
+  "created_at",
+  "author_id",
+  "conversation_id",
+  "referenced_tweets",
+  "entities",
+  "public_metrics",
+  "attachments",
+] as const
+
+const USER_FIELDS_LIST = ["id", "name", "username", "description", "profile_image_url", "public_metrics"] as const
+const MEDIA_FIELDS_LIST = ["media_key", "type", "url", "preview_image_url", "alt_text"] as const
+const TWEET_EXPANSIONS_LIST = ["author_id", "attachments.media_keys", "attachments.poll_ids"] as const
+
+const TWEET_QUERY_DEFAULTS = {
+  "tweet.fields": TWEET_FIELDS_LIST.join(","),
+  expansions: TWEET_EXPANSIONS_LIST.join(","),
+  "user.fields": "id,name,username",
+  "media.fields": MEDIA_FIELDS_LIST.join(","),
+} as const
+
+const SDK_TWEET_OPTIONS = {
+  "tweet.fields": [...TWEET_FIELDS_LIST],
+  expansions: [...TWEET_EXPANSIONS_LIST],
+  "user.fields": ["id", "name", "username"] as ("id" | "name" | "username")[],
+  "media.fields": [...MEDIA_FIELDS_LIST],
+}
+
+export function fullTweetText(tweet: Pick<RawTweetV2, "text" | "note_tweet">): string {
+  return tweet.note_tweet?.text ?? tweet.text ?? ""
+}
+
+export function parseTweetV2ToV1(tweetV2: RawTweetV2, includes?: RawIncludesV2): Tweet {
+  const user = includes?.users?.find((u) => u.id === tweetV2.author_id)
+  const mediaKeys = tweetV2.attachments?.media_keys ?? []
+  const photos: Photo[] = []
+  const videos: Video[] = []
+  if (mediaKeys.length > 0 && includes?.media) {
+    const keySet = new Set(mediaKeys)
+    for (const item of includes.media) {
+      if (!keySet.has(item.media_key)) continue
+      if (item.type === "photo" && item.url) {
+        photos.push({
+          id: item.media_key,
+          url: item.url,
+          ...(item.alt_text ? { alt_text: item.alt_text } : {}),
+        })
+      } else if (item.type === "video" || item.type === "animated_gif") {
+        videos.push({
+          id: item.media_key,
+          preview: item.preview_image_url ?? "",
+          ...(item.url ? { url: item.url } : {}),
+        })
+      }
+    }
+  }
+
+  let poll: PollData | null = null
+  const pollIds = tweetV2.attachments?.poll_ids ?? []
+  if (pollIds.length > 0 && includes?.polls) {
+    const matchedPoll = includes.polls.find((p) => p.id === pollIds[0])
+    if (matchedPoll) {
+      poll = {
+        id: matchedPoll.id,
+        options: (matchedPoll.options ?? []).map((o) => ({
+          ...(o.position !== undefined ? { position: o.position } : {}),
+          label: o.label,
+          ...(o.votes !== undefined ? { votes: o.votes } : {}),
+        })),
+        ...(matchedPoll.duration_minutes !== undefined
+          ? { duration_minutes: matchedPoll.duration_minutes }
+          : {}),
+        ...(matchedPoll.end_datetime ? { end_datetime: matchedPoll.end_datetime } : {}),
+        ...(matchedPoll.voting_status ? { voting_status: matchedPoll.voting_status } : {}),
+      }
+    }
+  }
+
+  const repliedRef = tweetV2.referenced_tweets?.find((r) => r.type === "replied_to")
+  const quotedRef = tweetV2.referenced_tweets?.find((r) => r.type === "quoted")
+  const retweetedRef = tweetV2.referenced_tweets?.find((r) => r.type === "retweeted")
+
+  return {
+    id: tweetV2.id,
+    text: fullTweetText(tweetV2),
+    userId: tweetV2.author_id ?? "",
+    username: user?.username ?? "",
+    name: user?.name ?? "",
+    conversationId: tweetV2.conversation_id,
+    timestamp:
+      tweetV2.created_at !== undefined
+        ? parseIsoTimestampSec(tweetV2.created_at)
+        : Date.now() / 1000,
+    permanentUrl: `https://twitter.com/i/status/${tweetV2.id}`,
+    hashtags: tweetV2.entities?.hashtags?.map((h) => h.tag) ?? [],
+    mentions: (tweetV2.entities?.mentions ?? []).map((m) => ({
+      id: m.id ?? "",
+      ...(m.username ? { username: m.username } : {}),
+    })),
+    urls: (tweetV2.entities?.urls ?? [])
+      .map((u) => u.expanded_url ?? u.url ?? "")
+      .filter((u) => u.length > 0),
+    photos,
+    videos,
+    poll,
+    thread: [],
+    likes: tweetV2.public_metrics?.like_count ?? 0,
+    retweets: tweetV2.public_metrics?.retweet_count ?? 0,
+    replies: tweetV2.public_metrics?.reply_count ?? 0,
+    quotes: tweetV2.public_metrics?.quote_count ?? 0,
+    views: tweetV2.public_metrics?.impression_count ?? 0,
+    isReply: Boolean(repliedRef),
+    isRetweet: Boolean(retweetedRef),
+    isQuoted: Boolean(quotedRef),
+    ...(repliedRef ? { inReplyToStatusId: repliedRef.id } : {}),
+    ...(quotedRef ? { quotedStatusId: quotedRef.id } : {}),
+    ...(retweetedRef ? { retweetedStatusId: retweetedRef.id } : {}),
+  }
+}
+
+interface RawUserV2 {
+  readonly id?: unknown
+  readonly username?: unknown
+  readonly name?: unknown
+  readonly description?: unknown
+  readonly profile_image_url?: unknown
+  readonly public_metrics?: {
+    readonly followers_count?: unknown
+    readonly following_count?: unknown
+    readonly tweet_count?: unknown
+  }
+}
+
+function parseUserProfile(u: RawUserV2, fallbackHandle = ""): TwitterProfile {
+  const metrics = u.public_metrics ?? {}
+  return {
+    id: typeof u.id === "string" ? u.id : String(u.id ?? ""),
+    username: typeof u.username === "string" ? u.username : fallbackHandle,
+    screenName: typeof u.name === "string" ? u.name : fallbackHandle,
+    bio: typeof u.description === "string" ? u.description : "",
+    nicknames: [],
+    followersCount: typeof metrics.followers_count === "number" ? metrics.followers_count : undefined,
+    followingCount: typeof metrics.following_count === "number" ? metrics.following_count : undefined,
+    tweetsCount: typeof metrics.tweet_count === "number" ? metrics.tweet_count : undefined,
+    avatar: typeof u.profile_image_url === "string" ? u.profile_image_url : undefined,
+  }
+}
+
+function mapTweetPage(
+  rawList: unknown,
+  includes: unknown,
+  limit: number | undefined,
+  nextToken: unknown,
+): QueryTweetsResponse {
+  const list = Array.isArray(rawList) ? (rawList as RawTweetV2[]) : []
+  const tweets = list.map((t) => parseTweetV2ToV1(t, includes as RawIncludesV2 | undefined))
+  return {
+    tweets: limit !== undefined ? tweets.slice(0, limit) : tweets,
+    ...(typeof nextToken === "string" ? { next: nextToken } : {}),
+  }
+}
+
+export async function nextTimelinePageCursor(
+  source: string,
+  next: string | undefined,
+  seenCursors: Set<string>,
+  pageCount: number,
+): Promise<string | undefined> {
+  if (!next) return undefined
+  if (seenCursors.has(next)) {
+    throw new ElizaError(`X timeline pagination in ${source} repeated a page cursor`, {
+      code: "X_TIMELINE_PAGINATION_CURSOR_REPEATED",
+      context: { source, pageCount, cursor: next },
+    })
+  }
+  seenCursors.add(next)
+  return next
+}
+
+export class RequestQueue {
+  private readonly maxRetries: number
+  private readonly baseBackoffMs: number
+  private readonly pacingDelayMs: number
+  private tail: Promise<unknown> = Promise.resolve()
+
+  constructor(
+    options: {
+      readonly maxRetries?: number
+      readonly baseBackoffMs?: number
+      readonly pacingDelayMs?: number
+    } = {},
+  ) {
+    this.maxRetries = Math.max(0, options.maxRetries ?? 3)
+    this.baseBackoffMs = Math.max(0, options.baseBackoffMs ?? 250)
+    this.pacingDelayMs = Math.max(0, options.pacingDelayMs ?? 0)
+  }
+
+  async add<T>(
+    request: () => Promise<T>,
+    policy: RequestRetryPolicy = NO_REQUEST_RETRY,
+  ): Promise<T> {
+    const run = async (): Promise<T> => {
+      const specPolicy = policy.kind === "transient-read" ? "XTransientReadRetry" : "XNoRetry"
+      let attempt = 0
+      while (true) {
+        if (this.pacingDelayMs > 0) {
+          await runPromise(sleep(Duration.millis(this.pacingDelayMs)))
+        }
+        try {
+          return await request()
+        } catch (error) {
+          const transient = isTransientXReadError(error)
+          if (!xMayRetryRequest(specPolicy, transient, attempt, this.maxRetries)) {
+            throw error
+          }
+          attempt += 1
+          const delayMs = this.baseBackoffMs * Math.pow(2, attempt - 1)
+          if (delayMs > 0) {
+            await runPromise(sleep(Duration.millis(delayMs)))
+          }
+        }
+      }
+    }
+    const chained = this.tail.then(run, run)
+    this.tail = chained.then(
+      () => undefined,
+      () => undefined,
+    )
+    return chained
+  }
+}
+
+module node {
+  import type { TwitterApi } from "twitter-api-v2"
+  import { fetchXApi } from "./client.egress.vibe"
+  import type { XCredentials as NodeXCredentials } from "./types.vibe"
+
+  export async function xHttpRequest(
+    url: string,
+    method: string,
+    credentials: NodeXCredentials,
+    body?: unknown,
+    fetchImpl?: typeof globalThis.fetch,
+    timeoutMs = 20_000,
+  ): Promise<{
+    readonly status: number
+    readonly ok: boolean
+    readonly data: unknown
+    readonly retryAfterSec?: number
+  }> {
+    const serialized = body !== undefined ? JSON.stringify(body) : undefined
+    const res = await fetchXApi(url, method, credentials, serialized, timeoutMs, fetchImpl)
+    const rawRetryAfter = res.headers.get("retry-after")
+    const parsedRetry =
+      rawRetryAfter !== null && /^\d+$/u.test(rawRetryAfter.trim())
+        ? Number(rawRetryAfter.trim())
+        : undefined
+    let data: unknown
+    try {
+      data = await res.json()
+    } catch {
+      try {
+        data = await res.text()
+      } catch {
+        data = undefined
+      }
+    }
+    return { status: res.status, ok: res.ok, data, retryAfterSec: parsedRetry }
+  }
+
+  export function bytesToBase64(bytes: Uint8Array): string {
+    return Buffer.from(bytes).toString("base64")
+  }
+
+  export async function uploadSdkMediaV1(
+    client: TwitterApi,
+    bytes: Uint8Array,
+    mimeType: string,
+  ): Promise<string> {
+    return client.v1.uploadMedia(Buffer.from(bytes), { mimeType })
+  }
+}
+import { bytesToBase64, uploadSdkMediaV1, xHttpRequest } from node
+
+export interface XApiClientOptions {
+  readonly credentials: XCredentials
+  readonly resolveCredentials?: () => Promise<XCredentials>
+  readonly onRateLimit?: (retryAfterSec: number) => void
+  readonly onRequestSuccess?: () => void
+  readonly apiBaseUrl?: string
+  readonly allowLoopback?: boolean
+  readonly fetchImpl?: typeof globalThis.fetch
+  readonly queue?: RequestQueue
+}
+
+export class XApiClient {
+  private sdkClient: TwitterApi | null
+  private sdkCredentials: XCredentials | null
+  private readonly apiBaseUrl: string | null
+  private readonly allowLoopback: boolean
+  private readonly endpointValidationError: { readonly code: string; readonly message: string } | null
+  private activeCredentials: XCredentials
+  private readonly resolveCredentials?: () => Promise<XCredentials>
+  private readonly onRateLimit?: (retryAfterSec: number) => void
+  private readonly onRequestSuccess?: () => void
+  private readonly fetchImpl?: typeof globalThis.fetch
+  readonly queue: RequestQueue
+
+  constructor(options: XApiClientOptions) {
+    this.queue = options.queue ?? new RequestQueue({ pacingDelayMs: 0 })
+    this.fetchImpl = options.fetchImpl
+    this.allowLoopback = options.allowLoopback === true
+    this.resolveCredentials = options.resolveCredentials
+    this.onRateLimit = options.onRateLimit
+    this.onRequestSuccess = options.onRequestSuccess
+    this.activeCredentials = options.credentials
+    if (options.apiBaseUrl) {
+      const checked = validatePublicXEndpoint(options.apiBaseUrl, {
+        allowLoopback: this.allowLoopback,
+      })
+      if (checked.ok) {
+        this.apiBaseUrl = checked.url.toString().replace(/\/+$/u, "")
+        this.endpointValidationError = null
+      } else {
+        this.apiBaseUrl = options.apiBaseUrl
+        this.endpointValidationError = { code: checked.code, message: checked.message }
+      }
+      this.sdkClient = null
+      this.sdkCredentials = null
+    } else {
+      this.apiBaseUrl = null
+      this.endpointValidationError = null
+      this.sdkClient = xClient(options.credentials)
+      this.sdkCredentials = options.credentials
+    }
+  }
+
+  private async currentCredentials(): Promise<XCredentials> {
+    if (this.resolveCredentials) {
+      this.activeCredentials = await this.resolveCredentials()
+    }
+    return this.activeCredentials
+  }
+
+  async currentSdkClient(): Promise<TwitterApi> {
+    if (this.resolveCredentials) {
+      const fresh = await this.resolveCredentials()
+      if (!this.sdkClient || !this.sdkCredentials || !sameXCredentials(this.sdkCredentials, fresh)) {
+        this.sdkClient = xClient(fresh)
+        this.sdkCredentials = fresh
+      }
+    }
+    return this.sdkClient!
+  }
+
+  private async runSdk<T>(call: (sdk: TwitterApi) => Promise<T>): Promise<T> {
+    const sdk = await this.currentSdkClient()
+    try {
+      const result = await call(sdk)
+      this.onRequestSuccess?.()
+      return result
+    } catch (error) {
+      const status = extractProviderStatusChain(error)
+      if (status === 429) {
+        const resetAt =
+          error instanceof ApiResponseError && typeof error.rateLimit?.reset === "number"
+            ? Math.max(1, error.rateLimit.reset - Math.floor(Date.now() / 1000))
+            : 60
+        this.onRateLimit?.(resetAt)
+      }
+      throw error
+    }
+  }
+
+  private async httpCall(
+    method: string,
+    pathWithQuery: string,
+    body?: unknown,
+  ): Promise<Record<string, unknown>> {
+    if (this.endpointValidationError) {
+      throw new ElizaError(this.endpointValidationError.message, {
+        code: this.endpointValidationError.code,
+      })
+    }
+    const url = `${this.apiBaseUrl!}${pathWithQuery}`
+    await assertPublicXEndpoint(url, { allowLoopback: this.allowLoopback })
+    const credentials = await this.currentCredentials()
+    const res = await xHttpRequest(
+      url,
+      method,
+      credentials,
+      body,
+      this.fetchImpl,
+    )
+    if (!res.ok) {
+      if (res.status === 429) {
+        const backoffSec = Math.max(1, res.retryAfterSec ?? 60)
+        this.onRateLimit?.(backoffSec)
+      }
+      const detail =
+        res.data && typeof res.data === "object"
+          ? JSON.stringify(res.data)
+          : String(res.data ?? "")
+      const code =
+        res.status === 429
+          ? "X_RATE_LIMITED"
+          : res.status === 401 || res.status === 403
+            ? "X_AUTH_REJECTED"
+            : "X_HTTP_ERROR"
+      const err = new ElizaError(`X HTTP ${res.status}: ${detail}`, {
+        code,
+        context: { status: res.status, path: pathWithQuery },
+      })
+      ;(err as { status?: number }).status = res.status
+      throw err
+    }
+    this.onRequestSuccess?.()
+    if (res.data && typeof res.data === "object" && !Array.isArray(res.data)) {
+      return res.data as Record<string, unknown>
+    }
+    return {}
+  }
+
+  private buildTweetQueryParams(extra: Record<string, string | undefined>): string {
+    const params = new URLSearchParams(TWEET_QUERY_DEFAULTS)
+    for (const [k, v] of Object.entries(extra)) {
+      if (v !== undefined) params.set(k, v)
+    }
+    return params.toString()
+  }
+
+  async me(): Promise<TwitterProfile> {
+    const raw: RawUserV2 | undefined = this.apiBaseUrl
+      ? ((await this.httpCall("GET", `/2/users/me?user.fields=${USER_FIELDS_LIST.join(",")}`)).data as
+          | RawUserV2
+          | undefined)
+      : (await this.runSdk((sdk) => sdk.v2.me({ "user.fields": [...USER_FIELDS_LIST] }))).data
+    if (!raw || typeof raw.id !== "string" || raw.id === "") {
+      throw new ElizaError("X /2/users/me returned no user id", { code: "X_ME_FETCH_FAILED" })
+    }
+    return parseUserProfile(raw)
+  }
+
+  async getProfile(username: string): Promise<TwitterProfile | null> {
+    const handle = username.replace(/^@/u, "").trim()
+    if (!handle) return null
+    try {
+      const raw: RawUserV2 | undefined = this.apiBaseUrl
+        ? ((
+            await this.httpCall(
+              "GET",
+              `/2/users/by/username/${encodeURIComponent(handle)}?user.fields=${USER_FIELDS_LIST.join(",")}`,
+            )
+          ).data as RawUserV2 | undefined)
+        : (
+            await this.runSdk((sdk) =>
+              sdk.v2.userByUsername(handle, {
+                "user.fields": [...USER_FIELDS_LIST],
+              }),
+            )
+          ).data
+      if (!raw || typeof raw.id !== "string" || raw.id === "") return null
+      return parseUserProfile(raw, handle)
+    } catch (error) {
+      if (extractProviderStatusChain(error) === 404) return null
+      throw error
+    }
+  }
+
+  async getTweet(id: string): Promise<Tweet | null> {
+    try {
+      if (this.apiBaseUrl) {
+        const json = await this.httpCall(
+          "GET",
+          `/2/tweets/${encodeURIComponent(id)}?${this.buildTweetQueryParams({})}`,
+        )
+        const data = json.data as RawTweetV2 | undefined
+        if (!data || typeof data.id !== "string") return null
+        return parseTweetV2ToV1(data, json.includes as RawIncludesV2 | undefined)
+      }
+      const res = await this.runSdk((sdk) => sdk.v2.singleTweet(id, SDK_TWEET_OPTIONS))
+      if (!res.data?.id) return null
+      return mapTweetPage([res.data], res.includes, 1, undefined).tweets[0] ?? null
+    } catch (error) {
+      if (extractProviderStatusChain(error) === 404) return null
+      throw new ElizaError(`Failed to fetch tweet ${id}`, { code: "X_TWEET_FETCH_FAILED", cause: error })
+    }
+  }
+
+  async getTweetsV2(ids: readonly string[]): Promise<Tweet[]> {
+    if (ids.length === 0) return []
+    try {
+      if (this.apiBaseUrl) {
+        const json = await this.httpCall(
+          "GET",
+          `/2/tweets?${this.buildTweetQueryParams({ ids: ids.join(",") })}`,
+        )
+        return [...mapTweetPage(json.data, json.includes, undefined, undefined).tweets]
+      }
+      const res = await this.runSdk((sdk) => sdk.v2.tweets([...ids], SDK_TWEET_OPTIONS))
+      return [...mapTweetPage(res.data, res.includes, undefined, undefined).tweets]
+    } catch (error) {
+      throw new ElizaError("Failed to fetch tweets batch", { code: "X_TWEET_FETCH_FAILED", cause: error })
+    }
+  }
+
+  async fetchUserTweetsPage(
+    userId: string,
+    limit: number | undefined,
+    cursor?: string,
+    includeReplies = false,
+  ): Promise<QueryTweetsResponse> {
+    const requested = maxResultsFor(limit, X_USER_TWEETS_MIN_RESULTS)
+    try {
+      if (this.apiBaseUrl) {
+        const qs = this.buildTweetQueryParams({
+          max_results: String(requested),
+          exclude: includeReplies ? undefined : "replies",
+          pagination_token: cursor,
+        })
+        const json = await this.httpCall("GET", `/2/users/${encodeURIComponent(userId)}/tweets?${qs}`)
+        return mapTweetPage(json.data, json.includes, limit, (json.meta as Record<string, unknown> | undefined)?.next_token)
+      }
+      const res = await this.runSdk((sdk) =>
+        sdk.v2.userTimeline(userId, {
+          ...SDK_TWEET_OPTIONS,
+          max_results: requested,
+          ...(cursor ? { pagination_token: cursor } : {}),
+          ...(!includeReplies ? { exclude: ["replies"] } : {}),
+        }),
+      )
+      return mapTweetPage(res.data?.data, res.includes, limit, res.data?.meta?.next_token)
+    } catch (error) {
+      throw new ElizaError(`Failed to fetch user timeline for ${userId}`, {
+        code: "X_TIMELINE_FETCH_FAILED",
+        cause: error,
+      })
+    }
+  }
+
+  async fetchUserTweetsPaginated(
+    userId: string,
+    maxTweets?: number,
+    includeReplies = false,
+  ): Promise<Tweet[]> {
+    const collected: Tweet[] = []
+    const seenCursors = new Set<string>()
+    let cursor: string | undefined = undefined
+    let pageCount = 0
+    while (maxTweets === undefined || collected.length < maxTweets) {
+      const remaining = maxTweets === undefined ? undefined : maxTweets - collected.length
+      const page = await this.fetchUserTweetsPage(userId, remaining, cursor, includeReplies)
+      collected.push(...page.tweets)
+      pageCount += 1
+      if (maxTweets !== undefined && collected.length >= maxTweets) {
+        return collected.slice(0, maxTweets)
+      }
+      if (!page.next) break
+      cursor = await nextTimelinePageCursor("fetchUserTweetsPaginated", page.next, seenCursors, pageCount)
+    }
+    return collected
+  }
+
+  async fetchHomeTimeline(count: number, cursor?: string): Promise<QueryTweetsResponse> {
+    const requested = maxResultsFor(count, X_USER_TWEETS_MIN_RESULTS)
+    if (this.apiBaseUrl) {
+      const me = await this.me()
+      const qs = this.buildTweetQueryParams({
+        max_results: String(requested),
+        pagination_token: cursor,
+      })
+      const json = await this.httpCall(
+        "GET",
+        `/2/users/${encodeURIComponent(me.id)}/timelines/reverse_chronological?${qs}`,
+      )
+      return mapTweetPage(json.data, json.includes, count, (json.meta as Record<string, unknown> | undefined)?.next_token)
+    }
+    const res = await this.runSdk((sdk) =>
+      sdk.v2.homeTimeline({
+        ...SDK_TWEET_OPTIONS,
+        max_results: requested,
+        ...(cursor ? { pagination_token: cursor } : {}),
+      }),
+    )
+    return mapTweetPage(res.data?.data, res.includes, count, res.data?.meta?.next_token)
+  }
+
+  async searchTweetsPage(
+    query: string,
+    maxTweets: number,
+    mode: SearchMode = SearchMode.Latest,
+    cursor?: string,
+  ): Promise<QueryTweetsResponse> {
+    const requested = maxResultsFor(maxTweets, X_RECENT_SEARCH_MIN_RESULTS)
+    const sortOrder = mode === SearchMode.Top ? "relevancy" : "recency"
+    try {
+      if (this.apiBaseUrl) {
+        const qs = this.buildTweetQueryParams({
+          query,
+          max_results: String(requested),
+          sort_order: sortOrder,
+          expansions: `${TWEET_EXPANSIONS_LIST.join(",")},referenced_tweets.id`,
+          next_token: cursor,
+        })
+        const json = await this.httpCall("GET", `/2/tweets/search/recent?${qs}`)
+        return mapTweetPage(json.data, json.includes, maxTweets, (json.meta as Record<string, unknown> | undefined)?.next_token)
+      }
+      const res = await this.runSdk((sdk) =>
+        sdk.v2.search(query, {
+          ...SDK_TWEET_OPTIONS,
+          expansions: [...TWEET_EXPANSIONS_LIST, "referenced_tweets.id"],
+          max_results: requested,
+          sort_order: sortOrder,
+          ...(cursor ? { next_token: cursor } : {}),
+        }),
+      )
+      return mapTweetPage(res.data?.data, res.includes, maxTweets, res.data?.meta?.next_token)
+    } catch (error) {
+      throw new ElizaError(`X search failed for query "${query}"`, { code: "X_SEARCH_FAILED", cause: error })
+    }
+  }
+
+  async searchProfiles(query: string, maxProfiles: number): Promise<QueryProfilesResponse> {
+    const page = await this.searchTweetsPage(query, Math.max(maxProfiles, X_RECENT_SEARCH_MIN_RESULTS), SearchMode.Top)
+    const seen = new Set<string>()
+    const profiles: TwitterProfile[] = []
+    for (const tweet of page.tweets) {
+      if (!tweet.userId || seen.has(tweet.userId)) continue
+      seen.add(tweet.userId)
+      profiles.push({
+        id: tweet.userId,
+        username: tweet.username,
+        screenName: tweet.name || tweet.username,
+        bio: "",
+        nicknames: [],
+      })
+      if (profiles.length >= maxProfiles) break
+    }
+    return { profiles, ...(page.next ? { next: page.next } : {}) }
+  }
+
+  private async fetchRelationship(
+    kind: "following" | "followers",
+    userId: string,
+    maxResults: number,
+  ): Promise<TwitterProfile[]> {
+    const clamped = maxResultsFor(maxResults, 1)
+    if (this.apiBaseUrl) {
+      const json = await this.httpCall(
+        "GET",
+        `/2/users/${encodeURIComponent(userId)}/${kind}?max_results=${clamped}&user.fields=id,name,username,description`,
+      )
+      const raw = Array.isArray(json.data) ? (json.data as Record<string, unknown>[]) : []
+      return raw.map((u) => parseUserProfile(u))
+    }
+    const res = await this.runSdk((sdk) =>
+      kind === "following"
+        ? sdk.v2.following(userId, {
+            max_results: clamped,
+            "user.fields": ["id", "name", "username", "description"],
+          })
+        : sdk.v2.followers(userId, {
+            max_results: clamped,
+            "user.fields": ["id", "name", "username", "description"],
+          }),
+    )
+    return (res.data ?? []).map((u) => parseUserProfile(u))
+  }
+
+  async getFollowing(userId: string, maxResults = 50): Promise<TwitterProfile[]> {
+    try {
+      return await this.fetchRelationship("following", userId, maxResults)
+    } catch (error) {
+      throw new ElizaError(`Failed to fetch following for ${userId}`, {
+        code: "X_FOLLOWING_FETCH_FAILED",
+        cause: error,
+      })
+    }
+  }
+
+  async getFollowers(userId: string, maxResults = 50): Promise<TwitterProfile[]> {
+    return this.fetchRelationship("followers", userId, maxResults)
+  }
+
+  async followUser(sourceUserId: string, targetUserId: string): Promise<void> {
+    if (this.apiBaseUrl) {
+      await this.httpCall("POST", `/2/users/${encodeURIComponent(sourceUserId)}/following`, {
+        target_user_id: targetUserId,
+      })
+      return
+    }
+    await this.runSdk((sdk) => sdk.v2.follow(sourceUserId, targetUserId))
+  }
+
+  async uploadMedia(media: MediaData): Promise<string> {
+    if (this.apiBaseUrl) {
+      const json = await this.httpCall("POST", "/2/media/upload", {
+        media_type: media.mediaType,
+        media_data_base64: bytesToBase64(media.data),
+        size: media.data.byteLength,
+        ...(media.altText ? { alt_text: media.altText } : {}),
+      })
+      const id =
+        typeof (json.data as { id?: unknown } | undefined)?.id === "string"
+          ? (json.data as { id: string }).id
+          : typeof json.media_id_string === "string"
+            ? json.media_id_string
+            : ""
+      if (!id) throw new ElizaError("X media upload returned no media_id", { code: "X_MEDIA_UPLOAD_FAILED" })
+      return id
+    }
+    return this.runSdk((sdk) => uploadSdkMediaV1(sdk, media.data, media.mediaType))
+  }
+
+  async sendTweet(
+    text: string,
+    options: { readonly replyToTweetId?: string; readonly mediaIds?: readonly string[] } = {},
+  ): Promise<SentTweet> {
+    const payload: Record<string, unknown> = { text }
+    if (options.replyToTweetId) {
+      payload.reply = { in_reply_to_tweet_id: options.replyToTweetId }
+    }
+    if (options.mediaIds && options.mediaIds.length > 0) {
+      payload.media = { media_ids: options.mediaIds.slice(0, 4) }
+    }
+    if (this.apiBaseUrl) {
+      const json = await this.httpCall("POST", "/2/tweets", payload)
+      const data = (json.data ?? {}) as Record<string, unknown>
+      const id = typeof data.id === "string" ? data.id.trim() : ""
+      if (!id) throw new ElizaError("X tweet response missing id", { code: "X_POST_RESPONSE_INVALID" })
+      return { id, text: typeof data.text === "string" ? data.text : text }
+    }
+    const res = await this.runSdk((sdk) =>
+      sdk.v2.tweet(payload as Parameters<TwitterApi["v2"]["tweet"]>[0]),
+    )
+    const id = typeof res.data?.id === "string" ? res.data.id.trim() : ""
+    if (!id) throw new ElizaError("X tweet response missing id", { code: "X_POST_RESPONSE_INVALID" })
+    return { id, text: res.data.text }
+  }
+
+  async sendQuoteTweet(
+    text: string,
+    quotedTweetId: string,
+    mediaIds?: readonly string[],
+  ): Promise<SentTweet> {
+    return this.sendTweet(quoteTweetText(text, quotedTweetId), { mediaIds })
+  }
+
+  async deleteTweet(tweetId: string): Promise<void> {
+    if (this.apiBaseUrl) {
+      await this.httpCall("DELETE", `/2/tweets/${encodeURIComponent(tweetId)}`)
+      return
+    }
+    await this.runSdk((sdk) => sdk.v2.deleteTweet(tweetId))
+  }
+
+  async likeTweet(userId: string, tweetId: string): Promise<void> {
+    if (this.apiBaseUrl) {
+      await this.httpCall("POST", `/2/users/${encodeURIComponent(userId)}/likes`, { tweet_id: tweetId })
+      return
+    }
+    await this.runSdk((sdk) => sdk.v2.like(userId, tweetId))
+  }
+
+  async unlikeTweet(userId: string, tweetId: string): Promise<void> {
+    if (this.apiBaseUrl) {
+      await this.httpCall("DELETE", `/2/users/${encodeURIComponent(userId)}/likes/${encodeURIComponent(tweetId)}`)
+      return
+    }
+    await this.runSdk((sdk) => sdk.v2.unlike(userId, tweetId))
+  }
+
+  async retweet(userId: string, tweetId: string): Promise<void> {
+    if (this.apiBaseUrl) {
+      await this.httpCall("POST", `/2/users/${encodeURIComponent(userId)}/retweets`, { tweet_id: tweetId })
+      return
+    }
+    await this.runSdk((sdk) => sdk.v2.retweet(userId, tweetId))
+  }
+
+  async unretweet(userId: string, tweetId: string): Promise<void> {
+    if (this.apiBaseUrl) {
+      await this.httpCall("DELETE", `/2/users/${encodeURIComponent(userId)}/retweets/${encodeURIComponent(tweetId)}`)
+      return
+    }
+    await this.runSdk((sdk) => sdk.v2.unretweet(userId, tweetId))
+  }
+
+  async getAllRetweeters(tweetId: string, maxResults = 50): Promise<Retweeter[]> {
+    if (this.apiBaseUrl) {
+      const json = await this.httpCall(
+        "GET",
+        `/2/tweets/${encodeURIComponent(tweetId)}/retweeted_by?max_results=${maxResultsFor(maxResults, 1)}&user.fields=id,name,username,description`,
+      )
+      const list = Array.isArray(json.data) ? (json.data as Record<string, unknown>[]) : []
+      return list.map((u) => ({
+        rest_id: String(u.id ?? ""),
+        screen_name: String(u.username ?? ""),
+        name: String(u.name ?? ""),
+        ...(typeof u.description === "string" ? { description: u.description } : {}),
+      }))
+    }
+    const res = await this.runSdk((sdk) =>
+      sdk.v2.tweetRetweetedBy(tweetId, {
+        "user.fields": ["id", "name", "username", "description"],
+      }),
+    )
+    return (res.data ?? []).map((u) => ({
+      rest_id: u.id,
+      screen_name: u.username,
+      name: u.name,
+      ...(u.description ? { description: u.description } : {}),
+    }))
+  }
+
+  async listDmEvents(maxResults = 50, paginationToken?: string): Promise<{
+    readonly events: readonly DirectMessageEvent[]
+    readonly nextToken?: string
+  }> {
+    if (this.apiBaseUrl) {
+      const params = new URLSearchParams({
+        max_results: String(maxResultsFor(maxResults, 1)),
+        "dm_event.fields": "id,created_at,dm_conversation_id,sender_id,text,event_type,participant_ids",
+        event_types: "MessageCreate",
+      })
+      if (paginationToken) params.set("pagination_token", paginationToken)
+      const json = await this.httpCall("GET", `/2/dm_events?${params.toString()}`)
+      const events = Array.isArray(json.data) ? (json.data as DirectMessageEvent[]) : []
+      const meta = (json.meta ?? {}) as Record<string, unknown>
+      return {
+        events,
+        ...(typeof meta.next_token === "string" ? { nextToken: meta.next_token } : {}),
+      }
+    }
+    const page = await this.runSdk((sdk) =>
+      sdk.v2.listDmEvents({
+        max_results: maxResultsFor(maxResults, 1),
+        ...(paginationToken ? { pagination_token: paginationToken } : {}),
+        "dm_event.fields": [
+          "id",
+          "created_at",
+          "dm_conversation_id",
+          "sender_id",
+          "text",
+          "event_type",
+          "participant_ids",
+        ],
+        event_types: ["MessageCreate"],
+      }),
+    )
+    return {
+      events: page.events.map(
+        (event): DirectMessageEvent => ({
+          id: event.id,
+          ...("text" in event && typeof event.text === "string" ? { text: event.text } : {}),
+          ...("sender_id" in event && typeof event.sender_id === "string" ? { sender_id: event.sender_id } : {}),
+          ...(event.dm_conversation_id !== undefined ? { dm_conversation_id: event.dm_conversation_id } : {}),
+          ...(event.created_at !== undefined ? { created_at: event.created_at } : {}),
+          ...(event.event_type !== undefined ? { event_type: event.event_type } : {}),
+          ...("participant_ids" in event && Array.isArray(event.participant_ids)
+            ? { participant_ids: event.participant_ids }
+            : {}),
+        }),
+      ),
+      ...(page.meta?.next_token ? { nextToken: page.meta.next_token } : {}),
+    }
+  }
+
+  private async sendDmByPath(
+    path: string,
+    sdkCall: (sdk: TwitterApi) => Promise<{ dm_event_id?: string }>,
+    text: string,
+  ): Promise<{ readonly dm_event_id: string }> {
+    if (this.apiBaseUrl) {
+      const json = await this.httpCall("POST", path, { text })
+      const data = (json.data ?? json) as Record<string, unknown>
+      return { dm_event_id: typeof data.dm_event_id === "string" ? data.dm_event_id : "" }
+    }
+    const res = await this.runSdk(sdkCall)
+    return { dm_event_id: res.dm_event_id ?? "" }
+  }
+
+  async sendDmToParticipant(participantId: string, text: string): Promise<{ readonly dm_event_id: string }> {
+    return this.sendDmByPath(
+      `/2/dm_conversations/with/${encodeURIComponent(participantId)}/messages`,
+      (sdk) => sdk.v2.sendDmToParticipant(participantId, { text }),
+      text,
+    )
+  }
+
+  async sendDmInConversation(conversationId: string, text: string): Promise<{ readonly dm_event_id: string }> {
+    return this.sendDmByPath(
+      `/2/dm_conversations/${encodeURIComponent(conversationId)}/messages`,
+      (sdk) => sdk.v2.sendDmInConversation(conversationId, { text }),
+      text,
+    )
+  }
+
+  async createGroupDm(participantIds: readonly string[], text: string): Promise<{
+    readonly dm_conversation_id: string
+    readonly dm_event_id: string
+  }> {
+    if (this.apiBaseUrl) {
+      const json = await this.httpCall("POST", "/2/dm_conversations", {
+        conversation_type: "Group",
+        participant_ids: [...participantIds],
+        message: { text },
+      })
+      const data = (json.data ?? json) as Record<string, unknown>
+      return {
+        dm_conversation_id: typeof data.dm_conversation_id === "string" ? data.dm_conversation_id : "",
+        dm_event_id: typeof data.dm_event_id === "string" ? data.dm_event_id : "",
+      }
+    }
+    const res = await this.runSdk((sdk) =>
+      sdk.v2.createDmConversation({
+        conversation_type: "Group",
+        participant_ids: [...participantIds],
+        message: { text },
+      }),
+    )
+    return {
+      dm_conversation_id: res.dm_conversation_id ?? "",
+      dm_event_id: res.dm_event_id ?? "",
+    }
+  }
+
+  classifyDmError(error: unknown): "XDmExplicitPermanentRefusal" | "XDmExplicitTransientRefusal" | "XDmOutcomeUnknown" {
+    if (error instanceof ApiResponseError) {
+      return xDmRefusal(error)
+    }
+    const status = extractProviderStatusChain(error)
+    if (status === 404 || status === 403) return "XDmExplicitPermanentRefusal"
+    if (status !== undefined && status >= 400 && status < 500) return "XDmExplicitTransientRefusal"
+    const classified = classifyTwitterError(error)
+    logger.debug({ src: "plugin:x", errorType: classified.type }, "Classified DM send failure")
+    return "XDmOutcomeUnknown"
+  }
+}

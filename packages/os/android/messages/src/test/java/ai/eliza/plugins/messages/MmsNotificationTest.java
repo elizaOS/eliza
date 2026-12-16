@@ -1,3 +1,4 @@
+// spec/os/android/messages.md, "A conversation has one notice, and a newer message replaces it without losing the texts it showed"; spec/os/android/messages.md, "A notice action writes only for its own conversation and only while its ticket is current"
 package ai.eliza.plugins.messages;
 
 import static org.junit.Assert.*;

@@ -1,3 +1,4 @@
+// spec/core/views.md, "Story: Offer a caller only the actions its view allows"
 // spec/core/views.md, "Story: Deliver a completed action to the intended view"; spec/core/views.md, "Completion requires matching request renderer installation and view identities"
 import { type Foreign, foreignSync, thrown } from "../edge.vibe"
 import { normalizeCompletedActionHandoffId } from "../events.vibe"

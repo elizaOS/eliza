@@ -14,6 +14,7 @@ export interface Quote {
 }
 
 export const chatIngressPerMinute = ingressLimit.limit
+export const maxChatBodyBytes = 8 * 1024 * 1024
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null && !Array.isArray(value)

@@ -1,0 +1,206 @@
+// spec/nativeElizaTasks/index.md, "Story: Schedule a background wake without stacking duplicate requests"; spec/nativeElizaTasks/index.md, "Refresh and processing have separate pending slots"; spec/nativeElizaTasks/index.md, "A platform wake consumes its slot and a remote push needs host opt-in"
+import { assert, it } from "@effect/vitest"
+import {
+  InvalidWakeDelay,
+  TaskScheduleRefused,
+  cancelTaskWakes,
+  currentTaskSchedule,
+  elizaTasksMachine,
+  observeTaskWakes,
+  readTaskStatus,
+  recordTaskWake,
+  scheduleTaskWake,
+  type ElizaTasksPlugin,
+  type ElizaTasksWakeEvent,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+function makeFakeTasksPort(options: { scheduled?: boolean; processingScheduled?: boolean; cancelled?: boolean; cancelThrows?: boolean } = {}) {
+  let listener: ((event: ElizaTasksWakeEvent) => void) | undefined
+  let removed = 0
+  let cancelCalls = 0
+  const port: ElizaTasksPlugin = {
+    async scheduleNext(opts) {
+      const scheduled = options.scheduled ?? true
+      const processingScheduled = opts?.alsoProcessing === true ? (options.processingScheduled ?? scheduled) : undefined
+      return {
+        scheduled,
+        identifier: processingScheduled === false ? "ai.eliza.tasks.processing" : "ai.eliza.tasks.refresh",
+        earliestBeginAtMs: scheduled ? 2_000 : null,
+        reason: scheduled ? null : "BGTaskScheduler refused",
+        ...(processingScheduled === undefined ? {} : { processingScheduled, processingReason: processingScheduled ? null : "processing refused" }),
+      }
+    },
+    async getStatus() {
+      return {
+        supported: true,
+        platform: "ios",
+        refreshScheduled: true,
+        processingScheduled: false,
+        lastWakeFiredAtMs: null,
+        lastWakeKind: null,
+        reason: null,
+      }
+    },
+    async cancelAll() {
+      cancelCalls += 1
+      if (options.cancelThrows === true) throw new Error("cancelAll unavailable")
+      return { cancelled: options.cancelled ?? true }
+    },
+    async addListener(_name, fn) {
+      listener = fn
+      return {
+        remove: async () => {
+          removed += 1
+          listener = undefined
+        },
+      }
+    },
+    async removeAllListeners() {
+      listener = undefined
+    },
+  }
+  return {
+    port,
+    emitWake: (event: ElizaTasksWakeEvent) => listener?.(event),
+    getRemoved: () => removed,
+    getCancelCalls: () => cancelCalls,
+  }
+}
+
+it.effect('Scheduling enforces minimum 1s delay, tracks separate refresh and processing slots, and supports cancellation (spec/nativeElizaTasks/index.md, "Refresh and processing have separate pending slots")', effect () => {
+  const { port, getCancelCalls } = makeFakeTasksPort()
+  const { port: refusedPort } = makeFakeTasksPort({ scheduled: false })
+
+  provide elizaTasksMachine() {
+    const tooSoon = scheduleTaskWake({ earliestBeginSec: 0.5 }, port) catch (error) => error instanceof InvalidWakeDelay ? "too-soon" : "other"
+    const zeroDelay = scheduleTaskWake({ earliestBeginSec: 0 }, port) catch (error) => error instanceof InvalidWakeDelay ? "too-soon" : "other"
+    const platformDenied = scheduleTaskWake({ earliestBeginSec: 30 }, refusedPort) catch (error) => error instanceof TaskScheduleRefused ? "denied" : "other"
+    const cancelEmpty = cancelTaskWakes(port) catch (error) => error instanceof TaskScheduleRefused ? "empty" : "other"
+
+    const scheduled = try scheduleTaskWake({ earliestBeginSec: 15, alsoProcessing: true }, port)
+    const status = try readTaskStatus(port)
+    const cancelled = try cancelTaskWakes(port)
+
+    try equal({
+      tooSoon,
+      zeroDelay,
+      platformDenied,
+      cancelEmpty,
+      refreshPositive: scheduled.schedule.refreshAt > 0,
+      processingPositive: scheduled.schedule.processingAt > 0,
+      statusSupported: status.supported,
+      cancelledFlag: cancelled.cancelled,
+      afterCancelRefresh: cancelled.schedule.refreshAt,
+      afterCancelProcessing: cancelled.schedule.processingAt,
+      cancelCalls: getCancelCalls(),
+    }, {
+      tooSoon: "too-soon",
+      zeroDelay: "too-soon",
+      platformDenied: "denied",
+      cancelEmpty: "empty",
+      refreshPositive: true,
+      processingPositive: true,
+      statusSupported: true,
+      cancelledFlag: true,
+      afterCancelRefresh: 0,
+      afterCancelProcessing: 0,
+      cancelCalls: 1,
+    })
+  }
+})
+
+it.effect('Wake listener consumes scheduled slots, enforces APNs opt-in for remote push, and cleans up on scope exit (spec/nativeElizaTasks/index.md, "A platform wake consumes its slot and a remote push needs host opt-in")', effect () => {
+  const { port, emitWake, getRemoved } = makeFakeTasksPort()
+  const observed: string[] = []
+
+  provide elizaTasksMachine() {
+    const { schedule } = try scheduleTaskWake({ earliestBeginSec: 1, alsoProcessing: true }, port)
+    const dueAt = schedule.refreshAt + 500
+    const remoteDenied = recordTaskWake({ kind: "remote-push", firedAtMs: dueAt }, false) catch (error) => error instanceof TaskScheduleRefused ? "remote-denied" : "other"
+
+    try Effect.scoped(effect {
+      try observeTaskWakes((wake) => {
+        observed.push(wake.kind)
+      }, { remotePushEnabled: true }, port)
+      emitWake({
+        kind: "refresh",
+        identifier: "ai.eliza.tasks.refresh",
+        deadlineSec: 25,
+        firedAtMs: dueAt,
+        payload: {},
+      })
+      emitWake({
+        kind: "remote-push",
+        identifier: "ai.eliza.tasks.remote-push",
+        deadlineSec: 25,
+        firedAtMs: dueAt + 100,
+        payload: { trigger: "apns" },
+      })
+      emitWake({
+        kind: "processing",
+        identifier: "ai.eliza.tasks.processing",
+        deadlineSec: 120,
+        firedAtMs: dueAt - 10,
+        payload: {},
+      })
+    })
+    const finalState = try currentTaskSchedule()
+
+    try equal({
+      remoteDenied,
+      observed,
+      removed: getRemoved(),
+      refreshAt: finalState.refreshAt,
+      processingPending: finalState.processingAt > 0,
+      hasFired: finalState.hasFired,
+      lastFiredAt: finalState.lastFiredAt,
+    }, {
+      remoteDenied: "remote-denied",
+      observed: ["refresh", "remote-push"],
+      removed: 1,
+      refreshAt: 0,
+      processingPending: true,
+      hasFired: true,
+      lastFiredAt: dueAt + 100,
+    })
+  }
+})
+
+it.effect('A failed or refused platform cancellation keeps both wake slots pending so cancellation can be retried (spec/nativeElizaTasks/index.md, "Refresh and processing have separate pending slots")', effect () => {
+  const { port } = makeFakeTasksPort()
+  const { port: refusingPort } = makeFakeTasksPort({ cancelled: false })
+  const { port: throwingPort } = makeFakeTasksPort({ cancelThrows: true })
+
+  provide elizaTasksMachine() {
+    const scheduled = try scheduleTaskWake({ earliestBeginSec: 15, alsoProcessing: true }, port)
+    const refusedCancel = cancelTaskWakes(refusingPort) catch (error) => error instanceof TaskScheduleRefused ? "refused" : "other"
+    const afterRefused = try currentTaskSchedule()
+    const throwingCancel = cancelTaskWakes(throwingPort) catch (error) => error instanceof TaskScheduleRefused ? "other" : "native-failed"
+    const afterThrow = try currentTaskSchedule()
+    const retried = try cancelTaskWakes(port)
+
+    try equal({
+      refusedCancel,
+      refreshKeptAfterRefused: afterRefused.refreshAt === scheduled.schedule.refreshAt,
+      processingKeptAfterRefused: afterRefused.processingAt === scheduled.schedule.processingAt,
+      throwingCancel,
+      refreshKeptAfterThrow: afterThrow.refreshAt === scheduled.schedule.refreshAt,
+      processingKeptAfterThrow: afterThrow.processingAt === scheduled.schedule.processingAt,
+      retriedCancelled: retried.cancelled,
+      afterRetryRefresh: retried.schedule.refreshAt,
+      afterRetryProcessing: retried.schedule.processingAt,
+    }, {
+      refusedCancel: "refused",
+      refreshKeptAfterRefused: true,
+      processingKeptAfterRefused: true,
+      throwingCancel: "native-failed",
+      refreshKeptAfterThrow: true,
+      processingKeptAfterThrow: true,
+      retriedCancelled: true,
+      afterRetryRefresh: 0,
+      afterRetryProcessing: 0,
+    })
+  }
+})

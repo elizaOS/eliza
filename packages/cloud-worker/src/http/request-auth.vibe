@@ -1,12 +1,12 @@
 // spec/cloud/identity/sessions.md, "Story: Admit a request only for a live credential of an active account"; spec/cloud/shared/rateLimit.md, "Story: Refuse excess requests with a usable retry time"
-// spec/cloud/identity/sessions.md, "Logout ends only the presented family, and a second logout changes nothing"; spec/cloud/identity/sessions.md, "A mail or calendar route admits a session or a device lease, and refuses the device key"
-import { admitPrincipal, admitRequest, decodeState, elapse, offeredGeneration, sessionRefusal, accessEnd, type RequestAccountStatus, type RequestAdmission, type RouteClass } from "../../gen/cloud__identity__sessions.effect.vibe"
+// spec/cloud/identity/sessions.md, "Logout ends only the presented family, and a second logout changes nothing"; spec/cloud/identity/sessions.md, "A mail or calendar route admits a session or a device lease, and refuses the device key"; spec/cloud/identity/sessions.md, "Asking whose a credential is admits it only while live, under its own kind's route class"
+import { admitPrincipal, admitRequest, decodeState, elapse, introspectionClass, offeredGeneration, sessionRefusal, accessEnd, type RequestAccountStatus, type RequestAdmission, type RequestCredentialKind, type RouteClass } from "../../gen/cloud__identity__sessions.effect.vibe"
 import { bearerToken, leaseAccessPattern, useOfferedPair } from "../identity/sessions.vibe"
 import { inspectKey } from "../native-clients/grants.vibe"
 import { refused, Refused } from "./refusal.vibe"
 import { admit, minute } from "../shared/rate-limit.vibe"
 import { tokenDigest } from "../shared/sealing.vibe"
-import { Store, type StoreFailure, toInt, toText, type Row } from "../store/connection.vibe"
+import { Store, type StoreFailure, toInt, toText, type Row, type Tx } from "../store/connection.vibe"
 
 export type { RouteClass }
 export type RouteAuth = RouteClass | "SessionFamily"
@@ -49,6 +49,13 @@ export const deviceKeyPerMinute = 120
 
 export { bearerToken }
 
+export type Introspection = { readonly account: string; readonly organization: string } & (
+  | { readonly kind: "session"; readonly clientId: null; readonly grant: null }
+  | { readonly kind: "deviceKey" | "lease"; readonly clientId: string; readonly grant: string }
+)
+
+const requestKind = { deviceKey: "RequestDevice", session: "RequestSession", lease: "RequestLease" } as const satisfies Record<Signed["kind"], RequestCredentialKind>
+
 effect function verdict(decided: RequestAdmission): void!Refused {
   if (decided.tag === "RequestRefused") throw new Refused({ refusal: decided.refusal })
 }
@@ -57,13 +64,11 @@ function status(row: Row | undefined): RequestAccountStatus {
   return row?.status === "active" ? "RequestAccountActive" : "RequestAccountInactive"
 }
 
-effect function deviceKeyCaller(digest: string, routeClass: RouteClass, countRequest: boolean): Caller!(Refused | StoreFailure)!Store {
-  if (countRequest) try admit({ subject: digest, scope: "device-key", limit: deviceKeyPerMinute, widthMs: minute })
-  const store = try Store
-  const row = (try store.transaction((tx) => tx.query(
+effect function deviceKeyCallerIn(tx: Tx, digest: string, routeClass: RouteClass): Signed!(Refused | StoreFailure) {
+  const row = (try tx.query(
     "SELECT g.key, g.state, g.phase, g.key_expires_at, g.device_epoch AS grant_epoch, g.user_id, g.credential_id, a.organization_id, a.status, a.device_epoch AS account_epoch FROM device_grants g JOIN accounts a ON a.key = g.user_id WHERE g.secret_digest = $1",
     [digest]
-  )))[0]
+  ))[0]
   if (row === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
   const at = try Clock.currentTimeMillis
   const key = inspectKey(row, at) catch effect () => { throw refused("ServiceUnavailable") }
@@ -81,12 +86,17 @@ effect function deviceKeyCaller(digest: string, routeClass: RouteClass, countReq
   }
 }
 
-effect function sessionCaller(digest: string, routeClass: RouteClass, now: number): Caller!(Refused | StoreFailure)!Store {
+effect function deviceKeyCaller(digest: string, routeClass: RouteClass, countRequest: boolean): Signed!(Refused | StoreFailure)!Store {
+  if (countRequest) try admit({ subject: digest, scope: "device-key", limit: deviceKeyPerMinute, widthMs: minute })
   const store = try Store
-  const row = (try store.transaction((tx) => tx.query(
+  return try store.transaction((tx) => deviceKeyCallerIn(tx, digest, routeClass))
+}
+
+effect function sessionCallerIn(tx: Tx, digest: string, routeClass: RouteClass, now: number): Signed!(Refused | StoreFailure) {
+  const row = (try tx.query(
     "SELECT s.key, s.user_id, s.live, (s.state->>'epoch')::bigint AS epoch, s.access_expires_at, s.refresh_expires_at, s.auth_at, s.step_up_at, s.mfa_at, a.organization_id, a.status, a.sessions_revoked_before FROM sessions s JOIN accounts a ON a.key = s.user_id WHERE s.access_digest = $1",
     [digest]
-  )))[0]
+  ))[0]
   try verdict(admitRequest({
     kind: "RequestSession",
     found: row !== undefined && now < toInt(row.refresh_expires_at),
@@ -112,42 +122,49 @@ effect function sessionCaller(digest: string, routeClass: RouteClass, now: numbe
   }
 }
 
-effect function leaseCaller(digest: string, routeClass: RouteClass, countRequest: boolean): Caller!(Refused | StoreFailure)!Store {
+effect function sessionCaller(digest: string, routeClass: RouteClass, now: number): Signed!(Refused | StoreFailure)!Store {
+  const store = try Store
+  return try store.transaction((tx) => sessionCallerIn(tx, digest, routeClass, now))
+}
+
+effect function leaseCallerIn(tx: Tx, digest: string, routeClass: RouteClass): Signed!(Refused | StoreFailure) {
+  const userId = toText((try tx.query(
+    "SELECT a.key FROM accounts a JOIN sessions s ON s.user_id = a.key WHERE s.kind = 'device_lease' AND (s.access_digest = $1 OR s.offered_access_digest = $1) FOR UPDATE OF a",
+    [digest]
+  ))[0]?.key)
+  if (userId === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
+  const row = (try tx.query(
+    "SELECT s.key, s.state, s.access_digest = $1 AS current, s.grant_key, a.organization_id, a.status, a.sessions_revoked_before, a.device_epoch AS account_epoch, g.phase AS grant_phase, g.device_epoch AS grant_epoch FROM sessions s JOIN accounts a ON a.key = s.user_id LEFT JOIN device_grants g ON g.key = s.grant_key WHERE s.kind = 'device_lease' AND s.user_id = $2 AND (s.access_digest = $1 OR s.offered_access_digest = $1) FOR UPDATE OF s",
+    [digest, userId]
+  ))[0]
+  if (row === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
+  const now = try Clock.currentTimeMillis
+  const stored = decodeState(row.state) catch effect () => { throw refused("ServiceUnavailable") }
+  const family = now > stored.now ? elapse(stored, now - stored.now) : stored
+  const epoch = toInt(row.sessions_revoked_before)
+  const presented = row.current === true ? family.generation : offeredGeneration(family)
+  const reason = sessionRefusal(presented, family, epoch)
+  if (reason !== "NoReason") throw refused("AuthenticationRequired", reason)
+  if ((row.grant_phase !== "active" && row.grant_phase !== "expired") || toInt(row.grant_epoch) !== toInt(row.account_epoch)) throw refused("AuthenticationRequired", "CredentialRevoked")
+  try verdict(admitPrincipal({ accountStatus: status(row), credential: { tag: "LeasePrincipal" } }, routeClass, now))
+  const sessionKey = toText(row.key) ?? ""
+  if (presented !== family.generation) {
+    useOfferedPair(tx, sessionKey, family.generation, epoch, "OfferedAccess", now) catch effect () => { throw refused("ServiceUnavailable") }
+  }
+  return {
+    kind: "lease",
+    userId,
+    organizationId: toText(row.organization_id) ?? "",
+    sessionKey,
+    grantKey: toText(row.grant_key) ?? "",
+    accessExpiresAt: accessEnd(family, presented)
+  }
+}
+
+effect function leaseCaller(digest: string, routeClass: RouteClass, countRequest: boolean): Signed!(Refused | StoreFailure)!Store {
   if (countRequest) try admit({ subject: digest, scope: "device-key", limit: deviceKeyPerMinute, widthMs: minute })
   const store = try Store
-  return try store.transaction(effect (tx) => {
-    const userId = toText((try tx.query(
-      "SELECT a.key FROM accounts a JOIN sessions s ON s.user_id = a.key WHERE s.kind = 'device_lease' AND (s.access_digest = $1 OR s.offered_access_digest = $1) FOR UPDATE OF a",
-      [digest]
-    ))[0]?.key)
-    if (userId === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
-    const row = (try tx.query(
-      "SELECT s.key, s.state, s.access_digest = $1 AS current, s.grant_key, a.organization_id, a.status, a.sessions_revoked_before, a.device_epoch AS account_epoch, g.phase AS grant_phase, g.device_epoch AS grant_epoch FROM sessions s JOIN accounts a ON a.key = s.user_id LEFT JOIN device_grants g ON g.key = s.grant_key WHERE s.kind = 'device_lease' AND s.user_id = $2 AND (s.access_digest = $1 OR s.offered_access_digest = $1) FOR UPDATE OF s",
-      [digest, userId]
-    ))[0]
-    if (row === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
-    const now = try Clock.currentTimeMillis
-    const stored = decodeState(row.state) catch effect () => { throw refused("ServiceUnavailable") }
-    const family = now > stored.now ? elapse(stored, now - stored.now) : stored
-    const epoch = toInt(row.sessions_revoked_before)
-    const presented = row.current === true ? family.generation : offeredGeneration(family)
-    const reason = sessionRefusal(presented, family, epoch)
-    if (reason !== "NoReason") throw refused("AuthenticationRequired", reason)
-    if ((row.grant_phase !== "active" && row.grant_phase !== "expired") || toInt(row.grant_epoch) !== toInt(row.account_epoch)) throw refused("AuthenticationRequired", "CredentialRevoked")
-    try verdict(admitPrincipal({ accountStatus: status(row), credential: { tag: "LeasePrincipal" } }, routeClass, now))
-    const sessionKey = toText(row.key) ?? ""
-    if (presented !== family.generation) {
-      useOfferedPair(tx, sessionKey, family.generation, epoch, "OfferedAccess", now) catch effect () => { throw refused("ServiceUnavailable") }
-    }
-    return {
-      kind: "lease",
-      userId,
-      organizationId: toText(row.organization_id) ?? "",
-      sessionKey,
-      grantKey: toText(row.grant_key) ?? "",
-      accessExpiresAt: accessEnd(family, presented)
-    }
-  })
+  return try store.transaction((tx) => leaseCallerIn(tx, digest, routeClass))
 }
 
 export interface InferenceCredential {
@@ -170,6 +187,21 @@ export effect function authenticateCredential(credential: InferenceCredential, r
   }
 }
 
+effect function authenticateCredentialIn(tx: Tx, credential: InferenceCredential, routeClass: RouteClass) {
+  switch (credential.kind) {
+    case "deviceKey": return try deviceKeyCallerIn(tx, credential.digest, routeClass)
+    case "lease": return try leaseCallerIn(tx, credential.digest, routeClass)
+    case "session": return try sessionCallerIn(tx, credential.digest, routeClass, try Clock.currentTimeMillis)
+  }
+}
+
+export effect function authenticateIn(tx: Tx, authorization: string | undefined, routeClass: RouteAuth): Caller!(Refused | StoreFailure) {
+  if (routeClass === "SessionFamily" || routeClass === "Public" || routeClass === "ProviderSignature") return { kind: "anonymous" }
+  const credential = inferenceCredential(authorization)
+  if (credential === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
+  return try authenticateCredentialIn(tx, credential, routeClass)
+}
+
 effect function readCaller(authorization: string | undefined, routeClass: RouteClass, countRequest: boolean): Caller!(Refused | StoreFailure)!Store {
   if (routeClass === "Public" || routeClass === "ProviderSignature") return { kind: "anonymous" }
   const credential = inferenceCredential(authorization)
@@ -190,11 +222,33 @@ function credentialKey(caller: Signed): string {
   }
 }
 
-export effect function recheckAccess(authorization: string | undefined, caller: Signed, routeClass: RouteClass): void!(Refused | StoreFailure)!Store {
-  const current = try readCaller(authorization, routeClass, false)
-  if (current.kind === "anonymous" || current.userId !== caller.userId || current.organizationId !== caller.organizationId || credentialKey(current) !== credentialKey(caller)) {
+export effect function recheckAccessIn(tx: Tx, authorization: string | undefined, caller: Signed, routeClass: RouteClass): void!(Refused | StoreFailure) {
+  const credential = inferenceCredential(authorization)
+  if (credential === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
+  const current = try authenticateCredentialIn(tx, credential, routeClass)
+  if (current.userId !== caller.userId || current.organizationId !== caller.organizationId || credentialKey(current) !== credentialKey(caller)) {
     throw refused("AuthenticationRequired", "CredentialUnknown")
   }
+}
+
+export effect function recheckAccess(authorization: string | undefined, caller: Signed, routeClass: RouteClass): void!(Refused | StoreFailure)!Store {
+  const store = try Store
+  try store.transaction((tx) => recheckAccessIn(tx, authorization, caller, routeClass))
+}
+
+export effect function introspect<E, R>(authorization: string | undefined, admitLookup: void!E!R): Introspection!(E | Refused | StoreFailure)!(R | Store) {
+  const credential = inferenceCredential(authorization)
+  if (credential === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
+  try admitLookup
+  const caller = try authenticateCredential(credential, introspectionClass(requestKind[credential.kind]), false)
+  const reported = { account: caller.userId, organization: caller.organizationId }
+  if (caller.kind === "session") return { ...reported, kind: caller.kind, clientId: null, grant: null }
+  const store = try Store
+  const clientId = toText((try store.transaction((tx) => tx.query(
+    "SELECT client_id FROM device_grants WHERE key = $1 AND user_id = $2", [caller.grantKey, caller.userId]
+  )))[0]?.client_id)
+  if (clientId === undefined) throw refused("AuthenticationRequired", "CredentialRevoked")
+  return { ...reported, kind: caller.kind, clientId, grant: caller.grantKey }
 }
 
 export function signed(caller: Caller): Signed | undefined {

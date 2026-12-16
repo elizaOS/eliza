@@ -28,6 +28,11 @@ pure def lawCachedFixNeedsAgeAllowance(grant: LocationGrant, fix: LocationFix, n
 
 ### A watch reports under the identifier it acquired until that watch is cleared
 
+Opening and leaving a view never wait for a location provider. A watch
+acquires its identifier when registration succeeds. A cached answer may
+arrive before the first live fix. Clearing the watch retires it immediately
+while Android removes the listener in the background.
+
 ```quint
 type LocationWatch = { watchId: str, watching: bool }
 pure val initial: LocationWatch = { watchId: "", watching: false }
@@ -48,4 +53,13 @@ pure val fixValues = Set(
   { latitudeMillionths: 90000001, longitudeMillionths: 0, accuracyMm: 12000, measuredAtMs: 2000, fromCache: false })
 pure val nowMsValues = Set(0, 1000, 2000)
 pure val maxAgeMsValues = Set(-1, 0, 999, 1000)
+```
+
+### An active watch keeps its identity until cleared
+
+While a watch is active, no transition can replace its watch identifier in place; clearing stops publishing while preserving the retired identifier until a new watch is registered.
+
+```quint
+pure def stepActiveWatchKeepsIdentity(before: LocationWatch, after: LocationWatch): bool =
+  before.watching implies after.watchId == before.watchId
 ```

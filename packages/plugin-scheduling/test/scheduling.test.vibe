@@ -1,0 +1,173 @@
+// spec/scheduling/index.md, "Story: Automatically run an eligible task without consuming its anchor during a manual run"; spec/scheduling/index.md, "An automatic claim must match both revisions and the waiting occurrence"; spec/scheduling/index.md, "A claimed anchor advances its revision without changing task or occurrence"; spec/scheduling/index.md, "Every trigger kind evaluates due state and next fire time deterministically"; spec/scheduling/index.md, "The scheduling spine enforces exclusive ticks, CAS anchor claims, and typed port registries"
+import { assert, it } from "@effect/vitest"
+import { initial as initialTask } from "../gen/agent__schedule__scheduledTasks.effect.vibe"
+import {
+  claimScheduledTask,
+  evaluateTrigger,
+  makeDatabaseScheduleAnchors,
+  makeDatabaseScheduleAnchorsLayer,
+  makeMemoryScheduleAnchorsLayer,
+  schedulingPlugin,
+  SchedulingService,
+  type ScheduleAnchorCacheAdapter,
+} from "../src/index.vibe"
+
+it.effect(`Evaluate all seven trigger kinds deterministically (spec/scheduling/index.md, "Every trigger kind evaluates due state and next fire time deterministically")`, effect () => {
+  const now = Date.UTC(2026, 5, 1, 12, 0, 0)
+  const cron = evaluateTrigger({ kind: "cron", expression: "0 12 * * *", timeZone: "UTC", scheduledAt: now }, now)
+  const intervalDue = evaluateTrigger({ kind: "interval", intervalMs: 60_000, lastFiredAt: now - 60_000 }, now)
+  const intervalWait = evaluateTrigger({ kind: "interval", intervalMs: 60_000, lastFiredAt: now - 10_000 }, now)
+  const onceDue = evaluateTrigger({ kind: "once", atMs: now - 1, lastFiredAt: 0 }, now)
+  const onceAlreadyFired = evaluateTrigger({ kind: "once", atMs: now - 1, lastFiredAt: now - 1 }, now)
+  const eventOn = evaluateTrigger({ kind: "event", eventName: "sync", matched: true }, now)
+  const afterTask = evaluateTrigger({ kind: "after_task", dependsOnTaskId: "t1", dependencyCompleted: true }, now)
+  const relative = evaluateTrigger({ kind: "relative_to_anchor", anchorName: "wake", anchorTimeMs: now - 1000, offsetMs: 500 }, now)
+  const insideWindow = evaluateTrigger({ kind: "during_window", windowStartMs: now - 1000, windowEndMs: now + 1000 }, now)
+  const outsideWindow = evaluateTrigger({ kind: "during_window", windowStartMs: now + 1000, windowEndMs: now + 2000 }, now)
+
+  try Effect.try(() => {
+    assert.isTrue(cron.due)
+    assert.isNotNull(cron.nextFireAtMs)
+    assert.isTrue(intervalDue.due)
+    assert.isFalse(intervalWait.due)
+    assert.strictEqual(intervalWait.nextFireAtMs, now + 50_000)
+    assert.isTrue(onceDue.due)
+    assert.isFalse(onceAlreadyFired.due)
+    assert.isTrue(eventOn.due)
+    assert.isTrue(afterTask.due)
+    assert.isTrue(relative.due)
+    assert.isTrue(insideWindow.due)
+    assert.isFalse(outsideWindow.due)
+  })
+})
+
+it.effect(`Enforce CAS anchor admission while manual runs never consume anchors (spec/scheduling/index.md, "Story: Automatically run an eligible task without consuming its anchor during a manual run")`, effect () => {
+  try TestClock.adjust("1 second")
+  provide makeMemoryScheduleAnchorsLayer({
+    dossier: { anchorTask: "dossier", anchorRevision: 1, anchorOccurrence: 1, eligible: true, consumed: false },
+  }) {
+    const manual = try claimScheduledTask({
+      task: initialTask,
+      taskId: "dossier",
+      taskRevision: initialTask.revision,
+      anchorRevision: 1,
+      manual: true,
+    })
+    const autoWin = try claimScheduledTask({
+      task: initialTask,
+      taskId: "dossier",
+      taskRevision: initialTask.revision,
+      anchorRevision: 1,
+      manual: false,
+    })
+    const autoLose = try claimScheduledTask({
+      task: initialTask,
+      taskId: "dossier",
+      taskRevision: initialTask.revision,
+      anchorRevision: 1,
+      manual: false,
+    })
+    try Effect.try(() => {
+      assert.strictEqual(manual, "RunManually")
+      assert.strictEqual(autoWin, "ClaimAnchor")
+      assert.strictEqual(autoLose, "ClaimRaced")
+    })
+  }
+})
+
+it.effect(`Coordinate registries and exclusive reminder tick hooks via SchedulingService (spec/scheduling/index.md, "The scheduling spine enforces exclusive ticks, CAS anchor claims, and typed port registries")`, effect () => {
+  const service = new SchedulingService()
+  const hookEpochs: number[] = []
+  let nestedTickResult: unknown = "unset"
+
+  service.registerGate({ id: "allow", evaluate: () => true })
+  service.registerCompletionCheck({ id: "done-check", isCompleted: ({ taskId }) => taskId === "already-done" })
+  service.registerEscalationLadder({ id: "urgent", delaysMs: [60_000, 300_000], maxSteps: 2 })
+  service.registerAnchorProvider({ id: "morning", resolveAnchorTimeMs: () => 10_000 })
+  service.registerConsolidationPolicy({ id: "dedup", consolidate: (ids) => [...new Set(ids)] })
+  service.registerTickHook({
+    id: "reminders",
+    onTick: async ({ epoch }) => {
+      hookEpochs.push(epoch)
+      nestedTickResult = await service.runTick(20_000)
+    },
+  })
+
+  try tryPromise(async () => {
+    assert.isTrue(await service.evaluateGates("dossier", 15_000))
+    assert.isTrue(await service.isTaskAlreadyCompleted("already-done", 15_000))
+    assert.strictEqual(service.resolveEscalationDelayMs("urgent", 0), 60_000)
+    assert.strictEqual(service.resolveEscalationDelayMs("urgent", 2), null)
+    assert.strictEqual(await service.resolveAnchorTimeMs("morning", "dossier", 15_000), 10_000)
+    assert.deepStrictEqual(service.consolidateTaskIds("dedup", ["a", "a", "b"]), ["a", "b"])
+
+    const summary = await service.runTick(15_000)
+    assert.deepStrictEqual(summary, { epoch: 1, hooksExecuted: 1 })
+    assert.isNull(nestedTickResult)
+    assert.deepStrictEqual(hookEpochs, [1])
+    assert.strictEqual(schedulingPlugin.name, "@elizaos/plugin-scheduling")
+  })
+})
+
+it.effect(`Persist, compare-and-swap, and validate anchors via makeDatabaseScheduleAnchors (spec/scheduling/index.md, "A claimed anchor advances its revision without changing task or occurrence")`, effect () => {
+  try TestClock.adjust("1 second")
+  const cache = new Map<string, unknown>()
+  const adapter: ScheduleAnchorCacheAdapter = {
+    async getCaches<T>(keys: string[]) {
+      const out = new Map<string, T>()
+      for (const k of keys) {
+        if (cache.has(k)) out.set(k, cache.get(k) as T)
+      }
+      return out
+    },
+    async setCaches<T>(entries: Array<{ key: string; value: T }>) {
+      for (const e of entries) cache.set(e.key, e.value)
+      return true
+    },
+    async compareAndSetCache<T>(key: string, expected: unknown, replacement: T) {
+      if (JSON.stringify(cache.get(key)) !== JSON.stringify(expected)) return false
+      cache.set(key, replacement)
+      return true
+    },
+  }
+
+  const store = makeDatabaseScheduleAnchors(adapter, "sched:test:")
+  try store.write("dossier", {
+    anchorTask: "dossier",
+    anchorRevision: 1,
+    anchorOccurrence: 1,
+    eligible: true,
+    consumed: false,
+  })
+
+  provide makeDatabaseScheduleAnchorsLayer(adapter, "sched:test:") {
+    const firstClaim = try claimScheduledTask({
+      task: initialTask,
+      taskId: "dossier",
+      taskRevision: initialTask.revision,
+      anchorRevision: 1,
+      manual: false,
+    })
+    const secondClaim = try claimScheduledTask({
+      task: initialTask,
+      taskId: "dossier",
+      taskRevision: initialTask.revision,
+      anchorRevision: 1,
+      manual: false,
+    })
+    const persisted = try store.read("dossier")
+    try Effect.try(() => {
+      assert.strictEqual(firstClaim, "ClaimAnchor")
+      assert.strictEqual(secondClaim, "ClaimRaced")
+      assert.strictEqual(persisted?.consumed, true)
+      assert.strictEqual(persisted?.anchorRevision, 2)
+    })
+  }
+
+  cache.set("sched:test:dossier", { malformed: 42 })
+  const malformedErr = try Effect.flip(store.read("dossier"))
+  try Effect.try(() => {
+    assert.strictEqual(malformedErr._tag, "AnchorStoreUnavailable")
+    assert.include(malformedErr.reason, "malformed")
+  })
+})

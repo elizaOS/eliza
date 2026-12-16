@@ -35,6 +35,7 @@ function poolProvider(name: string, config: Extract<ProviderConfig, { kind: "ssh
       writeState("assign", want.worktree.key, { box: best.name } satisfies Assignment);
       return best;
     },
+    async existing(want) { return { kind: "box", box: await this.acquire(want) }; },
     async recover(_want, failed) {
       await sshControl(failed.ssh, "exit");
       return failed;
@@ -50,7 +51,7 @@ function poolProvider(name: string, config: Extract<ProviderConfig, { kind: "ssh
     },
     stop: () => Promise.reject(new Error("ssh boxes are always on; stop them with your hosting provider")),
     destroy: () => Promise.reject(new Error("ssh boxes are not created by vibestack; remove them from ~/.config/vibestack/remote.json")),
-    saveTemplate: () => Promise.resolve(null),
+    images: null,
   };
 }
 

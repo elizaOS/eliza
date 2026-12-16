@@ -1,12 +1,14 @@
+// spec/core/security.md, "A secret never appears in a log line"
 // spec/core/ambientManagers.md, "Story: Share injected managers across bundled core copies"; spec/core/ambientManagers.md, "A symbol slot is the single source of manager identity"; spec/core/trajectories.md, "The latest copied metadata record determines exclusion"
-import { errorText } from "./utils/errors.vibe"
+import { formatError } from "./utils/errors.vibe"
 import { getAmbientSingleton } from "./ambient-context.vibe"
 import { asLegacy, type Foreign, foreign, foreignSync, failingAs, promised, runDetached, thrown, thrownValue } from "./edge.vibe"
 import { ElizaError } from "./errors.vibe"
+import { serviceContractKey, serviceOf, servicesOf } from "./kinds/service.vibe"
 import type { ContextEvent, ContextObject } from "./runtime/context-object.vibe"
 import { stringifyForDiagnostics } from "./runtime/json-output.vibe"
-import { sha256Hex, type TrajectoryProviderAttribution } from "./runtime/trajectory-provider-attribution.vibe"
-import { composeToolDiagnosticRedactor, projectToolDiagnosticValue } from "./security/tool-diagnostics.vibe"
+import { omitUnvalidatedProviderSpans, sha256Hex, type TrajectoryProviderAttribution } from "./runtime/trajectory-provider-attribution.vibe"
+import { composeToolDiagnosticRedactor, projectProtectedModelCallValueOrThrow, projectToolDiagnosticValue } from "./security/tool-diagnostics.vibe"
 import { trackPostDeliveryTask } from "./services/post-delivery-task-tracker.vibe"
 import { sanitizeTrajectoryJsonObject } from "./services/trajectory-json.vibe"
 import type { TrajectorySkillInvocationRecord } from "./services/trajectory-types.vibe"
@@ -876,21 +878,26 @@ function scoreTrajectoryLogger(candidate: TrajectoryLoggerLike): number {
   return score
 }
 
+const trajectoryServiceKey = serviceContractKey(
+  "trajectories",
+  (found): found is TrajectoryLoggerLike => typeof found === "object" && found !== null,
+)
+
 export function resolveTrajectoryLogger(
   runtime: IAgentRuntime,
 ): TrajectoryLoggerLike | null {
   let best: TrajectoryLoggerLike | null = null
   let bestScore = 0
-  const consider = (candidate: unknown): void => {
-    if (!candidate || typeof candidate !== "object") return
+  const consider = (candidate: TrajectoryLoggerLike | null): void => {
+    if (!candidate) return
     const score = scoreTrajectoryLogger(candidate)
     if (score > bestScore) {
       best = candidate
       bestScore = score
     }
   }
-  consider(runtime.getService("trajectories"))
-  for (const candidate of runtime.getServicesByType("trajectories")) {
+  consider(serviceOf(runtime, trajectoryServiceKey))
+  for (const candidate of servicesOf(runtime, trajectoryServiceKey)) {
     consider(candidate)
   }
   return best
@@ -1065,6 +1072,22 @@ effect function annotateActiveTrajectoryStep(
 
 export const annotateActiveTrajectoryStepPromise = promised(annotateActiveTrajectoryStep)
 
+export function protectedTrajectoryCall(runtime: IAgentRuntime, call: TrajectoryRuntimeLlmCallParams): TrajectoryRuntimeLlmCallParams {
+  const redacted = new Map<string, string>()
+  const protect = composeToolDiagnosticRedactor(runtime)
+  const projected = projectProtectedModelCallValueOrThrow(call, (text) => {
+    const known = redacted.get(text)
+    if (known !== undefined) return known
+    const value = protect(text)
+    redacted.set(text, value)
+    return value
+  }) as TrajectoryRuntimeLlmCallParams
+  if (projected.providerAttributions?.length && (projected.messages !== call.messages || projected.prompt !== call.prompt)) {
+    return { ...projected, providerAttributions: omitUnvalidatedProviderSpans(projected.providerAttributions) }
+  }
+  return projected
+}
+
 effect function logActiveTrajectoryLlmCall(
   runtime: IAgentRuntime | null | undefined,
   details: TrajectoryLlmCallDetails,
@@ -1093,7 +1116,7 @@ effect function logActiveTrajectoryLlmCall(
 
   const context = getTrajectoryContext()
   try foreignSync(() =>
-    trajectoryLogger.logLlmCall!({
+    trajectoryLogger.logLlmCall!(protectedTrajectoryCall(runtime, {
       stepId,
       ...details,
       runId: details.runId ?? context?.runId,
@@ -1101,7 +1124,7 @@ effect function logActiveTrajectoryLlmCall(
       messageId: details.messageId ?? context?.messageId,
       executionTraceId: details.executionTraceId ?? context?.traceId,
       purpose: context?.purpose ?? details.purpose,
-    })
+    }))
   )
 
   markProviderRecordedCall()
@@ -1129,7 +1152,7 @@ export effect function recordLlmCall<T>(
   const result = runInsideRecordedLlmCall(fn) catch effect (failure) => {
     const logFailedCall = effect {
       const failedCall: TrajectoryLlmCallDetails = try foreignSync(() => {
-        const message = errorText(failure.cause)
+        const message = formatError(failure.cause)
         return {
           ...details,
           response: details.response

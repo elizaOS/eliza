@@ -1,6 +1,5 @@
 {
-  "private": true,
-  "version": "4.0.0-alpha.0",
+  "version": "3.0.0",
   "type": "module",
   "license": "MIT",
   "scripts": {
@@ -18,7 +17,7 @@
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vibelang": "0.0.13",
-    "vibelang-vite": "0.0.13",
+    "vibestack": "workspace:*",
     "vitest": "catalog:"
   },
   "exports": {
@@ -29,5 +28,6 @@
       "default": "./dist/src/index.js"
     }
   },
-  "name": "@elizaos/plugin-embeddings"
+  "name": "@elizaos/plugin-embeddings",
+  "description": "Text and batch embedding provider plugin with primary/fallback routing and dimension validation"
 }

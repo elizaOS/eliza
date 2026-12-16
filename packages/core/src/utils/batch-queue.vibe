@@ -208,7 +208,7 @@ export class BatchQueue<T> {
   constructor(options: BatchQueueOptions<T>) {
     this.state = {
       options,
-      batchSize: Math.max(1, options.batchSize),
+      batchSize: Number.isFinite(options.batchSize) ? Math.max(1, Math.floor(options.batchSize)) : 1,
       priorityQueue: new PriorityQueue<T>({
         getPriority: options.getPriority,
         maxSize: options.maxSize,
@@ -338,11 +338,12 @@ export class PriorityQueue<T> {
   }
 
   dequeueBatch(n: number): T[] {
-    if (n <= 0 || this.size === 0) {
+    const count = Number.isFinite(n) ? Math.floor(n) : 0
+    if (count <= 0 || this.size === 0) {
       return []
     }
     const result: T[] = []
-    let remaining = n
+    let remaining = count
     for (const bucket of [this.highItems, this.normalItems, this.lowItems]) {
       if (!(remaining > 0)) break
       const take = Math.min(remaining, bucket.length)

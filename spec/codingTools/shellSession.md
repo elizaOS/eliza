@@ -8,7 +8,7 @@ Models destructive shell command one-time confirmation challenges, background sh
 
 ### Destructive commands require a bound, unexpired, single-use confirmation challenge
 
-Issuing a challenge binds a command digest, canonical working directory, requester identity, the message that asked for the command, and expiration time. The challenge token goes to the owner through a user-facing channel and never into model-visible results. Executing the destructive command requires a matching unexpired challenge redeemed by a later owner message, never the message that issued it, and consumes it immediately so it cannot be replayed.
+The shell verifies that the requester is the owner before issuing a challenge. It binds the operation, command digest, canonical working directory, requester identity, room, the message that asked for the command, and expiration time. For background input the operation includes the session handle. The challenge token goes to the owner through a user-facing channel and never into model-visible results. A later owner message in the same room containing only `confirm` followed by the token allows the same operation with `confirm=true` within five minutes. The tool takes the token from the owner's reply. Supplying tool arguments alone cannot authorize the operation. Execution consumes the challenge immediately so it cannot be replayed.
 
 ```quint
 type BgStatus = BgNone | BgRunning | BgExited | BgKilled
@@ -145,7 +145,7 @@ pure def lawConfirmedCheckedStdinIsWritten(forbidden: bool): bool =
 
 ### Leased output artifacts allow bounded paging until lease expiration
 
-Spilling large foreground command output registers an immutable byte artifact with a lease expiration. The model bounds tracked artifact sizes to 1 to 10,000 bytes (the shell projects larger artifacts and offsets into that window and clamps page limits to the 20,000-character ceiling). Paging reads are allowed only while the lease is unexpired, the offset lies within the artifact size, and the page limit is within the 20,000-character ceiling.
+Spilling large foreground command output registers an immutable byte artifact with a lease expiration. The model bounds tracked artifact sizes to 1 to 10,000 bytes (the shell projects larger artifacts and offsets into that window and clamps page limits to the 20,000-character ceiling). Paging reads are allowed only in the originating runtime and conversation while the lease is unexpired, the offset lies within the artifact size, and the page limit is within the 20,000-character ceiling. Stopping the shell service releases the runtime's files. A spill failure reports that the command ran and its full output could not be saved.
 
 ```quint
 pure def canCreateArtifact(s: ShellSession, artifactSize: int): bool =
@@ -175,6 +175,51 @@ pure val artifactSizeValues = Set(0, 100, 500)
 pure val limitValues = Set(50, 1000)
 ```
 
+### SHELL runs commands and manages background jobs and history for an admin
+
+SHELL runs a command in the conversation's working directory (`run`, the one
+assumed when none is named), pages an output artifact, starts, polls, writes
+to, kills and lists background jobs, and views or clears the command history.
+A foreground command files its effect after a successful exit. Starting a
+job and writing its input file their effects once the shell accepts them.
+A kill files its effect with the terminal state reported by the shell. For
+a running job, the shell requests termination and records the job as
+killed only if the termination request succeeds. On POSIX the shell owns
+a process group for each job. Cancellation, timeout and output overflow
+stop the foreground group before reporting the result. Background kill
+and service shutdown target the job group too. A process that starts
+its own session can leave that group. On Windows these operations target
+the direct child. For a job that already ended, the shell reports its terminal
+state. Clearing the history files an effect after the clear. A foreground
+command that fails or times out files nothing, and a refused request files
+nothing. The shell session's steps are checked as functions, so the effects
+declare that they lack machine proofs.
+
+Background pages use offsets in the redacted stream. A cancelled foreground request cannot report success. A verification receipt identifies a direct test, build, lint or type check command. Quoted command names and shell chains that can mask an exit code do not count. A report of zero tests is distinct from passing a test suite.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as O from "../core/actionInput"
+type ArtifactStream = Stdout | Stderr
+type ShellToolInput =
+  | Run({ command: str, confirm: O::MaybeFlag, confirmation_challenge: O::MaybeText, cwd: O::MaybeText, timeout: O::MaybeInt })
+  | ReadOutputArtifact({ artifact_limit: O::MaybeInt, artifact_offset: O::MaybeInt, artifact_stream: ArtifactStream, handle: str })
+  | StartBackground({ command: str, confirm: O::MaybeFlag, confirmation_challenge: O::MaybeText, cwd: O::MaybeText })
+  | PollBackground({ handle: str, stderr_offset: O::MaybeInt, stdout_offset: O::MaybeInt })
+  | WriteBackground({ confirm: O::MaybeFlag, confirmation_challenge: O::MaybeText, handle: str, stdin: str })
+  | KillBackground({ handle: str })
+  | ListBackground
+  | ClearHistory
+  | ViewHistory({ limit: O::MaybeInt })
+pure val unmodeledShellStep: str = "the shell session's steps are checked as functions, not driven as a machine that returns a proof"
+pure val shellTool: Action = { name: "SHELL", contexts: Set(C::Code, C::Terminal, C::Automation), ownContexts: Set(), role: Z::Admin, via: Map(), machine: reflected, effects: [
+  { name: "shell.run", on: "Run", resource: "shell.command", binding: Unmodeled(unmodeledShellStep), commit: Durable },
+  { name: "shell.start_background", on: "StartBackground", resource: "shell.background", binding: Unmodeled(unmodeledShellStep), commit: ProviderAccepted },
+  { name: "shell.write_background", on: "WriteBackground", resource: "shell.background", binding: Unmodeled(unmodeledShellStep), commit: ProviderAccepted },
+  { name: "shell.kill_background", on: "KillBackground", resource: "shell.background", binding: Unmodeled(unmodeledShellStep), commit: Durable },
+  { name: "shell.clear_history", on: "ClearHistory", resource: "shell.history", binding: Unmodeled(unmodeledShellStep), commit: Durable } ] }
+```
+
 ### Shell session invariants and reachability
 
 For the single tracked background session slot, `bgActiveCount` stays within `[0, 16]` and equals `1` when running and `0` otherwise; output cursors never exceed produced bytes, challenges are consumed on use and never by the message that issued them, and each workflow is reachable.
@@ -197,6 +242,9 @@ pure def lawIssuingMessageCannotConfirm(s: ShellSession, digest: str, cwd: str, 
 pure def stepBgCursorMonotone(before: ShellSession, via: str, after: ShellSession): bool =
   via == "pollBackground" implies after.bgStdoutCursor >= before.bgStdoutCursor
 pure def sometimesDestructiveConfirmed(s: ShellSession): bool = s.destructiveRuns > 0
+pure val eval_witness_sometimesDestructiveConfirmed = (("issueChallenge", "d1", "/work", "owner", "m1"), ("consumeChallenge", "d1", "/work", "owner", "m2"))
 pure def sometimesBgPolledAndKilled(s: ShellSession): bool = s.bgStatus == BgKilled and s.bgStdoutCursor > 0
+pure val eval_witness_sometimesBgPolledAndKilled = ("startBackground", ("appendBgOutput", 10), ("pollBackground", 0), "killBackground")
 pure def sometimesArtifactPaged(s: ShellSession): bool = s.artifactReads > 0
+pure val eval_witness_sometimesArtifactPaged = (("createArtifact", 100), ("readArtifactPage", 0, 50))
 ```

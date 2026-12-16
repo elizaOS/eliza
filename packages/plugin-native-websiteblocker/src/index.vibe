@@ -1,7 +1,26 @@
 // spec/nativeWebsiteblocker/index.md, "Story: See which websites my device is actually blocking"
+import { nativeReply } from "@elizaos/os-bridges"
+import {
+  activeWebsiteWindow,
+  blockWebsite as specBlockWebsite,
+  matchesDomain as specMatchesDomain,
+  mayInstallWebsitePolicy,
+  type DomainRelation,
+  type WebsiteEngine,
+  type WebsiteMode,
+  type WebsiteWindow,
+} from "../gen/nativeWebsiteblocker.effect.vibe"
 import type { WebsiteBlockerPlugin } from "./native-contract.vibe"
 
 export type * from "./native-contract.vibe"
+export {
+  activeWebsiteWindow,
+  mayInstallWebsitePolicy,
+  type DomainRelation,
+  type WebsiteEngine,
+  type WebsiteMode,
+  type WebsiteWindow,
+} from "../gen/nativeWebsiteblocker.effect.vibe"
 
 module capacitor {
   import { registerPlugin } from "@capacitor/core"
@@ -13,32 +32,126 @@ import { native } from capacitor
 
 export const WebsiteBlocker = native
 
-import { nativeReply } from "@elizaos/os-bridges"
-import { mayInstallWebsitePolicy, type WebsiteEngine, type WebsiteWindow } from "../gen/nativeWebsiteblocker.effect.vibe"
+schema WebPermission {
+  readonly status: "granted" | "denied" | "not-determined" | "not-applicable"
+  readonly engine: "hosts-file" | "vpn-dns" | "network-extension" | "content-blocker"
+}
 
-const WebPermission = Schema.Struct({
-  status: Schema.Literals(["granted", "denied", "not-determined", "not-applicable"]),
-  engine: Schema.Literals(["hosts-file", "vpn-dns", "network-extension", "content-blocker"]),
-})
-const WebBlockResult = Schema.Union([
-  Schema.Struct({
-    success: Schema.Literal(true),
-    endsAt: Schema.NullOr(Schema.String),
-    request: Schema.Struct({ websites: Schema.Array(Schema.String), durationMinutes: Schema.NullOr(Schema.Number) }),
-  }),
-  Schema.Struct({ success: Schema.Literal(false), error: Schema.String }),
-])
+schema WebBlockRequest {
+  readonly websites: readonly string[]
+  readonly durationMinutes: number | null
+}
+
+schema WebBlockSuccess {
+  readonly success: true
+  readonly endsAt: string | null
+  readonly request: WebBlockRequest
+}
+
+schema WebBlockFailure {
+  readonly success: false
+  readonly error: string
+}
+
+const WebBlockResult = Schema.Union([WebBlockSuccess, WebBlockFailure])
+
+schema WebsiteStatusReply {
+  readonly status: "active" | "inactive" | "unavailable"
+  readonly available: boolean
+  readonly active: boolean
+  readonly hostsFilePath: string | null
+  readonly endsAt: string | null
+  readonly websites: readonly string[]
+  readonly requestedWebsites: readonly string[]
+  readonly blockedWebsites: readonly string[]
+  readonly allowedWebsites: readonly string[]
+  readonly matchMode: "exact" | "subdomain"
+  readonly canUnblockEarly: boolean
+  readonly requiresElevation: boolean
+  readonly engine: "hosts-file" | "vpn-dns" | "network-extension" | "content-blocker"
+  readonly platform: string
+  readonly supportsElevationPrompt: boolean
+  readonly elevationPromptMethod: "osascript" | "pkexec" | "powershell-runas" | "vpn-consent" | "system-settings" | null
+  readonly permissionStatus?: "granted" | "denied" | "not-determined" | "not-applicable"
+  readonly canRequest?: boolean
+  readonly canOpenSettings?: boolean
+  readonly settingsTarget?: "vpn" | "contentBlocker" | "systemSettings" | "runtime" | null
+  readonly canRequestPermission?: boolean
+  readonly canOpenSystemSettings?: boolean
+  readonly reason?: string
+}
+
+schema StopStatusSnapshot {
+  readonly active: boolean
+  readonly endsAt: string | null
+  readonly websites: readonly string[]
+  readonly canUnblockEarly: boolean
+  readonly requiresElevation: boolean
+}
+
+schema StopBlockSuccess {
+  readonly success: true
+  readonly removed: boolean
+  readonly status: StopStatusSnapshot
+}
+
+schema StopBlockFailure {
+  readonly success: false
+  readonly error: string
+  readonly status?: StopStatusSnapshot
+}
+
+const StopBlockResult = Schema.Union([StopBlockSuccess, StopBlockFailure])
+
 const Engines = {
   "hosts-file": "DesktopHosts",
   "vpn-dns": "AndroidVpn",
   "network-extension": "DesktopNetworkExtension",
   "content-blocker": "AppleContentBlocker",
-} satisfies Record<typeof WebPermission.Type["engine"], WebsiteEngine>
+} satisfies Record<WebPermission["engine"], WebsiteEngine>
 
 export error WebsiteBlockSelectionRefused
 
+function normalizeDomain(raw: string): string {
+  const trimmed = raw.trim().toLowerCase().replace(/^\.+|\.+$/g, "")
+  if (trimmed === "" || /[\s/:?#@[\]\\]/u.test(trimmed)) return ""
+  const parsed = URL.parse(`https://${trimmed}`)
+  if (parsed === null) return ""
+  const domain = parsed.hostname.replace(/^\.+|\.+$/g, "")
+  return domain === "" || domain.includes("..") ? "" : domain
+}
+
+export function classifyDomainRelation(candidateDomain: string, ruleDomain: string): DomainRelation {
+  const candidate = normalizeDomain(candidateDomain)
+  const rule = normalizeDomain(ruleDomain)
+  if (candidate === "" || rule === "") return "DomainUnrelated"
+  if (candidate === rule) return "SameDomain"
+  if (candidate.endsWith(`.${rule}`)) return "ProperSubdomain"
+  return "DomainUnrelated"
+}
+
+export function matchesDomain(candidateDomain: string, ruleDomain: string, mode: WebsiteMode = "ExactDomain"): boolean {
+  return specMatchesDomain(mode, classifyDomainRelation(candidateDomain, ruleDomain))
+}
+
+function websiteWindow(endsAt: string | null): WebsiteWindow {
+  if (endsAt === null) return { tag: "WebsiteNoExpiry" }
+  const parsed = Date.parse(endsAt)
+  const deadline = Number.isSafeInteger(parsed) ? parsed : 0
+  return { tag: "WebsiteExpiresAt", deadline }
+}
+
+export effect function getStatus(port: WebsiteBlockerPlugin = WebsiteBlocker) {
+  const status = try nativeReply("ElizaWebsiteBlocker", "getStatus", WebsiteStatusReply, () => port.getStatus())
+  const nowMs = try Clock.currentTimeMillis
+  const inForce = activeWebsiteWindow(websiteWindow(status.endsAt), nowMs)
+  const active = status.active && inForce
+  const normalizedStatus = status.status === "active" && !active ? "inactive" : status.status
+  return { ...status, active, status: normalizedStatus }
+}
+
 export effect function applyWebsiteBlock(options: { domains: readonly string[]; durationMinutes?: number }, port: WebsiteBlockerPlugin = WebsiteBlocker) {
-  const domains = [...new Set(options.domains.map((domain) => domain.trim().toLowerCase()))].filter((domain) => domain !== "")
+  const domains = [...new Set(options.domains.map(normalizeDomain))].filter((domain) => domain !== "")
   const permission = try nativeReply("ElizaWebsiteBlocker", "checkPermissions", WebPermission, () => port.checkPermissions())
   const nowMs = try Clock.currentTimeMillis
   const delta = (options.durationMinutes ?? 0) * 60000
@@ -52,4 +165,30 @@ export effect function applyWebsiteBlock(options: { domains: readonly string[]; 
   return try nativeReply("ElizaWebsiteBlocker", "startBlock", WebBlockResult, () => port.startBlock({
     websites: domains, durationMinutes: options.durationMinutes ?? null,
   }))
+}
+
+export effect function stopBlock(port: WebsiteBlockerPlugin = WebsiteBlocker) {
+  const status = try getStatus(port)
+  if (!status.available || (status.active && !status.canUnblockEarly)) {
+    throw new WebsiteBlockSelectionRefused()
+  }
+  return try nativeReply("ElizaWebsiteBlocker", "stopBlock", StopBlockResult, () => port.stopBlock())
+}
+
+export effect function blockWebsite(domain: string, port: WebsiteBlockerPlugin = WebsiteBlocker) {
+  const status = try getStatus(port)
+  const nowMs = try Clock.currentTimeMillis
+  const window = websiteWindow(status.endsAt)
+  const mode: WebsiteMode = status.matchMode === "subdomain" ? "IncludeSubdomains" : "ExactDomain"
+  const allowed = status.allowedWebsites.some((rule) => matchesDomain(domain, rule, mode))
+  let relationship: DomainRelation = "DomainUnrelated"
+  for (const rule of status.blockedWebsites) {
+    const next = classifyDomainRelation(domain, rule)
+    if (next === "SameDomain") {
+      relationship = "SameDomain"
+      break
+    }
+    if (next === "ProperSubdomain") relationship = "ProperSubdomain"
+  }
+  return specBlockWebsite(status.active, allowed, mode, relationship, window, nowMs)
 }

@@ -20,6 +20,7 @@ public final class UpdateJournal {
     final List<RecoveredCandidate> recovered;
     /** The release owner withdrew this applied candidate: it never restarts, and only a new download clears it. */
     final boolean withdrawn;
+    final String spentFinishNonce;
 
     record RecoveredCandidate(String source, String target, String digest) {
         RecoveredCandidate {
@@ -41,6 +42,14 @@ public final class UpdateJournal {
 
     UpdateJournal(Phase phase, String sourceBuild, String targetBuild, String packageSha256, String intentBoot,
             long targetTimestamp, List<RecoveredCandidate> recovered, boolean withdrawn) {
+        this(phase, sourceBuild, targetBuild, packageSha256, intentBoot, targetTimestamp, recovered, withdrawn, "");
+    }
+
+    UpdateJournal(Phase phase, String sourceBuild, String targetBuild, String packageSha256, String intentBoot,
+            long targetTimestamp, List<RecoveredCandidate> recovered, boolean withdrawn, String spentFinishNonce) {
+        if (spentFinishNonce == null || (!spentFinishNonce.isEmpty() && !spentFinishNonce.matches("[0-9a-f]{64}"))) {
+            throw new IllegalArgumentException("Invalid spent finish nonce");
+        }
         if (phase == null || sourceBuild == null || targetBuild == null
                 || packageSha256 == null || intentBoot == null || targetTimestamp < 0) {
             throw new IllegalArgumentException("Incomplete update journal");
@@ -68,6 +77,7 @@ public final class UpdateJournal {
         this.targetTimestamp = targetTimestamp;
         this.recovered = List.copyOf(recovered);
         this.withdrawn = withdrawn;
+        this.spentFinishNonce = spentFinishNonce;
     }
 
     public static UpdateJournal idle() {
@@ -75,7 +85,7 @@ public final class UpdateJournal {
     }
 
     private UpdateJournal move(Phase next) {
-        return new UpdateJournal(next, sourceBuild, targetBuild, packageSha256, intentBoot, targetTimestamp, recovered, withdrawn);
+        return new UpdateJournal(next, sourceBuild, targetBuild, packageSha256, intentBoot, targetTimestamp, recovered, withdrawn, spentFinishNonce);
     }
 
     boolean recoveredCandidate(String source, String target, String digest) {
@@ -143,12 +153,21 @@ public final class UpdateJournal {
         return move(Phase.REBOOT_INTENT);
     }
 
+    UpdateJournal ownerRebootIntent(String nonce) {
+        require(Phase.REBOOT_READY);
+        if (withdrawn || nonce.isEmpty() || nonce.equals(spentFinishNonce)) {
+            throw new IllegalStateException("This finish decision cannot authorize a restart");
+        }
+        return new UpdateJournal(Phase.REBOOT_INTENT, sourceBuild, targetBuild, packageSha256, intentBoot,
+                targetTimestamp, recovered, false, nonce);
+    }
+
     /** Record a verified owner withdrawal of the applied candidate in its own boot; repeating it changes nothing. */
     UpdateJournal ownerWithdrawal(String boot) {
         require(Phase.REBOOT_READY);
         requireBoot(boot);
         return withdrawn ? this : new UpdateJournal(phase, sourceBuild, targetBuild, packageSha256, intentBoot,
-                targetTimestamp, recovered, true);
+                targetTimestamp, recovered, true, spentFinishNonce);
     }
 
     UpdateJournal recoveryIntent(String boot) {
@@ -165,7 +184,7 @@ public final class UpdateJournal {
         var retained = new ArrayList<>(recovered);
         retained.add(new RecoveredCandidate(sourceBuild, targetBuild, packageSha256));
         return new UpdateJournal(Phase.SOURCE_RETAINED, sourceBuild, targetBuild, packageSha256,
-                intentBoot, targetTimestamp, retained, withdrawn);
+                intentBoot, targetTimestamp, retained, withdrawn, spentFinishNonce);
     }
 
     UpdateJournal retainLegacyWithdrawal(String installed, String boot) {
@@ -180,7 +199,7 @@ public final class UpdateJournal {
         if (installed == null || boot == null || boot.isEmpty()) return move(Phase.UNKNOWN);
         if (targetBuild.equals(installed)) {
             return phase == Phase.COMPLETE ? this : new UpdateJournal(Phase.COMPLETE, sourceBuild, targetBuild,
-                    packageSha256, intentBoot, targetTimestamp, List.of(), withdrawn);
+                    packageSha256, intentBoot, targetTimestamp, List.of(), withdrawn, spentFinishNonce);
         }
         if (!sourceBuild.equals(installed) || phase == Phase.COMPLETE) return move(Phase.UNKNOWN);
         boolean sameBoot = intentBoot.equals(boot);

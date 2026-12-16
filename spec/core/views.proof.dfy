@@ -20,7 +20,7 @@ lemma lawNewestCandidateHasPriority_ensures(candidates: seq<HandoffCandidate>, c
   var older := Std.Collections.Seq.FoldLeft(prepend, [], candidates);
   ProofLib.FoldLeftAppend(prepend, [], candidates, candidate);
   assert Std.Collections.Seq.FoldLeft(prepend, [], candidates + [candidate]) == [candidate] + older;
-  var start := typed0_core__views(HandoffResult.NoHandoff);
+  var start := HandoffResult.NoHandoff;
   assert ([candidate] + older)[1..] == older;
   assert Std.Collections.Seq.FoldLeft(scan, start, [candidate] + older) == Std.Collections.Seq.FoldLeft(scan, parseCandidate(candidate), older);
   assert scanCandidates(candidates) == Std.Collections.Seq.FoldLeft(scan, start, older);

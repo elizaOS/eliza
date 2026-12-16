@@ -22,18 +22,15 @@ public final class LiveVadGate {
  public enum Edge { NONE, SPEECH_START, SPEECH_END }
  private final int startWindows,endWindows;
  private boolean speaking;
- private int above, below, run;
+ private int above, below;
  public LiveVadGate(){this(START_WINDOWS,END_WINDOWS);}
  public LiveVadGate(int startWindows,int endWindows){
   if(startWindows<1||startWindows>PREROLL_WINDOWS||endWindows<1)throw new IllegalArgumentException("Invalid VAD windows");
   this.startWindows=startWindows;this.endWindows=endWindows;
  }
  public boolean speaking(){return speaking;}
- /** Consecutive windows at or above {@link #START} up to the last one, inside or outside a segment. */
- public int speechRun(){return run;}
  public Edge accept(float probability){
   if(!Float.isFinite(probability))probability=0f;
-  run=probability>=START?Math.min(run+1,Integer.MAX_VALUE-1):0;
   if(!speaking){
    above=probability>=START?above+1:0;
    if(above>=startWindows){speaking=true;above=0;below=0;return Edge.SPEECH_START;}
@@ -44,5 +41,5 @@ public final class LiveVadGate {
   return Edge.NONE;
  }
  /** End an open segment now (capture stopped while speaking). */
- public boolean close(){boolean was=speaking;speaking=false;above=0;below=0;run=0;return was;}
+ public boolean close(){boolean was=speaking;speaking=false;above=0;below=0;return was;}
 }

@@ -1,0 +1,123 @@
+// spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+
+function str(value: unknown): string | null {
+  if (typeof value === "string" && value.length > 0) return value
+  if (typeof value === "number" && Number.isFinite(value)) return String(value)
+  return null
+}
+
+function telegramChatIdFromChannelId(channelId: unknown): string | null {
+  const value = str(channelId)
+  if (!value) return null
+  const match = value.match(/^-100\d+/)
+  return match ? match[0] : null
+}
+
+function isImessageEmail(value: string): boolean {
+  return /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(value)
+}
+
+function isImessagePhone(value: string): boolean {
+  return /^\+?[0-9]{7,15}$/.test(value)
+}
+
+function imessageDirectAddress(value: unknown): string | null {
+  const raw = str(value)
+  if (!raw) return null
+  const parts = raw.split(";")
+  let candidate = raw
+  if (parts.length >= 3) {
+    if (parts[1] !== "-") return null
+    candidate = parts.slice(2).join(";")
+  }
+  return isImessageEmail(candidate) || isImessagePhone(candidate) ? candidate : null
+}
+
+function dottedSlackTs(messageId: string): string {
+  if (!messageId.startsWith("p")) return messageId
+  const digits = messageId.slice(1)
+  if (digits.length <= 6) return digits
+  return `${digits.slice(0, -6)}.${digits.slice(-6)}`
+}
+
+export function buildDeepLink(args: {
+  readonly source: string
+  readonly room?: Readonly<Record<string, unknown>>
+  readonly world?: Readonly<Record<string, unknown>>
+  readonly messageId?: string
+}): string | null {
+  const room = args.room ?? {}
+  const world = args.world ?? {}
+  const source = args.source.trim().toLowerCase()
+
+  if (source === "discord") {
+    const guildId = str(world.guildId) ?? str(world.serverId) ?? str(room.guildId) ?? str(room.serverId)
+    const channelId = str(room.channelId)
+    if (!channelId) return null
+    const scope = guildId ?? "@me"
+    return args.messageId
+      ? `https://discord.com/channels/${encodeURIComponent(scope)}/${encodeURIComponent(channelId)}/${encodeURIComponent(args.messageId)}`
+      : `https://discord.com/channels/${encodeURIComponent(scope)}/${encodeURIComponent(channelId)}`
+  }
+
+  if (source === "telegram") {
+    const username = [str(room.username), str(world.username)]
+      .map((candidate) => candidate?.trim().replace(/^@+/, ""))
+      .find((candidate) => candidate !== undefined && /^[A-Za-z0-9_]+$/.test(candidate))
+    if (username) {
+      return args.messageId ? `https://t.me/${encodeURIComponent(username)}/${encodeURIComponent(args.messageId)}` : `https://t.me/${encodeURIComponent(username)}`
+    }
+    const chatId = [str(room.chatId), telegramChatIdFromChannelId(room.channelId)]
+      .find((candidate) => candidate !== null && /^-100\d+$/.test(candidate))
+    if (chatId) {
+      const bare = chatId.slice(4)
+      return args.messageId ? `https://t.me/c/${bare}/${encodeURIComponent(args.messageId)}` : `https://t.me/c/${bare}`
+    }
+    return null
+  }
+
+  if (source === "imessage") {
+    const handle = imessageDirectAddress(room.handle)
+      ?? imessageDirectAddress(room.chatIdentifier)
+      ?? imessageDirectAddress(room.chat_identifier)
+      ?? imessageDirectAddress(room.chatId)
+      ?? imessageDirectAddress(room.channelId)
+    return handle ? `imessage://${handle}` : null
+  }
+
+  if (source === "whatsapp") {
+    const jid = str(room.jid)
+    if (jid?.includes("@") && !/^[0-9]+@s\.whatsapp\.net$/i.test(jid)) return null
+    const jidPhone = jid?.includes("@") ? jid.slice(0, jid.indexOf("@")) : jid
+    const raw = str(room.phoneNumber) ?? jidPhone
+    if (!raw) return null
+    const digits = raw.replace(/\D/g, "")
+    return digits.length > 0 ? `https://wa.me/${digits}` : null
+  }
+
+  if (source === "slack") {
+    const teamId = str(world.teamId) ?? str(room.teamId) ?? str(room.serverId)
+    const channelId = str(room.channelId)
+    if (!teamId || !channelId) return null
+    if (args.messageId) {
+      const ts = dottedSlackTs(args.messageId)
+      return `https://app.slack.com/client/${encodeURIComponent(teamId)}/${encodeURIComponent(channelId)}/thread/${encodeURIComponent(channelId)}-${encodeURIComponent(ts)}`
+    }
+    return `slack://channel?team=${encodeURIComponent(teamId)}&id=${encodeURIComponent(channelId)}`
+  }
+
+  if (source === "gmail") {
+    const gmailId = args.messageId ?? str(room.gmailMessageId)
+    if (!gmailId) return null
+    const account = str(room.gmailAccountEmail) ?? str(room.accountEmail) ?? str(room.email) ?? "0"
+    return `https://mail.google.com/mail/u/${encodeURIComponent(account)}/#inbox/${encodeURIComponent(gmailId)}`
+  }
+
+  return null
+}
+
+export function resolveChannelName(source: string, roomName?: string, senderName?: string): string {
+  if (roomName) return roomName
+  if (senderName) return `${senderName} (${source})`
+  return source
+}

@@ -1,0 +1,328 @@
+// spec/slack/screen.md, "Story: Browse my Slack workspaces from the device"; spec/slack/screen.md, "A shown workspace can be chosen, and choosing one lists its conversations from the start"; spec/slack/screen.md, "A section, a search or a refresh reads the list again, and only the newest list read is answered"; spec/slack/screen.md, "Opening a conversation reads its history and marks it read once shown, and opening a thread reads its replies"; spec/slack/screen.md, "The owner sends one message at a time from the open conversation or thread"; spec/slack/activity.md, "Each section lists the conversations it names"; spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/reviewedSend.md, "Story: Send what I approved to Slack, once, and tell me what happened"; spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  SlackAccountWire,
+  SlackActivityPageWire,
+  SlackDraftWire,
+  SlackScreenMachine,
+  SlackSendOutcomeWire,
+  SlackUploadFileWire,
+  slackAgent,
+  slackConversationDeepLink,
+  slackDraftDeepLink,
+  slackInSection,
+  slackIsDirect,
+  slackScreenEnabled,
+  slackScreenInitial,
+  slackScreenMachine,
+  slackUploadMaxBodyBytes,
+  slackUploadMaxBytes,
+  type SlackAgentFailed,
+} from "../src/index.vibe"
+
+module node {
+  import { Effect, Layer, Schema } from "effect"
+  import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http"
+
+  export interface RecordedRequest {
+    readonly method: string
+    readonly path: string
+    readonly authorization: string | undefined
+    readonly body: unknown
+  }
+
+  /** @throws {never} */
+  export function mockHttp(
+    handler: (recorded: RecordedRequest) => { readonly status: number; readonly body: string } | "network-error",
+  ) {
+    const sent: RecordedRequest[] = []
+    const client = HttpClient.make((request, url) => {
+      const rawBody = request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : ""
+      const parsedBody = rawBody === "" ? undefined : Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))(rawBody)
+      const entry: RecordedRequest = {
+        method: request.method,
+        path: `${url.pathname}${url.search}`,
+        authorization: request.headers.authorization,
+        body: parsedBody?._tag === "Some" ? parsedBody.value : undefined,
+      }
+      sent.push(entry)
+      const answer = handler(entry)
+      if (answer === "network-error") {
+        return Effect.fail(new HttpClientError.HttpClientError({
+          reason: new HttpClientError.TransportError({ request, description: "offline" }),
+        }))
+      }
+      return Effect.succeed(HttpClientResponse.fromWeb(
+        request,
+        new Response(answer.body, {
+          status: answer.status,
+          headers: { "content-type": "application/json" },
+        }),
+      ))
+    })
+    return { sent, layer: Layer.succeed(HttpClient.HttpClient, client) }
+  }
+}
+import { mockHttp } from node
+
+describe('Slack client screen machine, deep links, sections, and agent HTTP client (spec/slack/screen.md, "Story: Browse my Slack workspaces from the device")', () => {
+  it('builds deep links for conversations, threads, and drafts and splits sections accurately (spec/slack/activity.md, "Each section lists the conversations it names"; spec/slack/screen.md, "Story: Browse my Slack workspaces from the device")', () => {
+    assert.deepStrictEqual(
+      [
+        slackConversationDeepLink("T1", "C1"),
+        slackConversationDeepLink("T1", "C1", "1700000100.000001"),
+        slackDraftDeepLink("slack-draft-1"),
+      ],
+      [
+        "/slack/conversations/T1/C1",
+        "/slack/conversations/T1/C1/1700000100.000001",
+        "/slack/drafts/slack-draft-1",
+      ],
+    )
+    assert.deepStrictEqual(
+      [
+        slackIsDirect("SlackPublicChannel"),
+        slackIsDirect("SlackPrivateChannel"),
+        slackIsDirect("SlackDirectChannel"),
+        slackIsDirect("SlackGroupChannel"),
+      ],
+      [false, false, true, true],
+    )
+    const unreadDm = { kind: "SlackDirectChannel" as const, unread: 2, mentions: 2, threadReplies: 0 }
+    const threadChannel = { kind: "SlackPrivateChannel" as const, unread: 0, mentions: 0, threadReplies: 1 }
+    const quietChannel = { kind: "SlackPublicChannel" as const, unread: 0, mentions: 0, threadReplies: 0 }
+    assert.deepStrictEqual(
+      [
+        slackInSection(unreadDm, "SlackAllSection"),
+        slackInSection(unreadDm, "SlackUnreadSection"),
+        slackInSection(unreadDm, "SlackDirectSection"),
+        slackInSection(unreadDm, "SlackChannelsSection"),
+        slackInSection(threadChannel, "SlackMentionsSection"),
+        slackInSection(threadChannel, "SlackUnreadSection"),
+        slackInSection(threadChannel, "SlackChannelsSection"),
+        slackInSection(quietChannel, "SlackUnreadSection"),
+        slackInSection(quietChannel, "SlackMentionsSection"),
+      ],
+      [true, true, true, false, true, false, true, false, false],
+    )
+    assert.isTrue(slackUploadMaxBodyBytes > slackUploadMaxBytes)
+  })
+
+  it.effect('drives SlackScreenMachine across workspace switching, ticketed reads, threads, and serialized sends (spec/slack/screen.md, "A shown workspace can be chosen, and choosing one lists its conversations from the start"; spec/slack/screen.md, "A section, a search or a refresh reads the list again, and only the newest list read is answered"; spec/slack/screen.md, "Opening a conversation reads its history and marks it read once shown, and opening a thread reads its replies"; spec/slack/screen.md, "The owner sends one message at a time from the open conversation or thread")', effect () => {
+    provide slackScreenMachine() {
+      const screen = try SlackScreenMachine
+      const start = try screen.get()
+      assert.deepStrictEqual(start, slackScreenInitial)
+
+      const shown1 = try screen.send({ type: "workspaceShown", workspace: 1 })
+      assert.deepStrictEqual(shown1.out, [{ tag: "ListSlackConversations", ticket: 1, workspace: 1, section: "SlackAllSection", query: "" }])
+      assert.strictEqual(shown1.state.workspace, 1)
+      assert.strictEqual(shown1.state.listing, true)
+
+      const shown2 = try screen.send({ type: "workspaceShown", workspace: 2 })
+      assert.deepStrictEqual(shown2.out, [])
+      assert.strictEqual(shown2.state.workspace, 1)
+
+      const switchedSection = try screen.send({ type: "chooseSection", section: "SlackUnreadSection" })
+      assert.deepStrictEqual(switchedSection.out, [{ tag: "ListSlackConversations", ticket: 2, workspace: 1, section: "SlackUnreadSection", query: "" }])
+      assert.isFalse(slackScreenEnabled(switchedSection.state, { type: "listAnswered", ticket: 1 }))
+      const staleRefused = screen.send({ type: "listAnswered", ticket: 1 }) catch (err) => err._tag
+      assert.strictEqual(staleRefused, "Rejected")
+
+      const listDone = try screen.send({ type: "listAnswered", ticket: 2 })
+      assert.strictEqual(listDone.state.listing, false)
+
+      const searched = try screen.send({ type: "search", query: "design" })
+      assert.deepStrictEqual(searched.out, [{ tag: "ListSlackConversations", ticket: 3, workspace: 1, section: "SlackUnreadSection", query: "design" }])
+      assert.isFalse(slackScreenEnabled(searched.state, { type: "refresh" }))
+      try screen.send({ type: "listAnswered", ticket: 3 })
+      const refreshed = try screen.send({ type: "refresh" })
+      assert.deepStrictEqual(refreshed.out, [{ tag: "ListSlackConversations", ticket: 4, workspace: 1, section: "SlackUnreadSection", query: "design" }])
+      try screen.send({ type: "listAnswered", ticket: 4 })
+
+      const opened = try screen.send({ type: "openConversation", channel: 1 })
+      assert.deepStrictEqual(opened.out, [{ tag: "ReadSlackHistory", ticket: 5, workspace: 1, channel: 1 }])
+      const histDone = try screen.send({ type: "historyAnswered", ticket: 5 })
+      assert.deepStrictEqual(histDone.out, [{ tag: "MarkSlackRead", workspace: 1, channel: 1 }])
+
+      const threadOpened = try screen.send({ type: "openThread", thread: 2 })
+      assert.deepStrictEqual(threadOpened.out, [{ tag: "ReadSlackReplies", ticket: 6, workspace: 1, channel: 1, thread: 2 }])
+      const repliesDone = try screen.send({ type: "repliesAnswered", ticket: 6 })
+      assert.strictEqual(repliesDone.state.repliesLoading, false)
+
+      const sending = try screen.send({ type: "send" })
+      assert.deepStrictEqual(sending.out, [{ tag: "SendSlackMessage", attempt: 1, workspace: 1, channel: 1, thread: 2 }])
+      assert.isFalse(slackScreenEnabled(sending.state, { type: "send" }))
+      const settled = try screen.send({ type: "sendSettled", attempt: 1 })
+      assert.strictEqual(settled.state.sending, 0)
+
+      const closedThread = try screen.send({ type: "closeThread" })
+      assert.strictEqual(closedThread.state.thread, 0)
+      const closedChannel = try screen.send({ type: "closeConversation" })
+      assert.strictEqual(closedChannel.state.channel, 0)
+
+      const switchedWorkspace = try screen.send({ type: "chooseWorkspace", workspace: 2 })
+      assert.deepStrictEqual(switchedWorkspace.out, [{ tag: "ListSlackConversations", ticket: 7, workspace: 2, section: "SlackAllSection", query: "" }])
+      const gone = try screen.send({ type: "workspaceGone", workspace: 2 })
+      assert.deepStrictEqual([gone.state.workspace, gone.state.listing, gone.state.query], [0, false, ""])
+    }
+  })
+
+  it.effect('encodes requests, headers, and wire responses across slackAgent endpoints and surfaces structured failures (spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/reviewedSend.md, "Story: Send what I approved to Slack, once, and tell me what happened"; spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands")', effect () => {
+    const account = { accountId: "T1", teamId: "T1", teamName: "Acme", userId: "U1", userName: "ana" }
+    const conversation = {
+      id: "C1", kind: "channel", name: "general", title: "general", latestTs: "1700.1", lastRead: "1700.0",
+      counted: true, unread: 1, unreadAtLeast: false, mentions: 0, threadReplies: 0, muted: false,
+    }
+    const message = {
+      ts: "1700.1", user: "U2", userName: "Bob", text: "hello", replyCount: 0, reactions: [], edited: false, own: false,
+    }
+    const draft = {
+      id: "d-1", accountId: "T1", teamName: "Acme", channel: "C1", destination: "#general",
+      text: "ship it", revision: 1, phase: "open",
+    }
+    const api = mockHttp((req) => {
+      if (req.method === "GET" && req.path === "/api/slack/accounts") {
+        return { status: 200, body: JSON.stringify({ accounts: [account], signIn: "available" }) }
+      }
+      if (req.method === "POST" && req.path === "/api/slack/oauth/start") {
+        return { status: 200, body: JSON.stringify({ authorizeUrl: "https://slack.com/oauth/v2/authorize?state=s1", state: "s1", expiresAt: 600 }) }
+      }
+      if (req.method === "POST" && req.path === "/api/slack/oauth/complete") {
+        return { status: 200, body: JSON.stringify(account) }
+      }
+      if (req.method === "POST" && req.path === "/api/slack/accounts/T1/sign-out") {
+        return { status: 200, body: JSON.stringify({ ok: true, revoked: true }) }
+      }
+      if (req.method === "GET" && req.path.startsWith("/api/slack/accounts/T1/conversations?")) {
+        return { status: 200, body: JSON.stringify({ conversations: [conversation], nextCursor: "50" }) }
+      }
+      if (req.method === "GET" && req.path === "/api/slack/accounts/T1/conversations/C1/info") {
+        return { status: 200, body: JSON.stringify(conversation) }
+      }
+      if (req.method === "GET" && req.path.startsWith("/api/slack/accounts/T1/conversations/C1/history")) {
+        return { status: 200, body: JSON.stringify({ messages: [message] }) }
+      }
+      if (req.method === "GET" && req.path.startsWith("/api/slack/accounts/T1/conversations/C1/replies?")) {
+        return { status: 200, body: JSON.stringify({ messages: [message] }) }
+      }
+      if (req.method === "POST" && req.path === "/api/slack/accounts/T1/conversations/C1/mark") {
+        return { status: 200, body: JSON.stringify({ ok: true }) }
+      }
+      if (req.method === "POST" && req.path === "/api/slack/accounts/T1/conversations/C1/mute") {
+        return { status: 200, body: JSON.stringify({ ok: true }) }
+      }
+      if (req.method === "GET" && req.path.startsWith("/api/slack/accounts/T1/users")) {
+        return { status: 200, body: JSON.stringify({ users: [{ id: "U2", name: "bob", realName: "Bob Stone" }] }) }
+      }
+      if (req.method === "POST" && req.path === "/api/slack/accounts/T1/direct") {
+        return { status: 200, body: JSON.stringify({ channel: "DBOB" }) }
+      }
+      if (req.method === "POST" && req.path === "/api/slack/accounts/T1/messages") {
+        return { status: 200, body: JSON.stringify({ kind: "sent", ts: "1700.2" }) }
+      }
+      if (req.method === "POST" && req.path === "/api/slack/accounts/T1/channels/C1/files") {
+        return { status: 200, body: JSON.stringify({ ok: true, fileId: "F1", fileName: "note.txt", mimeType: "text/plain", size: 4, channelId: "C1", ts: "1700.3" }) }
+      }
+      if (req.method === "POST" && req.path === "/api/slack/accounts/T1/messages/edit") {
+        return { status: 200, body: JSON.stringify({ ok: true }) }
+      }
+      if (req.method === "POST" && req.path === "/api/slack/accounts/T1/messages/delete") {
+        return { status: 200, body: JSON.stringify({ ok: true }) }
+      }
+      if (req.method === "POST" && req.path === "/api/slack/accounts/T1/reactions") {
+        return { status: 200, body: JSON.stringify({ ok: true }) }
+      }
+      if (req.method === "GET" && req.path.startsWith("/api/slack/accounts/T1/search?")) {
+        return { status: 200, body: JSON.stringify({ matches: [{ channel: "C1", channelName: "general", ts: "1700.1", user: "U2", userName: "Bob", text: "hello", permalink: "https://acme.slack.com/archives/C1/p17001" }], total: 1 }) }
+      }
+      if (req.method === "GET" && req.path === "/api/slack/accounts/T1/commands") {
+        return { status: 200, body: JSON.stringify({ commands: [{ name: "shrug", usage: "/shrug <text>", description: "Append a shrug" }] }) }
+      }
+      if (req.method === "POST" && req.path === "/api/slack/accounts/T1/commands") {
+        return { status: 200, body: JSON.stringify({ ok: true, kind: "posted", message: "Posted", ts: "1700.4" }) }
+      }
+      if (req.method === "GET" && req.path === "/api/slack/drafts") {
+        return { status: 200, body: JSON.stringify({ drafts: [draft] }) }
+      }
+      if (req.method === "POST" && req.path === "/api/slack/drafts/d-1/revise") {
+        return { status: 200, body: JSON.stringify({ ...draft, text: "revised", revision: 2 }) }
+      }
+      if (req.method === "POST" && req.path === "/api/slack/drafts/d-1/approve") {
+        return { status: 200, body: JSON.stringify({ ...draft, revision: 2, phase: "sent", ts: "1700.5" }) }
+      }
+      if (req.method === "POST" && req.path === "/api/slack/drafts/d-1/decline") {
+        return { status: 200, body: JSON.stringify({ ...draft, phase: "declined" }) }
+      }
+      if (req.method === "POST" && req.path === "/api/slack/front") {
+        return { status: 200, body: JSON.stringify({ ok: true }) }
+      }
+      if (req.method === "GET" && req.path.startsWith("/api/slack/activity?")) {
+        return { status: 200, body: JSON.stringify({ events: [{ sequence: 1, kind: "message", accountId: "T1", channel: "C1", ts: "1700.1", notice: "mention" }], sequence: 1 }) }
+      }
+      if (req.path === "/api/slack/accounts/T_MISSING/sign-out") {
+        return { status: 404, body: JSON.stringify({ error: { code: "SlackNoAccount", message: "No account." } }) }
+      }
+      if (req.path === "/api/slack/accounts/T_BADJSON/sign-out") {
+        return { status: 200, body: "not json" }
+      }
+      if (req.path === "/api/slack/accounts/T_BADSHAPE/sign-out") {
+        return { status: 200, body: JSON.stringify({ ok: false }) }
+      }
+      if (req.path === "/api/slack/accounts/T_500/sign-out") {
+        return { status: 500, body: JSON.stringify({ oops: true }) }
+      }
+      return "network-error"
+    })
+
+    const client = slackAgent({ base: "http://agent.local", authorization: Redacted.make("Bearer tok-1") }, api.layer)
+    assert.strictEqual((try client.accounts()).signIn, "available")
+    assert.strictEqual((try client.startSignIn({ redirect: "compact" })).state, "s1")
+    assert.strictEqual((try client.finishSignIn("c1", "s1")).teamId, "T1")
+    assert.strictEqual(try client.signOut("T1"), true)
+    assert.strictEqual((try client.conversations("T1", "unread", "gen", "0")).nextCursor, "50")
+    assert.strictEqual((try client.info("T1", "C1")).id, "C1")
+    assert.strictEqual((try client.history("T1", "C1", "cur1")).messages.length, 1)
+    assert.strictEqual((try client.replies("T1", "C1", "1700.1")).messages.length, 1)
+    try client.markRead("T1", "C1", "1700.1")
+    try client.mute("T1", "C1", true)
+    assert.strictEqual((try client.users("T1", "bob")).length, 1)
+    assert.strictEqual(try client.openDirect("T1", "U2"), "DBOB")
+    assert.deepStrictEqual(try client.send("T1", { channel: "C1", text: "hi" }), { kind: "sent", ts: "1700.2" })
+    assert.strictEqual((try client.uploadFile("T1", "C1", { base64: "dGVzdA==", fileName: "note.txt", mimeType: "text/plain" })).fileId, "F1")
+    try client.edit("T1", "C1", "1700.2", "edited")
+    try client.remove("T1", "C1", "1700.2")
+    try client.react("T1", "C1", "1700.2", "thumbsup", true)
+    assert.strictEqual((try client.search("T1", "hello", 2)).total, 1)
+    assert.strictEqual((try client.commands("T1"))[0]?.name, "shrug")
+    assert.strictEqual((try client.runCommand("T1", { channel: "C1", command: "/shrug", text: "ok" })).kind, "posted")
+    assert.strictEqual((try client.drafts()).length, 1)
+    assert.strictEqual((try client.revise("d-1", "revised")).revision, 2)
+    assert.strictEqual((try client.approve("d-1", 2)).phase, "sent")
+    assert.strictEqual((try client.decline("d-1")).phase, "declined")
+    try client.front("T1", "C1")
+    assert.strictEqual((try client.activity(0, { accountId: "T1", channel: "C1" })).sequence, 1)
+
+    assert.isTrue(api.sent.every((req) => req.authorization === "Bearer tok-1"))
+    assert.isTrue(api.sent.some((req) => req.path === "/api/slack/accounts/T1/conversations?section=unread&query=gen&cursor=0"))
+    assert.isTrue(api.sent.some((req) => req.path === "/api/slack/activity?after=0&account=T1&channel=C1"))
+
+    const captureFailure = (work: unknown!SlackAgentFailed) =>
+      Effect.match(work, {
+        onFailure: (failure) => ({ status: failure.status, code: failure.code }),
+        onSuccess: () => ({ status: 200, code: "OK" }),
+      })
+
+    assert.deepStrictEqual(try captureFailure(client.signOut("T_MISSING")), { status: 404, code: "SlackNoAccount" })
+    assert.deepStrictEqual(try captureFailure(client.signOut("T_BADJSON")), { status: 200, code: "SLACK_INVALID_ANSWER" })
+    assert.deepStrictEqual(try captureFailure(client.signOut("T_BADSHAPE")), { status: 200, code: "SLACK_INVALID_ANSWER" })
+    assert.deepStrictEqual(try captureFailure(client.signOut("T_500")), { status: 500, code: "SLACK_INVALID_ANSWER" })
+    assert.deepStrictEqual(try captureFailure(client.signOut("T_OFFLINE")), { status: 0, code: "SLACK_AGENT_UNREACHABLE" })
+
+    assert.isTrue(Schema.decodeUnknownOption(SlackAccountWire)(account)._tag === "Some")
+    assert.isTrue(Schema.decodeUnknownOption(SlackDraftWire)({ ...draft, revision: 0 })._tag === "None")
+    assert.isTrue(Schema.decodeUnknownOption(SlackSendOutcomeWire)({ kind: "unconfirmed" })._tag === "Some")
+    assert.isTrue(Schema.decodeUnknownOption(SlackUploadFileWire)({ base64: "", fileName: "a.txt", mimeType: "text/plain" })._tag === "None")
+    assert.isTrue(Schema.decodeUnknownOption(SlackActivityPageWire)({ events: [], sequence: 0 })._tag === "Some")
+  })
+})

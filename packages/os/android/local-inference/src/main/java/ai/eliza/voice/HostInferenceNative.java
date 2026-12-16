@@ -85,9 +85,11 @@ public final class HostInferenceNative implements InferenceNative {
 
   @Override public synchronized float[] synthesize(long context, byte[] utf8) {
     if (speechLoaded != context) {
+      ParadeeVoice.ensureDefaultThreadCount();
       File espeak = new File(speechBundle, ESPEAK_DIR + "/espeak-ng-data");
       VoiceNative.nativeParadeeLoad(context, new File(speechBundle, PARADEE_MODEL).getAbsolutePath(),
           new File(speechBundle, MISAKI_LEXICON).getAbsolutePath(), espeak.isDirectory() ? new File(speechBundle, ESPEAK_DIR).getAbsolutePath() : null);
+      ParadeeVoice.loaded();
       speechLoaded = context;
     }
     return VoiceNative.nativeParadeeSynthesize(context, utf8, 1.0f);
@@ -117,5 +119,53 @@ public final class HostInferenceNative implements InferenceNative {
     int[] tokens = VoiceNative.nativeTokenizeUtf8(context, utf8);
     if (tokens == null || tokens.length == 0) throw new IllegalArgumentException("the transcript has no tokens");
     return VoiceNative.nativeEotScore(context, tokens, target[0]);
+  }
+
+  @Override public boolean piiReady() {
+    try {
+      return VoiceNative.nativePiiSupported() == 1;
+    } catch (LinkageError missing) {
+      return false;
+    }
+  }
+
+  @Override public long openPii(String detectorFile, String routerFileOrNull) {
+    if (!piiReady()) return 0L;
+    File bundle = new File(bundleRoot, "pii-context.bundle");
+    try {
+      Files.createDirectories(bundle.toPath());
+    } catch (IOException unreadable) {
+      return 0L;
+    }
+    long ctx = VoiceNative.nativeContextCreateUtf8(bundle.getAbsolutePath().getBytes(StandardCharsets.UTF_8));
+    if (ctx == 0L) return 0L;
+    int rc = VoiceNative.nativePiiLoad(ctx, routerFileOrNull, detectorFile, 0);
+    if (rc != 0) {
+      VoiceNative.nativeContextDestroy(ctx);
+      return 0L;
+    }
+    return ctx;
+  }
+
+  @Override public void closePii(long session) {
+    if (session == 0L) return;
+    try {
+      VoiceNative.nativePiiUnload(session);
+    } finally {
+      VoiceNative.nativeContextDestroy(session);
+    }
+  }
+
+  @Override public String scanPii(long session, byte[] utf8, float routeThreshold, float nerThreshold, boolean recallFirst) {
+    return VoiceNative.nativePiiScanUtf8(session, utf8, routeThreshold, nerThreshold, recallFirst);
+  }
+
+  @Override public String scanPiiBatch(
+      long session, byte[][] utf8Texts, float routeThreshold, float nerThreshold, boolean recallFirst) {
+    try {
+      return VoiceNative.nativePiiScanBatchUtf8(session, utf8Texts, routeThreshold, nerThreshold, recallFirst);
+    } catch (LinkageError missing) {
+      return null;
+    }
   }
 }

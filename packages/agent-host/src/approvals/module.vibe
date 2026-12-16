@@ -1,6 +1,7 @@
 // spec/agent/approvals.md, "Story: Resolve what I reviewed, only on the screen"; spec/agent/approvals.md, "Story: See the requests waiting for me"; spec/agent/plugins/profile.md, "A load list names only plugins the bundle carries or the agent's own modules"
+import { loadService } from "@elizaos/core"
 import type { AgentModule, ModuleContext, ModuleFactory } from "../host/module.vibe"
-import { OwnerApprovalsService, ownerApprovalsServiceType } from "./queue.vibe"
+import { OwnerApprovalsService, ownerApprovals } from "./queue.vibe"
 import { approvalRoutes, type ApprovalsPort } from "./routes.vibe"
 
 export const approvalsModuleName = "@elizaos/agent/approvals"
@@ -8,11 +9,13 @@ export const approvalsModuleName = "@elizaos/agent/approvals"
 error ApprovalsNotStarted { serviceType: string }
 
 function servicePort(context: ModuleContext): ApprovalsPort {
-  const service = async () => {
-    const started = await context.runtime.getServiceLoadPromise(ownerApprovalsServiceType)
-    if (!(started instanceof OwnerApprovalsService)) throw new ApprovalsNotStarted({ serviceType: ownerApprovalsServiceType })
+  const service = () => runPromise(effect {
+    const started = loadService(context.runtime, ownerApprovals) catch effect () => {
+      throw new ApprovalsNotStarted({ serviceType: OwnerApprovalsService.serviceType })
+    }
+    if (!(started instanceof OwnerApprovalsService)) throw new ApprovalsNotStarted({ serviceType: OwnerApprovalsService.serviceType })
     return started
-  }
+  })
   return {
     list: async (query) => (await service()).list(query),
     resolve: async (id, decision, revision) => (await service()).resolve(id, decision, revision),

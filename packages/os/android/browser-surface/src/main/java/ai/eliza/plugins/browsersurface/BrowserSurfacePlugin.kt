@@ -29,6 +29,7 @@
  * A crashed or killed page renderer closes only its surface (`surfaceCrashed`),
  * never the host activity.
  */
+// spec/os/browser/surface/lifecycle.md, "Story: Let the page take input only where and when I can see it"; spec/os/index.md, "Protected sign-in opens in a new temporary browser profile"
 package ai.eliza.plugins.browsersurface
 
 import android.app.Activity
@@ -2901,6 +2902,16 @@ internal class OccludingSurfaceLayout(
     /** Whether a point in this layout's pixels is the website's, not host chrome's. */
     fun pageOwns(x: Float, y: Float): Boolean =
         hostRectsReceived && pageOwnsPoint(x, y, width, height, outerClip, occlusions)
+
+    fun ownsVisibleBounds(bounds: Rect): Boolean =
+        layer == SurfaceLayer.BELOW_HOST && !bounds.isEmpty &&
+            pageOwns(bounds.left.toFloat(), bounds.top.toFloat()) &&
+            pageOwns(bounds.right - 0.5f, bounds.top.toFloat()) &&
+            pageOwns(bounds.left.toFloat(), bounds.bottom - 0.5f) &&
+            pageOwns(bounds.right - 0.5f, bounds.bottom - 0.5f) &&
+            occlusions.none { clip ->
+                bounds.left < clip.right && bounds.right > clip.left && bounds.top < clip.bottom && bounds.bottom > clip.top
+            }
 
     override fun dispatchDraw(canvas: Canvas) {
         if (layer == SurfaceLayer.BELOW_HOST) {

@@ -5,7 +5,7 @@ export const DEFAULT_ACCOUNT_ID = "default"
 
 const VALID_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i
 const INVALID_CHARS_RE = /[^a-z0-9_-]+/g
-const LEADING_DASH_RE = /^-+/
+const LEADING_INVALID_START_RE = /^[-_]+/
 const TRAILING_DASH_RE = /-+$/
 
 function trimOptionalString(value: string | undefined | null): string {
@@ -54,13 +54,16 @@ export function parseAgentSessionKey(
   const isAcp = parts[2] === "acp"
   const isSubagent = parts[2] === "subagent"
 
-  const threadIndex = parts.indexOf("thread")
+  const threadIndex = parts.indexOf("thread", 3)
   let threadId: string | undefined
   let parentKey: string | undefined
 
   if (threadIndex !== -1 && threadIndex < parts.length - 1) {
-    threadId = parts.slice(threadIndex + 1).join(":")
-    parentKey = parts.slice(0, threadIndex).join(":")
+    const candidate = parts.slice(threadIndex + 1).join(":")
+    if (candidate) {
+      threadId = candidate
+      parentKey = parts.slice(0, threadIndex).join(":")
+    }
   }
 
   return {
@@ -127,9 +130,9 @@ function normalizeIdToken(
     trimmed
       .toLowerCase()
       .replace(INVALID_CHARS_RE, "-")
-      .replace(LEADING_DASH_RE, "")
-      .replace(TRAILING_DASH_RE, "")
-      .slice(0, 64) || fallback
+      .replace(LEADING_INVALID_START_RE, "")
+      .slice(0, 64)
+      .replace(TRAILING_DASH_RE, "") || fallback
   )
 }
 
@@ -142,9 +145,8 @@ export function normalizeAccountId(value: string | undefined | null): string {
 }
 
 export function buildAgentSessionKey(agentId: string, rest: string): string {
-  const normalizedAgentId = agentId.trim().toLowerCase()
   const normalizedRest = rest.trim().toLowerCase()
-  return `agent:${normalizedAgentId}:${normalizedRest}`
+  return `agent:${normalizeAgentId(agentId)}:${normalizedRest}`
 }
 
 export function buildAgentMainSessionKey(params: {
@@ -281,13 +283,13 @@ export function toAgentStoreSessionKey(params: {
   mainKey?: string | undefined
 }): string {
   const raw = trimOptionalString(params.requestKey)
-  if (!raw || raw === DEFAULT_MAIN_KEY) {
+  const lowered = raw.toLowerCase()
+  if (!lowered || lowered === DEFAULT_MAIN_KEY) {
     return buildAgentMainSessionKey({
       agentId: params.agentId,
       mainKey: params.mainKey,
     })
   }
-  const lowered = raw.toLowerCase()
   if (lowered.startsWith("agent:")) {
     return lowered
   }

@@ -2,9 +2,11 @@
 // spec/agent/deviceActions/index.md, "A proposal is offered only on an owner turn of the enrolled device, as its family grounded it, and re-admitted under the turn's negotiation"; spec/agent/deviceActions/index.md, "Only a confirmed review settles an uncertain request"
 // spec/agent/conversation/events.md, "Story: Hear about my conversations while my screen is open"; spec/agent/conversation/events.md, "Story: Learn when something keeps going wrong"
 // spec/agent/access/auth.md, "A wallet key export carries one fresh native approval for this launch and address"
+// spec/agent/plugins/profile.md, "Story: Swap a listed plugin's code while the agent runs"
 
 module node {
   import { deviceEmbeddingsPlugin, embeddingServer, localEmbeddingsBoot, type BootFailure, type LaunchFrame as FrameModel } from "../../gen/agent__host__launch.ts"
+  import { Schemas as LaunchSchemas } from "../../gen/agent__host__launch.effect.vibe"
   import type { AgentProcess, Event as ProcessEvent } from "../../gen/agent__host__process.ts"
   import { backendOf, launchModel, type Endpoint, type LaunchDocument, type LaunchFrame } from "./launch.vibe"
   import type { AgentPlugin, ModuleFactory } from "./module.vibe"
@@ -19,6 +21,8 @@ module node {
     readonly actions: readonly string[]
   }
 
+  export type SwapReport = SwapResult & { readonly packageName: string; readonly ms: number; readonly handles: number }
+
   export interface RunningAgent {
     readonly binding: Endpoint
     readonly runtime: AgentRuntime
@@ -26,6 +30,7 @@ module node {
     readonly workflowWorker?: WorkflowWorkerHost
     phase(): AgentProcess
     stop(): Promise<number>
+    swap(reload: PluginReload): Promise<SwapReport>
   }
 
   export interface StartAgentInput {
@@ -38,6 +43,7 @@ module node {
     readonly hostModules?: ReadonlyMap<string, ModuleFactory<never>>
     readonly runtimeServices?: readonly ServiceClass[]
     readonly snapshot?: DeviceStorageSnapshot
+    readonly scheduledMessagesReader?: ScheduledMessagesReader
   }
 
   export interface Lifecycle {
@@ -46,14 +52,17 @@ module node {
   }
 
   import { randomUUID } from "node:crypto"
-  import { Effect, Redacted, Result } from "effect"
-  import { AgentEventService, AgentRuntime, EventType, NotificationService, QUIET_ERROR_CODES, TaskService, createCharacter, logger, privacyPlugin, stringToUuid, systemNoticeText, validateUuid, type ErrorReportedPayload, type ServiceClass } from "@elizaos/core"
+  import { delimiter, resolve } from "node:path"
+  import { Effect, Redacted, Result, Schema } from "effect"
+  import { AgentEventService, AgentRuntime, EventType, NotificationService, QUIET_ERROR_CODES, TaskService, agentEventServiceKey, createCharacter, loadService, logger, privacyPlugin, serviceContractKey, serviceOf, stringToUuid, systemNoticeText, validateUuid, type ErrorReportedPayload, type ServiceClass } from "@elizaos/core"
   import { canRequestStop, exitedCode, healthReply, healthStatus } from "../../gen/agent__host__process.ts"
   import { nativeWalletOwner } from "../../gen/agent__access__auth.ts"
   import { builtinModules, hostServicesAdmitted, storagePlugin } from "../../gen/agent__plugins__profile.effect.vibe"
   import { hostModulesAdmitted } from "../../gen/agent__plugins__bundle.effect.vibe"
   import { runStateOf, statusRoutes } from "./status.vibe"
-  import { authRoutes, nativeWalletAuthorizations } from "../access/auth.vibe"
+  import { authRoutes, nativeMessagesReviewAuthorizations, nativeWalletAuthorizations } from "../access/auth.vibe"
+  import { nativeMessagesReviewPrepareRoute, nativeMessagesReviewRoute, reviewedMessagesReader, type ScheduledMessagesReader } from "../schedule/reviewed-messages.vibe"
+  import { triggersModuleName } from "../schedule/trigger-routes.vibe"
   import { createRouter } from "../access/router.vibe"
   import { listenOnSocket } from "../access/socket.vibe"
   import { feedsOver } from "../access/event-feeds.vibe"
@@ -71,20 +80,29 @@ module node {
   import { readCompletionRoutes } from "../device-actions/read-completion.vibe"
   import { openDeviceStorage, type DeviceStorageSnapshot } from "../storage/index.vibe"
   import { StoreFailed } from "../storage/fault.vibe"
+  import { privateDirectory } from "../storage/identity.vibe"
   import { logSweeps, scheduleSweeps } from "../storage/retention.vibe"
-  import { RuntimeFailed, bootFailureOf, composeAgent, type Privacy } from "./compose.vibe"
+  import { RuntimeFailed, bootFailureOf, composeAgent, type PluginReload, type Privacy, type SwapResult } from "./compose.vibe"
   import { reservedHostPrefixes } from "../plugins/product.vibe"
-  import { builtinModuleFactories } from "../plugins/profile.vibe"
+  import { builtinModuleFactories, promptTriggersModule } from "../plugins/profile.vibe"
   import { bindModels } from "../models/binding.vibe"
   import { modelPlugin } from "../models/plugin.vibe"
 
+  const decodeFrame = Schema.decodeUnknownSync(LaunchSchemas.LaunchFrame)
+
   function frameModel(frame: LaunchFrame): FrameModel {
-    return {
+    return decodeFrame({
       version: frame.version, token: String(frame.token), epoch: frame.epoch,
       credential: frame.credential === undefined ? { tag: "NoCredential" } : { tag: "Keyed", version: frame.credential.version, value: String(frame.credential.value), units: Redacted.value(frame.credential.value).length },
       storageKey: frame.storageKey === undefined ? { tag: "NoStorageKey" } : { tag: "StorageKey", key: String(frame.storageKey) },
       nativeWalletKey: frame.nativeWalletKey === undefined ? { tag: "NoNativeWalletKey" } : { tag: "NativeWalletKey", key: String(frame.nativeWalletKey) },
-    }
+      nativeMessagesReviewKey: frame.nativeMessagesReviewKey === undefined || frame.nativeMessagesReviewOwnerGeneration === undefined
+        ? { tag: "NoNativeMessagesReviewKey" }
+        : { tag: "NativeMessagesReviewKey", key: String(frame.nativeMessagesReviewKey), ownerGeneration: frame.nativeMessagesReviewOwnerGeneration },
+      nativeScheduledMessages: frame.nativeScheduledMessages === undefined
+        ? { tag: "NoNativeScheduledMessages" }
+        : { tag: "NativeScheduledMessages", port: frame.nativeScheduledMessages.port, secret: String(frame.nativeScheduledMessages.token) },
+    })
   }
 
   function healthAnswer(state: AgentProcess) {
@@ -108,18 +126,76 @@ module node {
   }
 
   function privacyOf({ privacy }: LaunchDocument): Privacy {
-    return privacy?.secretSwap || privacy?.piiSwap ? { kind: "on", plugin: privacyPlugin(privacy) } : { kind: "off" }
+    return privacy?.secretSwap || privacy?.piiSwap || privacy?.localPiiRedaction ? { kind: "on", plugin: privacyPlugin(privacy) } : { kind: "off" }
   }
 
-  function hostedSources(input: StartAgentInput): { bundled: ReadonlyMap<string, AgentPlugin>; modules: ReadonlyMap<string, ModuleFactory<never>> } | undefined {
+  function hostedSources(input: StartAgentInput): { bundled: ReadonlyMap<string, AgentPlugin>; modules: Map<string, ModuleFactory<never>> } | undefined {
     const bundled = input.bundled ?? new Map<string, AgentPlugin>()
     const hosted = input.hostModules ?? new Map<string, ModuleFactory<never>>()
+    // spec/agent/plugins/bundle.md, "Story: Start the agent from my own entry with my device's services"
     if (!hostModulesAdmitted([...hosted.keys()], [...bundled.keys()], builtinModules)) return undefined
     return { bundled, modules: new Map([...(input.modules ?? builtinModuleFactories), ...hosted]) }
   }
 
+  type Router = ReturnType<typeof createRouter>
+
+  function delegatingRouter(make: () => Router): { readonly router: Router; rebuild(): void } {
+    let current = make()
+    const router = Object.assign((request: Parameters<Router>[0], signal: AbortSignal) => current(request, signal), {
+      delivery: (call: Parameters<Router["delivery"]>[0]) => current.delivery(call),
+    })
+    return { router, rebuild: () => { current = make() } }
+  }
+
+  function timedSwap(swap: (reload: PluginReload) => Effect.Effect<SwapResult>, swapped: () => void, stop: () => Promise<number>): (reload: PluginReload) => Promise<SwapReport> {
+    return async (reload) => {
+      const started = performance.now()
+      const result = await Effect.runPromise(swap(reload))
+      if (result.kind === "settled" && result.outcome.tag === "Swapped") swapped()
+      if (result.kind === "restart" && result.cause === "AgentCrashed") await stop()
+      return { ...result, packageName: reload.packageName, ms: Math.round(performance.now() - started), handles: process.getActiveResourcesInfo().length }
+    }
+  }
+
   function causeOf(state: AgentProcess): BootFailure {
     return state.failure.tag === "FailedWith" ? state.failure.cause : "Agent"
+  }
+
+  const orchestratorPlugin = "@elizaos/plugin-agent-orchestrator"
+  const codingToolsPlugin = "@elizaos/plugin-coding-tools"
+
+  async function initializeServices(runtime: AgentRuntime) {
+    await runtime.initialize({ skipMigrations: true })
+    const required = runtime.plugins
+      .filter(({ name }) => name === codingToolsPlugin || name === orchestratorPlugin)
+      .flatMap(({ services }) => services ?? [])
+    const started = await Promise.allSettled(required.map(({ serviceType }) => {
+      const key = serviceContractKey(serviceType, (instance): instance is object => typeof instance === "object" && instance !== null)
+      return Effect.runPromise(loadService(runtime, key))
+    }))
+    for (const result of started) if (result.status === "rejected") throw result.reason
+  }
+
+  async function pluginSettings({ launch, stateDirectory }: StartAgentInput, agentId: string) {
+    const settings = { ...launch.environment }
+    const { load, product } = launch.policy.plugins
+    const plugins = product === undefined ? load : [...load, product]
+    if (!plugins.includes(orchestratorPlugin)) return settings
+    const account = stringToUuid(JSON.stringify([agentId, launch.callerRole, launch.account?.organizationId, launch.account?.userId]))
+    const base = resolve(stateDirectory, "orchestrator")
+    const directory = resolve(base, account)
+    await privateDirectory(base)
+    await privateDirectory(directory)
+    settings.ORCHESTRATOR_TASK_STORE_PATH = resolve(directory, "tasks.json")
+    settings.ACP_AUDIT_LOG_PATH = resolve(directory, "audit.jsonl")
+    if (!settings.ELIZA_ALLOWED_WORKDIR_ROOTS?.trim() && !settings.CODING_TOOLS_WORKSPACE_ROOTS?.trim()) {
+      const workspace = resolve(directory, "workspaces")
+      if (workspace.includes(delimiter) || workspace.includes(",")) throw new Error("Ambiguous workspace root")
+      await privateDirectory(workspace)
+      settings.ELIZA_ALLOWED_WORKDIR_ROOTS = workspace
+      if (plugins.includes(codingToolsPlugin)) settings.CODING_TOOLS_WORKSPACE_ROOTS = workspace
+    }
+    return settings
   }
 
   async function boot(input: StartAgentInput, lifecycle: Lifecycle, signal: AbortSignal): Promise<Result.Result<RunningAgent, BootFailure>> {
@@ -195,8 +271,10 @@ module node {
     let closeStore = () => adapter.close()
     releases.set("store", () => closeStore())
     lifecycle.send({ type: "openStore", ok: true })
-    lifecycle.send({ type: "migrate", ok: true })
-    if (signal.aborted) return failed()
+    const role = launch.callerRole === "owner" ? "OWNER" : "USER"
+    const settings = await pluginSettings(input, agentId).catch(() => undefined)
+    lifecycle.send({ type: "migrate", ok: settings !== undefined })
+    if (settings === undefined || signal.aborted) return failed()
 
     const persona = launch.character
     const examples = (persona.messageExamples ?? []).map((group) => ({
@@ -213,7 +291,6 @@ module node {
       style: { all: [...(persona.style?.all ?? [])], chat: [...(persona.style?.chat ?? [])], post: [...(persona.style?.post ?? [])] },
       messageExamples: examples,
     })
-    const role = launch.callerRole === "owner" ? "OWNER" : "USER"
     const permissions = new Set(launch.policy.actions.allowed)
     const user = launch.account ? (validateUuid(launch.account.userId) ?? stringToUuid(`account:${launch.account.userId}`)) : stringToUuid(`device-owner:${agentId}`)
     const ownerId = role === "OWNER" ? user : agentId
@@ -222,11 +299,24 @@ module node {
       hasStorageKey: authority.storageKey !== undefined, account: modeledLaunch.account })
     const nativeWallet = walletOwner.tag === "SignedIn" && authority.nativeWalletKey !== undefined
       ? nativeWalletAuthorizations({ nativeWalletKey: authority.nativeWalletKey, epoch: authority.epoch, userId: walletOwner.userId, organizationId: walletOwner.organizationId }) : undefined
+    const nativeMessagesReview = walletOwner.tag === "SignedIn" && authority.nativeMessagesReviewKey !== undefined &&
+      authority.nativeMessagesReviewOwnerGeneration !== undefined
+      ? nativeMessagesReviewAuthorizations(authority.nativeMessagesReviewKey, authority.epoch, walletOwner.userId,
+        walletOwner.organizationId, authority.nativeMessagesReviewOwnerGeneration) : undefined
+    const serving = () => runStateOf(lifecycle.get()) === "running"
+    const nativeMessages = nativeMessagesReview !== undefined && walletOwner.tag === "SignedIn" &&
+      authority.nativeMessagesReviewOwnerGeneration !== undefined && input.scheduledMessagesReader !== undefined
+      ? reviewedMessagesReader(adapter, input.scheduledMessagesReader, {
+        ownerId: walletOwner.userId, deviceId: agentId, ownerGeneration: authority.nativeMessagesReviewOwnerGeneration,
+      }, serving) : undefined
+    if (nativeMessages !== undefined && sources.modules.get(triggersModuleName) === builtinModuleFactories.get(triggersModuleName)) {
+      sources.modules.set(triggersModuleName, promptTriggersModule(nativeMessages))
+    }
     const events = createEventHub()
     let detachReports = () => {}
     let detachInbox = () => {}
     const formed = await Effect.runPromise(Effect.result(composeAgent({
-      agentId, character, settings: { ...launch.environment }, bundled: sources.bundled, modules: sources.modules, hostRoutes: reservedHostPrefixes,
+      agentId, character, settings, bundled: sources.bundled, modules: sources.modules, hostRoutes: reservedHostPrefixes,
       context: { launch, stateDirectory, timeZone: launch.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone, epoch: authority.epoch, ...(authority.storageKey === undefined ? {} : { storageKey: authority.storageKey }),
         ...(nativeWallet === undefined ? {} : { nativeWallet }),
         ownerEntityId: ownerId, conversationOwner, binding: () => Effect.runSync(models.state()), publishEvent: events.publishFromModule, viewFeeds: events.viewFeeds,
@@ -238,7 +328,7 @@ module node {
         if (sweeper !== undefined) runtime.registerTaskWorker(sweeper)
       } },
       cloudLink: modelPlugin(launch, models), privacy: privacyOf(launch), worker: pinned === undefined ? { kind: "none" } : { kind: "pinned", expected: pinned.worker.expected, measured: pinned.worker.measured },
-      messageService: (runtime, actionGate) => ownerMessageService(runtime, [role], actionGate, accountFailureOf(() => Effect.runSync(models.read())), launch.timeZone),
+      messageService: (runtime, actionGate) => ownerMessageService(runtime, [role], actionGate, accountFailureOf(() => Effect.runSync(models.read())), launch.timeZone, conversationOwner),
       policy: {
         actionsAllowed: [...permissions], pluginsLoad: [...launch.policy.plugins.load],
         productPlugin: launch.policy.plugins.product === undefined ? { tag: "NoProductPlugin" }
@@ -280,7 +370,7 @@ module node {
     releases.set("runtime", () => coreStop ?? Promise.resolve())
     releases.set("plugins", () => Promise.resolve())
     lifecycle.send({ type: "beginInitialization" })
-    const initialized = await runtime.initialize({ skipMigrations: true }).then(() => true, (error: unknown) => {
+    const initialized = await initializeServices(runtime).then(() => true, (error: unknown) => {
       logger.error({ src: "agent", agentId, phase: "InitializeRuntime", error: String(error) }, "The runtime could not be initialized")
       return false
     })
@@ -291,13 +381,14 @@ module node {
       agentId, serverInstanceId: randomUUID(), epoch: authority.epoch, credentialVersion: authority.credential?.version ?? 0,
       ready: true, actions: [...composed.allowed].sort(),
     }
+    let rebuildRouter = () => {}
     const bound = await (async () => {
       const { world } = conversationOwner
       await runtime.ensureWorldExists({
         id: world, agentId, name: "Device",
         metadata: { ownership: { ownerId }, roles: { [user]: role === "OWNER" ? "OWNER" : "MEMBER" } },
       })
-      const eventSource = runtime.getService<AgentEventService>(AgentEventService.serviceType)
+      const eventSource = serviceOf(runtime, agentEventServiceKey)
       if (eventSource === null) throw new Error("The Agent event service did not start")
       events.attach(eventSource, status.serverInstanceId)
       detachInbox = NotificationService.observeCommitted(runtime, events.inboxChanged)
@@ -317,28 +408,33 @@ module node {
       }
       runtime.registerEvent(EventType.ERROR_REPORTED, onError)
       detachReports = () => runtime.unregisterEvent(EventType.ERROR_REPORTED, onError)
-      const enrollment = deviceEnrollment({ runtime, launch, ownerEntityId: ownerId })
+      const enrollment = deviceEnrollment({ runtime, launch, ownerEntityId: ownerId }, binding.kind === "socket")
       const completesReads = launch.hostContextRevision !== undefined
       const agenda = launch.callerRole === "owner" && completesReads ? agendaOffer(runtime) : undefined
       if (agenda !== undefined) await Effect.runPromise(retireAbandonedAgenda(adapter))
       const device = launch.callerRole === "owner"
         ? deviceTurnPort(runtime, enrollment.deviceSender, { completesReads, viewsAllowed: composed.allowed.has(viewsActionName), ...(agenda === undefined ? {} : { agenda }) }) : undefined
-      const router = createRouter({
+      const routing = delegatingRouter(() => createRouter({
         token: authority.token, epoch: authority.epoch, instanceId: status.serverInstanceId,
         health: () => healthAnswer(lifecycle.get()),
         routes: [
           ...statusRoutes({ agentId, name: launch.character.name, serverInstanceId: status.serverInstanceId, backend: backendOf(launch.model), embeddings: launch.embeddings, state: () => runStateOf(lifecycle.get()), binding: () => Effect.runSync(models.state()), now: Date.now }),
           ...authRoutes(agentId),
+          ...(nativeMessagesReview === undefined ? [] : [
+            nativeMessagesReviewPrepareRoute(adapter, agentId, nativeMessagesReview.prepare, serving, conversations.find),
+            nativeMessagesReviewRoute(adapter, agentId, nativeMessagesReview.commit, serving),
+          ]),
           ...conversationRoutes(runtime, conversationOwner, launch.character.name, events.conversationUpdated, device),
           ...enrollment.routes,
           ...(launch.callerRole === "owner" ? proposalReviewRoutes(adapter, enrollment.deviceSender, agenda === undefined ? "workflow" : "agenda-and-workflow") : []),
           ...readCompletionRoutes({ runtime, owner: conversationOwner, sender: enrollment.deviceSender }),
-          ...composed.routes,
+          ...composed.routes(),
         ],
-      })
+      }))
+      rebuildRouter = routing.rebuild
       const feeds = { token: authority.token, events: feedsOver(events.hub) }
-      if (binding.kind === "socket") return { binding, close: await listenOnSocket(binding.path, router, feeds) }
-      const { port, close } = await listenOnHttp(binding.port, router, feeds)
+      if (binding.kind === "socket") return { binding, close: await listenOnSocket(binding.path, routing.router, feeds) }
+      const { port, close } = await listenOnHttp(binding.port, routing.router, feeds)
       return { binding: { kind: "http" as const, port }, close }
     })().then((listener) => ({ kind: "bound" as const, ...listener }), (error: unknown) => ({ kind: "refused" as const, error }))
     if (bound.kind === "refused") {
@@ -355,7 +451,8 @@ module node {
         { token: authority.token, credential: authority.credential?.value, storageKey: authority.storageKey },
         (offered) => Effect.runPromise(composed.workerEnvironment(offered)))
     installedWorker = workflowWorker
-    return Result.succeed({ runtime, status, binding: bound.binding, phase: () => lifecycle.get(), stop, ...(workflowWorker === undefined ? {} : { workflowWorker }) })
+    const swap = timedSwap(composed.swap, () => rebuildRouter(), stop)
+    return Result.succeed({ runtime, status, binding: bound.binding, phase: () => lifecycle.get(), stop, swap, ...(workflowWorker === undefined ? {} : { workflowWorker }) })
   }
   export { boot }
 }
@@ -364,20 +461,20 @@ import type { BootFailure } from "../../gen/agent__host__launch.ts"
 import { exitedCode } from "../../gen/agent__host__process.ts"
 import { Machine, machine } from "../../gen/agent__host__process.effect.vibe"
 import { boot, type Lifecycle, type RunningAgent, type StartAgentInput } from node
-export { type AgentStatus, type RunningAgent, type StartAgentInput } from node
+export { type AgentStatus, type RunningAgent, type StartAgentInput, type SwapReport } from node
 export type { AgentProcess as ProcessPhase } from "../../gen/agent__host__process.ts"
 
 export error AgentBootFailed { phase: BootFailure }
 export error AgentStoppedInBoot { code: number }
 
-effect function processMachine() {
+export effect function openProcessLifecycle() {
   provide machine() {
     return try Machine
   }
 }
 
 export effect function startAgent(input: StartAgentInput) {
-  const lifecycle = try processMachine()
+  const lifecycle = try openProcessLifecycle()
   const port: Lifecycle = {
     send: (event) => Effect.runSync(Effect.orDie(lifecycle.send(event))),
     get: () => Effect.runSync(lifecycle.get()),

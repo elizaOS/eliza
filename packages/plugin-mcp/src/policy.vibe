@@ -1,0 +1,200 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport"
+import { isBlockedSpawnEnvKey, isLoopbackHost, isPrivateIpAddress, normalizeHostLike } from "@elizaos/core"
+import { connectionAllowed, type McpServer } from "../gen/mcp.effect.vibe"
+
+module node {
+  /** @throws {never} */
+  export function defaultHttpFetch(): typeof fetch {
+    return fetch
+  }
+}
+import { defaultHttpFetch } from node
+
+export error McpUnavailable { serverId: string; operation: string }
+export error McpRefused { serverId: string; reason: string }
+
+export type McpConnection =
+  | { readonly kind: "http"; readonly url: URL; readonly fetch: typeof fetch }
+  | { readonly kind: "stdio"; readonly command: string; readonly args: readonly string[]; readonly env: Readonly<Record<string, string>> }
+
+export service McpConnectionPolicy {
+  admit(server: McpServer): (McpConnection | undefined)!McpRefused
+}
+
+export interface McpStdioServerConfig {
+  readonly transport: "StdioTransport"
+  readonly command: string
+  readonly args?: readonly string[]
+  readonly env?: Readonly<Record<string, string>>
+  readonly enabled?: boolean
+  readonly serverEpoch?: number
+}
+
+export interface McpHttpServerConfig {
+  readonly transport: "HttpTransport"
+  readonly url: string
+  readonly fetch?: typeof fetch
+  readonly enabled?: boolean
+  readonly serverEpoch?: number
+}
+
+export type McpServerConfig = McpStdioServerConfig | McpHttpServerConfig
+
+export interface McpConnectionPolicyOptions {
+  readonly servers: Readonly<Record<string, McpServerConfig>>
+  readonly allowedCommands?: readonly string[]
+  readonly approvedFetch?: typeof fetch
+  readonly allowLocalHttp?: boolean
+}
+
+export const DEFAULT_ALLOWED_STDIO_COMMANDS = ["node", "npx", "uvx", "python", "python3", "deno", "bun"] as const
+
+const BLOCKED_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype", "$include"])
+
+const BLOCKED_FLAGS_BY_COMMAND: Readonly<Record<string, ReadonlySet<string>>> = Object.fromEntries(
+  (
+    [
+      ["node", "-e --eval -p --print -r --require --import --loader --experimental-loader --inspect --inspect-brk"],
+      ["bun", "-e --eval -p --print -r --preload --inspect --inspect-brk"],
+      ["python", "-c --command"],
+      ["python3", "-c --command"],
+      ["npx", "-c --call --shell"],
+      ["uvx", "-c --call --shell"],
+      ["deno", "-A --allow-all"],
+    ] as const
+  ).map(([cmd, flagList]) => [cmd, new Set<string>(flagList.split(" "))]),
+)
+
+const BLOCKED_FIRST_POSITIONAL_BY_COMMAND: Readonly<Record<string, ReadonlySet<string>>> = {
+  deno: new Set(["eval", "repl"]),
+}
+
+const BLOCKED_METADATA_HOSTS = new Set(["metadata.google.internal", "metadata.goog", "100.100.100.200"])
+
+export function normalizeMcpCommand(command: string): string {
+  const trimmed = command.trim()
+  if (trimmed === "" || /[\0\r\n;|&$`<>]/.test(trimmed)) return ""
+  const baseName = trimmed.replace(/\\/g, "/").split("/").pop() ?? ""
+  return baseName.replace(/\.(exe|cmd|bat)$/i, "").toLowerCase()
+}
+
+export function isAllowedStdioCommand(command: string, allowedCommands: readonly string[] = DEFAULT_ALLOWED_STDIO_COMMANDS): boolean {
+  const normalized = normalizeMcpCommand(command)
+  if (normalized === "") return false
+  return allowedCommands.some((allowed) => normalizeMcpCommand(allowed) === normalized)
+}
+
+function findBlockedFlag(args: readonly string[], blockedFlags: ReadonlySet<string>): string | undefined {
+  for (const arg of args) {
+    const trimmed = arg.trim()
+    for (const flag of blockedFlags) {
+      if (trimmed === flag || trimmed.startsWith(`${flag}=`)) return flag
+      if (/^-[A-Za-z]$/.test(flag) && trimmed.startsWith(flag) && trimmed.length > flag.length) return flag
+    }
+  }
+  return undefined
+}
+
+function firstPositionalArg(args: readonly string[]): string | undefined {
+  for (const arg of args) {
+    const trimmed = arg.trim()
+    if (trimmed !== "" && !trimmed.startsWith("-")) return trimmed.toLowerCase()
+  }
+  return undefined
+}
+
+export function validateStdioArgs(command: string, args: readonly string[]): string | undefined {
+  for (const arg of args) {
+    if (arg.includes("\0")) return "stdio arguments must not contain null bytes"
+  }
+  const normalized = normalizeMcpCommand(command)
+  const blockedFlags = BLOCKED_FLAGS_BY_COMMAND[normalized]
+  if (blockedFlags !== undefined) {
+    const matched = findBlockedFlag(args, blockedFlags)
+    if (matched !== undefined) return `stdio argument flag "${matched}" is blocked for "${normalized}"`
+  }
+  const blockedPositional = BLOCKED_FIRST_POSITIONAL_BY_COMMAND[normalized]
+  if (blockedPositional !== undefined) {
+    const first = firstPositionalArg(args)
+    if (first !== undefined && blockedPositional.has(first)) return `stdio subcommand "${first}" is blocked for "${normalized}"`
+  }
+  return undefined
+}
+
+export function filterMcpEnv(declared: Readonly<Record<string, string>>): {
+  readonly env: Readonly<Record<string, string>>
+  readonly blocked: readonly string[]
+} {
+  const env: Record<string, string> = {}
+  const blocked: string[] = []
+  for (const [key, value] of Object.entries(declared)) {
+    if (key === "" || BLOCKED_OBJECT_KEYS.has(key) || isBlockedSpawnEnvKey(key) || key.includes("\0") || value.includes("\0")) {
+      blocked.push(key)
+      continue
+    }
+    env[key] = value
+  }
+  return { env, blocked }
+}
+
+function isPrivateOrMetadataHost(host: string): boolean {
+  return BLOCKED_METADATA_HOSTS.has(host) || isPrivateIpAddress(host)
+}
+
+export function validateMcpHttpUrl(rawUrl: string, allowLocalHttp = false): { readonly url: URL } | { readonly reason: string } {
+  let parsed: URL
+  try {
+    parsed = new URL(rawUrl)
+  } catch {
+    return { reason: "invalid MCP HTTP URL" }
+  }
+  if (parsed.username !== "" || parsed.password !== "") return { reason: "MCP HTTP URL must not embed credentials" }
+  const host = normalizeHostLike(parsed.hostname)
+  if (host === "") return { reason: "MCP HTTP URL must specify a hostname" }
+  const loopback = isLoopbackHost(host)
+  if (parsed.protocol === "http:") {
+    if (!allowLocalHttp || !loopback) return { reason: "MCP HTTP transport requires HTTPS" }
+    return { url: parsed }
+  }
+  if (parsed.protocol !== "https:") return { reason: `unsupported MCP transport protocol "${parsed.protocol}"` }
+  if (loopback && !allowLocalHttp) return { reason: "loopback MCP HTTP endpoints require explicit opt-in" }
+  if (!loopback && isPrivateOrMetadataHost(host)) return { reason: "private or metadata MCP HTTP hosts are blocked" }
+  return { url: parsed }
+}
+
+export function createMcpConnectionPolicy(options: McpConnectionPolicyOptions): McpConnectionPolicy.Shape {
+  const allowedCommands = options.allowedCommands ?? DEFAULT_ALLOWED_STDIO_COMMANDS
+  const approvedFetch = options.approvedFetch ?? defaultHttpFetch()
+  const allowLocalHttp = options.allowLocalHttp === true
+  return {
+    effect admit(server: McpServer) {
+      if (!connectionAllowed(server, true)) {
+        throw new McpRefused({ serverId: server.serverId, reason: "server is disabled or invalid" })
+      }
+      const config = Object.hasOwn(options.servers, server.serverId) ? options.servers[server.serverId] : undefined
+      if (config === undefined || config.enabled === false) {
+        throw new McpRefused({ serverId: server.serverId, reason: "server is not configured or enabled" })
+      }
+      if (config.transport !== server.transport) {
+        throw new McpRefused({ serverId: server.serverId, reason: "server transport does not match configured transport" })
+      }
+      if (config.transport === "StdioTransport") {
+        if (!isAllowedStdioCommand(config.command, allowedCommands)) {
+          throw new McpRefused({ serverId: server.serverId, reason: `stdio command "${config.command}" is not allowed` })
+        }
+        const args = config.args ?? []
+        const argRejection = validateStdioArgs(config.command, args)
+        if (argRejection !== undefined) {
+          throw new McpRefused({ serverId: server.serverId, reason: argRejection })
+        }
+        const filtered = filterMcpEnv(config.env ?? {})
+        return { kind: "stdio", command: config.command.trim(), args: [...args], env: filtered.env }
+      }
+      const checked = validateMcpHttpUrl(config.url, allowLocalHttp)
+      if ("reason" in checked) {
+        throw new McpRefused({ serverId: server.serverId, reason: checked.reason })
+      }
+      return { kind: "http", url: checked.url, fetch: config.fetch ?? approvedFetch }
+    },
+  }
+}

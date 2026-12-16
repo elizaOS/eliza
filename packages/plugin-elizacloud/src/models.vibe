@@ -1,0 +1,368 @@
+// spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request"; spec/elizaCloud/index.md, "Story: Read account state and use Cloud under my current connection"; spec/elizaCloud/index.md, "An Eliza Cloud API key leaves only to Cloud authorization and credential fingerprinting"
+import type { ChatMessage as CloudChatMessage, ChatRequest, ContentPart } from "@elizaos/cloud"
+import type {
+  GenerateTextParams,
+  IAgentRuntime,
+  ImageGenerationParams,
+  ImageGenerationResult,
+  TextEmbeddingParams,
+  TextToSpeechParams,
+  TranscriptionParams,
+} from "@elizaos/core"
+import { FetchHttpClient, HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
+import { elizaCloudApiKey, elizaCloudEmbeddingApiKey, Schemas, type SecretElizaCloudKey } from "../gen/elizaCloud.effect.vibe"
+import { createElizaCloudClient, elizaCloudAuthorized } from "./authorization.egress.vibe"
+import {
+  DEFAULT_CLOUD_BASE_URL,
+  readCloudTextSetting,
+  resolveEffectiveCloudModels,
+} from "./catalog.vibe"
+import { getElizaCloudService, validateCloudOrigin } from "./connection.vibe"
+
+export error CloudModelFailed { stage: string; status: number; detail: string }
+
+module node {
+  /** @throws {never} */
+  export function audioUploadForm(bytes: Uint8Array, mimeType: string, filename: string): FormData {
+    const form = new FormData()
+    form.append("audio", new Blob([Uint8Array.from(bytes)], { type: mimeType }), filename)
+    return form
+  }
+}
+import { audioUploadForm } from node
+
+schema EmbeddingDatum {
+  readonly embedding: readonly number[]
+}
+
+schema EmbeddingResponse {
+  readonly data: readonly EmbeddingDatum[]
+}
+
+schema ImageDatum {
+  readonly url?: string
+  readonly b64_json?: string
+}
+
+schema ImageResponse {
+  readonly data: readonly ImageDatum[]
+}
+
+schema TranscriptionResponse {
+  readonly transcript: string
+}
+
+export function resolveCloudBaseUrl(runtime: IAgentRuntime): string {
+  const configured = readCloudTextSetting(runtime, "ELIZAOS_CLOUD_BASE_URL")
+  return configured === "" ? DEFAULT_CLOUD_BASE_URL : configured
+}
+
+export function readCloudApiKey(runtime: IAgentRuntime): Redacted.Redacted<SecretElizaCloudKey> | undefined {
+  return runtime.getSecret(elizaCloudApiKey.instance, Schemas.SecretElizaCloudKey)
+}
+
+function readCloudEmbeddingKey(runtime: IAgentRuntime): Redacted.Redacted<SecretElizaCloudKey> | undefined {
+  return runtime.getSecret(elizaCloudEmbeddingApiKey.instance, Schemas.SecretElizaCloudKey) ?? readCloudApiKey(runtime)
+}
+
+effect function requireCloudAccess(runtime: IAgentRuntime, keyOverride?: Redacted.Redacted<SecretElizaCloudKey>): {
+  readonly origin: string
+  readonly key: Redacted.Redacted<SecretElizaCloudKey>
+  readonly fetchFn: typeof globalThis.fetch | undefined
+}!CloudModelFailed {
+  const rawBase = resolveCloudBaseUrl(runtime)
+  const validated = validateCloudOrigin(rawBase)
+  if (!validated.allowed) {
+    throw new CloudModelFailed({ stage: "origin", status: 0, detail: "Configured Eliza Cloud base URL must be an HTTPS origin or HTTP loopback origin." })
+  }
+  const key = keyOverride ?? readCloudApiKey(runtime)
+  if (key === undefined) {
+    throw new CloudModelFailed({ stage: "auth", status: 401, detail: "Missing ELIZAOS_CLOUD_API_KEY secret." })
+  }
+  const svc = getElizaCloudService(runtime)
+  return { origin: validated.origin, key, fetchFn: svc?.getFetch() }
+}
+
+function imageUrlOf(part: { readonly type: string }): string | undefined {
+  if (part.type !== "image" || !("image" in part)) return undefined
+  const image: unknown = part.image
+  if (typeof image === "string") {
+    return /^(?:https?:\/\/\S+|data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+)$/.test(image) ? image : undefined
+  }
+  if (image instanceof Uint8Array) {
+    if (image.byteLength === 0) return undefined
+    const mediaType = "mediaType" in part && typeof part.mediaType === "string" ? part.mediaType.toLowerCase() : ""
+    return /^image\/[a-z0-9.+-]+$/.test(mediaType) ? `data:${mediaType};base64,${Base64.encode(image)}` : undefined
+  }
+  if (typeof image === "object" && image !== null && "href" in image && typeof image.href === "string") {
+    return /^https?:\/\/\S+$/.test(image.href) ? image.href : undefined
+  }
+  return undefined
+}
+
+function buildChatMessages(params: GenerateTextParams): CloudChatMessage[] {
+  const messages: CloudChatMessage[] = []
+  if (params.system !== undefined && params.system.trim() !== "") {
+    messages.push({ role: "system", content: params.system })
+  }
+  if (params.messages !== undefined && params.messages.length > 0) {
+    for (const msg of params.messages) {
+      const role = msg.role === "developer" ? "system" : msg.role === "tool" ? "user" : msg.role
+      if (typeof msg.content === "string") {
+        if (msg.content !== "") messages.push({ role, content: msg.content })
+        continue
+      }
+      if (!Array.isArray(msg.content)) continue
+      const parts: ContentPart[] = []
+      for (const part of msg.content) {
+        if (part.type === "text" && "text" in part && typeof part.text === "string" && part.text !== "") {
+          parts.push({ type: "text", text: part.text })
+        } else {
+          const url = imageUrlOf(part)
+          if (url !== undefined) parts.push({ type: "image_url", image_url: { url } })
+        }
+      }
+      const [firstPart, ...restParts] = parts
+      if (firstPart === undefined) continue
+      const textOnly = parts.every((part) => part.type === "text")
+      messages.push({
+        role,
+        content: textOnly
+          ? parts.map((part) => part.type === "text" ? part.text : "").join("\n")
+          : [firstPart, ...restParts],
+      })
+    }
+  }
+  if (params.prompt !== undefined && params.prompt.trim() !== "") {
+    messages.push({ role: "user", content: params.prompt })
+  }
+  return messages
+}
+
+effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, params: GenerateTextParams): string!CloudModelFailed {
+  const access = try requireCloudAccess(runtime)
+  const [firstMessage, ...restMessages] = buildChatMessages(params)
+  if (firstMessage === undefined) {
+    throw new CloudModelFailed({ stage: "request", status: 400, detail: "Chat request requires a prompt or messages." })
+  }
+  const client = createElizaCloudClient(access.origin, access.key, access.fetchFn)
+  const [firstStop, ...restStop] = params.stopSequences ?? []
+  const format = typeof params.responseFormat === "string" ? params.responseFormat : params.responseFormat?.type
+  const request: ChatRequest = {
+    model: params.model !== undefined && params.model.trim() !== "" ? params.model.trim() : modelId,
+    messages: [firstMessage, ...restMessages],
+    ...(params.maxTokens === undefined ? {} : { max_tokens: params.maxTokens }),
+    ...(params.temperature === undefined ? {} : { temperature: params.temperature }),
+    ...(params.topP === undefined ? {} : { top_p: params.topP }),
+    ...(firstStop === undefined ? {} : { stop: [firstStop, ...restStop] }),
+    ...(format === "json_object" || format === "text" ? { response_format: { type: format } } : {}),
+  }
+  const stream = try tryPromise({
+    try: () => client.chatCompletionStream(request, { signal: params.signal }),
+    catch: (cause) => new CloudModelFailed({ stage: "chat", status: 0, detail: cause instanceof Error ? cause.message : "Cloud chat stream failed." }),
+  })
+  let collected = ""
+  try tryPromise({
+    try: async () => {
+      for await (const chunk of stream) {
+        const delta = chunk.choices[0]?.delta.content
+        if (typeof delta === "string" && delta.length > 0) {
+          collected += delta
+          if (params.onStreamChunk !== undefined) {
+            await params.onStreamChunk(delta)
+          }
+        }
+      }
+    },
+    catch: (cause) => new CloudModelFailed({ stage: "stream", status: 0, detail: cause instanceof Error ? cause.message : "Cloud chat stream interrupted." }),
+  })
+  return collected
+}
+
+effect function executeAuthorizedPost<A>(
+  url: string,
+  key: Redacted.Redacted<SecretElizaCloudKey>,
+  body: object | FormData,
+  multipart: boolean,
+  stage: string,
+  fetchFn: typeof globalThis.fetch | undefined,
+  acceptJson: boolean,
+  read: (response: HttpClientResponse.HttpClientResponse) => A!CloudModelFailed,
+): A!CloudModelFailed {
+  const layer = fetchFn === undefined
+    ? Layer.merge(FetchHttpClient.layer, Layer.succeed(FetchHttpClient.RequestInit, { redirect: "error" }))
+    : Layer.mergeAll(
+        FetchHttpClient.layer,
+        Layer.succeed(FetchHttpClient.RequestInit, { redirect: "error" }),
+        Layer.succeed(FetchHttpClient.Fetch, fetchFn),
+      )
+  provide layer {
+    const base = elizaCloudAuthorized(HttpClientRequest.post(url), key)
+    const accepted = acceptJson ? base.pipe(HttpClientRequest.acceptJson) : base
+    const request = multipart
+      ? HttpClientRequest.bodyFormData(accepted, body as FormData)
+      : accepted.pipe(HttpClientRequest.bodyText(JSON.stringify(body), "application/json"))
+    const response = timeout(HttpClient.execute(request), "60 seconds") catch effect () => {
+      throw new CloudModelFailed({ stage, status: 0, detail: `Cloud ${stage} request failed.` })
+    }
+    if (response.status < 200 || response.status >= 300) {
+      throw new CloudModelFailed({ stage, status: response.status, detail: `Cloud ${stage} returned HTTP ${response.status}.` })
+    }
+    return try read(response)
+  }
+}
+
+effect function executeAuthorizedJson(
+  url: string,
+  key: Redacted.Redacted<SecretElizaCloudKey>,
+  body: object | FormData,
+  multipart: boolean,
+  stage: string,
+  fetchFn: typeof globalThis.fetch | undefined,
+): unknown!CloudModelFailed {
+  return try executeAuthorizedPost(url, key, body, multipart, stage, fetchFn, true, (response) => effect {
+    return response.json catch effect () => {
+      throw new CloudModelFailed({ stage, status: response.status, detail: `Cloud ${stage} returned invalid JSON.` })
+    }
+  })
+}
+
+effect function executeAuthorizedBinary(
+  url: string,
+  key: Redacted.Redacted<SecretElizaCloudKey>,
+  body: object,
+  stage: string,
+  fetchFn: typeof globalThis.fetch | undefined,
+): Uint8Array!CloudModelFailed {
+  return try executeAuthorizedPost(url, key, body, false, stage, fetchFn, false, (response) => effect {
+    const buffer = response.arrayBuffer catch effect () => {
+      throw new CloudModelFailed({ stage, status: response.status, detail: `Cloud ${stage} returned unreadable audio.` })
+    }
+    return new Uint8Array(buffer)
+  })
+}
+
+export function handleCloudTextSmall(runtime: IAgentRuntime, params: GenerateTextParams): Promise<string> {
+  const models = resolveEffectiveCloudModels(runtime)
+  return runPromise(runChatCompletion(runtime, models.small.modelId, params))
+}
+
+export function handleCloudTextLarge(runtime: IAgentRuntime, params: GenerateTextParams): Promise<string> {
+  const models = resolveEffectiveCloudModels(runtime)
+  return runPromise(runChatCompletion(runtime, models.large.modelId, params))
+}
+
+export function handleCloudTextEmbedding(runtime: IAgentRuntime, params: TextEmbeddingParams | string | null): Promise<number[]> {
+  return runPromise(effect {
+    const text = params === null ? "" : typeof params === "string" ? params : params.text
+    const embedKey = readCloudEmbeddingKey(runtime)
+    const access = try requireCloudAccess(runtime, embedKey)
+    const overrideUrl = readCloudTextSetting(runtime, "ELIZAOS_CLOUD_EMBEDDING_URL")
+    const embedOrigin = overrideUrl === "" ? access.origin : validateCloudOrigin(overrideUrl).allowed ? validateCloudOrigin(overrideUrl).origin : ""
+    if (embedOrigin === "") {
+      throw new CloudModelFailed({ stage: "embedding", status: 0, detail: "Configured ELIZAOS_CLOUD_EMBEDDING_URL is not a valid origin." })
+    }
+    const models = resolveEffectiveCloudModels(runtime)
+    const rawDims = readCloudTextSetting(runtime, "ELIZAOS_CLOUD_EMBEDDING_DIMENSIONS")
+    const dims = rawDims === "" ? undefined : /^\d+$/u.test(rawDims) ? Number.parseInt(rawDims, 10) : Number.NaN
+    if (dims !== undefined && (!Number.isSafeInteger(dims) || dims <= 0)) {
+      throw new CloudModelFailed({ stage: "embedding", status: 0, detail: "ELIZAOS_CLOUD_EMBEDDING_DIMENSIONS must be a plain positive decimal integer." })
+    }
+    const payload = {
+      model: models.embedding.modelId,
+      input: text,
+      ...(dims === undefined ? {} : { dimensions: dims }),
+    }
+    const raw = try executeAuthorizedJson(`${embedOrigin}/api/v1/embeddings`, access.key, payload, false, "embedding", access.fetchFn)
+    const decoded = Schema.decodeUnknownEffect(EmbeddingResponse)(raw) catch effect () => {
+      throw new CloudModelFailed({ stage: "embedding", status: 502, detail: "Cloud embedding response did not match schema." })
+    }
+    const first = decoded.data[0]
+    if (first === undefined || first.embedding.length === 0) {
+      throw new CloudModelFailed({ stage: "embedding", status: 502, detail: "Cloud embedding response returned no vector." })
+    }
+    return [...first.embedding]
+  })
+}
+
+export function handleCloudImageGeneration(runtime: IAgentRuntime, params: ImageGenerationParams): Promise<ImageGenerationResult[]> {
+  return runPromise(effect {
+    const access = try requireCloudAccess(runtime)
+    const models = resolveEffectiveCloudModels(runtime)
+    const payload = {
+      model: models.image.modelId,
+      prompt: params.prompt,
+      ...(params.size === undefined ? {} : { size: params.size }),
+      ...(params.count === undefined ? {} : { n: params.count }),
+    }
+    const raw = try executeAuthorizedJson(`${access.origin}/api/v1/images/generations`, access.key, payload, false, "image", access.fetchFn)
+    const decoded = Schema.decodeUnknownEffect(ImageResponse)(raw) catch effect () => {
+      throw new CloudModelFailed({ stage: "image", status: 502, detail: "Cloud image generation response did not match schema." })
+    }
+    const images: ImageGenerationResult[] = []
+    for (const item of decoded.data) {
+      if (item.url !== undefined && item.url !== "") {
+        images.push({ url: item.url })
+      } else if (item.b64_json !== undefined && item.b64_json !== "") {
+        images.push({ url: `data:image/png;base64,${item.b64_json}` })
+      }
+    }
+    if (images.length === 0) {
+      throw new CloudModelFailed({ stage: "image", status: 502, detail: "Cloud image generation returned no image." })
+    }
+    return images
+  })
+}
+
+export function handleCloudTextToSpeech(runtime: IAgentRuntime, params: TextToSpeechParams | string): Promise<Uint8Array> {
+  return runPromise(effect {
+    const access = try requireCloudAccess(runtime)
+    const text = typeof params === "string" ? params : params.text
+    const voice = (typeof params === "string" ? "" : params.voice?.trim() ?? "") || readCloudTextSetting(runtime, "ELIZAOS_CLOUD_TTS_VOICE")
+    const model = readCloudTextSetting(runtime, "ELIZAOS_CLOUD_TTS_MODEL") || readCloudTextSetting(runtime, "TTS_MODEL")
+    const speed = typeof params === "string" ? undefined : params.speed
+    const payload = {
+      text,
+      ...(voice === "" ? {} : { voiceId: voice }),
+      ...(model === "" ? {} : { modelId: model }),
+      ...(speed === undefined || !Number.isFinite(speed) ? {} : { speed: Math.min(1.2, Math.max(0.7, speed)) }),
+    }
+    return try executeAuthorizedBinary(`${access.origin}/api/v1/voice/tts`, access.key, payload, "tts", access.fetchFn)
+  })
+}
+
+export function handleCloudTranscription(runtime: IAgentRuntime, params: TranscriptionParams | Uint8Array | ArrayBuffer | string): Promise<string> {
+  return runPromise(effect {
+    const access = try requireCloudAccess(runtime)
+    const audioBytes = params instanceof Uint8Array
+      ? params
+      : params instanceof ArrayBuffer
+        ? new Uint8Array(params)
+        : typeof params === "string"
+          ? undefined
+          : params.audio instanceof Uint8Array
+            ? params.audio
+            : params.audio instanceof ArrayBuffer
+              ? new Uint8Array(params.audio)
+              : undefined
+    if (audioBytes === undefined || audioBytes.length === 0) {
+      throw new CloudModelFailed({ stage: "transcription", status: 400, detail: "Cloud transcription requires audio bytes; an audio URL alone is not accepted." })
+    }
+    const declared = typeof params === "string" || params instanceof Uint8Array || params instanceof ArrayBuffer
+      ? ""
+      : (params.mimeType ?? "").split(";", 1)[0]?.trim().toLowerCase() ?? ""
+    const mimeType = declared === "" ? "audio/wav" : declared
+    const extension = mimeType === "audio/wav" || mimeType === "audio/x-wav" ? "wav"
+      : mimeType === "audio/mpeg" || mimeType === "audio/mp3" ? "mp3"
+        : mimeType === "audio/webm" ? "webm"
+          : mimeType === "audio/ogg" ? "ogg"
+            : mimeType === "audio/mp4" || mimeType === "audio/m4a" || mimeType === "audio/x-m4a" ? "m4a"
+              : "bin"
+    const form = audioUploadForm(audioBytes, mimeType, `audio.${extension}`)
+    const raw = try executeAuthorizedJson(`${access.origin}/api/v1/voice/stt`, access.key, form, true, "transcription", access.fetchFn)
+    const decoded = Schema.decodeUnknownEffect(TranscriptionResponse)(raw) catch effect () => {
+      throw new CloudModelFailed({ stage: "transcription", status: 502, detail: "Cloud transcription response did not match schema." })
+    }
+    return decoded.transcript
+  })
+}

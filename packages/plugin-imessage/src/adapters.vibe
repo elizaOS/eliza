@@ -1,0 +1,216 @@
+// spec/imessage/context.md, "Setup status, pagination limits, and contact identifiers fail closed"
+import {
+  logger,
+  serviceOf,
+  type ConnectorAccount,
+  type ConnectorAccountManager,
+  type ConnectorAccountPatch,
+  type ConnectorAccountProvider,
+  type DeliveryResult,
+  type DispatchSensitiveRequest,
+  type IAgentRuntime,
+  type SensitiveRequest,
+  type SensitiveRequestDeliveryAdapter,
+  type ServiceTypeName,
+} from "@elizaos/core"
+import {
+  DEFAULT_ACCOUNT_ID,
+  listEnabledIMessageAccounts,
+  normalizeAccountId,
+  resolveIMessageAccount,
+  type ResolvedIMessageAccount,
+} from "./accounts.vibe"
+import { imessageServiceKey } from "./service.vibe"
+import type { IMessageServiceStatus } from "./types.vibe"
+
+export const IMESSAGE_PROVIDER_ID = "imessage"
+const SENSITIVE_REQUEST_DISPATCH_REGISTRY_SERVICE_NAME = "SensitiveRequestDispatchRegistry"
+
+function accessGateForAccount(account: ResolvedIMessageAccount): "disabled" | "pairing" | "open" {
+  const dmPolicy = account.config.dmPolicy
+  if (dmPolicy === "disabled") return "disabled"
+  if (dmPolicy === "pairing") return "pairing"
+  return "open"
+}
+
+function toConnectorAccount(
+  account: ResolvedIMessageAccount,
+  transport: IMessageServiceStatus | null,
+): ConnectorAccount {
+  const now = Date.now()
+  return {
+    id: normalizeAccountId(account.accountId),
+    provider: IMESSAGE_PROVIDER_ID,
+    label: account.name ?? account.accountId,
+    role: "OWNER",
+    purpose: ["messaging"],
+    accessGate: accessGateForAccount(account),
+    status: !account.enabled
+      ? "disabled"
+      : normalizeAccountId(account.accountId) !== DEFAULT_ACCOUNT_ID
+        ? "error"
+        : transport?.connected === true
+          ? "connected"
+          : "pending",
+    createdAt: now,
+    updatedAt: now,
+    metadata: {
+      transport: transport?.transport ?? null,
+      channelId: transport?.channelId ?? null,
+      dbPath: transport?.transport === "native" ? transport.chatDbPath : null,
+      dmPolicy: account.config.dmPolicy ?? "pairing",
+      groupPolicy: account.config.groupPolicy ?? "allowlist",
+    },
+  }
+}
+
+export function createIMessageConnectorAccountProvider(
+  runtime: IAgentRuntime,
+): ConnectorAccountProvider {
+  return {
+    provider: IMESSAGE_PROVIDER_ID,
+    label: "iMessage",
+    statusAuthority: "provider",
+    listAccounts: async (_manager: ConnectorAccountManager): Promise<ConnectorAccount[]> => {
+      const transport = serviceOf(runtime, imessageServiceKey)?.getStatus() ?? null
+      const enabled = listEnabledIMessageAccounts(runtime)
+      if (enabled.length > 0) return enabled.map((account) => toConnectorAccount(account, transport))
+      return [toConnectorAccount(resolveIMessageAccount(runtime, DEFAULT_ACCOUNT_ID), transport)]
+    },
+    createAccount: async (input: ConnectorAccountPatch) => ({
+      ...input,
+      provider: IMESSAGE_PROVIDER_ID,
+      role: input.role ?? "OWNER",
+      purpose: input.purpose ?? ["messaging"],
+      accessGate: input.accessGate ?? "open",
+      status: input.status ?? "pending",
+    }),
+    patchAccount: async (_accountId: string, patch: ConnectorAccountPatch) => ({
+      ...patch,
+      provider: IMESSAGE_PROVIDER_ID,
+    }),
+    deleteAccount: async () => undefined,
+  }
+}
+
+type IMessageDispatchRequest = DispatchSensitiveRequest & Partial<SensitiveRequest>
+
+function resolveTargetHandle(request: IMessageDispatchRequest, channelId?: string): string | undefined {
+  const candidate = channelId ?? request.requesterEntityId ?? request.originUserId
+  return typeof candidate === "string" && candidate.trim().length > 0 ? candidate.trim() : undefined
+}
+
+function resolveLink(request: IMessageDispatchRequest): string | undefined {
+  return request.callback?.url ?? request.delivery?.linkBaseUrl ?? undefined
+}
+
+function buildSensitiveRequestText(request: IMessageDispatchRequest): string {
+  const reason = request.delivery?.reason ?? "A sensitive value is required."
+  const instruction = request.delivery?.instruction ?? "Please open the Eliza app to provide this value."
+  const link = resolveLink(request)
+  const lines = ["A sensitive value is needed to continue.", reason]
+  lines.push(link ? `Open this secure link to provide it: ${link}` : instruction)
+  if (request.expiresAt) lines.push(`This request expires at ${request.expiresAt}.`)
+  return lines.join("\n")
+}
+
+async function deliverViaIMessage(args: {
+  readonly request: DispatchSensitiveRequest
+  readonly channelId?: string
+  readonly runtime: unknown
+}): Promise<DeliveryResult> {
+  const runtime = args.runtime as IAgentRuntime
+  const request = args.request as IMessageDispatchRequest
+  const target = resolveTargetHandle(request, args.channelId)
+  if (!target) {
+    return {
+      delivered: false,
+      target: "dm",
+      error: "No iMessage handle available (need targetChannelId or originUserId)",
+    }
+  }
+  const service = serviceOf(runtime, imessageServiceKey)
+  if (!service) {
+    return { delivered: false, target: "dm", error: "iMessage service unavailable" }
+  }
+  try {
+    const result = await service.sendMessage(target, buildSensitiveRequestText(request))
+    if (!result.success) {
+      return { delivered: false, target: "dm", channelId: target, error: result.error ?? "iMessage send failed" }
+    }
+    return {
+      delivered: true,
+      target: "dm",
+      channelId: target,
+      url: resolveLink(request),
+      expiresAt: request.expiresAt,
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.warn({ src: "imessage:sensitive-request-adapter", err: message }, "Failed to deliver sensitive request via iMessage")
+    return { delivered: false, target: "dm", channelId: target, error: message }
+  }
+}
+
+export const imessageDmSensitiveRequestAdapter: SensitiveRequestDeliveryAdapter = {
+  target: "dm",
+  supportsChannel: (_channelId, runtime) => {
+    const rt = runtime as IAgentRuntime | undefined
+    return rt ? Boolean(serviceOf(rt, imessageServiceKey)) : false
+  },
+  deliver: (args) => deliverViaIMessage(args),
+}
+
+export function registerIMessageDmSensitiveRequestAdapter(runtime: IAgentRuntime): boolean {
+  const registry = runtime.services?.get(SENSITIVE_REQUEST_DISPATCH_REGISTRY_SERVICE_NAME as ServiceTypeName)?.[0] as
+    | { register?: (adapter: SensitiveRequestDeliveryAdapter) => void }
+    | null
+    | undefined
+  if (!registry || typeof registry.register !== "function") return false
+  try {
+    registry.register(imessageDmSensitiveRequestAdapter)
+    return true
+  } catch (err) {
+    logger.warn(
+      { src: "imessage:sensitive-request-adapter", err: err instanceof Error ? err.message : String(err) },
+      "Failed to register iMessage DM adapter with SensitiveRequestDispatchRegistry",
+    )
+    return false
+  }
+}
+
+export interface IMessageTriageCapabilities {
+  readonly list: boolean
+  readonly search: boolean
+  readonly manage: Readonly<Record<string, boolean>>
+  readonly send: Readonly<Record<string, boolean>>
+  readonly worlds: "single"
+  readonly channels: "implicit"
+}
+
+export class IMessageMessageAdapter {
+  readonly source = "imessage" as const
+
+  isAvailable(runtime: IAgentRuntime): boolean {
+    return serviceOf(runtime, imessageServiceKey) !== null
+  }
+
+  capabilities(): IMessageTriageCapabilities {
+    return {
+      list: true,
+      search: true,
+      manage: {},
+      send: { direct: true, group: true },
+      worlds: "single",
+      channels: "implicit",
+    }
+  }
+}
+
+export function registerIMessageTriageAdapter(
+  registry?: { register(adapter: IMessageMessageAdapter): void },
+): IMessageMessageAdapter {
+  const adapter = new IMessageMessageAdapter()
+  registry?.register(adapter)
+  return adapter
+}

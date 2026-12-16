@@ -160,6 +160,27 @@ pure def sometimesErased(a: Account): bool = a.status == Erased
 pure def alwaysErasedHoldsNoIdentityOrCode(a: Account): bool = a.status == Erased implies (a.identities == List() and a.referralCode == "")
 ```
 
+### A deployment may grant lifetime Pro after proof of an email at its configured domain
+
+A deployment can name one email domain for a complimentary lifetime Pro grant.
+During sign-in, a completed email challenge or a verified Google Workspace
+identity whose hosted-domain claim matches the address proves the domain.
+Use the whole address domain after case normalization. A phone sign-in or a
+Google identity outside its hosted domain provides no proof of the email
+domain for billing. A deployment without the domain setting issues no grant.
+
+Sign-in gives the established account a standard lifetime Pro grant including
+its monthly allowance. The grant is issued once, may be revoked through the
+existing grant controls, and requires neither a redemption code from the
+person nor a payment method. An existing serving lifetime Pro grant already
+satisfies the offer. An existing paid subscription follows its existing
+billing terms until it ends.
+
+```quint
+pure def eligibleForDomainPro(domain: str, configuredDomain: str, proof: bool): bool =
+  proof and configuredDomain != "" and domain == configuredDomain
+```
+
 ## Story: Read my account
 
 > As a signed-in person or one of my devices, I want to read who I am, which

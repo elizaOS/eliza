@@ -3,7 +3,7 @@ import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { hashStableJson, type Memory } from "@elizaos/core"
 import {
   Machine, canCapture, canCommitProgress, canFinishReconciliation, canPrepareReconciliation, canRetireProgress, canRetireReducers, canStageOutput, staleObserved, stored,
-  type Evidence, type EvaluatorProgress, type ProgressFailure, type SourceRevision,
+  type Event as ProgressEvent, type Evidence, type EvaluatorProgress, type ProgressFailure, type SourceRevision,
 } from "../../gen/assistant__evaluatorProgress.effect.vibe"
 
 export interface ProgressScope {
@@ -80,8 +80,7 @@ export effect function commitEvaluatorProgress(scope: ProgressScope, effectsSucc
   }
 }
 
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- the shell path for the spec's retireReducers event, which no caller reaches yet
-effect function reconcileEvaluatorEvidence(scope: ProgressScope, observed: readonly SourceRevision[], retire: (reprocess: readonly string[]) => boolean!unknown) {
+export effect function reconcileEvaluatorEvidence(scope: ProgressScope, observed: readonly SourceRevision[], retire: (reprocess: readonly string[]) => boolean!unknown) {
   provide stored(progressKey(scope)) {
     const progress = try Machine
     const refreshed = try orDie(progress.send({ type: "refreshSources", observed: [...observed] }))
@@ -95,5 +94,18 @@ effect function reconcileEvaluatorEvidence(scope: ProgressScope, observed: reado
     const retired = try orDie(progress.send({ type: "retireProgress", durable: true }))
     if (!canFinishReconciliation(retired)) return answer(retired)
     return answer(try orDie(progress.send({ type: "finishReconciliation", durable: true })))
+  }
+}
+
+export effect function evaluatorProgressStep(scope: ProgressScope, event: ProgressEvent) {
+  provide stored(progressKey(scope)) {
+    const progress = try Machine
+    return progress.send(event) catch () => undefined
+  }
+}
+
+export effect function evaluatorProgressState(scope: ProgressScope) {
+  provide stored(progressKey(scope)) {
+    return try (try Machine).get()
   }
 }

@@ -43,13 +43,18 @@ export const WATCHED_EFFECTS = Object.freeze([
 // The page's own site, without public-suffix data, as the in-page watch
 // decides it: the last two or three host labels match. This errs toward
 // "same site" for hosts under a two-label suffix such as co.uk.
+const normalizeHost = (host) =>
+  typeof host === "string" ? host.toLowerCase().replace(/\.+$/, "") : "";
+const isIpLiteral = (host) =>
+  /^\d+(?:\.\d+){3}$/.test(host) || host.startsWith("[") || host.includes(":");
 const tail = (host, count) => host.split(".").slice(-count).join(".");
 export function sameSite(host, pageHost) {
-  return (
-    host === pageHost ||
-    tail(host, 2) === tail(pageHost, 2) ||
-    tail(host, 3) === tail(pageHost, 3)
-  );
+  const a = normalizeHost(host);
+  const b = normalizeHost(pageHost);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (isIpLiteral(a) || isIpLiteral(b)) return false;
+  return tail(a, 2) === tail(b, 2) || tail(a, 3) === tail(b, 3);
 }
 
 const reads = (request) => ["GET", "HEAD"].includes(request.method);

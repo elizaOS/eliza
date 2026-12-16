@@ -1,20 +1,65 @@
 name: Retire merged PR verification
 
 on:
-  pull_request_target:
+  pull_request:
     types: [closed]
     branches: [develop, staging, main]
+  schedule:
+    - cron: '23 * * * *'
 
 permissions: {}
 
 concurrency:
-  group: ${{ github.event.pull_request.merged == true && github.event.pull_request.number > 0 && github.run_attempt == '1' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-close-{0}-{1}', github.run_id, github.run_attempt) }}
-  cancel-in-progress: ${{ github.event.pull_request.merged == true && github.event.pull_request.number > 0 && github.run_attempt == '1' }}
+  group: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' && (github.event.number || github.event.pull_request.number) > 0 && format('ci-pr-{0}', github.event.number || github.event.pull_request.number) || format('ci-retire-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' && (github.event.number || github.event.pull_request.number) > 0 }}
 
 jobs:
-  merged-pr-retired:
-    name: Retire old PR verification
-    if: github.event.action != 'closed'
+  retire-verification:
+    name: Retire closed PR verification
+    if: github.event_name == 'pull_request' && github.run_attempt == '1' && (github.event.number || github.event.pull_request.number) > 0
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - run: exit 1
+      - run: echo "Retired superseded pull request verification through workflow concurrency."
+
+  retire-pr-caches:
+    name: Retire closed PR caches
+    if: github.event_name == 'schedule'
+    permissions:
+      actions: write
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Delete GitHub Actions caches scoped to closed PRs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          entries=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" \
+            --jq '.actions_caches[] | select(.ref | test("^refs/pull/[1-9][0-9]*/merge$")) | [.ref, .id] | @tsv')
+          declare -A states=()
+          deleted=0
+          while IFS=$'\t' read -r ref id; do
+            [[ $ref =~ ^refs/pull/([1-9][0-9]*)/merge$ ]] || continue
+            number=${BASH_REMATCH[1]}
+            [[ $id =~ ^[0-9]+$ ]] || continue
+            if [[ ! -v states[$number] ]]; then
+              if state=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$number" --jq .state 2>&1); then
+                states[$number]=$state
+              elif [[ $state == *'(HTTP 404)'* ]]; then
+                states[$number]=unavailable
+                printf 'Preserving caches for unavailable pull request #%s.\n' "$number"
+              else
+                printf 'Could not read pull request #%s: %s\n' "$number" "$state" >&2
+                exit 1
+              fi
+            fi
+            [[ ${states[$number]} == closed ]] || continue
+            if result=$(gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" 2>&1); then
+              deleted=$((deleted + 1))
+            elif [[ $result != *'(HTTP 404)'* ]]; then
+              printf '%s\n' "$result" >&2
+              exit 1
+            fi
+          done <<< "$entries"
+          printf 'Retired %d cache entries scoped to closed PRs.\n' "$deleted"

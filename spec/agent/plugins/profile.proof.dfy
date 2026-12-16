@@ -10,7 +10,10 @@ lemma choosePlan_ensures(s: PluginPlan, bundled: seq<string>, policy: agent__hos
   ensures (inv(s) ==> canChoosePlan(s, bundled, policy, privacyOn, workerLaunch) ==> alwaysReadyLoadedTheWholePlan(choosePlan(s, bundled, policy, privacyOn, workerLaunch)))
   ensures (inv(s) ==> canChoosePlan(s, bundled, policy, privacyOn, workerLaunch) ==> alwaysWorkerGetsNoSecret(choosePlan(s, bundled, policy, privacyOn, workerLaunch)))
   ensures (inv(s) ==> canChoosePlan(s, bundled, policy, privacyOn, workerLaunch) ==> alwaysOnlyAVerifiedWorkerRuns(choosePlan(s, bundled, policy, privacyOn, workerLaunch)))
+  ensures (inv(s) ==> canChoosePlan(s, bundled, policy, privacyOn, workerLaunch) ==> alwaysOnlyALoadedUnreservedPluginIsSwapped(choosePlan(s, bundled, policy, privacyOn, workerLaunch)))
+  ensures (inv(s) ==> canChoosePlan(s, bundled, policy, privacyOn, workerLaunch) ==> alwaysReadyServesTheAllowlistBetweenSwaps(choosePlan(s, bundled, policy, privacyOn, workerLaunch)))
   ensures (inv(s) ==> canChoosePlan(s, bundled, policy, privacyOn, workerLaunch) ==> stepRefusalIsFinal(s, choosePlan(s, bundled, policy, privacyOn, workerLaunch)))
+  ensures (inv(s) ==> canChoosePlan(s, bundled, policy, privacyOn, workerLaunch) ==> stepAFailedSwapKeepsThePlan(s, choosePlan(s, bundled, policy, privacyOn, workerLaunch)))
 {
   if inv(s) && canChoosePlan(s, bundled, policy, privacyOn, workerLaunch) {
     if planPhase(bundled, policy).Registering? {
@@ -33,7 +36,10 @@ lemma spawnWorker_ensures(s: PluginPlan, offered: seq<ProcessValue>)
   ensures (inv(s) ==> canSpawnWorker(s, offered) ==> alwaysReadyLoadedTheWholePlan(spawnWorker(s, offered)))
   ensures (inv(s) ==> canSpawnWorker(s, offered) ==> alwaysWorkerGetsNoSecret(spawnWorker(s, offered)))
   ensures (inv(s) ==> canSpawnWorker(s, offered) ==> alwaysOnlyAVerifiedWorkerRuns(spawnWorker(s, offered)))
+  ensures (inv(s) ==> canSpawnWorker(s, offered) ==> alwaysOnlyALoadedUnreservedPluginIsSwapped(spawnWorker(s, offered)))
+  ensures (inv(s) ==> canSpawnWorker(s, offered) ==> alwaysReadyServesTheAllowlistBetweenSwaps(spawnWorker(s, offered)))
   ensures (inv(s) ==> canSpawnWorker(s, offered) ==> stepRefusalIsFinal(s, spawnWorker(s, offered)))
+  ensures (inv(s) ==> canSpawnWorker(s, offered) ==> stepAFailedSwapKeepsThePlan(s, spawnWorker(s, offered)))
 {
   if inv(s) && canSpawnWorker(s, offered) {
     ProfileSpawnFilter(s, offered);

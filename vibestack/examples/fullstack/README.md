@@ -8,7 +8,7 @@ spec puts the server, two tabs and an unreliable network together.
 pnpm install --ignore-workspace   # here, after the install at the repository root
 pnpm check      # the whole pipeline (from this directory)
 pnpm test       # the tests alone, against the real server on a free port
-pnpm start      # build, then open the address it prints (http://localhost:3000, or a free port while 3000 is taken) in two windows; the list is kept in dist/todos.json
+pnpm start      # build, then open the address it prints (http://127.0.0.1:3000, or a free port while 3000 is taken) in two windows; the list is kept in dist/todos.json
 pnpm storybook  # every component of the page in each of its states
 pnpm lint       # the page uses the design tokens only
 ```

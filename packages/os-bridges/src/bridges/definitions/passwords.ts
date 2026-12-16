@@ -16,6 +16,24 @@ export interface PasswordEntrySummary {
   revision: number;
 }
 
+export interface PaymentCardSummary {
+  id: string;
+  label: string;
+  brand: string;
+  last4: string;
+  cardholderName: string;
+  expiryMonth: number;
+  expiryYear: number;
+  billingZip: string;
+  updatedAt: number;
+  revision: number;
+}
+
+export interface RedactKnownSecretsResult {
+  redacted: string;
+  replacementCount: number;
+}
+
 export type PasswordAutofillSelection =
   | "this-app"
   | "other"
@@ -92,6 +110,11 @@ export interface ElizaPasswordsPlugin {
   reveal(input: { id: string; expectedRevision?: number }): Promise<{ shown: true; hidesAfterMs: number }>;
   copy(input: { id: string; expectedRevision?: number }): Promise<{ copied: true; clearsAfterMs: number }>;
   openAutofillSettings(): Promise<{ status: "opened"; destination: "autofill-picker" | "system-settings" }>;
+  listCards?(): Promise<{ cards: PaymentCardSummary[] }>;
+  openCardEditor?(input?: PasswordEditorInput): Promise<PasswordEditorResult>;
+  removeCard?(input: { id: string; expectedRevision?: number }): Promise<{ removed: true }>;
+  matchingLogin?(input: { origin: string }): Promise<{ matched: boolean }>;
+  redactKnownSecrets?(input: { text: string }): Promise<RedactKnownSecretsResult>;
 }
 
 export interface PasswordExportResult {

@@ -1,0 +1,26 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { timerDelay } from "../src/utils/retry.vibe"
+
+it("timer delays above the platform timer ceiling clamp to it instead of collapsing to 1ms (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.deepStrictEqual(
+    {
+      aboveCeiling: timerDelay(2147483648),
+      thirtyDays: timerDelay(30 * 86400000),
+      unbounded: timerDelay(Number.POSITIVE_INFINITY),
+      atCeiling: timerDelay(2147483647),
+      ordinary: timerDelay(5000),
+      zero: timerDelay(0),
+      invalid: timerDelay(Number.NaN),
+    },
+    {
+      aboveCeiling: 2147483647,
+      thirtyDays: 2147483647,
+      unbounded: 2147483647,
+      atCeiling: 2147483647,
+      ordinary: 5000,
+      zero: 1,
+      invalid: 1,
+    },
+  )
+})

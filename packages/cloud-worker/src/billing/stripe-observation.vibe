@@ -1,6 +1,6 @@
 // spec/cloud/billing/subscriptions.md, "Story: Keep my plan as the provider says it is"; spec/cloud/billing/allowance.md, "Story: Spend my plan's allowance before my credits, and never carry it over"
 import Stripe from "stripe"
-import { workerFetch } from "../worker-platform.ts"
+import { workerFetch } from "../worker-platform.vibe"
 import { amountCentsOf } from "../../gen/cloud__billing__plans.effect.vibe"
 import type { Payment, SubscriptionObservation } from "./stripe-ledger.vibe"
 

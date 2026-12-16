@@ -1,0 +1,202 @@
+// spec/os/agentService/inference.md, "Only the app's own process is served, for an operation the host offers, within its frame limit and its model storage"
+module node {
+  import { Buffer } from "node:buffer"
+  import { connect, type Socket } from "node:net"
+
+  export class HostUnreachable extends Error {}
+
+  const MAX_FRAME_BYTES = 16 * 1024 * 1024
+
+  const idleConnections = new Map<string, Socket>()
+
+  function socketPath(name: string): string {
+    return name.startsWith("/") ? name : `\0${name}`
+  }
+
+  function cancellationError(reason: unknown): Error {
+    return reason instanceof Error ? reason : new Error("Inference request was cancelled", { cause: reason })
+  }
+
+  function isKeepAliveEligible(request: object): boolean {
+    const op = (request as { readonly op?: unknown }).op
+    return op !== "synthesize" && op !== "transcribe"
+  }
+
+  function detachIdleConnection(key: string): Socket | undefined {
+    const existing = idleConnections.get(key)
+    if (existing === undefined) return undefined
+    idleConnections.delete(key)
+    existing.removeAllListeners()
+    return existing
+  }
+
+  function takeIdleConnection(key: string): Socket | undefined {
+    const existing = detachIdleConnection(key)
+    if (existing === undefined) return undefined
+    if (existing.destroyed || !existing.readable || !existing.writable) {
+      existing.destroy()
+      return undefined
+    }
+    existing.ref()
+    return existing
+  }
+
+  function releaseIdleConnection(key: string, connection: Socket): void {
+    if (connection.destroyed || !connection.readable || !connection.writable) {
+      connection.destroy()
+      return
+    }
+    const previous = detachIdleConnection(key)
+    if (previous !== connection) previous?.destroy()
+    connection.removeAllListeners()
+    const evict = () => {
+      if (idleConnections.get(key) === connection) idleConnections.delete(key)
+      connection.destroy()
+    }
+    connection.once("error", evict)
+    connection.once("close", evict)
+    connection.once("end", evict)
+    connection.unref()
+    idleConnections.set(key, connection)
+  }
+
+  function exchangeOnConnection(
+    key: string,
+    frame: Buffer,
+    reused: Socket | undefined,
+    keepAlive: boolean,
+    signal?: AbortSignal,
+  ): Promise<{ readonly value: unknown } | { readonly retry: true }> {
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reused?.destroy()
+        reject(cancellationError(signal.reason))
+        return
+      }
+      const connection = reused ?? connect({ path: socketPath(key) })
+      const responseHeader = Buffer.alloc(4)
+      const parts: Buffer[] = []
+      let headerBytes = 0
+      let responseLength: number | undefined
+      let received = 0
+      let settled = false
+      const cleanupListeners = () => {
+        signal?.removeEventListener("abort", abort)
+        connection.removeListener("connect", onConnect)
+        connection.removeListener("data", onData)
+        connection.removeListener("error", onError)
+        connection.removeListener("close", onClose)
+        connection.removeListener("end", onEnd)
+      }
+      const finish = (fail: Error | undefined, value?: unknown, retry = false) => {
+        if (settled) return
+        settled = true
+        parts.length = 0
+        cleanupListeners()
+        if (fail === undefined && !retry) {
+          if (keepAlive) releaseIdleConnection(key, connection)
+          else connection.destroy()
+          resolve({ value })
+          return
+        }
+        connection.destroy()
+        if (retry) resolve({ retry: true })
+        else reject(fail)
+      }
+      const abort = () => finish(cancellationError(signal?.reason ?? new HostUnreachable("cancelled")))
+      const onConnect = () => {
+        if (!settled) connection.write(frame)
+      }
+      const onData = (chunk: Buffer) => {
+        if (settled) return
+        let offset = 0
+        if (responseLength === undefined) {
+          offset = Math.min(responseHeader.length - headerBytes, chunk.length)
+          headerBytes += chunk.copy(responseHeader, headerBytes, 0, offset)
+          if (headerBytes < responseHeader.length) return
+          responseLength = responseHeader.readInt32BE(0)
+          if (responseLength <= 0) return finish(new HostUnreachable("the host answered an empty frame"))
+          if (responseLength > MAX_FRAME_BYTES) return finish(new HostUnreachable("the host answered an oversized frame"))
+        }
+        const part = chunk.subarray(offset, offset + responseLength - received)
+        if (part.length > 0) {
+          parts.push(part)
+          received += part.length
+        }
+        if (received < responseLength) return
+        const payload = parts.length === 1 ? parts[0] : Buffer.concat(parts, responseLength)
+        try {
+          finish(undefined, JSON.parse(payload.toString("utf8")))
+        } catch {
+          finish(new HostUnreachable("the host answered a frame that is not JSON"))
+        }
+      }
+      const onError = (error: Error) => {
+        if (reused !== undefined && headerBytes === 0 && received === 0) {
+          finish(undefined, undefined, true)
+          return
+        }
+        finish(new HostUnreachable(error.message))
+      }
+      const onClose = () => {
+        if (reused !== undefined && headerBytes === 0 && received === 0) {
+          finish(undefined, undefined, true)
+          return
+        }
+        finish(new HostUnreachable("the host closed the connection without an answer"))
+      }
+      const onEnd = () => {
+        if (reused !== undefined && headerBytes === 0 && received === 0) {
+          finish(undefined, undefined, true)
+          return
+        }
+        finish(new HostUnreachable("the host closed the connection without an answer"))
+      }
+      signal?.addEventListener("abort", abort, { once: true })
+      connection.on("data", onData)
+      connection.on("error", onError)
+      connection.on("close", onClose)
+      connection.on("end", onEnd)
+      if (reused !== undefined) {
+        connection.write(frame)
+      } else {
+        connection.on("connect", onConnect)
+      }
+    })
+  }
+
+  /** @throws {HostUnreachable} */
+  export async function exchange(socket: string, request: object, signal?: AbortSignal): Promise<unknown> {
+    if (signal?.aborted) throw cancellationError(signal.reason)
+    const body = Buffer.from(JSON.stringify(request), "utf8")
+    const head = Buffer.alloc(4)
+    head.writeInt32BE(body.length)
+    const frame = Buffer.concat([head, body])
+    const keepAlive = isKeepAliveEligible(request)
+    const reused = keepAlive ? takeIdleConnection(socket) : undefined
+    const first = await exchangeOnConnection(socket, frame, reused, keepAlive, signal)
+    if (!("retry" in first)) return first.value
+    const second = await exchangeOnConnection(socket, frame, undefined, keepAlive, signal)
+    if ("retry" in second) throw new HostUnreachable("the host closed the connection without an answer")
+    return second.value
+  }
+
+  /** @throws {never} */
+  export function floatsToBase64(samples: Float32Array): string {
+    const bytes = Buffer.alloc(samples.length * 4)
+    samples.forEach((sample, index) => bytes.writeFloatLE(sample, index * 4))
+    return bytes.toString("base64")
+  }
+
+  /** @throws {never} */
+  export function floatsFromBase64(text: string): Float32Array | undefined {
+    if (text.length === 0 || text.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(text)) return undefined
+    const bytes = Buffer.from(text, "base64")
+    if (bytes.length === 0 || bytes.length % 4 !== 0 || bytes.toString("base64") !== text) return undefined
+    const samples = new Float32Array(bytes.length / 4)
+    for (let index = 0; index < samples.length; index++) samples[index] = bytes.readFloatLE(index * 4)
+    return samples
+  }
+}
+
+export { exchange, floatsFromBase64, floatsToBase64, HostUnreachable } from node

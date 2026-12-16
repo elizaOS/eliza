@@ -20,18 +20,24 @@ import { heardOf } from proved
 export type { ReplyWindow }
 
 const fillers: ReadonlySet<string> = new Set(["um", "uh", "uhh", "uhm", "umm", "hmm", "hm", "mm", "mmm", "er", "erm", "ah", "eh"])
-const soundLabels = ["music", "dramatic music", "background music", "noise", "silence", "inaudible", "unintelligible",
-  "applause", "laughter", "laughing", "coughing", "sighing", "breathing", "tonk"]
-const annotation = /\[\s*(?:music|dramatic\s+music|background\s+music|noise|silence|inaudible|unintelligible|applause|laughter|laughing|coughing|sighing|breathing|tonk)\s*\]|\(\s*(?:music|dramatic\s+music|background\s+music|noise|silence|inaudible|unintelligible|applause|laughter|laughing|coughing|sighing|breathing|tonk)\s*\)|\*\s*(?:music|dramatic\s+music|background\s+music|noise|silence|inaudible|unintelligible|applause|laughter|laughing|coughing|sighing|breathing|tonk)\s*\*/gi
-const openAnnotation = /^[[(*]([^\])*]*)$/
+const annotation = /\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|[♪♫][^♪♫]*[♪♫]?/g
+const openAnnotation = /^[[(*][^\])*]*$/
 const wordPattern = /[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu
 
 export function wordsOf(text: string): string[] {
   return text.toLowerCase().match(wordPattern) ?? []
 }
 
+export function spokenWordsOf(text: string): string[] {
+  return wordsOf(text.replace(annotation, " "))
+}
+
+export function isFillerWord(word: string): boolean {
+  return fillers.has(word)
+}
+
 export function isFillerOnly(words: readonly string[]): boolean {
-  return words.length > 0 && words.every((word) => fillers.has(word))
+  return words.length > 0 && words.every(isFillerWord)
 }
 
 export function isNonSpeechVoiceTranscript(transcript: string): boolean {
@@ -41,15 +47,11 @@ export function isNonSpeechVoiceTranscript(transcript: string): boolean {
 
 export function mayBecomeNonSpeechVoiceTranscript(transcript: string): boolean {
   const rest = transcript.replace(annotation, "").trim()
-  if (rest === "") return transcript.trim().length > 0
-  const open = openAnnotation.exec(rest)
-  if (open === null) return false
-  const text = (open[1] ?? "").toLowerCase().replace(/\s+/g, " ").trimStart()
-  return soundLabels.some((label) => label.startsWith(text) || label === text.trimEnd())
+  return rest === "" ? transcript.trim().length > 0 : openAnnotation.test(rest)
 }
 
 export function heardTurnFor(text: string, replyText: string, window: ReplyWindow): HeardTurn {
-  const words = wordsOf(text.replace(annotation, " "))
+  const words = spokenWordsOf(text)
   return heardOf(words, isFillerOnly(words), wordsOf(replyText), window)
 }
 

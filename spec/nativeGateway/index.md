@@ -31,3 +31,14 @@ pure def sometimesAuthenticatedGateway(s: GatewayConnection): bool = s.phase == 
 pure val endpointIdValues = Set("", "first", "second")
 pure val generationValues = Set(0, 1, 2, 3)
 ```
+
+### Connection generation never decreases across gateway transitions
+
+Each new connection advances the connection generation, and confirming or disconnecting never rolls it back, keeping stale transports isolated from newer ones.
+
+```quint
+pure def alwaysGatewayGenerationNonNegative(s: GatewayConnection): bool =
+  s.connectionGeneration >= 0 and (s.phase != NoGateway implies s.connectionGeneration > 0)
+pure def stepGatewayGenerationNeverDecreases(before: GatewayConnection, after: GatewayConnection): bool =
+  before.connectionGeneration <= after.connectionGeneration
+```

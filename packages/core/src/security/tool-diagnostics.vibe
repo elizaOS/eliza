@@ -13,6 +13,7 @@ module walk {
   import { TOOL_DIAGNOSTIC_MASK, type ToolDiagnosticTextRedactor } from "./tool-diagnostics.vibe"
 
   const MAX_TOOL_DIAGNOSTIC_DEPTH = 8
+  const MAX_COMPLETE_TOOL_DIAGNOSTIC_DEPTH = 512
   const CYCLE_CODE = "MODEL_TOOL_DATA_CYCLE"
 
   const JSON_SCHEMA_DEFINITION_MAP_KEYS = new Set([
@@ -53,10 +54,35 @@ module walk {
     "schema",
   ])
 
+  interface CompleteMemoEntry {
+    readonly result: unknown
+    readonly span: number
+  }
+
+  interface ModeMemo {
+    readonly complete: WeakMap<object, CompleteMemoEntry>
+    readonly diagnostic: WeakMap<object, Map<number, unknown>>
+  }
+
   interface Walk {
     readonly redactText: ToolDiagnosticTextRedactor
-    readonly seen: WeakSet<object>
+    readonly seen: Map<object, number>
     readonly complete: boolean
+    maxSubtreeDepth: number
+    minCycleAncestorDepth: number
+    readonly dataMemo: ModeMemo
+    readonly schemaMemo: ModeMemo
+    readonly defMapMemo: ModeMemo
+    readonly toolMemo: ModeMemo
+  }
+
+  function defineOwnValue(target: Record<string, unknown>, key: string, value: unknown): void {
+    Object.defineProperty(target, key, {
+      configurable: true,
+      enumerable: true,
+      value,
+      writable: true,
+    })
   }
 
   function isPrivateToolField(key: string): boolean {
@@ -86,21 +112,46 @@ module walk {
     })
   }
 
+  function depthExceeded(depth: number): ElizaError {
+    return new ElizaError("Model-bound tool data exceeds maximum nesting depth", {
+      code: CYCLE_CODE,
+      context: { depth, maxDepth: MAX_COMPLETE_TOOL_DIAGNOSTIC_DEPTH },
+    })
+  }
+
   /** @throws {ElizaError} */
   function enter(value: object, walk: Walk, depth: number, cycle: (value: object) => ElizaError): boolean {
-    if (walk.seen.has(value)) {
+    const ancestorDepth = walk.seen.get(value)
+    if (ancestorDepth !== undefined) {
       if (walk.complete) throw cycle(value)
+      if (ancestorDepth < walk.minCycleAncestorDepth) {
+        walk.minCycleAncestorDepth = ancestorDepth
+      }
       return false
     }
     if (!walk.complete && depth >= MAX_TOOL_DIAGNOSTIC_DEPTH) return false
-    walk.seen.add(value)
+    if (walk.complete && depth > MAX_COMPLETE_TOOL_DIAGNOSTIC_DEPTH) throw depthExceeded(depth)
+    walk.seen.set(value, depth)
     return true
   }
 
-  function projectError(value: Error, redactText: ToolDiagnosticTextRedactor): Error {
-    const projected = new Error(redactText(value.message))
-    projected.name = value.name
-    projected.stack = value.stack ? redactText(value.stack) : undefined
+  /** @throws {ElizaError} */
+  function projectError(value: Error, walk: Walk, depth: number): Error {
+    const projected = new Error(walk.redactText(value.message))
+    projected.name = walk.redactText(value.name)
+    projected.stack = value.stack ? walk.redactText(value.stack) : undefined
+    if (value.cause !== undefined) {
+      projected.cause = projectData(value.cause, walk, depth + 1)
+    }
+    const target = projected as unknown as Record<string, unknown>
+    for (const [key, entry] of Object.entries(value)) {
+      if (key === "name" || key === "message" || key === "stack" || key === "cause") continue
+      if (isPrivateToolField(key)) {
+        defineOwnValue(target, key, TOOL_DIAGNOSTIC_MASK)
+        continue
+      }
+      defineOwnValue(target, key, projectData(entry, walk, depth + 1))
+    }
     return projected
   }
 
@@ -109,12 +160,58 @@ module walk {
     value: object,
     walk: Walk,
     depth: number,
+    memo: ModeMemo,
     cycle: (value: object) => ElizaError,
     project: () => unknown,
   ): unknown {
     if (!enter(value, walk, depth, cycle)) return TOOL_DIAGNOSTIC_MASK
+    if (walk.complete) {
+      const cached = memo.complete.get(value)
+      if (cached !== undefined) {
+        walk.seen.delete(value)
+        const totalDepth = depth + cached.span
+        if (totalDepth > MAX_COMPLETE_TOOL_DIAGNOSTIC_DEPTH) {
+          throw depthExceeded(totalDepth)
+        }
+        if (totalDepth > walk.maxSubtreeDepth) {
+          walk.maxSubtreeDepth = totalDepth
+        }
+        return cached.result
+      }
+      const parentMax = walk.maxSubtreeDepth
+      walk.maxSubtreeDepth = depth
+      try {
+        const result = project()
+        const span = walk.maxSubtreeDepth - depth
+        memo.complete.set(value, { result, span })
+        walk.maxSubtreeDepth = Math.max(parentMax, depth + span)
+        return result
+      } finally {
+        walk.seen.delete(value)
+      }
+    }
+    const byDepth = memo.diagnostic.get(value)
+    if (byDepth !== undefined && byDepth.has(depth)) {
+      walk.seen.delete(value)
+      return byDepth.get(depth)
+    }
+    const parentCycleMin = walk.minCycleAncestorDepth
+    walk.minCycleAncestorDepth = Number.POSITIVE_INFINITY
     try {
-      return project()
+      const result = project()
+      const childCycleMin = walk.minCycleAncestorDepth
+      if (childCycleMin >= depth) {
+        let map = byDepth
+        if (map === undefined) {
+          map = new Map<number, unknown>()
+          memo.diagnostic.set(value, map)
+        }
+        map.set(depth, result)
+        walk.minCycleAncestorDepth = parentCycleMin
+      } else {
+        walk.minCycleAncestorDepth = Math.min(parentCycleMin, childCycleMin)
+      }
+      return result
     } finally {
       walk.seen.delete(value)
     }
@@ -136,29 +233,78 @@ module walk {
     for (const [key, entry] of Object.entries(value)) {
       const next = project(key, entry)
       if (next !== entry) changed = true
-      projected[key] = next
+      defineOwnValue(projected, key, next)
     }
-    return changed ? projected : value
+    return changed || Object.getPrototypeOf(value) !== Object.prototype ? projected : value
   }
 
   /** @throws {ElizaError} */
   export function projectData(value: unknown, walk: Walk, depth: number): unknown {
     if (typeof value === "string") return walk.redactText(value)
     if (value === null || typeof value !== "object" || value instanceof Date) return value
-    return guarded(value, walk, depth, dataCycle, () => {
+    if (
+      ArrayBuffer.isView(value)
+      || value instanceof ArrayBuffer
+      || (typeof SharedArrayBuffer === "function" && value instanceof SharedArrayBuffer)
+    ) {
+      return `[BUFFER REDACTED ${(value as { readonly byteLength: number }).byteLength} bytes]`
+    }
+    if (value instanceof URL) {
+      return walk.redactText(URL.prototype.toString.call(value))
+    }
+    if (value instanceof RegExp) {
+      return walk.redactText(RegExp.prototype.toString.call(value))
+    }
+    return guarded(value, walk, depth, walk.dataMemo, dataCycle, () => {
       if (Array.isArray(value)) return projectItems(value, (item) => projectData(item, walk, depth + 1))
-      if (value instanceof Error) return projectError(value, walk.redactText)
+      if (value instanceof Error) return projectError(value, walk, depth)
+      if (value instanceof URLSearchParams) {
+        const entries: unknown[] = []
+        URLSearchParams.prototype.forEach.call(value, (paramValue: string, paramKey: string) => {
+          const safeKey = walk.redactText(paramKey)
+          const safeValue = isPrivateToolField(paramKey) ? TOOL_DIAGNOSTIC_MASK : walk.redactText(paramValue)
+          entries.push([safeKey, safeValue])
+        })
+        const result: Record<string, unknown> = {}
+        defineOwnValue(result, "type", "URLSearchParams")
+        defineOwnValue(result, "entries", entries)
+        return result
+      }
+      if (value instanceof Map) {
+        const entries: unknown[] = []
+        Map.prototype.forEach.call(value, (entryValue: unknown, entryKey: unknown) => {
+          const safeKey = projectData(entryKey, walk, depth + 1)
+          const safeValue = typeof entryKey === "string" && isPrivateToolField(entryKey)
+            ? TOOL_DIAGNOSTIC_MASK
+            : projectData(entryValue, walk, depth + 1)
+          entries.push([safeKey, safeValue])
+        })
+        const result: Record<string, unknown> = {}
+        defineOwnValue(result, "type", "Map")
+        defineOwnValue(result, "entries", entries)
+        return result
+      }
+      if (value instanceof Set) {
+        const values: unknown[] = []
+        Set.prototype.forEach.call(value, (entryValue: unknown) => {
+          values.push(projectData(entryValue, walk, depth + 1))
+        })
+        const result: Record<string, unknown> = {}
+        defineOwnValue(result, "type", "Set")
+        defineOwnValue(result, "values", values)
+        return result
+      }
       let changed = false
       const projected: Record<string, unknown> = {}
       for (const [key, entry] of Object.entries(value)) {
         if (isPrivateToolField(key)) {
-          projected[key] = TOOL_DIAGNOSTIC_MASK
+          defineOwnValue(projected, key, TOOL_DIAGNOSTIC_MASK)
           changed = true
           continue
         }
         const next = projectData(entry, walk, depth + 1)
         if (next !== entry) changed = true
-        projected[key] = next
+        defineOwnValue(projected, key, next)
       }
       return changed || Object.getPrototypeOf(value) !== Object.prototype ? projected : value
     })
@@ -166,7 +312,7 @@ module walk {
 
   function projectDefinitionMap(value: unknown, walk: Walk, depth: number): unknown {
     if (!value || typeof value !== "object" || Array.isArray(value)) return projectData(value, walk, depth)
-    return guarded(value, walk, depth, schemaCycle, () =>
+    return guarded(value, walk, depth, walk.defMapMemo, schemaCycle, () =>
       projectEntries(value, (_name, schema) => isNameList(schema) ? schema : projectSchemaNode(schema, walk, depth + 1)))
   }
 
@@ -177,12 +323,12 @@ module walk {
   /** @throws {ElizaError} */
   export function projectSchemaNode(value: unknown, walk: Walk, depth: number): unknown {
     if (!value || typeof value !== "object" || Array.isArray(value)) return projectData(value, walk, depth)
-    return guarded(value, walk, depth, schemaCycle, () =>
+    return guarded(value, walk, depth, walk.schemaMemo, schemaCycle, () =>
       projectEntries(value, (key, entry) =>
         JSON_SCHEMA_DEFINITION_MAP_KEYS.has(key)
           ? projectDefinitionMap(entry, walk, depth + 1)
           : (key === "items" || JSON_SCHEMA_SCHEMA_ARRAY_KEYS.has(key)) && Array.isArray(entry)
-          ? entry.map((item) => projectSchemaNode(item, walk, depth + 1))
+          ? projectItems(entry, (item) => projectSchemaNode(item, walk, depth + 1))
           : JSON_SCHEMA_SINGLE_SCHEMA_KEYS.has(key)
           ? projectSchemaNode(entry, walk, depth + 1)
           : key === "required" && isNameList(entry) || key === "dependentRequired" && isNameListMap(entry)
@@ -195,7 +341,7 @@ module walk {
   /** @throws {ElizaError} */
   export function projectToolDefinition(value: unknown, walk: Walk, depth: number): unknown {
     if (!value || typeof value !== "object") return projectData(value, walk, depth)
-    return guarded(value, walk, depth, toolSchemaCycle, () =>
+    return guarded(value, walk, depth, walk.toolMemo, toolSchemaCycle, () =>
       Array.isArray(value)
         ? projectItems(value, (entry) => projectToolDefinition(entry, walk, depth + 1))
         : projectEntries(value, (key, entry) =>
@@ -208,9 +354,26 @@ module walk {
             : projectData(entry, walk, depth + 1)))
   }
 
+  function createModeMemo(): ModeMemo {
+    return {
+      complete: new WeakMap<object, CompleteMemoEntry>(),
+      diagnostic: new WeakMap<object, Map<number, unknown>>(),
+    }
+  }
+
   /** @throws {never} */
   export function walkWith(redactText: ToolDiagnosticTextRedactor, complete: boolean): Walk {
-    return { redactText, seen: new WeakSet<object>(), complete }
+    return {
+      redactText,
+      seen: new Map<object, number>(),
+      complete,
+      maxSubtreeDepth: 0,
+      minCycleAncestorDepth: Number.POSITIVE_INFINITY,
+      dataMemo: createModeMemo(),
+      schemaMemo: createModeMemo(),
+      defMapMemo: createModeMemo(),
+      toolMemo: createModeMemo(),
+    }
   }
 
   /** @throws {never} */
@@ -238,7 +401,12 @@ function overlay(base: Record<string, unknown>) {
     set(key: string, projected: unknown): void {
       if (projected === base[key]) return
       if (next === base) next = { ...base }
-      next[key] = projected
+      Object.defineProperty(next, key, {
+        configurable: true,
+        enumerable: true,
+        value: projected,
+        writable: true,
+      })
     },
     result(): Record<string, unknown> {
       return next

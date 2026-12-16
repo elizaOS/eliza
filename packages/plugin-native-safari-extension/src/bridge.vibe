@@ -1,7 +1,9 @@
-// spec/nativeSafariExtension/index.md, "Story: Capture allowed Safari pages while never reading blocked domains"; spec/nativeSafariExtension/index.md, "Story: Propose Safari actions that execute only after owner approval"
+// spec/nativeSafariExtension/index.md, "Story: Capture allowed Safari pages while never reading blocked domains"; spec/nativeSafariExtension/index.md, "Story: Propose Safari actions that execute only after owner approval"; spec/nativeSafariExtension/index.md, "Blocked domains are never permitted or captured"; spec/nativeSafariExtension/index.md, "A Safari action starts pending on an allowed domain and executes only after owner approval"
 import { nativeReply } from "@elizaos/os-bridges"
 import {
   Machine,
+  NotAnEvent,
+  Rejected,
   domainPermitted,
   machine,
   mayCaptureSafariPage,
@@ -21,6 +23,8 @@ import { native } from capacitor
 export const SafariExtension = native
 
 export error SafariActionRefused { reason: string; domain: string }
+
+export const safariExtensionMachine = machine
 
 schema SafariPageSummarySchema {
   readonly id: string
@@ -54,10 +58,21 @@ schema SafariEnqueueReplySchema {
   readonly id: string
 }
 
+schema SafariOkReplySchema {
+  readonly ok: boolean
+}
+
 schema SafariAnalyzeReplySchema {
   readonly ok: boolean
   readonly answer: string
   readonly engine: string
+}
+
+export interface SafariPolicyUpdate {
+  readonly passiveCaptureEnabled?: boolean
+  readonly overlayPillEnabled?: boolean
+  readonly allowedDomains?: readonly string[]
+  readonly blockedDomains?: readonly string[]
 }
 
 const specActionKinds = {
@@ -70,9 +85,12 @@ const specActionKinds = {
 } as const satisfies Record<SafariActionPayload["kind"], SafariActionKind>
 
 export function normalizeSafariDomain(raw: string): string {
-  const withoutScheme = raw.trim().toLowerCase().replace(/^https?:\/\//, "")
-  const host = (withoutScheme.split("/")[0] ?? "").replace(/^www\./, "")
-  return host
+  const trimmed = raw.trim()
+  if (trimmed === "") return ""
+  const withoutScheme = trimmed.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")
+  const parsed = URL.parse(`https://${withoutScheme}`)
+  if (parsed === null) return ""
+  return parsed.hostname.toLowerCase().replace(/\.+$/, "").replace(/^www\./, "")
 }
 
 export function domainMatchesPolicyList(domain: string, list: readonly string[]): boolean {
@@ -116,8 +134,24 @@ export function canExecuteApprovedSafariAction(
   return mayExecuteSafariAction(action.approvedByOwner === true, access.blocked, access.allowedMatch)
 }
 
+export effect function currentSafariActionState() {
+  const gate = try Machine
+  return try gate.get()
+}
+
 export effect function readSafariStatus(port: SafariExtensionPlugin = SafariExtension) {
   return try nativeReply("ElizaSafariExtension", "getStatus", SafariStatusSchema, () => port.getStatus())
+}
+
+export effect function updateSafariPolicy(policy: SafariPolicyUpdate, port: SafariExtensionPlugin = SafariExtension) {
+  const normalizedAllowed = policy.allowedDomains?.map(normalizeSafariDomain).filter((entry) => entry !== "")
+  const normalizedBlocked = policy.blockedDomains?.map(normalizeSafariDomain).filter((entry) => entry !== "")
+  return try nativeReply("ElizaSafariExtension", "updatePolicy", SafariOkReplySchema, () => port.updatePolicy({
+    ...(policy.passiveCaptureEnabled === undefined ? {} : { passiveCaptureEnabled: policy.passiveCaptureEnabled }),
+    ...(policy.overlayPillEnabled === undefined ? {} : { overlayPillEnabled: policy.overlayPillEnabled }),
+    ...(normalizedAllowed === undefined ? {} : { allowedDomains: normalizedAllowed }),
+    ...(normalizedBlocked === undefined ? {} : { blockedDomains: normalizedBlocked }),
+  }))
 }
 
 export effect function searchSafariMemory(query: string, limit = 30, port: SafariExtensionPlugin = SafariExtension) {
@@ -135,7 +169,7 @@ export effect function analyzeActiveSafariTab(question?: string, port: SafariExt
   ))
 }
 
-export effect function proposeSafariAction(action: SafariActionPayload, port: SafariExtensionPlugin = SafariExtension) {
+export effect function proposeManagedSafariAction(action: SafariActionPayload, port: SafariExtensionPlugin = SafariExtension) {
   const status = try readSafariStatus(port)
   const access = evaluateSafariDomainAccess(action.targetDomain, status)
   const reason = action.reason.trim()
@@ -153,23 +187,27 @@ export effect function proposeSafariAction(action: SafariActionPayload, port: Sa
       domain: access.domain || action.targetDomain,
     })
   }
+  if (action.id !== undefined && action.id.trim() === "") {
+    throw new SafariActionRefused({
+      reason: "A non-empty Safari action identifier is required when provided.",
+      domain: access.domain || action.targetDomain,
+    })
+  }
   const nowMs = try Clock.currentTimeMillis
-  const actionId = (action.id ?? "").trim() || `safari-action-${nowMs}`
-  provide machine() {
-    const gate = try Machine
-    gate.send({
-      type: "proposeAction",
-      actionId,
-      targetDomain: access.domain,
-      domainBlocked: access.blocked,
-      domainAllowed: access.allowedMatch,
-      kind: specActionKinds[action.kind],
-    }) catch effect () => {
-      throw new SafariActionRefused({
-        reason: `Safari action proposal refused for "${access.domain}".`,
-        domain: access.domain,
-      })
-    }
+  const actionId = action.id !== undefined ? action.id.trim() : `safari-action-${nowMs}`
+  const gate = try Machine
+  gate.send({
+    type: "proposeAction",
+    actionId,
+    targetDomain: access.domain,
+    domainBlocked: access.blocked,
+    domainAllowed: access.allowedMatch,
+    kind: specActionKinds[action.kind],
+  }) catch effect () => {
+    throw new SafariActionRefused({
+      reason: `Safari action proposal refused for "${access.domain}".`,
+      domain: access.domain,
+    })
   }
   const queued = try nativeReply("ElizaSafariExtension", "enqueueAction", SafariEnqueueReplySchema, () => port.enqueueAction({
     ...action,
@@ -186,4 +224,58 @@ export effect function proposeSafariAction(action: SafariActionPayload, port: Sa
   }
 }
 
-export const queueSafariAction = proposeSafariAction
+export effect function approveManagedSafariAction(actionId: string) {
+  const gate = try Machine
+  return gate.send({ type: "approveAction", actionId }) catch effect (error) => {
+    throw new SafariActionRefused({
+      reason: `Cannot approve Safari action "${actionId}" in phase ${error.state.phase}.`,
+      domain: error.state.targetDomain,
+    })
+  }
+}
+
+export effect function executeManagedSafariAction(actionId: string) {
+  const gate = try Machine
+  return gate.send({ type: "executeAction", actionId }) catch effect (error) => {
+    throw new SafariActionRefused({
+      reason: `Cannot execute Safari action "${actionId}" in phase ${error.state.phase}.`,
+      domain: error.state.targetDomain,
+    })
+  }
+}
+
+export effect function dismissManagedSafariAction(actionId: string) {
+  const gate = try Machine
+  return gate.send({ type: "dismissAction", actionId }) catch effect (error) => {
+    throw new SafariActionRefused({
+      reason: `Cannot dismiss Safari action "${actionId}" in phase ${error.state.phase}.`,
+      domain: error.state.targetDomain,
+    })
+  }
+}
+
+export effect function resetManagedSafariSlot() {
+  const gate = try Machine
+  return gate.send({ type: "resetSlot" }) catch effect (error) => {
+    throw new SafariActionRefused({
+      reason: `Cannot reset Safari action slot in phase ${error.state.phase}.`,
+      domain: error.state.targetDomain,
+    })
+  }
+}
+
+export effect function receiveSafariActionEvent(input: unknown) {
+  const gate = try Machine
+  return gate.receive(input) catch effect (error) => {
+    if (error instanceof NotAnEvent) {
+      throw new SafariActionRefused({ reason: "Malformed Safari action event.", domain: "" })
+    }
+    if (error instanceof Rejected) {
+      throw new SafariActionRefused({
+        reason: `Safari action machine rejected ${error.event.type} in phase ${error.state.phase}.`,
+        domain: error.state.targetDomain,
+      })
+    }
+    throw new SafariActionRefused({ reason: "Safari action event refused.", domain: "" })
+  }
+}

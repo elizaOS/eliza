@@ -1,11 +1,13 @@
-// spec/os/image/provisioning.md, "Story: Make my launcher Home on first boot"; spec/os/image/provisioning.md, "Story: Keep my launcher eligible for the phone and messages roles without assigning them"; spec/os/image/provisioning.md, "Story: Keep image-only features honest"; spec/os/image/provisioning.md, "Story: Start voice from the power button only on a listener image"; spec/os/image/provisioning.md, "Story: Leave the lock screen, alarms and secure capture to the system"
+// spec/os/image/provisioning.md, "Story: Make my launcher Home on first boot"; spec/os/image/provisioning.md, "Story: Give my launcher notification, Do Not Disturb and power-save access on first boot"; spec/os/image/provisioning.md, "Story: Keep my launcher eligible for the phone and messages roles without assigning them"; spec/os/image/provisioning.md, "Story: Keep image-only features honest"; spec/os/image/provisioning.md, "Story: Start voice from the power button only on a listener image"; spec/os/image/provisioning.md, "Story: Leave the lock screen, alarms and secure capture to the system"
 import {
   capabilityOverlay,
   clockRequirement,
   imageFeatureVersion,
+  launcherAccess,
   listenerActivation,
   provisioningDefaults,
   secureCameraStaging,
+  type AccessProblem,
   type ActivationProblem,
   type CameraSource,
   type ClockRequirement,
@@ -14,6 +16,7 @@ import {
   type FeatureKind,
   type Handles,
   type HostResource,
+  type LauncherAccess,
   type LauncherManifest,
   type ListenerStaging,
   type ManifestComponent,
@@ -28,16 +31,7 @@ import type { StagingMode } from "../../gen/os__image__apk.effect.vibe"
 import { ChildProcess } from "effect/process"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import { parseXmlTree, type ManifestNode } from "./apk.vibe"
-
-module node {
-  import { createHash } from "node:crypto"
-
-  /** @throws {never} */
-  export function sha256Of(bytes: Uint8Array): string {
-    return createHash("sha256").update(bytes).digest("hex")
-  }
-}
-import { sha256Of } from node
+import { sha256Of } from "./holdings.vibe"
 
 export type ProvisioningAdmitted = Extract<ProvisioningDefaults, { tag: "ProvisioningAdmitted" }>
 
@@ -58,9 +52,11 @@ export interface ImageProvisioningOverlayOptions {
 error InvalidPackage { packageName: string }
 error LauncherManifestUnread { packageName: string; message: string }
 error ProvisioningNotAdmitted { packageName: string; problem: ProvisioningProblem; message: string }
+error LauncherAccessNotAdmitted { packageName: string; problem: AccessProblem; message: string }
 error ListenerActivationRefused { packageName: string; problem: ActivationProblem; message: string }
 error UnknownSystemuiPatch { patch: string }
 error InvalidOverlayName { name: string; value: string }
+error InvalidLocationMode { mode: number }
 error ImageOverlayRefused { packageName: string; problem: OverlayProblem; message: string }
 error ClockRequiredTwice { makefile: string }
 error SecureCameraUnverified { message: string }
@@ -69,7 +65,9 @@ error SecureCameraContractInvalid { file: string; message: string }
 error SecureCameraSourceRefused { module: string; message: string }
 
 export type {
+  InvalidLocationMode,
   InvalidPackage,
+  LauncherAccessNotAdmitted,
   LauncherManifestUnread,
   ListenerActivationRefused,
   UnknownSystemuiPatch,
@@ -156,6 +154,12 @@ const PROBLEM_TEXT: Readonly<Record<ProvisioningProblem["tag"], string>> = {
   LockScreenSurfaceDeclared: "the system owns the lock screen and the APK declares an activity shown when locked, turning the screen on or handling secure capture",
 }
 
+const ACCESS_TEXT: Readonly<Record<AccessProblem, string>> = {
+  ListenerNotDeclared: "the APK does not declare exactly one notification listener service of that name",
+  ListenerUnprotected: "the notification listener must be exported and protected by android.permission.BIND_NOTIFICATION_LISTENER_SERVICE",
+  DndAccessUnrequested: "Do Not Disturb access needs the APK to request android.permission.ACCESS_NOTIFICATION_POLICY",
+}
+
 const ACTIVATION_TEXT: Readonly<Record<ActivationProblem, string>> = {
   NotAListenerImage: "listener activation is written only for a product with the listener assistant",
   AssistAndPowerPatches: "the power and assist SystemUI bundles change the same source and cannot both be staged",
@@ -176,7 +180,7 @@ function xml(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;")
 }
 
-function escapeRegExp(value: string): string {
+export function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
@@ -327,15 +331,19 @@ function componentOverride(packageName: string, components: readonly string[]): 
   return `    <component-override package="${xml(packageName)}">\n${components.map((component) => `        <component class="${xml(component)}" enabled="true" />\n`).join("")}    </component-override>\n`
 }
 
-export effect function writeRoleOverrides(output: string, packageName: string, overrides: readonly string[]) {
-  try validPackage(packageName)
+function roleOverrideFiles(packageName: string, overrides: readonly string[]) {
   const name = `${packageName}-telephony-components.xml`
   const content = `<?xml version="1.0" encoding="utf-8"?>\n<config>\n${componentOverride(packageName, overrides)}</config>\n`
-  return try stage(output, { [`provisioning/sysconfig/${name}`]: content }, `\n${directoryLine("launcher_role_overrides_dir", "provisioning/sysconfig")}\nPRODUCT_COPY_FILES += $(launcher_role_overrides_dir)/${name}:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/sysconfig/${name}\n`)
+  return { files: { [`provisioning/sysconfig/${name}`]: content }, product: `\n${directoryLine("launcher_role_overrides_dir", "provisioning/sysconfig")}\nPRODUCT_COPY_FILES += $(launcher_role_overrides_dir)/${name}:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/sysconfig/${name}\n` }
 }
 
-export effect function writeProvisioningOverlay(output: string, packageName: string, admitted: ProvisioningAdmitted) {
+export effect function writeRoleOverrides(output: string, packageName: string, overrides: readonly string[]) {
   try validPackage(packageName)
+  const overlay = roleOverrideFiles(packageName, overrides)
+  return try stage(output, overlay.files, overlay.product)
+}
+
+export function provisioningOverlayFiles(packageName: string, admitted: ProvisioningAdmitted) {
   const component = `${xml(packageName)}/${xml(admitted.home)}`
   const assistant = admitted.assistant.tag === "DefaultOf" ? `    <string name="config_defaultAssistant" translatable="false">${xml(packageName)}</string>\n` : ""
   const autofill = admitted.autofill.tag === "DefaultOf" ? `    <string name="config_defaultAutofillService" translatable="false">${xml(packageName)}/${xml(admitted.autofill.name)}</string>\n` : ""
@@ -345,8 +353,70 @@ export effect function writeProvisioningOverlay(output: string, packageName: str
     ...(config === "" ? {} : { "provisioning/overlay/frameworks/base/core/res/res/values/config.xml": `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n${config}</resources>\n` }),
   }
   const product = `\n${directoryLine("launcher_provisioning_dir", "provisioning")}\n${config === "" ? "" : "PRODUCT_PACKAGE_OVERLAYS += $(launcher_provisioning_dir)/overlay\n"}PRODUCT_COPY_FILES += $(launcher_provisioning_dir)/preferred-apps/launcher-home.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/preferred-apps/launcher-home.xml\n`
-  const staged = try stage(output, written, product)
-  return admitted.overrides.length === 0 ? staged : [...staged, ...(try writeRoleOverrides(output, packageName, admitted.overrides))]
+  if (admitted.overrides.length === 0) return { files: written, product }
+  const roles = roleOverrideFiles(packageName, admitted.overrides)
+  return { files: { ...written, ...roles.files }, product: product + roles.product }
+}
+
+export effect function writeProvisioningOverlay(output: string, packageName: string, admitted: ProvisioningAdmitted) {
+  try validPackage(packageName)
+  const overlay = provisioningOverlayFiles(packageName, admitted)
+  return try stage(output, overlay.files, overlay.product)
+}
+
+export effect function writeTelephonyDefaults(output: string, packageName: string) {
+  try validPackage(packageName)
+  const content = `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <string name="config_defaultDialer" translatable="false">${xml(packageName)}</string>\n    <string name="config_defaultSms" translatable="false">${xml(packageName)}</string>\n</resources>\n`
+  return try stage(
+    output,
+    { "telephony-defaults/overlay/frameworks/base/core/res/res/values/config.xml": content },
+    `\n${directoryLine("telephony_defaults_dir", "telephony-defaults")}\nPRODUCT_PACKAGE_OVERLAYS += $(telephony_defaults_dir)/overlay\n`,
+  )
+}
+
+export effect function writeDefaultLocationMode(output: string, mode = 3) {
+  if (!Number.isInteger(mode) || mode < 0 || mode > 3) throw new InvalidLocationMode({ mode })
+  const content = `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <integer name="def_location_mode">${mode}</integer>\n</resources>\n`
+  return try stage(
+    output,
+    { "location-defaults/overlay/frameworks/base/packages/SettingsProvider/res/values/defaults.xml": content },
+    `\n${directoryLine("location_defaults_dir", "location-defaults")}\nPRODUCT_PACKAGE_OVERLAYS += $(location_defaults_dir)/overlay\n`,
+  )
+}
+
+export effect function writeSharedStorageDefault(output: string, packageName: string) {
+  try validPackage(packageName)
+  const content = `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <add-resource type="string" name="config_defaultSharedStoragePackage" />\n    <string name="config_defaultSharedStoragePackage" translatable="false">${xml(packageName)}</string>\n</resources>\n`
+  return try stage(
+    output,
+    { "shared-storage-default/overlay/frameworks/base/core/res/res/values/config.xml": content },
+    `\n${directoryLine("shared_storage_default_dir", "shared-storage-default")}\nPRODUCT_PACKAGE_OVERLAYS += $(shared_storage_default_dir)/overlay\n`,
+  )
+}
+
+function launcherAccessFiles(packageName: string, access: LauncherAccess) {
+  const config = (access.listener === "" ? "" : `    <string name="config_defaultListenerAccessPackages" translatable="false">${xml(packageName)}</string>\n`)
+    + (access.dndAccess ? `    <string name="config_defaultDndAccessPackages" translatable="false">com.android.camera2:${xml(packageName)}</string>\n` : "")
+  const sysconfig = `launcher-access-${packageName}.xml`
+  const files: Record<string, string> = {
+    ...(config === "" ? {} : { "launcher-access/overlay/frameworks/base/core/res/res/values/config.xml": `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n${config}</resources>\n` }),
+    ...(access.powerSaveExempt ? { [`launcher-access/sysconfig/${sysconfig}`]: `<?xml version="1.0" encoding="utf-8"?>\n<config>\n    <allow-in-power-save package="${xml(packageName)}" />\n</config>\n` } : {}),
+  }
+  const product = `\n${directoryLine("launcher_access_dir", "launcher-access")}\n${config === "" ? "" : "PRODUCT_PACKAGE_OVERLAYS += $(launcher_access_dir)/overlay\n"}${access.powerSaveExempt ? `PRODUCT_COPY_FILES += $(launcher_access_dir)/sysconfig/${sysconfig}:$(TARGET_COPY_OUT_PRODUCT)/etc/sysconfig/${sysconfig}\n` : ""}`
+  return { files, product }
+}
+
+export effect function writeLauncherAccess(output: string, packageName: string, tree: string, access: LauncherAccess) {
+  const manifest = try launcherManifest(tree, packageName)
+  const verdict = launcherAccess(manifest, access)
+  switch (verdict.tag) {
+    case "LauncherAccessRefused":
+      throw new LauncherAccessNotAdmitted({ packageName, problem: verdict.problem, message: `Refusing the ${packageName} launcher access: ${ACCESS_TEXT[verdict.problem]}` })
+    case "LauncherAccessAdmitted": {
+      const overlay = launcherAccessFiles(packageName, access)
+      return try stage(output, overlay.files, overlay.product)
+    }
+  }
 }
 
 export effect function writeImageCapability(output: string, packageName: string) {

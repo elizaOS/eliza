@@ -52,6 +52,7 @@ public final class ParadeeVoice implements AutoCloseable {
 
     /** True once any voice loaded in this process; the native speech thread pool is fixed then. */
     private static boolean anyLoaded; // Guarded by ParadeeVoice.class.
+    private static boolean explicitThreadsSet;
 
     /**
      * Sets how many threads speech synthesis uses in this process. The native
@@ -64,9 +65,18 @@ public final class ParadeeVoice implements AutoCloseable {
         if (threads < 1 || threads > 64) throw new IllegalArgumentException("Expected 1 to 64 speech threads");
         if (anyLoaded) throw new IllegalStateException("Speech threads are fixed once a voice has loaded");
         VoiceNative.setSpeechThreads(threads);
+        explicitThreadsSet = true;
     }
 
-    private static synchronized void loaded() {
+    static synchronized void ensureDefaultThreadCount() {
+        if (anyLoaded || explicitThreadsSet) return;
+        try {
+            VoiceNative.setDefaultSpeechThreads(SpeechCores.threads());
+        } catch (RuntimeException | LinkageError unavailable) {
+        }
+    }
+
+    static synchronized void loaded() {
         anyLoaded = true;
     }
 

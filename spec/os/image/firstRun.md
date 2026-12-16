@@ -121,6 +121,8 @@ pure def sometimesAssigningPhoneAndMessages(s: FirstRun): bool = s.phase == Assi
 After its assignments the host reads every required role again. A role
 whose assignment Android refused, or that did not read back, leaves the
 attempt to be retried; nothing is assigned twice within one attempt.
+If the host cannot store the result of that reading, the last saved
+attempt can be retried from a fresh reading on the next boot.
 
 ```quint
 pure def canReadBack(s: FirstRun, reading: Reading): bool = s.phase == Assigning and wellRead(s.required, reading)

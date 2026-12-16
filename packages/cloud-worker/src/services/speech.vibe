@@ -7,7 +7,7 @@ import { baseType, jsonBody, type CloudContext, type Route, type RouteContext } 
 import { Deployment, type EnvironmentProfile, IdempotencyKey, offersSpeech, SynthesisBody } from "@elizaos/cloud"
 import { synthesize, timedFrames, prepareTranscription, ProviderInvalidResponse, type SpeechFailure, type Synthesis, type Transcription } from "../providers/speech.vibe"
 import { requestDigest } from "../shared/dispatch-once.vibe"
-import type { Settlement } from "../shared/metering.vibe"
+import { settlementOf as meteredSettlementOf, type Settlement } from "../shared/metering.vibe"
 import type { PublicInferenceOperation } from "./public-inference-capacity.vibe"
 import { takeProviderCapacity, dispatchInference } from "./inference-metering.vibe"
 import { newId } from "../shared/sealing.vibe"
@@ -59,15 +59,7 @@ function ttsRequestOf(body: SynthesisBody): TtsRequest {
 }
 
 function meteredOf(settlement: SpeechSettlement): Settlement {
-  switch (settlement.tag) {
-    case "ChargeMeasured": return { kind: "known", actual: settlement.actual }
-    case "ChargeQuote": return { kind: "unknown" }
-    case "ReleaseUncharged": return { kind: "release" }
-    default: {
-      const _exhaustive: never = settlement
-      return _exhaustive
-    }
-  }
+  return meteredSettlementOf(settlement)
 }
 
 function replyOfFailure(failure: SpeechFailure): ProviderReply {

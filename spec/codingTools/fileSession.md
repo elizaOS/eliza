@@ -10,6 +10,8 @@ Tracks per-conversation optimistic concurrency for a workspace file: initial and
 
 A file session tracks the current file revision, whether the conversation has read the file, the last read revision, whether the file exists, and whether an opaque read reference is bound to a revision. A file counts as read only when some of its content reached the model. A batch read shares one output limit across its files: each file's header names the range actually shown, a file cut short says the line or byte where it stopped with a reference to resume from there, and a file whose content did not fit at all is listed as not shown and is not recorded as read.
 
+Byte ranges count the original UTF-8 bytes, including any byte-order mark. Reads mask recognized credentials before selecting a page, preserving byte offsets and line breaks. A page ends on a character boundary. A starting offset inside a character or a limit too small for the first character is refused. Later reads and polls in the same turn can observe changed content.
+
 ```quint
 type FileSession = {
   currentRev: int,
@@ -46,7 +48,7 @@ pure def continueRead(s: FileSession, expectedRev: int): FileSession = s
 
 ### Editing or overwriting requires a fresh read, unambiguous match, and clean content
 
-Surgical edits require an existing file read at the current revision, no detected secrets, and either a single exact match or `replaceAll` with at least one match. Overwriting an existing file requires `overwrite = true`, a fresh read, and no detected secrets. Creating a new file requires that the file does not yet exist and contains no detected secrets. Every write or edit advances the file revision, updates the conversation's read revision, and invalidates previous read references.
+Surgical edits require an existing file read at the current revision, no detected secrets, and either a single exact match or `replace_all` with at least one match. An explicitly empty `new_string` deletes the matched text. Omitting it or supplying a non-string never deletes anything. The rest of the file keeps its original bytes. Overwriting an existing file requires `overwrite = true`, a fresh read, and no detected secrets. The tool checks the revision again before replacing the file. A new file is created exclusively and contains no detected secrets. Every write or edit advances the file revision, updates the conversation's read revision, and invalidates previous read references.
 
 ```quint
 pure def canEditFile(s: FileSession, hasSecret: bool, matchCount: int, replaceAll: bool): bool =
@@ -152,6 +154,91 @@ pure def stepMutationRequiresFreshRead(before: FileSession, via: str, after: Fil
     after.currentRev == before.currentRev + 1 and not(after.refBound)
   )
 pure def sometimesEdited(s: FileSession): bool = s.editsApplied > 0
+pure val eval_witness_sometimesEdited = ("readFile", ("editFile", false, 1, false))
 pure def sometimesWrittenAndExists(s: FileSession): bool = s.writesApplied > 0 and s.fileExists
+pure val eval_witness_sometimesWrittenAndExists = ("readFile", ("writeExistingFile", true, false))
 pure def sometimesStaleAfterExternalChange(s: FileSession): bool = s.hasRead and s.lastReadRev < s.currentRev
+pure val eval_witness_sometimesStaleAfterExternalChange = ("readFile", "externalModify")
+```
+
+### READ, WRITE, EDIT and FILE work on workspace files for an admin
+
+READ reads one file, a batch of `paths`, or a reference from an earlier read;
+WRITE creates a file or replaces one that was read with `overwrite`; EDIT
+replaces exact text, one hunk or several in `edits`, in a file that was read;
+FILE reads, writes, edits, searches (`grep`), matches (`glob`, with optional
+`ignore` patterns) or lists (`ls`, with optional `ignore` patterns) in the
+workspace, or on the paired device where its `target` is `device`, which
+reads, writes and lists. A cut grep result keeps an immutable, redacted snapshot
+of the admitted results. `read_search_output` pages it by reference in the same
+runtime and conversation until its lease expires. Each page returns the UTF-16 offset for
+the next page. A write or an edit files its effect once the file holds the new
+content. A device write is complete once the device accepted it and reading it
+back returns it, so FILE's write claims no more than that. The file session's
+steps are checked as functions, not driven as a machine that returns a proof,
+so each effect says so.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as O from "../core/actionInput"
+type ReadUnit = Line | Byte
+type MaybeUnit = NoUnit | SomeUnit({ given: ReadUnit })
+type Hunk = { new_string: str, old_string: str, replace_all: O::MaybeFlag }
+type MaybeHunks = NoHunks | SomeHunks({ given: List[Hunk] })
+type FileTarget = Workspace | Device
+type MaybeTarget = NoTarget | SomeTarget({ given: FileTarget })
+type FileEncoding = Utf8 | Base64
+type MaybeEncoding = NoEncoding | SomeEncoding({ given: FileEncoding })
+type GrepMode = Content | Count | FilesWithMatches
+type MaybeGrepMode = NoGrepMode | SomeGrepMode({ given: GrepMode })
+type ReadToolInput = ReadPaths({ expectedRevision: O::MaybeText, file_path: O::MaybeText, limit: O::MaybeInt, line_numbers: O::MaybeFlag,
+  offset: O::MaybeInt, paths: O::MaybeTexts, reference: O::MaybeText, unit: MaybeUnit })
+type WriteToolInput = WriteContent({ content: str, file_path: str, overwrite: O::MaybeFlag })
+type EditToolInput = ReplaceText({ allow_literal_escapes: O::MaybeFlag, edits: MaybeHunks, file_path: str, new_string: O::MaybeText,
+  old_string: O::MaybeText, replace_all: O::MaybeFlag })
+type FileToolInput =
+  | Read({ encoding: MaybeEncoding, expectedRevision: O::MaybeText, file_path: O::MaybeText, limit: O::MaybeInt, line_numbers: O::MaybeFlag,
+      offset: O::MaybeInt, paths: O::MaybeTexts, reference: O::MaybeText, target: MaybeTarget, unit: MaybeUnit })
+  | Write({ content: str, encoding: MaybeEncoding, file_path: str, overwrite: O::MaybeFlag, target: MaybeTarget })
+  | Edit({ allow_literal_escapes: O::MaybeFlag, edits: MaybeHunks, file_path: str, new_string: O::MaybeText, old_string: O::MaybeText,
+      replace_all: O::MaybeFlag, target: MaybeTarget })
+  | Grep({ after: O::MaybeInt, around: O::MaybeInt, before: O::MaybeInt, case_insensitive: O::MaybeFlag, file_type: O::MaybeText,
+      glob: O::MaybeText, head_limit: O::MaybeInt, multiline: O::MaybeFlag, output_mode: MaybeGrepMode, path: O::MaybeText,
+      pattern: O::MaybeText, patterns: O::MaybeTexts, show_line_numbers: O::MaybeFlag, target: MaybeTarget })
+  | ReadSearchOutput({ reference: str, offset: O::MaybeInt })
+  | Glob({ ignore: O::MaybeTexts, path: O::MaybeText, pattern: str, target: MaybeTarget })
+  | Ls({ ignore: O::MaybeTexts, path: O::MaybeText, target: MaybeTarget })
+pure val unmodeledFileStep: str = "the file session's steps are checked as functions, not driven as a machine that returns a proof"
+pure val readTool: Action = { name: "READ", contexts: Set(C::Code, C::Terminal, C::Automation), ownContexts: Set(), role: Z::Admin, via: Map(), machine: reflected, effects: [] }
+pure val writeTool: Action = { name: "WRITE", contexts: Set(C::Code, C::Terminal, C::Automation), ownContexts: Set(), role: Z::Admin, via: Map(), machine: reflected, effects: [
+  { name: "filesystem.write", on: "WriteContent", resource: "filesystem.file", binding: Unmodeled(unmodeledFileStep), commit: Durable } ] }
+pure val editTool: Action = { name: "EDIT", contexts: Set(C::Code, C::Terminal, C::Automation), ownContexts: Set(), role: Z::Admin, via: Map(), machine: reflected, effects: [
+  { name: "filesystem.edit", on: "ReplaceText", resource: "filesystem.file", binding: Unmodeled(unmodeledFileStep), commit: Durable } ] }
+pure val fileTool: Action = { name: "FILE", contexts: Set(C::Code, C::Terminal, C::Automation), ownContexts: Set(), role: Z::Admin, via: Map(), machine: reflected, effects: [
+  { name: "filesystem.write", on: "Write", resource: "filesystem.file", binding: Unmodeled(unmodeledFileStep), commit: ProviderAccepted },
+  { name: "filesystem.edit", on: "Edit", resource: "filesystem.file", binding: Unmodeled(unmodeledFileStep), commit: Durable } ] }
+```
+
+### WEB_FETCH, PUBLIC_WEB_FETCH and CODING_WEB_SEARCH read the public web
+
+WEB_FETCH reads one public HTTPS page, and CODING_WEB_SEARCH searches the
+public web. Both are offered to admins in the code, terminal, automation
+and web contexts. WEB_FETCH is offered only when public fetching is enabled.
+CODING_WEB_SEARCH is offered only when coding search is
+enabled and the runtime has no WEB_SEARCH action. An edge host offers
+PUBLIC_WEB_FETCH to guests and above in the web and general contexts to read
+one public HTTPS page. Each
+read here uses the [public web guard](./webGuard.md) and files no effect.
+The guard declares no machine, so the actions are declared here.
+
+```quint
+type WebFetchInput = FetchPage({ extract: O::MaybeText, url: str })
+type PublicWebFetchInput = FetchPublicPage({ extract: O::MaybeText, url: str })
+type CodingWebSearchInput = SearchWeb({ query: str })
+type CodingWebSearchAvailability = { searchEnabled: bool, webSearchRegistered: bool }
+pure def codingWebSearchOffered(availability: CodingWebSearchAvailability): bool =
+  availability.searchEnabled and not(availability.webSearchRegistered)
+pure val webFetch: Action = { name: "WEB_FETCH", contexts: Set(C::Code, C::Terminal, C::Automation, C::Web), ownContexts: Set(), role: Z::Admin, via: Map(), machine: reflected, effects: [] }
+pure val publicWebFetch: Action = { name: "PUBLIC_WEB_FETCH", contexts: Set(C::Web, C::General), ownContexts: Set(), role: Z::Guest, via: Map(), machine: reflected, effects: [] }
+pure val codingWebSearch: Action = { name: "CODING_WEB_SEARCH", contexts: Set(C::Code, C::Terminal, C::Automation, C::Web), ownContexts: Set(), role: Z::Admin, via: Map(), machine: reflected, effects: [] }
 ```

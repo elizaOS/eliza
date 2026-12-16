@@ -1,0 +1,182 @@
+// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"; spec/discord/index.md, "Story: Keep Discord replies useful as the conversation moves on"; spec/discord/index.md, "Discord messaging and server actions and providers declare their contexts, roles, and inputs"; spec/discord/coordination.md, "Discord delivery guard evaluator summarizes turn hygiene"
+import {
+  defineEvaluator,
+  defineProvider,
+  truncateWellFormed,
+  type IAgentRuntime,
+  type Memory,
+  type Provider,
+  type ProviderResult,
+  type RegisteredEvaluator,
+  type State,
+} from "@elizaos/core"
+import {
+  discordAccounts,
+  discordCapabilities,
+  discordChannelState,
+} from "../gen/discord.effect.vibe"
+import { discordDeliveryGuard } from "../gen/discord__coordination.effect.vibe"
+import { getRegisteredCommands } from "./commands.vibe"
+import { getDiscordChannelMessageSequence } from "./messaging.vibe"
+import { lookupDiscordService } from "./service.vibe"
+import {
+  asRecord,
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENTS_PER_MESSAGE,
+  MAX_MESSAGE_LENGTH,
+} from "./types.vibe"
+import { DEFAULT_DISCORD_AUDIO_LANES } from "./voice.vibe"
+
+const MAX_CONTEXT_MESSAGES = 12
+const MAX_CONTEXT_CHARS = 4_000
+
+export const discordCapabilitiesProvider: Provider = defineProvider(discordCapabilities, {
+  description: "Static Discord connector capabilities, payload limits, audio lanes, and built-in slash commands.",
+  descriptionCompressed: "Static Discord connector limits & capabilities.",
+  cacheStable: true,
+  cacheScope: "agent",
+  get: async (): Promise<ProviderResult> => {
+    const payload = {
+      limits: {
+        maxAttachmentBytes: MAX_ATTACHMENT_BYTES,
+        maxAttachments: MAX_ATTACHMENTS_PER_MESSAGE,
+        maxChars: MAX_MESSAGE_LENGTH,
+      },
+      audioLanes: Object.keys(DEFAULT_DISCORD_AUDIO_LANES).sort(),
+      slashCommands: Array.from(getRegisteredCommands().keys()).sort(),
+      security: {
+        enforcedNonce: true,
+        guildMutationsFailClosed: true,
+        adminPermissionRejected: true,
+      },
+    }
+    return {
+      text: `\`\`\`json\n${JSON.stringify(payload)}\n\`\`\``,
+      discoveryText: `Discord limits: ${MAX_MESSAGE_LENGTH} chars, ${MAX_ATTACHMENTS_PER_MESSAGE} files <=8MB, ${payload.slashCommands.length} slash cmds`,
+      referenceBodyDeferred: true,
+      data: payload,
+    }
+  },
+})
+
+export const discordChannelStateProvider: Provider = defineProvider(discordChannelState, {
+  description: "Bounded live Discord channel history window, deduplicated participants, staleness sequence, and voice status.",
+  descriptionCompressed: "Bounded Discord channel history, participants & voice state.",
+  cacheStable: false,
+  cacheScope: "turn",
+  dynamic: true,
+  get: async (runtime: IAgentRuntime, message: Memory, _state: State): Promise<ProviderResult> => {
+    const service = lookupDiscordService(runtime)
+    if (!service) return { text: "" }
+    const meta = asRecord(message.content?.metadata)
+    const channelId = typeof meta?.channelId === "string" ? meta.channelId : undefined
+    const accountId = typeof meta?.accountId === "string" ? meta.accountId : service.getDefaultAccountId()
+    const recent = channelId
+      ? await service.fetchConnectorMessages({ channelId, limit: MAX_CONTEXT_MESSAGES, accountId }).catch(() => [])
+      : []
+
+    const seenIds = new Set<string>()
+    const participants = new Set<string>()
+    const lines: string[] = []
+    let chars = 0
+    for (const msg of recent) {
+      if (seenIds.has(msg.id)) continue
+      seenIds.add(msg.id)
+      participants.add(msg.authorName)
+      const line = `${msg.authorName}: ${truncateWellFormed(msg.content.replace(/\s+/g, " ").trim(), 240)}`
+      if (chars + line.length + 1 > MAX_CONTEXT_CHARS) break
+      lines.push(line)
+      chars += line.length + 1
+    }
+
+    const sequence = channelId ? getDiscordChannelMessageSequence(runtime as object, channelId) : 0
+    const voiceTargets = service.voice.registry.list({ accountId })
+    const compact = {
+      accountId,
+      ...(channelId ? { channelId, sequence } : {}),
+      participants: Array.from(participants).sort().slice(0, 20),
+      voice: voiceTargets.map((v) => ({ guildId: v.guildId, channelId: v.channelId, transcribing: v.transcribing, lane: v.activeLane })),
+      recentMessages: lines,
+    }
+    return {
+      text: `\`\`\`json\n${JSON.stringify(compact)}\n\`\`\``,
+      discoveryText: `Discord(${accountId}${channelId ? ` #${channelId}` : ""}): ${lines.length} msgs, ${participants.size} users, voice=${voiceTargets.length}`,
+      referenceBodyDeferred: true,
+      data: compact,
+    }
+  },
+})
+
+export const discordAccountsProvider: Provider = defineProvider(discordAccounts, {
+  description: "Compact multi-account Discord readiness, DM/group policy summary, and active speaker leases (never exposes tokens).",
+  descriptionCompressed: "Discord account health, policies & active leases.",
+  cacheStable: false,
+  cacheScope: "turn",
+  dynamic: true,
+  get: async (runtime: IAgentRuntime): Promise<ProviderResult> => {
+    const service = lookupDiscordService(runtime)
+    if (!service) return { text: "" }
+    const accounts = service.pool.list().map((s) => ({
+      accountId: s.accountId,
+      connected: s.connected,
+      dmPolicy: s.settings.dmPolicy,
+      groupPolicy: s.settings.groupPolicy,
+      requireMention: s.settings.shouldRespondOnlyToMentions,
+      allowedChannelCount: s.allowedChannelIds?.length ?? 0,
+    }))
+    const leases = service.coordinator.activeLeases().map((l) => ({
+      slotKey: l.slotKey,
+      holder: l.holder,
+      generation: l.generation,
+    }))
+    const compact = {
+      healthy: service.isHealthy(),
+      accounts,
+      activeLeases: leases.slice(0, 10),
+      pendingTurns: service.drainRegistry.pendingCount(),
+    }
+    return {
+      text: `\`\`\`json\n${JSON.stringify(compact)}\n\`\`\``,
+      discoveryText: `Discord accounts=${accounts.length} healthy=${compact.healthy} leases=${leases.length}`,
+      referenceBodyDeferred: true,
+      data: compact,
+    }
+  },
+})
+
+export const discordProviders: readonly Provider[] = [
+  discordCapabilitiesProvider,
+  discordChannelStateProvider,
+  discordAccountsProvider,
+]
+
+export const discordDeliveryGuardEvaluator: RegisteredEvaluator = defineEvaluator(discordDeliveryGuard, {
+  description: "Verifies Discord turn hygiene: checks channel staleness and confirms no stranded reactions or expired speaker leases remain.",
+  background: true,
+  shouldRun: async (context) => {
+    const source = context.message.content?.source
+    return source === "discord" || source === "discord-local"
+  },
+  resolveOutputWhen: () => true,
+  resolveOutput: (context) => {
+    const service = lookupDiscordService(context.runtime)
+    if (!service) {
+      return { tag: "AuditDiscordDelivery", sweptLeases: 0, pendingTurns: 0, healthy: false }
+    }
+    const swept = service.coordinator.sweepExpired()
+    return {
+      tag: "AuditDiscordDelivery",
+      sweptLeases: swept.length,
+      pendingTurns: service.drainRegistry.pendingCount(),
+      healthy: service.isHealthy(),
+    }
+  },
+  prompt: () => "Summarize Discord turn delivery hygiene.",
+  keep: {
+    AuditDiscordDelivery: async (value) => ({
+      text: `Discord delivery guard: swept=${value.sweptLeases}, pending=${value.pendingTurns}, healthy=${value.healthy}.`,
+      data: { sweptLeases: value.sweptLeases, pendingTurns: value.pendingTurns, healthy: value.healthy },
+      filed: [],
+    }),
+  },
+})

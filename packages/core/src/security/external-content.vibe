@@ -64,7 +64,7 @@ const EXTERNAL_SOURCE_LABELS: Record<ExternalContentSource, string> = {
   unknown: "External",
 }
 
-const INVISIBLE_CHAR = /(?:\u034F|[\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF])/u
+const INVISIBLE_CHAR = /\p{Default_Ignorable_Code_Point}/u
 const INVISIBLE_CODE_POINTS = new RegExp(INVISIBLE_CHAR.source, "gu")
 
 const CONFUSABLE_TO_LATIN: Record<string, string> = {

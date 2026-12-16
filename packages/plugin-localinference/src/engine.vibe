@@ -1,15 +1,58 @@
 // spec/localInference/models.md, "Only an installed model whose evaluations passed is activated"; spec/localInference/textAndEmbeddings.md, "An embedding is computed only by the model assigned to embeddings"; spec/localInference/speechRoute.md, "The owner's speech key speaks first, then a usable hosted account, then this device"
 import type { VectorSpace } from "../gen/localInference__textAndEmbeddings.effect.vibe"
 import type { CatalogModel } from "./catalog.vibe"
-import type { Pcm } from "./wav.ts"
+import type { Pcm } from "./wav.vibe"
 
 export type { Pcm }
 
-export type Capability = "text" | "embedding" | "synthesis" | "transcription" | "endOfTurn"
+export type Capability = "text" | "embedding" | "pii" | "synthesis" | "transcription" | "endOfTurn"
 
 export error EngineUnavailable { capability: Capability; reason: string }
 
 export error EngineFailed { capability: Capability; reason: string }
+
+export type PiiScanMode = "recall_first" | "argmax"
+
+export interface PiiModels {
+  readonly router?: InstalledModel
+  readonly detector: InstalledModel
+}
+
+export interface PiiScanRequest {
+  readonly router?: InstalledModel
+  readonly detector: InstalledModel
+  readonly text: string
+  readonly routeThreshold?: number
+  readonly nerThreshold?: number
+  readonly mode?: PiiScanMode
+}
+
+export interface PiiBatchScanRequest {
+  readonly router?: InstalledModel
+  readonly detector: InstalledModel
+  readonly texts: readonly string[]
+  readonly routeThreshold?: number
+  readonly nerThreshold?: number
+  readonly mode?: PiiScanMode
+}
+
+export interface PiiDetectedSpan {
+  readonly kind: string
+  readonly value: string
+  readonly start: number
+  readonly end: number
+  readonly score: number
+}
+
+export interface PiiScanResult {
+  readonly routed: boolean
+  readonly routeScores?: readonly number[]
+  readonly spans: readonly PiiDetectedSpan[]
+}
+
+export interface PiiBatchScanResult {
+  readonly results: readonly PiiScanResult[]
+}
 
 export interface InstalledModel {
   readonly model: CatalogModel
@@ -36,6 +79,10 @@ export service InferenceEngine {
   unload(): void!!
   warmEmbedding(model: InstalledModel): void!(EngineUnavailable | EngineFailed)
   embed(model: InstalledModel, text: string): EngineVector!(EngineUnavailable | EngineFailed)
+  warmPii(models: PiiModels): void!(EngineUnavailable | EngineFailed)
+  unloadPii(): void!!
+  scanPii(request: PiiScanRequest): PiiScanResult!(EngineUnavailable | EngineFailed)
+  scanPiiBatch?(request: PiiBatchScanRequest): PiiBatchScanResult!(EngineUnavailable | EngineFailed)
   speechReady(): SpeechReadiness!!
   synthesize(text: string): Pcm!(EngineUnavailable | EngineFailed)
   transcribe(audio: Pcm): string!(EngineUnavailable | EngineFailed)

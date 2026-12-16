@@ -1,1 +1,1 @@
-import "../src/web/index.css";
+import "./preview.css";

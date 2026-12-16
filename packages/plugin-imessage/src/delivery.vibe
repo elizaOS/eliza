@@ -1,0 +1,744 @@
+// spec/imessage/delivery.md, "Every attachment must be validated and bounded before the first chunk is sent"; spec/imessage/delivery.md, "Temporary staging directories are always cleaned up on completion or failure"
+import {
+  assertPublicHttpsEndpoint,
+  buildInteractionUrlResolver,
+  ContentType,
+  isPublicInternetAddress,
+  logger,
+  renderContentInteractionsAsPlainText,
+  ServiceType,
+  type Content,
+  type IAgentRuntime,
+  type IFileStorageService,
+  type Media,
+} from "@elizaos/core"
+import type { SecretBlooioCredential } from "../gen/imessage.effect.vibe"
+import {
+  initial as initialDeliveryJob,
+  step as stepDeliveryJob,
+  enabled as enabledDeliveryJob,
+  type DeliveryJob,
+  type Event as DeliveryEvent,
+} from "../gen/imessage__delivery.effect.vibe"
+import { newIMessageEffectId, sendBlooioMessageEffect } from "./blooio.vibe"
+import type { ChatDbAttachment } from "./chatdb.vibe"
+import {
+  DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES,
+  hasC0Control,
+  splitMessageForIMessage,
+  type IMessageSendOptions,
+  type IMessageSendResult,
+} from "./types.vibe"
+
+export interface ResolvedOutboundMedia {
+  readonly path: string
+  readonly byteLength: number
+  readonly cleanup: () => Promise<void>
+}
+
+export type OutboundMediaDnsLookup = (
+  hostname: string,
+) => Promise<ReadonlyArray<{ readonly address: string; readonly family: number }>>
+
+export interface ResolveOutboundMediaOptions {
+  readonly maxBytes?: number
+  readonly allowedLocalRoot?: string
+  readonly allowLocalFiles?: boolean
+  readonly dnsLookup?: OutboundMediaDnsLookup
+}
+
+export interface NativeMessagesExecutor {
+  sendText(to: string, text: string, signal?: AbortSignal): Promise<string>
+  sendAttachment(to: string, mediaPath: string, signal?: AbortSignal): Promise<string>
+}
+
+module node {
+  import { Buffer } from "node:buffer"
+  import { execFile } from "node:child_process"
+  import { lookup as dnsLookup } from "node:dns/promises"
+  import { lstat, mkdtemp, open, realpath, rm, writeFile } from "node:fs/promises"
+  import { request as httpsRequest } from "node:https"
+  import { homedir, platform, tmpdir } from "node:os"
+  import { extname, isAbsolute, join, normalize, resolve, sep } from "node:path"
+  import { fileURLToPath } from "node:url"
+
+  const SEND_TEXT_APPLESCRIPT = `on run argv
+  set recipient to item 1 of argv
+  set messageBody to item 2 of argv
+  set isGroup to item 3 of argv
+  tell application "Messages"
+    if isGroup is "yes" then
+      send messageBody to chat id recipient
+    else
+      set targetService to 1st account whose service type = iMessage
+      send messageBody to participant recipient of targetService
+    end if
+  end tell
+end run`
+
+  const SEND_ATTACHMENT_APPLESCRIPT = `on run argv
+  set recipient to item 1 of argv
+  set mediaPath to item 2 of argv
+  set isGroup to item 3 of argv
+  tell application "Messages"
+    if isGroup is "yes" then
+      send (POSIX file mediaPath) to chat id recipient
+    else
+      set targetService to 1st account whose service type = iMessage
+      send (POSIX file mediaPath) to participant recipient of targetService
+    end if
+  end tell
+end run`
+
+  export function isDarwin(): boolean {
+    return platform() === "darwin"
+  }
+
+  function execAppleScript(
+    script: string,
+    to: string,
+    payload: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const isGroup = to.startsWith("chat_id:")
+    const target = isGroup ? to.slice("chat_id:".length) : to
+    return new Promise((resolvePromise, reject) => {
+      execFile(
+        "/usr/bin/osascript",
+        ["-e", script, "--", target, payload, isGroup ? "yes" : "no"],
+        { signal, timeout: 30_000 },
+        (error) => {
+          if (error) reject(error)
+          else resolvePromise()
+        },
+      )
+    })
+  }
+
+  export function execAppleScriptSendText(
+    to: string,
+    text: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    return execAppleScript(SEND_TEXT_APPLESCRIPT, to, text, signal)
+  }
+
+  export function execAppleScriptSendAttachment(
+    to: string,
+    mediaPath: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    return execAppleScript(SEND_ATTACHMENT_APPLESCRIPT, to, mediaPath, signal)
+  }
+
+  export function safeTemporaryMediaExtension(fileName: string | undefined): string {
+    const extension = extname(fileName ?? "").toLowerCase()
+    return /^\.[a-z0-9]{1,8}$/.test(extension) ? extension : ".bin"
+  }
+
+  export function hasPathTraversalSegment(rawPath: string): boolean {
+    const segments = rawPath.split(/[\\/]+/)
+    return segments.some((segment) => segment === "..")
+  }
+
+  export function resolveLocalFilePath(rawUrl: string): string | null {
+    if (rawUrl.startsWith("file:")) {
+      const fileUrl = new URL(rawUrl)
+      if (fileUrl.protocol !== "file:" || fileUrl.hostname) {
+        throw new Error("iMessage file URL must reference a local file")
+      }
+      return fileURLToPath(fileUrl)
+    }
+    if (isAbsolute(rawUrl) && !rawUrl.startsWith("/api/media/")) {
+      return rawUrl
+    }
+    return null
+  }
+
+  export function resolveMessagesAttachmentPath(rawPath: string): string {
+    if (rawPath.startsWith("file:")) {
+      const parsed = new URL(rawPath)
+      if (parsed.protocol !== "file:" || parsed.hostname) {
+        throw new Error("iMessage attachment file URL must be local")
+      }
+      return fileURLToPath(parsed)
+    }
+    if (rawPath === "~") return homedir()
+    if (rawPath.startsWith("~/")) return join(homedir(), rawPath.slice(2))
+    return rawPath
+  }
+
+  export function defaultMessagesAttachmentsRoot(): string {
+    return join(homedir(), "Library", "Messages", "Attachments")
+  }
+
+  export async function readBoundedRegularFile(
+    filePath: string,
+    maxBytes: number,
+    allowedRoot?: string,
+  ): Promise<Uint8Array> {
+    if (hasPathTraversalSegment(filePath)) {
+      throw new Error("attachment path contains disallowed traversal segment")
+    }
+    const normalized = normalize(filePath)
+    const canonical = await realpath(normalized)
+    if (allowedRoot) {
+      const canonicalRoot = await realpath(allowedRoot).catch(() => resolve(allowedRoot))
+      const boundary = canonicalRoot.endsWith(sep) ? canonicalRoot : `${canonicalRoot}${sep}`
+      if (canonical !== canonicalRoot && !canonical.startsWith(boundary)) {
+        throw new Error("attachment path escapes allowed root directory")
+      }
+    }
+    const linkInfo = await lstat(canonical)
+    if (!linkInfo.isFile()) {
+      throw new Error("attachment path is not a regular file")
+    }
+    const handle = await open(canonical, "r")
+    try {
+      const fileStat = await handle.stat()
+      if (!fileStat.isFile()) {
+        throw new Error("attachment path is not a regular file")
+      }
+      if (fileStat.size <= 0) {
+        throw new Error("attachment file is empty")
+      }
+      if (fileStat.size > maxBytes) {
+        throw new Error(`attachment exceeds maxBytes ${maxBytes}`)
+      }
+      const bytes = Buffer.alloc(fileStat.size)
+      let offset = 0
+      while (offset < bytes.byteLength) {
+        const { bytesRead } = await handle.read(bytes, offset, bytes.byteLength - offset, offset)
+        if (bytesRead === 0) break
+        offset += bytesRead
+      }
+      return offset === bytes.byteLength ? bytes : bytes.subarray(0, offset)
+    } finally {
+      await handle.close()
+    }
+  }
+
+  export async function stageTemporaryAttachment(
+    bytes: Uint8Array,
+    fileName: string | undefined,
+  ): Promise<{ readonly path: string; readonly byteLength: number; readonly cleanup: () => Promise<void> }> {
+    const tempDirectory = await mkdtemp(join(tmpdir(), "eliza-imessage-"))
+    const mediaPath = join(tempDirectory, `attachment${safeTemporaryMediaExtension(fileName)}`)
+    try {
+      await writeFile(mediaPath, bytes, { mode: 0o600 })
+    } catch (error) {
+      await rm(tempDirectory, { recursive: true, force: true })
+      throw error
+    }
+    return {
+      path: mediaPath,
+      byteLength: bytes.byteLength,
+      cleanup: async () => {
+        try {
+          await rm(tempDirectory, { recursive: true, force: true })
+        } catch {
+          return
+        }
+      },
+    }
+  }
+
+  export async function fetchBoundedMedia(
+    url: string,
+    maxBytes: number,
+    customFetch?: (input: string, init?: RequestInit) => Promise<globalThis.Response>,
+    rejectRedirects = false,
+  ): Promise<Uint8Array> {
+    const fn = customFetch ?? globalThis.fetch
+    const response = await fn(url, {
+      ...(rejectRedirects ? { redirect: "error" as const } : {}),
+      signal: AbortSignal.timeout(15_000),
+    })
+    if (!response.ok) {
+      throw new Error(`media fetch failed with HTTP ${response.status}`)
+    }
+    return readBoundedResponse(response, maxBytes)
+  }
+
+  export async function readBoundedResponse(response: globalThis.Response, maxBytes: number): Promise<Uint8Array> {
+    const contentLength = Number(response.headers.get("content-length"))
+    if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+      throw new Error(`iMessage attachment exceeds maxBytes ${maxBytes}`)
+    }
+    if (!response.body) {
+      const buf = new Uint8Array(await response.arrayBuffer())
+      if (buf.byteLength > maxBytes) throw new Error(`iMessage attachment exceeds maxBytes ${maxBytes}`)
+      return buf
+    }
+    const reader = response.body.getReader()
+    const chunks: Uint8Array[] = []
+    let total = 0
+    try {
+      for (;;) {
+        const nextChunk = await reader.read()
+        if (nextChunk.done) break
+        total += nextChunk.value.byteLength
+        if (total > maxBytes) {
+          throw new Error(`iMessage attachment exceeds maxBytes ${maxBytes}`)
+        }
+        chunks.push(nextChunk.value)
+      }
+    } finally {
+      await reader.cancel().catch(() => undefined)
+      reader.releaseLock()
+    }
+    const out = new Uint8Array(total)
+    let offset = 0
+    for (const chunk of chunks) {
+      out.set(chunk, offset)
+      offset += chunk.byteLength
+    }
+    return out
+  }
+
+  export async function lookupHostAddresses(
+    hostname: string,
+    customLookup?: (host: string) => Promise<ReadonlyArray<{ readonly address: string; readonly family: number }>>,
+  ): Promise<ReadonlyArray<{ readonly address: string; readonly family: number }>> {
+    return customLookup
+      ? customLookup(hostname)
+      : (await dnsLookup(hostname, { all: true, verbatim: true })).map(({ address, family }) => ({ address, family }))
+  }
+
+  export async function fetchPinnedPublicHttps(
+    urlHref: string,
+    hostname: string,
+    pinnedAddress: string,
+    pinnedFamily: number,
+    maxBytes: number,
+  ): Promise<Uint8Array> {
+    const target = new URL(urlHref)
+    const gate = Promise.withResolvers<Uint8Array>()
+    const req = httpsRequest(
+      {
+        method: "GET",
+        protocol: "https:",
+        hostname: target.hostname,
+        port: target.port ? Number(target.port) : 443,
+        path: `${target.pathname}${target.search}`,
+        servername: hostname,
+        rejectUnauthorized: true,
+        timeout: 15_000,
+        lookup: (_host, opts, cb) => {
+          if (typeof opts === "object" && opts !== null && "all" in opts && opts.all) {
+            cb(null, [{ address: pinnedAddress, family: pinnedFamily }])
+          } else {
+            cb(null, pinnedAddress, pinnedFamily)
+          }
+        },
+      },
+      (res) => {
+        const status = res.statusCode ?? 0
+        const declared = Number(res.headers["content-length"])
+        if (status >= 300 && status < 400) {
+          res.destroy()
+          gate.reject(new Error("iMessage outbound media redirects are not allowed"))
+          return
+        }
+        if (status < 200 || status >= 300) {
+          res.destroy()
+          gate.reject(new Error(`media fetch failed with HTTP ${status}`))
+          return
+        }
+        if (Number.isFinite(declared) && declared > maxBytes) {
+          res.destroy()
+          gate.reject(new Error(`iMessage attachment exceeds maxBytes ${maxBytes}`))
+          return
+        }
+        const buffers: Buffer[] = []
+        let received = 0
+        res.on("data", (part: Buffer) => {
+          received += part.byteLength
+          if (received > maxBytes) {
+            res.destroy()
+            gate.reject(new Error(`iMessage attachment exceeds maxBytes ${maxBytes}`))
+            return
+          }
+          buffers.push(part)
+        })
+        res.on("end", () => gate.resolve(Buffer.concat(buffers, received)))
+        res.on("error", (err) => gate.reject(err))
+      },
+    )
+    req.on("timeout", () => { req.destroy(new Error("iMessage outbound media fetch timed out")) })
+    req.on("error", (err) => gate.reject(err))
+    req.end()
+    return gate.promise
+  }
+}
+
+import {
+  defaultMessagesAttachmentsRoot,
+  execAppleScriptSendAttachment,
+  execAppleScriptSendText,
+  fetchBoundedMedia,
+  fetchPinnedPublicHttps,
+  hasPathTraversalSegment,
+  isDarwin,
+  lookupHostAddresses,
+  readBoundedRegularFile,
+  resolveLocalFilePath,
+  resolveMessagesAttachmentPath,
+  stageTemporaryAttachment,
+} from node
+
+export { isDarwin }
+
+export class DeliveryJobTracker {
+  private readonly jobs = new Map<string, DeliveryJob>()
+
+  getState(key: string): DeliveryJob {
+    return this.jobs.get(key) ?? initialDeliveryJob
+  }
+
+  dispatch(key: string, event: DeliveryEvent): { readonly accepted: boolean; readonly state: DeliveryJob } {
+    const current = this.getState(key)
+    if (!enabledDeliveryJob(current, event)) {
+      return { accepted: false, state: current }
+    }
+    const updated = stepDeliveryJob(current, event)
+    this.jobs.set(key, updated)
+    return { accepted: true, state: updated }
+  }
+
+  reset(): void {
+    this.jobs.clear()
+  }
+}
+
+export function createDefaultNativeExecutor(): NativeMessagesExecutor {
+  return {
+    async sendText(to: string, text: string, signal?: AbortSignal): Promise<string> {
+      await execAppleScriptSendText(to, text, signal)
+      return newIMessageEffectId()
+    },
+    async sendAttachment(to: string, mediaPath: string, signal?: AbortSignal): Promise<string> {
+      await execAppleScriptSendAttachment(to, mediaPath, signal)
+      return newIMessageEffectId()
+    },
+  }
+}
+
+export function renderIMessageInteractionText(content: Content, appBaseUrl?: string): string {
+  return renderContentInteractionsAsPlainText(content, buildInteractionUrlResolver(appBaseUrl)).text
+}
+
+export function normalizeOutboundMediaMaxBytes(raw: number | undefined): number {
+  if (raw === undefined) return DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES
+  if (!Number.isSafeInteger(raw) || raw <= 0) {
+    return runSync(Effect.fail(new Error("iMessage media maxBytes must be a positive safe integer")))
+  }
+  return Math.min(raw, DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES)
+}
+
+export function trustedLocalMediaPath(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim()
+  if (/^\/api\/media\/[a-f0-9]{16,128}\.[a-z0-9]{1,10}$/i.test(trimmed)) {
+    return trimmed
+  }
+  return null
+}
+
+export async function resolveOutboundMedia(
+  runtime: IAgentRuntime,
+  rawUrl: string,
+  optionsOrMaxBytes?: number | ResolveOutboundMediaOptions,
+): Promise<ResolvedOutboundMedia> {
+  const mediaUrl = rawUrl.trim()
+  if (!mediaUrl || hasC0Control(mediaUrl)) {
+    return runSync(Effect.fail(new Error("iMessage mediaUrl is empty or contains control characters")))
+  }
+  const opts: ResolveOutboundMediaOptions =
+    typeof optionsOrMaxBytes === "number" ? { maxBytes: optionsOrMaxBytes } : (optionsOrMaxBytes ?? {})
+  const maxBytes = normalizeOutboundMediaMaxBytes(opts.maxBytes)
+  const explicitPath = resolveLocalFilePath(mediaUrl)
+  let bytes: Uint8Array
+  let fileName: string | undefined
+  const localMediaPath = explicitPath ? null : trustedLocalMediaPath(mediaUrl)
+  if (explicitPath) {
+    if (opts.allowLocalFiles === false) {
+      return runSync(Effect.fail(new Error("iMessage local file attachments are not allowed for this send")))
+    }
+    if (hasPathTraversalSegment(explicitPath)) {
+      return runSync(Effect.fail(new Error("iMessage attachment path cannot contain traversal segments")))
+    }
+    const configuredRoot = runtime.getSetting?.("IMESSAGE_OUTBOUND_MEDIA_ROOT")
+    const allowedRoot =
+      opts.allowedLocalRoot ??
+      (typeof configuredRoot === "string" && configuredRoot.trim().length > 0
+        ? configuredRoot.trim()
+        : defaultMessagesAttachmentsRoot())
+    bytes = await readBoundedRegularFile(explicitPath, maxBytes, allowedRoot)
+    fileName = explicitPath.split("/").pop()
+  } else if (localMediaPath) {
+    bytes = await fetchBoundedMedia(
+      localMediaPath,
+      maxBytes,
+      runtime.fetch as ((input: string, init?: RequestInit) => Promise<globalThis.Response>) | undefined,
+      false,
+    )
+    fileName = localMediaPath.split("/").pop()
+  } else {
+    const validatedUrl = assertPublicHttpsEndpoint(mediaUrl, "iMessage outbound media")
+    const host = validatedUrl.hostname
+    const isLiteralIp = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.includes(":")
+    const resolvedAddresses = isLiteralIp
+      ? [{ address: host.replace(/^\[|\]$/g, ""), family: host.includes(":") ? 6 : 4 }]
+      : await lookupHostAddresses(host, opts.dnsLookup)
+    if (resolvedAddresses.length === 0) {
+      return runSync(Effect.fail(new Error("iMessage outbound media hostname did not resolve")))
+    }
+    for (const record of resolvedAddresses) {
+      if (!isPublicInternetAddress(record.address, record.family)) {
+        return runSync(Effect.fail(new Error("iMessage outbound media blocked private IP address")))
+      }
+    }
+    const pinned = resolvedAddresses[0]
+    bytes = await fetchPinnedPublicHttps(validatedUrl.href, host, pinned.address, pinned.family, maxBytes)
+    fileName = validatedUrl.pathname.split("/").pop()
+  }
+  if (bytes.byteLength <= 0) {
+    return runSync(Effect.fail(new Error("iMessage attachment is empty")))
+  }
+  return stageTemporaryAttachment(bytes, fileName)
+}
+
+export function mimeToContentType(mimeType: string | null, uti: string | null): ContentType {
+  const m = (mimeType ?? "").toLowerCase()
+  const u = (uti ?? "").toLowerCase()
+  if (m.startsWith("image/") || u.includes("image")) return ContentType.IMAGE
+  if (m.startsWith("video/") || u.includes("movie") || u.includes("video")) return ContentType.VIDEO
+  if (m.startsWith("audio/") || u.includes("audio")) return ContentType.AUDIO
+  return ContentType.DOCUMENT
+}
+
+function attachmentMimeType(attachment: ChatDbAttachment): string {
+  const explicit = attachment.mimeType?.trim()
+  if (explicit) return explicit
+  const uti = attachment.uti?.toLowerCase() ?? ""
+  if (uti.includes("jpeg") || uti.includes("jpg")) return "image/jpeg"
+  if (uti.includes("png")) return "image/png"
+  if (uti.includes("gif")) return "image/gif"
+  if (uti.includes("heic")) return "image/heic"
+  if (uti.includes("quicktime")) return "video/quicktime"
+  if (uti.includes("mpeg-4") || uti.includes("mp4")) return "video/mp4"
+  if (uti.includes("audio")) return "audio/mpeg"
+  if (uti.includes("pdf")) return "application/pdf"
+  return "application/octet-stream"
+}
+
+export async function rehostInboundAttachments(
+  runtime: IAgentRuntime,
+  attachments: readonly ChatDbAttachment[],
+  allowedRoot?: string,
+): Promise<Media[]> {
+  if (attachments.length === 0) return []
+  const storageCandidate = runtime.services?.get(ServiceType.REMOTE_FILES)?.[0]
+  const storage = storageCandidate && "store" in storageCandidate && typeof storageCandidate.store === "function"
+    ? (storageCandidate as IFileStorageService)
+    : null
+  if (!storage) {
+    logger.warn("[imessage] Inbound attachments unavailable because runtime file storage service is missing")
+    return []
+  }
+  const media: Media[] = []
+  let remainingBytes = DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES
+  const root = allowedRoot ?? defaultMessagesAttachmentsRoot()
+  for (const attachment of attachments) {
+    if (!attachment.path || hasC0Control(attachment.path)) continue
+    try {
+      const attachmentPath = resolveMessagesAttachmentPath(attachment.path)
+      const bytes = await readBoundedRegularFile(attachmentPath, remainingBytes, root)
+      remainingBytes -= bytes.byteLength
+      const mimeType = attachmentMimeType(attachment)
+      const stored = await storage.store(bytes, mimeType)
+      media.push({
+        id: attachment.guid,
+        url: stored.url,
+        title: attachment.filename ?? stored.fileName,
+        filename: attachment.filename ?? stored.fileName,
+        mimeType,
+        size: stored.size,
+        contentType: mimeToContentType(attachment.mimeType, attachment.uti),
+        source: "imessage",
+        ...(attachment.isSticker ? { description: "sticker" } : {}),
+        text: "",
+      })
+    } catch (error) {
+      logger.warn(
+        `[imessage] Failed to import inbound attachment ${attachment.guid}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      )
+      runtime.reportError?.("IMessageService.inboundAttachment", error, {
+        attachmentGuid: attachment.guid,
+        rowSource: "imessage",
+      })
+    }
+  }
+  return media
+}
+
+export interface OutboundDeliveryContext {
+  readonly runtime: IAgentRuntime
+  readonly transport: "native" | "blooio"
+  readonly blooioApiKey?: Redacted.Redacted<SecretBlooioCredential>
+  readonly blooioFrom?: string
+  readonly blooioApiBaseUrl?: string
+  readonly nativeExecutor: NativeMessagesExecutor
+  readonly tracker: DeliveryJobTracker
+  readonly outboundMediaRoot?: string
+  readonly dnsLookup?: OutboundMediaDnsLookup
+}
+
+export async function executeOutboundDelivery(
+  ctx: OutboundDeliveryContext,
+  target: string,
+  text: string,
+  options?: IMessageSendOptions,
+): Promise<IMessageSendResult> {
+  if (!target.trim() || hasC0Control(target)) {
+    return { success: false, error: "Invalid iMessage target" }
+  }
+  const mediaUrls = [
+    ...(options?.mediaUrl ? [options.mediaUrl] : []),
+    ...(options?.mediaUrls ?? []),
+  ].map((u) => u.trim()).filter(Boolean)
+  const chunks = text.length > 0 ? splitMessageForIMessage(text) : []
+  const maxBytes = options?.maxBytes !== undefined
+    ? normalizeOutboundMediaMaxBytes(options.maxBytes)
+    : DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES
+  const jobId = newIMessageEffectId()
+  const begin = ctx.tracker.dispatch(jobId, {
+    type: "beginDelivery",
+    transport: ctx.transport === "blooio" ? "BlooioTransport" : "NativeTransport",
+    plannedChunks: chunks.length,
+    plannedMedia: mediaUrls.length,
+    maxBytes,
+  })
+  if (!begin.accepted) {
+    return {
+      success: false,
+      error: ctx.transport === "blooio" && mediaUrls.length > 0
+        ? "Blooio media sends require a public attachment URL and are not supported by this endpoint yet"
+        : "iMessage send requires non-empty text or attachment within size limits",
+    }
+  }
+  const staged: ResolvedOutboundMedia[] = []
+  const cleanupAll = async () => {
+    const results = await Promise.allSettled(staged.map((item) => item.cleanup()))
+    for (const item of results) {
+      if (item.status === "rejected") {
+        ctx.runtime.reportError?.("imessage.attachmentCleanup", item.reason)
+      }
+    }
+    ctx.tracker.dispatch(jobId, { type: "cleanupStaging" })
+  }
+  if (mediaUrls.length > 0) {
+    try {
+      let remaining = maxBytes
+      for (const url of mediaUrls) {
+        const resolved = await resolveOutboundMedia(ctx.runtime, url, {
+          maxBytes: remaining,
+          allowedLocalRoot: ctx.outboundMediaRoot,
+          allowLocalFiles: options?.allowLocalFiles,
+          dnsLookup: ctx.dnsLookup,
+        })
+        staged.push(resolved)
+        const stageStep = ctx.tracker.dispatch(jobId, {
+          type: "stageAttachment",
+          byteSize: resolved.byteLength,
+        })
+        if (!stageStep.accepted) {
+          ctx.tracker.dispatch(jobId, { type: "failStaging" })
+          await cleanupAll()
+          return { success: false, error: `iMessage attachment exceeds cumulative maxBytes ${maxBytes}` }
+        }
+        remaining -= resolved.byteLength
+      }
+    } catch (error) {
+      ctx.tracker.dispatch(jobId, { type: "failStaging" })
+      await cleanupAll()
+      return {
+        success: false,
+        error: `iMessage attachment resolution error: ${error instanceof Error ? error.message : String(error)}`,
+      }
+    }
+  }
+  const messageIds: string[] = []
+  const localEffectIds: string[] = []
+  try {
+    for (const [chunkIndex, chunk] of chunks.entries()) {
+      const idempotencyKey = options?.idempotencyKey
+        ? `${options.idempotencyKey}-${chunkIndex}`
+        : undefined
+      if (ctx.transport === "blooio") {
+        const apiKey = ctx.blooioApiKey
+        if (!apiKey) {
+          ctx.tracker.dispatch(jobId, { type: "recordSendFailure" })
+          return {
+            success: false,
+            chatId: target,
+            error: "IMESSAGE_BLOOIO_API_KEY is required for the Blooio transport",
+            messageIds,
+            localEffectIds,
+          }
+        }
+        const sent: IMessageSendResult = await runPromise(
+          effect {
+            return sendBlooioMessageEffect({
+              apiKey,
+              from: ctx.blooioFrom ?? "",
+              to: target,
+              text: chunk,
+              idempotencyKey,
+              apiBaseUrl: ctx.blooioApiBaseUrl,
+            }) catch (err) => ({
+              success: false,
+              chatId: target,
+              error: `Blooio delivery uncertain (${err.stage})`,
+            })
+          },
+        )
+        if (sent.messageId) messageIds.push(sent.messageId)
+        if (!sent.success) {
+          ctx.tracker.dispatch(jobId, { type: "recordSendFailure" })
+          return { ...sent, messageIds, localEffectIds }
+        }
+        ctx.tracker.dispatch(jobId, { type: "sendNextChunk" })
+      } else {
+        const effectId = await ctx.nativeExecutor.sendText(target, chunk)
+        localEffectIds.push(effectId)
+        ctx.tracker.dispatch(jobId, { type: "sendNextChunk" })
+      }
+    }
+    for (const item of staged) {
+      const effectId = await ctx.nativeExecutor.sendAttachment(target, item.path)
+      localEffectIds.push(effectId)
+      ctx.tracker.dispatch(jobId, { type: "sendNextAttachment" })
+    }
+  } catch (error) {
+    ctx.tracker.dispatch(jobId, { type: "recordSendFailure" })
+    return {
+      success: false,
+      messageIds,
+      localEffectIds,
+      chatId: target,
+      error: `iMessage send outcome is uncertain: ${error instanceof Error ? error.message : String(error)}`,
+    }
+  } finally {
+    await cleanupAll()
+  }
+  return {
+    success: true,
+    ...(messageIds.length > 0 ? { messageId: messageIds[messageIds.length - 1] } : {}),
+    messageIds,
+    localEffectIds,
+    chatId: target,
+  }
+}

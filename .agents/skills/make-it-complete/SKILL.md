@@ -78,4 +78,4 @@ Open with the user's goal ([AGENTS.md, "Working on a task"](../../../AGENTS.md#w
 2. **Tests & verification:** journeys/drivers/properties/deploy tests added or extended, exact commands run and results, plus the [sync skill](../sync/SKILL.md) "When you stop" items if `spec/` changed.
 3. **Documentation:** existing docs updated, or confirmation that none needed updates and no new Markdown files were added.
 4. **Production env vars & secrets:** confirmed configuration and any missing variables queried from the user.
-5. **Deployment & merge readiness:** deploy plan, `pnpm test:deploy`, CI, and working-tree status, plus anything awaiting the user (`pnpm accept` or production secrets).
+5. **Deployment & merge readiness:** deploy plan, `pnpm test:deploy`, CI, and working-tree status, plus anything awaiting the user (`pnpm accept` under `"signOff": true`, or production secrets).

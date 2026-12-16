@@ -315,6 +315,10 @@ module node {
     return outcome.text
   }
 
+  function optionalSessionParam(sessionId?: string): Record<string, string> {
+    return sessionId && /^[A-Za-z0-9_-]{1,100}$/.test(sessionId) ? { session_id: sessionId } : {}
+  }
+
   export async function searchKeylessWeb(
     query: string,
     options: KeylessWebSearchOptions = {},
@@ -335,9 +339,7 @@ module node {
       {
         objective: normalizedQuery,
         search_queries: [normalizedQuery],
-        ...(options.sessionId && /^[A-Za-z0-9_-]{1,100}$/.test(options.sessionId)
-          ? { session_id: options.sessionId }
-          : {}),
+        ...optionalSessionParam(options.sessionId),
       },
       transport,
     )
@@ -398,9 +400,7 @@ module node {
         urls: [...urls],
         objective,
         full_content: options.fullContent ?? false,
-        ...(options.sessionId && /^[A-Za-z0-9_-]{1,100}$/.test(options.sessionId)
-          ? { session_id: options.sessionId }
-          : {}),
+        ...optionalSessionParam(options.sessionId),
       },
       {
         fetchImpl: options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init)),

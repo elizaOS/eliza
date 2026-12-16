@@ -1,9 +1,10 @@
 // Interactive state machine viewer, live simulator and structural transition composer for a spec's model graph.
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import { Button, EmptyState, Input, Label, cn, focusRing } from "@repo/ui";
 import type { GraphEdge, GraphNode, SimResult, SpecModelGraph } from "../graph.ts";
 import { itemsOf, ruleKey } from "../markdown.ts";
-import { S, addRuleFromGraph, postSim, reveal, type Working } from "./studio.ts";
+import { cap, formatStateValue, transitionNameFromGuard, useModelSim } from "./componentsModel.ts";
+import { S, addRuleFromGraph, clip, reveal, type Working } from "./studio.ts";
 import { CollapsibleSection, Icon, IconButton, InspectorToggle, Markdown, Quint, Tooltip } from "./text.tsx";
 
 interface GraphOverlays {
@@ -83,16 +84,9 @@ type SimState =
   | { kind: "unavailable"; reason?: string }
   | { kind: "ready"; data: SimResult; stepCount: number };
 
-const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
-
-function normalizeTransitionName(name: string): string {
-  const m = /^can([A-Z]\w*)$/.exec(name);
-  return m ? m[1][0].toLowerCase() + m[1].slice(1) : name;
-}
-
 function edgeHighlighted(edge: GraphEdge, list: string[] | undefined): boolean {
   if (!list?.length) return false;
-  const targets = new Set(list.flatMap((n) => [n, normalizeTransitionName(n)]));
+  const targets = new Set(list.flatMap((n) => [n, transitionNameFromGuard(n)]));
   return targets.has(edge.name) || (edge.guard !== undefined && targets.has(edge.guard));
 }
 
@@ -104,21 +98,26 @@ function cleanExpr(expr: string): string {
     .trim();
 }
 
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function shortGuardSnippet(edge: GraphEdge, statusField?: string): string {
   if (edge.condition) {
     const cond = cleanExpr(edge.condition);
-    return cond.length > 14 ? `${cond.slice(0, 13)}…` : cond;
+    return clip(cond, 14);
   }
   if (!edge.guardExpr) return "";
+  const statusRe = statusField ? new RegExp(`^\\w+\\.${escapeRegExp(statusField)}\\s*==`) : undefined;
   const clauses = edge.guardExpr.split(/\s+and\s+/).map((c) => c.trim()).filter((c) => {
     if (/^by\s*==/.test(c)) return false;
-    if (statusField && new RegExp(`^\\w+\\.${statusField}\\s*==`).test(c)) return false;
+    if (statusRe?.test(c)) return false;
     if (/^(?:not\s*\(\s*)?\w+\.[A-Za-z_]\w*\s*\)?$/.test(c)) return false;
     if (/[()]/.test(c)) return false;
     return true;
   });
   const first = clauses[0] ? cleanExpr(clauses[0]) : "";
-  return first.length > 14 ? `${first.slice(0, 13)}…` : first;
+  return clip(first, 14);
 }
 
 function formatEdgeLabel(edge: GraphEdge, showGuards: boolean, statusField?: string, compactLabel = false): string {
@@ -303,10 +302,14 @@ function resolvePillOverlaps(pills: EdgePill[], nodes: PositionedNode[]) {
   }
 }
 
+function translateSvgPath(d: string, dx: number, dy: number): string {
+  return d.replace(/(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/g, (_, x: string, y: string) => `${Number(x) + dx},${Number(y) + dy}`);
+}
+
 function buildRoutedEdges(
   graph: SpecModelGraph,
   positioned: PositionedNode[],
-  opts: { selectedEdge?: string; highlightTransitions?: string[]; showGuards: boolean; showLiveness: boolean; draftEdge?: DraftEdge },
+  opts: { showGuards: boolean; showLiveness: boolean; draftEdge?: DraftEdge },
 ): PositionedEdge[] {
   const nodeMap = new Map(positioned.map((n) => [n.node.id, n]));
   const bundles = new Map<string, GraphEdge[]>();
@@ -324,10 +327,9 @@ function buildRoutedEdges(
     const toBox = nodeMap.get(list[0].to)!;
     const isSelf = fromBox === toBox;
     const hasReverse = !isSelf && bundles.has(`${list[0].to}-->${list[0].from}`);
-    const anySel = list.some((e) => e.id === opts.selectedEdge || edgeHighlighted(e, opts.highlightTransitions));
     const liveEdge = opts.showLiveness ? list.find((e) => e.liveness) : undefined;
-    const tone: PositionedEdge["tone"] = anySel ? "selected" : liveEdge ? "liveness" : "default";
-    const dashed = Boolean(liveEdge && !anySel);
+    const tone: PositionedEdge["tone"] = liveEdge ? "liveness" : "default";
+    const dashed = Boolean(liveEdge);
 
     let path: string;
     let lx: number;
@@ -394,22 +396,20 @@ function buildRoutedEdges(
     if (isSelf && list.length <= 3) {
       list.forEach((e, idx) => {
         const text = formatEdgeLabel(e, opts.showGuards, graph.statusField, list.length > 1);
-        const sel = e.id === opts.selectedEdge || edgeHighlighted(e, opts.highlightTransitions);
         pills.push({
           id: e.id, edgeId: e.id, text, x: lx, y: ly + idx * 25 * selfDir, w: pillWidth(text), h: 21,
-          tone: sel ? "selected" : "default",
+          tone: "default",
         });
       });
     } else if (list.length <= 2) {
       list.forEach((e, idx) => {
         const text = formatEdgeLabel(e, opts.showGuards, graph.statusField, list.length > 1);
-        const sel = e.id === opts.selectedEdge || edgeHighlighted(e, opts.highlightTransitions);
         const offset = list.length === 2 ? (idx === 0 ? -13 : 13) : 0;
-        pills.push({ id: e.id, edgeId: e.id, text, x: lx, y: ly + offset, w: pillWidth(text), h: 21, tone: sel ? "selected" : "default" });
+        pills.push({ id: e.id, edgeId: e.id, text, x: lx, y: ly + offset, w: pillWidth(text), h: 21, tone: "default" });
       });
     } else {
       const joined = `${list.slice(0, 2).map((e) => e.name).join(" · ")} +${list.length - 2}`;
-      pills.push({ id: `${key}#group`, edgeId: list[0].id, text: joined, x: lx, y: ly, w: pillWidth(joined), h: 21, tone: anySel ? "selected" : "default" });
+      pills.push({ id: `${key}#group`, edgeId: list[0].id, text: joined, x: lx, y: ly, w: pillWidth(joined), h: 21, tone: "default" });
     }
 
     if (liveEdge?.liveness) {
@@ -455,7 +455,7 @@ function buildRoutedEdges(
 
 function layoutTopology(
   graph: SpecModelGraph,
-  opts: { selectedEdge?: string; highlightTransitions?: string[]; showGuards: boolean; draftEdge?: DraftEdge; compact: boolean },
+  opts: { showGuards: boolean; draftEdge?: DraftEdge; compact: boolean },
 ): GraphLayout {
   const hub = graph.nodes[0] ?? { id: graph.stateType ?? "State", label: graph.stateType ?? "State", initial: true, invariants: [] };
   const fieldsCount = Math.min(graph.stateFields.length, 6);
@@ -483,15 +483,14 @@ function layoutTopology(
       const cy = startY + idx * (cardH + gapY) + cardH / 2;
       const text = formatEdgeLabel(e, opts.showGuards);
       const pw = Math.min(cardW, Math.max(116, pillWidth(text)));
-      const sel = e.id === opts.selectedEdge || edgeHighlighted(e, opts.highlightTransitions);
       const sx = side === "left" ? xCenter + pw / 2 + 2 : xCenter - pw / 2 - 2;
       const ex = side === "left" ? hubX - 5 : hubX + hubW + 5;
       const midX = Math.round((sx + ex) / 2);
       const ey = Math.round(hubY + ((idx + 1) / (items.length + 1)) * hubH);
       positionedEdges.push({
-        id: e.id, edgeIds: [e.id], tone: sel ? "selected" : "default", dashed: false,
+        id: e.id, edgeIds: [e.id], tone: "default", dashed: false,
         path: `M ${Math.round(sx)},${Math.round(cy)} C ${midX},${Math.round(cy)} ${midX},${ey} ${ex},${ey}`,
-        pills: [{ id: e.id, edgeId: e.id, text, x: xCenter, y: Math.round(cy), w: pw, h: 26, tone: sel ? "selected" : "default" }],
+        pills: [{ id: e.id, edgeId: e.id, text, x: xCenter, y: Math.round(cy), w: pw, h: 26, tone: "default" }],
       });
     });
   };
@@ -518,7 +517,7 @@ function layoutTopology(
 
 function layoutGraph(
   graph: SpecModelGraph,
-  opts: { selectedEdge?: string; highlightTransitions?: string[]; showGuards: boolean; showInvariants: boolean; showLiveness: boolean; draftEdge?: DraftEdge; compact: boolean },
+  opts: { showGuards: boolean; showInvariants: boolean; showLiveness: boolean; draftEdge?: DraftEdge; compact: boolean },
 ): GraphLayout {
   if (graph.projectionKind === "topology") {
     return layoutTopology(graph, opts);
@@ -542,7 +541,13 @@ function layoutGraph(
   const shiftY = minY < 28 ? Math.round(28 - minY) : 0;
 
   const shiftedNodes = shiftX || shiftY ? nodes.map((n) => ({ ...n, x: n.x + shiftX, y: n.y + shiftY })) : nodes;
-  const shiftedEdges = shiftX || shiftY ? buildRoutedEdges(graph, shiftedNodes, opts) : edges;
+  const shiftedEdges = shiftX || shiftY
+    ? edges.map((edge) => ({
+      ...edge,
+      path: translateSvgPath(edge.path, shiftX, shiftY),
+      pills: edge.pills.map((p) => ({ ...p, x: p.x + shiftX, y: p.y + shiftY })),
+    }))
+    : edges;
 
   const maxX = Math.max(
     opts.compact ? 560 : 760,
@@ -567,10 +572,6 @@ function layoutGraph(
   return { width: Math.round(maxX), height: Math.round(maxY), nodes: shiftedNodes, edges: shiftedEdges, initialMarker };
 }
 
-function truncateText(text: string, maxChars: number): string {
-  return text.length > maxChars ? `${text.slice(0, maxChars - 1)}…` : text;
-}
-
 /** Deterministic interactive SVG state machine diagram reusable in StateGraph and SplitView. */
 export function StateGraphCanvas({
   graph,
@@ -591,14 +592,21 @@ export function StateGraphCanvas({
 
   const layout = useMemo(
     () => graph.nodes.length ? layoutGraph(graph, {
-      selectedEdge, highlightTransitions, showGuards, showInvariants, showLiveness, draftEdge, compact,
+      showGuards, showInvariants, showLiveness, draftEdge, compact,
     }) : undefined,
-    [graph, selectedEdge, highlightTransitions, showGuards, showInvariants, showLiveness, draftEdge, compact],
+    [graph, showGuards, showInvariants, showLiveness, draftEdge, compact],
   );
+  const edgeById = useMemo(() => new Map(graph.edges.map((e) => [e.id, e])), [graph.edges]);
 
   if (!layout) {
     return <EmptyState title="No state nodes in this spec" className="py-12" />;
   }
+
+  const isHighlightedEdgeId = (edgeId: string): boolean => {
+    if (edgeId === selectedEdge) return true;
+    const raw = edgeById.get(edgeId);
+    return raw ? edgeHighlighted(raw, highlightTransitions) : false;
+  };
 
   const markerFor = (tone: PositionedEdge["tone"]) =>
     tone === "selected" || tone === "draft" ? `url(#${uid}-pri)` : tone === "liveness" ? `url(#${uid}-warn)` : `url(#${uid}-arr)`;
@@ -623,7 +631,7 @@ export function StateGraphCanvas({
   return (
     <svg
       viewBox={`0 0 ${layout.width} ${layout.height}`}
-      role="img"
+      role="group"
       aria-label={`${graph.stateType ?? graph.module} state machine`}
       className={cn("h-full w-full select-none", compact ? "min-h-64" : "min-h-88")}
     >
@@ -656,17 +664,22 @@ export function StateGraphCanvas({
         </g>
       )}
 
-      {layout.edges.map((edge) => (
-        <path
-          key={edge.id}
-          d={edge.path}
-          fill="none"
-          strokeWidth={edge.tone === "selected" || edge.tone === "draft" ? 2 : 1.5}
-          strokeDasharray={edge.dashed ? "5 4" : undefined}
-          className={cn(edgeStroke(edge.tone), "transition-colors duration-fast")}
-          markerEnd={markerFor(edge.tone)}
-        />
-      ))}
+      {layout.edges.map((edge) => {
+        const sel = edge.tone !== "draft" && edge.edgeIds.some(isHighlightedEdgeId);
+        const tone: PositionedEdge["tone"] = sel ? "selected" : edge.tone;
+        const dashed = edge.tone === "draft" ? true : Boolean(edge.dashed && !sel);
+        return (
+          <path
+            key={edge.id}
+            d={edge.path}
+            fill="none"
+            strokeWidth={tone === "selected" || tone === "draft" ? 2 : 1.5}
+            strokeDasharray={dashed ? "5 4" : undefined}
+            className={cn(edgeStroke(tone), "transition-colors duration-fast")}
+            markerEnd={markerFor(tone)}
+          />
+        );
+      })}
 
       {layout.nodes.map((item) => {
         const { node, x, y, w, h } = item;
@@ -697,7 +710,7 @@ export function StateGraphCanvas({
             role={onSelectNode ? "button" : undefined}
             tabIndex={onSelectNode ? 0 : undefined}
             aria-label={`State ${node.label}`}
-            className={cn(onSelectNode && "cursor-pointer")}
+            className={cn(onSelectNode && "cursor-pointer focus-visible:outline-2 focus-visible:outline-primary")}
             onClick={() => onSelectNode?.(node.id)}
             onKeyDown={(e) => { if (onSelectNode && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); onSelectNode(node.id); } }}
           >
@@ -707,7 +720,7 @@ export function StateGraphCanvas({
             <rect x={x} y={y} width={w} height={h} rx={10} strokeWidth={isActive || isSelected ? 2 : 1.25} className={boxClass} />
             <g clipPath={`url(#${uid}-clip-${node.id.replace(/[^A-Za-z0-9_-]/g, "_")})`}>
               <text x={x + 12} y={y + 24} fontSize={compact ? 12 : 13} className="fill-foreground font-sans font-semibold">
-                {truncateText(node.label, Math.max(8, Math.floor((w - 64) / 7.6)))}
+                {clip(node.label, Math.max(8, Math.floor((w - 64) / 7.6)))}
               </text>
               {isActive ? (
                 <text x={x + w - 12} y={y + 23} textAnchor="end" fontSize={10} className="fill-primary font-mono font-medium">● live</text>
@@ -718,7 +731,7 @@ export function StateGraphCanvas({
               ) : null}
               {subLines.map((line, idx) => (
                 <text key={`${node.id}-${line}`} x={x + 12} y={y + 44 + idx * 16} fontSize={10} className="fill-muted-foreground font-mono">
-                  {truncateText(line, Math.max(10, Math.floor((w - 28) / 6.3)))}
+                  {clip(line, Math.max(10, Math.floor((w - 28) / 6.3)))}
                 </text>
               ))}
             </g>
@@ -729,6 +742,12 @@ export function StateGraphCanvas({
       {layout.edges.flatMap((edge) =>
         edge.pills.map((pill) => {
           const clickable = Boolean(onSelectEdge && pill.edgeId);
+          const pillSel = pill.tone === "draft" || pill.tone === "liveness"
+            ? false
+            : pill.id.endsWith("#group")
+              ? edge.edgeIds.some(isHighlightedEdgeId)
+              : Boolean(pill.edgeId && isHighlightedEdgeId(pill.edgeId));
+          const pillTone: EdgePill["tone"] = pillSel ? "selected" : pill.tone;
           return (
             <g
               key={pill.id}
@@ -736,7 +755,7 @@ export function StateGraphCanvas({
               role={clickable ? "button" : undefined}
               tabIndex={clickable ? 0 : undefined}
               aria-label={pill.edgeId ? `Transition ${pill.text}` : pill.text}
-              className={cn(clickable && "cursor-pointer")}
+              className={cn(clickable && "cursor-pointer focus-visible:outline-2 focus-visible:outline-primary")}
               onClick={() => { if (pill.edgeId) onSelectEdge?.(pill.edgeId); }}
               onKeyDown={(e) => {
                 if (clickable && pill.edgeId && (e.key === "Enter" || e.key === " ")) {
@@ -751,11 +770,11 @@ export function StateGraphCanvas({
                 width={pill.w}
                 height={pill.h}
                 rx={5}
-                strokeWidth={pill.tone === "selected" || pill.tone === "draft" ? 1.5 : 1}
-                strokeDasharray={pill.tone === "draft" ? "4 2" : undefined}
-                className={pillRectClass(pill.tone)}
+                strokeWidth={pillTone === "selected" || pillTone === "draft" ? 1.5 : 1}
+                strokeDasharray={pillTone === "draft" ? "4 2" : undefined}
+                className={pillRectClass(pillTone)}
               />
-              <text x={pill.x} y={pill.y + 4} textAnchor="middle" fontSize={11} className={cn("font-mono", pillTextClass(pill.tone))}>
+              <text x={pill.x} y={pill.y + 4} textAnchor="middle" fontSize={11} className={cn("font-mono", pillTextClass(pillTone))}>
                 {pill.text}
               </text>
             </g>
@@ -772,16 +791,10 @@ function primitiveToString(v: unknown, fallback: string): string {
   return typeof v === "string" || typeof v === "number" || typeof v === "boolean" ? String(v) : fallback;
 }
 
-function formatStateValue(v: unknown): string {
-  if (Array.isArray(v)) return `[${v.length}]`;
-  if (v && typeof v === "object") return `{${Object.keys(v).length}}`;
-  return primitiveToString(v, "");
-}
-
 function formatStateCompact(state: unknown): string {
   if (!state || typeof state !== "object" || Array.isArray(state)) return JSON.stringify(state) ?? "";
   const entries = Object.entries(state as Record<string, unknown>);
-  return `{ ${entries.map(([k, v]) => `${k}: ${formatStateValue(v)}`).join(", ")} }`;
+  return `{ ${entries.map(([k, v]) => `${k}: ${formatStateValue(v, true)}`).join(", ")} }`;
 }
 
 function evaluateGuardClause(
@@ -1202,7 +1215,7 @@ function TransitionComposer({
   onClose: () => void;
 }) {
   const defaultStory = spec.outline.stories.find((s) => s.title.startsWith("Story:"))?.title ?? spec.outline.stories[0]?.title ?? "Story: Transitions";
-  const [name, setName] = useState("refund");
+  const [name, setName] = useState("transition");
   const [sender, setSender] = useState(graph.roles[graph.roles.length - 1] ?? "");
   const [from, setFrom] = useState(initialFrom);
   const [to, setTo] = useState(initialTo);
@@ -1216,7 +1229,7 @@ function TransitionComposer({
   const cleanName = name.trim().replace(/[^A-Za-z0-9_]/g, "") || "transition";
   const capName = cap(cleanName);
   const hasRoles = graph.roles.length > 0;
-  const senderParam = hasRoles ? ", by: Role" : "";
+  const senderParam = hasRoles ? `, by: ${graph.roleType ?? "Role"}` : "";
 
   const defaultHeading = sender
     ? `${sender} can ${cleanName} from ${from} to ${to}`
@@ -1337,7 +1350,7 @@ function TransitionComposer({
           <div className="flex flex-wrap gap-1">
             {storyTitles.slice(0, 4).map((t) => (
               <Button key={t} variant={story === t ? "secondary" : "ghost"} size="sm" className="h-5 px-1.5 text-xs" onClick={() => setStory(t)}>
-                {truncateText(t.replace(/^Story:\s*/, ""), 18)}
+                {clip(t.replace(/^Story:\s*/, ""), 18)}
               </Button>
             ))}
           </div>
@@ -1353,7 +1366,7 @@ function TransitionComposer({
 
 function StateComposer({ spec, graph, onClose }: { spec: Working; graph: SpecModelGraph; onClose: () => void }) {
   const defaultStory = spec.outline.stories.find((s) => s.title.startsWith("Story:"))?.title ?? spec.outline.stories[0]?.title ?? "Story: States";
-  const [stateName, setStateName] = useState("Refunded");
+  const [stateName, setStateName] = useState("NewState");
   const [story, setStory] = useState(defaultStory);
   const [headingOverride, setHeadingOverride] = useState<string | null>(null);
   const [invOverride, setInvOverride] = useState<string | null>(null);
@@ -1478,6 +1491,7 @@ function SimulatorDock({
   onStep: (ev: NonNullable<SimResult["enabledEvents"]>[number]) => void;
   onReset: () => void;
 }) {
+  const edgeByName = useMemo(() => new Map(graph.edges.map((e) => [e.name, e])), [graph.edges]);
   if (sim.kind === "loading") {
     return (
       <div className="flex items-center justify-between border-t border-border bg-card px-4 py-2.5 text-xs text-muted-foreground">
@@ -1496,7 +1510,6 @@ function SimulatorDock({
 
   const { data, stepCount } = sim;
   const enabled = (data.enabledEvents ?? []).filter((e) => e.allowed);
-  const edgeByName = new Map(graph.edges.map((e) => [e.name, e]));
 
   return (
     <div className="flex flex-col gap-2 border-t border-border bg-card px-4 py-2.5">
@@ -1579,13 +1592,12 @@ export function StateGraph({ spec, graph }: { spec: Working; graph: SpecModelGra
   const focusKey = `${spec.file}|${S.focusNode ?? ""}|${S.focusEdge ?? ""}`;
   const [savedInspector, setSavedInspector] = useState<{ forKey: string; mode: InspectorMode } | undefined>(undefined);
   const [draftEdge, setDraftEdge] = useState<DraftEdge | undefined>(undefined);
-  const [simEntry, setSimEntry] = useState<{ module: string; state: SimState } | undefined>(undefined);
-  const [steppingState, setSteppingState] = useState<{ module: string; token: object } | undefined>(undefined);
   const [paramDrafts, setParamDrafts] = useState<Record<string, string>>({});
-  const simReqRef = useRef(0);
 
   const moduleName = graph?.module ?? S.snap?.specs.find((s) => s.file === spec.file)?.module;
-  const stepping = Boolean(moduleName && steppingState?.module === moduleName);
+  const isLibrary = !graph || graph.projectionKind === "library";
+  const { sim: simData, loading: simLoading, busy: stepping, stepCount, step, reset } = useModelSim(moduleName, !isLibrary);
+
   const inspector = savedInspector?.forKey === focusKey
     ? savedInspector.mode
     : defaultInspectorFor(graph, S.focusNode, S.focusEdge);
@@ -1594,27 +1606,6 @@ export function StateGraph({ spec, graph }: { spec: Working; graph: SpecModelGra
     setSavedInspector({ forKey: focusKey, mode });
     if (mode.kind !== "compose-transition") setDraftEdge(undefined);
   };
-
-  const toSimState = (data: SimResult, stepCount: number): SimState =>
-    data.available ? { kind: "ready", data, stepCount } : { kind: "unavailable", reason: data.error };
-
-  const isLibrary = !graph || graph.projectionKind === "library";
-  useEffect(() => {
-    const req = ++simReqRef.current;
-    let cancelled = false;
-    if (!moduleName || isLibrary) return () => { cancelled = true; };
-    void postSim({ module: moduleName }).then(
-      (data) => {
-        if (!cancelled && simReqRef.current === req) setSimEntry({ module: moduleName, state: toSimState(data, 0) });
-      },
-      (err: unknown) => {
-        if (!cancelled && simReqRef.current === req) {
-          setSimEntry({ module: moduleName, state: { kind: "unavailable", reason: err instanceof Error ? err.message : undefined } });
-        }
-      },
-    );
-    return () => { cancelled = true; };
-  }, [moduleName, isLibrary]);
 
   if (!graph || graph.projectionKind === "library") {
     return (
@@ -1628,9 +1619,11 @@ export function StateGraph({ spec, graph }: { spec: Working; graph: SpecModelGra
 
   const sim: SimState = !moduleName
     ? { kind: "unavailable" }
-    : simEntry?.module === moduleName
-      ? simEntry.state
-      : { kind: "loading" };
+    : simLoading
+      ? { kind: "loading" }
+      : simData?.available
+        ? { kind: "ready", data: simData, stepCount }
+        : { kind: "unavailable", reason: simData?.error };
 
   const activeNode = sim.kind === "ready" ? sim.data.activeNode : graph.nodes.find((n) => n.initial)?.id;
   const selectedEdgeId = inspector.kind === "edge" ? inspector.edgeId : undefined;
@@ -1640,22 +1633,9 @@ export function StateGraph({ spec, graph }: { spec: Working; graph: SpecModelGra
   const openTransitionComposer = (from?: string) => {
     const startFrom = from ?? activeNode ?? graph.nodes[0]?.id ?? "";
     const startTo = graph.nodes.find((n) => n.id !== startFrom)?.id ?? startFrom;
-    setDraftEdge({ name: "refund", from: startFrom, to: startTo, sender: graph.roles[graph.roles.length - 1] });
+    setDraftEdge({ name: "transition", from: startFrom, to: startTo, sender: graph.roles[graph.roles.length - 1] });
     setInspector({ kind: "compose-transition", from: startFrom, to: startTo });
     setInspectorOpen(true);
-  };
-
-  const runGraphSim = (body: { module: string; state?: unknown; event?: unknown; by?: unknown }, nextSteps: number) => {
-    const req = ++simReqRef.current;
-    const token = {};
-    setSteppingState({ module: body.module, token });
-    void postSim(body).then(
-      (data) => {
-        setSteppingState((cur) => (cur?.token === token ? undefined : cur));
-        if (simReqRef.current === req) setSimEntry({ module: body.module, state: toSimState(data, nextSteps) });
-      },
-      () => setSteppingState((cur) => (cur?.token === token ? undefined : cur)),
-    );
   };
 
   const handleStep = (ev: NonNullable<SimResult["enabledEvents"]>[number]) => {
@@ -1672,20 +1652,20 @@ export function StateGraph({ spec, graph }: { spec: Working; graph: SpecModelGra
         eventPayload[p.name] = raw;
       }
     }
-    runGraphSim({ module: moduleName, state: sim.data.state, event: eventPayload, by: ev.sender }, sim.stepCount + 1);
+    void step(eventPayload, ev.sender);
   };
 
   const handleReset = () => {
     if (!moduleName) return;
     setParamDrafts({});
-    runGraphSim({ module: moduleName }, 0);
+    void reset();
   };
 
   const selectedEdgeObj = selectedEdgeId ? graph.edges.find((e) => e.id === selectedEdgeId) : undefined;
   const selectedNodeObj = selectedNodeId ? graph.nodes.find((n) => n.id === selectedNodeId) : undefined;
 
   return (
-    <div className="flex min-h-0 w-full flex-1 overflow-hidden">
+    <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden lg:flex-row">
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-1.5">
           <div className="flex flex-wrap items-center gap-2">
@@ -1766,7 +1746,7 @@ export function StateGraph({ spec, graph }: { spec: Working; graph: SpecModelGra
       </div>
 
       {inspectorOpen && (
-        <aside aria-label="State machine inspector" className="w-84 shrink-0 overflow-y-auto border-l border-border bg-card p-4 max-xl:w-80">
+        <aside aria-label="State machine inspector" className="max-h-[45%] w-full shrink-0 overflow-y-auto border-t border-border bg-card p-4 lg:max-h-none lg:w-84 lg:border-t-0 lg:border-l">
           {inspector.kind === "compose-transition" ? (
             <TransitionComposer
               key={`${inspector.from}->${inspector.to}`}

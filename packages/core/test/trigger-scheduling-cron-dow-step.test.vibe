@@ -1,0 +1,21 @@
+// spec/core/services.md, "Story: Acquire a declared service"
+import { assert, it } from "@effect/vitest"
+import { parseCronExpression } from "../src/services/trigger-scheduling.vibe"
+
+it('stepped single-value dayOfWeek expressions do not fold 7 into Sunday (0) (spec/core/services.md, "Story: Acquire a declared service")', () => {
+  const monEveryTwo = parseCronExpression("0 0 * * 1/2")
+  assert.ok(monEveryTwo !== null)
+  assert.deepStrictEqual([...monEveryTwo.dayOfWeek].sort((a, b) => a - b), [1, 3, 5])
+
+  const friEveryTwo = parseCronExpression("0 0 * * 5/2")
+  assert.ok(friEveryTwo !== null)
+  assert.deepStrictEqual([...friEveryTwo.dayOfWeek].sort((a, b) => a - b), [5])
+
+  const sunSevenEveryTwo = parseCronExpression("0 0 * * 7/2")
+  assert.ok(sunSevenEveryTwo !== null)
+  assert.deepStrictEqual([...sunSevenEveryTwo.dayOfWeek].sort((a, b) => a - b), [0, 2, 4, 6])
+
+  const sunSevenOnly = parseCronExpression("0 0 * * 7")
+  assert.ok(sunSevenOnly !== null)
+  assert.deepStrictEqual([...sunSevenOnly.dayOfWeek].sort((a, b) => a - b), [0])
+})

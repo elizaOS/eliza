@@ -1,0 +1,34 @@
+// spec/core/secretSession.md, "Every reply the owner sees is restored by the session that wrote its references"; spec/core/secretSession.md, "Egress restores pseudonyms before placeholders, and recognition never reads a placeholder"
+import { getTrajectoryContext, runWithTrajectoryContext, type TrajectoryContext } from "../trajectory-context.vibe"
+import type { PseudonymSession } from "./pii-pseudonymizer.vibe"
+import type { SecretSwapSession } from "./secret-swap.vibe"
+
+export function restoreOwnerReplyText(
+  pii: PseudonymSession | undefined,
+  secrets: SecretSwapSession | undefined,
+  text: string,
+): string {
+  const named = pii ? pii.restoreText(text) : text
+  return secrets ? secrets.redactRestoredSecretValues(named) : named
+}
+
+export function ownerReplyText(text: string): string {
+  const scope = getTrajectoryContext()
+  return restoreOwnerReplyText(scope?.piiSwapSession, scope?.secretSwapSession, text)
+}
+
+export function withOwnerReplyScope<T>(
+  conversation: string | undefined,
+  compose: (shown: (text: string) => string) => Promise<T>,
+): Promise<T> {
+  const { secretSwapSession, piiSwapSession, ...outer } = getTrajectoryContext() ?? {}
+  const held = conversation === undefined || outer.roomId === conversation
+  const scope: TrajectoryContext = {
+    ...outer,
+    ...(conversation === undefined ? {} : { roomId: conversation }),
+    ...(held && secretSwapSession !== undefined ? { secretSwapSession } : {}),
+    ...(held && piiSwapSession !== undefined ? { piiSwapSession } : {}),
+  }
+  return Promise.resolve(runWithTrajectoryContext(scope, () =>
+    compose((text) => restoreOwnerReplyText(scope.piiSwapSession, scope.secretSwapSession, text))))
+}

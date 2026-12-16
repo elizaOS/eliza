@@ -14,11 +14,11 @@ module node {
     return execFileSync(java, ["-cp", await orgJsonAdapterClasspath(DELETION), DELETION], { encoding: "utf8", timeout: 120_000 }).trim()
   }
 
-  export async function sendJournalSuites(): Promise<string[]> {
-    return execFileSync(java, ["-cp", compileAdapter(SUITES), SUITES], { encoding: "utf8", timeout: 120_000 }).trim().split("\n")
+  export async function commsSuites(journey: "send" | "calls"): Promise<string[]> {
+    return execFileSync(java, ["-cp", compileAdapter(SUITES), SUITES, journey], { encoding: "utf8", timeout: 120_000 }).trim().split("\n")
   }
 }
-import { deletionJournal, sendJournalSuites } from node
+import { commsSuites, deletionJournal } from node
 
 it.effect('The native journal keeps one winner between Undo and the provider, never replays a lost write, and settles a message, conversation, voicemail or contact through its own module (spec/os/android/deferredDeletion.md, "Story: Keep one winner between Undo and the provider"; spec/os/android/deferredDeletion.md, "Story: Undo a deleted message, conversation, voicemail or contact"; spec/os/android/deletionWindow.md, "Story: Undo a reviewed deletion before it is sent")', effect () => {
   const answer = try tryPromise(() => deletionJournal())
@@ -26,11 +26,20 @@ it.effect('The native journal keeps one winner between Undo and the provider, ne
 }, 180_000)
 
 it.effect(`The send journal binds an operation to its content, keeps its evidence across a restart and pages rows of one timestamp once (spec/os/android/messages.md, "A repeated operation ID answers its journal record and never sends again"; spec/os/android/messages.md, "A message's status is supported by the evidence of every part, and an interrupted send reads unknown"; spec/os/android/messages.md, "A page of conversations or messages is read only on an unlocked phone with the SMS grant, with a limit of 1 to 50 rows")`, effect () => {
-  const passed = try tryPromise(() => sendJournalSuites())
+  const passed = try tryPromise(() => commsSuites("send"))
   try Effect.try(() => assert.deepStrictEqual(passed, [
     "passed SmsSendJournalTest.journalBindingEvidenceDurabilityAndMapping",
     "passed SmsSendJournalTest.ownOutboxRowsSettleFromSentCallbacksOnly",
     "passed SmsSendJournalTest.retiredFilterNamespaceIsMigrationSensitive",
     "passed MmsSendJournalTest.mmsBindingValidationAndEvidence",
+    "passed ReviewedSmsSendCoreTest.interruptedDispatchAndRestartReadUnknown",
+    "passed ReviewedSmsSendCoreTest.receiptsDecideSentOrFailedAndTimeoutIsUnknown",
+    "passed ReviewedSmsSendCoreTest.refusalsAreRecordedWithoutPlatformCalls",
+    "passed ReviewedSmsSendCoreTest.repeatedOperationNeverSendsTwice",
   ]))
+}, 180_000)
+
+it.effect('Map recent calls without exposing undialable numbers or publishing out-of-order rows (spec/os/android/phone.md, "Story: Read my recent calls")', effect () => {
+  const passed = try tryPromise(() => commsSuites("calls"))
+  try Effect.try(() => assert.deepStrictEqual(passed, ["passed CallLogRowsTest.typesNumbersAndBounds"]))
 }, 180_000)

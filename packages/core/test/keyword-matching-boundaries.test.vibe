@@ -1,0 +1,35 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"; spec/core/protocols.md, "Story: Match catalog keywords without changing their authored identity or order"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  findKeywordTermMatch,
+  textIncludesKeywordTerm,
+} from "../src/i18n/keyword-matching.vibe"
+
+describe("keyword-matching word boundaries and longest-match ordering", () => {
+  it("matches ASCII terms ending in apostrophe or hyphen at whitespace, punctuation, and end of string", () => {
+    assert.strictEqual(textIncludesKeywordTerm("rockin'", "rockin'"), true)
+    assert.strictEqual(textIncludesKeywordTerm("we are rockin' tonight", "rockin'"), true)
+    assert.strictEqual(textIncludesKeywordTerm("keep rockin'!", "rockin'"), true)
+    assert.strictEqual(textIncludesKeywordTerm("crockin' tonight", "rockin'"), false)
+    assert.strictEqual(textIncludesKeywordTerm("rockin's tonight", "rockin'"), false)
+
+    assert.strictEqual(textIncludesKeywordTerm("self-", "self-"), true)
+    assert.strictEqual(textIncludesKeywordTerm("a self- check", "self-"), true)
+    assert.strictEqual(textIncludesKeywordTerm("myself- check", "self-"), false)
+  })
+
+  it("ranks candidate terms by normalized length rather than raw padded length in findKeywordTermMatch", () => {
+    assert.strictEqual(
+      findKeywordTermMatch("hi hello", ["   hi   ", "hello"]),
+      "hello",
+    )
+    assert.strictEqual(
+      findKeywordTermMatch("we are rockin' tonight", ["rockin'", "rockin' tonight"]),
+      "rockin' tonight",
+    )
+    assert.strictEqual(
+      findKeywordTermMatch("we are rockin' now", ["rockin'", "other"]),
+      "rockin'",
+    )
+  })
+})

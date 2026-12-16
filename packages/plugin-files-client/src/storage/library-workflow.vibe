@@ -74,7 +74,7 @@ export effect function saveWorkflowAttachment(input: MailAttachment & { readonly
   const now = try Clock.currentTimeMillis
   const saved: WorkflowSaved = { id: try mapError(allocateLibraryId, unavailable), name, sha256: reviewed.sha256 }
   let answered: WorkflowSaved = saved
-  const outcome = (map(library.commit((rows) => {
+  const outcome = try Effect.result(library.commit((rows) => {
     const kept = receiptRowOf(rows, input.operationId)
     const receipts = childrenOf(rows, LIBRARY_ROOT).find((row) => row.name === RECEIPTS)
     const answer = attachmentAnswer({ receiptKept: kept !== undefined, fingerprintMatches: receiptOf(kept?.bytes)?.fingerprint === fingerprint,
@@ -94,14 +94,15 @@ export effect function saveWorkflowAttachment(input: MailAttachment & { readonly
       ],
       remove: [],
     }
-  }), () => undefined) catch (failure) => failure)
-  if (outcome === undefined) return answered
-  if (outcome._tag === "LibraryFailed") throw unavailable(outcome)
-  if (outcome.answer === "ReturnedReceipt") {
+  }))
+  if (Result.isSuccess(outcome)) return answered
+  const failure = outcome.failure
+  if (failure._tag === "LibraryFailed") throw unavailable(failure)
+  if (failure.answer === "ReturnedReceipt") {
     const kept = receiptOf(receiptRowOf(try mapError(library.rows(), unavailable), input.operationId)?.bytes)
     if (kept !== undefined) return kept.result
   }
-  throw refused(outcome.answer === "ReceiptsBlocked" ? "exists" : "changed", outcome.message)
+  throw refused(failure.answer === "ReceiptsBlocked" ? "exists" : "changed", failure.message)
 }
 
 effect function sourceRows(recent: boolean) {

@@ -1,0 +1,23 @@
+// spec/core/packageExports.md, "Story: Speak only the prose of a reply"; spec/core/packageExports.md, "Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions"
+import { assert, it } from "@effect/vitest"
+import { sanitizeSpeechText } from "../src/spoken-text.vibe"
+
+it.effect("sanitizeSpeechText keeps prose after self-closing, spaced-close, and nested non-speech tags (spec/core/packageExports.md, \"Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions\")", effect () => {
+  assert.deepStrictEqual({
+    selfClosingThink: sanitizeSpeechText("<think/>Hello world."),
+    selfClosingToolCall: sanitizeSpeechText("<tool_call/>Hello world."),
+    spacedClose: sanitizeSpeechText("<think>secret</think >Hello world."),
+    nested: sanitizeSpeechText(
+      "<think>outer<think>inner</think>still secret</think>Hello world.",
+    ),
+    adjacentProse: sanitizeSpeechText("Hello<think>secret</think>world."),
+    unclosed: sanitizeSpeechText("<think>secret"),
+  }, {
+    selfClosingThink: "Hello world.",
+    selfClosingToolCall: "Hello world.",
+    spacedClose: "Hello world.",
+    nested: "Hello world.",
+    adjacentProse: "Hello world.",
+    unclosed: "",
+  })
+})

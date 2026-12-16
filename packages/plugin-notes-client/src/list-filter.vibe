@@ -1,0 +1,61 @@
+// spec/notes/listFilter.md, "Story: Let the agent narrow my Notes list only after I review it"; spec/notes/listFilter.md, "A filter proposal is admitted only for the canonical list with the capability and a valid filter"; spec/notes/listFilter.md, "A reviewed filter applies only to the same list it was reviewed on"
+import {
+  filterAllowed,
+  initial,
+  machineOver,
+  type Event as ListFilterEvent,
+  type ListFilter,
+  type NotesScope,
+} from "../gen/notes__listFilter.effect.vibe"
+import {
+  canonicalNotesListShown,
+  decodeNotesOrganizeOperation,
+  notesOrganizeOffered,
+  type NotesDeviceContext,
+} from "./organize.vibe"
+
+export type { ListFilter, ListFilterEvent, NotesScope }
+export { filterAllowed as notesListFilterAllowed }
+
+export interface NotesListFilterSession {
+  state(): ListFilter!!
+  step(event: ListFilterEvent): (ListFilter | undefined)!!
+  propose(operation: unknown, context: NotesDeviceContext, capabilities: readonly string[] | undefined): (ListFilter | undefined)!!
+  review(): (ListFilter | undefined)!!
+  apply(): (ListFilter | undefined)!!
+  moveScope(scope: NotesScope): (ListFilter | undefined)!!
+  retireOwner(): (ListFilter | undefined)!!
+  downgrade(): (ListFilter | undefined)!!
+}
+
+function scopeOfContext(context: NotesDeviceContext): NotesScope {
+  if (context.sensitive === true) return "PrivateView"
+  return canonicalNotesListShown(context) ? "CanonicalList" : "EditorOrTrash"
+}
+
+export effect function notesListFilterSession(): NotesListFilterSession!! {
+  const held = try Ref.make(initial)
+  const machine = try machineOver(() => Ref.get(held), (next) => Ref.set(held, next))
+
+  effect function step(event: ListFilterEvent): (ListFilter | undefined)!! {
+    const next = machine.send(event) catch () => undefined
+    return next
+  }
+
+  return {
+    state: () => machine.get(),
+    step,
+    propose: (operation, context, capabilities) => effect {
+      const decoded = decodeNotesOrganizeOperation(operation) catch () => undefined
+      const validFilter = decoded !== undefined && decoded.type === "notes_list_filter"
+      const scope = scopeOfContext(context)
+      const capable = notesOrganizeOffered("notes_list_filter", capabilities)
+      return try step({ type: "propose", scope, capable, validFilter })
+    },
+    review: () => step({ type: "reviewFilter" }),
+    apply: () => step({ type: "applyFilter" }),
+    moveScope: (scope) => step({ type: "moveScope", scope }),
+    retireOwner: () => step({ type: "retireOwner" }),
+    downgrade: () => step({ type: "downgrade" }),
+  }
+}

@@ -103,7 +103,7 @@ jobs:
           if [[ -n "$STAGING_SHA" ]]; then
             test "$(gh api "$api/staging" --jq '.object.sha')" = "$STAGING_SHA"
           fi
-      - name: Apply and verify reviewed migration 0135
+      - name: Apply and verify reviewed migration 0136
         working-directory: packages/cloud-worker
         env:
           STAGE: ${{ inputs.stage }}
@@ -116,8 +116,8 @@ jobs:
           import { readdir, readFile } from "node:fs/promises"
           import pg from "pg"
 
-          const name = "0135_sponsored_maps_usage.sql"
-          const digest = "8523bd1bab1fd8391e30b820cb3cb458e17a63c4d0570463bef7dd7aeca438b5"
+          const name = "0136_google_signin_hosted_domain.sql"
+          const digest = "3d01688e19fa2fd66d7579d5af56fed8d08dbf64cc61585c03adbafe95a8afa1"
           const directory = "src/store/migrations"
           const { STAGE, DATABASE_IDENTITY, DATABASE_CA, DATABASE_URL } = process.env
           const requireMatch = (value, message) => { if (!value) throw new Error(message) }
@@ -150,23 +150,23 @@ jobs:
             const ledger = await db.query("SELECT name FROM public.schema_migrations")
             const done = new Set(ledger.rows.map(row => row.name))
             requireMatch(expected.every(file => file === name || done.has(file)) && [...done].every(file => expected.includes(file)), "Unexpected migration ledger")
-            phase = "checking the reviewed constraint"
-            await db.query("CREATE TEMP TABLE expected_sponsored_usage (LIKE public.usage_records INCLUDING CONSTRAINTS) ON COMMIT DROP")
-            await db.query(sql.replace("ALTER TABLE usage_records", "ALTER TABLE pg_temp.expected_sponsored_usage"))
+            phase = "checking the reviewed column"
+            await db.query("CREATE TEMP TABLE expected_oauth_attempts (LIKE public.oauth_attempts) ON COMMIT DROP")
+            await db.query(sql.replace("ALTER TABLE oauth_attempts", "ALTER TABLE pg_temp.expected_oauth_attempts"))
             const already = done.has(name)
             if (!already) {
-              phase = "applying the reviewed constraint"
+              phase = "applying the reviewed column"
               await db.query(sql)
               await db.query("INSERT INTO public.schema_migrations (name, applied_at) VALUES ($1, $2)", [name, Date.now()])
             }
-            phase = "verifying the installed constraint and journal entry"
+            phase = "verifying the installed column and journal entry"
             const result = await db.query(`
-              SELECT 1 FROM pg_constraint actual JOIN pg_constraint expected ON expected.conname = actual.conname
-              WHERE actual.conrelid = 'public.usage_records'::regclass AND expected.conrelid = 'pg_temp.expected_sponsored_usage'::regclass
-                AND actual.conname = 'usage_records_sponsored_cost_check' AND actual.contype = 'c' AND actual.convalidated
-                AND pg_get_constraintdef(actual.oid) = pg_get_constraintdef(expected.oid)
+              SELECT 1 FROM pg_attribute actual JOIN pg_attribute expected ON expected.attname = actual.attname
+              WHERE actual.attrelid = 'public.oauth_attempts'::regclass AND expected.attrelid = 'pg_temp.expected_oauth_attempts'::regclass
+                AND actual.attname = 'hosted_domain' AND NOT actual.attisdropped AND NOT actual.attnotnull
+                AND actual.atttypid = expected.atttypid AND actual.atttypid = 'text'::regtype
                 AND EXISTS (SELECT 1 FROM public.schema_migrations WHERE name = $1)`, [name])
-            requireMatch(result.rowCount === 1, "Installed constraint or journal differs")
+            requireMatch(result.rowCount === 1, "Installed column or journal differs")
             await db.query("COMMIT")
             transaction = false
             console.log(JSON.stringify({ stage: STAGE, source: process.env.GITHUB_SHA, migration: name, sha256: digest, outcome: already ? "already applied" : "applied" }))

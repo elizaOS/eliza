@@ -1,0 +1,75 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import { ModelType } from "@elizaos/core"
+import {
+  cooldownErrorForModel,
+  emitModelUsageEvent,
+  isModelCoolingDown,
+  isTransientProviderError,
+  noteRateLimitCooldown,
+  OpenAiFailure,
+  readErrorStatus,
+} from "../src/errors.vibe"
+
+module host {
+  import type { IAgentRuntime } from "@elizaos/core"
+
+  /** @throws {never} */
+  export function makeSyncThrowingRuntime(
+    reported: Array<{ source: string; error: unknown }>,
+  ): IAgentRuntime {
+    return {
+      emitEvent() {
+        throw new Error("sync emitEvent boom")
+      },
+      reportError(source: string, error: unknown) {
+        reported.push({ source, error })
+      },
+    } as unknown as IAgentRuntime
+  }
+}
+import { makeSyncThrowingRuntime } from host
+
+it("OpenAI error helpers honor explicit retryAfterMs, handle NaN statusCode fallback, and catch synchronous emitEvent throws (spec/openai/index.md, \"Story: Use an OpenAI-compatible model for the requested capability\")", () => {
+  const longRateLimit = new OpenAiFailure({
+    reason: "Rate limited",
+    retryable: true,
+    status: 429,
+    statusCode: 429,
+    retryAfterMs: 60_000,
+  })
+  assert.strictEqual(isTransientProviderError(longRateLimit), false)
+
+  const cooldowns = new Map<string, number>()
+  noteRateLimitCooldown(cooldowns, "gpt-5.5", longRateLimit, false)
+  assert.strictEqual(isModelCoolingDown(cooldowns, "gpt-5.5"), true)
+  const cooldownError = cooldownErrorForModel(cooldowns, "gpt-5.5")
+  assert.isDefined(cooldownError)
+  assert.isAbove(cooldownError?.retryAfterMs ?? 0, 50_000)
+
+  const shortRateLimit = new OpenAiFailure({
+    reason: "Brief burst limit",
+    retryable: true,
+    status: 429,
+    retryAfterMs: 500,
+  })
+  assert.strictEqual(isTransientProviderError(shortRateLimit), true)
+
+  assert.strictEqual(readErrorStatus({ statusCode: Number.NaN, status: 429 }), 429)
+  assert.strictEqual(readErrorStatus({ statusCode: Number.POSITIVE_INFINITY, status: 503 }), 503)
+  assert.strictEqual(readErrorStatus({ statusCode: 400, status: 500 }), 400)
+
+  const reported: Array<{ source: string; error: unknown }> = []
+  const fakeRuntime = makeSyncThrowingRuntime(reported)
+  emitModelUsageEvent(
+    fakeRuntime,
+    ModelType.TEXT_LARGE,
+    "hello",
+    { promptTokens: 10, completionTokens: 5, totalTokens: 15 },
+    "gpt-5.5",
+    undefined,
+    "openai",
+  )
+  assert.strictEqual(reported.length, 1)
+  assert.strictEqual(reported[0]?.source, "OpenAIModelUsage.emitEvent")
+})

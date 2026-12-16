@@ -8,7 +8,7 @@ module browser {
 
 import {
   allowsKeep, allowsScanBatch, allowsScanPage, canBeginDraftAction, canBeginEdit, canBeginExport, canEndDraftAction, canSettleAutoCleanup,
-  initial, machineOver, Rejected, type ScanBatch, type ScanDocument as ScanState, type ScanExport, type ScanFormat, type ScanKeep, type ScanSource,
+  initial, machineOver, Rejected, type Event as ScanEvent, type ScanBatch, type ScanDocument as ScanState, type ScanExport, type ScanFormat, type ScanKeep, type ScanSource,
 } from "../../gen/files__scan__review.effect.vibe"
 import { decodedImage, imageAdmitted } from "./images.vibe"
 import { scanExportRetryable } from "./scan-pdf.vibe"
@@ -72,9 +72,19 @@ export interface ScanDocumentOptions {
   readonly native?: boolean
 }
 
-export effect function createScanDocument(options: ScanDocumentOptions = {}) {
+export effect function scanReviewModel() {
   const state = try Ref.make<ScanState>(initial)
   const machine = try machineOver(() => Ref.get(state), (next) => Ref.set(state, next))
+  return {
+    machine,
+    state: () => machine.get(),
+    step: effect (event: ScanEvent) => machine.send(event) catch () => undefined,
+    receive: effect (input: unknown) => machine.receive(input) catch () => undefined,
+  }
+}
+
+export effect function createScanDocument(options: ScanDocumentOptions = {}) {
+  const { machine } = try scanReviewModel()
   const pages = try Ref.make<readonly ScanPage[]>([])
   const draftIds = try Ref.make<ReadonlyMap<number, string>>(new Map())
   const serial = try Ref.make(0)

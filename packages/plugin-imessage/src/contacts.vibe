@@ -1,0 +1,338 @@
+// spec/imessage/context.md, "Setup status, pagination limits, and contact identifiers fail closed"
+import { logger } from "@elizaos/core"
+import { isValidIMessageContactId, normalizeContactHandle } from "./types.vibe"
+
+export interface ResolvedContact {
+  readonly name: string
+}
+
+export type ContactsMap = Map<string, ResolvedContact>
+
+export interface FullContact {
+  readonly id: string
+  readonly name: string
+  readonly firstName: string | null
+  readonly lastName: string | null
+  readonly phones: Array<{ readonly label: string | null; readonly value: string }>
+  readonly emails: Array<{ readonly label: string | null; readonly value: string }>
+}
+
+export interface NewContactInput {
+  readonly firstName?: string
+  readonly lastName?: string
+  readonly phones?: Array<{ readonly label?: string; readonly value: string }>
+  readonly emails?: Array<{ readonly label?: string; readonly value: string }>
+}
+
+export interface ContactPatch {
+  readonly firstName?: string
+  readonly lastName?: string
+  readonly addPhones?: Array<{ readonly label?: string; readonly value: string }>
+  readonly removePhones?: string[]
+  readonly addEmails?: Array<{ readonly label?: string; readonly value: string }>
+  readonly removeEmails?: string[]
+}
+
+export type ContactsFailure = "bridge_unavailable" | "native_error" | "permission" | null
+
+export interface NativeContactsBridge {
+  loadContacts(): Promise<string | null> | string | null
+  listAllContacts(): Promise<string | null> | string | null
+  addContact(payloadJson: string): Promise<string | null> | string | null
+  updateContact(personId: string, payloadJson: string): Promise<string | null> | string | null
+  deleteContact(personId: string): Promise<string | null> | string | null
+}
+
+module node {
+  import { execFile } from "node:child_process"
+  import { platform } from "node:os"
+
+  const JXA_CONTACTS_SCRIPT = `function run(argv) {
+  var op = argv[0];
+  var app = Application("Contacts");
+  try {
+    if (op === "load") {
+      var rows = [];
+      var people = app.people();
+      for (var i = 0; i < people.length; i++) {
+        var p = people[i];
+        var name = p.name() || "";
+        var phones = p.phones();
+        for (var j = 0; j < phones.length; j++) rows.push({ handle: phones[j].value(), name: name });
+        var emails = p.emails();
+        for (var k = 0; k < emails.length; k++) rows.push({ handle: emails[k].value(), name: name });
+      }
+      return JSON.stringify({ ok: true, contacts: rows });
+    }
+    if (op === "list") {
+      var out = [];
+      var list = app.people();
+      for (var a = 0; a < list.length; a++) {
+        var person = list[a];
+        var ph = person.phones().map(function(x) { return { label: x.label() || null, value: x.value() }; });
+        var em = person.emails().map(function(x) { return { label: x.label() || null, value: x.value() }; });
+        out.push({ id: person.id(), name: person.name() || "", firstName: person.firstName() || null, lastName: person.lastName() || null, phones: ph, emails: em });
+      }
+      return JSON.stringify({ ok: true, contacts: out });
+    }
+    if (op === "add") {
+      var input = JSON.parse(argv[1]);
+      var created = app.Person({ firstName: input.firstName || "", lastName: input.lastName || "" });
+      app.people.push(created);
+      if (Array.isArray(input.phones)) {
+        for (var pi = 0; pi < input.phones.length; pi++) {
+          created.phones.push(app.Phone({ label: input.phones[pi].label || "mobile", value: input.phones[pi].value }));
+        }
+      }
+      if (Array.isArray(input.emails)) {
+        for (var ei = 0; ei < input.emails.length; ei++) {
+          created.emails.push(app.Email({ label: input.emails[ei].label || "home", value: input.emails[ei].value }));
+        }
+      }
+      app.save();
+      return JSON.stringify({ ok: true, id: created.id() });
+    }
+    if (op === "update") {
+      var targetId = argv[1];
+      var patch = JSON.parse(argv[2]);
+      var found = app.people.byId(targetId);
+      if (!found.exists()) return JSON.stringify({ ok: false, error: "not_found", message: "Contact not found" });
+      if (patch.firstName !== undefined) found.firstName = patch.firstName;
+      if (patch.lastName !== undefined) found.lastName = patch.lastName;
+      if (Array.isArray(patch.removePhones)) {
+        var remP = {};
+        for (var rp = 0; rp < patch.removePhones.length; rp++) remP[patch.removePhones[rp]] = true;
+        var curP = found.phones();
+        for (var cp = curP.length - 1; cp >= 0; cp--) { if (remP[curP[cp].value()]) curP[cp].delete(); }
+      }
+      if (Array.isArray(patch.addPhones)) {
+        for (var ap = 0; ap < patch.addPhones.length; ap++) {
+          found.phones.push(app.Phone({ label: patch.addPhones[ap].label || "mobile", value: patch.addPhones[ap].value }));
+        }
+      }
+      if (Array.isArray(patch.removeEmails)) {
+        var remE = {};
+        for (var re = 0; re < patch.removeEmails.length; re++) remE[patch.removeEmails[re]] = true;
+        var curE = found.emails();
+        for (var ce = curE.length - 1; ce >= 0; ce--) { if (remE[curE[ce].value()]) curE[ce].delete(); }
+      }
+      if (Array.isArray(patch.addEmails)) {
+        for (var ae = 0; ae < patch.addEmails.length; ae++) {
+          found.emails.push(app.Email({ label: patch.addEmails[ae].label || "home", value: patch.addEmails[ae].value }));
+        }
+      }
+      app.save();
+      return JSON.stringify({ ok: true, id: targetId });
+    }
+    if (op === "delete") {
+      var delId = argv[1];
+      var target = app.people.byId(delId);
+      if (!target.exists()) return JSON.stringify({ ok: false, error: "not_found", message: "Contact not found" });
+      target.delete();
+      app.save();
+      return JSON.stringify({ ok: true, id: delId });
+    }
+    return JSON.stringify({ ok: false, error: "invalid_op" });
+  } catch (err) {
+    var msg = String(err && err.message ? err.message : err);
+    var isPerm = /not authorized|permission|denied|-1743/i.test(msg);
+    return JSON.stringify({ ok: false, error: isPerm ? "permission" : "native_error", message: msg });
+  }
+}`
+
+  export function isDarwinPlatform(): boolean {
+    return platform() === "darwin"
+  }
+
+  export function runContactsJxa(args: readonly string[]): Promise<string | null> {
+    if (platform() !== "darwin") return Promise.resolve(null)
+    return new Promise((resolve) => {
+      execFile(
+        "/usr/bin/osascript",
+        ["-l", "JavaScript", "-e", JXA_CONTACTS_SCRIPT, "--", ...args],
+        { timeout: 15_000, maxBuffer: 8 * 1024 * 1024 },
+        (error, stdout) => {
+          if (error) {
+            const msg = error.message || "Contacts bridge failed"
+            const isPerm = /not authorized|permission|denied|-1743/i.test(msg)
+            resolve(JSON.stringify({ ok: false, error: isPerm ? "permission" : "native_error", message: msg }))
+            return
+          }
+          resolve(stdout.trim() || null)
+        },
+      )
+    })
+  }
+}
+
+import { isDarwinPlatform, runContactsJxa } from node
+
+interface NativeContactsResponse {
+  readonly ok: boolean
+  readonly error?: string
+  readonly id?: string
+  readonly message?: string
+  readonly contacts?: unknown[]
+}
+
+let customContactsBridge: NativeContactsBridge | null = null
+let lastContactsFailure: ContactsFailure = null
+
+export function setNativeContactsBridge(bridge: NativeContactsBridge | null): void {
+  customContactsBridge = bridge
+  lastContactsFailure = null
+}
+
+export function getLastContactsFailure(): ContactsFailure {
+  return lastContactsFailure
+}
+
+function defaultContactsBridge(): NativeContactsBridge | null {
+  if (customContactsBridge) return customContactsBridge
+  if (!isDarwinPlatform()) return null
+  return {
+    loadContacts: () => runContactsJxa(["load"]),
+    listAllContacts: () => runContactsJxa(["list"]),
+    addContact: (payloadJson) => runContactsJxa(["add", payloadJson]),
+    updateContact: (personId, payloadJson) => runContactsJxa(["update", personId, payloadJson]),
+    deleteContact: (personId) => runContactsJxa(["delete", personId]),
+  }
+}
+
+function parseNativeContactsResponse(raw: string | null): NativeContactsResponse {
+  if (!raw) {
+    return { ok: false, error: "native_error", message: "Native Contacts bridge returned no response." }
+  }
+  try {
+    const parsed = JSON.parse(raw) as Partial<NativeContactsResponse>
+    return {
+      ok: parsed.ok === true,
+      error: typeof parsed.error === "string" ? parsed.error : undefined,
+      id: typeof parsed.id === "string" ? parsed.id : undefined,
+      message: typeof parsed.message === "string" ? parsed.message : undefined,
+      contacts: Array.isArray(parsed.contacts) ? parsed.contacts : undefined,
+    }
+  } catch {
+    return { ok: false, error: "native_error", message: "Native Contacts bridge returned invalid JSON." }
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value))
+}
+
+function stringField(record: Record<string, unknown>, key: string): string {
+  const value = record[key]
+  return typeof value === "string" ? value : ""
+}
+
+function addContactEntry(map: ContactsMap, handle: string | undefined, name: string | undefined): void {
+  if (!handle || !name) return
+  const normalized = normalizeContactHandle(handle)
+  if (normalized && !map.has(normalized)) map.set(normalized, { name: name.trim() })
+}
+
+export function parseContactsOutput(raw: string): ContactsMap {
+  const map: ContactsMap = new Map()
+  if (!raw.trim()) return map
+  for (const line of raw.split("\n")) {
+    const fields = line.trim().split("\t")
+    if (fields.length >= 3) addContactEntry(map, fields[1], fields[2])
+  }
+  return map
+}
+
+function contactsMapFromNativeRows(rows: readonly unknown[] | undefined): ContactsMap {
+  const map: ContactsMap = new Map()
+  for (const row of rows ?? []) {
+    if (isRecord(row)) addContactEntry(map, stringField(row, "handle"), stringField(row, "name"))
+  }
+  return map
+}
+
+function labeledValuesFromNativeRows(
+  rows: unknown,
+): Array<{ readonly label: string | null; readonly value: string }> {
+  if (!Array.isArray(rows)) return []
+  return rows.flatMap((entry) => {
+    if (!isRecord(entry)) return []
+    const value = stringField(entry, "value")
+    if (!value) return []
+    const label = stringField(entry, "label")
+    return [{ label: label || null, value }]
+  })
+}
+
+function fullContactsFromNativeRows(rows: readonly unknown[] | undefined): FullContact[] {
+  return (rows ?? []).flatMap((entry) => {
+    if (!isRecord(entry)) return []
+    const id = stringField(entry, "id")
+    if (!id) return []
+    return [
+      {
+        id,
+        name: stringField(entry, "name"),
+        firstName: stringField(entry, "firstName") || null,
+        lastName: stringField(entry, "lastName") || null,
+        phones: labeledValuesFromNativeRows(entry.phones),
+        emails: labeledValuesFromNativeRows(entry.emails),
+      },
+    ]
+  })
+}
+
+async function callContactsBridge(
+  op: string,
+  invoke: (bridge: NativeContactsBridge) => Promise<string | null> | string | null,
+): Promise<NativeContactsResponse | null> {
+  const bridge = defaultContactsBridge()
+  if (!bridge) {
+    lastContactsFailure = "bridge_unavailable"
+    return null
+  }
+  const response = parseNativeContactsResponse(await invoke(bridge))
+  if (response.ok) {
+    lastContactsFailure = null
+    return response
+  }
+  lastContactsFailure = response.error === "permission" ? "permission" : "native_error"
+  logger.warn(`[imessage] ${op} failed: ${response.message ?? response.error ?? "unknown error"}`)
+  return null
+}
+
+export async function loadContacts(): Promise<ContactsMap> {
+  const response = await callContactsBridge("loadContacts", (b) => b.loadContacts())
+  return response ? contactsMapFromNativeRows(response.contacts) : new Map()
+}
+
+export async function listAllContacts(): Promise<FullContact[]> {
+  const response = await callContactsBridge("listAllContacts", (b) => b.listAllContacts())
+  return response ? fullContactsFromNativeRows(response.contacts) : []
+}
+
+export async function addContact(input: NewContactInput): Promise<string | null> {
+  const response = await callContactsBridge("addContact", (b) => b.addContact(JSON.stringify(input)))
+  return response?.id ?? null
+}
+
+export async function updateContact(personId: string, patch: ContactPatch): Promise<boolean> {
+  if (!isValidIMessageContactId(personId)) return false
+  if (
+    patch.firstName === undefined &&
+    patch.lastName === undefined &&
+    (patch.addPhones?.length ?? 0) === 0 &&
+    (patch.removePhones?.length ?? 0) === 0 &&
+    (patch.addEmails?.length ?? 0) === 0 &&
+    (patch.removeEmails?.length ?? 0) === 0
+  ) {
+    return true
+  }
+  const response = await callContactsBridge("updateContact", (b) => b.updateContact(personId, JSON.stringify(patch)))
+  return response !== null
+}
+
+export async function deleteContact(personId: string): Promise<boolean> {
+  if (!isValidIMessageContactId(personId)) return false
+  const response = await callContactsBridge("deleteContact", (b) => b.deleteContact(personId))
+  return response !== null
+}

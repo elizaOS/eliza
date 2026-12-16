@@ -16,7 +16,7 @@ module android {
         return value === undefined ? { ok: false, error: "not_found" } : { ok: true, value }
       },
       set: async ({ key, value }) => {
-        if (malformed.reply) return { ok: true, outcome: "Saved" } as unknown as ElizaSecureStoreResult
+        if (malformed.reply) return JSON.parse('{"ok":true,"outcome":"Saved"}')
         const refusal = refused(key)
         if (refusal) return refusal
         slots.set(key, value)

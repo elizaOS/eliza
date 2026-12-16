@@ -7,7 +7,7 @@ import {
   type Event as ObservationEvent,
   type ObservationWindow,
 } from "../gen/computerUse__observation.effect.vibe"
-import { base64ToBytes, bigIntBit, currentPlatform, inflateZlib, parseJsonSafe } from "./platform-native.ts"
+import { base64ToBytes, bigIntBit, currentPlatform, inflateZlib, parseJsonSafe } from "./platform-native.vibe"
 import { listDesktopWindows, listDisplays, listProcesses, type DisplayCapture } from "./platform.vibe"
 import type {
   DisplayDescriptor,
@@ -393,14 +393,22 @@ export class WindowsAccessibilityProvider implements AccessibilityProvider {
   }
 }
 
-let customAccessibilityProvider: AccessibilityProvider | null = null
+const accessibilityProvidersByScope = new WeakMap<object, AccessibilityProvider>()
 
-export function setAccessibilityProvider(provider: AccessibilityProvider | null): void {
-  customAccessibilityProvider = provider
+export function setAccessibilityProvider(provider: AccessibilityProvider | null, scope?: object): void {
+  if (!scope) return
+  if (provider) {
+    accessibilityProvidersByScope.set(scope, provider)
+  } else {
+    accessibilityProvidersByScope.delete(scope)
+  }
 }
 
-export function resolveAccessibilityProvider(): AccessibilityProvider {
-  if (customAccessibilityProvider) return customAccessibilityProvider
+export function resolveAccessibilityProvider(scope?: object): AccessibilityProvider {
+  if (scope) {
+    const custom = accessibilityProvidersByScope.get(scope)
+    if (custom) return custom
+  }
   const platform = currentPlatform()
   if (platform === "darwin") return new DarwinAccessibilityProvider()
   if (platform === "win32") return new WindowsAccessibilityProvider()
@@ -693,13 +701,18 @@ export class SceneBuilder {
   }
 }
 
-let defaultSceneBuilder: SceneBuilder | null = null
+const sceneBuildersByScope = new WeakMap<object, SceneBuilder>()
 
-export function getDefaultSceneBuilder(): SceneBuilder {
-  if (!defaultSceneBuilder) defaultSceneBuilder = new SceneBuilder()
-  return defaultSceneBuilder
+export function getDefaultSceneBuilder(scope?: object): SceneBuilder {
+  if (!scope) return new SceneBuilder()
+  let builder = sceneBuildersByScope.get(scope)
+  if (!builder) {
+    builder = new SceneBuilder()
+    sceneBuildersByScope.set(scope, builder)
+  }
+  return builder
 }
 
-export function _resetDefaultSceneBuilderForTests(): void {
-  defaultSceneBuilder = null
+export function _resetDefaultSceneBuilderForTests(scope?: object): void {
+  if (scope) sceneBuildersByScope.delete(scope)
 }

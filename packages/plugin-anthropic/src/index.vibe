@@ -22,7 +22,7 @@ import {
   type TextStreamResult,
   type ToolCall,
 } from "@elizaos/core"
-import { Cause, Exit, Queue, Schema, Stream } from "effect"
+import { Cause, Exit, ManagedRuntime, Queue, Schema, Stream } from "effect"
 import * as Sse from "effect/encoding/Sse"
 import {
   Machine,
@@ -33,7 +33,10 @@ import {
   machine,
   type AnthropicAuth,
   type AnthropicFinish,
+  type AnthropicInput,
   type AnthropicOutputCap,
+  type AnthropicRun,
+  instances as anthropicSettings,
 } from "../gen/anthropic.effect.vibe"
 import { openCliStreamEffect, runCliWholeEffect } from "./cli.vibe"
 import {
@@ -45,7 +48,9 @@ import {
   getActionPlannerModel,
   getAnthropicEffort,
   getAnthropicModelOutputLimit,
+  anthropicApiKeyFrom,
   getApiKeyOptional,
+  type AnthropicApiKey,
   getAuthMode,
   getBaseURL,
   getCoTBudgetEffect,
@@ -106,32 +111,7 @@ import {
   stripLocalAnthropicCacheOptions,
 } from "./wire.vibe"
 
-module node {
-  import { fetchWithConfidentialInference } from "@elizaos/core"
-
-  /** @throws {unknown} */
-  export function anthropicFetch(
-    url: string,
-    headers: Record<string, string>,
-    body: string | undefined,
-    method: "GET" | "POST",
-    signal: AbortSignal | undefined,
-    timeoutMs: number,
-  ): Promise<Response> {
-    return fetchWithConfidentialInference(
-      url,
-      {
-        method,
-        redirect: "error",
-        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
-        headers,
-        ...(body !== undefined ? { body } : {}),
-      },
-      globalThis.fetch,
-    )
-  }
-}
-import { anthropicFetch } from node
+import { anthropicFetch } from "./request.egress.vibe"
 
 const ANTHROPIC_VERSION = "2023-06-01"
 const OAUTH_BETA_HEADER = "oauth-2025-04-20"
@@ -207,7 +187,6 @@ function tracked<T>(promise: Promise<T>): Promise<T> {
 
 function buildAuthHeaders(
   auth: "AnthropicApi" | "AnthropicOAuth",
-  apiKey: string,
   oauthToken: OAuthToken | undefined,
 ): Record<string, string> {
   if (auth === "AnthropicOAuth" && oauthToken) {
@@ -221,7 +200,6 @@ function buildAuthHeaders(
   return {
     "Content-Type": "application/json",
     "anthropic-version": ANTHROPIC_VERSION,
-    "x-api-key": apiKey,
   }
 }
 
@@ -258,7 +236,7 @@ effect function makePreparedGuard(
 effect function requestAnthropicHttp(options: {
   url: string
   auth: "AnthropicApi" | "AnthropicOAuth"
-  apiKey: string
+  apiKey: AnthropicApiKey | undefined
   method: "GET" | "POST"
   serializedBody?: string
   signal: AbortSignal | undefined
@@ -267,7 +245,8 @@ effect function requestAnthropicHttp(options: {
   const { url } = options
   const oauthToken =
     options.auth === "AnthropicOAuth" ? try getClaudeOAuthTokenAsyncEffect() : undefined
-  const headers = buildAuthHeaders(options.auth, options.apiKey, oauthToken)
+  const headers = buildAuthHeaders(options.auth, oauthToken)
+  const apiKey = options.auth === "AnthropicApi" && oauthToken === undefined ? options.apiKey : undefined
 
   const performRequest = (reqHeaders: Record<string, string>) =>
     tryPromise({
@@ -276,6 +255,7 @@ effect function requestAnthropicHttp(options: {
         return anthropicFetch(
           url,
           reqHeaders,
+          reqHeaders === headers ? apiKey : undefined,
           options.serializedBody,
           options.method,
           options.signal ? AbortSignal.any([signal, options.signal]) : signal,
@@ -298,7 +278,7 @@ effect function requestAnthropicHttp(options: {
   ): void!(AnthropicFailed | ElizaError) {
     if (oauthToken && Exit.isSuccess(candidate) && candidate.value.accessToken !== oauthToken.accessToken) {
       try Effect.ignore(tryPromise(async () => { await response.body?.cancel() }))
-      response = try performRequest(buildAuthHeaders("AnthropicOAuth", options.apiKey, candidate.value))
+      response = try performRequest(buildAuthHeaders("AnthropicOAuth", candidate.value))
     }
   }
 
@@ -326,7 +306,7 @@ effect function requestAnthropicHttp(options: {
 effect function dispatchAnthropicHttp(options: {
   baseUrl: string
   auth: "AnthropicApi" | "AnthropicOAuth"
-  apiKey: string
+  apiKey: AnthropicApiKey | undefined
   serializedBody: string
   guard: PreparedModelRequestGuard
   signal: AbortSignal | undefined
@@ -389,6 +369,56 @@ effect function decodeAnswerJson(response: Response): (typeof answerSchema.Type)
   }
 }
 
+export type AnthropicRunEvent =
+  | { readonly type: "beginAnthropic"; readonly auth: AnthropicAuth; readonly input: AnthropicInput; readonly capacity: number; readonly cap: AnthropicOutputCap }
+  | { readonly type: "finishAnthropic"; readonly reason: AnthropicFinish; readonly nativeShapeValid: boolean; readonly usageAvailable: boolean }
+  | { readonly type: "cancelAnthropic" }
+
+export interface AnthropicRunSession {
+  readonly dispatch: (event: AnthropicRunEvent) => Promise<"accepted" | "refused">
+  readonly observe: () => Promise<AnthropicRun>
+  readonly dispose: () => Promise<void>
+}
+
+effect function stepAnthropicRun(run: Machine.Shape, event: AnthropicRunEvent) {
+  if (event.type === "beginAnthropic") {
+    return try run.send({
+      type: "beginAnthropic",
+      auth: event.auth,
+      input: event.input,
+      capacity: event.capacity,
+      cap: event.cap,
+    })
+  }
+  if (event.type === "finishAnthropic") {
+    return try run.send({
+      type: "finishAnthropic",
+      reason: event.reason,
+      nativeShapeValid: event.nativeShapeValid,
+      usageAvailable: event.usageAvailable,
+    })
+  }
+  return try run.send({ type: "cancelAnthropic" })
+}
+
+effect function cancelAnthropicRun(run: Machine.Shape): void!! {
+  uninterruptible {
+    stepAnthropicRun(run, { type: "cancelAnthropic" }) catch () => undefined
+  }
+}
+
+export function createAnthropicSession(): AnthropicRunSession {
+  const managed = ManagedRuntime.make(machine())
+  return {
+    dispose: () => managed.dispose(),
+    observe: () => managed.runPromise(effect { return try (try Machine).get() }),
+    dispatch: (event) =>
+      managed
+        .runPromiseExit(effect { return try stepAnthropicRun(try Machine, event) })
+        .then((res) => (Exit.isSuccess(res) ? "accepted" : "refused")),
+  }
+}
+
 effect function streamAnthropic(options: {
   runtime: IAgentRuntime
   response: Response
@@ -397,8 +427,9 @@ effect function streamAnthropic(options: {
   modelName: string
   maxTokens: number
   operationName: string
+  signal: AbortSignal | undefined
 }) {
-  const { runtime, response, run, modelType, modelName, maxTokens, operationName } = options
+  const { runtime, response, run, modelType, modelName, maxTokens, operationName, signal } = options
   if (
     response.body === null
     || response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !== "text/event-stream"
@@ -477,7 +508,7 @@ effect function streamAnthropic(options: {
       emitModelUsageEvent(runtime, modelType, normalizedUsage, modelName)
     }
     const reason = stopped ? endReason(terminal) : "EndFailure"
-    const snapshot = try run.send({
+    const snapshot = try stepAnthropicRun(run, {
       type: "finishAnthropic",
       reason,
       nativeShapeValid: false,
@@ -503,7 +534,12 @@ effect function streamAnthropic(options: {
       const failure = squashed instanceof Error
         ? squashed
         : formatModelError(operationName, squashed)
-      return Queue.fail(out, failure)
+      return effect {
+        if (Cause.hasInterrupts(exitOutcome.cause) || signal?.aborted) {
+          try cancelAnthropicRun(run)
+        }
+        return try Queue.fail(out, failure)
+      }
     }),
   } as const
 }
@@ -765,7 +801,7 @@ type ModelAccess = {
   readonly baseUrl: string
   readonly modelName: string
   readonly auth: "AnthropicApi" | "AnthropicOAuth" | "AnthropicCli"
-  readonly apiKey: string
+  readonly apiKey: AnthropicApiKey | undefined
   readonly signal: AbortSignal | undefined
 }
 
@@ -856,6 +892,66 @@ effect function resolveRequestBudget(
   return { capacity, cap, maxTokens }
 }
 
+effect function runAnthropicCliTransport(options: {
+  runtime: IAgentRuntime
+  params: GenerateTextParams
+  systemPrompt: string | undefined
+  transport: "CliWhole" | "CliStream"
+  run: Machine.Shape
+  modelName: string
+  modelType: ModelTypeName
+  maxTokens: number
+  operationName: string
+  noteUsageDispatch: (() => void) | undefined
+}) {
+  const { runtime, params, systemPrompt, transport, run, modelName, modelType, maxTokens, operationName, noteUsageDispatch } = options
+  const cliPrompt = toWellFormedUnicode(params.prompt ?? "")
+  const cliSystem = systemPrompt !== undefined ? toWellFormedUnicode(systemPrompt) : undefined
+  noteUsageDispatch?.()
+  if (transport === "CliStream") {
+    const response = try Effect.onInterrupt(
+      openCliStreamEffect({
+        prompt: cliPrompt,
+        modelName,
+        modelType,
+        maxTokens,
+        systemPrompt: cliSystem,
+        signal: params.signal,
+      }),
+      () => cancelAnthropicRun(run),
+    )
+    return try streamAnthropic({
+      runtime,
+      response,
+      run,
+      modelType,
+      modelName,
+      maxTokens,
+      operationName,
+      signal: params.signal,
+    })
+  }
+  const cliReply = try Effect.onInterrupt(
+    runCliWholeEffect({
+      runtime,
+      prompt: cliPrompt,
+      modelName,
+      modelType,
+      maxTokens,
+      systemPrompt: cliSystem,
+      signal: params.signal,
+    }),
+    () => cancelAnthropicRun(run),
+  )
+  try stepAnthropicRun(run, {
+    type: "finishAnthropic",
+    reason: endReason(cliReply.stopReason ?? "end_turn"),
+    nativeShapeValid: false,
+    usageAvailable: cliReply.usage !== undefined,
+  })
+  return cliReply.text
+}
+
 effect function inference(
   runtime: IAgentRuntime,
   params: GenerateTextParams,
@@ -881,13 +977,13 @@ effect function inference(
   }
 
   const authMode = getAuthMode(runtime)
-  const apiKey = getApiKeyOptional(runtime) ?? ""
+  const apiKey = getApiKeyOptional(runtime)
   const auth: AnthropicAuth =
     authMode === "cli"
       ? "AnthropicCli"
       : authMode === "oauth"
         ? "AnthropicOAuth"
-        : apiKey === ""
+        : apiKey === undefined
           ? "NoAnthropicAuth"
           : "AnthropicApi"
 
@@ -957,47 +1053,25 @@ effect function inference(
 
   provide machine() {
     const run = try Machine
-    try run.send({ type: "beginAnthropic", auth, input, capacity, cap })
+    try stepAnthropicRun(run, { type: "beginAnthropic", auth, input, capacity, cap })
+    if (params.signal?.aborted) {
+      try cancelAnthropicRun(run)
+      throw formatModelError(operationName, new AnthropicFailed({ reason: "Anthropic request was aborted." }))
+    }
 
     if (transport === "CliWhole" || transport === "CliStream") {
-      const cliPrompt = toWellFormedUnicode(params.prompt ?? "")
-      const cliSystem = systemPrompt !== undefined ? toWellFormedUnicode(systemPrompt) : undefined
-      noteUsageDispatch?.()
-      if (transport === "CliStream") {
-        const response = try openCliStreamEffect({
-          prompt: cliPrompt,
-          modelName,
-          modelType,
-          maxTokens,
-          systemPrompt: cliSystem,
-          signal: params.signal,
-        })
-        return try streamAnthropic({
-          runtime,
-          response,
-          run,
-          modelType,
-          modelName,
-          maxTokens,
-          operationName,
-        })
-      }
-      const cliReply = try runCliWholeEffect({
+      return try runAnthropicCliTransport({
         runtime,
-        prompt: cliPrompt,
+        params,
+        systemPrompt,
+        transport,
+        run,
         modelName,
         modelType,
         maxTokens,
-        systemPrompt: cliSystem,
-        signal: params.signal,
+        operationName,
+        noteUsageDispatch,
       })
-      try run.send({
-        type: "finishAnthropic",
-        reason: endReason(cliReply.stopReason ?? "end_turn"),
-        nativeShapeValid: false,
-        usageAvailable: cliReply.usage !== undefined,
-      })
-      return cliReply.text
     }
 
     const serializedBody = try buildSerializedWireBody({
@@ -1024,15 +1098,19 @@ effect function inference(
     logger.log(`[Anthropic] Using ${String(modelType)} model: ${modelName}`)
 
     if (transport === "SdkStream") {
-      const response = dispatchAnthropicHttp({
-        baseUrl,
-        auth: httpAuth,
-        apiKey,
-        serializedBody,
-        guard,
-        signal: params.signal,
-        noteUsageDispatch,
-      }) catch effect (cause) => {
+      const response = Effect.onInterrupt(
+        dispatchAnthropicHttp({
+          baseUrl,
+          auth: httpAuth,
+          apiKey,
+          serializedBody,
+          guard,
+          signal: params.signal,
+          noteUsageDispatch,
+        }),
+        () => cancelAnthropicRun(run),
+      ) catch effect (cause) => {
+        if (params.signal?.aborted) try cancelAnthropicRun(run)
         throw formatModelError(operationName, cause)
       }
       return try streamAnthropic({
@@ -1043,6 +1121,7 @@ effect function inference(
         modelName,
         maxTokens,
         operationName,
+        signal: params.signal,
       })
     }
 
@@ -1052,7 +1131,11 @@ effect function inference(
       })
       return try decodeAnswerJson(response)
     }
-    const reply = (usageRequested ? send() : executeWithRetry(operationName, send, undefined, params.signal)) catch effect (cause) => {
+    const reply = Effect.onInterrupt(
+      usageRequested ? send() : executeWithRetry(operationName, send, undefined, params.signal),
+      () => cancelAnthropicRun(run),
+    ) catch effect (cause) => {
+      if (params.signal?.aborted) try cancelAnthropicRun(run)
       throw formatModelError(operationName, cause)
     }
 
@@ -1077,7 +1160,7 @@ effect function inference(
         return typeof parsed === "object" && parsed !== null
       }) catch () => false)
 
-    const snapshot = try run.send({
+    const snapshot = try stepAnthropicRun(run, {
       type: "finishAnthropic",
       reason: endReason(reply.stop_reason),
       nativeShapeValid: validShape,
@@ -1127,15 +1210,24 @@ effect function inference(
   }
 }
 
+type AnthropicTextHandler = {
+  (runtime: IAgentRuntime, params: GenerateTextParams & { readonly stream: true }): Promise<TextStreamResult>
+  (runtime: IAgentRuntime, params: GenerateTextParams & { readonly [MODEL_USAGE_RESULT]: true }): Promise<GenerateTextResult>
+  (runtime: IAgentRuntime, params: GenerateTextParams & { readonly tools: NonNullable<GenerateTextParams["tools"]> }): Promise<GenerateTextResult>
+  (runtime: IAgentRuntime, params: GenerateTextParams & { readonly messages: NonNullable<GenerateTextParams["messages"]> }): Promise<GenerateTextResult>
+  (runtime: IAgentRuntime, params: GenerateTextParams & { readonly responseSchema: NonNullable<GenerateTextParams["responseSchema"]> }): Promise<GenerateTextResult>
+  (runtime: IAgentRuntime, params: GenerateTextParams): Promise<string | TextStreamResult>
+}
+
 function makeTextHandler(
   resolveDefaultModel: (runtime: IAgentRuntime) => string,
   modelSize: ModelSize,
   modelType: ModelTypeName,
-) {
-  return async (
+): AnthropicTextHandler {
+  const handle = async (
     runtime: IAgentRuntime,
     params: GenerateTextParams,
-  ): Promise<string | TextStreamResult> => {
+  ): Promise<string | GenerateTextResult | TextStreamResult> => {
     const modelName = resolveRequestedModelName(params, resolveDefaultModel(runtime) as never)
     const answer = await runDetached(
       inference(runtime, params, modelName, modelSize, modelType),
@@ -1143,7 +1235,7 @@ function makeTextHandler(
     )
     if (typeof answer === "string") return answer
     if (answer.kind === "native") {
-      return answer.result as unknown as string & TextStreamResult
+      return answer.result
     }
     if (answer.kind === "full") {
       const { text, usage, finishReason, toolCalls, shouldReturnNative, modelName: resolvedModel } = answer
@@ -1167,6 +1259,7 @@ function makeTextHandler(
       providerMetadata: { modelName },
     }
   }
+  return handle as AnthropicTextHandler
 }
 
 export const handleTextNano = makeTextHandler(getNanoModel, "small", ModelType.TEXT_NANO)
@@ -1210,8 +1303,8 @@ export async function handleImageDescription(
       const modelName = getImageModel(runtime)
       const operationName = `${ModelType.IMAGE_DESCRIPTION} request using ${modelName}`
       const authMode = getAuthMode(runtime)
-      const apiKey = getApiKeyOptional(runtime) ?? ""
-      if (authMode !== "oauth" && apiKey === "") {
+      const apiKey = getApiKeyOptional(runtime)
+      if (authMode !== "oauth" && apiKey === undefined) {
         throw formatModelError(
           operationName,
           new AnthropicFailed({
@@ -1332,12 +1425,12 @@ export interface AnthropicVisionConfig {
 
 export class AnthropicVisionProvider {
   readonly name = "anthropic"
-  readonly #apiKey: string
+  readonly #apiKey: AnthropicApiKey | undefined
   readonly #model: string
   readonly #baseUrl: string
 
   constructor(config: AnthropicVisionConfig) {
-    this.#apiKey = config.apiKey.trim()
+    this.#apiKey = anthropicApiKeyFrom(config.apiKey)
     this.#model = config.model?.trim() || "claude-opus-4-7"
     this.#baseUrl = (config.baseUrl?.trim() || DEFAULT_BASE_URL).replace(/\/+$/, "")
   }
@@ -1353,7 +1446,7 @@ export class AnthropicVisionProvider {
   }
 
   async analyze(options: VisionAnalysisOptions): Promise<MediaProviderResult<VisionAnalysisResult>> {
-    if (!this.#apiKey) {
+    if (this.#apiKey === undefined) {
       return { success: false, error: `${this.name} API key is required` }
     }
     const imageSource = options.imageBase64
@@ -1399,9 +1492,9 @@ export class AnthropicVisionProvider {
         `${this.#baseUrl}/messages`,
         {
           "Content-Type": "application/json",
-          "x-api-key": this.#apiKey,
           "anthropic-version": ANTHROPIC_VERSION,
         },
+        this.#apiKey,
         JSON.stringify({
           model: this.#model,
           max_tokens: options.maxTokens ?? modelMaxOutputTokens,
@@ -1557,8 +1650,8 @@ export const plugin: Plugin = {
     envKeys: ["ANTHROPIC_API_KEY", "CLAUDE_API_KEY"],
     shouldEnable: (runtimeEnv) => shouldEnable({ env: runtimeEnv }),
   },
+  settings: anthropicSettings.Setting,
   config: {
-    ANTHROPIC_API_KEY: env.ANTHROPIC_API_KEY ?? null,
     ANTHROPIC_NANO_MODEL: env.ANTHROPIC_NANO_MODEL ?? null,
     ANTHROPIC_MEDIUM_MODEL: env.ANTHROPIC_MEDIUM_MODEL ?? null,
     ANTHROPIC_SMALL_MODEL: env.ANTHROPIC_SMALL_MODEL ?? null,
@@ -1648,7 +1741,7 @@ export {
   type ModelName,
   type ModelSize,
   type PluginConfig,
-  type ValidatedApiKey,
+  type AnthropicApiKey,
 } from "./config.vibe"
 export {
   ANTHROPIC_PROVIDER_OPTIONS_UNBOUNDED,

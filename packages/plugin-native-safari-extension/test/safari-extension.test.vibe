@@ -1,14 +1,21 @@
 // spec/nativeSafariExtension/index.md, "Story: Capture allowed Safari pages while never reading blocked domains"; spec/nativeSafariExtension/index.md, "Story: Propose Safari actions that execute only after owner approval"
 import { assert, it } from "@effect/vitest"
-import type { IAgentRuntime, Memory, State } from "@elizaos/core"
+import { AgentRuntime, type IAgentRuntime, type Memory, type State } from "@elizaos/core"
 import {
   SafariActionRefused,
   analyzeActiveSafariTab,
+  approveManagedSafariAction,
   canCaptureSafariDomain,
   canExecuteApprovedSafariAction,
   createSafariExtensionPlugin,
-  proposeSafariAction,
+  currentSafariActionState,
+  dismissManagedSafariAction,
+  executeManagedSafariAction,
+  proposeManagedSafariAction,
+  resetManagedSafariSlot,
+  safariExtensionMachine,
   searchSafariMemory,
+  updateSafariPolicy,
   type SafariActionPayload,
   type SafariExtensionPlugin,
   type SafariExtensionStatus,
@@ -19,13 +26,14 @@ module node {
   import { createHash, webcrypto } from "node:crypto"
   import { readFileSync } from "node:fs"
   import { runInNewContext } from "node:vm"
+  import { PropertySymbol, Window } from "happy-dom"
 
   const url = "https://page.test/document"
   const domain = "page.test"
   const status = (allowed: boolean, forDomain = domain) => ({ ok: true, overlayPillEnabled: false, pageCapture: { domain: forDomain, purpose: "passive", allowed } })
 
   type ManualControl = "bsBtn" | "saveBtn" | "popup"
-  type PopupScripts = { readonly background: string; readonly popup: string }
+  type PopupScripts = { readonly background: string; readonly popup: string; readonly html: string; readonly control: "bsBtn" | "saveBtn" | "askBtn" }
 
   async function runCapture(
     source: string,
@@ -42,14 +50,19 @@ module node {
     let bodyReads = 0
     let selectionReads = 0
     let onHide: (() => void) | undefined
-    type Message = { readonly type: string; readonly url?: string }
+    type Message = { readonly type: string; readonly url?: string; readonly question?: string }
+    const forwarded: string[] = []
     type Listener = (message: Message, sender: object, reply: (value: unknown) => void) => true | undefined
     const dispatch = (listener: Listener | undefined, message: Message) => {
       const response = Promise.withResolvers<unknown>()
       if (listener?.(message, {}, response.resolve) !== true) response.resolve(undefined)
       return response.promise
     }
-    const handlers = new Map<string, () => unknown>()
+    const page = new Window({ settings: { disableJavaScriptFileLoading: true } })
+    const { document } = page
+    const captureReply = (type: string) => type === "capture_page"
+      ? { ok: true, kind: "Safari", summary: "Synthetic page" }
+      : { ok: true, answer: type === "ask_page" ? "Synthetic answer" : "No fees found" }
     let contentListener: Listener | undefined
     let titleReads = 0
     let checkingManual = false
@@ -63,7 +76,10 @@ module node {
           if (reply instanceof Error) throw reply
           return reply
         }
-        if ((message.type === "capture_page" || message.type === "bs_check_page") && message.url !== undefined) messages.push(message.url)
+        if ((message.type === "capture_page" || message.type === "bs_check_page") && message.url !== undefined) {
+          messages.push(message.url)
+          return captureReply(message.type)
+        }
         if (message.type === "claim_action") finished.resolve()
         return { ok: true, actions: [] }
       } } },
@@ -80,21 +96,30 @@ module node {
         addEventListener() {},
         title: "Synthetic page",
         get body() { bodyReads++; return { innerText: "Synthetic page body" } },
-        createElement: () => ({ style: {}, attachShadow: () => ({
-          getElementById: (id: string) => ({ addEventListener(_event: string, handler: () => unknown) { handlers.set(id, handler) } }),
-        }) }),
-        documentElement: { appendChild() {} },
+        createElement: document.createElement.bind(document),
+        documentElement: document.documentElement,
       },
     })
     await finished.promise
     checkingManual = true
     let context: unknown
+    let output: string | undefined
     if (manual === "popup" && popupScripts !== undefined) {
       let listener: Listener | undefined
       let queries = 0
       runInNewContext(popupScripts.background, {
         browser: {
-          runtime: { onMessage: { addListener(value: Listener) { listener = value } } },
+          runtime: {
+            onMessage: { addListener(value: Listener) { listener = value } },
+            async sendNativeMessage(_id: string, message: Message) {
+              if (message.type !== "get_status") {
+                messages.push(message.url ?? "")
+                forwarded.push(message.type, message.url ?? "", message.question ?? "")
+                return captureReply(message.type)
+              }
+              return { ok: true }
+            },
+          },
           tabs: {
             async query() {
               const id = ++queries > 1 && afterCheck === "tab" ? 2 : 1
@@ -107,23 +132,44 @@ module node {
           },
         },
       })
-      handlers.clear()
+      document.write(popupScripts.html)
+      if (!document.querySelector('script[type="module"][src="popup.js"]')) throw new Error("Missing Safari popup script")
       runInNewContext(popupScripts.popup, {
         browser: { runtime: { async sendMessage(message: Message) {
-          if (message.type === "get_active_tab_context") {
-            context = await dispatch(listener, message)
-            return context
-          }
-          if (message.type === "bs_check_page") messages.push(message.url ?? "")
-          return { ok: true }
+          const response = await dispatch(listener, message)
+          if (message.type === "get_active_tab_context") context = response
+          return response
         } } },
-        document: { getElementById: (id: string) => ({ addEventListener(_event: string, handler: () => unknown) { handlers.set(id, handler) } }) },
+        document,
       })
-      await handlers.get("bsBtn")?.()
-    } else if (manual) {
-      await handlers.get(manual)?.()
+      const question = document.querySelector("input")
+      if (!question) throw new Error("Missing Safari question field")
+      if (popupScripts.control === "askBtn") question.value = "What is on this page?"
     }
-    return { bodyReads, selectionReads, messages, requested, context, titleReads }
+    try {
+      if (manual) {
+        const root = manual === "popup" ? document : document.getElementById("eliza-safari-copilot-root")?.[PropertySymbol.shadowRoot]
+        if (!root) throw new Error("Missing Safari overlay")
+        if (root instanceof page.ShadowRoot) {
+          const toggle = root.querySelector("button#toggle")
+          const panel = root.getElementById("panel")
+          if (!(toggle instanceof page.HTMLButtonElement) || !panel || root.mode !== "closed") throw new Error("Missing closed Safari panel")
+          deepStrictEqual([toggle.textContent, page.getComputedStyle(panel).display], ["Eliza", "none"])
+          toggle.click()
+          if (page.getComputedStyle(panel).display === "none") throw new Error("Safari panel did not open")
+        }
+        const control = manual === "popup" ? popupScripts?.control : manual
+        const name = control === "bsBtn" ? "BS & Fee Check" : control === "askBtn" ? "Ask" : manual === "popup" ? "Save to Memory" : "Save Page"
+        const button = root.querySelector(`button#${control}[data-story='spec/nativeSafariExtension/index.md, "Story: Capture allowed Safari pages while never reading blocked domains"'][data-quint="mayCaptureSafariPage"]`)
+        if (!(button instanceof page.HTMLButtonElement) || (button.getAttribute("aria-label") ?? button.textContent) !== name) throw new Error(`Missing Safari capture control: ${name}`)
+        button.click()
+        await page.happyDOM.waitUntilComplete()
+        output = root.getElementById(manual === "popup" ? "output" : "out")?.textContent
+      }
+      return { bodyReads, selectionReads, messages, requested, context, titleReads, forwarded, output }
+    } finally {
+      await page.happyDOM.close()
+    }
   }
 
   export async function passiveReads(testUrl: string) {
@@ -144,9 +190,11 @@ module node {
 
   export async function explicitReads(testUrl: string) {
     const source = readFileSync(new URL("../extension/content.js", testUrl), "utf8")
-    const popupScripts = {
+    const popupScripts: PopupScripts = {
       background: readFileSync(new URL("../extension/background.js", testUrl), "utf8"),
       popup: readFileSync(new URL("../extension/popup.js", testUrl), "utf8"),
+      html: readFileSync(new URL("../extension/popup.html", testUrl), "utf8"),
+      control: "bsBtn",
     }
     const permission = (allowed: boolean) => ({ ok: true, pageCapture: { domain, purpose: "manual", allowed } })
     const observations = await Promise.all([
@@ -156,14 +204,18 @@ module node {
       runCapture(source, permission(true), "location", "saveBtn"),
       runCapture(source, permission(false), undefined, "popup", popupScripts),
       runCapture(source, permission(true), undefined, "popup", popupScripts, true),
+      runCapture(source, permission(false), undefined, "popup", { ...popupScripts, control: "saveBtn" }),
+      runCapture(source, permission(false), undefined, "popup", { ...popupScripts, control: "askBtn" }),
       runCapture(source, permission(true), undefined, "bsBtn"),
       runCapture(source, permission(true), undefined, "saveBtn"),
       runCapture(source, permission(true), "tab", "popup", popupScripts),
       runCapture(source, permission(true), undefined, "popup", popupScripts),
+      runCapture(source, permission(true), undefined, "popup", { ...popupScripts, control: "saveBtn" }),
+      runCapture(source, permission(true), undefined, "popup", { ...popupScripts, control: "askBtn" }),
     ])
-    return observations.map(({ bodyReads, selectionReads, messages, context, titleReads }) => [
+    return observations.map(({ bodyReads, selectionReads, messages, context, titleReads, forwarded, output }) => [
       bodyReads, selectionReads, messages.length, titleReads,
-      typeof context === "object" && context !== null && "snapshot" in context,
+      typeof context === "object" && context !== null && "snapshot" in context, forwarded, output,
     ])
   }
 
@@ -305,9 +357,12 @@ import { actionDispatches, explicitReads, passiveReads } from node
 
 const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
 
-const runtime = {} as IAgentRuntime
-const message = {} as Memory
-const state = {} as State
+effect function makeSafariAgentTurn() {
+  const runtime: IAgentRuntime = try Effect.try(() => new AgentRuntime({ logLevel: "fatal", character: { name: "SafariOwner", bio: [] } }))
+  const state: State = { text: "", data: {}, values: {} }
+  const message: Memory = { roomId: "33333333-3333-4333-8333-333333333333", entityId: "44444444-4444-4444-8444-444444444444", content: { text: "" } }
+  return { runtime, message, state }
+}
 
 function createFakeSafariPort(overrides: Partial<SafariExtensionStatus> = {}) {
   const queued: SafariActionPayload[] = []
@@ -372,11 +427,13 @@ function createFakeSafariPort(overrides: Partial<SafariExtensionStatus> = {}) {
 
 it.effect('Privacy-blocked domains are never captured or allowed even when also allowlisted (spec/nativeSafariExtension/index.md, "Blocked domains are never permitted or captured")', effect () => {
   try equal(try tryPromise(() => explicitReads(import.meta.url)), [
-    ...Array.from({ length: 6 }, () => [0, 0, 0, 0, false]),
-    [1, 1, 1, 0, false],
-    [1, 1, 1, 0, false],
-    [1, 1, 0, 0, false],
-    [1, 1, 1, 0, true],
+    ...Array.from({ length: 8 }, () => [0, 0, 0, 0, false, [], "This page is unavailable to Eliza."]),
+    [1, 1, 1, 0, false, [], "No fees found"],
+    [1, 1, 1, 0, false, [], "Saved (Safari): Synthetic page"],
+    [1, 1, 0, 0, false, [], "This page is unavailable to Eliza."],
+    [1, 1, 1, 0, true, ["bs_check_page", "https://page.test/document", ""], "No fees found"],
+    [1, 1, 1, 0, true, ["capture_page", "https://page.test/document", ""], "Saved (Safari)\nSynthetic page"],
+    [1, 1, 1, 0, true, ["ask_page", "https://page.test/document", "What is on this page?"], "Synthetic answer"],
   ])
   const requested = JSON.stringify({ type: "get_status", pageCapture: { domain: "page.test", purpose: "passive" } })
   const withheld = [0, 0, [], requested]
@@ -394,6 +451,10 @@ it.effect('Privacy-blocked domains are never captured or allowed even when also 
     googleAccountsManual: canCaptureSafariDomain("accounts.google.com", policy, false),
     unlistedPassive: canCaptureSafariDomain("example.com", policy, true),
     unlistedManual: canCaptureSafariDomain("example.com", policy, false),
+    chaseTrailingDotManual: canCaptureSafariDomain("https://chase.com./login", policy, false),
+    chasePortManual: canCaptureSafariDomain("https://secure.chase.com:443/login", policy, false),
+    chaseUserinfoManual: canCaptureSafariDomain("https://amazon.com@chase.com/", policy, false),
+    amazonTrailingDotPassive: canCaptureSafariDomain("https://www.amazon.com./dp/1", policy, true),
     chaseActionApproved: canExecuteApprovedSafariAction({ targetDomain: "secure.chase.com", approvedByOwner: true }, policy),
     amazonActionUnapproved: canExecuteApprovedSafariAction({ targetDomain: "amazon.com", approvedByOwner: false }, policy),
     amazonActionApproved: canExecuteApprovedSafariAction({ targetDomain: "smile.amazon.com", approvedByOwner: true }, policy),
@@ -406,6 +467,10 @@ it.effect('Privacy-blocked domains are never captured or allowed even when also 
     googleAccountsManual: false,
     unlistedPassive: false,
     unlistedManual: true,
+    chaseTrailingDotManual: false,
+    chasePortManual: false,
+    chaseUserinfoManual: false,
+    amazonTrailingDotPassive: true,
     chaseActionApproved: false,
     amazonActionUnapproved: false,
     amazonActionApproved: true,
@@ -427,49 +492,52 @@ it.effect('Proposed Safari actions refuse blocked or unlisted domains and always
     { effects: 0, receipts: ["refused"], claims: 2, issuedBeforeResume: 1 },
   ])
 
-  const blockedOutcome = proposeSafariAction({
-    kind: "click",
-    targetDomain: "https://secure.chase.com/transfer",
-    selector: "#submit",
-    reason: "Blocked banking test",
-    approvedByOwner: true,
-  }, port) catch (error) => error instanceof SafariActionRefused ? error.domain : "unexpected"
+  provide safariExtensionMachine() {
+    const blockedOutcome = proposeManagedSafariAction({
+      kind: "click",
+      targetDomain: "https://secure.chase.com/transfer",
+      selector: "#submit",
+      reason: "Blocked banking test",
+      approvedByOwner: true,
+    }, port) catch (error) => error instanceof SafariActionRefused ? error.domain : "unexpected"
 
-  const unlistedOutcome = proposeSafariAction({
-    kind: "navigate",
-    targetDomain: "unknown-site.example",
-    url: "https://unknown-site.example",
-    reason: "Unlisted domain test",
-  }, port) catch (error) => error instanceof SafariActionRefused ? error.domain : "unexpected"
+    const unlistedOutcome = proposeManagedSafariAction({
+      kind: "navigate",
+      targetDomain: "unknown-site.example",
+      url: "https://unknown-site.example",
+      reason: "Unlisted domain test",
+    }, port) catch (error) => error instanceof SafariActionRefused ? error.domain : "unexpected"
 
-  const allowed = try proposeSafariAction({
-    id: "act-amazon-1",
-    kind: "click",
-    targetDomain: "https://www.Amazon.com/dp/B0SONYWH1000",
-    selector: "#compare",
-    reason: "Open price history comparison panel",
-    approvedByOwner: true,
-  }, port)
+    const allowed = try proposeManagedSafariAction({
+      id: "act-amazon-1",
+      kind: "click",
+      targetDomain: "https://www.Amazon.com/dp/B0SONYWH1000",
+      selector: "#compare",
+      reason: "Open price history comparison panel",
+      approvedByOwner: true,
+    }, port)
 
-  try equal({
-    blockedOutcome,
-    unlistedOutcome,
-    allowed,
-    queuedCount: queued.length,
-    queuedDomain: queued[0]?.targetDomain,
-    queuedApproved: queued[0]?.approvedByOwner,
-  }, {
-    blockedOutcome: "secure.chase.com",
-    unlistedOutcome: "unknown-site.example",
-    allowed: { ok: true, id: "act-amazon-1", targetDomain: "amazon.com", approvedByOwner: false },
-    queuedCount: 1,
-    queuedDomain: "amazon.com",
-    queuedApproved: false,
-  })
+    try equal({
+      blockedOutcome,
+      unlistedOutcome,
+      allowed,
+      queuedCount: queued.length,
+      queuedDomain: queued[0]?.targetDomain,
+      queuedApproved: queued[0]?.approvedByOwner,
+    }, {
+      blockedOutcome: "secure.chase.com",
+      unlistedOutcome: "unknown-site.example",
+      allowed: { ok: true, id: "act-amazon-1", targetDomain: "amazon.com", approvedByOwner: false },
+      queuedCount: 1,
+      queuedDomain: "amazon.com",
+      queuedApproved: false,
+    })
+  }
 })
 
 it.effect('Eliza agent plugin exposes Safari memory search, active-tab analysis, action proposals, and context provider (spec/nativeSafariExtension/index.md, "Story: Propose Safari actions that execute only after owner approval")', effect () => {
   const { port, queued } = createFakeSafariPort()
+  const { runtime, message, state } = try makeSafariAgentTurn()
   const plugin = createSafariExtensionPlugin(port)
   const search = plugin.actions?.find((action) => action.name === "SAFARI_MEMORY_SEARCH")
   const analyze = plugin.actions?.find((action) => action.name === "SAFARI_ANALYZE_ACTIVE_TAB")
@@ -484,6 +552,9 @@ it.effect('Eliza agent plugin exposes Safari memory search, active-tab analysis,
   const allowedRes = try tryPromise(() => propose!.handler(runtime, message, state, {
     parameters: { kind: "scroll", targetDomain: "airbnb.com", value: "420", reason: "Scroll to cancellation policy" },
   }))
+  const concurrentPendingRes = try tryPromise(() => propose!.handler(runtime, message, state, {
+    parameters: { kind: "click", targetDomain: "amazon.com", selector: "#buy", reason: "Second overlapping proposal" },
+  }))
   const context = try tryPromise(() => provider!.get(runtime, message, state))
   const directSearch = try searchSafariMemory("sony", 5, port)
   const directAnalyze = try analyzeActiveSafariTab("Are there hidden fees?", port)
@@ -497,6 +568,8 @@ it.effect('Eliza agent plugin exposes Safari memory search, active-tab analysis,
     blockedCode: blockedRes?.data?.code,
     allowedSuccess: allowedRes?.success,
     allowedPending: allowedRes?.data?.awaitingOwnerApproval,
+    concurrentPendingSuccess: concurrentPendingRes?.success,
+    concurrentPendingCode: concurrentPendingRes?.data?.code,
     queuedApproved: queued[0]?.approvedByOwner,
     providerAvailable: context.values?.safariMemoryAvailable,
     providerMentionsTab: context.text?.includes("Kyoto Machiya Townhouse"),
@@ -511,10 +584,69 @@ it.effect('Eliza agent plugin exposes Safari memory search, active-tab analysis,
     blockedCode: "SAFARI_ACTION_REFUSED",
     allowedSuccess: true,
     allowedPending: true,
+    concurrentPendingSuccess: false,
+    concurrentPendingCode: "SAFARI_ACTION_REFUSED",
     queuedApproved: false,
     providerAvailable: true,
     providerMentionsTab: true,
     directSearchCount: 1,
     directAnalyzeOk: true,
   })
+})
+
+it.effect('Managed Safari action machine enforces propose, approve, execute, dismiss, reset lifecycle and updates normalized policy (spec/nativeSafariExtension/index.md, "A Safari action starts pending on an allowed domain and executes only after owner approval"; spec/nativeSafariExtension/index.md, "Blocked domains are never permitted or captured")', effect () => {
+  const { port } = createFakeSafariPort()
+  provide safariExtensionMachine() {
+    const policyRes = try updateSafariPolicy({
+      passiveCaptureEnabled: false,
+      allowedDomains: ["https://www.Amazon.com/dp/1", ""],
+      blockedDomains: ["https://chase.com/login"],
+    }, port)
+    const proposed = try proposeManagedSafariAction({
+      id: "act-life-1",
+      kind: "click",
+      targetDomain: "amazon.com",
+      reason: "Click compare button",
+    }, port)
+    const prematureExec = executeManagedSafariAction("act-life-1") catch (error) => error instanceof SafariActionRefused ? "unapproved" : "other"
+    const approved = try approveManagedSafariAction("act-life-1")
+    const executed = try executeManagedSafariAction("act-life-1")
+    const afterReset1 = try resetManagedSafariSlot()
+
+    try proposeManagedSafariAction({
+      id: "act-life-2",
+      kind: "scroll",
+      targetDomain: "airbnb.com",
+      reason: "Scroll down",
+    }, port)
+    const dismissed = try dismissManagedSafariAction("act-life-2")
+    const afterReset2 = try resetManagedSafariSlot()
+    const finalState = try currentSafariActionState()
+
+    try equal({
+      policyOk: policyRes.ok,
+      proposedId: proposed.id,
+      prematureExec,
+      approvedPhase: approved.phase,
+      approvedFlag: approved.approvedByOwner,
+      executedPhase: executed.phase,
+      executedCount: executed.executedCount,
+      reset1Phase: afterReset1.phase,
+      dismissedPhase: dismissed.phase,
+      reset2Phase: afterReset2.phase,
+      finalExecutedCount: finalState.executedCount,
+    }, {
+      policyOk: true,
+      proposedId: "act-life-1",
+      prematureExec: "unapproved",
+      approvedPhase: "ActionApproved",
+      approvedFlag: true,
+      executedPhase: "ActionCompleted",
+      executedCount: 1,
+      reset1Phase: "ActionEmpty",
+      dismissedPhase: "ActionDismissed",
+      reset2Phase: "ActionEmpty",
+      finalExecutedCount: 1,
+    })
+  }
 })

@@ -27,33 +27,50 @@ module node {
 }
 import { homedir, isAbsolute, join, resolve } from node
 
-export function resolveUserPath(input: string): string {
+const WINDOWS_RESERVED_NAMESPACE = /^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9]|lpt[0-9])$/iu
+
+function isSafeNamespace(value: string): boolean {
+  const stem = (value.split(".")[0] ?? "").replace(/ +$/, "")
+  return (
+    value.length > 0
+    && !/[. ]$/.test(value)
+    && !/[<>:"/\\|?*\p{Cc}]/u.test(value)
+    && !WINDOWS_RESERVED_NAMESPACE.test(stem)
+  )
+}
+
+export function resolveUserPath(input: string, getHome: () => string = homedir): string {
   const trimmed = input.trim()
   if (!trimmed) return trimmed
   if (trimmed.startsWith("~")) {
-    return resolve(trimmed.replace(/^~(?=$|[\\/])/, homedir()))
+    return resolve(trimmed.replace(/^~(?=$|[\\/])/, () => getHome()))
   }
   return resolve(trimmed)
 }
 
 export function getElizaNamespace(env: NodeJS.ProcessEnv = processEnv()): string {
-  return readEnv("ELIZA_NAMESPACE", { env }) ?? "eliza"
+  const raw = readEnv("ELIZA_NAMESPACE", { env })
+  return raw && isSafeNamespace(raw) ? raw : "eliza"
 }
 
 export function resolveStateDir(env: NodeJS.ProcessEnv = processEnv(), getHome: () => string = homedir): string {
   const explicit = readEnv("ELIZA_STATE_DIR", { env })
-  if (explicit) return resolveUserPath(explicit)
+  if (explicit) return resolveUserPath(explicit, getHome)
   const namespace = getElizaNamespace(env)
   const xdgStateHome = readEnv("XDG_STATE_HOME", { env })
   if (xdgStateHome) {
     const base = xdgStateHome.trim()
+    if (base === "~" || base.startsWith("~/") || base.startsWith("~\\")) {
+      return join(resolveUserPath(base, getHome), namespace)
+    }
     return isAbsolute(base) ? join(base, namespace) : join(getHome(), base, namespace)
   }
   return join(getHome(), ".local", "state", namespace)
 }
 
 export function getOptimizationRootDir(settingValue?: string | null): string {
-  return settingValue || join(resolveStateDir(), "optimization")
+  const trimmed = typeof settingValue === "string" ? settingValue.trim() : ""
+  return trimmed ? resolveUserPath(trimmed) : join(resolveStateDir(), "optimization")
 }
 
 export function resolveOAuthDir(env: NodeJS.ProcessEnv = processEnv(), stateDirPath: string = resolveStateDir(env)): string {

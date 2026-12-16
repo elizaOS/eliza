@@ -42,6 +42,12 @@ public final class PasswordUnlock {
       finished = true;
       activity.getApplication().unregisterActivityLifecycleCallbacks(this);
       try {
+        if (accepted && !PasswordVaultAccess.admitted(activity)) {
+          access.lock(ticket);
+          cancellation.cancel();
+          result.failed("not-admitted");
+          return;
+        }
         boolean current = accepted && !activity.isFinishing() && !activity.isDestroyed();
         boolean granted = current && (access.deviceUnlockedCustody()
           ? access.finishLegacyAuthorization(activity, ticket) : access.complete(ticket, true));
@@ -73,6 +79,7 @@ public final class PasswordUnlock {
     if (activity.isFinishing() || activity.isDestroyed()) { result.failed("cancelled"); return; }
     PasswordVaultAccess access;
     try { access = PasswordVaultAccess.get(activity); } catch (Exception unavailable) { result.failed("unavailable"); return; }
+    if (!PasswordVaultAccess.admitted(activity)) { result.failed("not-admitted"); return; }
     if (access.deviceUnlockedCustody() && !access.needsLegacyAuthorization()) {
       long ticket = access.openForeground(activity);
       if (ticket == 0) result.failed("unavailable"); else result.unlocked(ticket);
@@ -87,6 +94,7 @@ public final class PasswordUnlock {
     if (ticket == 0) { result.failed("busy"); return; }
     Pending pending = new Pending(activity, access, ticket, result);
     PasswordEditor.dismiss(); // The new challenge revoked the draft's admitting grant.
+    CardEditor.dismiss();
     try {
       BiometricPrompt.Builder builder = new BiometricPrompt.Builder(activity)
         .setTitle(activity.getString(R.string.eliza_passwords_unlock_title))

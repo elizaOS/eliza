@@ -1,0 +1,89 @@
+// spec/kinds/agent.md, "An evaluator reads a finished turn into its input, and does what its effects name"
+import type { ActionResult } from "../types/components.vibe"
+import type { Evaluator, EvaluatorProcessorContext, RegisteredEvaluator } from "../types/evaluator.vibe"
+import type { ActionParameterSchema, JSONSchema } from "../types/schema.vibe"
+import { raw, receiptsOf, variantsIn, type ActionEffect, type Filed, type FiledOn, type Handled, type InputOf, type Plain, type TagOf, type Unbound, type ValueOf, type Variant } from "./action.vibe"
+
+export interface EvaluatorInstance {
+  readonly name: string
+  readonly machine: { readonly spec: string }
+  readonly effects: readonly ActionEffect[]
+}
+
+export interface EvaluatorBound {
+  readonly instance: EvaluatorInstance
+  readonly input: Schema.Decoder<unknown>
+  receipt(...args: never[]): unknown
+  debt(...args: never[]): unknown
+}
+
+export type EvaluatorShell<B extends EvaluatorBound, P> = Omit<Evaluator<InputOf<B>, P>, "name" | "schema" | "parse" | "processors"> & {
+  readonly keep: { readonly [V in TagOf<InputOf<B>>]: (value: ValueOf<InputOf<B>, V>, context: EvaluatorProcessorContext<InputOf<B>, P>) => Promise<Handled<FiledOn<B, V>> | undefined> }
+}
+
+function described(schema: ActionParameterSchema): JSONSchema {
+  return {
+    ...(schema.type === undefined ? {} : { type: schema.type }),
+    ...(schema.enum === undefined ? {} : { enum: schema.enum }),
+    ...(schema.items === undefined ? {} : { items: described(schema.items) }),
+  }
+}
+
+function schemaOf(variants: readonly Variant[]): JSONSchema {
+  const names = [...new Set(variants.flatMap((v) => v.fields.map((f) => f.name)))].sort()
+  const tagged = variants.length > 1
+  const properties = Object.fromEntries(names.map((name) => [name, described(variants.flatMap((v) => v.fields).find((f) => f.name === name)!.schema)]))
+  return {
+    type: "object",
+    additionalProperties: false,
+    properties: tagged ? { kind: { type: "string", enum: variants.map((v) => v.wire) }, ...properties } : properties,
+    required: [...(tagged ? ["kind"] : []), ...names.filter((name) => variants.every((v) => v.fields.some((f) => f.name === name && !f.optional)))],
+  }
+}
+
+function readerOf(variants: readonly Variant[], input: Schema.Decoder<unknown>): (output: unknown) => unknown {
+  const tagged = variants.length > 1
+  return (output) => {
+    if (typeof output !== "object" || output === null || Array.isArray(output)) return null
+    const record = output as Record<string, unknown>
+    const variant = tagged ? variants.find((v) => v.wire === record.kind) : variants[0]
+    if (variant === undefined) return null
+    const decoded = Schema.decodeUnknownExit(input)(raw(variant, record, { discriminator: tagged ? "kind" : null }))
+    return Exit.isSuccess(decoded) ? decoded.value : null
+  }
+}
+
+export function defineEvaluator<B extends EvaluatorBound, P = unknown>(
+  bound: B,
+  shell: false extends Plain<InputOf<B>> ? "an evaluator's input fields are text, whole numbers, flags, lists of them or optional ones, never a secret"
+    : [Unbound<B>] extends [never] ? EvaluatorShell<B, P>
+    : `an effect is on ${Unbound<B>}, which is no variant of the evaluator's input`,
+): RegisteredEvaluator {
+  const { keep, ...rest } = shell as EvaluatorShell<B, P>
+  const instance = bound.instance
+  const variants = variantsIn(bound.input.ast)
+  const read = readerOf(variants, bound.input)
+  const arms = keep as Readonly<Record<string, (value: unknown, context: EvaluatorProcessorContext<InputOf<B>, P>) => Promise<Handled<readonly Filed[]> | undefined>>>
+  const evaluator: Evaluator<InputOf<B>, P> = {
+    ...rest,
+    name: instance.name,
+    schema: schemaOf(variants),
+    parse: (output) => read(output) as InputOf<B> | null,
+    processors: [{
+      name: instance.name,
+      process: async (context): Promise<ActionResult | undefined> => {
+        const value: unknown = context.output
+        const tag = typeof value === "string" ? value : String(Reflect.get(value as object, "tag"))
+        const variant = variants.find((v) => v.tag === tag)
+        if (variant === undefined) return undefined
+        const done = await arms[tag](value, context)
+        if (done === undefined) return undefined
+        const { filed, committed, resourceId = instance.name, resourceVersion, ...result }: typeof done & { readonly resourceId?: string; readonly resourceVersion?: string } = done
+        const effectReceipts = receiptsOf(instance, variant, filed, resourceId, resourceVersion, committed)
+        if (effectReceipts instanceof TypeError) throw effectReceipts
+        return { ...result, success: true, effectReceipts }
+      },
+    }],
+  }
+  return evaluator
+}

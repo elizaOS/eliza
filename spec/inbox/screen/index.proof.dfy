@@ -5,7 +5,7 @@ lemma LoadMoreSpent(s: Mailbox)
 }
 
 lemma SoleReadableFilter(connected: seq<Linked>)
-  ensures soleReadable(connected) == (var local_0 := ProofLib.Filter((c: Linked) => inbox__screen__access_allows(c.grant, inbox__screen__access_Deed.Reading), connected); if (|local_0| == 1) then (if ((0 <= 0) && (0 < |local_0|)) then local_0[0] else noLink).account else 0)
+  ensures soleReadable(connected) == (var local_0 := ProofLib.Filter((c: Linked) => inbox__screen__access_allows(c.grant, inbox__screen__access_Deed.Reading), connected); if (|local_0| == 1) then nthOr0_inbox__screen(local_0, 0, noLink).account else 0)
 {
 }
 
@@ -89,6 +89,8 @@ lemma AccountsAnsweredAlways3(s: Mailbox, ticket: int, ok: bool, connected: seq<
   ensures alwaysTheAccountSelectedIsConnected(accountsAnswered(s, ticket, ok, connected).state)
   ensures alwaysNothingIsShownWithoutReadAccess(accountsAnswered(s, ticket, ok, connected).state)
 {
+  hide *;
+  reveal inv, canAccountsAnswered, accountsAnswered, alwaysTheAccountSelectedIsConnected, alwaysNothingIsShownWithoutReadAccess, core__read_canAnswer, core__read_answer, dropOutlivedKept, turned, emptied, asking, readable;
   SoleReadableIsConnected(connected);
 }
 

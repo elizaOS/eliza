@@ -29,15 +29,13 @@ export const travelModes = ["drive", "walk", "bicycle", "transit"] as const
 export const TravelMode = Schema.Literals(travelModes)
 export type TravelMode = typeof TravelMode.Type
 
-export const Maneuver = Schema.Literals(["depart", "continue", "slight-left", "left", "sharp-left", "slight-right", "right", "sharp-right", "keep-left", "keep-right", "u-turn", "roundabout", "arrive"])
-export type Maneuver = typeof Maneuver.Type
+export schema Maneuver = "depart" | "continue" | "slight-left" | "left" | "sharp-left" | "slight-right" | "right" | "sharp-right" | "keep-left" | "keep-right" | "u-turn" | "roundabout" | "arrive"
 export const isManeuver = Schema.is(Maneuver)
 
 export const Coordinate = Schema.Struct({ latitude: Between(-90, 90), longitude: Between(-180, 180) })
 export type Coordinate = typeof Coordinate.Type
 
-export const MapsFailureCode = Schema.Literals(["unconfigured", "unavailable", "permission-denied", "timeout", "cancelled", "offline", "rate-limited", "unauthorized", "invalid-response", "unsupported", "storage"])
-export type MapsFailureCode = typeof MapsFailureCode.Type
+export schema MapsFailureCode = "unconfigured" | "unavailable" | "permission-denied" | "timeout" | "cancelled" | "offline" | "rate-limited" | "unauthorized" | "invalid-response" | "unsupported" | "storage"
 
 export error MapsFailure { code: MapsFailureCode; message: string }
 

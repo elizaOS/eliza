@@ -1,0 +1,401 @@
+// spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"; spec/slack/rich.md, "Only verified HTTPS links and images appear in rich Slack blocks, attachments, and files"; spec/slack/rich.md, "Only built-in user-scope slash commands execute, and commands that take text require non-empty input"
+import type {
+  SlackAttachmentFieldView,
+  SlackAttachmentView,
+  SlackBlockAccessoryView,
+  SlackBlockButtonView,
+  SlackBlockConfirmView,
+  SlackBlockContextElementView,
+  SlackBlockImageElementView,
+  SlackBlockView,
+  SlackCommandCatalogEntry,
+  SlackFileView,
+} from "@elizaos/plugin-slack-client"
+import {
+  slackCommandOutcome,
+  slackRichUrlAllowed,
+  type SlackCommandEffect,
+  type SlackLinkScheme,
+  type SlackSlashCommand,
+} from "../../gen/slack__rich.effect.vibe"
+
+const OptText = Schema.optionalKey(Schema.NullOr(Schema.String))
+const OptInt = Schema.optionalKey(Schema.NullOr(Schema.Number))
+const OptBool = Schema.optionalKey(Schema.NullOr(Schema.Boolean))
+
+const SlackRawAttachmentField = Schema.Struct({
+  title: OptText,
+  value: OptText,
+  short: OptBool,
+})
+
+export const SlackRawAttachment = Schema.Struct({
+  color: OptText,
+  fallback: OptText,
+  pretext: OptText,
+  author_name: OptText,
+  author_link: OptText,
+  author_icon: OptText,
+  title: OptText,
+  title_link: OptText,
+  text: OptText,
+  service_name: OptText,
+  service_icon: OptText,
+  from_url: OptText,
+  image_url: OptText,
+  thumb_url: OptText,
+  footer: OptText,
+  fields: Schema.optionalKey(Schema.NullOr(Schema.Array(SlackRawAttachmentField))),
+})
+
+export const SlackRawFile = Schema.Struct({
+  id: OptText,
+  name: OptText,
+  title: OptText,
+  mimetype: OptText,
+  filetype: OptText,
+  size: OptInt,
+  permalink: OptText,
+  thumb_480: OptText,
+  thumb_360: OptText,
+  thumb_160: OptText,
+  original_w: OptInt,
+  original_h: OptInt,
+})
+
+export type SlackRawAttachmentRecord = typeof SlackRawAttachment.Type
+export type SlackRawFileRecord = typeof SlackRawFile.Type
+
+const namedColors = new Set(["good", "warning", "danger"])
+const hexColor = /^#?(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/
+
+const slackShrugSuffix = "\u00af\\_(\u30c4)_/\u00af"
+
+export function formatSlackShrugText(text: string): string {
+  return `${text.trim()} ${slackShrugSuffix}`
+}
+
+export const slackBuiltinCommands: readonly SlackCommandCatalogEntry[] = [
+  { name: "me", usage: "/me <action>", description: "Send an action message in this conversation" },
+  { name: "shrug", usage: "/shrug <text>", description: "Append a shrug to your message" },
+  { name: "topic", usage: "/topic <text>", description: "Set the topic for this conversation" },
+  { name: "leave", usage: "/leave", description: "Leave the current channel" },
+  { name: "mute", usage: "/mute", description: "Mute notifications for this conversation" },
+  { name: "unmute", usage: "/unmute", description: "Unmute notifications for this conversation" },
+]
+
+const commandMap: Readonly<Record<string, SlackSlashCommand>> = {
+  me: "SlackCmdMe",
+  shrug: "SlackCmdShrug",
+  topic: "SlackCmdTopic",
+  leave: "SlackCmdLeave",
+  mute: "SlackCmdMute",
+  unmute: "SlackCmdUnmute",
+}
+
+export function parseSlackSlashCommand(raw: string): SlackSlashCommand {
+  const normalized = raw.trim().replace(/^\/+/, "").toLowerCase()
+  return commandMap[normalized] ?? "SlackCmdUnknown"
+}
+
+export function decideSlackCommand(command: SlackSlashCommand, channel: string, text: string): SlackCommandEffect {
+  return slackCommandOutcome(command, channel.trim() !== "", text.trim() !== "")
+}
+
+export function safeSlackHttpsUrl(raw: string | null | undefined): string | undefined {
+  if (typeof raw !== "string") return undefined
+  const trimmed = raw.trim()
+  if (trimmed === "") return undefined
+  const parsed = URL.parse(trimmed)
+  if (parsed === null) return undefined
+  const scheme: SlackLinkScheme = parsed.protocol === "https:" ? "SlackHttpsLink"
+    : parsed.protocol === "http:" ? "SlackHttpLink"
+    : "SlackUnsafeLink"
+  const hasCredentials = parsed.username !== "" || parsed.password !== ""
+  return slackRichUrlAllowed(scheme, hasCredentials) ? parsed.href : undefined
+}
+
+function normalizeSlackColor(raw: string | null | undefined): string | undefined {
+  if (typeof raw !== "string") return undefined
+  const trimmed = raw.trim()
+  if (trimmed === "") return undefined
+  const lower = trimmed.toLowerCase()
+  if (namedColors.has(lower)) return lower
+  if (!hexColor.test(trimmed)) return undefined
+  return trimmed.startsWith("#") ? trimmed : `#${trimmed}`
+}
+
+function cleanText(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined
+  const trimmed = raw.trim()
+  return trimmed === "" ? undefined : trimmed
+}
+
+function recordOf(value: unknown): Readonly<Record<string, unknown>> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Readonly<Record<string, unknown>> : undefined
+}
+
+function textObjectOf(value: unknown, resolveText?: (value: string) => string): string | undefined {
+  const obj = recordOf(value)
+  const raw = cleanText(obj?.["text"])
+  if (raw === undefined) return undefined
+  return resolveText === undefined ? raw : resolveText(raw)
+}
+
+function positiveIntOf(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined
+}
+
+function confirmOf(value: unknown): SlackBlockConfirmView | undefined {
+  const obj = recordOf(value)
+  if (obj === undefined) return undefined
+  const title = textObjectOf(obj["title"])
+  const text = textObjectOf(obj["text"])
+  const confirm = textObjectOf(obj["confirm"])
+  const deny = textObjectOf(obj["deny"])
+  return title !== undefined && text !== undefined && confirm !== undefined && deny !== undefined
+    ? { title, text, confirm, deny }
+    : undefined
+}
+
+function buttonOf(value: unknown, index: number): SlackBlockButtonView | undefined {
+  const obj = recordOf(value)
+  if (obj === undefined || obj["type"] !== "button") return undefined
+  const text = textObjectOf(obj["text"])
+  if (text === undefined) return undefined
+  const actionId = cleanText(obj["action_id"]) ?? `button_${index}`
+  const val = cleanText(obj["value"])
+  const url = safeSlackHttpsUrl(typeof obj["url"] === "string" ? obj["url"] : undefined)
+  const style = obj["style"] === "primary" || obj["style"] === "danger" ? obj["style"] : undefined
+  const confirm = confirmOf(obj["confirm"])
+  return {
+    type: "button",
+    actionId,
+    text,
+    ...(val === undefined ? {} : { value: val }),
+    ...(url === undefined ? {} : { url }),
+    ...(style === undefined ? {} : { style }),
+    ...(confirm === undefined ? {} : { confirm }),
+  }
+}
+
+function imageElementOf(value: unknown): SlackBlockImageElementView | undefined {
+  const obj = recordOf(value)
+  if (obj === undefined || obj["type"] !== "image") return undefined
+  const imageUrl = safeSlackHttpsUrl(typeof obj["image_url"] === "string" ? obj["image_url"] : undefined)
+  if (imageUrl === undefined) return undefined
+  const altText = cleanText(obj["alt_text"]) ?? "Image"
+  return { type: "image", imageUrl, altText }
+}
+
+function accessoryOf(value: unknown): SlackBlockAccessoryView | undefined {
+  return buttonOf(value, 0) ?? imageElementOf(value)
+}
+
+function sectionBlockOf(obj: Readonly<Record<string, unknown>>, blockId: string | undefined, resolveText: (value: string) => string): SlackBlockView | undefined {
+  const text = textObjectOf(obj["text"], resolveText)
+  const rawFields = Array.isArray(obj["fields"]) ? obj["fields"] : []
+  const fields = rawFields.flatMap((entry) => {
+    const resolved = textObjectOf(entry, resolveText)
+    return resolved === undefined ? [] : [resolved]
+  })
+  const accessory = accessoryOf(obj["accessory"])
+  if (text === undefined && fields.length === 0 && accessory === undefined) return undefined
+  return {
+    type: "section",
+    ...(blockId === undefined ? {} : { blockId }),
+    ...(text === undefined ? {} : { text }),
+    ...(fields.length === 0 ? {} : { fields }),
+    ...(accessory === undefined ? {} : { accessory }),
+  }
+}
+
+function contextBlockOf(obj: Readonly<Record<string, unknown>>, blockId: string | undefined, resolveText: (value: string) => string): SlackBlockView | undefined {
+  const rawElements = Array.isArray(obj["elements"]) ? obj["elements"] : []
+  const elements: SlackBlockContextElementView[] = []
+  for (const item of rawElements) {
+    const img = imageElementOf(item)
+    if (img !== undefined) {
+      elements.push(img)
+      continue
+    }
+    const text = textObjectOf(item, resolveText)
+    if (text !== undefined) elements.push({ type: "text", text })
+  }
+  return elements.length === 0 ? undefined : { type: "context", ...(blockId === undefined ? {} : { blockId }), elements }
+}
+
+function actionsBlockOf(obj: Readonly<Record<string, unknown>>, blockId: string | undefined): SlackBlockView | undefined {
+  const rawElements = Array.isArray(obj["elements"]) ? obj["elements"] : []
+  const elements: SlackBlockButtonView[] = []
+  for (const [index, item] of rawElements.entries()) {
+    const button = buttonOf(item, index)
+    if (button !== undefined) elements.push(button)
+  }
+  return elements.length === 0 ? undefined : { type: "actions", ...(blockId === undefined ? {} : { blockId }), elements }
+}
+
+export function normalizeSlackBlocks(rawBlocks: readonly unknown[] | null | undefined, resolveText: (value: string) => string): readonly SlackBlockView[] {
+  if (!Array.isArray(rawBlocks) || rawBlocks.length === 0) return []
+  const blocks: SlackBlockView[] = []
+  for (const raw of rawBlocks) {
+    const obj = recordOf(raw)
+    if (obj === undefined) continue
+    const type = obj["type"]
+    const blockId = cleanText(obj["block_id"])
+    if (type === "header") {
+      const text = textObjectOf(obj["text"], resolveText)
+      if (text !== undefined) blocks.push({ type: "header", ...(blockId === undefined ? {} : { blockId }), text })
+    } else if (type === "section") {
+      const section = sectionBlockOf(obj, blockId, resolveText)
+      if (section !== undefined) blocks.push(section)
+    } else if (type === "divider") {
+      blocks.push({ type: "divider", ...(blockId === undefined ? {} : { blockId }) })
+    } else if (type === "context") {
+      const context = contextBlockOf(obj, blockId, resolveText)
+      if (context !== undefined) blocks.push(context)
+    } else if (type === "image") {
+      const imageUrl = safeSlackHttpsUrl(typeof obj["image_url"] === "string" ? obj["image_url"] : undefined)
+      if (imageUrl !== undefined) {
+        const altText = cleanText(obj["alt_text"]) ?? "Image"
+        const title = textObjectOf(obj["title"], resolveText)
+        blocks.push({ type: "image", ...(blockId === undefined ? {} : { blockId }), imageUrl, altText, ...(title === undefined ? {} : { title }) })
+      }
+    } else if (type === "actions") {
+      const actions = actionsBlockOf(obj, blockId)
+      if (actions !== undefined) blocks.push(actions)
+    }
+  }
+  return blocks
+}
+
+function richTextLeafText(node: unknown): string {
+  const obj = recordOf(node)
+  if (obj === undefined) return ""
+  if (typeof obj["text"] === "string") return obj["text"]
+  if (obj["type"] === "user" && typeof obj["user_id"] === "string") return `<@${obj["user_id"]}>`
+  if (obj["type"] === "channel" && typeof obj["channel_id"] === "string") return `<#${obj["channel_id"]}>`
+  if (obj["type"] === "link" && typeof obj["url"] === "string") return typeof obj["text"] === "string" ? obj["text"] : obj["url"]
+  const nested = Array.isArray(obj["elements"]) ? obj["elements"] : []
+  return nested.map(richTextLeafText).join("")
+}
+
+export function blockFallbackText(rawBlocks: readonly unknown[] | null | undefined): string {
+  if (!Array.isArray(rawBlocks) || rawBlocks.length === 0) return ""
+  const lines: string[] = []
+  for (const raw of rawBlocks) {
+    const obj = recordOf(raw)
+    if (obj === undefined) continue
+    const type = obj["type"]
+    if (type === "header" || type === "section") {
+      const text = textObjectOf(obj["text"])
+      if (text !== undefined) lines.push(text)
+      const rawFields = Array.isArray(obj["fields"]) ? obj["fields"] : []
+      for (const field of rawFields) {
+        const fieldText = textObjectOf(field)
+        if (fieldText !== undefined) lines.push(fieldText)
+      }
+    } else if (type === "context") {
+      const rawElements = Array.isArray(obj["elements"]) ? obj["elements"] : []
+      for (const item of rawElements) {
+        const itemText = textObjectOf(item)
+        if (itemText !== undefined) lines.push(itemText)
+      }
+    } else if (type === "rich_text") {
+      const text = richTextLeafText(obj).trim()
+      if (text !== "") lines.push(text)
+    }
+  }
+  return lines.join("\n")
+}
+
+export function normalizeSlackAttachments(
+  rawAttachments: readonly SlackRawAttachmentRecord[] | null | undefined,
+  resolveText: (value: string) => string,
+): readonly SlackAttachmentView[] {
+  if (!Array.isArray(rawAttachments) || rawAttachments.length === 0) return []
+  const out: SlackAttachmentView[] = []
+  for (const item of rawAttachments) {
+    const color = normalizeSlackColor(item.color)
+    const fallback = cleanText(item.fallback)
+    const pretext = cleanText(item.pretext)
+    const authorName = cleanText(item.author_name)
+    const authorLink = safeSlackHttpsUrl(item.author_link)
+    const authorIcon = safeSlackHttpsUrl(item.author_icon)
+    const title = cleanText(item.title)
+    const titleLink = safeSlackHttpsUrl(item.title_link)
+    const text = cleanText(item.text)
+    const serviceName = cleanText(item.service_name)
+    const serviceIcon = safeSlackHttpsUrl(item.service_icon)
+    const fromUrl = safeSlackHttpsUrl(item.from_url)
+    const imageUrl = safeSlackHttpsUrl(item.image_url)
+    const thumbUrl = safeSlackHttpsUrl(item.thumb_url)
+    const footer = cleanText(item.footer)
+    const rawFields: readonly (typeof SlackRawAttachmentField.Type)[] = item.fields ?? []
+    const fields: SlackAttachmentFieldView[] = rawFields.flatMap((field) => {
+      const fieldTitle = cleanText(field.title)
+      const fieldValue = cleanText(field.value)
+      if (fieldTitle === undefined && fieldValue === undefined) return []
+      return [{
+        ...(fieldTitle === undefined ? {} : { title: resolveText(fieldTitle) }),
+        ...(fieldValue === undefined ? {} : { value: resolveText(fieldValue) }),
+        ...(field.short === true || field.short === false ? { short: field.short } : {}),
+      }]
+    })
+    const entry: SlackAttachmentView = {
+      ...(color === undefined ? {} : { color }),
+      ...(fallback === undefined ? {} : { fallback: resolveText(fallback) }),
+      ...(pretext === undefined ? {} : { pretext: resolveText(pretext) }),
+      ...(authorName === undefined ? {} : { authorName }),
+      ...(authorLink === undefined ? {} : { authorLink }),
+      ...(authorIcon === undefined ? {} : { authorIcon }),
+      ...(title === undefined ? {} : { title: resolveText(title) }),
+      ...(titleLink === undefined ? {} : { titleLink }),
+      ...(text === undefined ? {} : { text: resolveText(text) }),
+      ...(serviceName === undefined ? {} : { serviceName }),
+      ...(serviceIcon === undefined ? {} : { serviceIcon }),
+      ...(fromUrl === undefined ? {} : { fromUrl }),
+      ...(imageUrl === undefined ? {} : { imageUrl }),
+      ...(thumbUrl === undefined ? {} : { thumbUrl }),
+      ...(footer === undefined ? {} : { footer: resolveText(footer) }),
+      ...(fields.length === 0 ? {} : { fields }),
+    }
+    if (Object.keys(entry).length > 0) out.push(entry)
+  }
+  return out
+}
+
+export function normalizeSlackFiles(rawFiles: readonly SlackRawFileRecord[] | null | undefined): readonly SlackFileView[] {
+  if (!Array.isArray(rawFiles) || rawFiles.length === 0) return []
+  const out: SlackFileView[] = []
+  for (const [index, file] of rawFiles.entries()) {
+    const name = cleanText(file.name) ?? cleanText(file.title)
+    const id = cleanText(file.id) ?? (name === undefined ? undefined : `file_${index}`)
+    if (id === undefined || name === undefined) continue
+    const title = cleanText(file.title)
+    const mimeType = cleanText(file.mimetype)
+    const fileType = cleanText(file.filetype)
+    const size = positiveIntOf(file.size)
+    const permalink = safeSlackHttpsUrl(file.permalink)
+    const thumbUrl = safeSlackHttpsUrl(file.thumb_480) ?? safeSlackHttpsUrl(file.thumb_360) ?? safeSlackHttpsUrl(file.thumb_160)
+    const width = positiveIntOf(file.original_w)
+    const height = positiveIntOf(file.original_h)
+    out.push({
+      id,
+      name,
+      ...(title === undefined ? {} : { title }),
+      ...(mimeType === undefined ? {} : { mimeType }),
+      ...(fileType === undefined ? {} : { fileType }),
+      ...(size === undefined ? {} : { size }),
+      ...(permalink === undefined ? {} : { permalink }),
+      ...(thumbUrl === undefined ? {} : { thumbUrl }),
+      ...(width === undefined ? {} : { width }),
+      ...(height === undefined ? {} : { height }),
+    })
+  }
+  return out
+}
+
+export function slackMessagePermalink(accountId: string, channel: string, rawPermalink: string | null | undefined): string {
+  return safeSlackHttpsUrl(rawPermalink) ?? `https://app.slack.com/client/${encodeURIComponent(accountId)}/${encodeURIComponent(channel)}`
+}

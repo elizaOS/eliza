@@ -4,6 +4,6 @@ export {
   type CheckedOperation, type Classification, type DeviceOperation, type DeviceOperationType, type Evidence, type OperationResultOf, type ReceiptVerdict,
 } from "./operations.schema.vibe"
 export { capabilitiesHeader, negotiation } from "./capabilities.vibe"
-export { chooseScreenControl, screenControlRun, type ControlChoice } from "./operation-schemas/screen.vibe"
+export { chooseScreenControl, literalScreenFill, screenControlRun, type ControlChoice } from "./operation-schemas/screen.vibe"
 export { bindingHash, readLatestSender, type LatestSenderResult } from "./operation-schemas/telephony.vibe"
 export { latestSenderGuidance, latestSenderReply, latestSenderReplyFor } from "./latest-sender.vibe"

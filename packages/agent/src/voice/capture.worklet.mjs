@@ -1,6 +1,7 @@
 // spec/agent/voice/clientAudio.md, "The capture keeps a bounded prefix in arrival order while the meter keeps counting"
 const { AudioWorkletProcessor, registerProcessor } = globalThis
 const blockSamples = 2048
+const emptyInputs = [[new Float32Array(0)]]
 
 class CaptureSamples extends AudioWorkletProcessor {
   constructor() {
@@ -11,8 +12,7 @@ class CaptureSamples extends AudioWorkletProcessor {
     this.port.onmessage = () => { this.stopped = true }
   }
 
-  /** @param {AudioWorkletInputs} inputs */
-  process(inputs) {
+  process(inputs = emptyInputs) {
     const channel = inputs[0]?.[0]
     if (this.stopped) return false
     if (channel === undefined) return true

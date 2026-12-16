@@ -2,11 +2,11 @@
 module node {
   import { createHash } from "node:crypto"
   import { Schema } from "effect"
-  import { collectMessageContentSegmentIds, MESSAGE_CONTENT_SEGMENT_TABLE, messageContentSegmentId, stringToUuid, type AgentRuntime, type IDatabaseAdapter, type Memory, type MemoryMetadata, type MessageContentSegmentMetadata, type UUID } from "@elizaos/core"
+  import { collectMessageContentSegmentIds, MESSAGE_CONTENT_SEGMENT_TABLE, messageContentSegmentId, stringToUuid, type AgentRuntime, type IDatabaseAdapter, type Memory, type MemoryMetadata, type UUID } from "@elizaos/core"
   import { fork, forkAnswer, type Conversations, type Fork, type Message } from "../../gen/agent__conversation__conversations.ts"
   import type { LocalRoute } from "@elizaos/agent"
   import { conversationView, type ConversationRecord, type ConversationStore } from "./conversations.vibe"
-  import { bodyOf, storedText } from "./history.vibe"
+  import { bodyOf, segmentMetadataOf, storedText } from "./history.vibe"
 
   export type StoredMessage = Memory & { readonly id: UUID }
 
@@ -98,15 +98,15 @@ module node {
     const found = new Map((await runtime.adapter.getMemoriesByIds(wanted, MESSAGE_CONTENT_SEGMENT_TABLE)).map((segment) => [segment.id, segment]))
     return wanted.map((id) => {
       const segment = found.get(id)
-      const meta = segment?.metadata as unknown as MessageContentSegmentMetadata | undefined
-      if (segment === undefined || meta === undefined || segment.roomId !== memory.roomId || meta.messageId !== memory.id) {
+      const meta = segmentMetadataOf(segment?.metadata)
+      if (segment === undefined || segment.metadata === undefined || meta === undefined || segment.roomId !== memory.roomId || meta.messageId !== memory.id) {
         throw new Error("The conversation's stored content is incomplete")
       }
       const { embedding: _embedding, similarity: _similarity, ...kept } = segment
       return {
         ...kept, roomId,
         id: messageContentSegmentId({ messageId: copyId, kind: meta.sourceKind, revision: meta.sourceRevision, ordinal: meta.ordinal, attachmentHash: meta.attachmentIdHash }),
-        metadata: { ...meta, messageId: copyId } as unknown as MemoryMetadata,
+        metadata: Object.assign({}, segment.metadata, { messageId: copyId }),
       }
     })
   }

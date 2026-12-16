@@ -50,8 +50,27 @@ class CanvasPlugin : Plugin() {
         var layers: MutableMap<String, ManagedLayer> = mutableMapOf(),
         var size: CanvasSize,
         var touchEnabled: Boolean = false,
-        var globalTransform: Matrix = Matrix()
+        var globalTransform: Matrix = Matrix(),
+        var frameNumber: Int = 0,
+        var lastRenderTimestampMs: Double? = null
     )
+
+    private fun emitRenderEvent(canvas: ManagedCanvas) {
+        val nowMs = System.currentTimeMillis().toDouble()
+        canvas.frameNumber += 1
+        val previous = canvas.lastRenderTimestampMs
+        val fps = if (previous != null && nowMs > previous) {
+            minOf(120.0, 1000.0 / (nowMs - previous))
+        } else {
+            0.0
+        }
+        canvas.lastRenderTimestampMs = nowMs
+        notifyListeners("render", JSObject().apply {
+            put("timestamp", nowMs)
+            put("frameNumber", canvas.frameNumber)
+            put("fps", fps)
+        })
+    }
 
     data class ManagedLayer(
         val id: String,
@@ -345,6 +364,7 @@ class CanvasPlugin : Plugin() {
             }
 
             targetView.clear(rect)
+            emitRenderEvent(canvas)
             call.resolve()
         }
     }
@@ -560,6 +580,7 @@ class CanvasPlugin : Plugin() {
 
             restoreDrawOptions(drawCanvas, saveCount)
             targetView.commit()
+            emitRenderEvent(canvas)
             call.resolve()
         }
     }
@@ -622,6 +643,7 @@ class CanvasPlugin : Plugin() {
 
             restoreDrawOptions(drawCanvas, saveCount)
             targetView.commit()
+            emitRenderEvent(canvas)
             call.resolve()
         }
     }
@@ -676,6 +698,7 @@ class CanvasPlugin : Plugin() {
 
             restoreDrawOptions(drawCanvas, saveCount)
             targetView.commit()
+            emitRenderEvent(canvas)
             call.resolve()
         }
     }
@@ -738,6 +761,7 @@ class CanvasPlugin : Plugin() {
 
             restoreDrawOptions(drawCanvas, saveCount)
             targetView.commit()
+            emitRenderEvent(canvas)
             call.resolve()
         }
     }
@@ -780,6 +804,7 @@ class CanvasPlugin : Plugin() {
 
             restoreDrawOptions(drawCanvas, saveCount)
             targetView.commit()
+            emitRenderEvent(canvas)
             call.resolve()
         }
     }
@@ -871,6 +896,7 @@ class CanvasPlugin : Plugin() {
 
             restoreDrawOptions(drawCanvas, saveCount)
             targetView.commit()
+            emitRenderEvent(canvas)
             call.resolve()
         }
     }
@@ -1121,6 +1147,7 @@ class CanvasPlugin : Plugin() {
                 targetView.commit()
             }
 
+            emitRenderEvent(canvas)
             call.resolve()
         }
     }

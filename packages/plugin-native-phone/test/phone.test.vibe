@@ -1,0 +1,149 @@
+// spec/nativePhone/index.md, "Story: Check calls and use the dialer without mistaking a handoff for a call"; spec/nativePhone/index.md, "Opening the dialer and placing a call require different authority"
+import { assert, it } from "@effect/vitest"
+import {
+  NativePhoneRefused,
+  TELEPHONY_CALL_LOG_MAX,
+  openNativePhoneDialer,
+  phoneClient,
+  placeNativePhoneCall,
+  readNativeCallHistory,
+  readNativePhoneStatus,
+  type PhoneNativePlugin,
+  type TelephonyStatus,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+function makePhoneStatus(options: {
+  readonly voiceCapable?: boolean
+  readonly dialerAvailable?: boolean
+  readonly dialerHeld?: boolean
+  readonly phoneState?: "granted" | "denied"
+  readonly callLog?: "granted" | "denied"
+} = {}): TelephonyStatus {
+  const dialerAvailable = options.dialerAvailable ?? true
+  const phoneState = options.phoneState ?? "granted"
+  return {
+    version: 2,
+    voiceCapable: options.voiceCapable ?? true,
+    smsCapable: true,
+    permissions: {
+      contacts: "granted",
+      phoneState,
+      sms: "granted",
+      sendSms: "granted",
+      callLog: options.callLog ?? "granted",
+    },
+    sendMode: phoneState === "granted" ? "direct" : "handoff",
+    mmsSend: false,
+    roles: {
+      dialer: { available: dialerAvailable, held: options.dialerHeld ?? true, eligible: dialerAvailable },
+      sms: { available: true, held: false, eligible: true },
+    },
+    defaultDialer: dialerAvailable ? "com.android.dialer" : null,
+    defaultSms: "com.android.messaging",
+    subscriptions: phoneState === "granted" ? [{ id: 1, slot: 0, displayName: "SIM 1", carrierName: "Carrier", defaultSms: true, defaultVoice: true }] : null,
+    defaultSmsSubscriptionId: phoneState === "granted" ? 1 : null,
+  }
+}
+
+function createFakePhoneBridge(status: TelephonyStatus) {
+  const calls = { dial: 0, placeCall: 0, listRecentCalls: 0 }
+
+  const plugin: PhoneNativePlugin = {
+    imageCapability: async () => ({ version: 1, image: true, feature: "phone" }),
+    status: async () => status,
+    requestAccess: async () => status,
+    requestRole: async () => status,
+    listRecentCalls: async () => {
+      calls.listRecentCalls += 1
+      return {
+        calls: [
+          { id: "42", number: "+14155550199", cachedName: "Ada", date: 1700000000000, durationSeconds: 95, type: "incoming", isNew: false },
+        ],
+      }
+    },
+    dial: async () => {
+      calls.dial += 1
+      return { status: "handed-off", target: "dialer", handler: "com.android.dialer", message: "Dialer opened" }
+    },
+    placeCall: async () => {
+      calls.placeCall += 1
+      return { status: "placed", message: "Call placed via Telecom" }
+    },
+    phoneInfo: async () => ({ access: { phoneState: true, phoneNumbers: false, deviceIdentifiers: false }, lines: [] }),
+    voicemailStatus: async () => ({ access: false, state: null }),
+    listVoicemail: async () => ({ state: "unsupported", voicemails: [] }),
+    fetchVoicemailAudio: async () => ({ status: "failed" }),
+    voicemailAudio: async () => ({ id: "1", mimeType: "audio/wav", size: 4, data: "AAAA" }),
+    voicemailPcm: async () => ({ mimeType: "audio/wav", sampleRateHz: 16000, durationSeconds: 0, data: "" }),
+    markVoicemailHeard: async () => ({ status: "not-found" }),
+    deleteVoicemail: async () => ({ status: "not-found" }),
+    observeVoicemail: async () => ({}),
+    addListener: async () => ({ remove: async () => undefined }),
+  }
+
+  return { client: phoneClient(plugin), calls }
+}
+
+it.effect('Authorized phone client reports status, hands off to dialer without placing a call, places a Telecom call, and reads bounded history (spec/nativePhone/index.md, "Story: Check calls and use the dialer without mistaking a handoff for a call")', effect () => {
+  const { client, calls } = createFakePhoneBridge(makePhoneStatus())
+
+  const status = try readNativePhoneStatus(client)
+  const dialReport = try openNativePhoneDialer("+14155550199", client)
+  const placeReport = try placeNativePhoneCall("+14155550199", client)
+  const history = try readNativeCallHistory({ limit: 10 }, client)
+
+  try equal({
+    supported: status.authority.supported,
+    dialStatus: dialReport.dialStatus,
+    dialHandler: dialReport.handler,
+    placeStatus: placeReport.placeStatus,
+    historyCount: history.calls.length,
+    calls,
+  }, {
+    supported: true,
+    dialStatus: "DialHandedOff",
+    dialHandler: "com.android.dialer",
+    placeStatus: "CallPlaced",
+    historyCount: 1,
+    calls: { dial: 1, placeCall: 1, listRecentCalls: 1 },
+  })
+})
+
+it.effect('Dialer handoff works without Telecom or call grant, while placing calls and reading history refuse when their distinct authority is missing (spec/nativePhone/index.md, "Opening the dialer and placing a call require different authority")', effect () => {
+  const dialOnly = createFakePhoneBridge(makePhoneStatus({ dialerHeld: false, phoneState: "denied", callLog: "denied" }))
+
+  const statusStillReadable = try readNativePhoneStatus(dialOnly.client, { owner: false })
+  const dialAllowed = try openNativePhoneDialer("+14155550199", dialOnly.client)
+  const callRefusedNoTelecom = placeNativePhoneCall("+14155550199", dialOnly.client) catch (error) =>
+    error instanceof NativePhoneRefused ? error.operation : "unexpected"
+  const historyRefusedNoGrant = readNativeCallHistory({ limit: 10 }, dialOnly.client) catch (error) =>
+    error instanceof NativePhoneRefused ? error.operation : "unexpected"
+
+  const full = createFakePhoneBridge(makePhoneStatus())
+  const callRefusedNoCallGrant = placeNativePhoneCall("+14155550199", full.client, { callGrant: false }) catch (error) =>
+    error instanceof NativePhoneRefused ? error.operation : "unexpected"
+  const historyRefusedBadLimit = readNativeCallHistory({ limit: TELEPHONY_CALL_LOG_MAX + 1 }, full.client) catch (error) =>
+    error instanceof NativePhoneRefused ? error.operation : "unexpected"
+
+  try equal({
+    statusVersion: statusStillReadable.status.version,
+    dialStatus: dialAllowed.dialStatus,
+    callRefusedNoTelecom,
+    historyRefusedNoGrant,
+    callRefusedNoCallGrant,
+    historyRefusedBadLimit,
+    dialOnlyCalls: dialOnly.calls,
+    fullCalls: full.calls,
+  }, {
+    statusVersion: 2,
+    dialStatus: "DialHandedOff",
+    callRefusedNoTelecom: "PlaceNativeCall",
+    historyRefusedNoGrant: "ReadCallHistory",
+    callRefusedNoCallGrant: "PlaceNativeCall",
+    historyRefusedBadLimit: "ReadCallHistory",
+    dialOnlyCalls: { dial: 1, placeCall: 0, listRecentCalls: 0 },
+    fullCalls: { dial: 0, placeCall: 0, listRecentCalls: 0 },
+  })
+})

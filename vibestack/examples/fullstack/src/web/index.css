@@ -1,2 +1,5 @@
 /* `pnpm tokens` writes the theme from tokens.json (design.md). */
 @import "../../generated/theme.css";
+@source "./";
+@source not "./**/*.meta.tsx";
+@source not "./**/*.stories.tsx";

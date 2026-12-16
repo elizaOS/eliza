@@ -1,0 +1,3 @@
+@import "../src/web/index.css";
+@source "../src/web/**/*.meta.tsx";
+@source "../src/web/**/*.stories.tsx";

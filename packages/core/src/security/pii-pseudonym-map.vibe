@@ -310,6 +310,11 @@ module edge {
           `cluster ${JSON.stringify(input.clusterId)} assigned without a rulesetVersion`,
         )
       }
+      if (typeof input.kind !== "string" || input.kind.length === 0) {
+        throw new PseudonymMapIntegrityError(
+          `cluster ${JSON.stringify(input.clusterId)} assigned without a kind`,
+        )
+      }
 
       const aliases = this.acceptableAliases(input.aliases)
       const identities = dedupeIdentities(input.identities ?? [])

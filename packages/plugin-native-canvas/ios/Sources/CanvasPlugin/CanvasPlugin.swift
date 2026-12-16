@@ -46,6 +46,23 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
     private var nextCanvasId = 1
     private var nextLayerId = 1
 
+    private func emitRenderEvent(for canvas: ManagedCanvas) {
+        let nowMs = Date().timeIntervalSince1970 * 1000.0
+        canvas.frameNumber += 1
+        let fps: Double
+        if let previous = canvas.lastRenderTimestampMs, nowMs > previous {
+            fps = min(120.0, 1000.0 / (nowMs - previous))
+        } else {
+            fps = 0.0
+        }
+        canvas.lastRenderTimestampMs = nowMs
+        notifyListeners("render", data: [
+            "timestamp": nowMs,
+            "frameNumber": canvas.frameNumber,
+            "fps": fps,
+        ])
+    }
+
     // MARK: - Create / Destroy
 
     @objc func create(_ call: CAPPluginCall) {
@@ -201,6 +218,7 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
                 targetView.setImage(nil)
             }
 
+            self.emitRenderEvent(for: canvas)
             call.resolve()
         }
     }
@@ -338,6 +356,7 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
             self.restoreDrawOptions(ctx, options: drawOpts)
 
             targetView.commitContext()
+            self.emitRenderEvent(for: canvas)
             call.resolve()
         }
     }
@@ -372,6 +391,7 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
             self.restoreDrawOptions(ctx, options: drawOpts)
 
             targetView.commitContext()
+            self.emitRenderEvent(for: canvas)
             call.resolve()
         }
     }
@@ -404,6 +424,7 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
             self.restoreDrawOptions(ctx, options: drawOpts)
 
             targetView.commitContext()
+            self.emitRenderEvent(for: canvas)
             call.resolve()
         }
     }
@@ -434,6 +455,7 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
             self.restoreDrawOptions(ctx, options: drawOpts)
 
             targetView.commitContext()
+            self.emitRenderEvent(for: canvas)
             call.resolve()
         }
     }
@@ -464,6 +486,7 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
             self.restoreDrawOptions(ctx, options: drawOpts)
 
             targetView.commitContext()
+            self.emitRenderEvent(for: canvas)
             call.resolve()
         }
     }
@@ -527,6 +550,7 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
             self.restoreDrawOptions(ctx, options: drawOpts)
 
             targetView.commitContext()
+            self.emitRenderEvent(for: canvas)
             call.resolve()
         }
     }
@@ -659,6 +683,7 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
                 closeContext(currentView)
             }
 
+            self.emitRenderEvent(for: canvas)
             call.resolve()
         }
     }
@@ -1629,6 +1654,8 @@ extension ElizaCanvasPlugin {
         var globalTransform: CGAffineTransform = .identity
         var navigationDelegate: CanvasNavigationDelegate?
         var a2uiHandler: CanvasA2UIMessageHandler?
+        var frameNumber = 0
+        var lastRenderTimestampMs: Double?
 
         init(id: String, size: CGSize) {
             self.id = id

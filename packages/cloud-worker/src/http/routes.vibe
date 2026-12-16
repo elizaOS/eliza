@@ -41,6 +41,7 @@ export interface Route {
   readonly rateClass?: RateClass
   readonly maxBodyBytes?: number
   readonly ingressPerMinute?: number
+  readonly credentialLimit?: { readonly scope: string; readonly limit: number }
   readonly handler: Handler
 }
 

@@ -9,20 +9,25 @@
 // name is spelled. The rest is in gen/: types.ts (everything decided by a type),
 // print.ts (expressions), classify.ts (which definition is a transition, a guard
 // or a rule), secrecy.ts (where a secret may go), typescript.ts and harness.ts (the two outputs).
+import { admission, checks, subsets } from "./gen/admits.ts";
 import { classify, ROLES, SENDER, type ImportedMachine, type Opaque, type Param, type Roles } from "./gen/classify.ts";
 import { harness, HARNESS, type Eval, type Fairness, type WitnessStep } from "./gen/harness.ts";
+import { REFLECTED, type Kind } from "./gen/kinds.ts";
+import { ADAPTER } from "./gen/vibe.ts";
 import { BUILTIN, printer } from "./gen/print.ts";
-import { checkSecrets } from "./gen/secrecy.ts";
+import { checkSecrets, sealing } from "./gen/secrecy.ts";
 import { EMITTED, HELPERS, typescript } from "./gen/typescript.ts";
 import { fail, typeOfIn, typeWalks, type Json } from "./gen/types.ts";
 import path from "node:path";
 import type { ComparisonShape } from "./conformance.ts";
+import type { ModuleIR } from "./targets/types.ts";
 
 export interface Model extends Roles {
   name: string;
   /** The source in the project, or std/ for a spec shipped with the tools. */
   source: string;
   imports: string[]; // other specs this one imports, in order
+  readonly ir: ModuleIR;
   /**
    * The module as the prover reads it, under a prefix for proof bundles; `docs = false` omits spec comments for cache
    * keys. Its bundle supplies its imports and omits the runtime guards the proof takes as given (Scope.proof in gen/print.ts).
@@ -55,19 +60,63 @@ export interface Model extends Roles {
   guideNames: readonly string[];
   witness?: { harness: string; paths: Map<string, string[]> };
   refusal?: { harness: string; guards: ReadonlySet<string> };
+  /** What a kind declares, for a spec that is one (gen/kinds.ts): nothing else of its model is generated. */
+  kind?: Kind;
 }
+
+/**
+ * The model of a kind: what it declares, and nothing to generate, simulate or prove. Quint evaluates a kind's rules on
+ * its instances, and no program runs them.
+ */
+export const kindModel = (name: string, source: string, imports: string[], kind: Kind): Model => {
+  const emptyRoles: Roles = {
+    stateType: undefined, transitions: [], always: [], sometimes: [], steps: [], leadsTo: [], laws: [], opaques: [],
+    sender: undefined, output: undefined, refines: undefined, admits: undefined, subsets: [], checks: [],
+  };
+  const inferred = () => undefined;
+  const ir: ModuleIR = {
+    name,
+    source,
+    imports,
+    typeOnly: [],
+    links: [],
+    localTypedefs: [],
+    typedefs: [],
+    vals: [],
+    funs: [],
+    consts: [],
+    roles: emptyRoles,
+    types: typeWalks([], name),
+    inferred,
+    typeOf: typeOfIn(inferred),
+    sig: () => ({ params: [], result: { kind: "bool" } }),
+    origin: () => undefined,
+    variants: new Set(),
+    localNames: new Set(),
+    cameFrom: new Map(),
+    simulatorOnly: new Set(),
+  };
+  return {
+    name, source, imports, ir, kind, ...emptyRoles, fair: new Map(), within: new Map(), evals: [], uncompared: [],
+    render: () => "", proofTypeOfConstant: () => undefined,
+    decode: (_type, value) => value, canon: (_type, value) => value, holdsSet: () => false, shape: undefined, outputShape: undefined,
+    exports: { types: [], values: [], variants: [], visible: [], samples: [] }, ts: "", harness: "", guardHarness: "", guideNames: [],
+  };
+};
 
 /** Where a definition came from in the spec, for doc comments and diagnostics. */
 export interface Origin { rule: string; line: number }
 
 /** Names a spec may not bind: the generated code, the harness, the Std.Collections.Seq of the proofs or the proof library (ProofLib) use them, TypeScript reserves them, or Dafny does and LemmaScript passes them on unchanged. */
-const TAKEN = new Set([...EMITTED, ...HARNESS, ...`
+const TAKEN = new Set([...EMITTED, ...HARNESS, ...REFLECTED, ...`
   Std ProofLib Number Math Object Array JSON Record Set Map String Boolean Symbol Error RangeError undefined NaN Infinity globalThis
   break case catch class const continue debugger default delete do else enum export extends false finally for function
   if import in instanceof new null return super switch this throw true try typeof var void while with yield let static await
   eval arguments implements interface package private protected public
   assigned least greatest older hide
 `.split(/\s+/).filter(Boolean)]);
+/** Whether a name is one gen, TypeScript or an Effect adapter keeps for itself, which a spec's instance cannot take either. */
+export const taken = (n: string) => TAKEN.has(n) || GENERATED.test(n) || ADAPTER.includes(n);
 const RULE_OR_GUARD = new RegExp(`^(${[...ROLES, "can"].join("|")})[A-Z]`);
 const GENERATED = new RegExp(`^(${[...HELPERS, "eval", "Out", "set", "opaque", "table", "else"].join("|")})_|^x\\d+$|__\\d+$`);
 const WITNESS_PREFIX = "eval_witness_";
@@ -163,8 +212,9 @@ export function generate(ir: Json, name: string, source: string, origin: (def: s
   const localTypedefs = decls.filter((d) => d.kind === "typedef");
   for (const d of localTypedefs) d.module = name; // so that the harness can name a type by the module that defines it
   const localVariants = localTypedefs.flatMap((t) => (t.type.kind === "sum" ? t.type.fields.fields.map((f: Json) => f.fieldName as string) : []));
+  const localVariantSet = new Set(localVariants);
   const variants = new Set([...localVariants, ...imported("variants").map(([n]) => n)]);
-  const defs = decls.filter((d) => d.kind === "def" && !localVariants.includes(d.name) && !BUILTIN.test(d.name));
+  const defs = decls.filter((d) => d.kind === "def" && !localVariantSet.has(d.name) && !BUILTIN.test(d.name));
   for (const d of [...decls.filter((d) => !["def", "typedef", "import", "const"].includes(d.kind)), ...defs.filter((d) => d.qualifier !== "puredef" && d.qualifier !== "pureval")])
     fail(`${d.name ?? d.kind}: only types, imports, \`pure val\` and \`pure def\` belong in a spec, besides the \`const\` of an opaque function (state and actions are generated)`);
   const inferred = (id: number): Json | undefined => ir.types[id]?.type;
@@ -179,15 +229,23 @@ export function generate(ir: Json, name: string, source: string, origin: (def: s
   const examples = defs.filter((d) => d.qualifier === "pureval" && d.name.startsWith(WITNESS_PREFIX));
   const refusalExamples = defs.filter((d) => d.qualifier === "pureval" && d.name.startsWith(REFUSAL_PREFIX));
   const guides = [...examples, ...refusalExamples];
-  const code = defs.filter((d) => !isSampleSet(d) && !settings.includes(d) && !guides.includes(d));
+  const settingSet = new Set(settings);
+  const guideSet = new Set(guides);
+  const code = defs.filter((d) => !isSampleSet(d) && !settingSet.has(d) && !guideSet.has(d));
   /** Names only the simulator reads; a definition that used one would refer to nothing in TypeScript. */
   const simulatorOnly = new Set([...ownSamples, ...settings, ...guides, ...links.flatMap((l) => l.exports.samples.map((s) => ({ name: qualify(l.alias, s.name) })))].map((d) => d.name as string));
   // `const f: (A, B) => R` is an opaque function: no body, only the laws stated with it (SPEC.md, "Opaque functions").
   const consts = decls.filter((d) => d.kind === "const");
   for (const d of consts) if (d.typeAnnotation?.kind !== "oper" || !d.typeAnnotation.args.length) fail(`${d.name}: a \`const\` is an opaque function, written \`const ${d.name}: (A, B) => R\` on one line`);
   const localNames = new Set([...code, ...consts].map((d) => d.name as string));
-  const beneath = (m: string): string[] => [m, ...deps.get(m)!.imports.flatMap(beneath)];
-  const prefixes = [...new Set(imports.flatMap(beneath))];
+  const beneathVisited = new Set<string>();
+  const collectBeneath = (m: string) => {
+    if (beneathVisited.has(m)) return;
+    beneathVisited.add(m);
+    for (const child of deps.get(m)!.imports) collectBeneath(child);
+  };
+  for (const m of imports) collectBeneath(m);
+  const prefixes = [...beneathVisited];
   /** A name the spec binds (a type, definition, parameter or local `val`) must survive translation unchanged. */
   const bind = (n: string, witness = false): string => {
     const owner = prefixes.find((m) => n.startsWith(`${m}_`));
@@ -196,7 +254,7 @@ export function generate(ir: Json, name: string, source: string, origin: (def: s
       : owner ? fail(`\`${n}\` cannot be used as a name: names beginning ${owner}_ are how the generated code refers to that module`)
       : n;
   };
-  [...defs, ...localTypedefs, ...consts].forEach((d) => bind(d.name, guides.includes(d)));
+  [...defs, ...localTypedefs, ...consts].forEach((d) => bind(d.name, guideSet.has(d)));
 
   // --- types: the module's own, and those of what it imports under the names it knows them by ---
   /** A type from a module imported under a name, with the types it mentions renamed the same way. */
@@ -231,7 +289,10 @@ export function generate(ir: Json, name: string, source: string, origin: (def: s
     if (!known) {
       const t = typeOf(d.id);
       const params: Param[] = d.expr.params.map((p: Json, i: number) => ({ name: bind(p.name), type: t.args[i] }));
-      sigCache.set(d, known = { params, result: t.res });
+      // Quint infers the type of what the body returns, which for `pure def declassifyToX(k: SecretKey): str = k` is the
+      // secret itself: where that and the declared result differ in being secret, the declared one is what it gives.
+      const said: Json | undefined = d.typeAnnotation?.res;
+      sigCache.set(d, known = { params, result: said && types.isSecret(said) !== types.isSecret(t.res) ? said : t.res });
     }
     return known;
   };
@@ -257,7 +318,17 @@ export function generate(ir: Json, name: string, source: string, origin: (def: s
     if (!params.every((p) => types.isScalar(p.type))) fail(`${at(d.name)}: an opaque function takes only simple values (int, bool, str or a plain variant), which the simulator can tabulate`);
     return { name: d.name, params, result: d.typeAnnotation.res, laws: declared.laws.filter((l) => origin(l.name)?.rule === origin(d.name)?.rule) };
   });
-  const roles: Roles = { ...declared, laws: declared.laws.filter((l) => !opaques.some((o) => o.laws.includes(l))), opaques };
+  // A subset's type takes a name only where the spec and the generated code have left it free; a check's type is
+  // named by its predicate, so there a name already taken is the spec's to change.
+  const free = (n: string) => !TAKEN.has(n) && !GENERATED.test(n) && !localNames.has(n) && !variants.has(n) && !typedefs.some((d) => d.name === n || d.base === n);
+  const found = subsets(funs, vals, variants, sig, free, types).filter((one, at, all) => all.findIndex((other) => other.name === one.name) === at);
+  const roles: Roles = {
+    ...declared, laws: declared.laws.filter((l) => !opaques.some((o) => o.laws.includes(l))), opaques,
+    admits: admission(declared.transitions, declared.sender, funs, vals, variants, types),
+    subsets: found,
+    checks: checks(funs, sig, types).map((c) => (free(c.name) && !found.some((s) => s.name === c.name) ? c
+      : fail(`${at(c.predicate)}: ${c.predicate} names ${c.name}, the type of the values it holds of, which the spec or the generated code already uses; rename one (SPEC.md, "Checked values")`))),
+  };
   checkSecrets({ funs, vals, sig, inferred, where: at, variants }, roles, types);
   const events = roles.transitions.map((t) => t.name);
   const setting = (kind: string, targets: string[], what: string, ok: (e: Json) => boolean, want: string) => new Map(settings.filter((d) => d.name.startsWith(`${kind}_`)).map((d) => {
@@ -294,15 +365,24 @@ export function generate(ir: Json, name: string, source: string, origin: (def: s
     const module = cameFrom.get(reference);
     return module === undefined ? undefined : deps.get(module)!.proofTypeOfConstant(reference.split("::").pop()!);
   };
+  const importedDeclaredType = (reference: string): Json | undefined => {
+    const module = cameFrom.get(reference);
+    if (module === undefined) return undefined;
+    const ir = deps.get(module)!.ir;
+    const constant = ir.vals.find((value) => value.name === reference.split("::").pop());
+    const alias = links.find((link) => link.module === module)?.alias;
+    return constant && requalify(constant.typeAnnotation ?? ir.inferred(constant.id), alias);
+  };
   /** The module's TypeScript with its own top-level names under a prefix. */
   const render = (prefix: string, docs = true, proof = true): string => {
     const local = (n: string) => prefix + n;
     const helper = (which: string) => local(`${which}_${name}`);
     // A definition from another module is spelled <module>_<name>, however it was imported.
     const ref = (n: string) => (localNames.has(n) ? local(n) : cameFrom.has(n) ? `${cameFrom.get(n)}_${n.split("::").pop()}` : n);
-    const scoped = prefix === "" ? types : typeWalks(typedefs, name, prefix);
-    const print = printer({ types: scoped, inferred, importedConstantType, ref, helper, bind, variants, definitions: new Set([...localNames, ...cameFrom.keys()]), simulatorOnly, proof });
-    return typescript({ header: proof ? bundleHeader : header, typedefs: localTypedefs, vals, funs, sig, typeOf, doc: docs ? doc : () => "", local, source }, roles, scoped, print, helper);
+    const scoped = !proof ? typeWalks(typedefs, name, prefix, true) : prefix === "" ? types : prefix === `${name}_` ? proofTypes : typeWalks(typedefs, name, prefix);
+    const print = printer({ types: scoped, inferred, importedConstantType, importedDeclaredType, ref, helper, bind, variants, definitions: new Set([...localNames, ...cameFrom.keys()]), simulatorOnly, proof,
+      sealing: proof ? undefined : sealing({ funs, vals, sig, inferred, variants }, scoped) });
+    return typescript({ header: proof ? bundleHeader : header, typedefs: localTypedefs, vals, funs, sig, typeOf, doc: docs ? doc : () => "", local, source, module: name }, roles, scoped, print, helper);
   };
   const ts = render("", true, false);
 
@@ -339,8 +419,30 @@ export function generate(ir: Json, name: string, source: string, origin: (def: s
     paths: new Map([...witnesses].map(([goal, steps]) => [goal, steps.map(({ transition }) => transition.name)])),
   } : undefined;
   const refusal = run.refusalHarness ? { harness: run.refusalHarness, guards: new Set(refusals.keys()) } : undefined;
+  const moduleIr: ModuleIR = {
+    name,
+    source,
+    imports,
+    typeOnly,
+    links,
+    localTypedefs,
+    typedefs,
+    vals,
+    funs,
+    consts,
+    roles,
+    types,
+    inferred,
+    typeOf,
+    sig,
+    origin,
+    variants,
+    localNames,
+    cameFrom,
+    simulatorOnly,
+  };
   return {
-    name, source, imports, ...roles, fair, within, evals: run.evals, uncompared: run.uncompared, harness: run.text, guardHarness: run.guardHarness, guideNames: guides.map((d) => d.name), witness, refusal,
+    name, source, imports, ir: moduleIr, ...roles, fair, within, evals: run.evals, uncompared: run.uncompared, harness: run.text, guardHarness: run.guardHarness, guideNames: guides.map((d) => d.name), witness, refusal,
     ts, render, proofTypeOfConstant, decode: types.decode, canon: types.canon, holdsSet: types.holdsSet,
     shape: roles.stateType ? types.comparison(roles.stateType) : undefined,
     outputShape: roles.output ? types.comparison(roles.output.out) : undefined,

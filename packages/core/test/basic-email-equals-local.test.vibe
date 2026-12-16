@@ -1,0 +1,10 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { findBasicEmailSpans, redactBasicEmails } from "../src/security/basic-email.vibe"
+
+it('an equals sign in the local part is part of the email span (spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work")', () => {
+  assert.deepStrictEqual(findBasicEmailSpans("mail a=b@example.com end"), [
+    { value: "a=b@example.com", start: 5, end: 20 },
+  ])
+  assert.strictEqual(redactBasicEmails("mail a=b@example.com end"), "mail [EMAIL] end")
+})

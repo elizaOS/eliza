@@ -63,6 +63,7 @@ pure def workspaceGone(s: SlackScreen, workspace: int): SlackScreen =
 pure def canChooseWorkspace(s: SlackScreen, workspace: int): bool = s.workspaces.contains(workspace) and workspace != s.workspace
 pure def chooseWorkspace(s: SlackScreen, workspace: int): SlackScreenStep = slackListingIn(SlackAllSection, "", slackClosedIn(workspace, s))
 pure def sometimesSlackSecondWorkspaceChosen(s: SlackScreen): bool = s.workspaces.size() == 2 and s.workspace > 0
+pure val eval_witness_sometimesSlackSecondWorkspaceChosen = (("workspaceShown", 1), ("workspaceShown", 2), ("chooseWorkspace", 2))
 ```
 
 ### A section, a search or a refresh reads the list again, and only the newest list read is answered
@@ -120,4 +121,5 @@ pure def send(s: SlackScreen): SlackScreenStep = { state: { ...s, sends: s.sends
 pure def canSendSettled(s: SlackScreen, attempt: int): bool = s.sending > 0 and attempt == s.sending
 pure def sendSettled(s: SlackScreen, attempt: int): SlackScreen = { ...s, sending: 0 }
 pure def sometimesSlackSentFromScreen(s: SlackScreen): bool = s.sends > 0 and s.sending == 0
+pure val eval_witness_sometimesSlackSentFromScreen = (("workspaceShown", 1), ("openConversation", 1), "send", ("sendSettled", 1))
 ```

@@ -69,6 +69,7 @@ final class PackageVerifier {
                     || metadata.containsKey("ota-downgrade")) {
                 throw new IOException("OTA is not a preserving update for this product");
             }
+            requireCompatibleBuildFlavor(Build.FINGERPRINT, Build.TYPE, Build.TAGS, expectedFingerprint);
             String previous = metadata.get("pre-build");
             if (previous != null && !previous.equals(Build.FINGERPRINT)) {
                 throw new IOException("Incremental OTA does not match the installed build");
@@ -331,6 +332,44 @@ final class PackageVerifier {
             }
         }
         return values;
+    }
+
+    private record BuildFlavor(String type, String tags) {}
+
+    /**
+     * Refuse cross-lineage preserving OTAs whose build type or signing keys (e.g. userdebug/test-keys
+     * vs user/release-keys) differ from the installed build.
+     */
+    static void requireCompatibleBuildFlavor(String installedFingerprint, String installedType,
+            String installedTags, String targetFingerprint) throws IOException {
+        BuildFlavor installed = buildFlavorOf(installedFingerprint);
+        BuildFlavor target = buildFlavorOf(targetFingerprint);
+        if (installedType == null || installedType.isEmpty()
+                || installedTags == null || installedTags.isEmpty()
+                || !installed.type().equals(installedType)
+                || !installed.tags().equals(installedTags)) {
+            throw new IOException("Installed build identity is inconsistent");
+        }
+        if (!target.type().equals(installed.type()) || !target.tags().equals(installed.tags())) {
+            throw new IOException("OTA build type or signing keys do not match the installed build");
+        }
+    }
+
+    private static BuildFlavor buildFlavorOf(String fingerprint) throws IOException {
+        if (fingerprint == null) throw new IOException("Invalid build fingerprint");
+        String[] sections = fingerprint.split(":", -1);
+        if (sections.length != 3 || sections[0].isEmpty() || sections[1].isEmpty() || sections[2].isEmpty()) {
+            throw new IOException("Invalid build fingerprint");
+        }
+        String[] identity = sections[0].split("/", -1);
+        String[] version = sections[1].split("/", -1);
+        String[] flavor = sections[2].split("/", -1);
+        if (identity.length != 3 || identity[0].isEmpty() || identity[1].isEmpty() || identity[2].isEmpty()
+                || version.length != 3 || version[0].isEmpty() || version[1].isEmpty() || version[2].isEmpty()
+                || flavor.length != 2 || flavor[0].isEmpty() || flavor[1].isEmpty()) {
+            throw new IOException("Invalid build fingerprint");
+        }
+        return new BuildFlavor(flavor[0], flavor[1]);
     }
 
     private static String productOf(String fingerprint) throws IOException {

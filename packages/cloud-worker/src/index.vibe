@@ -2,3 +2,5 @@
 export * from "./server.vibe"
 export * from "./worker.vibe"
 export * from "./store/store.vibe"
+export { introspect, type Introspection } from "./http/request-auth.vibe"
+export { Refused, type Refusal } from "./http/refusal.vibe"

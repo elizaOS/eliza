@@ -141,7 +141,7 @@ module node {
 
   /** @throws {never} */
   export function onlyDevice(listing: string, serial: string): string {
-    return listing.split("\n").filter((line) => line.split(/\s+/)[0] === serial).map((line) => `${line}\n`).join("")
+    return listing.split(/\r?\n/).filter((line) => line.split(/\s+/)[0] === serial).map((line) => `${line}\n`).join("")
   }
 
   /** @throws {never} */
@@ -158,6 +158,7 @@ module node {
         if (head.length < 4) return
         const lengthHex = head.subarray(0, 4).toString("latin1")
         if (!/^[0-9a-fA-F]{4}$/.test(lengthHex)) {
+          client.off("data", onData)
           client.end(fail("Malformed adb request"))
           return
         }
@@ -188,12 +189,32 @@ module node {
           upstream.pipe(client, { end: false })
           return
         }
+        const MAX_DEVICE_LIST_BYTES = 8 + 0xffff
         const parts: Buffer[] = []
-        upstream.on("data", (part: Buffer) => parts.push(part))
+        let totalBytes = 0
+        let overflowed = false
+        upstream.on("data", (part: Buffer) => {
+          totalBytes += part.length
+          if (totalBytes > MAX_DEVICE_LIST_BYTES) {
+            overflowed = true
+            upstream.destroy()
+            client.end(fail("The adb server device list exceeded the wire frame limit"))
+            return
+          }
+          parts.push(part)
+        })
         upstream.on("end", () => {
+          if (overflowed) return
           const answer = Buffer.concat(parts)
-          if (answer.subarray(0, 4).toString("latin1") !== "OKAY" || answer.length < 8) client.end(fail("The adb server did not list its devices"))
-          else client.end(Buffer.concat([Buffer.from("OKAY"), frame(onlyDevice(answer.subarray(8).toString("utf8"), serial))]))
+          const declaredHex = answer.length >= 8 ? answer.subarray(4, 8).toString("latin1") : ""
+          const declaredLength = /^[0-9a-fA-F]{4}$/.test(declaredHex) ? Number.parseInt(declaredHex, 16) : -1
+          if (answer.subarray(0, 4).toString("latin1") !== "OKAY" || declaredLength < 0 || answer.length !== 8 + declaredLength) {
+            client.end(fail("The adb server did not list its devices"))
+          } else {
+            const filtered = onlyDevice(answer.subarray(8, 8 + declaredLength).toString("utf8"), serial)
+            if (Buffer.byteLength(filtered, "utf8") > 0xffff) client.end(fail("The adb server device list exceeded the wire frame limit"))
+            else client.end(Buffer.concat([Buffer.from("OKAY"), frame(filtered)]))
+          }
         })
         upstream.write(head.subarray(0, 4 + length))
       }
@@ -311,10 +332,10 @@ export effect function androidPackage(value: string) {
   return value as AndroidPackage
 }
 
-export effect function captureCommand(binary: string, args: readonly string[], timeoutMs: number) {
+export effect function captureCommand(binary: string, args: readonly string[], timeoutMs: number, cwd?: string) {
   const spawner = try ChildProcessSpawner
   const run = scoped(effect {
-    const child = try spawner.spawn(ChildProcess.make(binary, [...args], { stdin: "ignore", extendEnv: true }))
+    const child = try spawner.spawn(ChildProcess.make(binary, [...args], { stdin: "ignore", extendEnv: true, ...(cwd === undefined ? {} : { cwd }) }))
     const [stdout, stderr] = try.all [Stream.mkUint8Array(child.stdout), Stream.mkString(Stream.decodeText(child.stderr))]
     const code: number = try child.exitCode
     return { stdout, stderr, code }

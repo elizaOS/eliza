@@ -23,6 +23,7 @@ import {
   type Recurrence,
   type RequestedScope,
   type ScopeEvidence,
+  Schemas,
 } from "../../gen/os__android__calendar.effect.vibe"
 import type { DeletionClock } from "../../gen/os__android__deletionWindow.ts"
 export { readRange } from "../../gen/os__android__calendar.effect.vibe"
@@ -126,18 +127,6 @@ const Saved = Schema.Union([
   Schema.Struct({ status: Schema.Literal("saved"), id: Schema.String, calendarId: Schema.String }),
   Schema.Struct({ status: Schema.Literals(["permission-required", "conflict"]) }),
 ])
-schema Evidence {
-  selectedRow: "ParentRow" | "ExceptionRow"
-  sync: "LocalUnsynced" | "SyncedSeries" | "RemoteUnsynced"
-  sourceCurrent: boolean
-  bounded: boolean
-  otherExceptions: boolean
-  liveException: "NoLiveException" | "SelectedException" | "OtherException" | "CancelledSelection"
-  instances: number
-  begin: number
-  finish: number
-  exceptionOriginal: number
-}
 const DeletionInspected = Schema.Union([
   Schema.Struct({
     status: Schema.Literal("ready"),
@@ -145,20 +134,14 @@ const DeletionInspected = Schema.Union([
     writable: Schema.Boolean,
     revision: Schema.String,
     sourceRevision: Schema.String,
-    evidence: Evidence,
+    evidence: Schemas.ScopeEvidence,
   }),
   Schema.Struct({ status: Schema.Literals(["permission-required", "unavailable", "conflict"]) }),
 ])
 const Dispatched = Schema.Union([
   Schema.Struct({
     status: Schema.Literal("committed"),
-    readback: Schema.Struct({
-      parentAfter: Schema.Literals(["ParentGone", "ParentLive"]),
-      fieldsMatch: Schema.Boolean,
-      exclusionExact: Schema.Boolean,
-      cancelledAtStart: Schema.Int,
-      instanceRemains: Schema.Boolean,
-    }),
+    readback: Schemas.Readback,
   }),
   Schema.Struct({ status: Schema.Literals(["permission-required", "conflict", "unknown"]) }),
 ])

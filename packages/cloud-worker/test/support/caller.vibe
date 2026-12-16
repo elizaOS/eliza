@@ -1,5 +1,7 @@
 // spec/cloud/identity/sessions.md, "Story: Admit a request only for a live credential of an active account"; spec/cloud/identity/sessions.md, "Story: Keep a tablet signed in to mail and calendar"
 import { activateLease, offerLease } from "../../src/identity/sessions.vibe"
+import { introspect } from "../../src/index.vibe"
+import type { Refused } from "../../src/http/refusal.vibe"
 import { tokenDigest } from "../../src/shared/sealing.vibe"
 import type { Tx } from "../../src/store/connection.vibe"
 import { organization, type TestCloud } from "./cloud.vibe"
@@ -44,4 +46,9 @@ export effect function leasedCaller(cloud: TestCloud, name: string) {
   const access = (pair.body as { readonly access: string }).access
   const leased: SignedCaller & { readonly deviceKey: string } = { ...caller, bearer: access, headers: { authorization: `Bearer ${access}` }, deviceKey: caller.bearer }
   return leased
+}
+
+export effect function introspected(cloud: Pick<TestCloud, "inside">, credential: string | undefined, admitLookup: void!Refused = Effect.void) {
+  return cloud.inside(introspect(credential === undefined ? undefined : `Bearer ${credential}`, admitLookup)) catch (failure) =>
+    failure._tag === "Refused" ? `${failure.refusal.code} ${failure.refusal.reason}` : failure._tag
 }

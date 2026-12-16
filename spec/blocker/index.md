@@ -84,7 +84,48 @@ pure def observeCleared(s: FocusBlock, generation: int, cleared: bool, by: str):
   if (cleared) { ...initial, generation: s.generation } else { ...s, phase: Blocking }
 pure def stepBlockGenerationDoesNotDecrease(before: FocusBlock, after: FocusBlock): bool = after.generation >= before.generation
 pure def sometimesBlockApplied(s: FocusBlock): bool = s.phase == Blocking
+pure val eval_witness_sometimesBlockApplied = (("requestBlock", "me", WebsiteBlock, Set("social.example"), 10, 20, "me"), ("observeApplied", 1, true, "device"))
 pure def sometimesBlockCleared(s: FocusBlock): bool = s.phase == BlockIdle and s.generation > 0
 pure val eval_witness_sometimesBlockCleared = (("requestBlock", "me", WebsiteBlock, Set("social.example"), 10, 20, "me"), ("observeApplied", 1, true, "device"), ("requestClear", 1, 20, "scheduler"), ("observeCleared", 1, true, "device"))
 pure val byValues = Set("me", "other", "device", "scheduler")
+```
+
+### Focus blocking actions and status are offered only to the owner
+
+`ENABLE_FOCUS_BLOCK` starts a website or application block for explicit targets and a positive duration in minutes, driving the device observation step once applied. `CLEAR_FOCUS_BLOCK` clears the active website or application block for the owner, driving the device cleared observation step. `FOCUS_STATUS` summarizes active website and application blocks for the owner alone.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as AI from "../core/actionInput"
+type EnableFocusBlockInput = | Enable({ blockKind: BlockKind, targets: List[str], durationMinutes: int })
+type ClearFocusBlockInput = | Clear({ blockKind: BlockKind, generation: AI::MaybeInt })
+pure val enableFocusBlock: Action = {
+  name: "ENABLE_FOCUS_BLOCK",
+  contexts: Set(C::ScreenTime, C::Productivity, C::General),
+  ownContexts: Set(),
+  role: Z::Owner,
+  via: Map(),
+  machine: reflected,
+  effects: [
+    { name: "focus.enable", on: "Enable", resource: "focus.block", binding: Step("observeApplied"), commit: Durable }
+  ]
+}
+pure val clearFocusBlock: Action = {
+  name: "CLEAR_FOCUS_BLOCK",
+  contexts: Set(C::ScreenTime, C::Productivity, C::General),
+  ownContexts: Set(),
+  role: Z::Owner,
+  via: Map(),
+  machine: reflected,
+  effects: [
+    { name: "focus.clear", on: "Clear", resource: "focus.block", binding: Step("observeCleared"), commit: Durable }
+  ]
+}
+pure val focusStatusProvider: Provider = {
+  name: "FOCUS_STATUS",
+  contexts: Set(C::ScreenTime, C::Productivity, C::General),
+  ownContexts: Set(),
+  role: Z::Owner,
+  ownerOnly: true
+}
 ```

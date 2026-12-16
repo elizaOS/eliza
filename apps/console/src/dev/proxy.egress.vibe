@@ -1,0 +1,22 @@
+// spec/console/index.md, "The launch token leaves the console server only in the launch frame and the proxied bearer"
+module node {
+  import { randomUUID } from "node:crypto"
+  import { declassifyToAuthorization } from "../../gen/console.effect.vibe"
+  import type { SecretLaunchToken } from "../../gen/agent__host__launch.effect.vibe"
+  import { socketRequest, type Answer } from "./agent-socket.vibe"
+
+  export function proxied(socket: string, token: SecretLaunchToken, request: { readonly path: string; readonly method: string; readonly body: string }): Promise<Answer> {
+    return socketRequest(socket, {
+      id: randomUUID(),
+      method: "http_request",
+      payload: {
+        path: request.path,
+        method: request.method,
+        headers: { authorization: `Bearer ${declassifyToAuthorization(token)}`, ...(request.body === "" ? {} : { "content-type": "application/json" }) },
+        ...(request.body === "" ? {} : { body: request.body }),
+      },
+    })
+  }
+}
+
+export { proxied } from node

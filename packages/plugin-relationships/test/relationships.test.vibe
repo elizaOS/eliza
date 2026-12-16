@@ -1,0 +1,156 @@
+// spec/relationships/index.md, "Story: Resolve people and manage the graph inside my agent"; spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person"; spec/relationships/index.md, "The two endpoints of a relationship must belong to the requested tenant"; spec/relationships/index.md, "Merging duplicates retargets the edges of that tenant and preserves other tenants"; spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges"; spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime, Memory, UUID } from "@elizaos/core"
+import {
+  addGraphEntity,
+  addGraphRelationship,
+  makeDatabaseGraphStore,
+  makeDatabaseGraphStoreLayer,
+  makeMemoryGraphStoreLayer,
+  mergeEntities,
+  readRelationships,
+  recordGraphIdentity,
+  relationshipsAction,
+  relationshipsContextProvider,
+  relationshipsPlugin,
+  RelationshipsService,
+  resolveIdentity,
+  type GraphCacheAdapter,
+} from "../src/index.vibe"
+
+const AGENT_ID = "00000000-0000-0000-0000-000000000301" as UUID
+const ROOM_ID = "00000000-0000-0000-0000-000000000302" as UUID
+const ENTITY_ID = "00000000-0000-0000-0000-000000000303" as UUID
+
+function makeRuntime(tenantId: string): IAgentRuntime {
+  return Object.assign(Object.create(null) as object, {
+    agentId: AGENT_ID,
+    getSetting: (key: string) => (key === "ELIZA_TENANT_ID" ? tenantId : null),
+  }) as IAgentRuntime
+}
+
+it.effect(`Resolve identities, isolate tenants, and atomically merge duplicates removing self and duplicate edges (spec/relationships/index.md, "Story: Resolve people and manage the graph inside my agent")`, effect () => {
+  provide makeMemoryGraphStoreLayer() {
+    try addGraphEntity("owner", "ada", "Ada Lovelace")
+    try addGraphEntity("owner", "ada-dup", "Ada L.")
+    try addGraphEntity("owner", "grace", "Grace Hopper")
+    try addGraphEntity("other", "ada", "Other Ada")
+    try addGraphEntity("other", "ada-dup", "Other Ada Dup")
+
+    try addGraphRelationship({ edgeSpace: "owner", fromId: "ada", toId: "ada-dup", relation: "alias" })
+    try addGraphRelationship({ edgeSpace: "owner", fromId: "ada", toId: "grace", relation: "knows" })
+    try addGraphRelationship({ edgeSpace: "owner", fromId: "ada-dup", toId: "grace", relation: "knows" })
+    try addGraphRelationship({ edgeSpace: "other", fromId: "ada", toId: "ada-dup", relation: "alias" })
+
+    try recordGraphIdentity({ tenant: "owner", entity: "ada-dup", identitySource: "email", identityValue: "ada@example.com" })
+    const beforeResolve = try resolveIdentity("owner", "email", "ada@example.com")
+    const otherResolve = try resolveIdentity("other", "email", "ada@example.com")
+    try Effect.try(() => {
+      assert.strictEqual(beforeResolve, "ada-dup")
+      assert.isUndefined(otherResolve)
+    })
+
+    const merged = try mergeEntities("owner", "ada", ["ada-dup"])
+    const ownerEdges = try readRelationships("owner")
+    const otherEdges = try readRelationships("other")
+    const afterResolve = try resolveIdentity("owner", "email", "ada@example.com")
+
+    try Effect.try(() => {
+      assert.isTrue(merged)
+      assert.deepStrictEqual(ownerEdges, [{ edgeSpace: "owner", fromId: "ada", toId: "grace", relation: "knows" }])
+      assert.deepStrictEqual(otherEdges, [{ edgeSpace: "other", fromId: "ada", toId: "ada-dup", relation: "alias" }])
+      assert.strictEqual(afterResolve, "ada")
+    })
+  }
+})
+
+it.effect(`Drive RELATIONSHIPS action and RELATIONSHIPS_CONTEXT provider via RelationshipsService (spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them")`, effect () => {
+  const runtime = makeRuntime("workspace-1")
+  const service = new RelationshipsService(runtime)
+  void service
+  const msg: Memory = { entityId: ENTITY_ID, roomId: ROOM_ID, content: { text: "manage graph" } }
+
+  try tryPromise(async () => {
+    const addA = await relationshipsAction.handler(runtime, msg, undefined, {
+      parameters: { action: "add_entity", entityId: "e1", entityName: "Alice" },
+    })
+    const addB = await relationshipsAction.handler(runtime, msg, undefined, {
+      parameters: { action: "add_entity", entityId: "e2", entityName: "Bob" },
+    })
+    const addRel = await relationshipsAction.handler(runtime, msg, undefined, {
+      parameters: { action: "add_relationship", fromId: "e1", toId: "e2", relation: "mentors" },
+    })
+    assert.isTrue(addA?.success)
+    assert.isTrue(addB?.success)
+    assert.isTrue(addRel?.success)
+
+    const context = await relationshipsContextProvider.get(runtime, msg, { values: {}, data: {}, text: "" })
+    assert.include(context.text ?? "", "e1 -[mentors]-> e2")
+    assert.strictEqual(relationshipsPlugin.name, "@elizaos/plugin-relationships")
+  })
+})
+
+it.effect(`Persist, reload, merge with CAS, and reject corrupt data via makeDatabaseGraphStore (spec/relationships/index.md, "Merging duplicates retargets the edges of that tenant and preserves other tenants")`, effect () => {
+  const backing = new Map<string, unknown>()
+  const adapter: GraphCacheAdapter = {
+    getCaches: <T,>(keys: string[]) =>
+      Promise.resolve(new Map(keys.filter((k) => backing.has(k)).map((k) => [k, backing.get(k) as T]))),
+    setCaches: <T,>(entries: Array<{ key: string; value: T }>) => {
+      entries.forEach(({ key, value }) => backing.set(key, value))
+      return Promise.resolve(true)
+    },
+  }
+
+  provide makeDatabaseGraphStoreLayer(adapter, "test:graph") {
+    try addGraphEntity("tenant-db", "ada", "Ada")
+    try addGraphEntity("tenant-db", "ada-old", "Ada Old")
+    try addGraphEntity("tenant-db", "grace", "Grace")
+    try addGraphRelationship({ edgeSpace: "tenant-db", fromId: "ada-old", toId: "grace", relation: "works_with" })
+    try recordGraphIdentity({ tenant: "tenant-db", entity: "ada-old", identitySource: "github", identityValue: "adal" })
+    const merged = try mergeEntities("tenant-db", "ada", ["ada-old"])
+    try Effect.try(() => {
+      assert.isTrue(merged)
+    })
+  }
+
+  const reloaded = makeDatabaseGraphStore(adapter, "test:graph")
+  const snap = try reloaded.snapshot("tenant-db")
+  const staleMerge = try reloaded.merge("tenant-db", snap.revision - 1, "ada", ["grace"], [])
+  try Effect.try(() => {
+    assert.strictEqual(snap.revision, 6)
+    assert.deepStrictEqual(snap.edges, [{ edgeSpace: "tenant-db", fromId: "ada", toId: "grace", relation: "works_with" }])
+    assert.strictEqual(snap.identities[0]?.entity, "ada")
+    assert.isFalse(staleMerge)
+  })
+
+  backing.set("test:graph", { broken: true })
+  const corrupt = try Effect.flip(reloaded.snapshot("tenant-db"))
+  try Effect.try(() => {
+    assert.strictEqual(corrupt._tag, "RelationshipStoreFailure")
+    assert.include(corrupt.reason, "schema validation")
+  })
+})
+
+it.effect(`Serialize concurrent database graph mutations so neither update is lost (spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges")`, effect () => {
+  const backing = new Map<string, unknown>()
+  const adapter: GraphCacheAdapter = {
+    getCaches: async <T,>(keys: string[]) => {
+      await Promise.resolve()
+      return new Map(keys.filter((k) => backing.has(k)).map((k) => [k, backing.get(k) as T]))
+    },
+    setCaches: <T,>(entries: Array<{ key: string; value: T }>) => {
+      entries.forEach(({ key, value }) => backing.set(key, value))
+      return Promise.resolve(true)
+    },
+  }
+  const store = makeDatabaseGraphStore(adapter, "test:graph-concurrent")
+  try Effect.all([
+    store.mutate({ type: "addEntity", space: "owner", entityId: "ada", entityName: "Ada" }),
+    store.mutate({ type: "addEntity", space: "owner", entityId: "grace", entityName: "Grace" }),
+  ], { concurrency: "unbounded" })
+  const snap = try store.snapshot("owner")
+  try Effect.try(() => {
+    assert.strictEqual(snap.entities.length, 2)
+    assert.strictEqual(snap.revision, 2)
+  })
+})

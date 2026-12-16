@@ -1,4 +1,5 @@
 // spec/os/voice/cloudSpeech.md, "Story: Talk to the agent through the cloud speech relay"; spec/os/voice/cloudSpeech.md, "A provider speech edge belongs to the capture live when it began, and a retired capture owns none"; spec/os/voice/cloudSpeech.md, "A reply settles once: completed when all its audio has played, or cancelled"; spec/os/voice/cloudSpeech.md, "Every end of a session releases the microphone, settles the reply, revokes the session and reports a failure once"; spec/os/voice/cloudSpeech.md, "An open session and every waiting batch request run under the current key, and a key change ends them"; spec/os/voice/cloudSpeech.md, "A confirmed mute whose turn has not ended in 2.5 seconds replaces the session with a fresh muted one, and the old session's late text is dropped"
+import { gate } from "../support/bridge-helpers.ts"
 import { assert, it } from "@effect/vitest"
 import { vi } from "vitest"
 import { CloudSpeechCleanupUnconfirmed, CloudSpeechInterrupted, CloudSpeechRefused, CloudSpeechUnavailable, createCloudStreamingSpeech, createNativeSpeechRequests } from "../../src/bridges/voice.vibe"
@@ -178,18 +179,6 @@ module android {
     return new Promise<T>(() => {})
   }
 
-  export interface Gate {
-    readonly passed: Promise<void>
-    open(): void
-  }
-
-  /** @throws {never} */
-  export function gate(): Gate {
-    let open = () => {}
-    const passed = new Promise<void>((resolve) => { open = resolve })
-    return { passed, open: () => open() }
-  }
-
   /** @throws {never} */
   export async function onFakeTimers(run: () => Promise<void>): Promise<void> {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
@@ -205,7 +194,7 @@ module android {
     return pending.then(() => undefined, (error: unknown) => error)
   }
 }
-import { begin, changeOwner, cloudSpeech, credentialChanged, device, emit, gate, heard, keyedTo, never, onFakeTimers, owner, refusal, selectOwner } from android
+import { begin, changeOwner, cloudSpeech, credentialChanged, device, emit, heard, keyedTo, never, onFakeTimers, owner, refusal, selectOwner } from android
 
 const KEY = { environment: "production" as EnvironmentName, credentialId: "key-1" as CredentialId }
 

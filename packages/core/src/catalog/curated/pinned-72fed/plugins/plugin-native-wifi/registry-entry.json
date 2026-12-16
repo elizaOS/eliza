@@ -1,7 +1,7 @@
 {
   "id": "wifi",
   "name": "Wifi",
-  "description": "Wi-Fi overlay app for the Eliza Android build — scan, inspect, and connect to nearby networks via @elizaos/plugin-native-wifi/bridge.",
+  "description": "Wi-Fi overlay app for the Eliza Android build — scan, inspect, and connect to nearby networks via @elizaos/plugin-native-wifi.",
   "npmName": "@elizaos/plugin-native-wifi",
   "version": "2.0.3-beta.2",
   "source": "bundled",

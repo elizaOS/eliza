@@ -11,18 +11,49 @@ module capacitor {
   const UNAVAILABLE = "ElizaSurfaceManager is a native-only plugin: a web host has no native child web surface."
   const registered = new Map<string, ElizaSurfaceManagerPlugin>()
 
+  const refuse = (): Promise<never> => Promise.reject(new CapacitorException(UNAVAILABLE, ExceptionCode.Unavailable))
+
+  class WebSurface extends WebPlugin implements ElizaSurfaceManagerPlugin {
+    getBrowserHelperEntryState = refuse
+    requestBrowserHelperEntryPermission = refuse
+    hideBrowserDockWithEntry = refuse
+    restoreBrowserDockFromEntry = refuse
+    setBrowserDockVisible = refuse
+    openDockedBrowser = refuse
+    getBrowserDockState = refuse
+    presentBrowser = refuse
+    openBrowser = refuse
+    createSurface = refuse
+    setBounds = refuse
+    setOcclusionRects = refuse
+    navigate = refuse
+    reloadSurface = refuse
+    stopLoading = refuse
+    goBack = refuse
+    goForward = refuse
+    answerDialog = refuse
+    answerFileChooser = refuse
+    answerSitePermission = refuse
+    saveDownload = refuse
+    openIdentityProvider = refuse
+    openExternalLink = refuse
+    purgeProfiles = refuse
+    observeHistory = refuse
+    navigateHistory = refuse
+    controlPage = refuse
+    readPage = refuse
+    presentSurface = refuse
+    pauseSurface = refuse
+    resumeSurface = refuse
+    destroySurface = refuse
+    getSurfaceState = refuse
+    listSurfaceStates = refuse
+    reconcileOwner = refuse
+  }
+
   /** @throws {never} */
   function webSurface(): ElizaSurfaceManagerPlugin {
-    const web = new WebPlugin()
-    const refuse = () => Promise.reject(new CapacitorException(UNAVAILABLE, ExceptionCode.Unavailable))
-    return new Proxy(web, {
-      get: (target, key) => {
-        if (key === "then") return undefined
-        if (key === "addListener") return target.addListener.bind(target)
-        if (key === "removeAllListeners") return target.removeAllListeners.bind(target)
-        return refuse
-      },
-    }) as unknown as ElizaSurfaceManagerPlugin
+    return new WebSurface()
   }
 
   /** @throws {never} */

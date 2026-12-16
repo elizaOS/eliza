@@ -1,3 +1,5 @@
+// spec/os/browser/pageCommands.md, "The current page is reported only when it is selected and at a secure web address"
+// spec/os/browser/pageCommands.md, "Story: Run a website task step only on the page it was planned for"
 /** Trusted renderer adapter for the embedded native page, not a website API. */
 import { blockerSelectors, pageCommand } from "./page-command.mjs";
 import { pageGuidance } from "./page-guidance.mjs";
@@ -5,6 +7,14 @@ import { BridgeError } from "./protocol.mjs";
 import { createTaskBindings } from "./task-bindings.mjs";
 import { createTaskGuidance } from "./task-guidance.mjs";
 
+const parseUrl = (value) => {
+  if (typeof value !== "string") return null;
+  try {
+    return new URL(value);
+  } catch {
+    return null;
+  }
+};
 const validPageId = (id) =>
   typeof id === "string" && /^[A-Za-z0-9_.:-]{1,128}$/.test(id);
 const failure = (code, message) =>
@@ -72,7 +82,7 @@ export function createSurfaceTaskHandler({
         const page = await getPage(id);
         if (
           !alive() ||
-          page.id !== id ||
+          page?.id !== id ||
           !page.isCurrent() ||
           !observation.page.isCurrent()
         )
@@ -136,8 +146,8 @@ export function createSurfaceTaskHandler({
       requireCurrent(current);
       if (!page) return null;
       if (!validPageId(page.id) || !page.isCurrent()) throw stale();
-      const url = new URL(page.url);
-      if (url.protocol !== "https:" || url.username || url.password)
+      const url = parseUrl(page.url);
+      if (!url || url.protocol !== "https:" || url.username || url.password)
         return null;
       return { tabId: page.id, origin: url.origin, title: page.title ?? "" };
     }
@@ -184,8 +194,12 @@ export function createSurfaceTaskHandler({
             "expectedSelector",
             "actionText",
             "commitGrant",
+            "structuredRegions",
           ].includes(key),
-      )
+      ) ||
+      (command.structuredRegions !== undefined &&
+        (command.subaction !== "snapshot" ||
+          typeof command.structuredRegions !== "boolean"))
     )
       throw failure(
         "POLICY_BLOCKED",
@@ -213,20 +227,25 @@ export function createSurfaceTaskHandler({
         {
           command: {
             subaction: "snapshot",
+            ...(command.structuredRegions === true
+              ? { structuredRegions: true }
+              : {}),
             taskPolicy: scoped.command.taskPolicy,
           },
         },
         signal,
       );
       requireCurrent(valid);
-      const result = reply.result;
+      const result = reply?.result;
+      const resultUrl = parseUrl(result?.url);
       if (
-        reply.frameScope !== "main" ||
+        reply?.frameScope !== "main" ||
         typeof reply.documentId !== "string" ||
         !result?.complete ||
         typeof result.snapshotId !== "string" ||
         !Array.isArray(result.elements) ||
-        new URL(result.url).origin !== scoped.command.taskPolicy.origin
+        !resultUrl ||
+        resultUrl.origin !== scoped.command.taskPolicy.origin
       )
         throw failure(
           "INCOMPLETE_SNAPSHOT",

@@ -1,0 +1,15 @@
+// spec/pty/policy.md, "The terminal run token is compared only by digest in constant time"
+
+module node {
+  import { createHash, timingSafeEqual } from "node:crypto"
+  import { Redacted } from "effect"
+  import { declassifyToTerminalTokenCheck, type SecretTerminalRunToken } from "../gen/pty__policy.effect.vibe"
+
+  /** @throws {never} */
+  export function sameTerminalToken(held: Redacted.Redacted<SecretTerminalRunToken>, presented: string): boolean {
+    const expected = createHash("sha256").update(declassifyToTerminalTokenCheck(Redacted.value(held))).digest()
+    return timingSafeEqual(expected, createHash("sha256").update(presented).digest())
+  }
+}
+
+export { sameTerminalToken } from node

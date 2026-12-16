@@ -7,16 +7,18 @@ the class says what credential it needs:
 |---|---|---|
 | Public | anyone; no credential is read | health, public service document, plans, entitlement keys, sign-in starts, return pages |
 | Signature | anyone; the route verifies the provider's signature | the payment provider's webhook |
-| Key or Session | a live device key or session | inference (with `/models`), speech, maps, Google native connect, billing reads (invoices too), checkout start and confirm, redeem, account read, referrals, self-revoke |
-| Mail | a live session or device lease, never a device key | Google status, accounts, Gmail reads, calendar reads |
-| Session | a live session | sign-in methods, factors, step-up send, app-auth connect, Google connect/disconnect, Gmail operations, calendar writes |
+| Key or Session | a live device key or session | inference (with `/models`), speech, maps, Google native connect and disconnect, billing reads (invoices too), checkout start and confirm, redeem, account read, referrals, self-revoke |
+| Mail | a live session or device lease, never a device key | Google status, accounts, browser connect initiation, Gmail reads, calendar reads, Drive reads including downloads and exports |
+| Session | a live session | sign-in methods, factors, step-up send, app-auth connect, Gmail operations, calendar writes, Drive mutations including Docs, Sheets and Slides edits |
 | Fresh | a live session signed in or stepped up within 60 minutes | cancel, undo, upgrade, downgrade, payment continuation, portal |
 | Step-up | a live session with a second factor within 5 minutes | unlink a method, change factors |
 | Session family | an issued token for the same family | sign out here |
 
-The Grace Google mount (`deployment`) answers its own paths before this
-table. There a recorded device key may also connect natively and disconnect
-its own owner's Google connection, and never another account's.
+The [Grace Google mount](../deployment.md) answers its own paths before this
+table. Native connect requires a recorded device key. The same key can
+disconnect Google. Both operations require the key's current owner to match
+the original account. A Grace browser with a live session can initiate
+browser connect or disconnect, but cannot use native connect.
 
 The session-family route checks an issued access or refresh token in its
 header or body through the [session logout rules](./sessions.md). Its
@@ -95,16 +97,30 @@ pure def lawAMissingOrUnknownCredentialIsUnknown(route: RouteClass, window: R::W
     and admit(route, LeaseBearer({ window: window, familyLookup: NoFamily, grantLookup: NoGrant }), standing, now) == deniedFor(CredentialUnknown))
 ```
 
-### A device key is limited to 120 requests a minute before it is looked up
+### A device key is limited to 120 requests a minute before it is looked up, except on a route with its own per-credential limit
 
 The subject is a keyed digest of the presented key, never the key. A device
 lease's access token is limited the same way, before its family is read. Over the
 limit the answer is `429 rate_limited` with its retry time, and `503` when
-the limiter cannot count; either way the key's row is not read.
+the limiter cannot count; either way the key's row is not read. A route
+that names its own per-credential limit, as map tiles do, counts the
+presented credential, a device key, a lease or a session, only against that
+limit, in the same place and before the same lookup, and never against the
+key's 120.
 
 ```quint
+type RouteIngress = SharedKeyIngress | OwnCredentialIngress({ rule: R::RateLimit })
 pure val keyIngressLimit: R::RateLimit = R::perMinute("deviceKeyIngress", 120)
-pure def keyIngress(window: R::Window): List[R::Check] = List({ window: window, rule: keyIngressLimit })
+pure def keyIngressRule(ingress: RouteIngress): R::RateLimit = match ingress {
+  | SharedKeyIngress => keyIngressLimit
+  | OwnCredentialIngress(x) => x.rule
+}
+pure def keyIngressOn(ingress: RouteIngress, window: R::Window): List[R::Check] = List({ window: window, rule: keyIngressRule(ingress) })
+pure def keyIngress(window: R::Window): List[R::Check] = keyIngressOn(SharedKeyIngress, window)
+pure val ownRuleValues: Set[R::RateLimit] = Set(R::perMinute("maps-tiles", 300), keyIngressLimit)
+pure def lawARouteWithItsOwnLimitIsCountedOnlyByIt(ownRule: R::RateLimit, window: R::Window): bool =
+  keyIngressOn(OwnCredentialIngress({ rule: ownRule }), window) == List({ window: window, rule: ownRule })
+    and keyIngressOn(SharedKeyIngress, window) == List({ window: window, rule: keyIngressLimit })
 pure def keyAdmission(route: RouteClass, window: R::Window, lookup: KeyLookup, standing: Standing, now: Millis): Admission =
   if (not(R::admitsAll(keyIngress(window), now))) Denied({ refusal: R::groupRefusal(keyIngress(window), now) })
   else match lookup {
@@ -256,19 +272,21 @@ pure val presentedValues: Set[Presented] = Set(NoCredential,
 
 ### A mail or calendar route admits a session or a device lease, and never the device key
 
-A live device key on a Mail route is refused `403 access_denied` with reason
-`device_key_not_allowed`: the on-device agent holds the key and reads
-untrusted mail, so it never reaches mail with it. A device lease is accepted
-only when its family is live, the presented generation is the current or the
-offered one and its access token has not expired (`S::sessionRefusal`), the
-family's epoch is the person's session epoch, the account is active, and its
-bound grant is not ended and of the person's current device epoch; the key's
-own expiry does not end the lease. Refusals use the credential reasons of a
-session. A device lease passes no other route: anywhere else it is refused
-`403 access_denied`. The caller's credential ends with the presented access
-token. These are the server table's routes; on the Grace Google mount
-(`deployment`) the recorded device key may also connect natively and
-disconnect only its own owner's connection, never another account's.
+The [device route table](../client.md) also assigns Drive reads to `Mail`.
+This includes `POST /api/v1/eliza/google/drive/files/{fileId}/download`,
+which starts a download. Uploads, edits, sharing changes and deletions
+require a live session. The agent holds the device key and reads untrusted
+content, so a live device key on any `Mail` route is refused with
+`403 access_denied` and reason `device_key_not_allowed`.
+
+The lease must belong to a live family at the person's session epoch.
+The presented generation must be current or offered and its access token
+unexpired (`S::sessionRefusal`). The account must be active and the bound
+grant must remain unended at the person's current device epoch. Expiry of
+the key alone does not end the lease. Refusals use the credential reasons
+of a session. Another protected route refuses an otherwise valid lease
+with `403 access_denied`. Public and signature routes ignore it.
+The caller's credential ends with the presented access token.
 
 ```quint
 pure def grantEnded(g: Dk::Grant): bool = Dk::isClosed(g) and g.phase != Dk::Expired
@@ -311,8 +329,8 @@ pure def lawALiveKeyOnAMailRouteIsToldItIsNotAllowed(window: R::Window, lookup: 
 
 ### Inference reads one cached decision and refreshes it outside the request
 
-Chat, models, speech and Clef share the account decision for a credential
-and deployment. One cache operation admits against the applicable ingress,
+Chat, models, speech, Clef and map tiles share the account decision for a
+credential and deployment. One cache operation admits against the applicable ingress,
 credential and organization rates and reads that decision. A cached
 decision carries complimentary approval only for the verified account that
 owns the direct grant. That approval skips the organization plan counter
@@ -326,8 +344,11 @@ if refresh is delayed. Admission and each new speech window check the deadline
 at their current time. The provider boundary checks it again after preparation
 and any required dispatch record. At the deadline no new provider work starts.
 Open speech connections check the latest credential observation before
-sending new audio or text. An older observation cannot replace a newer one,
-and a refusal for the session is final. Control messages may finish or cancel
+sending new audio or text. A live speech connection observes its credential
+again every 20 seconds, outside its windows' accounting, so an observation
+never lapses under a session whose credential stays current; an answer that
+asks for a retry keeps the earlier observation. An older observation cannot
+replace a newer one, and a refusal for the session is final. Control messages may finish or cancel
 earlier work. When the applicable rate checks pass, a decision at least one
 second old schedules a coalesced
 refresh. Issuance can request immediate
@@ -342,6 +363,7 @@ type CacheCourse = UseCurrent | UseAndRefresh | WaitForRefresh
 type ProviderObservation = WaitingProviderObservation | LiveProviderObservation({ checkedAt: Millis, expiresAt: Millis }) | RefusedProviderObservation
 pure val cacheRefreshAgeMs: Millis = 1000
 pure val cacheMaxAgeMs: Millis = 60000
+pure val speechObservationRefreshMs: Millis = 20000
 pure def cachedCredentialLive(expiresAt: Millis, now: Millis): bool = now < expiresAt
 pure def cacheCourse(found: bool, checkedAt: Millis, now: Millis): CacheCourse =
   if (not(found) or checkedAt > now or now - checkedAt >= cacheMaxAgeMs) WaitForRefresh
@@ -383,7 +405,10 @@ An eligible call dispatches without reserving funds. Concurrent requests can bot
 dispatch, and a Worker that terminates before saving the outcome can lose its charge.
 The caller can consume every provider byte while all cache writes and SQL are pending.
 A missing decision asks for a retry while credentials and funding are verified.
-A verified account can return after idle time after a new observation. A
+A verified account can return after idle time after a new observation: its
+request waits for that fenced check, its own or the one another Worker
+already holds for the credential, and is answered from it; it is asked to
+retry only when the check cannot finish. A
 retained decision is usable only while its verified credential and funding
 are current and its observation is less than 60 seconds old. A successful
 fenced check replaces the observation. A cache that cannot accept writes

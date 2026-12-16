@@ -1,0 +1,126 @@
+// spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"; spec/core/media.md, "Fetching requires a screened endpoint and finishing requires complete bounded bytes"
+import { assert, describe, it } from "@effect/vitest"
+import type { PinnedLookupFetchParams } from "../src/network/fetch-guard.vibe"
+import { nodePinnedFetchPromise } from "../src/network/node-pinned-fetch.vibe"
+
+describe("nodePinnedFetch abort handling", () => {
+  it("does not invoke lookup or open a request when signal is already aborted and preserves abort reason", async () => {
+    const lookedUp: string[] = []
+    const lookup: PinnedLookupFetchParams["lookup"] = ((hostname: string, _options: unknown, callback: (err: NodeJS.ErrnoException | null, address: string, family: number) => void) => {
+      lookedUp.push(hostname)
+      callback(null, "93.184.216.34", 4)
+    }) as PinnedLookupFetchParams["lookup"]
+    const controller = new AbortController()
+    const customReason = new Error("caller-pre-aborted")
+    controller.abort(customReason)
+
+    let caught: unknown
+    try {
+      await nodePinnedFetchPromise({
+        url: new URL("http://example.com/resource"),
+        init: { method: "POST", body: "payload", signal: controller.signal },
+        lookup,
+        addresses: ["93.184.216.34"],
+      })
+    } catch (error) {
+      caught = error
+    }
+
+    assert.deepStrictEqual(lookedUp, [])
+    assert.strictEqual(caught, customReason)
+  })
+
+  it("preserves custom signal.reason when aborted while request is in flight", async () => {
+    const controller = new AbortController()
+    const customReason = new Error("caller-inflight-abort")
+    const lookup: PinnedLookupFetchParams["lookup"] = ((_hostname: string, _options: unknown, _callback: unknown) => {
+      controller.abort(customReason)
+    }) as PinnedLookupFetchParams["lookup"]
+
+    let caught: unknown
+    try {
+      await nodePinnedFetchPromise({
+        url: new URL("http://example.com/inflight"),
+        init: { method: "GET", signal: controller.signal },
+        lookup,
+        addresses: ["93.184.216.34"],
+      })
+    } catch (error) {
+      caught = error
+    }
+
+    assert.strictEqual(caught, customReason)
+  })
+})
+
+module encodingServer {
+  import { createServer, type Server } from "node:http"
+  import type { AddressInfo } from "node:net"
+  import { gzipSync } from "node:zlib"
+
+  export interface EncodingServer {
+    readonly port: number
+    readonly seenAcceptEncoding: Array<string | undefined>
+    close(): Promise<void>
+  }
+
+  /** @throws {never} */
+  export function startEncodingServer(plain: string): Promise<EncodingServer> {
+    const seenAcceptEncoding: Array<string | undefined> = []
+    const server: Server = createServer((req, res) => {
+      seenAcceptEncoding.push(req.headers["accept-encoding"])
+      if (req.headers["accept-encoding"]?.includes("identity")) {
+        res.writeHead(200, { "content-type": "text/plain" })
+        res.end(plain)
+      } else {
+        res.writeHead(200, { "content-type": "text/plain", "content-encoding": "gzip" })
+        res.end(gzipSync(plain))
+      }
+    })
+    return new Promise((resolve) => {
+      server.listen(0, "127.0.0.1", () => {
+        resolve({
+          port: (server.address() as AddressInfo).port,
+          seenAcceptEncoding,
+          close: () => new Promise<void>((done) => server.close(() => done())),
+        })
+      })
+    })
+  }
+}
+import { startEncodingServer } from encodingServer
+
+describe('nodePinnedFetch content-encoding negotiation (spec/core/media.md, "Fetching requires a screened endpoint and finishing requires complete bounded bytes")', () => {
+  it("asks for identity encoding so a gzip-capable server returns bytes this transport can hand back verbatim, and preserves a caller-set accept-encoding", async () => {
+    const plain = "hello media bytes ".repeat(50)
+    const server = await startEncodingServer(plain)
+    const lookup: PinnedLookupFetchParams["lookup"] = ((_hostname: string, options: unknown, callback: (err: NodeJS.ErrnoException | null, address: string | Array<{ address: string; family: number }>, family?: number) => void) => {
+      if (typeof options === "object" && options !== null && (options as { all?: boolean }).all) {
+        callback(null, [{ address: "127.0.0.1", family: 4 }])
+      } else {
+        callback(null, "127.0.0.1", 4)
+      }
+    }) as PinnedLookupFetchParams["lookup"]
+    try {
+      const response = await nodePinnedFetchPromise({
+        url: new URL(`http://127.0.0.1:${server.port}/note.txt`),
+        init: { method: "GET" },
+        lookup,
+        addresses: ["127.0.0.1"],
+      })
+      assert.strictEqual(await response.text(), plain)
+
+      const explicit = await nodePinnedFetchPromise({
+        url: new URL(`http://127.0.0.1:${server.port}/note.txt`),
+        init: { method: "GET", headers: { "accept-encoding": "gzip" } },
+        lookup,
+        addresses: ["127.0.0.1"],
+      })
+      assert.strictEqual(explicit.headers.get("content-encoding"), "gzip")
+      await explicit.body?.cancel()
+    } finally {
+      await server.close()
+    }
+    assert.deepStrictEqual(server.seenAcceptEncoding, ["identity", "gzip"])
+  })
+})

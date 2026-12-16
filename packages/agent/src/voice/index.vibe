@@ -1,6 +1,6 @@
 // spec/agent/voice/session.md, "Filler, sound annotations and the assistant's own echo are never a turn"; spec/agent/voice/clientAudio.md, "Story: Dictate into my draft without losing my own words"; spec/agent/conversation/turnContext.md, "A voice view context is accepted only when every stated field has an allowed value and direct requests have completed-action delivery and a routing identity"
 export {
-  buildVoiceTurnSignal, isNonSpeechVoiceTranscript, mayBecomeNonSpeechVoiceTranscript, scoreEndOfTurnHeuristic, shouldRespondToVoiceTurn,
+  buildVoiceTurnSignal, isFillerWord, isNonSpeechVoiceTranscript, mayBecomeNonSpeechVoiceTranscript, scoreEndOfTurnHeuristic, shouldRespondToVoiceTurn, spokenWordsOf,
   type BuildVoiceTurnSignalContext, type HeardBody, type ReplyWindow, type ShouldRespondContext, type VoiceTurnSignal, type VoiceTurnSpeakerAttribution,
 } from "./heuristics.vibe"
 export {

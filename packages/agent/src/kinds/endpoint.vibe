@@ -1,0 +1,60 @@
+// spec/agent/plugins/profile.md, "Story: Register my product's own actions and routes"; spec/agent/access/routes.md, "Story: Admit only the routes a product lists"
+import type { LocalRoute, Route, RouteInput } from "../access/routes.vibe"
+
+export interface EndpointInstance {
+  readonly method: "Get" | "Post" | "Put" | "Patch" | "Delete"
+  readonly path: string
+  readonly does: string
+  readonly as: string
+  readonly machine: { readonly spec: string }
+}
+
+export error EndpointRefused { status: number; code: string }
+
+type Stepped<B> = B extends { receipt(...args: never[]): infer R } ? R : never
+
+export type Answered<B extends { readonly instance: EndpointInstance }> = Stepped<B> & { readonly effect: "answered"; readonly step: B["instance"]["does"] }
+
+export interface Handled<B extends { readonly instance: EndpointInstance }> {
+  readonly done: object
+  readonly filed: Answered<B>
+}
+
+type Limits = Pick<Route, "stream" | "query" | "maxBodyBytes">
+
+export type ReadShell = Limits & { readonly read: (input: RouteInput) => object!EndpointRefused }
+
+export type WriteShell<B extends { readonly instance: EndpointInstance }> = Limits & {
+  readonly status?: 200 | 202
+  readonly handle: (input: RouteInput) => Handled<B>!EndpointRefused
+}
+
+type Answer = { readonly status: number; readonly body: object }
+
+const methods = { Get: "GET", Post: "POST", Put: "PUT", Patch: "PATCH", Delete: "DELETE" } as const
+
+function refusal(refused: EndpointRefused): Answer {
+  return { status: refused.status, body: { error: refused.code } }
+}
+
+function declares(declared: readonly EndpointInstance[], instance: EndpointInstance): boolean {
+  return declared.some((entry) => entry.method === instance.method && entry.path === instance.path && entry.does === instance.does && entry.as === instance.as)
+}
+
+function answered(work: object!EndpointRefused, status: number, signal: AbortSignal): Promise<Answer> {
+  return runPromise(Effect.catch(map(work, (body): Answer => ({ status, body })), (refused) => succeed(refusal(refused))), { signal })
+}
+
+export function localRead<D extends readonly EndpointInstance[], B extends { readonly instance: D[number] & { readonly method: "Get" } }>(declared: D, bound: B, shell: ReadShell): LocalRoute {
+  const instance: EndpointInstance = bound.instance
+  const served = declares(declared, instance)
+  const { read, ...limits } = shell
+  return { ...limits, method: "GET", path: instance.path, handler: (input) => answered(served ? read(input) : Effect.die(`GET ${instance.path} is not an Endpoint its spec declares`), 200, input.signal) }
+}
+
+export function localRoute<D extends readonly EndpointInstance[], B extends { readonly instance: D[number] & { readonly method: "Post" | "Put" | "Patch" | "Delete"; readonly as: "" } }>(declared: D, bound: B, shell: WriteShell<B>): LocalRoute {
+  const instance: EndpointInstance = bound.instance
+  const served = declares(declared, instance)
+  const { handle, status = 200, ...limits } = shell
+  return { ...limits, method: methods[instance.method], path: instance.path, handler: (input) => answered(served ? map(handle(input), (handled) => handled.done) : Effect.die(`${methods[instance.method]} ${instance.path} is not an Endpoint its spec declares`), status, input.signal) }
+}

@@ -17,6 +17,7 @@ journal kept before, once.
 | Access | [Incremental Gmail grants](./grants.md), [mail failures and disconnect](./failures.md) |
 | Reading | [Mailbox reads and caches](./reads.md), [managed inbox read](./managedRead.md), [read state](./readState.md), [inert display](./display.md) |
 | Writing | [Drafts and provider review](./drafts.md), [outgoing mail and its review](./outgoing.md), [hand-offs with the agent](./handoff.md) |
+| Triage | [Inbox triage queue and classification](./triage.md), [email unsubscribe and SSRF safety](./unsubscribe.md) |
 | Notices | [Background notices](./backgroundNotices.md) |
 | On a device | [The Inbox screen](./screen/index.md), [Gmail access](./screen/access.md), [a message](./screen/message.md), [drafts](./screen/drafts.md), [one draft](./screen/letter.md), [the shelf](./screen/shelf.md), [adding to a draft](./screen/adding.md), [text offered into an email](./screen/suggestion.md), [operations](./screen/sending.md), [marking](./screen/marking.md), [notices](./screen/notices.md) |
 | Shared components | [read](../core/read.md), [attempt](../core/attempt.md), [undo](../core/undo.md), [draft](../core/draft.md), [review](../core/review.md), [permission](../core/permission.md) |

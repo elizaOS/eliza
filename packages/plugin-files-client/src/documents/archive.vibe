@@ -81,7 +81,9 @@ export effect function mediaArchive(selection: readonly SelectedMedia[]): Blob!A
 
 export interface DownloadPorts {
   readonly read: (sources: readonly string[]) => (readonly SelectedMedia[] | undefined)!!
+  readonly encode?: (selection: readonly SelectedMedia[]) => (Blob | undefined)!!
   readonly reread: (selection: readonly SelectedMedia[]) => boolean!!
+  readonly currentBatchId?: () => number
   readonly ownerCurrent: () => boolean
   readonly visible: () => boolean
   readonly deliver: (file: Blob, name: string) => void!!
@@ -94,8 +96,8 @@ export effect function mediaDownloads(ports: DownloadPorts) {
   const flight = try machineOver(() => Ref.get(state), (next) => Ref.set(state, next))
   const batches = try Ref.make(0)
 
-  effect function download(sources: readonly string[]): DownloadOutcome!! {
-    const batchId = try Ref.updateAndGet(batches, (n) => n + 1)
+  effect function download(sources: readonly string[], requestedBatchId?: number): DownloadOutcome!! {
+    const batchId = requestedBatchId ?? (try Ref.updateAndGet(batches, (n) => n + 1))
     const distinct = new Set(sources).size === sources.length
     if (!allowedSelection(sources.length, distinct)) return { kind: "refused" }
     const begun = flight.send({ type: "beginDownload", batchId, count: sources.length, distinct, ownerCurrent: ports.ownerCurrent() }) catch () => undefined
@@ -105,11 +107,16 @@ export effect function mediaDownloads(ports: DownloadPorts) {
     const valid = selection !== undefined && selection.length === sources.length && selection.every((media, at) => media.source === sources[at] && /^(?:image|video)\//.test(media.mimeType))
     const read = flight.send({ type: "finishBatch", exportId, payloadValid: valid }) catch () => undefined
     if (read?.phase !== "BuildingExport" || selection === undefined) return { kind: "refused" }
-    const file = selection.length === 1 ? blobOf([selection[0].bytes], selection[0].mimeType) : mediaArchive(selection) catch () => undefined
+    const file = ports.encode !== undefined
+      ? try ports.encode(selection)
+      : selection.length === 1 ? blobOf([selection[0].bytes], selection[0].mimeType) : mediaArchive(selection) catch () => undefined
     const built = flight.send({ type: "finishEncoding", exportId, encoded: file !== undefined }) catch () => undefined
     if (built?.phase !== "DownloadReady" || file === undefined) return { kind: "refused" }
     const rereadMatches = try ports.reread(selection)
-    const checked = flight.send({ type: "checkAndRequest", exportId, batchId, rereadMatches, ownerCurrent: ports.ownerCurrent(), visible: ports.visible() }) catch () => undefined
+    const checked = flight.send({
+      type: "checkAndRequest", exportId, batchId: ports.currentBatchId?.() ?? batchId, rereadMatches,
+      ownerCurrent: ports.ownerCurrent(), visible: ports.visible(),
+    }) catch () => undefined
     if (checked?.dispatched !== true) return { kind: "refused" }
     const name = selection.length === 1 ? selection[0].name : "Download.zip"
     try ports.deliver(file, name)

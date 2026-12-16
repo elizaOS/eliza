@@ -90,10 +90,37 @@ lemma ServiceRouteShape()
   ensures forall d :: d in serviceRoutes && (d.method_.Get? || d.method_.Post?) ==> ifMatch !in d.headers
 {}
 
+lemma GoogleCoreRouteShape()
+  ensures forall d :: d in googleCoreRoutes ==> |d.path| > 0 && d.path[0] == Literal("api")
+  ensures forall d :: d in googleCoreRoutes && (d.method_.Get? || d.method_.Post?) ==> ifMatch !in d.headers
+{}
+
+lemma DriveFileRouteShape()
+  ensures forall d :: d in driveFileRoutes ==> |d.path| > 0 && d.path[0] == Literal("api")
+  ensures forall d :: d in driveFileRoutes && (d.method_.Get? || d.method_.Post?) ==> ifMatch !in d.headers
+{}
+
+lemma DriveCollabRouteShape()
+  ensures forall d :: d in driveCollabRoutes ==> |d.path| > 0 && d.path[0] == Literal("api")
+  ensures forall d :: d in driveCollabRoutes && (d.method_.Get? || d.method_.Post?) ==> ifMatch !in d.headers
+{}
+
+lemma DriveEditorRouteShape()
+  ensures forall d :: d in driveEditorRoutes ==> |d.path| > 0 && d.path[0] == Literal("api")
+  ensures forall d :: d in driveEditorRoutes && (d.method_.Get? || d.method_.Post?) ==> ifMatch !in d.headers
+{}
+
 lemma GoogleRouteShape()
   ensures forall d :: d in googleRoutes ==> |d.path| > 0 && d.path[0] == Literal("api")
   ensures forall d :: d in googleRoutes && (d.method_.Get? || d.method_.Post?) ==> ifMatch !in d.headers
-{}
+{
+  GoogleCoreRouteShape();
+  DriveFileRouteShape();
+  DriveCollabRouteShape();
+  DriveEditorRouteShape();
+  assert googleDriveRoutes == (driveFileRoutes + driveCollabRoutes) + driveEditorRoutes;
+  assert googleRoutes == googleCoreRoutes + googleDriveRoutes;
+}
 
 lemma ListedRouteShape(d: DeviceRoute)
   requires d in deviceRoutes
@@ -299,12 +326,12 @@ lemma ServiceRouteAtNamespace(i: int)
     |path| > 2 && path[2] in {Literal("models"), Literal("decisions"), Literal("chat"), Literal("voice"), Literal("maps")}
 {}
 
-lemma GoogleGroupPathComponents(i: int, j: int)
-  requires 0 <= i < j < |googleRoutes|
-  ensures (googleRoutes[i].method_, googleRoutes[i].path) != (googleRoutes[j].method_, googleRoutes[j].path)
+lemma GoogleCoreGroupPathComponents(i: int, j: int)
+  requires 0 <= i < j < |googleCoreRoutes|
+  ensures (googleCoreRoutes[i].method_, googleCoreRoutes[i].path) != (googleCoreRoutes[j].method_, googleCoreRoutes[j].path)
 {
-  var a := googleRoutes[i];
-  var b := googleRoutes[j];
+  var a := googleCoreRoutes[i];
+  var b := googleCoreRoutes[j];
   if a.method_ == b.method_ && a.path == b.path {
     assert |a.path| == |b.path|;
     assert |a.path| > 2 && a.path[2] == b.path[2];
@@ -318,30 +345,150 @@ lemma GoogleGroupPathComponents(i: int, j: int)
   }
 }
 
+lemma DriveFileGroupPathComponents(i: int, j: int)
+  requires 0 <= i < j < |driveFileRoutes|
+  ensures (driveFileRoutes[i].method_, driveFileRoutes[i].path) != (driveFileRoutes[j].method_, driveFileRoutes[j].path)
+{
+  var a := driveFileRoutes[i];
+  var b := driveFileRoutes[j];
+  if a.method_ == b.method_ && a.path == b.path {
+    assert |a.path| == |b.path|;
+    if |a.path| > 5 { assert a.path[5] == b.path[5]; }
+    if |a.path| > 6 { assert a.path[6] == b.path[6]; }
+    if |a.path| > 7 { assert a.path[7] == b.path[7]; }
+    assert false;
+  }
+}
+
+lemma DriveCollabGroupPathComponents(i: int, j: int)
+  requires 0 <= i < j < |driveCollabRoutes|
+  ensures (driveCollabRoutes[i].method_, driveCollabRoutes[i].path) != (driveCollabRoutes[j].method_, driveCollabRoutes[j].path)
+{
+  var a := driveCollabRoutes[i];
+  var b := driveCollabRoutes[j];
+  if a.method_ == b.method_ && a.path == b.path {
+    assert |a.path| == |b.path|;
+    if |a.path| > 7 { assert a.path[7] == b.path[7]; }
+    if |a.path| > 8 { assert a.path[8] == b.path[8]; }
+    if |a.path| > 9 { assert a.path[9] == b.path[9]; }
+    if |a.path| > 10 { assert a.path[10] == b.path[10]; }
+    assert false;
+  }
+}
+
+lemma DriveEditorGroupPathComponents(i: int, j: int)
+  requires 0 <= i < j < |driveEditorRoutes|
+  ensures (driveEditorRoutes[i].method_, driveEditorRoutes[i].path) != (driveEditorRoutes[j].method_, driveEditorRoutes[j].path)
+{
+  var a := driveEditorRoutes[i];
+  var b := driveEditorRoutes[j];
+  if a.method_ == b.method_ && a.path == b.path {
+    assert |a.path| == |b.path|;
+    if |a.path| > 5 { assert a.path[5] == b.path[5]; }
+    if |a.path| > 6 { assert a.path[6] == b.path[6]; }
+    if |a.path| > 7 { assert a.path[7] == b.path[7]; }
+    if |a.path| > 8 { assert a.path[8] == b.path[8]; }
+    if |a.path| > 9 { assert a.path[9] == b.path[9]; }
+    assert false;
+  }
+}
+
+lemma DriveFileRouteMeta(d: DeviceRoute)
+  requires d in driveFileRoutes
+  ensures |d.path| > 5 && d.path[2] == Literal("eliza") && d.path[4] == Literal("drive")
+  ensures d.path[5] in {Literal("about"), Literal("drives"), Literal("files"), Literal("uploads"), Literal("trash")}
+  ensures |d.path| >= 8 ==> d.path[7] in {Literal("content"), Literal("export"), Literal("download"), Literal("copy")}
+{}
+
+lemma DriveCollabRouteMeta(d: DeviceRoute)
+  requires d in driveCollabRoutes
+  ensures |d.path| >= 8 && d.path[2] == Literal("eliza") && d.path[4] == Literal("drive") && d.path[5] == Literal("files")
+  ensures d.path[7] in {Literal("permissions"), Literal("access-proposals"), Literal("comments"), Literal("revisions")}
+{}
+
+lemma DriveEditorRouteMeta(d: DeviceRoute)
+  requires d in driveEditorRoutes
+  ensures |d.path| > 5 && d.path[2] == Literal("eliza") && d.path[4] == Literal("drive")
+  ensures d.path[5] in {Literal("docs"), Literal("sheets"), Literal("slides")}
+{}
+
+lemma GoogleCoreRouteMeta(d: DeviceRoute)
+  requires d in googleCoreRoutes
+  ensures |d.path| > 4 && d.path[2] == Literal("eliza")
+  ensures d.path[4] in {Literal("status"), Literal("accounts"), Literal("connect"), Literal("disconnect"), Literal("gmail"), Literal("calendar")}
+{}
+
+lemma GoogleDriveRouteKeyFacts()
+  ensures ProofLib.DistinctBy(googleDriveRoutes, (d: DeviceRoute) => (d.method_, d.path))
+  ensures forall d :: d in googleDriveRoutes ==> |d.path| > 4 && d.path[2] == Literal("eliza") && d.path[4] == Literal("drive")
+{
+  var key := (d: DeviceRoute) => (d.method_, d.path);
+  forall i, j | 0 <= i < |driveFileRoutes| && 0 <= j < |driveFileRoutes| && i != j ensures key(driveFileRoutes[i]) != key(driveFileRoutes[j]) {
+    if i < j { DriveFileGroupPathComponents(i, j); } else { DriveFileGroupPathComponents(j, i); }
+  }
+  forall i, j | 0 <= i < |driveCollabRoutes| && 0 <= j < |driveCollabRoutes| && i != j ensures key(driveCollabRoutes[i]) != key(driveCollabRoutes[j]) {
+    if i < j { DriveCollabGroupPathComponents(i, j); } else { DriveCollabGroupPathComponents(j, i); }
+  }
+  forall i, j | 0 <= i < |driveEditorRoutes| && 0 <= j < |driveEditorRoutes| && i != j ensures key(driveEditorRoutes[i]) != key(driveEditorRoutes[j]) {
+    if i < j { DriveEditorGroupPathComponents(i, j); } else { DriveEditorGroupPathComponents(j, i); }
+  }
+  forall a, b | a in driveFileRoutes && b in driveCollabRoutes ensures key(a) != key(b) {
+    DriveFileRouteMeta(a);
+    DriveCollabRouteMeta(b);
+    if a.path == b.path {
+      assert a.path[7] == b.path[7];
+      assert false;
+    }
+  }
+  ProofLib.DistinctByConcat(driveFileRoutes, driveCollabRoutes, key);
+  var filesAndCollab := driveFileRoutes + driveCollabRoutes;
+  forall a, b | a in filesAndCollab && b in driveEditorRoutes ensures key(a) != key(b) {
+    if a in driveFileRoutes { DriveFileRouteMeta(a); } else { DriveCollabRouteMeta(a); }
+    DriveEditorRouteMeta(b);
+    if a.path == b.path {
+      assert a.path[5] == b.path[5];
+      assert false;
+    }
+  }
+  ProofLib.DistinctByConcat(filesAndCollab, driveEditorRoutes, key);
+  assert googleDriveRoutes == filesAndCollab + driveEditorRoutes;
+  forall d | d in googleDriveRoutes ensures |d.path| > 4 && d.path[2] == Literal("eliza") && d.path[4] == Literal("drive") {
+    if d in driveFileRoutes { DriveFileRouteMeta(d); }
+    else if d in driveCollabRoutes { DriveCollabRouteMeta(d); }
+    else { DriveEditorRouteMeta(d); }
+  }
+}
+
 lemma GoogleRouteKeyFacts()
   ensures ProofLib.DistinctBy(googleRoutes, (d: DeviceRoute) => (d.method_, d.path))
   ensures forall d :: d in googleRoutes ==> |d.path| > 2 && d.path[2] in {Literal("eliza")}
 {
   var key := (d: DeviceRoute) => (d.method_, d.path);
-  forall i, j | 0 <= i < |googleRoutes| && 0 <= j < |googleRoutes| && i != j
-    ensures key(googleRoutes[i]) != key(googleRoutes[j])
+  forall i, j | 0 <= i < |googleCoreRoutes| && 0 <= j < |googleCoreRoutes| && i != j
+    ensures key(googleCoreRoutes[i]) != key(googleCoreRoutes[j])
   {
-    if i < j { GoogleGroupPathComponents(i, j); }
-    else { GoogleGroupPathComponents(j, i); }
+    if i < j { GoogleCoreGroupPathComponents(i, j); }
+    else { GoogleCoreGroupPathComponents(j, i); }
   }
+  GoogleDriveRouteKeyFacts();
+  forall a, b | a in googleCoreRoutes && b in googleDriveRoutes
+    ensures key(a) != key(b)
+  {
+    GoogleCoreRouteMeta(a);
+    if a.path == b.path {
+      assert a.path[4] == b.path[4];
+      assert false;
+    }
+  }
+  ProofLib.DistinctByConcat(googleCoreRoutes, googleDriveRoutes, key);
+  assert googleRoutes == googleCoreRoutes + googleDriveRoutes;
   forall d | d in googleRoutes
     ensures |d.path| > 2 && d.path[2] in {Literal("eliza")}
   {
-    var i :| 0 <= i < |googleRoutes| && googleRoutes[i] == d;
-    GoogleRouteAtNamespace(i);
+    if d in googleCoreRoutes { GoogleCoreRouteMeta(d); }
+    else { assert d in googleDriveRoutes; }
   }
 }
-
-lemma GoogleRouteAtNamespace(i: int)
-  requires 0 <= i < |googleRoutes|
-  ensures var path := googleRoutes[i].path;
-    |path| > 2 && path[2] in {Literal("eliza")}
-{}
 
 lemma AppendDisjointRouteGroups(earlier: seq<DeviceRoute>, later: seq<DeviceRoute>, earlierNames: set<Segment>, laterNames: set<Segment>)
   requires ProofLib.DistinctBy(earlier, (d: DeviceRoute) => (d.method_, d.path))

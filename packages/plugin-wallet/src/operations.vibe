@@ -1,0 +1,102 @@
+// spec/wallet/index.md, "Story: Preview an exact wallet operation before executing it"; spec/wallet/index.md, "A review binds the complete immutable wallet operation"; spec/wallet/index.md, "An approval and fresh quote belong to the same operation"; spec/wallet/index.md, "A route quote answers the current amount and destination"
+import type { WalletOperationPreviewRequest } from "@elizaos/plugin-wallet-client"
+import {
+  Machine, freshWalletQuote, machine, validWalletIntent, walletNeedsReview, walletQuoteMatches,
+  type WalletActionKind, type WalletBackend, type WalletFamily, type WalletIntent, type WalletIntentMode, type WalletMarketQuote, type WalletRun,
+} from "../gen/wallet.effect.vibe"
+import type { ChainReceipt, SignedSubmission, TransferQuote } from "./chain.vibe"
+import { walletDigest } from "./journal.vibe"
+
+export type { WalletActionKind, WalletBackend, WalletIntent, WalletIntentMode, WalletMarketQuote }
+
+export interface WalletOperationTerms extends Omit<WalletOperationPreviewRequest, "family" | "intentMode"> {
+  readonly family: WalletFamily
+  readonly intentMode: WalletIntentMode
+}
+
+export interface RemoteSignerBackend {
+  readonly backend: "RemoteSigner"
+  account(family: WalletFamily, chainId: string): Promise<string | undefined>
+  preflight(intent: WalletIntent, terms: WalletOperationTerms): Promise<{ readonly allowed: boolean; readonly reason?: string }>
+  quote(intent: WalletIntent, terms: WalletOperationTerms): Promise<TransferQuote>
+  sign(intent: WalletIntent, terms: WalletOperationTerms, quote: TransferQuote): Promise<SignedSubmission>
+  receipt(chainId: string, operationRef: string): Promise<ChainReceipt>
+}
+
+export interface VenueQuoteResult {
+  readonly venueId: string
+  readonly observedAt: number
+  readonly maximumFee: string
+  readonly minimumOutputUnits?: string
+  readonly simulationOk: boolean
+  readonly details?: string
+}
+
+export interface WalletVenueAdapter {
+  readonly venueId: string
+  readonly operations: readonly WalletActionKind[]
+  quote(intent: WalletIntent, terms: WalletOperationTerms): Promise<VenueQuoteResult>
+}
+
+export interface WalletOperationPreview {
+  readonly run: WalletRun
+  readonly terms: WalletOperationTerms
+  readonly quote: WalletMarketQuote
+  readonly maximumFee: string
+  readonly simulationOk: boolean
+  readonly requiresReview: boolean
+}
+
+export function walletOperationCommitment(terms: WalletOperationTerms): string {
+  return walletDigest([
+    "wallet-operation-commitment-v1",
+    terms.family,
+    terms.chainId,
+    terms.backend,
+    terms.operation,
+    terms.intentMode,
+    terms.account,
+    terms.recipient,
+    terms.asset,
+    terms.atomicUnits,
+    terms.service ?? "default",
+    terms.outputAsset ?? "",
+    terms.minimumOutputUnits ?? "",
+    String(terms.quoteExpiresAt ?? 0),
+    String(terms.slippageBps ?? 0),
+    terms.destinationChainId ?? "",
+    terms.governanceCalldata ?? "",
+    terms.poolId ?? "",
+    terms.tickRange ?? "",
+    terms.positionId ?? "",
+    terms.venueId ?? "",
+    terms.venueInstructions ?? "",
+  ])
+}
+
+export function buildWalletIntent(intentId: string, terms: WalletOperationTerms): WalletIntent {
+  return {
+    intentId,
+    commitment: walletOperationCommitment(terms),
+    account: terms.account,
+    chainId: terms.chainId,
+    family: terms.family,
+    backend: terms.backend,
+    operation: terms.operation,
+    intentMode: terms.intentMode,
+  }
+}
+
+export effect function prepareWalletOperationRun(
+  intent: WalletIntent,
+  quote: WalletMarketQuote,
+  quoteUntil: number,
+  wallTime: number,
+) {
+  if (!validWalletIntent(intent)) return undefined
+  if (!freshWalletQuote(quote.observedAt, wallTime) || !walletQuoteMatches(intent, quote, wallTime)) return undefined
+  provide machine() {
+    const run = (try Machine).send({ type: "prepareWallet", intent, quoteUntil }) catch () => undefined
+    return run === undefined ? undefined : { run, requiresReview: walletNeedsReview(intent) }
+  }
+}

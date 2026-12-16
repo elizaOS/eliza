@@ -114,6 +114,18 @@ pure def lawAReadableRecordIsEmptiedOnlyWithItsData(resident: bool): bool =
   emptyErases(RecordRead, resident) == resident
 ```
 
+### Other packages reach the agent's workspace through the device_filesystem service, without changing reviewed owner files
+
+The agent's workspace service runs under the key `device_filesystem` and
+exposes `read`, `write` and `list` over the agent's own workspace directory
+([workspace](./workspace.md)). None of those calls performs a reviewed
+operation on the owner's shared storage.
+
+```quint
+import service.* from "../kinds/service"
+pure val deviceFilesystemService: Service = { key: "device_filesystem", allowsMultiple: false, drives: Map(), reads: Set("read", "write", "list"), machine: reflected }
+```
+
 ## Story: Keep every batch outcome, including the ones I cannot be sure of
 
 > As the owner, I want a batch of file operations to stop when I leave,

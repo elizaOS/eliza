@@ -1,0 +1,359 @@
+// spec/imessage/context.md, "Provider context caps recent chats and messages with unique non-empty identifiers"; spec/imessage/context.md, "The iMessage actions and providers are offered to the owner in messaging contexts"; spec/imessage/delivery.md, "Story: Stage outbound attachments before sending and preserve partial-delivery receipts"
+import {
+  defineAction,
+  OWNER_EXCLUSIVE_DISCLOSURE_GATE,
+  promoteSubactionsToActions,
+  serviceOf,
+  truncateWellFormed,
+  type Action,
+  type ActionResult,
+  type Handled,
+  type ProviderDataRecord,
+  type Refused,
+} from "@elizaos/core"
+import type { MaybeInt, MaybeText, MaybeTexts } from "../gen/core__actionInput.effect.vibe"
+import {
+  clampMessagesLimit,
+  imessageAction,
+  imessageContactsAction as imessageContactsActionBound,
+} from "../gen/imessage__context.effect.vibe"
+import {
+  isValidIMessageContactId,
+  MAX_ACTION_PAGE_LIMIT,
+  MAX_MESSAGE_PREVIEW_CHARS,
+  normalizeContactHandle,
+} from "./types.vibe"
+import { imessageServiceKey } from "./service.vibe"
+
+export const IMESSAGE_OPS = [
+  "contacts",
+  "list_chats",
+  "list_messages",
+  "search_messages",
+  "send",
+  "status",
+] as const
+
+export type IMessageOp = (typeof IMESSAGE_OPS)[number]
+
+function readText(value: MaybeText): string | undefined {
+  if (value.tag !== "SomeText") return undefined
+  const trimmed = value.given.trim()
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
+function readInt(value: MaybeInt): number | undefined {
+  return value.tag === "SomeInt" && Number.isFinite(value.given) ? Math.trunc(value.given) : undefined
+}
+
+function readTexts(value: MaybeTexts): string[] | undefined {
+  if (value.tag !== "SomeTexts") return undefined
+  const items = value.given.map((entry) => entry.trim()).filter((entry) => entry.length > 0)
+  return items.length > 0 ? items : undefined
+}
+
+function previewText(text: string): string {
+  if (text.length <= MAX_MESSAGE_PREVIEW_CHARS) return text
+  return `${truncateWellFormed(text, MAX_MESSAGE_PREVIEW_CHARS - 1).trimEnd()}…`
+}
+
+function refused(op: string, code: string, message: string): Refused {
+  const data: ProviderDataRecord = { code, message, ok: false, op }
+  return {
+    refused: message,
+    promptData: data,
+    promptDataMode: "replace-data",
+    data,
+  }
+}
+
+function handledEmpty(text: string, data: ProviderDataRecord): Handled<readonly []> {
+  return {
+    filed: [],
+    text,
+    promptData: data,
+    promptDataMode: "replace-data",
+    data,
+  }
+}
+
+function summarizeIMessageResult(
+  result: ActionResult | undefined,
+  params: Record<string, unknown>,
+): string {
+  const raw = params.action
+  const op = typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : "imessage"
+  if (!result) return `IMESSAGE(${op}): no result`
+  if (!result.success) return `IMESSAGE(${op}) failed: ${result.text ?? String(result.error ?? "error")}`
+  return `IMESSAGE(${op}): ${previewText(result.text ?? "ok")}`
+}
+
+export const imessageCanonicalAction: Action = defineAction(imessageAction, {
+  private: true,
+  description: "Send or read iMessages, list chats, or inspect iMessage transport status.",
+  descriptionCompressed: "Send/read/search iMessages, list chats, or check status.",
+  similes: ["SEND_IMESSAGE", "READ_IMESSAGE", "IMESSAGE_CHAT"],
+  disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
+  cacheStable: true,
+  toolSchemaStrict: true,
+  modelClass: "TEXT_SMALL",
+  summarize: summarizeIMessageResult,
+  describe: {
+    action: "iMessage operation to execute.",
+    chatId: "Target chat identifier for reading, searching, or group sending.",
+    limit: "Maximum results to return (1-50).",
+    mediaUrl: "Attachment /api/media/... path or public HTTPS URL (native macOS transport only).",
+    mediaUrls: "Multiple attachment /api/media/... paths or public HTTPS URLs (native macOS transport only).",
+    query: "Search term for messages.",
+    text: "Message body to send.",
+    to: "Recipient phone, email, or chat_id: target.",
+  },
+  bounds: {
+    limit: { minimum: 1, maximum: MAX_ACTION_PAGE_LIMIT },
+  },
+  validate: async (runtime) => Boolean(serviceOf(runtime, imessageServiceKey)),
+  handle: {
+    Status: async (_input, { runtime }) => {
+      const service = serviceOf(runtime, imessageServiceKey)
+      if (!service) return refused("status", "SERVICE_UNAVAILABLE", "iMessage service is not running.")
+      const status = service.getStatus()
+      return handledEmpty(
+        `iMessage (${status.transport}): connected=${status.connected}, chatDb=${status.chatDbAvailable}.`,
+        {
+          available: status.available,
+          channelId: status.channelId,
+          chatDbAvailable: status.chatDbAvailable,
+          connected: status.connected,
+          reason: status.reason,
+          sendOnly: status.sendOnly,
+          transport: status.transport,
+        },
+      )
+    },
+    Send: async (input, { runtime }) => {
+      const service = serviceOf(runtime, imessageServiceKey)
+      if (!service) return refused("send", "SERVICE_UNAVAILABLE", "iMessage service is not running.")
+      const to = readText(input.to)
+      const chatId = readText(input.chatId)
+      const destination = chatId ? (chatId.startsWith("chat_id:") ? chatId : `chat_id:${chatId}`) : to
+      const text = readText(input.text) ?? ""
+      const mediaUrl = readText(input.mediaUrl)
+      const mediaUrls = readTexts(input.mediaUrls)
+      if (!destination) return refused("send", "MISSING_TARGET", "Provide to or chatId.")
+      if (!text && !mediaUrl && !mediaUrls?.length) {
+        return refused("send", "EMPTY_MESSAGE", "Provide text, mediaUrl, or mediaUrls.")
+      }
+      const sent = await service.sendMessage(destination, text, {
+        ...(mediaUrl ? { mediaUrl } : {}),
+        ...(mediaUrls ? { mediaUrls } : {}),
+        allowLocalFiles: false,
+      })
+      if (!sent.success) return refused("send", "SEND_FAILED", sent.error ?? "Failed to send iMessage.")
+      const resolvedChatId = sent.chatId ?? destination
+      const data: ProviderDataRecord = {
+        chatId: resolvedChatId,
+        localEffectIds: sent.localEffectIds ?? [],
+        messageId: sent.messageId ?? null,
+        messageIds: sent.messageIds ?? [],
+        sent: true,
+      }
+      return {
+        filed: [imessageAction.debt("imessage.send")] as const,
+        resourceId: sent.messageId ?? resolvedChatId,
+        text: `Sent iMessage to ${resolvedChatId}.`,
+        promptData: data,
+        promptDataMode: "replace-data",
+        data,
+      }
+    },
+    ListChats: async (input, { runtime }) => {
+      const service = serviceOf(runtime, imessageServiceKey)
+      if (!service) return refused("list_chats", "SERVICE_UNAVAILABLE", "iMessage service is not running.")
+      const limit = clampMessagesLimit(readInt(input.limit) ?? 20, 20, MAX_ACTION_PAGE_LIMIT)
+      const contacts = service.getContacts()
+      const chats = await service.getChats()
+      const seen = new Set<string>()
+      const bounded = []
+      for (const chat of chats) {
+        if (!chat.chatId || seen.has(chat.chatId)) continue
+        seen.add(chat.chatId)
+        const primary = chat.participants[0]?.handle ?? chat.chatId
+        bounded.push({
+          chatId: chat.chatId,
+          chatType: chat.chatType,
+          label: chat.displayName ?? contacts.get(normalizeContactHandle(primary))?.name ?? primary,
+          participants: chat.participants.map((p) => p.handle),
+        })
+        if (bounded.length >= limit) break
+      }
+      return handledEmpty(`Listed ${bounded.length} chat(s).`, { chats: bounded, count: bounded.length })
+    },
+    ListMessages: async (input, { runtime }) => {
+      const service = serviceOf(runtime, imessageServiceKey)
+      if (!service) return refused("list_messages", "SERVICE_UNAVAILABLE", "iMessage service is not running.")
+      const limit = clampMessagesLimit(readInt(input.limit) ?? 20, 20, MAX_ACTION_PAGE_LIMIT)
+      const chatId = readText(input.chatId)
+      const rows = await service.getMessages({ ...(chatId ? { chatId } : {}), limit })
+      const messages = rows.map((m) => ({
+        chatId: m.chatId,
+        handle: m.handle,
+        hasAttachments: m.hasAttachments,
+        id: m.id,
+        isFromMe: m.isFromMe,
+        text: previewText(m.text),
+        timestamp: m.timestamp,
+      }))
+      return handledEmpty(`Read ${messages.length} message(s).`, { count: messages.length, messages })
+    },
+    SearchMessages: async (input, { runtime }) => {
+      const service = serviceOf(runtime, imessageServiceKey)
+      if (!service) return refused("search_messages", "SERVICE_UNAVAILABLE", "iMessage service is not running.")
+      const query = input.query.trim()
+      if (!query) return refused("search_messages", "MISSING_QUERY", "Provide query to search messages.")
+      const limit = clampMessagesLimit(readInt(input.limit) ?? 20, 20, MAX_ACTION_PAGE_LIMIT)
+      const chatId = readText(input.chatId)
+      const rows = await service.searchMessages({ query, ...(chatId ? { chatId } : {}), limit })
+      const matches = rows.map((m) => ({
+        chatId: m.chatId,
+        handle: m.handle,
+        id: m.id,
+        isFromMe: m.isFromMe,
+        text: previewText(m.text),
+        timestamp: m.timestamp,
+      }))
+      return handledEmpty(`Found ${matches.length} message(s) matching "${query}".`, {
+        count: matches.length,
+        messages: matches,
+        query,
+      })
+    },
+  },
+})
+
+export const imessageContactsAction: Action = defineAction(imessageContactsActionBound, {
+  description: "List, search, create, update, or delete Apple Contacts.",
+  descriptionCompressed: "Manage Apple Contacts.",
+  similes: ["IMESSAGE_CONTACTS"],
+  disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
+  cacheStable: true,
+  toolSchemaStrict: true,
+  modelClass: "TEXT_SMALL",
+  describe: {
+    contactId: "Apple Contacts person id for update or delete.",
+    contactOp: "Contacts sub-operation (list, search, create, update, delete).",
+    emails: "Email addresses to set or add on a contact.",
+    firstName: "Contact first name.",
+    lastName: "Contact last name.",
+    limit: "Maximum results to return (1-50).",
+    phones: "Phone numbers to set or add on a contact.",
+    query: "Search term for contacts.",
+    removeEmails: "Email addresses to remove from a contact.",
+    removePhones: "Phone numbers to remove from a contact.",
+  },
+  bounds: {
+    limit: { minimum: 1, maximum: MAX_ACTION_PAGE_LIMIT },
+  },
+  validate: async (runtime) => Boolean(serviceOf(runtime, imessageServiceKey)),
+  handle: {
+    ManageContacts: async (input, { runtime }) => {
+      const service = serviceOf(runtime, imessageServiceKey)
+      if (!service) return refused("contacts", "SERVICE_UNAVAILABLE", "iMessage service is not running.")
+      const contactOp = readText(input.contactOp) ?? "list"
+      const limit = clampMessagesLimit(readInt(input.limit) ?? 25, 25, MAX_ACTION_PAGE_LIMIT)
+      if (contactOp === "list" || contactOp === "search") {
+        const query = readText(input.query)?.toLowerCase() ?? ""
+        const all = await service.listAllContacts()
+        const filtered = query
+          ? all.filter((c) => {
+              const hay = [
+                c.name,
+                c.firstName ?? "",
+                c.lastName ?? "",
+                ...c.phones.map((p) => p.value),
+                ...c.emails.map((e) => e.value),
+              ].join(" ").toLowerCase()
+              return hay.includes(query)
+            })
+          : all
+        const items = filtered.slice(0, limit).map((c) => ({
+          id: c.id,
+          name: c.name,
+          phones: c.phones.map((p) => p.value),
+          emails: c.emails.map((e) => e.value),
+        }))
+        return handledEmpty(`Returned ${items.length} of ${filtered.length} contact(s).`, {
+          contacts: items,
+          count: items.length,
+          total: filtered.length,
+        })
+      }
+      if (contactOp === "create") {
+        const firstName = readText(input.firstName)
+        const lastName = readText(input.lastName)
+        const phones = readTexts(input.phones)?.map((value) => ({ value }))
+        const emails = readTexts(input.emails)?.map((value) => ({ value }))
+        if (!firstName && !lastName && !phones?.length && !emails?.length) {
+          return refused("contacts", "INVALID_CONTACT", "Provide firstName, lastName, phones, or emails.")
+        }
+        const id = await service.addContact({ firstName, lastName, phones, emails })
+        if (!id) return refused("contacts", "CONTACT_CREATE_FAILED", "Could not create Apple Contact.")
+        return handledEmpty(`Created contact ${id}.`, { created: true, id })
+      }
+      const contactId = readText(input.contactId)
+      if (!contactId || !isValidIMessageContactId(contactId)) {
+        return refused("contacts", "INVALID_CONTACT_ID", "Valid contactId is required.")
+      }
+      if (contactOp === "update") {
+        const ok = await service.updateContact(contactId, {
+          firstName: readText(input.firstName),
+          lastName: readText(input.lastName),
+          addPhones: readTexts(input.phones)?.map((value) => ({ value })),
+          removePhones: readTexts(input.removePhones),
+          addEmails: readTexts(input.emails)?.map((value) => ({ value })),
+          removeEmails: readTexts(input.removeEmails),
+        })
+        if (!ok) return refused("contacts", "CONTACT_UPDATE_FAILED", "Could not update Apple Contact.")
+        return handledEmpty(`Updated contact ${contactId}.`, { id: contactId, updated: true })
+      }
+      if (contactOp === "delete") {
+        const ok = await service.deleteContact(contactId)
+        if (!ok) return refused("contacts", "CONTACT_DELETE_FAILED", "Could not delete Apple Contact.")
+        return handledEmpty(`Deleted contact ${contactId}.`, { deleted: true, id: contactId })
+      }
+      return refused("contacts", "INVALID_CONTACT_OP", `Unsupported contactOp: ${contactOp}`)
+    },
+  },
+})
+
+export const imessageActions: readonly Action[] = [
+  ...promoteSubactionsToActions(imessageCanonicalAction, {
+    overrides: {
+      list_chats: {
+        description: "List recent iMessage and SMS conversations.",
+        descriptionCompressed: "List recent iMessage chats.",
+        modelClass: "TEXT_SMALL",
+      },
+      list_messages: {
+        description: "Read recent iMessages, optionally filtered by chatId.",
+        descriptionCompressed: "Read recent iMessages.",
+        modelClass: "TEXT_SMALL",
+      },
+      search_messages: {
+        description: "Search iMessage history by text or handle.",
+        descriptionCompressed: "Search iMessage history.",
+        modelClass: "TEXT_SMALL",
+      },
+      send: {
+        description: "Send an iMessage text or attachment to a handle or chat.",
+        descriptionCompressed: "Send an iMessage.",
+        modelClass: "TEXT_LARGE",
+      },
+      status: {
+        description: "Inspect iMessage transport readiness and permissions.",
+        descriptionCompressed: "Check iMessage status.",
+        modelClass: "TEXT_SMALL",
+      },
+    },
+  }),
+  imessageContactsAction,
+]

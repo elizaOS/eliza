@@ -1,6 +1,8 @@
 // spec/os/browser/pageCommands.md, "Story: Run a website task step only on the page it was planned for"
 import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
+import { pageCommand } from "../browser/src/page-command.mjs"
+import { pageGuidance, walkthroughGuidanceHud } from "../browser/src/page-guidance.mjs"
 import { createSurfaceTaskHandler, type SurfacePage } from "../browser/src/surface-task-handler.mjs"
 import { driver, nativeControlProgram, reviewedTarget } from "./drivers/os__browser__pageCommands.ts"
 
@@ -87,4 +89,14 @@ it.effect('Run a website task step only on the page it was planned for: the curr
   selected = page("https://shop.example/checkout")
   assert.deepStrictEqual(try ask("q5"), { value: { tabId: "page-1", origin: "https://shop.example", title: "Checkout" } })
   try Effect.promise(() => handler.close())
+})
+
+it.effect('Run a website task step only on the page it was planned for: pageCommand, pageGuidance and walkthroughGuidanceHud reject malformed host options (spec/os/browser/pageCommands.md, "The peer takes only the fixed page commands, and a request needs a live binding and its scope")', effect () => {
+  const invalidHost = { embeddedRoot: "yes" } as unknown as Parameters<typeof pageCommand>[3]
+  const cmdResult = try Effect.try(() => pageCommand({ subaction: "snapshot" }, "snap-invalid", false, invalidHost)) as { readonly error?: { readonly kind?: string } }
+  assert.strictEqual(cmdResult.error?.kind, "INVALID_REQUEST")
+  const guideResult = try Effect.try(() => pageGuidance({ kind: "show" }, invalidHost)) as { readonly visible?: boolean; readonly reason?: string }
+  assert.deepStrictEqual(guideResult, { visible: false, reason: "invalid-context" })
+  const hudResult = try Effect.try(() => walkthroughGuidanceHud({ kind: "show", narration: "Step" }, invalidHost))
+  assert.deepStrictEqual(hudResult, { visible: false })
 })

@@ -17,12 +17,38 @@ export interface GuardedStreamScannerOptions {
 
 export const NOTHING: GuardedStreamOutput = { safe: "", visible: "" }
 
+const OPEN_DOUBLE_QUOTED_VALUE = String.raw`"(?:\\[\s\S]|[^"\\])*\\?(?:"[^\s]*)?`
+const OPEN_SINGLE_QUOTED_VALUE = String.raw`'(?:\\[\s\S]|'(?:[sdmt]|ll|re|ve)\b|[^'\\])*\\?(?:'[^\s]*)?`
+const OPEN_ASSIGNED_VALUE = String.raw`(?:${OPEN_DOUBLE_QUOTED_VALUE}|${OPEN_SINGLE_QUOTED_VALUE}|[^\s"'\\]*)`
+const QUOTED_CREDENTIAL_KEY_SUFFIX = String.raw`(?:api[_.\-\s]?key|access[_.\-\s]?key|access[_.\-\s]?token|refresh[_.\-\s]?token|auth[_.\-\s]?token|bot[_.\-\s]?token|session[_.\-\s]?key|private[_.\-\s]?key|client[_.\-\s]?secret|seed[_.\-\s]?phrase|connection[_.\-\s]?string|webhook[_.\-\s]?url|passphrase|password|passwd|mnemonic|credential|authorization|cookie|secret|token|seed|key)`
+const QUOTED_CREDENTIAL_KEY_PREFIX = String.raw`(?:api|access|refresh|auth|bot|session|private|client|seed|connection|webhook)`
+const OPEN_ESCAPED_JSON_VALUE = String.raw`\\"(?:\\\\\\\\|\\\\\\"|\\\\[^"\\]|\\[^"\\]|[^"\\])*\\?(?:\\"[^\s]*)?`
+const CLI_CREDENTIAL_FLAG_SUFFIX = String.raw`(?:(?:api|access|session|private|master|signing|ssh|encryption)[-_]?key|access[-_]?token|refresh[-_]?token|auth[-_]?token|bot[-_]?token|client[-_]?secret|seed[-_]?phrase|connection[-_]?string|webhook[-_]?url|pass[-_]?phrase|pass[-_]?word|passwd|mnemonic|credential|cookie|secret|token)`
+
 const OPENER_PATTERNS: readonly RegExp[] = [
-  /[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|MNEMONIC|SEED|CREDENTIAL|SEED[_-]?PHRASE)\s*(?:[=:]\s*(?:["']?[^\s"'\\]*)?)?$/i,
+  new RegExp(
+    String.raw`(?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|MNEMONIC|SEED|CREDENTIAL|COOKIE|AUTHORIZATION|SEED[_.-]?PHRASE|CONNECTION[_.-]?STRING|WEBHOOK[_.-]?URL)\s*(?:[=:]\s*${OPEN_ASSIGNED_VALUE}?)?$`,
+    "i",
+  ),
 
-  /"(?:apiKey|token|secret|password|passwd|accessToken|refreshToken|mnemonic|seedPhrase|passphrase|privateKey|credential)"\s*(?::\s*(?:"[^"]*(?:"[^\s]*)?)?)?$/i,
+  new RegExp(
+    String.raw`(["'])(?:[A-Za-z0-9]+[_.\-\s]){0,8}(?:${QUOTED_CREDENTIAL_KEY_SUFFIX}\1\s*(?:[:=]\s*${OPEN_ASSIGNED_VALUE}?)?|${QUOTED_CREDENTIAL_KEY_PREFIX}\s+)$`,
+    "i",
+  ),
 
-  /--(?:api[-_]?key|token|secret|password|passwd)(?:[=\s]+(?:["']?[^\s"']*)?)?$/i,
+  new RegExp(
+    String.raw`\\"(?:[A-Za-z0-9]+[_.\-\s]){0,8}(?:${QUOTED_CREDENTIAL_KEY_SUFFIX}\\"\s*(?:[:=]\s*(?:${OPEN_ESCAPED_JSON_VALUE}|[^\s"\\]*)?)?|${QUOTED_CREDENTIAL_KEY_PREFIX}\s+)$`,
+    "i",
+  ),
+
+  new RegExp(
+    String.raw`--(?:[a-z0-9]+[-_]+)*${CLI_CREDENTIAL_FLAG_SUFFIX}(?:(?:\s*=\s*|\s+)${OPEN_ASSIGNED_VALUE}?)?$`,
+    "i",
+  ),
+
+  /\b(?:Proxy-)?Authorization(?:\s*[:=](?:\s*(?:(?:Basic|Bearer)\s+)?[A-Za-z0-9._~+/\-=]*)?|\s*)$/i,
+
+  /\bBearer(?:\s+[A-Za-z0-9._~+/\-=]*)?$/i,
 ]
 
 const AUTHORIZATION_HEADER_TAIL = /\b(?:Proxy-)?Authorization(?:[ \t]*(?::|=)[^\r\n]*|[ \t]*)$/i
@@ -30,6 +56,10 @@ const AUTHORIZATION_HEADER_TAIL = /\b(?:Proxy-)?Authorization(?:[ \t]*(?::|=)[^\
 const GROUPED_RUN_SCAN_LIMIT = 512
 
 const OPENER_WINDOW = 512
+
+const MAX_SAFE_CUT_STEPS = 8
+
+const MAX_OPENER_STEPS = 2
 
 const ARMOR_BEGIN = "-----BEGIN"
 
@@ -70,20 +100,31 @@ export function findSafeCut(p: string, maxTokenLength: number, tokenKeys: () => 
   if (cut > n) cut = n
   if (cut <= 0) return 0
   const keys = tokenKeys()
-  for (let iterations = 0; iterations <= n + 2; iterations += 1) {
+  let openerSteps = 0
+  let openerWalkBack = 0
+  for (let iterations = 0; iterations < MAX_SAFE_CUT_STEPS; iterations += 1) {
     let next = snapToWhitespace(p, cut)
     next = Math.min(next, groupedNumberRunStart(p, next))
     next = Math.min(next, phoneRunStart(p, next))
     next = Math.min(next, bip39RunStart(p, next))
-    next = Math.min(next, openerTailStart(p, next))
+    const beforeOpener = next
+    const afterOpener = openerTailStart(p, next)
+    if (afterOpener < beforeOpener) {
+      openerSteps += 1
+      openerWalkBack += beforeOpener - afterOpener
+      if (openerSteps > MAX_OPENER_STEPS || openerWalkBack > 2 * OPENER_WINDOW) {
+        return 0
+      }
+      next = afterOpener
+    }
     next = Math.min(next, openArmorStart(p, next))
     next = Math.min(next, knownTokenCrossingStart(p, next, keys))
     next = snapToWhitespace(p, next)
-    if (next >= cut) break
+    if (next >= cut) return cut > 0 ? cut : 0
+    if (next <= 0) return 0
     cut = next
-    if (cut <= 0) return 0
   }
-  return cut > 0 ? cut : 0
+  return 0
 }
 
 function snapToWhitespace(p: string, index: number): number {
@@ -97,14 +138,25 @@ function separatorEnd(p: string, i: number, cut: number): number {
   return i === cut ? i : -1
 }
 
+function isIbanCountryHead(p: string, start: number): boolean {
+  return (
+    isAsciiAlpha(p.charCodeAt(start))
+    && isAsciiAlpha(p.charCodeAt(start + 1))
+    && isDigit(p.charCodeAt(start + 2))
+    && isDigit(p.charCodeAt(start + 3))
+  )
+}
+
 function groupedNumberRunStart(p: string, cut: number): number {
   let i = cut
   let groups = 0
-  let hasDigitGroup = false
-  let runStart = cut
+  let validHasDigit = false
+  let validRunStart = cut
+  let pendingLowerIban = false
   for (;;) {
     const sepEnd = separatorEnd(p, i, cut)
     if (sepEnd < 0) break
+    if (pendingLowerIban && sepEnd < i && p.charCodeAt(sepEnd) !== 32) break
     let k = sepEnd
     let len = 0
     let digitInGroup = false
@@ -120,14 +172,26 @@ function groupedNumberRunStart(p: string, cut: number): number {
 
     if (k > 0 && isAlnum(p.charCodeAt(k - 1))) break
 
-    if (!digitInGroup && !(len === 4 && upperAlnum)) break
+    if (pendingLowerIban) {
+      if (len !== 4) break
+      if (isIbanCountryHead(p, k)) {
+        validHasDigit = true
+        validRunStart = k
+        pendingLowerIban = false
+      }
+    } else if (digitInGroup || (len === 4 && upperAlnum)) {
+      if (digitInGroup) validHasDigit = true
+      validRunStart = k
+    } else if (len === 4 && (sepEnd === cut || p.charCodeAt(sepEnd) === 32)) {
+      pendingLowerIban = true
+    } else {
+      break
+    }
     groups += 1
-    if (digitInGroup) hasDigitGroup = true
-    runStart = k
     i = k
-    if (cut - runStart > GROUPED_RUN_SCAN_LIMIT) return 0
+    if (cut - k > GROUPED_RUN_SCAN_LIMIT) return 0
   }
-  return groups >= 1 && hasDigitGroup ? runStart : cut
+  return groups >= 1 && validHasDigit ? validRunStart : cut
 }
 
 function phoneRunStart(p: string, cut: number): number {

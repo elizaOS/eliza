@@ -1,0 +1,282 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
+import { defineProvider, Service, serviceKey, serviceOf, type IAgentRuntime, type Plugin, type Provider, type ProviderResult } from "@elizaos/core"
+import { mcpServersProvider, mcpServiceSpec, type McpServer } from "../gen/mcp.effect.vibe"
+import { callMcpTool, listMcpTools } from "./client.vibe"
+import { createMcpConnectionPolicy, McpConnectionPolicy, McpRefused, McpUnavailable, type McpConnectionPolicyOptions, type McpServerConfig } from "./policy.vibe"
+import { isSchemaNode } from "./schema.vibe"
+
+export type McpServerConnectionStatus = "disconnected" | "connected" | "error"
+
+export interface McpDiscoveredTool {
+  readonly serverId: string
+  readonly name: string
+  readonly description: string
+}
+
+export interface McpServerSnapshot {
+  readonly server: McpServer
+  readonly status: McpServerConnectionStatus
+  readonly tools: readonly McpDiscoveredTool[]
+  readonly reconnectAttempts: number
+  readonly lastError?: string
+}
+
+export interface McpServiceOptions {
+  readonly servers?: Readonly<Record<string, McpServerConfig>>
+  readonly allowedCommands?: readonly string[]
+  readonly approvedFetch?: typeof fetch
+  readonly allowLocalHttp?: boolean
+  readonly policy?: McpConnectionPolicy.Shape
+}
+
+interface ManagedServerEntry {
+  server: McpServer
+  status: McpServerConnectionStatus
+  tools: McpDiscoveredTool[]
+  reconnectAttempts: number
+  lastError?: string
+}
+
+function parseServerConfig(raw: unknown): McpServerConfig | undefined {
+  if (!isSchemaNode(raw)) return undefined
+  const enabled = typeof raw.enabled === "boolean" ? raw.enabled : true
+  const serverEpoch = typeof raw.serverEpoch === "number" && Number.isSafeInteger(raw.serverEpoch) && raw.serverEpoch > 0 ? raw.serverEpoch : 1
+  if (raw.transport === "StdioTransport" || raw.type === "stdio") {
+    if (typeof raw.command !== "string" || raw.command.trim() === "") return undefined
+    const args = Array.isArray(raw.args) && raw.args.every((item): item is string => typeof item === "string") ? raw.args : []
+    const env: Record<string, string> = {}
+    if (isSchemaNode(raw.env)) {
+      for (const [k, v] of Object.entries(raw.env)) {
+        if (typeof v === "string") env[k] = v
+      }
+    }
+    return { transport: "StdioTransport", command: raw.command, args, env, enabled, serverEpoch }
+  }
+  if (raw.transport === "HttpTransport" || raw.type === "http" || raw.type === "streamable-http") {
+    if (typeof raw.url !== "string" || raw.url.trim() === "") return undefined
+    return { transport: "HttpTransport", url: raw.url, enabled, serverEpoch }
+  }
+  return undefined
+}
+
+export function parseMcpServersSetting(raw: unknown): Record<string, McpServerConfig> {
+  let value: unknown = raw
+  if (typeof raw === "string") {
+    const trimmed = raw.trim()
+    if (trimmed === "") return {}
+    try {
+      value = JSON.parse(trimmed)
+    } catch {
+      return {}
+    }
+  }
+  if (!isSchemaNode(value)) return {}
+  const container = isSchemaNode(value.servers) ? value.servers : value
+  const servers: Record<string, McpServerConfig> = {}
+  for (const [serverId, entry] of Object.entries(container)) {
+    const parsed = parseServerConfig(entry)
+    if (parsed !== undefined) servers[serverId] = parsed
+  }
+  return servers
+}
+
+export class McpService extends Service {
+  static override readonly serviceType = "mcp" as const
+  static override readonly allowsMultiple = false as const
+  override capabilityDescription = "Connects to configured MCP servers, discovers advertised tools, and runs schema-validated tool calls."
+
+  private readonly entries = new Map<string, ManagedServerEntry>()
+  private serversConfig: Record<string, McpServerConfig> = {}
+  private policyOptions: Omit<McpConnectionPolicyOptions, "servers"> = {}
+  private customPolicy: McpConnectionPolicy.Shape | undefined
+
+  constructor(runtime?: IAgentRuntime, options?: McpServiceOptions) {
+    super(runtime)
+    this.customPolicy = options?.policy
+    this.policyOptions = {
+      ...(options?.allowedCommands === undefined ? {} : { allowedCommands: options.allowedCommands }),
+      ...(options?.approvedFetch === undefined ? {} : { approvedFetch: options.approvedFetch }),
+      ...(options?.allowLocalHttp === undefined ? {} : { allowLocalHttp: options.allowLocalHttp }),
+    }
+    const configured = options?.servers ?? parseMcpServersSetting(runtime?.getSetting("MCP_SERVERS"))
+    this.configure(configured)
+  }
+
+  static override async start(runtime: IAgentRuntime): Promise<McpService> {
+    const service = new McpService(runtime)
+    await service.connectAll()
+    return service
+  }
+
+  static create(options: McpServiceOptions, runtime?: IAgentRuntime): McpService {
+    return new McpService(runtime, options)
+  }
+
+  configure(servers: Readonly<Record<string, McpServerConfig>>, options?: Omit<McpConnectionPolicyOptions, "servers">): void {
+    this.serversConfig = { ...servers }
+    if (options !== undefined) this.policyOptions = { ...this.policyOptions, ...options }
+    for (const existingId of [...this.entries.keys()]) {
+      if (!Object.hasOwn(this.serversConfig, existingId)) this.entries.delete(existingId)
+    }
+    for (const [serverId, config] of Object.entries(this.serversConfig)) {
+      const prior = this.entries.get(serverId)
+      const nextEpoch = prior === undefined ? (config.serverEpoch ?? 1) : prior.server.serverEpoch + 1
+      this.entries.set(serverId, {
+        server: { serverId, serverEpoch: nextEpoch, transport: config.transport, enabled: config.enabled !== false },
+        status: "disconnected",
+        tools: [],
+        reconnectAttempts: prior?.reconnectAttempts ?? 0,
+      })
+    }
+  }
+
+  policy(): McpConnectionPolicy.Shape {
+    return this.customPolicy ?? createMcpConnectionPolicy({ servers: this.serversConfig, ...this.policyOptions })
+  }
+
+  getServers(): readonly McpServerSnapshot[] {
+    return [...this.entries.values()].map((entry) => ({
+      server: { ...entry.server },
+      status: entry.status,
+      tools: [...entry.tools],
+      reconnectAttempts: entry.reconnectAttempts,
+      ...(entry.lastError === undefined ? {} : { lastError: entry.lastError }),
+    }))
+  }
+
+  getTools(serverId?: string): readonly McpDiscoveredTool[] {
+    if (serverId !== undefined) return [...(this.entries.get(serverId)?.tools ?? [])]
+    return [...this.entries.values()].flatMap((entry) => entry.tools)
+  }
+
+  async connect(serverId: string): Promise<McpServerSnapshot | undefined> {
+    const entry = this.entries.get(serverId)
+    if (entry === undefined) return undefined
+    if (!entry.server.enabled) {
+      entry.status = "disconnected"
+      entry.tools = []
+      delete entry.lastError
+      return this.getServers().find((item) => item.server.serverId === serverId)
+    }
+    const activePolicy = this.policy()
+    const outcome = await runPromise(effect {
+      return (effect {
+        provide McpConnectionPolicy = activePolicy {
+          const listed = try listMcpTools(entry.server)
+          return { ok: true as const, tools: listed.tools }
+        }
+      }) catch (failure) => ({
+        ok: false as const,
+        reason: failure instanceof McpRefused ? failure.reason : failure instanceof McpUnavailable ? `${failure.operation} failed` : "connection failed",
+      })
+    })
+    if (outcome.ok) {
+      entry.status = "connected"
+      entry.tools = outcome.tools.map((tool) => ({
+        serverId,
+        name: tool.name,
+        description: tool.description ?? `Call ${tool.name} on ${serverId}.`,
+      }))
+      delete entry.lastError
+    } else {
+      entry.status = "error"
+      entry.tools = []
+      entry.lastError = outcome.reason
+    }
+    return this.getServers().find((item) => item.server.serverId === serverId)
+  }
+
+  async connectAll(): Promise<readonly McpServerSnapshot[]> {
+    for (const serverId of this.entries.keys()) {
+      await this.connect(serverId)
+    }
+    return this.getServers()
+  }
+
+  async reconnect(serverId: string): Promise<McpServerSnapshot | undefined> {
+    const entry = this.entries.get(serverId)
+    if (entry === undefined) return undefined
+    entry.server = { ...entry.server, serverEpoch: entry.server.serverEpoch + 1 }
+    entry.reconnectAttempts += 1
+    entry.status = "disconnected"
+    return this.connect(serverId)
+  }
+
+  disconnect(serverId: string): void {
+    const entry = this.entries.get(serverId)
+    if (entry === undefined) return
+    entry.status = "disconnected"
+    entry.tools = []
+    delete entry.lastError
+  }
+
+  async callTool(serverId: string, toolName: string, argumentsToTry: readonly Readonly<Record<string, unknown>>[]): Promise<unknown> {
+    const entry = this.entries.get(serverId)
+    if (entry === undefined) {
+      throw new McpRefused({ serverId, reason: "server is not configured" })
+    }
+    const activePolicy = this.policy()
+    return runPromise(effect {
+      provide McpConnectionPolicy = activePolicy {
+        return try callMcpTool(entry.server, toolName, argumentsToTry)
+      }
+    })
+  }
+
+  override async stop(): Promise<void> {
+    for (const serverId of this.entries.keys()) {
+      this.disconnect(serverId)
+    }
+  }
+}
+
+export const mcpServiceKey = serviceKey(mcpServiceSpec.instance, McpService)
+
+export const mcpProvider: Provider = defineProvider(mcpServersProvider, {
+  description: "Configured MCP servers and their discovered tools.",
+  dynamic: true,
+  get: async (runtime: IAgentRuntime): Promise<ProviderResult> => {
+    const service = serviceOf(runtime, mcpServiceKey)
+    if (service === null) {
+      return { text: "", values: { mcpServerCount: 0, mcpToolCount: 0 }, data: { servers: [], tools: [] } }
+    }
+    const servers = service.getServers()
+    const tools = service.getTools()
+    if (servers.length === 0) {
+      return { text: "", values: { mcpServerCount: 0, mcpToolCount: 0 }, data: { servers: [], tools: [] } }
+    }
+    const lines = [
+      "# MCP Servers",
+      ...servers.map((entry) => {
+        const summary = entry.tools.length === 0 ? "no tools" : entry.tools.map((tool) => tool.name).join(", ")
+        return `- ${entry.server.serverId} (${entry.status}, epoch ${entry.server.serverEpoch}): ${summary}`
+      }),
+    ]
+    return {
+      text: lines.join("\n"),
+      values: { mcpServerCount: servers.length, mcpToolCount: tools.length },
+      data: { servers, tools },
+    }
+  },
+})
+
+export function createMcpPlugin(options?: McpServiceOptions): Plugin {
+  const configuredService = options === undefined
+    ? McpService
+    : class ConfiguredMcpService extends McpService {
+      static override async start(runtime: IAgentRuntime): Promise<McpService> {
+        const service = new ConfiguredMcpService(runtime, options)
+        await service.connectAll()
+        return service
+      }
+    }
+  return {
+    name: "@elizaos/plugin-mcp",
+    description: "Model Context Protocol (MCP) server connections, schema-validated tool invocation, and tool discovery",
+    contexts: ["connectors"],
+    services: [configuredService],
+    providers: [mcpProvider],
+  }
+}
+
+export const mcpPlugin: Plugin = createMcpPlugin()

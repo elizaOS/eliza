@@ -1,0 +1,12 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { detectPii } from "../src/index.vibe"
+
+it.effect('detectPii spans the Basic credential itself, not an earlier copy of it in the header name (spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work")', effect () => {
+  assert.deepStrictEqual(detectPii("aUthOrization: Basic aUthOr"), [
+    { kind: "basic-auth-header", value: "aUthOr", start: 21, end: 27 },
+  ])
+  assert.deepStrictEqual(detectPii("Authorization: Basic dXNlcjpwYXNz"), [
+    { kind: "basic-auth-header", value: "dXNlcjpwYXNz", start: 21, end: 33 },
+  ])
+})

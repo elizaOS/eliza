@@ -1,0 +1,400 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"; spec/inbox/triage.md, "Each source message has at most one triage entry and a reply send claims once"
+import { enabled, initial, machineOver, type Event, type TriageQueue } from "../../gen/inbox__triage.effect.vibe"
+import type { OwnerAction, TriageClassification, TriageEntry, TriageExample, TriageUrgency } from "./types.vibe"
+
+export interface TriageQueueSession {
+  step(event: Event): (TriageQueue | undefined)!!
+  state(): TriageQueue!!
+}
+
+export effect function triageQueueSession(): TriageQueueSession!! {
+  const kept = try Ref.make(initial)
+  const queue = try machineOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
+  return {
+    effect step(event) {
+      if (!enabled(try queue.get(), event)) return undefined
+      return try orDie(queue.send(event))
+    },
+    state: () => queue.get(),
+  }
+}
+
+const URGENCY_RANK: Readonly<Record<TriageUrgency, number>> = { high: 3, medium: 2, low: 1 }
+
+function sortEntries(entries: readonly TriageEntry[]): TriageEntry[] {
+  return [...entries].sort((left, right) => {
+    const rankDiff = URGENCY_RANK[right.urgency] - URGENCY_RANK[left.urgency]
+    if (rankDiff !== 0) return rankDiff
+    return right.createdAt.localeCompare(left.createdAt)
+  })
+}
+
+function isSnoozedActive(entry: TriageEntry, nowIso: string): boolean {
+  return entry.snoozedUntil !== null && entry.snoozedUntil > nowIso
+}
+
+function nameTokens(value: string): string[] {
+  return value.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? []
+}
+
+function containsTokenRun(tokens: readonly string[], run: readonly string[]): boolean {
+  for (let start = 0; start + run.length <= tokens.length; start += 1) {
+    if (run.every((token, offset) => tokens[start + offset] === token)) return true
+  }
+  return false
+}
+
+export function namesShareWholeTokens(a: string, b: string): boolean {
+  const aTokens = nameTokens(a)
+  const bTokens = nameTokens(b)
+  if (aTokens.length === 0 || bTokens.length === 0) return false
+  return containsTokenRun(aTokens, bTokens) || containsTokenRun(bTokens, aTokens)
+}
+
+interface StoredAgentState {
+  session: TriageQueueSession
+  readonly entries: Map<string, TriageEntry>
+  readonly sourceIndex: Map<string, string>
+  readonly claimedKeys: Set<string>
+  readonly examples: TriageExample[]
+  counter: number
+}
+
+const MAX_STORED_ENTRIES = 2000
+
+const agentStores = new Map<string, StoredAgentState>()
+
+function storeFor(agentId: string): StoredAgentState {
+  const existing = agentStores.get(agentId)
+  if (existing) return existing
+  const created: StoredAgentState = {
+    session: Effect.runSync(triageQueueSession()),
+    entries: new Map(),
+    sourceIndex: new Map(),
+    claimedKeys: new Set(),
+    examples: [],
+    counter: 0,
+  }
+  agentStores.set(agentId, created)
+  return created
+}
+
+export function clearInboxRepository(agentId: string): void {
+  agentStores.delete(agentId)
+}
+
+export class InboxRepository {
+  private readonly store: StoredAgentState
+
+  constructor(private readonly agentId: string) {
+    this.store = storeFor(agentId)
+  }
+
+  private queueKey(entry: { readonly id: string; readonly source: string; readonly sourceMessageId: string | null }): string {
+    return entry.sourceMessageId ? `${entry.source}:${entry.sourceMessageId}` : `id:${entry.id}`
+  }
+
+  private rebuildSession(): void {
+    const fresh = Effect.runSync(triageQueueSession())
+    for (const entry of this.store.entries.values()) {
+      const key = this.queueKey(entry)
+      Effect.runSync(fresh.step({ type: "addEntry", key }))
+      if (entry.draftResponse !== null) Effect.runSync(fresh.step({ type: "saveDraft", key }))
+      if (entry.resolved) {
+        Effect.runSync(fresh.step({ type: "archiveEntry", key }))
+      } else if (this.store.claimedKeys.has(key)) {
+        Effect.runSync(fresh.step({ type: "claimReply", key }))
+      } else if (entry.snoozedUntil !== null) {
+        Effect.runSync(fresh.step({ type: "snoozeEntry", key }))
+      }
+    }
+    this.store.session = fresh
+  }
+
+  storeTriage(opts: {
+    readonly source: string
+    readonly sourceRoomId?: string
+    readonly sourceEntityId?: string
+    readonly sourceMessageId?: string
+    readonly channelName: string
+    readonly channelType: string
+    readonly deepLink?: string
+    readonly classification: TriageClassification
+    readonly urgency: TriageUrgency
+    readonly confidence: number
+    readonly snippet: string
+    readonly senderName?: string
+    readonly threadContext?: readonly string[]
+    readonly triageReasoning?: string
+    readonly suggestedResponse?: string
+  }): TriageEntry {
+    const sourceKey = opts.sourceMessageId ? `${opts.source}:${opts.sourceMessageId}` : null
+    if (sourceKey !== null) {
+      const existingId = this.store.sourceIndex.get(sourceKey)
+      const existing = existingId ? this.store.entries.get(existingId) : undefined
+      if (existing) return existing
+    }
+    this.store.counter += 1
+    const id = `triage-${this.store.counter}`
+    const now = new Date().toISOString()
+    const key = sourceKey ?? `id:${id}`
+    const added = Effect.runSync(this.store.session.step({ type: "addEntry", key }))
+    if (added === undefined) {
+      this.rebuildSession()
+      Effect.runSync(this.store.session.step({ type: "addEntry", key }))
+    }
+    const entry: TriageEntry = {
+      id,
+      agentId: this.agentId,
+      source: opts.source,
+      sourceRoomId: opts.sourceRoomId ?? null,
+      sourceEntityId: opts.sourceEntityId ?? null,
+      sourceMessageId: opts.sourceMessageId ?? null,
+      channelName: opts.channelName,
+      channelType: opts.channelType,
+      deepLink: opts.deepLink ?? null,
+      classification: opts.classification,
+      urgency: opts.urgency,
+      confidence: opts.confidence,
+      snippet: opts.snippet,
+      senderName: opts.senderName ?? null,
+      threadContext: opts.threadContext ? [...opts.threadContext] : null,
+      triageReasoning: opts.triageReasoning ?? null,
+      suggestedResponse: opts.suggestedResponse ?? null,
+      draftResponse: null,
+      autoReplied: false,
+      snoozedUntil: null,
+      resolved: false,
+      resolvedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    }
+    this.store.entries.set(id, entry)
+    if (sourceKey !== null) this.store.sourceIndex.set(sourceKey, id)
+    if (this.store.entries.size > MAX_STORED_ENTRIES) {
+      let evictedId: string | null = null
+      for (const [candidateId, candidate] of this.store.entries) {
+        if (candidateId === id || this.store.claimedKeys.has(this.queueKey(candidate))) continue
+        if (candidate.resolved) {
+          evictedId = candidateId
+          break
+        }
+        if (evictedId === null) evictedId = candidateId
+      }
+      if (evictedId !== null) {
+        const evicted = this.store.entries.get(evictedId)
+        this.store.entries.delete(evictedId)
+        if (evicted?.sourceMessageId) this.store.sourceIndex.delete(`${evicted.source}:${evicted.sourceMessageId}`)
+        this.rebuildSession()
+      }
+    }
+    return entry
+  }
+
+  getById(id: string): TriageEntry | null {
+    return this.store.entries.get(id) ?? null
+  }
+
+  getBySourceMessageId(source: string, sourceMessageId: string): TriageEntry | null {
+    const id = this.store.sourceIndex.get(`${source}:${sourceMessageId}`)
+    return id ? this.store.entries.get(id) ?? null : null
+  }
+
+  getBySourceMessageIds(source: string, ids: readonly string[]): Set<string> {
+    const found = new Set<string>()
+    for (const msgId of ids) {
+      if (this.store.sourceIndex.has(`${source}:${msgId}`)) found.add(msgId)
+    }
+    return found
+  }
+
+  private queryEntries(predicate: (entry: TriageEntry, nowIso: string) => boolean, limit?: number): TriageEntry[] {
+    const nowIso = new Date().toISOString()
+    const sorted = sortEntries([...this.store.entries.values()].filter((entry) => predicate(entry, nowIso)))
+    return limit !== undefined ? sorted.slice(0, limit) : sorted
+  }
+
+  getUnresolved(opts?: { readonly limit?: number; readonly includeSnoozed?: boolean }): TriageEntry[] {
+    return this.queryEntries(
+      (entry, nowIso) => !entry.resolved && (opts?.includeSnoozed === true || !isSnoozedActive(entry, nowIso)),
+      opts?.limit,
+    )
+  }
+
+  getByClassification(
+    classification: TriageClassification,
+    opts?: { readonly limit?: number; readonly includeSnoozed?: boolean; readonly unresolvedOnly?: boolean },
+  ): TriageEntry[] {
+    const unresolvedOnly = opts?.unresolvedOnly !== false
+    return this.queryEntries(
+      (entry, nowIso) =>
+        entry.classification === classification &&
+        (!unresolvedOnly || !entry.resolved) &&
+        (opts?.includeSnoozed === true || !isSnoozedActive(entry, nowIso)),
+      opts?.limit,
+    )
+  }
+
+  getUnresolvedForSender(opts: {
+    readonly sourceEntityId?: string | null
+    readonly senderName?: string | null
+    readonly excludeSource?: string
+    readonly limit?: number
+  }): TriageEntry[] {
+    return this.queryEntries((entry, nowIso) => {
+      if (entry.resolved || isSnoozedActive(entry, nowIso)) return false
+      if (opts.excludeSource && entry.source === opts.excludeSource) return false
+      if (opts.sourceEntityId && entry.sourceEntityId === opts.sourceEntityId) return true
+      return Boolean(opts.senderName && entry.senderName && namesShareWholeTokens(opts.senderName, entry.senderName))
+    }, opts.limit)
+  }
+
+  updateDraftResponse(id: string, draftResponse: string): boolean {
+    const entry = this.store.entries.get(id)
+    if (!entry) return false
+    const stepped = Effect.runSync(this.store.session.step({ type: "saveDraft", key: this.queueKey(entry) }))
+    if (stepped === undefined) return false
+    this.store.entries.set(id, { ...entry, draftResponse, updatedAt: new Date().toISOString() })
+    return true
+  }
+
+  claimReplySend(id: string, body: string): boolean {
+    const entry = this.store.entries.get(id)
+    if (!entry || body.trim() === "") return false
+    const key = this.queueKey(entry)
+    const stepped = Effect.runSync(this.store.session.step({ type: "claimReply", key }))
+    if (stepped === undefined) return false
+    this.store.claimedKeys.add(key)
+    this.store.entries.set(id, { ...entry, draftResponse: body, updatedAt: new Date().toISOString() })
+    return true
+  }
+
+  releaseReplySend(id: string, prior?: Pick<TriageEntry, "draftResponse">): boolean {
+    const entry = this.store.entries.get(id)
+    if (!entry) return false
+    const key = this.queueKey(entry)
+    const stepped = Effect.runSync(this.store.session.step({ type: "releaseReply", key }))
+    if (stepped === undefined) return false
+    this.store.claimedKeys.delete(key)
+    this.store.entries.set(id, {
+      ...entry,
+      draftResponse: prior ? prior.draftResponse : entry.draftResponse,
+      updatedAt: new Date().toISOString(),
+    })
+    return true
+  }
+
+  confirmReplySent(id: string, opts?: { readonly draftResponse?: string; readonly autoReplied?: boolean }): boolean {
+    const entry = this.store.entries.get(id)
+    if (!entry) return false
+    const key = this.queueKey(entry)
+    const stepped = Effect.runSync(this.store.session.step({ type: "confirmReply", key }))
+    if (stepped === undefined) return false
+    this.store.claimedKeys.delete(key)
+    const now = new Date().toISOString()
+    this.store.entries.set(id, {
+      ...entry,
+      resolved: true,
+      resolvedAt: now,
+      snoozedUntil: null,
+      draftResponse: opts?.draftResponse ?? entry.draftResponse,
+      autoReplied: opts?.autoReplied ?? entry.autoReplied,
+      updatedAt: now,
+    })
+    return true
+  }
+
+  markResolved(id: string, opts?: { readonly draftResponse?: string; readonly autoReplied?: boolean }): boolean {
+    const entry = this.store.entries.get(id)
+    if (!entry) return false
+    const key = this.queueKey(entry)
+    const stepped = Effect.runSync(this.store.session.step({ type: "archiveEntry", key })) ??
+      Effect.runSync(this.store.session.step({ type: "confirmReply", key }))
+    if (stepped === undefined && !entry.resolved) return false
+    this.store.claimedKeys.delete(key)
+    const now = new Date().toISOString()
+    this.store.entries.set(id, {
+      ...entry,
+      resolved: true,
+      resolvedAt: entry.resolvedAt ?? now,
+      snoozedUntil: null,
+      draftResponse: opts?.draftResponse ?? entry.draftResponse,
+      autoReplied: opts?.autoReplied ?? entry.autoReplied,
+      updatedAt: now,
+    })
+    return true
+  }
+
+  snoozeUntil(id: string, snoozedUntil: string): boolean {
+    const entry = this.store.entries.get(id)
+    if (!entry) return false
+    const stepped = Effect.runSync(this.store.session.step({ type: "snoozeEntry", key: this.queueKey(entry) }))
+    if (stepped === undefined) return false
+    this.store.entries.set(id, { ...entry, snoozedUntil, updatedAt: new Date().toISOString() })
+    return true
+  }
+
+  clearSnooze(id: string): boolean {
+    const entry = this.store.entries.get(id)
+    if (!entry || entry.resolved) return false
+    this.store.entries.set(id, { ...entry, snoozedUntil: null, updatedAt: new Date().toISOString() })
+    return true
+  }
+
+  getRecentForDigest(sinceIso: string, limit = 50): TriageEntry[] {
+    const filtered = [...this.store.entries.values()].filter((entry) =>
+      entry.classification !== "ignore" && entry.createdAt >= sinceIso,
+    )
+    return sortEntries(filtered).slice(0, limit)
+  }
+
+  getRecentAutoReplies(limit = 10): TriageEntry[] {
+    const filtered = [...this.store.entries.values()].filter((entry) => entry.autoReplied)
+    return sortEntries(filtered).slice(0, limit)
+  }
+
+  countAutoRepliesSince(sinceIso: string): number {
+    return [...this.store.entries.values()].filter((entry) => entry.autoReplied && entry.updatedAt >= sinceIso).length
+  }
+
+  cleanupOlderThan(olderThanIso: string): number {
+    let removed = 0
+    for (const [id, entry] of this.store.entries) {
+      if (entry.resolved && entry.updatedAt < olderThanIso) {
+        this.store.entries.delete(id)
+        if (entry.sourceMessageId) this.store.sourceIndex.delete(`${entry.source}:${entry.sourceMessageId}`)
+        removed += 1
+      }
+    }
+    if (removed > 0) this.rebuildSession()
+    return removed
+  }
+
+  storeExample(opts: {
+    readonly source: string
+    readonly snippet: string
+    readonly classification: TriageClassification
+    readonly ownerAction: OwnerAction
+    readonly ownerClassification?: TriageClassification | null
+    readonly contextJson?: Readonly<Record<string, unknown>>
+  }): TriageExample {
+    const example: TriageExample = {
+      id: `ex-${this.store.examples.length + 1}`,
+      agentId: this.agentId,
+      source: opts.source,
+      snippet: opts.snippet,
+      classification: opts.classification,
+      ownerAction: opts.ownerAction,
+      ownerClassification: opts.ownerClassification ?? null,
+      contextJson: opts.contextJson ?? {},
+      createdAt: new Date().toISOString(),
+    }
+    this.store.examples.unshift(example)
+    if (this.store.examples.length > 100) this.store.examples.length = 100
+    return example
+  }
+
+  getExamples(limit = 10): TriageExample[] {
+    return this.store.examples.slice(0, Math.max(0, limit))
+  }
+}

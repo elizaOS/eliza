@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/plugin-clock",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "Clock: the owner's alarms, timers and world clock kept by the agent, with their routes, the agent's Clock actions and context, and notices of what rings.",
   "license": "MIT",

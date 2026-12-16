@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { expandInclude, snapshot } from "../tree.ts";
+import { expandInclude, pruneFlags, snapshot } from "../tree.ts";
 import { writeFiles } from "./files.ts";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "vsr-tree-"));
@@ -23,7 +23,7 @@ describe("expandInclude", () => {
   const lib = repo("lib", { "index.ts": "", ".gitignore": ".env\n" });
   fs.writeFileSync(path.join(lib, ".env"), "lib");
   const wt = repo("app", {
-    ".gitignore": ".env\n.env.*\ngen/\nnode_modules/\ndist/\n",
+    ".gitignore": ".env\n.env.*\ngen/\nnode_modules/\ndist/\n.turbo/\n.spec-cache/\n",
     "package.json": "{}",
     "packages/a/package.json": "{}",
   });
@@ -32,7 +32,8 @@ describe("expandInclude", () => {
     fs.writeFileSync(path.join(wt, file), file);
   };
   ["pnpm-lock.yaml", ".env", "packages/a/.env", "packages/a/.env.local", "gen/model.ts", "packages/a/gen/deep/out.ts",
-    "node_modules/pkg/.env", "packages/a/node_modules/.env", "dist/.env", "nested/.env", "nested/gen/x.ts"].forEach(write);
+    "node_modules/pkg/.env", "packages/a/node_modules/.env", "dist/.env", "packages/a/dist/.env.local", ".turbo/cache/a.json", "packages/a/.spec-cache/entry.json",
+    "gen/.env", "nested/.env", "nested/gen/x.ts"].forEach(write);
   git(path.join(wt, "nested"), "init", "-q");
   git(path.join(wt, "nested"), "commit", "-q", "--allow-empty", "-m", "init");
   git(wt, "submodule", "add", "-q", lib, "vendor/lib");
@@ -42,7 +43,26 @@ describe("expandInclude", () => {
 
   it("finds ignored secrets and outputs at any depth, never inside node_modules, nested repositories, worktrees or submodules", () => {
     expect(expandInclude(wt, ["**/.env", "**/.env.*", "gen/**", "**/gen/**"])).toEqual([
-      ".env", "dist/.env", "gen/model.ts", "packages/a/.env", "packages/a/.env.local", "packages/a/gen/deep/out.ts",
+      ".env", "gen/.env", "gen/model.ts", "packages/a/.env", "packages/a/.env.local", "packages/a/gen/deep/out.ts",
+    ]);
+  });
+
+  it("walks caches and build output (.turbo, .spec-cache, dist, gen) only for a glob that names them, and still finds what is tracked there", () => {
+    expect(expandInclude(wt, ["**/.env", "**/.env.*"])).toEqual([".env", "packages/a/.env", "packages/a/.env.local"]);
+    expect(expandInclude(wt, ["**/.env", "**/dist/.env*"])).toEqual([".env", "dist/.env", "packages/a/.env", "packages/a/dist/.env.local"]);
+    expect(expandInclude(wt, ["**/.env", ".turbo/**", "**/.spec-cache/*"])).toEqual([".env", ".turbo/cache/a.json", "packages/a/.env", "packages/a/.spec-cache/entry.json"]);
+    git(wt, "add", "-f", "dist/.env");
+    try {
+      expect(expandInclude(wt, ["**/.env"])).toEqual([".env", "dist/.env", "packages/a/.env"]);
+    } finally {
+      git(wt, "rm", "-q", "--cached", "dist/.env");
+    }
+    expect([["**/.env"], ["gen/**", "**/gen/**"], ["**/{dist,gen}/x"], ["packages/*/d*/**"], ["**"]].map((include) => pruneFlags(include).filter((flag) => flag !== "-x"))).toEqual([
+      ["node_modules", ".turbo/", ".spec-cache/", "dist/", "gen/"],
+      ["node_modules", ".turbo/", ".spec-cache/", "dist/"],
+      ["node_modules", ".turbo/", ".spec-cache/"],
+      ["node_modules", ".turbo/", ".spec-cache/", "gen/"],
+      ["node_modules", ".turbo/", ".spec-cache/", "dist/", "gen/"],
     ]);
   });
 
@@ -56,7 +76,7 @@ describe("expandInclude", () => {
   it("feeds a snapshot that git add -f accepts", async () => {
     const result = await snapshot({ worktree: wt, indexFile: path.join(root, "index") }, { include: ["**/.env"], maxFileBytes: 1 << 20 });
     expect(git(wt, "ls-tree", "-r", "--name-only", result.tree).split("\n").filter((file) => file.endsWith(".env"))).toEqual([
-      ".env", "dist/.env", "packages/a/.env",
+      ".env", "packages/a/.env",
     ]);
   });
 });

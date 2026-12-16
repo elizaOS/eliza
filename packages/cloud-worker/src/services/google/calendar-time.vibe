@@ -1,0 +1,14 @@
+// spec/cloud/services/google/calendar.md, "A feed is served only for a window that ends after it starts, in a known time zone, and whole or not at all"
+const calendarWindowTime = /^(\d{4})-(\d{2})-(\d{2})T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.(\d{1,9}))?|24:00:00(?:\.(0{1,9}))?)(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/
+
+export function parseCalendarWindowBound(value: string, fractionLimit: 3 | 9): number | undefined {
+  const fields = calendarWindowTime.exec(value)
+  if (fields === null || (fields[4] ?? fields[5] ?? "").length > fractionLimit) return undefined
+  const yearInGregorianCycle = 2000 + Number(fields[1]) % 400
+  const month = Number(fields[2]) - 1
+  const day = Number(fields[3])
+  const writtenDay = new Date(Date.UTC(yearInGregorianCycle, month, day))
+  if (writtenDay.getUTCMonth() !== month || writtenDay.getUTCDate() !== day) return undefined
+  const instant = Date.parse(value)
+  return Number.isFinite(instant) ? instant : undefined
+}

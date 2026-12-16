@@ -1,3 +1,4 @@
+// spec/os/android/notificationMirror.md, "Story: Mirror only the notifications I allowed"; spec/os/android/notificationMirror.md, "Story: Show only current notices from apps I picked"; spec/os/android/notificationMirror.md, "Story: Keep a short private history only while I allow it"; spec/os/android/notificationMirror.md, "Story: Act on exactly the notice I see"
 package ai.eliza.plugins.notifications;
 
 import java.util.ArrayList;
@@ -94,6 +95,10 @@ public final class NotificationMirrorPolicy {
    */
   public static boolean hidden(boolean previewAllowed, boolean secret) {
     return !previewAllowed || secret;
+  }
+  // spec/os/android/notificationMirror.md, "A row handle exists only while collecting with a connected listener, and a new or replaced notice gets a fresh one"
+  public static boolean samePosting(String key, long at, String currentKey, long currentAt) {
+    return key.equals(currentKey) && at == currentAt;
   }
   /** Opening runs only the posting app's own content intent, never one created by another uid. */
   public static boolean canOpen(

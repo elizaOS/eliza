@@ -16,19 +16,20 @@ export type LocalDate = Pick<ZonedDateParts, "year" | "month" | "day">
 const minuteMs = 60_000
 const dayMs = 86_400_000
 const offsetSampleHours = [-48, -36, -24, -12, 0, 12, 24, 36, 48]
-const formatters = new Map<string, Intl.DateTimeFormat | undefined>()
+const formatterLimit = 512
+const formatters = new Map<string, Intl.DateTimeFormat>()
 
 function formatter(timeZone: string): Intl.DateTimeFormat | undefined {
-  if (formatters.has(timeZone)) return formatters.get(timeZone)
-  let made: Intl.DateTimeFormat | undefined
+  const found = formatters.get(timeZone)
+  if (found !== undefined) return found
   try {
-    made = new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit",
+    const made = new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit",
       hour: "2-digit", minute: "2-digit", second: "2-digit" })
+    if (formatters.size < formatterLimit) formatters.set(timeZone, made)
+    return made
   } catch {
-    made = undefined
+    return undefined
   }
-  formatters.set(timeZone, made)
-  return made
 }
 
 export function knownTimeZone(name: unknown): name is string {

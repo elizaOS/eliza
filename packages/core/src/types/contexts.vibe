@@ -1,48 +1,12 @@
-// spec/core/index.md, "Compatibility translates asynchronous results without losing failures"; spec/core/packageExports.md, "An admitted pack serves exactly the declared leaves, each free of host-only code"
+// spec/core/index.md, "Compatibility translates asynchronous results without losing failures"; spec/core/packageExports.md, "An admitted pack serves exactly the declared leaves, each free of host-only code"; spec/core/contexts.md, "The first-party contexts are one closed list"
+import type { Context } from "../../gen/core__contexts.effect.vibe"
 import type { JsonValue } from "./primitives.vibe"
 
-export type FirstPartyAgentContext =
-  | "simple"
-  | "general"
-  | "memory"
-  | "documents"
-  | "knowledge"
-  | "research"
-  | "web"
-  | "browser"
-  | "code"
-  | "files"
-  | "terminal"
-  | "email"
-  | "calendar"
-  | "contacts"
-  | "tasks"
-  | "goals"
-  | "todos"
-  | "productivity"
-  | "health"
-  | "screen_time"
-  | "subscriptions"
-  | "finance"
-  | "payments"
-  | "wallet"
-  | "crypto"
-  | "messaging"
-  | "phone"
-  | "social"
-  | "social_posting"
-  | "media"
-  | "automation"
-  | "connectors"
-  | "settings"
-  | "character"
-  | "secrets"
-  | "admin"
-  | "system"
-  | "state"
-  | "world"
-  | "game"
-  | "agent_internal"
+type Snake<Name extends string, Done extends string = ""> = Name extends `${infer Head}${infer Rest}`
+  ? Snake<Rest, `${Done}${Head extends Lowercase<Head> ? Head : `${Done extends "" ? "" : "_"}${Lowercase<Head>}`}`>
+  : Done
+
+export type FirstPartyAgentContext = Snake<Context>
 
 export type AgentContext = FirstPartyAgentContext | (string & {})
 

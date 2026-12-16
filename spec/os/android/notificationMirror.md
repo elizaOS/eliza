@@ -110,7 +110,7 @@ collecting drops every row.
 ```quint
 type NoticeSource = ForeignAppNotice | OwnAppNotice | OtherUserNotice | MismatchedUidNotice
 pure val maxActiveRows = 100
-pure def admits(s: MirrorState, source: NoticeSource, app: str): bool =
+pure def admitsNotice(s: MirrorState, source: NoticeSource, app: str): bool =
   source == ForeignAppNotice and s.selected.contains(app) and not(s.changedSigners.contains(app))
 pure def boundTo(s: MirrorState, instance: int): bool = {
   val slot = s.listener
@@ -126,7 +126,7 @@ pure def withHandle(handles: List[RowHandle], h: RowHandle): List[RowHandle] = {
 }
 pure def listNotice(s: MirrorState, key: str, app: str, postedAt: int, source: NoticeSource, unlocked: bool): MirrorState =
   if (not(collecting(s) and isBound(s) and unlocked)) { ...s, handles: List() }
-  else if (not(admits(s, source, app)) or s.handles.some(h => h.key == key and h.postedAt == postedAt)) s
+  else if (not(admitsNotice(s, source, app)) or s.handles.some(h => h.key == key and h.postedAt == postedAt)) s
   else { ...s, handles: withHandle(s.handles, { key: key, handle: s.nextHandle, postedAt: postedAt }), nextHandle: s.nextHandle + 1 }
 pure val keyValues = Set("k1", "k2")
 pure val postedAtValues = Set(1, 2)
@@ -183,7 +183,7 @@ pure def runCallback(s: MirrorState, source: NoticeSource, unlocked: bool, appen
   val rows = if (not(c.removal) and unlocked) withHandle(others, { key: c.key, handle: s.nextHandle, postedAt: c.postedAt }) else others
   if (staleCallback(s)) { ...s, queue: rest }
   else if (not(collecting(s))) { ...s, queue: rest, handles: List() }
-  else if (not(admits(s, source, c.app))) { ...s, queue: rest, handles: others }
+  else if (not(admitsNotice(s, source, c.app))) { ...s, queue: rest, handles: others }
   else if (recording and not(appended)) { ...s, queue: rest, handles: List() }
   else { ...s, queue: rest, handles: rows, nextHandle: s.nextHandle + 1,
     historyFile: if (recording) KeptFile({ rows: withRecord(keptRows(s.historyFile), { app: c.app, at: now }) }) else s.historyFile }

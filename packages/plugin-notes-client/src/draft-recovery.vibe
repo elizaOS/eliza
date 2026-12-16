@@ -1,0 +1,126 @@
+// spec/notes/draftRecovery.md, "Story: Keep the unsaved text from my previous notes"; spec/notes/draftRecovery.md, "Opening previous notes preserves the saved collection and any earlier draft"; spec/notes/draftRecovery.md, "A failed save merges untouched changes and replaces only the editor's own prior attempt"; spec/notes/draftRecovery.md, "A release build gives retention guidance, and a fixture reset requires the reviewed draft"
+import {
+  draftRecoverySurface,
+  fixtureDraftReset,
+  hasDraftChange,
+  mergeDraftChange,
+  previousNotesOpen,
+  priorDraftChoice,
+  retryDraftSave,
+  type DraftChange,
+  type DraftRecoverySurface,
+  type DraftResetEvidence,
+  type DraftWriteReply,
+  type PreviousCollection,
+  type PreviousDraftSlot,
+  type PreviousOpen,
+  type PriorDraftChoice,
+} from "../gen/notes__draftRecovery.effect.vibe"
+
+export type {
+  DraftChange,
+  DraftRecoverySurface,
+  DraftResetEvidence,
+  DraftWriteReply,
+  PreviousCollection,
+  PreviousDraftSlot,
+  PreviousOpen,
+  PriorDraftChoice,
+}
+
+export type DraftChangeMap = Readonly<Record<string, DraftChange>>
+
+export interface PreviousNotesOpenInput {
+  readonly ownerCurrent: boolean
+  readonly collection: PreviousCollection
+  readonly draftSlot: PreviousDraftSlot
+}
+
+export interface PreviousNotesOpenResult {
+  readonly outcome: PreviousOpen
+  readonly opensSavedCollection: boolean
+  readonly canEdit: boolean
+  readonly keepsDraft: boolean
+}
+
+export function openPreviousNotes(input: PreviousNotesOpenInput): PreviousNotesOpenResult {
+  const outcome = previousNotesOpen(input.ownerCurrent, input.collection, input.draftSlot)
+  return {
+    outcome,
+    opensSavedCollection: outcome === "OpenSaved" || outcome === "OpenSavedWithDraft" || outcome === "OpenSavedReadOnly",
+    canEdit: outcome === "OpenSaved" || outcome === "OpenSavedWithDraft",
+    keepsDraft: outcome === "OpenSavedWithDraft" || outcome === "OpenDraftOnly",
+  }
+}
+
+export function mergeDraftChanges(kept: DraftChangeMap, next: DraftChangeMap): DraftChangeMap {
+  const keys = new Set([...Object.keys(kept), ...Object.keys(next)])
+  const merged: Record<string, DraftChange> = {}
+  for (const key of keys) {
+    const keptChange: DraftChange = kept[key] ?? { tag: "NoDraftChange" }
+    const nextChange: DraftChange = next[key] ?? { tag: "NoDraftChange" }
+    const combined = mergeDraftChange(keptChange, nextChange)
+    if (hasDraftChange(combined)) merged[key] = combined
+  }
+  return merged
+}
+
+export interface DraftSlotRead {
+  readonly status: PreviousDraftSlot
+  readonly raw: string | null
+  readonly changes?: DraftChangeMap
+}
+
+export interface DraftSlotPort {
+  read(): DraftSlotRead!!
+  compareAndExchange(expected: string | null, next: string | null): DraftWriteReply!!
+}
+
+export interface RetainFailedSaveOptions {
+  readonly editorChanges: DraftChangeMap
+  readonly lastStoredRaw?: string | null
+  readonly earlierSessionChanges?: DraftChangeMap
+  readonly encode: (changes: DraftChangeMap) => string
+}
+
+export type RetainFailedSaveResult =
+  | { readonly status: "saved"; readonly attempts: number; readonly raw: string; readonly changes: DraftChangeMap; readonly choice: PriorDraftChoice }
+  | { readonly status: "blocked"; readonly attempts: number; readonly choice: PriorDraftChoice }
+  | { readonly status: "failed"; readonly attempts: number; readonly reply: DraftWriteReply }
+
+export effect function retainFailedSaveDraft(slot: DraftSlotPort, options: RetainFailedSaveOptions): RetainFailedSaveResult!! {
+  let attempts = 0
+  while (true) {
+    const current = try slot.read()
+    const matchesEditorDraft = options.lastStoredRaw !== undefined && options.lastStoredRaw !== null && current.raw === options.lastStoredRaw
+    const choice = priorDraftChoice(current.status, matchesEditorDraft)
+    if (choice === "DraftWriteBlocked") return { status: "blocked", attempts, choice }
+    const base: DraftChangeMap = choice === "NoPriorDraft" ? {}
+      : choice === "EarlierSessionDraft" ? (options.earlierSessionChanges ?? {})
+      : (current.changes ?? {})
+    const merged = mergeDraftChanges(base, options.editorChanges)
+    const encoded = options.encode(merged)
+    attempts += 1
+    const reply = try slot.compareAndExchange(current.raw, encoded)
+    if (reply === "DraftSaved") return { status: "saved", attempts, raw: encoded, changes: merged, choice }
+    if (!retryDraftSave(attempts, reply)) return { status: "failed", attempts, reply }
+  }
+}
+
+export function draftRecoveryMode(testMocks: boolean): DraftRecoverySurface {
+  return draftRecoverySurface(testMocks)
+}
+
+export type FixtureDraftResetResult =
+  | { readonly reset: true; readonly reply: DraftWriteReply }
+  | { readonly reset: false; readonly reason: "not-authorized" | "write-failed"; readonly reply?: DraftWriteReply }
+
+export effect function resetFixtureDraft(
+  slot: DraftSlotPort,
+  evidence: DraftResetEvidence,
+  expectedRaw: string,
+): FixtureDraftResetResult!! {
+  if (!fixtureDraftReset(evidence)) return { reset: false, reason: "not-authorized" }
+  const reply = try slot.compareAndExchange(expectedRaw, null)
+  return reply === "DraftSaved" ? { reset: true, reply } : { reset: false, reason: "write-failed", reply }
+}

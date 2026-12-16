@@ -83,6 +83,7 @@ export interface SystemFacts {
   internetValidated?: boolean;
   batteryPercent?: number;
   charging?: boolean;
+  plugged?: boolean;
   powerSave?: boolean;
 }
 
@@ -97,6 +98,7 @@ export type SystemSwitch =
   | "cellularActive"
   | "internetValidated"
   | "charging"
+  | "plugged"
   | "powerSave";
 
 export type SystemSwitchStates = Record<SystemSwitch, SwitchState>;
@@ -205,7 +207,7 @@ export interface SystemPlugin {
   openWriteSettings(): Promise<void>;
   openDisplaySettings(): Promise<void>;
   openSoundSettings(): Promise<void>;
-  getSystemFacts(): Promise<SystemFacts>;
+  getSystemFacts(options?: { field: "wifiActive" | "wifiEnabled" | "bluetoothEnabled" | "mobileDataEnabled" | "locationEnabled" | "interruptionFilter" | "battery" }): Promise<SystemFacts>;
   openSettingsPage(options: { page: SystemSettingsPage }): Promise<SystemSettingsPageResult>;
   openNotificationShade(): Promise<{ status: NotificationShadeOutcome }>;
   getBuildInfo(): Promise<SystemBuildInfo>;

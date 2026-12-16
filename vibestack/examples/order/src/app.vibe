@@ -1,6 +1,6 @@
 // spec/index.md, "Story: Check out"
-import type { Sender } from "../gen/_machine.ts"
-import { type Order, type Role, NotAnEvent, Rejected, apply, decodeEvent } from "../gen/index.effect.vibe"
+import type { Proven, Sender } from "../gen/_machine.ts"
+import { type Event, type Order, type Role, type admits, NotAnEvent, Rejected, apply, decodeEvent } from "../gen/index.effect.vibe"
 
 // src/ledger.ts stays TypeScript, where `pnpm check` proves its contracts. What it throws is said here, as
 // gen/index.effect.vibe says it of the generated module: nothing but the defect of a number past 2^53.
@@ -24,24 +24,28 @@ export service OrderBook {
    * pending order on hold and release it again").
    */
   dispatch(id: string, input: unknown, by: Sender<Role>): Order!(NotAnEvent | Rejected)
+  /** An event already decoded, from a sender its guard can admit. What it returns proves the order took it. */
+  send<E extends Event>(id: string, event: E, by: Sender<(typeof admits)[E["type"]][number]>): Proven<Order, "index", E>!Rejected
   balance(id: string): number!!
 }
 
-/** A book that keeps each order's log in memory, and takes one event at a time. */
 export const OrderBookMemory = Layer.effect(OrderBook, effect {
-  const logs = try SynchronizedRef.make(HashMap.empty<string, Sent[]>())
-  const log = (all: HashMap.HashMap<string, Sent[]>, id: string) => Option.getOrElse(HashMap.get(all, id), (): Sent[] => [])
-  effect function get(id: string) { return replay(log(try SynchronizedRef.get(logs), id)) }
+  const empty = replay([])
+  const orders = try SynchronizedRef.make(HashMap.empty<string, { readonly order: Order; readonly log: Sent[] }>())
+  const entry = (all: HashMap.HashMap<string, { readonly order: Order; readonly log: Sent[] }>, id: string) =>
+    Option.getOrElse(HashMap.get(all, id), () => ({ order: empty, log: [] as Sent[] }))
+  effect function get(id: string) { return entry(try SynchronizedRef.get(orders), id).order }
+  effect function send<E extends Event>(id: string, event: E, by: Sender<(typeof admits)[E["type"]][number]>): Proven<Order, "index", E>!Rejected {
+    return try SynchronizedRef.modifyEffect(orders, effect (all) => {
+      const current = entry(all, id)
+      const order = try apply(current.order, event, by)
+      return [order, HashMap.set(all, id, { order, log: [...current.log, { event, by }] })] as const
+    })
+  }
   return {
     get,
-    effect dispatch(id, input, by) {
-      const event = try decodeEvent(input)
-      return try SynchronizedRef.modifyEffect(logs, effect (all) => {
-        const sent = log(all, id)
-        const order = try apply(replay(sent), event, by) // what `replay` gives for the longer log
-        return [order, HashMap.set(all, id, [...sent, { event, by }])] as const
-      })
-    },
+    send,
+    effect dispatch(id, input, by) { return try send(id, try decodeEvent(input), by) },
     effect balance(id) { return balance(try get(id)) }
   }
 })

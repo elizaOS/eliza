@@ -5,23 +5,23 @@ const NonBlank = Schema.String.check(Schema.isPattern(/\S/))
 const NullableNonBlank = Schema.NullOr(NonBlank)
 const Instant = sampledWireInstant(NonBlank.check(Schema.makeFilter((value) => Number.isFinite(Date.parse(value)))))
 
-export const ManagedGoogleCalendar = Schema.Struct({
-  calendarId: NonBlank,
-  summary: NonBlank,
-  description: NullableNonBlank,
-  primary: Schema.Boolean,
-  accessRole: NonBlank,
-  backgroundColor: NullableNonBlank,
-  foregroundColor: NullableNonBlank,
-  timeZone: NullableNonBlank,
-  selected: Schema.Boolean,
-})
+export schema ManagedGoogleCalendar {
+  calendarId: NonBlank
+  summary: NonBlank
+  description: NullableNonBlank
+  primary: boolean
+  accessRole: NonBlank
+  backgroundColor: NullableNonBlank
+  foregroundColor: NullableNonBlank
+  timeZone: NullableNonBlank
+  selected: boolean
+}
 
-export const ManagedGoogleAccount = Schema.Struct({
-  connected: Schema.Boolean,
-  connectionId: NullableNonBlank,
-  grantedCapabilities: Schema.Array(Schema.String),
-})
+export schema ManagedGoogleAccount {
+  connected: boolean
+  connectionId: NullableNonBlank
+  grantedCapabilities: readonly string[]
+}
 
 export const ManagedGoogleCalendarRow = Schema.Struct({
   calendarId: NonBlank,
@@ -80,10 +80,6 @@ export const ManagedGoogleFeed = Schema.Struct({
   nextPageToken: Schema.optionalKey(Schema.Null),
   truncated: Schema.optionalKey(Schema.Literal(false)),
 })
-
-export type ManagedGoogleCalendar = typeof ManagedGoogleCalendar.Type
-
-export type ManagedGoogleAccount = typeof ManagedGoogleAccount.Type
 
 export type ManagedGoogleCalendarRow = typeof ManagedGoogleCalendarRow.Type
 

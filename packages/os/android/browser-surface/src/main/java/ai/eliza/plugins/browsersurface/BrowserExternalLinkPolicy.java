@@ -1,3 +1,4 @@
+// spec/os/browser/surface/pageRequests.md, "Story: Leave the page for another app or a full browser only when I choose"
 package ai.eliza.plugins.browsersurface;
 
 import java.util.Arrays;

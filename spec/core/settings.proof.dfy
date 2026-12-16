@@ -218,3 +218,11 @@ lemma setSetting_ensures(s: RuntimeSettings, runtimeId: string, key: string, val
     SettingsAfterReplace(s, runtimeId, key, updated(settingAt(s, runtimeId, key), value, secret));
   }
 }
+
+lemma lawDeclaredSecretRefused_ensures(sealed: seq<string>, names: seq<string>, key: string, layers: SettingLayers)
+  ensures (lawDeclaredSecretRefused(sealed, names, key, layers) == true)
+{
+  if key in names && key !in sealed {
+    ProofLib.FilterMember((set_x: string) => !((set_x in sealed)), names, key);
+  }
+}

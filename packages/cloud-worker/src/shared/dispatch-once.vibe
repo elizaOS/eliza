@@ -67,6 +67,23 @@ export function receiptStatusAt(receipt: Receipt, now: number): ReceiptStatus {
   return receiptStatus(receiptAt(receipt, now))
 }
 
+export type ReceiptWirePhase = "prepared" | "dispatched" | "succeeded" | "rejected" | "outcome-unknown"
+
+export function receiptWirePhase(status: ReceiptStatus): ReceiptWirePhase {
+  switch (status) {
+    case "StatusAbsent":
+    case "StatusPrepared": return "prepared"
+    case "StatusDispatched": return "dispatched"
+    case "StatusUnknown": return "outcome-unknown"
+    case "StatusSucceeded": return "succeeded"
+    case "StatusRejected": return "rejected"
+    default: {
+      const _exhaustive: never = status
+      return _exhaustive
+    }
+  }
+}
+
 function causeOf(code: string): RefusalCause {
   return code === "NotFoundAtProvider" || code === "AuthorizationLost" ? code : "OtherRefusal"
 }

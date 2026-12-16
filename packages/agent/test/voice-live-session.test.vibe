@@ -95,6 +95,7 @@ function harness(options: { endOfTurn?: VoiceSessionPorts["endOfTurn"]; send?: V
 it.effect("A barge-in is confirmed only by an accepted transcript or a 700 ms hold: held speech cuts the playing reply and reserves its heard report", () => effect {
   const h = harness()
   try promise(() => h.replyPlaying(true))
+  // spec/agent/voice/session.md, "Story: Show which phase the voice session is in"
   const playing = { sent: h.sent.map((turn) => [turn.text, turn.channelType]), spoken: h.spoken.length, turn: h.live.state.turn, phase: h.live.phase }
   h.emit({ turnId: "turn-2", phase: "speech-start" })
   try promise(() => h.advance(300))
@@ -130,6 +131,7 @@ it.effect("Filler, sound annotations and the assistant's own echo are never a tu
   try Effect.try(() => {
     assert.deepStrictEqual(played, { lastEnd: "ReplyPlayed", turn: "NoTurn" })
     assert.strictEqual(h.sent.length, 1)
+    // spec/agent/voice/session.md, "Story: Show which phase the voice session is in"
     assert.deepStrictEqual([h.live.state.utterance, h.live.state.hasText, h.live.phase], ["NoUtterance", false, "PhaseListening"])
   })
 })

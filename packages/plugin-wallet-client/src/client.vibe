@@ -1,0 +1,111 @@
+// spec/wallet/custody.md, "Story: Hold my own keys on my device"; spec/wallet/requests.md, "Story: Let the agent ask, and decide myself"; spec/wallet/index.md, "Story: Preview an exact wallet operation before executing it"; spec/wallet/index.md, "Story: Inspect wallet holdings and venue quotes before making changes"
+import { HttpClient, HttpClientRequest } from "effect/http"
+import {
+  WalletActivity, WalletDecided, WalletHoldings, WalletNativeExported, WalletNativeImportFinished,
+  WalletNativeImportPreviewed, WalletOperationPreviewResponse, WalletRefusal, WalletRequestRow, WalletRequests, WalletReview, WalletSpendRoom, WalletStatus, walletPaths,
+  type WalletAsk, type WalletDecision, type WalletFamilyName, type WalletKeyAddress, type WalletNativeExport,
+  type WalletNativeImportFinish, type WalletNativeImportPreview, type WalletOperationPreviewRequest,
+} from "./wire.schema.vibe"
+
+export error WalletClientRefused { status: number; code: "refused" | "unreachable" | "invalid_request"; reason: string }
+export error WalletClientUnreachable { cause: unknown }
+export error WalletClientMalformed { path: string; cause: unknown }
+
+export type WalletClientError = WalletClientRefused | WalletClientUnreachable | WalletClientMalformed
+
+export interface WalletClientOptions {
+  readonly baseUrl?: string
+  readonly token?: string
+}
+
+export interface WalletSpendRoomQuery {
+  readonly family: WalletFamilyName
+  readonly asset?: string
+  readonly service?: string
+}
+
+export interface WalletClient {
+  status(): WalletStatus!WalletClientError!HttpClient.HttpClient
+  create(): WalletStatus!WalletClientError!HttpClient.HttpClient
+  switchTo(on: boolean): WalletStatus!WalletClientError!HttpClient.HttpClient
+  holdings(selected?: WalletKeyAddress): WalletHoldings!WalletClientError!HttpClient.HttpClient
+  activity(): WalletActivity!WalletClientError!HttpClient.HttpClient
+  requests(): WalletRequests!WalletClientError!HttpClient.HttpClient
+  ask(input: WalletAsk): WalletRequestRow!WalletClientError!HttpClient.HttpClient
+  review(id: number): WalletReview!WalletClientError!HttpClient.HttpClient
+  decide(id: number, decision: WalletDecision): WalletDecided!WalletClientError!HttpClient.HttpClient
+  spendRoom(query: WalletSpendRoomQuery): WalletSpendRoom!WalletClientError!HttpClient.HttpClient
+  previewOperation(input: WalletOperationPreviewRequest): WalletOperationPreviewResponse!WalletClientError!HttpClient.HttpClient
+  nativeExport(claim: WalletNativeExport): WalletNativeExported!WalletClientError!HttpClient.HttpClient
+  nativeImportPreview(claim: WalletNativeImportPreview): WalletNativeImportPreviewed!WalletClientError!HttpClient.HttpClient
+  nativeImportFinish(claim: WalletNativeImportFinish): WalletNativeImportFinished!WalletClientError!HttpClient.HttpClient
+}
+
+const decodeRefusal = Schema.decodeUnknownOption(WalletRefusal)
+
+function endpointUrl(baseUrl: string, path: string): string {
+  const trimmed = baseUrl.endsWith("/") ? baseUrl.slice(0, -1) : baseUrl
+  return `${trimmed}${path}`
+}
+
+export function createWalletClient(options: WalletClientOptions = {}): WalletClient {
+  const baseUrl = options.baseUrl ?? ""
+  const token = options.token
+
+  effect function request<A>(
+    method: "GET" | "POST",
+    path: string,
+    schema: Schema.Decoder<A, never>,
+    body?: object,
+  ): A!WalletClientError!HttpClient.HttpClient {
+    const http = try HttpClient.HttpClient
+    const url = endpointUrl(baseUrl, path)
+    let req = method === "GET" ? HttpClientRequest.get(url) : HttpClientRequest.post(url)
+    if (token !== undefined && token !== "") req = HttpClientRequest.setHeader(req, "authorization", `Bearer ${token}`)
+    if (body !== undefined) {
+      req = HttpClientRequest.bodyText(req, JSON.stringify(body), "application/json")
+    }
+    const response = (http.execute(req) catch effect (cause) => { throw new WalletClientUnreachable({ cause }) })
+    const raw = (response.json catch effect (cause) => { throw new WalletClientMalformed({ path, cause }) })
+    if (response.status < 200 || response.status >= 300) {
+      const refusal = Option.getOrUndefined(decodeRefusal(raw))
+      throw new WalletClientRefused({
+        status: response.status,
+        code: refusal?.code ?? "refused",
+        reason: refusal?.error ?? `HTTP ${response.status}`,
+      })
+    }
+    return Schema.decodeUnknownEffect(schema)(raw) catch effect (cause) => { throw new WalletClientMalformed({ path, cause }) }
+  }
+
+  return {
+    status: () => request("GET", walletPaths.wallet, WalletStatus),
+    create: () => request("POST", walletPaths.wallet, WalletStatus, {}),
+    switchTo: (on) => request("POST", walletPaths.switch, WalletStatus, { on }),
+    holdings: (selected) => request(
+      "GET",
+      selected === undefined
+        ? walletPaths.holdings
+        : `${walletPaths.holdings}?family=${encodeURIComponent(selected.family)}&account=${encodeURIComponent(selected.address)}`,
+      WalletHoldings,
+    ),
+    activity: () => request("GET", walletPaths.activity, WalletActivity),
+    requests: () => request("GET", walletPaths.requests, WalletRequests),
+    ask: (input) => request("POST", walletPaths.requests, WalletRequestRow, input),
+    review: (id) => request("POST", walletPaths.review(id), WalletReview, {}),
+    decide: (id, decision) => request("POST", walletPaths.decide(id), WalletDecided, decision),
+    spendRoom: (query) => {
+      const params = [`family=${encodeURIComponent(query.family)}`]
+      if (query.asset !== undefined) params.push(`asset=${encodeURIComponent(query.asset)}`)
+      if (query.service !== undefined) params.push(`service=${encodeURIComponent(query.service)}`)
+      return request("GET", `${walletPaths.spendRoom}?${params.join("&")}`, WalletSpendRoom)
+    },
+    previewOperation: (input) => request("POST", walletPaths.previewOperation, WalletOperationPreviewResponse, input),
+    nativeExport: (claim) => request("POST", walletPaths.nativeExport, WalletNativeExported, claim),
+    nativeImportPreview: (claim) => request("POST", walletPaths.nativeImportPreview, WalletNativeImportPreviewed, {
+      ...claim,
+      privateKey: Redacted.value(claim.privateKey),
+    }),
+    nativeImportFinish: (claim) => request("POST", walletPaths.nativeImportFinish, WalletNativeImportFinished, claim),
+  }
+}

@@ -1,7 +1,7 @@
 {
   "id": "phone",
   "name": "Phone",
-  "description": "Phone app for Eliza — Android dialer/call-log overlay (@elizaos/plugin-native-phone/bridge) and the iOS Phone Companion (pairing, chat-mirror, remote-session).",
+  "description": "Phone app for Eliza — Android dialer and call-log overlay via @elizaos/plugin-native-phone.",
   "npmName": "@elizaos/plugin-native-phone",
   "version": "2.0.3-beta.2",
   "source": "bundled",

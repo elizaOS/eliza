@@ -22,8 +22,11 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Phaser;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -54,6 +57,18 @@ public final class InferenceHost {
     boolean disconnected;
   }
 
+  private static final class VerifiedDigest {
+    final String sha256;
+    final long length;
+    final long modified;
+
+    VerifiedDigest(String sha256, long length, long modified) {
+      this.sha256 = sha256;
+      this.length = length;
+      this.modified = modified;
+    }
+  }
+
   private final String socketName;
   private final String speechBundle;
   private final File modelRoot;
@@ -63,22 +78,26 @@ public final class InferenceHost {
   private final LongSupplier clock;
   private final Consumer<String> infoLog;
   private final AtomicBoolean running = new AtomicBoolean(false);
+  private final Set<LocalSocket> clients = ConcurrentHashMap.newKeySet();
+  private final Phaser workers = new Phaser(1);
   private final Object residentLock = new Object();
   private final Object embeddingLock = new Object();
+  private final Object piiLock = new Object();
   private final Object cancelLock = new Object();
   private volatile LocalServerSocket server;
   private volatile ScheduledExecutorService idle;
   private volatile long lastResidentPassAt;
   private volatile long lastEmbeddingPassAt;
+  private volatile long lastPiiPassAt;
 
   private long resident;
   private String residentBundle;
   private long embedding;
   private String embeddingFile;
-  private String verifiedFile;
-  private String verifiedDigest;
-  private long verifiedLength;
-  private long verifiedModified;
+  private long pii;
+  private String piiDetectorFile;
+  private String piiRouterFile;
+  private final ConcurrentHashMap<String, VerifiedDigest> verifiedDigests = new ConcurrentHashMap<>();
   private ResidentPass residentPass = ResidentPass.NONE;
   private SpeechRequest activeSpeech;
   private boolean cancelAsked;
@@ -123,9 +142,7 @@ public final class InferenceHost {
       throw new IllegalStateException("cannot bind the inference socket", e);
     }
     running.set(true);
-    Thread accept = new Thread(this::acceptLoop, "eliza-inference-accept");
-    accept.setDaemon(true);
-    accept.start();
+    startWorker("eliza-inference-accept", this::acceptLoop);
     if (idleUnloadMs > 0) {
       ScheduledExecutorService ticks = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "eliza-inference-idle");
@@ -158,16 +175,21 @@ public final class InferenceHost {
         Log.i(TAG, "inference socket closed with an error");
       }
     }
+    clients.forEach(InferenceHost::disconnect);
+    workers.arriveAndAwaitAdvance();
     release("stopped");
   }
 
-  /** Frees both contexts after any running pass on each, as an idle or memory-pressure release does. */
+  /** Frees every context after any running pass on each, as an idle or memory-pressure release does. */
   public void release(String reason) {
     synchronized (residentLock) {
       closeResidentLocked();
     }
     synchronized (embeddingLock) {
       closeEmbeddingLocked();
+    }
+    synchronized (piiLock) {
+      closePiiLocked();
     }
     infoLog.accept("released the inference contexts: " + reason);
   }
@@ -184,6 +206,38 @@ public final class InferenceHost {
         if (embedding != 0L && clock.getAsLong() - lastEmbeddingPassAt >= idleUnloadMs) closeEmbeddingLocked();
       }
     }
+    if (now - lastPiiPassAt >= idleUnloadMs) {
+      synchronized (piiLock) {
+        if (pii != 0L && clock.getAsLong() - lastPiiPassAt >= idleUnloadMs) closePiiLocked();
+      }
+    }
+  }
+
+  private static void disconnect(LocalSocket client) {
+    try (client) {
+      client.shutdownInput();
+      client.shutdownOutput();
+    } catch (IOException closed) {
+      Log.i(TAG, "inference client already closed");
+    }
+  }
+
+  private void startWorker(String name, Runnable run) {
+    Thread worker = new Thread(() -> {
+      try {
+        run.run();
+      } finally {
+        workers.arriveAndDeregister();
+      }
+    }, name);
+    worker.setDaemon(true);
+    workers.register();
+    try {
+      worker.start();
+    } catch (RuntimeException | Error e) {
+      workers.arriveAndDeregister();
+      throw e;
+    }
   }
 
   private void acceptLoop() {
@@ -197,13 +251,12 @@ public final class InferenceHost {
         if (running.get()) Log.w(TAG, "accept failed", e);
         continue;
       }
-      Thread worker = new Thread(() -> serve(client), "eliza-inference-conn");
-      worker.setDaemon(true);
-      worker.start();
+      startWorker("eliza-inference-conn", () -> serve(client));
     }
   }
 
   private void serve(LocalSocket client) {
+    clients.add(client);
     try (LocalSocket socket = client;
          DataInputStream in = new DataInputStream(socket.getInputStream());
          DataOutputStream out = new DataOutputStream(socket.getOutputStream())) {
@@ -225,6 +278,7 @@ public final class InferenceHost {
         }
         byte[] frame = new byte[length];
         in.readFully(frame);
+        if (!running.get()) return;
         JSONObject request;
         try {
           request = new JSONObject(new String(frame, StandardCharsets.UTF_8));
@@ -248,9 +302,11 @@ public final class InferenceHost {
         write(out, answer(op, request, null));
       }
     } catch (IOException e) {
-      Log.w(TAG, "connection error", e);
+      if (running.get()) Log.w(TAG, "connection error", e);
     } catch (RuntimeException e) {
       Log.e(TAG, "unexpected host failure", e);
+    } finally {
+      clients.remove(client);
     }
   }
 
@@ -271,6 +327,7 @@ public final class InferenceHost {
     List<String> paths = new ArrayList<>();
     if (request.has("bundleDir")) paths.add(request.optString("bundleDir", ""));
     if (request.has("file")) paths.add(request.optString("file", ""));
+    if (request.has("routerFile")) paths.add(request.optString("routerFile", ""));
     JSONArray files = request.optJSONArray("files");
     if (files != null) for (int i = 0; i < files.length(); i++) paths.add(files.optString(i, ""));
     return paths;
@@ -284,6 +341,10 @@ public final class InferenceHost {
         case UNLOAD: return unload();
         case WARM_EMBEDDING: return warm(request);
         case EMBED: return embed(request);
+        case WARM_PII: return warmPii(request);
+        case UNLOAD_PII: return unloadPii();
+        case SCAN_PII: return scanPii(request);
+        case SCAN_PII_BATCH: return scanPiiBatch(request);
         case SYNTHESIZE: return synthesize(request.optString("text", ""), speech);
         case TRANSCRIBE: return transcribe(request.optString("pcmBase64", ""), request.optInt("sampleRate", 0), speech);
         case CANCEL_SPEECH: return ok().put("signalled", signalCancel(null)).toString();
@@ -456,18 +517,19 @@ public final class InferenceHost {
   private boolean digestMatches(String file, String sha256) {
     File model = new File(file);
     if (!model.isFile()) return false;
-    if (file.equals(verifiedFile) && model.length() == verifiedLength && model.lastModified() == verifiedModified) return sha256.equals(verifiedDigest);
+    long length = model.length();
+    long modified = model.lastModified();
+    VerifiedDigest cached = verifiedDigests.get(file);
+    if (cached != null && cached.length == length && cached.modified == modified) return sha256.equals(cached.sha256);
     try (FileInputStream input = new FileInputStream(model)) {
       MessageDigest digest = MessageDigest.getInstance("SHA-256");
       byte[] block = new byte[65536];
       for (int count; (count = input.read(block)) != -1;) digest.update(block, 0, count);
       StringBuilder hex = new StringBuilder();
       for (byte b : digest.digest()) hex.append(String.format(Locale.ROOT, "%02x", b & 255));
-      verifiedFile = file;
-      verifiedDigest = hex.toString();
-      verifiedLength = model.length();
-      verifiedModified = model.lastModified();
-      return sha256.equals(verifiedDigest);
+      String computed = hex.toString();
+      verifiedDigests.put(file, new VerifiedDigest(computed, length, modified));
+      return sha256.equals(computed);
     } catch (IOException | NoSuchAlgorithmException unreadable) {
       return false;
     }
@@ -526,10 +588,161 @@ public final class InferenceHost {
     }
   }
 
+  private String warmPii(JSONObject request) throws JSONException, Refusal {
+    String file = request.getString("file");
+    String sha256 = request.optString("sha256", "");
+    String routerFile = request.has("routerFile") ? request.optString("routerFile", "") : null;
+    String routerSha256 = request.has("routerSha256") ? request.optString("routerSha256", "") : "";
+    synchronized (piiLock) {
+      openPiiLocked(file, sha256, routerFile, routerSha256);
+      lastPiiPassAt = clock.getAsLong();
+      return ok().toString();
+    }
+  }
+
+  private String unloadPii() throws JSONException {
+    synchronized (piiLock) {
+      closePiiLocked();
+    }
+    return ok().toString();
+  }
+
+  private String scanPii(JSONObject request) throws JSONException, Refusal {
+    String file = request.getString("file");
+    String sha256 = request.optString("sha256", "");
+    String routerFile = request.has("routerFile") ? request.optString("routerFile", "") : null;
+    String routerSha256 = request.has("routerSha256") ? request.optString("routerSha256", "") : "";
+    byte[] utf8 = wellFormed(request.optString("text", ""));
+    double defaultRouteThreshold = (routerFile != null && !routerFile.isEmpty()) ? 0.35 : 0.0;
+    float routeThreshold = (float) request.optDouble("routeThreshold", defaultRouteThreshold);
+    float nerThreshold = (float) request.optDouble("nerThreshold", 0.35);
+    boolean recallFirst = !"argmax".equals(request.optString("mode", "recall_first"));
+    synchronized (piiLock) {
+      openPiiLocked(file, sha256, routerFile, routerSha256);
+      try {
+        String raw = engine.scanPii(pii, utf8, routeThreshold, nerThreshold, recallFirst);
+        if (raw == null) {
+          closePiiLocked();
+          throw new Refusal("FAILED", "the PII model returned no scan result");
+        }
+        JSONObject parsed = new JSONObject(raw);
+        if (!parsed.optBoolean("ok", false)) {
+          closePiiLocked();
+          throw new Refusal("FAILED", "the PII model returned an invalid scan result");
+        }
+        return parsed.toString();
+      } catch (IllegalArgumentException rejected) {
+        throw new Refusal("FAILED", "the PII model rejected the input");
+      } catch (JSONException malformed) {
+        closePiiLocked();
+        throw new Refusal("FAILED", "the PII model returned malformed JSON");
+      } catch (RuntimeException | LinkageError failure) {
+        closePiiLocked();
+        throw new Refusal("UNAVAILABLE", "the PII model failed");
+      } finally {
+        lastPiiPassAt = clock.getAsLong();
+      }
+    }
+  }
+
+  private String scanPiiBatch(JSONObject request) throws JSONException, Refusal {
+    String file = request.getString("file");
+    String sha256 = request.optString("sha256", "");
+    String routerFile = request.has("routerFile") ? request.optString("routerFile", "") : null;
+    String routerSha256 = request.has("routerSha256") ? request.optString("routerSha256", "") : "";
+    JSONArray texts = request.getJSONArray("texts");
+    int count = texts.length();
+    if (count == 0) {
+      return ok().put("results", new JSONArray()).toString();
+    }
+    byte[][] utf8Texts = new byte[count][];
+    for (int i = 0; i < count; i++) {
+      utf8Texts[i] = wellFormed(texts.getString(i));
+    }
+    double defaultRouteThreshold = (routerFile != null && !routerFile.isEmpty()) ? 0.35 : 0.0;
+    float routeThreshold = (float) request.optDouble("routeThreshold", defaultRouteThreshold);
+    float nerThreshold = (float) request.optDouble("nerThreshold", 0.35);
+    boolean recallFirst = !"argmax".equals(request.optString("mode", "recall_first"));
+    synchronized (piiLock) {
+      openPiiLocked(file, sha256, routerFile, routerSha256);
+      try {
+        String batchRaw = engine.scanPiiBatch(pii, utf8Texts, routeThreshold, nerThreshold, recallFirst);
+        if (batchRaw != null) {
+          JSONObject parsed = new JSONObject(batchRaw);
+          JSONArray batchResults = parsed.optJSONArray("results");
+          if (!parsed.optBoolean("ok", false) || batchResults == null || batchResults.length() != count) {
+            closePiiLocked();
+            throw new Refusal("FAILED", "the PII model returned an invalid batch scan result");
+          }
+          return parsed.toString();
+        }
+        JSONArray results = new JSONArray();
+        for (int i = 0; i < count; i++) {
+          String raw = engine.scanPii(pii, utf8Texts[i], routeThreshold, nerThreshold, recallFirst);
+          if (raw == null) {
+            closePiiLocked();
+            throw new Refusal("FAILED", "the PII model returned no scan result");
+          }
+          JSONObject parsed = new JSONObject(raw);
+          if (!parsed.optBoolean("ok", false)) {
+            closePiiLocked();
+            throw new Refusal("FAILED", "the PII model returned an invalid scan result");
+          }
+          JSONObject item = new JSONObject();
+          item.put("routed", parsed.optBoolean("routed", false));
+          if (parsed.has("routeScores")) item.put("routeScores", parsed.get("routeScores"));
+          item.put("spans", parsed.optJSONArray("spans") != null ? parsed.getJSONArray("spans") : new JSONArray());
+          results.put(item);
+        }
+        return ok().put("results", results).toString();
+      } catch (IllegalArgumentException rejected) {
+        throw new Refusal("FAILED", "the PII model rejected the input");
+      } catch (JSONException malformed) {
+        closePiiLocked();
+        throw new Refusal("FAILED", "the PII model returned malformed JSON");
+      } catch (RuntimeException | LinkageError failure) {
+        closePiiLocked();
+        throw new Refusal("UNAVAILABLE", "the PII model failed");
+      } finally {
+        lastPiiPassAt = clock.getAsLong();
+      }
+    }
+  }
+
+  private void openPiiLocked(String file, String sha256, String routerFile, String routerSha256) throws Refusal {
+    if (!engine.piiReady()) throw new Refusal("UNAVAILABLE", "on-device PII inference is not supported by this native library");
+    if (!sha256.matches("[0-9a-f]{64}")) throw new Refusal("UNAVAILABLE", "the PII detector model has no pinned digest");
+    if (!digestMatches(file, sha256)) throw new Refusal("UNAVAILABLE", "the PII detector model is not the pinned artifact");
+    String normalizedRouter = (routerFile == null || routerFile.isEmpty()) ? null : routerFile;
+    if (normalizedRouter != null) {
+      if (!routerSha256.matches("[0-9a-f]{64}")) throw new Refusal("UNAVAILABLE", "the PII router model has no pinned digest");
+      if (!digestMatches(normalizedRouter, routerSha256)) throw new Refusal("UNAVAILABLE", "the PII router model is not the pinned artifact");
+    }
+    if (pii != 0L && file.equals(piiDetectorFile) && (normalizedRouter == null ? piiRouterFile == null : normalizedRouter.equals(piiRouterFile))) return;
+    closePiiLocked();
+    long opened;
+    try {
+      opened = engine.openPii(file, normalizedRouter);
+    } catch (RuntimeException | LinkageError failure) {
+      opened = 0L;
+    }
+    if (opened == 0L) throw new Refusal("UNAVAILABLE", "the PII model could not be opened");
+    pii = opened;
+    piiDetectorFile = file;
+    piiRouterFile = normalizedRouter;
+  }
+
   private void closeEmbeddingLocked() {
     if (embedding != 0L) engine.closeEmbedding(embedding);
     embedding = 0L;
     embeddingFile = null;
+  }
+
+  private void closePiiLocked() {
+    if (pii != 0L) engine.closePii(pii);
+    pii = 0L;
+    piiDetectorFile = null;
+    piiRouterFile = null;
   }
 
   private static byte[] wellFormed(String text) throws Refusal {

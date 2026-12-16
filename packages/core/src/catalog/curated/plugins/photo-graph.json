@@ -1,0 +1,26 @@
+{
+  "id": "photo-graph",
+  "name": "Photo Graph",
+  "description": "Indexes iPhone screenshots and photos on-device with Apple Vision OCR, FoundationModels entity extraction, local SQLite FTS5, and CoreLocation geofence pings.",
+  "npmName": "@elizaos/capacitor-photo-graph",
+  "shortIds": ["photo-graph", "photoGraph"],
+  "version": "4.0.0-alpha.0",
+  "source": "bundled",
+  "tags": ["device", "photos", "ocr", "memory", "geofence"],
+  "config": {},
+  "render": {
+    "visible": false,
+    "pinTo": ["os-shell"],
+    "style": "card",
+    "icon": "Image",
+    "group": "system",
+    "actions": ["enable"]
+  },
+  "resources": {
+    "homepage": "https://elizaos.ai",
+    "repository": "https://github.com/elizaos/eliza"
+  },
+  "dependsOn": [],
+  "kind": "plugin",
+  "subtype": "feature"
+}

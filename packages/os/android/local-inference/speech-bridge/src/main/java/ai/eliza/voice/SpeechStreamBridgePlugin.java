@@ -18,6 +18,8 @@ import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
 import android.media.audiofx.AcousticEchoCanceler;
+import android.media.audiofx.AudioEffect;
+import android.media.audiofx.NoiseSuppressor;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -1116,6 +1118,7 @@ public abstract class SpeechStreamBridgePlugin extends Plugin {
     final AtomicInteger generation = new AtomicInteger(UNHEARD);
     AudioRecord recorder;
     AcousticEchoCanceler echo;
+    NoiseSuppressor noise;
     Thread reader;
     boolean echoEnabled, closed;
     volatile boolean stopping;
@@ -1137,10 +1140,30 @@ public abstract class SpeechStreamBridgePlugin extends Plugin {
           .build();
       if (recorder.getState() != AudioRecord.STATE_INITIALIZED) throw new IOException("Capture unavailable");
       if (cancel) {
-        echo = AcousticEchoCanceler.create(recorder.getAudioSessionId());
-        if (echo != null) echo.setEnabled(true);
+        try {
+          echo = AcousticEchoCanceler.create(recorder.getAudioSessionId());
+          if (echo != null && (echo.setEnabled(true) != AudioEffect.SUCCESS || !echo.getEnabled())) {
+            releaseEffect(echo);
+            echo = null;
+          }
+        } catch (RuntimeException unavailable) {
+          releaseEffect(echo);
+          echo = null;
+        }
       }
-      echoEnabled = echo != null && echo.getEnabled();
+      try {
+        if (NoiseSuppressor.isAvailable()) {
+          noise = NoiseSuppressor.create(recorder.getAudioSessionId());
+          if (noise != null && (noise.setEnabled(true) != AudioEffect.SUCCESS || !noise.getEnabled())) {
+            releaseEffect(noise);
+            noise = null;
+          }
+        }
+      } catch (RuntimeException unavailable) {
+        releaseEffect(noise);
+        noise = null;
+      }
+      echoEnabled = echo != null;
       recorder.startRecording();
       if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) throw new IOException("Capture unavailable");
       if (!lease.opened()) throw new IOException("Microphone slot was reclaimed");
@@ -1226,13 +1249,10 @@ public abstract class SpeechStreamBridgePlugin extends Plugin {
         }
         confirmed = !active.isAlive();
       }
-      if (echo != null) {
-        try {
-          echo.release();
-        } catch (RuntimeException released) {
-        }
-        echo = null;
-      }
+      releaseEffect(echo);
+      echo = null;
+      releaseEffect(noise);
+      noise = null;
       if (source != null) {
         try {
           source.release();
@@ -1241,6 +1261,14 @@ public abstract class SpeechStreamBridgePlugin extends Plugin {
         }
       }
       if (!confirmed || !lease.release()) lease.releaseUnconfirmed();
+    }
+
+    private static void releaseEffect(AudioEffect effect) {
+      if (effect == null) return;
+      try {
+        effect.release();
+      } catch (RuntimeException ignored) {
+      }
     }
   }
 
@@ -1325,7 +1353,8 @@ public abstract class SpeechStreamBridgePlugin extends Plugin {
       }
       case Frame.Error error -> {
         boolean beforeReady = own.machine.state().phase() instanceof Phase.Connecting;
-        apply(own, new Event.FrameArrived(error), Why.code(error.funding() || beforeReady ? row.error : "unavailable"));
+        Why why = error.funding() || beforeReady ? Why.code(row.error) : new Why("unavailable", new JSObject().put("relay", row.error), null, null);
+        apply(own, new Event.FrameArrived(error), why);
       }
       case Frame.Complete complete -> complete(own, complete);
       default -> apply(own, new Event.FrameArrived(row.frame), new Why("protocol", null, row.transcript, null));

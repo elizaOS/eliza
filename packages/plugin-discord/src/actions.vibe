@@ -1,0 +1,492 @@
+// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"; spec/discord/index.md, "Discord messaging and server actions and providers declare their contexts, roles, and inputs"; spec/discord/guildManagement.md, "Story: Enforce fail-closed guild management gates and rate-limited owner pairing"; spec/discord/guildManagement.md, "Discord setup action declares its owner role, contexts, and inputs"; spec/discord/voice.md, "Story: Manage Discord voice claims, lane playback, and live transcription without leaks"; spec/discord/voice.md, "Discord voice action declares its contexts, role, and inputs"; spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
+import {
+  authorizeManageServerDestination,
+  defineAction,
+  promoteSubactionsToActions,
+  truncateWellFormed,
+  type Action,
+  type Handled,
+  type IAgentRuntime,
+  type Refused,
+} from "@elizaos/core"
+import type { MaybeInt, MaybeText, MaybeTexts } from "../gen/core__actionInput.effect.vibe"
+import { discordMessage, discordServer } from "../gen/discord.effect.vibe"
+import { discordSetup } from "../gen/discord__guildManagement.effect.vibe"
+import { discordVoice } from "../gen/discord__voice.effect.vibe"
+import { generateAllInviteUrls } from "./access.vibe"
+import {
+  getPreset,
+  handleElizaPairCommand,
+  listPresets,
+} from "./commands.vibe"
+import {
+  normalizeGuildManagementOperation,
+  operationToManagementKind,
+  resolveDiscordManageServerDestination,
+  revalidateDiscordManageServerAuthorization,
+} from "./guild-management.vibe"
+import * as From from "./senders.auth.vibe"
+import { lookupDiscordService, type DiscordService } from "./service.vibe"
+import { isValidSnowflake, normalizeSnowflake } from "./types.vibe"
+import { normalizeDiscordAudioLane } from "./voice.vibe"
+
+const maybeText = (value: MaybeText): string | undefined => value.tag === "SomeText" ? (value.given.trim() || undefined) : undefined
+const maybeInt = (value: MaybeInt): number | undefined => value.tag === "SomeInt" && Number.isFinite(value.given) ? value.given : undefined
+const maybeTexts = (value: MaybeTexts): string[] | undefined => value.tag === "SomeTexts" ? value.given.map((v) => v.trim()).filter(Boolean) : undefined
+
+function nonEmpty(value: string): string | undefined {
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
+function resolveVoiceIds(guildId: string, channelId: string): { guildId: string; channelId: string } | Refused {
+  const trimmedGuildId = normalizeSnowflake(guildId)
+  const trimmedChannelId = normalizeSnowflake(channelId)
+  return trimmedGuildId && trimmedChannelId
+    ? { guildId: trimmedGuildId, channelId: trimmedChannelId }
+    : { refused: "Voice operations require valid snowflake guildId and channelId." }
+}
+
+async function withService(
+  runtime: IAgentRuntime,
+  accountId: MaybeText,
+  run: (service: DiscordService, resolvedAccountId: string) => Promise<Handled<readonly []> | Refused>,
+): Promise<Handled<readonly []> | Refused> {
+  const service = lookupDiscordService(runtime)
+  if (!service) return { refused: "DiscordService is unavailable." }
+  return run(service, maybeText(accountId) ?? service.getDefaultAccountId())
+}
+
+const hasDiscordService = async (runtime: IAgentRuntime): Promise<boolean> => lookupDiscordService(runtime) !== null
+
+export const discordMessageAction: Action = defineAction(discordMessage, {
+  description: "Send, edit, delete, react, pin, search, read history, or start a thread in Discord.",
+  descriptionCompressed: "Discord channel/thread messaging ops.",
+  similes: ["SEND_DISCORD", "DISCORD_SEND", "DISCORD_REACT", "DISCORD_HISTORY"],
+  private: true,
+  toolSchemaStrict: true,
+  modelClass: "TEXT_SMALL",
+  subActions: ["send", "edit", "delete", "react", "pin", "read_history", "search", "create_thread"],
+  summarize: (result, params) => {
+    const op = String(params.action ?? params.op ?? "send")
+    const ch = String(params.channelId ?? "?")
+    return truncateWellFormed(`DISCORD_MESSAGE(${op} ch=${ch}): ${result?.success ? (result.text ?? "ok") : (result?.error ?? "failed")}`, 160)
+  },
+  sign: () => From.external,
+  validate: hasDiscordService,
+  describe: {
+    action: "Messaging op: send, edit, delete, react, pin, read_history, search, create_thread.",
+    accountId: "Discord account id (default if omitted).",
+    channelId: "Target Discord channel or thread snowflake id.",
+    emoji: "Unicode or custom emoji for react.",
+    limit: "Max messages for read_history or search (1-50).",
+    messageId: "Target message snowflake id.",
+    name: "Thread title for create_thread.",
+    query: "Search phrase for search.",
+    text: "Message body (chunked cleanly to <=2000 chars).",
+  },
+  bounds: {
+    limit: { minimum: 1, maximum: 50 },
+  },
+  handle: {
+    Send: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
+      if (!isValidSnowflake(input.channelId)) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
+      const res = await service.sendConnectorMessage({ channelId: input.channelId, text: input.text, accountId })
+      return res.ok
+        ? { text: `Sent ${res.messageIds.length} message part(s) to ${input.channelId}.`, data: { messageIds: [...res.messageIds] }, filed: [] }
+        : { refused: res.error ?? "Failed to send Discord message." }
+    }),
+    Edit: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
+      if (!isValidSnowflake(input.channelId)) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
+      const messageId = nonEmpty(input.messageId)
+      const text = nonEmpty(input.text)
+      if (!messageId || !text) return { refused: "edit requires messageId and text." }
+      const ok = await service.editConnectorMessage(input.channelId, messageId, text, accountId)
+      return ok ? { text: `Edited message ${messageId}.`, filed: [] } : { refused: "Failed to edit message." }
+    }),
+    Delete: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
+      if (!isValidSnowflake(input.channelId)) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
+      const messageId = nonEmpty(input.messageId)
+      if (!messageId) return { refused: "delete requires messageId." }
+      const ok = await service.deleteConnectorMessage(input.channelId, messageId, accountId)
+      return ok ? { text: `Deleted message ${messageId}.`, filed: [] } : { refused: "Failed to delete message." }
+    }),
+    React: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
+      if (!isValidSnowflake(input.channelId)) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
+      const messageId = nonEmpty(input.messageId)
+      const emoji = nonEmpty(input.emoji)
+      if (!messageId || !emoji) return { refused: "react requires messageId and emoji." }
+      const ok = await service.reactConnectorMessage(input.channelId, messageId, emoji, accountId)
+      return ok ? { text: `Reacted with ${emoji} on ${messageId}.`, filed: [] } : { refused: "Failed to react." }
+    }),
+    Pin: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
+      if (!isValidSnowflake(input.channelId)) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
+      const messageId = nonEmpty(input.messageId)
+      if (!messageId) return { refused: "pin requires messageId." }
+      const ok = await service.pinConnectorMessage(input.channelId, messageId, accountId)
+      return ok ? { text: `Pinned message ${messageId}.`, filed: [] } : { refused: "Failed to pin message." }
+    }),
+    ReadHistory: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
+      if (!isValidSnowflake(input.channelId)) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
+      const limit = Math.max(1, Math.min(maybeInt(input.limit) ?? 15, 50))
+      const msgs = await service.fetchConnectorMessages({ channelId: input.channelId, limit, accountId })
+      const lines = msgs.map((m) => `[${m.id}] ${m.authorName}: ${truncateWellFormed(m.content, 240)}`)
+      return { text: lines.join("\n") || "No recent messages.", data: { count: msgs.length }, filed: [] }
+    }),
+    Search: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
+      if (!isValidSnowflake(input.channelId)) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
+      const query = nonEmpty(input.query)
+      if (!query) return { refused: "search requires query." }
+      const limit = Math.max(1, Math.min(maybeInt(input.limit) ?? 10, 25))
+      const matches = await service.searchConnectorMessages({ channelId: input.channelId, query, limit, accountId })
+      const lines = matches.map((m) => `[${m.id}] ${m.authorName}: ${truncateWellFormed(m.content, 240)}`)
+      return { text: lines.join("\n") || "No matching messages.", data: { count: matches.length }, filed: [] }
+    }),
+    CreateThread: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
+      if (!isValidSnowflake(input.channelId)) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
+      const name = nonEmpty(input.name)
+      if (!name) return { refused: "create_thread requires name." }
+      const created = await service.createConnectorThread({ channelId: input.channelId, name, messageId: maybeText(input.messageId), accountId })
+      return created
+        ? { text: `Created thread "${created.name}" (${created.id}).`, data: { id: created.id, name: created.name }, filed: [] }
+        : { refused: "Failed to create thread." }
+    }),
+  },
+})
+
+export const discordServerAction: Action = defineAction(discordServer, {
+  description: "Inspect Discord servers, channels, and users, or run fail-closed structural guild management.",
+  descriptionCompressed: "Discord server inspection & gated management.",
+  similes: ["LIST_DISCORD_SERVERS", "MANAGE_DISCORD_SERVER"],
+  private: true,
+  toolSchemaStrict: true,
+  modelClass: "TEXT_SMALL",
+  subActions: ["list_servers", "list_channels", "get_user", "get_channel_info", "manage_server"],
+  summarize: (result, params) => {
+    const op = String(params.action ?? params.op ?? "list_servers")
+    return truncateWellFormed(`DISCORD_SERVER(${op}): ${result?.success ? (result.text ?? "ok") : (result?.error ?? "failed")}`, 160)
+  },
+  sign: () => From.external,
+  validate: hasDiscordService,
+  describe: {
+    action: "Server op: list_servers, list_channels, get_user, get_channel_info, manage_server.",
+    accountId: "Discord account id (default if omitted).",
+    allowPermissions: "Permissions to allow in overwrite updates.",
+    auditReason: "Mandatory audit log reason for mutating guild operations.",
+    channelId: "Target channel snowflake id.",
+    channelType: "Channel type for create_channel (text, voice, announcement, forum, stage).",
+    denyPermissions: "Permissions to deny in overwrite updates.",
+    durationSeconds: "Timeout duration in seconds.",
+    guildId: "Target Discord guild snowflake id.",
+    maxAgeSeconds: "Invite max age in seconds.",
+    maxUses: "Invite max uses.",
+    memberId: "Member snowflake id for moderation or role updates.",
+    name: "Channel, category, or role name.",
+    operation: "Guild management verb for manage_server.",
+    parentId: "Parent category snowflake id.",
+    permissions: "Role permission list (Administrator always rejected).",
+    roleId: "Role snowflake id.",
+    targetId: "Target role or member snowflake id for permission overwrites.",
+    templateId: "Guild template id for apply_template.",
+    topic: "Channel topic.",
+    userId: "Discord user snowflake id for get_user.",
+  },
+  handle: {
+    ListServers: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
+      const guilds = await service.listConnectorServers(accountId)
+      const text = guilds.map((g) => `${g.name} (${g.id}, ${g.memberCount} members)`).join("\n") || "No connected servers."
+      return { text, data: { count: guilds.length }, filed: [] }
+    }),
+    ListChannels: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
+      const channels = await service.listConnectorRooms(maybeText(input.guildId), accountId)
+      const text = channels.slice(0, 40).map((c) => `#${c.name} (${c.id})`).join("\n") || "No cached channels."
+      return { text, data: { count: channels.length }, filed: [] }
+    }),
+    GetUser: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
+      if (!isValidSnowflake(input.userId)) return { refused: "get_user requires a valid snowflake userId." }
+      const user = await service.getConnectorUser(input.userId, accountId)
+      return user
+        ? { text: `${user.displayName} (@${user.username}, ${user.id})`, data: { ...user }, filed: [] }
+        : { refused: "Discord user not found." }
+    }),
+    GetChannelInfo: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
+      if (!isValidSnowflake(input.channelId)) return { refused: "get_channel_info requires a valid snowflake channelId." }
+      const topic = await service.getChannelTopic(input.channelId, accountId)
+      return { text: `Channel ${input.channelId}: topic=${topic ?? "(none)"}`, data: { channelId: input.channelId, topic: topic ?? "" }, filed: [] }
+    }),
+    ManageServer: async (input, { runtime, message }) => withService(runtime, input.accountId, async (service, accountId) => {
+      const verb = normalizeGuildManagementOperation(input.operation)
+      if (!isValidSnowflake(input.guildId) || !verb) {
+        return { refused: "manage_server requires exact snowflake guildId and valid operation." }
+      }
+      const managementKind = operationToManagementKind(verb)
+      let grantAccountId = accountId
+      let grantGuildId = input.guildId
+      let grantRequesterId = String(message.entityId)
+      let providerAllows = true
+      if (verb !== "list_templates") {
+        try {
+          const destination = await resolveDiscordManageServerDestination(runtime, { serverId: input.guildId }, accountId)
+          const initialAuth = await authorizeManageServerDestination(runtime, message.entityId, destination)
+          const revalidated = await revalidateDiscordManageServerAuthorization(runtime, initialAuth, accountId, input.guildId)
+          grantAccountId = revalidated.accountId
+          grantGuildId = revalidated.serverId
+          grantRequesterId = String(revalidated.requesterEntityId)
+        } catch (err) {
+          return { refused: err instanceof Error ? err.message : "Guild management authorization denied." }
+        }
+        providerAllows = await service.hasLiveGuildPermission(accountId, input.guildId, verb)
+      }
+      const result = await service.manageConnectorServer({
+        accountId,
+        guildId: input.guildId,
+        requesterId: String(message.entityId),
+        grant: { forAccount: grantAccountId, forGuild: grantGuildId, requestedBy: grantRequesterId, operation: managementKind },
+        providerAllows,
+        operation: verb,
+        auditReason: maybeText(input.auditReason),
+        name: maybeText(input.name),
+        channelId: maybeText(input.channelId),
+        channelType: maybeText(input.channelType),
+        parentId: maybeText(input.parentId),
+        topic: maybeText(input.topic),
+        roleId: maybeText(input.roleId),
+        memberId: maybeText(input.memberId),
+        targetId: maybeText(input.targetId),
+        permissions: maybeTexts(input.permissions),
+        allowPermissions: maybeTexts(input.allowPermissions),
+        denyPermissions: maybeTexts(input.denyPermissions),
+        maxAgeSeconds: maybeInt(input.maxAgeSeconds),
+        maxUses: maybeInt(input.maxUses),
+        durationSeconds: maybeInt(input.durationSeconds),
+        templateId: maybeText(input.templateId),
+      })
+      return result.ok
+        ? { text: result.summary, ...(result.data ? { data: result.data as Record<string, never> } : {}), filed: [] }
+        : { refused: result.summary }
+    }),
+  },
+})
+
+export const discordVoiceAction: Action = defineAction(discordVoice, {
+  description: "Join or leave Discord voice channels, play lane-prioritized audio, and control live transcription.",
+  descriptionCompressed: "Discord voice channel, audio lane & transcript ops.",
+  similes: ["JOIN_DISCORD_VOICE", "LEAVE_DISCORD_VOICE"],
+  toolSchemaStrict: true,
+  modelClass: "TEXT_SMALL",
+  subActions: ["status", "join", "leave", "play_audio", "transcribe_start", "transcribe_stop"],
+  summarize: (result, params) =>
+    truncateWellFormed(`DISCORD_VOICE(${String(params.action ?? params.op ?? "status")}): ${result?.success ? (result.text ?? "ok") : (result?.error ?? "failed")}`, 160),
+  validate: hasDiscordService,
+  describe: {
+    action: "Voice op: status, join, leave, play_audio, transcribe_start, transcribe_stop.",
+    accountId: "Discord account id (default if omitted).",
+    channelId: "Voice channel snowflake id.",
+    guildId: "Guild snowflake id.",
+    lane: "Audio lane priority: tts, sfx, music, ambient.",
+    source: "Audio source text or URL for play_audio.",
+  },
+  handle: {
+    Status: async (input, { runtime }) => withService(runtime, input.accountId, async (service) => {
+      const targets = service.voice.registry.list()
+      const text = targets.length > 0
+        ? targets.map((t) => `${t.accountId} in ${t.guildId}/${t.channelId} (transcribing=${t.transcribing}, lane=${t.activeLane ?? "idle"})`).join("\n")
+        : "No active Discord voice connections."
+      return { text, data: { activeCount: targets.length }, filed: [] }
+    }),
+    Join: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
+      const ids = resolveVoiceIds(input.guildId, input.channelId)
+      if ("refused" in ids) return ids
+      const res = await service.voice.joinChannel({ accountId, guildId: ids.guildId, channelId: ids.channelId })
+      return res.ok ? { text: `Joined voice channel ${ids.channelId} (${res.targetId}).`, filed: [] } : { refused: res.error ?? "Failed to join voice." }
+    }),
+    Leave: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
+      const ids = resolveVoiceIds(input.guildId, input.channelId)
+      if ("refused" in ids) return ids
+      const ok = await service.voice.leaveChannel(accountId, ids.guildId, ids.channelId)
+      return ok ? { text: `Left voice channel ${ids.channelId}.`, filed: [] } : { refused: "Not connected to that voice channel." }
+    }),
+    PlayAudio: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
+      const ids = resolveVoiceIds(input.guildId, input.channelId)
+      if ("refused" in ids) return ids
+      const sink = service.voice.getAudioSink(`${accountId}:${ids.guildId}:${ids.channelId}`)
+      if (!sink) return { refused: "Not joined to that voice channel." }
+      const lane = normalizeDiscordAudioLane(maybeText(input.lane))
+      const handle = await sink.play(input.source, { lane })
+      return { text: `Playing audio on lane ${handle.lane} (${handle.id}).`, filed: [] }
+    }),
+    TranscribeStart: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
+      const ids = resolveVoiceIds(input.guildId, input.channelId)
+      if ("refused" in ids) return ids
+      const ok = service.voice.startTranscription(accountId, ids.guildId, ids.channelId)
+      return ok ? { text: `Started transcription on ${ids.channelId}.`, filed: [] } : { refused: "Cannot start transcription." }
+    }),
+    TranscribeStop: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
+      const ids = resolveVoiceIds(input.guildId, input.channelId)
+      if ("refused" in ids) return ids
+      const entries = service.voice.stopTranscription(accountId, ids.guildId, ids.channelId)
+      return { text: `Stopped transcription (${entries.length} entries captured).`, data: { entryCount: entries.length }, filed: [] }
+    }),
+  },
+})
+
+export const discordSetupAction: Action = defineAction(discordSetup, {
+  description: "Inspect Discord connector health, owner pairing, credential presets, and bot invite URLs.",
+  descriptionCompressed: "Discord setup, pairing, presets & invites.",
+  similes: ["DISCORD_PAIR", "DISCORD_INVITE_URL"],
+  toolSchemaStrict: true,
+  modelClass: "TEXT_SMALL",
+  subActions: ["status", "pair", "list_presets", "invite_urls"],
+  summarize: (result, params) =>
+    truncateWellFormed(`DISCORD_SETUP(${String(params.action ?? params.op ?? "status")}): ${result?.success ? (result.text ?? "ok") : (result?.error ?? "failed")}`, 160),
+  validate: async (): Promise<boolean> => true,
+  describe: {
+    action: "Setup op: status, pair, list_presets, invite_urls.",
+    applicationId: "Discord application id for invite_urls.",
+    code: "Owner pairing code for pair.",
+    preset: "Optional credential preset name.",
+    userId: "Discord user snowflake id for pair.",
+  },
+  handle: {
+    Status: async (_input, { runtime }) => {
+      const service = lookupDiscordService(runtime)
+      const accounts = service?.getAccountIds() ?? []
+      const healthy = service?.isHealthy() ?? false
+      return { text: `Discord accounts=${accounts.length}, healthy=${healthy}.`, data: { healthy, accountCount: accounts.length }, filed: [] }
+    },
+    Pair: async (input, { runtime }) => {
+      const res = await handleElizaPairCommand({ runtime, userId: input.userId, displayHandle: input.userId, code: input.code })
+      return res.success ? { text: res.message, filed: [] } : { refused: res.message }
+    },
+    ListPresets: async (input) => {
+      const presetName = maybeText(input.preset)
+      if (presetName) {
+        const found = getPreset(presetName)
+        return found
+          ? { text: `${found.displayName}: ${found.helpText} (${found.helpUrl})`, filed: [] }
+          : { refused: `Unknown preset "${presetName}".` }
+      }
+      const presets = listPresets()
+      return { text: presets.map((p) => `${p.name} (${p.displayName})`).join(", "), filed: [] }
+    },
+    InviteUrls: async (input, { runtime }) => {
+      const appId = maybeText(input.applicationId) ?? String(runtime.getSetting("DISCORD_APPLICATION_ID") ?? "")
+      if (!appId) return { refused: "DISCORD_APPLICATION_ID is not set." }
+      const urls = generateAllInviteUrls(appId)
+      return { text: `Basic invite: ${urls.basic}`, data: { ...urls }, filed: [] }
+    },
+  },
+})
+
+export const discordCanonicalActions: readonly Action[] = [
+  discordMessageAction,
+  discordServerAction,
+  discordVoiceAction,
+  discordSetupAction,
+]
+
+export function getDiscordActions(): Action[] {
+  const promotedMessage = promoteSubactionsToActions(discordMessageAction, {
+    overrides: {
+      send: {
+        modelClass: "TEXT_LARGE",
+        description: "Send a message to a Discord channel or thread (chunked <=2000 chars).",
+        descriptionCompressed: "Send Discord message.",
+      },
+      edit: {
+        modelClass: "TEXT_SMALL",
+        description: "Edit an existing Discord message by channel and message id.",
+        descriptionCompressed: "Edit Discord message.",
+      },
+      delete: {
+        modelClass: "TEXT_SMALL",
+        description: "Delete a Discord message by channel and message id.",
+        descriptionCompressed: "Delete Discord message.",
+      },
+      react: {
+        modelClass: "TEXT_SMALL",
+        description: "Add a reaction emoji to a Discord message.",
+        descriptionCompressed: "React to Discord message.",
+      },
+      pin: {
+        modelClass: "TEXT_SMALL",
+        description: "Pin a Discord message in its channel.",
+        descriptionCompressed: "Pin Discord message.",
+      },
+      read_history: {
+        modelClass: "TEXT_SMALL",
+        description: "Read recent messages from a Discord channel or thread (1-50).",
+        descriptionCompressed: "Read Discord history.",
+      },
+      search: {
+        modelClass: "TEXT_SMALL",
+        description: "Search messages in a Discord channel by phrase (1-50).",
+        descriptionCompressed: "Search Discord messages.",
+      },
+      create_thread: {
+        modelClass: "TEXT_SMALL",
+        description: "Create a thread in a Discord channel or from a message.",
+        descriptionCompressed: "Create Discord thread.",
+      },
+    },
+  })
+  const promotedServer = promoteSubactionsToActions(discordServerAction, {
+    overrides: {
+      list_servers: {
+        modelClass: "TEXT_SMALL",
+        description: "List connected Discord servers for the account.",
+        descriptionCompressed: "List Discord servers.",
+      },
+      list_channels: {
+        modelClass: "TEXT_SMALL",
+        description: "List channels in a Discord server.",
+        descriptionCompressed: "List Discord channels.",
+      },
+      get_user: {
+        modelClass: "TEXT_SMALL",
+        description: "Look up a Discord user profile by snowflake id.",
+        descriptionCompressed: "Get Discord user.",
+      },
+      get_channel_info: {
+        modelClass: "TEXT_SMALL",
+        description: "Fetch topic and metadata for a Discord channel.",
+        descriptionCompressed: "Get Discord channel info.",
+      },
+      manage_server: {
+        modelClass: "TEXT_LARGE",
+        description: "Run a fail-closed, audit-logged guild management operation (channels, roles, invites, moderation, templates).",
+        descriptionCompressed: "Gated Discord server management.",
+      },
+    },
+  })
+  for (const action of promotedServer) {
+    if (action.name === "DISCORD_SERVER_MANAGE_SERVER") {
+      Object.assign(action, { roleGate: { minRole: "ADMIN" as const } })
+    }
+  }
+  return [...promotedMessage, ...promotedServer, discordVoiceAction, discordSetupAction]
+}
+
+export interface DiscordParityEntry {
+  readonly id: string
+  readonly v3Surface: string
+  readonly status: "have"
+  readonly owner: string
+}
+
+export const DISCORD_PARITY_MATRIX: readonly DiscordParityEntry[] = [
+  { id: "multi_account_pool", v3Surface: "accounts.ts + account-client-pool.ts", status: "have", owner: "accounts.vibe" },
+  { id: "connector_account_policy", v3Surface: "connector-account-policy.ts + connector-account-provider.ts", status: "have", owner: "accounts.vibe + adapters.vibe" },
+  { id: "addressing_allowlists_dm", v3Surface: "addressing.ts + allowlist.ts + dm-access.ts + dm-channel-registry.ts", status: "have", owner: "access.vibe" },
+  { id: "identity_permissions", v3Surface: "identity.ts + permissions.ts + permissionEvents.ts", status: "have", owner: "access.vibe" },
+  { id: "chunking_fences_structured_text", v3Surface: "messaging.ts + discord-structured-text.ts + inbound-envelope.ts", status: "have", owner: "messaging.vibe" },
+  { id: "debouncer_coalesce_staleness", v3Surface: "debouncer.ts + message-coalesce.ts + staleness.ts", status: "have", owner: "messaging.vibe" },
+  { id: "draft_reactions_typing_drain", v3Surface: "draft-stream.ts + status-reactions.ts + typing.ts + turn-state.ts + shutdown-drain.ts + startup-reaction-reconcile.ts", status: "have", owner: "messaging.vibe" },
+  { id: "attachments_avatar_profiles", v3Surface: "attachments.ts + discord-avatar-cache.ts + discord-profiles.ts", status: "have", owner: "attachments.vibe" },
+  { id: "guild_management_templates", v3Surface: "guild-management.ts + guild-management-authorization.ts + guild-templates.ts", status: "have", owner: "guild-management.vibe" },
+  { id: "group_coordination", v3Surface: "group-coordination.ts", status: "have", owner: "coordination.vibe" },
+  { id: "voice_lanes_sink_meetings", v3Surface: "voice.ts + voice-meetings.ts + voice-target-registry.ts + audio-lanes.ts + audio-sink.ts + discord-audio-sink.ts", status: "have", owner: "voice.vibe" },
+  { id: "slash_commands_interactions_pairing", v3Surface: "slash-commands.ts + native-commands.ts + discord-commands.ts + interactions.ts + actions/setup-credentials.ts + owner-pairing-service.ts", status: "have", owner: "commands.vibe" },
+  { id: "local_service_routes_adapters", v3Surface: "discord-local-service.ts + data-routes.ts + setup-routes.ts + triage-adapter.ts + sensitive-request-adapter.ts + discord-target-source.ts + user-account-scraper/*", status: "have", owner: "adapters.vibe" },
+  { id: "canonical_actions_providers_evaluator", v3Surface: "Vibestack optimized actions + providers + evaluator", status: "have", owner: "actions.vibe + providers.vibe" },
+]

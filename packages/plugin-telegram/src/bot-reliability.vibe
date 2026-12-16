@@ -1,0 +1,206 @@
+// spec/telegram/index.md, "Only the current poller can mark its claim healthy, terminated or released"; spec/telegram/index.md, "Bot webhook requests require a matching secret when enabled and advance update offsets strictly monotonically"; spec/telegram/index.md, "Outbound Bot API sends obey bounded 429 retry-after cooldowns and drain in-flight work before stopping"
+import type { Sender } from "../gen/_machine.ts"
+import {
+  beginTelegramDrain, beginTelegramOutbound, completeTelegramOutbound, computeTelegramRetryDelayMs, finishTelegramDrain, initial, initialDeliveryState, initialWebhookGuard, machineOver, recordTelegramRateLimit, telegramOutboundAllowed, telegramWebhookAccepts, telegramWebhookAdvance,
+  type Event as PollerEvent, type Machine as PollerMachine, type TelegramClaim, type TelegramDeliveryState, type TelegramMode, type TelegramPoller, type TelegramWebhookGuardState,
+} from "../gen/telegram.effect.vibe"
+
+module node {
+  import { timingSafeEqual } from "node:crypto"
+
+  /** @throws {never} */
+  export function constantTimeSecretEqual(expected: string, actual: string): boolean {
+    if (expected.length === 0 || actual.length === 0) return false
+    const left = Buffer.from(expected, "utf8")
+    const right = Buffer.from(actual, "utf8")
+    if (left.length !== right.length) return false
+    return timingSafeEqual(left, right)
+  }
+}
+import { constantTimeSecretEqual } from node
+
+export function verifyTelegramWebhookSecret(expected: string, actual: string | undefined): boolean {
+  return typeof actual === "string" && constantTimeSecretEqual(expected, actual)
+}
+
+export interface PollerClaimRequest {
+  readonly instanceId: string
+  readonly ownerId: string
+  readonly accountId: string
+  readonly mode: TelegramMode
+}
+
+export interface TelegramPollerRegistry {
+  step(key: string, event: PollerEvent, by: Sender<"TelegramHost">): boolean!!
+  claim(key: string, request: PollerClaimRequest, by: Sender<"TelegramHost">): (TelegramClaim | undefined)!!
+  state(key: string): TelegramPoller!!
+  isOwner(key: string, instanceId: string): boolean!!
+}
+
+export function createTelegramPollerRegistry(): TelegramPollerRegistry {
+  const entries = new Map<string, { readonly kept: Ref.Ref<TelegramPoller>; readonly machine: PollerMachine.Shape }>()
+
+  effect function entryOf(key: string) {
+    const existing = entries.get(key)
+    if (existing !== undefined) return existing
+    const kept = try Ref.make(initial)
+    const machine = try machineOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
+    const created = { kept, machine }
+    entries.set(key, created)
+    return created
+  }
+
+  return {
+    effect step(key, event, by) {
+      const entry = try entryOf(key)
+      return map(entry.machine.send(event, by), () => true) catch () => false
+    },
+    effect claim(key, request, by) {
+      const entry = try entryOf(key)
+      const current = try entry.machine.get()
+      const claim: TelegramClaim = { ...request, generation: current.claim.generation + 1 }
+      const accepted = map(entry.machine.send({ type: "claimTelegramPoller", claim }, by), () => true) catch () => false
+      return accepted ? claim : undefined
+    },
+    effect state(key) {
+      const existing = entries.get(key)
+      return existing === undefined ? initial : try existing.machine.get()
+    },
+    effect isOwner(key, instanceId) {
+      const existing = entries.get(key)
+      if (existing === undefined) return false
+      const current = try existing.machine.get()
+      return (current.phase === "TelegramStarting" || current.phase === "TelegramConnected") && current.claim.instanceId === instanceId
+    },
+  }
+}
+
+export type WebhookAcceptResult =
+  | { readonly accepted: true; readonly lastUpdateId: number }
+  | { readonly accepted: false; readonly reason: "not_configured" | "invalid_secret" | "duplicate_or_stale" }
+
+export interface TelegramWebhookGuard {
+  configure(accountId: string, secret?: string, options?: { readonly allowUnsigned?: boolean }): TelegramWebhookGuardState
+  verifyAndAccept(accountId: string, updateId: number, providedSecret?: string): WebhookAcceptResult
+  observeOffset(accountId: string, updateId: number): boolean
+  state(accountId: string): TelegramWebhookGuardState
+}
+
+export function createTelegramWebhookGuard(): TelegramWebhookGuard {
+  const states = new Map<string, TelegramWebhookGuardState>()
+  const secrets = new Map<string, Redacted.Redacted<string>>()
+
+  return {
+    configure(accountId, secret, options) {
+      const trimmed = secret?.trim() ?? ""
+      const existing = states.get(accountId) ?? initialWebhookGuard
+      if (trimmed.length > 0) {
+        secrets.set(accountId, Redacted.make(trimmed))
+        const next: TelegramWebhookGuardState = { ...existing, configured: true, requireSecret: true }
+        states.set(accountId, next)
+        return next
+      }
+      secrets.delete(accountId)
+      const next: TelegramWebhookGuardState = { ...existing, configured: true, requireSecret: options?.allowUnsigned !== true }
+      states.set(accountId, next)
+      return next
+    },
+    verifyAndAccept(accountId, updateId, providedSecret) {
+      const current = states.get(accountId)
+      if (current === undefined || !current.configured) return { accepted: false, reason: "not_configured" }
+      const stored = secrets.get(accountId)
+      const secretMatched = stored !== undefined && verifyTelegramWebhookSecret(Redacted.value(stored), providedSecret)
+      if (current.requireSecret && !secretMatched) return { accepted: false, reason: "invalid_secret" }
+      if (!Number.isSafeInteger(updateId) || !telegramWebhookAccepts(current, updateId, secretMatched)) {
+        return { accepted: false, reason: "duplicate_or_stale" }
+      }
+      const next = telegramWebhookAdvance(current, updateId, secretMatched)
+      states.set(accountId, next)
+      return { accepted: true, lastUpdateId: next.lastUpdateId }
+    },
+    observeOffset(accountId, updateId) {
+      if (!Number.isSafeInteger(updateId)) return false
+      const current = states.get(accountId) ?? { configured: true, requireSecret: false, lastUpdateId: 0 }
+      if (!telegramWebhookAccepts(current, updateId, true)) return false
+      states.set(accountId, telegramWebhookAdvance(current, updateId, true))
+      return true
+    },
+    state(accountId) {
+      return states.get(accountId) ?? initialWebhookGuard
+    },
+  }
+}
+
+function isObjectRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+export function extractTelegramRetryAfterSeconds(error: unknown): number | undefined {
+  if (!isObjectRecord(error)) return undefined
+  const response = isObjectRecord(error.response) ? error.response : undefined
+  const parameters = response !== undefined && isObjectRecord(response.parameters) ? response.parameters : undefined
+  const retryAfter = parameters?.retry_after
+  if (response?.error_code === 429 && typeof retryAfter === "number" && Number.isFinite(retryAfter) && retryAfter >= 0) {
+    return Math.ceil(retryAfter)
+  }
+  const message = error instanceof Error ? error.message : typeof response?.description === "string" ? response.description : ""
+  const found = /retry after\s+(\d+)/i.exec(message)
+  return found === null ? undefined : Number.parseInt(found[1], 10)
+}
+
+export type OutboundAcquireResult = "acquired" | "rate_limited" | "draining"
+
+export interface TelegramDeliveryGate {
+  tryAcquire(nowMs?: number): OutboundAcquireResult!!
+  complete(): void!!
+  recordRateLimit(retryAfterSec: number, nowMs?: number): number!!
+  drain(): void!!
+  state(): TelegramDeliveryState!!
+}
+
+export effect function createTelegramDeliveryGate(): TelegramDeliveryGate!! {
+  const kept = try Ref.make(initialDeliveryState)
+  const settled = try Ref.make<Deferred.Deferred<void> | undefined>(undefined)
+
+  effect function notifyIfSettled(next: TelegramDeliveryState): void!! {
+    if (next.phase !== "DeliveryDraining" || next.inFlight > 0) return
+    const waiter = try Ref.get(settled)
+    if (waiter !== undefined) try Deferred.succeed(waiter, undefined)
+  }
+
+  return {
+    effect tryAcquire(nowMs) {
+      const now = nowMs ?? (try Clock.currentTimeMillis)
+      return try Ref.modify(kept, (current): readonly [OutboundAcquireResult, TelegramDeliveryState] => {
+        if (current.phase !== "DeliveryActive") return ["draining", current]
+        if (!telegramOutboundAllowed(current, now)) return ["rate_limited", current]
+        return ["acquired", beginTelegramOutbound(current)]
+      })
+    },
+    effect complete() {
+      const next = try Ref.updateAndGet(kept, (current) => completeTelegramOutbound(current))
+      try notifyIfSettled(next)
+    },
+    effect recordRateLimit(retryAfterSec, nowMs) {
+      const now = nowMs ?? (try Clock.currentTimeMillis)
+      const safeRetry = Number.isFinite(retryAfterSec) ? Math.max(0, Math.ceil(retryAfterSec)) : 0
+      const delayMs = computeTelegramRetryDelayMs(safeRetry)
+      const next = try Ref.updateAndGet(kept, (current) => recordTelegramRateLimit(current, now, safeRetry))
+      try notifyIfSettled(next)
+      return delayMs
+    },
+    effect drain() {
+      const waiter = try Deferred.make<void>()
+      const shouldWait = try Ref.modify(kept, (current): readonly [boolean, TelegramDeliveryState] => {
+        if (current.phase === "DeliveryStopped") return [false, current]
+        const draining = beginTelegramDrain(current)
+        return [draining.inFlight > 0, draining.inFlight === 0 ? finishTelegramDrain(draining) : draining]
+      })
+      if (!shouldWait) return
+      const activeWaiter = try Ref.modify(settled, (existing) => existing === undefined ? [waiter, waiter] as const : [existing, existing] as const)
+      if ((try Ref.get(kept)).inFlight > 0) try Deferred.await(activeWaiter)
+      try Ref.update(kept, (current) => finishTelegramDrain(current))
+    },
+    state: () => Ref.get(kept),
+  }
+}

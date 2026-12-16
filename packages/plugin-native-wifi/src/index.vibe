@@ -1,13 +1,31 @@
-// spec/nativeWifi/index.md, "Story: See whether I joined the network I chose"
+// spec/nativeWifi/index.md, "Story: See whether I joined the network I chose"; spec/nativeWifi/index.md, "A confirmed join names the same network and Android's observed link"
 export { wifiClient, wifiPlugin } from "@elizaos/os-bridges"
-export type { WiFiSecurity, JoinableWiFiSecurity, WiFiNetwork, ListNetworksOptions, ConnectOptions, WifiStateResult, ConnectedNetworkResult, ListNetworksResult, ConnectResult, ConnectivityResult, WiFiCapabilities, WiFiPermissionStatus, ApprovedJoinResult, WiFiPlugin } from "@elizaos/os-bridges"
+export type { WiFiSecurity, JoinableWiFiSecurity, WiFiNetwork, ListNetworksOptions, ConnectOptions, WifiStateResult, ConnectedNetworkResult, ListNetworksResult, ConnectResult, ConnectivityResult, WiFiCapabilities, WiFiPermissionStatus, ApprovedJoinResult, WiFiPlugin, WiFiClient } from "@elizaos/os-bridges"
+export type { WifiJoinReport, WifiRead } from "../gen/nativeWifi.effect.vibe"
 
-import { wifiClient, type WiFiClient } from "@elizaos/os-bridges"
-import type { ConnectOptions } from "@elizaos/os-bridges"
+import { wifiClient, type ApprovedJoinResult, type ConnectOptions, type WiFiClient } from "@elizaos/os-bridges"
 import { wifiJoinReport, type WifiRead } from "../gen/nativeWifi.effect.vibe"
 
+export effect function openNativeWifiPanel(requestedNetworkId: string, device: WiFiClient = wifiClient()) {
+  const panel = try tryPromise(() => device.openInternetPanel())
+  const awaitingApproval = panel === "Opened"
+  return { panel, report: wifiJoinReport(requestedNetworkId, awaitingApproval, { tag: "WifiNoAnswer" }) }
+}
+
 export effect function joinNativeWifi(network: ConnectOptions, device: WiFiClient = wifiClient()) {
+  const capabilities = tryPromise(() => device.getCapabilities()) catch () => undefined
+  if (capabilities !== undefined && !capabilities.approvedJoin && capabilities.internetPanel) {
+    const panel = try tryPromise(() => device.openInternetPanel())
+    const receipt: ApprovedJoinResult = { status: "savedNetwork" }
+    return { receipt, report: wifiJoinReport(network.ssid, panel === "Opened", { tag: "WifiNoAnswer" }) }
+  }
   const receipt = try tryPromise(() => device.addNetworkWithApproval(network))
+  if (receipt.status === "savedNetwork") {
+    const panel = capabilities?.internetPanel === false
+      ? ("Refused" as const)
+      : (tryPromise(() => device.openInternetPanel()) catch () => "Refused" as const)
+    return { receipt, report: wifiJoinReport(network.ssid, panel === "Opened", { tag: "WifiNoAnswer" }) }
+  }
   if (receipt.status !== "connected" && receipt.status !== "captivePortal") {
     const disconnected = receipt.status === "declined" || receipt.status === "notConnected" || receipt.status === "wrongPassword"
     return { receipt, report: wifiJoinReport(network.ssid, false, disconnected ? { tag: "WifiDisconnected" } : { tag: "WifiNoAnswer" }) }

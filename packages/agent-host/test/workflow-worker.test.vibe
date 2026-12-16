@@ -131,10 +131,11 @@ it.effect(`A pinned worker is the workflow-worker service, a host's bridges are 
       runtimeServices: [hostService("workflow-device"), hostService("workflow-native-digests")] }),
     (agent) => orDie(host("retire agent", () => agent.stop())),
   )
-  const worker = running.runtime.getService("workflow-worker") as unknown as { spawnWorker?: (args: readonly string[]) => Promise<Parameters<typeof finished>[0]> } | null
-  const spawn = worker?.spawnWorker
-  if (spawn === undefined) return try die("The workflow-worker service was not registered")
-  const ran = try host("worker through the service", async () => finished(await spawn.call(worker, ["run", "flow"])))
+  const foundWorker: unknown = running.runtime.getService("workflow-worker")
+  const hasSpawnWorker = (value: unknown): value is { spawnWorker: (args: readonly string[]) => Promise<Parameters<typeof finished>[0]> } =>
+    typeof value === "object" && value !== null && "spawnWorker" in value && typeof value.spawnWorker === "function"
+  if (!hasSpawnWorker(foundWorker)) return try die("The workflow-worker service was not registered")
+  const ran = try host("worker through the service", async () => finished(await foundWorker.spawnWorker(["run", "flow"])))
   const crowded = try scratch("ww-crowded-state")
   const refused = try Effect.flip(startAgent({ ...parsed, stateDirectory: crowded.path, binding: { kind: "socket", path: crowded.file("agent.sock") },
     runtimeServices: [hostService("cloud")] }))

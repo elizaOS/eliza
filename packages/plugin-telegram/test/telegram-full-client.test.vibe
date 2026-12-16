@@ -1,0 +1,823 @@
+// spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { Long, type tl } from "@mtcute/core"
+import { AgentRuntime, readSecretSetting, type UUID } from "@elizaos/core"
+import { admitRoute, type LocalRoute, type ModuleContext } from "@elizaos/agent-host"
+import {
+  HttpsUrlWire, MessageEntityTypeWire, telegramAccountClient, telegramAccountEvent, telegramAccountRoot, telegramMediaMaxBytes,
+  type AccountEvent, type TelegramAccountClient, type TelegramAccountFailure,
+} from "@elizaos/plugin-telegram-client"
+import { mtcuteTelegram, telegramAccountModuleWith } from "../src/index.vibe"
+import { Schemas as AccountSchemas } from "../gen/telegram__account.effect.vibe"
+import { fakeTelegram, type FakeTelegram } from "./telegram-fake.vibe"
+
+module harness {
+  import { mkdtempSync, rmSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+  import type { LocalRoute } from "@elizaos/agent-host"
+
+  /** @throws {never} */
+  export function tempDir(): string {
+    return mkdtempSync(join(tmpdir(), "telegram-full-client-"))
+  }
+
+  /** @throws {never} */
+  export function cleanDir(dir: string): void {
+    rmSync(dir, { recursive: true, force: true })
+  }
+
+  export async function readReply(reply: Awaited<ReturnType<LocalRoute["handler"]>>): Promise<{ readonly status: number; readonly body: unknown }> {
+    return { status: reply.status, body: reply instanceof Response ? await reply.json() : reply.body }
+  }
+  /** @throws {never} */
+  export function unusedModelBinding(): never {
+    throw new Error("unused")
+  }
+}
+import { cleanDir, readReply, tempDir, unusedModelBinding } from harness
+
+interface FullClientHost {
+  readonly phone: TelegramAccountClient
+  readonly events: AccountEvent[]
+  callRaw(method: "GET" | "POST", target: string, body?: unknown): Promise<{ readonly status: number; readonly body: unknown }>
+  admit(method: "GET" | "POST", target: string, body?: unknown): string
+  stop(): Promise<void>
+}
+
+function routeTable(routes: readonly LocalRoute[]) {
+  const entries = []
+  for (const route of routes) {
+    const entry: { method: LocalRoute["method"]; path: string; stream?: boolean; query?: LocalRoute["query"]; maxBodyBytes?: number } = { method: route.method, path: route.path }
+    if (route.stream !== undefined) entry.stream = route.stream
+    if (route.query !== undefined) entry.query = route.query
+    if (route.maxBodyBytes !== undefined) entry.maxBodyBytes = route.maxBodyBytes
+    entries.push(entry)
+  }
+  return entries
+}
+
+async function openHost(dir: string, fake: FakeTelegram): Promise<FullClientHost> {
+  const events: AccountEvent[] = []
+  const agentId: UUID = "00000000-0000-4000-8000-000000000002"
+  const runtime = new AgentRuntime({ agentId, character: { name: "TelegramClient", bio: [] }, logLevel: "fatal" })
+  runtime.registerMessageConnector = () => undefined
+  runtime.unregisterMessageConnector = () => false
+  const context: ModuleContext = {
+    runtime,
+    launch: { schema: 1, character: { name: "TelegramClient", system: "Telegram client test" }, policy: { actions: { allowed: ["REPLY"] }, plugins: { load: [] } }, model: { backend: "none" }, embeddings: "none", callerRole: "owner" },
+    stateDirectory: dir,
+    timeZone: "UTC",
+    epoch: 1,
+    ownerEntityId: agentId,
+    binding: unusedModelBinding,
+    publishEvent: (stream: string, payload: unknown) => {
+      if (stream === telegramAccountEvent) events.push(payload as AccountEvent)
+    },
+  }
+  const apiHash = readSecretSetting(AccountSchemas.SecretTelegramApiHash, "0123456789abcdef0123456789abcdef") ?? assert.fail("API hash reads as secret")
+  const api = mtcuteTelegram({
+    apiId: 1,
+    apiHash,
+    deviceModel: "full-client-test",
+    appVersion: "1.0",
+    keptFile: `${dir}/telegram/account-cache.json`,
+    transport: fake.transport,
+    middlewares: [fake.rpc],
+  })
+  const plugin = (await runPromise(telegramAccountModuleWith({ api })(context))).plugin
+  await plugin.init?.({}, runtime)
+  const routes = plugin.routes ?? []
+  const table = routeTable(routes)
+  const controller = new AbortController()
+
+  function parseTarget(target: string) {
+    const at = target.indexOf("?")
+    const path = at < 0 ? target : target.slice(0, at)
+    const search = at < 0 ? "" : target.slice(at + 1).replaceAll("+", "%2B")
+    return { path, query: new Map(new URLSearchParams(search)) }
+  }
+
+  async function callRaw(method: "GET" | "POST", target: string, body?: unknown) {
+    const parsed = parseTarget(target)
+    const route = routes.find((r) => r.method === method && r.path === parsed.path)
+    assert.isDefined(route, `${method} ${parsed.path}`)
+    const reply = await route!.handler({ parameters: new Map(), query: parsed.query, headers: new Map(), body, signal: controller.signal })
+    return readReply(reply)
+  }
+
+  function admit(method: "GET" | "POST", target: string, body?: unknown): string {
+    const parsed = parseTarget(target)
+    const route = routes.find((r) => r.method === method && r.path === parsed.path)
+    const payload = body === undefined ? undefined : new TextEncoder().encode(JSON.stringify(body))
+    return admitRoute(table, { method, target, streamed: route?.stream === true, body: payload }).tag
+  }
+
+  const phone = telegramAccountClient({
+    request: (method, target, body) => Effect.promise(async () => {
+      assert.strictEqual(admit(method, target, body), "Admitted", `${method} ${target}`)
+      return callRaw(method, target, body)
+    }),
+  })
+
+  return {
+    phone,
+    events,
+    callRaw,
+    admit,
+    async stop() {
+      for (const kind of plugin.services ?? []) await (await kind.start(runtime)).stop()
+    },
+  }
+}
+
+const run = <A>(work: A!TelegramAccountFailure) => runPromise(work)
+const refused = (work: unknown!TelegramAccountFailure) =>
+  runPromise(Effect.map(Effect.flip(work), (failure) => failure._tag === "TelegramAccountRefused" ? { status: failure.status, code: failure.code } : { status: 0, code: failure._tag }))
+
+const sampleJpeg = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBAUEBAYFBQUGBgYHCQ4JCQgICRINDQoOFRIWFhUSFBQXGiEcFxgfGRQUHScdHyIjJSUlFhwpLCgkKyEkJST/2wBDAQYGBgkICREJCREkGBQYJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCT/wAARCAAQABADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAWEAADAAAAAAAAAAAAAAAAAAAAFWL/xAAVAQEBAAAAAAAAAAAAAAAAAAAFBv/EABURAQEAAAAAAAAAAAAAAAAAAAAT/9oADAMBAAIRAxEAPwClTSE0lymkJpKK4Sb/2Q=="
+const samplePngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d])
+const sampleWebpBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x0c, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20])
+const sampleOggBytes = new Uint8Array([0x4f, 0x67, 0x67, 0x53, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00])
+const sampleMp3Bytes = new Uint8Array([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00])
+const sampleMp4Bytes = new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20])
+const sampleWebmBytes = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81])
+
+function decodeSampleJpeg(): Uint8Array {
+  const decoded = Base64.decode(sampleJpeg)
+  assert.isTrue(Result.isSuccess(decoded))
+  return Result.isSuccess(decoded) ? decoded.success : new Uint8Array()
+}
+
+async function signInHost(phone: TelegramAccountClient) {
+  await run(phone.sendPhone("+99966100001"))
+  await run(phone.verifyCode("11111"))
+  const status = await run(phone.checkPassword("cloud-pass"))
+  assert.strictEqual(status.auth.stage, "Authenticated")
+  return status
+}
+
+function withHost(body: (host: FullClientHost, fake: FakeTelegram) => Promise<void>) {
+  return effect {
+    const dir = tempDir()
+    try ensuring(Effect.tryPromise(async () => {
+      const fake = fakeTelegram()
+      const host = await openHost(dir, fake)
+      try { await body(host, fake) } finally { await host.stop() }
+    }), sync(() => cleanDir(dir)))
+  }
+}
+
+it.live(`GET /profile fetches full user, group, supergroup, and broadcast profiles with paginated members, photo caching, error mapping, and revocation guard (spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats")`, () => withHost(async (host, fake) => {
+  const { phone } = host
+  const jpegBytes = decodeSampleJpeg()
+  fake.setPhoto("user:1001", 910, jpegBytes)
+  fake.setPhoto("user:2001", 911, jpegBytes)
+  fake.setPhoto("user:2002", 912, jpegBytes)
+  fake.setPhoto("chat:3001", 913, jpegBytes)
+  fake.setPhoto("channel:4001", 914, jpegBytes)
+
+  assert.deepStrictEqual(await refused(phone.profile("user:2001")), { status: 409, code: "TELEGRAM_SIGNED_OUT" })
+  await signInHost(phone)
+  await run(phone.chats({}))
+
+  const bo = await run(phone.profile("user:2001"))
+  assert.deepStrictEqual(bo, {
+    chat: "user:2001",
+    kind: "DirectMessage",
+    title: "Bo Chen",
+    firstName: "Bo",
+    lastName: "Chen",
+    username: "bochen",
+    phone: "15550002001",
+    about: "Coffee & maps",
+    photoVersion: "911",
+    commonChatsCount: 3,
+  })
+  assert.deepStrictEqual(await run(phone.chatPhoto("user:2001", "911")), { mime: "image/jpeg", base64: sampleJpeg })
+
+  const me = await run(phone.profile("user:1001"))
+  assert.deepStrictEqual([me.title, me.firstName, me.lastName, me.username, me.about, me.photoVersion, me.commonChatsCount], [
+    "Ana Silva", "Ana", "Silva", "anasilva", "Building Alpha", "910", 2,
+  ])
+
+  const groupPage1 = await run(phone.profile("chat:3001", 0, 2))
+  assert.deepStrictEqual(
+    [groupPage1.kind, groupPage1.title, groupPage1.about, groupPage1.photoVersion, groupPage1.memberCount, groupPage1.canViewMembers, groupPage1.membersOffset, groupPage1.nextMembersOffset],
+    ["GroupChat", "Family", "Sunday dinners and trips", "913", 3, true, 0, 2],
+  )
+  assert.deepStrictEqual(groupPage1.members, [
+    { id: "user:1001", name: "Ana Silva", username: "anasilva", photoVersion: "910", role: "creator" },
+    { id: "user:2001", name: "Bo Chen", username: "bochen", photoVersion: "911", role: "admin" },
+  ])
+  const groupPage2 = await run(phone.profile("chat:3001", 2, 2))
+  assert.deepStrictEqual(groupPage2.members, [
+    { id: "user:2002", name: "Cy", username: "cyp", photoVersion: "912", role: "member" },
+  ])
+  assert.isUndefined(groupPage2.nextMembersOffset)
+  assert.deepStrictEqual(await run(phone.chatPhoto("user:2002", "912")), { mime: "image/jpeg", base64: sampleJpeg })
+
+  const supergroupPage1 = await run(phone.profile("channel:4001", 0, 2))
+  assert.deepStrictEqual(
+    [supergroupPage1.kind, supergroupPage1.title, supergroupPage1.username, supergroupPage1.about, supergroupPage1.memberCount, supergroupPage1.canViewMembers, supergroupPage1.nextMembersOffset],
+    ["Supergroup", "Builders", "builders", "Builders shipping daily", 4, true, 2],
+  )
+  assert.deepStrictEqual(supergroupPage1.members?.map((m) => [m.id, m.role]), [["user:1001", "creator"], ["user:2001", "admin"]])
+  const supergroupPage2 = await run(phone.profile("channel:4001", 2, 2))
+  assert.deepStrictEqual(supergroupPage2.members?.map((m) => [m.id, m.role]), [["user:2002", "member"], ["user:2999", "member"]])
+  assert.isUndefined(supergroupPage2.nextMembersOffset)
+
+  const participantsBeforeBroadcast = fake.asked.get("channels.getParticipants") ?? 0
+  const broadcast = await run(phone.profile("channel:4002"))
+  assert.deepStrictEqual(
+    [broadcast.kind, broadcast.title, broadcast.username, broadcast.about, broadcast.memberCount, broadcast.members, broadcast.canViewMembers, fake.asked.get("channels.getParticipants") ?? 0],
+    ["BroadcastChannel", "Release Notes", "releases", "Official release updates", 42, [], false, participantsBeforeBroadcast],
+  )
+
+  fake.setRefuseParticipants("channel:4001", "CHAT_ADMIN_REQUIRED")
+  const restricted = await run(phone.profile("channel:4001"))
+  assert.deepStrictEqual([restricted.title, restricted.members, restricted.canViewMembers], ["Builders", [], false])
+  fake.setRefuseParticipants("channel:4001", undefined)
+
+  assert.deepStrictEqual(await refused(phone.profile("user:999999")), { status: 404, code: "PEER_ID_INVALID" })
+
+  assert.notStrictEqual(host.admit("GET", `${telegramAccountRoot}/profile?chat=invalid`), "Admitted")
+  assert.notStrictEqual(host.admit("GET", `${telegramAccountRoot}/profile?chat=user:2001&offset=-1`), "Admitted")
+  assert.strictEqual((await host.callRaw("GET", `${telegramAccountRoot}/profile?chat=bad`)).status, 400)
+  assert.strictEqual((await host.callRaw("GET", `${telegramAccountRoot}/profile?chat=user:2001&offset=-5`)).status, 400)
+  assert.strictEqual((await host.callRaw("GET", `${telegramAccountRoot}/profile?chat=user:2001&limit=101`)).status, 400)
+  assert.strictEqual((await host.callRaw("GET", `${telegramAccountRoot}/profile?chat=user:2001&limit=0`)).status, 400)
+
+  const held = fake.holdNextProfile()
+  const staleProfile = refused(phone.profile("user:2001"))
+  await held.started
+  try {
+    await run(phone.signOut())
+    await signInHost(phone)
+  } finally {
+    held.finish()
+    assert.deepStrictEqual(await staleProfile, { status: 409, code: "TELEGRAM_SIGNED_OUT" })
+  }
+}))
+
+it.live(`POST /me/profile updates own name, bio, and profile photo or clears it, syncs status events, and validates input (spec/telegram/account.md, "Story: Sign in to my Telegram user account")`, () => withHost(async (host, fake) => {
+  const { phone } = host
+  assert.deepStrictEqual(await refused(phone.updateMeProfile({ firstName: "Ana" })), { status: 409, code: "TELEGRAM_SIGNED_OUT" })
+  await signInHost(phone)
+
+  const statusEventsBefore = host.events.filter((e) => e.kind === "status").length
+  const updated = await run(phone.updateMeProfile({ firstName: "Elena", lastName: "Vega", about: "Shipping Alpha Phone" }))
+  assert.deepStrictEqual([updated.user.firstName, updated.user.lastName, updated.about], ["Elena", "Vega", "Shipping Alpha Phone"])
+  const liveStatus = await run(phone.status())
+  assert.deepStrictEqual([liveStatus.user?.firstName, liveStatus.user?.lastName], ["Elena", "Vega"])
+  assert.isAbove(host.events.filter((e) => e.kind === "status").length, statusEventsBefore)
+
+  const clearedText = await run(phone.updateMeProfile({ lastName: "", about: "" }))
+  assert.deepStrictEqual([clearedText.user.firstName, clearedText.user.lastName, clearedText.about], ["Elena", undefined, undefined])
+
+  const withPhoto = await run(phone.updateMeProfile({ photo: { mime: "image/jpeg", base64: sampleJpeg } }))
+  assert.isDefined(withPhoto.user.photoVersion)
+  assert.strictEqual((await run(phone.status())).user?.photoVersion, withPhoto.user.photoVersion)
+  assert.deepStrictEqual(await run(phone.chatPhoto("user:1001", withPhoto.user.photoVersion!)), { mime: "image/jpeg", base64: sampleJpeg })
+  assert.isAtLeast(fake.asked.get("upload.saveFilePart") ?? 0, 1)
+  assert.strictEqual(fake.asked.get("photos.uploadProfilePhoto"), 1)
+
+  const withPngPhoto = await run(phone.updateMeProfile({ photo: { mime: "image/png", base64: Base64.encode(samplePngBytes) } }))
+  assert.isDefined(withPngPhoto.user.photoVersion)
+  assert.notStrictEqual(withPngPhoto.user.photoVersion, withPhoto.user.photoVersion)
+
+  const withWebpPhoto = await run(phone.updateMeProfile({ photo: { mime: "image/webp", base64: Base64.encode(sampleWebpBytes) } }))
+  assert.isDefined(withWebpPhoto.user.photoVersion)
+  assert.notStrictEqual(withWebpPhoto.user.photoVersion, withPngPhoto.user.photoVersion)
+
+  fake.setUserPhotosPageCap(2)
+  const photoReadsBeforeClear = fake.asked.get("photos.getUserPhotos") ?? 0
+  const photoCleared = await run(phone.updateMeProfile({ clearPhoto: true }))
+  assert.isUndefined(photoCleared.user.photoVersion)
+  assert.isUndefined((await run(phone.status())).user?.photoVersion)
+  assert.isUndefined((await run(phone.profile("user:1001"))).photoVersion)
+  assert.isAtLeast((fake.asked.get("photos.getUserPhotos") ?? 0) - photoReadsBeforeClear, 2)
+  assert.strictEqual(fake.asked.get("photos.deletePhotos"), 1)
+  fake.setUserPhotosPageCap(undefined)
+
+  const idempotentClear = await run(phone.updateMeProfile({ clearPhoto: true }))
+  assert.isUndefined(idempotentClear.user.photoVersion)
+  assert.strictEqual(fake.asked.get("photos.deletePhotos"), 1)
+
+  const callsBeforeBad = fake.asked.get("account.updateProfile") ?? 0
+  for (const badBody of [
+    {},
+    { firstName: "   " },
+    { firstName: "a".repeat(65) },
+    { about: "a".repeat(141) },
+    { photo: { mime: "image/jpeg", base64: sampleJpeg }, clearPhoto: true },
+    { photo: { mime: "image/jpeg", base64: Base64.encode(new Uint8Array([1, 2, 3, 4, 5])) } },
+    { photo: { mime: "image/svg+xml", base64: Base64.encode(new TextEncoder().encode("<svg/>")) } },
+    { firstName: "Valid", unexpected: true },
+  ]) {
+    const reply = await host.callRaw("POST", `${telegramAccountRoot}/me/profile`, badBody)
+    assert.strictEqual(reply.status, 400, JSON.stringify(badBody))
+  }
+  assert.strictEqual(fake.asked.get("account.updateProfile") ?? 0, callsBeforeBad)
+
+  fake.setRefuseProfileUpdate("ABOUT_TOO_LONG")
+  assert.deepStrictEqual(await refused(phone.updateMeProfile({ about: "Too long" })), { status: 400, code: "ABOUT_TOO_LONG" })
+  fake.setRefuseProfileUpdate(undefined)
+
+  fake.setOffline(true)
+  assert.deepStrictEqual(await refused(phone.updateMeProfile({ about: "Offline" })), { status: 503, code: "UNREACHABLE" })
+  fake.setOffline(false)
+}))
+
+it.live(`POST /forward and POST /pin execute MTProto forward and pin/unpin with read-only checks, error mapping, and validation (spec/telegram/conversation.md, "Story: Read and write a Telegram conversation")`, () => withHost(async (host, fake) => {
+  const { phone } = host
+  assert.deepStrictEqual(await refused(phone.forward({ fromChat: "user:2001", toChat: "chat:3001", messages: [101] })), { status: 409, code: "TELEGRAM_SIGNED_OUT" })
+  assert.deepStrictEqual(await refused(phone.pin({ chat: "chat:3001", message: 103 })), { status: 409, code: "TELEGRAM_SIGNED_OUT" })
+  await signInHost(phone)
+  await run(phone.chats({}))
+
+  const forwarded = await run(phone.forward({
+    fromChat: "user:2001",
+    toChat: "chat:3001",
+    messages: [101, 102],
+    dropAuthor: true,
+    silent: true,
+  }))
+  assert.strictEqual(forwarded.outcome, "delivered")
+  assert.deepStrictEqual(forwarded.messages.map((m) => [m.chat, m.text]), [
+    ["chat:3001", "Are we still on for lunch?"],
+    ["chat:3001", "Yes, see you at noon!"],
+  ])
+  assert.deepStrictEqual(fake.forwarded.at(-1), {
+    fromChat: "user:2001",
+    toChat: "chat:3001",
+    messages: [101, 102],
+    dropAuthor: true,
+    silent: true,
+  })
+  assert.isTrue(host.events.some((e) => e.kind === "messages" && e.chat === "chat:3001"))
+
+  const forwardsBeforeReadOnly = fake.asked.get("messages.forwardMessages") ?? 0
+  const readOnly = await run(phone.forward({ fromChat: "user:2001", toChat: "channel:4002", messages: [101] }))
+  assert.deepStrictEqual(readOnly, { outcome: "not-delivered", messages: [], reason: "TELEGRAM_READ_ONLY_CHAT" })
+  assert.strictEqual(fake.asked.get("messages.forwardMessages") ?? 0, forwardsBeforeReadOnly)
+
+  fake.setForbidForwards("user:2001", true)
+  const restricted = await run(phone.forward({ fromChat: "user:2001", toChat: "chat:3001", messages: [101] }))
+  assert.deepStrictEqual(restricted, { outcome: "not-delivered", messages: [], reason: "CHAT_FORWARDS_RESTRICTED" })
+  fake.setForbidForwards("user:2001", false)
+
+  const missingMsg = await run(phone.forward({ fromChat: "user:2001", toChat: "chat:3001", messages: [99999] }))
+  assert.deepStrictEqual(missingMsg, { outcome: "not-delivered", messages: [], reason: "MESSAGE_ID_INVALID" })
+
+  const pinned = await run(phone.pin({ chat: "chat:3001", message: 103, silent: true }))
+  assert.deepStrictEqual(pinned, { outcome: "delivered", chat: "chat:3001", message: 103, pinned: true })
+  assert.deepStrictEqual(fake.pins.at(-1), { chat: "chat:3001", message: 103, unpin: false, silent: true, pmOneside: false })
+
+  const dmOneSide = await run(phone.pin({ chat: "user:2001", message: 101, silent: false, bothSides: false }))
+  assert.deepStrictEqual(dmOneSide, { outcome: "delivered", chat: "user:2001", message: 101, pinned: true })
+  assert.deepStrictEqual(fake.pins.at(-1), { chat: "user:2001", message: 101, unpin: false, silent: false, pmOneside: true })
+
+  const unpinned = await run(phone.pin({ chat: "chat:3001", message: 103, unpin: true }))
+  assert.deepStrictEqual(unpinned, { outcome: "delivered", chat: "chat:3001", message: 103, pinned: false })
+  assert.strictEqual(fake.pins.at(-1)?.unpin, true)
+
+  fake.setRefusePin("chat:3001", "CHAT_ADMIN_REQUIRED")
+  assert.deepStrictEqual(await run(phone.pin({ chat: "chat:3001", message: 103 })), {
+    outcome: "not-delivered", chat: "chat:3001", message: 103, pinned: false, reason: "CHAT_ADMIN_REQUIRED",
+  })
+  fake.setRefusePin("chat:3001", undefined)
+
+  assert.deepStrictEqual(await run(phone.pin({ chat: "chat:3001", message: 99999 })), {
+    outcome: "not-delivered", chat: "chat:3001", message: 99999, pinned: false, reason: "MESSAGE_ID_INVALID",
+  })
+
+  fake.setOffline(true)
+  assert.deepStrictEqual(await run(phone.pin({ chat: "chat:3001", message: 103 })), {
+    outcome: "unknown", chat: "chat:3001", message: 103, pinned: false,
+  })
+  assert.deepStrictEqual(await refused(phone.forward({ fromChat: "user:2001", toChat: "chat:3001", messages: [101] })), {
+    status: 503, code: "UNREACHABLE",
+  })
+  fake.setOffline(false)
+
+  fake.loseNextSendAnswer("without-message")
+  assert.deepStrictEqual(await run(phone.forward({ fromChat: "user:2001", toChat: "chat:3001", messages: [101] })), {
+    outcome: "unknown", messages: [],
+  })
+
+  for (const badForward of [
+    { fromChat: "bad", toChat: "chat:3001", messages: [101] },
+    { fromChat: "user:2001", toChat: "chat:3001", messages: [] },
+    { fromChat: "user:2001", toChat: "chat:3001", messages: [0] },
+    { fromChat: "user:2001", toChat: "chat:3001", messages: Array.from({ length: 101 }, (_, i) => i + 1) },
+    { fromChat: "user:2001", toChat: "chat:3001", messages: [101], extra: 1 },
+  ]) {
+    assert.strictEqual((await host.callRaw("POST", `${telegramAccountRoot}/forward`, badForward)).status, 400)
+  }
+  for (const badPin of [
+    { chat: "bad", message: 103 },
+    { chat: "chat:3001", message: 0 },
+    { chat: "chat:3001", message: 103, extra: true },
+  ]) {
+    assert.strictEqual((await host.callRaw("POST", `${telegramAccountRoot}/pin`, badPin)).status, 400)
+  }
+}))
+
+it.live(`POST /send-media uploads photos, multi-part files, and voice notes with strict MIME/size/magic validation, idempotency, and read-only guard (spec/telegram/conversation.md, "Story: Read and write a Telegram conversation")`, () => withHost(async (host, fake) => {
+  const { phone } = host
+  assert.deepStrictEqual(await refused(phone.sendMedia({ chat: "user:2001", kind: "photo", mime: "image/jpeg", base64: sampleJpeg })), { status: 409, code: "TELEGRAM_SIGNED_OUT" })
+  await signInHost(phone)
+  await run(phone.chats({}))
+
+  const photoSent = await run(phone.sendMedia({
+    chat: "user:2001",
+    kind: "photo",
+    mime: "image/jpeg",
+    base64: sampleJpeg,
+    caption: "Sunset view",
+    replyTo: 102,
+    key: "photo-1",
+  }))
+  assert.strictEqual(photoSent.outcome, "delivered")
+  assert.deepStrictEqual([photoSent.message?.chat, photoSent.message?.text, photoSent.message?.replyTo, photoSent.message?.media?.kind], [
+    "user:2001", "Sunset view", 102, "photo",
+  ])
+  assert.deepStrictEqual(fake.sentMedia.at(-1)?.kind, "photo")
+  assert.deepStrictEqual([fake.sentMedia.at(-1)?.caption, fake.sentMedia.at(-1)?.replyTo], ["Sunset view", 102])
+
+  const largePdf = new Uint8Array(150_000)
+  largePdf.set(new TextEncoder().encode("%PDF-1.7\n"))
+  const partsBeforePdf = fake.asked.get("upload.saveFilePart") ?? 0
+  const fileSent = await run(phone.sendMedia({
+    chat: "chat:3001",
+    kind: "file",
+    mime: "application/pdf",
+    base64: Base64.encode(largePdf),
+    fileName: "deck.pdf",
+    caption: "Q4 slides",
+  }))
+  assert.strictEqual(fileSent.outcome, "delivered")
+  assert.deepStrictEqual([fileSent.message?.media?.kind, fileSent.message?.media?.mime, fileSent.message?.media?.name], ["document", "application/pdf", "deck.pdf"])
+  assert.isAtLeast((fake.asked.get("upload.saveFilePart") ?? 0) - partsBeforePdf, 2)
+  assert.strictEqual(fake.sentMedia.at(-1)?.byteLength, largePdf.length)
+
+  const voiceSent = await run(phone.sendMedia({
+    chat: "chat:3001",
+    kind: "voice",
+    mime: "audio/ogg",
+    base64: Base64.encode(sampleOggBytes),
+    duration: 7,
+    replyTo: 104,
+  }))
+  assert.strictEqual(voiceSent.outcome, "delivered")
+  assert.deepStrictEqual([fake.sentMedia.at(-1)?.kind, fake.sentMedia.at(-1)?.duration, fake.sentMedia.at(-1)?.replyTo], ["voice", 7, 104])
+
+  for (const [kind, mime, bytes] of [
+    ["photo", "image/webp", sampleWebpBytes],
+    ["voice", "audio/mpeg", sampleMp3Bytes],
+    ["voice", "audio/mp4", sampleMp4Bytes],
+    ["voice", "audio/webm", sampleWebmBytes],
+    ["file", "text/plain", new TextEncoder().encode("hello")],
+  ] as const) {
+    const sent = await run(phone.sendMedia({ chat: "user:2001", kind, mime, base64: Base64.encode(bytes) }))
+    assert.strictEqual(sent.outcome, "delivered", `${kind}:${mime}`)
+  }
+
+  fake.loseNextSendAnswer("without-message")
+  const lost = await run(phone.sendMedia({ chat: "user:2001", kind: "photo", mime: "image/jpeg", base64: sampleJpeg, key: "retry-key" }))
+  assert.strictEqual(lost.outcome, "unknown")
+  const retried1 = await run(phone.sendMedia({ chat: "user:2001", kind: "photo", mime: "image/jpeg", base64: sampleJpeg, key: "retry-key" }))
+  const retried2 = await run(phone.sendMedia({ chat: "user:2001", kind: "photo", mime: "image/jpeg", base64: sampleJpeg, key: "retry-key" }))
+  assert.strictEqual(retried1.outcome, "delivered")
+  assert.strictEqual(retried2.outcome, "delivered")
+  const lastTwoRandomIds = fake.sentMedia.slice(-2).map((item) => item.randomId)
+  assert.strictEqual(lastTwoRandomIds[0], lastTwoRandomIds[1])
+
+  const sendsBeforeReadOnly = fake.asked.get("messages.sendMedia") ?? 0
+  const readOnly = await run(phone.sendMedia({ chat: "channel:4002", kind: "photo", mime: "image/jpeg", base64: sampleJpeg }))
+  assert.deepStrictEqual(readOnly, { outcome: "not-delivered", reason: "TELEGRAM_READ_ONLY_CHAT" })
+  assert.strictEqual(fake.asked.get("messages.sendMedia") ?? 0, sendsBeforeReadOnly)
+
+  const uploadsBeforeBad = fake.asked.get("upload.saveFilePart") ?? 0
+  const oversized = Base64.encode(new Uint8Array(telegramMediaMaxBytes + 1))
+  for (const badMedia of [
+    { chat: "user:2001", kind: "photo", mime: "application/pdf", base64: Base64.encode(new TextEncoder().encode("%PDF-1.7")) },
+    { chat: "user:2001", kind: "voice", mime: "image/jpeg", base64: sampleJpeg },
+    { chat: "user:2001", kind: "file", mime: "application/x-msdownload", base64: Base64.encode(new Uint8Array([0x4d, 0x5a, 0x90, 0x00])) },
+    { chat: "user:2001", kind: "photo", mime: "image/svg+xml", base64: Base64.encode(new TextEncoder().encode("<svg/>")) },
+    { chat: "user:2001", kind: "photo", mime: "image/jpeg", base64: Base64.encode(new Uint8Array([1, 2, 3, 4, 5])) },
+    { chat: "user:2001", kind: "voice", mime: "audio/ogg", base64: Base64.encode(new Uint8Array([1, 2, 3, 4, 5])) },
+    { chat: "user:2001", kind: "file", mime: "text/plain", base64: Base64.encode(new Uint8Array([0x68, 0x69, 0x00, 0x21])) },
+    { chat: "user:2001", kind: "file", mime: "application/pdf", base64: oversized },
+    { chat: "user:2001", kind: "file", mime: "text/plain", base64: Base64.encode(new TextEncoder().encode("ok")), fileName: "../escape.txt" },
+    { chat: "user:2001", kind: "file", mime: "text/plain", base64: Base64.encode(new TextEncoder().encode("ok")), fileName: "sub/dir.txt" },
+    { chat: "user:2001", kind: "photo", mime: "image/jpeg", base64: sampleJpeg, caption: "c".repeat(1025) },
+    { chat: "user:2001", kind: "voice", mime: "audio/ogg", base64: Base64.encode(sampleOggBytes), duration: -1 },
+    { chat: "bad", kind: "photo", mime: "image/jpeg", base64: sampleJpeg },
+    { chat: "user:2001", kind: "photo", mime: "image/jpeg", base64: sampleJpeg, extra: 1 },
+  ]) {
+    const reply = await host.callRaw("POST", `${telegramAccountRoot}/send-media`, badMedia)
+    assert.strictEqual(reply.status, 400, JSON.stringify({ kind: (badMedia as Record<string, unknown>).kind, mime: (badMedia as Record<string, unknown>).mime }))
+  }
+  assert.strictEqual(fake.asked.get("upload.saveFilePart") ?? 0, uploadsBeforeBad)
+
+  const wayTooBig = Base64.encode(new Uint8Array(5 * 1024 * 1024))
+  assert.notStrictEqual(host.admit("POST", `${telegramAccountRoot}/send-media`, { chat: "user:2001", kind: "file", mime: "application/pdf", base64: wayTooBig }), "Admitted")
+}))
+
+it.live(`Message entities preserve raw UTF-16 spans for all 18 kinds, strip unsafe or out-of-bounds entities, and withhold rich metadata on user:777000 (spec/telegram/conversation.md, "Story: Read and write a Telegram conversation")`, () => withHost(async (host, fake) => {
+  const { phone } = host
+  await signInHost(phone)
+
+  const segments = [
+    "\uD83D\uDE80",
+    "bold", "italic", "under", "strike", "code", "const x = 1", "secret",
+    "docs", "https://example.test", "hi@example.test", "+15550100",
+    "@bochen", "Bo", "#alpha", "$USD", "/start", "quoted", "\u2B50",
+  ]
+  const text = segments.join(" ")
+  const spanOf = (needle: string) => ({ offset: text.indexOf(needle), length: needle.length })
+  assert.strictEqual(spanOf("bold").offset, 3)
+
+  const rawEntities: tl.TypeMessageEntity[] = [
+    { _: "messageEntityBold", ...spanOf("bold") },
+    { _: "messageEntityItalic", ...spanOf("italic") },
+    { _: "messageEntityUnderline", ...spanOf("under") },
+    { _: "messageEntityStrike", ...spanOf("strike") },
+    { _: "messageEntityCode", ...spanOf("code") },
+    { _: "messageEntityPre", ...spanOf("const x = 1"), language: "ts" },
+    { _: "messageEntitySpoiler", ...spanOf("secret") },
+    { _: "messageEntityTextUrl", ...spanOf("docs"), url: "https://docs.example.test/guide" },
+    { _: "messageEntityUrl", ...spanOf("https://example.test") },
+    { _: "messageEntityEmail", ...spanOf("hi@example.test") },
+    { _: "messageEntityPhone", ...spanOf("+15550100") },
+    { _: "messageEntityMention", ...spanOf("@bochen") },
+    { _: "messageEntityMentionName", ...spanOf("Bo"), userId: 2001 },
+    { _: "messageEntityHashtag", ...spanOf("#alpha") },
+    { _: "messageEntityCashtag", ...spanOf("$USD") },
+    { _: "messageEntityBotCommand", ...spanOf("/start") },
+    { _: "messageEntityBlockquote", ...spanOf("quoted"), collapsed: true },
+    { _: "messageEntityCustomEmoji", ...spanOf("\u2B50"), documentId: Long.fromString("5368324170671202286") },
+    { _: "messageEntityBold", offset: text.length - 1, length: 5 },
+    { _: "messageEntityItalic", offset: 0, length: 0 },
+    { _: "messageEntityTextUrl", ...spanOf("docs"), url: "javascript:alert(1)" },
+    { _: "messageEntityBankCard", offset: 0, length: 2 },
+  ]
+
+  const richMsg = fake.deliver("user:2001", text, { entities: rawEntities })
+  const serviceMsg = fake.deliver("user:777000", "Code 12345", {
+    entities: [{ _: "messageEntityBold", offset: 0, length: 4 }],
+    media: { kind: "webpage", id: 7001, url: "https://example.test/service", title: "Service" },
+    replyMarkup: { _: "replyKeyboardHide", selective: true },
+  })
+
+  const page = await run(phone.history("user:2001", undefined, 10))
+  const found = page.messages.find((m) => m.id === richMsg)
+  assert.isDefined(found?.entities)
+  assert.strictEqual(found?.entities?.length, 18)
+  assert.deepStrictEqual(found?.entities?.map((e) => e.type), [...MessageEntityTypeWire.literals])
+  assert.deepStrictEqual(found?.entities?.[0], { type: "bold", ...spanOf("bold") })
+  assert.deepStrictEqual(found?.entities?.[5], { type: "pre", ...spanOf("const x = 1"), language: "ts" })
+  assert.deepStrictEqual(found?.entities?.[7], { type: "textUrl", ...spanOf("docs"), url: "https://docs.example.test/guide" })
+  assert.deepStrictEqual(found?.entities?.[12], { type: "mentionName", ...spanOf("Bo"), userId: 2001 })
+  assert.deepStrictEqual(found?.entities?.[16], { type: "blockquote", ...spanOf("quoted"), collapsed: true })
+  assert.deepStrictEqual(found?.entities?.[17], { type: "customEmoji", ...spanOf("\u2B50"), documentId: "5368324170671202286" })
+
+  const servicePage = await run(phone.history("user:777000", undefined, 10))
+  const serviceFound = servicePage.messages.find((m) => m.id === serviceMsg)
+  assert.isUndefined(serviceFound?.entities)
+  assert.isUndefined(serviceFound?.webPage)
+  assert.isUndefined(serviceFound?.replyMarkup)
+}))
+
+it.live(`WebPage link previews with thumbnail refresh and all four bot replyMarkup variants surface cleanly (spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/account.md, "A Telegram photo is returned only while the credential under which it was requested still holds")`, () => withHost(async (host, fake) => {
+  const { phone } = host
+  const jpegBytes = decodeSampleJpeg()
+  await signInHost(phone)
+
+  const previewFields = {
+    url: "https://news.example.test/post",
+    displayUrl: "news.example.test/post",
+    siteName: "Example News",
+    title: "Stage 3A Preview",
+    description: "Rich Telegram link card",
+  }
+  const previewMsg = fake.deliver("user:2001", "Check https://news.example.test/post", {
+    media: {
+      kind: "webpage",
+      id: 7101,
+      ...previewFields,
+      photo: { id: 7102, bytes: jpegBytes, width: 640, height: 360, staleRef: true },
+    },
+  })
+  const badPreviewMsg = fake.deliver("user:2001", "Bad link", {
+    media: { kind: "webpage", id: 7103, url: "javascript:alert(1)", title: "Unsafe" },
+  })
+  const callbackBytes = new TextEncoder().encode("action:approve:42")
+  const inlineMsg = fake.deliver("user:2001", "Pick an action", {
+    replyMarkup: {
+      _: "replyInlineMarkup",
+      rows: [
+        {
+          _: "keyboardInlineButtonRow",
+          buttons: [
+            { _: "keyboardInlineButton", text: "Approve", type: { _: "inlineButtonTypeCallback", data: callbackBytes } },
+            { _: "keyboardInlineButton", text: "Docs", type: { _: "inlineButtonTypeUrl", url: "https://docs.example.test" } },
+            { _: "keyboardInlineButton", text: "Login", type: { _: "inlineButtonTypeUrlAuth", url: "https://auth.example.test/login", buttonId: 9 } },
+          ],
+        },
+        {
+          _: "keyboardInlineButtonRow",
+          buttons: [
+            { _: "keyboardInlineButton", text: "Open App", type: { _: "inlineButtonTypeWebView", url: "https://app.example.test/mini" } },
+            { _: "keyboardInlineButton", text: "Bad HTTP App", type: { _: "inlineButtonTypeWebView", url: "http://insecure.example.test/mini" } },
+            { _: "keyboardInlineButton", text: "Bad JS Url", type: { _: "inlineButtonTypeUrl", url: "javascript:void(0)" } },
+            { _: "keyboardInlineButton", text: "Search Here", type: { _: "inlineButtonTypeSwitchInline", query: "weather ", samePeer: true } },
+          ],
+        },
+      ],
+    },
+  })
+  const keyboardMsg = fake.deliver("user:2001", "Choose option", {
+    replyMarkup: {
+      _: "replyKeyboardMarkup",
+      resize: true,
+      singleUse: true,
+      selective: true,
+      placeholder: "Pick one",
+      rows: [
+        {
+          _: "keyboardButtonRow",
+          buttons: [
+            { _: "keyboardButton", text: "Yes", type: { _: "buttonTypeDefault" } },
+            { _: "keyboardButton", text: "No", type: { _: "buttonTypeDefault" } },
+          ],
+        },
+      ],
+    },
+  })
+  const hideMsg = fake.deliver("user:2001", "Done", {
+    replyMarkup: { _: "replyKeyboardHide", selective: true },
+  })
+  const forceReplyMsg = fake.deliver("user:2001", "Enter your name", {
+    replyMarkup: { _: "replyKeyboardForceReply", singleUse: true, selective: true, placeholder: "Your name" },
+  })
+
+  const page = await run(phone.history("user:2001", undefined, 20))
+  const byId = new Map(page.messages.map((m) => [m.id, m]))
+  assert.deepStrictEqual(byId.get(previewMsg)?.webPage, {
+    ...previewFields,
+    photo: { kind: "photo", id: "7102", mime: "image/jpeg", size: jpegBytes.length, width: 640, height: 360 },
+  })
+  assert.isUndefined(byId.get(badPreviewMsg)?.webPage)
+  assert.deepStrictEqual(await run(phone.messageMedia("user:2001", previewMsg, "7102")), { mime: "image/jpeg", base64: sampleJpeg })
+
+  assert.deepStrictEqual(byId.get(inlineMsg)?.replyMarkup, {
+    kind: "inline",
+    rows: [
+      [
+        { kind: "callback", text: "Approve", data: Base64.encode(callbackBytes) },
+        { kind: "url", text: "Docs", url: "https://docs.example.test" },
+        { kind: "url", text: "Login", url: "https://auth.example.test/login" },
+      ],
+      [
+        { kind: "webApp", text: "Open App", url: "https://app.example.test/mini" },
+        { kind: "switchInline", text: "Search Here", query: "weather ", samePeer: true },
+      ],
+    ],
+  })
+  assert.deepStrictEqual(byId.get(keyboardMsg)?.replyMarkup, {
+    kind: "keyboard",
+    rows: [["Yes", "No"]],
+    resize: true,
+    singleUse: true,
+    selective: true,
+    placeholder: "Pick one",
+  })
+  assert.deepStrictEqual(byId.get(hideMsg)?.replyMarkup, { kind: "hide", selective: true })
+  assert.deepStrictEqual(byId.get(forceReplyMsg)?.replyMarkup, {
+    kind: "forceReply",
+    singleUse: true,
+    selective: true,
+    placeholder: "Your name",
+  })
+}))
+
+it.live(`POST /bot-callback, GET /bot-commands, and POST /web-app enforce auth, byte/scheme validation, and HTTPS-only Mini App URLs (spec/telegram/conversation.md, "Story: Read and write a Telegram conversation")`, () => withHost(async (host, fake) => {
+  const { phone } = host
+  const payload = Base64.encode(new TextEncoder().encode("cb:1"))
+
+  assert.deepStrictEqual(await refused(phone.botCallback({ chat: "user:2001", message: 101, data: payload })), { status: 409, code: "TELEGRAM_SIGNED_OUT" })
+  assert.deepStrictEqual(await refused(phone.botCommands("user:2001")), { status: 409, code: "TELEGRAM_SIGNED_OUT" })
+  assert.deepStrictEqual(await refused(phone.requestWebApp({ chat: "user:2001", url: "https://mini.example.test/app" })), { status: 409, code: "TELEGRAM_SIGNED_OUT" })
+
+  await signInHost(phone)
+  await run(phone.chats({ limit: 10 }))
+
+  fake.setBotCallbackReply({ message: "Updated", alert: true, url: "https://docs.example.test/done" })
+  const cbAnswer = await run(phone.botCallback({ chat: "user:2001", message: 101, data: payload }))
+  assert.deepStrictEqual(cbAnswer, { message: "Updated", alert: true, url: "https://docs.example.test/done" })
+  assert.strictEqual(fake.botCallbacks.length, 1)
+  assert.strictEqual(new TextDecoder().decode(fake.botCallbacks[0]?.data), "cb:1")
+
+  fake.setBotCallbackReply({ message: "Safe only", alert: false, url: "javascript:alert(1)" })
+  const sanitizedCb = await run(phone.botCallback({ chat: "user:2001", message: 101, data: payload }))
+  assert.deepStrictEqual(sanitizedCb, { message: "Safe only", alert: false })
+
+  const callbacksBeforeBad = fake.asked.get("messages.getBotCallbackAnswer") ?? 0
+  for (const badCb of [
+    { chat: "user:2001", message: 101, data: "" },
+    { chat: "user:2001", message: 101, data: Base64.encode(new Uint8Array(65)) },
+    { chat: "user:2001", message: 0, data: payload },
+    { chat: "bad", message: 101, data: payload },
+    { chat: "user:2001", message: 101, data: payload, extra: 1 },
+  ]) {
+    assert.strictEqual((await host.callRaw("POST", `${telegramAccountRoot}/bot-callback`, badCb)).status, 400)
+  }
+  assert.strictEqual(fake.asked.get("messages.getBotCallbackAnswer") ?? 0, callbacksBeforeBad)
+
+  fake.setBotCommands("user:2001", [
+    { command: "/start", description: "Start bot" },
+    { command: "START", description: "Duplicate ignored" },
+    { command: "help", description: "Show help" },
+  ])
+  fake.setBotCommands("chat:3001", [{ command: "poll", description: "Create poll" }])
+  fake.setBotCommands("channel:4001", [{ command: "status", description: "Build status" }])
+  assert.deepStrictEqual(await run(phone.botCommands("user:2001")), {
+    commands: [
+      { command: "start", description: "Start bot" },
+      { command: "help", description: "Show help" },
+    ],
+  })
+  assert.deepStrictEqual(await run(phone.botCommands("chat:3001")), {
+    commands: [{ command: "poll", description: "Create poll" }],
+  })
+  assert.deepStrictEqual(await run(phone.botCommands("channel:4001")), {
+    commands: [{ command: "status", description: "Build status" }],
+  })
+  assert.deepStrictEqual(await run(phone.botCommands("user:2002")), { commands: [] })
+  assert.strictEqual((await host.callRaw("GET", `${telegramAccountRoot}/bot-commands?chat=invalid`)).status, 400)
+
+  fake.setWebViewUrl("https://mini.example.test/launch#tgWebAppData=ok")
+  const fullWebApp = await run(phone.requestWebApp({ chat: "user:2001", url: "https://mini.example.test/app" }))
+  assert.deepStrictEqual(fullWebApp, { url: "https://mini.example.test/launch#tgWebAppData=ok" })
+  assert.deepStrictEqual(fake.webAppRequests.at(-1), {
+    simple: false, chat: "user:2001", bot: "user:2001", url: "https://mini.example.test/app", platform: "android",
+  })
+
+  const menuWebApp = await run(phone.requestWebApp({ chat: "user:2001" }))
+  assert.deepStrictEqual(menuWebApp, { url: "https://mini.example.test/launch#tgWebAppData=ok" })
+  assert.deepStrictEqual(fake.webAppRequests.at(-1), {
+    simple: false, chat: "user:2001", bot: "user:2001", platform: "android",
+  })
+
+  const simpleWebApp = await run(phone.requestWebApp({
+    chat: "chat:3001", bot: "user:2001", url: "https://mini.example.test/simple", simple: true,
+  }))
+  assert.deepStrictEqual(simpleWebApp, { url: "https://mini.example.test/launch#tgWebAppData=ok" })
+  assert.deepStrictEqual(fake.webAppRequests.at(-1), {
+    simple: true, bot: "user:2001", url: "https://mini.example.test/simple", platform: "android",
+  })
+
+  const unicodeReqUrl = "https://mini.example.test/caf\u00e9?q=a|b{c}^d"
+  const unicodeReplyUrl = "https://mini.example.test/caf\u00e9/launch?x=a|b{c}^d#tgWebAppData=ok"
+  const isWireHttps = Schema.is(HttpsUrlWire)
+  assert.isTrue(isWireHttps(unicodeReqUrl))
+  assert.isTrue(isWireHttps(unicodeReplyUrl))
+  for (const invalidUrl of ["https://?x", "https://#x", "https://", "http://mini.example.test/app", " https://mini.example.test/app "]) {
+    assert.isFalse(isWireHttps(invalidUrl), invalidUrl)
+  }
+  fake.setWebViewUrl(unicodeReplyUrl)
+  const unicodeWebApp = await run(phone.requestWebApp({ chat: "user:2001", url: unicodeReqUrl }))
+  assert.deepStrictEqual(unicodeWebApp, { url: unicodeReplyUrl })
+  assert.deepStrictEqual(fake.webAppRequests.at(-1), {
+    simple: false, chat: "user:2001", bot: "user:2001", url: unicodeReqUrl, platform: "android",
+  })
+
+  const webAppCallsBeforeBad = (fake.asked.get("messages.requestWebView") ?? 0) + (fake.asked.get("messages.requestSimpleWebView") ?? 0)
+  for (const badWebApp of [
+    { chat: "user:2001", url: "http://mini.example.test/app" },
+    { chat: "user:2001", url: "https://?x" },
+    { chat: "user:2001", url: "https://#x" },
+    { chat: "user:2001", url: "https://" },
+    { chat: "user:2001", url: " https://mini.example.test/app " },
+    { chat: "user:2001", url: "javascript:alert(1)" },
+    { chat: "user:2001", url: "data:text/html,<script>alert(1)</script>" },
+    { chat: "user:2001", url: "file:///etc/passwd" },
+    { chat: "user:2001", simple: true },
+    { chat: "chat:3001", url: "https://mini.example.test/app" },
+    { chat: "chat:3001", bot: "chat:3001", url: "https://mini.example.test/app" },
+    { chat: "user:2001", url: "https://mini.example.test/app", extra: 1 },
+  ]) {
+    assert.strictEqual((await host.callRaw("POST", `${telegramAccountRoot}/web-app`, badWebApp)).status, 400, JSON.stringify(badWebApp))
+  }
+  assert.strictEqual((fake.asked.get("messages.requestWebView") ?? 0) + (fake.asked.get("messages.requestSimpleWebView") ?? 0), webAppCallsBeforeBad)
+
+  fake.setWebViewUrl("http://insecure.example.test/mini")
+  assert.deepStrictEqual(await refused(phone.requestWebApp({ chat: "user:2001", url: "https://mini.example.test/app" })), { status: 400, code: "WEB_APP_URL_INVALID" })
+  fake.setWebViewUrl("https://?x")
+  assert.deepStrictEqual(await refused(phone.requestWebApp({ chat: "user:2001", url: "https://mini.example.test/app" })), { status: 400, code: "WEB_APP_URL_INVALID" })
+  fake.setWebViewUrl("javascript:alert(1)")
+  assert.deepStrictEqual(await refused(phone.requestWebApp({ chat: "user:2001", url: "https://mini.example.test/app", simple: true })), { status: 400, code: "WEB_APP_URL_INVALID" })
+}))

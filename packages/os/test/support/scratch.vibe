@@ -117,10 +117,11 @@ effect function repoAt(directory: string, tree: Tree) {
   return try commitTree(directory, tree, "Pin the platform source")
 }
 
-export effect function pinnedCheckout(root: string) {
-  const configuration = { ".repo/manifest.xml": "<manifest/>\n", ".repo/project.list": "project-a\n" }
+export effect function pinnedCheckout(root: string, extraProjects: Readonly<Record<string, Tree>> = {}) {
+  const configuration = { ".repo/manifest.xml": "<manifest/>\n", ".repo/project.list": ["project-a", ...Object.keys(extraProjects)].join("\n") + "\n" }
   const commit = try repoAt(`${root}/.repo/manifests`, { "default.xml": "<manifest/>\n" })
   const projects = [{ path: "project-a", commit: try repoAt(`${root}/project-a`, { "device.mk": "PRODUCT_NAME := fixture\n", "release/RELEASE_BOARD_API_LEVEL.textproto": 'name: "RELEASE_BOARD_API_LEVEL"\nvalue: { string_value: "202604" }\n' }) }]
+  for (const [path, tree] of Object.entries(extraProjects)) projects.push({ path, commit: try repoAt(`${root}/${path}`, tree) })
   try writeTree(root, configuration)
   const manifestConfiguration = Object.entries(configuration).map(([path, content]) => pinOf(path, content))
   return (targets: readonly string[], developmentOnly: boolean) =>

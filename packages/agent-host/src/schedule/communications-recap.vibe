@@ -1,0 +1,113 @@
+// spec/agent/schedule/triggers.md, "A communications recap accounts for its three owner-scoped reads"
+import { executePlannedToolCall, wrapExternalContent, type AgentRuntime, type Action, type ExecutePlannedToolCallContext } from "@elizaos/core"
+import { recapCoverage } from "../../gen/agent__schedule__triggers.effect.vibe"
+import type { ReviewedPhoneMessages } from "./reviewed-messages.vibe"
+
+export interface RecapWindow {
+  readonly startAt: string
+  readonly endAt: string
+}
+
+export interface ScheduledRecap extends RecapWindow {
+  readonly readPhoneMessages?: (signal: AbortSignal) => Promise<ReviewedPhoneMessages>
+}
+
+const sources = [
+  { name: "Slack", action: "SLACK_SEARCH_MESSAGES", limit: 25, scope: "Slack-reported search matches" },
+  { name: "Telegram", action: "TELEGRAM_READ_DAY", limit: undefined, scope: "text excerpts" },
+  { name: "Gmail", action: "INBOX_READ", limit: 25, scope: "headers and snippets" },
+] as const
+
+interface RecapRead {
+  readonly coverage: string
+  readonly evidence?: string
+}
+
+const coverageCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const slackReports = Schema.decodeUnknownOption(Schema.Struct({
+  workspaces: Schema.Array(Schema.Struct({
+    workspace: Schema.String,
+    coverage: Schema.Literals(["complete", "partial", "unavailable"]),
+    omittedMatches: Schema.optionalKey(coverageCount),
+    incompleteBodies: Schema.optionalKey(coverageCount),
+    scope: Schema.optionalKey(Schema.Struct({ reportedCandidates: coverageCount, returnedCandidates: coverageCount, invalidTimestamps: coverageCount })),
+  })),
+  skippedWorkspaces: coverageCount,
+}))
+
+function slackCoverage(data: unknown): string {
+  const reports = Option.getOrUndefined(slackReports(data))
+  if (reports === undefined) return ""
+  const details = reports.workspaces.map(({ workspace, coverage, omittedMatches, incompleteBodies, scope }) => {
+    const omitted = omittedMatches ?? 0
+    const incomplete = incompleteBodies ?? 0
+    const unreturned = scope === undefined ? 0 : Math.max(0, scope.reportedCandidates - scope.returnedCandidates)
+    const invalid = scope?.invalidTimestamps ?? 0
+    const gaps = [
+      ...(omitted === 0 ? [] : [`${omitted} omitted from the window`]),
+      ...(incomplete === 0 ? [] : [`${incomplete} with incomplete text`]),
+      ...(unreturned === 0 ? [] : [`${unreturned} indexed but not returned`]),
+      ...(invalid === 0 ? [] : [`${invalid} without a usable timestamp`]),
+    ]
+    const label = workspace.replace(/[!-/:-@[-`{-~]/g, "\\$&")
+    return `${label} ${coverage}${gaps.length === 0 ? "" : ` (${gaps.join(", ")})`}`
+  })
+  if (reports.skippedWorkspaces > 0) details.push(`${reports.skippedWorkspaces} unread ${reports.skippedWorkspaces === 1 ? "workspace" : "workspaces"}`)
+  return details.length === 0 ? "" : ` (${details.join(". ")})`
+}
+
+async function readPhoneMessages(read: ScheduledRecap["readPhoneMessages"], signal: AbortSignal): Promise<RecapRead> {
+  const unavailable = { coverage: "Phone Messages: unavailable" }
+  if (read === undefined) return unavailable
+  try {
+    const result = Option.getOrUndefined(await runPromise(Effect.timeoutOption(Effect.tryPromise(read), "30 seconds"), { signal }))
+    if (result?.kind !== "Read") return unavailable
+    return {
+      coverage: result.partial ? "Phone Messages: partial text excerpts" : "Phone Messages: text excerpts",
+      evidence: wrapExternalContent(`Phone Messages: ${JSON.stringify(result.texts)}`, { source: "unknown" }),
+    }
+  } catch {
+    return unavailable
+  }
+}
+
+export async function readCommunicationsRecap(
+  runtime: AgentRuntime,
+  context: ExecutePlannedToolCallContext,
+  actions: readonly Action[],
+  { readPhoneMessages: readNative, startAt, endAt }: ScheduledRecap,
+  signal: AbortSignal,
+): Promise<{ readonly coverage: string; readonly evidence: string }> {
+  const connected = sources.map(async ({ name, action, limit, scope }): Promise<RecapRead> => {
+    const params = limit === undefined ? { startAt, endAt } : { startAt, endAt, limit }
+    const unavailable = { coverage: `${name}: unavailable` }
+    try {
+      const read = Effect.tryPromise((abortSignal) => executePlannedToolCall(runtime, context, { name: action, params }, {
+        actions, abortSignal, ...(action === "SLACK_SEARCH_MESSAGES" ? { executionPurpose: "scheduled-communications-recap" as const } : {}),
+      }))
+      const result = Option.getOrUndefined(await runPromise(Effect.timeoutOption(read, "30 seconds"), { signal }))
+      const data = result?.data
+      const covered = recapCoverage(result?.success === true && data !== undefined, data?.complete === true || data?.coverage === "complete")
+      const slack = action === "SLACK_SEARCH_MESSAGES" ? slackCoverage(data) : ""
+      if (data === undefined || covered === "RecapUnavailable") {
+        const reason = action === "INBOX_READ" && data?.refusal === "several-accounts"
+          ? " (more than one Gmail account has read access)" : slack
+        return { coverage: unavailable.coverage + reason }
+      }
+      return {
+        coverage: `${name}: ${covered === "RecapRead" ? scope : `partial ${scope}`}${slack}`,
+        evidence: wrapExternalContent(`${name}: ${JSON.stringify(data)}`, { source: "unknown" }),
+      }
+    } catch {
+      return unavailable
+    }
+  })
+  const results = await Promise.all(connected)
+  signal.throwIfAborted()
+  results.push(await readPhoneMessages(readNative, signal))
+  signal.throwIfAborted()
+  return {
+    coverage: results.map(({ coverage }) => coverage).join("\n"),
+    evidence: results.flatMap(({ evidence }) => evidence === undefined ? [] : [evidence]).join("\n\n"),
+  }
+}

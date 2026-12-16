@@ -1,0 +1,29 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import {
+  chunkMarkdownTextOrThrow,
+  chunkTextOrThrow,
+} from "../src/markdown/chunk.vibe"
+
+it("chunking never splits a leading grapheme cluster, even when the break falls inside the first grapheme (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  const combining = `é${"x".repeat(10)}`
+  const combiningChunks = chunkTextOrThrow(combining, 1)
+  assert.deepStrictEqual(combiningChunks[0], "é")
+  assert.strictEqual(combiningChunks.join(""), combining)
+
+  const family = `👨‍👩‍👧‍👦${"x".repeat(10)}`
+  const familyChunks = chunkTextOrThrow(family, 5)
+  assert.deepStrictEqual(familyChunks[0], "👨‍👩‍👧‍👦")
+  assert.strictEqual(familyChunks.join(""), family)
+
+  const flag = `🇺🇳${"x".repeat(10)}`
+  const flagChunks = chunkTextOrThrow(flag, 1)
+  assert.deepStrictEqual(flagChunks[0], "🇺🇳")
+  assert.strictEqual(flagChunks.join(""), flag)
+
+  const markdownChunks = chunkMarkdownTextOrThrow(combining, 1)
+  assert.deepStrictEqual(markdownChunks[0], "é")
+  assert.strictEqual(markdownChunks.join(""), combining)
+
+  assert.deepStrictEqual(chunkTextOrThrow("abcdefgh", 3), ["abc", "def", "gh"])
+})

@@ -29,7 +29,7 @@ schema Volume { id: string; name: string; primary: boolean; free: number; total:
 schema Entry { path: string; name: string; directory: boolean; mimeType: string; size: number; modified: number; children?: number }
 schema Folder { folder: string; count: number; latest: Entry }
 schema TrashItem { id: string; name: string; origin: string; directory: boolean; mimeType: string; size: number; deletedAt: number; unreadable?: Schema.Undefined }
-const UnreadableTrashItem = Schema.Struct({ id: Schema.NonEmptyString, name: Schema.String, unreadable: Schema.Literal(true) })
+schema UnreadableTrashItem { id: Schema.NonEmptyString; name: string; unreadable: true }
 schema Row { path: string; status: "copied" | "moved" | "unchanged" | "trashed" | "restored" | "changed" | "missing" | "invalid" | "failed"; to?: string }
 const Answer = Schema.Struct(answered)
 const Volumes = Schema.Struct({ ...answered, volumes: Schema.optionalKey(Schema.Array(Volume)) })

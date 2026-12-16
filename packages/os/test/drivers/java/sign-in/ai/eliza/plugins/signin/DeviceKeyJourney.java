@@ -1,4 +1,4 @@
-// spec/os/signIn/credential.md, "Story: Keep me signed in without a second copy of my key"; spec/os/signIn/credential.md, "Story: Sign out or reset cleanly"; spec/os/signIn/credential.md, "Story: Confirm it is me before a billing change"; spec/os/signIn/browserReturn.md, "Story: Complete a browser sign-in only for the client that started it"; spec/os/signIn/cloudRequests.md, "The broker forwards only the owner's Gmail account list and search, with the lease, while the launch's owner holds it"
+// spec/os/signIn/credential.md, "Story: Keep me signed in without a second copy of my key"; spec/os/signIn/credential.md, "Story: Sign out or reset cleanly"; spec/os/signIn/credential.md, "Story: Confirm it is me before a billing change"; spec/os/signIn/browserReturn.md, "Story: Complete a browser sign-in only for the client that started it"; spec/os/signIn/cloudRequests.md, "The broker forwards only the owner's Gmail, Calendar and Drive reads, with the lease, while the launch's owner holds it"
 package ai.eliza.plugins.signin;
 
 import ai.eliza.os.agent.AgentCredentials;
@@ -73,12 +73,14 @@ public final class DeviceKeyJourney {
     final AtomicInteger rotations = new AtomicInteger(), reused = new AtomicInteger(), secrets = new AtomicInteger();
     final AtomicReference<Runnable> beforeMailReply = new AtomicReference<>();
     final AtomicReference<Runnable> beforeBillingReply = new AtomicReference<>();
+    final AtomicReference<Runnable> beforeRefreshReply = new AtomicReference<>();
     final List<String> billingBearers = new CopyOnWriteArrayList<>();
     final AtomicReference<Runnable> beforeLeaseReply = new AtomicReference<>();
     final List<Family> families = new CopyOnWriteArrayList<>();
     final Map<String, Renewal> renewals = new ConcurrentHashMap<>();
     final List<String> mailBearers = new CopyOnWriteArrayList<>(), modelBearers = new CopyOnWriteArrayList<>(), brokerBearers = new CopyOnWriteArrayList<>();
-    volatile boolean offline, leases, dropNextRotation;
+    final List<Integer> modelPorts = new CopyOnWriteArrayList<>();
+    volatile boolean offline, leases, dropNextRotation, failNextModel;
     volatile Account tokenOwner = ACCOUNT;
     volatile Account nativeGoogleOwner = ACCOUNT;
     volatile int dropAcks;
@@ -267,9 +269,39 @@ public final class DeviceKeyJourney {
           brokerBearers.add("lease");
           answer(x, 200, "{\"accounts\":[]}");
         }
+        case "GET /api/v1/eliza/google/calendar/calendars" -> {
+          String bearer = bearer(x);
+          if (live.containsKey(bearer)) { brokerBearers.add("key"); answer(x, 403, "{\"error\":\"forbidden\",\"reason\":\"device_key_not_allowed\"}"); return; }
+          if (!leaseAccess(bearer, now)) { answer(x, 401, "{\"error\":\"authentication_required\",\"reason\":\"credential_unknown\"}"); return; }
+          brokerBearers.add("lease");
+          answer(x, 200, "[]");
+        }
+        case "GET /api/v1/eliza/google/calendar/events/ev_1" -> {
+          String bearer = bearer(x);
+          if (live.containsKey(bearer)) { brokerBearers.add("key"); answer(x, 403, "{\"error\":\"forbidden\",\"reason\":\"device_key_not_allowed\"}"); return; }
+          if (!leaseAccess(bearer, now)) { answer(x, 401, "{\"error\":\"authentication_required\",\"reason\":\"credential_unknown\"}"); return; }
+          brokerBearers.add("lease");
+          answer(x, 200, "{\"event\":{\"externalId\":\"ev_1\"}}");
+        }
+        case "GET /api/v1/eliza/google/drive/about" -> {
+          String bearer = bearer(x);
+          if (live.containsKey(bearer)) { brokerBearers.add("key"); answer(x, 403, "{\"error\":\"forbidden\",\"reason\":\"device_key_not_allowed\"}"); return; }
+          if (!leaseAccess(bearer, now)) { answer(x, 401, "{\"error\":\"authentication_required\",\"reason\":\"credential_unknown\"}"); return; }
+          brokerBearers.add("lease");
+          answer(x, 200, "{\"storageQuota\":{\"usage\":\"1024\"}}");
+        }
+        case "GET /api/v1/eliza/google/drive/files" -> {
+          String bearer = bearer(x);
+          if (live.containsKey(bearer)) { brokerBearers.add("key"); answer(x, 403, "{\"error\":\"forbidden\",\"reason\":\"device_key_not_allowed\"}"); return; }
+          if (!leaseAccess(bearer, now)) { answer(x, 401, "{\"error\":\"authentication_required\",\"reason\":\"credential_unknown\"}"); return; }
+          brokerBearers.add("lease");
+          answer(x, 200, "{\"files\":[]}");
+        }
         case "GET /api/v1/models" -> {
           if (!live.containsKey(bearer(x))) { answer(x, 401, "{\"error\":\"authentication_required\",\"reason\":\"credential_unknown\"}"); return; }
+          if (failNextModel) { failNextModel = false; answer(x, 503, "{\"error\":\"service_unavailable\"}"); return; }
           modelBearers.add("key");
+          modelPorts.add(x.getRemoteAddress().getPort());
           answer(x, 200, "{\"data\":[]}");
         }
         case "GET " + DeviceKeyClient.USER -> {
@@ -278,6 +310,8 @@ public final class DeviceKeyJourney {
         }
         case "POST " + AccountSession.REFRESH -> {
           int n = refreshes.incrementAndGet();
+          Runnable before = beforeRefreshReply.getAndSet(null);
+          if (before != null) before.run();
           try { Thread.sleep(300); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
           if (!("refresh-" + n).equals(CredentialJson.text(body, "refreshToken"))) { answer(x, 401, "{\"error\":\"authentication_required\"}"); return; }
           answer(x, 200, "{\"accessToken\":\"access-" + (n + 1) + "\",\"refreshToken\":\"refresh-" + (n + 1) + "\",\"accessExpiresAt\":" + (now + 900_000) + "}");
@@ -331,6 +365,7 @@ public final class DeviceKeyJourney {
     int before = notices.size();
     cloud.leases = true;
     seen.add(take("leasedSignIn", signIn()));
+    int firstGeneration = ownerGeneration();
     client.settleDuties();
     cloud.dropNextRotation = true;
     seen.add(take("lostRotation", String.valueOf(lease.accessToken())));
@@ -362,12 +397,16 @@ public final class DeviceKeyJourney {
     boolean racing = store.readLease().stage() == DeviceCredentialStore.SessionRead.START_REFRESH && client.renew() == DeviceKeyClient.Exchange.SIGNED_IN;
     DeviceCredentialStore.Kept late = store.leaseRotated(beforeRace, "eliza_lease_refresh_" + "s".repeat(54), clock.get() + 900_000, clock.get() + 90 * DAY_MS);
     seen.add(take("rotationAfterRenewalAck", racing + "/" + late + "/" + (lease.accessToken() != null)));
+    seen.add(take("renewalsKeptOwnerGeneration", ownerGeneration() == firstGeneration && store.current().version() > firstGeneration));
+    var restarted = new DeviceCredentialStore(slots, DeviceCredentialStore.authorityDigest(cloud.origin().toString()), clock::get);
+    seen.add(take("restartKeptOwnerGeneration", restarted.current().ownerGeneration() == firstGeneration));
     client.settleDuties();
     String renewed = store.current().credentialId();
     cloud.families.get(cloud.families.size() - 1).ended = true;
     clock.addAndGet(16 * 60_000L);
     seen.add(take("accessAfterRevokedLease", String.valueOf(lease.accessToken())));
     seen.add(take("afterRevokedLease", held()));
+    seen.add(take("revokedLeaseEndedOwnerGeneration", ownerGeneration() == 0));
     seen.add(take("owedAfterRevokedLease", store.owed().size() == 1 && store.owed().get(0).lease() == null));
     client.settleDuties();
     seen.add(take("keyRevokedAfterLease", cloud.revoked.contains(renewed)));
@@ -459,6 +498,15 @@ public final class DeviceKeyJourney {
       seen.add(take("oldKeyAfterCancel", oldKey.equals(store.current().credentialId())));
       seen.add(take("mailAfterCancel", outcome(requests.send(origin, custody, "GET", feed, Map.of(), null))));
       seen.add(take("inferenceBeforeUpgrade", outcome(requests.send(origin, custody, "GET", models, Map.of(), null))));
+      int modelsSent = cloud.modelBearers.size();
+      CloudRequests.Call waiting = requests.open("waiting");
+      seen.add(take("waitingRequestCancelled", requests.cancel("waiting")));
+      seen.add(take("waitingNameHeld", requests.open("waiting") == null));
+      seen.add(take("waitingRequestSettled", outcome(requests.sendOpened(waiting, origin, custody, "GET", models, Map.of(), null, null, false))));
+      seen.add(take("waitingRequestNeverSent", cloud.modelBearers.size() == modelsSent));
+      seen.add(take("waitingNameFreed", requests.open("waiting") != null));
+      requests.release(requests.open("unqueued"));
+      seen.add(take("unqueuedNameFreed", requests.open("unqueued") != null));
       int priorAcks = cloud.ackAsks.get();
       seen.add(take("upgradeWithoutLease", client.exchange(store.beginMailLeaseUpgrade(expected), BINDING, proof()).name()));
       cloud.leases = true;
@@ -506,7 +554,13 @@ public final class DeviceKeyJourney {
       CloudRequests.Custody leased = custody;
       try (GoogleBrokerHost broker = GoogleBrokerHost.overDevice(origin, () -> leased, cache.toFile(), failure -> { throw failure; })) {
         String accounts = "/api/v1/eliza/google/accounts?side=owner";
-        seen.add(take("brokerReadForOwner", GoogleBrokerJourney.read(broker.open(new AgentCredentials.Account(ACCOUNT.userId(), ACCOUNT.organizationId())), accounts)));
+        var ownerEndpoint = broker.open(new AgentCredentials.Account(ACCOUNT.userId(), ACCOUNT.organizationId()));
+        seen.add(take("brokerReadForOwner", GoogleBrokerJourney.read(ownerEndpoint, accounts)));
+        seen.add(take("brokerCalendarListForOwner", GoogleBrokerJourney.read(ownerEndpoint, "/api/v1/eliza/google/calendar/calendars?grantId=g1")));
+        seen.add(take("brokerCalendarFeedForOwner", GoogleBrokerJourney.read(ownerEndpoint, "/api/v1/eliza/google/calendar/feed?grantId=g1&calendarId=primary&expectedAccountId=sub1&timeMin=2026-12-09T00%3A00%3A00.000Z&timeMax=2026-12-10T00%3A00%3A00.000Z&timeZone=UTC")));
+        seen.add(take("brokerCalendarEventForOwner", GoogleBrokerJourney.read(ownerEndpoint, "/api/v1/eliza/google/calendar/events/ev_1?grantId=g1&calendarId=primary")));
+        seen.add(take("brokerDriveAboutForOwner", GoogleBrokerJourney.read(ownerEndpoint, "/api/v1/eliza/google/drive/about?side=owner&grantId=g1")));
+        seen.add(take("brokerDriveFilesForOwner", GoogleBrokerJourney.read(ownerEndpoint, GoogleBrokerJourney.REVIEWED_DRIVE_FILES)));
         seen.add(take("brokerReadForAnotherOwner", GoogleBrokerJourney.read(broker.open(new AgentCredentials.Account("user-2", ACCOUNT.organizationId())), accounts)));
       }
       seen.add(take("brokerBearers", String.join(",", cloud.brokerBearers)));
@@ -542,7 +596,8 @@ public final class DeviceKeyJourney {
       String installed = written.replace(",\"binding\":" + CredentialJson.quote(legacyBinding), "");
       if (written.equals(installed)) throw new IllegalStateException("The test did not restore the pre-binding record shape");
       slots.write(keySlot, installed);
-      seen.add(take("legacyVaultBindingMatches", legacyBinding.equals(store.accountBinding(beforeRenewal.value()))));
+      var upgraded = new DeviceCredentialStore(slots, DeviceCredentialStore.authorityDigest(origin), clock::get);
+      seen.add(take("legacyVaultBindingMatches", legacyBinding.equals(upgraded.accountBinding(beforeRenewal.value()))));
 
       cloud.beforeMailReply.set(() -> {
         clock.addAndGet(16 * DAY_MS);
@@ -608,8 +663,35 @@ public final class DeviceKeyJourney {
     return current == null ? "none" : current.version() + "/" + current.credentialId() + "/" + current.account().userId();
   }
 
+  private int ownerGeneration() {
+    var credential = store.current();
+    return credential == null ? 0 : credential.ownerGeneration();
+  }
+
   private static String take(String what, Object value) {
     return CredentialJson.quote(what) + ":" + (value instanceof String text ? CredentialJson.quote(text) : String.valueOf(value));
+  }
+
+  // spec/os/signIn/credential.md, "A reader starts a refresh only when none is in flight, and later readers wait for it"
+  private boolean signOutDuringRefresh() {
+    String credential = store.current().credentialId();
+    var requested = store.reviewedSignOut(credential);
+    int cancelled = store.beginSignIn();
+    var during = store.reviewedSignOut(credential);
+    store.signInEnded(cancelled);
+    if (requested.getAsBoolean() || during.getAsBoolean()) return false;
+
+    var remove = store.reviewedSignOut(credential);
+    var session = new AccountSession(store, client);
+    if (!session.grant(ACCOUNT, "old-access", "refresh-" + (cloud.refreshes.get() + 1), clock.get() + 1)) return false;
+    clock.incrementAndGet();
+    var refused = new AtomicReference<>(false);
+    cloud.beforeRefreshReply.set(() -> {
+      if ("SIGNED_IN".equals(signIn()) && session.grant(ACCOUNT, "new-access", "new-refresh", clock.get() + 60_000)) {
+        refused.set(!remove.getAsBoolean());
+      }
+    });
+    return session.accessToken() == null && refused.get() && "new-access".equals(session.accessToken());
   }
 
   private String run() throws Exception {
@@ -618,18 +700,30 @@ public final class DeviceKeyJourney {
 
     seen.add(take("firstSignIn", signIn()));
     seen.add(take("firstHeld", held()));
+    int firstGeneration = ownerGeneration();
     seen.add(take("lostReplyAskedAgainWithSameProof", cloud.proofs.size() == 2 && cloud.proofs.get(0).equals(cloud.proofs.get(1))));
     seen.add(take("keyHiddenFromText", !store.current().toString().contains(store.current().value())));
 
+    var queuedRemoval = store.reviewedSignOut(store.current().credentialId());
     seen.add(take("secondSignIn", signIn()));
     seen.add(take("secondHeld", held()));
+    int secondGeneration = ownerGeneration();
+    seen.add(take("explicitSignInReplacedOwnerGeneration", firstGeneration == 1 && secondGeneration == 2));
     seen.add(take("owedAfterReplace", store.owed().size()));
     String successor = store.current().credentialId();
+    var replacement = new AccountSession(store, client);
+    boolean granted = replacement.grant(ACCOUNT, "replacement-access", "replacement-refresh", clock.get() + 60_000);
+    var beforeRemoval = store.state();
+    seen.add(take("staleSignOutKeptReplacement", granted && !queuedRemoval.getAsBoolean()
+        && !store.reviewedSignOut("wrong-credential").getAsBoolean() && !store.reviewedSignOut("").getAsBoolean()
+        && beforeRemoval.equals(store.state()) && "replacement-access".equals(replacement.accessToken())));
     String named = ",\"successor\":" + CredentialJson.quote(successor);
     String saved = slots.read(prefix + "credential");
     slots.write(prefix + "credential", saved.replace(named, "").replace(",\"lease\":false", named)
+        .replace(",\"ownerGeneration\":" + secondGeneration, "")
         .replace(",\"lease\":{\"tag\":\"NoLease\"}", ""));
     start();
+    seen.add(take("legacyOwnerGenerationAdoptedTheActiveVersion", ownerGeneration() == secondGeneration));
     cloud.offline = true;
     client.settleDuties();
     cloud.offline = false;
@@ -641,7 +735,9 @@ public final class DeviceKeyJourney {
     seen.add(take("revokedAfterReplace", String.join(",", cloud.revoked)));
 
     cloud.offline = true;
-    store.signOut();
+    var remove = store.reviewedSignOut(successor);
+    seen.add(take("reviewedSignOutOnce", remove.getAsBoolean() && !remove.getAsBoolean()));
+    seen.add(take("signOutEndedOwnerGeneration", ownerGeneration() == 0));
     String record = slots.read(prefix + "credential");
     seen.add(take("dutyStoredWithSignOut", record.contains("\"duties\":[{\"version\":2,")));
     int before = cloud.revokeAsks.get();
@@ -662,6 +758,7 @@ public final class DeviceKeyJourney {
     seen.add(take("dutiesAfterStart", store.state().duties().size()));
 
     seen.add(take("thirdSignIn", signIn()));
+    seen.add(take("sameAccountAfterSignOutGotNewOwnerGeneration", ownerGeneration() > secondGeneration));
     cloud.live.clear();
     store.report401(store.current().version(), "credential_revoked");
     seen.add(take("afterRevokedElsewhere", held()));
@@ -669,6 +766,7 @@ public final class DeviceKeyJourney {
     seen.add(take("fourthSignIn", signIn()));
     store.report401(store.current().version(), "credential_expired");
     seen.add(take("afterExpired", held() + "/" + store.account().userId()));
+    seen.add(take("expiryEndedOwnerGeneration", ownerGeneration() == 0));
     seen.add(take("dutiesAfterCloudEnded", store.state().duties().size()));
 
     seen.add(take("fifthSignIn", signIn()));
@@ -690,6 +788,11 @@ public final class DeviceKeyJourney {
 
     seen.add(CredentialJson.quote("notices") + ":[" + String.join(",", notices) + "]");
     seen.add(leaseJourney(seen, prefix));
+    boolean resetWasSignedIn = "SIGNED_IN".equals(signIn()) && ownerGeneration() > 0;
+    seen.add(take("signOutDuringRefresh", resetWasSignedIn && signOutDuringRefresh()));
+    store.reset();
+    start();
+    seen.add(take("resetEndedOwnerGeneration", resetWasSignedIn && ownerGeneration() == 0));
     Map<String, Integer> kinds = new HashMap<>();
     for (String slot : slots.held.keySet()) kinds.merge(slot.startsWith(prefix) ? "prefixed" : "other", 1, Integer::sum);
     seen.add(take("unprefixedSlots", kinds.getOrDefault("other", 0)));
@@ -801,10 +904,40 @@ public final class DeviceKeyJourney {
     }
   }
 
+  private String keepAliveJourney() throws IOException {
+    Path cache = Files.createTempDirectory("device-keepalive-requests-");
+    try {
+      CloudRequests requests = new CloudRequests(new CloudRequestPolicy(MAIL_TABLE), new LargeBodyGrant(cache.toFile()));
+      CloudRequests.Custody custody = new CloudRequests.Custody(store, new AccountSession(store, client), lease);
+      String origin = cloud.origin().toString();
+      if (!"SIGNED_IN".equals(signIn())) throw new IllegalStateException("The keep-alive account did not sign in");
+      String models = "/api/v1/models";
+      String first = outcome(requests.send(origin, custody, "GET", models, Map.of(), null));
+      String second = outcome(requests.send(origin, custody, "GET", models, Map.of(), null));
+      boolean reusedSocket = cloud.modelPorts.size() == 2 && cloud.modelPorts.get(0).equals(cloud.modelPorts.get(1));
+      cloud.failNextModel = true;
+      outcome(requests.send(origin, custody, "GET", models, Map.of(), null));
+      String afterError = outcome(requests.send(origin, custody, "GET", models, Map.of(), null));
+      List<String> seen = List.of(
+        take("first", first),
+        take("second", second),
+        take("reusedSocket", reusedSocket),
+        take("afterError", afterError)
+      );
+      return "{" + String.join(",", seen) + "}";
+    } finally {
+      cloud.server.stop(0);
+      try (var files = Files.walk(cache)) {
+        for (Path file : files.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(file);
+      }
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     if (args.length == 1 && args[0].equals("browser")) System.out.println(browserReturn());
     else if (args.length == 1 && args[0].equals("cloud")) System.out.println(new DeviceKeyJourney().cloudJourney());
     else if (args.length == 1 && args[0].equals("billing")) System.out.println(new DeviceKeyJourney().billingJourney());
+    else if (args.length == 1 && args[0].equals("keepalive")) System.out.println(new DeviceKeyJourney().keepAliveJourney());
     else System.out.println(new DeviceKeyJourney().run());
     System.exit(0);
   }

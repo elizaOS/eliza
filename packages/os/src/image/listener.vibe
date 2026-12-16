@@ -67,7 +67,7 @@ const packageName = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/
 const hex = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))
 const safePath = Schema.String.check(Schema.makeFilter((file) => file.split("/").every((part) =>
   /^[A-Za-z0-9_.-]+$/.test(part) && part !== "." && part !== "..")))
-const pin = Schema.Struct({ path: safePath, sha256: hex })
+schema pin { readonly path: safePath; readonly sha256: hex }
 const decodeModels = Schema.decodeUnknownEffect(Schema.Struct({ asr: pin, vad: pin, paradee: pin, lexicon: pin }))
 const decodeHost = Schema.decodeUnknownEffect(Schema.Struct({
   schemaVersion: Schema.Literal(2),

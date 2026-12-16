@@ -2,6 +2,7 @@
 import type { ExecutionTrace, ScoreCardData, ScoreSignal } from "../prompt-optimization.vibe"
 import { foreignSync } from "../edge.vibe"
 import { own, type Owned } from "../owned.vibe"
+import { fileReceipt, type Proven, type Receipt } from "../../gen/_machine.ts"
 import { Machine, machine, purgeDueAfterRecord, traceTtlMs, type Event, type Rejected, type TraceChange, type TraceEffect, type TraceRetention, type TraceState } from "../../gen/core__traces.effect.vibe"
 
 const DEFAULT_SIGNAL_WEIGHTS: Record<string, number> = {
@@ -50,8 +51,11 @@ interface TracePayload {
   runToTraces: Map<string, Set<ExecutionTrace["id"]>>
 }
 
+type TraceStep = Proven<TraceChange, "core__traces", Event>
+type TraceReceipt = Receipt<"core__traces", TraceEffect["tag"], Event["type"]>
+
 export interface TraceRegistry {
-  owned: Owned<TraceState, Event, TraceChange, Rejected, TracePayload>
+  owned: Owned<TraceState, Event, TraceStep, Rejected, TracePayload>
 }
 
 export effect function createTraceRegistry() {
@@ -62,6 +66,14 @@ export effect function createTraceRegistry() {
     })
     return { owned }
   }
+}
+
+function projectTraceEffects({ payload, change, trace }: { payload: TracePayload; change: TraceStep; trace?: ExecutionTrace }): readonly TraceReceipt[] {
+  return change.out.map((instruction) => {
+    if (trace !== undefined && instruction.tag === "EnsureRunMember") payload.activeTraces.set(instruction.id, trace)
+    projectTraceEffect({ payload, instruction })
+    return fileReceipt("core__traces", instruction.tag, change)
+  })
 }
 
 function projectTraceEffect({ payload, instruction }: { payload: TracePayload; instruction: TraceEffect }): void {
@@ -89,10 +101,7 @@ function projectTraceEffect({ payload, instruction }: { payload: TracePayload; i
 }
 
 effect function sendTraceEvent({ registry, event }: { registry: TraceRegistry; event: Event }) {
-  return try registry.owned.step(event, (payload, change) => {
-    for (const instruction of change.out) projectTraceEffect({ payload, instruction })
-    return [undefined, payload]
-  })
+  return try registry.owned.step(event, (payload, change) => [projectTraceEffects({ payload, change }), payload])
 }
 
 export effect function purgeTraces({ registry }: { registry: TraceRegistry }) {
@@ -109,17 +118,10 @@ export effect function recordTrace({ registry, trace }: { registry: TraceRegistr
   if (try registry.owned.read((state) => purgeDueAfterRecord(state))) try purgeTraces({ registry })
   const runId = try foreignSync(() => trace.runId)
   if (!runId) {
-    try sendTraceEvent({ registry, event: { type: "ignoreRecord" } })
-    return
+    return try sendTraceEvent({ registry, event: { type: "ignoreRecord" } })
   }
   const id = try foreignSync(() => trace.id)
-  try registry.owned.step({ type: "recordTrace", id, runId }, (payload, change) => {
-    for (const instruction of change.out) {
-      if (instruction.tag === "EnsureRunMember") payload.activeTraces.set(instruction.id, trace)
-      projectTraceEffect({ payload, instruction })
-    }
-    return [undefined, payload]
-  })
+  return try registry.owned.step({ type: "recordTrace", id, runId }, (payload, change) => [projectTraceEffects({ payload, change, trace }), payload])
 }
 
 export effect function enrichTrace({ registry, runId, signal }: { registry: TraceRegistry; runId: string; signal: ScoreSignal }) {
@@ -168,11 +170,11 @@ export effect function latestForRun({ registry, runId }: { registry: TraceRegist
 }
 
 export effect function deleteTrace({ registry, traceId }: { registry: TraceRegistry; traceId: ExecutionTrace["id"] }) {
-  try sendTraceEvent({ registry, event: { type: "deleteTrace", id: traceId } })
+  return try sendTraceEvent({ registry, event: { type: "deleteTrace", id: traceId } })
 }
 
 export effect function finalizeRun({ registry, runId }: { registry: TraceRegistry; runId: string }) {
-  try sendTraceEvent({ registry, event: { type: "finalizeRun", runId } })
+  return try sendTraceEvent({ registry, event: { type: "finalizeRun", runId } })
 }
 
 module edge {

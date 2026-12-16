@@ -1,13 +1,8 @@
 // spec/reminders/index.md, "Story: Preserve a reminder and its escalation policy"; spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"
 import { escalationDue, mayImportReminder, validReminderDelivery, type ReminderDelivery } from "../gen/reminders.effect.vibe"
+import { ReminderRecords, ReminderRecordsUnavailable, reminderRecordsStore } from "./store.vibe"
 
-export error ReminderRecordsUnavailable { reason: string }
-
-export service ReminderRecords {
-  idsForOwner(ownerId: string): string[]!ReminderRecordsUnavailable
-  insertMissing(row: ReminderDelivery): boolean!ReminderRecordsUnavailable
-  pendingForOwner(ownerId: string): ReminderDelivery[]!ReminderRecordsUnavailable
-}
+export { ReminderRecords, ReminderRecordsUnavailable, reminderRecordsStore }
 
 export effect function importReminder(ownerId: string, row: ReminderDelivery) {
   const records = try ReminderRecords

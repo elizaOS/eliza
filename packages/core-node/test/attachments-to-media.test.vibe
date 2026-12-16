@@ -1,0 +1,55 @@
+// spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"
+import { assert, describe, it } from "@effect/vitest"
+import { toMedia } from "../src/media/attachments.vibe"
+
+describe("toMedia attachment normalization", () => {
+  it("falls back when raw.id is blank or non-finite instead of emitting an empty or invalid id", () => {
+    const blankId = toMedia(
+      { id: "   ", url: "https://example.com/a.png" },
+      { idFallback: "fallback-1" },
+    )
+    assert.strictEqual(blankId.id, "fallback-1")
+
+    const emptyBoth = toMedia(
+      { id: "", url: "https://example.com/b.png" },
+      { idFallback: "  " },
+    )
+    assert.strictEqual(emptyBoth.id, "https://example.com/b.png")
+
+    const nanId = toMedia(
+      { id: Number.NaN, url: "https://example.com/c.png" },
+      { idFallback: "fallback-2" },
+    )
+    assert.strictEqual(nanId.id, "fallback-2")
+
+    const numericId = toMedia({ id: 0, url: "https://example.com/d.png" })
+    assert.strictEqual(numericId.id, "0")
+  })
+
+  it("ignores negative size values and omits empty or parameter-only mimeType while normalizing valid MIME types", () => {
+    const invalidSizeAndMime = toMedia({
+      url: "https://example.com/file.bin",
+      size: -42,
+      mimeType: " ; charset=utf-8",
+    })
+    assert.isUndefined(invalidSizeAndMime.size)
+    assert.isUndefined(invalidSizeAndMime.mimeType)
+
+    const whitespaceMime = toMedia({
+      url: "https://example.com/file2.bin",
+      size: 0,
+      mimeType: "   ",
+    })
+    assert.strictEqual(whitespaceMime.size, 0)
+    assert.isUndefined(whitespaceMime.mimeType)
+
+    const valid = toMedia({
+      url: "https://example.com/photo.png",
+      size: 1024,
+      mimeType: "  IMAGE/PNG ; charset=utf-8 ",
+    })
+    assert.strictEqual(valid.size, 1024)
+    assert.strictEqual(valid.mimeType, "image/png")
+    assert.strictEqual(valid.contentType, "image")
+  })
+})

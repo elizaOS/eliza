@@ -1,0 +1,105 @@
+// spec/meetings/index.md, "Meetings actions and providers serve owner-only meeting capture and bounded transcripts"; spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"; spec/meetings/disclosure.md, "Story: Enforce fail-closed transcript disclosure on session reads"
+import {
+  defineProvider,
+  MEETING_PLATFORM_LABELS,
+  serviceOf,
+  type IAgentRuntime,
+  type MeetingSession,
+  type Memory,
+  type Provider,
+  type ProviderResult,
+  type State,
+} from "@elizaos/core"
+import {
+  activeMeetingsProvider as activeMeetingsProviderInstance,
+  meetingCapabilitiesProvider as meetingCapabilitiesProviderInstance,
+} from "../gen/meetings.effect.vibe"
+import { resolveMeetingRuntimeSupport } from "./platform-native.vibe"
+import { meetingsServiceKey } from "./service.vibe"
+import { redactMeetingUrl } from "./types.vibe"
+
+const MAX_ACTIVE_MEETINGS_IN_CONTEXT = 10
+
+function formatDuration(ms: number): string {
+  const safeMs = Math.max(0, ms)
+  const totalMinutes = Math.floor(safeMs / 60_000)
+  const hours = Math.floor(totalMinutes / 60)
+  const minutes = totalMinutes % 60
+  return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`
+}
+
+function summarizeSessionCompact(session: MeetingSession, now: number) {
+  const since = session.activeAt ?? session.requestedAt
+  const present = session.participants.filter((p) => p.leftAtMs === undefined).length
+  return {
+    id: session.id,
+    platform: session.platform,
+    meetingId: session.nativeMeetingId,
+    url: redactMeetingUrl(session.meetingUrl),
+    status: session.status,
+    elapsed: formatDuration(now - since),
+    participantsPresent: present,
+    transcriptId: session.transcriptId ?? null,
+  }
+}
+
+export const meetingCapabilitiesProvider: Provider = defineProvider(meetingCapabilitiesProviderInstance, {
+  description: "Static meeting transcription host support, supported platforms, and bounded transcript guidance.",
+  descriptionCompressed: "Static meeting bot platforms & host support.",
+  cacheStable: true,
+  cacheScope: "agent",
+  get: async (runtime: IAgentRuntime): Promise<ProviderResult> => {
+    const support = resolveMeetingRuntimeSupport(runtime)
+    const payload = {
+      platforms: ["google_meet", "teams", "zoom"],
+      supported: support.supported,
+      headless: support.headless,
+      actions: ["MEETINGS"],
+      subactions: ["import_zoom", "join", "leave", "status", "transcript"],
+      transcriptWindowing: { defaultLimit: 40, maxChars: 4000, hardMaxChars: 16000 },
+    }
+    return {
+      text: `\`\`\`json\n${JSON.stringify(payload)}\n\`\`\``,
+      discoveryText: `Meetings(supported=${support.supported}, headless=${support.headless}, platforms=meet|teams|zoom)`,
+      referenceBodyDeferred: true,
+      data: payload,
+    }
+  },
+})
+
+export const activeMeetingsProvider: Provider = defineProvider(activeMeetingsProviderInstance, {
+  description: "Active meetings the notetaker bot is attending and transcribing.",
+  descriptionCompressed: "Active attended meetings (id, platform, status, elapsed).",
+  dynamic: true,
+  cacheStable: false,
+  cacheScope: "turn",
+  get: async (runtime: IAgentRuntime, _message: Memory, _state: State): Promise<ProviderResult> => {
+    const service = serviceOf(runtime, meetingsServiceKey)
+    const active = service?.listSessions({ active: true }) ?? []
+    if (active.length === 0) {
+      return { text: "", values: {}, data: { activeMeetings: [] } }
+    }
+    const now = Date.now()
+    const visible = active.slice(0, MAX_ACTIVE_MEETINGS_IN_CONTEXT)
+    const compact = visible.map((s) => summarizeSessionCompact(s, now))
+    const lines = visible.map((s) => {
+      const label = MEETING_PLATFORM_LABELS[s.platform]
+      const since = s.activeAt ?? s.requestedAt
+      const present = s.participants.filter((p) => p.leftAtMs === undefined).length
+      return `- ${label} ${s.nativeMeetingId} (${redactMeetingUrl(s.meetingUrl)}) — session ${s.id}, status ${s.status}, ${formatDuration(now - since)} elapsed, ${present} participant(s), transcript ${s.transcriptId ?? "pending"}`
+    })
+    const omitted = active.length - visible.length
+    if (omitted > 0) lines.push(`- (+${omitted} more active meeting(s) omitted; use MEETINGS status for full list)`)
+    const text = [
+      `Attending ${active.length} active meeting(s):`,
+      ...lines,
+    ].join("\n")
+    return {
+      text,
+      discoveryText: `ActiveMeetings(${active.length}): ${compact.map((c) => `${c.platform}:${c.meetingId}[${c.status}]`).join(", ")}`,
+      referenceBodyDeferred: true,
+      values: { activeMeetingCount: active.length },
+      data: { activeMeetings: active, compactMeetings: compact },
+    }
+  },
+})

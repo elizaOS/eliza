@@ -126,3 +126,45 @@ pure val stepCountValues = Set(0, 1, 3, 17)
 pure val eval_witness_sometimesMultiStepBatchCompletes = (("startBatch", 3, true), ("advanceStep", true), ("advanceStep", true), ("advanceStep", true))
 pure val eval_witness_sometimesStopOnErrorAbortsEarly = (("startBatch", 3, true), ("advanceStep", true), ("advanceStep", false))
 ```
+
+### A batch step names one desktop verb and the fields that verb reads
+
+Each step of a batch is one desktop verb other than a batch, with the fields
+that verb reads: a point or path, a display, a mouse button, modifier keys, a
+key, text, a scroll, an app and its arguments, or an open target. Every pointer
+verb but a drag or a scroll needs its point. A field the step leaves out is
+absent. The step runs as the same verb would alone, without a screenshot after
+it.
+
+```quint
+import actionInput as O from "../core/actionInput"
+import observation as V from "./observation"
+type MouseButton = Left | Middle | Right
+type MaybeButton = NoButton | SomeButton({ given: MouseButton })
+type Modifier = Alt | Cmd | Command | Control | Ctrl | Meta | Option | Shift | Super
+type MaybeModifiers = NoModifiers | SomeModifiers({ given: List[Modifier] })
+type BatchStep =
+  | Click({ button: MaybeButton, coordinate: List[int], displayId: O::MaybeInt })
+  | ClickWithModifiers({ coordinate: List[int], displayId: O::MaybeInt, modifiers: MaybeModifiers })
+  | DetectElements
+  | DoubleClick({ coordinate: List[int], displayId: O::MaybeInt })
+  | Drag({ button: MaybeButton, coordinate: V::MaybePoint, displayId: O::MaybeInt, path: V::MaybePath, startCoordinate: V::MaybePoint })
+  | GetCursorPosition
+  | Key({ key: str })
+  | KeyCombo({ key: str })
+  | KeyDown({ key: str })
+  | KeyUp({ key: str })
+  | KillApp({ app: str })
+  | Launch({ app: str, appArgs: O::MaybeTexts })
+  | MiddleClick({ coordinate: List[int], displayId: O::MaybeInt })
+  | MouseDown({ button: MaybeButton, coordinate: List[int], displayId: O::MaybeInt })
+  | MouseMove({ coordinate: List[int], displayId: O::MaybeInt })
+  | MouseUp({ button: MaybeButton, coordinate: List[int], displayId: O::MaybeInt })
+  | Ocr
+  | Open({ target: str })
+  | RightClick({ coordinate: List[int], displayId: O::MaybeInt })
+  | Screenshot
+  | Scroll({ coordinate: V::MaybePoint, displayId: O::MaybeInt, scrollAmount: O::MaybeInt, scrollDirection: V::MaybeScrollDirection })
+  | SetValue({ text: str })
+  | Type({ text: str })
+```

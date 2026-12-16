@@ -1,0 +1,67 @@
+// spec/core/security.md, "Story: Trust only a request from this machine"
+import { assert, it } from "@effect/vitest"
+import {
+  isLoopbackBindHost,
+  isWildcardBindHost,
+  stripOptionalHostPort,
+} from "../src/security/bind-host.vibe"
+
+it('bind-host rejects credentialed, non-origin, and backslash URLs as well as leading-zero ports while preserving valid loopback and wildcard origins (spec/core/security.md, "Story: Trust only a request from this machine")', () => {
+  assert.deepStrictEqual(
+    [
+      isLoopbackBindHost("localhost:0"),
+      isLoopbackBindHost("localhost.:65535"),
+      isLoopbackBindHost("http://localhost:3000"),
+      isLoopbackBindHost("https://[::1]:443/"),
+      isLoopbackBindHost("[::ffff:127.0.0.1]:65535"),
+      isWildcardBindHost("0.0.0.0:0"),
+      isWildcardBindHost("http://0.0.0.0:8080"),
+      isWildcardBindHost("[::]:0"),
+      isWildcardBindHost("[::ffff:0:0]:0"),
+      isWildcardBindHost(""),
+      isWildcardBindHost("  "),
+    ],
+    [true, true, true, true, true, true, true, true, true, true, true],
+  )
+
+  assert.deepStrictEqual(
+    [
+      isLoopbackBindHost("http://attacker@localhost:3000"),
+      isLoopbackBindHost("http://user:pass@127.0.0.1:8080"),
+      isLoopbackBindHost("http://localhost:3000/admin"),
+      isLoopbackBindHost("http://localhost:3000?next=evil"),
+      isLoopbackBindHost("http://localhost:3000#frag"),
+      isLoopbackBindHost("http://127.0.0.1\\@evil.com"),
+      isLoopbackBindHost("localhost:00080"),
+      isLoopbackBindHost("[::1]:00080"),
+      isLoopbackBindHost("localhost:65536"),
+      isLoopbackBindHost("service.localhost"),
+      isLoopbackBindHost(""),
+      isLoopbackBindHost("  "),
+      isWildcardBindHost("http://user@0.0.0.0:8080"),
+      isWildcardBindHost("http://0.0.0.0:8080/path"),
+      isWildcardBindHost("0.0.0.0:00080"),
+      stripOptionalHostPort("localhost:00080"),
+      stripOptionalHostPort("http://attacker@localhost:3000"),
+    ],
+    [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      "localhost:00080",
+      "http://attacker@localhost:3000",
+    ],
+  )
+})

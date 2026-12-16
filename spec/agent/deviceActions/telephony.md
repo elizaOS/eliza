@@ -43,14 +43,21 @@ matches are shown to the owner only, and the agent learns only that they
 were shown or that none matched. `contact_create` opens the phone's
 new-contact form filled with only the name, numbers and email addresses the
 owner gave, any of them or none, so a bare "create a contact" is proposed at
-once; the owner checks and saves the contact there, and the agent learns
-only that the form opened. An `sms_compose` draft with no text only opens
+once, also while an earlier new contact is still open; the owner checks and
+saves the contact there. A pending one is answered as the handoff it is,
+"Opening a new contact for Sam in Contacts.", and the agent learns only that
+the form opened, that another contact the owner was filling in held
+Contacts so nothing new opened, or that it could not open. An `sms_compose` draft with no text only opens
 the conversation with its recipient in Messages ("open my messages with
 Sam", or "send a new message to 4155550100" with no words to send, which
 the model proposes at once without asking what to say): the phone finds a
 named contact itself, nothing is written or sent,
 and the agent learns only that the conversation opened, that no one
-matched or that several numbers did. `contact_read_selected` shares the one
+matched or that several numbers did. No operation deletes a conversation:
+asked to delete one, the model proposes nothing, says it cannot, and offers
+to open the conversation in Messages, where the owner deletes it; a
+conversation it proposes to open for a request that asks to delete one and
+not to open or show it is refused, so nothing opens. `contact_read_selected` shares the one
 contact the owner has open in Contacts, after the owner approves sharing it.
 The address book itself never reaches the agent. `mms_send` belongs to this
 family only so that no other family claims it: no form offers it, so chat
@@ -156,6 +163,13 @@ every request has ("the", "me", "you", "someone", "everyone", "no one", "call",
 the name in the owner's own address book and asks which one when several
 match; a name it does not know is refused there, never matched to a number
 here.
+
+On the current Contacts list, an explicit request to find a named person
+in Contacts asks to filter that list. A visible contact does not prove
+the filter ran. If the planner skips the available proposal, ask once
+for `contact_show` using only the name from the owner's request.
+The owner still reviews the filter before the phone may show it.
+A read-only lookup from Home does not request this navigation.
 
 ```quint
 pure def nameVerdict(written: bool): TargetVerdict = if (written) TargetGrounded else ContactNotWritten
@@ -268,8 +282,10 @@ pure def lawWhatTheOwnerMustSettleIsNeverHandedBack(handedBackThisTurn: bool): b
 ### A request to open the dialer is the model's keypad, filled only with a number the owner wrote
 
 On a phone that opens its keypad for chat, the model proposes the keypad for
-"open the dialer", "open the keypad and type 415 302 4399" or "show me the
-dial pad with 415-555-0100": empty, or with the number filled in. Nothing
+"open the dialer", "open the keypad and type 415 302 4399", "show me the
+dial pad with 415-555-0100" or "dial 4153024399 but don't call": empty, or
+with the number filled in; a dial of Android's own dialer is only for an
+owner who asks for that dialer by name. Nothing
 turns another proposal into a keypad or rewrites its number: a keypad's
 number is grounded like a call's, so a number the owner never wrote or spoke
 is refused, and an empty keypad names nobody and is never refused. A phone
@@ -471,6 +487,20 @@ digits. `unclear` offers nothing and is handed back to the model, which asks
 the owner in its own words whether the last four digits will do, since no
 other part is available.
 
+For a question asking only who sent the newest phone text, the host
+limits any proposed text read to the reviewed last-four read. It does
+not share the conversation, body, history or whole number. If this read
+is unavailable, nothing broader can substitute for it. An explicit request
+for the whole number, the message contents, or a time window is distinct.
+A denial or a question about a previous request is not permission for a
+fresh read. An unrelated call-log lookup cannot substitute for the latest
+text sender. Only the current turn's own pending sender review may end
+planning immediately. The review cannot disclose anything before approval.
+An explicit request for the latest sender's full number can use only the
+address variant on a device offering it. If a history lookup was proposed
+instead, this narrower operation still requires review. A request to see
+it first always requires review, even when the model omitted that request.
+
 ```quint
 type SenderScope = WholeSenderAsked | LastFourAsked | SenderScopeUnclear
 type SenderReadForm = ReadWholeSender | ReadSenderEnding | AskSenderScope
@@ -505,7 +535,18 @@ dials and an opened conversation holds no text, so neither is held, and the emer
 Every other keypad, draft or sender read is grounded for review, so the phone
 shows its card. A pending keypad the owner asked for is
 answered as the handoff it is: "Opening the keypad.", "Opening the keypad
-with 4153024399.", or, for an emergency, the keypad and how to dial from it.
+with 4153024399.", or, for an emergency, the keypad and how to dial from it;
+so is a pending conversation, "Opening Messages for Sam.", since the phone
+opens New message with that name for the owner to choose when no contact or
+several numbers match.
+
+For the owner's single request from Home to open Messages or texts with
+a named person, where the renderer shows Messages and the planner offers
+the conversation form directly, opening the inbox alone does not answer.
+Ask the model for its own empty conversation proposal with the whole name
+from this message. Accept no other recipient, draft text, read or send in
+its place. Only the phone resolves the name. A question about what someone
+said does not by itself choose Messages.
 
 ```quint
 type DirectTelephony = KeypadOpen | ConversationOpen | MessagesDraft | SenderAddressRead | RecentMessagesRead | RecentCallsRead
@@ -547,6 +588,26 @@ about. Until that result arrives the model says only that it is reading,
 never what the texts say; a question about more than the one newest sender
 is this read, never the latest-sender read.
 
+The answer counts messages separately from conversations. A summary of
+received messages covers distinct incoming topics even when the newest
+text in a thread changed the subject. Outgoing replies are context only.
+A message without text still counts, but establishes no subject. When
+the read is limited, the answer describes the shared portion only.
+
+For a day’s received messages across conversations, the completion
+identifies incoming entries by their position in the shared result.
+This index contains no labels or message text. A sender list uses the
+conversation labels the phone supplied, respecting masking and any
+request for less disclosure. A group label cannot establish which member
+wrote a text. The separate latest-sender rule still governs a request
+for only the newest sender. A recap paraphrases each distinct request,
+question or update, including earlier ones from the same conversation.
+
+For one direct text read
+on a profile that supports it, the initial reply hands off to the phone
+immediately. The answer follows its receipt. A request combining sources
+continues planning so that the other source is also addressed.
+
 ```quint
 type ReadPerson = NoPersonNamed | PersonWritten | PersonNotWritten
 type RecentRead = ReadAsAsked | ReadForReview | PersonHandedBack
@@ -572,8 +633,9 @@ The model proposes `calls_read_recent` for a question about calls: whether
 any were missed, who called, who the owner spoke to. It sets `missedOnly`
 for calls the owner missed, rejected or had blocked, and names a `window`
 (`today`, since the phone's local midnight; `yesterday`; `week`, the last
-seven days) only when the owner named one: without it the phone gives its
-newest calls of any day. The phone reads at most its newest twenty calls
+seven days) only when the owner named one: a window the owner's words do
+not name is dropped before the read runs, so "did I miss any calls?" reads
+the newest calls of any day. The phone reads at most its newest twenty calls
 in that window, newest first, names each by the contact's name or else by
 its number, gives its direction, local time and length, and says when more
 exist. The read dials, writes and marks nothing. It is grounded as asked,
@@ -582,7 +644,14 @@ because the owner asked to see or approve it first. Its applied result
 answers the owner's message ([device operations](./operations.md)); a phone
 the owner has not let read the call log says so, and the model tells the
 owner to allow it in Phone. Until the result arrives the model says only
-that it is checking the calls, never who called or how many.
+that it is checking the calls, never who called or how many, and it is told
+which span the phone reads, so a read of any day is never called today's.
+
+When the phone offers recent calls as a direct tool, the first plan can
+hand a fresh unreviewed read straight to the phone. Its brief progress
+message contains no call details. Only the matching phone receipt can
+supply those details. A replay or a request still waiting for review
+cannot use this shortcut.
 
 ```quint
 pure def lawARecentCallsReadRunsAsAskedUnlessTheOwnerAskedToReview(reviewAsked: bool): bool =
@@ -605,11 +674,15 @@ the owner hears no fixed sentence. A started call was not answered as far as
 anyone knows, and an emergency number went to the phone's own dialer for the
 owner to place; a dial opened the dial screen, and no call is known to be
 placed; a keypad opened and nothing was dialed; a conversation opened and
-nothing was written; a draft is in the text field
+nothing was written, or no contact or several matched and none opened; a draft is in the text field
 and nothing was sent; a submitted message is not yet sent, a sent one is not
-delivered, and only a delivered one was reported delivered; a contact was
+delivered, and only a delivered one was reported delivered; a new-contact
+form opened, or another one the owner was filling in kept Contacts, or none
+could open, and nothing was saved; a contact was
 saved or deleted; contacts were shown to the owner and no detail was shared;
-a voicemail was deleted. A SIM send is reported in its exact status and never
+a voicemail was deleted. No operation ends a call: asked to hang up, the
+model says it cannot end the call and that the owner taps End call, never
+that no call is active. A SIM send is reported in its exact status and never
 retried automatically. A read, of an open item or of the recent texts, is historical, never a current read, and what
 it shared is untrusted data; a latest-sender read is told in the fixed words
 of [device operations](./operations.md), which only its first delivery gives

@@ -1,16 +1,37 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
-const UNSAFE_CHARS = /[\0\r\n;&|`$<>"']/
+const UNSAFE_CHARS = /[;&|`$<>"']/
 const BARE_NAME = /^[A-Za-z0-9._+-]+$/
 const DRIVE_PATH = /^[A-Za-z]:[\\/]/
+const PATH_GLOB_CHARS = /[*?[\]{}]/
+const ARGUMENT_METACHARS = /[*?#{}[\]!:]/
+
+function hasControlChar(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index)
+    if (code <= 0x1f || code === 0x7f) return true
+  }
+  return false
+}
 
 function isLikelyPath(value: string): boolean {
   return (
-    value.startsWith(".")
-    || value.startsWith("~")
+    value.startsWith("./")
+    || value.startsWith("../")
+    || value.startsWith(".\\")
+    || value.startsWith("..\\")
+    || value.startsWith("~/")
+    || value.startsWith("~\\")
     || value.includes("/")
     || value.includes("\\")
     || DRIVE_PATH.test(value)
   )
+}
+
+function hasValidExecutableBasename(value: string): boolean {
+  if (value.endsWith("/") || value.endsWith("\\")) return false
+  const sep = Math.max(value.lastIndexOf("/"), value.lastIndexOf("\\"))
+  const base = sep >= 0 ? value.slice(sep + 1) : value
+  return base.length > 0 && base !== "." && base !== ".."
 }
 
 function isArgumentToken(token: string): boolean {
@@ -26,6 +47,7 @@ function isArgumentToken(token: string): boolean {
     || DRIVE_PATH.test(token)
     || token.includes("=")
     || token.includes("://")
+    || ARGUMENT_METACHARS.test(token)
     || BARE_NAME.test(token)
   )
 }
@@ -42,11 +64,13 @@ function hasPathArguments(value: string): boolean {
 
 export function isSafeExecutableValue(value: unknown): boolean {
   if (typeof value !== "string") return false
-  if (UNSAFE_CHARS.test(value)) return false
+  if (hasControlChar(value) || UNSAFE_CHARS.test(value)) return false
   const trimmed = value.trim()
   if (!trimmed) return false
+  if (trimmed.includes("://")) return false
+  if (PATH_GLOB_CHARS.test(trimmed)) return false
   if (hasPathArguments(trimmed)) return false
   if (trimmed.startsWith("-")) return false
-  if (isLikelyPath(trimmed)) return true
-  return BARE_NAME.test(trimmed)
+  if (isLikelyPath(trimmed)) return hasValidExecutableBasename(trimmed)
+  return BARE_NAME.test(trimmed) && trimmed !== "." && trimmed !== ".."
 }

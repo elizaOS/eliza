@@ -11,7 +11,7 @@ import { laneFor, type FundingLane, type MapsFunding } from "../billing/policy.v
 import type { WireAllowanceState } from "@elizaos/cloud"
 import { refused, type Refused, wireName } from "../http/refusal.vibe"
 import { recheckAccess, type Signed } from "../http/request-auth.vibe"
-import { loadRow, machineRows, type RowConflict, RowCorrupt, stepRow } from "../store/rows.vibe"
+import { type Loaded, loadRow, machineRows, type RowConflict, RowCorrupt, stepLoadedRow, stepRow } from "../store/rows.vibe"
 import { Store, type Row, type StoreFailure, toInt, toText, type Tx } from "../store/connection.vibe"
 import { requestDigest } from "./dispatch-once.vibe"
 import { newId } from "./sealing.vibe"
@@ -183,7 +183,9 @@ export effect function reserveMapsFromLeaseIn(tx: Tx, owner: HoldOwner, key: Hol
 effect function reserveWithFunding(tx: Tx, owner: HoldOwner, requested: HoldKey, quote: number, now: number, digest?: string, payer?: ReservationPayer, returned?: MapsFundingReturn): HoldTicket!MeteringFailure {
   const key = requested.service === "MeteredMaps" ? requested : { ...requested, caller: owner.organizationId }
   const rendered = renderHoldKey(owner, key)
-  try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [owner.organizationId])
+  const sponsoredMaps = key.service === "MeteredMaps" && payer?.kind === "maps" && payer.funding === "MapsIncluded"
+  if (sponsoredMaps) try tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`hold:${rendered}`])
+  else try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [owner.organizationId])
   const prior = try priorHold(tx, owner, key, rendered, now)
   const sameRequest = digest === undefined || prior?.digest === undefined || prior.digest === digest
   if (prior !== undefined) {
@@ -195,6 +197,9 @@ effect function reserveWithFunding(tx: Tx, owner: HoldOwner, requested: HoldKey,
     ? synthesisReplayLane
     : payer?.kind === "projected" ? payer.lane
     : try laneFor(tx, owner.organizationId, key.service, now, owner.userId, payer?.funding)
+  if (sponsoredMaps && lane !== "SponsoredMaps" && lane !== "Refused") {
+    try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [owner.organizationId])
+  }
   if (returned !== undefined && lane !== returned.lane) throw refused("BillingStateConflict")
   const applied = returned === undefined ? false : try applyMapsFundingReturnIn(tx, returned, now)
   const sponsored = deploymentFunded(lane)
@@ -211,7 +216,7 @@ effect function reserveWithFunding(tx: Tx, owner: HoldOwner, requested: HoldKey,
   }
   if (admitted.tag === "RefuseHold") throw refused(admitted.code, "NoReason", admitted.code === "ServiceUnavailable" ? now + 5000 : 0)
   const row: HoldRow = { organizationId: owner.organizationId, userId: owner.userId, service: serviceName(key.service), period: open?.key, createdAt: now }
-  const { state: hold } = try stepRow(tx, holdRows, rendered, { type: "reserve", key, quote: heldQuote, lane, allowanceAvailable, creditAvailable: credit, now }, (reserved) => ({ ...columns(row, now)(reserved), request_digest: digest ?? null }))
+  const { state: hold } = try stepLoadedRow(tx, holdRows, rendered, { state: initial, revision: 0, found: false }, { type: "reserve", key, quote: heldQuote, lane, allowanceAvailable, creditAvailable: credit, now }, (reserved) => ({ ...columns(row, now)(reserved), request_digest: digest ?? null }))
   if (hold.fromAllowance > 0 && open !== undefined) try stepPeriod(tx, open.key, { type: "reserveHold", amount: hold.fromAllowance, now }, now)
   if (hold.fromCredits > 0) try stepFunds(tx, owner.organizationId, { type: "holdCredits", fromCredits: hold.fromCredits }, now, rendered)
   return { key: rendered, hold, replayed: false, lane }
@@ -223,25 +228,33 @@ export effect function reserve(owner: HoldOwner, key: HoldKey, quote: number, di
   return try store.transaction((tx) => reserveIn(tx, owner, key, quote, now, digest))
 }
 
-effect function holdRow(tx: Tx, key: string): HoldRow!(StoreFailure | HoldUnknown) {
-  try tx.query("SELECT o.id FROM organizations o JOIN holds h ON o.id = h.organization_id WHERE h.key = $1 FOR UPDATE OF o", [key])
-  const row = (try tx.query("SELECT organization_id, user_id, service, allowance_period, created_at FROM holds WHERE key = $1 FOR UPDATE", [key]))[0]
+effect function loadedHoldRow(tx: Tx, key: string, lockOrganization = true): { readonly row: HoldRow; readonly loaded: Loaded<Hold> }!(StoreFailure | HoldUnknown | RowCorrupt) {
+  if (lockOrganization) {
+    try tx.query("SELECT o.id FROM organizations o JOIN holds h ON o.id = h.organization_id WHERE h.key = $1 FOR UPDATE OF o", [key])
+  }
+  const row = (try tx.query("SELECT organization_id, user_id, service, allowance_period, created_at, state, revision FROM holds WHERE key = $1 FOR UPDATE", [key]))[0]
   if (row === undefined) throw new HoldUnknown({ key })
+  const state = holdRows.decodeState(row.state) catch effect (cause) => { throw new RowCorrupt({ table: holdRows.table, key, cause }) }
   return {
-    organizationId: toText(row.organization_id) ?? "",
-    userId: toText(row.user_id) ?? "",
-    service: toText(row.service) ?? "",
-    period: toText(row.allowance_period),
-    createdAt: toInt(row.created_at)
+    row: {
+      organizationId: toText(row.organization_id) ?? "",
+      userId: toText(row.user_id) ?? "",
+      service: toText(row.service) ?? "",
+      period: toText(row.allowance_period),
+      createdAt: toInt(row.created_at)
+    },
+    loaded: { state, revision: toInt(row.revision), found: true }
   }
 }
 
-effect function markHoldDispatched(tx: Tx, key: string, row: HoldRow, now: number): Hold!MeteringFailure {
-  return (try stepRow(tx, holdRows, key, { type: "markDispatched", now }, columns(row, now))).state
+effect function markHoldDispatched(tx: Tx, key: string, row: HoldRow, loaded: Loaded<Hold>, now: number): Hold!MeteringFailure {
+  return (try stepLoadedRow(tx, holdRows, key, loaded, { type: "markDispatched", now }, columns(row, now))).state
 }
 
-export effect function markDispatchedIn(tx: Tx, key: string, now: number): Hold!MeteringFailure {
-  return try markHoldDispatched(tx, key, try holdRow(tx, key), now)
+export effect function markDispatchedIn(tx: Tx, key: string, now: number, lockOrganization = true): Hold!MeteringFailure {
+  const { row, loaded } = try loadedHoldRow(tx, key, lockOrganization)
+  if (!lockOrganization && !loaded.state.sponsored) throw new RowCorrupt({ table: holdRows.table, key, cause: "sponsored" })
+  return try markHoldDispatched(tx, key, row, loaded, now)
 }
 
 export effect function markDispatched(key: string): Hold!MeteringFailure!Store {
@@ -273,6 +286,24 @@ export type Settlement =
   | { readonly kind: "unknown" }
   | { readonly kind: "release" }
 
+export function settlementOf(
+  settlement:
+    | { readonly tag: "ChargeObserved" | "ChargeMeasured"; readonly actual: number }
+    | { readonly tag: "ChargeQuote" }
+    | { readonly tag: "ReleaseUncharged" },
+): Settlement {
+  switch (settlement.tag) {
+    case "ChargeObserved":
+    case "ChargeMeasured": return { kind: "known", actual: settlement.actual }
+    case "ChargeQuote": return { kind: "unknown" }
+    case "ReleaseUncharged": return { kind: "release" }
+    default: {
+      const _exhaustive: never = settlement
+      return _exhaustive
+    }
+  }
+}
+
 function settleEvent(settlement: Settlement, creditFree: number): Event {
   switch (settlement.kind) {
     case "known": return { type: "settleKnown", actual: settlement.actual, creditFree }
@@ -285,12 +316,13 @@ function settleEvent(settlement: Settlement, creditFree: number): Event {
   }
 }
 
-effect function settleIn(tx: Tx, key: string, settlement: Settlement, now: number): Hold!MeteringFailure {
-  const row = try holdRow(tx, key)
-  const before = (try loadRow(tx, holdRows, key)).state
+export effect function settleIn(tx: Tx, key: string, settlement: Settlement, now: number, lockOrganization = true): Hold!MeteringFailure {
+  const { row, loaded } = try loadedHoldRow(tx, key, lockOrganization)
+  const before = loaded.state
+  if (!lockOrganization && !before.sponsored) throw new RowCorrupt({ table: holdRows.table, key, cause: "sponsored" })
   if (before.phase === "Settled" || before.phase === "Released") return before
   const credit = before.sponsored ? 0 : creditAvailable(try readFunds(tx, row.organizationId))
-  const { state: hold } = try stepRow(tx, holdRows, key, settleEvent(settlement, credit), columns(row, now))
+  const { state: hold } = try stepLoadedRow(tx, holdRows, key, loaded, settleEvent(settlement, credit), columns(row, now))
   const fromAllowance = allowanceCharge(hold)
   const fromCredits = creditCharge(hold)
   if (row.period !== undefined && hold.fromAllowance > 0) {
@@ -803,11 +835,11 @@ export effect function dispatchWhileStanding(authorization: string | undefined, 
     try recheckAccess(authorization, caller, "ServiceAccess")
     const store = try Store
     try store.transaction(effect (tx: Tx) => {
-      const row = try holdRow(tx, ticket.key)
+      const { row, loaded } = try loadedHoldRow(tx, ticket.key)
       const now = try Clock.currentTimeMillis
       const lane = try laneFor(tx, caller.organizationId, ticket.hold.key.service, now, caller.userId)
       if (lane !== ticket.lane) throw refused("BillingStateConflict")
-      try markHoldDispatched(tx, ticket.key, row, now)
+      try markHoldDispatched(tx, ticket.key, row, loaded, now)
     })
   }
   standing catch effect (failure) => {

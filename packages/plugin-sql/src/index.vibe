@@ -1,7 +1,29 @@
-// spec/sql/index.md, "Story: Attach a SQL adapter only after its schema is ready"
-import { classifyMigration, sqlReady, sqlScopeAllows, type MigrationEntry, type SqlActor, type SqlRecordScope } from "../gen/sql.effect.vibe"
-import { PGlite, type Transaction } from "@electric-sql/pglite"
+// spec/sql/index.md, "Story: Attach a SQL adapter only after its schema is ready"; spec/sql/index.md, "Applied migrations are a prefix of the desired sequence and must match their recorded checksum"; spec/sql/index.md, "A scoped read or mutation must name the active tenant and agent"; spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open"
+import type { IDatabaseAdapter, Plugin, UUID } from "@elizaos/core"
+import { PGlite } from "@electric-sql/pglite"
 import { vector } from "@electric-sql/pglite/vector"
+import type { Client, Pool } from "pg"
+import {
+  apply,
+  classifyMigration,
+  initial,
+  sqlReady,
+  sqlScopeAllows,
+  type Event,
+  type MigrationEntry,
+  type SqlActor,
+  type SqlAdapterState,
+  type SqlRecordScope,
+} from "../gen/sql.effect.vibe"
+import {
+  createPgliteClient,
+  createPostgresClient,
+  SQL_CORE_SCHEMA_SQL,
+  SQL_TENANT_TABLES,
+  SqlDatabaseAdapter,
+  type SqlQueryClient,
+  type SqlQueryResult,
+} from "./adapter.vibe"
 
 export error SqlMigrationFailed { reason: string }
 
@@ -45,18 +67,23 @@ export function sqlRecordVisible(actor: SqlActor, record: SqlRecordScope) {
   return sqlScopeAllows(actor, record)
 }
 
-const ledgerSchema = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({
-  revision: Schema.Int,
-  checksum: Schema.NonEmptyString,
-})))
+schema LedgerRow {
+  readonly revision: number
+  readonly checksum: string
+}
 
-const countsSchema = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ matched: Schema.Int })))
+schema CountRow {
+  readonly matched: number
+}
 
-function embeddedTransaction(tx: Transaction, tenantTables: readonly string[]): MigrationTransaction {
+const ledgerSchema = Schema.decodeUnknownEffect(Schema.Array(LedgerRow))
+const countsSchema = Schema.decodeUnknownEffect(Schema.Array(CountRow))
+
+function clientTransaction(client: SqlQueryClient, tenantTables: readonly string[]): MigrationTransaction {
   return {
     effect ledger() {
       const stored = try tryPromise({
-        try: () => tx.query("SELECT revision, checksum FROM eliza_plugin_sql_migrations ORDER BY revision"),
+        try: () => client.query("SELECT revision, checksum FROM eliza_plugin_sql_migrations ORDER BY revision"),
         catch: () => new SqlMigrationFailed({ reason: "migration ledger read failed" }),
       })
       const entries = ledgerSchema(stored.rows) catch effect () => {
@@ -67,15 +94,15 @@ function embeddedTransaction(tx: Transaction, tenantTables: readonly string[]): 
     effect apply(migration) {
       try tryPromise({
         try: async () => {
-          await tx.exec(migration.sql)
-          await tx.query("INSERT INTO eliza_plugin_sql_migrations (revision, checksum) VALUES ($1, $2)", [migration.revision, migration.checksum])
+          await client.exec(migration.sql)
+          await client.query("INSERT INTO eliza_plugin_sql_migrations (revision, checksum) VALUES ($1, $2)", [migration.revision, migration.checksum])
         },
         catch: () => new SqlMigrationFailed({ reason: "migration statement failed" }),
       })
     },
     effect vectorInstalled() {
       const result = try tryPromise({
-        try: () => tx.query("SELECT count(*)::int AS matched FROM pg_catalog.pg_extension WHERE extname = 'vector'"),
+        try: () => client.query("SELECT count(*)::int AS matched FROM pg_catalog.pg_extension WHERE extname = 'vector'"),
         catch: () => new SqlMigrationFailed({ reason: "extension catalog read failed" }),
       })
       const decoded = countsSchema(result.rows) catch () => []
@@ -85,7 +112,7 @@ function embeddedTransaction(tx: Transaction, tenantTables: readonly string[]): 
       const expected = [...new Set(tenantTables)]
       if (expected.length === 0) return true
       const result = try tryPromise({
-        try: () => tx.query(
+        try: () => client.query(
           "SELECT count(*)::int AS matched FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname = ANY($1::text[]) AND c.relrowsecurity AND EXISTS (SELECT 1 FROM pg_catalog.pg_policy p WHERE p.polrelid = c.oid)",
           [expected],
         ),
@@ -97,19 +124,225 @@ function embeddedTransaction(tx: Transaction, tenantTables: readonly string[]): 
   }
 }
 
-export effect function prepareEmbeddedPostgres(dataDir: string, tenantTables: readonly string[], desired: readonly SqlMigration[]) {
+export const CORE_SCHEMA_MIGRATION: SqlMigration = {
+  revision: 1,
+  checksum: "eliza-sql-core-v1",
+  sql: SQL_CORE_SCHEMA_SQL,
+}
+
+export effect function prepareSqlClient(
+  client: SqlQueryClient,
+  tenantTables: readonly string[],
+  desired: readonly SqlMigration[],
+  ensureVectorExtension = true,
+) {
+  return try tryPromise({
+    try: () =>
+      client.transaction(async (tx) => {
+        if (ensureVectorExtension) await tx.exec("CREATE EXTENSION IF NOT EXISTS vector")
+        await tx.exec("CREATE TABLE IF NOT EXISTS eliza_plugin_sql_migrations (revision integer PRIMARY KEY, checksum text NOT NULL)")
+        const transaction = clientTransaction(tx, tenantTables)
+        const store: SqlMigrationStore.Shape = { exclusive: (run) => run(transaction) }
+        return await runPromise(Effect.provideService(prepareSqlStore(desired), SqlMigrationStore, store))
+      }),
+    catch: () => new SqlMigrationFailed({ reason: "SQL store preparation failed" }),
+  })
+}
+
+effect function openPgliteClient(dataDir?: string) {
   const db = try tryPromise({
-    try: () => PGlite.create({ dataDir, extensions: { vector } }),
+    try: () => PGlite.create(dataDir ? { dataDir, extensions: { vector } } : { extensions: { vector } }),
     catch: () => new SqlMigrationFailed({ reason: "PGlite open failed" }),
   })
-  return try ensuring(tryPromise({
-    try: () => db.transaction(async (tx) => {
-      await tx.exec("CREATE EXTENSION IF NOT EXISTS vector")
-      await tx.exec("CREATE TABLE IF NOT EXISTS eliza_plugin_sql_migrations (revision integer PRIMARY KEY, checksum text NOT NULL)")
-      const transaction = embeddedTransaction(tx, tenantTables)
-      const store: SqlMigrationStore.Shape = { exclusive: (run) => run(transaction) }
-      return await runPromise(Effect.provideService(prepareSqlStore(desired), SqlMigrationStore, store))
-    }),
-    catch: () => new SqlMigrationFailed({ reason: "PGlite preparation failed" }),
-  }), effect { tryPromise(() => db.close()) catch () => undefined })
+  return try Effect.try({
+    try: () => createPgliteClient(db),
+    catch: () => new SqlMigrationFailed({ reason: "PGlite client creation failed" }),
+  })
+}
+
+effect function createAndInitSqlAdapter(client: SqlQueryClient, actor: SqlActor, ownsClient: boolean) {
+  const adapter = try Effect.try({
+    try: () => new SqlDatabaseAdapter(client, actor, ownsClient),
+    catch: () => new SqlMigrationFailed({ reason: "SQL adapter initialization failed" }),
+  })
+  try tryPromise({
+    try: () => adapter.initialize(),
+    catch: () => new SqlMigrationFailed({ reason: "SQL adapter initialize failed" }),
+  })
+  return adapter
+}
+
+export effect function prepareEmbeddedPostgres(dataDir: string, tenantTables: readonly string[], desired: readonly SqlMigration[]) {
+  const client = try openPgliteClient(dataDir)
+  return try ensuring(prepareSqlClient(client, tenantTables, desired, true), effect {
+    tryPromise(() => client.close()) catch () => undefined
+  })
+}
+
+export interface EmbeddedPostgresAdapterOptions {
+  readonly dataDir?: string
+  readonly actor: SqlActor
+  readonly migrations?: readonly SqlMigration[]
+  readonly tenantTables?: readonly string[]
+}
+
+export effect function openEmbeddedPostgresAdapter(options: EmbeddedPostgresAdapterOptions) {
+  const client = try openPgliteClient(options.dataDir)
+  let ready = false
+  return try ensuring(effect {
+    const desired = options.migrations ?? [CORE_SCHEMA_MIGRATION]
+    const tables = options.tenantTables ?? SQL_TENANT_TABLES
+    try prepareSqlClient(client, tables, desired, true)
+    const adapter = try createAndInitSqlAdapter(client, options.actor, true)
+    ready = true
+    return adapter
+  }, effect {
+    if (!ready) {
+      tryPromise(() => client.close()) catch () => undefined
+    }
+  })
+}
+
+export interface PostgresAdapterOptions {
+  readonly connection: string | Pool | Client | SqlQueryClient
+  readonly actor: SqlActor
+  readonly migrations?: readonly SqlMigration[]
+  readonly tenantTables?: readonly string[]
+  readonly ensureVectorExtension?: boolean
+}
+
+function isSqlQueryClient(value: string | Pool | Client | SqlQueryClient): value is SqlQueryClient {
+  return typeof value === "object" && value !== null && "kind" in value && (value.kind === "pglite" || value.kind === "postgres")
+}
+
+export effect function openPostgresAdapter(options: PostgresAdapterOptions) {
+  const client = isSqlQueryClient(options.connection)
+    ? options.connection
+    : try Effect.try({
+        try: () => createPostgresClient(options.connection as string | Pool | Client),
+        catch: () => new SqlMigrationFailed({ reason: "PostgreSQL client creation failed" }),
+      })
+  let ready = false
+  return try ensuring(effect {
+    const desired = options.migrations ?? [CORE_SCHEMA_MIGRATION]
+    const tables = options.tenantTables ?? SQL_TENANT_TABLES
+    try prepareSqlClient(client, tables, desired, options.ensureVectorExtension ?? true)
+    const adapter = try createAndInitSqlAdapter(client, options.actor, !isSqlQueryClient(options.connection))
+    ready = true
+    return adapter
+  }, effect {
+    if (!ready && !isSqlQueryClient(options.connection)) {
+      tryPromise(() => client.close()) catch () => undefined
+    }
+  })
+}
+
+export interface CreateSqlAdapterOptions {
+  readonly agentId: UUID
+  readonly tenantId?: string
+  readonly postgresUrl?: string
+  readonly dataDir?: string
+  readonly client?: SqlQueryClient
+  readonly migrations?: readonly SqlMigration[]
+}
+
+export function createSqlAdapter(options: CreateSqlAdapterOptions): Promise<SqlDatabaseAdapter> {
+  const actor: SqlActor = { tenantId: options.tenantId ?? "default", agentId: options.agentId }
+  if (options.client) {
+    return runPromise(openPostgresAdapter({ connection: options.client, actor, migrations: options.migrations, ensureVectorExtension: false }))
+  }
+  if (options.postgresUrl) {
+    return runPromise(openPostgresAdapter({ connection: options.postgresUrl, actor, migrations: options.migrations }))
+  }
+  return runPromise(openEmbeddedPostgresAdapter({ dataDir: options.dataDir, actor, migrations: options.migrations }))
+}
+
+export class SqlAdapterSessionController {
+  private state: SqlAdapterState = initial
+  private adapter: SqlDatabaseAdapter | undefined
+
+  constructor(private readonly sharedClient?: SqlQueryClient) {}
+
+  getState(): SqlAdapterState {
+    return this.state
+  }
+
+  effect step(event: Event): SqlAdapterState!SqlMigrationFailed {
+    const next = apply(this.state, event) catch effect () => {
+      throw new SqlMigrationFailed({ reason: `SQL adapter session refused ${event.type}` })
+    }
+    if (event.type === "attachAdapter") {
+      if (this.sharedClient) {
+        this.adapter = try createAndInitSqlAdapter(this.sharedClient, event.actor, false)
+      } else {
+        this.adapter = try openEmbeddedPostgresAdapter({ actor: event.actor })
+      }
+      this.state = next
+      return this.state
+    }
+    if (event.type === "writeScopedRow") {
+      const adapter = this.adapter
+      if (!adapter) throw new SqlMigrationFailed({ reason: "adapter is not open" })
+      if (!sqlRecordVisible(this.state.activeActor, event.row)) {
+        throw new SqlMigrationFailed({ reason: "row scope mismatch" })
+      }
+      try tryPromise({
+        try: () => adapter.setCaches([{ key: `scoped:${this.state.rowScopes.length}`, value: event.row }]),
+        catch: () => new SqlMigrationFailed({ reason: "scoped write failed" }),
+      })
+      this.state = next
+      return this.state
+    }
+    if (event.type === "beginSqlTx" || event.type === "commitSqlTx" || event.type === "rollbackSqlTx") {
+      const adapter = this.adapter
+      if (!adapter) throw new SqlMigrationFailed({ reason: "adapter is not open" })
+      this.state = next
+      return this.state
+    }
+    if (event.type === "closeAdapter") {
+      const adapter = this.adapter
+      if (adapter) {
+        try tryPromise({
+          try: () => adapter.close(),
+          catch: () => new SqlMigrationFailed({ reason: "close failed" }),
+        })
+        this.adapter = undefined
+      }
+      this.state = next
+      return this.state
+    }
+    const _exhaustive: never = event
+    throw new SqlMigrationFailed({ reason: `Unhandled event ${String(_exhaustive)}` })
+  }
+
+  async closeIfOpen(): Promise<void> {
+    if (this.adapter) {
+      await this.adapter.close()
+      this.adapter = undefined
+    }
+  }
+}
+
+export const sqlPlugin: Plugin = {
+  name: "@elizaos/plugin-sql",
+  description: "PostgreSQL and PGlite persistence with row-level security and pgvector support",
+  databaseBackends: ["postgres", "pglite"],
+  adapter: async (agentId: UUID, settings: Record<string, string>): Promise<IDatabaseAdapter> => {
+    const tenantId = settings.ELIZA_TENANT_ID ?? settings.SQL_TENANT_ID ?? "default"
+    const postgresUrl = settings.POSTGRES_URL ?? settings.DATABASE_URL
+    const dataDir = settings.PGLITE_DATA_DIR
+    return createSqlAdapter({ agentId, tenantId, postgresUrl: postgresUrl || undefined, dataDir: dataDir || undefined })
+  },
+}
+
+export default sqlPlugin
+
+export {
+  createPgliteClient,
+  createPostgresClient,
+  SQL_CORE_SCHEMA_SQL,
+  SQL_TENANT_TABLES,
+  SqlDatabaseAdapter,
+  type SqlQueryClient,
+  type SqlQueryResult,
 }

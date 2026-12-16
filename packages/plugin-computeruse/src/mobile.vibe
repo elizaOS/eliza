@@ -132,36 +132,52 @@ export function findIosAppIntentsForBundle(bundleId: string): readonly IosIntent
   return IOS_APP_INTENT_REGISTRY.filter((intent) => intent.bundleId === bundleId)
 }
 
-let registeredAndroidBridge: AndroidComputerUseBridge | null = null
-let registeredIosBridge: IosComputerUseBridge | null = null
-
-export function setAndroidBridge(bridge: AndroidComputerUseBridge | null): void {
-  registeredAndroidBridge = bridge
+interface MobileScopeState {
+  androidBridge: AndroidComputerUseBridge | null
+  iosBridge: IosComputerUseBridge | null
+  readonly ocrProviders: Map<string, OcrProvider>
 }
 
-export function getAndroidBridge(): AndroidComputerUseBridge | null {
-  return registeredAndroidBridge
+const mobileStateByScope = new WeakMap<object, MobileScopeState>()
+
+function ensureMobileScope(scope: object): MobileScopeState {
+  let state = mobileStateByScope.get(scope)
+  if (!state) {
+    state = { androidBridge: null, iosBridge: null, ocrProviders: new Map<string, OcrProvider>() }
+    mobileStateByScope.set(scope, state)
+  }
+  return state
 }
 
-export function setIosBridge(bridge: IosComputerUseBridge | null): void {
-  registeredIosBridge = bridge
+export function setAndroidBridge(bridge: AndroidComputerUseBridge | null, scope?: object): void {
+  if (!scope) return
+  ensureMobileScope(scope).androidBridge = bridge
 }
 
-export function getIosBridge(): IosComputerUseBridge | null {
-  return registeredIosBridge
+export function getAndroidBridge(scope?: object): AndroidComputerUseBridge | null {
+  return scope ? (mobileStateByScope.get(scope)?.androidBridge ?? null) : null
 }
 
-export function androidFeatureCheck(): { readonly available: boolean; readonly bridgeName: string; readonly defaultFps: number } {
+export function setIosBridge(bridge: IosComputerUseBridge | null, scope?: object): void {
+  if (!scope) return
+  ensureMobileScope(scope).iosBridge = bridge
+}
+
+export function getIosBridge(scope?: object): IosComputerUseBridge | null {
+  return scope ? (mobileStateByScope.get(scope)?.iosBridge ?? null) : null
+}
+
+export function androidFeatureCheck(scope?: object): { readonly available: boolean; readonly bridgeName: string; readonly defaultFps: number } {
   return {
-    available: registeredAndroidBridge !== null,
+    available: getAndroidBridge(scope) !== null,
     bridgeName: ANDROID_BRIDGE_JS_NAME,
     defaultFps: ANDROID_DEFAULT_FPS,
   }
 }
 
-export function iosFeatureCheck(): { readonly available: boolean; readonly bridgeName: string; readonly appGroupId: string; readonly intentCount: number } {
+export function iosFeatureCheck(scope?: object): { readonly available: boolean; readonly bridgeName: string; readonly appGroupId: string; readonly intentCount: number } {
   return {
-    available: registeredIosBridge !== null,
+    available: getIosBridge(scope) !== null,
     bridgeName: IOS_BRIDGE_JS_NAME,
     appGroupId: IOS_APP_GROUP_ID,
     intentCount: IOS_APP_INTENT_REGISTRY.length,
@@ -205,31 +221,33 @@ export interface OcrProvider {
   recognize(pngBase64: string): Promise<OcrResult>
 }
 
-const ocrProviders = new Map<string, OcrProvider>()
-
-export function registerOcrProvider(provider: OcrProvider): void {
-  ocrProviders.set(provider.name, provider)
+export function registerOcrProvider(provider: OcrProvider, scope?: object): void {
+  if (!scope) return
+  ensureMobileScope(scope).ocrProviders.set(provider.name, provider)
 }
 
-export function unregisterOcrProvider(name: string): void {
-  ocrProviders.delete(name)
+export function unregisterOcrProvider(name: string, scope?: object): void {
+  if (!scope) return
+  mobileStateByScope.get(scope)?.ocrProviders.delete(name)
 }
 
-export function listOcrProviders(): OcrProvider[] {
-  return [...ocrProviders.values()].sort((a, b) => b.priority - a.priority || a.name.localeCompare(b.name))
+export function listOcrProviders(scope?: object): OcrProvider[] {
+  const providers = scope ? mobileStateByScope.get(scope)?.ocrProviders : undefined
+  if (!providers) return []
+  return [...providers.values()].sort((a, b) => b.priority - a.priority || a.name.localeCompare(b.name))
 }
 
-export function selectOcrProvider(): OcrProvider | undefined {
-  return listOcrProviders().find((p) => p.isAvailable())
+export function selectOcrProvider(scope?: object): OcrProvider | undefined {
+  return listOcrProviders(scope).find((p) => p.isAvailable())
 }
 
-export function createIosVisionOcrProvider(bridge?: IosComputerUseBridge | null): OcrProvider {
+export function createIosVisionOcrProvider(bridge?: IosComputerUseBridge | null, scope?: object): OcrProvider {
   return {
     name: "ios-vision",
     priority: 100,
-    isAvailable: () => (bridge ?? getIosBridge()) !== null,
+    isAvailable: () => (bridge ?? getIosBridge(scope)) !== null,
     recognize: async (pngBase64: string) => {
-      const active = bridge ?? getIosBridge()
+      const active = bridge ?? getIosBridge(scope)
       if (!active) return { provider: "ios-vision", lines: [], text: "" }
       const res = await active.recognizeText(pngBase64)
       const lines = res.ok && res.value ? res.value : []
@@ -242,6 +260,6 @@ export function createIosVisionOcrProvider(bridge?: IosComputerUseBridge | null)
   }
 }
 
-export function _resetOcrProvidersForTests(): void {
-  ocrProviders.clear()
+export function _resetOcrProvidersForTests(scope?: object): void {
+  if (scope) mobileStateByScope.get(scope)?.ocrProviders.clear()
 }

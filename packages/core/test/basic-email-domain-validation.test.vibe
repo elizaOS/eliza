@@ -1,0 +1,39 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  basicEmailValid,
+  findBasicEmailSpans,
+  redactBasicEmails,
+} from "../src/security/basic-email.vibe"
+
+describe("basic-email domain and local-part validation", () => {
+  it("rejects malformed domains with leading, trailing, or consecutive dots or invalid label hyphens/characters", () => {
+    assert.isFalse(basicEmailValid("alice@..com"))
+    assert.isFalse(basicEmailValid("alice@a..b"))
+    assert.isFalse(basicEmailValid("alice@.example.com"))
+    assert.isFalse(basicEmailValid("alice@example.com."))
+    assert.isFalse(basicEmailValid("alice@..."))
+    assert.isFalse(basicEmailValid("alice@-example.com"))
+    assert.isFalse(basicEmailValid("alice@example-.com"))
+    assert.isFalse(basicEmailValid("alice@example.com/path"))
+    assert.isFalse(basicEmailValid("alice.@example.com"))
+    assert.isFalse(basicEmailValid(".alice@example.com"))
+    assert.isFalse(basicEmailValid("a..b@example.com"))
+
+    assert.isTrue(basicEmailValid("alice@example.com"))
+    assert.isTrue(basicEmailValid("alice+tag@sub-1.example.co.uk"))
+    assert.isTrue(basicEmailValid("/billing//west@example.test"))
+  })
+
+  it("does not match or redact malformed email-like tokens in findBasicEmailSpans and redactBasicEmails", () => {
+    assert.deepStrictEqual(findBasicEmailSpans("broken alice@a..b and bob@..com and carol@-bad.com"), [])
+    assert.strictEqual(
+      redactBasicEmails("keep alice@a..b but hide real@example.com"),
+      "keep alice@a..b but hide [EMAIL]",
+    )
+    assert.deepStrictEqual(
+      findBasicEmailSpans("Visit https://alice@example.com/profile").map((span) => span.value),
+      ["alice@example.com"],
+    )
+  })
+})

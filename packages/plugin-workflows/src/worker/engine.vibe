@@ -1,8 +1,9 @@
 // spec/workflow/generated.md, "Each call is journaled once, replays its recorded result, and diverges when its arguments change"; spec/workflow/generated.md, "An effect is dispatched at most once, and an effect whose receipt is lost is never sent again"; spec/workflow/generated.md, "A wait parks the run until its own approval, signal or timer resolves it"; spec/workflow/sourcePublication.md, "Story: Import only complete reviewed workflow source"
 import { workflowSha } from "@elizaos/plugin-workflow-client"
 import { importWorkflowSource, publishWorkflowSource, type SourceRefused } from "./source.vibe"
+import { type CallKind } from "../../gen/workflow__generated.effect.vibe"
 
-export interface GeneratedEntry { readonly call: string; readonly digest: string; readonly kind: "StepCall" | "EffectCall" | "ApprovalCall" | "SignalCall" | "TimerCall"; readonly value: unknown }
+export interface GeneratedEntry { readonly call: string; readonly digest: string; readonly kind: CallKind; readonly value: unknown }
 export type GeneratedWait =
   | { readonly kind: "approval"; readonly request: { readonly title: string; readonly summary: string; readonly operation: string; readonly target: string; readonly account: string } }
   | { readonly kind: "signal"; readonly name: string; readonly timeoutMs?: number }
@@ -105,40 +106,28 @@ module node {
             if (checkpoint !== "acknowledged") throw new Error("The workflow checkpoint did not match its call")
             return value(result)
           }
-          case "generate": {
-            const prompt = request.prompt.slice(0, 16000)
-            const fast = request.fast === true
-            const { digest, entry } = await enter(call, ["generate", call, prompt, ...(fast ? [true] : [])])
-            if (entry !== undefined) return typeof entry.value === "string" ? value(entry.value)
-              : { kind: "failed", message: "The text model could not draft this call" }
-            await io.send({ type: "needsEffect", call, digest, request: { prompt, ...(fast ? { fast: true } : {}) } })
-            const answer = await io.effect(call)
-            if (answer.type === "cancel") {
-              stopped = new Parked("cancelled")
-              throw stopped
-            }
-            if (answer.type === "effectFailed") return { kind: "failed", message: answer.message }
-            if (answer.type !== "effect") return { kind: "failed", message: "The effect answer did not match its call" }
-            return value(answer.text)
-          }
+          case "generate":
           case "generateBatch": {
-            if (request.requests.length === 0 || request.requests.length > 16) throw new Error("A generateBatch call requires 1 to 16 prompts")
-            const requests = request.requests.map((item) => ({
-              prompt: item.prompt.slice(0, 16000),
-              ...(item.fast === true ? { fast: true } : {}),
-            }))
-            const { digest, entry } = await enter(call, ["generateBatch", call, requests])
-            if (entry !== undefined) return Array.isArray(entry.value) ? value(entry.value)
-              : { kind: "failed", message: "The text model could not draft this batch call" }
-            await io.send({ type: "needsEffectBatch", call, digest, requests })
+            const isBatch = request.kind === "generateBatch"
+            if (isBatch && (request.requests.length === 0 || request.requests.length > 16)) throw new Error("A generateBatch call requires 1 to 16 prompts")
+            const singlePrompt = isBatch ? "" : request.prompt.slice(0, 16000)
+            const singleFast = !isBatch && request.fast === true
+            const batchRequests = isBatch ? request.requests.map((item) => ({ prompt: item.prompt.slice(0, 16000), ...(item.fast === true ? { fast: true } : {}) })) : []
+            const { digest, entry } = await enter(call, isBatch ? ["generateBatch", call, batchRequests] : ["generate", call, singlePrompt, ...(singleFast ? [true] : [])])
+            if (entry !== undefined) {
+              if (isBatch) return Array.isArray(entry.value) ? value(entry.value) : { kind: "failed", message: "The text model could not draft this batch call" }
+              return typeof entry.value === "string" ? value(entry.value) : { kind: "failed", message: "The text model could not draft this call" }
+            }
+            if (isBatch) await io.send({ type: "needsEffectBatch", call, digest, requests: batchRequests })
+            else await io.send({ type: "needsEffect", call, digest, request: { prompt: singlePrompt, ...(singleFast ? { fast: true } : {}) } })
             const answer = await io.effect(call)
             if (answer.type === "cancel") {
               stopped = new Parked("cancelled")
               throw stopped
             }
             if (answer.type === "effectFailed") return { kind: "failed", message: answer.message }
-            if (answer.type !== "effectBatch") return { kind: "failed", message: "The batch effect answer did not match its call" }
-            return value(answer.texts)
+            if (isBatch) return answer.type === "effectBatch" ? value(answer.texts) : { kind: "failed", message: "The batch effect answer did not match its call" }
+            return answer.type === "effect" ? value(answer.text) : { kind: "failed", message: "The effect answer did not match its call" }
           }
           case "approval": {
             const shown = { title: request.title.slice(0, 500), summary: request.summary.slice(0, 4000), operation: request.operation.slice(0, 500), target: request.target.slice(0, 1000), account: request.account.slice(0, 500) }

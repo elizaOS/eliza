@@ -1,7 +1,7 @@
 // spec/workflow/screen/automations.md, "Story: See my automations"; spec/workflow/screen/automations.md, "Story: Act on an automation"; spec/workflow/screen/automations.md, "Story: Create or edit an automation on a schedule"; spec/workflow/screen/automations.md, "Story: Keep automations through a restart and to their owner"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import * as Model from "../../gen/workflow__screen__automations.effect.vibe"
-import type { Change, Effect as Out, Event, Fired, Kind, Status } from "../../gen/workflow__screen__automations.effect.vibe"
+import { type Change, type Effect as Out, type Event, type Fired, type Kind, type Status, Schemas } from "../../gen/workflow__screen__automations.effect.vibe"
 import * as Listing from "../../gen/workflow__screen__list.effect.vibe"
 import { canFile } from "../../gen/workflow__screen__request.effect.vibe"
 import { daily, same, type Preset, type When } from "../../gen/workflow__screen__schedule.effect.vibe"
@@ -155,7 +155,7 @@ export function rowOffers(row: WorkflowRow, wanted: Change): boolean {
 
 const HeldAutomationChange = Schema.fromJsonString(Schema.Struct({
   id: Schema.Int,
-  wanted: Schema.Literals(["Create", "Edit", "Enable", "Disable", "Remove", "Fire", "Snooze", "Complete", "Dismiss", "Skip", "Reopen"]),
+  wanted: Schemas.Change,
   targetKind: Schema.Literals(["Prompt", "Task"]),
   targetId: Schema.String,
   expectedRevision: Schema.optionalKey(Schema.Int),

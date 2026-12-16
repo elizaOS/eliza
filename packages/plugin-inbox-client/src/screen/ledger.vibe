@@ -1,6 +1,7 @@
 // spec/inbox/screen/index.md, "Story: See my mail"; spec/inbox/screen/index.md, "Story: See my last list when offline"; spec/inbox/screen/index.md, "A read that fails offline or for another reason keeps what was on screen and the count, and says why"; spec/inbox/screen/message.md, "A message that could not be reached, or that changed in Gmail, offers Retry; a conversation that changed is reopened at its newest message"
 import { mailCardSchema, type MailCard } from "@elizaos/cloud"
 import type { Folder, Selection } from "../../gen/inbox__screen.ts"
+import { Schemas } from "../../gen/inbox__screen.effect.vibe"
 
 export interface Letter {
   readonly message: number
@@ -30,7 +31,7 @@ export const blankLedger = (): Ledger => ({ accounts: {}, credentials: {}, label
 const whole = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }))
 const SelectionSchema = Schema.Struct({
   account: whole,
-  folder: Schema.Literals(["Incoming", "Starred", "Sent", "DraftsFolder", "AllMail", "Archived", "Spam", "Trashed"]),
+  folder: Schemas.Folder,
   query: Schema.String,
 })
 const KeptSchema = Schema.Struct({

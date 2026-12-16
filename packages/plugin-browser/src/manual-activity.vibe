@@ -1,0 +1,146 @@
+// spec/browser/manualActivity.md, "Story: Ask about manual activity when the browser's record leaves it uncertain"; spec/browser/manualActivity.md, "Story: Let a known harmless form step explain only its own readback"; spec/browser/manualActivity.md, "Upstream validates evidence and scopes the question to the exact recorded activity"; spec/browser/manualActivity.md, "A named gap can follow the upstream's own pointed form for only one observation"; spec/browser/manualActivity.md, "Each observed submit must fit its own closed window"; spec/browser/manualActivity.md, "A host answer can cover a harmless landing and expires at the next risky page change"
+import {
+  buildManualActivityQuestionKey,
+  canonicalAddressWithoutFragment,
+  doesHostCoverLanding,
+  evaluateActivityQuestion,
+  explainedGapIdentity,
+  isPointedOnlyActivity,
+  parseBrowserActivity,
+  pointedFormExplainsNamedGap,
+  recordShownFormStep,
+  shouldWithdrawHostAnswer,
+  type ManualActivityRecord,
+  type ManualShownFormStep,
+  type ManualSubmitWindow,
+  type ManualWaitingPage,
+} from "@elizaos/plugin-browser-client"
+
+export interface PointedFormRecord {
+  readonly epoch: number
+  readonly documentId: string
+  readonly address: string
+  readonly gapAlreadyOpen: boolean
+}
+
+export interface ActivityRefreshInput {
+  readonly rawActivity: unknown
+  readonly origin: string
+  readonly taskOrigin: string
+  readonly epoch: number
+  readonly documentId: string
+  readonly currentAddress?: string
+  readonly waiting?: ManualWaitingPage
+}
+
+export type ActivityRefreshOutcome =
+  | { readonly decision: "continue"; readonly attributedByWindow: boolean; readonly hostCoveredLanding: boolean; readonly questionKey?: string }
+  | { readonly decision: "manual-activity"; readonly questionKey: string; readonly remainingGapIds: readonly string[] }
+  | { readonly decision: "invalid-evidence" }
+
+export interface ManualActivityGuide {
+  recordPointedForm(record: PointedFormRecord): void
+  recordShownStep(shown: ManualShownFormStep): readonly ManualSubmitWindow[]
+  windows(): readonly ManualSubmitWindow[]
+  acceptPersonAnswer(questionKey: string, answerEpoch: number, currentEpoch: number): boolean
+  refresh(input: ActivityRefreshInput): ActivityRefreshOutcome
+  clearGuidance(): void
+  hasHostAnswer(questionKey: string): boolean
+  hasPersonAnswer(questionKey: string): boolean
+}
+
+export function makeManualActivityGuide(): ManualActivityGuide {
+  let pointedForm: PointedFormRecord | undefined
+  let submitWindows: readonly ManualSubmitWindow[] = []
+  const explainedGaps = new Set<string>()
+  const personAnswers = new Set<string>()
+  const hostAnswers = new Set<string>()
+
+  function consumePointedForm(): PointedFormRecord | undefined {
+    const taken = pointedForm
+    pointedForm = undefined
+    return taken
+  }
+
+  function recordShownStep(shown: ManualShownFormStep): readonly ManualSubmitWindow[] {
+    submitWindows = recordShownFormStep([...submitWindows], shown)
+    return submitWindows
+  }
+
+  function acceptPersonAnswer(questionKey: string, answerEpoch: number, currentEpoch: number): boolean {
+    if (!Number.isSafeInteger(answerEpoch) || answerEpoch < currentEpoch) return false
+    personAnswers.add(questionKey)
+    return true
+  }
+
+  function refresh(input: ActivityRefreshInput): ActivityRefreshOutcome {
+    const consumedPoint = consumePointedForm()
+    if (input.waiting !== undefined && shouldWithdrawHostAnswer(input.waiting)) {
+      hostAnswers.clear()
+    }
+    const parsed = parseBrowserActivity(input.rawActivity)
+    const activity: ManualActivityRecord = parsed.record
+    if (!activity.present) {
+      return { decision: "continue", attributedByWindow: false, hostCoveredLanding: false }
+    }
+    if (!parsed.valid) {
+      pointedForm = undefined
+      return { decision: "invalid-evidence" }
+    }
+    const unexplainedIds = parsed.gapIdStrings.filter((gapId) => !explainedGaps.has(explainedGapIdentity(input.epoch, input.documentId, gapId)))
+    const namedGap = unexplainedIds.length > 0
+    let remainingGaps = activity.captureGap ? (namedGap ? unexplainedIds.length : 1) : 0
+    let remainingGapIds: readonly string[] = unexplainedIds
+    if (consumedPoint !== undefined && remainingGaps > 0) {
+      const pointCanonical = canonicalAddressWithoutFragment(consumedPoint.address)
+      const readCanonical = input.currentAddress === undefined ? undefined : canonicalAddressWithoutFragment(input.currentAddress)
+      const explained = pointedFormExplainsNamedGap(
+        {
+          pointExists: true,
+          gapAlreadyOpen: consumedPoint.gapAlreadyOpen,
+          sameEpoch: consumedPoint.epoch === input.epoch,
+          pointedDocumentString: consumedPoint.documentId.length > 0,
+          sameDocument: consumedPoint.documentId === input.documentId,
+          pointAddressPresent: pointCanonical !== undefined,
+          readAddressPresent: readCanonical !== undefined,
+          addressChanged: pointCanonical !== undefined && readCanonical !== undefined && pointCanonical !== readCanonical,
+        },
+        remainingGaps,
+        namedGap,
+      )
+      if (explained && remainingGapIds.length === 1) {
+        explainedGaps.add(explainedGapIdentity(input.epoch, input.documentId, remainingGapIds[0]))
+        remainingGaps = 0
+        remainingGapIds = []
+      }
+    }
+    const sameTaskOrigin = input.origin === input.taskOrigin
+    const questionKey = buildManualActivityQuestionKey(activity, input.epoch, input.documentId, remainingGapIds, remainingGaps > 0)
+    const alreadyAnswered = personAnswers.has(questionKey) || hostAnswers.has(questionKey)
+    const question = evaluateActivityQuestion(activity, input.origin, input.epoch, remainingGaps, alreadyAnswered)
+    if (question === "invalid-evidence") return { decision: "invalid-evidence" }
+    if (question === "continue") return { decision: "continue", attributedByWindow: false, hostCoveredLanding: false, questionKey }
+    if (remainingGaps === 0 && isPointedOnlyActivity(activity, [...submitWindows], input.origin, input.epoch, sameTaskOrigin)) {
+      return { decision: "continue", attributedByWindow: true, hostCoveredLanding: false, questionKey }
+    }
+    if (input.waiting !== undefined && doesHostCoverLanding(input.waiting, activity, input.origin, input.epoch, sameTaskOrigin, true)) {
+      hostAnswers.add(questionKey)
+      return { decision: "continue", attributedByWindow: false, hostCoveredLanding: true, questionKey }
+    }
+    return { decision: "manual-activity", questionKey, remainingGapIds }
+  }
+
+  return {
+    recordPointedForm: (record) => { pointedForm = record },
+    recordShownStep,
+    windows: () => submitWindows,
+    acceptPersonAnswer,
+    refresh,
+    clearGuidance: () => {
+      pointedForm = undefined
+      hostAnswers.clear()
+    },
+    hasHostAnswer: (questionKey) => hostAnswers.has(questionKey),
+    hasPersonAnswer: (questionKey) => personAnswers.has(questionKey),
+  }
+}

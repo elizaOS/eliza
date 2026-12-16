@@ -1,9 +1,11 @@
 // spec/cloud/returnPages.md, "A return URL on the web origin shows ReturnToApp only for the one enabled registration of the served environment that holds it"; spec/cloud/returnPages.md, "The page's one action opens the registered return in the package of the registration that holds it"; spec/cloud/returnPages.md, "The pinned script forwards into the app link only the purpose's well-formed results, where the app reads them"; spec/cloud/returnPages.md, "Every page is private, unframed and unindexed, has no form, and runs at most the pinned script"; spec/cloud/returnPages.md, "The payer page shows the paid copy only for outcome=paid, the closed copy for anything else, reads nothing else and offers no action"; spec/cloud/nativeClients/registry.md, "A return URL names at most one enabled registration and purpose, and the cloud serves it only on the environment's web origin"
 import { always } from "@antithesishq/bombadil";
 import { actions, extract, type State } from "@antithesishq/bombadil/browser";
-import { forwardScript } from "../src/pages/pinned-script.ts";
+import pinned from "../src/pages/pinned-script.json" with { type: "json" };
 import seed from "./fixtures/seed.json" with { type: "json" };
 export * from "@antithesishq/bombadil/browser/defaults";
+
+const { forwardScript } = pinned;
 
 const [fixture] = seed.clients;
 const webOrigin = /^https:\/\/[^/]+/.exec(fixture.signInReturn)?.[0] ?? "";

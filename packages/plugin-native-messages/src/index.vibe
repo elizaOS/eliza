@@ -1,3 +1,82 @@
-// spec/nativeMessages/index.md, "Story: Read my inbox and see the evidence for the message I reviewed"
+// spec/nativeMessages/index.md, "Story: Read my inbox and see the evidence for the message I reviewed"; spec/nativeMessages/index.md, "Sending requires a current review and its provider-specific authority"
 export { messagesClient, messagesPlugin } from "@elizaos/os-bridges"
 export type { OperationId, ThreadId, MessageId, ThreadCursor, MessageCursor, SmsReview, DirectSmsReview, SmsReviewProblem, MmsAttachmentType, MmsAttachmentDraft, MmsReview, MmsReviewProblem, MmsAttachmentBinding, MmsBinding, SmsSendState, SendPartState, SmsSendPart, SmsSendStatus, MmsSendStatus, SmsSendResult, MmsSendResult, SendNotAttemptedReason, SmsCancelOutcome, MessageDirection, MessageStatus, DeliveryReport, MessageKind, SmsThread, SmsMessage, SmsIncompleteReason, IncompleteSmsThread, IncompleteSmsMessage, ThreadRow, MessageRow, ThreadPage, MessagePage, MessageDeleteReference, MessageDeleteStatus, MessageDeleteResult, ThreadDeleteReference, ThreadDeleteStatus, ThreadDeleteResult, StagingAnswer, SmsLatestSender, ThreadReadMark, SmsHandoffReport, MessagesNativePlugin, MessagesClient } from "@elizaos/os-bridges"
+export type { MessageAuthority, MessageKind as NativeMessageKind, MessageParts, NativeSendStatus } from "../gen/nativeMessages.effect.vibe"
+
+import { messagesClient } from "@elizaos/os-bridges"
+import type { DirectSmsReview, MessagesClient, MmsReview, MmsSendResult, OperationId, SmsSendResult, TelephonyStatus } from "@elizaos/os-bridges"
+import { maySendNativeMessage, nativeSendStatus, type MessageAuthority, type MessageKind as NativeMessageKind, type MessageParts, type NativeSendStatus } from "../gen/nativeMessages.effect.vibe"
+
+export error NativeMessageSendRefused { kind: NativeMessageKind; authority: MessageAuthority }
+
+export function messageAuthorityFromStatus(status: TelephonyStatus, confirmedExactContent: boolean): MessageAuthority {
+  return {
+    canRead: status.permissions.sms === "granted",
+    canSend: status.smsCapable && status.permissions.sendSms === "granted" && status.permissions.phoneState === "granted",
+    ownsSmsRole: status.roles.sms.held,
+    confirmedExactContent,
+  }
+}
+
+export function classifyNativeSendParts(parts: MessageParts): NativeSendStatus {
+  if (!Number.isSafeInteger(parts.expectedParts) || !Number.isSafeInteger(parts.appliedParts) || !Number.isSafeInteger(parts.rejectedParts)) {
+    return "MessageUnknown"
+  }
+  return nativeSendStatus(parts)
+}
+
+function smsPartsSummary(result: SmsSendResult): MessageParts {
+  const notDispatched = result.status === "cancelled" || result.status === "denied"
+  const expectedParts = notDispatched ? Math.max(1, result.parts.length) : result.parts.length
+  const appliedParts = result.parts.filter((part) => part.sent === "success").length
+  const rejectedParts = notDispatched ? expectedParts : result.parts.filter((part) => part.sent === "failed").length
+  const providerAccepted = result.status === "submitted" || result.status === "sent" || result.status === "delivered"
+  return { expectedParts, appliedParts, rejectedParts, providerAccepted }
+}
+
+function mmsPartsSummary(result: MmsSendResult): MessageParts {
+  const appliedParts = result.status === "sent" ? 1 : 0
+  const rejectedParts = result.status === "failed" || result.status === "denied" || result.status === "cancelled" ? 1 : 0
+  const providerAccepted = result.status === "submitted" || result.status === "sent"
+  return { expectedParts: 1, appliedParts, rejectedParts, providerAccepted }
+}
+
+effect function sendAuthorizedMessage<R>(
+  kind: NativeMessageKind,
+  confirmedExactContent: boolean,
+  device: MessagesClient,
+  dispatch: () => Promise<R>,
+  summarize: (result: R) => MessageParts,
+) {
+  const status = try tryPromise(() => device.status())
+  const authority = messageAuthorityFromStatus(status, confirmedExactContent)
+  if (!maySendNativeMessage(authority, kind)) {
+    throw new NativeMessageSendRefused({ kind, authority })
+  }
+  const result = try tryPromise(dispatch)
+  const parts = summarize(result)
+  return { result, parts, sendStatus: classifyNativeSendParts(parts) }
+}
+
+export effect function sendNativeSms(
+  input: { readonly review: DirectSmsReview; readonly operationId: OperationId; readonly confirmedExactContent: boolean },
+  device: MessagesClient = messagesClient(),
+) {
+  return try sendAuthorizedMessage("NativeSms", input.confirmedExactContent, device, () => device.sendSms(input.review, input.operationId), smsPartsSummary)
+}
+
+export effect function sendNativeMms(
+  input: { readonly review: MmsReview; readonly operationId: OperationId; readonly confirmedExactContent: boolean },
+  device: MessagesClient = messagesClient(),
+) {
+  return try sendAuthorizedMessage("NativeMms", input.confirmedExactContent, device, () => device.sendMms(input.review, input.operationId), mmsPartsSummary)
+}
+
+export effect function inspectSmsSendStatus(
+  input: { readonly review: DirectSmsReview; readonly operationId: OperationId },
+  device: MessagesClient = messagesClient(),
+) {
+  const result = try tryPromise(() => device.smsSendResult(input.review, input.operationId))
+  const parts = smsPartsSummary(result)
+  return { result, parts, sendStatus: classifyNativeSendParts(parts) }
+}

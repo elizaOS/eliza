@@ -1,6 +1,7 @@
 // spec/core/messaging.md, "Story: Dispatch through a selected connector account"
 import { foreignSync, thrown, type Foreign } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
+import { serviceContractKey, serviceOf } from "../kinds/service.vibe"
 import type { InteractionBlock } from "../types/interactions.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 import type {
@@ -120,24 +121,32 @@ export interface MessageInteractionHost {
   ): () => void
 }
 
+const rawInteractionHostServiceKey = serviceContractKey(
+  MESSAGE_INTERACTION_HOST_SERVICE,
+  (found): found is Record<string, unknown> => typeof found === "object" && found !== null,
+)
+
+function isMessageInteractionHost(candidate: Record<string, unknown>): candidate is Record<string, unknown> & MessageInteractionHost {
+  return (
+    typeof candidate.prepare === "function"
+    && typeof candidate.consume === "function"
+    && typeof candidate.revoke === "function"
+    && typeof candidate.get === "function"
+    && typeof candidate.registerEffectHandler === "function"
+  )
+}
+
 effect function resolveMessageInteractionHost(
   runtime: IAgentRuntime,
 ): (MessageInteractionHost | null)!(ElizaError | Foreign) {
-  const service = try foreignSync(() => runtime.getService(MESSAGE_INTERACTION_HOST_SERVICE))
+  const service = try foreignSync(() => serviceOf(runtime, rawInteractionHostServiceKey))
   if (!service) return null
-  const candidate = service as unknown as Partial<MessageInteractionHost>
-  if (
-    typeof candidate.prepare !== "function"
-    || typeof candidate.consume !== "function"
-    || typeof candidate.revoke !== "function"
-    || typeof candidate.get !== "function"
-    || typeof candidate.registerEffectHandler !== "function"
-  ) {
+  if (!isMessageInteractionHost(service)) {
     throw new ElizaError("Registered interaction host is malformed.", {
       code: "INVALID_MESSAGE_INTERACTION_HOST_SERVICE",
     })
   }
-  return candidate as MessageInteractionHost
+  return service
 }
 
 export const resolveMessageInteractionHostOrThrow = thrown(resolveMessageInteractionHost)

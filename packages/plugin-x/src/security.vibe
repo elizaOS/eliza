@@ -1,0 +1,699 @@
+// spec/x/index.md, "Direct requests, discovered items and autonomous actions use their own policy gates"; spec/x/index.md, "The X direct-message journal retries only a confirmed transient refusal before any part was accepted"; spec/x/auth.md, "Writes never retry and credentials stay confined to verified endpoints and matching OAuth state"
+import { ApiResponseError } from "twitter-api-v2"
+import {
+  ElizaError,
+  assertPublicHttpsEndpoint,
+  checkPairingAllowed,
+  isBlockedHostname,
+  isInAllowlist,
+  isPrivateIpAddress,
+  logger,
+  type IAgentRuntime,
+} from "@elizaos/core"
+import { xMayDelegateCloudKey } from "../gen/x__auth.effect.vibe"
+import type { XDmMode } from "../gen/x.effect.vibe"
+import { X_MEDIA_MAX_BYTES, type MediaData, type TwitterDmPolicy } from "./types.vibe"
+
+export enum TwitterErrorType {
+  AUTH = "AUTH",
+  RATE_LIMIT = "RATE_LIMIT",
+  API = "API",
+  NETWORK = "NETWORK",
+  MEDIA = "MEDIA",
+  VALIDATION = "VALIDATION",
+  UNKNOWN = "UNKNOWN",
+}
+
+export error TwitterError {
+  type: TwitterErrorType
+  message: string
+  originalError?: unknown
+  details?: Record<string, unknown>
+}
+
+export interface TwitterDmAccessDecision {
+  readonly allowed: boolean
+  readonly replyMessage?: string
+}
+
+export const DEFAULT_TWITTER_DM_POLICY: TwitterDmPolicy = "pairing"
+
+const LEGACY_ELIZA_CLOUD_ORIGINS = [
+  "https://api.eliza.app",
+  "https://api-staging.eliza.app",
+  "https://cloud.eliza.app",
+  "https://cloud-staging.eliza.app",
+] as const
+
+const RETRYABLE_NETWORK_CODES = new Set([
+  "EAI_AGAIN",
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ENETDOWN",
+  "ENETUNREACH",
+  "EPIPE",
+  "ETIMEDOUT",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_SOCKET",
+])
+
+const ALLOWED_MEDIA_MIME = new Set([
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/gif",
+  "image/webp",
+  "video/mp4",
+])
+
+function normalizedPathname(url: URL): string {
+  const pathname = url.pathname.replace(/\/+$/u, "")
+  return pathname || "/"
+}
+
+export function isEndpointOwnedByCloudBase(endpoint: string, cloudBase: string): boolean {
+  let endpointUrl: URL
+  let cloudBaseUrl: URL
+  try {
+    endpointUrl = new URL(endpoint)
+    cloudBaseUrl = new URL(cloudBase)
+  } catch {
+    return false
+  }
+  if (
+    endpointUrl.username ||
+    endpointUrl.password ||
+    cloudBaseUrl.username ||
+    cloudBaseUrl.password ||
+    endpointUrl.origin !== cloudBaseUrl.origin
+  ) {
+    return false
+  }
+  const endpointPath = normalizedPathname(endpointUrl)
+  const basePath = normalizedPathname(cloudBaseUrl)
+  return basePath === "/" || endpointPath === basePath || endpointPath.startsWith(`${basePath}/`)
+}
+
+export function resolveCloudApiKeyForXEndpoint(
+  endpoint: string,
+  legacyCloudApiKey: string | undefined,
+  frozenCloudAuthority?: { readonly baseUrl?: string; readonly apiKey?: string },
+): string | undefined {
+  if (frozenCloudAuthority) {
+    const cloudBase = frozenCloudAuthority.baseUrl?.trim() ?? ""
+    const owned = cloudBase.length > 0 && isEndpointOwnedByCloudBase(endpoint, cloudBase)
+    const key = frozenCloudAuthority.apiKey?.trim() ?? ""
+    return xMayDelegateCloudKey(owned, key.length > 0) ? key : undefined
+  }
+  const owned = LEGACY_ELIZA_CLOUD_ORIGINS.some((origin) =>
+    isEndpointOwnedByCloudBase(endpoint, origin),
+  )
+  const key = legacyCloudApiKey?.trim() ?? ""
+  return xMayDelegateCloudKey(owned, key.length > 0) ? key : undefined
+}
+
+export type EndpointValidationResult =
+  | { readonly ok: true; readonly url: URL }
+  | { readonly ok: false; readonly code: string; readonly message: string }
+
+export function validatePublicXEndpoint(
+  rawUrl: string,
+  options: { readonly allowLoopback?: boolean } = {},
+): EndpointValidationResult {
+  let parsed: URL
+  try {
+    parsed = new URL(rawUrl)
+  } catch {
+    return { ok: false, code: "X_ENDPOINT_INVALID", message: `Invalid X endpoint URL: ${rawUrl}` }
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, code: "X_ENDPOINT_UNSAFE", message: "X endpoint URL must not embed credentials" }
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/gu, "")
+  if (options.allowLoopback && (host === "127.0.0.1" || host === "localhost" || host === "::1")) {
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return { ok: false, code: "X_ENDPOINT_UNSAFE", message: "X loopback endpoint must use http or https" }
+    }
+    return { ok: true, url: parsed }
+  }
+  if (parsed.protocol !== "https:") {
+    return { ok: false, code: "X_ENDPOINT_UNSAFE", message: "X endpoint URL must use https" }
+  }
+  if (isBlockedHostname(host) || isPrivateIpAddress(host)) {
+    return { ok: false, code: "X_ENDPOINT_SSRF", message: "X endpoint targets a blocked or private address" }
+  }
+  try {
+    assertPublicHttpsEndpoint(rawUrl, "X endpoint")
+  } catch {
+    return { ok: false, code: "X_ENDPOINT_SSRF", message: "X endpoint must be a public https URL" }
+  }
+  return { ok: true, url: parsed }
+}
+
+export interface PublicXEndpointOptions {
+  readonly allowLoopback?: boolean
+  readonly lookupHost?: (
+    host: string,
+  ) => Promise<ReadonlyArray<{ readonly address: string; readonly family: number }>>
+}
+
+export interface ResolvedPublicXEndpoint {
+  readonly url: URL
+  readonly hostname: string
+  readonly pinned?: { readonly address: string; readonly family: number }
+}
+
+function isDisallowedResolvedIp(address: string): boolean {
+  const normalized = address.trim().toLowerCase().replace(/^\[|\]$/gu, "")
+  if (!normalized) return true
+  if (isPrivateIpAddress(normalized) || isBlockedHostname(normalized)) return true
+  if (normalized.startsWith("::ffff:")) {
+    const mapped = normalized.slice(7)
+    if (isPrivateIpAddress(mapped) || isBlockedHostname(mapped)) return true
+  }
+  return false
+}
+
+export async function resolvePinnedPublicXEndpoint(
+  rawUrl: string,
+  options: PublicXEndpointOptions = {},
+): Promise<ResolvedPublicXEndpoint> {
+  const checked = validatePublicXEndpoint(rawUrl, options)
+  if (!checked.ok) {
+    throw new ElizaError(checked.message, { code: checked.code })
+  }
+  const hostname = checked.url.hostname.toLowerCase().replace(/^\[|\]$/gu, "")
+  if (options.allowLoopback && (hostname === "127.0.0.1" || hostname === "localhost" || hostname === "::1")) {
+    return { url: checked.url, hostname }
+  }
+  const records = await lookupPublicHostAddresses(hostname, options.lookupHost)
+  if (records.length === 0) {
+    throw new ElizaError("X endpoint DNS lookup returned no addresses", { code: "X_ENDPOINT_SSRF" })
+  }
+  for (const record of records) {
+    if (isDisallowedResolvedIp(record.address)) {
+      throw new ElizaError("X endpoint resolved to a blocked or private address", {
+        code: "X_ENDPOINT_SSRF",
+      })
+    }
+  }
+  return { url: checked.url, hostname, pinned: records[0] }
+}
+
+export async function assertPublicXEndpoint(
+  rawUrl: string,
+  options: PublicXEndpointOptions = {},
+): Promise<URL> {
+  const resolved = await resolvePinnedPublicXEndpoint(rawUrl, options)
+  return resolved.url
+}
+
+export function resolveTwitterDmPolicy(raw: unknown): TwitterDmPolicy {
+  if (typeof raw !== "string") return DEFAULT_TWITTER_DM_POLICY
+  const normalized = raw.trim().toLowerCase()
+  if (normalized === "") return DEFAULT_TWITTER_DM_POLICY
+  if (
+    normalized === "open" ||
+    normalized === "pairing" ||
+    normalized === "allowlist" ||
+    normalized === "disabled"
+  ) {
+    return normalized
+  }
+  logger.warn(
+    { src: "plugin:x", value: raw },
+    "Unrecognized TWITTER_DM_POLICY value; failing closed to pairing",
+  )
+  return DEFAULT_TWITTER_DM_POLICY
+}
+
+export function dmPolicyToMode(policy: TwitterDmPolicy): XDmMode {
+  switch (policy) {
+    case "open":
+      return "XDmOpen"
+    case "allowlist":
+      return "XDmAllowlist"
+    case "disabled":
+      return "XDmDisabled"
+    case "pairing":
+      return "XDmPairing"
+  }
+}
+
+export async function checkTwitterDmAccess(
+  runtime: IAgentRuntime,
+  params: {
+    readonly policy: TwitterDmPolicy
+    readonly senderId: string
+    readonly username?: string
+    readonly allowedSenders?: ReadonlySet<string>
+  },
+): Promise<TwitterDmAccessDecision> {
+  const { policy, senderId, username, allowedSenders } = params
+  if (policy === "open") return { allowed: true }
+  if (policy === "disabled") return { allowed: false }
+  if (allowedSenders?.has(senderId)) return { allowed: true }
+  if (policy === "allowlist") {
+    return { allowed: await isInAllowlist(runtime, "x", senderId) }
+  }
+  const pairing = await checkPairingAllowed(runtime, {
+    channel: "x",
+    senderId,
+    metadata: username ? { username } : undefined,
+  })
+  return {
+    allowed: pairing.allowed,
+    ...(pairing.replyMessage ? { replyMessage: pairing.replyMessage } : {}),
+  }
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>)
+    : undefined
+}
+
+function readPath(value: unknown, segments: readonly string[]): unknown {
+  let current: unknown = value
+  for (const key of segments) {
+    const rec = asRecord(current)
+    if (!rec) return undefined
+    current = rec[key]
+  }
+  return current
+}
+
+export function normalizeXReceiptId(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const id = value.trim()
+  return id.length > 0 ? id : undefined
+}
+
+function extractSynchronousId(result: unknown): string | undefined {
+  const paths = [
+    ["id"],
+    ["dm_event_id"],
+    ["data", "id"],
+    ["data", "dm_event_id"],
+    ["data", "data", "id"],
+    ["rest_id"],
+    ["data", "create_tweet", "tweet_results", "result", "rest_id"],
+    ["data", "create_tweet", "tweet_results", "result", "id"],
+    ["data", "data", "create_tweet", "tweet_results", "result", "rest_id"],
+    ["data", "data", "create_tweet", "tweet_results", "result", "id"],
+  ] as const
+  for (const segments of paths) {
+    const id = normalizeXReceiptId(readPath(result, segments))
+    if (id) return id
+  }
+  return undefined
+}
+
+export async function extractXWriteReceiptId(result: unknown): Promise<string | undefined> {
+  const direct = extractSynchronousId(result)
+  if (direct) return direct
+  const record = asRecord(result)
+  if (!record) return undefined
+  let bodySource: unknown = result
+  if (typeof record.clone === "function") {
+    if (record.bodyUsed === true) return undefined
+    bodySource = (record.clone as () => unknown)()
+  }
+  const bodyRecord = asRecord(bodySource)
+  if (!bodyRecord || typeof bodyRecord.json !== "function") return undefined
+  try {
+    const body = await (bodyRecord.json as () => Promise<unknown>)()
+    return extractSynchronousId(body)
+  } catch {
+    return undefined
+  }
+}
+
+function directProviderStatus(error: unknown): number | undefined {
+  const rec = asRecord(error)
+  if (!rec) return undefined
+  const data = asRecord(rec.data)
+  const response = asRecord(rec.response)
+  const candidate = data?.status ?? response?.status ?? rec.status ?? rec.code
+  if (typeof candidate === "number" && Number.isInteger(candidate)) return candidate
+  if (typeof candidate === "string" && /^[1-5]\d{2}$/u.test(candidate)) {
+    return Number(candidate)
+  }
+  return undefined
+}
+
+function directErrorCode(error: unknown): string | undefined {
+  const rec = asRecord(error)
+  if (!rec) return undefined
+  return typeof rec.code === "string" ? rec.code : undefined
+}
+
+function nestedCause(error: unknown): unknown {
+  if (error instanceof TwitterError && error.originalError !== undefined) return error.originalError
+  const rec = asRecord(error)
+  return rec && "cause" in rec ? rec.cause : undefined
+}
+
+function findInErrorChain<T>(error: unknown, check: (node: unknown) => T | undefined): T | undefined {
+  let cursor: unknown = error
+  const seen = new Set<unknown>()
+  while (cursor !== undefined && cursor !== null && !seen.has(cursor)) {
+    seen.add(cursor)
+    const found = check(cursor)
+    if (found !== undefined) return found
+    cursor = nestedCause(cursor)
+  }
+  return undefined
+}
+
+export function extractProviderStatusChain(error: unknown): number | undefined {
+  return findInErrorChain(error, directProviderStatus)
+}
+
+export function classifyTwitterError(error: unknown): TwitterError {
+  if (error instanceof TwitterError) return error
+  const status = extractProviderStatusChain(error)
+  const message = error instanceof Error ? error.message : String(error)
+  const code = directErrorCode(error)
+  if (status === 401 || status === 403 || code === "X_AUTH_REJECTED" || code === "X_AUTH_NOT_INITIALIZED") {
+    return new TwitterError({ type: TwitterErrorType.AUTH, message, originalError: error, details: { status, code } })
+  }
+  if (status === 429) {
+    return new TwitterError({ type: TwitterErrorType.RATE_LIMIT, message, originalError: error, details: { status, code } })
+  }
+  if (code !== undefined && RETRYABLE_NETWORK_CODES.has(code)) {
+    return new TwitterError({ type: TwitterErrorType.NETWORK, message, originalError: error, details: { code } })
+  }
+  if (status !== undefined && status >= 400 && status < 500) {
+    return new TwitterError({ type: TwitterErrorType.VALIDATION, message, originalError: error, details: { status, code } })
+  }
+  if (status !== undefined && status >= 500) {
+    return new TwitterError({ type: TwitterErrorType.API, message, originalError: error, details: { status, code } })
+  }
+  return new TwitterError({ type: TwitterErrorType.UNKNOWN, message, originalError: error, details: { code } })
+}
+
+export function isTransientXReadError(error: unknown): boolean {
+  return (
+    findInErrorChain(error, (cursor) => {
+      const status = directProviderStatus(cursor)
+      if (status === 429 || status === 408 || (status !== undefined && status >= 500 && status < 600)) {
+        return true
+      }
+      const code = directErrorCode(cursor)
+      if (code !== undefined && RETRYABLE_NETWORK_CODES.has(code)) return true
+      if (
+        cursor instanceof TwitterError &&
+        (cursor.type === TwitterErrorType.RATE_LIMIT || cursor.type === TwitterErrorType.NETWORK)
+      ) {
+        return true
+      }
+      return undefined
+    }) === true
+  )
+}
+
+export function isXAuthAbortError(error: unknown): boolean {
+  return (
+    error instanceof ElizaError &&
+    (error.code === "X_AUTH_NOT_INITIALIZED" || error.code === "X_AUTH_SESSION_ROTATED")
+  )
+}
+
+export function sanitizeTopic(topic: string): string {
+  const cleaned = topic
+    .replace(/[\r\n\t]+/gu, " ")
+    .replace(/["`\\]/gu, "")
+    .trim()
+  return cleaned.slice(0, 64)
+}
+
+module node {
+  import { lookup as dnsLookup } from "node:dns/promises"
+  import { request as httpsRequest } from "node:https"
+
+  export async function lookupPublicHostAddresses(
+    hostname: string,
+    customLookup?: (
+      host: string,
+    ) => Promise<ReadonlyArray<{ readonly address: string; readonly family: number }>>,
+  ): Promise<ReadonlyArray<{ readonly address: string; readonly family: number }>> {
+    if (customLookup) return customLookup(hostname)
+    const records = await dnsLookup(hostname, { all: true, verbatim: true })
+    return records.map((entry) => ({ address: entry.address, family: entry.family }))
+  }
+
+  export async function readResponseBytesBounded(
+    response: Response,
+    maxBytes: number,
+  ): Promise<Uint8Array> {
+    const contentLength = response.headers.get("content-length")
+    if (contentLength !== null && /^\d+$/u.test(contentLength.trim())) {
+      if (Number(contentLength.trim()) > maxBytes) {
+        await response.body?.cancel().catch(() => undefined)
+        throw new Error(`Payload exceeds ${maxBytes} bytes`)
+      }
+    }
+    if (!response.body) {
+      const buf = new Uint8Array(await response.arrayBuffer())
+      if (buf.byteLength > maxBytes) {
+        throw new Error(`Payload exceeds ${maxBytes} bytes`)
+      }
+      return buf
+    }
+    const reader = response.body.getReader()
+    const chunks: Uint8Array[] = []
+    let total = 0
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (value) {
+        total += value.byteLength
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => undefined)
+          throw new Error(`Payload exceeds ${maxBytes} bytes`)
+        }
+        chunks.push(value)
+      }
+    }
+    const combined = new Uint8Array(total)
+    let offset = 0
+    for (const chunk of chunks) {
+      combined.set(chunk, offset)
+      offset += chunk.byteLength
+    }
+    return combined
+  }
+
+  export async function fetchBoundedBytes(
+    url: URL,
+    maxBytes: number,
+    timeoutMs: number,
+    fetchImpl?: typeof globalThis.fetch,
+  ): Promise<{ readonly bytes: Uint8Array; readonly contentType: string; readonly status: number }> {
+    const fn = fetchImpl ?? globalThis.fetch
+    const response = await fn(url.toString(), {
+      method: "GET",
+      redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined)
+      throw new Error(`HTTP ${response.status}`)
+    }
+    const contentType = (response.headers.get("content-type") ?? "application/octet-stream")
+      .split(";")[0]!
+      .trim()
+      .toLowerCase()
+    const bytes = await readResponseBytesBounded(response, maxBytes)
+    return { bytes, contentType, status: response.status }
+  }
+
+  export function fetchPinnedHttpsBytes(
+    urlHref: string,
+    hostname: string,
+    pinnedAddress: string,
+    pinnedFamily: number,
+    maxBytes: number,
+    timeoutMs: number,
+  ): Promise<{ readonly bytes: Uint8Array; readonly contentType: string; readonly status: number }> {
+    return new Promise((resolvePromise, reject) => {
+      const target = new URL(urlHref)
+      let settled = false
+      const finish = (
+        error: Error | null,
+        result?: { readonly bytes: Uint8Array; readonly contentType: string; readonly status: number },
+      ) => {
+        if (settled) return
+        settled = true
+        if (error) reject(error)
+        else resolvePromise(result!)
+      }
+      const req = httpsRequest(
+        {
+          protocol: "https:",
+          hostname: target.hostname,
+          port: target.port ? Number(target.port) : 443,
+          path: `${target.pathname}${target.search}`,
+          method: "GET",
+          servername: hostname,
+          rejectUnauthorized: true,
+          timeout: timeoutMs,
+          lookup: (_host, options, callback) => {
+            if (typeof options === "object" && options !== null && "all" in options && options.all) {
+              callback(null, [{ address: pinnedAddress, family: pinnedFamily }])
+              return
+            }
+            callback(null, pinnedAddress, pinnedFamily)
+          },
+        },
+        (res) => {
+          const status = res.statusCode ?? 0
+          if (status >= 300 && status < 400) {
+            res.destroy()
+            finish(new Error("X media redirects are not allowed"))
+            return
+          }
+          if (status < 200 || status >= 300) {
+            res.destroy()
+            finish(new Error(`HTTP ${status}`))
+            return
+          }
+          const rawLength = res.headers["content-length"]
+          const parsedLength = typeof rawLength === "string" && /^\d+$/u.test(rawLength.trim())
+            ? Number(rawLength.trim())
+            : Number.NaN
+          if (Number.isFinite(parsedLength) && parsedLength > maxBytes) {
+            res.destroy()
+            finish(new Error(`Payload exceeds ${maxBytes} bytes`))
+            return
+          }
+          const rawCt = Array.isArray(res.headers["content-type"])
+            ? res.headers["content-type"][0]
+            : res.headers["content-type"]
+          const contentType = (rawCt ?? "application/octet-stream").split(";")[0]!.trim().toLowerCase()
+          const chunks: Buffer[] = []
+          let total = 0
+          res.on("data", (chunk: Buffer) => {
+            total += chunk.byteLength
+            if (total > maxBytes) {
+              res.destroy()
+              finish(new Error(`Payload exceeds ${maxBytes} bytes`))
+              return
+            }
+            chunks.push(chunk)
+          })
+          res.on("end", () => finish(null, { bytes: Buffer.concat(chunks, total), contentType, status }))
+          res.on("error", (err) => finish(err))
+        },
+      )
+      req.on("timeout", () => {
+        req.destroy(new Error("X media fetch timed out"))
+      })
+      req.on("error", (err) => finish(err))
+      req.end()
+    })
+  }
+}
+import {
+  fetchBoundedBytes,
+  fetchPinnedHttpsBytes,
+  lookupPublicHostAddresses,
+  readResponseBytesBounded,
+} from node
+
+export { readResponseBytesBounded }
+
+export async function fetchMediaDataSafe(
+  attachments: readonly { readonly url?: string; readonly contentType?: string; readonly title?: string }[],
+  options: {
+    readonly allowLoopback?: boolean
+    readonly maxBytes?: number
+    readonly timeoutMs?: number
+    readonly fetchImpl?: typeof globalThis.fetch
+    readonly lookupHost?: PublicXEndpointOptions["lookupHost"]
+  } = {},
+): Promise<MediaData[]> {
+  const results: MediaData[] = []
+  const maxBytes = options.maxBytes ?? X_MEDIA_MAX_BYTES
+  const timeoutMs = options.timeoutMs ?? 15_000
+  for (const attachment of attachments) {
+    if (!attachment.url) continue
+    const resolved = await resolvePinnedPublicXEndpoint(attachment.url, {
+      allowLoopback: options.allowLoopback,
+      lookupHost: options.lookupHost,
+    })
+    const fetched =
+      !options.fetchImpl && resolved.pinned
+        ? await fetchPinnedHttpsBytes(
+            resolved.url.toString(),
+            resolved.hostname,
+            resolved.pinned.address,
+            resolved.pinned.family,
+            maxBytes,
+            timeoutMs,
+          )
+        : await fetchBoundedBytes(resolved.url, maxBytes, timeoutMs, options.fetchImpl)
+    const mime = fetched.contentType || attachment.contentType?.toLowerCase() || ""
+    if (!ALLOWED_MEDIA_MIME.has(mime)) {
+      throw new ElizaError(`Unsupported X media type: ${mime || "unknown"}`, {
+        code: "X_MEDIA_TYPE_UNSUPPORTED",
+      })
+    }
+    results.push({
+      data: fetched.bytes,
+      mediaType: mime,
+      ...(attachment.title ? { altText: attachment.title } : {}),
+    })
+  }
+  return results
+}
+
+const appRefusal = /client-forbidden|client-not-enrolled|unsupported-authentication|usage-capped|credits?[- ](?:depleted|exhausted)/i
+const recipientRefusal = /(?:cannot|can't|not (?:allowed|permitted) to) (?:send )?(?:a )?(?:direct )?messages? to (?:this user|users who)/i
+const recipientRefusalCodes = new Set([136, 150, 349])
+
+const RefusalDetails = Schema.Struct({
+  type: Schema.optionalKey(Schema.Unknown),
+  title: Schema.optionalKey(Schema.Unknown),
+  detail: Schema.optionalKey(Schema.Unknown),
+  errors: Schema.optionalKey(Schema.Unknown),
+})
+const RefusalEntry = Schema.Struct({
+  code: Schema.optionalKey(Schema.Unknown),
+  message: Schema.optionalKey(Schema.Unknown),
+  type: Schema.optionalKey(Schema.Unknown),
+  title: Schema.optionalKey(Schema.Unknown),
+  detail: Schema.optionalKey(Schema.Unknown),
+})
+const readRefusalDetails = Schema.decodeUnknownOption(RefusalDetails)
+const readRefusalEntry = Schema.decodeUnknownOption(RefusalEntry)
+
+export function xDmRefusal(
+  issue: unknown,
+): "XDmExplicitPermanentRefusal" | "XDmExplicitTransientRefusal" | "XDmOutcomeUnknown" {
+  if (!(issue instanceof ApiResponseError) || issue.code < 400 || issue.code >= 500) {
+    return "XDmOutcomeUnknown"
+  }
+  if ([401, 402, 408, 429].includes(issue.code)) return "XDmExplicitTransientRefusal"
+  const data = Option.getOrUndefined(readRefusalDetails(issue.data))
+  const rawEntries: readonly unknown[] = Array.isArray(data?.errors) ? data.errors : []
+  const entries = rawEntries
+    .map((entry) => Option.getOrUndefined(readRefusalEntry(entry)))
+    .filter((entry) => entry !== undefined)
+  const texts = [
+    data?.type,
+    data?.title,
+    data?.detail,
+    ...entries.flatMap((entry) =>
+      entry.code === undefined ? [entry.type, entry.title, entry.detail] : [entry.message],
+    ),
+  ].filter((text) => typeof text === "string")
+  if (texts.some((text) => appRefusal.test(text))) return "XDmExplicitTransientRefusal"
+  if (issue.code !== 403) return "XDmExplicitPermanentRefusal"
+  return entries.some((entry) => typeof entry.code === "number" && recipientRefusalCodes.has(entry.code)) ||
+    texts.some((text) => recipientRefusal.test(text))
+    ? "XDmExplicitPermanentRefusal"
+    : "XDmExplicitTransientRefusal"
+}

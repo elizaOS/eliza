@@ -7,6 +7,9 @@ import type { AgentPlugin } from "../src/host/module.vibe"
 import type { ViewBinding, ViewHost, ViewInteractFrame } from "../src/views/host.vibe"
 import { viewHostServiceType, viewsModuleName } from "../src/views/module.vibe"
 import { turnNotes } from "../src/conversation/planning.vibe"
+import { configurePlannerProfile } from "../src/conversation/planner-profile.vibe"
+import { deviceActionsModuleName } from "../src/device-actions/proposal/module.vibe"
+import { deviceKeyHex } from "./support/device.ts"
 import { text, toolCalls } from "./support/cloud-fake.ts"
 import { ask, cloudFake, deviceKey, events, host, startInProcess, type InProcess } from "./support/kernel.vibe"
 
@@ -20,13 +23,15 @@ const loaded = {
   },
 }
 
+function isViewHostService(value: unknown): value is { readonly views: ViewHost.Shape; stop(): Promise<void> } {
+  return typeof value === "object" && value !== null && "views" in value && "stop" in value && typeof value.stop === "function"
+}
+
 effect function viewHost(agent: InProcess) {
   try host("view host start", () => agent.agent.runtime.getServiceLoadPromise(viewHostServiceType))
-  const found = agent.agent.runtime.getService(viewHostServiceType)
-  return try Effect.try(() => {
-    assert.isDefined(found)
-    return found as unknown as { readonly views: ViewHost.Shape; stop(): Promise<void> }
-  })
+  const found: unknown = agent.agent.runtime.getService(viewHostServiceType)
+  if (!isViewHostService(found)) return try Effect.die("View host service was not registered")
+  return found
 }
 
 const prepare = (agent: InProcess, viewId: string, requestId: string, clientId: string, extra: Record<string, unknown> = {}) => ask(agent, {
@@ -121,7 +126,7 @@ it.live('A completed chat reply gives its renderer the exact prepared switch it 
   const { id } = (opened.body as { conversation: { id: string } }).conversation
   const headers = { "x-elizaos-client-id": "c2" }
   const body = { text: "Show my notes.", metadata: { viewDelivery: "completed-action", viewClientId: "c2" } }
-  const show = { name: "VIEWS", arguments: { action: "show", view: "Jottings" } }
+  const show = { name: "VIEWS", arguments: { view: "Jottings" } }
   try Effect.sync(() => cloud.script(toolCalls("", show, show), toolCalls("", show), text("Notes are ready.")))
   const reply = try ask(agent, { method: "POST", path: `/api/conversations/${id}/messages`, headers, body })
   const completed = (reply.body as { actionResults: readonly { action: string; data: { values?: { navigationBinding?: ViewBinding } } }[] }).actionResults
@@ -152,7 +157,7 @@ it.live('A view the turn\'s screen says it cannot show is refused before anythin
   const clientId = "screen-views"
   const turn = effect (uiViews: readonly unknown[] | undefined) => {
     const from = cloud.calls.length
-    try Effect.sync(() => cloud.script(toolCalls("", { name: "VIEWS", arguments: { action: "show", view: "Jottings" } }), text("Done.")))
+    try Effect.sync(() => cloud.script(toolCalls("", { name: "VIEWS", arguments: { view: "Jottings" } }), text("Done.")))
     const voiceUi = { viewDelivery: "completed-action", uiClientId: clientId, ...(uiViews === undefined ? {} : { uiViews }) }
     const reply = try ask(agent, { method: "POST", path: `/api/conversations/${id}/messages`, headers: { "x-elizaos-client-id": clientId },
       body: { text: "Show my notes.", metadata: { viewDelivery: "completed-action", viewClientId: clientId, voiceUi } } })
@@ -175,6 +180,266 @@ it.live('A view the turn\'s screen says it cannot show is refused before anythin
     assert.strictEqual(malformed.status, 400)
     assert.isUndefined(malformed.binding)
   })
+}, 120_000)
+
+it.live('A named Messages open needs one bodyless proposal from the current request (spec/agent/deviceActions/telephony.md, "A keypad, a Messages draft or a who-texted-me read runs without its card only as the owner asked")', effect () => {
+  const cloud = try cloudFake(deviceKey)
+  const agent = try startInProcess({
+    launch: {
+      callerRole: "owner", hostContextRevision: 1, backend: { kind: "cloud", origin: cloud.origin },
+      load: [deviceActionsModuleName, viewsModuleName], allowed: ["REPLY", "IGNORE", "NONE", "VIEWS", "PROPOSE_DEVICE_ACTION"],
+      views: [...loaded.launch.views, { id: "messages", label: "Messages", path: "/messages" },
+        { id: "contacts", label: "Contacts", path: "/contacts" }],
+    },
+    frame: { credential: { version: 1, value: deviceKey } },
+  })
+  const runtime = agent.agent.runtime
+  try Effect.sync(() => configurePlannerProfile(runtime, { coreTools: ["VIEWS", "PROPOSE_DEVICE_ACTION"], directDeviceOps: ["sms_compose"] }))
+  const capabilities = ["sms.compose.v1", "sms.compose.v2", "contacts.show.v1"]
+  const device = { "x-eliza-device-id": runtime.agentId, "x-eliza-device-key": deviceKeyHex, "x-eliza-device-capabilities": capabilities.join(",") }
+  const registration = try ask(agent, { method: "POST", path: "/api/client-devices/register", headers: device, body: { capabilities, workflowProtocol: 1 } })
+  try Effect.try(() => assert.strictEqual(registration.status, 200))
+  const client = "messages-screen"
+  const submit = effect (words: string, replies: Parameters<typeof cloud.replaceScript>, sensitive = false, view = "home", pendingReview = false) => {
+    const opened = try ask(agent, { method: "POST", path: "/api/conversations", body: {} })
+    const { id } = (opened.body as { conversation: { id: string } }).conversation
+    const metadata = {
+      viewDelivery: "completed-action", viewClientId: client,
+      voiceUi: { viewDelivery: "completed-action", uiClientId: client, uiViews: ["home", "messages", "contacts"], agentActionMode: "direct-files-v1" },
+      observation: { view, revision: 1, sensitive },
+      ...(pendingReview ? { pendingReviews: [{ id: "held", status: "awaiting_decision" }] } : {}),
+      ...(view === "contacts" ? { screen: { view, revision: 1, controls: [{ role: "button", label: "Robin Green" }], text: "", truncated: false } } : {}),
+    }
+    const before = cloud.calls.length
+    try Effect.sync(() => cloud.replaceScript(...replies))
+    const response = try ask(agent, { method: "POST", path: `/api/conversations/${id}/messages`,
+      headers: { ...device, "x-elizaos-client-id": client }, body: { text: words, metadata } })
+    const body = response.body as { text: string; userMessageId: string; actionResults: readonly { action: string }[] }
+    const calls = cloud.calls.slice(before).filter(call => call.path.endsWith("/chat/completions"))
+    try Effect.try(() => assert.strictEqual(response.status, 200))
+    return { body, calls }
+  }
+  const replies = try Effect.try(() => ({
+    inbox: toolCalls("", { name: "VIEWS", arguments: { view: "messages", cue: "" } }),
+    contacts: toolCalls("", { name: "run_action", arguments: { action: "VIEWS", args: { view: "contacts" }, cue: "" } }),
+    filter: toolCalls("", { name: "run_action", arguments: { action: "contact_show", args: { query: "Green" }, cue: "" } }),
+    review: text("[answer] Review this request on your phone before it can run."),
+    opening: text("[answer] Opening Messages."),
+    clarify: text("[answer] In which app?"),
+    workspace: text("[answer] Which workspace?"),
+    hidden: text("[answer] I can't see this screen."),
+  }))
+  const propose = (operation: unknown) => toolCalls("", { name: "PROPOSE_DEVICE_ACTION", arguments: { operation, cue: "" } })
+  const open = (query: string) => ({ type: "sms_compose", target: { kind: "contact", query }, draft: true })
+  const positive = try submit("Open my messages with Avery Lee", [replies.inbox, propose(open("Avery Lee")), replies.opening])
+  const correction = try submit("Please open my texts with Jordan", [
+    propose({ ...open("Jordan"), body: "unrequested" }), propose(open("Jordan")), replies.opening,
+  ])
+  const whole = try submit("Open my messages with Sam Rivera", [
+    propose(open("Sam")), propose(open("Sam Rivera")), replies.opening,
+  ])
+  const filter = try submit("Find Green in my contacts", [replies.contacts, replies.filter, replies.review], false, "contacts")
+  const plain = try submit("Open Messages", [replies.inbox])
+  const read = try submit("What did Avery say?", [replies.clarify])
+  const other = try submit("Open my messages with Avery on Slack", [replies.workspace])
+  const sensitive = try submit("Open my messages with Avery", [replies.hidden], true)
+  const held = try submit("Open my messages with Avery", [replies.clarify], false, "home", true)
+  const pending = try ask(agent, { method: "GET", path: "/api/client-devices/proposals", headers: device })
+  const rows = (pending.body as { proposals: { payload: { operation: unknown; requestMessageId?: string } }[] }).proposals
+  try Effect.try(() => {
+    assert.include(JSON.stringify(positive.calls[1]?.body), "MESSAGES_THREAD_REQUIRED")
+    assert.deepStrictEqual(positive.body.actionResults.map(result => result.action), ["PROPOSE_DEVICE_ACTION"])
+    assert.include(JSON.stringify(filter.calls[1]?.body), "CONTACT_FILTER_REQUIRED")
+    assert.deepStrictEqual(filter.body.actionResults.map(result => result.action), ["PROPOSE_DEVICE_ACTION"])
+    const reviews = rows.filter(row => row.payload.requestMessageId === undefined)
+    assert.deepStrictEqual(reviews.map(row => row.payload.operation), [{ type: "contact_show", query: "Green" }])
+    assert.lengthOf(rows, 4)
+    for (const [result, who] of [[positive, "Avery Lee"], [correction, "Jordan"], [whole, "Sam Rivera"]] as const) {
+      assert.deepStrictEqual(rows.find(row => row.payload.requestMessageId === result.body.userMessageId)?.payload.operation, open(who))
+    }
+    assert.deepStrictEqual(plain.body.actionResults.map(result => result.action), ["VIEWS"])
+    for (const turn of [read, other, sensitive, held]) {
+      assert.lengthOf(turn.calls, 1)
+      assert.deepStrictEqual(turn.body.actionResults, [])
+    }
+  })
+}, 120_000)
+
+it.live('Alpha update guidance distinguishes a fresh app check from help, system updates and history (spec/agent/deviceActions/operations.md, "A system control changes one volume, the appearance or the text size as the owner asked, and reports only what the phone read back")', effect () => {
+  const cloud = try cloudFake(deviceKey)
+  const start = effect (path: string) => {
+    const agent = try startInProcess({
+      launch: {
+        callerRole: "owner", hostContextRevision: 1, backend: { kind: "cloud", origin: cloud.origin },
+        load: [deviceActionsModuleName, viewsModuleName], allowed: ["REPLY", "IGNORE", "NONE", "VIEWS", "PROPOSE_DEVICE_ACTION"],
+        views: [...loaded.launch.views, { id: "updates", label: "Alpha updates", path }],
+      },
+      frame: { credential: { version: 1, value: deviceKey } },
+    })
+    const runtime = agent.agent.runtime
+    try Effect.sync(() => configurePlannerProfile(runtime, { coreTools: ["VIEWS", "PROPOSE_DEVICE_ACTION"] }))
+    const capabilities = ["system.controls.v1", "screen.control.v1"]
+    const device = { "x-eliza-device-id": runtime.agentId, "x-eliza-device-key": deviceKeyHex, "x-eliza-device-capabilities": capabilities.join(",") }
+    const registration = try ask(agent, { method: "POST", path: "/api/client-devices/register", headers: device, body: { capabilities, workflowProtocol: 1 } })
+    const opened = try ask(agent, { method: "POST", path: "/api/conversations", body: {} })
+    const { id } = (opened.body as { conversation: { id: string } }).conversation
+    try Effect.try(() => assert.strictEqual(registration.status, 200))
+    return { agent, device, id }
+  }
+  const primary = try start("/settings/updates")
+  const other = try start("/updates")
+  const observe = effect (words: string, app: unknown, options: { other?: boolean; sensitive?: boolean; omitted?: boolean } = {}) => {
+    const { agent, device, id } = options.other ? other : primary
+    const clientId = "update-screen"
+    const metadata = {
+      viewDelivery: "completed-action", viewClientId: clientId,
+      voiceUi: { viewDelivery: "completed-action", uiClientId: clientId, uiViews: options.omitted ? ["home"] : ["home", "updates"] },
+      observation: { view: "home", revision: 1, sensitive: options.sensitive === true },
+      phoneStatus: { app },
+    }
+    const before = cloud.calls.length
+    try Effect.sync(() => cloud.replaceScript(text("Understood.")))
+    const reply = try ask(agent, { method: "POST", path: `/api/conversations/${id}/messages`,
+      headers: { ...device, "x-elizaos-client-id": clientId }, body: { text: words, metadata } })
+    const model = cloud.calls.slice(before).find(({ path }) => path.endsWith("/chat/completions"))?.body as
+      { messages: { role: string; content?: unknown }[] } | undefined
+    try Effect.try(() => assert.strictEqual(reply.status, 200))
+    return JSON.stringify(model?.messages.findLast(({ role }) => role === "user")?.content ?? "")
+  }
+  const offered = { build: 701, update: { finding: "installable", build: 723 } }
+  const none = { build: 701, version: "1.701", update: { finding: "nothing-newer" } }
+  const check = try observe("Is my app current?", none)
+  const install = try observe("How can I install it?", offered)
+  const notes = try observe("What changed in this release?", offered)
+  const system = try observe("Check for Android updates", none)
+  const history = try observe("Did it update automatically yesterday?", none)
+  const build = try observe("When did this version arrive?", { build: 701 })
+  const missing = try observe("Check for updates", offered, { omitted: true })
+  const unavailable = try observe("Check for updates", offered, { sensitive: true })
+  const invalid = try observe("Check for updates", { build: "701" })
+  const unrelated = try observe("Check for updates", offered, { other: true })
+  try Effect.try(() => {
+    assert.include(check, "call VIEWS with view=updates now")
+    assert.include(install, "last check offered build 723")
+    assert.include(install, "Settings → General → Install update")
+    assert.include(notes, "without navigation or a device action")
+    assert.include(notes, "release notes are unavailable")
+    assert.include(system, "Android Settings without checking Alpha")
+    assert.include(history, "1.701")
+    for (const prompt of [history, build]) {
+      assert.include(prompt, "build 701")
+      assert.include(prompt, "time and method are unknown")
+    }
+    assert.include(missing, "A fresh Alpha update check is unavailable here")
+    for (const prompt of [missing, unavailable, invalid, unrelated]) assert.notInclude(prompt, "call VIEWS with view=updates now")
+    assert.include(unrelated, "can be installed now")
+  })
+  const submit = effect (words: string, replies: () => Parameters<typeof cloud.replaceScript>, headless = false) => {
+    const { agent, device, id } = primary
+    const clientId = headless ? "alpha-headless-c22f2d66-f69c-46af-91d8-00ff67b7bea4" : "update-screen"
+    const view = headless ? "settings" : "home"
+    const metadata = {
+      viewDelivery: "completed-action", viewClientId: clientId,
+      voiceUi: { viewDelivery: "completed-action", uiClientId: clientId, uiViews: ["home", "settings", "updates"] },
+      observation: { view, revision: 2, sensitive: false },
+      phoneStatus: { app: headless ? { build: 701 } : none },
+      ...(headless ? { screen: { view, revision: 2, layer: "settings-os-updates", text: "System updates", truncated: false,
+        controls: [{ label: "Refresh update status", role: "button" }] } } : {}),
+    }
+    const before = cloud.calls.length
+    try Effect.sync(() => cloud.replaceScript(...replies()))
+    const response = try ask(agent, { method: "POST", path: `/api/conversations/${id}/messages`,
+      headers: { ...device, "x-elizaos-client-id": clientId }, body: { text: words, metadata } })
+    const body = response.body as { text: string; actionResults: readonly { action: string; data: { values?: { navigationBinding?: ViewBinding } } }[] }
+    const binding = body.actionResults.find(entry => entry.action === "VIEWS")?.data?.values?.navigationBinding
+    const calls = cloud.calls.slice(before).filter(call => call.path.endsWith("/chat/completions"))
+    try Effect.try(() => assert.strictEqual(response.status, 200))
+    return { body, binding, calls, clientId }
+  }
+  const open = { name: "VIEWS", arguments: { view: "updates", cue: "" } }
+  for (const words of ["Check for updates", "Please install the latest Alpha update", "Is my app current?"]) {
+    const first = words.startsWith("Please") ? "[answer] You are up to date." : "You are up to date."
+    const fresh = try submit(words, () => [text(first), toolCalls("", open)])
+    const claimed = try claim(primary.agent, fresh.binding)
+    const accepted = try result(primary.agent, fresh.binding, claimIdOf(claimed.body), true)
+    try Effect.try(() => {
+      assert.deepStrictEqual([fresh.calls.length, fresh.binding?.viewId, fresh.binding?.clientId, claimed.status, accepted.status],
+        [2, "updates", fresh.clientId, 200, 200])
+      assert.notInclude(fresh.body.text, "You are up to date.")
+      const prompt = fresh.calls[1]?.body as { messages: { role: string; content?: unknown }[] }
+      const correction = prompt.messages.findLast(({ role }) => role === "user")?.content
+      assert.include(JSON.stringify(correction ?? "").slice(-800), "The last offer cannot answer it")
+    })
+  }
+  const press = { name: "PROPOSE_DEVICE_ACTION", arguments: { operation: { type: "screen_press", label: "Refresh update status" }, cue: "" } }
+  const wrong = try submit("Check for Android system updates", () => [toolCalls("", open), text("Use Android Settings to check the OS.")])
+  const help = try submit("How do I install it?", () => [toolCalls("", open, press), text("Choose Download & install when offered.")], true)
+  const installHelp = try submit("How do I install the latest Alpha update?", () => [toolCalls("", open, press), text("Use Download & install.")], true)
+  const release = try submit("What's new in the update?", () => [toolCalls("", open), text("Release notes aren’t shown.")])
+  const unrelatedCheck = try submit("Check for updates to my flight", () => [text("Which flight?")])
+  try Effect.try(() => {
+    for (const blocked of [wrong, help, installHelp, release]) {
+      assert.isUndefined(blocked.binding)
+      assert.deepStrictEqual(blocked.body.actionResults, [])
+      assert.include(JSON.stringify(blocked.calls[1]?.body), "UPDATE_INFORMATION_ONLY")
+    }
+    assert.include(JSON.stringify(help.calls[0]?.body), "Settings → System updates → Download & install")
+    for (const instructions of [help, installHelp]) assert.include(JSON.stringify(instructions.calls[1]?.body), "UPDATE_NOT_A_CONTROL")
+    assert.lengthOf(unrelatedCheck.calls, 1)
+  })
+}, 120_000)
+
+it.live('A one-hop updates handoff reports only the last check from its own phone turn (spec/agent/views.md, "The agent prepares a navigation only for the renderer bound to its turn and one view its name resolves to")', effect () => {
+  const cloud = try cloudFake(deviceKey)
+  const agent = try startInProcess({
+    launch: {
+      callerRole: "owner", hostContextRevision: 1, backend: { kind: "cloud", origin: cloud.origin },
+      load: [viewsModuleName], allowed: ["REPLY", "IGNORE", "NONE", "VIEWS"],
+      views: [...loaded.launch.views, { id: "updates", label: "Updates", path: "/updates" }],
+    },
+    frame: { credential: { version: 1, value: deviceKey } },
+  })
+  const runtime = agent.agent.runtime
+  try Effect.sync(() => configurePlannerProfile(runtime, { coreTools: ["VIEWS"] }))
+  const capabilities = ["system.controls.v1"]
+  const device = { "x-eliza-device-id": runtime.agentId, "x-eliza-device-key": deviceKeyHex, "x-eliza-device-capabilities": capabilities.join(",") }
+  const registration = try ask(agent, { method: "POST", path: "/api/client-devices/register", headers: device, body: { capabilities, workflowProtocol: 1 } })
+  try Effect.try(() => assert.strictEqual(registration.status, 200))
+  const opened = try ask(agent, { method: "POST", path: "/api/conversations", body: {} })
+  const { id } = (opened.body as { conversation: { id: string } }).conversation
+  const clear = { view: "home", revision: 1, sensitive: false }
+  const available = { finding: "installable", build: 723, version: "PRIVATE_VERSION" }
+  const check = effect (update: unknown, expected: string, observation: unknown = clear, enrolled = true, view = "updates") => {
+    const clientId = "phone-updates"
+    const metadata = { viewDelivery: "completed-action", viewClientId: clientId, observation,
+      phoneStatus: { app: { build: 701, version: "PRIVATE_APP", update } } }
+    const headers = { ...(enrolled ? device : {}), "x-elizaos-client-id": clientId }
+    const before = cloud.calls.length
+    try Effect.sync(() => cloud.replaceScript(toolCalls("", { name: "VIEWS", arguments: { view, cue: "" } })))
+    const reply = try ask(agent, { method: "POST", path: `/api/conversations/${id}/messages`, headers, body: { text: "Check for updates", metadata } })
+    const body = reply.body as { text: string; actionResults: readonly { action: string; data: { values?: { navigationBinding?: ViewBinding } } }[] }
+    const binding = body.actionResults.find((entry) => entry.action === "VIEWS")?.data.values?.navigationBinding
+    const claimed = try claim(agent, binding)
+    const received = try result(agent, binding, claimIdOf(claimed.body), true)
+    try Effect.try(() => {
+      assert.deepStrictEqual([reply.status, body.text, binding?.clientId, binding?.viewId, claimed.status, received.body],
+        [200, expected, clientId, view, 200, { ok: true, accepted: true }])
+      assert.lengthOf(cloud.calls.slice(before).filter(({ path }) => path.endsWith("/chat/completions")), 1)
+    })
+  }
+  const opening = "Opening Updates."
+  try check(available, "Build 723 was available at the last check. Opening Updates.")
+  try check(undefined, opening)
+  try check({ ...available, build: 700 }, opening)
+  try check({ ...available, build: "723" }, opening)
+  try check(available, opening, { ...clear, sensitive: true })
+  try check(available, opening, null)
+  try check(available, opening, clear, false)
+  try check(available, "Opening Notes.", clear, true, "notes")
+  try check({ finding: "nothing-newer" }, "The last check found no newer build. Opening Updates.")
+  try check({ ...available, finding: "other-key" }, "The last check found build 723 with a different signing key. Opening Updates.")
+  try check({ finding: "check-failed" }, "The last update check failed. Opening Updates.")
+  try check({ finding: "installing" }, opening)
 }, 120_000)
 
 it.live('A completed turn prepares the saved editor for the note the model named, only after its current Notes lookup or its own creation (spec/agent/views.md, "A specific saved Notes editor is prepared only after a matching current lookup on a supported renderer")', effect () => {
@@ -246,8 +511,8 @@ it.live('A completed turn prepares the saved editor for the note the model named
   const get = (content: string) => ({ name: "NOTES_GET", arguments: { content } })
   const list = (content: string) => ({ name: "NOTES_LIST", arguments: { content } })
   const create = (content: string) => ({ name: "NOTES_CREATE", arguments: { content } })
-  const editor = (note: string) => ({ name: "VIEWS", arguments: { action: "show", view: "notes-editor", note } })
-  const view = (named: string) => ({ name: "VIEWS", arguments: { action: "show", view: named } })
+  const editor = (note: string) => ({ name: "VIEWS", arguments: { view: "notes-editor", note } })
+  const view = (named: string) => ({ name: "VIEWS", arguments: { view: named } })
   const send = (request: string, data: object) => ask(agent, { method: "POST", path: "/api/conversations/" + id + "/messages",
     headers, body: { text: request, metadata: data } })
   const handoff = (response: { body: unknown }) => {
@@ -459,7 +724,7 @@ effect function show(agent: InProcess, message: Memory, view: string) {
   })
 }
 
-it.effect(`The VIEWS show action prepares a navigation for the turn's renderer by alias, and the renderer confirms it (spec/agent/views.md, "The agent prepares a navigation only for the renderer bound to its turn and one view its name resolves to"; spec/agent/views.md, "The model is told every declared view by its names, and on a bound turn the view the owner's screen showed"; spec/agent/views.md, "A result is accepted once, with its claim id, and a navigation result says whether it switched")`, effect () => {
+it.effect(`The VIEWS show action prepares a navigation for the turn's renderer by alias, and the renderer confirms it (spec/agent/views.md, "The agent prepares a navigation only for the renderer bound to its turn and one view its name resolves to"; spec/agent/views.md, "VIEWS shows one of the owner's views by its name and files nothing"; spec/agent/views.md, "The model is told every declared view by its names, and on a bound turn the view the owner's screen showed"; spec/agent/views.md, "A result is accepted once, with its claim id, and a navigation result says whether it switched")`, effect () => {
   const agent = try startInProcess(loaded)
   try viewHost(agent)
   const renderer = turn({ viewClientId: "c2", viewDelivery: "completed-action" })
@@ -480,6 +745,7 @@ it.effect(`The VIEWS show action prepares a navigation for the turn's renderer b
     assert.isTrue(shown.success)
     assert.include(action?.description ?? "", "The owner's views are Notes (jottings), Chat.")
     assert.include(action?.description ?? "", "Going to a view by its name, such as go home, go to Calendar or back to Notes, is showing that view with VIEWS")
+    assert.include(action?.description ?? "", "Tapping, pressing or clicking a control the screen description lists is PROPOSE_DEVICE_ACTION screen_press, not VIEWS.")
     assert.include(onChat ?? "", "The owner's screen showed Chat as they sent this message")
     assert.notInclude(onChat ?? "", "Notes")
     assert.isUndefined(unbound)

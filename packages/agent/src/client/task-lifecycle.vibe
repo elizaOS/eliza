@@ -79,15 +79,21 @@ function project(session: Session, state: TaskClient): TaskLifecycleState {
   }
 }
 
+export type TaskSession = Session
+
 effect function show(session: Session, state: TaskClient): void!! {
   session.shown = project(session, state)
   try sync(() => session.changed(session.shown))
 }
 
-effect function advance(session: Session, event: Event): TaskClient!Rejected {
+export effect function advanceTask(session: Session, event: Event): TaskClient!Rejected {
   const next = try session.machine.send(event)
   try show(session, next)
   return next
+}
+
+export effect function taskState(session: Session): TaskClient!! {
+  return try session.machine.get()
 }
 
 effect function ask(session: Session, path: string, body?: object): TaskViewResult!! {
@@ -105,11 +111,11 @@ effect function creationSettled(session: Session): void!! {
 
 effect function start(session: Session, goalRef: string): boolean!Rejected {
   if (session.queued !== undefined || !goalRefPattern.test(goalRef)) return false
-  const ticket = (try advance(session, { type: "beginStart" })).generation
+  const ticket = (try advanceTask(session, { type: "beginStart" })).generation
   const found = try ask(session, currentPath)
   const wanted = found.tag !== "TaskViewInvalid" && session.queued === undefined && (try session.machine.get()).generation === ticket
   const reply = wanted ? try ask(session, "/api/tasks", { goalRef }) : invalid
-  const settled = try advance(session, { type: "finishStart", ticket, found, reply })
+  const settled = try advanceTask(session, { type: "finishStart", ticket, found, reply })
   return settled.generation === ticket && !settled.problem
 }
 
@@ -119,14 +125,14 @@ effect function refresh(session: Session): void!Rejected {
   session.reads += 1
   const read = session.reads
   const reply = try ask(session, currentPath)
-  if (read === session.reads && (try session.machine.get()).generation === before.generation) try advance(session, { type: "refresh", reply })
+  if (read === session.reads && (try session.machine.get()).generation === before.generation) try advanceTask(session, { type: "refresh", reply })
 }
 
 effect function pause(session: Session, closing: boolean): { readonly confirmed: boolean; readonly followUp: number }!Rejected {
   session.queued = undefined
-  const begun = try advance(session, { type: "beginPause", closing })
+  const begun = try advanceTask(session, { type: "beginPause", closing })
   const reply = try askPause(session, closing)
-  const confirmed = map(advance(session, { type: "finishPause", ticket: begun.generation, reply }), (after) => !after.problem) catch () => false
+  const confirmed = map(advanceTask(session, { type: "finishPause", ticket: begun.generation, reply }), (after) => !after.problem) catch () => false
   return { confirmed, followUp: begun.followUp }
 }
 
@@ -134,7 +140,7 @@ effect function followUp(session: Session, ticket: number, closing: boolean): vo
   try creationSettled(session)
   const state = try session.machine.get()
   if (session.queued !== undefined || state.followUp !== ticket || !canFinishFollowUp(state)) return
-  try advance(session, { type: "finishFollowUp", reply: try askPause(session, closing) })
+  try advanceTask(session, { type: "finishFollowUp", reply: try askPause(session, closing) })
 }
 
 effect function control(session: Session, cancelling: boolean): boolean!Rejected {
@@ -148,13 +154,13 @@ effect function control(session: Session, cancelling: boolean): boolean!Rejected
     if (session.queued !== mine) return false
     session.queued = undefined
   }
-  const ticket = (try advance(session, { type: "beginControl", cancelling })).generation
+  const ticket = (try advanceTask(session, { type: "beginControl", cancelling })).generation
   const latest = cancelling ? try askPause(session, false) : try ask(session, currentPath)
   if ((try session.machine.get()).generation !== ticket) return false
   const reply = latest.tag === "TaskViewShown"
     ? try ask(session, `/api/tasks/${latest.id}/${cancelling ? "cancel" : "resume"}`, { expectedRevision: latest.revision })
     : invalid
-  return !(try advance(session, { type: "finishControl", ticket, latest, reply })).problem
+  return !(try advanceTask(session, { type: "finishControl", ticket, latest, reply })).problem
 }
 
 effect function hold() {
@@ -163,7 +169,7 @@ effect function hold() {
   }
 }
 
-function open({ request, changed, messages }: Pick<Session, "request" | "changed" | "messages">): Session {
+export function openTaskSession({ request, changed, messages }: Pick<Session, "request" | "changed" | "messages">): Session {
   return { request, changed, messages, machine: Effect.runSync(hold()), stop: new AbortController(), shown: idle, queued: undefined, reads: 0 }
 }
 
@@ -177,7 +183,7 @@ export class TaskLifecycle {
   #session: Session
 
   constructor(request: TaskLifecycleRequest, changed: (state: TaskLifecycleState) => void, messages: TaskLifecycleMessages) {
-    this.#session = open({ request, changed, messages: { ...messages } })
+    this.#session = openTaskSession({ request, changed, messages: { ...messages } })
   }
 
   snapshot(): TaskLifecycleState {
@@ -194,7 +200,7 @@ export class TaskLifecycle {
 
   reset(): void {
     this.#session.stop.abort()
-    this.#session = open(this.#session)
+    this.#session = openTaskSession(this.#session)
     this.#session.changed(idle)
   }
 

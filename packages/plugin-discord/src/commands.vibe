@@ -1,0 +1,698 @@
+// spec/discord/guildManagement.md, "Owner pairing is rate limited and fails closed without a backend verifier"; spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"; spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
+import {
+  ChannelType,
+  createUniqueUuid,
+  ModelType,
+  Service,
+  truncateWellFormed,
+  type Content,
+  type IAgentRuntime,
+  type Memory,
+} from "@elizaos/core"
+import {
+  enabled as pairEnabled,
+  initial as initialPair,
+  step as pairStep,
+  type Event as PairEvent,
+  type PairingGateState,
+} from "../gen/discord__guildManagement.effect.vibe"
+import {
+  boundedJsonProbe,
+  defaultDiscordStateDir,
+  readJsonFileSyncSafe,
+  safeResolveChildPath,
+} from "./native.vibe"
+import {
+  asRecord,
+  DISCORD_OWNER_PAIRING_SERVICE_TYPE,
+  DISCORD_SERVICE_NAME,
+  isValidSnowflake,
+  lookupRuntimeServices,
+  type DiscordSettings,
+} from "./types.vibe"
+
+interface SlashCommandDiscordServiceLike {
+  getAccountSettings(accountId?: string | null): DiscordSettings
+  updateAccountSetting?(accountId: string, key: "shouldRespondOnlyToMentions" | "shouldIgnoreBotMessages", value: boolean): DiscordSettings | null
+  searchConnectorMessages(params: {
+    readonly channelId: string
+    readonly query: string
+    readonly limit?: number
+    readonly accountId?: string
+  }): Promise<readonly { readonly id: string; readonly authorName: string; readonly content: string }[]>
+  readonly voice: {
+    joinChannel(params: { readonly accountId: string; readonly guildId: string; readonly channelId: string }): Promise<{ readonly ok: boolean; readonly targetId: string; readonly error?: string }>
+    leaveChannel(accountId: string, guildId: string, channelId: string): Promise<boolean>
+    startTranscription(accountId: string, guildId: string, channelId: string): boolean
+    stopTranscription(accountId: string, guildId: string, channelId: string): readonly { readonly speakerName: string; readonly text: string }[]
+  }
+}
+
+function isSlashCommandDiscordServiceLike(value: unknown): value is SlashCommandDiscordServiceLike {
+  const rec = asRecord(value)
+  return rec !== undefined
+    && typeof rec.searchConnectorMessages === "function"
+    && typeof rec.getAccountSettings === "function"
+    && typeof rec.voice === "object"
+    && rec.voice !== null
+}
+
+function getSlashDiscordService(runtime: IAgentRuntime): SlashCommandDiscordServiceLike | null {
+  const svc: unknown = lookupRuntimeServices(runtime, DISCORD_SERVICE_NAME)[0]
+  return isSlashCommandDiscordServiceLike(svc) ? svc : null
+}
+
+export type SlashCommandRole = "OWNER" | "ADMIN" | "USER" | "GUEST"
+
+const ROLE_RANK: Readonly<Record<SlashCommandRole, number>> = {
+  GUEST: 0,
+  USER: 1,
+  ADMIN: 2,
+  OWNER: 3,
+}
+
+export interface SlashCommandOption {
+  readonly name: string
+  readonly description: string
+  readonly type: "string" | "integer" | "boolean" | "user" | "channel"
+  readonly required?: boolean
+  readonly choices?: ReadonlyArray<{ readonly name: string; readonly value: string }>
+}
+
+export interface SlashCommandContext {
+  readonly runtime: IAgentRuntime
+  readonly accountId: string
+  readonly userId: string
+  readonly username: string
+  readonly channelId: string
+  readonly guildId?: string
+  readonly role: SlashCommandRole
+  readonly options: Readonly<Record<string, string | number | boolean | undefined>>
+  readonly reply: (text: string, ephemeral?: boolean) => Promise<void>
+}
+
+export interface SlashCommand {
+  readonly name: string
+  readonly description: string
+  readonly minRole?: SlashCommandRole
+  readonly guildOnly?: boolean
+  readonly options?: readonly SlashCommandOption[]
+  readonly execute: (ctx: SlashCommandContext) => Promise<string>
+  readonly autocomplete?: (query: string) => readonly { readonly name: string; readonly value: string }[]
+}
+
+const OPTION_TYPE_TO_DISCORD: Readonly<Record<SlashCommandOption["type"], number>> = {
+  string: 3,
+  integer: 4,
+  boolean: 5,
+  user: 6,
+  channel: 7,
+}
+
+export function transformCommandToDiscordApi(command: SlashCommand): Record<string, unknown> {
+  return {
+    name: command.name.toLowerCase(),
+    description: truncateWellFormed(command.description, 100),
+    dm_permission: command.guildOnly !== true,
+    options: (command.options ?? []).map((opt) => ({
+      name: opt.name.toLowerCase(),
+      description: truncateWellFormed(opt.description, 100),
+      type: OPTION_TYPE_TO_DISCORD[opt.type],
+      required: opt.required === true,
+      ...(opt.choices ? { choices: opt.choices.slice(0, 25) } : {}),
+    })),
+  }
+}
+
+export function isGuildOnlyCommand(command: SlashCommand): boolean {
+  return command.guildOnly === true
+}
+
+export function slashRoleAllowed(callerRole: SlashCommandRole, minRole: SlashCommandRole = "USER"): boolean {
+  return ROLE_RANK[callerRole] >= ROLE_RANK[minRole]
+}
+
+export interface CredentialField {
+  readonly key: string
+  readonly label: string
+  readonly secret: boolean
+}
+
+export interface CredentialPreset {
+  readonly name: string
+  readonly displayName: string
+  readonly fields: readonly CredentialField[]
+  readonly helpUrl: string
+  readonly helpText: string
+  readonly validate: (credentials: Readonly<Record<string, string>>) => Promise<{
+    readonly valid: boolean
+    readonly identity?: string
+    readonly error?: string
+  }>
+}
+
+export const SETUP_CREDENTIAL_FETCH_TIMEOUT_MS = 15_000
+const CREDENTIAL_PROBE_MAX_BODY_BYTES = 64 * 1024
+const CREDENTIAL_VALUE_MAX_LENGTH = 16 * 1024
+const SAFE_PRESET_NAME_RE = /^[A-Za-z0-9_-]+$/
+
+function validateCredentialInput(value: string | undefined, field: string): { readonly ok: true; readonly clean: string } | { readonly ok: false; readonly error: string } {
+  const clean = (value ?? "").trim()
+  if (!clean) return { ok: false, error: `Missing required credential field "${field}".` }
+  if (clean.length > CREDENTIAL_VALUE_MAX_LENGTH || /[\r\n\0]/.test(clean)) {
+    return { ok: false, error: `Invalid characters or length in credential field "${field}".` }
+  }
+  return { ok: true, clean }
+}
+
+const credentialPresets = new Map<string, CredentialPreset>()
+
+export function registerPreset(preset: CredentialPreset): boolean {
+  if (!SAFE_PRESET_NAME_RE.test(preset.name)) return false
+  credentialPresets.set(preset.name.toLowerCase(), preset)
+  return true
+}
+
+export function getPreset(name: string): CredentialPreset | undefined {
+  return credentialPresets.get(name.trim().toLowerCase())
+}
+
+export function listPresets(): CredentialPreset[] {
+  return Array.from(credentialPresets.values()).sort((a, b) => a.name.localeCompare(b.name))
+}
+
+export function loadCredentials(presetName: string, stateDir = defaultDiscordStateDir()): Record<string, string> | null {
+  const cleanName = presetName.trim().toLowerCase()
+  if (!SAFE_PRESET_NAME_RE.test(cleanName)) return null
+  const filePath = safeResolveChildPath(`${stateDir}/credentials`, `${cleanName}.json`)
+  if (!filePath) return null
+  const raw = asRecord(readJsonFileSyncSafe(filePath))
+  if (!raw) return null
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v === "string") out[k] = v
+  }
+  return out
+}
+
+function registerBuiltInCredentialPresets(): void {
+  const specs: readonly {
+    readonly name: string
+    readonly displayName: string
+    readonly key: string
+    readonly label: string
+    readonly helpUrl: string
+    readonly probeUrl?: string
+    readonly headerName?: string
+    readonly headerPrefix?: string
+  }[] = [
+    { name: "github", displayName: "GitHub", key: "GITHUB_TOKEN", label: "Personal Access Token", helpUrl: "https://github.com/settings/tokens", probeUrl: "https://api.github.com/user", headerName: "Authorization", headerPrefix: "Bearer " },
+    { name: "vercel", displayName: "Vercel", key: "VERCEL_TOKEN", label: "API Token", helpUrl: "https://vercel.com/account/tokens", probeUrl: "https://api.vercel.com/v2/user", headerName: "Authorization", headerPrefix: "Bearer " },
+    { name: "cloudflare", displayName: "Cloudflare", key: "CLOUDFLARE_API_TOKEN", label: "API Token", helpUrl: "https://dash.cloudflare.com/profile/api-tokens", probeUrl: "https://api.cloudflare.com/client/v4/user/tokens/verify", headerName: "Authorization", headerPrefix: "Bearer " },
+    { name: "anthropic", displayName: "Anthropic", key: "ANTHROPIC_API_KEY", label: "API Key", helpUrl: "https://console.anthropic.com/settings/keys" },
+    { name: "openai", displayName: "OpenAI", key: "OPENAI_API_KEY", label: "API Key", helpUrl: "https://platform.openai.com/api-keys" },
+    { name: "fal", displayName: "fal.ai", key: "FAL_KEY", label: "API Key", helpUrl: "https://fal.ai/dashboard/keys" },
+    { name: "custom", displayName: "Custom", key: "API_KEY", label: "Secret Value", helpUrl: "https://elizaos.ai" },
+  ]
+  for (const item of specs) {
+    registerPreset({
+      name: item.name,
+      displayName: item.displayName,
+      fields: [{ key: item.key, label: item.label, secret: true }],
+      helpUrl: item.helpUrl,
+      helpText: `Provide your ${item.displayName} ${item.label}.`,
+      validate: async (creds) => {
+        const checked = validateCredentialInput(creds[item.key], item.key)
+        if (!checked.ok) return { valid: false, error: checked.error }
+        if (!item.probeUrl) {
+          return { valid: true, identity: item.displayName }
+        }
+        const probe = await boundedJsonProbe({
+          url: item.probeUrl,
+          method: "GET",
+          headers: {
+            Accept: "application/json",
+            ...(item.headerName ? { [item.headerName]: `${item.headerPrefix ?? ""}${checked.clean}` } : {}),
+          },
+          timeoutMs: SETUP_CREDENTIAL_FETCH_TIMEOUT_MS,
+          maxBytes: CREDENTIAL_PROBE_MAX_BODY_BYTES,
+        })
+        if (!probe.ok) {
+          const msg = probe.kind === "timeout"
+            ? "Credential verification timed out."
+            : probe.kind === "response"
+              ? "Provider returned an invalid verification response."
+              : "Could not reach credential verification endpoint."
+          return { valid: false, error: msg }
+        }
+        if (probe.status < 200 || probe.status >= 300) {
+          return { valid: false, error: `Provider rejected credentials (HTTP ${probe.status}).` }
+        }
+        const body = asRecord(probe.data)
+        const login = typeof body?.login === "string"
+          ? body.login
+          : typeof asRecord(body?.user)?.username === "string"
+            ? String(asRecord(body?.user)?.username)
+            : item.displayName
+        return { valid: true, identity: login }
+      },
+    })
+  }
+}
+
+registerBuiltInCredentialPresets()
+
+export interface DiscordInteractionChoice {
+  readonly value: string
+  readonly label: string
+}
+
+export interface DiscordInteractionBlock {
+  readonly id: string
+  readonly kind: string
+  readonly choices: readonly DiscordInteractionChoice[]
+}
+
+export interface DiscordInteractionRender {
+  readonly text: string
+  readonly blocks: readonly DiscordInteractionBlock[]
+  readonly components: readonly Record<string, unknown>[]
+}
+
+const CHOICE_BLOCK_RE = /\[CHOICE:([a-zA-Z0-9_-]+)(?:\s+id=([a-zA-Z0-9_:-]+))?\]([\s\S]*?)\[\/CHOICE\]/g
+
+export function renderDiscordInteractions(rawText: string): DiscordInteractionRender {
+  const blocks: DiscordInteractionBlock[] = []
+  const cleaned = rawText.replace(CHOICE_BLOCK_RE, (_m, kind: string, id: string | undefined, body: string) => {
+    const choices: DiscordInteractionChoice[] = []
+    for (const line of body.split("\n")) {
+      const trimmed = line.trim()
+      if (!trimmed) continue
+      const eq = trimmed.indexOf("=")
+      if (eq <= 0) continue
+      const value = truncateWellFormed(trimmed.slice(0, eq).trim(), 100)
+      const label = truncateWellFormed(trimmed.slice(eq + 1).trim(), 80)
+      if (value && label && choices.length < 5) {
+        choices.push({ value, label })
+      }
+    }
+    if (choices.length > 0) {
+      blocks.push({ id: id ?? `${kind}-${blocks.length + 1}`, kind, choices })
+    }
+    return ""
+  }).trim()
+
+  const components = blocks.slice(0, 5).map((block) => ({
+    type: 1,
+    components: block.choices.map((choice) => ({
+      type: 2,
+      style: 1,
+      label: choice.label,
+      custom_id: choice.value,
+    })),
+  }))
+
+  return { text: cleaned, blocks, components }
+}
+
+export function buildDiscordReplyPayload(rawText: string): {
+  readonly content: string
+  readonly components: readonly Record<string, unknown>[]
+  readonly allowedMentions: { readonly parse: readonly [] }
+} {
+  const rendered = renderDiscordInteractions(rawText)
+  return {
+    content: rendered.text,
+    components: rendered.components,
+    allowedMentions: { parse: [] },
+  }
+}
+
+export const COMMAND_ARG_CUSTOM_ID_KEY = "cmdarg"
+
+export function encodeCommandArgValue(command: string, argName: string, value: string): string {
+  return truncateWellFormed(`${COMMAND_ARG_CUSTOM_ID_KEY}:${command}:${argName}:${value}`, 100)
+}
+
+export interface OwnerBindVerifyService {
+  verifyOwnerBindFromConnector(params: {
+    readonly connector: "discord"
+    readonly externalId: string
+    readonly displayHandle: string
+    readonly code: string
+  }): Promise<{ readonly success: boolean; readonly error?: string }>
+}
+
+const RATE_LIMIT_MAX_ATTEMPTS = 5
+const RATE_LIMIT_WINDOW_MS = 60_000
+const MAX_TRACKED_PAIR_USERS = 10_000
+
+const pairAttemptsByUser = new Map<string, number[]>()
+const pairMachines = new Map<string, PairingGateState>()
+
+export function resetPairRateLimitStateForTesting(): void {
+  pairAttemptsByUser.clear()
+  pairMachines.clear()
+}
+
+function getPairMachine(key: string): PairingGateState {
+  const existing = pairMachines.get(key)
+  if (existing) return existing
+  pairMachines.set(key, initialPair)
+  return initialPair
+}
+
+export function stepPairingGateMachine(key: string, event: PairEvent): { readonly accepted: boolean; readonly state: PairingGateState } {
+  const current = getPairMachine(key)
+  if (!pairEnabled(current, event)) return { accepted: false, state: current }
+  const next = pairStep(current, event)
+  pairMachines.set(key, next)
+  return { accepted: true, state: next }
+}
+
+export function getPairingGateState(key: string): PairingGateState {
+  return getPairMachine(key)
+}
+
+export async function handleElizaPairCommand(params: {
+  readonly runtime: IAgentRuntime
+  readonly userId: string
+  readonly displayHandle: string
+  readonly code: string
+  readonly now?: number
+}): Promise<{ readonly success: boolean; readonly message: string }> {
+  const now = params.now ?? Date.now()
+  if (!isValidSnowflake(params.userId)) {
+    return { success: false, message: "Invalid Discord user identifier." }
+  }
+  const cleanCode = params.code.trim()
+  if (!cleanCode || cleanCode.length > 128) {
+    return { success: false, message: "A valid pairing code is required." }
+  }
+
+  const windowStart = now - RATE_LIMIT_WINDOW_MS
+  const existingAttempts = (pairAttemptsByUser.get(params.userId) ?? []).filter((ts) => ts >= windowStart)
+  if (existingAttempts.length === 0) {
+    stepPairingGateMachine(params.userId, { type: "resetPairWindow" })
+  }
+  if (existingAttempts.length >= RATE_LIMIT_MAX_ATTEMPTS) {
+    return { success: false, message: "Too many pairing attempts. Please wait a minute and try again." }
+  }
+  existingAttempts.push(now)
+  pairAttemptsByUser.set(params.userId, existingAttempts)
+  if (pairAttemptsByUser.size > MAX_TRACKED_PAIR_USERS) {
+    const oldest = pairAttemptsByUser.keys().next().value
+    if (oldest !== undefined) pairAttemptsByUser.delete(oldest)
+  }
+
+  const candidate: unknown = lookupRuntimeServices(params.runtime, "owner-bind-verify")[0]
+  const rec = asRecord(candidate)
+  const verifier = rec !== undefined && typeof rec.verifyOwnerBindFromConnector === "function"
+    ? (candidate as OwnerBindVerifyService)
+    : null
+  const verifierReady = verifier !== null
+  stepPairingGateMachine(params.userId, { type: "setVerifierReady", ready: verifierReady })
+
+  if (!verifier) {
+    stepPairingGateMachine(params.userId, { type: "attemptPair", codeValid: false })
+    return { success: false, message: "Owner pairing verification service is unavailable." }
+  }
+
+  const result = await verifier.verifyOwnerBindFromConnector({
+    connector: "discord",
+    externalId: params.userId,
+    displayHandle: params.displayHandle,
+    code: cleanCode,
+  }).catch(() => ({ success: false as const, error: "Verification failed." }))
+
+  stepPairingGateMachine(params.userId, { type: "attemptPair", codeValid: result.success })
+  return result.success
+    ? { success: true, message: "Owner account paired successfully." }
+    : { success: false, message: result.error ?? "Invalid or expired pairing code." }
+}
+
+const commandRegistry = new Map<string, SlashCommand>()
+
+function voiceModeOptions(description: string, first: string, second: string): readonly SlashCommandOption[] {
+  return [
+    { name: "mode", description, type: "string", required: true, choices: [{ name: first, value: first }, { name: second, value: second }] },
+    { name: "channel", description: "Voice channel id", type: "string", required: false },
+  ]
+}
+
+async function runGuildVoice(
+  ctx: SlashCommandContext,
+  defaultMode: string,
+  run: (svc: NonNullable<ReturnType<typeof getSlashDiscordService>>, guildId: string, voiceChannelId: string, mode: string) => Promise<string>,
+): Promise<string> {
+  const svc = getSlashDiscordService(ctx.runtime)
+  if (!svc || !ctx.guildId) return "Discord voice service or guild context is unavailable."
+  return run(svc, ctx.guildId, String(ctx.options.channel ?? ctx.channelId), String(ctx.options.mode ?? defaultMode))
+}
+
+function registerBuiltInSlashCommands(): void {
+  const builtins: readonly SlashCommand[] = [
+    {
+      name: "help",
+      description: "Show available Discord commands and usage",
+      minRole: "GUEST",
+      execute: async () => {
+        const lines = Array.from(commandRegistry.values())
+          .sort((a, b) => a.name.localeCompare(b.name))
+          .map((c) => `/${c.name} — ${c.description}`)
+        return lines.join("\n")
+      },
+    },
+    {
+      name: "status",
+      description: "Show Discord bot status and character name",
+      minRole: "GUEST",
+      execute: async (ctx) => `Connected as ${ctx.runtime.character?.name ?? "Eliza"} (account: ${ctx.accountId}).`,
+    },
+    {
+      name: "search",
+      description: "Search recent conversation history in this channel",
+      minRole: "USER",
+      options: [
+        { name: "query", description: "Search term", type: "string", required: true },
+        { name: "limit", description: "Maximum results", type: "integer", required: false },
+      ],
+      execute: async (ctx) => {
+        const query = String(ctx.options.query ?? "").trim()
+        if (!query) return "Search query is required."
+        const svc = getSlashDiscordService(ctx.runtime)
+        if (!svc) return "DiscordService is unavailable."
+        const limit = typeof ctx.options.limit === "number" ? Math.max(1, Math.min(ctx.options.limit, 25)) : 5
+        const hits = await svc.searchConnectorMessages({ channelId: ctx.channelId, query, limit, accountId: ctx.accountId })
+        if (hits.length === 0) return `No messages matching "${query}" found in this channel.`
+        return hits.map((m) => `- **${m.authorName}** (${m.id}): ${truncateWellFormed(m.content, 180)}`).join("\n")
+      },
+    },
+    {
+      name: "settings",
+      description: "View or toggle current Discord connector settings",
+      minRole: "ADMIN",
+      options: [
+        {
+          name: "action",
+          description: "Settings action",
+          type: "string",
+          choices: [
+            { name: "View current settings", value: "view" },
+            { name: "Toggle response-only-on-mention", value: "toggle-mention" },
+            { name: "Toggle ignore-bots", value: "toggle-ignore-bots" },
+          ],
+        },
+      ],
+      execute: async (ctx) => {
+        const svc = getSlashDiscordService(ctx.runtime)
+        if (!svc) return "DiscordService is unavailable."
+        const action = String(ctx.options.action ?? "view")
+        let settings = svc.getAccountSettings(ctx.accountId)
+        if (action === "toggle-mention" && svc.updateAccountSetting) {
+          settings = svc.updateAccountSetting(ctx.accountId, "shouldRespondOnlyToMentions", !settings.shouldRespondOnlyToMentions) ?? settings
+        } else if (action === "toggle-ignore-bots" && svc.updateAccountSetting) {
+          settings = svc.updateAccountSetting(ctx.accountId, "shouldIgnoreBotMessages", !settings.shouldIgnoreBotMessages) ?? settings
+        }
+        return [
+          `- Agent: **${ctx.runtime.character?.name ?? "Eliza"}** (${ctx.accountId})`,
+          `- DM policy: \`${settings.dmPolicy}\` | Group policy: \`${settings.groupPolicy}\``,
+          `- Respond only to mentions: \`${settings.shouldRespondOnlyToMentions}\``,
+          `- Ignore bots: \`${settings.shouldIgnoreBotMessages}\``,
+        ].join("\n")
+      },
+    },
+    {
+      name: "setup",
+      description: "List or validate third-party credential presets",
+      minRole: "OWNER",
+      options: [
+        {
+          name: "service",
+          description: "Credential preset",
+          type: "string",
+          choices: listPresets().map((p) => ({ name: p.displayName, value: p.name })),
+        },
+      ],
+      execute: async (ctx) => {
+        const svc = String(ctx.options.service ?? "").trim().toLowerCase()
+        if (!svc) {
+          return `Available presets: ${listPresets().map((p) => p.name).join(", ")}`
+        }
+        const preset = getPreset(svc)
+        return preset ? `${preset.displayName}: ${preset.helpText} (${preset.helpUrl})` : `Unknown preset "${svc}".`
+      },
+    },
+    {
+      name: "app",
+      description: "Launch the embedded Eliza app (admins only)",
+      minRole: "ADMIN",
+      guildOnly: true,
+      execute: async (ctx) => {
+        const appUrl = String(ctx.runtime.getSetting("ELIZA_APP_URL") ?? "").trim()
+        return appUrl ? `Launch Eliza app: ${appUrl}` : "Embedded Eliza app URL is not configured (set ELIZA_APP_URL)."
+      },
+    },
+    {
+      name: "voice",
+      description: "Join or leave your current Discord voice channel",
+      minRole: "USER",
+      guildOnly: true,
+      options: voiceModeOptions("join or leave voice", "join", "leave"),
+      execute: (ctx) => runGuildVoice(ctx, "join", async (svc, guildId, voiceChannelId, mode) => {
+        if (mode === "leave") {
+          const left = await svc.voice.leaveChannel(ctx.accountId, guildId, voiceChannelId)
+          return left ? `Left voice channel ${voiceChannelId}.` : `Not connected to voice channel ${voiceChannelId}.`
+        }
+        const joined = await svc.voice.joinChannel({ accountId: ctx.accountId, guildId, channelId: voiceChannelId })
+        return joined.ok ? `Joined voice channel ${voiceChannelId} (${joined.targetId}).` : (joined.error ?? "Failed to join voice channel.")
+      }),
+    },
+    {
+      name: "transcribe",
+      description: "Start or stop live diarized voice transcription",
+      minRole: "USER",
+      guildOnly: true,
+      options: voiceModeOptions("start or stop transcription", "start", "stop"),
+      execute: (ctx) => runGuildVoice(ctx, "start", async (svc, guildId, voiceChannelId, mode) => {
+        if (mode === "stop") {
+          const entries = svc.voice.stopTranscription(ctx.accountId, guildId, voiceChannelId)
+          return `Stopped live transcription (${entries.length} utterance(s) recorded).`
+        }
+        const ok = svc.voice.startTranscription(ctx.accountId, guildId, voiceChannelId)
+        return ok ? `Started live transcription on voice channel ${voiceChannelId}.` : "Join the voice channel first before starting transcription."
+      }),
+    },
+    {
+      name: "ask",
+      description: "Ask the agent a question and get a reply",
+      minRole: "USER",
+      options: [{ name: "message", description: "Question for the agent", type: "string", required: true }],
+      execute: async (ctx) => {
+        const text = String(ctx.options.message ?? "").trim()
+        if (!text) return "Message is required."
+        if (ctx.runtime.messageService) {
+          const collected: string[] = []
+          const scope = `discord:${ctx.accountId}`
+          const incoming: Memory = {
+            id: createUniqueUuid(ctx.runtime, `${scope}:ask:${ctx.userId}:${Date.now()}`),
+            entityId: createUniqueUuid(ctx.runtime, `${scope}:user:${ctx.userId}`),
+            roomId: createUniqueUuid(ctx.runtime, `${scope}:channel:${ctx.channelId}`),
+            worldId: createUniqueUuid(ctx.runtime, `${scope}:world:${ctx.guildId ?? ctx.userId}`),
+            agentId: ctx.runtime.agentId,
+            createdAt: Date.now(),
+            content: { text, source: "discord", channelType: ctx.guildId ? ChannelType.GROUP : ChannelType.DM },
+          }
+          await ctx.runtime.messageService.handleMessage(ctx.runtime, incoming, async (reply: Content) => {
+            if (reply.text?.trim()) collected.push(reply.text.trim())
+            return []
+          })
+          if (collected.length > 0) return collected.join("\n")
+        }
+        if (typeof ctx.runtime.useModel === "function") {
+          const answer = await ctx.runtime.useModel(ModelType.TEXT_SMALL, { prompt: text }).catch(() => "")
+          if (typeof answer === "string" && answer.trim()) return answer.trim()
+        }
+        return "No response generated for your question."
+      },
+    },
+    {
+      name: "eliza-pair",
+      description: "Pair your Discord account as the bot owner",
+      minRole: "GUEST",
+      options: [{ name: "code", description: "Pairing code", type: "string", required: true }],
+      execute: async (ctx) => {
+        const res = await handleElizaPairCommand({
+          runtime: ctx.runtime,
+          userId: ctx.userId,
+          displayHandle: ctx.username,
+          code: String(ctx.options.code ?? ""),
+        })
+        return res.message
+      },
+    },
+  ]
+  for (const cmd of builtins) {
+    commandRegistry.set(cmd.name, cmd)
+  }
+}
+
+registerBuiltInSlashCommands()
+
+export function getRegisteredCommands(): ReadonlyMap<string, SlashCommand> {
+  return commandRegistry
+}
+
+export function addCommand(command: SlashCommand): void {
+  commandRegistry.set(command.name.toLowerCase(), command)
+}
+
+export function removeCommand(name: string): boolean {
+  return commandRegistry.delete(name.toLowerCase())
+}
+
+export async function handleSlashCommand(
+  commandName: string,
+  ctx: SlashCommandContext,
+): Promise<{ readonly handled: boolean; readonly reply: string }> {
+  const command = commandRegistry.get(commandName.trim().toLowerCase())
+  if (!command) {
+    return { handled: false, reply: `Unknown command: /${commandName}` }
+  }
+  if (command.guildOnly && !ctx.guildId) {
+    return { handled: true, reply: `/${command.name} can only be used inside a Discord server.` }
+  }
+  if (!slashRoleAllowed(ctx.role, command.minRole ?? "USER")) {
+    return { handled: true, reply: `You need ${command.minRole ?? "USER"} permission to run /${command.name}.` }
+  }
+  const output = await command.execute(ctx)
+  await ctx.reply(output, command.name === "eliza-pair" || command.name === "setup")
+  return { handled: true, reply: output }
+}
+
+export function handleAutocomplete(
+  commandName: string,
+  query: string,
+): readonly { readonly name: string; readonly value: string }[] {
+  const command = commandRegistry.get(commandName.trim().toLowerCase())
+  if (!command?.autocomplete) return []
+  return command.autocomplete(query).slice(0, 25)
+}
+
+export class DiscordOwnerPairingServiceImpl extends Service {
+  static override serviceType = DISCORD_OWNER_PAIRING_SERVICE_TYPE
+  override capabilityDescription = "Rate-limited, fail-closed Discord owner pairing service"
+
+  static override async start(runtime: IAgentRuntime): Promise<DiscordOwnerPairingServiceImpl> {
+    return new DiscordOwnerPairingServiceImpl(runtime)
+  }
+
+  async pair(userId: string, displayHandle: string, code: string): Promise<{ readonly success: boolean; readonly message: string }> {
+    if (!this.runtime) return { success: false, message: "Pairing service runtime is not initialized." }
+    return handleElizaPairCommand({ runtime: this.runtime, userId, displayHandle, code })
+  }
+
+  override async stop(): Promise<void> {
+    return undefined
+  }
+}

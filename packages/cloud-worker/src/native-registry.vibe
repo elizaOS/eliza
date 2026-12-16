@@ -3,7 +3,7 @@ import {
   assetStatements, clientCheck, defaultCredentialTtl, registryValid,
   type Registration, type ReturnUrl
 } from "../gen/cloud__nativeClients__registry.effect.vibe"
-import { WorkerResponse } from "./worker-platform.ts"
+import { WorkerResponse } from "./worker-platform.vibe"
 import { googleServerClientId } from "./native-google.vibe"
 
 export type NativeRegistryEnv = {

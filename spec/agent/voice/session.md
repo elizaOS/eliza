@@ -231,7 +231,12 @@ pure def sometimesAFullDuplexTurnIsSent(s: VoiceSession): bool = s.duplex == Ful
 ### Filler, sound annotations and the assistant's own echo are never a turn
 
 A transcript with no words, or only filler ("um", "uh") or a sound
-annotation, is not a turn. While the reply plays, and 1,500 ms after its
+annotation, is not a turn. A sound annotation is any tag a recognizer
+writes in brackets, parentheses, asterisks or music notes, such as
+`[Music]`, `(coughs)`, `*laughs*` or `♪ la la ♪`; its words are never
+the person's. A partial transcript that holds only such tags and one
+still open, such as `(coughs` or `[door kno`, may yet become one, so it
+does not pause the reply. While the reply plays, and 1,500 ms after its
 playback ended (when the transcript's start is unknown, while the reply is
 at most 3,000 ms old), 2 or more words with at least 70 % in the reply are
 echo; a capture that cancels the device's playback hears no echo after it

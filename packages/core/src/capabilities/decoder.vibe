@@ -1509,7 +1509,11 @@ export effect function validateHeaderSafeString(
 }
 
 function isControlSafeString(value: string): boolean {
-  return !/[\r\n\0]/.test(value)
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index)
+    if (code <= 0x08 || (code >= 0x0a && code <= 0x1f) || code === 0x7f) return false
+  }
+  return true
 }
 
 export effect function validateHeaderRecord(

@@ -1,5 +1,6 @@
 // spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown"
 import type { IAgentRuntime, Plugin } from "@elizaos/core"
+import type { SecretPtySessionCredential } from "../gen/pty__policy.effect.vibe"
 
 export interface PtyDisposable {
   dispose(): void
@@ -26,11 +27,16 @@ export type PtySpawn = (
   },
 ) => PtyHandle
 
+export type PtySessionCredential = Redacted.Redacted<SecretPtySessionCredential>
+
+export type PtySessionCredentials = Partial<Record<"OPENAI_API_KEY" | "CLAUDE_CODE_OAUTH_TOKEN", PtySessionCredential>>
+
 export interface PtySpawnSpec {
   command: string
   args: string[]
   cwd: string
   env?: Record<string, string | undefined>
+  credentials?: PtySessionCredentials
   cols?: number
   rows?: number
   label?: string
@@ -93,8 +99,23 @@ export interface PtyRoute {
   routeHandler: (ctx: PtyRouteContext) => Promise<PtyRouteResult>
 }
 
+export interface PtyRouteInput {
+  readonly parameters: ReadonlyMap<string, string>
+  readonly query: ReadonlyMap<string, string>
+  readonly headers: ReadonlyMap<string, string>
+  readonly body: unknown
+  readonly rawBodyBytes?: number
+  readonly signal: AbortSignal
+}
+
+export interface PtyLocalRoute {
+  readonly method: "GET" | "POST" | "DELETE"
+  readonly path: string
+  readonly handler: (input: PtyRouteInput) => Promise<PtyRouteResult>
+}
+
 export interface PtyPlugin extends Plugin {
-  readonly routes: readonly PtyRoute[]
+  readonly routes: readonly PtyLocalRoute[]
 }
 
 export interface BoundedOutputOptions {

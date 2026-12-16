@@ -1,22 +1,40 @@
-// spec/sqlite/index.md, "Story: Reopen my agent's SQLite database in the owning runtime"
-import { mayApplySqliteMigration, mayOpenSqlite, type DatabaseOwner, type SqliteLease } from "../gen/sqlite.effect.vibe"
+// spec/sqlite/index.md, "Story: Reopen my agent's SQLite database in the owning runtime"; spec/sqlite/index.md, "A file opens for its bound agent only under a current process lease"; spec/sqlite/index.md, "Only the next unapplied migration can change the SQLite schema version"; spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions"
+import type { IDatabaseAdapter, Plugin, UUID } from "@elizaos/core"
+import {
+  apply,
+  canAcquireLease,
+  initial,
+  mayApplySqliteMigration,
+  mayOpenSqlite,
+  type DatabaseOwner,
+  type Event,
+  type OpenRequest,
+  type SqliteLease,
+  type SqliteSession,
+} from "../gen/sqlite.effect.vibe"
+import { SqliteDatabaseAdapter, SQLITE_CORE_SCHEMA_SQL } from "./adapter.vibe"
 
 export error SqliteFailure { reason: string }
 
 module node {
   import { isAbsolute } from "node:path"
   import { DatabaseSync } from "node:sqlite"
+  import type { SqliteLease } from "../gen/sqlite.ts"
 
   export interface SqliteMigration {
     readonly revision: number
     readonly sql: string
   }
 
+  export function pathIsAbsolute(path: string): boolean {
+    return isAbsolute(path)
+  }
+
   export function openSqliteFile(path: string) {
     if (!isAbsolute(path)) throw new Error("SQLite requires an absolute path")
     const database = new DatabaseSync(path)
     try {
-      database.exec("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE")
+      database.exec("PRAGMA journal_mode = WAL; PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE")
       return database
     } catch (error) {
       database.close()
@@ -42,40 +60,140 @@ module node {
     database.prepare("INSERT INTO eliza_sqlite_owner (singleton, agent_id) VALUES (1, ?)").run(agentId)
   }
 
+  export function sqliteLease(database: DatabaseSync): SqliteLease | undefined {
+    database.exec(
+      "CREATE TABLE IF NOT EXISTS eliza_sqlite_lease (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), process_key TEXT NOT NULL, lease_generation INTEGER NOT NULL CHECK (lease_generation > 0))",
+    )
+    const row = database.prepare("SELECT process_key, lease_generation FROM eliza_sqlite_lease WHERE singleton = 1").get()
+    if (row === undefined) return undefined
+    if (typeof row.process_key !== "string" || row.process_key === "" || typeof row.lease_generation !== "number" || !Number.isSafeInteger(row.lease_generation)) {
+      throw new Error("Invalid SQLite lease marker")
+    }
+    return { processKey: row.process_key, leaseGeneration: row.lease_generation }
+  }
+
+  export function saveSqliteLease(database: DatabaseSync, lease: SqliteLease): void {
+    database
+      .prepare(
+        "INSERT INTO eliza_sqlite_lease (singleton, process_key, lease_generation) VALUES (1, ?, ?) ON CONFLICT(singleton) DO UPDATE SET process_key = excluded.process_key, lease_generation = excluded.lease_generation",
+      )
+      .run(lease.processKey, lease.leaseGeneration)
+  }
+
   export function applySqliteVersion(database: DatabaseSync, migration: SqliteMigration): void {
     database.exec(migration.sql)
     database.exec("PRAGMA user_version = " + migration.revision)
   }
 }
-import { openSqliteFile, sqliteVersion, sqliteOwner, bindSqliteOwner, applySqliteVersion, type SqliteMigration } from node
-export { type SqliteMigration } from node
 
-export effect function openSqlite(path: string, agentId: string, lease: SqliteLease, migrations: readonly SqliteMigration[]) {
-  const database = try Effect.try({ try: () => openSqliteFile(path), catch: () => new SqliteFailure({ reason: "database could not be opened exclusively" }) })
-  let prepared = false
+import {
+  applySqliteVersion,
+  bindSqliteOwner,
+  openSqliteFile,
+  pathIsAbsolute,
+  saveSqliteLease,
+  sqliteLease,
+  sqliteOwner,
+  sqliteVersion,
+  type SqliteMigration,
+} from node
+
+export { SqliteDatabaseAdapter, SQLITE_CORE_SCHEMA_SQL, type SqliteMigration }
+
+effect function openExclusiveAbsoluteSqlite(path: string) {
+  const absolute = try Effect.try({
+    try: () => pathIsAbsolute(path),
+    catch: () => new SqliteFailure({ reason: "SQLite path check failed" }),
+  })
+  if (!absolute) throw new SqliteFailure({ reason: "SQLite requires an absolute path" })
+  const database = try Effect.try({
+    try: () => openSqliteFile(path),
+    catch: () => new SqliteFailure({ reason: "database could not be opened exclusively" }),
+  })
+  return { absolute, database }
+}
+
+export effect function fenceSqliteLease(path: string, nextLease: SqliteLease) {
+  const { database } = try openExclusiveAbsoluteSqlite(path)
   return try ensuring(effect {
-    const actual = try Effect.try({ try: () => sqliteOwner(database), catch: () => new SqliteFailure({ reason: "owner marker is unreadable" }) })
-    const owner: DatabaseOwner = actual === undefined ? { tag: "UnboundSqlite" } : { tag: "BoundSqlite", agent: actual }
-    if (!mayOpenSqlite(owner, lease, { requestedAgent: agentId, requestingProcess: lease.processKey, observedGeneration: lease.leaseGeneration, absolutePath: true })) {
-      throw new SqliteFailure({ reason: "database belongs to another agent or the process lease is invalid" })
+    const existing = try Effect.try({
+      try: () => sqliteLease(database),
+      catch: () => new SqliteFailure({ reason: "lease marker is unreadable" }),
+    })
+    const currentLease: SqliteLease = existing ?? { processKey: "", leaseGeneration: 0 }
+    const state: SqliteSession = {
+      owner: { tag: "UnboundSqlite" },
+      lease: currentLease,
+      schemaVersion: 0,
+      open: false,
+      inTransaction: false,
+    }
+    if (!canAcquireLease(state, nextLease.processKey, nextLease.leaseGeneration)) {
+      throw new SqliteFailure({ reason: "lease generation must strictly increase for a non-empty process key" })
     }
     try Effect.try({
       try: () => {
+        saveSqliteLease(database, nextLease)
+        database.exec("COMMIT")
+      },
+      catch: () => new SqliteFailure({ reason: "lease marker could not be saved" }),
+    })
+    return nextLease
+  }, effect {
+    Effect.try(() => database.close()) catch () => undefined
+  })
+}
+
+export effect function openSqlite(path: string, agentId: string, lease: SqliteLease, migrations: readonly SqliteMigration[]) {
+  const { absolute, database } = try openExclusiveAbsoluteSqlite(path)
+  let prepared = false
+  return try ensuring(effect {
+    const actual = try Effect.try({
+      try: () => sqliteOwner(database),
+      catch: () => new SqliteFailure({ reason: "owner marker is unreadable" }),
+    })
+    const existingLease = try Effect.try({
+      try: () => sqliteLease(database),
+      catch: () => new SqliteFailure({ reason: "lease marker is unreadable" }),
+    })
+    const owner: DatabaseOwner = actual === undefined ? { tag: "UnboundSqlite" } : { tag: "BoundSqlite", agent: actual }
+    const authoritativeLease: SqliteLease = existingLease ?? lease
+    const request: OpenRequest = {
+      requestedAgent: agentId,
+      requestingProcess: lease.processKey,
+      observedGeneration: lease.leaseGeneration,
+      absolutePath: absolute,
+    }
+    if (!mayOpenSqlite(owner, authoritativeLease, request)) {
+      throw new SqliteFailure({ reason: "database belongs to another agent or the process lease is stale or invalid" })
+    }
+    try Effect.try({
+      try: () => {
+        if (existingLease === undefined) saveSqliteLease(database, lease)
         if (actual === undefined) bindSqliteOwner(database, agentId)
       },
-      catch: () => new SqliteFailure({ reason: "owner marker could not be saved" }),
+      catch: () => new SqliteFailure({ reason: "owner or lease marker could not be saved" }),
     })
-    let version = try Effect.try({ try: () => sqliteVersion(database), catch: () => new SqliteFailure({ reason: "schema version is unreadable" }) })
+    let version = try Effect.try({
+      try: () => sqliteVersion(database),
+      catch: () => new SqliteFailure({ reason: "schema version is unreadable" }),
+    })
     const desired = migrations.length
     if (version > desired || migrations.some((migration, index) => migration.revision !== index + 1)) {
       throw new SqliteFailure({ reason: "schema version conflicts with the migration sequence" })
     }
     for (const migration of migrations.slice(version)) {
       if (!mayApplySqliteMigration(version, desired, migration.revision)) throw new SqliteFailure({ reason: "migration is out of order" })
-      try Effect.try({ try: () => applySqliteVersion(database, migration), catch: () => new SqliteFailure({ reason: "migration failed" }) })
+      try Effect.try({
+        try: () => applySqliteVersion(database, migration),
+        catch: () => new SqliteFailure({ reason: "migration failed" }),
+      })
       version = migration.revision
     }
-    try Effect.try({ try: () => database.exec("COMMIT"), catch: () => new SqliteFailure({ reason: "could not commit database preparation" }) })
+    try Effect.try({
+      try: () => database.exec("COMMIT"),
+      catch: () => new SqliteFailure({ reason: "could not commit database preparation" }),
+    })
     prepared = true
     return database
   }, effect {
@@ -84,3 +202,155 @@ export effect function openSqlite(path: string, agentId: string, lease: SqliteLe
     }
   })
 }
+
+export interface SqliteAdapterOptions {
+  readonly path: string
+  readonly agentId: UUID
+  readonly lease?: SqliteLease
+  readonly migrations?: readonly SqliteMigration[]
+}
+
+export effect function openSqliteAdapter(options: SqliteAdapterOptions) {
+  const lease: SqliteLease = options.lease ?? { processKey: "eliza-sqlite-host", leaseGeneration: 1 }
+  const migrations = options.migrations ?? []
+  const database = try openSqlite(options.path, options.agentId, lease, migrations)
+  return try Effect.try({
+    try: () => new SqliteDatabaseAdapter(database, options.agentId),
+    catch: () => new SqliteFailure({ reason: "SQLite adapter initialization failed" }),
+  })
+}
+
+export function createSqliteAdapter(options: SqliteAdapterOptions): Promise<SqliteDatabaseAdapter> {
+  return runPromise(openSqliteAdapter(options))
+}
+
+export class SqliteSessionController {
+  private state: SqliteSession = initial
+  private database: ReturnType<typeof openSqliteFile> | undefined
+
+  constructor(private readonly filePath: string) {}
+
+  getState(): SqliteSession {
+    return this.state
+  }
+
+  effect step(event: Event): SqliteSession!SqliteFailure {
+    const next = apply(this.state, event) catch effect () => {
+      throw new SqliteFailure({ reason: `SQLite session refused ${event.type}` })
+    }
+    if (event.type === "acquireLease") {
+      try fenceSqliteLease(this.filePath, { processKey: event.processKey, leaseGeneration: event.nextGeneration })
+      this.state = next
+      return this.state
+    }
+    if (event.type === "openSession") {
+      const existingMigrations = Array.from({ length: this.state.schemaVersion }, (_, idx) => ({
+        revision: idx + 1,
+        sql: `CREATE TABLE IF NOT EXISTS eliza_mig_${idx + 1} (id INTEGER PRIMARY KEY)`,
+      }))
+      const db = try openSqlite(
+        this.filePath,
+        event.request.requestedAgent,
+        { processKey: event.request.requestingProcess, leaseGeneration: event.request.observedGeneration },
+        existingMigrations,
+      )
+      this.database = db
+      this.state = next
+      return this.state
+    }
+    if (event.type === "migrateSession") {
+      const db = this.database
+      if (!db) throw new SqliteFailure({ reason: "database is not open" })
+      try Effect.try({
+        try: () => {
+          db.exec("BEGIN IMMEDIATE")
+          applySqliteVersion(db, {
+            revision: event.migrationVersion,
+            sql: `CREATE TABLE IF NOT EXISTS eliza_mig_${event.migrationVersion} (id INTEGER PRIMARY KEY)`,
+          })
+          db.exec("COMMIT")
+        },
+        catch: () => new SqliteFailure({ reason: "migration execution failed" }),
+      })
+      this.state = next
+      return this.state
+    }
+    if (event.type === "beginTransaction") {
+      const db = this.database
+      if (!db) throw new SqliteFailure({ reason: "database is not open" })
+      try Effect.try({
+        try: () => db.exec("BEGIN IMMEDIATE"),
+        catch: () => new SqliteFailure({ reason: "BEGIN failed" }),
+      })
+      this.state = next
+      return this.state
+    }
+    if (event.type === "commitTransaction") {
+      const db = this.database
+      if (!db) throw new SqliteFailure({ reason: "database is not open" })
+      try Effect.try({
+        try: () => db.exec("COMMIT"),
+        catch: () => new SqliteFailure({ reason: "COMMIT failed" }),
+      })
+      this.state = next
+      return this.state
+    }
+    if (event.type === "rollbackTransaction") {
+      const db = this.database
+      if (!db) throw new SqliteFailure({ reason: "database is not open" })
+      try Effect.try({
+        try: () => db.exec("ROLLBACK"),
+        catch: () => new SqliteFailure({ reason: "ROLLBACK failed" }),
+      })
+      this.state = next
+      return this.state
+    }
+    if (event.type === "closeSession") {
+      const db = this.database
+      if (db) {
+        try Effect.try({
+          try: () => db.close(),
+          catch: () => new SqliteFailure({ reason: "close failed" }),
+        })
+        this.database = undefined
+      }
+      this.state = next
+      return this.state
+    }
+    const _exhaustive: never = event
+    throw new SqliteFailure({ reason: `Unhandled event ${String(_exhaustive)}` })
+  }
+
+  closeIfOpen(): void {
+    if (this.database) {
+      try {
+        if (this.state.inTransaction) this.database.exec("ROLLBACK")
+      } catch {
+        this.database = undefined
+        return
+      }
+      try {
+        this.database.close()
+      } catch {
+        this.database = undefined
+        return
+      }
+      this.database = undefined
+    }
+  }
+}
+
+export const sqlitePlugin: Plugin = {
+  name: "@elizaos/plugin-sqlite",
+  description: "Durable per-agent SQLite storage with atomic transactions and restart recovery",
+  databaseBackends: ["sqlite"],
+  adapter: async (agentId: UUID, settings: Record<string, string>): Promise<IDatabaseAdapter> => {
+    const dbPath = settings.SQLITE_DATABASE_PATH ?? ""
+    const processKey = settings.SQLITE_PROCESS_KEY ?? "eliza-sqlite-host"
+    const parsedGen = Number(settings.SQLITE_LEASE_GENERATION ?? "1")
+    const leaseGeneration = Number.isSafeInteger(parsedGen) && parsedGen > 0 ? parsedGen : 1
+    return createSqliteAdapter({ path: dbPath, agentId, lease: { processKey, leaseGeneration } })
+  },
+}
+
+export default sqlitePlugin

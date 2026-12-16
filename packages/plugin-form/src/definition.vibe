@@ -1,0 +1,241 @@
+// spec/form/index.md, "Composite controls normalize nested field paths and require an acyclic dependency graph"
+import {
+  activeRequiredFields,
+  dependencyGraphAcyclic,
+  fieldVisible,
+  validCompositeSegments,
+  type DependencyEdge,
+  type FormAnswer,
+} from "../gen/form.effect.vibe"
+
+export error InvalidFormDefinition { reason: string; fieldPath?: string }
+export error CyclicFormDependency { cycle: readonly string[] }
+
+export interface FormControlDefinition {
+  readonly name: string
+  readonly label?: string
+  readonly required?: boolean
+  readonly requiresConfirmation?: boolean
+  readonly dependsOn?: readonly string[]
+  readonly children?: readonly FormControlDefinition[]
+}
+
+export interface FormDefinitionInput {
+  readonly formId: string
+  readonly title?: string
+  readonly description?: string
+  readonly ttlMs?: number
+  readonly controls: readonly FormControlDefinition[]
+}
+
+export interface NormalizedFormField {
+  readonly path: string
+  readonly segments: readonly string[]
+  readonly parentPath: string | undefined
+  readonly label: string
+  readonly required: boolean
+  readonly requiresConfirmation: boolean
+  readonly dependsOn: readonly string[]
+}
+
+export interface ResolvedFormDefinition {
+  readonly formId: string
+  readonly title: string
+  readonly description: string
+  readonly ttlMs: number
+  readonly fields: readonly NormalizedFormField[]
+  readonly fieldMap: ReadonlyMap<string, NormalizedFormField>
+  readonly order: readonly string[]
+  readonly edges: readonly DependencyEdge[]
+  readonly ranks: Readonly<Record<string, number>>
+}
+
+export interface VisibilitySnapshot {
+  readonly visible: string[]
+  readonly required: string[]
+}
+
+const segmentPattern = /^[A-Za-z0-9_-]+$/
+
+function splitPathParts(raw: string): string[] {
+  return raw.split(".").map((part) => part.trim())
+}
+
+export effect function normalizeControlPath(segments: readonly string[]): string!InvalidFormDefinition {
+  const expanded: string[] = []
+  for (const segment of segments) {
+    const trimmed = segment.trim()
+    if (trimmed === "") throw new InvalidFormDefinition({ reason: "Control path contains an empty segment." })
+    for (const part of trimmed.split(".")) {
+      const clean = part.trim()
+      if (clean === "" || !segmentPattern.test(clean)) {
+        throw new InvalidFormDefinition({ reason: `Invalid control path segment "${part}".`, fieldPath: segment })
+      }
+      expanded.push(clean)
+    }
+  }
+  if (!validCompositeSegments(expanded)) {
+    throw new InvalidFormDefinition({ reason: "Control path must contain at least one non-empty segment." })
+  }
+  return expanded.join(".")
+}
+
+effect function collectControls(
+  controls: readonly FormControlDefinition[],
+  prefix: readonly string[],
+  parentPath: string | undefined,
+  parentDeps: readonly string[],
+  out: NormalizedFormField[],
+  seen: Set<string>,
+): void!InvalidFormDefinition {
+  for (const control of controls) {
+    const rawParts = splitPathParts(control.name)
+    const segments = [...prefix, ...rawParts]
+    const path = try normalizeControlPath(segments)
+    if (seen.has(path)) {
+      throw new InvalidFormDefinition({ reason: `Duplicate normalized field path "${path}".`, fieldPath: path })
+    }
+    seen.add(path)
+    const normalizedDeps: string[] = [...parentDeps]
+    for (const dep of control.dependsOn ?? []) {
+      const depPath = try normalizeControlPath([dep])
+      if (!normalizedDeps.includes(depPath)) normalizedDeps.push(depPath)
+    }
+    if (control.children !== undefined && control.children.length > 0) {
+      try collectControls(control.children, segments, path, normalizedDeps, out, seen)
+    } else {
+      out.push({
+        path,
+        segments,
+        parentPath,
+        label: control.label?.trim() || path,
+        required: control.required ?? false,
+        requiresConfirmation: control.requiresConfirmation ?? false,
+        dependsOn: normalizedDeps,
+      })
+    }
+  }
+}
+
+function findCycle(nodes: readonly string[], depsByNode: ReadonlyMap<string, readonly string[]>): string[] {
+  const state = new Map<string, "visiting" | "done">()
+  const stack: string[] = []
+  function visit(node: string): string[] | undefined {
+    state.set(node, "visiting")
+    stack.push(node)
+    for (const dep of depsByNode.get(node) ?? []) {
+      if (dep === node) return [node, node]
+      const status = state.get(dep)
+      if (status === "visiting") {
+        const at = stack.indexOf(dep)
+        return [...stack.slice(at), dep]
+      }
+      if (status === undefined) {
+        const found = visit(dep)
+        if (found !== undefined) return found
+      }
+    }
+    stack.pop()
+    state.set(node, "done")
+    return undefined
+  }
+  for (const node of nodes) {
+    if (state.get(node) === undefined) {
+      const found = visit(node)
+      if (found !== undefined) return found
+    }
+  }
+  return [...nodes]
+}
+
+export effect function resolveFormDefinition(input: FormDefinitionInput): ResolvedFormDefinition!(InvalidFormDefinition | CyclicFormDependency) {
+  const formId = input.formId.trim()
+  if (formId === "") throw new InvalidFormDefinition({ reason: "Form identifier must not be empty." })
+  const ttlMs = input.ttlMs ?? 3_600_000
+  if (!Number.isInteger(ttlMs) || ttlMs <= 0) {
+    throw new InvalidFormDefinition({ reason: "Form ttlMs must be a positive integer." })
+  }
+  const fields: NormalizedFormField[] = []
+  const seen = new Set<string>()
+  try collectControls(input.controls, [], undefined, [], fields, seen)
+  if (fields.length === 0) {
+    throw new InvalidFormDefinition({ reason: "Form definition must declare at least one leaf control." })
+  }
+  const fieldMap = new Map<string, NormalizedFormField>(fields.map((f) => [f.path, f] as const))
+  const edges: DependencyEdge[] = []
+  const dependents = new Map<string, string[]>()
+  const inDegree = new Map<string, number>()
+  const depsByNode = new Map<string, readonly string[]>()
+  for (const field of fields) {
+    inDegree.set(field.path, 0)
+    dependents.set(field.path, [])
+    depsByNode.set(field.path, field.dependsOn)
+  }
+  for (const field of fields) {
+    for (const dep of field.dependsOn) {
+      if (dep === field.path) throw new CyclicFormDependency({ cycle: [field.path, field.path] })
+      if (!fieldMap.has(dep)) {
+        throw new InvalidFormDefinition({ reason: `Field "${field.path}" depends on unknown field "${dep}".`, fieldPath: field.path })
+      }
+      edges.push({ fieldPath: field.path, dependsOn: dep })
+      dependents.get(dep)?.push(field.path)
+      inDegree.set(field.path, (inDegree.get(field.path) ?? 0) + 1)
+    }
+  }
+  const queue: string[] = []
+  for (const field of fields) {
+    if ((inDegree.get(field.path) ?? 0) === 0) queue.push(field.path)
+  }
+  const order: string[] = []
+  while (queue.length > 0) {
+    const current = queue.shift()
+    if (current === undefined) break
+    order.push(current)
+    for (const next of dependents.get(current) ?? []) {
+      const remaining = (inDegree.get(next) ?? 0) - 1
+      inDegree.set(next, remaining)
+      if (remaining === 0) queue.push(next)
+    }
+  }
+  if (order.length !== fields.length) {
+    const remaining = fields.map((f) => f.path).filter((path) => !order.includes(path))
+    throw new CyclicFormDependency({ cycle: findCycle(remaining, depsByNode) })
+  }
+  const ranks: Record<string, number> = Object.fromEntries(order.map((path, index) => [path, index] as const))
+  if (!dependencyGraphAcyclic(edges, ranks)) {
+    throw new CyclicFormDependency({ cycle: findCycle(fields.map((f) => f.path), depsByNode) })
+  }
+  return {
+    formId,
+    title: input.title?.trim() || formId,
+    description: input.description?.trim() || "",
+    ttlMs,
+    fields,
+    fieldMap,
+    order,
+    edges,
+    ranks,
+  }
+}
+
+export function evaluateFormVisibility(
+  definition: ResolvedFormDefinition,
+  answers: readonly FormAnswer[],
+): VisibilitySnapshot {
+  const answered = answers.filter((a) => a.answerText.trim() !== "").map((a) => a.question)
+  const visibleSet = new Set<string>()
+  const requiredAll: string[] = []
+  for (const path of definition.order) {
+    const field = definition.fieldMap.get(path)
+    if (field === undefined) continue
+    if (field.required) requiredAll.push(field.path)
+    const deps = [...field.dependsOn]
+    const parentDepsActive = deps.every((dep) => visibleSet.has(dep))
+    if (fieldVisible(field.path, answered, deps, parentDepsActive)) {
+      visibleSet.add(field.path)
+    }
+  }
+  const visible = definition.order.filter((path) => visibleSet.has(path))
+  const required = activeRequiredFields(visible, requiredAll)
+  return { visible, required }
+}

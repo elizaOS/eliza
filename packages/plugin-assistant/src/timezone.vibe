@@ -1,6 +1,7 @@
 // spec/assistant/timezone.md, "Story: Run my day on my own clock"; spec/assistant/travel.md, "A return ends the trip, a trip starts at the message, and anything else leaves the trip as it was"; spec/assistant/timezone.md, "Whether a name is a zone is the host's zone database to say, and the empty name never is"; spec/assistant/timezone.md, "A stated zone replaces the stored zone only when the resolver knows it"; spec/assistant/timezone.md, "The calendar reads the stored zone, or the agent's zone when none is stored"; spec/assistant/timezone.md, "At a tick, the owner's clock is the travel zone while travelling, else the first zone known"
-import { Machine, calendarZone, opaque, ownerClockZone, stored, type ClockFacts } from "../gen/assistant__timezone.effect.vibe"
+import { Machine, calendarZone, opaque, ownerClockZone, stored, type ClockFacts, type Event as TimezoneEvent } from "../gen/assistant__timezone.effect.vibe"
 import { travellingAt } from "../gen/assistant__travel.effect.vibe"
+import { resolveCanonicalOwnerIdForMessage, type EvaluatorRunContext } from "@elizaos/core"
 import { Facts, readRecord, writeRecord } from "./host.vibe"
 
 module node {
@@ -28,6 +29,7 @@ export function resolveZone(named: string): string | undefined {
   if (plain === "" || plain.length > 64) return undefined
   const alias = plain.toLowerCase()
   if (Object.hasOwn(aliases, alias)) return aliases[alias]
+  if (/^[+-](?:[01]\d|2[0-3]):[0-5]\d$/u.test(plain)) return ianaZone(plain)
   return /^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+){0,3}$/u.test(plain) ? ianaZone(plain) : undefined
 }
 
@@ -47,6 +49,11 @@ const zoneKey = "owner-timezone"
 export interface OwnerFacts {
   readonly zone: string
   readonly travel?: Travel
+}
+
+export async function isOwnerFactTurn({ runtime, message }: Pick<EvaluatorRunContext, "runtime" | "message">): Promise<boolean> {
+  if (message.entityId === runtime.agentId || typeof message.content.text !== "string" || message.content.text.trim() === "") return false
+  return message.entityId === await resolveCanonicalOwnerIdForMessage(runtime, message)
 }
 
 export effect function ownerFacts() {
@@ -70,6 +77,19 @@ export effect function stateOwnerZone(named: string) {
 
 export effect function keepTrip(trip: Travel) {
   try writeRecord(travelKey, trip)
+}
+
+export effect function timezoneStep(key: string, event: TimezoneEvent) {
+  provide stored(`${zoneKey}:${key}`) {
+    const m = try Machine
+    return m.send(event) catch () => undefined
+  }
+}
+
+export effect function timezoneState(key: string) {
+  provide stored(`${zoneKey}:${key}`) {
+    return try (try Machine).get()
+  }
 }
 
 export effect function recordTravel(startAt: number, endAt: number, named: string) {

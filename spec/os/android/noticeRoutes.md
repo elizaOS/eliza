@@ -55,9 +55,9 @@ pure val fenceValues: Set[NoticeFence] = {
 pure val credentialValues: Set[C::DeviceCredential] = {
   val one = { userId: "u1", organizationId: "o1" }
   List(C::initial,
-    { ...C::initial, generation: 1, lastVersion: 1, custody: C::Active({ version: 1, credentialId: "c1", account: one, keyExpiresAt: 100 }) },
+    { ...C::initial, generation: 1, lastVersion: 1, custody: C::Active({ version: 1, credentialId: "c1", account: one, keyExpiresAt: 100, ownerGeneration: 1 }) },
     { ...C::initial, generation: 2, lastVersion: 1, custody: C::Expired({ account: one }) },
-    { ...C::initial, generation: 3, lastVersion: 2, custody: C::Active({ version: 2, credentialId: "c2", account: { ...one, userId: "u2" }, keyExpiresAt: 100 }) }
+    { ...C::initial, generation: 3, lastVersion: 2, custody: C::Active({ version: 2, credentialId: "c2", account: { ...one, userId: "u2" }, keyExpiresAt: 100, ownerGeneration: 2 }) }
   ).foldl(Set(), (acc, c) => acc.union(Set(c)))
 }
 pure def lawSameAccountIsFencedOnce(fence: NoticeFence, credential: C::DeviceCredential, credentialRead: bool): bool =

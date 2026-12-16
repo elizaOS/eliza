@@ -1,6 +1,6 @@
 // spec/os/agentService/channel.md, "Story: Ask the agent only on the routes my app allows"; spec/os/agentService/channel.md, "Story: Stream a reply and stop it"; spec/os/agentService/channel.md, "Story: Receive the agent's live events for my screen"
 import { assert, it } from "@effect/vitest"
-import { BridgeUnavailable, MalformedReply, rejectionCode } from "../../src/bridges/bridge.vibe"
+import { rejectionCode } from "../../src/bridges/bridge.vibe"
 import { agentClient } from "../../src/bridges/agent.vibe"
 
 module android {
@@ -93,6 +93,11 @@ module android {
         if (Object.keys(options).join() !== "family") throw refuse("RouteRefused")
         return wire({ kind: "added", family: options.family, address: "0x0000000000000000000000000000000000000001", privateKey: "unused-test-value" })
       },
+      reviewScheduledMessages: async (options) => {
+        await installed()
+        if (Object.keys(options).sort().join() !== "conversationId,decision,grantExpiresAt,revision,triggerId") throw refuse("RouteRefused")
+        return wire({ kind: options.decision === "authorize" ? "authorized" : "revoked", triggerId: options.triggerId })
+      },
       addListener: async (eventName, listener) => {
         phone.listeners.set(eventName, (event: unknown) => listener(wire(event)))
         return { remove: async () => void phone.listeners.delete(eventName) }
@@ -100,13 +105,11 @@ module android {
     }
   }
 }
+import { refusalOf } from "../support/refusal.vibe"
 import { androidAgent, device, emit } from android
 
 effect function refusal(call: () => Promise<unknown>) {
-  const { cause } = try flip(tryPromise(() => call()))
-  if (cause instanceof MalformedReply) return `malformed ${cause.method}`
-  if (cause instanceof BridgeUnavailable) return `unavailable ${cause.method}`
-  return `rejected ${rejectionCode(cause)}`
+  return try refusalOf(call, (cause) => `rejected ${rejectionCode(cause)}`, false)
 }
 
 effect function settle() {
@@ -132,14 +135,17 @@ it.live("Ask the agent only on the routes my app allows, and read its status wit
   const wallet = { family: "evm" as const, address: "0x0000000000000000000000000000000000000001" }
   const revealed = try promise(() => agent.revealWalletPrivateKey(wallet))
   const imported = try promise(() => agent.importWalletPrivateKey(wallet))
+  const recap = { triggerId: "recap", revision: 2, conversationId: "room", decision: "authorize" as const, grantExpiresAt: 1_800_000_000_000 }
+  const messagesReviewed = try promise(() => agent.reviewScheduledMessages(recap))
   phone.installed = false
   const missing = try promise(() => agent.getStatus())
   const startMissing = try refusal(() => agent.start())
   const revealMissing = try promise(() => agent.revealWalletPrivateKey(wallet))
   const importMissing = try promise(() => agent.importWalletPrivateKey(wallet))
+  const messagesMissing = try promise(() => agent.reviewScheduledMessages(recap))
 
   try Effect.try(() => assert.deepStrictEqual(
-    { running, health, described, cutOff, refused, streamOnPlain, failed, unnamed, review, revealed, imported, missing, startMissing, revealMissing, importMissing },
+    { running, health, described, cutOff, refused, streamOnPlain, failed, unnamed, review, revealed, imported, messagesReviewed, missing, startMissing, revealMissing, importMissing, messagesMissing },
     {
       running: { available: true, state: "running", epoch: 3, requestBodyLimit: 1048576 },
       health: { status: 200, data: { ready: true, echo: null } },
@@ -152,10 +158,12 @@ it.live("Ask the agent only on the routes my app allows, and read its status wit
       review: { kind: "unavailable" },
       revealed: { kind: "shown" },
       imported: { kind: "added", family: "evm", address: wallet.address },
+      messagesReviewed: { kind: "authorized" },
       missing: { available: false, state: "unavailable", epoch: 0, requestBodyLimit: 0 },
       startMissing: "unavailable start",
       revealMissing: { kind: "unavailable" },
       importMissing: { kind: "unavailable" },
+      messagesMissing: { kind: "unavailable" },
     },
   ))
 })

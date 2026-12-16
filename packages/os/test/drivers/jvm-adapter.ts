@@ -299,6 +299,19 @@ function compile(main: string, found: Sources, dependencies: readonly string[], 
   }
 }
 
+interface PeerAnswer {
+  readonly peer: number | null;
+  readonly appUid: number;
+  readonly trusted: boolean;
+}
+
+/** @throws {Error} */
+export function peerAnswers(): PeerAnswer[] {
+  const main = "ai.eliza.os.agent.PeerCheck";
+  const out = execFileSync(javaTool("java"), ["-cp", compileAdapter(main), main], { encoding: "utf8", timeout: 120_000 });
+  return out.trim().split("\n").map((line) => JSON.parse(line) as PeerAnswer);
+}
+
 export async function orgJsonAdapterClasspath(main: string, trees?: readonly string[]): Promise<string> {
   const jar = await jsonJavaArtifact();
   return [compileAdapter(main, trees === undefined ? undefined : sources(trees, trees), [jar]), jar].join(path.delimiter);

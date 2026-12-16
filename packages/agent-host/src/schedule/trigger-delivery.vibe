@@ -1,10 +1,14 @@
-// spec/agent/schedule/triggers.md, "A new trigger is saved disabled, for a conversation that can take it, with a future first instant or an event name"; spec/agent/schedule/triggers.md, "A run delivers only to the room it started with and succeeds only when its turn completed"; spec/agent/schedule/triggers.md, "A run's prompt is told to the model as the trigger that fired, and the history never shows it as the owner's message"; spec/agent/schedule/triggers.md, "A delivered run tells the open screen its conversation changed and sends each reply it stored, and a run without its room tells nothing"
+// spec/agent/schedule/triggers.md, "A new trigger is saved disabled, for a conversation that can take it, with a future first instant or an event name"; spec/agent/schedule/triggers.md, "A run delivers only to the room it started with and succeeds only when its turn completed"; spec/agent/schedule/triggers.md, "A run's prompt is told to the model as the trigger that fired, and the history never shows it as the owner's message"; spec/agent/schedule/triggers.md, "A delivered run tells the open screen its conversation changed and sends each reply it stored, and a run without its room tells nothing"; spec/agent/schedule/triggers.md, "A run that stored a reply leaves the owner one notice that opens its conversation"
 module node {
-  import { MESSAGE_SOURCE_TRIGGER_PROMPT, MISSED_SCHEDULED_OCCURRENCE_TEXT, type AgentRuntime, type Memory, type MessageProcessingResult } from "@elizaos/core"
-  import { announcedReplies, type RunOutcome } from "../../gen/agent__schedule__triggers.ts"
+  import { firstOfLocalDay, knownZone } from "@elizaos/agent"
+  import { MESSAGE_SOURCE_TRIGGER_PROMPT, MISSED_SCHEDULED_OCCURRENCE_TEXT, notificationServiceKey, serviceOf, type AgentRuntime, type Memory, type MessageProcessingResult } from "@elizaos/core"
+  import { announcedReplies, runNoticed, type RunOutcome, type ScheduledMessagesOccurrence } from "../../gen/agent__schedule__triggers.ts"
   import { conversationStore, type ConversationOwner, type ConversationRecord } from "../conversation/conversations.vibe"
   import { messageView } from "../conversation/history.vibe"
+  import { hostNoteMark } from "../conversation/reply-text.vibe"
   import { processTurn } from "../conversation/turns.vibe"
+  import type { RecapWindow } from "./communications-recap.vibe"
+  import type { ScheduledMessagesOccurrenceReader } from "./reviewed-messages.vibe"
   import type { ConversationNews } from "../host/module.vibe"
 
   export type ResolvedRoom =
@@ -23,6 +27,9 @@ module node {
   export interface FiredPrompt {
     readonly displayName: string
     readonly instructions: string
+    readonly calendar?: { readonly timezone: string; readonly cutoff: number }
+    readonly program?: "communications-recap-v1"
+    readonly messagesOccurrence?: ScheduledMessagesOccurrence
   }
 
   export interface TriggerDelivery {
@@ -68,7 +75,21 @@ module node {
     }
   }
 
-  export function triggerDelivery(runtime: AgentRuntime, owner: ConversationOwner, news: ConversationNews): TriggerDelivery {
+  function windowOf(calendar: FiredPrompt["calendar"]): (RecapWindow & { readonly day: string; readonly timezone: string }) | undefined {
+    if (calendar === undefined || !knownZone(calendar.timezone)) return undefined
+    const through = new Date(calendar.cutoff)
+    const day = through.toLocaleDateString("en-CA", { timeZone: calendar.timezone })
+    const start = new Date(firstOfLocalDay(Date.parse(day), calendar.timezone))
+    return { day, timezone: calendar.timezone, startAt: start.toISOString(), endAt: through.toISOString() }
+  }
+
+  function describePrompt({ displayName, instructions }: FiredPrompt, window: ReturnType<typeof windowOf>): string {
+    const command = `Scheduled trigger "${displayName}" fired. Do this now: ${instructions.trim()}`
+    if (window === undefined) return command
+    return `${command}\n${hostNoteMark}: The schedule's local date is ${window.day} in ${window.timezone}. For today up to this occurrence, use [${window.startAt}, ${window.endAt}) as the time window.`
+  }
+
+  export function triggerDelivery(runtime: AgentRuntime, owner: ConversationOwner, news: ConversationNews, nativeMessages?: ScheduledMessagesOccurrenceReader): TriggerDelivery {
     const store = conversationStore(runtime, owner)
     const ready = (conversationId: string): ResolvedRoom =>
       runtime.messageService ? { kind: "Resolved", conversationId } : { kind: "Unavailable" }
@@ -78,6 +99,17 @@ module node {
       for (const reply of replies.slice(0, announcedReplies(true, replies.length))) {
         news.proactive({ type: "proactive-message", conversationId, roomId, message: await messageView(runtime, reply) })
       }
+    }
+
+    async function notice({ id: conversationId }: ConversationRecord, replies: readonly Memory[], displayName: string, triggerId: string): Promise<void> {
+      const [first] = replies
+      const notifications = serviceOf(runtime, notificationServiceKey)
+      if (first === undefined || !runNoticed(true, replies.length) || notifications === null) return
+      const text = (first.content.text ?? "").trim()
+      await notifications.notify({
+        title: displayName, body: text.length > 400 ? `${text.slice(0, 399)}…` : text, category: "workflow", source: "triggers",
+        groupKey: `trigger:${triggerId}`, deepLink: "/chat", data: { conversationId, ...(first.id === undefined ? {} : { messageId: first.id }), triggerId },
+      })
     }
 
     return {
@@ -92,9 +124,20 @@ module node {
         const conversation = await store.find(conversationId)
         if (conversation === undefined) return { kind: "RoomGone" }
         try {
-          const told = `Scheduled trigger "${prompt.displayName}" fired. Do this now: ${prompt.instructions.trim()}`
-          const result = await processTurn(runtime, owner, conversation, told, signal, { metadata: { type: "custom", triggerId }, input: { source: MESSAGE_SOURCE_TRIGGER_PROMPT } })
+          const window = windowOf(prompt.calendar)
+          if (prompt.program !== undefined && window === undefined) return { kind: "Turn", turn: "Denied", reason: "The recap's local time window was unavailable" }
+          const told = describePrompt(prompt, window)
+          const occurrence = prompt.messagesOccurrence
+          const scheduledRecap = prompt.program === undefined || window === undefined ? undefined : {
+            startAt: window.startAt, endAt: window.endAt,
+            ...(occurrence === undefined || nativeMessages === undefined ? {} : { readPhoneMessages: (signal: AbortSignal) => nativeMessages(occurrence, signal) }),
+          }
+          const result = await processTurn(runtime, owner, conversation, told, signal, {
+            metadata: { type: "custom", triggerId }, input: { source: MESSAGE_SOURCE_TRIGGER_PROMPT },
+            ...(scheduledRecap === undefined ? {} : { scheduledRecap }),
+          })
           await announce(conversation, result.responseMessages).catch((cause: unknown) => runtime.reportError("triggers.announce", cause, { triggerId, conversationId }))
+          await notice(conversation, result.responseMessages, prompt.displayName, triggerId).catch((cause: unknown) => runtime.reportError("triggers.notice", cause, { triggerId, conversationId }))
           return turnOf(result)
         } catch (cause) {
           runtime.reportError("triggers.delivery", cause, { triggerId, conversationId })

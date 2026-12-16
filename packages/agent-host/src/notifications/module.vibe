@@ -1,18 +1,24 @@
-// spec/agent/notifications.md, "Story: Read my notices and mark them read from my own client"
+// spec/agent/notifications.md, "Story: Read my notices and mark them read from my own client"; spec/agent/notificationSummaries.md, "Story: Summarize notifications without leaking secrets or exceeding consent"
 import { NotificationService } from "@elizaos/core"
 import type { AgentModule, ModuleFactory } from "../host/module.vibe"
 import { notificationRoutes } from "./routes.vibe"
+import { createNotificationSummaryCoordinator } from "./summaries.vibe"
+import { notificationSummaryRoutes } from "./summary-routes.vibe"
 
 export const notificationsModuleName = "@elizaos/agent/notifications"
 
 export const notificationsModule: ModuleFactory<never> = effect (context) => {
+  const summaries = try createNotificationSummaryCoordinator({
+    runtime: context.runtime,
+    stateDirectory: context.stateDirectory,
+  })
   return {
     name: notificationsModuleName,
     plugin: {
       name: notificationsModuleName,
-      description: "The owner's notice list and read mark over the agent's notification inbox",
+      description: "The owner's notice list, read mark, and opt-in notification summaries over the agent's notification inbox",
       services: [NotificationService],
-      routes: notificationRoutes(context.runtime),
+      routes: [...notificationRoutes(context.runtime), ...notificationSummaryRoutes(summaries)],
     },
   } satisfies AgentModule
 }

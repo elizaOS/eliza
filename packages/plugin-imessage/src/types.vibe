@@ -1,0 +1,347 @@
+// spec/imessage/context.md, "Setup status, pagination limits, and contact identifiers fail closed"
+import { type Service, truncateWellFormed } from "@elizaos/core"
+import {
+  clampMessagesLimit,
+  contactIdSafe,
+  MAX_ACTION_PAGE_LIMIT,
+  MAX_CONTEXT_CHATS,
+  MAX_CONTEXT_MESSAGES,
+  MAX_MESSAGE_PREVIEW_CHARS,
+  MAX_ROUTE_MESSAGES_LIMIT,
+} from "../gen/imessage__context.effect.vibe"
+import type { SecretBlooioCredential } from "../gen/imessage.effect.vibe"
+
+export {
+  MAX_ACTION_PAGE_LIMIT,
+  MAX_CONTEXT_CHATS,
+  MAX_CONTEXT_MESSAGES,
+  MAX_MESSAGE_PREVIEW_CHARS,
+  MAX_ROUTE_MESSAGES_LIMIT,
+}
+
+export const MAX_IMESSAGE_MESSAGE_LENGTH = 4000
+export const DEFAULT_POLL_INTERVAL_MS = 5000
+export const IMESSAGE_SERVICE_NAME = "imessage"
+export const DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES = 50 * 1024 * 1024
+export const DEFAULT_MESSAGES_LIMIT = 50
+
+export const IMessageEventTypes = {
+  MESSAGE_RECEIVED: "IMESSAGE_MESSAGE_RECEIVED",
+  MESSAGE_SENT: "IMESSAGE_MESSAGE_SENT",
+  REACTION_RECEIVED: "IMESSAGE_REACTION_RECEIVED",
+  SYSTEM_EVENT: "IMESSAGE_SYSTEM_EVENT",
+  CONNECTION_READY: "IMESSAGE_CONNECTION_READY",
+  ERROR: "IMESSAGE_ERROR",
+} as const
+
+export type IMessageEventType = (typeof IMessageEventTypes)[keyof typeof IMessageEventTypes]
+export type IMessageChatType = "direct" | "group"
+export type IMessageReactionNotificationMode = "off" | "own" | "all" | "allowlist"
+
+export error IMessageUnavailable { stage: string }
+
+export interface IMessageSettings {
+  transport: "native" | "blooio"
+  dbPath?: string
+  pollIntervalMs: number
+  heartbeatIntervalMs: number
+  dmPolicy: "open" | "pairing" | "allowlist" | "disabled"
+  groupPolicy: "open" | "allowlist" | "disabled"
+  allowFrom: string[]
+  enabled: boolean
+  blooioApiKey?: Redacted.Redacted<SecretBlooioCredential>
+  blooioWebhookSecret?: Redacted.Redacted<SecretBlooioCredential>
+  blooioFromNumber?: string
+  blooioChannelId?: string
+}
+
+export interface IMessageContact {
+  handle: string
+  displayName?: string
+  isPhoneNumber: boolean
+}
+
+export interface IMessageChat {
+  chatId: string
+  chatType: IMessageChatType
+  displayName?: string
+  participants: IMessageContact[]
+}
+
+export interface IMessageMessage {
+  id: string
+  text: string
+  handle: string
+  chatId: string
+  timestamp: number
+  isFromMe: boolean
+  hasAttachments: boolean
+  attachmentPaths?: string[]
+  chatType?: IMessageChatType
+  guid?: string
+  replyToGuid?: string
+}
+
+export interface IMessageListMessagesOptions {
+  chatId?: string
+  limit?: number
+}
+
+export interface IMessageSendOptions {
+  accountId?: string
+  mediaUrl?: string
+  mediaUrls?: string[]
+  maxBytes?: number
+  idempotencyKey?: string
+  allowLocalFiles?: boolean
+}
+
+export interface IMessageSendResult {
+  success: boolean
+  messageId?: string
+  messageIds?: string[]
+  localEffectIds?: string[]
+  chatId?: string
+  error?: string
+}
+
+export interface IMessagePermissionAction {
+  type: "full_disk_access"
+  label: string
+  url: string
+  instructions: string[]
+}
+
+export interface IMessageServiceStatus {
+  transport: "native" | "blooio"
+  available: boolean
+  connected: boolean
+  chatDbAvailable: boolean
+  sendOnly: boolean
+  chatDbPath: string
+  reason: string | null
+  permissionAction: IMessagePermissionAction | null
+  webhookPath: string | null
+  channelId: string | null
+}
+
+export interface IIMessageService extends Service {
+  isConnected(): boolean
+  getStatus(): IMessageServiceStatus
+  isMacOS(): boolean
+  sendMessage(to: string, text: string, options?: IMessageSendOptions): Promise<IMessageSendResult>
+  getRecentMessages(limit?: number): Promise<IMessageMessage[]>
+  getMessages(options?: IMessageListMessagesOptions): Promise<IMessageMessage[]>
+  getChats(): Promise<IMessageChat[]>
+  handleBlooioWebhook(
+    rawBody: string,
+    signature: string | undefined,
+  ): Promise<"accepted" | "ignored" | "unauthorized">
+}
+
+export error IMessagePluginError {
+  message: string
+  code: string
+  details?: Record<string, unknown>
+}
+
+export error IMessageConfigurationError {
+  message: string
+  setting?: string
+}
+
+export error IMessageNotSupportedError {
+  message: string
+}
+
+export function hasC0Control(value: string): boolean {
+  return [...value].some((ch) => {
+    const code = ch.charCodeAt(0)
+    return code <= 0x1f || code === 0x7f
+  })
+}
+
+export function isPhoneNumber(input: string): boolean {
+  const cleaned = input.replace(/[\s\-().]/g, "")
+  return /^\+?\d{10,15}$/.test(cleaned)
+}
+
+export function isEmail(input: string): boolean {
+  const at = input.indexOf("@")
+  if (at <= 0 || at !== input.lastIndexOf("@")) return false
+  const dot = input.indexOf(".", at + 2)
+  if (dot < 0 || dot === input.length - 1) return false
+  for (let index = 0; index < input.length; index += 1) {
+    const character = input[index]
+    if (character === "@") continue
+    if (character?.trim() === "") return false
+  }
+  return true
+}
+
+export function isValidIMessageTarget(target: string): boolean {
+  const trimmed = target.trim()
+  if (!trimmed || hasC0Control(trimmed)) return false
+  if (trimmed.startsWith("chat_id:")) {
+    return trimmed.slice("chat_id:".length).trim().length > 0
+  }
+  return isPhoneNumber(trimmed) || isEmail(trimmed)
+}
+
+export function normalizeIMessageTarget(target: string): string | null {
+  const trimmed = target.trim()
+  if (!trimmed || hasC0Control(trimmed)) return null
+  if (trimmed.startsWith("chat_id:")) return trimmed
+  if (trimmed.toLowerCase().startsWith("imessage:")) {
+    const rest = trimmed.slice(9).trim()
+    return rest || null
+  }
+  return trimmed
+}
+
+export function formatPhoneNumber(phone: string): string {
+  let cleaned = phone.replace(/[\s\-().]/g, "")
+  if (cleaned.length > 10 && !cleaned.startsWith("+") && !cleaned.startsWith("0")) {
+    cleaned = `+${cleaned}`
+  }
+  return cleaned
+}
+
+export function normalizeContactHandle(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed || hasC0Control(trimmed)) return ""
+  if (trimmed.includes("@")) return trimmed.toLowerCase()
+  const hasPlus = trimmed.startsWith("+")
+  const digitsOnly = trimmed.replace(/[^\d]/g, "")
+  if (!digitsOnly) return ""
+  return formatPhoneNumber(hasPlus ? `+${digitsOnly}` : digitsOnly)
+}
+
+export function normalizeIMessageConnectorHandle(value: string): string {
+  const stripped = value
+    .trim()
+    .replace(/^(?:messages?|sms|text):/i, "")
+    .trim()
+  const normalizedTarget = normalizeIMessageTarget(stripped) ?? stripped
+  if (!normalizedTarget || hasC0Control(normalizedTarget)) return ""
+  if (normalizedTarget.startsWith("chat_id:")) return normalizedTarget
+  if (/^(?:imessage|sms|rcs);/i.test(normalizedTarget)) {
+    return `chat_id:${normalizedTarget}`
+  }
+  if (isEmail(normalizedTarget)) return normalizedTarget.toLowerCase()
+  if (isPhoneNumber(normalizedTarget)) return formatPhoneNumber(normalizedTarget)
+  return normalizeContactHandle(normalizedTarget) || normalizedTarget
+}
+
+export function isAllowlistedHandle(allowFrom: readonly string[], handle: string): boolean {
+  const normalizedHandle = normalizeContactHandle(handle)
+  if (!normalizedHandle) return false
+  return allowFrom.some((allowed) => normalizeContactHandle(allowed) === normalizedHandle)
+}
+
+export type ParsedContactId =
+  | { readonly ok: true; readonly id: string }
+  | { readonly ok: false; readonly reason: "missing" | "malformed" }
+
+export function isValidIMessageContactId(id: string): boolean {
+  return contactIdSafe({
+    nonEmpty: id.trim().length > 0,
+    validEncoding: true,
+    hasControl: hasC0Control(id),
+    hasSeparator: id.includes("/") || id.includes("\\"),
+    hasTraversal: id === "." || id === ".." || id.includes(".."),
+  })
+}
+
+export function parseIMessageContactId(pathname: string): ParsedContactId {
+  const prefix = "/api/imessage/contacts/"
+  if (!pathname.startsWith(prefix)) return { ok: false, reason: "missing" }
+  const rest = pathname.slice(prefix.length)
+  if (!rest) return { ok: false, reason: "missing" }
+  let id = ""
+  let validEncoding = true
+  try {
+    id = decodeURIComponent(rest)
+  } catch {
+    validEncoding = false
+  }
+  if (!validEncoding) return { ok: false, reason: "malformed" }
+  if (!id) return { ok: false, reason: "missing" }
+  return isValidIMessageContactId(id) ? { ok: true, id } : { ok: false, reason: "malformed" }
+}
+
+export function parsePositivePageLimit(
+  raw: string | null,
+  fallback = DEFAULT_MESSAGES_LIMIT,
+  ceiling = MAX_ROUTE_MESSAGES_LIMIT,
+): number | null {
+  if (raw === null || raw.trim() === "") return fallback
+  const trimmed = raw.trim()
+  if (!/^[1-9]\d*$/.test(trimmed)) return null
+  const parsed = Number.parseInt(trimmed, 10)
+  if (!Number.isSafeInteger(parsed)) return null
+  return clampMessagesLimit(parsed, fallback, ceiling)
+}
+
+module node {
+  const graphemeSegmenter = new Intl.Segmenter("en", { granularity: "grapheme" })
+
+  export function splitGraphemePrefix(text: string, maxLength: number): number {
+    let end = 0
+    for (const part of graphemeSegmenter.segment(text)) {
+      if (end + part.segment.length > maxLength) break
+      end += part.segment.length
+    }
+    return end
+  }
+}
+
+import { splitGraphemePrefix } from node
+
+function truncateGraphemeSafe(text: string, maxLength: number): string {
+  if (text.length <= maxLength) return text
+  const end = splitGraphemePrefix(text, maxLength)
+  if (end > 0) return text.slice(0, end)
+  return truncateWellFormed(text, maxLength)
+}
+
+function takeAtLeastOneUnit(text: string, limit: number): string {
+  const chunk = truncateGraphemeSafe(text, limit)
+  return chunk.length > 0 ? chunk : truncateWellFormed(text, limit + 1)
+}
+
+export function splitMessageForIMessage(
+  text: string,
+  maxLength = MAX_IMESSAGE_MESSAGE_LENGTH,
+): string[] {
+  const limit = Number.isFinite(maxLength) && maxLength >= 1
+    ? Math.floor(maxLength)
+    : MAX_IMESSAGE_MESSAGE_LENGTH
+  if (text.length <= limit) return [text]
+  const chunks: string[] = []
+  let remaining = text
+  while (remaining.length > 0) {
+    if (remaining.length <= limit) {
+      chunks.push(remaining)
+      break
+    }
+    let breakPoint = limit
+    const newlineIdx = remaining.lastIndexOf("\n", limit)
+    if (newlineIdx > limit / 2) {
+      breakPoint = newlineIdx + 1
+    } else {
+      const spaceIdx = remaining.lastIndexOf(" ", limit)
+      if (spaceIdx > limit / 2) {
+        breakPoint = spaceIdx + 1
+      }
+    }
+    const head = takeAtLeastOneUnit(remaining, breakPoint)
+    chunks.push(head.trimEnd())
+    remaining = remaining.slice(head.length).trimStart()
+  }
+  return chunks
+}
+
+export function isGroupIMessage(message: IMessageMessage): boolean {
+  return message.chatType ? message.chatType === "group" : message.chatId.includes(";+;")
+}

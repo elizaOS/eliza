@@ -8,6 +8,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicLong;
 import javax.crypto.*;
 import org.json.*;
 
@@ -39,6 +40,7 @@ public class PasswordVaultStore {
       if (deviceContext == null) return;
       if (!deviceUnlockedNow(deviceContext)) throw new DeviceLocked();
     }
+    void enforceDeviceUnlocked() throws DeviceLocked { checkDevice(); }
     int authenticators() { return biometric ? KeyProperties.AUTH_BIOMETRIC_STRONG | KeyProperties.AUTH_DEVICE_CREDENTIAL : KeyProperties.AUTH_DEVICE_CREDENTIAL; }
   }
   public static boolean deviceUnlockedNow(android.content.Context context) {
@@ -53,6 +55,8 @@ public class PasswordVaultStore {
   private final boolean authenticationRequired;
   private final KeyPolicy policy;
   private final byte[] aad;
+  private final AtomicLong version = new AtomicLong(0);
+  public long mutationVersion() { return version.get(); }
   public PasswordVaultStore(File directory, String alias, byte[] aad, boolean authenticationRequired) throws IOException {
     this(directory, alias, aad, authenticationRequired ? KeyPolicy.LEGACY : null);
   }
@@ -71,6 +75,10 @@ public class PasswordVaultStore {
   private SecretKey keyLocked(boolean existing) throws Exception {
     checkDevice();
     KeyStore keys = KeyStore.getInstance("AndroidKeyStore"); keys.load(null);
+    boolean orphanDeviceKey = devicePolicyFile != null && !existing && !exists()
+      && !devicePolicyFile.getBaseFile().exists()
+      && !new File(devicePolicyFile.getBaseFile().getPath() + ".bak").exists();
+    if (keys.containsAlias(alias) && orphanDeviceKey) keys.deleteEntry(alias);
     if (keys.containsAlias(alias)) {
       SecretKey key=(SecretKey)keys.getKey(alias,null);
       android.security.keystore.KeyInfo info=(android.security.keystore.KeyInfo)SecretKeyFactory.getInstance(key.getAlgorithm(),"AndroidKeyStore").getKeySpec(key,android.security.keystore.KeyInfo.class);
@@ -80,7 +88,7 @@ public class PasswordVaultStore {
       if (devicePolicyFile != null) verifyDeviceKeyProvenance(key);
       return key;
     }
-    if (existing || (devicePolicyFile != null && (devicePolicyFile.getBaseFile().exists() || new File(devicePolicyFile.getBaseFile().getPath() + ".bak").exists()))) throw new KeyLost();
+    if (existing || exists() || (devicePolicyFile != null && (devicePolicyFile.getBaseFile().exists() || new File(devicePolicyFile.getBaseFile().getPath() + ".bak").exists()))) throw new KeyLost();
     KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
     KeyGenParameterSpec.Builder spec = new KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
       .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setRandomizedEncryptionRequired(true);
@@ -94,11 +102,16 @@ public class PasswordVaultStore {
     generator.init(spec.build());
     SecretKey generated = generator.generateKey();
     if (devicePolicyFile != null) {
-      byte[] marker = PasswordVaultFrame.seal(generated, devicePolicyAad(), devicePolicyValue(platformDeviceLock));
       FileOutputStream output = null;
-      try { output = devicePolicyFile.startWrite(); output.write(marker); devicePolicyFile.finishWrite(output); }
-      catch (Exception failure) { if (output != null) devicePolicyFile.failWrite(output); throw failure; }
-      verifyDeviceKeyProvenance(generated);
+      try {
+        byte[] marker = PasswordVaultFrame.seal(generated, devicePolicyAad(), devicePolicyValue(platformDeviceLock));
+        output = devicePolicyFile.startWrite(); output.write(marker); devicePolicyFile.finishWrite(output);
+        verifyDeviceKeyProvenance(generated);
+      } catch (Exception failure) {
+        if (output != null) devicePolicyFile.failWrite(output);
+        try { keys.deleteEntry(alias); } catch (Exception cleanup) { failure.addSuppressed(cleanup); }
+        throw failure;
+      }
     }
     return generated;
   }
@@ -160,8 +173,9 @@ public class PasswordVaultStore {
     if (!unrecoverable()) throw new IOException("Saved passwords are not damaged");
     KeyStore keys = KeyStore.getInstance("AndroidKeyStore"); keys.load(null);
     if (keys.containsAlias(alias)) keys.deleteEntry(alias);
-    file.delete();
-    if (devicePolicyFile != null) devicePolicyFile.delete();
+    if (devicePolicyFile != null) deleteAtomic(devicePolicyFile);
+    deleteAtomic(file);
+    version.incrementAndGet();
   }
 
   /**
@@ -179,6 +193,7 @@ public class PasswordVaultStore {
     }
     deleteAtomic(file);
     if (devicePolicyFile != null) deleteAtomic(devicePolicyFile);
+    version.incrementAndGet();
   }
   private static void deleteAtomic(AtomicFile target) throws IOException {
     target.delete();
@@ -188,7 +203,7 @@ public class PasswordVaultStore {
   }
 
   public android.security.keystore.KeyInfo keyProtection() throws Exception {
-    SecretKey key=key(false);
+    SecretKey key=key(true);
     return (android.security.keystore.KeyInfo)SecretKeyFactory.getInstance(key.getAlgorithm(),"AndroidKeyStore").getKeySpec(key,android.security.keystore.KeyInfo.class);
   }
   private JSONArray load() throws Exception {
@@ -213,6 +228,7 @@ public class PasswordVaultStore {
     try { out = file.startWrite(); out.write(frame); file.finishWrite(out); }
     catch (Exception failure) { if (out != null) file.failWrite(out); throw failure; }
     File target = file.getBaseFile(); target.setReadable(false, false); target.setReadable(true, true); target.setWritable(false, false); target.setWritable(true, true);
+    version.incrementAndGet();
   }
   /**
    * Copy an authenticated native snapshot into a distinct device-unlocked vault. Preserve the
@@ -311,9 +327,15 @@ public class PasswordVaultStore {
     }
     checkDevice(); return summaries;
   }
+  public static String derivedLabel(String value) {
+    if (value.length() <= MAX_LABEL) return value;
+    int end = MAX_LABEL;
+    if (Character.isHighSurrogate(value.charAt(end - 1))) end--;
+    return value.substring(0, end);
+  }
   private static String entryLabel(JSONObject item, List<String> facets) throws Exception {
     String label = item.optString("label", "");
-    return label.isEmpty() ? (facets.isEmpty() ? item.getString("username") : facets.get(0)) : label;
+    return label.isEmpty() ? derivedLabel(facets.isEmpty() ? item.getString("username") : facets.get(0)) : label;
   }
   /** One native export snapshot. Contains passwords: never return it through a bridge or log it. */
   public synchronized JSONArray exportEntries() throws Exception {
@@ -406,6 +428,11 @@ public class PasswordVaultStore {
       .put("createdAt", previous == null ? now : previous.optLong("createdAt", previous.optLong("updatedAt", now)))
       .put("label", name).put("bindings", new JSONArray(new ArrayList<>(normalized)))
       .put("revision", previous == null ? 1 : previous.optLong("revision", 0) + 1);
+    if (previous != null) {
+      for (String extraKey : new String[]{"notes", "recoveryCodes", "apiKeys", "extraSecrets"}) {
+        if (previous.has(extraKey)) value.put(extraKey, previous.get(extraKey));
+      }
+    }
     if (found >= 0) records.put(found, value); else records.put(value);
     return id;
   }

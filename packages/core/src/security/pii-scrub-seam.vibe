@@ -29,6 +29,12 @@ export interface Tier0Span {
   readonly end: number
 }
 
+export interface ScrubSpanRange {
+  readonly start: number
+
+  readonly end: number
+}
+
 export interface ScrubEscalationResult {
   readonly tier0: readonly Tier0Span[]
 
@@ -64,6 +70,168 @@ function toTier0(matches: readonly PiiMatch[]): Tier0Span[] {
   }))
 }
 
+const UNSPACED_SCRIPT_CHAR =
+  "[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}\\p{Script=Bopomofo}\\p{Script=Yi}\\p{Script=Thai}\\p{Script=Lao}\\p{Script=Khmer}\\p{Script=Myanmar}\\p{Script=Tibetan}\\p{Script=Tai_Le}\\p{Script=New_Tai_Lue}\\p{Script=Tai_Tham}\\p{Script=Tai_Viet}\\p{Script=Kayah_Li}\\p{Script=Javanese}\\p{Script=Balinese}\\u3005-\\u3007\\u3030-\\u303c\\u309b\\u309c\\u30fc\\uff70\\uff9e\\uff9f]"
+const UNSPACED_SCRIPT_RE = new RegExp(UNSPACED_SCRIPT_CHAR, "u")
+const ECHO_WORD_CHAR = `(?:(?!${UNSPACED_SCRIPT_CHAR})[\\p{L}\\p{M}\\p{N}])`
+const ECHO_START_WORD_CHAR_RE = new RegExp(`^${ECHO_WORD_CHAR}`, "u")
+const ECHO_END_WORD_CHAR_RE = new RegExp(`${ECHO_WORD_CHAR}$`, "u")
+const ECHO_COMBINING_MARK_START_RE = /^\p{M}/u
+const ECHO_ALNUM_RE = /[\p{L}\p{N}]/u
+const ECHO_PROCLITIC =
+  "(?:[\\u0648\\u0641\\u0628\\u0644\\u0643](?:[\\u064b-\\u065f])?(?:[\\u0648\\u0641\\u0628\\u0644\\u0643](?:[\\u064b-\\u065f])?)?(?:\\u0627\\u0644|\\u0644\\u0644)?|\\u0627\\u0644|\\u0644\\u0644|(?:[\\u05d5\\u05d4\\u05d1\\u05db\\u05dc\\u05de\\u05e9](?:[\\u05b0-\\u05bc])?){1,3})"
+const ECHO_PROCLITIC_SUFFIX_RE = new RegExp(
+  `(?<!${ECHO_WORD_CHAR})${ECHO_PROCLITIC}$`,
+  "u",
+)
+
+function normalizeEchoCandidate(value: string): string {
+  return value.normalize("NFKC").toLowerCase().replace(/[\s_-]+/gu, " ").trim()
+}
+
+function hasMinCodePoints(value: string, minCodePoints: number): boolean {
+  let count = 0
+  for (const _ch of value) {
+    count += 1
+    if (count >= minCodePoints) return true
+  }
+  return false
+}
+
+function replacementEchoesSpan(replacement: string, trimmedSpan: string): boolean {
+  const normReplacement = normalizeEchoCandidate(replacement)
+  const normSpan = normalizeEchoCandidate(trimmedSpan)
+  if (normSpan.length === 0 || normReplacement.length === 0) return false
+  if (normReplacement === normSpan) return true
+  if (normSpan.length > normReplacement.length) return false
+  if (!ECHO_ALNUM_RE.test(normSpan)) return false
+
+  if (!hasMinCodePoints(normSpan, 2)) return false
+  const shortSpacedSpan = !UNSPACED_SCRIPT_RE.test(normSpan) && !hasMinCodePoints(normSpan, 3)
+
+  const checkStartBoundary = ECHO_START_WORD_CHAR_RE.test(normSpan)
+  const checkEndBoundary = ECHO_END_WORD_CHAR_RE.test(normSpan)
+
+  let from = 0
+  while (from <= normReplacement.length - normSpan.length) {
+    const idx = normReplacement.indexOf(normSpan, from)
+    if (idx < 0) break
+    if (shortSpacedSpan && idx !== 0) {
+      from = idx + 1
+      continue
+    }
+    const end = idx + normSpan.length
+
+    let startOk = true
+    if (checkStartBoundary && idx > 0) {
+      const lookbehind = normReplacement.slice(Math.max(0, idx - 24), idx)
+      if (
+        ECHO_END_WORD_CHAR_RE.test(lookbehind)
+        && !ECHO_PROCLITIC_SUFFIX_RE.test(lookbehind)
+      ) {
+        startOk = false
+      }
+    }
+
+    let endOk = true
+    if (startOk && end < normReplacement.length) {
+      const lookahead = normReplacement.slice(end, Math.min(normReplacement.length, end + 8))
+      if (
+        ECHO_COMBINING_MARK_START_RE.test(lookahead)
+        || (checkEndBoundary && ECHO_START_WORD_CHAR_RE.test(lookahead))
+      ) {
+        endOk = false
+      }
+    }
+
+    if (startOk && endOk) return true
+    from = idx + 1
+  }
+  return false
+}
+
+function mergeOverlappingRanges(raw: readonly ScrubSpanRange[]): ScrubSpanRange[] {
+  if (raw.length <= 1) return [...raw]
+  const sorted = [...raw].sort((a, b) => a.start - b.start || b.end - a.end)
+  const merged: ScrubSpanRange[] = []
+  let curStart = sorted[0].start
+  let curEnd = sorted[0].end
+  for (let i = 1; i < sorted.length; i += 1) {
+    const next = sorted[i]
+    if (next.start <= curEnd) {
+      if (next.end > curEnd) curEnd = next.end
+    } else {
+      merged.push({ start: curStart, end: curEnd })
+      curStart = next.start
+      curEnd = next.end
+    }
+  }
+  merged.push({ start: curStart, end: curEnd })
+  return merged
+}
+
+function appendSpanOccurrences(
+  out: ScrubSpanRange[],
+  text: string,
+  span: string,
+): void {
+  const len = span.length
+  if (len === 0 || len > text.length) return
+  let from = 0
+  let curStart = -1
+  let curEnd = -1
+  while (from <= text.length - len) {
+    const idx = text.indexOf(span, from)
+    if (idx < 0) break
+    const end = idx + len
+    if (curStart < 0) {
+      curStart = idx
+      curEnd = end
+    } else if (idx < curEnd) {
+      curEnd = end
+    } else {
+      out.push({ start: curStart, end: curEnd })
+      curStart = idx
+      curEnd = end
+    }
+    from = idx + 1
+  }
+  if (curStart >= 0) {
+    out.push({ start: curStart, end: curEnd })
+  }
+}
+
+function coveredBySortedRanges(
+  needle: string,
+  text: string,
+  sortedRanges: readonly ScrubSpanRange[],
+): boolean {
+  const len = needle.length
+  if (len === 0) return true
+  if (sortedRanges.length === 0 || len > text.length) return false
+  let found = false
+  let ri = 0
+  let from = 0
+  while (from <= text.length - len) {
+    const idx = text.indexOf(needle, from)
+    if (idx < 0) break
+    found = true
+    const end = idx + len
+    while (ri < sortedRanges.length && sortedRanges[ri].end <= idx) {
+      ri += 1
+    }
+    if (
+      ri >= sortedRanges.length
+      || sortedRanges[ri].start > idx
+      || end > sortedRanges[ri].end
+    ) {
+      return false
+    }
+    from = idx + 1
+  }
+  return found
+}
+
 function coveredByTier0(
   candidate: string,
   tier0Values: readonly string[],
@@ -76,22 +244,43 @@ function coveredByTier0(
   return false
 }
 
+function dedupeCandidateSpans(spans: readonly string[]): string[] {
+  const seen = new Set<string>()
+  const unique: string[] = []
+  for (const span of spans) {
+    const trimmed = span.trim()
+    if (trimmed.length === 0 || seen.has(trimmed)) continue
+    seen.add(trimmed)
+    unique.push(span)
+  }
+  return unique
+}
+
 export interface ScrubCandidatePartition {
   readonly covered: readonly string[]
 
   readonly residue: readonly string[]
 }
 
+export interface ScrubCandidatePartitionContext {
+  readonly text: string
+
+  readonly tier0Spans: readonly ScrubSpanRange[]
+}
+
 export function partitionScrubCandidates(
   candidates: readonly string[],
   tier0Values: readonly string[],
+  context?: ScrubCandidatePartitionContext,
 ): ScrubCandidatePartition {
   const covered: string[] = []
   const residue: string[] = []
+  const mergedTier0 = context ? mergeOverlappingRanges(context.tier0Spans) : null
   for (const candidate of candidates) {
-    ;(coveredByTier0(candidate, tier0Values) ? covered : residue).push(
-      candidate,
-    )
+    const isCovered = context && mergedTier0
+      ? coveredBySortedRanges(candidate.trim(), context.text, mergedTier0)
+      : coveredByTier0(candidate, tier0Values)
+    ;(isCovered ? covered : residue).push(candidate)
   }
   return { covered, residue }
 }
@@ -104,10 +293,12 @@ export effect function scrubWithEscalation(
     detectPii(request.text, { disabledKinds: request.disabledKinds }),
   )
 
-  const { residue } = partitionScrubCandidates(
+  const { residue: rawResidue } = partitionScrubCandidates(
     request.candidateSpans,
     tier0.map((span) => span.span),
+    { text: request.text, tier0Spans: tier0 },
   )
+  const residue = dedupeCandidateSpans(rawResidue)
 
   if (residue.length === 0) {
     return { tier0, escalation: null, escalated: false }
@@ -136,6 +327,7 @@ export effect function scrubWithEscalation(
     rulesetVersion: request.rulesetVersion,
     text: request.text,
     requiredSpans: residue,
+    pseudonymAssignments: request.pseudonymAssignments,
   })
 
   return { tier0, escalation: result, escalated: true }
@@ -149,6 +341,8 @@ export interface ScrubResultAssertionOptions {
   readonly text: string
 
   readonly requiredSpans?: readonly string[]
+
+  readonly pseudonymAssignments?: readonly PiiPseudonymAssignment[]
 }
 
 export effect function assertValidScrubResult(
@@ -160,7 +354,7 @@ export effect function assertValidScrubResult(
   }
   const r = result as Partial<PiiScrubResult>
 
-  if (typeof r.modelId !== "string" || r.modelId.length === 0) {
+  if (typeof r.modelId !== "string" || r.modelId.trim().length === 0) {
     throw new PiiScrubFabricationError("missing or empty modelId")
   }
   if (r.rulesetVersion !== options.rulesetVersion) {
@@ -176,14 +370,32 @@ export effect function assertValidScrubResult(
     throw new PiiScrubFabricationError("verdicts is not an array")
   }
 
-  const seenSpans = new Set<string>()
+  const assignedSurrogates = new Map<string, string>()
+  if (options.pseudonymAssignments) {
+    for (const assignment of options.pseudonymAssignments) {
+      assignedSurrogates.set(assignment.entityClusterId, assignment.surrogate)
+    }
+  }
+
+  const seenByTrimmedSpan = new Map<
+    string,
+    {
+      readonly kind: string
+      readonly replacement: string | undefined
+      readonly entityClusterId: string | undefined
+    }
+  >()
+  const exactSafeTrimmed = new Set<string>()
+  const uniquePiiSpans = new Set<string>()
+
   for (const verdict of r.verdicts as readonly PiiScrubVerdict[]) {
     if (verdict === null || typeof verdict !== "object") {
       throw new PiiScrubFabricationError("verdict is not an object")
     }
-    if (typeof verdict.span !== "string" || verdict.span.length === 0) {
+    if (typeof verdict.span !== "string" || verdict.span.trim().length === 0) {
       throw new PiiScrubFabricationError("verdict has missing or empty span")
     }
+    const trimmedSpan = verdict.span.trim()
     if (!options.text.includes(verdict.span)) {
       throw new PiiScrubFabricationError(
         `verdict span ${
@@ -193,10 +405,19 @@ export effect function assertValidScrubResult(
         } is not present in the source text`,
       )
     }
+    if (
+      verdict.entityClusterId !== undefined
+      && (typeof verdict.entityClusterId !== "string"
+        || verdict.entityClusterId.trim().length === 0)
+    ) {
+      throw new PiiScrubFabricationError(
+        `verdict for ${JSON.stringify(verdict.span)} has invalid entityClusterId`,
+      )
+    }
     if (verdict.kind === "pii") {
       if (
         typeof verdict.replacement !== "string"
-        || verdict.replacement.length === 0
+        || verdict.replacement.trim().length === 0
       ) {
         throw new PiiScrubFabricationError(
           `pii verdict for ${
@@ -206,6 +427,39 @@ export effect function assertValidScrubResult(
           } is missing a replacement`,
         )
       }
+      if (replacementEchoesSpan(verdict.replacement, trimmedSpan)) {
+        throw new PiiScrubFabricationError(
+          `pii verdict for ${
+            JSON.stringify(
+              verdict.span,
+            )
+          } echoes the raw span as its replacement`,
+        )
+      }
+      if (verdict.entityClusterId !== undefined) {
+        const expectedSurrogate = assignedSurrogates.get(verdict.entityClusterId)
+        if (
+          expectedSurrogate !== undefined
+          && verdict.replacement !== expectedSurrogate
+        ) {
+          throw new PiiScrubFabricationError(
+            `pii verdict for ${
+              JSON.stringify(
+                verdict.span,
+              )
+            } replacement ${
+              JSON.stringify(
+                verdict.replacement,
+              )
+            } mismatches assigned surrogate for ${
+              JSON.stringify(
+                verdict.entityClusterId,
+              )
+            }`,
+          )
+        }
+      }
+      uniquePiiSpans.add(verdict.span)
     } else if (verdict.kind === "safe") {
       if (verdict.replacement !== undefined) {
         throw new PiiScrubFabricationError(
@@ -216,6 +470,16 @@ export effect function assertValidScrubResult(
           } must not carry a replacement`,
         )
       }
+      if (verdict.entityClusterId !== undefined) {
+        throw new PiiScrubFabricationError(
+          `safe verdict for ${
+            JSON.stringify(
+              verdict.span,
+            )
+          } must not carry an entityClusterId`,
+        )
+      }
+      exactSafeTrimmed.add(trimmedSpan)
     } else {
       throw new PiiScrubFabricationError(
         `verdict has unknown kind ${
@@ -225,22 +489,43 @@ export effect function assertValidScrubResult(
         }`,
       )
     }
-    seenSpans.add(verdict.span)
+
+    const prior = seenByTrimmedSpan.get(trimmedSpan)
+    if (prior !== undefined) {
+      if (
+        prior.kind !== verdict.kind
+        || prior.replacement !== verdict.replacement
+        || prior.entityClusterId !== verdict.entityClusterId
+      ) {
+        throw new PiiScrubFabricationError(
+          `conflicting verdicts for span ${JSON.stringify(trimmedSpan)}`,
+        )
+      }
+    } else {
+      seenByTrimmedSpan.set(trimmedSpan, {
+        kind: verdict.kind,
+        replacement: verdict.replacement,
+        entityClusterId: verdict.entityClusterId,
+      })
+    }
   }
 
   if (options.requiredSpans) {
+    let piiRanges: ScrubSpanRange[] | null = null
     for (const required of options.requiredSpans) {
       const needle = required.trim()
       if (needle.length === 0) continue
+      if (exactSafeTrimmed.has(needle)) continue
 
-      let covered = false
-      for (const span of seenSpans) {
-        if (span.includes(needle)) {
-          covered = true
-          break
+      if (piiRanges === null) {
+        const rawRanges: ScrubSpanRange[] = []
+        for (const span of uniquePiiSpans) {
+          appendSpanOccurrences(rawRanges, options.text, span)
         }
+        piiRanges = mergeOverlappingRanges(rawRanges)
       }
-      if (!covered) {
+
+      if (!coveredBySortedRanges(needle, options.text, piiRanges)) {
         throw new PiiScrubFabricationError(
           `escalated candidate ${
             JSON.stringify(

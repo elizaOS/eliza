@@ -11,11 +11,32 @@ export interface SlackWeb {
   readonly api: string
   readonly authorize: string
   readonly http: Layer.Layer<HttpClient.HttpClient>
+  readonly readTimeoutMs?: number
+  readonly readMaxRetryWaitMs?: number
 }
 
 const endedCodes = new Set(["token_revoked", "invalid_auth", "not_authed", "account_inactive", "invalid_refresh_token", "user_removed_from_team", "team_disabled"])
 const rateLimitTries = 4
 const longestWaitSeconds = 60
+const readRateLimitTries = 2
+const defaultReadTimeoutMs = 15_000
+const defaultReadMaxRetryWaitMs = 5_000
+
+interface RequestPolicy {
+  readonly maxAttempts: number
+  readonly timeoutMs?: number
+  readonly maxRetryWaitMs?: number
+}
+
+const writePolicy: RequestPolicy = { maxAttempts: rateLimitTries }
+
+function readPolicy(web: SlackWeb): RequestPolicy {
+  return {
+    maxAttempts: readRateLimitTries,
+    timeoutMs: web.readTimeoutMs ?? defaultReadTimeoutMs,
+    maxRetryWaitMs: web.readMaxRetryWaitMs ?? defaultReadMaxRetryWaitMs,
+  }
+}
 
 const SlackAnswer = Schema.Struct({ ok: Schema.Boolean, error: Schema.optionalKey(Schema.String) })
 
@@ -31,8 +52,15 @@ function failureOf(code: string): SlackFailure {
   return new SlackRefused({ code })
 }
 
+function waitMillisOf(header: string | undefined): number {
+  const trimmed = header?.trim() ?? ""
+  const seconds = trimmed === "" ? 1 : Number(trimmed)
+  return Number.isFinite(seconds) && seconds >= 0 ? Math.ceil(seconds * 1_000) : 1_000
+}
+
 function waitOf(header: string | undefined): number {
-  const seconds = Number(header ?? "1")
+  const trimmed = header?.trim() ?? ""
+  const seconds = trimmed === "" ? 1 : Number(trimmed)
   return Number.isFinite(seconds) && seconds >= 0 ? Math.min(seconds, longestWaitSeconds) : 1
 }
 
@@ -42,25 +70,47 @@ effect function within<A, E>(web: SlackWeb, work: A!E!HttpClient.HttpClient): A!
   }
 }
 
-effect function answered(web: SlackWeb, request: HttpClientRequest.HttpClientRequest): unknown!SlackFailure {
+effect function answered(web: SlackWeb, request: HttpClientRequest.HttpClientRequest, policy: RequestPolicy = writePolicy): unknown!SlackFailure {
+  let remainingWaitMs = policy.maxRetryWaitMs
   for (let attempt = 1; ; attempt++) {
     const exchange = effect {
       const response = HttpClient.execute(request) catch effect () => { throw new SlackLost({ stage: "request" }) }
-      if (response.status === 429) return { kind: "limited" as const, wait: waitOf(response.headers["retry-after"]) }
+      if (response.status === 429) return { kind: "limited" as const, waitMs: waitMillisOf(response.headers["retry-after"]), wait: waitOf(response.headers["retry-after"]) }
       if (response.status >= 500) throw new SlackLost({ stage: `status ${response.status}` })
       const unread = response.status >= 400 ? new SlackRefused({ code: `status ${response.status}` }) : new SlackLost({ stage: "answer" })
       const body = response.json catch effect () => { throw unread }
       return { kind: "answered" as const, body, unread }
     }
-    const outcome = try within(web, exchange)
+    const executed = within(web, exchange)
+    const outcome = policy.timeoutMs === undefined
+      ? try executed
+      : Option.getOrUndefined(try timeoutOption(executed, Duration.millis(policy.timeoutMs)))
+    if (outcome === undefined) throw new SlackLost({ stage: "timeout" })
     if (outcome.kind === "answered") {
       const answer = Schema.decodeUnknownOption(SlackAnswer)(outcome.body)
       if (answer._tag === "None") throw outcome.unread
       if (answer.value.ok) return outcome.body
-      if (answer.value.error === "ratelimited" && attempt < rateLimitTries) { try sleep(Duration.seconds(1)); continue }
+      if (answer.value.error === "ratelimited" && attempt < policy.maxAttempts) {
+        const waitMs = 1_000
+        if (remainingWaitMs === undefined) {
+          try sleep(Duration.seconds(1))
+          continue
+        }
+        if (waitMs <= remainingWaitMs) {
+          remainingWaitMs -= waitMs
+          try sleep(Duration.millis(waitMs))
+          continue
+        }
+      }
       throw failureOf(answer.value.error ?? "unknown_error")
     }
-    if (attempt >= rateLimitTries) throw new SlackRefused({ code: "ratelimited" })
+    if (attempt >= policy.maxAttempts) throw new SlackRefused({ code: "ratelimited" })
+    if (remainingWaitMs !== undefined) {
+      if (outcome.waitMs > remainingWaitMs) throw new SlackRefused({ code: "ratelimited" })
+      remainingWaitMs -= outcome.waitMs
+      try sleep(Duration.millis(outcome.waitMs))
+      continue
+    }
     try sleep(Duration.seconds(outcome.wait))
   }
 }
@@ -71,11 +121,14 @@ export effect function slackForm(web: SlackWeb, url: string, fields: SlackFields
 }
 
 effect function jsonFrom(web: SlackWeb, request: HttpClientRequest.HttpClientRequest): unknown!SlackLost {
-  return try within(web, effect {
+  const executed = within(web, effect {
     const response = HttpClient.execute(request) catch effect () => { throw new SlackLost({ stage: "request" }) }
     if (response.status < 200 || response.status >= 300) throw new SlackLost({ stage: `status ${response.status}` })
     return response.json catch effect () => { throw new SlackLost({ stage: "answer" }) }
   })
+  const timed = try timeoutOption(executed, Duration.millis(web.readTimeoutMs ?? defaultReadTimeoutMs))
+  if (Option.isNone(timed)) throw new SlackLost({ stage: "timeout" })
+  return timed.value
 }
 
 export function slackJson(web: SlackWeb, url: string, body: unknown, token: Redacted.Redacted<string>): unknown!SlackLost {
@@ -89,6 +142,42 @@ export function slackGetJson(web: SlackWeb, url: string): unknown!SlackLost {
 export effect function slackMethod<A, I>(web: SlackWeb, method: string, fields: SlackFields, token: Redacted.Redacted<string>, shape: Schema.Codec<A, I>): A!SlackFailure {
   const body = try slackForm(web, web.api + method, fields, token)
   return Schema.decodeUnknownEffect(shape)(body) catch effect () => { throw new SlackLost({ stage: `${method} answer` }) }
+}
+
+export effect function slackReadMethod<A, I>(web: SlackWeb, method: string, fields: SlackFields, token: Redacted.Redacted<string>, shape: Schema.Codec<A, I>): A!SlackFailure {
+  const form = HttpClientRequest.bodyUrlParams(HttpClientRequest.post(web.api + method), formOf(fields))
+  const body = try answered(web, HttpClientRequest.setHeader(form, "authorization", `Bearer ${Redacted.value(token)}`), readPolicy(web))
+  return Schema.decodeUnknownEffect(shape)(body) catch effect () => { throw new SlackLost({ stage: `${method} answer` }) }
+}
+
+function isSlackUploadHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.$/, "")
+  return host === "slack.com" || host.endsWith(".slack.com") || host === "slack-gov.com" || host.endsWith(".slack-gov.com")
+}
+
+export function isAllowedSlackUploadUrl(api: string, candidate: string): boolean {
+  const parsed = URL.parse(candidate)
+  if (parsed === null || parsed.username !== "" || parsed.password !== "") return false
+  if (parsed.protocol === "https:" && isSlackUploadHost(parsed.hostname)) return true
+  const apiUrl = URL.parse(api)
+  return apiUrl !== null && (parsed.protocol === "https:" || parsed.protocol === "http:") && parsed.origin === apiUrl.origin
+}
+
+export effect function slackUploadBytes(web: SlackWeb, url: string, bytes: Uint8Array, mimeType: string): void!SlackFailure {
+  if (!isAllowedSlackUploadUrl(web.api, url)) throw new SlackLost({ stage: "upload url" })
+  const request = HttpClientRequest.bodyUint8Array(HttpClientRequest.post(url), bytes, mimeType)
+  for (let attempt = 1; ; attempt++) {
+    const outcome = try within(web, effect {
+      const response = HttpClient.execute(request) catch effect () => { throw new SlackLost({ stage: "upload request" }) }
+      if (response.status === 429) return { kind: "limited" as const, wait: waitOf(response.headers["retry-after"]) }
+      if (response.status >= 500) throw new SlackLost({ stage: `upload status ${response.status}` })
+      if (response.status >= 400) throw new SlackRefused({ code: `upload_status_${response.status}` })
+      return { kind: "uploaded" as const }
+    })
+    if (outcome.kind === "uploaded") return
+    if (attempt >= rateLimitTries) throw new SlackRefused({ code: "ratelimited" })
+    try sleep(Duration.seconds(outcome.wait))
+  }
 }
 
 export function isSlackUserToken(token: string): boolean {

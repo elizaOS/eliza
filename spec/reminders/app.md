@@ -751,15 +751,19 @@ pure val fair_expireUndo = "weak"
 ```quint
 pure def sometimesOverdueAndFlagged(s: Reminders): bool =
   smartCount(s, OverdueView) > 0 and smartCount(s, FlaggedView) > 0
+pure val eval_witness_sometimesOverdueAndFlagged = ("createItem", { listId: defaultListId, hasDue: true, dueDay: 9, hasDueTime: false, dueMinute: 0, repeat: NoRepeat, priority: NoPriority, flagged: true })
 
 pure def sometimesRecurringCompleted(s: Reminders): bool =
   undoHeld(s) and s.undoData.kind == UndoComplete and itemOf(s.items, s.undoData.itemId).repeat != NoRepeat
+pure val eval_witness_sometimesRecurringCompleted = (("createItem", { listId: defaultListId, hasDue: true, dueDay: 10, hasDueTime: false, dueMinute: 0, repeat: Daily, priority: NoPriority, flagged: false }), ("writeAnswered", 1, true, true), ("toggleComplete", 1, 11, 100))
 
 pure def sometimesDeleteUndone(s: Reminders): bool =
   s.undo.holding == U::Undone and s.hiddenId == 0 and s.items.length() > 0
+pure val eval_witness_sometimesDeleteUndone = (("createItem", deletionControl), ("writeAnswered", 1, true, true), ("deleteItem", 1, 100), ("undoAction", 200))
 
 pure def sometimesListDeletedWithItems(s: Reminders): bool =
   s.nextListId >= 3 and s.lists.length() == 1 and s.items.length() > 0
+pure val eval_witness_sometimesListDeletedWithItems = ("createList", ("writeAnswered", 1, true, true), ("createItem", deletionTarget), ("writeAnswered", 2, true, true), ("deleteList", 2, ReassignToDefault))
 
 pure val deletionTarget: ItemSpec = {
   listId: 2, hasDue: false, dueDay: 0, hasDueTime: false, dueMinute: 0,
@@ -792,6 +796,8 @@ pure val eval_witness_sometimesListDeletedByCascade = (
 )
 
 pure def sometimesSyncFailed(s: Reminders): bool = s.sync.status == R::Failed
+pure val eval_witness_sometimesSyncFailed = ("refresh", ("synced", 1, false))
 
 pure def sometimesAgentUpdated(s: Reminders): bool = s.again and s.sync.status == R::Loading
+pure val eval_witness_sometimesAgentUpdated = ("refresh", "agentChanged")
 ```

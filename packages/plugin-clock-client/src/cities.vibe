@@ -51,7 +51,7 @@ const rows: readonly Row[] = [
   [38, "Rio de Janeiro", "Brazil", "America/Sao_Paulo"],
   [39, "Reykjavik", "Iceland", "Atlantic/Reykjavik"],
   [129, "Ponta Delgada", "Portugal", "Atlantic/Azores"],
-  [40, "London", "United Kingdom", "Europe/London", ["uk", "gmt", "bst"]],
+  [40, "London", "United Kingdom", "Europe/London", ["uk", "bst"]],
   [41, "Dublin", "Ireland", "Europe/Dublin"],
   [42, "Lisbon", "Portugal", "Europe/Lisbon"],
   [43, "Madrid", "Spain", "Europe/Madrid"],
@@ -154,6 +154,8 @@ export function cityById(id: number): City | undefined {
 
 const fold = (value: string) => value.normalize("NFD").replace(/\p{Diacritic}/gu, "").trim().toLowerCase()
 
+const plain = (value: string) => fold(value).replace(/[.'’]/g, "")
+
 export function cityForZone(timeZone: string, city = ""): City | undefined {
   const name = fold(city)
   return cities.find((entry) => entry.timeZone === timeZone && fold(entry.city) === name)
@@ -164,7 +166,7 @@ export function cityForZone(timeZone: string, city = ""): City | undefined {
 export function findCity(query: string): City | undefined {
   const needle = fold(query)
   if (needle === "") return undefined
-  const exact = cities.find((entry) => fold(entry.city) === needle || entry.timeZone.toLowerCase() === needle || entry.aliases.some((alias) => fold(alias) === needle))
+  const exact = cities.find((entry) => fold(entry.city) === needle || plain(entry.city) === plain(query) || entry.timeZone.toLowerCase() === needle || entry.aliases.some((alias) => fold(alias) === needle))
   if (exact !== undefined) return exact
   const named = cities.filter((entry) => {
     const name = fold(entry.city)
@@ -176,7 +178,8 @@ export function findCity(query: string): City | undefined {
 export function searchCities(query: string): readonly City[] {
   const needle = fold(query)
   if (needle === "") return cities
+  const plainNeedle = plain(query)
   return cities.filter((entry) =>
-    fold(entry.city).includes(needle) || fold(entry.region).includes(needle)
+    fold(entry.city).includes(needle) || (plainNeedle !== "" && plain(entry.city).includes(plainNeedle)) || fold(entry.region).includes(needle)
     || entry.timeZone.toLowerCase().includes(needle) || entry.aliases.some((alias) => fold(alias) === needle))
 }

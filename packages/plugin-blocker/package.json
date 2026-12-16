@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/plugin-blocker",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "Focus / distraction control: website blocking via SelfControl hosts file + macOS app blocking. Schedules, allow-lists, override approval. Exposes the BLOCK action, websiteBlockerProvider + appBlockerProvider, a WebsiteBlockerService, drizzle pgSchema('app_blocker'), and a Focus overlay view.",
   "license": "MIT",
@@ -13,6 +12,7 @@
   "dependencies": {
     "@elizaos/capacitor-appblocker": "workspace:*",
     "@elizaos/capacitor-websiteblocker": "workspace:*",
+    "@elizaos/core": "workspace:*",
     "effect": "4.1.1",
     "vibelang-runtime": "0.0.13"
   },

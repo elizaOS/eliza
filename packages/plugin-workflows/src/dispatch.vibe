@@ -1,4 +1,5 @@
 // spec/workflow/admission.md, "One owner, workflow, submission, version and input survive a retry"; spec/workflow/schedule.md, "A fresh occurrence uses the current reviewed version and exact cron instant"
+import { workflowUuid } from "@elizaos/plugin-workflow-client"
 import type { IAgentRuntime } from "@elizaos/core"
 import type { WorkflowRefused, WorkflowService } from "./service/workflows.vibe"
 
@@ -74,8 +75,6 @@ function dispatchFailure(error: unknown): WorkflowDispatchResult {
 }
 
 export function createWorkflowDispatchService(resolveService: () => WorkflowService | undefined): WorkflowDispatchService {
-  const inflight = new Map<string, Promise<WorkflowDispatchResult>>()
-
   async function runDispatch(
     service: WorkflowService,
     workflowId: string,
@@ -89,7 +88,7 @@ export function createWorkflowDispatchService(resolveService: () => WorkflowServ
       const version = current.row.admission.version
       const submissionId = idempotencyKey !== undefined && idempotencyKey.trim() !== ""
         ? dispatchSubmissionId(idempotencyKey.trim())
-        : `dispatch:${workflowId}:${try Clock.currentTimeMillis}`
+        : `dispatch:${workflowId}:${try Clock.currentTimeMillis}:${try workflowUuid()}`.slice(0, 128)
       const input: Record<string, unknown> = {
         ...triggerData,
         ...(triggerChainDepth === undefined ? {} : { triggerChainDepth }),
@@ -123,30 +122,14 @@ export function createWorkflowDispatchService(resolveService: () => WorkflowServ
       if (service === undefined) return { ok: false, error: "workflow service not registered" }
       const triggerData = options.triggerData ?? payload
       const key = options.idempotencyKey?.trim()
-      if (key !== undefined && key !== "") {
-        const submissionId = dispatchSubmissionId(key)
-        const existing = await runPromise(Effect.result(service.submission(id, submissionId)))
-        if (!Result.isFailure(existing) && existing.success.execution !== null) {
-          return {
-            ok: true,
-            executionId: existing.success.execution.id,
-            dedup: true,
-            ...(existing.success.execution.missedOccurrenceAt !== undefined ? { missed: true } : {}),
-          }
-        }
-        const inflightKey = `${id}::${key}`
-        const pending = inflight.get(inflightKey)
-        if (pending !== undefined) {
-          const settled = await pending
-          return settled.ok ? { ...settled, dedup: true } : settled
-        }
-        const running = runDispatch(service, id, triggerData, key, options.triggerChainDepth, options.scheduledAtMs).finally(() => {
-          inflight.delete(inflightKey)
-        })
-        inflight.set(inflightKey, running)
-        return running
-      }
-      return runDispatch(service, id, triggerData, undefined, options.triggerChainDepth, options.scheduledAtMs)
+      return runDispatch(
+        service,
+        id,
+        triggerData,
+        key !== undefined && key !== "" ? key : undefined,
+        options.triggerChainDepth,
+        options.scheduledAtMs,
+      )
     },
   }
 }

@@ -1,0 +1,102 @@
+// spec/x/index.md, "Story: Read recent X direct messages without replaying old messages on first connection"; spec/x/threads.md, "Story: Publish long posts and quote tweets as ordered threads without exceeding X limits"
+import type { PluginAutoEnableContext } from "@elizaos/core"
+import type { XParityEntry } from "./types.vibe"
+
+export function shouldEnableX(ctx: PluginAutoEnableContext): boolean {
+  const connectors = ctx.config?.connectors as Record<string, unknown> | undefined
+  if (!connectors) return false
+  for (const key of ["x", "twitter"] as const) {
+    const entry = connectors[key]
+    if (!entry || typeof entry !== "object") continue
+    if ((entry as Record<string, unknown>).enabled === false) continue
+    return true
+  }
+  return false
+}
+
+export const X_PARITY_MATRIX: readonly XParityEntry[] = [
+  {
+    area: "Auto-enable & connector sources",
+    v3Source: "auto-enable.ts, src/index.ts",
+    vibestackTarget: "src/parity.vibe, src/index.vibe",
+    specRef: "spec/x/index.md",
+    status: "migrated",
+  },
+  {
+    area: "DM cursor & decimal ID ordering",
+    v3Source: "src/direct-messages.ts",
+    vibestackTarget: "src/loops.vibe, src/limits-and-text.vibe",
+    specRef: "spec/x/index.md",
+    status: "migrated",
+  },
+  {
+    area: "DM policy (open/pairing/allowlist/disabled) & write gates",
+    v3Source: "src/dm-policy.ts, src/environment.ts",
+    vibestackTarget: "src/security.vibe, src/service.vibe",
+    specRef: "spec/x/index.md",
+    status: "migrated",
+  },
+  {
+    area: "DM no-replay journal & 10,000-grapheme splitting",
+    v3Source: "src/direct-messages.ts, src/utils.ts",
+    vibestackTarget: "src/loops.vibe, src/limits-and-text.vibe",
+    specRef: "spec/x/index.md",
+    status: "migrated",
+  },
+  {
+    area: "Weighted tweet length, quote 256-char thread splitting, partial-post barrier",
+    v3Source: "src/tweet-length.ts, src/utils.ts, quint/XQuoteThread.qnt",
+    vibestackTarget: "src/limits-and-text.vibe, src/loops.vibe",
+    specRef: "spec/x/threads.md",
+    status: "migrated",
+  },
+  {
+    area: "Duplicate post detection (exact, word subsequence, >=90% Jaccard)",
+    v3Source: "src/utils/memory.ts, src/utils/twitter-post-callback.ts, quint/XDuplicatePost.qnt",
+    vibestackTarget: "src/limits-and-text.vibe, src/loops.vibe",
+    specRef: "spec/x/threads.md",
+    status: "migrated",
+  },
+  {
+    area: "Multi-account resolution, OAuth2 PKCE single-flight refresh, Broker & Cloud boundary",
+    v3Source: "src/client/accounts.ts, src/client/auth-providers/*, src/utils/cloud-credential-boundary.ts, src/connector-account-provider.ts",
+    vibestackTarget: "src/auth.vibe, src/security.vibe",
+    specRef: "spec/x/auth.md",
+    status: "migrated",
+  },
+  {
+    area: "RequestQueue fail-closed retries, rate-limit classification, SSRF media guard",
+    v3Source: "src/base.ts, src/utils/error-handler.ts, src/utils/provider-receipt.ts",
+    vibestackTarget: "src/client.vibe, src/security.vibe",
+    specRef: "spec/x/auth.md",
+    status: "migrated",
+  },
+  {
+    area: "X v2 tweets/search/timeline/relationships, note_tweet, media_keys, cursor cycle guard, max_results bounds, timestamp #18965",
+    v3Source: "src/client/{client,tweets,search,profile,relationships,request-limits}.ts, src/utils/time.ts",
+    vibestackTarget: "src/client.vibe, src/limits-and-text.vibe",
+    specRef: "spec/x/engagement.md",
+    status: "migrated",
+  },
+  {
+    area: "PostService, MessageService, LifeOps XDmAdapter, XService connectors",
+    v3Source: "src/services/{x.service,PostService,MessageService}.ts, src/lifeops-message-adapter.ts",
+    vibestackTarget: "src/service.vibe",
+    specRef: "spec/x/engagement.md",
+    status: "migrated",
+  },
+  {
+    area: "Optimized consolidated X action + 7 promoted virtual subactions (TEXT_SMALL/TEXT_LARGE, ASCII wire-strict)",
+    v3Source: "connector-only in v3",
+    vibestackTarget: "src/actions.vibe",
+    specRef: "spec/x/engagement.md",
+    status: "optimized",
+  },
+  {
+    area: "Optimized cacheStable TWITTER_IDENTITY + bounded X_CONTEXT providers & HTTP routes",
+    v3Source: "src/identity-provider.ts",
+    vibestackTarget: "src/providers.vibe, src/routes.vibe",
+    specRef: "spec/x/engagement.md",
+    status: "optimized",
+  },
+]

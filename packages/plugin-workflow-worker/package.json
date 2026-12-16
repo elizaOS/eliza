@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/plugin-workflow-worker",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "Node workflow worker artifact builder, provenance verifier and staging helpers.",
   "license": "MIT",

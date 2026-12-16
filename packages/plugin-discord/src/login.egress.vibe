@@ -1,0 +1,18 @@
+// spec/discord/index.md, "The bot token leaves only to Discord's gateway login"
+import type { Client } from "discord.js"
+import { declassifyToDiscordLogin, type SecretDiscordToken } from "../gen/discord.effect.vibe"
+
+module node {
+  import { createHash } from "node:crypto"
+  import { Redacted } from "effect"
+  import { declassifyToDiscordTokenFingerprint, type SecretDiscordToken } from "../gen/discord.effect.vibe"
+
+  export function fingerprintDiscordToken(token: Redacted.Redacted<SecretDiscordToken>): string {
+    return createHash("sha256").update(declassifyToDiscordTokenFingerprint(Redacted.value(token)), "utf8").digest("hex").slice(0, 32)
+  }
+}
+export { fingerprintDiscordToken } from node
+
+export function login(client: Client, token: Redacted.Redacted<SecretDiscordToken>): Promise<string> {
+  return client.login(declassifyToDiscordLogin(Redacted.value(token)))
+}

@@ -12,6 +12,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import org.json.JSONException;
@@ -47,6 +48,37 @@ public class AgentPlugin extends Plugin {
       if (result.address() != null) reply.put("family", result.family()).put("address", result.address());
       call.resolve(reply);
     });
+  }
+
+  @PluginMethod public void reviewScheduledMessages(PluginCall call) {
+    var selection = scheduledMessagesSelection(call);
+    var activity = getActivity();
+    if (selection == null || activity == null) {
+      call.resolve(new JSObject().put("kind", "unavailable"));
+      return;
+    }
+    AgentService.presentScheduledMessagesReview(activity, selection,
+      result -> call.resolve(new JSObject().put("kind", result.name().toLowerCase(Locale.ROOT))));
+  }
+
+  static AgentService.ScheduledMessagesReviewSelection scheduledMessagesSelection(PluginCall call) {
+    var decision = switch (call.getString("decision", "")) {
+      case "authorize" -> AgentService.ScheduledMessagesReviewDecision.AUTHORIZE;
+      case "revoke" -> AgentService.ScheduledMessagesReviewDecision.REVOKE;
+      default -> null;
+    };
+    Long revision = wireInteger(call, "revision");
+    Long grantExpiresAt = wireInteger(call, "grantExpiresAt");
+    if (decision == null || revision == null || !NativeMessagesReview.positiveWireInteger(revision) || grantExpiresAt == null ||
+        (decision == AgentService.ScheduledMessagesReviewDecision.AUTHORIZE
+          ? !NativeMessagesReview.positiveWireInteger(grantExpiresAt) : grantExpiresAt != 0L)) return null;
+    return new AgentService.ScheduledMessagesReviewSelection(call.getString("triggerId", ""), revision,
+      call.getString("conversationId", ""), decision, grantExpiresAt);
+  }
+
+  private static Long wireInteger(PluginCall call, String key) {
+    Integer small = call.getInt(key);
+    return small == null ? call.getLong(key) : Long.valueOf(small.longValue());
   }
 
   @PluginMethod public void request(PluginCall call) {

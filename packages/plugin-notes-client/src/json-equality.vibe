@@ -17,6 +17,15 @@ module edge {
       return false
     }
   }
+
+  /** @throws {never} */
+  export function canonicalJson(value: unknown): string {
+    try {
+      return canonical(value)
+    } catch {
+      return "null"
+    }
+  }
 }
-import { sameJson } from edge
-export { sameJson }
+import { canonicalJson, sameJson } from edge
+export { canonicalJson, sameJson }

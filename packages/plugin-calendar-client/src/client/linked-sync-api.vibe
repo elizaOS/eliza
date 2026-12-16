@@ -1,6 +1,7 @@
 // spec/calendar/linkedSync.md, "Story: Link my resident calendar to a verified provider destination"; spec/calendar/linkedSync.md, "Story: Pause, resume or recover without replacing a newer sync decision"; spec/calendar/linkedSync.md, "Story: Keep a link local or move it to the selected destination only while sync is drained"
 import type { LinkedCalendarCandidate, LinkedCalendarControlRequest, LinkedCalendarDestination, LinkedCalendarMapping, LinkedCalendarSyncReport } from "../linked-sync/index.vibe"
 import type { CalendarFetch } from "./calendar-api.vibe"
+import { type DestinationChoice } from "../../gen/calendar__linkedSync.effect.vibe"
 
 export interface LinkedCalendarControlView {
   readonly revision: number
@@ -16,7 +17,7 @@ export interface LinkedCalendarControlResult extends LinkedCalendarControlView {
 
 export interface LinkedCalendarDestinations {
   readonly revision: number
-  readonly choice: "ResumeDestination" | "SelectPrimary" | "ChooseDestination" | "RefuseDestination"
+  readonly choice: DestinationChoice
   readonly destination: LinkedCalendarDestination | null
   readonly candidates: readonly LinkedCalendarCandidate[]
 }

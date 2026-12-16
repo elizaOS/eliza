@@ -42,11 +42,11 @@ function dateStamp(value: string, zone: string): string | undefined {
 
 export function reviewedGoogleRecurrenceLines(recurrence: CalendarRecurrence | null, allDayZone?: string): string[] | undefined {
   if (recurrence === null || allDayZone === undefined) return reviewedRecurrenceLines(recurrence)
-  const bound = recurrence.until === undefined ? undefined : dateStamp(recurrence.until, allDayZone)
+  const bound = recurrence.until === undefined ? undefined : dateStamp(recurrence.until, "UTC")
   if (recurrence.until !== undefined && bound === undefined) return undefined
   const excluded: string[] = []
   for (const start of recurrence.excluded ?? []) {
-    const date = dateStamp(start, allDayZone)
+    const date = dateStamp(start, "UTC")
     if (date === undefined) return undefined
     excluded.push(`EXDATE;VALUE=DATE:${date}`)
   }

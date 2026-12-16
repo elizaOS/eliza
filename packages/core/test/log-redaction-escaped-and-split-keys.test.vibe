@@ -1,0 +1,162 @@
+// spec/core/security.md, "Story: Admit content and outbound data"; spec/core/security.md, "A secret never appears in a log line"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  addLogListener,
+  createLogger,
+  type LogEntry,
+  redactSensitiveLogText,
+  redactSensitiveText,
+  removeLogListener,
+} from "../src/index.vibe"
+
+describe('Log and tool text redaction for underscore/split/spaced keys and nested escaped JSON (spec/core/security.md, "A secret never appears in a log line")', () => {
+  it("redacts leading/trailing underscore keys, split pass_word/pass_phrase keys, and spaced credential keys", () => {
+    const samples: Array<{ input: string; secretFragment: string }> = [
+      { input: '{"_token": "csrf secret value 987654"}', secretFragment: "csrf sec" },
+      { input: '{"__csrf_token__": "double underscore secret 987654"}', secretFragment: "double u" },
+      { input: '{"token_": "trailing sep secret 987654"}', secretFragment: "trailing" },
+      { input: '_token = "unquoted leading underscore 987654"', secretFragment: "unquoted" },
+      { input: '_password: "unquoted leading password 987654"', secretFragment: "unquoted" },
+      { input: '{"pass_word": "split key secret 987654"}', secretFragment: "split ke" },
+      { input: '{"pass-phrase": "hyphen passphrase secret 987654"}', secretFragment: "hyphen p" },
+      { input: 'pass_word = "assigned split key secret 987654"', secretFragment: "assigned" },
+      { input: '{"api key": "spaced key secret 987654"}', secretFragment: "spaced k" },
+      { input: "{'client secret': 'single quoted secret 987654'}", secretFragment: "single q" },
+      { input: '{"db password": "db spaced password 987654"}', secretFragment: "db space" },
+      { input: "{'admin password': 'admin spaced password 987654'}", secretFragment: "admin sp" },
+      { input: '{"aws secret key": "aws spaced secret key 987654"}', secretFragment: "aws spac" },
+      { input: '{"stripe api key": "stripe spaced api key 987654"}', secretFragment: "stripe s" },
+      { input: '{"secretKey": "camel secret key 987654"}', secretFragment: "camel se" },
+      { input: "{'secretKey': 'single camel secret key 987654'}", secretFragment: "single c" },
+      { input: '{"awsSecretKey": "prefixed camel secret key 987654"}', secretFragment: "prefixed" },
+      { input: '{"authKey": "camel auth key 987654"}', secretFragment: "camel au" },
+      { input: '{"masterKey": "camel master key 987654"}', secretFragment: "camel ma" },
+      { input: '{"signingKey": "camel signing key 987654"}', secretFragment: "camel si" },
+      { input: '{"sshKey": "camel ssh key 987654"}', secretFragment: "camel ss" },
+      { input: '{"encryptionKey": "camel enc key 987654"}', secretFragment: "camel en" },
+      { input: '{"dbPassword": "camel db password 987654"}', secretFragment: "camel db" },
+      { input: '{"sessionToken": "camel session token 987654"}', secretFragment: "camel se" },
+      { input: '{"csrfToken": "camel csrf token 987654"}', secretFragment: "camel cs" },
+      { input: '{"cookie": "sid=secret_cookie_987654; HttpOnly"}', secretFragment: "secret_c" },
+      { input: "my_app_prod_eu_west_1_db_primary_admin_password=SECRET9SEG1_987654", secretFragment: "SECRET9S" },
+      { input: "a_b_c_d_e_f_g_h_i_j_api_key=SECRET10SEG_987654", secretFragment: "SECRET10" },
+      { input: "My_App_Prod_Eu_West_1_Db_Primary_Admin_Password=SECRETMIX9_987654", secretFragment: "SECRETMI" },
+      { input: '{"my_app_prod_eu_west_1_db_primary_admin_password": "SECRETQ9SEG_987654"}', secretFragment: "SECRETQ9" },
+    ]
+
+    for (const { input, secretFragment } of samples) {
+      const redactedTools = redactSensitiveText(input)
+      const redactedLog = redactSensitiveLogText(input)
+      assert.isFalse(
+        redactedTools.includes(secretFragment),
+        `redactSensitiveText leaked ${secretFragment} in ${input} -> ${redactedTools}`,
+      )
+      assert.isFalse(
+        redactedLog.includes(secretFragment),
+        `redactSensitiveLogText leaked ${secretFragment} in ${input} -> ${redactedLog}`,
+      )
+    }
+  })
+
+  it("redacts credentials inside single-, double-, and triple-escaped JSON strings including inner escaped quotes and backslashes", () => {
+    const level0Simple = JSON.stringify({ password: "inner secret 987654", room: "lobby" })
+    const level1Simple = JSON.stringify({ payload: level0Simple })
+    const level2Deep = JSON.stringify({ a: JSON.stringify({ b: JSON.stringify({ password: "deep secret 987654" }) }) })
+    const level2LaravelAndSplit = JSON.stringify({
+      outer: JSON.stringify({
+        nested: JSON.stringify({
+          _token: "nested csrf secret 987654",
+          secretKey: "nested secret key 987654",
+          "db password": "nested db password 987654",
+          pass_word: 'ab"cd\\efgh_secret_987654\\',
+          room: "public-room",
+        }),
+      }),
+    })
+    const level3Triple = JSON.stringify({
+      l1: JSON.stringify({
+        l2: JSON.stringify({
+          l3: JSON.stringify({ access_token: "triple escaped secret 987654" }),
+        }),
+      }),
+    })
+
+    for (const [label, payload, leak] of [
+      ["level1Simple", level1Simple, "inner secret"],
+      ["level2Deep", level2Deep, "deep secret"],
+      ["level2Laravel", level2LaravelAndSplit, "nested csrf"],
+      ["level2SecretKey", level2LaravelAndSplit, "nested secret"],
+      ["level2DbPassword", level2LaravelAndSplit, "nested db"],
+      ["level2EscapedQuote", level2LaravelAndSplit, "efgh_secret"],
+      ["level3Triple", level3Triple, "triple escaped"],
+    ] as const) {
+      const redactedTools = redactSensitiveText(payload)
+      const redactedLog = redactSensitiveLogText(payload)
+      assert.isFalse(redactedTools.includes(leak), `${label} leaked in redactSensitiveText: ${redactedTools}`)
+      assert.isFalse(redactedLog.includes(leak), `${label} leaked in redactSensitiveLogText: ${redactedLog}`)
+    }
+
+    assert.isTrue(redactSensitiveText(level2LaravelAndSplit).includes("public-room"))
+
+    const heard: string[] = []
+    const listener = (entry: LogEntry) => {
+      heard.push(entry.msg)
+    }
+    addLogListener(listener)
+    try {
+      const logger = createLogger({ level: "info", namespace: "redact-nested-json" })
+      logger.warn(level2Deep)
+    } finally {
+      removeLogListener(listener)
+    }
+    assert.isFalse(heard.join("\n").includes("deep secret"))
+  })
+
+  it("preserves non-secret metadata fields and finishes in linear time on adversarial escaped/prefix inputs", () => {
+    const benignSamples = [
+      JSON.stringify({
+        max_tokens: "4096",
+        prompt_tokens: "512",
+        token_count: "12",
+        room: "general",
+      }),
+      JSON.stringify({
+        "primary key": "user_id",
+        "sort key": "createdAt",
+        "foreign key": "org_id",
+        "cache key": "v1:home",
+        primaryKey: "user_id",
+        sortKey: "createdAt",
+        dedupeKey: "dedupe_123",
+        idempotencyKey: "idem_123",
+        groupKey: "grp_123",
+        operationKey: "op_123",
+        monkey: "banana_value_987654",
+        "Enter your API key": "Introduce tu clave",
+        "Enter API key": "Introduce la clave",
+      }),
+      'title: "Lost my key": "chapter 2"',
+    ]
+    for (const benign of benignSamples) {
+      assert.strictEqual(redactSensitiveText(benign), benign)
+      assert.strictEqual(redactSensitiveLogText(benign), benign)
+    }
+
+    const adversarialInputs = [
+      '{"password": "' + 'x\\"'.repeat(6000) + " end",
+      '{\\"password\\": \\"' + 'x\\\\\\"'.repeat(4000) + " end",
+      '{\\\\\\"password\\\\\\": \\\\\\"' + 'x\\\\\\\\\\\\\\"'.repeat(3000) + " end",
+      '\\"api '.repeat(4000) + "end",
+      '"_a_b_c_d_e_f_g_h_i_'.repeat(3000) + " end",
+      '{\\"password\\": \\"x\\a '.repeat(2000) + "end",
+    ]
+
+    const t0 = Date.now()
+    for (const input of adversarialInputs) {
+      const out = redactSensitiveText(input)
+      assert.isAbove(out.length, 0)
+    }
+    const elapsedMs = Date.now() - t0
+    assert.isBelow(elapsedMs, 1000, `adversarial redaction took ${elapsedMs}ms`)
+  })
+})

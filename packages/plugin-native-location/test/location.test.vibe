@@ -1,0 +1,184 @@
+// spec/nativeLocation/index.md, "Story: Use a fresh device location and stop updates when I close the view"; spec/nativeLocation/index.md, "A fix is usable only with permission, valid coordinates, and allowed cache age"; spec/nativeLocation/index.md, "A watch reports under the identifier it acquired until that watch is cleared"; spec/nativeLocation/index.md, "An active watch keeps its identity until cleared"
+import { assert, it } from "@effect/vitest"
+import {
+  LocationWatchRefused,
+  NativeLocationRejected,
+  currentLocationWatch,
+  locationWatchMachine,
+  readCurrentDeviceLocation,
+  watchDeviceLocation,
+  type LocationClient,
+  type LocationPermissionStatus,
+  type LocationReading,
+  type LocationResult,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+function makeFakeLocationClient(config: {
+  permission: LocationPermissionStatus
+  reading: LocationReading
+  watchId?: string
+}) {
+  let listener: ((location: LocationResult) => void) | undefined
+  let clearedIds: string[] = []
+  let removed = 0
+  const client: LocationClient = {
+    async checkPermissions() {
+      return config.permission
+    },
+    async requestPermissions() {
+      return config.permission
+    },
+    async getCurrentPosition() {
+      return config.reading
+    },
+    async watchPosition() {
+      return { watchId: config.watchId ?? "watch-1" }
+    },
+    async clearWatch(options) {
+      clearedIds.push(options.watchId)
+    },
+    async onLocation(fn) {
+      listener = fn
+      return {
+        remove: async () => {
+          removed += 1
+          listener = undefined
+        },
+      }
+    },
+    async onError() {
+      return { remove: async () => undefined }
+    },
+  }
+  return {
+    client,
+    emitFix: (result: LocationResult) => listener?.(result),
+    getClearedIds: () => clearedIds,
+    getRemoved: () => removed,
+  }
+}
+
+it.effect('Immediate location fixes enforce permission, coordinate bounds, and positive cache age allowance (spec/nativeLocation/index.md, "A fix is usable only with permission, valid coordinates, and allowed cache age")', effect () => {
+  const nowMs = try Clock.currentTimeMillis
+  const freshCoords = { latitude: 37.7749, longitude: -122.4194, accuracy: 8, timestamp: nowMs }
+  const cachedDeniedClient = makeFakeLocationClient({
+    permission: { location: "granted", accuracy: "precise" },
+    reading: { kind: "fix", source: "cached", coords: freshCoords, precise: true },
+  })
+  const invalidCoordsClient = makeFakeLocationClient({
+    permission: { location: "granted", accuracy: "precise" },
+    reading: { kind: "fix", source: "fresh", coords: { ...freshCoords, latitude: 95 }, precise: true },
+  })
+  const approxClient = makeFakeLocationClient({
+    permission: { location: "granted", accuracy: "approximate" },
+    reading: { kind: "fix", source: "fresh", coords: freshCoords, precise: true },
+  })
+
+  const cachedWithoutMaxAge = readCurrentDeviceLocation(cachedDeniedClient.client, { maxAge: 0 }) catch (error) => error instanceof NativeLocationRejected ? "rejected-cache" : "other"
+  const cachedWithMaxAge = try readCurrentDeviceLocation(cachedDeniedClient.client, { maxAge: 5_000 })
+  const outOfRange = readCurrentDeviceLocation(invalidCoordsClient.client) catch (error) => error instanceof NativeLocationRejected ? "rejected-coords" : "other"
+  const approxFix = try readCurrentDeviceLocation(approxClient.client)
+
+  try equal({
+    cachedWithoutMaxAge,
+    cachedAllowedKind: cachedWithMaxAge.kind,
+    outOfRange,
+    approxPrecise: approxFix.kind === "fix" ? approxFix.precise : null,
+  }, {
+    cachedWithoutMaxAge: "rejected-cache",
+    cachedAllowedKind: "fix",
+    outOfRange: "rejected-coords",
+    approxPrecise: false,
+  })
+})
+
+it.effect('Location watch acquires and clears its watch identifier on scope exit and stops publishing once cleared (spec/nativeLocation/index.md, "A watch reports under the identifier it acquired until that watch is cleared"; spec/nativeLocation/index.md, "An active watch keeps its identity until cleared")', effect () => {
+  const nowMs = try Clock.currentTimeMillis
+  const denied = makeFakeLocationClient({
+    permission: { location: "denied", accuracy: "none" },
+    reading: { kind: "permission-denied" },
+  })
+  const granted = makeFakeLocationClient({
+    permission: { location: "granted", accuracy: "precise" },
+    reading: { kind: "unavailable" },
+    watchId: "watch-sf",
+  })
+  const published: number[] = []
+
+  provide locationWatchMachine() {
+    const deniedWatch = Effect.scoped(watchDeviceLocation(denied.client, () => undefined)) catch (error) => error instanceof LocationWatchRefused ? "denied" : "other"
+
+    let activeWatchId = ""
+    try Effect.scoped(effect {
+      const handle = try watchDeviceLocation(granted.client, (res) => {
+        published.push(res.coords.latitude)
+      }, { maxAge: 1000 })
+      activeWatchId = handle.watchId
+      granted.emitFix({
+        coords: { latitude: 37.77, longitude: -122.41, accuracy: 5, timestamp: nowMs },
+        cached: false,
+      })
+      granted.emitFix({
+        coords: { latitude: 99, longitude: 0, accuracy: 5, timestamp: nowMs },
+        cached: false,
+      })
+    })
+    const afterClose = try currentLocationWatch()
+    granted.emitFix({
+      coords: { latitude: 37.78, longitude: -122.42, accuracy: 5, timestamp: nowMs },
+      cached: false,
+    })
+
+    try equal({
+      deniedWatch,
+      activeWatchId,
+      published,
+      afterWatching: afterClose.watching,
+      afterWatchId: afterClose.watchId,
+      clearedIds: granted.getClearedIds(),
+      removed: granted.getRemoved(),
+    }, {
+      deniedWatch: "denied",
+      activeWatchId: "watch-sf",
+      published: [37.77],
+      afterWatching: false,
+      afterWatchId: "watch-sf",
+      clearedIds: ["watch-sf"],
+      removed: 1,
+    })
+  }
+})
+
+it.effect('A watch the machine refuses is cleared natively instead of leaking (spec/nativeLocation/index.md, "An active watch keeps its identity until cleared")', effect () => {
+  const first = makeFakeLocationClient({
+    permission: { location: "granted", accuracy: "precise" },
+    reading: { kind: "unavailable" },
+    watchId: "watch-first",
+  })
+  const second = makeFakeLocationClient({
+    permission: { location: "granted", accuracy: "precise" },
+    reading: { kind: "unavailable" },
+    watchId: "watch-second",
+  })
+
+  provide locationWatchMachine() {
+    try Effect.scoped(effect {
+      const handle = try watchDeviceLocation(first.client, () => undefined)
+      const refused = Effect.scoped(watchDeviceLocation(second.client, () => undefined)) catch (error) => error instanceof LocationWatchRefused ? "refused" : "other"
+      const current = try currentLocationWatch()
+      try equal({
+        activeWatchId: handle.watchId,
+        refused,
+        currentWatchId: current.watchId,
+        secondClearedIds: second.getClearedIds(),
+      }, {
+        activeWatchId: "watch-first",
+        refused: "refused",
+        currentWatchId: "watch-first",
+        secondClearedIds: ["watch-second"],
+      })
+    })
+  }
+})

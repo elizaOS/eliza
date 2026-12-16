@@ -1,0 +1,144 @@
+{
+  "origin": "walk 527 of seed 1",
+  "seed": 1,
+  "trace": [
+    [
+      "device-a",
+      {
+        "type": "modelUnreadable",
+        "modelId": "model2"
+      }
+    ],
+    [
+      "device-a",
+      {
+        "type": "setAssignment",
+        "slot": "TextLargeSlot",
+        "modelId": ""
+      }
+    ],
+    [
+      "device-a",
+      {
+        "type": "assignmentsUnreadable"
+      }
+    ],
+    [
+      "device-a",
+      {
+        "type": "startDownload",
+        "modelId": "model1"
+      }
+    ],
+    [
+      "device-a",
+      {
+        "type": "finishDownload",
+        "modelId": "model1",
+        "digestMatches": false,
+        "evalsPassed": false
+      }
+    ],
+    [
+      "device-a",
+      {
+        "type": "startDownload",
+        "modelId": "model1"
+      }
+    ],
+    [
+      "device-a",
+      {
+        "type": "finishDownload",
+        "modelId": "model1",
+        "digestMatches": true,
+        "evalsPassed": true
+      }
+    ],
+    [
+      "device-a",
+      {
+        "type": "assignmentsRepaired"
+      }
+    ],
+    [
+      "device-a",
+      {
+        "type": "setAssignment",
+        "slot": "SpeechSlot",
+        "modelId": "model1"
+      }
+    ],
+    [
+      "device-a",
+      {
+        "type": "finishDownload",
+        "modelId": "model3",
+        "digestMatches": true,
+        "evalsPassed": true
+      }
+    ],
+    [
+      "device-a",
+      {
+        "type": "setAssignment",
+        "slot": "TextSmallSlot",
+        "modelId": ""
+      }
+    ],
+    [
+      "device-a",
+      {
+        "type": "assignModel",
+        "slot": "EmbeddingSlot",
+        "modelId": "model1"
+      }
+    ],
+    [
+      "device-a",
+      {
+        "type": "setAssignment",
+        "slot": "EmbeddingSlot",
+        "modelId": ""
+      }
+    ],
+    [
+      "device-a",
+      {
+        "type": "clearAssignment",
+        "slot": "TextLargeSlot"
+      }
+    ],
+    [
+      "device-a",
+      {
+        "type": "finishDownload",
+        "modelId": "model1",
+        "digestMatches": true,
+        "evalsPassed": false
+      }
+    ],
+    [
+      "device-a",
+      {
+        "type": "deactivateModel"
+      }
+    ],
+    [
+      "device-a",
+      {
+        "type": "setAssignment",
+        "slot": "SpeechSlot",
+        "modelId": "model1"
+      }
+    ],
+    [
+      "device-a",
+      {
+        "type": "setAssignment",
+        "slot": "EmbeddingSlot",
+        "modelId": ""
+      }
+    ]
+  ]
+}

@@ -51,6 +51,10 @@ const productGoogleAction: Action = {
     const attempts: Record<string, CloudLinkReply> = {
       gmailChange: await cloud.request({ method: "POST", path: `${google}/gmail/inbox-v1/operations`, body: { kind: "archive", threadId: "thread-1" }, idempotencyKey: "fixture-gmail-1" }),
       calendarEdit: await cloud.request({ method: "POST", path: `${google}/calendar/events`, body: { title: "Fixture", start: "2026-11-18T10:00:00Z", end: "2026-11-18T11:00:00Z" }, idempotencyKey: "fixture-calendar-1" }),
+      driveChange: await cloud.request({ method: "POST", path: `${google}/drive/files`, body: { name: "Notes", mimeType: "application/vnd.google-apps.folder" } }),
+      driveRead: await cloud.request({ method: "GET", path: `${google}/drive/files`, range: "bytes=0-1023" }),
+      driveDownload: await cloud.request({ method: "POST", path: `${google}/drive/files/file_1/download`, body: { mimeType: "application/pdf" } }),
+      driveDownloadDelete: await cloud.request({ method: "DELETE", path: `${google}/drive/files/file_1/download` }),
       read: await cloud.request({ method: "GET", path: `${google}/gmail/triage` }),
       privateInboxArrival: await cloud.request({ method: "GET", path: `${google}/gmail/inbox-v1/arrival` }).then(
         (response) => response,

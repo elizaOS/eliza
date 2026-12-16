@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import { existsSync, globSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import type * as TS from "typescript";
+import { isExcludedSpecPath, loadConfig } from "../config.ts";
+import { specName } from "../parse.ts";
 import { formatStamp } from "../run.ts";
-import { fileCitations, owner, tsApi } from "../util.ts";
+import { fileCitationSpans, fileCitations, owner, tsApi } from "../util.ts";
 
 /** A value in a metadata file that only running it would give, such as JSX or a function. */
 const dynamic = Symbol("dynamic");
@@ -70,24 +72,36 @@ export function packageOf(dir: string, observe?: (file: string) => void): { name
   return dirname(dir) === dir ? { name: basename(dir), dir } : packageOf(dirname(dir), observe);
 }
 
-/** `spec/billing/index.md` is `billing`, `spec/billing/payments.md` is `billing__payments` (SPEC.md, "Writing a spec"). */
-const moduleOf = (spec: string) => spec.replace(/^(\.\/)?spec\//, "").replace(/\.md$/, "").replace(/\/index$/, "").replaceAll("/", "__");
+export function componentSpec(own: string, observe?: (file: string) => void): { root?: string; specDir: string } {
+  for (const dir of ancestors(own)) {
+    const manifest = join(dir, "package.json");
+    const config = join(dir, "vibestack.json");
+    if (!existsSync(manifest) && !existsSync(config) && !existsSync(join(dir, "spec"))) continue;
+    observe?.(manifest);
+    observe?.(config);
+    const specDir = loadConfig(dir).spec.dir;
+    if (existsSync(join(dir, specDir)) || existsSync(config)) return { root: dir, specDir };
+  }
+  return { specDir: "spec" };
+}
+
 /**
  * The generated module of `spec`: in the component's own package, or, for a shared package such as a component
  * library, in the spec's owner, else the root's (SPEC.md, "One spec tree").
  */
-export const modelFile = (abs: string, spec: string, observe?: (file: string) => void): string | undefined => {
-  const own = packageOf(dirname(abs)).dir, name = `${moduleOf(spec)}.ts`;
-  const parents = ancestors(own);
-  const root = parents.find((dir) => existsSync(join(dir, spec)));
-  if (observe) {
-    const boundary = root ?? parents.findLast((dir) => existsSync(join(dir, "package.json"))) ?? own;
-    for (const parent of parents) {
-      observe(join(parent, spec));
-      if (parent === boundary) break;
-    }
+export const modelFile = (abs: string, spec: string, observe?: (file: string) => void, ownDir?: string): string | undefined => {
+  const own = ownDir ?? packageOf(dirname(abs)).dir;
+  const { root, specDir } = componentSpec(own, observe);
+  spec = spec.replace(/^\.\//, "");
+  if (!spec.startsWith(specDir + "/") || !spec.endsWith(".md")) return undefined;
+  let name: string;
+  try { name = specName(spec, specDir) + ".ts"; } catch { return undefined; }
+  if (root) {
+    const source = join(root, spec);
+    observe?.(source);
+    if (!statSync(source, { throwIfNoEntry: false })?.isFile() || isExcludedSpecPath(spec, loadConfig(root).spec)) return undefined;
   }
-  const dir = root && owner(root, spec.replace(/^\.\//, ""), observe);
+  const dir = root && owner(root, spec, observe);
   const candidates = [join(own, "gen", name), ...(root && dir ? [join(root, dir, "gen", name)] : []), ...(root ? [join(root, "gen", name)] : [])];
   return candidates.find((file) => {
     observe?.(file);
@@ -95,14 +109,16 @@ export const modelFile = (abs: string, spec: string, observe?: (file: string) =>
   });
 };
 const ancestors = (dir: string): string[] => (dirname(dir) === dir ? [dir] : [dir, ...ancestors(dirname(dir))]);
-export const modelTag = (text: string) => /@model\s+(\S+)/.exec(text)?.[1];
+export const modelTags = (text: string) => [...new Set([...text.matchAll(/@model\s+(\S+)/g)].map((m) => m[1]))];
 
 const skippedSource = /(^|\/)(node_modules|\.[^/]+)\/|\.(test|spec|stories|meta)\.tsx?$|\.d\.ts$/;
 export const isComponentSource = (file: string) => file.endsWith(".tsx") && !skippedSource.test(file);
 
+const EXCLUDED_DIRS = ["**/node_modules/**", "**/dist/**", "**/generated/**", "**/.git/**", "**/.cache/**", "**/.vibe/**", "**/storybook-static/**"];
+
 /** The component files the globs name, sorted: never tests, stories, metadata or anything installed. */
 export function sources(root: string, globs: string[]): string[] {
-  return globSync(globs, { cwd: root }).map((file) => file.replaceAll("\\", "/")).filter(isComponentSource).sort().map((file) => join(root, file));
+  return globSync(globs, { cwd: root, exclude: EXCLUDED_DIRS }).map((file) => file.replaceAll("\\", "/")).filter(isComponentSource).sort().map((file) => join(root, file));
 }
 
 /** Plain order of text, the same on every machine. */
@@ -114,9 +130,11 @@ const sibling = (abs: string, name: string, kind: "meta" | "stories") => ["tsx",
 /** The files beside a component that change its stories, present or not: metadata, hand-written stories, its model. */
 export function beside(abs: string, names: string[], sourceText?: string): string[] {
   const content = sourceText ?? (existsSync(abs) ? readFileSync(abs, "utf8") : undefined);
-  const spec = content ? modelTag(content) : undefined;
-  const model = spec && modelFile(abs, spec);
-  return [...names.flatMap((name) => [...sibling(abs, name, "meta"), ...sibling(abs, name, "stories")]), ...(model ? [model] : [])];
+  const models = content ? [...new Set(modelTags(content).flatMap((spec) => {
+    const file = modelFile(abs, spec);
+    return file ? [file] : [];
+  }))] : [];
+  return [...names.flatMap((name) => [...sibling(abs, name, "meta"), ...sibling(abs, name, "stories")]), ...models];
 }
 
 /**
@@ -176,8 +194,10 @@ export function programs(root: string, configs: Map<string, string | undefined>,
   const imports = new Map<string, Imports>();
   const installed = (file: string) => /(^|[\\/])node_modules([\\/]|$)/.test(file);
   const links = new Map<string, string | undefined>();
-  let moduleCache: TS.ModuleResolutionCache;
-  let projectModuleCache = new Map<string, { result: TS.ResolvedModuleWithFailedLookupLocations; deps: string[]; probes: Lookup[] }>();
+  let moduleCache = ts.createModuleResolutionCache(host.getCurrentDirectory(), host.getCanonicalFileName, options);
+  const projectModuleCache = new Map<string, { result: TS.ResolvedModuleWithFailedLookupLocations; deps: string[]; probes: Lookup[] }>();
+  let activeValid: ((lookup: Lookup) => boolean) | undefined;
+  let activeRead: ((file: string) => string | undefined) | undefined;
   host.resolveModuleNameLiterals = (literals, from, redirected, options, source) => {
     const dependencies = new Set<string>();
     const probes = new Map<string, Lookup>();
@@ -202,7 +222,11 @@ export function programs(root: string, configs: Map<string, string | undefined>,
       if (internal) return ts.resolveModuleName(literal.text, from, options, host, moduleCache, redirected, mode);
       const cacheKey = redirected ? undefined : `${fromDir}\0${literal.text}\0${mode ?? ""}`;
       const cached = cacheKey ? projectModuleCache.get(cacheKey) : undefined;
-      if (cached) {
+      if (
+        cached
+        && (!activeValid || cached.probes.every(activeValid))
+        && cached.deps.every((dep) => (activeRead ? activeRead(dep) !== undefined : existsSync(dep)))
+      ) {
         for (const dep of cached.deps) dependencies.add(dep);
         for (const op of cached.probes) record(op);
         return cached.result;
@@ -257,10 +281,14 @@ export function programs(root: string, configs: Map<string, string | undefined>,
     return modules;
   };
   let last: TS.Program | undefined;
-  return (files: string[], reset: boolean, readSource?: (file: string) => string | undefined) => {
-    links.clear();
-    projectModuleCache = new Map();
-    moduleCache = ts.createModuleResolutionCache(host.getCurrentDirectory(), host.getCanonicalFileName, options);
+  return (files: string[], reset: boolean, readSource?: (file: string) => string | undefined, valid?: (lookup: Lookup) => boolean) => {
+    activeRead = readSource;
+    activeValid = valid;
+    if (reset || !valid) {
+      links.clear();
+      projectModuleCache.clear();
+      moduleCache = ts.createModuleResolutionCache(host.getCurrentDirectory(), host.getCanonicalFileName, options);
+    }
     if (reset) imports.clear();
     const metas = [...new Set(files.map(dirname))].flatMap((dir) => readdirSync(dir).filter((name) => /\.meta\.tsx?$/.test(name)).map((name) => join(dir, name)));
     const models = files.flatMap((file) => beside(file, [], readSource?.(file)).filter((input) => input.endsWith(".ts") && existsSync(input)));
@@ -345,8 +373,8 @@ function readMeta(ts: typeof TS, checker: TS.TypeChecker, file: TS.SourceFile): 
   };
 }
 
-function readManual(ts: typeof TS, file: string): Manual {
-  const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+function readManual(ts: typeof TS, built: TS.Program, file: string): Manual {
+  const source = built.getSourceFile(file) ?? ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
   const main = record(literal(ts, source.statements.find(ts.isExportAssignment)?.expression));
   const names = source.statements.flatMap((s) => (!exported(ts, s) ? [] : ts.isVariableStatement(s) ? s.declarationList.declarations.map((d) => d.name.getText()) : ts.isFunctionDeclaration(s) && s.name ? [s.name.text] : []));
   return { file, id: typeof main.id === "string" ? main.id : undefined, title: typeof main.title === "string" ? main.title : undefined, exports: names };
@@ -366,7 +394,7 @@ function readModel(ts: typeof TS, checker: TS.TypeChecker, file: TS.SourceFile, 
     const of = tag && checker.getTypeOfSymbol(tag);
     return of?.isStringLiteral() ? [of.value] : [];
   });
-  return { model: { spec, module: moduleOf(spec), state: checker.typeToString(state), events: names, file: file.fileName, initial: literal(ts, declared(ts, file, "initial")?.initializer) }, state };
+  return { model: { spec, module: basename(file.fileName, ".ts"), state: checker.typeToString(state), events: names, file: file.fileName, initial: literal(ts, declared(ts, file, "initial")?.initializer) }, state };
 }
 
 function shape(ts: typeof TS, checker: TS.TypeChecker, type: TS.Type, text: string): Pick<Prop, "kind" | "options"> {
@@ -377,7 +405,8 @@ function shape(ts: typeof TS, checker: TS.TypeChecker, type: TS.Type, text: stri
   if (whole.getCallSignatures().length) return { kind: "function" };
   if (checker.isArrayType(whole) || checker.isTupleType(whole)) return { kind: "array" };
   if (parts.some((t) => /^(ReactElement|ReactPortal|Element)$/.test((t.aliasSymbol ?? t.symbol)?.name ?? ""))) return { kind: "node" };
-  if (all(ts.TypeFlags.BooleanLike)) return { kind: "boolean" };
+  if (all(ts.TypeFlags.BooleanLike) && (parts.some((t) => Boolean(t.flags & ts.TypeFlags.Boolean))
+    || (parts.some((t) => checker.typeToString(t) === "true") && parts.some((t) => checker.typeToString(t) === "false")))) return { kind: "boolean" };
   if (all(ts.TypeFlags.StringLiteral | ts.TypeFlags.NumberLiteral | ts.TypeFlags.BooleanLiteral)) {
     const options = parts.map((t) => (t.isLiteral() ? (t.value as string | number) : checker.typeToString(t) === "true"));
     const at = (option: unknown) => {
@@ -406,16 +435,18 @@ function body(ts: typeof TS, decl: TS.Declaration): TS.FunctionDeclaration | TS.
 
 const GEN_MODULE = /(?:^|\/)gen\/[^/]+\.(?:ts|effect\.vibe)$/;
 
-function readCitations(text: string): { spec: string; heading: string }[] {
-  const seen = new Set<string>();
-  const out: { spec: string; heading: string }[] = [];
-  for (const { spec, heading } of fileCitations("", text)) {
-    const id = `${spec}\0${heading}`;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    out.push({ spec, heading });
-  }
-  return out;
+function readCitations(ts: typeof TS, file: TS.SourceFile, specDir: string) {
+  const spans = fileCitationSpans(file.fileName, file.text, specDir);
+  const header = file.statements[0]?.getStart(file) ?? 0;
+  return (decl: TS.Declaration) => {
+    const statement = ts.findAncestor(decl, ts.isStatement) ?? decl;
+    const citations = new Map<string, { spec: string; heading: string }>();
+    for (const { start, citation: { spec, heading } } of spans) {
+      if (start >= header && (start < statement.pos || start >= statement.end)) continue;
+      citations.set(`${spec}\0${heading}`, { spec, heading });
+    }
+    return [...citations.values()];
+  };
 }
 
 function genUses(ts: typeof TS, file: TS.SourceFile): string[] {
@@ -434,12 +465,21 @@ function genUses(ts: typeof TS, file: TS.SourceFile): string[] {
   return [...names].sort(compare);
 }
 
-function jsxChildren(ts: typeof TS, decl: TS.Declaration, self: string): string[] {
+function jsxChildren(ts: typeof TS, decl: TS.Declaration, self: string, specDir: string, citations: NonNullable<Found["citations"]>): string[] {
   const root = body(ts, decl)?.body;
   if (!root) return [];
   const names = new Set<string>();
   const visit = (node: TS.Node) => {
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+      for (const attr of node.attributes.properties) {
+        if (!ts.isJsxAttribute(attr) || attr.name.getText() !== "data-story") continue;
+        const input = attr.initializer;
+        const value = input && ts.isJsxExpression(input) ? input.expression : input;
+        if (!value || !ts.isStringLiteralLike(value)) continue;
+        for (const { spec, heading } of fileCitations("data-story", value.text, specDir)) {
+          if (value.text === `${spec}, "${heading}"` && !citations.some((c) => c.spec === spec && c.heading === heading)) citations.push({ spec, heading });
+        }
+      }
       const tag = node.tagName;
       const name = ts.isIdentifier(tag) ? tag.text : ts.isPropertyAccessExpression(tag) && tag.name.text !== "Fragment" ? tag.getText() : "";
       if (/^[A-Z]/.test(name) && name !== "Fragment" && name !== self) names.add(name);
@@ -464,10 +504,17 @@ export function analyze(built: TS.Program, abs: string): Found[] {
   const module = file && checker.getSymbolAtLocation(file);
   if (!file || !module) return [];
   const own = (d: TS.Declaration) => !built.isSourceFileFromExternalLibrary(d.getSourceFile()) && !built.isSourceFileDefaultLibrary(d.getSourceFile());
-  const spec = modelTag(file.text);
-  const model = spec && modelFile(abs, spec);
-  const gen = model && built.getSourceFile(model);
-  const citations = readCitations(file.text);
+  const pkg = packageOf(dirname(abs));
+  const { specDir } = componentSpec(pkg.dir);
+  const gens = new Map<string, TS.SourceFile | undefined>();
+  const genFor = (spec: string) => {
+    if (!gens.has(spec)) {
+      const model = modelFile(abs, spec, undefined, pkg.dir);
+      gens.set(spec, model ? built.getSourceFile(model) : undefined);
+    }
+    return gens.get(spec);
+  };
+  const citationsOf = readCitations(ts, file, specDir);
   const uses = genUses(ts, file);
 
   const found = checker.getExportsOfModule(module).flatMap((exportOf): Found[] => {
@@ -481,7 +528,10 @@ export function analyze(built: TS.Program, abs: string): Found[] {
     const metaSource = sibling(abs, exportOf.name, "meta").map((path) => built.getSourceFile(path)).find(Boolean);
     const meta = metaSource && readMeta(ts, checker, metaSource);
     const manual = sibling(abs, exportOf.name, "stories").find(existsSync);
-    const { model, state } = (gen && tags("model").length ? readModel(ts, checker, gen, spec) : undefined) ?? {};
+    const modelTagList = tags("model");
+    const spec = modelTagList.length === 1 ? modelTagList[0].split(/\s+/)[0].replace(/^\.\//, "") : undefined;
+    const gen = spec ? genFor(spec) : undefined;
+    const { model, state } = (gen && spec ? readModel(ts, checker, gen, spec) : undefined) ?? {};
 
     const binding = body(ts, decl)?.parameters[0]?.name;
     const taken = new Map((binding && ts.isObjectBindingPattern(binding) ? binding.elements : []).filter((e) => !e.dotDotDotToken).map((e) => [(e.propertyName ?? e.name).getText(), e.initializer]));
@@ -510,18 +560,23 @@ export function analyze(built: TS.Program, abs: string): Found[] {
         ...(description ? { description } : {}),
       };
     });
-    const children = jsxChildren(ts, decl, exportOf.name);
+    const citations = citationsOf(decl);
+    const children = jsxChildren(ts, decl, exportOf.name, specDir, citations);
+    const unlinked = modelTagList.length === 0 || model ? undefined
+      : !spec ? `use exactly one @model tag with the path of a spec under ${specDir}/`
+      : gen ? `@model ${spec} has no state to show: ${basename(gen.fileName)} exports no \`initial\`; name the spec whose model holds what it shows`
+      : `@model ${spec} cannot find its spec or generated module. Check the path under ${specDir}/, run pnpm gen and rerun the story check`;
     return [{
       name: exportOf.name,
       file: abs,
       line: file.getLineAndCharacterOfPosition(decl.getStart()).line + 1,
       description: ts.displayPartsToString(symbol.getDocumentationComment(checker)),
-      package: packageOf(dirname(abs)).name,
+      package: pkg.name,
       props,
       meta,
-      manual: manual ? readManual(ts, manual) : undefined,
+      manual: manual ? readManual(ts, built, manual) : undefined,
       model,
-      ...(gen && tags("model").length && !model ? { unlinked: `@model ${spec} has no state to show: ${moduleOf(spec!)}.ts exports no \`initial\`; name the spec whose model holds what it shows` } : {}),
+      ...(unlinked ? { unlinked } : {}),
       design: tags("design"),
       inherited: symbols.filter((p) => !p.declarations?.some(own)).map((p) => p.name),
       ...(children.length ? { children } : {}),

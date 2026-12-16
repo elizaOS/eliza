@@ -1,0 +1,171 @@
+// spec/core/registries.md, "Model registration preserves every handler and its provider identity"; spec/core/models.md, "Story: Dispatch a complete admitted request"
+import {
+  ModelType,
+  logger,
+  type DecisionModel,
+  type DecisionParams,
+  type DecisionResult,
+  type IAgentRuntime,
+  type Plugin,
+} from "@elizaos/core"
+import {
+  CLOUDFLARE_DECISION_PROVIDER,
+  DEFAULT_CLOUDFLARE_AI_BASE_URL,
+  DEFAULT_CLOUDFLARE_CLEF_MODEL,
+  createCloudflareClefAdapter,
+  resolveCloudflareClefOptions,
+  type CloudflareClefAdapterOptions,
+  type CloudflareClefModelSelector,
+} from "./cloudflare.vibe"
+import { cloudflareToken, typeSafeKey } from "./http.egress.vibe"
+import {
+  DEFAULT_MOCK_DECISION_MODEL,
+  MOCK_DECISION_PROVIDER,
+  createCalibratedMockDecisionModel,
+  type CalibratedMockOptions,
+  type MockQuestionResolver,
+} from "./mock.vibe"
+import {
+  DEFAULT_TYPESAFE_BASE_URL,
+  DEFAULT_TYPESAFE_JEV_MODEL,
+  TYPESAFE_DECISION_PROVIDER,
+  createTypeSafeJevAdapter,
+  resolveTypeSafeJevOptions,
+  type TypeSafeJevAdapterOptions,
+} from "./typesafe.vibe"
+import {
+  DEFAULT_DECISION_TIMEOUT_MS,
+  DecisionModelFailed,
+  MAX_CLEF2_IMAGE_BYTES,
+  MAX_CLEF2_IMAGES,
+  MAX_CLEF_SMALL_IMAGE_BYTES,
+  MAX_CLEF_SMALL_IMAGES,
+  MAX_CHOICE_OPTIONS,
+  MAX_DECISION_QUESTIONS,
+  MAX_SCORE_LEVELS,
+  MIN_CHOICE_OPTIONS,
+  MIN_SCORE_LEVELS,
+  encodeDecisionImages,
+  parseSystemOneResult,
+  validateDecisionParams,
+  validateOriginUrl,
+  type EncodedDecisionImage,
+} from "./validation.vibe"
+
+export {
+  CLOUDFLARE_DECISION_PROVIDER,
+  DEFAULT_CLOUDFLARE_AI_BASE_URL,
+  DEFAULT_CLOUDFLARE_CLEF_MODEL,
+  DEFAULT_DECISION_TIMEOUT_MS,
+  DEFAULT_MOCK_DECISION_MODEL,
+  DEFAULT_TYPESAFE_BASE_URL,
+  DEFAULT_TYPESAFE_JEV_MODEL,
+  DecisionModelFailed,
+  MAX_CLEF2_IMAGE_BYTES,
+  MAX_CLEF2_IMAGES,
+  MAX_CLEF_SMALL_IMAGE_BYTES,
+  MAX_CLEF_SMALL_IMAGES,
+  MAX_CHOICE_OPTIONS,
+  MAX_DECISION_QUESTIONS,
+  MAX_SCORE_LEVELS,
+  MIN_CHOICE_OPTIONS,
+  MIN_SCORE_LEVELS,
+  MOCK_DECISION_PROVIDER,
+  TYPESAFE_DECISION_PROVIDER,
+  createCalibratedMockDecisionModel,
+  createCloudflareClefAdapter,
+  createTypeSafeJevAdapter,
+  encodeDecisionImages,
+  parseSystemOneResult,
+  resolveCloudflareClefOptions,
+  resolveTypeSafeJevOptions,
+  validateDecisionParams,
+  validateOriginUrl,
+  type CalibratedMockOptions,
+  type CloudflareClefAdapterOptions,
+  type CloudflareClefModelSelector,
+  type EncodedDecisionImage,
+  type MockQuestionResolver,
+  type TypeSafeJevAdapterOptions,
+}
+
+export interface DecisionModelsPluginOptions {
+  readonly cloudflare?: CloudflareClefAdapterOptions
+  readonly typesafe?: TypeSafeJevAdapterOptions
+  readonly mock?: CalibratedMockOptions | boolean
+  readonly cloudflarePriority?: number
+  readonly typesafePriority?: number
+  readonly mockPriority?: number
+}
+
+export interface DecisionFailOpenResult {
+  readonly ok: boolean
+  readonly result?: DecisionResult
+  readonly error?: string
+}
+
+export async function decideWithFailOpen(
+  runtime: IAgentRuntime,
+  params: DecisionParams,
+  provider?: string,
+): Promise<DecisionFailOpenResult> {
+  try {
+    const result = await runtime.useModel(ModelType.DECISION, params, provider)
+    return { ok: true, result }
+  } catch {
+    const error = params.signal?.aborted ? "Decision cancelled." : "Decision model unavailable."
+    logger.warn({ src: "plugin-decision-models" }, error)
+    return { ok: false, error }
+  }
+}
+
+export function createDecisionModelsPlugin(options: DecisionModelsPluginOptions = {}): Plugin {
+  const cfPriority = options.cloudflarePriority ?? 100
+  const tsPriority = options.typesafePriority ?? 80
+  const mockPriority = options.mockPriority ?? 10
+
+  return {
+    name: "decision-models",
+    settings: [cloudflareToken, typeSafeKey],
+    description: "Provider-agnostic System One decision model adapters (Cloudflare Clef 2/Flash/Omni, TypeSafe AI Jev, calibrated offline mock).",
+    init: async (_config, runtime) => {
+      const cfConfig = options.cloudflare ?? resolveCloudflareClefOptions(runtime)
+      if (cfConfig !== undefined) {
+        const adapter: DecisionModel = createCloudflareClefAdapter(cfConfig)
+        runtime.registerModel(
+          ModelType.DECISION,
+          async (_rt, params) => adapter.decide(params as unknown as DecisionParams),
+          adapter.provider,
+          cfPriority,
+          { displayModel: adapter.model, contextWindowTokens: 65_536 },
+        )
+      }
+
+      const tsConfig = options.typesafe ?? resolveTypeSafeJevOptions(runtime)
+      if (tsConfig !== undefined) {
+        const adapter: DecisionModel = createTypeSafeJevAdapter(tsConfig)
+        runtime.registerModel(
+          ModelType.DECISION,
+          async (_rt, params) => adapter.decide(params as unknown as DecisionParams),
+          adapter.provider,
+          tsPriority,
+          { displayModel: adapter.model, contextWindowTokens: 65_536 },
+        )
+      }
+
+      if (options.mock !== undefined && options.mock !== false) {
+        const mockOpts = options.mock === true ? {} : options.mock
+        const adapter: DecisionModel = createCalibratedMockDecisionModel(mockOpts)
+        runtime.registerModel(
+          ModelType.DECISION,
+          async (_rt, params) => adapter.decide(params as unknown as DecisionParams),
+          adapter.provider,
+          mockPriority,
+          { displayModel: adapter.model, local: true },
+        )
+      }
+    },
+  }
+}
+
+export default createDecisionModelsPlugin()

@@ -91,7 +91,7 @@ effect function messages(agent: InProcess, roomId: UUID) {
   return try host("task chat records", () => agent.agent.runtime.getMemories({ roomId, tableName: "messages", count: 100 }))
 }
 
-it.live('A live owner task contributes only model context and offers a current choice on the same keyed reply (spec/agent/tasks/wire.md, "A chat turn names a task only while the host presents it at that epoch"; spec/agent/tasks/wire.md, "A choice batch is shown only when every choice is valid for the task and epoch")', effect () => {
+effect function openTaskChat() {
   const cloud = try cloudFake(deviceKey)
   const product = try Effect.try(() => taskProduct())
   const modules = new Map(builtinModuleFactories)
@@ -104,6 +104,11 @@ it.live('A live owner task contributes only model context and offers a current c
   const { task } = try Effect.try(() => taskOf(created.body))
   const room = try ask(agent, post("/api/conversations", {}))
   const { conversation } = try Effect.try(() => roomOf(room.body))
+  return { cloud, product, agent, created, task, conversation }
+}
+
+it.live('A live owner task contributes only model context and offers a current choice on the same keyed reply (spec/agent/tasks/wire.md, "A chat turn names a task only while the host presents it at that epoch"; spec/agent/tasks/wire.md, "A choice batch is shown only when every choice is valid for the task and epoch")', effect () => {
+  const { cloud, product, agent, created, task, conversation } = try openTaskChat()
   const roomId = try idOf(conversation.roomId)
   const path = `/api/conversations/${conversation.id}/messages`
   const asked = { text: "Which view?", task: { taskId: task.id, expectedEpoch: task.epoch }, clientMessageId: "task-review-01" }
@@ -162,18 +167,7 @@ it.live('A live owner task contributes only model context and offers a current c
 }, 120_000)
 
 it.live('A streamed task turn keeps its text marked until the terminal, which carries the choice (spec/agent/conversation/replyStream.md, "A frame marks its text provisional while any of it may be taken back, and only a whole text clears the mark"; spec/agent/tasks/wire.md, "A choice batch is shown only when every choice is valid for the task and epoch")', effect () => {
-  const cloud = try cloudFake(deviceKey)
-  const product = try Effect.try(() => taskProduct())
-  const modules = new Map(builtinModuleFactories)
-  modules.set(tasksModuleName, product.factory)
-  const agent = try startInProcess({
-    launch: { backend: { kind: "cloud", origin: cloud.origin }, load: [tasksModuleName], callerRole: "owner", persistMemory: true },
-    frame: { credential: { version: 1, value: deviceKey }, storageKey }, modules,
-  })
-  const created = try ask(agent, post("/api/tasks", { goalRef: "preference" }))
-  const { task } = try Effect.try(() => taskOf(created.body))
-  const room = try ask(agent, post("/api/conversations", {}))
-  const { conversation } = try Effect.try(() => roomOf(room.body))
+  const { cloud, product, agent, task, conversation } = try openTaskChat()
   try Effect.sync(() => cloud.script(text("You can ", "choose Daily.")))
   const asked = { text: "Which view?", task: { taskId: task.id, expectedEpoch: task.epoch }, clientMessageId: "task-stream-01" }
   const streamed = try stream(agent, post(`/api/conversations/${conversation.id}/messages/stream`, asked))

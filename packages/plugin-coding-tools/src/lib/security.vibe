@@ -1,14 +1,26 @@
 // spec/codingTools/index.md, "Sandbox path policy blocks sensitive locations, pseudo-descriptors, and escapes outside configured roots"; spec/codingTools/shellSession.md, "Destructive commands require a bound, unexpired, single-use confirmation challenge"; spec/codingTools/shellSession.md, "Background stdin reaches a command interpreter only through the command policy"
-import type { ActionResult, AppliedEffectReceipt, HandlerCallback, IAgentRuntime, Memory, ProviderDataRecord } from "@elizaos/core"
-import { ElizaError } from "@elizaos/core"
-import { canConsumeChallenge, canIssueChallenge, consumeChallenge, initial as initialShellSession, issueChallenge, type ShellSession } from "../../gen/codingTools__shellSession.effect.vibe"
+import type { Action, ActionResult, HandlerCallback, IAgentRuntime, Memory, ProviderDataRecord } from "@elizaos/core"
+import { ElizaError, resolveActionGateFailure } from "@elizaos/core"
+import { canConsumeChallenge, canIssueChallenge, consumeChallenge, initial as initialShellSession, issueChallenge, type ShellSession, type StdinTarget } from "../../gen/codingTools__shellSession.effect.vibe"
 import { finalLineEnding, successActionResult } from "./format.vibe"
+
+export function gatedCodingAction(action: Action): Action {
+  const handle = action.handler
+  action.handler = async (runtime, message, ...rest) => {
+    const denied = await resolveActionGateFailure(runtime, action, { message, evaluateContexts: false })
+    return denied ? { success: false, text: denied } : handle(runtime, message, ...rest)
+  }
+  return action
+}
 
 module node {
   import { createHash, randomBytes, randomUUID } from "node:crypto"
   import * as fs from "node:fs/promises"
   import { homedir } from "node:os"
   import * as path from "node:path"
+  import { stripVTControlCharacters } from "node:util"
+
+  export const plainTerminalText = stripVTControlCharacters
 
   export function osHomeDir(): string {
     return homedir()
@@ -99,6 +111,7 @@ import {
   pathRelative,
   pathResolve,
   pathSep,
+  plainTerminalText,
   randomTokenBase64Url,
   readFileBytesNode,
   readLinkSafeNode,
@@ -144,6 +157,11 @@ export function isUncPath(p: string): boolean {
   return p.startsWith("\\\\") || p.startsWith("//")
 }
 
+export function isProtectedSegment(segment: string): boolean {
+  const folded = segment.toLowerCase()
+  return folded === ".git" || folded === ".ssh" || folded === ".env" || folded.startsWith(".env.")
+}
+
 export function isAbsolutePath(p: string): boolean {
   if (!p || isUncPath(p)) return false
   return pathIsAbsolute(p)
@@ -157,7 +175,7 @@ export function isBlockedPseudoPath(p: string): boolean {
 export function isWithin(root: string, candidate: string): boolean {
   const rel = pathRelative(root, candidate)
   if (rel === "") return true
-  return !rel.startsWith("..") && !pathIsAbsolute(rel)
+  return rel !== ".." && !rel.startsWith(`..${pathSep()}`) && !pathIsAbsolute(rel)
 }
 
 export function defaultBlockedPaths(): string[] {
@@ -233,18 +251,26 @@ export interface SecretMatch {
 }
 
 const SECRET_PATTERNS: readonly { readonly name: string; readonly regex: RegExp }[] = [
-  { name: "aws_access_key", regex: /\bAKIA[0-9A-Z]{16}\b/ },
+  { name: "confirmation", regex: /ct_confirm_[A-Za-z0-9_-]{24}/ },
+  { name: "aws_access_key", regex: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/ },
   { name: "github_token", regex: /\bghp_[A-Za-z0-9]{36}\b/ },
   { name: "github_oauth", regex: /\bgho_[A-Za-z0-9]{36}\b/ },
   { name: "github_app", regex: /\b(?:ghu|ghs)_[A-Za-z0-9]{36}\b/ },
+  { name: "github_refresh", regex: /\bghr_[A-Za-z0-9]{36,}\b/ },
+  { name: "github_fine_grained_pat", regex: /\bgithub_pat_[A-Za-z0-9_]{22,}\b/ },
   { name: "openai_key", regex: /\bsk-(?:(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{20,})\b/ },
   { name: "anthropic_key", regex: /\bsk-ant-[A-Za-z0-9_-]{40,}\b/ },
+  { name: "cerebras_key", regex: /\bcsk-[A-Za-z0-9_-]{20,}\b/ },
   { name: "google_api_key", regex: /\bAIza[0-9A-Za-z_-]{35}\b/ },
-  { name: "slack_token", regex: /\bxox[abprs]-[A-Za-z0-9-]{10,}\b/ },
+  { name: "npm_token", regex: /\bnpm_[A-Za-z0-9]{36}\b/ },
+  { name: "slack_token", regex: /\bxox[abprsoe]-[A-Za-z0-9-]{10,}\b/ },
   { name: "stripe_secret", regex: /\bsk_live_[A-Za-z0-9]{24,}\b/ },
-  { name: "private_key_pem", regex: /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/ },
+  { name: "stripe_webhook", regex: /\bwhsec_[A-Za-z0-9]{20,}\b/ },
+  { name: "private_key_pem", regex: /-----BEGIN ((?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY)-----[\s\S]*?(?:-----END \1-----|$)/ },
   { name: "jwt_like", regex: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/ },
 ]
+
+const redactions = SECRET_PATTERNS.map(({ name, regex }) => ({ pattern: new RegExp(regex.source, "g"), replacement: `[REDACTED:${name}]` }))
 
 export function detectSecrets(content: string): SecretMatch[] {
   const matches: SecretMatch[] = []
@@ -262,19 +288,15 @@ export function detectSecrets(content: string): SecretMatch[] {
 export function redactShellText(runtime: IAgentRuntime | undefined, text: string): string {
   if (!text) return text
   let output = text
-  for (const entry of SECRET_PATTERNS) {
-    const globalRegex = new RegExp(entry.regex.source, "g")
-    output = output.replace(globalRegex, `[REDACTED:${entry.name}]`)
+  for (const { pattern, replacement } of redactions) output = output.replace(pattern, replacement)
+  return runtime ? runtime.redactSecrets(output) : output
+}
+
+export function maskFileSecrets(text: string): string {
+  for (const { pattern } of redactions) {
+    text = text.replace(pattern, (secret) => secret.replace(/[^\r\n]+/g, (line) => "*".repeat(new TextEncoder().encode(line).length)))
   }
-  if (runtime) {
-    for (const key of ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "CEREBRAS_API_KEY", "GITHUB_TOKEN", "GITHUB_USER_PAT", "GITHUB_AGENT_PAT"]) {
-      const secret = runtime.getSetting(key)
-      if (typeof secret === "string" && secret.trim().length >= 8) {
-        output = output.split(secret.trim()).join(`[REDACTED:${key}]`)
-      }
-    }
-  }
-  return output
+  return text
 }
 
 export type ShellDialect = "posix" | "powershell"
@@ -764,7 +786,7 @@ export function isForbiddenCommand(command: string, extraDenied: readonly string
   return undefined
 }
 
-export type StdinTarget = "StdinData" | "StdinChecked"
+export type { StdinTarget }
 
 const STDIN_DATA_SINKS = new Set([
   "cat", "wc", "sort", "uniq", "head", "tail", "tr", "cut", "nl", "grep", "base64", "md5sum", "sha1sum",
@@ -826,12 +848,13 @@ function splitShellSegments(command: string): SegmentSplit {
   let inDouble = false
   let escaped = false
   const flush = () => {
-    if (buf.trim().length > 0) segments.push(buf.trim())
+    const trimmed = buf.trim()
+    if (trimmed.length > 0) segments.push(trimmed)
     buf = ""
   }
-  for (let i = 0; i < command.length; i += 1) {
-    const ch = command[i]
-    const next = command[i + 1]
+  for (let idx = 0; idx < command.length; idx += 1) {
+    const ch = command[idx]
+    const next = command[idx + 1]
     if (escaped) {
       buf += ch
       escaped = false
@@ -844,7 +867,7 @@ function splitShellSegments(command: string): SegmentSplit {
     }
     if (ch === "\\") {
       if (next === "\n") {
-        i += 1
+        idx += 1
         continue
       }
       buf += ch
@@ -868,7 +891,7 @@ function splitShellSegments(command: string): SegmentSplit {
       continue
     }
     if (ch === "(" || ch === ")") return opaque("subshell or grouping requires confirmation")
-    if ((ch === "{" || ch === "}") && isWordBoundary(command[i - 1]) && isWordBoundary(next)) {
+    if ((ch === "{" || ch === "}") && isWordBoundary(command[idx - 1]) && isWordBoundary(next)) {
       return opaque("command group requires confirmation")
     }
     if (ch === ";" || ch === "\n") {
@@ -877,11 +900,11 @@ function splitShellSegments(command: string): SegmentSplit {
     }
     if ((ch === "&" && next === "&") || (ch === "|" && next === "|")) {
       flush()
-      i += 1
+      idx += 1
       continue
     }
     if (ch === "&") {
-      if (command[i - 1] === ">" || command[i - 1] === "<") {
+      if (command[idx - 1] === ">" || command[idx - 1] === "<") {
         buf += ch
         continue
       }
@@ -889,25 +912,25 @@ function splitShellSegments(command: string): SegmentSplit {
     }
     if (ch === "|") {
       flush()
-      if (next === "&") i += 1
+      if (next === "&") idx += 1
       continue
     }
     if (ch === "<" && next === "(") return opaque("process substitution requires confirmation")
     if (ch === ">") {
       if (next === ">") {
-        if (redirectTarget(command, i + 2) !== "/dev/null") return opaque("output redirection appends to a file and requires confirmation")
+        if (redirectTarget(command, idx + 2) !== "/dev/null") return opaque("output redirection appends to a file and requires confirmation")
         buf += ">>"
-        i += 1
+        idx += 1
         continue
       }
       if (next === "&") {
-        const fdTarget = redirectTarget(command, i + 2)
+        const fdTarget = redirectTarget(command, idx + 2)
         if (fdTarget !== "/dev/null" && !/^[0-9]+$/.test(fdTarget) && fdTarget !== "-") return opaque("output redirection writes to a file and requires confirmation")
         buf += ch
         continue
       }
       if (next === "(" || next === "|") return opaque("process substitution or clobbering redirection requires confirmation")
-      if (redirectTarget(command, i + 1) !== "/dev/null") return opaque("output redirection overwrites a file and requires confirmation")
+      if (redirectTarget(command, idx + 1) !== "/dev/null") return opaque("output redirection overwrites a file and requires confirmation")
     }
     buf += ch
   }
@@ -981,7 +1004,7 @@ function wrapperOptionConsumesValue(token: string, valueFlags: ReadonlySet<strin
 function unwrapCommand(tokens: readonly string[]): UnwrappedCommand {
   let idx = 0
   for (;;) {
-    while (idx < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[idx])) idx += 1
+    while (idx < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*(\[.*\])?\+?=/.test(tokens[idx])) idx += 1
     const wrapper = commandBaseName(tokens[idx] ?? "")
     const valueFlags = Object.hasOwn(WRAPPER_VALUE_FLAGS, wrapper) ? WRAPPER_VALUE_FLAGS[wrapper] : undefined
     if (!valueFlags) return { kind: "argv", tokens: tokens.slice(idx) }
@@ -1150,12 +1173,8 @@ const CHALLENGE_TTL_MS = 5 * 60 * 1000
 const MAX_CHALLENGES_PER_RUNTIME = 64
 
 interface ChallengeRecord {
-  readonly token: string
-  readonly commandDigest: string
-  readonly executionDirectory: string
-  readonly entityId: string
-  readonly roomId: string
-  readonly issuingMessageId: string
+  readonly operation?: string
+  readonly resumeNote?: string
   readonly expiresAt: number
   readonly session: ShellSession
 }
@@ -1175,9 +1194,25 @@ export function destructiveCommandDigest(command: string): string {
   return sha256Hex(command)
 }
 
+export function confirmationFrom(message: Memory): string | undefined {
+  return /^confirm (ct_confirm_[A-Za-z0-9_-]{24})$/.exec(message.content.text?.trim() ?? "")?.[1]
+}
+
+export function confirmationNote(runtime: IAgentRuntime, message: Memory, tool: "SHELL" | "WORKTREE"): string | undefined {
+  const token = confirmationFrom(message)
+  const entry = token && runtimeChallengeMaps.get(runtime)?.get(token)
+  if (!entry || !entry.resumeNote || entry.expiresAt <= Date.now() || !message.id || !message.roomId || !message.entityId) return undefined
+  if ((entry.operation === "exit" ? "WORKTREE" : "SHELL") !== tool) return undefined
+  const issuer = JSON.stringify([message.roomId, message.entityId])
+  if (entry.session.challengeIssuer !== issuer || entry.session.challengeMessage === message.id) return undefined
+  return `The owner confirmed this pending ${tool} operation. Repeat it with confirm=true and omit confirmation_challenge. Arguments: ${entry.resumeNote}`
+}
+
 export function issueDestructiveChallenge(args: {
   readonly runtime: object
   readonly command: string
+  readonly operation?: string
+  readonly resumeNote?: string
   readonly executionDirectory: string
   readonly message: Memory
   readonly now?: number
@@ -1194,20 +1229,14 @@ export function issueDestructiveChallenge(args: {
     entries.delete(oldest)
   }
   const digest = destructiveCommandDigest(args.command)
-  const roomId = String(args.message.roomId)
-  const entityId = String(args.message.entityId)
-  const issuer = `${roomId}:${entityId}`
+  const issuer = JSON.stringify([args.message.roomId, args.message.entityId])
   const issuingMessageId = String(args.message.id)
   if (!canIssueChallenge(initialShellSession, digest, args.executionDirectory, issuer, issuingMessageId)) return undefined
   const session = issueChallenge(initialShellSession, digest, args.executionDirectory, issuer, issuingMessageId)
-  const token = randomTokenBase64Url(18)
+  const token = `ct_confirm_${randomTokenBase64Url(18)}`
   entries.set(token, {
-    token,
-    commandDigest: digest,
-    executionDirectory: args.executionDirectory,
-    entityId,
-    roomId,
-    issuingMessageId,
+    operation: args.operation,
+    resumeNote: args.resumeNote,
     expiresAt: now + CHALLENGE_TTL_MS,
     session,
   })
@@ -1218,6 +1247,7 @@ export function verifyAndConsumeDestructiveChallenge(args: {
   readonly runtime: object
   readonly token: string
   readonly command: string
+  readonly operation?: string
   readonly executionDirectory: string
   readonly message: Memory
   readonly now?: number
@@ -1231,15 +1261,12 @@ export function verifyAndConsumeDestructiveChallenge(args: {
     return { ok: false, message: "confirmation challenge expired" }
   }
   const digest = destructiveCommandDigest(args.command)
-  const roomId = String(args.message.roomId ?? "")
-  const entityId = String(args.message.entityId ?? "")
-  const issuer = `${roomId}:${entityId}`
+  const issuer = JSON.stringify([args.message.roomId, args.message.entityId])
   const messageId = String(args.message.id ?? "")
-  const text = typeof args.message.content?.text === "string" ? args.message.content.text : ""
-  if (!text.includes(args.token)) {
-    return { ok: false, message: "confirmation challenge must be sent by the owner in a later message" }
+  if (confirmationFrom(args.message) !== args.token) {
+    return { ok: false, message: "a later owner message must contain only confirm followed by the challenge" }
   }
-  if (!canConsumeChallenge(entry.session, digest, args.executionDirectory, issuer, messageId)) {
+  if (entry.operation !== args.operation || !canConsumeChallenge(entry.session, digest, args.executionDirectory, issuer, messageId)) {
     return { ok: false, message: "confirmation challenge does not match command, directory, requester, or a later owner message" }
   }
   consumeChallenge(entry.session, digest, args.executionDirectory, issuer, messageId)
@@ -1247,15 +1274,13 @@ export function verifyAndConsumeDestructiveChallenge(args: {
   return { ok: true }
 }
 
-export async function fileEffectReceipt(params: {
+export async function verifiedFileVersion(params: {
   readonly path: string
   readonly content: string
-  readonly operation: "write" | "edit"
   readonly acceptedBytes?: number
-}): Promise<AppliedEffectReceipt> {
+}): Promise<string> {
   const expected = new TextEncoder().encode(params.content)
-  const providerAccepted = params.acceptedBytes !== undefined
-  if (providerAccepted) {
+  if (params.acceptedBytes !== undefined) {
     if (params.acceptedBytes !== expected.byteLength) {
       throw new ElizaError("Filesystem provider reported an unexpected written byte count.", {
         code: "FILE_WRITE_UNVERIFIED",
@@ -1269,50 +1294,44 @@ export async function fileEffectReceipt(params: {
       })
     }
   }
-  const version = `sha256:${sha256Hex(expected)}`
-  const observedAt = new Date().toISOString()
-  return {
-    receiptId: `file:${newUuid()}`,
-    operation: `filesystem.${params.operation}`,
-    resource: { kind: "filesystem.file", id: params.path, version },
-    artifacts: [],
-    idempotency: { key: null, replayed: false },
-    observedAt,
-    outcome: "applied",
-    commit: {
-      kind: providerAccepted ? "provider_accepted" : "durable",
-      id: `${params.path}#${version}`,
-      committedAt: observedAt,
-    },
+  return `sha256:${sha256Hex(expected)}`
+}
+
+export interface FileMutation extends Pick<ActionResult, "text" | "data" | "promptData" | "promptDataMode" | "userFacingText" | "verifiedUserFacing"> {
+  readonly resourceId: string
+  readonly resourceVersion: string
+  readonly reported: boolean
+}
+
+async function delivered(callback: HandlerCallback, text: string): Promise<boolean> {
+  try {
+    await callback({ text, source: "coding-tools" })
+    return true
+  } catch {
+    return false
   }
 }
 
 export async function fileMutationResult(params: {
-  readonly receipt: AppliedEffectReceipt
+  readonly path: string
+  readonly version: string
   readonly text: string
   readonly content: string
   readonly data: ProviderDataRecord
   readonly promptData?: ProviderDataRecord
   readonly callback?: HandlerCallback
-}): Promise<ActionResult> {
+}): Promise<FileMutation> {
   const data: ProviderDataRecord = {
     ...params.data,
     finalLineEnding: finalLineEnding(params.content),
   }
-  if (params.callback) {
-    try {
-      await params.callback({ text: params.text, source: "coding-tools" })
-    } catch {
-      return {
-        ...successActionResult(params.text, data, params.promptData),
-        effectReceipts: [params.receipt],
-      }
-    }
-  }
+  const reported = params.callback !== undefined && await delivered(params.callback, params.text)
   return {
     ...successActionResult(params.text, data, params.promptData),
-    effectReceipts: [params.receipt],
-    userFacingEffectReceiptIds: [params.receipt.receiptId],
+    resourceId: params.path,
+    resourceVersion: params.version,
+    ...(reported ? { userFacingText: params.text, verifiedUserFacing: true } : {}),
+    reported,
   }
 }
 
@@ -1323,42 +1342,170 @@ export interface ShellVerificationReceipt {
   readonly exitCode: number
 }
 
-export function shellVerificationReceipt(args: {
+interface ShellReport {
   readonly command: string
   readonly exitCode: number
   readonly output: string
-}): ShellVerificationReceipt | undefined {
-  const lower = args.command.toLowerCase()
-  let kind: string | undefined
-  let family = "shell"
-  if (/\b(?:vitest|jest|pytest|cargo\s+test|go\s+test|pnpm\s+test|npm\s+test)\b/.test(lower)) {
-    kind = "test"
-    family = "test"
-  } else if (/\b(?:tsc|vibelang|typecheck|mypy|pyright)\b/.test(lower)) {
-    kind = "typecheck"
-    family = "typecheck"
-  } else if (/\b(?:eslint|biome|ruff|clippy|lint)\b/.test(lower)) {
-    kind = "lint"
-    family = "lint"
-  } else if (/\b(?:build|vite\s+build|cargo\s+build|go\s+build)\b/.test(lower)) {
-    kind = "build"
-    family = "build"
+}
+
+const pnpmScope = /^Scope: (?:all \d+|\d+(?: of \d+)?)(?: workspace)? projects$/
+const compilerBanner = /(?:^(?:> [^\r\n]+[\r\n]+)?> |[\r\n][^\r\n]+ (\w+)\$ )(tsc|vibelang) ([^\r\n]+)/g
+const scriptVersionOnly = /^(?:> [^\r\n]+[\r\n]+)?> (?:vitest|jest|eslint|tsc|node(?: --test)?) (?:-v|--version)[\r\n]+(?:vitest\/|Version |v)?\d+\.\d+\.\d+(?:[-+]\S+)?(?: \S+ node-v\S+)?$/
+
+function runsCompilerCheck(compiler: string, args: readonly string[]): boolean {
+  if (compiler === "vibelang" && (["format", "agents"].includes(args[0])
+    || args.some((arg) => ["--estree", "--lsp", "--write-dprint-plugin"].includes(arg)))) return false
+  const build = /^--?(?:b|build)$/i.test(args[0] ?? "")
+  const skipped = new Set<string>()
+  for (const [i, arg] of args.entries()) {
+    if (arg.startsWith("@")) return false
+    if (!arg.startsWith("-")) continue
+    let name = arg.slice(arg.startsWith("--") ? 2 : 1).toLowerCase()
+    if (name === "?" || name === "h") name = "help"
+    if (name === "v" && !build) name = "version"
+    if (name === "d" && build) name = "dry"
+    if (!["help", "version", "all", "init", "showconfig", "listfilesonly", "nocheck", "clean", "dry"].includes(name)) continue
+    if (args[i + 1] === "false" || args[i + 1] === "null") skipped.delete(name)
+    else skipped.add(name)
   }
-  if (!kind) return undefined
-  const noTests = kind === "test" && /no test files found|0 tests/i.test(args.output)
+  return skipped.size === 0
+}
+
+type CheckCommand = "test" | "pytest" | "typecheck" | "lint" | "build"
+
+function verificationCommand({ command, output, exitCode }: ShellReport): CheckCommand | undefined {
+  if (/[;&|<>#$`\r\n]/.test(command) || /^\s*\S*["']/.test(command)) return undefined
+  const tokens = splitShellArgs(command)
+  if (!tokens?.length) return undefined
+  let index = 0
+  const runner = commandBaseName(tokens[index])
+  const managed = runner === "pnpm" || runner === "npm"
+  let packageScript = false
+  if (managed) {
+    index++
+    while (index < tokens.length) {
+      if (runner === "pnpm" && ["-w", "--workspace-root"].includes(tokens[index])) index++
+      else if (/^--(?:filter|dir|prefix|workspace)=.+/.test(tokens[index])) index++
+      else if (["--filter", "-F", "--dir", "-C", "--prefix", "--workspace", "-w"].includes(tokens[index])) index += 2
+      else break
+    }
+    packageScript = tokens[index] !== "exec"
+    if (tokens[index] === "run" || tokens[index] === "exec") index++
+    if (runner === "pnpm" && exitCode === 0) {
+      const script = tokens[index]
+      const filtered = tokens.slice(1, index).some((token) => token === "--filter" || token.startsWith("--filter=") || token === "-F")
+      const needsTestOutput = filtered && packageScript && script === "test"
+      if (needsTestOutput || output.includes("No projects") || output.includes("None of the selected packages")) {
+        let missing = needsTestOutput
+        for (const [raw] of output.matchAll(/[^\r\n]+/g)) {
+          const line = (raw.includes("\x1b") ? plainTerminalText(raw) : raw).trim()
+          if (!line || pnpmScope.test(line) || /^No projects matched the filters ".+" in ".+"$/.test(line)) continue
+          if (/^No projects (?:matched the filters|found) in ".+"$/.test(line)
+            || (packageScript && line === `None of the selected packages has a "${script}" script`)) {
+            missing = true
+            continue
+          }
+          missing = false
+          break
+        }
+        if (missing) return undefined
+      }
+    }
+  } else if (/^python[3]?$/.test(runner) && tokens[1] === "-m") {
+    index = 2
+  }
+  const executable = commandBaseName(tokens[index] ?? "")
+  const subcommand = tokens[index + 1]
+  if (executable === "tsc" || executable === "vibelang") {
+    if (!runsCompilerCheck(executable, tokens.slice(index + 1))) return undefined
+    return executable === "vibelang" && subcommand === "lint" ? "lint" : "typecheck"
+  }
+  if (tokens.some((token) => /^(?:--(?:help|version|dry-run|listTests|list|listFilesOnly|collect-?only|print-config|showConfig|show-config|if-present|passWithNoTests|no-run)(?:=|$)|-[hV]$)/.test(token))) return undefined
+  if (packageScript && (executable === "test" || executable === "typecheck" || executable === "lint" || executable === "build")) {
+    const text = (output.includes("\x1b") ? plainTerminalText(output) : output).trim()
+    if (exitCode === 0 && scriptVersionOnly.test(text)) return undefined
+    for (const [, script, compiler, flags] of text.matchAll(compilerBanner)) {
+      if (script && (runner !== "pnpm" || script !== executable || exitCode !== 0)) continue
+      const args = splitShellArgs(flags)
+      if (!args || !runsCompilerCheck(compiler, args)) return undefined
+    }
+    return executable
+  }
+  if (executable === "pytest") {
+    if (tokens.some((arg) => /^-V+$/.test(arg) || ["--markers", "--fixtures", "--fixtures-per-test", "--setup-plan"].includes(arg))) return undefined
+    return "pytest"
+  }
+  if (executable === "node" && subcommand === "--test" && exitCode === 0 && !output.trim()) return undefined
+  if (executable === "vitest" && ["list", "init"].includes(subcommand)) return undefined
+  if (tokens.includes("-v", index + 1)
+    && (["eslint", "jest", "node"].includes(executable) || (executable === "vitest" && subcommand !== "run"))) return undefined
+  if (executable === "eslint") {
+    if (tokens.includes("--env-info") || tokens.includes("--init")) return undefined
+    const silent = tokens.includes("--no-warn-ignored") || tokens.includes("--no-error-on-unmatched-pattern")
+    if (exitCode === 0 && (output.includes("File ignored because") || (silent && !/^\s*\[\s*\{\s*"filePath"\s*:/.test(output)))) return undefined
+    return "lint"
+  }
+  if (executable === "go" && tokens.some((token) => /^--?(?:c|list|n)(?:=|$)/.test(token))) return undefined
+  if (["cargo", "go"].includes(executable) && (subcommand === "test" || subcommand === "build")) return subcommand
+  if (executable === "vite" && subcommand === "build") return "build"
+  if (["vitest", "jest"].includes(executable) || (executable === "node" && subcommand === "--test")) return "test"
+  if (["mypy", "pyright"].includes(executable)) return "typecheck"
+  if ((executable === "cargo" && subcommand === "clippy")
+    || (executable === "biome" && ["check", "lint"].includes(subcommand))
+    || (executable === "ruff" && subcommand === "check")) return "lint"
+  return undefined
+}
+
+function testSummaryProblem(output: string): "failed" | "no_tests" | undefined {
+  let completed: boolean | undefined
+  let discovered: boolean | undefined
+  let workspace = false
+  for (const [raw] of output.matchAll(/[^\r\n]+/g)) {
+    const text = (raw.includes("\x1b") ? plainTerminalText(raw) : raw).trim()
+    if (pnpmScope.test(text)) {
+      workspace = true
+      continue
+    }
+    if (workspace && text.includes(" test$ ")) continue
+    const message = workspace ? text.replace(/^.+? test:\s+/, "") : text
+    const line = message.startsWith("<!--") ? message.replace(/^<!-- ((?:tests|pass|fail) \d+) -->$/, "# $1") : message
+    if (/^(?:[#ℹ]\s+fail\s+[1-9]\d*\b|test result: FAILED\.)/i.test(line)) return "failed"
+    const pytest = /^=*\s*\d+\s+(?:passed|skipped|failed|deselected|errors?)\b.*\bin [\d.]+s\b/i.test(line)
+    if (pytest || /^(?:Tests|Test Files|Test Suites):?\s+\d+\s+(?:failed|passed|skipped|todo)\b/i.test(line)) {
+      if (/\b[1-9]\d*\s+(?:failed|errors?)\b/i.test(line)) return "failed"
+      if (pytest || /^Tests\b/i.test(line)) completed ||= /\b[1-9]\d*\s+passed\b/i.test(line)
+      continue
+    }
+    if (/\b(?:no test files found|no tests (?:found|ran|collected))\b|\[(?:no test files|no tests to run)\]/i.test(line)) {
+      completed ??= false
+      continue
+    }
+    if (/^ok\s+\S+\s+(?:\d+(?:\.\d+)?s|\(cached\))(?:\s|$)/.test(line)) completed = true
+    const passed = /^(?:[#ℹ]\s+pass\s+(\d+)\b|(?:test result: ok\.\s+)?(\d+)(?:\s+tests?)?\s+passed\b)/i.exec(line)
+    if (passed) completed ||= Number(passed[1] ?? passed[2]) > 0
+    const count = /^(?:(?:[#ℹ]\s+)?tests\s+(\d+)\b|(?:(?:ran|running)\s+)?(\d+)\s+tests?(?:\s|$))/i.exec(line)
+    if (count) discovered ||= Number(count[1] ?? count[2]) > 0
+  }
+  return (completed ?? discovered) === false ? "no_tests" : undefined
+}
+
+export function shellVerificationReceipt(args: ShellReport): ShellVerificationReceipt | undefined {
+  const check = verificationCommand(args)
+  if (!check) return undefined
+  const kind = check === "pytest" ? "test" : check
+  const problem = check === "pytest" && args.exitCode === 5 ? "no_tests" : kind === "test" ? testSummaryProblem(args.output) : undefined
   return {
     kind,
-    family,
-    status: noTests ? "no_tests" : args.exitCode === 0 ? "passed" : "failed",
+    family: kind,
+    status: problem ?? (args.exitCode === 0 ? "passed" : "failed"),
     exitCode: args.exitCode,
   }
 }
 
 export function extractCompactFailureDiagnostics(output: string, maxLines = 12): string[] {
-  const lines = output.split("\n")
   const picked: string[] = []
   const errorLine = /(?:error\s+TS\d+|EK\d+|FAIL\s+|AssertionError|Error:|TypeError:|SyntaxError:|ReferenceError:|✕|✗)/i
-  for (const line of lines) {
+  for (const [line] of output.matchAll(/[^\n]+/g)) {
     const trimmed = line.trim()
     if (!trimmed) continue
     if (errorLine.test(trimmed)) {

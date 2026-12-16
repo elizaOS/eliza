@@ -31,6 +31,7 @@ import { createStripeFake, fakeSecretKey, type StripeFake } from "./support/fake
 import { stripePlanDowngrade, stripePlanPreview, stripePlanUpgrade, stripeRenewalPreview } from "./support/fakes/stripe-commands.ts"
 import { changeInvoiceAllowance, openRenewal } from "../src/billing/allowance.vibe"
 import { catalogPrices, secrets, testProfile } from "./support/profile.ts"
+import { introspected } from "./support/caller.vibe"
 import { check } from "./support/cloud.vibe"
 
 const minuteMs = 60_000
@@ -222,7 +223,7 @@ describe("Membership codes (spec/cloud/billing/grantCodes.md)", () => {
       headers: { "idempotency-key": idempotencyKey }, json: { code: offered, idempotencyKey, expectedAccountId }
     })
     const formatted = `\u00a0${code.slice(0, 8).toLowerCase()}-${code.slice(8).toLowerCase()}\u00a0`
-    const refusedCode = Schema.Struct({ error: Schema.String })
+    schema refusedCode { readonly error: string }
     const wrongAccount = try redeem(formatted, "member-request", peerToken, "member")
     const wrongAccountRefusal = try Schema.decodeUnknownEffect(refusedCode)(wrongAccount.body)
     const memberBefore = try snapshotFromResponse((try cloud.call("/api/v1/billing/limits", token)).body)
@@ -400,6 +401,37 @@ describe("WP0 Foundation: request authentication", () => {
       deletingSession: "401 authentication_required credential_revoked"
     }))
     try check(() => assert.deepStrictEqual(reached, ["/probe/service", "/probe/fresh", "/probe/step-up", "/probe/service", "/probe/fresh"]))
+    const ask = (credential?: string) => introspected(cloud, credential)
+    const reports = {
+      missing: try ask(), malformed: try ask("not-a-credential"), unknownKey: try ask(deviceKey("9")), unknownSession: try ask(sessionToken("z")),
+      liveKey: try ask(liveKey), expiredKey: try ask(expiredKey), endedKey: try ask(endedKey), unacknowledgedKey: try ask(unacknowledgedKey),
+      beforeRevocationKey: try ask(beforeRevocationKey), deletingKey: try ask(deletingKey),
+      freshSession: try ask(freshToken), staleSession: try ask(staleToken), expiredSession: try ask(expiredToken), loggedOut: try ask(loggedOutToken),
+      otherEpoch: try ask(otherEpochToken), endedFamily: try ask(endedFamilyToken), deletingSession: try ask(leavingToken)
+    }
+    const owner = { account: "owner", organization: "org-owner" }
+    const ownerSession = { ...owner, kind: "session" as const, clientId: null, grant: null }
+    try check(() => assert.deepStrictEqual(reports, {
+      missing: "AuthenticationRequired CredentialUnknown", malformed: "AuthenticationRequired CredentialUnknown",
+      unknownKey: "AuthenticationRequired CredentialUnknown", unknownSession: "AuthenticationRequired CredentialUnknown",
+      liveKey: { ...owner, kind: "deviceKey", clientId: "test-client", grant: "grant-11111111" },
+      expiredKey: "AuthenticationRequired CredentialExpired", endedKey: "AuthenticationRequired CredentialRevoked",
+      unacknowledgedKey: "AuthenticationRequired CredentialUnknown", beforeRevocationKey: "AuthenticationRequired CredentialRevoked",
+      deletingKey: "AuthenticationRequired CredentialRevoked",
+      freshSession: ownerSession, staleSession: ownerSession,
+      expiredSession: "AuthenticationRequired CredentialExpired", loggedOut: "AuthenticationRequired CredentialRevoked",
+      otherEpoch: "AuthenticationRequired CredentialRevoked", endedFamily: "AuthenticationRequired CredentialUnknown",
+      deletingSession: "AuthenticationRequired CredentialRevoked"
+    }))
+    const admissions: Array<string> = []
+    const watch = (said: string) => effect { admissions.push(said) }
+    const misread = try introspected(cloud, "not-a-credential", watch("malformed"))
+    const unbounded = try introspected(cloud, deviceKey("9"), watch("unknown"))
+    const limited = try introspected(cloud, liveKey, effect { throw refused("RateLimited") })
+    try check(() => assert.deepStrictEqual(
+      [misread, unbounded, limited, admissions],
+      ["AuthenticationRequired CredentialUnknown", "AuthenticationRequired CredentialUnknown", "RateLimited NoReason", ["unknown"]]
+    ))
   }))
 
   it.live("Limit a device key to 120 requests a minute before it is looked up (spec/cloud/shared/rateLimit.md, \"Story: Refuse excess requests with a usable retry time\")", () => scoped(effect {
@@ -423,6 +455,13 @@ describe("WP0 Foundation: request authentication", () => {
         const answer = try call("/probe/service", unknown)
         unknownStatuses.push(answer.status)
       }
+      const counted = try sql(cloud, "SELECT * FROM rate_windows ORDER BY key", [])
+      const introspections = [try introspected(cloud, key), try introspected(cloud, unknown)]
+      const countedAfter = try sql(cloud, "SELECT * FROM rate_windows ORDER BY key", [])
+      try check(() => assert.deepStrictEqual(
+        [introspections, counted.length, countedAfter],
+        [[{ account: "owner", organization: "org-owner", kind: "deviceKey", clientId: "test-client", grant: "grant-77777777" }, "AuthenticationRequired CredentialUnknown"], 2, counted]
+      ))
       const overBody = over.body as { readonly error: string; readonly retryAt?: number }
       try check(() => assert.deepStrictEqual(
         [statuses.every((status) => status === 200), over.status, overBody.error, typeof overBody.retryAt, over.headers["retry-after"] !== undefined, reached.length, unknownStatuses.slice(0, 120).every((status) => status === 401), unknownStatuses[120]],
@@ -456,12 +495,13 @@ describe("WP0 Foundation: request authentication", () => {
     try sql(cloud, "ALTER TABLE accounts RENAME TO accounts_unavailable", [])
     const sessionRevocation = try outage("/probe/session", token)
     const keyRevocation = try outage("/probe/service", key)
+    const introspections = [try introspected(cloud, token), try introspected(cloud, key), try introspected(cloud, `eliza_lease_${"o".repeat(43)}`)]
     try sql(cloud, "ALTER TABLE accounts_unavailable RENAME TO accounts", [])
     const after = [outcome(try call("/probe/session", token)), outcome(try call("/probe/service", key))]
     try check(() => assert.deepStrictEqual(
-      { before, sessionLookup, sessionRevocation, keyRevocation, after, reached },
+      { before, sessionLookup, sessionRevocation, keyRevocation, introspections, after, reached },
       { before: ["200 session", "200 deviceKey"], sessionLookup: unavailable, sessionRevocation: unavailable, keyRevocation: unavailable,
-        after: ["200 session", "200 deviceKey"], reached: ["/probe/session", "/probe/service", "/probe/session", "/probe/service"] }
+        introspections: ["StoreFailure", "StoreFailure", "StoreFailure"], after: ["200 session", "200 deviceKey"], reached: ["/probe/session", "/probe/service", "/probe/session", "/probe/service"] }
     ))
   }))
 })
@@ -609,8 +649,8 @@ describe("Node subscriptions", () => {
       const pending = try paidReviewSubscription(cloud, stripe, "org-recover-schedule", "pro_monthly", now)
       const existing = try sync(() => provider.existing(direct.subscriptionId))
       const target = { json: { targetPlanKey: "plus_monthly" } }
-      const identity = Schema.Struct({ quoteId: Schema.String })
-      const view = Schema.Struct({ commandId: Schema.String, status: Schema.String, kind: Schema.String })
+      schema identity { readonly quoteId: string }
+      schema view { readonly commandId: string; readonly status: string; readonly kind: string }
       const reviewedDirect = try cloud.call(path + "/review", token, target)
       const { quoteId: directId } = try Schema.decodeUnknownEffect(identity)(reviewedDirect.body)
       const directConfirm = { json: { quoteId: directId, idempotencyKey: "direct-downgrade-20261121", expectedSubscriptionRevision: direct.revision } }
@@ -1131,7 +1171,7 @@ describe("Speech session funding (spec/cloud/services/speechRelay.md, \"Story: S
         try session(cloud, owner, tokens[index] ?? "", live, now)
         try cloud.inside(addCredits({ organizationId: `org-${owner}`, amount: index === 0 ? 10_000_000 : 10_000, requestKey: `speech-credit-${owner}` }))
       }
-      const Minted = Schema.Struct({ sessionId: Schema.String, token: Schema.String, expiresAt: Schema.String })
+      schema Minted { readonly sessionId: string; readonly token: string; readonly expiresAt: string }
       const sessionPath = "/api/v1/voice/speech/session"
       const refused = try Effect.forEach([{}, { consent: false }, { consent: "true" }, { consent: 1 }, { consent: null }],
         (json) => cloud.call(sessionPath, tokens[0] ?? "", { json }))
@@ -1141,7 +1181,7 @@ describe("Speech session funding (spec/cloud/services/speechRelay.md, \"Story: S
       const ownerToken = tokens[0] ?? ""
       const otherCredential = sessionToken("s")
       try session(cloud, owners[0] ?? "", otherCredential, live, now)
-      const Consent = Schema.Struct({ consentNonce: Schema.String, expiresAt: Schema.String })
+      schema Consent { readonly consentNonce: string; readonly expiresAt: string }
       const consentPath = "/api/v1/voice/speech/consent"
       const consent = try cloud.call(consentPath, ownerToken, { json: {} })
       const legacy = try Schema.decodeUnknownEffect(Consent)(consent.body)

@@ -1,3 +1,4 @@
+// spec/os/browser/surface/lifecycle.md, "A page draws only inside its outer clip and takes input only where it draws, while shown, running and told the host's rects, and never on a rounded host rect"
 /** Verifies rounded native occlusion hit geometry without a device runtime. */
 package ai.eliza.plugins.browsersurface
 

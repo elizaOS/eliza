@@ -1,0 +1,85 @@
+// spec/browser/remoteControl.md, "Story: Run a command on the paired device browser and report only a verified result"; spec/browser/remoteControl.md, "A command is sent once, under the current grant, and never replayed"; spec/browser/remoteControl.md, "Only a verified completed result is success"
+import * as Remote from "../gen/browser__remoteControl.effect.vibe"
+
+export type RemoteBrowserPhase = Remote.RemotePhase
+export type RemoteBrowserStatus = Remote.RemoteStatus
+export type RemoteBrowserState = Remote.RemoteBrowser
+export type RemoteBrowserEvent = Remote.Event
+
+export const initialRemoteBrowserState: RemoteBrowserState = Remote.initial
+export const isRemoteCommandInFlight = Remote.remoteInFlight
+
+export interface PairedBrowserCommand {
+  readonly subaction: string
+  readonly params?: Readonly<Record<string, unknown>>
+}
+
+export interface PairedStartReceipt {
+  readonly commandId: number
+  readonly signature: string
+  readonly verified: boolean
+}
+
+export interface PairedResultEnvelope {
+  readonly commandId: number
+  readonly status: RemoteBrowserStatus
+  readonly httpStatus: number
+  readonly rawBody: string
+  readonly signature: string
+  readonly envelopeVerified: boolean
+}
+
+export function parsePairedResultBody(rawBody: string): { readonly ok: true; readonly body: Readonly<Record<string, unknown>> } | { readonly ok: false } {
+  try {
+    const parsed: unknown = JSON.parse(rawBody)
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      return { ok: true, body: parsed as Readonly<Record<string, unknown>> }
+    }
+    return { ok: false }
+  } catch {
+    return { ok: false }
+  }
+}
+
+export interface RemoteBrowserModel {
+  state(): RemoteBrowserState!!
+  step(event: RemoteBrowserEvent): (RemoteBrowserState | undefined)!!
+  receive(input: unknown): (RemoteBrowserState | undefined)!!
+  pairDevice(revision: number): (RemoteBrowserState | undefined)!!
+  revokeDevice(): (RemoteBrowserState | undefined)!!
+  dispatchCommand(revision: number): (RemoteBrowserState | undefined)!!
+  acknowledgeEnqueue(persisted: boolean): (RemoteBrowserState | undefined)!!
+  recoverPendingEnqueue(): (RemoteBrowserState | undefined)!!
+  observeStart(verified: boolean): (RemoteBrowserState | undefined)!!
+  observeResult(reported: RemoteBrowserStatus, envelopeVerified: boolean, httpOk: boolean, bodyParsed: boolean): (RemoteBrowserState | undefined)!!
+}
+
+export effect function makeRemoteBrowserModel(start: RemoteBrowserState = Remote.initial): RemoteBrowserModel!! {
+  const scope = try Scope.make()
+  const built = try Layer.buildWithScope(Remote.machine(start), scope)
+  const machine = Context.get(built, Remote.Machine)
+  effect function step(event: RemoteBrowserEvent): (RemoteBrowserState | undefined)!! {
+    return effect {
+      const next = try machine.send(event)
+      return next
+    } catch () => undefined
+  }
+  effect function receive(input: unknown): (RemoteBrowserState | undefined)!! {
+    return effect {
+      const next = try machine.receive(input)
+      return next
+    } catch () => undefined
+  }
+  return {
+    state: () => machine.get(),
+    step,
+    receive,
+    pairDevice: (revision) => step({ type: "pairDevice", revision }),
+    revokeDevice: () => step({ type: "revokeDevice" }),
+    dispatchCommand: (revision) => step({ type: "dispatchCommand", revision }),
+    acknowledgeEnqueue: (persisted) => step({ type: "acknowledgeEnqueue", persisted }),
+    recoverPendingEnqueue: () => step({ type: "recoverPendingEnqueue" }),
+    observeStart: (verified) => step({ type: "observeStart", verified }),
+    observeResult: (reported, envelopeVerified, httpOk, bodyParsed) => step({ type: "observeResult", reported, envelopeVerified, httpOk, bodyParsed }),
+  }
+}

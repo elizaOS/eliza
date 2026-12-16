@@ -1,7 +1,8 @@
-// spec/files/workspace.md, "Story: Keep the agent's working files inside its workspace"; spec/files/shownTargets.md, "A Files operation the owner asks for in chat is proposed within the Files bounds as the peer negotiated it, wherever the owner is"
-import { Service, type IAgentRuntime, type Plugin } from "@elizaos/core"
+// spec/files/workspace.md, "Story: Keep the agent's working files inside its workspace"; spec/files/shownTargets.md, "A Files operation the owner asks for in chat is proposed within the Files bounds as the peer negotiated it, wherever the owner is"; spec/files/reviewedOperations.md, "Other packages reach the agent's workspace through the device_filesystem service, without changing reviewed owner files"
+import { Service, serviceKey, serviceOf, type IAgentRuntime, type Plugin } from "@elizaos/core"
 import { resolveStateDir } from "@elizaos/core-node"
 import { registerDeviceProposalFamily } from "@elizaos/agent-host"
+import { deviceFilesystemService } from "../gen/files__reviewedOperations.effect.vibe"
 import { filesContext, filesProposalFamily } from "./device-proposals.vibe"
 import { workspace, workspaceRoot, type DirectoryEntry, type FileEncoding } from "./workspace.vibe"
 
@@ -10,10 +11,11 @@ export { normalizeWorkspacePath, workspace, workspaceRoot, WorkspaceRefused, typ
 export * from "./storage/local-volume.vibe"
 export * from "./documents/pdf-interpretation.vibe"
 
-export const DEVICE_FILESYSTEM_SERVICE_TYPE = "device_filesystem"
+export const DEVICE_FILESYSTEM_SERVICE_TYPE = deviceFilesystemService.instance.key
 
 export class DeviceFilesystemService extends Service {
-  static override serviceType = DEVICE_FILESYSTEM_SERVICE_TYPE
+  static override readonly serviceType = DEVICE_FILESYSTEM_SERVICE_TYPE
+  static override readonly allowsMultiple = deviceFilesystemService.instance.allowsMultiple
   override capabilityDescription = "Reads, writes and lists the agent's own working files inside its workspace directory"
   readonly files = workspace(workspaceRoot(resolveStateDir()))
 
@@ -38,9 +40,10 @@ export class DeviceFilesystemService extends Service {
   }
 }
 
-export function deviceFilesystem(runtime: IAgentRuntime): DeviceFilesystemService | undefined {
-  const found: unknown = runtime.getService(DEVICE_FILESYSTEM_SERVICE_TYPE)
-  return found instanceof DeviceFilesystemService ? found : undefined
+export const deviceFilesystemServiceKey = serviceKey(deviceFilesystemService.instance, DeviceFilesystemService)
+
+export function deviceFilesystem(runtime: IAgentRuntime): Pick<DeviceFilesystemService, "read" | "write" | "list"> | undefined {
+  return serviceOf(runtime, deviceFilesystemServiceKey) ?? undefined
 }
 
 export const plugin: Plugin = {

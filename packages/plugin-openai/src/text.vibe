@@ -17,7 +17,7 @@ import {
   type TokenUsage,
   type ToolCall,
 } from "@elizaos/core"
-import { Cause, Duration, Exit, Option, Queue, Schema, Stream } from "effect"
+import { Cause, Duration, Exit, ManagedRuntime, Option, Queue, Schema, Stream } from "effect"
 import * as Sse from "effect/encoding/Sse"
 import {
   Machine,
@@ -27,11 +27,16 @@ import {
   suitableOpenAiEndpoint,
   type OpenAiAttempt,
   type OpenAiEndpoint,
+  type OpenAiFailure as SpecOpenAiFailure,
   type OpenAiRun,
 } from "../gen/openai.effect.vibe"
 import {
   getActionPlannerModel,
+  credentialSlot,
   getApiKey,
+  getOpenRouterApiKey,
+  getOpenRouterBaseURL,
+  type OpenAiCredential,
   getBaseURL,
   getBooleanSetting,
   getLargeModel,
@@ -258,7 +263,7 @@ function observed<T>(promise: Promise<T>): Promise<T> {
 
 interface EndpointTarget {
   readonly specEndpoint: OpenAiEndpoint
-  readonly apiKey: string | undefined
+  readonly apiKey: OpenAiCredential | undefined
   readonly allowKeyless: boolean
   readonly provider: OpenAiUsageProvider
   readonly isOpenRouter: boolean
@@ -358,12 +363,80 @@ effect function retainStreamOutput(state: StreamState, bytes: number): void!Open
   state.outputBytesRemaining -= bytes
 }
 
+export type OpenAiRunEvent =
+  | {
+    readonly type: "beginOpenAi"
+    readonly primary: OpenAiEndpoint
+    readonly fallback: OpenAiEndpoint
+    readonly needsSchema: boolean
+    readonly needsConfidential: boolean
+  }
+  | { readonly type: "publishOpenAiPiece"; readonly attempt: OpenAiAttempt }
+  | { readonly type: "acceptOpenAi"; readonly attempt: OpenAiAttempt; readonly terminal: boolean; readonly shapeMatches: boolean }
+  | { readonly type: "failOpenAi"; readonly attempt: OpenAiAttempt; readonly failure: SpecOpenAiFailure }
+  | { readonly type: "cancelOpenAi" }
+
+export interface OpenAiRunSession {
+  readonly dispatch: (event: OpenAiRunEvent) => Promise<"accepted" | "refused">
+  readonly observe: () => Promise<OpenAiRun>
+  readonly dispose: () => Promise<void>
+}
+
+effect function stepOpenAiRun(model: Machine.Shape, event: OpenAiRunEvent) {
+  if (event.type === "beginOpenAi") {
+    return try model.send({
+      type: "beginOpenAi",
+      primary: event.primary,
+      fallback: event.fallback,
+      needsSchema: event.needsSchema,
+      needsConfidential: event.needsConfidential,
+    })
+  }
+  if (event.type === "publishOpenAiPiece") {
+    return try model.send({ type: "publishOpenAiPiece", attempt: event.attempt })
+  }
+  if (event.type === "acceptOpenAi") {
+    return try model.send({
+      type: "acceptOpenAi",
+      attempt: event.attempt,
+      terminal: event.terminal,
+      shapeMatches: event.shapeMatches,
+    })
+  }
+  if (event.type === "failOpenAi") {
+    return try model.send({
+      type: "failOpenAi",
+      attempt: event.attempt,
+      failure: event.failure,
+    })
+  }
+  return try model.send({ type: "cancelOpenAi" })
+}
+
+export function createOpenAiSession(): OpenAiRunSession {
+  const runtime = ManagedRuntime.make(machine())
+  return {
+    dispatch: async (event) => {
+      const outcome = await runtime.runPromiseExit(effect {
+        const model = try Machine
+        return try stepOpenAiRun(model, event)
+      })
+      return Exit.isSuccess(outcome) ? "accepted" : "refused"
+    },
+    observe: () => runtime.runPromise(effect {
+      const model = try Machine
+      return try model.get()
+    }),
+    dispose: () => runtime.dispose(),
+  }
+}
+
 effect function publishStreamPiece(
   model: Machine.Shape,
   attempt: OpenAiAttempt,
   state: StreamState,
 ): void!OpenAiFailure {
-  model.send({ type: "publishOpenAiPiece", attempt }) catch effect () => {
+  stepOpenAiRun(model, { type: "publishOpenAiPiece", attempt }) catch effect () => {
     throw new OpenAiFailure({ reason: "OpenAI stream published out of state.", retryable: false })
   }
   state.publishedFirst = true
@@ -487,7 +560,7 @@ effect function finalizeStreamState(args: {
     }
   }
   const finalText = restoredText ?? state.text
-  model.send({ type: "acceptOpenAi", attempt, terminal: true, shapeMatches: !needsSchema || finalText.length > 0 }) catch effect () => {
+  stepOpenAiRun(model, { type: "acceptOpenAi", attempt, terminal: true, shapeMatches: !needsSchema || finalText.length > 0 }) catch effect () => {
     throw new OpenAiFailure({ reason: "OpenAI stream completion rejected by state machine.", retryable: false })
   }
   return { text: finalText, reason: state.reason, usage: state.usage, toolCalls }
@@ -681,7 +754,7 @@ effect function runCompleteAttempt(
   if (!shapeMatches) {
     throw new OpenAiFailure({ reason: "OpenAI reply did not match the requested response shape.", retryable: false })
   }
-  model.send({ type: "acceptOpenAi", attempt, terminal: validFinish, shapeMatches }) catch effect () => {
+  stepOpenAiRun(model, { type: "acceptOpenAi", attempt, terminal: validFinish, shapeMatches }) catch effect () => {
     throw new OpenAiFailure({ reason: "OpenAI completion rejected by state machine.", retryable: false })
   }
   return {
@@ -748,7 +821,7 @@ effect function runEndpointWithRetries(args: {
     selectedPrimaryModel, configuredFallbackModel, normalizedTools, preparedFormat,
     wantsStream, needsSchema, cerebras, maxRetries, lease, noteWireStart, model,
   } = args
-  const targetCooldowns = runtimeRateLimitCooldowns(runtime, target.specEndpoint.address, target.apiKey)
+  const targetCooldowns = runtimeRateLimitCooldowns(runtime, target.specEndpoint.address, credentialSlot(target.apiKey))
   const heldFallback = runAttempt === "PrimaryOpenAi"
       && configuredFallbackModel !== undefined
       && selectedPrimaryModel === requestedModel
@@ -893,13 +966,13 @@ effect function executeTextRequest(
   const needsSchema = params.responseSchema !== undefined
   const baseAddress = getBaseURL(runtime)
   const primaryKey = getApiKey(runtime)
-  const primaryCooldowns = runtimeRateLimitCooldowns(runtime, baseAddress, primaryKey)
+  const primaryCooldowns = runtimeRateLimitCooldowns(runtime, baseAddress, credentialSlot(primaryKey))
   const requestedModel = openAiModelId((params.model ?? "").trim(), resolveTierModel(runtime), "gpt-5.6-luna")
   const configuredFallbackModel = resolveFallbackModelName(runtime, requestedModel)
   const selectedPrimaryModel = selectRequestModelName(primaryCooldowns, requestedModel, configuredFallbackModel)
-  const openRouterKey = getTrimmedSetting(runtime, "OPENROUTER_API_KEY")
+  const openRouterKey = getOpenRouterApiKey(runtime)
   const openRouterModel = getTrimmedSetting(runtime, "OPENROUTER_FALLBACK_MODEL")
-  const openRouterBase = getTrimmedSetting(runtime, "OPENROUTER_BASE_URL") || "https://openrouter.ai/api/v1"
+  const openRouterBase = getOpenRouterBaseURL(runtime)
   const openRouterConfidential = getBooleanSetting(runtime, "OPENROUTER_CONFIDENTIAL", false)
 
   const leaseCheck = readActiveLease()
@@ -929,7 +1002,7 @@ effect function executeTextRequest(
 
   const primaryTarget = buildPrimaryEndpointTarget(selectedPrimaryModel)
 
-  const fallbackTarget: EndpointTarget | undefined = cerebras && openRouterKey !== "" && openRouterModel !== ""
+  const fallbackTarget: EndpointTarget | undefined = cerebras && openRouterKey !== undefined && openRouterModel !== ""
     ? {
       specEndpoint: {
         address: openRouterBase,
@@ -968,7 +1041,7 @@ effect function executeTextRequest(
 
   provide machine() {
     const model = try Machine
-    let run: OpenAiRun = try model.send({
+    let run: OpenAiRun = try stepOpenAiRun(model, {
       type: "beginOpenAi",
       primary: primaryTarget.specEndpoint,
       fallback: fallbackSpecEndpoint,
@@ -1003,7 +1076,7 @@ effect function executeTextRequest(
       }))
       if (Exit.isSuccess(attemptResult)) return attemptResult.value
       if (Cause.hasInterruptsOnly(attemptResult.cause)) {
-        try Effect.ignore(model.send({ type: "cancelOpenAi" }))
+        try Effect.ignore(stepOpenAiRun(model, { type: "cancelOpenAi" }))
         return try Effect.failCause(attemptResult.cause)
       }
       const err = Cause.squash(attemptResult.cause)
@@ -1025,7 +1098,7 @@ effect function executeTextRequest(
           "[OpenAI] Primary attempt failed before output; failing over to configured fallback",
         )
       }
-      run = try model.send({
+      run = try stepOpenAiRun(model, {
         type: "failOpenAi",
         attempt: run.attempt,
         failure: retryableForFallback ? "RetryableOpenAi" : "ProviderRefusedOpenAi",
@@ -1039,7 +1112,34 @@ effect function executeTextRequest(
 }
 
 function createTextHandler(modelType: ModelTypeName, resolveTierModel: (runtime: IAgentRuntime) => string) {
-  return async (runtime: IAgentRuntime, params: GenerateTextParams): Promise<string | TextStreamResult> => {
+  function handle(
+    runtime: IAgentRuntime,
+    params: GenerateTextParams & { readonly stream: true },
+  ): Promise<TextStreamResult>
+  function handle(
+    runtime: IAgentRuntime,
+    params: GenerateTextParams & { readonly [MODEL_USAGE_RESULT]: true },
+  ): Promise<GenerateTextResult>
+  function handle(
+    runtime: IAgentRuntime,
+    params: GenerateTextParams & { readonly tools: NonNullable<GenerateTextParams["tools"]> },
+  ): Promise<GenerateTextResult>
+  function handle(
+    runtime: IAgentRuntime,
+    params: GenerateTextParams & { readonly messages: NonNullable<GenerateTextParams["messages"]> },
+  ): Promise<GenerateTextResult>
+  function handle(
+    runtime: IAgentRuntime,
+    params: GenerateTextParams & { readonly responseSchema: NonNullable<GenerateTextParams["responseSchema"]> },
+  ): Promise<GenerateTextResult>
+  function handle(
+    runtime: IAgentRuntime,
+    params: GenerateTextParams,
+  ): Promise<string | TextStreamResult>
+  async function handle(
+    runtime: IAgentRuntime,
+    params: GenerateTextParams,
+  ): Promise<string | GenerateTextResult | TextStreamResult> {
     const answer = await runPromise(executeTextRequest(runtime, params, modelType, resolveTierModel), { signal: params.signal })
     if (answer.kind === "live") {
       const completion = observed(runPromise(answer.produce, { signal: params.signal }))
@@ -1078,8 +1178,9 @@ function createTextHandler(modelType: ModelTypeName, resolveTierModel: (runtime:
         ...(answer.retryState.lastRetryReason !== undefined ? { lastRetryReason: answer.retryState.lastRetryReason } : {}),
       },
     }
-    return nativeResult as unknown as TextStreamResult
+    return nativeResult
   }
+  return handle
 }
 
 export const handleTextNano = createTextHandler(ModelType.TEXT_NANO, getNanoModel)

@@ -46,7 +46,7 @@ const StagedImageSchema = Schema.Struct({
 const decodeImage = Schema.decodeUnknownOption(StagedImageSchema)
 type StagedImage = typeof StagedImageSchema.Type
 
-export type VerifyImageTarget = "cuttlefish" | "pixel10a"
+export type VerifyImageTarget = "cuttlefish" | "pixel10a" | "pixel10" | "pixel_tablet"
 export interface VerifyImageOptions {
   readonly serial: string
   readonly user: string
@@ -335,17 +335,23 @@ effect function readFrom(adb: string, serial: AdbSerial, captured: Capture[]) {
   return call
 }
 
+const PIXEL_VERIFY_DEVICES: Readonly<Record<Exclude<VerifyImageTarget, "cuttlefish">, string>> = {
+  pixel10a: "stallion",
+  pixel10: "frankel",
+  pixel_tablet: "tangorpro",
+}
+
 function targetAllowed(target: VerifyImageTarget, serial: string): boolean {
-  return target === "pixel10a" ? /^[A-Za-z0-9]{6,32}$/.test(serial) : /^(?:127\.0\.0\.1|localhost):\d{2,5}$/.test(serial)
+  return target !== "cuttlefish" ? /^[A-Za-z0-9]{6,32}$/.test(serial) : /^(?:127\.0\.0\.1|localhost):\d{2,5}$/.test(serial)
 }
 
 function deviceAllowed(target: VerifyImageTarget, hardware: string, device: string): boolean {
-  return target === "pixel10a" ? device === "stallion" : ["cutf_cvm", "cutf_ivshmem", "cutf_vm"].includes(hardware) && device.startsWith("vsoc_")
+  return target !== "cuttlefish" ? device === PIXEL_VERIFY_DEVICES[target] : ["cutf_cvm", "cutf_ivshmem", "cutf_vm"].includes(hardware) && device.startsWith("vsoc_")
 }
 
 export effect function verifyImage(options: VerifyImageOptions) {
   const serial = try adbSerial(options.serial)
-  if ((options.target !== "pixel10a" && options.target !== "cuttlefish") || !targetAllowed(options.target, serial)) {
+  if ((options.target !== "cuttlefish" && !Object.hasOwn(PIXEL_VERIFY_DEVICES, options.target)) || !targetAllowed(options.target, serial)) {
     throw new ImageExpectationRefused({ reason: "An explicit serial for the selected image target is required" })
   }
   if (!/^(0|[1-9]\d*)$/.test(options.user)) throw new ImageExpectationRefused({ reason: "An explicit Android user is required" })

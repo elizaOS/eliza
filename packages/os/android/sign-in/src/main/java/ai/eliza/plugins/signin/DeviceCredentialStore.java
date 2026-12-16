@@ -23,11 +23,13 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 
 public final class DeviceCredentialStore implements CredentialReader {
@@ -85,6 +87,10 @@ public final class DeviceCredentialStore implements CredentialReader {
   private record Upgrade(int attempt, MailLeaseUpgrade expected) {}
   private Upgrade upgrade;
   private String written = "";
+  private record KeyRecord(String key, String binding) {
+    @Override public String toString() { return "KeyRecord"; }
+  }
+  private final Map<Integer, KeyRecord> keys = new HashMap<>();
 
   public DeviceCredentialStore(Slots slots, String authorityDigest, LongSupplier clock) {
     if (authorityDigest == null || !authorityDigest.matches("[0-9a-f]{32}")) throw new IllegalArgumentException("authority digest");
@@ -142,7 +148,7 @@ public final class DeviceCredentialStore implements CredentialReader {
     synchronized (lock) {
       advance();
       if (!(state.custody() instanceof Custody.Active a)) return null;
-      return new Credential(a.version(), a.credentialId(), keyOf(a.version()), a.account(), a.keyExpiresAt());
+      return new Credential(a.version(), a.credentialId(), keyOf(a.version()), a.account(), a.keyExpiresAt(), a.ownerGeneration());
     }
   }
 
@@ -320,13 +326,31 @@ public final class DeviceCredentialStore implements CredentialReader {
     return Outcome.ACCEPTED;
   }
 
-  public void signOut() {
+  // spec/os/signIn/credential.md, "Android removes only the credential and generation reviewed for sign-out"
+  BooleanSupplier reviewedSignOut(String credentialId) {
+    synchronized (lock) {
+      if (credentialId == null || credentialId.isBlank() || !canSignOut(credentialId)) return () -> false;
+      int generation = state.generation();
+      return () -> signOut(() -> state.generation() == generation && canSignOut(credentialId));
+    }
+  }
+
+  private boolean canSignOut(String credentialId) {
+    return state.attempt() instanceof Attempt.NoAttempt && state.custody() instanceof Custody.Active active
+        && credentialId.equals(active.credentialId());
+  }
+
+  public void signOut() { signOut(() -> true); }
+
+  private boolean signOut(BooleanSupplier approved) {
     List<Notice> out;
     synchronized (lock) {
+      if (!approved.getAsBoolean()) return false;
       advance();
       out = commit(CredentialPolicy.signOut(state));
     }
     deliver(out);
+    return true;
   }
 
   public void reset() {
@@ -455,6 +479,7 @@ public final class DeviceCredentialStore implements CredentialReader {
     persist(step.state(), dropped, nextUpgrade);
     state = step.state();
     upgrade = nextUpgrade;
+    keys.keySet().retainAll(held(state));
     sweepKeys();
     return step.out();
   }
@@ -504,6 +529,7 @@ public final class DeviceCredentialStore implements CredentialReader {
   private Stored writeKey(int version, Token token, String binding) {
     String value = "{\"credentialId\":" + CredentialJson.quote(token.credentialId()) + ",\"key\":" + CredentialJson.quote(token.value())
       + ",\"binding\":" + CredentialJson.quote(binding) + "}";
+    keys.remove(version);
     try {
       slots.write(keySlot(version), value);
     } catch (Exception failed) {
@@ -532,20 +558,21 @@ public final class DeviceCredentialStore implements CredentialReader {
     }
   }
 
-  private Map<String, Object> keyRecord(int version) {
+  private KeyRecord keyRecord(int version) {
+    KeyRecord known = keys.get(version);
+    if (known != null) return known;
     String saved = readSlot(keySlot(version));
     if (saved == null) throw new StorageFailure("key " + version + " is missing", null);
-    return CredentialJson.object(CredentialJson.parse(saved), "key");
+    Map<String, Object> stored = CredentialJson.object(CredentialJson.parse(saved), "key");
+    String key = CredentialJson.text(stored, "key");
+    KeyRecord read = new KeyRecord(key, stored.containsKey("binding") ? CredentialJson.text(stored, "binding") : fingerprint(key));
+    keys.put(version, read);
+    return read;
   }
 
-  private String keyOf(int version) {
-    return CredentialJson.text(keyRecord(version), "key");
-  }
+  private String keyOf(int version) { return keyRecord(version).key(); }
 
-  private String bindingOf(int version) {
-    Map<String, Object> stored = keyRecord(version);
-    return stored.containsKey("binding") ? CredentialJson.text(stored, "binding") : fingerprint(CredentialJson.text(stored, "key"));
-  }
+  private String bindingOf(int version) { return keyRecord(version).binding(); }
 
   String accountBinding(String currentSecret) {
     synchronized (lock) {

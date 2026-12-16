@@ -1,12 +1,13 @@
 // spec/localInference/models.md, "Story: Run a model of my choice on my device"; spec/localInference/models.md, "Only a model in the curated catalog is downloaded, and only when it is not already present"; spec/localInference/models.md, "A download is installed only when every file matches its published digest"; spec/localInference/models.md, "A slot is assigned only to an installed model whose role serves it, one slot per change"; spec/localInference/models.md, "An unreadable assignment record is reported, never rewritten from empty"; spec/localInference/models.md, "Only an installed model whose evaluations passed is activated"; spec/localInference/models.md, "Removing a model first unloads it and clears every slot that named it"; spec/localInference/models.md, "A model whose files cannot be read is reported unreadable, never as absent"; spec/localInference/textAndEmbeddings.md, "Text is generated only by the active model once it is ready"; spec/localInference/textAndEmbeddings.md, "An embedding is computed only by the model assigned to embeddings"
 import { HttpClient, HttpClientRequest } from "effect/http"
+import type { Proven } from "../gen/_machine.ts"
 import {
   Machine, Rejected, allSlots, assignModel, assignedTo, assignmentsUnreadable, canAssignModel, decodeState, enabled, initial, installed, machine, modelOf, withInstall,
-  type ActiveStatus, type Event, type InstallPhase, type LocalModels, type ModelSlot,
+  type ActiveStatus, type Event, type InstallPhase, type LocalModels, type ModelRole, type ModelSlot,
 } from "../gen/localInference__models.effect.vibe"
 import { localEmbeddingModel, localTextModel } from "../gen/localInference__textAndEmbeddings.effect.vibe"
 import { curatedModels, isCatalogId, modelNamed, type Catalog, type CatalogId, type CatalogModel, type PublishedFile } from "./catalog.vibe"
-import { sha256 } from "./digest.ts"
+import { sha256 } from "./digest.vibe"
 import { InferenceEngine, type InstalledModel } from "./engine.vibe"
 import { AssignmentRecord, BundleManifest, InstalledRecord } from "./records.schema.vibe"
 
@@ -16,6 +17,8 @@ export const slotNames = {
   TextSmallSlot: "TEXT_SMALL",
   TextLargeSlot: "TEXT_LARGE",
   EmbeddingSlot: "TEXT_EMBEDDING",
+  PiiRouterSlot: "PII_ROUTER",
+  PiiDetectorSlot: "PII_DETECTOR",
   SpeechSlot: "TEXT_TO_SPEECH",
   TranscriptionSlot: "TRANSCRIPTION",
 } as const satisfies Record<ModelSlot, string>
@@ -38,10 +41,11 @@ interface InstalledFile {
 
 const installNames = { NotInstalled: "absent", Downloading: "downloading", Installed: "installed", Unreadable: "unreadable" } as const satisfies Record<InstallPhase, string>
 const statusNames = { ActiveIdle: "idle", ActiveLoading: "loading", ActiveReady: "ready", ActiveFailed: "failed" } as const satisfies Record<ActiveStatus, string>
+const roleNames = { ChatRole: "chat", EmbeddingRole: "embedding", PiiRouterRole: "piiRouter", PiiDetectorRole: "piiDetector" } as const satisfies Record<ModelRole, string>
 
 export interface ModelView {
   readonly name: string
-  readonly role: "chat" | "embedding"
+  readonly role: typeof roleNames[ModelRole]
   readonly install: typeof installNames[InstallPhase]
   readonly evalsPassed: boolean
   readonly active: boolean
@@ -55,19 +59,27 @@ export interface ModelsView {
   readonly unreadable: string | null
 }
 
+export type Stepped<T extends Event["type"]> = Proven<LocalModels, "localInference__models", Extract<Event, { readonly type: T }>>
+
 export interface LocalModelsApi {
   readonly catalog: Catalog
   readonly changes: Stream.Stream<LocalModels>
   state(): LocalModels!!
   view(): ModelsView!!
-  download(id: CatalogId): void!Rejected
-  cancelDownload(id: CatalogId): void!Rejected
-  assign(slot: ModelSlot, id: CatalogId | undefined): void!Rejected
-  activate(id: CatalogId): void!Rejected
-  deactivate(): void!Rejected
-  uninstall(id: CatalogId): void!Rejected
-  repairAssignments(): void!(Rejected | AssignmentsUnreadable)
+  download(id: CatalogId): Stepped<"startDownload">!Rejected
+  cancelDownload(id: CatalogId): Stepped<"cancelDownload">!Rejected
+  assign(slot: ModelSlot, id: CatalogId | undefined): Stepped<"setAssignment">!Rejected
+  activate(id: CatalogId): Stepped<"activateModel">!Rejected
+  deactivate(): Stepped<"deactivateModel">!Rejected
+  uninstall(id: CatalogId): Stepped<"uninstallModel">!Rejected
+  verifyAssignments(): boolean!Rejected
+  probeUnreadable(id: CatalogId): boolean!Rejected
+  repairAssignments(): Stepped<"assignmentsRepaired">!(Rejected | AssignmentsUnreadable)
   embeddingModel(): (InstalledModel | undefined)!!
+  piiRouterModel(): (InstalledModel | undefined)!!
+  piiDetectorModel(): (InstalledModel | undefined)!!
+  withPii<A, E, R>(work: A!E!R): A!E!R
+  onPiiChange(listener: () => void): () => void
   textModel(): (InstalledModel | undefined)!!
   close(): void!!
 }
@@ -185,11 +197,54 @@ effect function fetchFile(stores: { readonly fs: FileSystem.FileSystem; readonly
   return { path: file.path, sha256: file.sha256, bytes } satisfies InstalledFile
 }
 
-export effect function openLocalModels(stateDirectory: string, catalog: Catalog = curatedModels) {
-  const fs = try FileSystem.FileSystem
-  const path = try Path.Path
-  const http = try HttpClient.HttpClient
-  const engine = try InferenceEngine
+effect function probeModelOnDisk(fs: FileSystem.FileSystem, path: Path.Path, directory: string, model: CatalogModel): (string | undefined)!! {
+  const target = model.source.kind === "pinned"
+    ? path.join(directory, model.source.files[0]?.path ?? "")
+    : directory
+  const info = try read(fs.stat(target))
+  if (info.kind === "unreadable") return info.code
+  if (info.kind === "read" && model.source.kind === "pinned") {
+    const staged = try stagedFile(fs, target)
+    if (staged.kind === "unreadable") return staged.code
+  }
+  if (info.kind === "read" && model.source.kind === "bundle") {
+    if (info.value.type !== "Directory") return "ENOTDIR"
+    const check = try read(fs.readDirectory(target))
+    if (check.kind === "unreadable") return check.code
+  }
+  return undefined
+}
+
+function modelsView(state: LocalModels, catalog: Catalog, unreadable: string | undefined): ModelsView {
+  const active = isCatalogId(state.active) ? catalog[state.active].name : null
+  return {
+    models: Object.values(catalog).map((model): ModelView => {
+      const entry = modelOf(state, model.id)
+      return {
+        name: model.name,
+        role: roleNames[model.role],
+        install: installNames[entry.install],
+        evalsPassed: entry.evalsPassed,
+        active: state.active === model.id,
+        slots: allSlots.filter((slot) => assignedTo(state, slot) === model.id).map((slot) => slotNames[slot]),
+      }
+    }),
+    active: { model: active, status: statusNames[state.activeStatus], servesText: localTextModel(state.active, state.activeStatus) !== "" },
+    assignmentsReadable: state.assignmentsReadable,
+    unreadable: unreadable ?? null,
+  }
+}
+
+function assignedInstalledId(state: LocalModels, slot: ModelSlot): CatalogId | undefined {
+  const assigned = assignedTo(state, slot)
+  return isCatalogId(assigned) && installed(state, assigned) ? assigned : undefined
+}
+
+function isPiiSlotModel(state: LocalModels, id: CatalogId): boolean {
+  return assignedTo(state, "PiiDetectorSlot") === id || assignedTo(state, "PiiRouterSlot") === id
+}
+
+effect function recoverModelStore(fs: FileSystem.FileSystem, path: Path.Path, stateDirectory: string, catalog: Catalog) {
   const root = path.join(stateDirectory, "local-inference")
   const modelsDirectory = path.join(root, "models")
   const installedFile = path.join(root, "installed.json")
@@ -198,11 +253,7 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
 
   const files = new Map<CatalogId, readonly InstalledFile[]>()
   const kept = new Map<CatalogId, { readonly evalsPassed: boolean; readonly files: readonly InstalledFile[] }>()
-  const fibers = new Map<CatalogId, Fiber.Fiber<void, never>>()
-  let loading: Fiber.Fiber<void, never> | undefined = undefined
-  const lock = Semaphore.makeUnsafe(1)
   const directoryOf = (model: CatalogModel) => model.source.kind === "pinned" ? modelsDirectory : path.join(modelsDirectory, model.name)
-
   const readText = (file: string) => read(fs.readFileString(file))
 
   const installedText = store.kind === "unreadable" ? store : try readText(installedFile)
@@ -230,6 +281,27 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
   const assignmentsText = storeUnreadable === undefined ? try readText(assignmentsFile) : installedText
   const recorded = assignmentsText.kind === "absent" ? {} : assignmentsText.kind === "read" ? Option.getOrUndefined(Option.map(decodeAssignments(assignmentsText.value), (record) => record.assignments)) : undefined
   start = installedRecord !== undefined && recorded !== undefined ? withRecorded(start, recorded, catalog) : assignmentsUnreadable(start)
+  return {
+    start, recorded, assignmentsAbsent: assignmentsText.kind === "absent", storeUnreadable, unreadable,
+    installedFile, assignmentsFile, directoryOf, readText, files, kept,
+  }
+}
+
+export effect function openLocalModels(stateDirectory: string, catalog: Catalog = curatedModels) {
+  const fs = try FileSystem.FileSystem
+  const path = try Path.Path
+  const http = try HttpClient.HttpClient
+  const engine = try InferenceEngine
+  const recovered = try recoverModelStore(fs, path, stateDirectory, catalog)
+  const { start, recorded, installedFile, assignmentsFile, directoryOf, readText, files, kept } = recovered
+  let unreadable = recovered.unreadable
+  const fibers = new Map<CatalogId, Fiber.Fiber<void, never>>()
+  let loading: Fiber.Fiber<void, never> | undefined = undefined
+  const lock = Semaphore.makeUnsafe(1)
+  const piiListeners = new Set<() => void>()
+  const notifyPiiChange = () => {
+    for (const listener of piiListeners) listener()
+  }
   const models = try machineOf(try orDie(decodeState(start)))
 
   const keptSlots = (state: LocalModels): Recorded => Object.fromEntries(Object.entries(recorded ?? {}).filter(([, name]) => {
@@ -243,17 +315,17 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
       ...[...files].filter(([id]) => installed(state, id)).map(([id, list]) => ({ id, evalsPassed: modelOf(state, id).evalsPassed, files: list })),
       ...[...kept].filter(([id]) => modelOf(state, id).install === "Unreadable").map(([id, entry]) => ({ id, ...entry })),
     ]
-    if (storeUnreadable === undefined) try orDie(writeAtomically(fs, installedFile, { version: 1, models: record }))
+    if (recovered.storeUnreadable === undefined) try orDie(writeAtomically(fs, installedFile, { version: 1, models: record }))
     if (state.assignmentsReadable) try orDie(writeAtomically(fs, assignmentsFile, { version: 1, assignments: { ...keptSlots(state), ...recordOf(state, catalog) } }))
   }
 
-  effect function changed(event: Event) {
+  effect function changed<E extends Event>(event: E) {
     const next = try models.send(event)
     try persist()
     return next
   }
 
-  const change = (event: Event) => lock.withPermits(1)(changed(event))
+  const change = <E extends Event>(event: E) => lock.withPermits(1)(changed(event))
 
   effect function stopLoading() {
     if (loading !== undefined) try Fiber.interrupt(loading)
@@ -285,8 +357,8 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
     for (const file of plan.files) {
       const got = try fetchFile({ fs, path, http }, model, file, directory)
       if (got === undefined) {
-        try change({ type: "finishDownload", modelId: model.id, digestMatches: false, evalsPassed: false })
         try discard(model)
+        try change({ type: "finishDownload", modelId: model.id, digestMatches: false, evalsPassed: false })
         return
       }
       fetched.push(got)
@@ -327,39 +399,27 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
     try change({ type: "finishDownload", modelId: model.id, digestMatches: true, evalsPassed: true })
   }
 
-  for (const model of Object.values(catalog)) (adoptStaged(model) catch () => undefined)
-  const opened = try models.get()
-  const embedder = Object.values(catalog).find((model) => model.embedding !== undefined && installed(opened, model.id))
-  if (embedder !== undefined && assignedTo(opened, "EmbeddingSlot") === "" && canAssignModel(opened, "EmbeddingSlot", embedder.id)) {
-    change({ type: "assignModel", slot: "EmbeddingSlot", modelId: embedder.id }) catch () => undefined
+  effect function assignDefault(slot: ModelSlot, matches: (model: CatalogModel) => boolean) {
+    const state = try models.get()
+    if (assignedTo(state, slot) !== "") return
+    const model = Object.values(catalog).find((entry) => matches(entry) && canAssignModel(state, slot, entry.id))
+    if (model === undefined || (!recovered.assignmentsAbsent && installed(start, model.id))) return
+    change({ type: "assignModel", slot, modelId: model.id }) catch () => undefined
   }
+
+  for (const model of Object.values(catalog)) (adoptStaged(model) catch () => undefined)
+  try assignDefault("EmbeddingSlot", (model) => model.embedding !== undefined)
+  try assignDefault("PiiDetectorSlot", (model) => model.role === "PiiDetectorRole")
 
   return {
     catalog,
     changes: models.changes,
     state: () => models.get(),
     effect view() {
-      const state = try models.get()
-      const active = isCatalogId(state.active) ? catalog[state.active].name : null
-      return {
-        models: Object.values(catalog).map((model): ModelView => {
-          const entry = modelOf(state, model.id)
-          return {
-            name: model.name,
-            role: model.role === "ChatRole" ? "chat" : "embedding",
-            install: installNames[entry.install],
-            evalsPassed: entry.evalsPassed,
-            active: state.active === model.id,
-            slots: allSlots.filter((slot) => assignedTo(state, slot) === model.id).map((slot) => slotNames[slot]),
-          }
-        }),
-        active: { model: active, status: statusNames[state.activeStatus], servesText: localTextModel(state.active, state.activeStatus) !== "" },
-        assignmentsReadable: state.assignmentsReadable,
-        unreadable: unreadable ?? null,
-      } satisfies ModelsView
+      return modelsView(try models.get(), catalog, unreadable)
     },
     effect download(id) {
-      try change({ type: "startDownload", modelId: id })
+      const started = try change({ type: "startDownload", modelId: id })
       const model = catalog[id]
       const work = onExit(fetchModel(model), effect (exit) => {
         fibers.delete(id)
@@ -370,64 +430,99 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
       })
       const fiber = fork.detached Effect.ignore(work)
       fibers.set(id, fiber)
+      return started
     },
     effect cancelDownload(id) {
-      const fiber = fibers.get(id)
-      if (fiber === undefined) {
-        try change({ type: "cancelDownload", modelId: id })
-        return
-      }
-      try Fiber.interrupt(fiber)
+      const held = try lock.withPermits(1)(effect {
+        return { cancelled: try changed({ type: "cancelDownload", modelId: id }), fiber: fibers.get(id) }
+      })
+      if (held.fiber !== undefined) try Fiber.interrupt(held.fiber)
+      return held.cancelled
     },
-    effect assign(slot, id) {
-      try change(id === undefined ? { type: "clearAssignment", slot } : { type: "assignModel", slot, modelId: id })
-    },
-    activate: (id) => lock.withPermits(1)(effect {
-      uninterruptible {
-        try changed({ type: "activateModel", modelId: id })
-        const load = onExit(engine.load(installedOf(id)), effect (exit) => {
-          if (Exit.hasInterrupts(exit)) return
-          models.send({ type: "finishLoading", loaded: Exit.isSuccess(exit) }) catch effect () => { try engine.unload() }
-        })
-        loading = fork.detached Effect.interruptible(Effect.ignore(load))
-      }
-    }),
+    assign: (slot, id) => lock.withPermits(1)(Effect.uninterruptible(effect {
+      const event = { type: "setAssignment", slot, modelId: id ?? "" } satisfies Event
+      const before = try models.get()
+      if (!enabled(before, event)) throw new Rejected({ event, state: before })
+      const previous = assignedTo(before, slot)
+      const piiChanged = (slot === "PiiDetectorSlot" || slot === "PiiRouterSlot") && previous !== event.modelId
+      if (piiChanged && previous !== "") try engine.unloadPii()
+      const assigned = try changed(event)
+      if (piiChanged) notifyPiiChange()
+      return assigned
+    })),
+    activate: (id) => lock.withPermits(1)(Effect.uninterruptible(effect {
+      const activated = try changed({ type: "activateModel", modelId: id })
+      const load = onExit(engine.load(installedOf(id)), effect (exit) => {
+        if (Exit.hasInterrupts(exit)) return
+        models.send({ type: "finishLoading", loaded: Exit.isSuccess(exit) }) catch effect () => { try engine.unload() }
+      })
+      loading = fork.detached Effect.interruptible(Effect.ignore(load))
+      return activated
+    })),
     deactivate: () => lock.withPermits(1)(effect {
       try stopLoading()
-      try changed({ type: "deactivateModel" })
+      const deactivated = try changed({ type: "deactivateModel" })
       try engine.unload()
+      return deactivated
     }),
-    uninstall: (id) => lock.withPermits(1)(effect {
+    uninstall: (id) => lock.withPermits(1)(Effect.uninterruptible(effect {
       const before = try models.get()
-      const event: Event = { type: "uninstallModel", modelId: id }
+      const event = { type: "uninstallModel", modelId: id } satisfies Event
       if (!enabled(before, event)) throw new Rejected({ event, state: before })
-      if (before.active === id) {
-        try stopLoading()
-        try engine.unload()
-      }
-      try changed(event)
+      if (before.active === id) { try stopLoading(); try engine.unload() }
+      const piiChanged = isPiiSlotModel(before, id)
+      if (piiChanged) try engine.unloadPii()
+      const removed = try changed(event)
+      if (piiChanged) notifyPiiChange()
       const directory = directoryOf(catalog[id])
       for (const file of files.get(id) ?? []) (fs.remove(path.join(directory, file.path)) catch () => undefined)
       files.delete(id)
       if (catalog[id].source.kind === "bundle") (fs.remove(directory, { recursive: true }) catch () => undefined)
+      return removed
+    })),
+    verifyAssignments: () => lock.withPermits(1)(effect {
+      const text = try readText(assignmentsFile)
+      const decoded = text.kind === "absent" ? {} : text.kind === "read" ? Option.getOrUndefined(Option.map(decodeAssignments(text.value), (record) => record.assignments)) : undefined
+      if (decoded !== undefined) return true
+      try changed({ type: "assignmentsUnreadable" })
+      return false
     }),
-    repairAssignments: () => lock.withPermits(1)(effect {
+    probeUnreadable: (id) => lock.withPermits(1)(effect {
+      const model = catalog[id]
+      if (modelOf(try models.get(), id).install !== "NotInstalled") return false
+      const code = try probeModelOnDisk(fs, path, directoryOf(model), model)
+      if (code === undefined) return false
+      unreadable ??= code
+      try changed({ type: "modelUnreadable", modelId: id })
+      return true
+    }),
+    repairAssignments: () => lock.withPermits(1)(Effect.uninterruptible(effect {
       const text = try readText(assignmentsFile)
       const repaired = text.kind === "absent" ? {} : text.kind === "read" ? Option.getOrUndefined(Option.map(decodeAssignments(text.value), (record) => record.assignments)) : undefined
       if (repaired === undefined) throw new AssignmentsUnreadable({ path: assignmentsFile })
-      let state: LocalModels = try models.send({ type: "assignmentsRepaired" })
+      const readable = try models.send({ type: "assignmentsRepaired" })
+      let state: LocalModels = readable
       for (const slot of allSlots) {
         const name = repaired[slotNames[slot]]
         const model = name === undefined ? undefined : modelNamed(name, catalog)
         if (model !== undefined && canAssignModel(state, slot, model.id)) state = try models.send({ type: "assignModel", slot, modelId: model.id })
       }
       try persist()
-    }),
+      if (assignedTo(readable, "PiiDetectorSlot") !== assignedTo(state, "PiiDetectorSlot") || assignedTo(readable, "PiiRouterSlot") !== assignedTo(state, "PiiRouterSlot")) notifyPiiChange()
+      return readable
+    })),
     effect embeddingModel() {
       const state = try models.get()
       const assigned = assignedTo(state, "EmbeddingSlot")
       const id = localEmbeddingModel(assigned, installed(state, assigned))
       return isCatalogId(id) ? installedOf(id) : undefined
+    },
+    effect piiRouterModel() { const id = assignedInstalledId(try models.get(), "PiiRouterSlot"); return id === undefined ? undefined : installedOf(id) },
+    effect piiDetectorModel() { const id = assignedInstalledId(try models.get(), "PiiDetectorSlot"); return id === undefined ? undefined : installedOf(id) },
+    withPii: (work) => lock.withPermits(1)(work),
+    onPiiChange(listener) {
+      piiListeners.add(listener)
+      return () => { piiListeners.delete(listener) }
     },
     effect textModel() {
       const state = try models.get()
@@ -435,6 +530,7 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
       return isCatalogId(id) ? installedOf(id) : undefined
     },
     effect close() {
+      piiListeners.clear()
       try stopLoading()
       for (const fiber of [...fibers.values()]) try Fiber.interrupt(fiber)
     },

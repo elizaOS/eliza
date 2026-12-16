@@ -9,9 +9,18 @@ import { deviceActionsModule, deviceActionsModuleName } from "../device-actions/
 import { scheduledTasksModuleFactory, scheduledTasksModuleName } from "../schedule/scheduled-task-routes.vibe"
 import { triggersModule, triggersModuleName } from "../schedule/trigger-routes.vibe"
 import { openPromptTriggers } from "../schedule/triggers.vibe"
+import type { ScheduledMessagesOccurrenceReader } from "../schedule/reviewed-messages.vibe"
 import { tasksModule, tasksModuleName } from "../tasks/module.vibe"
 import { surfaceModule, surfaceModuleName } from "../tasks/surface-channel.vibe"
 import { viewsModule, viewsModuleName } from "../views/module.vibe"
+
+export function promptTriggersModule(nativeMessages?: ScheduledMessagesOccurrenceReader): ModuleFactory<never> {
+  return triggersModule(effect ({ runtime, conversationOwner, conversationNews }) => {
+    if (conversationOwner === undefined) throw new ModuleRefused({ module: triggersModuleName, reason: "The launch has no conversation identity" })
+    if (conversationNews === undefined) throw new ModuleRefused({ module: triggersModuleName, reason: "The agent has no conversation feed for a run's reply" })
+    return openPromptTriggers(runtime, conversationOwner, conversationNews, nativeMessages)
+  })
+}
 
 export const builtinModuleFactories: ReadonlyMap<string, ModuleFactory<never>> = new Map<string, ModuleFactory<never>>([
   [basicActionsModuleName, basicActionsModule],
@@ -22,11 +31,7 @@ export const builtinModuleFactories: ReadonlyMap<string, ModuleFactory<never>> =
   [scheduledTasksModuleName, scheduledTasksModuleFactory],
   [tasksModuleName, tasksModule()],
   [surfaceModuleName, surfaceModule],
-  [triggersModuleName, triggersModule(effect ({ runtime, conversationOwner, conversationNews }) => {
-    if (conversationOwner === undefined) throw new ModuleRefused({ module: triggersModuleName, reason: "The launch has no conversation identity" })
-    if (conversationNews === undefined) throw new ModuleRefused({ module: triggersModuleName, reason: "The agent has no conversation feed for a run's reply" })
-    return openPromptTriggers(runtime, conversationOwner, conversationNews)
-  })],
+  [triggersModuleName, promptTriggersModule()],
   [viewsModuleName, viewsModule],
 ])
 

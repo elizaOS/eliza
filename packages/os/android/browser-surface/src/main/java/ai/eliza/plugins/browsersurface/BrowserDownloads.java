@@ -439,7 +439,9 @@ public final class BrowserDownloads {
   }
 
   public boolean savable(String raw) {
-    return plainAddress(raw) && (raw.regionMatches(true, 0, "data:", 0, 5) || fetchable(raw));
+    if (raw != null && raw.regionMatches(true, 0, "data:", 0, 5))
+      return BrowserDownloadPolicy.dataWithinCapture(raw);
+    return plainAddress(raw) && fetchable(raw);
   }
 
   /** data: URLs carry their bytes inline; decode natively, never through page script. */

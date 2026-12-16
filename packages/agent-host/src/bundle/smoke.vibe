@@ -2,7 +2,7 @@
 import { promotedSubactionDescription, type ServiceClass } from "@elizaos/core"
 import { parseLaunch } from "../host/launch.vibe"
 import type { AgentPlugin, ModuleFactory } from "../host/module.vibe"
-import { startAgent } from "../host/process.vibe"
+import { AgentBootFailed, startAgent } from "../host/process.vibe"
 import { builtinModuleFactories } from "../plugins/profile.vibe"
 import type { BundleManifest } from "./manifest.schema.vibe"
 
@@ -22,6 +22,14 @@ interface SmokeReport {
 
 module node {
   import { randomBytes } from "node:crypto"
+  import { mkdtempDisposable } from "node:fs/promises"
+
+  export async function smokeSocket(stateDirectory: string) {
+    const path = `${stateDirectory}/smoke.sock`
+    if (Buffer.byteLength(path) <= 103) return { path }
+    const directory = await mkdtempDisposable("/tmp/agent-smoke-")
+    return { path: `${directory.path}/smoke.sock`, directory }
+  }
 
   export function smokeFrame(): string {
     return JSON.stringify({
@@ -32,7 +40,7 @@ module node {
     })
   }
 }
-import { smokeFrame } from node
+import { smokeFrame, smokeSocket } from node
 
 export error SmokeNotReleased { code: number }
 
@@ -58,10 +66,14 @@ function smokeLaunch(input: SmokeInput): string {
 export effect function smokeBoot(input: SmokeInput) {
   const frame = try sync(smokeFrame)
   const parsed = try parseLaunch(smokeLaunch(input), frame)
+  const socket = try acquireRelease(
+    tryPromise({ try: () => smokeSocket(input.stateDirectory), catch: () => new AgentBootFailed({ phase: "Agent" }) }),
+    (socket) => promise(async () => { await socket.directory?.remove() }),
+  )
   const agent = try startAgent({
     ...parsed,
     stateDirectory: input.stateDirectory,
-    binding: { kind: "socket", path: `${input.stateDirectory}/smoke.sock` },
+    binding: { kind: "socket", path: socket.path },
     bundled: input.bundled,
     modules: builtinModuleFactories,
     ...(input.hostModules === undefined ? {} : { hostModules: input.hostModules }),

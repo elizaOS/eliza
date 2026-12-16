@@ -1,6 +1,6 @@
 // The Quint module that drives a spec for simulation: one action per transition, per law, and per definition
 // whose arguments the simulator can supply.
-import { SENDER, VIA, type Law, type Opaque, type Param, type Roles, type Transition } from "./classify.ts";
+import { refinedTarget, SENDER, VIA, type Law, type Opaque, type Param, type Roles, type Transition } from "./classify.ts";
 import { fail, type Json, type Types } from "./types.ts";
 
 /** A definition the simulator evaluates so that its result can be compared with TypeScript's. */
@@ -69,7 +69,7 @@ export function harness(
    * is up to two independent picks, rather than one pick from the set of every such list, which Quint would build in
    * full on every step (65,536 lists for a List[Set[int]]). The list is still recorded under the parameter's name.
    */
-  const takesVia = (name: string) => steps.some((r) => r.name === name && r.via);
+  const takesVia = (name: string) => steps.some((r) => r.name === name && r.via) || refines?.actionFn === name;
   const viaValues = `Set(${transitions.map((t) => JSON.stringify(t.name)).join(", ")})`;
   const picks = (ps: Param[], of: string) => ps.map((p) => {
     const own = takesVia(of) && p.name === VIA ? viaValues : given(p, of);
@@ -126,8 +126,20 @@ export function harness(
   /** An action body: the given conditions and assignments, with every other variable left as it is. */
   const frame = (conditions: string[], set: Record<string, string>) =>
     `all { ${[...conditions, ...vars.map((v) => `${v}' = ${set[v] ?? v}`)].join(", ")} }`;
-  const guarded = (params: Param[], name: string, guard: string | undefined, stateOnly: boolean, set: Record<string, string>, conditions: string[] = []) => {
-    if (guard && stateOnly && params.length) return `all { ${guard}, ${braces(params, name, frame(conditions, set))} }`;
+  const heavyAfter = (after: readonly Param[]) => after.length >= 4 || after.some((p) => {
+    const kind = resolve(p.type).kind;
+    return kind === "set" || kind === "list";
+  });
+  const guarded = (params: Param[], name: string, guard: string | undefined, guardParams: readonly string[], set: Record<string, string>, conditions: string[] = []) => {
+    if (guard && params.length) {
+      const needed = new Set(guardParams);
+      const before = params.filter((p) => needed.has(p.name));
+      const after = params.filter((p) => !needed.has(p.name));
+      if (after.length && (!before.length || heavyAfter(after))) {
+        const check = `all { ${guard}, ${braces(after, name, frame(conditions, set))} }`;
+        return before.length ? braces(before, name, check) : check;
+      }
+    }
     return braces(params, name, frame(guard ? [guard, ...conditions] : conditions, set));
   };
   const call = (fn: string, params: string[], from = "state") => `M::${fn}(${[from, ...params].join(", ")})`;
@@ -135,7 +147,7 @@ export function harness(
   const refined = (t: Transition, after: string) => {
     const A = `D_${refines!.of.module}`;
     const [from, to] = ["state", after].map((s) => `M::${refines!.fn}(${s})`);
-    const u = refines!.of.transitions.find((u) => u.name === t.name);
+    const u = refinedTarget(refines!, t.name);
     const guard = u?.guard ? `${A}::${u.guard}(${[from, ...u.guardParams].join(", ")}) and ` : "";
     return `(${to} == ${from}${u ? ` or (${guard}${to} == ${A}::${u.name}(${[from, ...u.params.map((p) => p.name)].join(", ")})${u.emits ? ".state" : ""})` : ""})`;
   };
@@ -153,7 +165,7 @@ export function harness(
       state: after, emitted: t.emits ? `${result}.out` : "List()", refined: refines ? refined(t, after) : "",
       prev: "state", moved: "true", last: JSON.stringify(t.name), fairEnabled: `fairOn(${after})`,
     };
-    if (!guide) return guarded(params, t.name, guard, !t.guardParams.length, changes);
+    if (!guide) return guarded(params, t.name, guard, t.guardParams, changes);
     const body = frame(guard ? [guard] : [], { ...changes, [WITNESS_INDEX]: String(guide.index + 1) });
     if (!params.length) return body;
     return `{ ${params.map((p, i) => `nondet ${p.name} = Set(${i >= t.params.length ? `${WITNESS_SENDER}(${guide.args[i]})` : guide.args[i]}).oneOf()`).join(" ")} ${body} }`;
@@ -186,7 +198,7 @@ export function harness(
       return `  action ${refusalEvaluation(v.name)} = { ${picks} ${frame([], set)} }`;
     }
     const name = allowOnly ? positiveGuardEvaluation(v.name) : `eval_${v.name}`;
-    return `  action ${name} = ${guarded(params, v.name, guard, !transition?.guardParams.length, set, allowOnly ? [result] : [])}`;
+    return `  action ${name} = ${guarded(params, v.name, guard, transition?.guardParams ?? [], set, allowOnly ? [result] : [])}`;
   };
   // An event of weight n is offered n times, so the simulator, which tries what it is offered in random order, picks it n times as often.
   const events = [...transitions.flatMap((t) => Array(weights.get(t.name) ?? 1).fill(t.name)), ...sampled.map((l) => l.name)];

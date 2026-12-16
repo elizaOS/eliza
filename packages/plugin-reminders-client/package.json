@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/plugin-reminders-client",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "Browser-safe Reminders client: the lists and reminders the agent's routes answer, the client of those routes, and the Reminders screen's machines.",
   "license": "MIT",

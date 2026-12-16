@@ -1,0 +1,37 @@
+// spec/os/image/product.md, "Story: Enroll my product's update channel"; spec/os/image/signing.md, "Story: Sign a release only with keys I enrolled"
+export {
+  MAX_APK_BYTES,
+  MAX_MANIFEST_BYTES,
+  MAX_OS_OTA_BYTES,
+  ManifestInvalid,
+  buildApkReleaseManifest,
+  buildOsOtaManifest,
+  hashArtifactFile,
+  isLoopbackHost,
+  validateApkIndexManifest,
+  validateApkReleaseManifest,
+  validateOsOtaManifest,
+  validateOtaUrl,
+  type ApkIndexManifest,
+  type ApkManifestPolicy,
+  type ApkReleaseManifest,
+  type OsManifestPolicy,
+  type OsOtaManifest,
+  type ValidationResult,
+} from "./manifest.vibe"
+export {
+  otaDoctor,
+  verifyApkChannel,
+  verifyOsChannel,
+  type ChannelVerificationReport,
+  type DoctorCheck,
+  type OtaDoctorReport,
+  type VerifyApkChannelOptions,
+  type VerifyOsChannelOptions,
+} from "./channel.vibe"
+export {
+  startLocalOtaServer,
+  type LocalOtaRequestLog,
+  type LocalOtaServerHandle,
+  type LocalOtaServerOptions,
+} from "./local-ota-server.vibe"

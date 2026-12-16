@@ -152,6 +152,9 @@ pure def stepSignOutWithdrawsAll(before: Notices, via: str, after: Notices, out:
   (via == "syncChanged" and before.syncing and not(after.syncing)) implies (after.upChats.size() == 0 and after.since == 0 and out.includes(WithdrawAll))
 
 pure def sometimesBaselineSetQuietly(s: Notices): bool = s.since > 0 and s.posts == 0
+pure val eval_witness_sometimesBaselineSetQuietly = (("syncChanged", true, true), ("caughtUp", 1))
 pure def sometimesNoticePosted(s: Notices): bool = s.upChats.size() >= 1 and s.posts >= 1
+pure val eval_witness_sometimesNoticePosted = (("syncChanged", true, true), ("caughtUp", 1), ("arrived", 2, { chat: "user:1", message: 1, kind: DirectMessage, isOwn: false, mentioned: false }, 1))
 pure def sometimesNoticeWithdrawnOnRead(s: Notices): bool = s.frontChat != "" and s.posts >= 1 and s.upChats.size() == 0
+pure val eval_witness_sometimesNoticeWithdrawnOnRead = (("syncChanged", true, true), ("caughtUp", 1), ("arrived", 2, { chat: "user:1", message: 1, kind: DirectMessage, isOwn: false, mentioned: false }, 1), ("frontChatChanged", "user:1", 1))
 ```

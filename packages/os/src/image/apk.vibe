@@ -143,14 +143,31 @@ module node {
 
   function wideFields(view: DataView, start: number, length: number, narrow: { size: number; compressedSize: number; localOffset: number; disk: number }): typeof narrow {
     const fields = { ...narrow }
-    for (let at = start; at + 4 <= start + length; at += 4 + view.getUint16(at + 2, true)) {
-      if (view.getUint16(at, true) !== ZIP64_EXTRA) continue
-      let field = at + 4
-      if (fields.size === UNSET32) [fields.size, field] = [wide(view, field), field + 8]
-      if (fields.compressedSize === UNSET32) [fields.compressedSize, field] = [wide(view, field), field + 8]
-      if (fields.localOffset === UNSET32) [fields.localOffset, field] = [wide(view, field), field + 8]
-      if (fields.disk === UNSET16) fields.disk = view.getUint32(field, true)
-      return fields
+    const limit = start + length
+    if (limit > view.byteLength) throw new InvalidArchive("an extra field runs past the archive")
+    for (let at = start; at + 4 <= limit; ) {
+      const tag = view.getUint16(at, true)
+      const subSize = view.getUint16(at + 2, true)
+      const subEnd = at + 4 + subSize
+      if (subEnd > limit) throw new InvalidArchive("an extra field runs past its header")
+      if (tag === ZIP64_EXTRA) {
+        let field = at + 4
+        const readWide = () => {
+          if (field + 8 > subEnd) throw new InvalidArchive("a ZIP64 extra field is truncated")
+          const value = wide(view, field)
+          field += 8
+          return value
+        }
+        if (fields.size === UNSET32) fields.size = readWide()
+        if (fields.compressedSize === UNSET32) fields.compressedSize = readWide()
+        if (fields.localOffset === UNSET32) fields.localOffset = readWide()
+        if (fields.disk === UNSET16) {
+          if (field + 4 > subEnd) throw new InvalidArchive("a ZIP64 extra field is truncated")
+          fields.disk = view.getUint32(field, true)
+        }
+        return fields
+      }
+      at = subEnd
     }
     if (fields.size === UNSET32 || fields.compressedSize === UNSET32 || fields.localOffset === UNSET32 || fields.disk === UNSET16) throw new InvalidArchive("a ZIP64 entry has no ZIP64 extra field")
     return fields
@@ -179,13 +196,17 @@ module node {
     const entries: ArchiveEntry[] = []
     const localRecords: LocalRecord[] | undefined = unsigned ? [] : undefined
     let at = directory.offset
+    if (at > directory.end) throw new InvalidArchive("the central directory starts past its end")
     for (let index = 0; index < directory.count; index++) {
-      if (view.getUint32(at, true) !== CENTRAL) throw new InvalidArchive("a central directory entry is missing")
+      if (at + 46 > directory.end || view.getUint32(at, true) !== CENTRAL) throw new InvalidArchive("a central directory entry is missing")
       const flags = view.getUint16(at + 8, true)
       const method = view.getUint16(at + 10, true)
       const checksum = view.getUint32(at + 16, true)
       const nameLength = view.getUint16(at + 28, true)
       const extraLength = view.getUint16(at + 30, true)
+      const commentLength = view.getUint16(at + 32, true)
+      const nextAt = at + 46 + nameLength + extraLength + commentLength
+      if (nextAt > directory.end) throw new InvalidArchive("a central directory entry is truncated")
       const rawName = bytes.subarray(at + 46, at + 46 + nameLength)
       if (rawName.byteLength !== nameLength) throw new InvalidArchive("a central directory entry is truncated")
       const entry = names.decode(rawName)
@@ -200,24 +221,37 @@ module node {
       })
       if (disk !== 0) throw new InvalidArchive(`entry ${entry} is on another disk`, entry)
       if ((flags & 1) !== 0) throw new InvalidArchive(`entry ${entry} is encrypted`, entry)
-      if (view.getUint32(localOffset, true) !== LOCAL) throw new InvalidArchive(`entry ${entry} has no local header`, entry)
+      if (localOffset + 30 > directory.offset || view.getUint32(localOffset, true) !== LOCAL) throw new InvalidArchive(`entry ${entry} has no local header`, entry)
       const localNameLength = view.getUint16(localOffset + 26, true)
-      const localName = bytes.subarray(localOffset + 30, localOffset + 30 + localNameLength)
+      const localExtraLength = view.getUint16(localOffset + 28, true)
+      const localExtraStart = localOffset + 30 + localNameLength
+      const dataOffset = localExtraStart + localExtraLength
+      if (dataOffset > directory.offset) throw new InvalidArchive(`entry ${entry} local header runs into the central directory`, entry)
+      const localName = bytes.subarray(localOffset + 30, localExtraStart)
       if (view.getUint16(localOffset + 6, true) !== flags || view.getUint16(localOffset + 8, true) !== method)
         throw new InvalidArchive(`entry ${entry} has inconsistent local and central headers`, entry)
       if (localName.byteLength !== rawName.byteLength || localName.some((byte, position) => byte !== rawName[position]))
         throw new InvalidArchive(`entry ${entry} has a different local file name`, entry)
-      const localSize = view.getUint32(localOffset + 22, true)
-      const localCompressedSize = view.getUint32(localOffset + 18, true)
+      const rawLocalSize = view.getUint32(localOffset + 22, true)
+      const rawLocalCompressedSize = view.getUint32(localOffset + 18, true)
       const described = (flags & 8) !== 0
-      if (!described && (view.getUint32(localOffset + 14, true) !== checksum || (localSize !== size && localSize !== UNSET32) || (localCompressedSize !== compressedSize && localCompressedSize !== UNSET32)))
-        throw new InvalidArchive(`entry ${entry} has inconsistent local integrity fields`, entry)
-      const dataOffset = localOffset + 30 + localNameLength + view.getUint16(localOffset + 28, true)
+      if (!described) {
+        const localFields = rawLocalSize === UNSET32 || rawLocalCompressedSize === UNSET32
+          ? wideFields(view, localExtraStart, localExtraLength, {
+              size: rawLocalSize,
+              compressedSize: rawLocalCompressedSize,
+              localOffset: 0,
+              disk: 0,
+            })
+          : { size: rawLocalSize, compressedSize: rawLocalCompressedSize }
+        if (view.getUint32(localOffset + 14, true) !== checksum || localFields.size !== size || localFields.compressedSize !== compressedSize)
+          throw new InvalidArchive(`entry ${entry} has inconsistent local integrity fields`, entry)
+      }
       const dataEnd = dataOffset + compressedSize
       if (dataEnd > directory.offset) throw new InvalidArchive(`entry ${entry} runs into the central directory`, entry)
       localRecords?.push({ offset: localOffset, dataEnd, described, checksum, compressedSize, size })
       entries.push({ entry, method, crc32: checksum, compressedSize, size, dataOffset })
-      at += 46 + nameLength + extraLength + view.getUint16(at + 32, true)
+      at = nextAt
     }
     if (localRecords !== undefined) {
       const hasSigningBlock = directory.offset >= APK_SIGNING_MAGIC.length &&
@@ -489,7 +523,7 @@ effect function runTool(tool: string, args: readonly string[], env: Environment 
   }), (cause) => new ToolFailed({ tool, args, code: undefined, message: `${tool} could not run: ${cause.message}` }))
 }
 
-effect function toolOutput(tool: string, args: readonly string[], env: Environment | undefined) {
+export effect function toolOutput(tool: string, args: readonly string[], env: Environment | undefined) {
   const result = try runTool(tool, args, env)
   if (result.code !== 0) throw new ToolFailed({ tool, args, code: result.code, message: `${tool} ${args.join(" ")} exited with ${result.code}: ${(result.stderr || result.stdout).trim()}` })
   return result.stdout
@@ -568,6 +602,37 @@ effect function archiveOf(artifact: string, options: ArtifactReadOptions) {
 
 export effect function listAndroidArtifactEntries(artifact: string, options: ArtifactReadOptions = {}) {
   return (try archiveOf(artifact, options)).entries.map(({ entry }) => entry)
+}
+
+export effect function apkSigningContentSha256(artifact: string) {
+  const archive = try archiveOf(artifact, {})
+  const names = new Map(archive.entries.map((entry) => [entry.entry.toUpperCase(), entry]))
+  const signatureEntries = new Set<string>()
+  for (const name of names.keys()) {
+    const block = /^(META-INF\/[^/]+)\.(?:RSA|DSA|EC)$/.exec(name)
+    if (block?.[1] === undefined) continue
+    const sf = names.get(`${block[1]}.SF`)
+    if (sf === undefined || sf.size > MAX_ANDROID_EXTRACTED_ENTRY_BYTES) continue
+    const header = expandArchiveEntry(archive.bytes, sf)
+    if (header.kind !== "bytes" || !/^Signature-Version: 1\.0\r?\n/i.test(new TextDecoder().decode(header.bytes.subarray(0, 32)))) continue
+    signatureEntries.add(name)
+    signatureEntries.add(`${block[1]}.SF`)
+    signatureEntries.add("META-INF/MANIFEST.MF")
+  }
+  let size = 0
+  const contents: [string, string][] = []
+  for (const entry of archive.entries) {
+    if ((entry.entry.endsWith("/") && entry.size === 0) || signatureEntries.has(entry.entry.toUpperCase())) continue
+    size += entry.size
+    if (entry.size > MAX_ANDROID_EXTRACTED_ENTRY_BYTES || size > MAX_ANDROID_EXTRACTED_TOTAL_BYTES) {
+      throw new ArchiveInvalid({ artifact, entry: entry.entry, message: "APK content exceeds the signing audit limit" })
+    }
+    const file = expandArchiveEntry(archive.bytes, entry)
+    if (file.kind === "invalid") throw new ArchiveInvalid({ artifact, entry: entry.entry, message: file.message })
+    contents.push([entry.entry, sha256Hex(file.bytes)])
+  }
+  contents.sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+  return sha256Hex(new TextEncoder().encode(JSON.stringify(contents)))
 }
 
 export effect function readAndroidArtifactEntryBuffers(artifact: string, entries: readonly string[], options: ArtifactReadOptions = {}) {

@@ -1,0 +1,458 @@
+// spec/meetings/index.md, "Transcript segments are bound to that meeting and appended once in sequence"; spec/meetings/import.md, "Transcript retrieval windows stay strictly bounded in segment count and character budget"
+import {
+  logger,
+  transcriptDurationMs,
+  transcriptKnowledgeFragments,
+  transcriptPlainText,
+  transcriptPreview,
+  transcriptSpeakerCount,
+  type MeetingEndReason,
+  type MeetingParticipant,
+  type MeetingPlatform,
+  type Memory,
+  type MemoryMetadata,
+  type Service,
+  type ServiceTypeName,
+  type Transcript,
+  type TranscriptConsentState,
+  type TranscriptSegment,
+  type UUID,
+} from "@elizaos/core"
+import { resolveStateDir } from "@elizaos/core-node"
+import { computeTranscriptWindow, type TranscriptWindow } from "../gen/meetings__import.effect.vibe"
+import { randomUuid, writeMediaFileAtomic } from "./platform-native.vibe"
+import { scheduleOnce, type CancelableHandle } from "./timing.vibe"
+
+export const TRANSCRIPTS_TABLE = "transcripts"
+export const TRANSCRIPT_METADATA_TYPE = "transcript"
+export const TRANSCRIPT_DOCUMENT_TAG = "transcript"
+export const DEFAULT_WRITE_THROTTLE_MS = 5000
+export const DEFAULT_TRANSCRIPT_WINDOW_LIMIT = 40
+export const MAX_TRANSCRIPT_WINDOW_LIMIT = 200
+export const DEFAULT_TRANSCRIPT_MAX_CHARS = 4000
+export const MAX_TRANSCRIPT_MAX_CHARS = 16000
+
+export interface MeetingTranscriptRuntime {
+  agentId: UUID
+  createMemory(memory: Memory, tableName: string): Promise<UUID>
+  getMemoryById(id: UUID): Promise<Memory | null>
+  updateMemory(memory: Partial<Memory> & { id: UUID; metadata?: MemoryMetadata }): Promise<boolean>
+  readonly services?: ReadonlyMap<ServiceTypeName, Service[]>
+}
+
+interface DocumentsLike {
+  addDocument(options: {
+    worldId: UUID
+    roomId: UUID
+    entityId: UUID
+    clientDocumentId: UUID
+    contentType: string
+    originalFilename: string
+    content: string
+    scope?: string
+    addedFrom?: string
+    metadata?: Record<string, unknown>
+    fragments?: Array<{ text: string; metadata?: Record<string, unknown> }>
+  }): Promise<{ storedDocumentMemoryId: UUID }>
+}
+
+export interface StartMeetingTranscriptInput {
+  sessionId: UUID
+  worldId: UUID
+  roomId: UUID
+  entityId: UUID
+  title: string
+  platform: MeetingPlatform
+  meetingUrl: string
+  nativeMeetingId: string
+  consentState: TranscriptConsentState
+}
+
+export interface FinalizeMeetingTranscriptInput {
+  segments: TranscriptSegment[]
+  endReason: MeetingEndReason
+  participants: MeetingParticipant[]
+  audioWav?: Uint8Array | null
+  retainedAudio?: { url: string; contentType: string }
+  metadata?: Record<string, unknown>
+}
+
+export interface BoundedTranscriptWindowResult {
+  readonly text: string
+  readonly window: TranscriptWindow
+  readonly totalSegments: number
+  readonly matchedSegments: number
+  readonly truncatedByChars: boolean
+  readonly nextOffset: number | null
+}
+
+function transcriptContentAndMetadata(transcript: Transcript): {
+  content: Memory["content"]
+  metadata: MemoryMetadata
+} {
+  return {
+    content: {
+      text: transcriptPreview(transcript.segments),
+      transcript: JSON.stringify(transcript),
+    },
+    metadata: {
+      type: "custom",
+      source: TRANSCRIPT_METADATA_TYPE,
+      timestamp: transcript.createdAt,
+      transcriptId: transcript.id,
+      durationMs: transcript.durationMs,
+      speakerCount: transcript.speakerCount,
+      status: transcript.status,
+    },
+  }
+}
+
+export function readTranscriptRow(row: Memory): Transcript | null {
+  const raw = (row.content as { readonly transcript?: unknown }).transcript
+  if (typeof raw !== "string") return null
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    return parsed && typeof parsed === "object" ? (parsed as Transcript) : null
+  } catch {
+    return null
+  }
+}
+
+export async function persistMeetingMedia(
+  bytes: Uint8Array,
+  extension: string,
+  stateDirOverride?: string,
+): Promise<{ id: string; url: string; checksum: string }> {
+  const stateDir = stateDirOverride ?? resolveStateDir()
+  return writeMediaFileAtomic(stateDir, extension, bytes)
+}
+
+export async function persistMeetingAudioWav(wav: Uint8Array, stateDirOverride?: string): Promise<string> {
+  const stored = await persistMeetingMedia(wav, "wav", stateDirOverride)
+  return stored.url
+}
+
+export function formatBoundedTranscriptWindow(
+  segments: readonly TranscriptSegment[],
+  options: {
+    readonly offset?: number
+    readonly limit?: number
+    readonly maxChars?: number
+    readonly query?: string
+  } = {},
+): BoundedTranscriptWindowResult {
+  const query = options.query?.trim().toLowerCase() ?? ""
+  const filtered = query
+    ? segments.filter(
+        (seg) =>
+          seg.text.toLowerCase().includes(query) ||
+          (seg.speakerLabel ?? "").toLowerCase().includes(query),
+      )
+    : [...segments]
+  const reqOffset = typeof options.offset === "number" && Number.isSafeInteger(options.offset) ? options.offset : 0
+  const reqLimit = typeof options.limit === "number" && Number.isSafeInteger(options.limit)
+    ? options.limit
+    : DEFAULT_TRANSCRIPT_WINDOW_LIMIT
+  const reqMaxChars = typeof options.maxChars === "number" && Number.isSafeInteger(options.maxChars)
+    ? options.maxChars
+    : DEFAULT_TRANSCRIPT_MAX_CHARS
+  const window = computeTranscriptWindow(
+    filtered.length,
+    reqOffset,
+    reqLimit,
+    MAX_TRANSCRIPT_WINDOW_LIMIT,
+    reqMaxChars,
+    MAX_TRANSCRIPT_MAX_CHARS,
+  )
+  const slice = filtered.slice(window.offset, window.offset + window.returnedSegments)
+  const lines: string[] = []
+  let chars = 0
+  let includedCount = 0
+  let truncatedByChars = false
+  for (const seg of slice) {
+    const speaker = seg.speakerLabel?.trim() || "Speaker"
+    const line = `[${formatMs(seg.startMs)}] ${speaker}: ${seg.text}`
+    const extra = lines.length > 0 ? line.length + 1 : line.length
+    if (chars + extra > window.maxChars) {
+      if (lines.length === 0) {
+        lines.push(line.slice(0, Math.max(1, window.maxChars)))
+        includedCount += 1
+      }
+      truncatedByChars = true
+      break
+    }
+    lines.push(line)
+    chars += extra
+    includedCount += 1
+  }
+  const endOffset = window.offset + includedCount
+  const hasMore = endOffset < filtered.length
+  return {
+    text: lines.join("\n"),
+    window: {
+      ...window,
+      returnedSegments: includedCount,
+      hasMore,
+    },
+    totalSegments: segments.length,
+    matchedSegments: filtered.length,
+    truncatedByChars,
+    nextOffset: hasMore ? endOffset : null,
+  }
+}
+
+function formatMs(ms: number): string {
+  const safe = Math.max(0, Math.floor(ms / 1000))
+  const mins = Math.floor(safe / 60)
+  const secs = safe % 60
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`
+}
+
+export class MeetingTranscriptWriter {
+  readonly transcriptId: UUID
+  private transcript: Transcript | null = null
+  private input: StartMeetingTranscriptInput | null = null
+  private segments: TranscriptSegment[] = []
+  private lastWriteAt = 0
+  private pendingFlush: CancelableHandle | null = null
+  private finalized = false
+  private finalization: Promise<Transcript> | null = null
+  private writeChain: Promise<void> = Promise.resolve()
+  private readonly runtime: MeetingTranscriptRuntime
+  private readonly throttleMs: number
+  private readonly now: () => number
+
+  constructor(
+    runtime: MeetingTranscriptRuntime,
+    throttleMs: number = DEFAULT_WRITE_THROTTLE_MS,
+    now: () => number = Date.now,
+  ) {
+    this.runtime = runtime
+    this.throttleMs = throttleMs
+    this.now = now
+    this.transcriptId = randomUuid() as UUID
+  }
+
+  async start(input: StartMeetingTranscriptInput): Promise<Transcript> {
+    const createdAt = this.now()
+    const transcript: Transcript = {
+      id: this.transcriptId,
+      title: input.title,
+      createdAt,
+      durationMs: 0,
+      segments: [],
+      source: "meeting",
+      scope: "owner-private",
+      status: "recording",
+      speakerCount: 0,
+      metadata: {
+        platform: input.platform,
+        meetingUrl: input.meetingUrl,
+        nativeMeetingId: input.nativeMeetingId,
+        sessionId: input.sessionId,
+        participants: [],
+        capture: { mode: "bot" },
+        consent: { state: input.consentState },
+        policy: { state: "allowed" },
+        permission: { state: "not_required" },
+        retention: { state: "transcript_only", sourceAudioDeleted: false },
+        sharing: {
+          transcript: "owner_private",
+          notes: "owner_private",
+          sourceAudio: "disabled",
+          artifacts: "owner_private",
+        },
+      },
+    }
+    const { content, metadata } = transcriptContentAndMetadata(transcript)
+    await this.runtime.createMemory(
+      {
+        id: this.transcriptId,
+        entityId: input.entityId,
+        roomId: input.roomId,
+        agentId: this.runtime.agentId,
+        createdAt,
+        content,
+        metadata,
+      },
+      TRANSCRIPTS_TABLE,
+    )
+    this.transcript = transcript
+    this.input = input
+    this.lastWriteAt = createdAt
+    logger.info({ transcriptId: this.transcriptId, sessionId: input.sessionId }, "[MeetingService] meeting transcript record created (recording)")
+    return transcript
+  }
+
+  updateSegments(segments: TranscriptSegment[]): void {
+    if (this.finalized || this.finalization || !this.transcript) return
+    this.segments = segments
+    const elapsed = this.now() - this.lastWriteAt
+    if (elapsed >= this.throttleMs) {
+      void this.flush()
+      return
+    }
+    if (this.pendingFlush === null) {
+      this.pendingFlush = scheduleOnce(this.throttleMs - elapsed, () => {
+        this.pendingFlush = null
+        void this.flush()
+      })
+    }
+  }
+
+  private enqueueWrite(write: () => Promise<void>): Promise<void> {
+    const result = this.writeChain.then(write)
+    this.writeChain = result.then(() => undefined, () => undefined)
+    return result
+  }
+
+  private flush(): Promise<void> {
+    if (this.finalized || this.finalization || !this.transcript) {
+      return Promise.resolve()
+    }
+    this.lastWriteAt = this.now()
+    const next: Transcript = {
+      ...this.transcript,
+      segments: this.segments,
+      durationMs: transcriptDurationMs(this.segments),
+      speakerCount: transcriptSpeakerCount(this.segments),
+    }
+    this.transcript = next
+    const { content, metadata } = transcriptContentAndMetadata(next)
+    return this.enqueueWrite(async () => {
+      if (this.finalized || this.finalization) return
+      try {
+        const ok = await this.runtime.updateMemory({ id: this.transcriptId, content, metadata })
+        if (!ok) {
+          logger.warn({ transcriptId: this.transcriptId, sessionId: this.input?.sessionId }, "[MeetingService] incremental transcript update hit a missing row")
+        }
+      } catch (err) {
+        logger.warn(
+          { transcriptId: this.transcriptId, sessionId: this.input?.sessionId, error: err instanceof Error ? err.message : String(err) },
+          "[MeetingService] incremental transcript update failed",
+        )
+      }
+    })
+  }
+
+  async finalize(input: FinalizeMeetingTranscriptInput): Promise<Transcript> {
+    if (!this.transcript || !this.input) {
+      throw new Error("[MeetingService] finalize called before transcript start")
+    }
+    if (this.finalized) return this.transcript
+    if (this.finalization) return this.finalization
+    const finalization = this.finalizeOnce(input)
+    this.finalization = finalization
+    try {
+      const transcript = await finalization
+      this.finalized = true
+      return transcript
+    } finally {
+      if (this.finalization === finalization) this.finalization = null
+    }
+  }
+
+  private async finalizeOnce(input: FinalizeMeetingTranscriptInput): Promise<Transcript> {
+    if (this.pendingFlush !== null) {
+      this.pendingFlush.cancel()
+      this.pendingFlush = null
+    }
+    await this.writeChain
+    const current = this.transcript
+    if (!current) {
+      throw new Error("[MeetingService] transcript disappeared during finalize")
+    }
+    const endedAt = this.now()
+    if (input.audioWav && input.retainedAudio) {
+      throw new Error("[MeetingService] finalize accepts captured or imported audio, not both")
+    }
+    let audioUrl: string | undefined
+    let audioContentType: string | undefined
+    if (input.audioWav && input.audioWav.byteLength > 0) {
+      audioUrl = await persistMeetingAudioWav(input.audioWav)
+      audioContentType = "audio/wav"
+    } else if (input.retainedAudio) {
+      audioUrl = input.retainedAudio.url
+      audioContentType = input.retainedAudio.contentType
+    }
+    const final: Transcript = {
+      ...current,
+      segments: input.segments,
+      endedAt,
+      durationMs: transcriptDurationMs(input.segments),
+      speakerCount: transcriptSpeakerCount(input.segments),
+      status: "ready",
+      audioUrl,
+      audioContentType,
+      metadata: {
+        ...current.metadata,
+        ...input.metadata,
+        endReason: input.endReason,
+        participants: input.participants,
+        retention: { state: audioUrl ? "audio_retained" : "transcript_only", sourceAudioDeleted: false },
+        sharing: {
+          transcript: "owner_private",
+          notes: "owner_private",
+          sourceAudio: audioUrl ? "owner_private" : "disabled",
+          artifacts: "owner_private",
+        },
+      },
+    }
+    const knowledgeDocumentId = await this.mirrorToKnowledge(final)
+    if (knowledgeDocumentId) final.knowledgeDocumentId = knowledgeDocumentId
+    const { content, metadata } = transcriptContentAndMetadata(final)
+    const ok = await this.runtime.updateMemory({ id: this.transcriptId, content, metadata })
+    if (!ok) {
+      throw new Error(`[MeetingService] transcript ${this.transcriptId} row vanished before finalize`)
+    }
+    this.transcript = final
+    logger.info(
+      { transcriptId: this.transcriptId, segments: final.segments.length, durationMs: final.durationMs, speakerCount: final.speakerCount, endReason: input.endReason },
+      "[MeetingService] meeting transcript finalized (ready)",
+    )
+    return final
+  }
+
+  private async mirrorToKnowledge(transcript: Transcript): Promise<string | undefined> {
+    const candidate: unknown = this.runtime.services?.get("documents" as ServiceTypeName)?.[0] ?? null
+    const documents = candidate && typeof candidate === "object" && "addDocument" in candidate && typeof candidate.addDocument === "function"
+      ? (candidate as DocumentsLike)
+      : null
+    if (!documents || !this.input) return undefined
+    const content = transcriptPlainText(transcript.segments)
+    if (!content) return undefined
+    const slug = transcript.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "transcript"
+    try {
+      const res = await documents.addDocument({
+        worldId: this.input.worldId,
+        roomId: this.input.roomId,
+        entityId: this.input.entityId,
+        clientDocumentId: transcript.id as UUID,
+        contentType: "text/plain",
+        originalFilename: `${slug}.txt`,
+        content,
+        scope: transcript.scope,
+        addedFrom: "runtime-internal",
+        metadata: {
+          source: TRANSCRIPT_DOCUMENT_TAG,
+          tags: [TRANSCRIPT_DOCUMENT_TAG],
+          transcriptId: transcript.id,
+          title: transcript.title,
+          durationMs: transcript.durationMs,
+          speakerCount: transcript.speakerCount,
+          createdAt: transcript.createdAt,
+          textBacked: true,
+          ...(transcript.audioUrl ? { mediaUrl: transcript.audioUrl, audioUrl: transcript.audioUrl } : {}),
+        },
+        fragments: transcriptKnowledgeFragments(transcript.segments),
+      })
+      return res.storedDocumentMemoryId
+    } catch (err) {
+      logger.warn(
+        { transcriptId: transcript.id, error: err instanceof Error ? err.message : String(err) },
+        "[MeetingService] transcript knowledge mirror failed",
+      )
+      return undefined
+    }
+  }
+}

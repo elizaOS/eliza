@@ -15,7 +15,7 @@ import {
   type TokenUsage,
 } from "@elizaos/core"
 import { openAiCooldownHoldMs, openAiErrorRetryable, openAiSelectModel } from "../gen/openai.effect.vibe"
-import { getApiKey, getBaseURL, getTrimmedSetting, getUsageProvider, type OpenAiUsageProvider } from "./config.vibe"
+import { credentialSlot, getApiKey, getBaseURL, getTrimmedSetting, getUsageProvider, type OpenAiUsageProvider } from "./config.vibe"
 
 export const MODEL_ATTEMPT_IDLE_TIMEOUT = "MODEL_ATTEMPT_IDLE_TIMEOUT"
 export const RATE_LIMIT_MAX_HOLD_MS = 4000
@@ -84,8 +84,20 @@ export function extractErrorBodyMessage(responseBody: string | undefined): strin
 export function readErrorStatus(error: unknown): number | undefined {
   if (!error || typeof error !== "object") return undefined
   const record = error as { statusCode?: unknown; status?: unknown }
-  const status = typeof record.statusCode === "number" ? record.statusCode : record.status
-  return typeof status === "number" && Number.isFinite(status) ? status : undefined
+  if (typeof record.statusCode === "number" && Number.isFinite(record.statusCode)) {
+    return record.statusCode
+  }
+  return typeof record.status === "number" && Number.isFinite(record.status) ? record.status : undefined
+}
+
+function readRetryAfterMs(error: unknown): number | undefined {
+  if (error && typeof error === "object") {
+    const explicit = (error as { retryAfterMs?: unknown }).retryAfterMs
+    if (typeof explicit === "number" && Number.isFinite(explicit) && explicit >= 0) {
+      return explicit
+    }
+  }
+  return providerRetryAfterMs(error)
 }
 
 export function isModelAttemptIdleTimeout(error: unknown): boolean {
@@ -171,7 +183,7 @@ function hasTransientMessage(status: number, error: unknown): boolean {
 
 export function isTransientProviderError(error: unknown): boolean {
   const status = readErrorStatus(error) ?? 0
-  const retryAfter = providerRetryAfterMs(error)
+  const retryAfter = readRetryAfterMs(error)
   const retryOutlastsLane = retryAfter !== undefined && retryAfter > TRANSIENT_LANE_MAX_BACKOFF_MS
   return openAiErrorRetryable(
     status,
@@ -199,7 +211,7 @@ const exhaustedEndpointRetries = new WeakMap<object, WeakMap<object, Map<string,
 export function runtimeRateLimitCooldowns(
   runtime: IAgentRuntime,
   endpoint = getBaseURL(runtime),
-  credential = getApiKey(runtime),
+  credential = credentialSlot(getApiKey(runtime)),
 ): Map<string, number> {
   let endpoints = rateLimitCooldowns.get(runtime)
   if (!endpoints) {
@@ -264,7 +276,7 @@ export function noteRateLimitCooldown(
 ): void {
   const status = readErrorStatus(error)
   if (status !== 429 || isPermanentQuotaError(error)) return
-  const retryAfterMs = providerRetryAfterMs(error)
+  const retryAfterMs = readRetryAfterMs(error)
   if (retryAfterMs === undefined || retryAfterMs <= TRANSIENT_LANE_MAX_BACKOFF_MS) return
   const holdMs = openAiCooldownHoldMs(Math.ceil(retryAfterMs), RATE_LIMIT_MAX_HOLD_MS, boundHold)
   const now = Date.now()
@@ -394,7 +406,7 @@ export function emitModelUsageEvent(
       ...(normalized.reasoningTokens !== undefined ? { reasoningTokens: normalized.reasoningTokens } : {}),
     },
   }
-  void Promise.resolve(emitEvent.call(runtime, EventType.MODEL_USED, payload)).catch((error: unknown) => {
+  const reportEmitError = (error: unknown) => {
     const reportError = (runtime as { reportError?: IAgentRuntime["reportError"] }).reportError
     if (typeof reportError === "function") {
       reportError.call(runtime, "OpenAIModelUsage.emitEvent", error, {
@@ -402,5 +414,10 @@ export function emitModelUsageEvent(
         modelType: String(type),
       })
     }
-  })
+  }
+  try {
+    void Promise.resolve(emitEvent.call(runtime, EventType.MODEL_USED, payload)).catch(reportEmitError)
+  } catch (error) {
+    reportEmitError(error)
+  }
 }

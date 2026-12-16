@@ -41,17 +41,37 @@ export function guardOutboundEnvelopeText(
   return ENVELOPE_LEAK_NOTICE
 }
 
+const ATTACHMENT_ENVELOPE_FIELDS = [
+  "text",
+  "title",
+  "description",
+  "filename",
+  "source",
+  "notProcessed",
+] as const
+
+function findLeakedAttachmentField(attachment: Media | null | undefined): string | null {
+  if (!attachment || typeof attachment !== "object") return null
+  for (const field of ATTACHMENT_ENVELOPE_FIELDS) {
+    const value = attachment[field]
+    if (typeof value === "string" && value.length > 0 && containsExternalEnvelopeMaterial(value)) {
+      return value
+    }
+  }
+  return null
+}
+
 export function guardOutboundEnvelopeAttachments(
   runtime: Pick<IAgentRuntime, "reportError">,
   attachments: Media[],
   seam: string,
 ): Media[] {
   const safe = attachments.filter((attachment) => {
-    const text = typeof attachment?.text === "string" ? attachment.text : ""
-    if (!text || !containsExternalEnvelopeMaterial(text)) {
+    const leaked = findLeakedAttachmentField(attachment)
+    if (!leaked) {
       return true
     }
-    reportOutboundEnvelopeBlock(runtime, text, seam)
+    reportOutboundEnvelopeBlock(runtime, leaked, seam)
     return false
   })
   return safe.length === attachments.length ? attachments : safe

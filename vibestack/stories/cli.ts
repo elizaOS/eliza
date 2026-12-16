@@ -27,7 +27,7 @@ function once(observe?: (file: string) => void): boolean {
 }
 
 if (argv.includes("--watch")) {
-  const local = watch(root, { recursive: true }, (_, file) => changed.change(file ?? undefined));
   const changed = listener(root, undefined, once);
+  const local = watch(root, { recursive: true }, (_, file) => changed.change(file ?? undefined));
   local.once("close", changed.close);
 } else if (!once() && argv.includes("--check")) process.exit(1);

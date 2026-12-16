@@ -199,6 +199,15 @@ export interface SensitiveRequestDeliveryPlan {
 const SENSITIVE_REQUEST_METADATA_KEY_RE =
   /(^|[_-])(authorization|bearer|credential|jwt|password|private|secret|signature|token)([_-]|$)|api[_-]?key/i
 
+const CAMEL_CASE_BOUNDARY_RE = /([a-z])([A-Z])/g
+const ACRONYM_BOUNDARY_RE = /([A-Z]+)([A-Z][a-z])/g
+
+function isSensitiveRequestMetadataKey(key: string): boolean {
+  return SENSITIVE_REQUEST_METADATA_KEY_RE.test(
+    key.replace(CAMEL_CASE_BOUNDARY_RE, "$1-$2").replace(ACRONYM_BOUNDARY_RE, "$1-$2"),
+  )
+}
+
 export function redactSensitiveRequestMetadata(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map((item) => redactSensitiveRequestMetadata(item))
@@ -210,7 +219,7 @@ export function redactSensitiveRequestMetadata(value: unknown): unknown {
 
   const redacted: Record<string, unknown> = {}
   for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-    redacted[key] = SENSITIVE_REQUEST_METADATA_KEY_RE.test(key)
+    redacted[key] = isSensitiveRequestMetadataKey(key)
       ? "[redacted]"
       : redactSensitiveRequestMetadata(item)
   }

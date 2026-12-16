@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/vibestack-hook\"; [ -x \"$f\" ] && \"$f\" worktrees hook session-start --host gemini || true",
+            "timeout": 30000
+          }
+        ]
+      }
+    ]
+  }
+}

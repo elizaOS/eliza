@@ -87,7 +87,7 @@ export function localVolume(root: string, name = "Internal storage") {
       const directory = info.type === "Directory"
       return {
         path, name: baseName(path), directory, mimeType: directory ? "" : mimeFromName(baseName(path)), size: directory ? 0 : Number(info.size),
-        modified: Option.match(info.mtime, { onNone: () => 0, onSome: (date) => date.getTime() }),
+        modified: Option.isSome(info.mtime) ? info.mtime.value.getTime() : 0,
       }
     }
 
@@ -223,13 +223,13 @@ export function localVolume(root: string, name = "Internal storage") {
         }
         return tokens
       },
-      effect transfer({ paths: selected, dest, copy, reviewed }) {
+      transfer: ({ paths: selected, dest, copy, reviewed }) => namespace(effect {
         try checkSelection(selected, reviewed)
         const folder = try folderPath(dest)
         const outcomes: RowOutcome[] = []
         for (const [index, path] of selected.entries()) outcomes.push(try transferRow(copy ? "Copy" : "Move", path, reviewed?.[index], folder))
         return outcomes
-      },
+      }),
       trash: ({ paths: selected, reviewed }) => namespace(trashEach(selected, reviewed, trashRow)),
       trashList: () => namespace(effect {
         const now = try Clock.currentTimeMillis
@@ -285,7 +285,7 @@ export function localVolume(root: string, name = "Internal storage") {
         }
         return count
       }),
-      effect createFolder(parent, folderName) {
+      createFolder: (parent, folderName) => namespace(effect {
         if (parent === DOWNLOAD_FOLDER) try mapError(fs.makeDirectory(at(DOWNLOAD_FOLDER), { recursive: true }), () => refused("failed", "The folder was not created"))
         const folder = try folderPath(parent)
         const valid = validName(folderName)
@@ -294,8 +294,8 @@ export function localVolume(root: string, name = "Internal storage") {
         if (try exists(at(target))) throw refused("exists", "A file with that name is already there")
         try mapError(fs.makeDirectory(at(target)), () => refused("failed", "The folder was not created"))
         return target
-      },
-      effect rename(path, newName) {
+      }),
+      rename: (path, newName) => namespace(effect {
         const source = nonTrashPath(path)
         const valid = validName(newName)
         const target = source === undefined || valid === undefined ? undefined : joinPath(parentOf(source), valid)
@@ -310,7 +310,7 @@ export function localVolume(root: string, name = "Internal storage") {
         const renamed = try succeeded(fs.rename(at(source), at(target)))
         if (renameOutcome({ ...facts, renamed }) !== "Renamed") throw refused("failed", "The file was not renamed")
         return target
-      },
+      }),
       share: () => fail(refused("unsupported", "Sharing needs the device")),
       open: () => fail(refused("unsupported", "Opening needs the device")),
     } satisfies FilesVolume.Shape

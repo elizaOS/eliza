@@ -1,29 +1,18 @@
 // spec/cloud/identity/signInMethods.md, "Story: Review, link and remove my sign-in methods"
 import type { Driver, Options } from "../../gen/cloud__identity__signInMethods.conformance.ts";
-import type { Event, Methods } from "../../gen/cloud__identity__signInMethods.ts";
+import type { Event } from "../../gen/cloud__identity__signInMethods.ts";
 import { reviewRows } from "../../src/identity/methods.vibe";
-import { loadRow, stepRow } from "../../src/store/rows.vibe";
-import { identityDriverLedger, within } from "../support/ledger.ts";
+import { stepRow } from "../../src/store/rows.vibe";
+import { createIdentityRowDriver } from "./_cloud-driver-harness.ts";
 
-const cloud = identityDriverLedger();
-const keys = ["a", "b"];
+const built = createIdentityRowDriver({
+  label: "review",
+  rows: reviewRows,
+  rowKey: (key, cloud) => cloud.person(key),
+  step: (tx, key, event: Event, cloud) => stepRow(tx, reviewRows, cloud.person(key), event, () => ({ updated_at: event.now })),
+  output: (value) => value.out.out,
+  reset: (cloud, keys) => cloud.resetPeople(keys),
+});
 
-async function dispatch(key: string, event: Event) {
-  return cloud.dispatch(key, within((tx) => stepRow(tx, reviewRows, cloud.person(key), event, () => ({ updated_at: event.now }))), (value) => value.out.out);
-}
-
-async function observe(key: string): Promise<Methods> {
-  const done = await cloud.run(within((tx) => loadRow(tx, reviewRows, cloud.person(key), false)));
-  if (done.kind === "failed") throw new Error(`reading the review failed with ${done.tag}`, { cause: done.error });
-  return done.value.state;
-}
-
-export const driver: Driver & AsyncDisposable = {
-  reset: () => cloud.resetPeople(keys),
-  dispatch,
-  observe,
-  observeOutput: cloud.observeOutput,
-  [Symbol.asyncDispose]: () => cloud.dispose(),
-};
-
-export const options: Options = { keys };
+export const driver: Driver & AsyncDisposable = built.driver;
+export const options: Options = built.options;

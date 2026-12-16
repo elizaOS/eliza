@@ -205,6 +205,7 @@ export {
   detectPii,
   ibanValid,
   ipv4Valid,
+  ipv6Valid,
   luhnValid,
   PII_DETECTOR_BY_KIND,
   PII_DETECTORS,
@@ -233,6 +234,8 @@ export {
   PseudonymMapStoreError,
 } from "./security/pii-pseudonym-map-store.vibe"
 export {
+  collectPiiPromptLeavesOrThrow as collectPiiPromptLeaves,
+  type CollectPiiLeavesOptions,
   collectPiiPromptTextOrThrow as collectPiiPromptText,
   DEFAULT_PSEUDONYM_BLOCKLIST,
   isPiiPseudonymUnbounded,
@@ -240,6 +243,7 @@ export {
   MAX_PII_PSEUDONYM_WALK_BYTES,
   MAX_PII_PSEUDONYM_WALK_DEPTH,
   MAX_PII_PSEUDONYM_WALK_NODES,
+  mintSurrogate,
   parsePiiSwapList,
   PII_PSEUDONYM_UNBOUNDED,
   PII_SWAP_DISABLED_KINDS_SETTING,
@@ -470,6 +474,20 @@ export {
   type SubactionParameters,
 } from "./actions/subaction-dispatch.vibe"
 export { testSchemaPattern, validateSchema, type ValidateToolArgsResult } from "./actions/validate-tool-args.vibe"
+export {
+  defineAction,
+  type ActionBound,
+  type ActionEffect,
+  type ActionInstance,
+  type ActionShell,
+  type ActionTools,
+  type Asked,
+  type FiledOn,
+  type Handled,
+  type Refused,
+} from "./kinds/action.vibe"
+export { defineProvider, type ProviderInstance, type ProviderShell } from "./kinds/provider.vibe"
+export { defineEvaluator, type EvaluatorBound, type EvaluatorInstance, type EvaluatorShell } from "./kinds/evaluator.vibe"
 export {
   type AccountSelectionIntent,
   type AccountSelectionPolicy,
@@ -891,8 +909,9 @@ export {
   type SecretSwapSessionOptions,
   SecretSwapUnresolvedPlaceholderError,
 } from "./security/secret-swap.vibe"
+export { ownerReplyText, restoreOwnerReplyText, withOwnerReplyScope } from "./security/owner-reply.vibe"
 export { privacyPlugin, type PrivacyMode } from "./security/privacy-plugin.vibe"
-export { AgentEventService, resolveHeartbeatIndicator } from "./services/agent-event.vibe"
+export { AgentEventService, agentEventServiceKey, resolveHeartbeatIndicator } from "./services/agent-event.vibe"
 export {
   bridgeActionCompletedToStreams,
   bridgeActionStartedToStreams,
@@ -922,6 +941,7 @@ export {
 export {
   NotificationNativeError,
   NotificationService,
+  notificationServiceKey,
   type NotificationServiceAvailability,
   type NotificationServiceLifecycleRuntime,
   type NotificationServiceRecovery,
@@ -1171,12 +1191,32 @@ export {
   SecretCipherUnavailableError,
 } from "./utils/crypto-primitives.vibe"
 export {
+  readSecretSetting,
+  SecretSettingRefused,
+  type SecretSettingInput,
+  type SecretSettingInstance,
+  type SettingInstance,
+} from "./kinds/setting.vibe"
+export {
+  loadService,
+  serviceContractKey,
+  serviceKey,
+  ServiceNotLoaded,
+  serviceOf,
+  servicesOf,
+  type ServiceClassFor,
+  type ServiceInstance,
+  type ServiceKey,
+  type ServiceListRuntime,
+  type ServiceLoadRuntime,
+  type ServiceLookupRuntime,
+} from "./kinds/service.vibe"
+export {
   type OptimizationRootDirResolver,
   registerOptimizationRootDirResolver,
 } from "./runtime/agent-settings.vibe"
 export { getAmbientSingleton } from "./ambient-context.vibe"
 export { own } from "./owned.vibe"
-export { errorText } from "./utils/errors.vibe"
 export { failWhenAborted, timerDelay } from "./utils/retry.vibe"
 export { processEnv, rawEnv } from "./utils/environment.vibe"
 export { parseJSONObjectFromText } from "./utils/json5-model-output.vibe"
@@ -1204,7 +1244,17 @@ export {
   HISTORY_WINDOW_STANDING_SOURCES,
   historyWindowNotice,
   searchHistory,
+  COMPACTION_ACK,
+  compactionCheckpointCacheKey,
+  compactHistory,
+  DEFAULT_COMPACT_THRESHOLD_TOKENS,
+  DEFAULT_KEEP_RECENT_TOKENS,
+  estimateTokens,
+  parseCompactionCheckpoint,
   windowHistory,
+  type CompactionCheckpoint,
+  type CompactionOptions,
+  type CompactionResult,
   type HistoryReview,
   type HistorySearch,
   type HistorySource,

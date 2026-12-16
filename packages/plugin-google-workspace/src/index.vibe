@@ -1,71 +1,455 @@
-// spec/googleWorkspace/index.md, "Story: Use only the Google account and permissions I connected"; spec/googleWorkspace/index.md, "Story: Send Gmail to the confirmed recipient"
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
-import { selectRecipient, workspaceAllowed, type GoogleScope, type MailboxClaim, type WorkspaceAccount } from "../gen/googleWorkspace.effect.vibe"
+// spec/googleWorkspace/index.md, "Story: Use only the Google account and permissions I connected"; spec/googleWorkspace/index.md, "Story: Send Gmail to the confirmed recipient"; spec/googleWorkspace/index.md, "Google Chat service-account messages use their configured installation and space"; spec/googleWorkspace/index.md, "The Google Workspace service, action and provider serve only the authenticated owner's connected accounts"
+import {
+  defineAction,
+  defineProvider,
+  resolveCanonicalOwnerId,
+  serviceOf,
+  validateUuid,
+  type Handled,
+  type IAgentRuntime,
+  type Memory,
+  type Plugin,
+  type ProviderDataRecord,
+  type Refused,
+} from "@elizaos/core"
+import { FetchHttpClient, type HttpClient } from "effect/http"
+import {
+  googleChatServiceAccountKey,
+  googleWorkspaceAction as googleWorkspaceActionInstance,
+  googleWorkspaceProvider as googleWorkspaceProviderInstance,
+  instances as googleWorkspaceInstances,
+  Schemas,
+  type ChatBinding,
+  type GoogleScope,
+  type GoogleWorkspaceActionInput,
+} from "../gen/googleWorkspace.effect.vibe"
+import {
+  calendarCreateEvent,
+  calendarDeleteEvent,
+  calendarUpdateEvent,
+  ChatDeliveryRefused,
+  confirmedMailRecipient,
+  driveReadFile,
+  driveUploadFile,
+  gmailCreateDraft,
+  gmailReadMessage,
+  gmailSendMessage,
+  GoogleWorkspaceFailure,
+  queryWorkspace,
+  RecipientRefused,
+  verifyGoogleChatWebhook,
+  WorkspaceAccessRefused,
+  WorkspaceCredentials,
+  type CalendarEventCreateInput,
+  type DriveUploadInput,
+  type GmailDraftInput,
+  type GmailSendInput,
+  type VerifiedChatEvent,
+  type WorkspaceCredential,
+  type WorkspacePrincipal,
+  type WorkspaceQuery,
+} from "./api.vibe"
+import { signGoogleChatPayload } from "./credentials.egress.vibe"
+import {
+  DEFAULT_GOOGLE_API_ENDPOINTS,
+  formatGoogleScopes,
+  getGoogleWorkspaceService,
+  GoogleWorkspaceService,
+  googleWorkspaceServiceKey,
+  parseGoogleScopes,
+  workspaceConnectionModel,
+  WorkspaceConnectionRejected,
+  WorkspaceOAuthFailed,
+  type BeginOAuthResult,
+  type GoogleApiEndpoints,
+  type WorkspaceConnectionModel,
+} from "./store.vibe"
 
-export error WorkspaceAccessRefused { accountId: string }
-export error GoogleWorkspaceFailure { source: string; status: number }
-
-export interface WorkspaceCredential {
-  readonly account: WorkspaceAccount
-  readonly token: Redacted.Redacted<string>
+export interface GoogleWorkspaceRouteRequest {
+  readonly body?: unknown
+  readonly headers?: Readonly<Record<string, string | string[] | undefined>>
 }
 
-export service WorkspaceCredentials {
-  account(ownerId: string, accountId: string): (WorkspaceCredential | undefined)!WorkspaceAccessRefused
+export interface GoogleWorkspaceRouteResult {
+  readonly status: number
+  readonly body: unknown
 }
 
-export type WorkspaceQuery =
-  | { readonly kind: "gmail"; readonly query: string }
-  | { readonly kind: "calendar"; readonly calendarId: string; readonly updatedMin?: string }
-  | { readonly kind: "drive"; readonly query: string }
-  | { readonly kind: "meet"; readonly meetingCode: string }
-  | { readonly kind: "contacts"; readonly query: string }
+export interface GoogleWorkspaceRoute {
+  readonly method: "GET" | "POST"
+  readonly path: string
+  readonly public?: boolean
+  readonly handler: (request: GoogleWorkspaceRouteRequest, runtime: IAgentRuntime) => Promise<GoogleWorkspaceRouteResult>
+}
 
-export interface WorkspacePrincipal {
-  readonly ownerId: string
+function ownerIdOf(runtime: IAgentRuntime): string | undefined {
+  const owner = validateUuid(resolveCanonicalOwnerId(runtime))
+  return owner ?? undefined
+}
+
+function isOwner(runtime: IAgentRuntime, message: Memory): boolean {
+  const owner = ownerIdOf(runtime)
+  return owner !== undefined && owner === message.entityId
+}
+
+function credentialsLayerFor(
+  svc: GoogleWorkspaceService,
+  permissions: readonly GoogleScope[],
+): Layer.Layer<WorkspaceCredentials> {
+  return Layer.succeed(WorkspaceCredentials, {
+    account: (ownerId, accountId) => effect {
+      const account = svc.currentAccount(ownerId, accountId)
+      if (account === undefined) return undefined
+      const resolved = svc.resolveAuthorizedToken(ownerId, accountId, account.credentialEpoch, permissions)
+      return resolved === undefined ? undefined : { account: resolved.account, token: resolved.token }
+    },
+  })
+}
+
+function toDataRecord(value: unknown): ProviderDataRecord {
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    return Object.fromEntries(Object.entries(value))
+  }
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean" || value === null) {
+    return { value }
+  }
+  return { value: JSON.stringify(value) ?? "" }
+}
+
+const refused = (text: string): Refused => ({ refused: text })
+
+effect function executeWorkspaceAction(
+  runtime: IAgentRuntime,
+  message: Memory,
+  input: GoogleWorkspaceActionInput,
+): (Handled<readonly []> | Refused)!! {
+  const ownerId = ownerIdOf(runtime)
+  if (ownerId === undefined || !isOwner(runtime, message)) {
+    return refused("Google Workspace is available only to the configured owner.")
+  }
+  const svc = getGoogleWorkspaceService(runtime)
+  if (svc === undefined) {
+    return refused("Google Workspace service is not running.")
+  }
+  const account = svc.currentAccount(ownerId, input.accountId)
+  if (account === undefined || !account.connected) {
+    return refused(`Google Workspace account "${input.accountId}" is not connected.`)
+  }
+  const principal: WorkspacePrincipal = {
+    ownerId,
+    accountId: input.accountId,
+    seenEpoch: account.credentialEpoch,
+  }
+  const endpoints = svc.getEndpoints()
+  const runOp = (
+    permissions: readonly GoogleScope[],
+    op: unknown!(WorkspaceAccessRefused | GoogleWorkspaceFailure | RecipientRefused)!(WorkspaceCredentials | HttpClient.HttpClient),
+  ) => Effect.provide(op, Layer.merge(FetchHttpClient.layer, credentialsLayerFor(svc, permissions)))
+  const outcome = (effect {
+    switch (input.tag) {
+      case "GmailSearch": {
+        const data = try runOp(["GmailRead"], queryWorkspace(principal, { kind: "gmail", query: input.query }, endpoints))
+        return { text: `Searched Gmail for "${input.query}".`, data: toDataRecord(data), filed: [] } satisfies Handled<readonly []>
+      }
+      case "GmailSend": {
+        const data = try runOp(["GmailWrite"], gmailSendMessage(principal, {
+          claim: input.fromContact ? "ConfirmedContact" : "DirectAddress",
+          contactAddress: input.fromContact ? input.to : "",
+          exactAddresses: input.fromContact ? [] : [input.to],
+          subject: input.subject,
+          body: input.body,
+        }, endpoints))
+        return { text: `Sent Gmail message to ${input.to}.`, data: toDataRecord(data), filed: [] } satisfies Handled<readonly []>
+      }
+      case "GmailDraft": {
+        const data = try runOp(["GmailWrite"], gmailCreateDraft(principal, {
+          claim: "DirectAddress",
+          contactAddress: "",
+          exactAddresses: [input.to],
+          subject: input.subject,
+          body: input.body,
+        }, endpoints))
+        return { text: `Created Gmail draft to ${input.to}.`, data: toDataRecord(data), filed: [] } satisfies Handled<readonly []>
+      }
+      case "CalendarList": {
+        const data = try runOp(["CalendarRead"], queryWorkspace(principal, { kind: "calendar", calendarId: input.calendarId }, endpoints))
+        return { text: `Listed Calendar events for ${input.calendarId}.`, data: toDataRecord(data), filed: [] } satisfies Handled<readonly []>
+      }
+      case "CalendarCreate": {
+        const data = try runOp(["CalendarWrite"], calendarCreateEvent(principal, input.calendarId, {
+          summary: input.summary,
+          startIso: input.startIso,
+          endIso: input.endIso,
+        }, endpoints))
+        return { text: `Created Calendar event "${input.summary}".`, data: toDataRecord(data), filed: [] } satisfies Handled<readonly []>
+      }
+      case "CalendarUpdate": {
+        const data = try runOp(["CalendarWrite"], calendarUpdateEvent(principal, input.calendarId, input.eventId, {
+          summary: input.summary,
+        }, endpoints))
+        return { text: `Updated Calendar event ${input.eventId}.`, data: toDataRecord(data), filed: [] } satisfies Handled<readonly []>
+      }
+      case "CalendarDelete": {
+        const data = try runOp(["CalendarWrite"], calendarDeleteEvent(principal, input.calendarId, input.eventId, endpoints))
+        return { text: `Deleted Calendar event ${input.eventId}.`, data: toDataRecord(data), filed: [] } satisfies Handled<readonly []>
+      }
+      case "DriveList": {
+        const data = try runOp(["DriveRead"], queryWorkspace(principal, { kind: "drive", query: input.query }, endpoints))
+        return { text: `Listed Google Drive files matching "${input.query}".`, data: toDataRecord(data), filed: [] } satisfies Handled<readonly []>
+      }
+      case "DriveFetch": {
+        const data = try runOp(["DriveRead"], driveReadFile(principal, input.fileId, endpoints))
+        return { text: `Read Google Drive file ${input.fileId}.`, data: toDataRecord(data), filed: [] } satisfies Handled<readonly []>
+      }
+      case "DriveUpload": {
+        const data = try runOp(["DriveWrite"], driveUploadFile(principal, {
+          name: input.name,
+          mimeType: input.mimeType,
+          content: input.content,
+        }, endpoints))
+        return { text: `Uploaded Google Drive file "${input.name}".`, data: toDataRecord(data), filed: [] } satisfies Handled<readonly []>
+      }
+      case "MeetGet": {
+        const data = try runOp(["MeetRead"], queryWorkspace(principal, { kind: "meet", meetingCode: input.meetingCode }, endpoints))
+        return { text: `Retrieved Google Meet space ${input.meetingCode}.`, data: toDataRecord(data), filed: [] } satisfies Handled<readonly []>
+      }
+      case "ContactsSearch": {
+        const data = try runOp(["ContactsRead"], queryWorkspace(principal, { kind: "contacts", query: input.query }, endpoints))
+        return { text: `Searched Google Contacts for "${input.query}".`, data: toDataRecord(data), filed: [] } satisfies Handled<readonly []>
+      }
+    }
+  }) catch (failure) => match (failure) {
+    when WorkspaceAccessRefused: refused(`Google Workspace access was refused for account "${failure.accountId}".`);
+    when RecipientRefused: refused(`Gmail recipient was refused (${failure.decision}).`);
+    when GoogleWorkspaceFailure: refused(`Google Workspace ${failure.source} call failed (HTTP ${failure.status}).`);
+  }
+  return outcome
+}
+
+export const googleWorkspaceAction = defineAction(googleWorkspaceActionInstance, {
+  description: "Read or update Gmail, Calendar, Drive, Meet and Contacts for an explicit connected Google Workspace account.",
+  describe: {
+    action: "Google Workspace operation to perform.",
+    accountId: "Connected Google Workspace account identifier.",
+    query: "Search query.",
+    to: "Recipient email address or confirmed contact address.",
+    subject: "Email subject.",
+    body: "Email body.",
+    fromContact: "True when sending to a stored confirmed contact address.",
+    calendarId: "Calendar identifier (e.g. primary).",
+    summary: "Calendar event title.",
+    startIso: "Event start ISO-8601 timestamp.",
+    endIso: "Event end ISO-8601 timestamp.",
+    eventId: "Calendar event identifier.",
+    fileId: "Google Drive file identifier.",
+    name: "Google Drive file name.",
+    mimeType: "Google Drive file MIME type.",
+    content: "Google Drive file content.",
+    meetingCode: "Google Meet space or meeting code.",
+  },
+  validate: (runtime, message) => Promise.resolve(isOwner(runtime, message) && serviceOf(runtime, googleWorkspaceServiceKey) !== null),
+  handle: {
+    GmailSearch: (input, { runtime, message }) => runPromise(executeWorkspaceAction(runtime, message, input)),
+    GmailSend: (input, { runtime, message }) => runPromise(executeWorkspaceAction(runtime, message, input)),
+    GmailDraft: (input, { runtime, message }) => runPromise(executeWorkspaceAction(runtime, message, input)),
+    CalendarList: (input, { runtime, message }) => runPromise(executeWorkspaceAction(runtime, message, input)),
+    CalendarCreate: (input, { runtime, message }) => runPromise(executeWorkspaceAction(runtime, message, input)),
+    CalendarUpdate: (input, { runtime, message }) => runPromise(executeWorkspaceAction(runtime, message, input)),
+    CalendarDelete: (input, { runtime, message }) => runPromise(executeWorkspaceAction(runtime, message, input)),
+    DriveList: (input, { runtime, message }) => runPromise(executeWorkspaceAction(runtime, message, input)),
+    DriveFetch: (input, { runtime, message }) => runPromise(executeWorkspaceAction(runtime, message, input)),
+    DriveUpload: (input, { runtime, message }) => runPromise(executeWorkspaceAction(runtime, message, input)),
+    MeetGet: (input, { runtime, message }) => runPromise(executeWorkspaceAction(runtime, message, input)),
+    ContactsSearch: (input, { runtime, message }) => runPromise(executeWorkspaceAction(runtime, message, input)),
+  },
+})
+
+export const googleWorkspaceProvider = defineProvider(googleWorkspaceProviderInstance, {
+  description: "Connected Google Workspace accounts and granted scopes for the owner.",
+  get: (runtime) => {
+    const ownerId = ownerIdOf(runtime)
+    const svc = serviceOf(runtime, googleWorkspaceServiceKey)
+    if (ownerId === undefined || svc === null) {
+      return Promise.resolve({ text: "No Google Workspace accounts connected.", data: { accounts: [] } })
+    }
+    const accounts = svc.listConnectedAccounts(ownerId)
+    const text = accounts.length === 0
+      ? "No Google Workspace accounts connected."
+      : accounts.map((acct) => `- ${acct.accountId} (epoch ${acct.credentialEpoch}): ${acct.scopes.join(", ")}`).join("\n")
+    return Promise.resolve({ text, data: { accounts } })
+  },
+})
+
+schema ConnectStartBody {
   readonly accountId: string
-  readonly seenEpoch: number
+  readonly redirectUri: string
+  readonly scopes?: readonly string[]
 }
 
-export effect function queryWorkspace(principal: WorkspacePrincipal, query: WorkspaceQuery) {
-  const target = workspaceQuery(query)
-  const credentials = try WorkspaceCredentials
-  const credential = try credentials.account(principal.ownerId, principal.accountId)
-  if (credential === undefined || !workspaceAllowed(credential.account, {
-    callerId: principal.ownerId,
-    requestedAccount: principal.accountId,
-    seenEpoch: principal.seenEpoch,
-    permissions: [target.scope],
-  })) throw new WorkspaceAccessRefused({ accountId: principal.accountId })
-  const request = HttpClientRequest.get(target.url, { urlParams: target.parameters }).pipe(
-    HttpClientRequest.bearerToken(Redacted.value(credential.token)),
-    HttpClientRequest.acceptJson,
-  )
-  const response = Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: "error" }) catch effect () => {
-    throw new GoogleWorkspaceFailure({ source: query.kind, status: 0 })
+schema ConnectCallbackBody {
+  readonly accountId: string
+  readonly state: string
+  readonly code: string
+  readonly redirectUri: string
+}
+
+schema RevokeBody {
+  readonly accountId: string
+}
+
+const VALID_SCOPES: ReadonlySet<string> = new Set([
+  "GmailRead",
+  "GmailWrite",
+  "CalendarRead",
+  "CalendarWrite",
+  "DriveRead",
+  "DriveWrite",
+  "MeetRead",
+  "ContactsRead",
+])
+
+function filterScopes(raw: readonly string[] | undefined): GoogleScope[] {
+  if (raw === undefined || raw.length === 0) {
+    return ["GmailRead", "CalendarRead", "DriveRead", "MeetRead", "ContactsRead"]
   }
-  if (response.status < 200 || response.status >= 300) throw new GoogleWorkspaceFailure({ source: query.kind, status: response.status })
-  const data = response.json catch effect () => { throw new GoogleWorkspaceFailure({ source: query.kind, status: response.status }) }
-  const current = try credentials.account(principal.ownerId, principal.accountId)
-  if (current === undefined || !workspaceAllowed(current.account, {
-    callerId: principal.ownerId,
-    requestedAccount: principal.accountId,
-    seenEpoch: principal.seenEpoch,
-    permissions: [target.scope],
-  })) throw new WorkspaceAccessRefused({ accountId: principal.accountId })
-  return data
-}
-
-export function confirmedMailRecipient(claim: MailboxClaim, contactAddress: string, exactAddresses: readonly string[]) {
-  return selectRecipient(claim, contactAddress, [...new Set(exactAddresses)])
-}
-
-function workspaceQuery(query: WorkspaceQuery): { scope: GoogleScope; url: string; parameters: Record<string, string> } {
-  switch (query.kind) {
-    case "gmail": return { scope: "GmailRead", url: "https://gmail.googleapis.com/gmail/v1/users/me/messages", parameters: { q: query.query } }
-    case "calendar": return { scope: "CalendarRead", url: "https://www.googleapis.com/calendar/v3/calendars/" + encodeURIComponent(query.calendarId) + "/events", parameters: query.updatedMin ? { updatedMin: query.updatedMin } : {} }
-    case "drive": return { scope: "DriveRead", url: "https://www.googleapis.com/drive/v3/files", parameters: { q: query.query } }
-    case "meet": return { scope: "MeetRead", url: "https://meet.googleapis.com/v2/spaces/" + encodeURIComponent(query.meetingCode), parameters: {} }
-    case "contacts": return { scope: "ContactsRead", url: "https://people.googleapis.com/v1/people:searchContacts", parameters: { query: query.query, readMask: "names,emailAddresses,phoneNumbers" } }
+  const out: GoogleScope[] = []
+  for (const item of raw) {
+    if (VALID_SCOPES.has(item)) out.push(item as GoogleScope)
   }
+  return out.length === 0 ? ["GmailRead"] : out
+}
+
+function parseChatBinding(runtime: IAgentRuntime): ChatBinding {
+  const installationRaw = runtime.getSetting("GOOGLE_CHAT_APP_ID")
+  const spacesRaw = runtime.getSetting("GOOGLE_CHAT_ALLOWED_SPACES")
+  const installation = typeof installationRaw === "string" ? installationRaw.trim() : ""
+  const allowedSpaces = typeof spacesRaw === "string"
+    ? spacesRaw.split(",").map((part) => part.trim()).filter((part) => part !== "")
+    : []
+  return { installation, allowedSpaces }
+}
+
+function postOAuthRoute<A>(
+  path: string,
+  bodySchema: Schema.Codec<A, unknown>,
+  invalidMsg: string,
+  failureStatus: number,
+  failureMsg: string,
+  run: (svc: GoogleWorkspaceService, ownerId: string, body: A) => Promise<unknown>,
+): GoogleWorkspaceRoute {
+  return {
+    method: "POST",
+    path,
+    handler: async (req, runtime) => {
+      const ownerId = ownerIdOf(runtime)
+      const svc = getGoogleWorkspaceService(runtime)
+      if (ownerId === undefined || svc === undefined) {
+        return { status: 503, body: { error: "Google Workspace service is unavailable." } }
+      }
+      const decoded = Schema.decodeUnknownExit(bodySchema)(req.body)
+      if (Exit.isFailure(decoded)) return { status: 400, body: { error: invalidMsg } }
+      try {
+        return { status: 200, body: await run(svc, ownerId, decoded.value) }
+      } catch {
+        return { status: failureStatus, body: { error: failureMsg } }
+      }
+    },
+  }
+}
+
+export const googleWorkspaceRoutes: readonly GoogleWorkspaceRoute[] = [
+  {
+    method: "GET",
+    path: "/api/google-workspace/accounts",
+    handler: async (_req, runtime) => {
+      const ownerId = ownerIdOf(runtime)
+      const svc = serviceOf(runtime, googleWorkspaceServiceKey)
+      if (ownerId === undefined || svc === null) {
+        return { status: 503, body: { error: "Google Workspace service is unavailable." } }
+      }
+      return { status: 200, body: { accounts: svc.listConnectedAccounts(ownerId) } }
+    },
+  },
+  postOAuthRoute("/api/google-workspace/oauth/connect", ConnectStartBody, "Invalid connect payload.", 409, "Could not start Google Workspace OAuth flow.", async (svc, ownerId, body) =>
+    svc.beginConnect(ownerId, body.accountId, { redirectUri: body.redirectUri, scopes: filterScopes(body.scopes) }),
+  ),
+  postOAuthRoute("/api/google-workspace/oauth/callback", ConnectCallbackBody, "Invalid OAuth callback payload.", 403, "Google Workspace OAuth callback refused.", async (svc, ownerId, body) => ({
+    connection: await svc.completeConnect(ownerId, body.accountId, { state: body.state, code: body.code, redirectUri: body.redirectUri }),
+  })),
+  postOAuthRoute("/api/google-workspace/oauth/revoke", RevokeBody, "Invalid revoke payload.", 409, "Could not revoke Google Workspace account.", async (svc, ownerId, body) => ({
+    connection: await svc.revokeConnection(ownerId, body.accountId),
+  })),
+  {
+    method: "POST",
+    path: "/api/google-workspace/chat/webhook",
+    public: true,
+    handler: async (req, runtime) => {
+      const chatKey = runtime.getSecret(googleChatServiceAccountKey.instance, Schemas.SecretGoogleChatKey)
+      if (chatKey === undefined) {
+        return { status: 503, body: { error: "Google Chat verification key is not configured." } }
+      }
+      const rawBody = typeof req.body === "string" ? req.body : JSON.stringify(req.body ?? {})
+      const header = req.headers?.["x-google-chat-signature"]
+      const signature = typeof header === "string" ? header : Array.isArray(header) ? (header[0] ?? "") : ""
+      const verified = await runPromise(
+        Effect.exit(verifyGoogleChatWebhook(parseChatBinding(runtime), rawBody, signature, chatKey)),
+      )
+      if (Exit.isFailure(verified)) {
+        return { status: 403, body: { error: "Unverified or unauthorized Google Chat delivery." } }
+      }
+      return { status: 200, body: { accepted: true, event: verified.value } }
+    },
+  },
+]
+
+export const googleWorkspacePlugin: Plugin = {
+  name: "@elizaos/plugin-google-workspace",
+  description: "Google Workspace OAuth2 connections, Gmail, Calendar, Drive, Meet, Contacts, and verified Google Chat webhooks.",
+  contexts: ["google-workspace"],
+  services: [GoogleWorkspaceService],
+  actions: [googleWorkspaceAction],
+  providers: [googleWorkspaceProvider],
+  settings: googleWorkspaceInstances.Setting,
+}
+
+export default googleWorkspacePlugin
+
+export {
+  calendarCreateEvent,
+  calendarDeleteEvent,
+  calendarUpdateEvent,
+  ChatDeliveryRefused,
+  confirmedMailRecipient,
+  DEFAULT_GOOGLE_API_ENDPOINTS,
+  driveReadFile,
+  driveUploadFile,
+  formatGoogleScopes,
+  getGoogleWorkspaceService,
+  gmailCreateDraft,
+  gmailReadMessage,
+  gmailSendMessage,
+  GoogleWorkspaceFailure,
+  GoogleWorkspaceService,
+  googleWorkspaceServiceKey,
+  parseGoogleScopes,
+  queryWorkspace,
+  RecipientRefused,
+  signGoogleChatPayload,
+  verifyGoogleChatWebhook,
+  WorkspaceAccessRefused,
+  workspaceConnectionModel,
+  WorkspaceConnectionRejected,
+  WorkspaceCredentials,
+  WorkspaceOAuthFailed,
+  type BeginOAuthResult,
+  type CalendarEventCreateInput,
+  type DriveUploadInput,
+  type GmailDraftInput,
+  type GmailSendInput,
+  type GoogleApiEndpoints,
+  type VerifiedChatEvent,
+  type WorkspaceConnectionModel,
+  type WorkspaceCredential,
+  type WorkspacePrincipal,
+  type WorkspaceQuery,
 }

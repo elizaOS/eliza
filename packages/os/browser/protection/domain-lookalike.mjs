@@ -76,17 +76,27 @@ function oneEdit(a, b) {
  * @returns {{status:'lookalike',suggested:string,reason:'similar-domain'}|null}
  */
 export function detectDomainLookalike(address, knownSites) {
-  const host = new URL(address).hostname.toLowerCase().replace(/\.$/, "");
+  let host;
+  try {
+    host = new URL(address).hostname.toLowerCase().replace(/\.+$/, "");
+  } catch {
+    return null;
+  }
   const parsed = parse(host, options),
     domain = parsed.domain;
-  if (!domain || knownSites.includes(domain)) return null;
-  const normalized = skeleton(domain),
+  const sites = knownSites
+    .map((site) => site.trim().toLowerCase().replace(/\.+$/, ""))
+    .filter(Boolean);
+  if (!domain || sites.includes(domain)) return null;
+  const normalizedHost = skeleton(host),
+    normalized = skeleton(domain),
     brand = skeleton(parsed.domainWithoutSuffix ?? "");
-  const match = knownSites.find((site) => {
+  const match = sites.find((site) => {
     const official = parse(site, options),
       label = official.domainWithoutSuffix ?? "";
     return (
       `.${host}.`.includes(`.${site}.`) ||
+      `.${normalizedHost}.`.includes(`.${site}.`) ||
       normalized === site ||
       (label.length >= 5 && (brand === label || oneEdit(brand, label)))
     );

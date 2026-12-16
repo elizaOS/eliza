@@ -83,6 +83,7 @@ const billingSnapshotSchema = Schema.Struct({
   allowance: Schema.NullOr(snapshotAllowanceSchema),
   funding: Schema.Struct({ inference: wireFundingLaneSchema, speech: wireFundingLaneSchema, maps: wireFundingLaneSchema }),
   complimentaryCompute: Schema.optionalKey(Schema.Struct({ priceMicros: Schema.Literal(0), effectiveUntil: Schema.Null })),
+  includedPlanUsage: Schema.optionalKey(Schema.Literal(true)),
   sponsoredInference: Schema.optionalKey(Schema.Literal(true)),
   sponsoredMaps: Schema.optionalKey(Schema.Literal(true))
 })
@@ -213,7 +214,7 @@ export function snapshotView(snapshot: BillingSnapshot): SnapshotView {
     source: planSources[snapshot.plan.source],
     subscription: snapshot.subscription === null ? "NoSubscription" : subscriptionStatuses[snapshot.subscription.status],
     allowanceAvailable: allowance !== null && allowance.state === "open" ? allowance.available : 0,
-    inference: snapshot.complimentaryCompute !== undefined || snapshot.sponsoredInference === true ? "SponsoredInference" : fundingLanes[snapshot.funding.inference],
+    inference: snapshot.includedPlanUsage === true || snapshot.complimentaryCompute !== undefined || snapshot.sponsoredInference === true ? "SponsoredInference" : fundingLanes[snapshot.funding.inference],
     observedAt: snapshot.observedAt
   }
 }

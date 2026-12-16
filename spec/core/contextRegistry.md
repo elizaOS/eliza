@@ -15,7 +15,7 @@ As a host or plugin, I can register a mutually referencing batch atomically. A d
 Parent edges point from parent to child. The boundary combines the normalized singular parent and normalized parents list in that order. Subcontext edges point from the definition to its subcontext. Reachability is computed by finite vertex elimination over the entire candidate graph, so a directed self-edge or any longer cycle rejects the batch. A definition may have an empty normalized ID. An empty parent contributes no edge. An empty subcontext skips the unknown-reference check and still contributes an edge for cycle detection.
 
 ```quint
-import authorization as Z from "./authorization"
+import roles as Z from "./roles"
 type ContextEdge = { source: str, target: str }
 type ContextGate = { present: bool, roles: Set[str], anyOf: Set[str], allOf: Set[str], noneOf: Set[str], minimum: str }
 type ContextDefinition = { id: str, parents: List[str], subcontexts: List[str], aliases: List[str], gate: ContextGate, body: str }
@@ -69,7 +69,7 @@ pure def lawEmptySubcontextCycleRejected(idempotent: bool): bool = registerMany(
 
 ### Available contexts preserve insertion order and apply every role gate clause
 
-Role normalization trims and uppercases, with `USER` canonicalized to `MEMBER`. Unknown roles retain their normalized identity and have rank zero. The known ranks are [authorization](./authorization.md)'s; a context gate keeps role names as text because it may name a custom role that authorization's role set cannot represent, and dropping one at decoding would let an `allOf` clause on it pass. `noneOf` denies before all other clauses; minimum rank, combined roles/anyOf, and allOf must each pass. An absent gate permits all callers. Aliases remain metadata and never create extra graph vertices.
+Role normalization trims and uppercases, with `USER` canonicalized to `MEMBER`. Unknown roles retain their normalized identity and have rank zero. The known ranks are those of [roles](./roles.md); a context gate keeps role names as text because it may name a custom role that authorization's role set cannot represent, and dropping one at decoding would let an `allOf` clause on it pass. `noneOf` denies before all other clauses; minimum rank, combined roles/anyOf, and allOf must each pass. An absent gate permits all callers. Aliases remain metadata and never create extra graph vertices.
 
 ```quint
 pure def namedRole(role: str): Z::Role = if (role == "OWNER") Z::Owner else if (role == "ADMIN") Z::Admin else if (role == "MEMBER") Z::User else if (role == "GUEST") Z::Guest else Z::Unresolved

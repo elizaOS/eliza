@@ -1,25 +1,31 @@
 // spec/agent/deviceActions/index.md, "Story: Enroll my device and revoke it"; spec/agent/deviceActions/index.md, "A revoked enrollment retires every open offer, and nothing offered under it is served again"; spec/agent/deviceActions/capabilities.md, "The enabled-view profile changes only against the revision the device read"; spec/agent/storage/database.md, "Migrations run in number order, one transaction each, and a destructive or newer schema is refused"
 import { assert, it } from "@effect/vitest"
 import type { IDatabaseAdapter } from "@elizaos/core"
-import { apply } from "../gen/agent__deviceActions.effect.vibe"
+import { apply, initial, noOwner, step } from "../gen/agent__deviceActions.effect.vibe"
+import { enrollmentId } from "../src/device-actions/enrollment.vibe"
 import {
   changeEnrollment, changeViewProfile, enrollment, listRequests, offerRequest, openRequest, recordRequestClaim, recordRequestDecision, recordRequestReceipt, viewProfile,
   type AdmittedRequestReceipt, type OfferEvent, type RequestEvent, type RequestTerms,
 } from "../src/device-actions/store.vibe"
 import { deviceOwner } from "../src/device-actions/device-owner.auth.vibe"
-import { openDeviceStorage } from "../src/storage/index.vibe"
 import { migrations } from "../src/storage/schema.vibe"
-import { host, scratch } from "./support/kernel.vibe"
+import { closeTestStore as closed, host, openTestStore as open, scratch } from "./support/kernel.vibe"
 
 module node {
   import { PGlite } from "@electric-sql/pglite"
   import type { IDatabaseAdapter } from "@elizaos/core"
   import type { DeviceRequest } from "../gen/agent__deviceActions.ts"
-  import type { RequestTerms } from "../src/device-actions/store.vibe"
+  import { enrollmentIncarnationIn, type RequestTerms } from "../src/device-actions/store.vibe"
+  import { withinTransaction } from "../src/storage/transaction.vibe"
 
-  export async function seedLegacyWorkflow(adapter: IDatabaseAdapter, state: DeviceRequest, terms: RequestTerms) {
+  export function storedIncarnation(adapter: IDatabaseAdapter) {
+    return withinTransaction(adapter, "enrollment", enrollmentIncarnationIn)
+  }
+
+  export async function seedLegacyWorkflow(adapter: IDatabaseAdapter, enrolled: DeviceRequest, state: DeviceRequest, terms: RequestTerms) {
     const db = await adapter.getConnection()
     if (!(db instanceof PGlite)) throw new Error("The migration fixture needs the real device database")
+    await db.query("INSERT INTO device_enrollment (singleton, revision, state) VALUES (true, 1, $1::jsonb)", [JSON.stringify(enrolled)])
     await db.query(
       `INSERT INTO device_requests (proposal_id, revision, state, settled, operation, binding, bound_profile, need, created_at)
         VALUES ($1, 1, $2::jsonb, false, $3::jsonb, 'WorkflowBinding', $4::jsonb, $5::jsonb, $6)`,
@@ -37,7 +43,7 @@ module node {
   }
 }
 
-import { refuseRequestRetirement, seedLegacyWorkflow } from node
+import { refuseRequestRetirement, seedLegacyWorkflow, storedIncarnation } from node
 
 const capability = "calendar.create.v1"
 const owner = deviceOwner("agent-1", "owner-1")
@@ -61,12 +67,8 @@ const offerOf = (proposalId: string, now: number): OfferEvent => ({
   origin: { requestId: "", conversationId: "", inReplyTo: "" },
 })
 
-effect function open(directory: string, persistMemory: boolean, list = migrations) {
-  return try host("open the store", () => openDeviceStorage({ stateDirectory: directory, persistMemory, account: null, embeddingDimensions: 0, migrations: list }))
-}
-
-effect function closed(adapter: IDatabaseAdapter) {
-  try host("close the store", () => adapter.close())
+effect function incarnationOf(adapter: IDatabaseAdapter) {
+  return try host("read the live enrollment in a transaction", () => storedIncarnation(adapter))
 }
 
 effect function failure<A, E extends { readonly _tag: string }>(work: A!E) {
@@ -88,6 +90,12 @@ it.live('Keep accepted device receipts across a restart, and serve nothing offer
   const enrolled = try changeEnrollment(first.adapter, register, owner)
   assert.strictEqual(enrolled.enrollment.tag, "Enrolled")
   assert.isAtLeast(enrolled.session.now, before)
+  const enrolledIncarnation = try incarnationOf(first.adapter)
+  assert.isDefined(enrolledIncarnation?.id)
+  assert.deepStrictEqual(enrolledIncarnation?.owner, { agentId: "agent-1", actorId: "owner-1", connector: "agent-1" })
+  const refreshed = try changeEnrollment(first.adapter, { ...register, type: "replaceEnrollment", workflowProtocol: 2 }, owner)
+  assert.strictEqual(enrollmentId(refreshed), enrollmentId(enrolled))
+  assert.deepStrictEqual(try incarnationOf(first.adapter), enrolledIncarnation)
   const otherKey = try failure(changeEnrollment(first.adapter, { ...register, keyHash: "key-hash-2" }, owner))
   assert.strictEqual(otherKey?._tag, "Rejected")
   for (const id of ["p1", "p2", "p3", "p-without-result"]) try offerRequest(first.adapter, offerOf(id, try Clock.currentTimeMillis), owner, id === "p3" ? workflowTerms : terms)
@@ -125,6 +133,7 @@ it.live('Keep accepted device receipts across a restart, and serve nothing offer
   try closed(first.adapter)
 
   const second = try open(state.file("state"), true)
+  assert.deepStrictEqual(try incarnationOf(second.adapter), enrolledIncarnation)
   assert.deepStrictEqual(try listed(second.adapter), {
     open: [["p3", "Offered", "Enrolled"]],
     settled: [["p1", "Receipted", "Enrolled"], ["p2", "Declined", "Enrolled"], ["p-without-result", "Receipted", "Enrolled"]],
@@ -149,6 +158,7 @@ it.live('Keep accepted device receipts across a restart, and serve nothing offer
 
   const revoked = try changeEnrollment(second.adapter, { type: "revokeEnrollment" }, owner)
   assert.strictEqual(revoked.enrollment.tag, "Revoked")
+  assert.isUndefined(try incarnationOf(second.adapter))
   assert.deepStrictEqual(try listed(second.adapter), {
     open: [],
     settled: [["p1", "Receipted", "Revoked"], ["p2", "Declined", "Revoked"], ["p3", "Retired", "Revoked"], ["p-without-result", "Receipted", "Revoked"]],
@@ -157,8 +167,12 @@ it.live('Keep accepted device receipts across a restart, and serve nothing offer
   assert.strictEqual(lateOffer?._tag, "Rejected")
   assert.strictEqual((try enrollment(second.adapter)).enrollment.tag, "Revoked")
 
-  const enrolledAgain = try changeEnrollment(second.adapter, { ...register, keyHash: "key-hash-2" }, owner)
+  const enrolledAgain = try changeEnrollment(second.adapter, { ...register, type: "replaceEnrollment" }, owner)
   assert.strictEqual(enrolledAgain.enrollment.tag, "Enrolled")
+  const nextIncarnation = try incarnationOf(second.adapter)
+  assert.isDefined(nextIncarnation?.id)
+  assert.notStrictEqual(nextIncarnation?.id, enrolledIncarnation?.id)
+  assert.strictEqual(enrollmentId(enrolledAgain), enrollmentId(enrolled))
   try offerRequest(second.adapter, offerOf("p4", try Clock.currentTimeMillis), owner, terms)
   const revokedReceipt = try recordRequestReceipt(second.adapter, { ...receipt, result: { eventId: keptResult.eventId, kind: keptResult.kind } })
   assert.strictEqual(revokedReceipt.kind, "refused")
@@ -173,12 +187,14 @@ it.live(`A failed enrollment replacement keeps my previous key and requests, and
   const directory = try scratch("atomic-enrollment")
   const { adapter } = try open(directory.file("state"), false)
   const old = try changeEnrollment(adapter, register, owner)
+  const oldIncarnation = try incarnationOf(adapter)
   try offerRequest(adapter, offerOf("p1", try Clock.currentTimeMillis), owner, terms)
   const replace = { ...register, type: "replaceEnrollment" as const, keyHash: "key-hash-2" }
   try host("refuse the retirement write", () => refuseRequestRetirement(adapter, true))
   const failed = try exit(changeEnrollment(adapter, replace, owner))
   assert.isTrue(Exit.isFailure(failed))
   assert.deepStrictEqual((try enrollment(adapter)).enrollment, old.enrollment)
+  assert.deepStrictEqual(try incarnationOf(adapter), oldIncarnation)
   assert.deepStrictEqual(try listed(adapter), { open: [["p1", "Offered", "Enrolled"]], settled: [] })
 
   try host("allow the retirement write", () => refuseRequestRetirement(adapter, false))
@@ -186,6 +202,9 @@ it.live(`A failed enrollment replacement keeps my previous key and requests, and
   const stale = try failure(changeEnrollment(adapter, { type: "revokeEnrolledKey", keyHash: "key-hash-1" }, owner))
   assert.strictEqual(stale?._tag, "EnrollmentKeyChanged")
   assert.deepStrictEqual((try enrollment(adapter)).enrollment, current.enrollment)
+  const newIncarnation = try incarnationOf(adapter)
+  assert.isDefined(newIncarnation?.id)
+  assert.notStrictEqual(newIncarnation?.id, oldIncarnation?.id)
   assert.deepStrictEqual(try listed(adapter), { open: [], settled: [["p1", "Retired", "Revoked"]] })
   try closed(adapter)
 })
@@ -212,11 +231,17 @@ it.effect('A version 2 store gains the device request tables, and a closed store
   const older = try open(state.file("state"), true, migrations.slice(0, 2))
   try closed(older.adapter)
   const beforeAuthority = try open(state.file("state"), true, migrations.slice(0, 3))
-  const enrolled = try changeEnrollment(beforeAuthority.adapter, register, owner)
-  const legacy = try apply(enrolled, offerOf("legacy-workflow", try Clock.currentTimeMillis), owner)
-  try host("persist the prior workflow row", () => seedLegacyWorkflow(beforeAuthority.adapter, legacy, workflowTerms))
+  const now = try Clock.currentTimeMillis
+  const enrolled = try apply(step(initial, { type: "elapse", elapsed: now }, noOwner), register, owner)
+  const legacy = try apply(enrolled, offerOf("legacy-workflow", now), owner)
+  try host("persist the prior enrollment and workflow row", () => seedLegacyWorkflow(beforeAuthority.adapter, enrolled, legacy, workflowTerms))
   try closed(beforeAuthority.adapter)
   const upgraded = try open(state.file("state"), true)
+  const migrated = try incarnationOf(upgraded.adapter)
+  assert.isDefined(migrated?.id)
+  assert.strictEqual(enrollmentId(try enrollment(upgraded.adapter)), enrollmentId(enrolled))
+  try changeEnrollment(upgraded.adapter, { ...register, type: "replaceEnrollment" }, owner)
+  assert.deepStrictEqual(try incarnationOf(upgraded.adapter), migrated)
   assert.deepStrictEqual((try listRequests(upgraded.adapter, "open")).map(({ proposalId }) => proposalId), ["legacy-workflow"])
   assert.deepStrictEqual((try openRequest(upgraded.adapter, "legacy-workflow"))?.terms, { ...workflowTerms, binding: "WorkflowBinding" })
   assert.deepStrictEqual(try viewProfile(upgraded.adapter), { tag: "NoProfile" })

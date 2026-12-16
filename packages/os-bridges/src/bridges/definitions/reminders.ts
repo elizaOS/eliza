@@ -203,7 +203,7 @@ export type ReminderAction = "schedule" | "cancel";
 
 export type ReminderStanding =
   | { kind: "Absent" }
-  | { kind: "Untimed" }
+  | { kind: "Untimed"; deletion: DeletionMark }
   | { kind: "Stored"; status: StoredStatus; deletion: DeletionMark };
 
 export interface RemindersClient {

@@ -48,6 +48,7 @@ export interface CloudReply {
   readonly etag?: string;
   readonly contentType?: string;
   readonly retryAfter?: string;
+  readonly cacheControl?: string;
   readonly body: Uint8Array;
 }
 

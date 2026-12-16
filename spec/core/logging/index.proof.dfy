@@ -26,7 +26,7 @@ lemma LogRetentionFacts(logs: seq<LogRecord>, capacity: int)
   ensures |retained(logs, capacity)| <= capacity
   ensures forall valueLog :: valueLog in retained(logs, capacity) ==> valueLog in logs
 {
-  var f := (kept: seq<LogRecord>, entry: LogRecord) => (if (capacity <= 0) then [] else (if (|kept| >= capacity) then ((if ((0 <= 0) && (0 < |kept|)) then (kept[0..0] + kept[(0 + 1)..]) else kept) + [entry]) else (kept + [entry])));
+  var f := (kept: seq<LogRecord>, entry: LogRecord) => (if (capacity <= 0) then [] else (if (|kept| >= capacity) then (removeAt0_core__logging(kept, 0) + [entry]) else (kept + [entry])));
   forall accumulated, entry | |accumulated| <= capacity
     ensures |f(accumulated, entry)| <= capacity
   {}

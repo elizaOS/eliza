@@ -4,10 +4,10 @@ lemma ImageRolesMember(request: os__image__provisioning_ProvisioningRequest, r: 
     (os__image__provisioning_takesAssistant(request.assistant) && r == os__image__provisioning_DefaultRole.AssistantRole) ||
     (request.telephonyRoles && (r == os__image__provisioning_DefaultRole.DialerRole || r == os__image__provisioning_DefaultRole.SmsRole))
 {
-  var b := if os__image__provisioning_takesAssistant(request.assistant) then [os__image__provisioning_typed3_os__image__provisioning(os__image__provisioning_DefaultRole.AssistantRole)] else [];
-  var c := if request.telephonyRoles then [os__image__provisioning_typed3_os__image__provisioning(os__image__provisioning_DefaultRole.DialerRole), os__image__provisioning_typed3_os__image__provisioning(os__image__provisioning_DefaultRole.SmsRole)] else [];
-  ProofLib.FilterMember((set_x: os__image__provisioning_DefaultRole) => !((set_x in [os__image__provisioning_typed3_os__image__provisioning(os__image__provisioning_DefaultRole.HomeRole)])), b, r);
-  ProofLib.FilterMember((set_x: os__image__provisioning_DefaultRole) => !((set_x in ([os__image__provisioning_typed3_os__image__provisioning(os__image__provisioning_DefaultRole.HomeRole)] + Std.Collections.Seq.Filter((set_x: os__image__provisioning_DefaultRole) => !((set_x in [os__image__provisioning_typed3_os__image__provisioning(os__image__provisioning_DefaultRole.HomeRole)])), (if os__image__provisioning_takesAssistant(request.assistant) then [os__image__provisioning_typed3_os__image__provisioning(os__image__provisioning_DefaultRole.AssistantRole)] else []))))), c, r);
+  var b := if os__image__provisioning_takesAssistant(request.assistant) then [os__image__provisioning_DefaultRole.AssistantRole] else [];
+  var c := if request.telephonyRoles then [os__image__provisioning_DefaultRole.DialerRole, os__image__provisioning_DefaultRole.SmsRole] else [];
+  ProofLib.FilterMember((set_x: os__image__provisioning_DefaultRole) => !((set_x in [os__image__provisioning_DefaultRole.HomeRole])), b, r);
+  ProofLib.FilterMember((set_x: os__image__provisioning_DefaultRole) => !((set_x in ([os__image__provisioning_DefaultRole.HomeRole] + Std.Collections.Seq.Filter((set_x: os__image__provisioning_DefaultRole) => !((set_x in [os__image__provisioning_DefaultRole.HomeRole])), (if os__image__provisioning_takesAssistant(request.assistant) then [os__image__provisioning_DefaultRole.AssistantRole] else []))))), c, r);
 }
 
 lemma RequiredRolesMember(declared: seq<os__image__provisioning_DefaultRole>, telephony: bool, r: os__image__provisioning_DefaultRole)
@@ -17,7 +17,7 @@ lemma RequiredRolesMember(declared: seq<os__image__provisioning_DefaultRole>, te
 {
   var inner := ProofLib.Filter((r: os__image__provisioning_DefaultRole) => (r.AssistantRole? || (telephony && (r.DialerRole? || r.SmsRole?))), declared);
   ProofLib.FilterMember((r: os__image__provisioning_DefaultRole) => (r.AssistantRole? || (telephony && (r.DialerRole? || r.SmsRole?))), declared, r);
-  ProofLib.FilterMember((set_x: os__image__provisioning_DefaultRole) => !((set_x in [typed0_os__image__firstRun(os__image__provisioning_DefaultRole.HomeRole)])), inner, r);
+  ProofLib.FilterMember((set_x: os__image__provisioning_DefaultRole) => !((set_x in [os__image__provisioning_DefaultRole.HomeRole])), inner, r);
 }
 
 lemma lawRequiredRolesAreTheImageRolesNarrowedByTelephony_ensures(request: os__image__provisioning_ProvisioningRequest, telephony: bool)
@@ -70,7 +70,7 @@ lemma lawOnlyARoleReadEmptyOrStockIsAssigned_ensures(required: seq<os__image__pr
 }
 
 lemma AttemptedInv(required: seq<os__image__provisioning_DefaultRole>, confirmed: seq<os__image__provisioning_DefaultRole>, reading: Reading)
-  requires typed0_os__image__firstRun(os__image__provisioning_DefaultRole.HomeRole) in required
+  requires os__image__provisioning_DefaultRole.HomeRole in required
   ensures alwaysAssignsOnlyRequiredRolesItNeverConfirmed(attempted(required, confirmed, reading))
   ensures alwaysDoneHoldsHomeAndEveryRequiredRole(attempted(required, confirmed, reading))
 {
@@ -103,7 +103,7 @@ lemma AttemptedInv(required: seq<os__image__provisioning_DefaultRole>, confirmed
 }
 
 lemma AllAttemptedInv(required: seq<os__image__provisioning_DefaultRole>, reading: Reading)
-  requires typed0_os__image__firstRun(os__image__provisioning_DefaultRole.HomeRole) in required
+  requires os__image__provisioning_DefaultRole.HomeRole in required
   ensures forall confirmed: seq<os__image__provisioning_DefaultRole> ::
     alwaysAssignsOnlyRequiredRolesItNeverConfirmed(attempted(required, confirmed, reading)) &&
     alwaysDoneHoldsHomeAndEveryRequiredRole(attempted(required, confirmed, reading))
@@ -125,7 +125,7 @@ lemma begin_ensures(s: FirstRun, descriptor: Descriptor, device: Device, reading
   if inv(s) && canBegin(s, descriptor, device, reading) {
     if eligible(device) {
       var req := requiredRoles(descriptor.roles, device.telephony);
-      assert typed0_os__image__firstRun(os__image__provisioning_DefaultRole.HomeRole) in req;
+      assert os__image__provisioning_DefaultRole.HomeRole in req;
       AllAttemptedInv(req, reading);
     } else {
       ProofLib.FilterNil((set_x: os__image__provisioning_DefaultRole) => (set_x in s.confirmed), []);

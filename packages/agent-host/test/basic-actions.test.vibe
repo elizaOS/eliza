@@ -53,7 +53,7 @@ for (const [title, expression, refusal] of refusals) {
   })
 }
 
-it.effect(`An agent that loads the basic actions and allows {REPLY, IGNORE, NONE, CALCULATE} is ready and calculates, and a calculation with no answer tells the owner so in words that never repeat the expression the model sent (${rule}; spec/core/actionPlanning.md, "An empty, malformed or stale allowlist stops boot")`, effect () => {
+it.effect(`An agent that loads the basic actions and allows {REPLY, IGNORE, NONE, CALCULATE} is ready and calculates, and a calculation with no answer tells the owner so in words that never repeat the expression the model sent (${rule}; spec/core/actionPlanning.md, "An empty, malformed or stale allowlist stops boot"; spec/agent/plugins/profile.md, "CALCULATE works out one arithmetic expression for any member and changes nothing"; spec/agent/conversation/planning.md, "The message service registers REPLY, IGNORE and NONE for any member, and none of them changes anything")`, effect () => {
   const { agent } = try startInProcess({
     launch: { load: [basicActionsModuleName], allowed: ["REPLY", "IGNORE", "NONE", "CALCULATE"] },
     modules: builtinModuleFactories,

@@ -1,11 +1,74 @@
-// spec/browser/screen/index.md, "Story: Open, pick and close tabs"; spec/browser/screen/address.md, "Story: Go where I typed"; spec/browser/screen/library.md, "Story: Keep bookmarks"; spec/browser/screen/site.md, "Story: Clear a site's data"; spec/browser/screen/share.md, "Story: Share the page"; spec/browser/screen/reading.md, "Story: Review an excerpt to ask about"
-export * as BrowserTabs from "../../gen/browser__screen.effect.vibe"
-export * as BrowserPage from "../../gen/browser__screen__address.effect.vibe"
-export * as BrowserLibrary from "../../gen/browser__screen__library.effect.vibe"
-export * as BrowserSite from "../../gen/browser__screen__site.effect.vibe"
-export * as BrowserShare from "../../gen/browser__screen__share.effect.vibe"
-export * as BrowserReader from "../../gen/browser__screen__reading.effect.vibe"
+// spec/browser/screen/index.md, "Story: Open, pick and close tabs"; spec/browser/screen/address.md, "Story: Go where I typed"; spec/browser/screen/library.md, "Story: Keep bookmarks"; spec/browser/screen/site.md, "Story: Clear a site's data"; spec/browser/screen/share.md, "Story: Share the page"; spec/browser/screen/reading.md, "Story: Review an excerpt to ask about"; spec/browser/screen/shared.md, "Story: Tell normal tabs from private tabs"
+import * as BrowserTabs from "../../gen/browser__screen.effect.vibe"
+import * as BrowserPage from "../../gen/browser__screen__address.effect.vibe"
+import * as BrowserLibrary from "../../gen/browser__screen__library.effect.vibe"
+import * as BrowserSite from "../../gen/browser__screen__site.effect.vibe"
+import * as BrowserShare from "../../gen/browser__screen__share.effect.vibe"
+import * as BrowserReader from "../../gen/browser__screen__reading.effect.vibe"
+
+export { BrowserTabs, BrowserPage, BrowserLibrary, BrowserSite, BrowserShare, BrowserReader }
 export type { Kind as BrowserTabKind } from "../../gen/browser__screen__shared.ts"
+
+export interface ScreenMachineModel<S, Ev, Fx> {
+  state(): S!!
+  lastOutput(): readonly Fx[]
+  step(event: Ev): (S | undefined)!!
+  receive(input: unknown): (S | undefined)!!
+}
+
+effect function makeStepModel<S, Ev, Fx, R, M extends { get(): S!!; send(event: Ev): { readonly state: S; readonly out: readonly Fx[] }!R; receive(input: unknown): { readonly state: S; readonly out: readonly Fx[] }!unknown }>(
+  build: () => M!!,
+): ScreenMachineModel<S, Ev, Fx>!! {
+  const machine = try build()
+  let latestOut: readonly Fx[] = []
+  effect function step(event: Ev): (S | undefined)!! {
+    latestOut = []
+    return effect {
+      const moved = try machine.send(event)
+      latestOut = moved.out
+      return moved.state
+    } catch () => undefined
+  }
+  effect function receive(input: unknown): (S | undefined)!! {
+    latestOut = []
+    return effect {
+      const moved = try machine.receive(input)
+      latestOut = moved.out
+      return moved.state
+    } catch () => undefined
+  }
+  return { state: () => machine.get(), lastOutput: () => latestOut, step, receive }
+}
+
+export effect function makeBrowserTabsModel(start: BrowserTabs.Browser = BrowserTabs.initial): ScreenMachineModel<BrowserTabs.Browser, BrowserTabs.Event, BrowserTabs.Effect>!! {
+  const scope = try Scope.make()
+  return try makeStepModel(effect () => Context.get(try Layer.buildWithScope(BrowserTabs.machine(start), scope), BrowserTabs.Machine))
+}
+
+export effect function makeBrowserPageModel(start: BrowserPage.Page = BrowserPage.initial): ScreenMachineModel<BrowserPage.Page, BrowserPage.Event, BrowserPage.Effect>!! {
+  const scope = try Scope.make()
+  return try makeStepModel(effect () => Context.get(try Layer.buildWithScope(BrowserPage.machine(start), scope), BrowserPage.Machine))
+}
+
+export effect function makeBrowserLibraryModel(start: BrowserLibrary.Library = BrowserLibrary.initial): ScreenMachineModel<BrowserLibrary.Library, BrowserLibrary.Event, BrowserLibrary.Effect>!! {
+  const scope = try Scope.make()
+  return try makeStepModel(effect () => Context.get(try Layer.buildWithScope(BrowserLibrary.machine(start), scope), BrowserLibrary.Machine))
+}
+
+export effect function makeBrowserReaderModel(start: BrowserReader.Reader = BrowserReader.initial): ScreenMachineModel<BrowserReader.Reader, BrowserReader.Event, BrowserReader.Effect>!! {
+  const scope = try Scope.make()
+  return try makeStepModel(effect () => Context.get(try Layer.buildWithScope(BrowserReader.machine(start), scope), BrowserReader.Machine))
+}
+
+export effect function makeBrowserShareModel(start: BrowserShare.Share = BrowserShare.initial): ScreenMachineModel<BrowserShare.Share, BrowserShare.Event, BrowserShare.Effect>!! {
+  const scope = try Scope.make()
+  return try makeStepModel(effect () => Context.get(try Layer.buildWithScope(BrowserShare.machine(start), scope), BrowserShare.Machine))
+}
+
+export effect function makeBrowserSiteModel(start: BrowserSite.Site = BrowserSite.initial): ScreenMachineModel<BrowserSite.Site, BrowserSite.Event, BrowserSite.Effect>!! {
+  const scope = try Scope.make()
+  return try makeStepModel(effect () => Context.get(try Layer.buildWithScope(BrowserSite.machine(start), scope), BrowserSite.Machine))
+}
 
 module renderer {
   export async function loadBrowserScreenHooks() {

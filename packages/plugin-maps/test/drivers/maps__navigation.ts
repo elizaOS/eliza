@@ -5,39 +5,20 @@ import type { Directions, Travel } from "../../gen/maps__navigation.ts";
 import type { TravelMode } from "@elizaos/plugin-maps-client";
 import { usableNavigationFix } from "@elizaos/plugin-maps-client";
 import { until } from "../support/gates.ts";
-import { coordinateOf, heldScreen, positionOf, routeTo, type HeldScreen } from "../support/screen.ts";
+import { coordinateOf, positionOf, routeTo } from "../support/screen.ts";
+import { createNavEntities, settleRerouteOn, startRerouteOn } from "./_maps-nav-harness.ts";
 
 type View = Omit<Directions, "owner" | "route"> & { readonly owned: boolean; readonly routed: boolean };
 const view = ({ owner, route, ...rest }: Directions): View => ({ ...rest, owned: owner > 0, routed: route > 0 });
 const modes: Record<Travel, TravelMode> = { Drive: "drive", Walk: "walk", Bicycle: "bicycle", Transit: "transit" };
 
-interface Entity {
-  readonly screen: HeldScreen;
-  running?: Fiber.Fiber<unknown, unknown>;
-  sessions: number;
-}
-
-const entities = new Map<string, Entity>();
-
-function entity(key: string): Entity {
-  const known = entities.get(key);
-  if (known !== undefined) return known;
-  const made: Entity = { screen: heldScreen(), sessions: 0 };
-  entities.set(key, made);
-  return made;
-}
-
-async function finished(owner: Entity): Promise<void> {
-  if (owner.running !== undefined) await Effect.runPromise(Fiber.await(owner.running));
-}
+const store = createNavEntities();
 
 export const driver: Driver<View> = {
-  reset() {
-    entities.clear();
-  },
+  reset: () => store.reset(),
   async dispatch(key, event) {
-    const owner = entity(key);
-    const { phone, shown, grants, fixes, plans, reroutes } = owner.screen;
+    const owner = store.entity(key);
+    const { phone, shown, grants, fixes, plans } = owner.screen;
     const s = await Effect.runPromise(phone.directions());
     const current = (ticket: number) => ticket === s.ticket && s.selection === s.capturedSelection;
     switch (event.type) {
@@ -71,7 +52,7 @@ export const driver: Driver<View> = {
         const exact = event.result.route > 0 && event.result.destination === s.destination && event.result.travel === s.travel;
         const travel = modes[event.result.travel];
         await plans.at(-1)?.open(Exit.succeed(exact ? routeTo("planned", coordinateOf(s.destination), travel) : routeTo("elsewhere", { latitude: 0, longitude: 0 }, travel)));
-        await finished(owner);
+        if (owner.running !== undefined) await Effect.runPromise(Fiber.await(owner.running));
         return "accepted";
       }
       case "confirmGuidance": {
@@ -84,21 +65,12 @@ export const driver: Driver<View> = {
       }
       case "startReroute": {
         const position = positionOf(event.fix.age, event.fix.accuracy, event.fix.precise);
-        if (s.phase !== "Guiding" || !event.fix.present || !usableNavigationFix(position, Date.now()) || shown.guidance === null) return "refused";
-        shown.guidance = { ...shown.guidance, fix: position };
-        const asked = reroutes.length;
-        owner.running = Effect.runFork(Effect.exit(phone.reroute()));
-        await until(() => reroutes.length > asked);
-        return "accepted";
+        if (s.phase !== "Guiding" || !event.fix.present || !usableNavigationFix(position, Date.now())) return "refused";
+        return startRerouteOn(owner, position);
       }
       case "rerouteSettles": {
-        const active = shown.guidance;
-        if (s.phase !== "Rerouting" || event.ticket !== s.ticket || active === null) return "refused";
-        if (event.sameSession && event.route > 0) shown.guidance = { ...active, routeId: `route-${event.route}` };
-        const route = event.route > 0 ? routeTo(`route-${event.route}`, coordinateOf(s.destination), modes[s.travel]) : undefined;
-        await reroutes.at(-1)?.open(Exit.succeed({ session: event.sameSession ? active.session : active.session + 100, ...(route === undefined ? {} : { route }) }));
-        await finished(owner);
-        return "accepted";
+        if (s.phase !== "Rerouting" || event.ticket !== s.ticket) return "refused";
+        return settleRerouteOn(owner, event.sameSession, event.route, s.destination, modes[s.travel]);
       }
       case "stop": {
         if (s.phase === "Idle") return "refused";
@@ -119,7 +91,7 @@ export const driver: Driver<View> = {
       }
     }
   },
-  observe: async (key) => view(await Effect.runPromise(entity(key).screen.phone.directions())),
+  observe: async (key) => view(await Effect.runPromise(store.entity(key).screen.phone.directions())),
 };
 
 export const options: Options<View> = { view, keys: ["phone"] };

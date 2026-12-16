@@ -1,0 +1,156 @@
+// spec/browser/inference.md, "Story: Send each model call through my account's route with private text removed, and drop stale results"; spec/browser/inference.md, "Each call binds one route and credential from the current account, and redacts non-system text, before sending"; spec/browser/inference.md, "Only a quota refusal retries, at most twice, with the same prepared request"; spec/browser/inference.md, "A result outside the current look is discarded, and an accepted one is only advice"
+import * as Inf from "../gen/browser__inference.effect.vibe"
+import {
+  classifyInferenceReply,
+  prepareInferenceContent,
+  type InferenceContentKind,
+  type InferenceEvent,
+  type InferenceReplyKind,
+  type InferenceResultKind,
+  type InferenceState,
+  type RawInferenceReply,
+  type RedactionContext,
+} from "@elizaos/plugin-browser-client"
+
+export interface AccountRouteCredential {
+  readonly routeId: number
+  readonly endpoint: string
+  readonly credential: string
+}
+
+export interface InferenceMessagePart {
+  readonly role: "system" | "user" | "assistant" | "tool"
+  readonly content: unknown
+}
+
+export interface PreparedInferencePayload {
+  readonly bodyId: number
+  readonly route: AccountRouteCredential
+  readonly serializedBytes: string
+  readonly contentKind: InferenceContentKind
+}
+
+export interface InferenceTransport {
+  send(payload: PreparedInferencePayload): RawInferenceReply!!
+}
+
+export interface InferenceLookGuard {
+  isCancelled(): boolean!!
+  isCurrent(): boolean!!
+}
+
+export interface ExecutedInferenceOutcome {
+  readonly state: InferenceState
+  readonly result: InferenceResultKind
+  readonly advice?: Readonly<Record<string, unknown>>
+  readonly prepared?: PreparedInferencePayload
+}
+
+export interface InferenceSession {
+  state(): InferenceState!!
+  step(event: InferenceEvent): (InferenceState | undefined)!!
+  receive(input: unknown): (InferenceState | undefined)!!
+  prepare(bodyId: number, route: AccountRouteCredential | undefined, messages: readonly InferenceMessagePart[], redaction?: RedactionContext): (PreparedInferencePayload | undefined)!!
+  execute(
+    bodyId: number,
+    readAccount: () => (AccountRouteCredential | undefined)!!,
+    messages: readonly InferenceMessagePart[],
+    look: InferenceLookGuard,
+    transport: InferenceTransport,
+    options?: { readonly redaction?: RedactionContext; readonly maxRetryWaitMs?: number; readonly waitForQuota?: (ms: number) => void!! },
+  ): ExecutedInferenceOutcome!!
+  stop(): (InferenceState | undefined)!!
+}
+
+import { openScopedMachine } from "./_machine.vibe"
+
+export effect function makeInferenceSession(start: InferenceState = Inf.initial): InferenceSession!! {
+  const { machine, step, receive } = try openScopedMachine(Inf.machine(start), Inf.Machine)
+
+  effect function cancelledOutcome(prepared?: PreparedInferencePayload): (ExecutedInferenceOutcome | undefined)!! {
+    const stopped = try step({ type: "stopInference" })
+    const finalState = stopped ?? (try machine.get())
+    return { state: finalState, result: finalState.result, ...(prepared === undefined ? {} : { prepared }) }
+  }
+
+  effect function prepare(
+    bodyId: number,
+    route: AccountRouteCredential | undefined,
+    messages: readonly InferenceMessagePart[],
+    redaction: RedactionContext = {},
+  ): (PreparedInferencePayload | undefined)!! {
+    const accountRoute = route !== undefined && route.credential.trim().length > 0 && route.endpoint.trim().length > 0 ? route.routeId : 0
+    const preparedMessages: Array<{ readonly role: InferenceMessagePart["role"]; readonly content: unknown }> = []
+    let dominantKind: InferenceContentKind = "SystemText"
+    for (const part of messages) {
+      const result = prepareInferenceContent(part.role, part.content, redaction)
+      if (!result.ok) {
+        try step({ type: "prepareInference", bodyId, accountRoute, content: "UnwalkableStructure" })
+        return undefined
+      }
+      if (result.contentKind === "StructuredText") dominantKind = "StructuredText"
+      else if (result.contentKind === "PlainText" && dominantKind !== "StructuredText") dominantKind = "PlainText"
+      else if (result.contentKind === "NonText" && dominantKind === "SystemText") dominantKind = "NonText"
+      preparedMessages.push({ role: part.role, content: result.value })
+    }
+    const next = try step({ type: "prepareInference", bodyId, accountRoute, content: dominantKind })
+    if (next === undefined || route === undefined) return undefined
+    const serializedBytes = JSON.stringify({ messages: preparedMessages })
+    return { bodyId, route, serializedBytes, contentKind: dominantKind }
+  }
+
+  effect function execute(
+    bodyId: number,
+    readAccount: () => (AccountRouteCredential | undefined)!!,
+    messages: readonly InferenceMessagePart[],
+    look: InferenceLookGuard,
+    transport: InferenceTransport,
+    options: { readonly redaction?: RedactionContext; readonly maxRetryWaitMs?: number; readonly waitForQuota?: (ms: number) => void!! } = {},
+  ): ExecutedInferenceOutcome!! {
+    if (try look.isCancelled()) return (try cancelledOutcome())!
+    const account = try readAccount()
+    const payload = try prepare(bodyId, account, messages, options.redaction)
+    if (payload === undefined) {
+      const current = try machine.get()
+      return { state: current, result: current.result }
+    }
+    const maxRetryWaitMs = options.maxRetryWaitMs ?? 5000
+    let latestAdvice: Readonly<Record<string, unknown>> | undefined
+    for (;;) {
+      if (try look.isCancelled()) return (try cancelledOutcome(payload))!
+      const sent = try step({ type: "sendInference" })
+      if (sent === undefined) {
+        const current = try machine.get()
+        return { state: current, result: current.result, prepared: payload }
+      }
+      const rawReply = try transport.send(payload)
+      const classified = classifyInferenceReply(rawReply)
+      const lookCurrent = !(try look.isCancelled()) && (try look.isCurrent())
+      const retryAfter = rawReply.retryAfterMs ?? 0
+      const waitAcceptable = retryAfter >= 0 && retryAfter <= maxRetryWaitMs
+      const reported = try step({ type: "reportInference", reply: classified.replyKind, waitAcceptable, lookCurrent })
+      const after = reported ?? (try machine.get())
+      if (after.phase === "WaitingQuota") {
+        if (options.waitForQuota !== undefined) try options.waitForQuota(retryAfter)
+        if (try look.isCancelled()) return (try cancelledOutcome(payload))!
+        try step({ type: "finishQuotaWait" })
+        continue
+      }
+      if (after.result === "AcceptedObject") latestAdvice = classified.object
+      return { state: after, result: after.result, ...(latestAdvice === undefined ? {} : { advice: latestAdvice }), prepared: payload }
+    }
+  }
+
+  return {
+    state: () => machine.get(),
+    step,
+    receive,
+    prepare,
+    execute,
+    stop: () => step({ type: "stopInference" }),
+  }
+}
+
+export function classifyReplyForInference(reply: RawInferenceReply): InferenceReplyKind {
+  return classifyInferenceReply(reply).replyKind
+}

@@ -23,7 +23,7 @@ public final class SelectedCalendarReader {
  public static org.json.JSONArray read(ContentResolver resolver,org.json.JSONArray selected,String start,String finish,Integer maximum)throws Exception {
   return read(resolver,selected,start,finish,maximum,null,null,null);
  }
- /** A reviewed workflow range measures its bound in the approved zone. */
+ // spec/calendar/screen/sharing.md, "Story: Let a reviewed step read my phone's calendars for the range I approved"
  public static org.json.JSONArray readWorkflowRange(ContentResolver resolver,org.json.JSONArray selected,
      String start,String finish,Integer maximum,String timeZone)throws Exception {
   return read(resolver,selected,start,finish,maximum,null,null,timeZone==null?null:ZoneId.of(timeZone));
@@ -136,7 +136,7 @@ public final class SelectedCalendarReader {
   return events;
  }
  /** Strict overlap: an instant (zero-length) event occupies no time. */
- private static String busyOverlap(long begin,long end){return CalendarContract.Instances.BEGIN+"<"+end+" AND "+CalendarContract.Instances.END+">"+begin;}
+ private static String busyOverlap(long begin,long end){return CalendarContract.Instances.BEGIN+"<"+end+" AND "+CalendarContract.Instances.END+">"+begin+" AND "+CalendarContract.Instances.END+">"+CalendarContract.Instances.BEGIN;}
  private static LocalDate workflowDayAt(Instant instant, ZoneId zone) {
   LocalDate day=instant.atZone(zone).toLocalDate();
   // After a midnight rollback, the next date can already have had its first instant.
@@ -149,7 +149,7 @@ public final class SelectedCalendarReader {
    Instant first=Instant.parse(start),last=Instant.parse(finish);
    long begin=first.toEpochMilli(),end=last.toEpochMilli();
    java.time.format.DateTimeFormatter format=new java.time.format.DateTimeFormatterBuilder().appendInstant(3).toFormatter();
-   if(!format.format(first).equals(start)||!format.format(last).equals(finish)||!last.isAfter(first)
+   if(begin<0||end>9007199254740991L||!format.format(first).equals(start)||!format.format(last).equals(finish)||!last.isAfter(first)
      ||Duration.between(first,last).compareTo(Duration.ofDays(workflowZone==null?7:8))>0)throw new IllegalArgumentException();
    if(workflowZone!=null){
     if(last.atZone(workflowZone).toLocalDateTime().isAfter(first.atZone(workflowZone).toLocalDateTime().plusDays(7)))

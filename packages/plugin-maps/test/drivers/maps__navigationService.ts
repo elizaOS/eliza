@@ -21,25 +21,34 @@ const phones = new Map<string, Phone>();
 function phone(key: string): Phone {
   const known = phones.get(key);
   if (known !== undefined) return known;
-  const made = { availability: [], starts: [] } as unknown as Phone;
-  (made as { guidance: BackgroundNavigation }).guidance = Effect.runSync(backgroundNavigation({
+  const availability: Gate<{ readonly background: boolean }, NavigationBridgeFailed>[] = [];
+  const starts: Gate<void, NavigationBridgeFailed>[] = [];
+  let stoppedHandler: ((reason: string) => void) | undefined;
+  const guidance = Effect.runSync(backgroundNavigation({
     availability: () => {
       const held = gate<{ readonly background: boolean }, NavigationBridgeFailed>();
-      made.availability.push(held);
+      availability.push(held);
       return held.wait;
     },
     listen: (_sessionId, stopped) => Effect.sync(() => {
-      made.stopped = stopped;
-      return () => { if (made.stopped === stopped) made.stopped = undefined; };
+      stoppedHandler = stopped;
+      return () => { if (stoppedHandler === stopped) stoppedHandler = undefined; };
     }),
     start: () => {
       const held = gate<void, NavigationBridgeFailed>();
-      made.starts.push(held);
+      starts.push(held);
       return held.wait;
     },
     update: () => Effect.succeed({ active: true }),
     stop: () => Effect.succeed({ stopped: true }),
   }, () => undefined));
+  const made: Phone = {
+    guidance,
+    availability,
+    starts,
+    get stopped() { return stoppedHandler; },
+    set stopped(next) { stoppedHandler = next; },
+  };
   phones.set(key, made);
   return made;
 }

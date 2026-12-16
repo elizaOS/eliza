@@ -1,0 +1,192 @@
+// spec/elizaCloud/index.md, "Credential authority binds the exact owner and service origin"; spec/elizaCloud/index.md, "Funding links are scoped to the current account and approved destination"; spec/elizaCloud/index.md, "The Eliza Cloud service tracks connection state under eliza_cloud"
+import type { CloudLinkService } from "@elizaos/agent-host"
+import { Service, serviceKey, type IAgentRuntime } from "@elizaos/core"
+import {
+  elizaCloudService,
+  initial,
+  machineOver,
+  mayOpenCloudFunding,
+  type CloudLink,
+  type CloudObservation,
+  type CloudView,
+  type Event,
+  type Machine,
+} from "../gen/elizaCloud.effect.vibe"
+
+export error CloudConnectionRejected { reason: string }
+export error CloudFundingRefused { reason: string }
+
+const IPV4_LOOPBACK = /^127(?:\.\d{1,3}){3}$/
+
+export interface ValidatedCloudOrigin {
+  readonly origin: string
+  readonly allowed: boolean
+}
+
+function isLoopbackHostname(hostname: string): boolean {
+  return hostname === "localhost" || hostname === "[::1]" || IPV4_LOOPBACK.test(hostname)
+}
+
+export function validateCloudOrigin(raw: string): ValidatedCloudOrigin {
+  const trimmed = raw.trim()
+  if (trimmed === "") return { origin: "", allowed: false }
+  try {
+    const parsed = new URL(trimmed)
+    const clean = parsed.username === "" && parsed.password === "" && parsed.search === "" && parsed.hash === "" && (parsed.pathname === "/" || parsed.pathname === "")
+    const secure = parsed.protocol === "https:" || (parsed.protocol === "http:" && isLoopbackHostname(parsed.hostname))
+    return clean && secure ? { origin: parsed.origin, allowed: true } : { origin: parsed.origin, allowed: false }
+  } catch {
+    return { origin: "", allowed: false }
+  }
+}
+
+export function parseSecureCheckoutUrl(raw: string): URL | undefined {
+  const trimmed = raw.trim()
+  if (trimmed === "") return undefined
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.username !== "" || parsed.password !== "") return undefined
+    const secure = parsed.protocol === "https:" || (parsed.protocol === "http:" && isLoopbackHostname(parsed.hostname))
+    return secure ? parsed : undefined
+  } catch {
+    return undefined
+  }
+}
+
+export interface FundingDestinationRequest {
+  readonly boundAccount: string
+  readonly originUrl: string
+  readonly suppliedEpoch: number
+  readonly checkoutUrl: string
+}
+
+export effect function resolveCloudFundingUrl(link: CloudLink, request: FundingDestinationRequest): URL!CloudFundingRefused {
+  const checked = validateCloudOrigin(request.originUrl)
+  const parsed = parseSecureCheckoutUrl(request.checkoutUrl)
+  const secureCheckout = parsed !== undefined && checked.allowed
+  if (!mayOpenCloudFunding(link, request.boundAccount, checked.origin, request.suppliedEpoch, secureCheckout) || parsed === undefined) {
+    throw new CloudFundingRefused({ reason: "Cloud funding destination does not match the current authenticated connection." })
+  }
+  return parsed
+}
+
+export interface CloudConnectionMachine {
+  readonly state: () => CloudView!!
+  readonly step: (event: Event) => (CloudView | undefined)!!
+  readonly receive: (input: unknown) => (CloudView | undefined)!!
+}
+
+export effect function cloudConnectionMachine(start: CloudView = initial): CloudConnectionMachine!! {
+  const kept = try Ref.make(start)
+  const machine: Machine.Shape = try machineOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
+  return {
+    state: () => machine.get(),
+    step: (event) => effect { return machine.send(event) catch () => undefined },
+    receive: (input) => effect { return machine.receive(input) catch () => undefined },
+  }
+}
+
+const activeCloudServices = new WeakMap<IAgentRuntime, ElizaCloudService>()
+
+export function getElizaCloudService(runtime: IAgentRuntime): ElizaCloudService | undefined {
+  return activeCloudServices.get(runtime)
+}
+
+export class ElizaCloudService extends Service {
+  static override serviceType = elizaCloudService.instance.key
+  static override allowsMultiple = false as const
+
+  override capabilityDescription = "Persistent Eliza Cloud connection machine, epoch tracking, and funding verification."
+
+  private view: CloudView = initial
+  private keyFingerprint: string | undefined = undefined
+  private boundLink: CloudLinkService | undefined = undefined
+  private customFetch: typeof globalThis.fetch | undefined = undefined
+
+  static override start(runtime: IAgentRuntime): Promise<Service> {
+    const svc = new ElizaCloudService(runtime)
+    activeCloudServices.set(runtime, svc)
+    return Promise.resolve(svc)
+  }
+
+  private runTransition(event: Event): Promise<CloudView> {
+    return runPromise(effect {
+      const machine = try machineOver(
+        () => succeed(this.view),
+        (next) => sync(() => { this.view = next }),
+      )
+      return machine.send(event) catch effect () => {
+        throw new CloudConnectionRejected({ reason: `Cloud transition ${event.type} was refused in the current connection state.` })
+      }
+    })
+  }
+
+  currentView(): CloudView {
+    return this.view
+  }
+
+  currentFingerprint(): string | undefined {
+    return this.keyFingerprint
+  }
+
+  setKeyFingerprint(fingerprint: string | undefined): void {
+    this.keyFingerprint = fingerprint
+  }
+
+  bindLink(link: CloudLinkService | undefined): void {
+    this.boundLink = link
+  }
+
+  getBoundLink(): CloudLinkService | undefined {
+    return this.boundLink
+  }
+
+  setFetch(customFetch: typeof globalThis.fetch | undefined): void {
+    this.customFetch = customFetch
+  }
+
+  getFetch(): typeof globalThis.fetch | undefined {
+    return this.customFetch
+  }
+
+  attach(accountId: string, originUrl: string): Promise<CloudView> {
+    const validated = validateCloudOrigin(originUrl)
+    const nextEpoch = this.view.link.epoch + 1
+    return this.runTransition({
+      type: "attachCloud",
+      accountId,
+      originId: validated.origin,
+      epoch: nextEpoch,
+      originAllowed: validated.allowed,
+    })
+  }
+
+  observe(accountId: string, originId: string, epoch: number, observation: CloudObservation): Promise<CloudView> {
+    return this.runTransition({
+      type: "observeCloud",
+      accountId,
+      originId,
+      epoch,
+      observation,
+    })
+  }
+
+  detach(): Promise<CloudView> {
+    this.keyFingerprint = undefined
+    return this.runTransition({ type: "detachCloud" })
+  }
+
+  resolveFundingUrl(request: FundingDestinationRequest): Promise<URL> {
+    return runPromise(resolveCloudFundingUrl(this.view.link, request))
+  }
+
+  override stop(): Promise<void> {
+    activeCloudServices.delete(this.runtime)
+    if (this.view.link.accountId !== "") {
+      return this.detach().then(() => undefined, () => undefined)
+    }
+    return Promise.resolve()
+  }
+}
+
+export const elizaCloudServiceKey = serviceKey(elizaCloudService.instance, ElizaCloudService)

@@ -1,10 +1,11 @@
-// spec/slack/screen.md, "Story: Browse my Slack workspaces from the device"; spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/reviewedSend.md, "Story: Send what I approved to Slack, once, and tell me what happened"
+// spec/slack/screen.md, "Story: Browse my Slack workspaces from the device"; spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/reviewedSend.md, "Story: Send what I approved to Slack, once, and tell me what happened"; spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
 import { HttpClient, HttpClientRequest } from "effect/http"
 import {
-  SlackAccountsWire, SlackActivityPageWire, SlackConversationsWire, SlackConversationWire, SlackDraftsWire, SlackDraftWire, SlackFailureWire, SlackMessagesWire, SlackOpenedWire,
-  SlackSearchWire, SlackSendOutcomeWire, SlackSignedOutWire, SlackSignInStartWire, SlackUsersWire, SlackAccountWire,
-  type SlackAccountView, type SlackAccountsView, type SlackActivityPage, type SlackConversationView, type SlackConversationsPage, type SlackDraftView, type SlackMessagesPage,
-  type SlackSearchPage, type SlackSectionName, type SlackSendOutcome, type SlackSendRequest, type SlackSignInRequest, type SlackSignInStart, type SlackUserView,
+  SlackAccountsWire, SlackActivityPageWire, SlackCommandResultWire, SlackCommandsWire, SlackConversationsWire, SlackConversationWire, SlackDraftsWire, SlackDraftWire, SlackFailureWire, SlackMessagesWire, SlackOpenedWire,
+  SlackSearchWire, SlackSendOutcomeWire, SlackSignedOutWire, SlackSignInStartWire, SlackUploadedFileWire, SlackUsersWire, SlackAccountWire,
+  type SlackAccountView, type SlackAccountsView, type SlackActivityPage, type SlackCommandCatalogEntry, type SlackCommandResult, type SlackConversationView, type SlackConversationsPage, type SlackDraftView, type SlackMessagesPage,
+  type SlackRunCommandRequest, type SlackSearchPage, type SlackSectionName, type SlackSendOutcome, type SlackSendRequest, type SlackSignInRequest, type SlackSignInStart,
+  type SlackUploadFileRequest, type SlackUploadedFileView, type SlackUserView,
 } from "./wire.schema.vibe"
 
 export error SlackAgentFailed { status: number; code: string; message: string }
@@ -28,10 +29,13 @@ export interface SlackAgent {
   users(accountId: string, query: string): readonly SlackUserView[]!SlackAgentFailed
   openDirect(accountId: string, user: string): string!SlackAgentFailed
   send(accountId: string, request: SlackSendRequest): SlackSendOutcome!SlackAgentFailed
+  uploadFile(accountId: string, channelId: string, request: SlackUploadFileRequest): SlackUploadedFileView!SlackAgentFailed
   edit(accountId: string, channel: string, ts: string, text: string): void!SlackAgentFailed
   remove(accountId: string, channel: string, ts: string): void!SlackAgentFailed
   react(accountId: string, channel: string, ts: string, name: string, add: boolean): void!SlackAgentFailed
   search(accountId: string, query: string, page?: number): SlackSearchPage!SlackAgentFailed
+  commands(accountId: string): readonly SlackCommandCatalogEntry[]!SlackAgentFailed
+  runCommand(accountId: string, request: SlackRunCommandRequest): SlackCommandResult!SlackAgentFailed
   drafts(): readonly SlackDraftView[]!SlackAgentFailed
   revise(draftId: string, text: string): SlackDraftView!SlackAgentFailed
   approve(draftId: string, revision: number): SlackDraftView!SlackAgentFailed
@@ -88,10 +92,13 @@ export function slackAgent(connection: SlackAgentConnection, http: Layer.Layer<H
     users: (accountId, search) => Effect.map(call("GET", `${account(accountId)}/users${query({ query: search })}`, SlackUsersWire), (page) => page.users),
     openDirect: (accountId, user) => Effect.map(call("POST", `${account(accountId)}/direct`, SlackOpenedWire, { user }), (opened) => opened.channel),
     send: (accountId, request) => call("POST", `${account(accountId)}/messages`, SlackSendOutcomeWire, request),
+    uploadFile: (accountId, channelId, request) => call("POST", `${account(accountId)}/channels/${piece(channelId)}/files`, SlackUploadedFileWire, request),
     edit: (accountId, channel, ts, text) => Effect.asVoid(call("POST", `${account(accountId)}/messages/edit`, Done, { channel, ts, text })),
     remove: (accountId, channel, ts) => Effect.asVoid(call("POST", `${account(accountId)}/messages/delete`, Done, { channel, ts })),
     react: (accountId, channel, ts, name, add) => Effect.asVoid(call("POST", `${account(accountId)}/reactions`, Done, { channel, ts, name, add })),
     search: (accountId, search, page) => call("GET", `${account(accountId)}/search${query({ query: search, page: page === undefined ? undefined : String(page) })}`, SlackSearchWire),
+    commands: (accountId) => Effect.map(call("GET", `${account(accountId)}/commands`, SlackCommandsWire), (listed) => listed.commands),
+    runCommand: (accountId, request) => call("POST", `${account(accountId)}/commands`, SlackCommandResultWire, request),
     drafts: () => Effect.map(call("GET", "/api/slack/drafts", SlackDraftsWire), (listed) => listed.drafts),
     revise: (draftId, text) => call("POST", `/api/slack/drafts/${piece(draftId)}/revise`, SlackDraftWire, { text }),
     approve: (draftId, revision) => call("POST", `/api/slack/drafts/${piece(draftId)}/approve`, SlackDraftWire, { revision }),

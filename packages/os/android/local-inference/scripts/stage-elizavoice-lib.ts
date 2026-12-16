@@ -40,7 +40,10 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { androidArm64SimdCmakeFlags } from "./build-helpers/arm64-simd.ts";
+import {
+  androidArm64SimdCmakeFlags,
+  missingKleidiAiSymbols,
+} from "./build-helpers/arm64-simd.ts";
 import {
   elizaVoiceBuildFlags,
   FFI_EXPORTS_VERSION_SCRIPT,
@@ -459,6 +462,14 @@ for (const symbol of ["pk_model_load", "pk_stream_open"]) {
   if (!new RegExp(`\\b${symbol}\\b`).test(builtSymbols)) {
     die(
       `${builtSo} does not link parakeet_lib (${symbol}); configure with -DLLAMA_BUILD_PARAKEET=ON`,
+    );
+  }
+}
+if (arm64SimdFlags.includes("-DGGML_CPU_KLEIDIAI=ON")) {
+  const missingKleidi = missingKleidiAiSymbols(builtSymbols);
+  if (missingKleidi.length > 0) {
+    die(
+      `${builtSo} does not link KleidiAI (${missingKleidi.join(", ")}); configure with -DGGML_CPU_KLEIDIAI=ON`,
     );
   }
 }

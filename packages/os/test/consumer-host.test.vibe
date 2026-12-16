@@ -1,13 +1,16 @@
 // spec/os/build/sourceIntegrity.md, "Story: Build and register only the plugins my host selected"; spec/cloud/nativeClients/deviceKeys.md, "Story: Sign a device in and keep its key"; spec/cloud/nativeClients/deviceKeys.md, "Story: Sign a device out"; spec/cloud/identity/sessions.md, "Story: Stay signed in"
 import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
+import { ANDROID_ARM64_CPU_ARCH, ANDROID_ARM64_CPU_ARCH_I8MM, ANDROID_ARM64_KLEIDIAI_SYMBOLS, androidArm64SimdCmakeFlags, missingKleidiAiSymbols } from "../android/local-inference/scripts/build-helpers/arm64-simd.ts"
 import { consumerBuildNames, consumerImageNames, consumerPathNames, consumerPaths, withdrawnFromConsumers } from "../gen/os.effect.vibe"
 import * as buildEntry from "../src/build/index.vibe"
 import * as imageEntry from "../src/image/index.vibe"
+import { androidTools, capacitorDependencies } from "./support/android-tools.ts"
 import { scratch, writeTree } from "./support/scratch.vibe"
 
 module node {
-  import { execFileSync } from "node:child_process"
+  import { execFileSync, spawnSync } from "node:child_process"
+  import { readdirSync } from "node:fs"
   import path from "node:path"
   import { orgJsonAdapterClasspath } from "./drivers/jvm-adapter.ts"
 
@@ -15,12 +18,55 @@ module node {
   const ACCOUNT_SOURCES = ["android/secure-store/src/main/java", "test/fixtures/cloud-account", "test/drivers/java/media-checks/android-stubs"]
   const java = process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, "bin", "java") : "java"
 
+  function gradle(project: string, sdk: string, tasks: readonly string[], timeout: number): void {
+    const wrapper = process.platform === "win32" ? "gradlew.bat" : "gradlew"
+    const executable = path.join(project, wrapper)
+    const args = ["--no-daemon", "--max-workers=2", ...tasks]
+    const result = spawnSync(executable, args, {
+      cwd: project, env: { ...process.env, ANDROID_HOME: sdk }, timeout, encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
+    })
+    if (result.error) throw result.error
+    if (result.status !== 0) {
+      const output = [result.stdout, result.stderr].filter(Boolean).join("\n").trim()
+      const tail = output ? `\n${output.split(/\r?\n/).slice(-80).join("\n")}` : ""
+      throw new Error(`Command failed (exit ${result.status ?? "null"}, signal ${result.signal ?? "null"}): ${executable} ${args.join(" ")}${tail}`)
+    }
+  }
+
+  export function runNativeSuites(project: string, sdk: string, suites: readonly { name: string; tests: object }[]): void {
+    const tasks = suites.flatMap(({ name, tests }) => [
+      `:${name}:testDebugUnitTest`, ...Object.keys(tests).flatMap((suite) => ["--tests", suite]),
+    ])
+    gradle(project, sdk, tasks, 540_000 * suites.length)
+  }
+
+  export const emulator = process.env.ANDROID_SERIAL?.match(/^emulator-[0-9]+$/)?.[0]
+
+  export function runInstrumented(project: string, sdk: string, name: string, namespace: string, tests: readonly string[]): string {
+    if (!emulator) throw new Error("Select the test emulator with ANDROID_SERIAL")
+    const adb = (...args: string[]) => execFileSync(path.join(sdk, "platform-tools", "adb"), ["-s", emulator, ...args], { encoding: "utf8", timeout: 180_000 })
+    const pkg = namespace + ".test"
+    gradle(project, sdk, [`:${name}:assembleDebugAndroidTest`], 900_000)
+    const directory = path.join(project, "build/modules", name, "outputs/apk/androidTest/debug")
+    const apks = readdirSync(directory).filter((file) => file.endsWith(".apk"))
+    if (apks.length !== 1 || !apks[0]) throw new Error("Expected one instrumentation APK for " + name)
+    if (adb("shell", "pm", "list", "packages", pkg).split(/\r?\n/).includes("package:" + pkg))
+      throw new Error("Use a clean test emulator without " + pkg)
+    adb("install", "-t", path.join(directory, apks[0]))
+    try {
+      const classes = tests.map((test) => namespace + "." + test).join(",")
+      return adb("shell", "am", "instrument", "-w", "-r", "-e", "class", classes, pkg + "/androidx.test.runner.AndroidJUnitRunner").replaceAll("\r", "")
+    } finally {
+      adb("uninstall", pkg)
+    }
+  }
+
   export async function walkDeviceAccount(): Promise<unknown> {
     const classpath = await orgJsonAdapterClasspath(ACCOUNT_JOURNEY, ACCOUNT_SOURCES)
     return JSON.parse(execFileSync(java, ["-cp", classpath, ACCOUNT_JOURNEY], { encoding: "utf8", timeout: 120_000 }))
   }
 }
-import { walkDeviceAccount } from node
+import { emulator, runInstrumented, runNativeSuites, walkDeviceAccount } from node
 
 interface ConsumerHost {
   readonly generateAndroidConsumerHost: (options: Readonly<Record<string, unknown>>) => void
@@ -49,7 +95,7 @@ effect function generateFor(consumerRoot: string, dependencyRoot: string, profil
   } catch (message) => message)
 }
 
-it.effect('Build and register only the plugins my host selected: a parent pnpm workspace admits its packages only when it holds the consumer (spec/os/build/sourceIntegrity.md, "The host profile chooses native modules and names their source roots")', effect () => {
+it.effect('Build and register only the plugins my host selected: a parent pnpm workspace admits its packages only when it holds the consumer (spec/os/build/sourceIntegrity.md, "The host profile chooses native modules and names their source roots"; spec/os/agentService/config.md, "The host file names a qualified service class, and status and failure notification words of 1 to 200 characters on two differently named channels"; spec/os/agentService/config.md, "The character, policy and launch settings are admitted exactly as the agent admits them")', effect () => {
   provide NodeServices.layer {
     const files = try FileSystem.FileSystem
     const path = try Path.Path
@@ -108,8 +154,131 @@ it.effect('Build and register only the plugins my host selected: a parent pnpm w
     const normalized = try files.readFileString(path.join(member, "android/.eliza-consumer-profile.json"))
     assert.match(normalized, /"embeddedAgentProjects":\s*\[\s*"eliza-runtime-files",\s*"eliza-secure-store"\s*\]/)
     assert.isTrue(try files.exists(path.join(java, "ai/eliza/plugins/agent/embedded/EmbeddedAgentService.java")))
+    for (const [notification, key] of [
+      [{ channel: "\u00a0", title: "Agent", text: "Running" }, "channel"],
+      [{ channel: "Agent", title: "\u00a0", text: "Running" }, "title"],
+      [{ channel: "Agent", title: "Agent", text: "\u00a0" }, "text"],
+    ]) {
+      try writeTree(member, {
+        "agent/host.json": JSON.stringify({
+          schema: 1, service: "example.consumer.EmbeddedService", persistMemory: false,
+          notification,
+          cloud: { baseUrl: "https://cloud.example.invalid", smallModel: "small", largeModel: "large" },
+          routes: [{ method: "GET", path: "/api/health", stream: false }],
+        }),
+      })
+      assert.strictEqual(try generateFor(member, dependencyRoot, embedded, payload), `Invalid embedded agent data: Invalid embedded agent notification ${key}`)
+    }
+    try writeTree(member, {
+      "agent/host.json": JSON.stringify({
+        schema: 1, service: "example.consumer.EmbeddedService", persistMemory: false,
+        notification: { channel: "Agent", title: "Agent", text: "Running" },
+        cloud: { baseUrl: "https://cloud.example.invalid", smallModel: "small", largeModel: "large" },
+        routes: [{ method: "GET", path: "/api/health", stream: false }],
+      }),
+    })
+    assert.strictEqual(try generateFor(member, dependencyRoot, embedded, payload), "generated")
+    for (const character of [
+      { name: "\u00a0", system: "You are the fixture agent." },
+      { name: "Fixture", system: "\u00a0" },
+      { name: "\u00a0Fixture\u00a0", system: "You are the fixture agent." },
+    ]) {
+      try writeTree(member, { "agent/character.json": JSON.stringify(character) })
+      assert.strictEqual(try generateFor(member, dependencyRoot, embedded, payload), "Invalid embedded agent data: Invalid embedded agent character")
+    }
+    try writeTree(member, { "agent/character.json": JSON.stringify({ name: "Fixture", system: "You are the fixture agent." }) })
+    assert.strictEqual(try generateFor(member, dependencyRoot, embedded, payload), "generated")
   }
 })
+
+const nativeTools = androidTools()
+function nativeModules(name: string) {
+  const modules = [{ name, source: { root: "upstream", path: `packages/os/android/${name}` } }]
+  if (name === "agent-service") modules.push({ name: "eliza-runtime-files", source: { root: "upstream", path: "packages/os/android/runtime-files" } })
+  return modules
+}
+
+const nativeSuites: readonly { name: string; tests: Readonly<Record<string, readonly string[]>> }[] = [
+  {
+    name: "agent-service", tests: {
+      "ai.eliza.os.agent.inference.InferenceHostTest": [
+        "transcribeDoesNotWaitForConcurrentEmbeddingPassAndFailuresDropOnlyOwnContext",
+        "piiPassRunsBesideSpeechAndFailureDropsOnlyPiiContext",
+      ],
+    },
+  },
+  {
+    name: "browser-surface", tests: {
+      "ai.eliza.plugins.browsersurface.ElizaBridgeActivityTest": [
+        "stoppedPageWaitsForRestartToReplaceItsRenderer", "visiblePageReplacesItsRendererImmediately",
+      ],
+      "ai.eliza.plugins.browsersurface.BrowserDockGeometryTest": [
+        "reservesTheRequestedPanelAndMinimumBrowserWidth", "refusesClippedOrInvalidPanesBeforeLaunching", "missingOwnedBrowserNeverDispatchesOrFallsBack",
+      ],
+      "ai.eliza.plugins.browsersurface.BelowHostLayerTest": [
+        "onlyAShownUnpausedBelowHostPageTakesInput", "onlyThePresentedBelowHostTabRegainsInputAuthorityOnResume",
+        "thePageOwnsItsRectOutsideHostRects", "theHostOwnsEverythingOutsideThePageRect", "theHostOwnsTheUnionOfOverlappingRects",
+      ],
+      "ai.eliza.plugins.browsersurface.RoundedOcclusionRectTest": [
+        "centerAndEdgesYieldWhileRoundedCornersStayOnThePage", "outerClipRejectsOnlyPixelsOutsideItsComputedRoundedCorners",
+        "oversizedRadiiUseTheSameCssNormalizationForPaintAndHitTesting", "asymmetricCornerHitTestingUsesTheSelectedCornersOwnCenter",
+      ],
+    },
+  },
+  {
+    name: "phone", tests: {
+      "ai.eliza.plugins.phone.TelecomCallPresentationTest": [
+        "removedCallCannotRepublishAnAlreadyQueuedStateCallback", "destroyedOwnerCannotRepublishAnAlreadyQueuedCall", "currentCallStillPublishesItsNativeStateChange",
+        "aRingingCallOffersOnlyAnswerAndDecline", "aLiveCallOffersEachControlOnlyWhenItCanWork", "anEndedCallOffersNothing",
+        "revokedContactsPermissionFencesAnAlreadyRunningNameLookup", "screenRejectsContactReadAfterPermissionWithdrawal", "currentScreenReceivesContactNameWithoutAnExternalPhotoRequest",
+      ],
+    },
+  },
+  {
+    name: "reminders", tests: {
+      "ai.eliza.plugins.reminders.ReminderQuestionTest": [
+        "dailyReminderKeepsPostingAfterManyCompletedOccurrences", "retainedForegroundAlarmPostsOnceOnBackgroundAndCancellationRemovesIt",
+        "olderPendingTapIsNotReclaimed", "heldExactAlarmCapabilityArmsOnTimeAndOtherHostsStayInexact",
+      ],
+    },
+  },
+  {
+    name: "messages", tests: {
+      "ai.eliza.plugins.messages.MmsNotificationTest": [
+        "conversationRetainsItsMessagesAndReplyOnlyOpensCompose", "oldQueuedReadCannotConsumeANewerConversationNotice",
+        "delayedPublicationRetainsHistoryAndFencesTheOldReadBeforeAcknowledgement",
+      ],
+    },
+  },
+  {
+    name: "media", tests: {
+      "ai.eliza.plugins.media.PhotoRecoveryTest": [
+        "changedPermissionAndBackgroundRetireOutstandingReads", "terminalCopiesSurviveReopenWithoutAnotherProviderLookup",
+        "restoreOnlyAnInterruptedEditAndKeepUnrelatedBytes", "hiddenAlbumRowsReappearOnlyWithTheirOriginalIdentity",
+      ],
+    },
+  },
+]
+
+it.effect.skipIf(nativeTools.kind === "missing")(`Reject retired call updates and contact lookups and offer only live controls, reminders, message actions and photo receipts in a consumer host with page recovery, dock sizing, visible page input and independent inference contexts (spec/os/agentService/inference.md, "One pass runs at a time on its own context, nothing is freed under it, and a failed pass drops the context it used"; spec/os/browser/surface/dock.md, "Story: Open a website in the owned browser beside my app"; spec/os/browser/surface/lifecycle.md, "Story: Let the page take input only where and when I can see it"; spec/os/android/bridge.md, "Story: Keep my app's page alive and honest through its Activity's life"; spec/os/android/phone.md, "Story: Show my calls truthfully"; spec/os/android/phone.md, "Story: Control a call only with what it can do"; spec/os/android/contacts.md, "Story: See who is calling from my contacts"; spec/os/android/deepLinks.md, "Story: Receive an alert for the current reminder occurrence"; spec/os/android/reminderAlarms.md, "Story: Finish or put off a reminder without losing track of it"; spec/os/android/messages.md, "Story: Keep every message I receive"; spec/os/android/media/albums.md, "Story: Keep album members I can no longer see"; spec/os/android/media/catalog.md, "Story: Stop reads when my photo access changes"; spec/os/android/media/editCopy.md, "Story: Recover the same copy after an interruption"; spec/os/android/media/photoReplace.md, "Story: Get my photo back after an interrupted write")`, effect () => {
+  provide NodeServices.layer {
+    const files = try FileSystem.FileSystem
+    const path = try Path.Path
+    const consumer = try scratch("native")
+    const modules = nativeSuites.flatMap(({ name }) => nativeModules(name))
+    const dependencies = try Effect.try(() => capacitorDependencies())
+    assert.strictEqual(try generateFor(consumer, dependencies, { ...PROFILE, modules: [CAPACITOR, ...modules] }), "generated")
+    const project = path.join(consumer, "android")
+    if (nativeTools.kind === "present") try Effect.try(() => runNativeSuites(project, nativeTools.sdk, nativeSuites))
+    for (const { name, tests } of nativeSuites) {
+      for (const [suite, methods] of Object.entries(tests)) {
+        const xml = try files.readFileString(path.join(project, `build/modules/${name}/test-results/testDebugUnitTest/TEST-${suite}.xml`))
+        assert.match(xml, /<testsuite [^>]*skipped="0" failures="0" errors="0"/)
+        for (const method of methods) assert.include(xml, '<testcase name="' + method + '"')
+      }
+    }
+  }
+}, 600_000 * nativeSuites.length)
 
 it.effect('Keep building my product against the paths and names I import (spec/os/index.md, "Story: Keep building my product against the paths and names I import"; spec/os/index.md, "Every promised path and name is still published")', effect () => {
   provide NodeServices.layer {
@@ -129,6 +298,29 @@ it.effect('Keep building my product against the paths and names I import (spec/o
     assert.deepStrictEqual(
       { paths: withdrawnFromConsumers(paths, consumerPaths), names: withdrawnFromConsumers(names, consumerPathNames), build: withdrawnFromConsumers(Object.keys(buildEntry), consumerBuildNames), image: withdrawnFromConsumers(Object.keys(imageEntry), consumerImageNames) },
       { paths: [], names: [], build: [], image: [] },
+    )
+    assert.deepStrictEqual(
+      androidArm64SimdCmakeFlags("arm64-v8a", {}),
+      [`-DGGML_CPU_ARM_ARCH=${ANDROID_ARM64_CPU_ARCH}`, "-DGGML_USE_DOTPROD=ON", "-DGGML_CPU_KLEIDIAI=ON"],
+    )
+    assert.deepStrictEqual(
+      androidArm64SimdCmakeFlags("arm64-v8a", { ELIZA_ANDROID_ARM64_KLEIDIAI: "0", ELIZA_ANDROID_KLEIDIAI_DIR: "/cache/kleidiai-src" }),
+      [`-DGGML_CPU_ARM_ARCH=${ANDROID_ARM64_CPU_ARCH}`, "-DGGML_USE_DOTPROD=ON", "-DGGML_CPU_KLEIDIAI=OFF"],
+    )
+    assert.deepStrictEqual(
+      androidArm64SimdCmakeFlags("arm64-v8a", { ELIZA_ANDROID_KLEIDIAI_DIR: "/cache/kleidiai-src" }),
+      [`-DGGML_CPU_ARM_ARCH=${ANDROID_ARM64_CPU_ARCH}`, "-DGGML_USE_DOTPROD=ON", "-DGGML_CPU_KLEIDIAI=ON", "-DFETCHCONTENT_SOURCE_DIR_KLEIDIAI=/cache/kleidiai-src"],
+    )
+    assert.deepStrictEqual(
+      androidArm64SimdCmakeFlags("arm64-v8a", { ELIZA_ANDROID_ARM64_I8MM: "1" }),
+      [`-DGGML_CPU_ARM_ARCH=${ANDROID_ARM64_CPU_ARCH_I8MM}`, "-DGGML_USE_DOTPROD=ON", "-DGGML_CPU_KLEIDIAI=ON"],
+    )
+    assert.deepStrictEqual(androidArm64SimdCmakeFlags("x86_64", {}), [])
+    const completeKleidiSymbols = ANDROID_ARM64_KLEIDIAI_SYMBOLS.map((symbol, index) => `00000000006c18${index}0 t ${symbol}`).join("\n")
+    assert.deepStrictEqual(missingKleidiAiSymbols(completeKleidiSymbols), [])
+    assert.deepStrictEqual(
+      missingKleidiAiSymbols("00000000006c1800 t ggml_backend_cpu_kleidiai_buffer_type"),
+      ["kai_run_matmul_clamp_f32_qsi8d32p4x8_qsi4c32p4x8_16x4_neon_i8mm", "kai_run_matmul_clamp_f32_qsi8d32p1x8_qsi4c32p4x8_1x4x32_neon_dotprod"],
     )
   }
 })
@@ -166,5 +358,64 @@ it.effect('The packaged device account keeps mail on a lease the agent never hol
     cookieOrOrigin: false,
     newEnrollmentSurvivedLateRefreshRefusal: true,
     newEnrollmentSurvivedLateRenewalRefusal: true,
+    acknowledgmentOutcomeMatchesStorage: true,
   }))
 }, 300_000)
+
+effect function instrument(name: string, namespace: string, tests: readonly string[]) {
+  provide NodeServices.layer {
+    const path = try Path.Path
+    const consumer = try scratch("emulator")
+    const dependencies = try Effect.try(() => capacitorDependencies())
+    const modules = [CAPACITOR, ...nativeModules(name)]
+    assert.strictEqual(try generateFor(consumer, dependencies, { ...PROFILE, modules }), "generated")
+    if (nativeTools.kind === "present") {
+      const project = path.join(consumer, "android")
+      const report = try Effect.try(() => runInstrumented(project, nativeTools.sdk, name, namespace, tests))
+      for (const journey of tests) {
+        const [suite, method] = journey.split("#")
+        assert.isTrue(report.split("INSTRUMENTATION_STATUS_CODE: ").some((block, index, blocks) =>
+          block.includes("INSTRUMENTATION_STATUS: class=" + namespace + "." + suite + "\n") &&
+          block.includes("INSTRUMENTATION_STATUS: test=" + method + "\n") && blocks[index + 1]?.startsWith("0\n")
+        ), report)
+      }
+      assert.include(report, "INSTRUMENTATION_CODE: -1")
+    }
+  }
+}
+
+it.effect.skipIf(!emulator || nativeTools.kind === "missing")('Read the location switch while a battery report waits (spec/os/android/system.md, "A fact is reported only as Android answered it, and unknown is never off")', effect () => {
+  try instrument("system", "ai.eliza.plugins.system", [
+    "SystemDeviceReaderInstrumentedTest#readConnectivityAndLocationWhileThePowerReportWaits",
+    "SystemFlashlightInstrumentedTest#readRolesAndSwitchesThroughCapacitorWhileAndroidVolumeIsPending",
+  ])
+}, 1_200_000)
+
+it.effect.skipIf(!emulator || nativeTools.kind === "missing")('Leave a view during a location read and stop receiving updates (spec/nativeLocation/index.md, "Story: Use a fresh device location and stop updates when I close the view"; spec/os/android/system.md, "A location fix needs a grant at the time of the read, and a cached fix is never older than asked")', effect () => {
+  try instrument("location", "ai.eliza.plugins.location", [
+    "LocationFixReaderInstrumentedTest#navigationAndTimeoutContinueDuringProviderLookup",
+    "LocationFixReaderInstrumentedTest#currentFixAndCacheReadBackExactFrameworkCoordinates",
+    "LocationFixReaderInstrumentedTest#timeoutSettlesOnceAndRemovesTheListener",
+    "LocationFixReaderInstrumentedTest#watchDeliversUpdatesAndCancellationStopsDelivery",
+    "LocationFixReaderInstrumentedTest#invalidDurationsRejectBeforeRegistering",
+    "LocationFixReaderInstrumentedTest#capacitorRegistersAWatchAndClearsItWhileAnotherFixIsPending",
+  ])
+}, 1_200_000)
+
+it.effect.skipIf(!emulator || nativeTools.kind === "missing")('Retire idle and partial requests when the inference host stops, then reconnect to the new host (spec/os/agentService/inference.md, "Story: Embed, speak and transcribe on my phone through my app alone")', effect () => {
+  try instrument("agent-service", "ai.eliza.os.agent", ["InferenceSocketTest#stopRetiresIdleAndPartialRequestsBeforeRebinding"])
+}, 1_200_000)
+
+it.effect.skipIf(!emulator || nativeTools.kind === "missing")('Isolate the reviewed PDF, reject retired URIs and navigate real rendered pages (spec/os/android/media/isolatedPdf.md, "The viewer starts only for the exact handoff URI"; spec/os/android/media/isolatedPdf.md, "Only the reply to the current page ticket can replace the displayed pixels")', effect () => {
+  try instrument("media", "ai.eliza.plugins.media", [
+    "ReviewedPdfTest#refusesForeignAndRetiredCopies",
+    "ReviewedPdfTest#displaysOnePageAcrossNavigationAndRestart",
+  ])
+}, 1_200_000)
+
+it.effect.skipIf(!emulator || nativeTools.kind === "missing")('Reopen sealed bookmarks and protect a temporary sign-in in the native browser (spec/os/browser/tabHost/storage.md, "Story: Keep my bookmarks whole"; spec/os/index.md, "Protected sign-in opens in a new temporary browser profile")', effect () => {
+  try instrument("browser-surface", "ai.eliza.plugins.browsersurface", [
+    "BrowserSurfaceIsolationInstrumentedTest#sealedBookmarkTitlesSurviveReopenAndRemainCompatibleWithAnEarlierWriter",
+    "SurfaceBridgeInstrumentedTest#manualSignInKeepsTheBrowserToolsOutsideTheTemporaryProfile",
+  ])
+}, 1_200_000)

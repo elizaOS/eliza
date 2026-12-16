@@ -16,49 +16,53 @@ describe("WP6 Speech provider (spec/cloud/services/speechRelay.md)", () => {
     try sync(() => fake.install(fakes))
     const profile = try parseProfile(try Effect.try(() => testProfile(fakes.url)))
     const layer = Layer.mergeAll(deploymentLayer(profile, "staging"), FetchHttpClient.layer).pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({ ...secrets }))))
-    const result = try Effect.provide(scoped(effect {
-      const settings = (try Deployment).settings.speech
-      if (settings === undefined) return undefined
-      const synthesis = { text: "Hello there", voiceId: "voice-1", modelId: "model-1", format: "mp3" as const, speed: 1, applyTextNormalization: "auto" as const }
-      const expired = Effect.fail(accessRefusal("AuthenticationRequired", "CredentialUnknown"))
-      const deniedRaw = try failureTag(synthesize(settings, synthesis, false, expired))
-      const deniedTimed = try failureTag(synthesize(settings, synthesis, true, expired))
-      const deniedUpload = try prepareTranscription(settings, { audio: new Uint8Array([5]), mimeType: "audio/wav" })
-      const deniedStt = try failureTag(deniedUpload(expired))
-      const beforeProviderStart = { refusals: [deniedRaw, deniedTimed, deniedStt], requests: fake.synthesized.length + fake.transcribed.length }
-      const audio = Array.from(try Stream.runCollect(try synthesize(settings, synthesis, false)), (chunk) => [...chunk]).flat()
-      const timed = Array.from(try Stream.runCollect(timedFrames(try synthesize(settings, { ...synthesis, previousText: "Before" }, true))))
-      const heard = try Effect.flatMap(prepareTranscription(settings, { audio: new Uint8Array([1, 2, 3, 4]), mimeType: "audio/wav", languageCode: "en-US" }), (start) => start(Effect.void))
-      try sync(() => fake.script({ kind: "refuse", status: 429, retryAfterSeconds: 3 }, { kind: "refuse", status: 503 }, { kind: "garbled" }))
-      const refused = try failureTag(synthesize(settings, synthesis, false))
-      const outage = try failureTag(synthesize(settings, synthesis, false))
-      const garbled = try failureTag(Effect.flatMap(prepareTranscription(settings, { audio: new Uint8Array([1, 2]), mimeType: "audio/wav" }), (start) => start(Effect.void)))
-      const stt = try openStt()
-      try stt.send(new Uint8Array(640))
-      const edges = Array.from(try Stream.runCollect(Stream.take(stt.edges, 4)))
-      const drained = try stt.drain()
-      const sttAfterClose = try failureTag(stt.send(new Uint8Array(640)))
-      const tts = try openTts()
-      try tts.speak("u1", "Hi", true)
-      try tts.finish("u1")
-      const spoken = Array.from(try Stream.runCollect(Stream.take(tts.edges, 3)))
-      const ttsClosed = try sync(() => fake.closeIdle("tts", 0))
-      const ttsCode = try tts.closeCode()
-      const ttsAfterClose = try failureTag(tts.speak("u2", "Do not send", true))
-      try sync(() => fake.scriptRealtime({ kind: "refuse", status: 401 }))
-      const badOpen = try failureTag(openStt())
-      return {
-        beforeProviderStart,
-        audio,
-        timed: timed.map((frame) => frame.alignment?.characters.join("")),
-        heard,
-        refusals: [refused, outage, garbled, badOpen],
-        edges: edges.map((edge) => [edge.kind, edge.transcript]),
-        drained,
-        closedWrites: [sttAfterClose, ttsClosed, ttsCode, ttsAfterClose],
-        spoken: spoken.map((edge) => edge.kind === "audio" ? `audio:${edge.pcm.byteLength}` : edge.kind)
+    const result = try (effect {
+      provide layer {
+        return try scoped(effect {
+          const settings = (try Deployment).settings.speech
+          if (settings === undefined) return undefined
+          const synthesis = { text: "Hello there", voiceId: "voice-1", modelId: "model-1", format: "mp3" as const, speed: 1, applyTextNormalization: "auto" as const }
+          const expired = Effect.fail(accessRefusal("AuthenticationRequired", "CredentialUnknown"))
+          const deniedRaw = try failureTag(synthesize(settings, synthesis, false, expired))
+          const deniedTimed = try failureTag(synthesize(settings, synthesis, true, expired))
+          const deniedUpload = try prepareTranscription(settings, { audio: new Uint8Array([5]), mimeType: "audio/wav" })
+          const deniedStt = try failureTag(deniedUpload(expired))
+          const beforeProviderStart = { refusals: [deniedRaw, deniedTimed, deniedStt], requests: fake.synthesized.length + fake.transcribed.length }
+          const audio = Array.from(try Stream.runCollect(try synthesize(settings, synthesis, false)), (chunk) => [...chunk]).flat()
+          const timed = Array.from(try Stream.runCollect(timedFrames(try synthesize(settings, { ...synthesis, previousText: "Before" }, true))))
+          const heard = try Effect.flatMap(prepareTranscription(settings, { audio: new Uint8Array([1, 2, 3, 4]), mimeType: "audio/wav", languageCode: "en-US" }), (start) => start(Effect.void))
+          try sync(() => fake.script({ kind: "refuse", status: 429, retryAfterSeconds: 3 }, { kind: "refuse", status: 503 }, { kind: "garbled" }))
+          const refused = try failureTag(synthesize(settings, synthesis, false))
+          const outage = try failureTag(synthesize(settings, synthesis, false))
+          const garbled = try failureTag(Effect.flatMap(prepareTranscription(settings, { audio: new Uint8Array([1, 2]), mimeType: "audio/wav" }), (start) => start(Effect.void)))
+          const stt = try openStt()
+          try stt.send(new Uint8Array(640))
+          const edges = Array.from(try Stream.runCollect(Stream.take(stt.edges, 4)))
+          const drained = try stt.drain()
+          const sttAfterClose = try failureTag(stt.send(new Uint8Array(640)))
+          const tts = try openTts()
+          try tts.speak("u1", "Hi", true)
+          try tts.finish("u1")
+          const spoken = Array.from(try Stream.runCollect(Stream.take(tts.edges, 3)))
+          const ttsClosed = try sync(() => fake.closeIdle("tts", 0))
+          const ttsCode = try tts.closeCode()
+          const ttsAfterClose = try failureTag(tts.speak("u2", "Do not send", true))
+          try sync(() => fake.scriptRealtime({ kind: "refuse", status: 401 }))
+          const badOpen = try failureTag(openStt())
+          return {
+            beforeProviderStart,
+            audio,
+            timed: timed.map((frame) => frame.alignment?.characters.join("")),
+            heard,
+            refusals: [refused, outage, garbled, badOpen],
+            edges: edges.map((edge) => [edge.kind, edge.transcript]),
+            drained,
+            closedWrites: [sttAfterClose, ttsClosed, ttsCode, ttsAfterClose],
+            spoken: spoken.map((edge) => edge.kind === "audio" ? `audio:${edge.pcm.byteLength}` : edge.kind)
+          }
+        })
       }
-    }), layer)
+    })
     try Effect.try(() => assert.deepStrictEqual(
       {
         result,

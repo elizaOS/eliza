@@ -1,5 +1,6 @@
 // spec/core/services.md, "Story: Acquire a declared service"
 import { type Foreign, foreign, promised } from "../edge.vibe"
+import { serviceContractKey, serviceOf } from "../kinds/service.vibe"
 import { getPairingIdLabel, type PairingChannel } from "../types/pairing.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 import { ServiceType } from "../types/service.vibe"
@@ -27,10 +28,15 @@ export interface PairingCheckParams {
   suppressReply?: boolean
 }
 
+const pairingServiceKey = serviceContractKey(
+  ServiceType.PAIRING,
+  (found): found is PairingService => typeof found === "object" && found !== null,
+)
+
 export function getPairingService(
   runtime: IAgentRuntime,
 ): PairingService | null {
-  return runtime.getService<PairingService>(ServiceType.PAIRING)
+  return serviceOf(runtime, pairingServiceKey)
 }
 
 effect function checkPairingAllowed(

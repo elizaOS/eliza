@@ -1,0 +1,423 @@
+// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"; spec/discord/coordination.md, "Disconnecting an account disables only the fingerprinted token"; spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
+import {
+  createUniqueUuid,
+  SENSITIVE_REQUEST_DISPATCH_REGISTRY_SERVICE,
+  Service,
+  truncateWellFormed,
+  type ConnectorAccount,
+  type ConnectorAccountProvider,
+  type ConnectorOAuthCallbackResult,
+  type ConnectorOAuthStartResult,
+  type DeliveryResult,
+  type DispatchSensitiveRequest,
+  type IAgentRuntime,
+  type Media,
+  type Memory,
+  type SensitiveRequestDeliveryAdapter,
+  type SensitiveRequestDispatchRegistry,
+} from "@elizaos/core"
+import { contentTypeForMime } from "@elizaos/core-node"
+import { discordLocalClientSecret, Schemas } from "../gen/discord.effect.vibe"
+import { generateInviteUrl, PERMISSIONS_BASIC } from "./access.vibe"
+import {
+  isDiscordAccountDisabledByPolicy,
+  listDiscordAccountIds,
+  normalizeAccountId,
+  persistDiscordAccountDisabled,
+  readDiscordAccountPolicy,
+  resolveDiscordAccount,
+} from "./accounts.vibe"
+import { readEnvValue } from "./native.vibe"
+import { lookupDiscordService } from "./service.vibe"
+import {
+  asRecord,
+  DISCORD_LOCAL_SERVICE_NAME,
+  DISCORD_PROVIDER_ID,
+  DISCORD_USER_ACCOUNT_SCRAPER_SERVICE_TYPE,
+  isValidSnowflake,
+  lookupRuntimeServices,
+  type DiscordHttpRoute,
+  type DiscordRouteRequest,
+  type DiscordRouteResponse,
+} from "./types.vibe"
+
+function isSensitiveRequestDispatchRegistry(value: unknown): value is SensitiveRequestDispatchRegistry {
+  const rec = asRecord(value)
+  return rec !== undefined && typeof rec.register === "function"
+}
+
+export function createDiscordConnectorAccountProvider(
+  runtime: IAgentRuntime,
+): ConnectorAccountProvider {
+  const getService = () => lookupDiscordService(runtime)
+
+  return {
+    provider: DISCORD_PROVIDER_ID,
+    statusAuthority: "provider",
+    label: "Discord",
+    async listAccounts(): Promise<ConnectorAccount[]> {
+      const policy = await readDiscordAccountPolicy(runtime).catch(() => ({}))
+      const service = getService()
+      const ids = listDiscordAccountIds(runtime)
+      const now = Date.now()
+      const out: ConnectorAccount[] = []
+      for (const id of ids) {
+        const account = resolveDiscordAccount(runtime, id)
+        if (isDiscordAccountDisabledByPolicy(policy, account)) continue
+        const client = service?.getClient(account.accountId)
+        const dmPolicy = account.config.dm?.policy
+        const connected = Boolean(account.enabled && client?.isReady())
+        out.push({
+          id: account.accountId,
+          provider: DISCORD_PROVIDER_ID,
+          label: account.name ?? account.accountId,
+          role: dmPolicy === "pairing" ? "OWNER" : "AGENT",
+          purpose: ["messaging"],
+          accessGate: dmPolicy === "disabled" ? "disabled" : dmPolicy === "pairing" ? "pairing" : "open",
+          status: connected ? "connected" : "disabled",
+          createdAt: now,
+          updatedAt: now,
+        })
+      }
+      return out
+    },
+    async deleteAccount(accountId: string): Promise<void> {
+      const normalized = normalizeAccountId(accountId)
+      const account = resolveDiscordAccount(runtime, normalized)
+      await persistDiscordAccountDisabled(runtime, account)
+      const service = getService()
+      if (service) {
+        await service.disconnectAccount(normalized, false)
+      }
+    },
+    async startOAuth(): Promise<ConnectorOAuthStartResult> {
+      const appId = String(runtime.getSetting("DISCORD_APPLICATION_ID") ?? "").trim()
+      if (!appId) throw new Error("DISCORD_APPLICATION_ID is not set.")
+      return {
+        authUrl: generateInviteUrl(appId, PERMISSIONS_BASIC),
+        metadata: {
+          note: "Install the Discord bot to your server, then run /eliza-pair in Discord to link ownership.",
+        },
+      }
+    },
+    async completeOAuth(): Promise<ConnectorOAuthCallbackResult> {
+      return {
+        flow: {
+          status: "pending",
+          error: "Discord pairing completes inside Discord via the /eliza-pair slash command.",
+        },
+      }
+    },
+  }
+}
+
+export function createDiscordDmSensitiveRequestAdapter(
+  runtime: IAgentRuntime,
+): SensitiveRequestDeliveryAdapter {
+  return {
+    target: "dm",
+    supportsChannel(channelId): boolean {
+      return channelId === undefined || isValidSnowflake(channelId)
+    },
+    async deliver(args: {
+      readonly request: DispatchSensitiveRequest
+      readonly channelId?: string
+      readonly runtime: unknown
+    }): Promise<DeliveryResult> {
+      const service = lookupDiscordService(runtime)
+      if (!service) {
+        return { delivered: false, target: "dm", error: "DiscordService is unavailable." }
+      }
+      const targetChannel = args.channelId ?? service.dmRegistry.list()[0]?.channelId
+      if (!targetChannel || !isValidSnowflake(targetChannel)) {
+        return { delivered: false, target: "dm", error: "No verified Discord DM channel is available." }
+      }
+      const text = `Sensitive request (${args.request.kind}) requires your private confirmation (id: ${args.request.id}).`
+      const sent = await service.sendConnectorMessage({ channelId: targetChannel, text })
+      return sent.ok
+        ? { delivered: true, target: "dm", channelId: targetChannel }
+        : { delivered: false, target: "dm", channelId: targetChannel, error: sent.error ?? "Delivery failed." }
+    },
+  }
+}
+
+export function registerDiscordDmSensitiveRequestAdapter(runtime: IAgentRuntime): boolean {
+  const candidate: unknown = lookupRuntimeServices(runtime, SENSITIVE_REQUEST_DISPATCH_REGISTRY_SERVICE)[0]
+  if (!isSensitiveRequestDispatchRegistry(candidate)) return false
+  candidate.register(createDiscordDmSensitiveRequestAdapter(runtime))
+  return true
+}
+
+export interface DiscordTriageRef {
+  readonly id: string
+  readonly source: "discord"
+  readonly channelId: string
+  readonly senderName: string
+  readonly preview: string
+  readonly timestamp: number
+}
+
+export function mapDiscordMemoryToRef(memory: Memory): DiscordTriageRef {
+  const text = (memory.content?.text ?? "").trim()
+  const meta = asRecord(memory.content?.metadata)
+  const channelId = typeof meta?.channelId === "string" ? meta.channelId : String(memory.roomId)
+  const senderName = typeof meta?.senderName === "string" ? meta.senderName : "Discord user"
+  return {
+    id: String(memory.id ?? createUniqueUuid({ agentId: memory.agentId } as IAgentRuntime, text)),
+    source: "discord",
+    channelId,
+    senderName,
+    preview: truncateWellFormed(text, 240),
+    timestamp: memory.createdAt ?? Date.now(),
+  }
+}
+
+export class DiscordTriageAdapter {
+  readonly source = "discord" as const
+
+  mapMemory(memory: Memory): DiscordTriageRef {
+    return mapDiscordMemoryToRef(memory)
+  }
+
+  buildSummaryLine(ref: DiscordTriageRef): string {
+    return `[discord:#${ref.channelId}] ${ref.senderName}: ${ref.preview}`
+  }
+}
+
+export const DISCORD_FACT_CACHE_TTL_MS = 60_000
+
+export interface DiscordTargetEnumeration {
+  readonly guilds: readonly { readonly id: string; readonly name: string }[]
+  readonly channels: readonly { readonly id: string; readonly name: string; readonly guildId?: string }[]
+  readonly fetchedAt: number
+}
+
+export function formatDiscordEnumerationAsFacts(enumeration: DiscordTargetEnumeration): string[] {
+  const facts: string[] = []
+  for (const guild of enumeration.guilds.slice(0, 25)) {
+    const chans = enumeration.channels
+      .filter((c) => c.guildId === guild.id)
+      .slice(0, 20)
+      .map((c) => `#${c.name}(${c.id})`)
+      .join(", ")
+    facts.push(`Discord server ${guild.name} (${guild.id}): ${chans || "no cached channels"}`)
+  }
+  return facts
+}
+
+export function createDiscordTargetSource(runtime: IAgentRuntime): {
+  enumerate(forceRefresh?: boolean): Promise<DiscordTargetEnumeration>
+  facts(forceRefresh?: boolean): Promise<string[]>
+} {
+  let cached: DiscordTargetEnumeration | null = null
+  return {
+    async enumerate(forceRefresh = false): Promise<DiscordTargetEnumeration> {
+      const now = Date.now()
+      if (!forceRefresh && cached && now - cached.fetchedAt < DISCORD_FACT_CACHE_TTL_MS) {
+        return cached
+      }
+      const service = lookupDiscordService(runtime)
+      if (!service) {
+        return { guilds: [], channels: [], fetchedAt: now }
+      }
+      const guilds = await service.listConnectorServers()
+      const channels = await service.listConnectorRooms()
+      cached = {
+        guilds: guilds.map((g) => ({ id: g.id, name: g.name })),
+        channels: channels.map((c) => ({ id: c.id, name: c.name, ...(c.guildId ? { guildId: c.guildId } : {}) })),
+        fetchedAt: now,
+      }
+      return cached
+    },
+    async facts(forceRefresh = false): Promise<string[]> {
+      return formatDiscordEnumerationAsFacts(await this.enumerate(forceRefresh))
+    },
+  }
+}
+
+export function historyAttachmentMedia(attachments: readonly { readonly id: string; readonly url: string; readonly name?: string | null; readonly contentType?: string | null }[]): Media[] {
+  return attachments.map((att) => ({
+    id: att.id,
+    url: att.url,
+    title: att.name ?? "attachment",
+    source: "discord",
+    ...(att.contentType ? { contentType: contentTypeForMime(att.contentType), mimeType: att.contentType } : {}),
+  }))
+}
+
+export interface DiscordLocalStatus {
+  readonly state: "unconfigured" | "disconnected" | "authorizing" | "connected"
+  readonly configured: boolean
+  readonly subscribedChannelIds: readonly string[]
+  readonly error?: string
+}
+
+export class DiscordLocalService extends Service {
+  static override serviceType = DISCORD_LOCAL_SERVICE_NAME
+  override capabilityDescription = "Local desktop Discord IPC and OAuth channel subscription service"
+
+  private state: DiscordLocalStatus["state"] = "unconfigured"
+  private subscribedChannels: string[] = []
+  private guilds: Array<{ readonly id: string; readonly name: string }> = []
+  private channelsByGuild = new Map<string, Array<{ readonly id: string; readonly name: string; readonly type: string }>>()
+
+  static override async start(runtime: IAgentRuntime): Promise<DiscordLocalService> {
+    const svc = new DiscordLocalService(runtime)
+    const clientId = runtime.getSetting("DISCORD_LOCAL_CLIENT_ID") ?? readEnvValue("DISCORD_LOCAL_CLIENT_ID")
+    const clientSecret = typeof runtime.getSecret === "function"
+      ? runtime.getSecret(discordLocalClientSecret.instance, Schemas.SecretDiscordLocalClientSecret)
+      : undefined
+    svc.state = clientId && clientSecret !== undefined ? "disconnected" : "unconfigured"
+    return svc
+  }
+
+  getStatus(): DiscordLocalStatus {
+    return {
+      state: this.state,
+      configured: this.state !== "unconfigured",
+      subscribedChannelIds: [...this.subscribedChannels],
+    }
+  }
+
+  seedInventory(
+    guilds: readonly { readonly id: string; readonly name: string }[],
+    channelsByGuild: Readonly<Record<string, readonly { readonly id: string; readonly name: string; readonly type: string }[]>>,
+  ): void {
+    this.guilds = [...guilds]
+    this.channelsByGuild.clear()
+    for (const [gid, list] of Object.entries(channelsByGuild)) {
+      this.channelsByGuild.set(gid, [...list])
+    }
+  }
+
+  async authorize(): Promise<DiscordLocalStatus> {
+    if (this.state === "unconfigured") {
+      return {
+        state: "unconfigured",
+        configured: false,
+        subscribedChannelIds: [],
+        error: "DISCORD_LOCAL_CLIENT_ID and DISCORD_LOCAL_CLIENT_SECRET are not configured.",
+      }
+    }
+    this.state = "connected"
+    return this.getStatus()
+  }
+
+  async disconnectSession(): Promise<void> {
+    this.subscribedChannels = []
+    if (this.state !== "unconfigured") this.state = "disconnected"
+  }
+
+  async listGuilds(): Promise<Array<{ readonly id: string; readonly name: string }>> {
+    return [...this.guilds]
+  }
+
+  async listChannels(guildId: string): Promise<Array<{ readonly id: string; readonly name: string; readonly type: string }>> {
+    if (!isValidSnowflake(guildId)) return []
+    return [...(this.channelsByGuild.get(guildId) ?? [])]
+  }
+
+  async subscribeChannelMessages(channelIds: readonly string[]): Promise<string[]> {
+    const valid = Array.from(new Set(channelIds.filter(isValidSnowflake)))
+    this.subscribedChannels = valid
+    return [...valid]
+  }
+
+  override async stop(): Promise<void> {
+    await this.disconnectSession()
+  }
+}
+
+export interface DiscordDesktopCdpStatus {
+  readonly enabled: boolean
+  readonly reachable: boolean
+  readonly reason?: string
+}
+
+export class DiscordUserAccountScraperImpl extends Service {
+  static override serviceType = DISCORD_USER_ACCOUNT_SCRAPER_SERVICE_TYPE
+  override capabilityDescription = "Fail-closed Discord desktop CDP status inspector"
+
+  static override async start(runtime: IAgentRuntime): Promise<DiscordUserAccountScraperImpl> {
+    return new DiscordUserAccountScraperImpl(runtime)
+  }
+
+  getDesktopCdpStatus(): DiscordDesktopCdpStatus {
+    const optedIn = this.runtime?.getSetting("DISCORD_DESKTOP_CDP_ENABLED") === "true"
+      || readEnvValue("DISCORD_DESKTOP_CDP_ENABLED") === "true"
+    if (!optedIn) {
+      return { enabled: false, reachable: false, reason: "Desktop CDP scraping is disabled by default (fail-closed)." }
+    }
+    return { enabled: true, reachable: false, reason: "No verified local Discord CDP endpoint attached." }
+  }
+
+  override async stop(): Promise<void> {
+    return undefined
+  }
+}
+
+function resolveLocalService(runtime: IAgentRuntime): DiscordLocalService | null {
+  const svc: unknown = lookupRuntimeServices(runtime, DISCORD_LOCAL_SERVICE_NAME)[0]
+  return svc instanceof DiscordLocalService ? svc : null
+}
+
+function sendJson(res: DiscordRouteResponse, status: number, body: unknown): void {
+  res.status(status).json(body)
+}
+
+function localRoute(
+  type: DiscordHttpRoute["type"],
+  path: string,
+  handle: (req: DiscordRouteRequest, res: DiscordRouteResponse, local: DiscordLocalService) => Promise<void> | void,
+): DiscordHttpRoute {
+  return {
+    type,
+    path,
+    rawPath: true,
+    handler: async (req: DiscordRouteRequest, res: DiscordRouteResponse, runtime: IAgentRuntime) => {
+      const local = resolveLocalService(runtime)
+      if (!local) {
+        sendJson(res, 503, { error: "DiscordLocalService is unavailable." })
+        return
+      }
+      await handle(req, res, local)
+    },
+  }
+}
+
+export const discordSetupRoutes: readonly DiscordHttpRoute[] = [
+  localRoute("GET", "/api/setup/discord/status", (_req, res, local) => {
+    sendJson(res, 200, local.getStatus())
+  }),
+  localRoute("POST", "/api/setup/discord/start", async (_req, res, local) => {
+    const status = await local.authorize()
+    sendJson(res, status.configured ? 200 : 400, status)
+  }),
+  localRoute("POST", "/api/setup/discord/cancel", async (_req, res, local) => {
+    await local.disconnectSession()
+    sendJson(res, 200, local.getStatus())
+  }),
+]
+
+export const discordDataRoutes: readonly DiscordHttpRoute[] = [
+  localRoute("GET", "/api/discord/guilds", async (_req, res, local) => {
+    sendJson(res, 200, { guilds: await local.listGuilds() })
+  }),
+  localRoute("GET", "/api/discord/channels", async (req, res, local) => {
+    const guildId = req.query?.guildId ?? ""
+    if (!isValidSnowflake(guildId)) {
+      sendJson(res, 400, { error: "guildId must be a valid Discord snowflake." })
+      return
+    }
+    sendJson(res, 200, { guildId, channels: await local.listChannels(guildId) })
+  }),
+  localRoute("POST", "/api/discord/subscriptions", async (req, res, local) => {
+    const body = asRecord(req.body)
+    const rawIds = Array.isArray(body?.channelIds) ? body.channelIds : []
+    if (rawIds.some((id) => !isValidSnowflake(id))) {
+      sendJson(res, 400, { error: "All channelIds must be valid Discord snowflakes." })
+      return
+    }
+    sendJson(res, 200, { channelIds: await local.subscribeChannelMessages(rawIds as string[]) })
+  }),
+]

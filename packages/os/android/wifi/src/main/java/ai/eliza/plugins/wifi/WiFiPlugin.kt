@@ -32,6 +32,7 @@ import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
 import com.getcapacitor.annotation.Permission
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Wi-Fi bridge for ElizaOS.
@@ -73,6 +74,21 @@ open class WiFiPlugin : Plugin() {
     private var lastScanCompletedAtMs: Long = 0L
 
     private val main by lazy { Handler(Looper.getMainLooper()) }
+
+    /**
+     * The spec allows one approved join at a time: the supplicant auth-error
+     * broadcast and an unnamed validated network cannot be attributed to a
+     * particular request, so two concurrent joins could settle each other.
+     */
+    private val approvedJoinInFlight = AtomicBoolean(false)
+
+    /** Claims the single approved-join slot; false when a join is already pending. */
+    internal fun beginApprovedJoin(): Boolean = approvedJoinInFlight.compareAndSet(false, true)
+
+    /** Releases the approved-join slot when its request reaches a terminal answer. */
+    internal fun endApprovedJoin() {
+        approvedJoinInFlight.set(false)
+    }
 
     /**
      * Whether this build exposes the Wi-Fi bridge. A host overrides it to
@@ -419,6 +435,10 @@ open class WiFiPlugin : Plugin() {
             call.reject("Connectivity service is unavailable on this device")
             return
         }
+        if (!beginApprovedJoin()) {
+            call.reject("Another Wi-Fi join is already waiting for approval", "BUSY")
+            return
+        }
         // Only whether a password was given stays with the saved call, for the wrong-password report.
         call.data.put("secured", !password.isNullOrEmpty())
         val intent = Intent(Settings.ACTION_WIFI_ADD_NETWORKS)
@@ -427,7 +447,13 @@ open class WiFiPlugin : Plugin() {
             startActivityForResult(call, intent, "addNetworkResult")
         } catch (error: ActivityNotFoundException) {
             // error-policy:J1 Some Android builds (for example Wear OS or TV) ship no add-network dialog.
+            endApprovedJoin()
             call.reject("This device has no system dialog for saving Wi-Fi networks", "UNSUPPORTED", error)
+            bridge.releaseCall(call)
+        } catch (error: RuntimeException) {
+            // error-policy:J1 Android refused to open the dialog; the join never started.
+            endApprovedJoin()
+            call.reject("Android could not open the Wi-Fi approval dialog: ${error.message}", "WIFI_REQUEST_FAILED", error)
             bridge.releaseCall(call)
         }
     }
@@ -435,7 +461,11 @@ open class WiFiPlugin : Plugin() {
     @ActivityCallback
     @RequiresApi(Build.VERSION_CODES.R)
     private fun addNetworkResult(call: PluginCall?, result: ActivityResult) {
-        if (call == null) return
+        if (call == null) {
+            // The saved call is gone, so nothing can settle this join; free the slot.
+            endApprovedJoin()
+            return
+        }
         if (result.resultCode != Activity.RESULT_OK) {
             finishApprovedJoin(call, ApprovedJoinTracker.STATUS_DECLINED)
             return
@@ -443,12 +473,14 @@ open class WiFiPlugin : Plugin() {
         // Settings returns one code per submitted network; one network was submitted.
         val code = result.data?.getIntegerArrayListExtra(Settings.EXTRA_WIFI_NETWORK_RESULT_LIST)?.firstOrNull()
         if (code != null && code != Settings.ADD_WIFI_RESULT_SUCCESS && code != Settings.ADD_WIFI_RESULT_ALREADY_EXISTS) {
+            endApprovedJoin()
             call.reject("Android did not save the Wi-Fi network: $code", "WIFI_REQUEST_FAILED")
             bridge.releaseCall(call)
             return
         }
         val ssid = call.getString("ssid")?.trim()
         if (ssid.isNullOrEmpty()) {
+            endApprovedJoin()
             call.reject("ssid is required")
             bridge.releaseCall(call)
             return
@@ -470,6 +502,7 @@ open class WiFiPlugin : Plugin() {
     private fun awaitWifiInternet(call: PluginCall, ssid: String, secured: Boolean, alreadySaved: Boolean) {
         val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         if (manager == null) {
+            endApprovedJoin()
             call.reject("Connectivity service is unavailable on this device")
             bridge.releaseCall(call)
             return
@@ -534,16 +567,27 @@ open class WiFiPlugin : Plugin() {
             manager.registerNetworkCallback(request, callback)
         } catch (error: RuntimeException) {
             // error-policy:J1 Android refused the network watch (for example too many callbacks).
+            endApprovedJoin()
             call.reject("Unable to watch the Wi-Fi network: ${error.message}", "WIFI_REQUEST_FAILED", error)
             bridge.releaseCall(call)
             return
         }
-        @Suppress("DEPRECATION")
-        registerSystemReceiver(supplicant, IntentFilter(WifiManager.SUPPLICANT_STATE_CHANGED_ACTION))
+        try {
+            @Suppress("DEPRECATION")
+            registerSystemReceiver(supplicant, IntentFilter(WifiManager.SUPPLICANT_STATE_CHANGED_ACTION))
+        } catch (error: RuntimeException) {
+            // error-policy:J1 Android refused the auth-error watch; do not leave the join unsettled.
+            manager.unregisterNetworkCallback(callback)
+            endApprovedJoin()
+            call.reject("Unable to watch the Wi-Fi network: ${error.message}", "WIFI_REQUEST_FAILED", error)
+            bridge.releaseCall(call)
+            return
+        }
         main.postDelayed(timeout, if (alreadySaved) SAVED_NETWORK_OBSERVATION_MS else APPROVED_JOIN_TIMEOUT_MS)
     }
 
     private fun finishApprovedJoin(call: PluginCall, status: String) {
+        endApprovedJoin()
         val result = JSObject()
         result.put("status", status)
         call.resolve(result)
@@ -602,9 +646,11 @@ open class WiFiPlugin : Plugin() {
         }
         val networkId = manager.addNetwork(config)
         if (networkId == -1) return false
-        manager.disconnect()
+        // enableNetwork(id, true) already disconnects the other networks when it
+        // succeeds. Disconnecting first would kick the device off its working
+        // network even when enabling then fails and success:false is reported.
         val enabled = manager.enableNetwork(networkId, true)
-        manager.reconnect()
+        if (enabled) manager.reconnect()
         return enabled
     }
 

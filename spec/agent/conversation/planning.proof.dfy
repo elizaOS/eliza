@@ -154,3 +154,36 @@ lemma PlanNarrowedFilter(params: seq<string>, narrowed: seq<string>)
 {
 }
 
+
+// spec/agent/conversation/planning.md, "The turn's steps are shown in the order they started, each running until its result says it was done, proposed or not done"
+lemma NewNumberLaw(shownSteps: seq<ShownStep>)
+  ensures lawAStartedStepRunsLastUnderANewNumber(shownSteps) == (((|startShown(shownSteps, "NOTES_LIST", "Using Notes")| == (|shownSteps| + 1)) && startShown(shownSteps, "NOTES_LIST", "Using Notes")[|shownSteps|].ended.StepRunning?) && (|ProofLib.Filter((x: ShownStep) => (x.at == nextShownAt(shownSteps)), shownSteps)| == 0))
+{
+}
+
+lemma lawAStartedStepRunsLastUnderANewNumber_ensures(shownSteps: seq<ShownStep>)
+  ensures (lawAStartedStepRunsLastUnderANewNumber(shownSteps) == true)
+{
+  NewNumberLaw(shownSteps);
+  ProofLib.FoldLeftAboveEach((n: int, x: ShownStep) => (if (x.at >= n) then (x.at + 1) else n), (x: ShownStep) => x.at + 1, 0, shownSteps);
+  assert forall i :: 0 <= i < |shownSteps| ==> nextShownAt(shownSteps) >= shownSteps[i].at + 1;
+  ProofLib.FilterNone((x: ShownStep) => (x.at == nextShownAt(shownSteps)), shownSteps);
+}
+
+lemma WithdrawnLaw(shownSteps: seq<ShownStep>, shownAt: int)
+  ensures lawAWithdrawnStepAloneLeaves(shownSteps, shownAt) == (|ProofLib.Filter((x: ShownStep) => (x.at == shownAt), ProofLib.Filter((x: ShownStep) => (x.at != shownAt), shownSteps))| == 0)
+{
+}
+
+lemma lawAWithdrawnStepAloneLeaves_ensures(shownSteps: seq<ShownStep>, shownAt: int)
+  ensures (lawAWithdrawnStepAloneLeaves(shownSteps, shownAt) == true)
+{
+  WithdrawnLaw(shownSteps, shownAt);
+  var kept := ProofLib.Filter((x: ShownStep) => (x.at != shownAt), shownSteps);
+  forall i | 0 <= i < |kept|
+    ensures kept[i].at != shownAt
+  {
+    ProofLib.FilterMember((x: ShownStep) => (x.at != shownAt), shownSteps, kept[i]);
+  }
+  ProofLib.FilterNone((x: ShownStep) => (x.at == shownAt), kept);
+}

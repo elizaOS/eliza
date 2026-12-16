@@ -15,6 +15,7 @@ import { SearchCategoryRegistryError, type SearchCategoryEnumerationOptions, typ
 import type { TaskWorker } from "../types/task.vibe"
 import { RuntimeConnectorRegistry } from "./connector-registry.vibe"
 import { Host } from "./host.vibe"
+import { declareSettings, restoreSealedKeys, sealedKeys } from "./agent-settings.vibe"
 import type { RuntimeKernel } from "./kernel.vibe"
 import * as lifecycle from "./lifecycle.vibe"
 import type { Lifecycle } from "./lifecycle.vibe"
@@ -224,6 +225,7 @@ module edge {
   import type { IAgentRuntime } from "../types/runtime.vibe"
 
   /** @throws {unknown} */
+  // spec/core/registries.md, "Story: Register actions providers and evaluators"
   export function registerComponents(runtime: AgentRuntime, plugin: Plugin): void {
     if (plugin.actions) for (const action of plugin.actions) runtime.registerAction(action)
     if (plugin.providers) for (const provider of plugin.providers) {
@@ -293,15 +295,23 @@ effect function registerPluginContributions<T extends Plugin>(plugin: T): void!C
   }
   runtime.plugins.push(plugin)
   runtime.logger.debug({ src: "agent", agentId: runtime.agentId, plugin: plugin.name }, "Plugin added")
-  if (plugin.init) try initializePlugin(runtime, plugin)
-  if (plugin.adapter) {
-    runtime.logger.debug({ src: "agent", agentId: runtime.agentId, plugin: plugin.name }, "Plugin declares adapter factory (handled pre-construction)")
+  const sealedBefore = try sealedKeys()
+  return effect {
+    if (plugin.settings) try declareSettings(plugin.settings)
+    if (plugin.init) try initializePlugin(runtime, plugin)
+    if (plugin.adapter) {
+      runtime.logger.debug({ src: "agent", agentId: runtime.agentId, plugin: plugin.name }, "Plugin declares adapter factory (handled pre-construction)")
+    }
+    try Effect.try({ try: () => registerComponents(runtime, plugin), catch: (cause) => new Foreign({ cause }) })
+    if (plugin.services) try services.registerPluginServices(plugin.name, plugin.services)
+    if (plugin.adapter) try registerPluginAdapter(runtime, plugin)
+  } catch effect (error) => {
+    if (plugin.settings) try restoreSealedKeys(sealedBefore, plugin.settings)
+    throw error
   }
-  try Effect.try({ try: () => registerComponents(runtime, plugin), catch: (cause) => new Foreign({ cause }) })
-  if (plugin.services) try services.registerPluginServices(plugin.name, plugin.services)
-  if (plugin.adapter) try registerPluginAdapter(runtime, plugin)
 }
 
+// spec/core/pluginServices.md, "Story: Retry and reload plugins without losing epoch ownership"
 export effect function registerPlugin<T extends Plugin>(plugin: T): void!ComponentsFailure!RuntimeKernel {
   return try lifecycle.tracked(registerPluginContributions(plugin))
 }
@@ -401,6 +411,7 @@ export effect function registerEvent(event: string, handler: (params: EventPaylo
   else runtime.events[event] = [typedHandler]
 }
 
+// spec/core/registries.md, "Story: Remove only registrations owned by a plugin epoch"
 export effect function unregisterEvent(event: string, handler: (params: EventPayload) => Promise<void>): void!!RuntimeKernel {
   const { runtime } = try Host
   const handlers = runtime.events[event]

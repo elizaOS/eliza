@@ -1,5 +1,5 @@
 // spec/clock/index.md, "Story: Move between Clock tabs and sheets"; spec/clock/index.md, "Story: Hear and prioritize ringing alerts"
-import { NotificationService, Service, type IAgentRuntime, type ServiceClass } from "@elizaos/core"
+import { notificationServiceKey, Service, serviceOf, type IAgentRuntime, type ServiceClass } from "@elizaos/core"
 import { ModuleRefused, showsApp, type AgentModule, type ModuleFactory } from "@elizaos/agent-host"
 import { clockActions, clockContext, clockProvider } from "./agent.vibe"
 import { openClockKeeper, type ClockKeeper, type ClockNotices } from "./keeper.vibe"
@@ -17,10 +17,7 @@ export interface ClockModuleOptions {
 }
 
 function noticesOf(runtime: IAgentRuntime): ClockNotices {
-  const service = () => {
-    const found = runtime.getService(NotificationService.serviceType)
-    return found instanceof NotificationService ? found : undefined
-  }
+  const service = () => serviceOf(runtime, notificationServiceKey) ?? undefined
   return {
     post: (key, notice) => ignore(tryPromise(async () => service()?.notify({
       title: notice.title, body: notice.body, category: "reminder", priority: "urgent", source: "clock", groupKey: key,

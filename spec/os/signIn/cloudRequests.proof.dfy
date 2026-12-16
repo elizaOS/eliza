@@ -56,12 +56,12 @@ lemma lawAGrantReadsOnce_ensures(grants: seq<Grant>, grant: string)
 }
 
 lemma RouteForMember(method_: cloud__client_HttpMethod, parts: seq<string>, routes: seq<cloud__client_DeviceRoute>)
-  ensures var res := Std.Collections.Seq.FoldLeft((best: cloud__client_RouteLookup, r: cloud__client_DeviceRoute) => (if !(cloud__client_routeMatches(r, method_, parts)) then best else (if best.Unlisted? then cloud__client_RouteLookup.Listed(r) else (if (cloud__client_literalCount(r) > cloud__client_literalCount(best.route)) then cloud__client_RouteLookup.Listed(r) else best))), cloud__client_typed1_cloud__client(cloud__client_RouteLookup.Unlisted), routes);
+  ensures var res := Std.Collections.Seq.FoldLeft((best: cloud__client_RouteLookup, r: cloud__client_DeviceRoute) => (if !(cloud__client_routeMatches(r, method_, parts)) then best else (if best.Unlisted? then cloud__client_RouteLookup.Listed(r) else (if (cloud__client_literalCount(r) > cloud__client_literalCount(best.route)) then cloud__client_RouteLookup.Listed(r) else best))), cloud__client_RouteLookup.Unlisted, routes);
     res.Listed? ==> res.route in routes && cloud__client_routeMatches(res.route, method_, parts)
   decreases |routes|
 {
   var f := (best: cloud__client_RouteLookup, r: cloud__client_DeviceRoute) => (if !(cloud__client_routeMatches(r, method_, parts)) then best else (if best.Unlisted? then cloud__client_RouteLookup.Listed(r) else (if (cloud__client_literalCount(r) > cloud__client_literalCount(best.route)) then cloud__client_RouteLookup.Listed(r) else best)));
-  var start := cloud__client_typed1_cloud__client(cloud__client_RouteLookup.Unlisted);
+  var start := cloud__client_RouteLookup.Unlisted;
   if |routes| == 0 {
     reveal Std.Collections.Seq.FoldLeft();
   } else {
@@ -74,13 +74,13 @@ lemma RouteForMember(method_: cloud__client_HttpMethod, parts: seq<string>, rout
 }
 
 lemma RouteMatchesFold(r: cloud__client_DeviceRoute, parts: seq<string>)
-  ensures var res := Std.Collections.Seq.FoldLeft((n: int, part: string) => (if ((n >= 0) && cloud__client_segmentMatches((if ((0 <= n) && (n < |r.path|)) then r.path[n] else cloud__client_Segment.Literal("")), part)) then (n + 1) else -1), 0, parts);
+  ensures var res := Std.Collections.Seq.FoldLeft((n: int, part: string) => (if ((n >= 0) && cloud__client_segmentMatches(cloud__client_nthOr0_cloud__client(r.path, n, cloud__client_Segment.Literal("")), part)) then (n + 1) else -1), 0, parts);
     res == |parts| ==> forall k :: 0 <= k < |parts| ==> cloud__client_segmentMatches((if k < |r.path| then r.path[k] else cloud__client_Segment.Literal("")), parts[k])
-  ensures var res := Std.Collections.Seq.FoldLeft((n: int, part: string) => (if ((n >= 0) && cloud__client_segmentMatches((if ((0 <= n) && (n < |r.path|)) then r.path[n] else cloud__client_Segment.Literal("")), part)) then (n + 1) else -1), 0, parts);
+  ensures var res := Std.Collections.Seq.FoldLeft((n: int, part: string) => (if ((n >= 0) && cloud__client_segmentMatches(cloud__client_nthOr0_cloud__client(r.path, n, cloud__client_Segment.Literal("")), part)) then (n + 1) else -1), 0, parts);
     res <= |parts|
   decreases |parts|
 {
-  var f := (n: int, part: string) => (if ((n >= 0) && cloud__client_segmentMatches((if ((0 <= n) && (n < |r.path|)) then r.path[n] else cloud__client_Segment.Literal("")), part)) then (n + 1) else -1);
+  var f := (n: int, part: string) => (if ((n >= 0) && cloud__client_segmentMatches(cloud__client_nthOr0_cloud__client(r.path, n, cloud__client_Segment.Literal("")), part)) then (n + 1) else -1);
   if |parts| == 0 {
     reveal Std.Collections.Seq.FoldLeft();
   } else {
@@ -89,6 +89,21 @@ lemma RouteMatchesFold(r: cloud__client_DeviceRoute, parts: seq<string>)
     assert parts == prefix + [last];
     RouteMatchesFold(r, prefix);
     ProofLib.FoldLeftAppend(f, 0, prefix, last);
+    var prev := Std.Collections.Seq.FoldLeft(f, 0, prefix);
+    var res := Std.Collections.Seq.FoldLeft(f, 0, parts);
+    if res == |parts| {
+      assert prev == |prefix|;
+      assert cloud__client_segmentMatches(cloud__client_nthOr0_cloud__client(r.path, |prefix|, cloud__client_Segment.Literal("")), last);
+      forall k | 0 <= k < |parts|
+        ensures cloud__client_segmentMatches((if k < |r.path| then r.path[k] else cloud__client_Segment.Literal("")), parts[k])
+      {
+        if k < |prefix| {
+          assert parts[k] == prefix[k];
+        } else {
+          assert k == |prefix| && parts[k] == last;
+        }
+      }
+    }
   }
 }
 
@@ -148,23 +163,54 @@ lemma ServiceNotEliza(r: cloud__client_DeviceRoute)
   }
 }
 
-lemma GoogleShortGetIsMail(r: cloud__client_DeviceRoute)
-  requires r in cloud__client_googleRoutes
+lemma GoogleDriveGetIsMail(r: cloud__client_DeviceRoute)
+  requires r in cloud__client_googleDriveRoutes
   requires r.method_.Get?
-  requires |r.path| <= 6
   ensures r.auth.Mail?
 {
-  var i :| 0 <= i < |cloud__client_googleRoutes| && cloud__client_googleRoutes[i] == r;
-  if i == 8 {
-    assert |r.path| == 7;
-  } else if i == 17 {
-    assert |r.path| == 8;
+  assert r in cloud__client_driveFileRoutes || r in cloud__client_driveCollabRoutes || r in cloud__client_driveEditorRoutes;
+}
+
+lemma GoogleBrokerGetIsMail(r: cloud__client_DeviceRoute)
+  requires r in cloud__client_googleRoutes
+  requires r.method_.Get?
+  requires |r.path| <= 6 || (|r.path| == 7 && r.path[4] == cloud__client_Segment.Literal("calendar"))
+    || (|r.path| >= 6 && r.path[4] == cloud__client_Segment.Literal("drive"))
+  ensures r.auth.Mail?
+{
+  if r in cloud__client_googleDriveRoutes {
+    GoogleDriveGetIsMail(r);
+  } else {
+    assert r in cloud__client_googleCoreRoutes;
+    var i :| 0 <= i < |cloud__client_googleCoreRoutes| && cloud__client_googleCoreRoutes[i] == r;
+    if i == 8 {
+      assert r.path[4] == cloud__client_Segment.Literal("gmail");
+    } else if i == 17 {
+      assert |r.path| == 8;
+    }
   }
 }
 
 lemma BrokerRouteIsMail(r: cloud__client_DeviceRoute, parts: seq<string>)
   requires r in cloud__client_deviceRoutes
-  requires parts == ["api", "v1", "eliza", "google", "accounts"] || parts == ["api", "v1", "eliza", "google", "gmail", "search"]
+  requires parts == ["api", "v1", "eliza", "google", "accounts"]
+    || parts == ["api", "v1", "eliza", "google", "gmail", "search"]
+    || parts == ["api", "v1", "eliza", "google", "calendar", "calendars"]
+    || parts == ["api", "v1", "eliza", "google", "calendar", "feed"]
+    || parts == ["api", "v1", "eliza", "google", "calendar", "events", "eventId"]
+    || parts == ["api", "v1", "eliza", "google", "drive", "about"]
+    || parts == ["api", "v1", "eliza", "google", "drive", "drives"]
+    || parts == ["api", "v1", "eliza", "google", "drive", "files"]
+    || parts == ["api", "v1", "eliza", "google", "drive", "files", "fileId"]
+    || parts == ["api", "v1", "eliza", "google", "drive", "files", "fileId", "content"]
+    || parts == ["api", "v1", "eliza", "google", "drive", "files", "fileId", "export"]
+    || parts == ["api", "v1", "eliza", "google", "drive", "files", "fileId", "permissions"]
+    || parts == ["api", "v1", "eliza", "google", "drive", "files", "fileId", "access-proposals"]
+    || parts == ["api", "v1", "eliza", "google", "drive", "files", "fileId", "comments"]
+    || parts == ["api", "v1", "eliza", "google", "drive", "docs", "fileId"]
+    || parts == ["api", "v1", "eliza", "google", "drive", "sheets", "fileId"]
+    || parts == ["api", "v1", "eliza", "google", "drive", "sheets", "fileId", "values"]
+    || parts == ["api", "v1", "eliza", "google", "drive", "slides", "fileId"]
   requires cloud__client_routeMatches(r, cloud__client_HttpMethod.Get, parts)
   ensures r.auth.Mail?
 {
@@ -177,8 +223,32 @@ lemma BrokerRouteIsMail(r: cloud__client_DeviceRoute, parts: seq<string>)
     BillingNotEliza(r);
   } else if r in cloud__client_serviceRoutes {
     ServiceNotEliza(r);
+  } else if r in cloud__client_googleDriveRoutes {
+    GoogleDriveGetIsMail(r);
   } else {
-    GoogleShortGetIsMail(r);
+    if |parts| == 7 {
+      assert parts[4] == "calendar" || parts[4] == "drive";
+      if parts[4] == "calendar" {
+        assert cloud__client_segmentMatches(r.path[4], "calendar");
+        var i :| 0 <= i < |cloud__client_googleCoreRoutes| && cloud__client_googleCoreRoutes[i] == r;
+        if i == 8 {
+          assert r.path[4] == cloud__client_Segment.Literal("gmail");
+        } else if i == 17 {
+          assert |r.path| == 8;
+        }
+      } else {
+        assert cloud__client_segmentMatches(r.path[4], "drive");
+        var i :| 0 <= i < |cloud__client_googleCoreRoutes| && cloud__client_googleCoreRoutes[i] == r;
+        assert r.path[4] != cloud__client_Segment.Literal("drive");
+      }
+    } else if |parts| == 8 {
+      assert parts[4] == "drive";
+      assert cloud__client_segmentMatches(r.path[4], "drive");
+      var i :| 0 <= i < |cloud__client_googleCoreRoutes| && cloud__client_googleCoreRoutes[i] == r;
+      assert r.path[4] != cloud__client_Segment.Literal("drive");
+    } else {
+      GoogleBrokerGetIsMail(r);
+    }
   }
 }
 

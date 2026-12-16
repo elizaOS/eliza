@@ -5,9 +5,12 @@ Records its arguments in calls.jsonl and writes a target-files shaped like the r
 tool's output: apkcerts.txt rows point at the mapped release keys, nested APK/APEX
 entries carry a CERT entry holding the digest of the certificate the mapped release
 key would sign with, re-signed APEXes carry the release payload key, and IMAGES/
-holds minimal AVB vbmeta structs (header and chain-partition descriptors only, no
-signature) with the configured rollback index. mock.json can skip a package, keep an
-APEX's test payload key or set the rollback index.
+holds AVB vbmeta images with the configured rollback index. signedVbmeta signs the
+images and chain descriptors with the temporary RSA key the test generated. Each *_mac_permissions.xml has every
+mapped source certificate replaced as the real tool's ReplaceCerts does: the source is
+read relative to the working directory and skipped silently when it is not there.
+mock.json can skip a package, keep an APEX's test payload key, keep the mac_permissions
+certificates or set the rollback index.
 """
 import base64
 import hashlib
@@ -15,8 +18,11 @@ import io
 import json
 import os
 import re
+import shutil
 import struct
+import subprocess
 import sys
+import xml.etree.ElementTree as ET
 import zipfile
 
 here = os.path.dirname(os.path.abspath(__file__))
@@ -40,10 +46,25 @@ DEFAULT = {'testkey': 'releasekey', 'devkey': 'releasekey', 'platform': 'platfor
            'media': 'media', 'networkstack': 'networkstack', 'sdk_sandbox': 'sdk_sandbox'}
 
 
+def der(pem_file):
+    pem = open(pem_file).read()
+    return base64.b64decode(''.join(line for line in pem.splitlines() if not line.startswith('-----')))
+
+
 def digest(name):
-    pem = open(os.path.join(keys, name + '.x509.pem')).read()
-    der = base64.b64decode(''.join(line for line in pem.splitlines() if not line.startswith('-----')))
-    return hashlib.sha256(der).hexdigest()
+    return hashlib.sha256(der(os.path.join(keys, name + '.x509.pem'))).hexdigest()
+
+
+def replace_certs(text):
+    mapping = {os.path.join(DEV, source): os.path.join(keys, key) for source, key in DEFAULT.items()}
+    mapping.update(pairs('-k'))
+    for old, new in mapping.items():
+        try:
+            old_hex, new_hex = der(old + '.x509.pem').hex(), der(new + '.x509.pem').hex()
+        except FileNotFoundError:
+            continue
+        text = re.sub(r'\b' + old_hex + r'\b', new_hex, text, flags=re.IGNORECASE)
+    return text
 
 
 def key_for(cert):
@@ -66,12 +87,23 @@ def repack(data, changes):
 
 def vbmeta(index, location=0, chains=()):
     """AvbVBMetaImageHeader plus chain-partition descriptors in the auxiliary block."""
+    verified = cfg.get('signedVbmeta', False)
+    key = open(os.path.join(keys, 'avb_pkmd.bin'), 'rb').read() if verified else b'release-avb-public-key'
     descriptors = b''
     for name, chain_location in chains:
-        encoded, key = name.encode(), b'release-avb-public-key'
+        encoded = name.encode()
         body = struct.pack('>IIII', chain_location, len(encoded), len(key), 0) + b'\0' * 60 + encoded + key
         body += b'\0' * ((-len(body)) % 8)
         descriptors += struct.pack('>QQ', 4, len(body)) + body
+    if verified:
+        auxiliary = key + descriptors
+        auxiliary += b'\0' * (-len(auxiliary) % 64)
+        header = bytearray(256)
+        struct.pack_into('>4sIIQQI', header, 0, b'AVB0', 1, 0, 576, len(auxiliary), 2)
+        struct.pack_into('>11QII', header, 32, 0, 32, 32, 512, 0, len(key), 0, 0, len(key), len(descriptors), index, 0, location)
+        material = header + auxiliary
+        signature = subprocess.run(['openssl', 'dgst', '-sha256', '-sign', os.path.join(keys, 'avb.pem')], input=material, stdout=subprocess.PIPE, check=True).stdout
+        return header + hashlib.sha256(material).digest() + signature + bytes(32) + auxiliary
     header = b'AVB0' + struct.pack('>II', 1, 0) + struct.pack('>QQ', 0, len(descriptors)) + struct.pack('>I', 1)
     header += struct.pack('>8Q', *([0] * 8)) + struct.pack('>QQ', 0, len(descriptors))
     header += struct.pack('>QII', index, 0, location)
@@ -82,7 +114,21 @@ with zipfile.ZipFile(src) as source, zipfile.ZipFile(dst, 'w') as target:
     certs = {row['name']: row for row in rows(source.read('META/apkcerts.txt').decode())}
     misc = dict(line.split('=', 1) for line in source.read('META/misc_info.txt').decode().splitlines() if '=' in line)
     for name in source.namelist():
-        data, base = source.read(name), os.path.basename(name)
+        base = os.path.basename(name)
+        if name.endswith('.apk') and certs.get(base, {}).get('certificate') in ('PRESIGNED', 'EXTERNAL'):
+            output = zipfile.ZipInfo(name)
+            output.compress_type = zipfile.ZIP_DEFLATED
+            change = cfg.get('changePresigned', {}).get(base)
+            with source.open(name) as original, target.open(output, 'w') as copied:
+                if change == 'longer':
+                    copied.write(b'X')
+                elif change in ('shorter', 'different'):
+                    first = original.read(1)
+                    if change == 'different':
+                        copied.write(bytes([first[0] ^ 1]))
+                shutil.copyfileobj(original, copied, 256 * 1024)
+            continue
+        data = source.read(name)
         if name == 'META/apkcerts.txt':
             out = []
             for row in rows(data.decode()):
@@ -92,6 +138,21 @@ with zipfile.ZipFile(src) as source, zipfile.ZipFile(dst, 'w') as target:
                     row['private_key'] = os.path.join(keys, key + '.pk8')
                 out.append(' '.join('%s="%s"' % item for item in row.items()))
             data = ('\n'.join(out) + '\n').encode()
+        elif name.endswith('_mac_permissions.xml') and not cfg.get('keepMacCertificates'):
+            data = replace_certs(data.decode()).encode()
+            if cfg.get('macSignerOrder'):
+                policy = ET.fromstring(data)
+                if cfg['macSignerOrder'] == 'packageFirst':
+                    policy[:] = sorted(policy, key=lambda signer: signer.find('package') is None)
+                else:
+                    policy[:] = list(policy)[::-1]
+                data = ET.tostring(policy)
+            if cfg.get('swapMacLabels'):
+                data = data.replace(b'vendor_one', b'TEMP').replace(b'vendor_two', b'vendor_one').replace(b'TEMP', b'vendor_two')
+            if cfg.get('conflictingVendorLabel') and name.startswith('VENDOR/'):
+                data = data.replace(b'vendor_two', b'conflicting_label')
+            if cfg.get('loseMacSelector'):
+                data = re.sub(br'<cert signature="[0-9a-f]+" />(<seinfo value="shared_label")', br'\1', data)
         elif name.endswith('.apk') and base not in cfg.get('skip', []) and base in certs and key_for(certs[base]['certificate']):
             data = repack(data, {'CERT': digest(key_for(certs[base]['certificate']))})
         elif name.endswith('.apex') and base in containers and base not in cfg.get('skip', []):

@@ -2,7 +2,7 @@
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CheckoutOutcome } from "./CheckoutOutcome.tsx";
-import { forwardScript, pageFile, pageSlots, type PageTemplate } from "./forward-script.ts";
+import { forwardScript, pageFile, pageSlots, type PageTemplate } from "./forward-script.vibe";
 import { ReturnToApp } from "./ReturnToApp.tsx";
 
 const documentOf = (css: string, title: string, body: ReactNode, script: boolean): string =>

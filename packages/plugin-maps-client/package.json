@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/plugin-maps-client",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "Browser-safe Maps contracts, cards, location, guidance voice, saved places, cloud maps client and the device's Maps screen.",
   "license": "MIT",

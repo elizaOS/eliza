@@ -138,6 +138,18 @@ export const REQUIRED_ELIZA_INFERENCE_SYMBOLS = Object.freeze([
   "eliza_inference_asr_stream_close",
 ]);
 
+/** ABI v22 on-device PII classification and NER symbols (probed via dlsym until engine.lock advances to ABI v22). */
+export const OPTIONAL_ELIZA_PII_SYMBOLS = Object.freeze([
+  "eliza_inference_pii_supported",
+  "eliza_inference_pii_load",
+  "eliza_inference_pii_unload",
+  "eliza_inference_pii_route",
+  "eliza_inference_pii_detect",
+  "eliza_inference_pii_scan",
+  "eliza_inference_pii_free_spans",
+  "eliza_inference_pii_free_scan_result",
+]);
+
 /** Oldest ABI bound by the Android bridge, including Paradee streaming. */
 export const MIN_ANDROID_VOICE_ABI = 19;
 

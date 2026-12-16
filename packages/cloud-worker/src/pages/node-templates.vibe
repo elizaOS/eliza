@@ -3,7 +3,7 @@ import { PageTemplates } from "./templates.vibe"
 
 module node {
   import { readFile } from "node:fs/promises"
-  import { renderedTemplate } from "./rendered.ts"
+  import { renderedTemplate } from "./rendered.vibe"
 
   const built = new Map<string, Promise<string | undefined>>()
 

@@ -1,0 +1,671 @@
+// spec/imessage/context.md, "Setup status, pagination limits, and contact identifiers fail closed"; spec/imessage/index.md, "Blooio needs the signed raw body, exact configured channel and a dispatchable receipt state"
+import {
+  buildSetupError,
+  serviceOf,
+  type IAgentRuntime,
+  type ServiceTypeName,
+  type SetupState,
+  type SetupStatusResponse,
+} from "@elizaos/core"
+import { imessageSetupState } from "../gen/imessage__context.effect.vibe"
+import { WebResponse } from "./blooio.vibe"
+import type { ContactPatch, NewContactInput } from "./contacts.vibe"
+import { imessageServiceKey, type IMessageService } from "./service.vibe"
+import {
+  DEFAULT_MESSAGES_LIMIT,
+  MAX_ROUTE_MESSAGES_LIMIT,
+  parseIMessageContactId,
+  parsePositivePageLimit,
+  type IMessageServiceStatus,
+  type ParsedContactId,
+} from "./types.vibe"
+
+const MAX_WEBHOOK_BODY_BYTES = 256 * 1024
+
+export interface IMessageRouteRequest {
+  readonly url?: string
+  readonly method?: string
+  readonly headers?: Readonly<Record<string, string | string[] | undefined>>
+  readonly rawBody?: string
+  readonly body?: unknown
+}
+
+export interface IMessageRouteResponse {
+  status(code: number): IMessageRouteResponse
+  json(payload: unknown): void
+}
+
+export interface IMessageRouteDefinition {
+  readonly name?: string
+  readonly type: "GET" | "POST" | "PATCH" | "DELETE"
+  readonly path: string
+  readonly rawPath: true
+  readonly public?: boolean
+  readonly publicReason?: string
+  readonly publicWrite?: string
+  readonly handler: (
+    req: IMessageRouteRequest,
+    res: IMessageRouteResponse,
+    runtime: IAgentRuntime,
+  ) => Promise<void>
+}
+
+export interface IMessageLocalRouteInput {
+  readonly parameters: ReadonlyMap<string, string>
+  readonly query: ReadonlyMap<string, string>
+  readonly body?: unknown
+  readonly rawBody?: string
+  readonly headers?: ReadonlyMap<string, string>
+}
+
+export interface IMessageLocalRoute {
+  readonly method: "GET" | "POST" | "PATCH" | "DELETE"
+  readonly path: string
+  readonly handler: (
+    input: IMessageLocalRouteInput,
+  ) => Promise<{ readonly status: number; readonly body: object }> | { readonly status: number; readonly body: object }
+}
+
+export interface IMessageRouteState {
+  readonly runtime?: IAgentRuntime
+}
+
+export interface IMessageRouteReadJsonBodyOptions {
+  readonly maxBytes?: number
+  readonly requireObject?: boolean
+}
+
+export interface IMessageRouteHelpers {
+  json(res: unknown, payload: unknown, status?: number): void
+  error(res: unknown, message: string, status?: number): void
+  readJsonBody<T>(req: unknown, res: unknown, options?: IMessageRouteReadJsonBodyOptions): Promise<T | null>
+}
+
+interface IMessageServiceLike {
+  isConnected(): boolean
+  getStatus?(): IMessageServiceStatus
+  handleBlooioWebhook?(
+    rawBody: string,
+    signature: string | undefined,
+  ): Promise<"accepted" | "ignored" | "unauthorized">
+  getRecentMessages(limit?: number): Promise<unknown[]>
+  getMessages?(options?: { readonly chatId?: string; readonly limit?: number }): Promise<unknown[]>
+  sendMessage(
+    to: string,
+    text: string,
+    options?: { readonly mediaUrl?: string; readonly maxBytes?: number },
+  ): Promise<{ readonly success: boolean; readonly error?: string }>
+  getChats(): Promise<unknown[]>
+  listAllContacts(): Promise<unknown[]>
+  addContact(input: NewContactInput): Promise<string | null>
+  updateContact(personId: string, patch: ContactPatch): Promise<boolean>
+  deleteContact(personId: string): Promise<boolean>
+}
+
+interface ConnectorSetupService {
+  getConfig(): Record<string, unknown>
+  updateConfig(updater: (config: Record<string, unknown>) => void): void
+}
+
+interface ParsedSendBody {
+  readonly destination: string
+  readonly text: string
+  readonly mediaUrl?: string
+  readonly maxBytes?: number
+}
+
+function resolveService(runtime: IAgentRuntime | undefined): IMessageServiceLike | null {
+  if (!runtime) return null
+  return serviceOf(runtime, imessageServiceKey)
+}
+
+function getSetupService(runtime: IAgentRuntime): ConnectorSetupService | null {
+  const found = runtime.services?.get("connector-setup" as ServiceTypeName)?.[0]
+  if (!found || typeof found !== "object") return null
+  const candidate = found as Partial<ConnectorSetupService>
+  return typeof candidate.getConfig === "function" && typeof candidate.updateConfig === "function"
+    ? (candidate as ConnectorSetupService)
+    : null
+}
+
+function mapSetupState(registered: boolean, available: boolean, connected: boolean): SetupState {
+  const specState = imessageSetupState(registered, available, connected)
+  if (specState === "SetupPaired") return "paired"
+  if (specState === "SetupConfiguring") return "configuring"
+  return "idle"
+}
+
+export interface IMessageSetupDetail {
+  readonly transport?: "native" | "blooio"
+  readonly available: boolean
+  readonly connected: boolean
+  readonly chatDbAvailable?: boolean
+  readonly sendOnly?: boolean
+  readonly chatDbPath?: string
+  readonly reason?: string | null
+  readonly permissionAction?: IMessageServiceStatus["permissionAction"]
+  readonly webhookPath?: string | null
+  readonly channelId?: string | null
+}
+
+function buildStatusResponse(runtime: IAgentRuntime): SetupStatusResponse<IMessageSetupDetail> {
+  const service = resolveService(runtime)
+  if (!service) {
+    return {
+      connector: "imessage",
+      state: mapSetupState(false, false, false),
+      detail: { available: false, connected: false, reason: "imessage service not registered" },
+    }
+  }
+  const connected = service.isConnected()
+  const status = service.getStatus?.()
+  const available = status?.available ?? true
+  return {
+    connector: "imessage",
+    state: mapSetupState(true, available, connected),
+    detail: {
+      available,
+      connected,
+      ...(status
+        ? {
+            transport: status.transport,
+            chatDbAvailable: status.chatDbAvailable,
+            sendOnly: status.sendOnly,
+            chatDbPath: status.chatDbPath,
+            reason: status.reason,
+            permissionAction: status.permissionAction,
+            webhookPath: status.webhookPath,
+            channelId: status.channelId,
+          }
+        : {}),
+    },
+  }
+}
+
+function readHeader(req: IMessageRouteRequest, name: string): string | undefined {
+  const value = req.headers?.[name.toLowerCase()] ?? req.headers?.[name]
+  return Array.isArray(value) ? value[0] : value
+}
+
+function contactIdError(parsed: Exclude<ParsedContactId, { readonly ok: true }>): string {
+  return parsed.reason === "malformed"
+    ? "Invalid contact id: malformed or unsafe identifier"
+    : "contact id is required in the path"
+}
+
+function hasContactFields(body: NewContactInput): boolean {
+  return Boolean(body.firstName || body.lastName || body.phones?.length || body.emails?.length)
+}
+
+function parseSendBody(raw: unknown): { readonly ok: true; readonly data: ParsedSendBody } | { readonly ok: false; readonly error: string } {
+  const body = (raw && typeof raw === "object" ? raw : {}) as {
+    readonly to?: string
+    readonly chatId?: string
+    readonly text?: string
+    readonly mediaUrl?: string
+    readonly maxBytes?: number
+  }
+  const to = body.to?.trim() ?? ""
+  const chatId = body.chatId?.trim() ?? ""
+  const text = body.text?.trim() ?? ""
+  const mediaUrl = body.mediaUrl?.trim() || undefined
+  if (!to && !chatId) return { ok: false, error: "either to or chatId is required" }
+  if (!text && !mediaUrl) return { ok: false, error: "either text or mediaUrl is required" }
+  const destination = chatId ? (chatId.startsWith("chat_id:") ? chatId : `chat_id:${chatId}`) : to
+  return {
+    ok: true,
+    data: {
+      destination,
+      text,
+      ...(mediaUrl ? { mediaUrl } : {}),
+      ...(typeof body.maxBytes === "number" ? { maxBytes: body.maxBytes } : {}),
+    },
+  }
+}
+
+async function runSetupConfigRoute(
+  res: IMessageRouteResponse,
+  runtime: IAgentRuntime,
+  mutate: (cfg: Record<string, unknown>) => void,
+  respond: () => unknown,
+): Promise<void> {
+  const setup = getSetupService(runtime)
+  if (!setup) {
+    res.status(503).json(buildSetupError("service_unavailable", "connector-setup service not registered"))
+    return
+  }
+  setup.updateConfig(mutate)
+  res.status(200).json(respond())
+}
+
+async function runDataRoute(
+  res: IMessageRouteResponse,
+  runtime: IAgentRuntime,
+  label: string,
+  action: (service: IMessageServiceLike) => Promise<void>,
+): Promise<void> {
+  const service = resolveService(runtime)
+  if (!service) {
+    res.status(503).json(buildSetupError("service_unavailable", "imessage service not registered"))
+    return
+  }
+  try {
+    await action(service)
+  } catch (err) {
+    res.status(500).json(
+      buildSetupError("internal_error", `${label}: ${err instanceof Error ? err.message : String(err)}`),
+    )
+  }
+}
+
+async function runContactByIdRoute(
+  req: IMessageRouteRequest,
+  res: IMessageRouteResponse,
+  runtime: IAgentRuntime,
+  label: string,
+  action: (service: IMessageServiceLike, id: string) => Promise<void>,
+): Promise<void> {
+  const parsed = parseIMessageContactId((req.url ?? "").split("?")[0])
+  if (!parsed.ok) {
+    res.status(400).json(buildSetupError("bad_request", contactIdError(parsed)))
+    return
+  }
+  await runDataRoute(res, runtime, label, (service) => action(service, parsed.id))
+}
+
+export const imessageSetupRoutes: readonly IMessageRouteDefinition[] = [
+  {
+    type: "GET",
+    path: "/api/setup/imessage/status",
+    rawPath: true,
+    handler: async (_req, res, runtime) => {
+      res.status(200).json(buildStatusResponse(runtime))
+    },
+  },
+  {
+    type: "POST",
+    path: "/api/setup/imessage/start",
+    rawPath: true,
+    handler: (_req, res, runtime) =>
+      runSetupConfigRoute(
+        res,
+        runtime,
+        (cfg) => {
+          if (!cfg.connectors) cfg.connectors = {}
+          const connectors = cfg.connectors as Record<string, unknown>
+          const previous = (connectors.imessage as Record<string, unknown> | undefined) ?? {}
+          connectors.imessage = { ...previous, enabled: true }
+        },
+        () => buildStatusResponse(runtime),
+      ),
+  },
+  {
+    type: "POST",
+    path: "/api/setup/imessage/cancel",
+    rawPath: true,
+    handler: (_req, res, runtime) =>
+      runSetupConfigRoute(
+        res,
+        runtime,
+        (cfg) => {
+          const connectors = (cfg.connectors ?? {}) as Record<string, unknown>
+          delete connectors.imessage
+        },
+        () => ({ connector: "imessage", state: "idle" } satisfies SetupStatusResponse<undefined>),
+      ),
+  },
+]
+
+export const imessageDataRoutes: readonly IMessageRouteDefinition[] = [
+  {
+    name: "imessage-blooio-webhook",
+    type: "POST",
+    path: "/api/imessage/webhook/blooio",
+    rawPath: true,
+    public: true,
+    publicReason: "Blooio webhook delivery is authenticated by its HMAC signature.",
+    publicWrite: "Inbound Blooio webhook POST authenticated by X-Blooio-Signature.",
+    handler: async (req, res, runtime) => {
+      const service = resolveService(runtime)
+      if (!service?.handleBlooioWebhook) {
+        res.status(503).json(buildSetupError("service_unavailable", "imessage Blooio transport is unavailable"))
+        return
+      }
+      if (typeof req.rawBody !== "string" || req.rawBody.length === 0) {
+        res.status(400).json(buildSetupError("bad_request", "raw webhook body is required"))
+        return
+      }
+      if (new TextEncoder().encode(req.rawBody).byteLength > MAX_WEBHOOK_BODY_BYTES) {
+        res.status(413).json(buildSetupError("payload_too_large", "webhook body exceeds 256 KiB limit"))
+        return
+      }
+      const outcome = await service.handleBlooioWebhook(req.rawBody, readHeader(req, "x-blooio-signature"))
+      if (outcome === "unauthorized") {
+        res.status(401).json(buildSetupError("unauthorized", "invalid Blooio webhook signature"))
+        return
+      }
+      res.status(200).json({ received: true, dispatched: outcome === "accepted" })
+    },
+  },
+  {
+    type: "GET",
+    path: "/api/imessage/messages",
+    rawPath: true,
+    handler: (req, res, runtime) =>
+      runDataRoute(res, runtime, "failed to read messages", async (service) => {
+        const url = new URL(req.url ?? "/api/imessage/messages", "http://localhost")
+        const limit = parsePositivePageLimit(url.searchParams.get("limit"), DEFAULT_MESSAGES_LIMIT, MAX_ROUTE_MESSAGES_LIMIT)
+        if (limit === null) {
+          res.status(400).json(buildSetupError("bad_request", "limit must be a positive integer"))
+          return
+        }
+        const chatId = url.searchParams.get("chatId")?.trim() || undefined
+        const messages = typeof service.getMessages === "function"
+          ? await service.getMessages({ chatId, limit })
+          : await service.getRecentMessages(limit)
+        res.status(200).json({ messages, count: messages.length })
+      }),
+  },
+  {
+    type: "POST",
+    path: "/api/imessage/messages",
+    rawPath: true,
+    handler: (req, res, runtime) =>
+      runDataRoute(res, runtime, "sendMessage threw", async (service) => {
+        const parsed = parseSendBody(req.body)
+        if (!parsed.ok) {
+          res.status(400).json(buildSetupError("bad_request", parsed.error))
+          return
+        }
+        const { destination, text, mediaUrl, maxBytes } = parsed.data
+        const result = await service.sendMessage(destination, text, {
+          ...(mediaUrl ? { mediaUrl } : {}),
+          ...(maxBytes !== undefined ? { maxBytes } : {}),
+        })
+        if (!result.success) {
+          res.status(500).json(buildSetupError("internal_error", result.error ?? "failed to send iMessage"))
+          return
+        }
+        res.status(200).json(result)
+      }),
+  },
+  {
+    type: "GET",
+    path: "/api/imessage/chats",
+    rawPath: true,
+    handler: (_req, res, runtime) =>
+      runDataRoute(res, runtime, "failed to read chats", async (service) => {
+        const chats = await service.getChats()
+        res.status(200).json({ chats, count: chats.length })
+      }),
+  },
+  {
+    type: "GET",
+    path: "/api/imessage/contacts",
+    rawPath: true,
+    handler: (_req, res, runtime) =>
+      runDataRoute(res, runtime, "failed to read contacts", async (service) => {
+        const contacts = await service.listAllContacts()
+        res.status(200).json({ contacts, count: contacts.length })
+      }),
+  },
+  {
+    type: "POST",
+    path: "/api/imessage/contacts",
+    rawPath: true,
+    handler: (req, res, runtime) =>
+      runDataRoute(res, runtime, "addContact threw", async (service) => {
+        const body = (req.body && typeof req.body === "object" ? req.body : {}) as NewContactInput
+        if (!hasContactFields(body)) {
+          res.status(400).json(buildSetupError("bad_request", "at least one of firstName, lastName, phones, or emails is required"))
+          return
+        }
+        const id = await service.addContact(body)
+        if (!id) {
+          res.status(500).json(buildSetupError("internal_error", "contact creation failed"))
+          return
+        }
+        res.status(201).json({ id, created: true })
+      }),
+  },
+  {
+    type: "PATCH",
+    path: "/api/imessage/contacts/:id",
+    rawPath: true,
+    handler: (req, res, runtime) =>
+      runContactByIdRoute(req, res, runtime, "updateContact threw", async (service, id) => {
+        const body = (req.body && typeof req.body === "object" ? req.body : {}) as ContactPatch
+        const ok = await service.updateContact(id, body)
+        if (!ok) {
+          res.status(500).json(buildSetupError("internal_error", "contact update failed"))
+          return
+        }
+        res.status(200).json({ id, updated: true })
+      }),
+  },
+  {
+    type: "DELETE",
+    path: "/api/imessage/contacts/:id",
+    rawPath: true,
+    handler: (req, res, runtime) =>
+      runContactByIdRoute(req, res, runtime, "deleteContact threw", async (service, id) => {
+        const ok = await service.deleteContact(id)
+        if (!ok) {
+          res.status(500).json(buildSetupError("internal_error", "contact delete failed"))
+          return
+        }
+        res.status(200).json({ id, deleted: true })
+      }),
+  },
+]
+
+export async function handleIMessageRoute(
+  req: { readonly url?: string },
+  res: unknown,
+  pathname: string,
+  method: string,
+  state: IMessageRouteState,
+  helpers: IMessageRouteHelpers,
+): Promise<boolean> {
+  if (!pathname.startsWith("/api/imessage")) return false
+  const service = resolveService(state.runtime)
+  if (method === "GET" && pathname === "/api/imessage/status") {
+    helpers.json(
+      res,
+      service
+        ? { available: true, connected: service.isConnected(), ...(service.getStatus?.() ?? {}) }
+        : { available: false, reason: "imessage service not registered" },
+    )
+    return true
+  }
+  if (!service) {
+    helpers.error(res, "imessage service not registered", 503)
+    return true
+  }
+  if (method === "GET" && pathname === "/api/imessage/messages") {
+    const url = new URL(req.url ?? pathname, "http://localhost")
+    const limit = parsePositivePageLimit(url.searchParams.get("limit"), DEFAULT_MESSAGES_LIMIT, MAX_ROUTE_MESSAGES_LIMIT)
+    if (limit === null) {
+      helpers.error(res, "limit must be a positive integer", 400)
+      return true
+    }
+    const messages = await service.getRecentMessages(limit)
+    helpers.json(res, { messages, count: messages.length })
+    return true
+  }
+  if (method === "GET" && pathname === "/api/imessage/chats") {
+    const chats = await service.getChats()
+    helpers.json(res, { chats, count: chats.length })
+    return true
+  }
+  if (method === "GET" && pathname === "/api/imessage/contacts") {
+    const contacts = await service.listAllContacts()
+    helpers.json(res, { contacts, count: contacts.length })
+    return true
+  }
+  if (method === "POST" && pathname === "/api/imessage/contacts") {
+    const body = await helpers.readJsonBody<NewContactInput>(req, res, { maxBytes: MAX_WEBHOOK_BODY_BYTES })
+    if (!body) return true
+    if (!hasContactFields(body)) {
+      helpers.error(res, "at least one of firstName, lastName, phones, or emails is required", 400)
+      return true
+    }
+    const id = await service.addContact(body)
+    if (!id) helpers.error(res, "contact creation failed", 500)
+    else helpers.json(res, { id, created: true }, 201)
+    return true
+  }
+  if ((method === "PATCH" || method === "DELETE") && pathname.startsWith("/api/imessage/contacts/")) {
+    const parsed = parseIMessageContactId(pathname)
+    if (!parsed.ok) {
+      helpers.error(res, contactIdError(parsed), 400)
+      return true
+    }
+    if (method === "DELETE") {
+      const ok = await service.deleteContact(parsed.id)
+      if (!ok) helpers.error(res, "contact delete failed", 500)
+      else helpers.json(res, { id: parsed.id, deleted: true })
+      return true
+    }
+    const body = await helpers.readJsonBody<ContactPatch>(req, res, { maxBytes: MAX_WEBHOOK_BODY_BYTES })
+    if (!body) return true
+    const ok = await service.updateContact(parsed.id, body)
+    if (!ok) helpers.error(res, "contact update failed", 500)
+    else helpers.json(res, { id: parsed.id, updated: true })
+    return true
+  }
+  return false
+}
+
+export function imessageLocalRoutes(target: () => IMessageService | undefined): IMessageLocalRoute[] {
+  const local = (
+    method: IMessageLocalRoute["method"],
+    path: string,
+    fn: (input: IMessageLocalRouteInput, service: IMessageService) => Promise<{ readonly status: number; readonly body: object }> | { readonly status: number; readonly body: object },
+  ): IMessageLocalRoute => ({
+    method,
+    path,
+    handler: (input) => {
+      const service = target()
+      if (!service) return { status: 503, body: { error: "iMessage service not registered" } }
+      return fn(input, service)
+    },
+  })
+  const contactById = (
+    method: "PATCH" | "DELETE",
+    fn: (id: string, input: IMessageLocalRouteInput, service: IMessageService) => Promise<{ readonly status: number; readonly body: object }>,
+  ) =>
+    local(method, "/api/imessage/contacts/{id}", (input, service) => {
+      const rawId = input.parameters.get("id") ?? ""
+      const parsed = parseIMessageContactId(`/api/imessage/contacts/${encodeURIComponent(rawId)}`)
+      if (!parsed.ok) return { status: 400, body: { error: contactIdError(parsed) } }
+      return fn(parsed.id, input, service)
+    })
+
+  return [
+    {
+      method: "GET",
+      path: "/api/imessage/status",
+      handler: () => {
+        const service = target()
+        return {
+          status: 200,
+          body: service
+            ? { ...service.getStatus() }
+            : { available: false, connected: false, reason: "imessage service not registered" },
+        }
+      },
+    },
+    local("GET", "/api/imessage/messages", async (input, service) => {
+      const limit = parsePositivePageLimit(input.query.get("limit") ?? null)
+      if (limit === null) return { status: 400, body: { error: "limit must be a positive integer" } }
+      const chatId = input.query.get("chatId")?.trim() || undefined
+      const messages = await service.getMessages({ chatId, limit })
+      return { status: 200, body: { messages, count: messages.length } }
+    }),
+    local("POST", "/api/imessage/messages", async (input, service) => {
+      const parsed = parseSendBody(input.body)
+      if (!parsed.ok) return { status: 400, body: { error: parsed.error } }
+      const { destination, text, mediaUrl, maxBytes } = parsed.data
+      const sent = await service.sendMessage(destination, text, {
+        ...(mediaUrl ? { mediaUrl } : {}),
+        ...(maxBytes !== undefined ? { maxBytes } : {}),
+      })
+      return sent.success ? { status: 200, body: sent } : { status: 500, body: { error: sent.error ?? "send failed" } }
+    }),
+    local("GET", "/api/imessage/chats", async (_input, service) => {
+      const chats = await service.getChats()
+      return { status: 200, body: { chats, count: chats.length } }
+    }),
+    local("GET", "/api/imessage/contacts", async (_input, service) => {
+      const contacts = await service.listAllContacts()
+      return { status: 200, body: { contacts, count: contacts.length } }
+    }),
+    local("POST", "/api/imessage/contacts", async (input, service) => {
+      const body = (input.body && typeof input.body === "object" ? input.body : {}) as NewContactInput
+      if (!hasContactFields(body)) {
+        return { status: 400, body: { error: "at least one of firstName, lastName, phones, or emails is required" } }
+      }
+      const id = await service.addContact(body)
+      return id ? { status: 201, body: { id, created: true } } : { status: 500, body: { error: "contact creation failed" } }
+    }),
+    contactById("PATCH", async (id, input, service) => {
+      const body = (input.body && typeof input.body === "object" ? input.body : {}) as ContactPatch
+      const ok = await service.updateContact(id, body)
+      return ok ? { status: 200, body: { id, updated: true } } : { status: 500, body: { error: "contact update failed" } }
+    }),
+    contactById("DELETE", async (id, _input, service) => {
+      const ok = await service.deleteContact(id)
+      return ok ? { status: 200, body: { id, deleted: true } } : { status: 500, body: { error: "contact delete failed" } }
+    }),
+    local("POST", "/api/imessage/webhook/blooio", async (input, service) => {
+      const rawBody = input.rawBody ?? (typeof input.body === "string" ? input.body : "")
+      if (!rawBody) return { status: 400, body: { error: "raw webhook body is required" } }
+      if (new TextEncoder().encode(rawBody).byteLength > MAX_WEBHOOK_BODY_BYTES) {
+        return { status: 413, body: { error: "webhook body exceeds maximum size" } }
+      }
+      const outcome = await service.handleBlooioWebhook(rawBody, input.headers?.get("x-blooio-signature"))
+      if (outcome === "unauthorized") return { status: 401, body: { error: "invalid Blooio webhook signature" } }
+      return { status: 200, body: { received: true, dispatched: outcome === "accepted" } }
+    }),
+  ]
+}
+
+export async function handleBlooioRequest(
+  runtime: IAgentRuntime,
+  request: Request,
+): Promise<globalThis.Response> {
+  const service = serviceOf(runtime, imessageServiceKey)
+  if (request.method !== "POST" || !service) {
+    return WebResponse.json({ error: "unavailable" }, { status: 404 })
+  }
+  const signature = request.headers.get("x-blooio-signature")
+  if (signature === null || request.body === null) {
+    return WebResponse.json({ error: "unauthorized" }, { status: 401 })
+  }
+  const reader = request.body.getReader()
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+  let size = 0
+  let raw = ""
+  try {
+    for (;;) {
+      const chunk = await reader.read()
+      if (chunk.done) break
+      size += chunk.value.byteLength
+      if (size > MAX_WEBHOOK_BODY_BYTES) {
+        return WebResponse.json({ error: "body_too_large" }, { status: 413 })
+      }
+      raw += decoder.decode(chunk.value, { stream: true })
+    }
+    raw += decoder.decode()
+    const outcome = await service.handleBlooioWebhook(raw, signature)
+    return outcome === "unauthorized"
+      ? WebResponse.json({ error: "unauthorized" }, { status: 401 })
+      : WebResponse.json({ outcome })
+  } catch {
+    return WebResponse.json({ error: "processing_unavailable" }, { status: 503 })
+  } finally {
+    await reader.cancel().catch(() => undefined)
+    reader.releaseLock()
+  }
+}

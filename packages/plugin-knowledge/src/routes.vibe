@@ -1,0 +1,202 @@
+// spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document's removal state"; spec/knowledge/index.md, "Ownership is required for changes to a document or its audience"
+import type { DocumentScope } from "../gen/knowledge.effect.vibe"
+import type { KnowledgeService } from "./service.vibe"
+
+export type KnowledgeRouteService = Pick<
+  KnowledgeService,
+  "listDocuments" | "readDocument" | "ingestDocument" | "searchDocuments" | "pinDocument" | "shareDocument" | "removeDocument"
+>
+
+export interface KnowledgeRouteInput {
+  readonly principalId: string
+  readonly parameters: ReadonlyMap<string, string>
+  readonly query: ReadonlyMap<string, string>
+  readonly body: unknown
+}
+
+export interface KnowledgeRouteReply {
+  readonly status: number
+  readonly body: object
+}
+
+export interface KnowledgeRoute {
+  readonly method: "GET" | "POST" | "PATCH" | "DELETE"
+  readonly path: string
+  readonly maxBodyBytes?: number
+  readonly handler: (input: KnowledgeRouteInput) => Promise<KnowledgeRouteReply>
+}
+
+schema ScopeLiteral = "OwnerDocument" | "SharedDocument" | "PublicDocument"
+
+schema IngestBody = {
+  readonly docId?: string
+  readonly title: string
+  readonly content: string
+  readonly scope?: ScopeLiteral
+  readonly audience?: readonly string[]
+}
+
+schema SearchBody = {
+  readonly query: string
+  readonly limit?: number
+  readonly queryEmbedding?: readonly number[]
+}
+
+schema PinBody = {
+  readonly pinned: boolean
+}
+
+schema ShareBody = {
+  readonly scope: ScopeLiteral
+  readonly audience?: readonly string[]
+}
+
+const decodeIngest = Schema.decodeUnknownOption(IngestBody, { onExcessProperty: "error" })
+const decodeSearch = Schema.decodeUnknownOption(SearchBody, { onExcessProperty: "error" })
+const decodePin = Schema.decodeUnknownOption(PinBody, { onExcessProperty: "error" })
+const decodeShare = Schema.decodeUnknownOption(ShareBody, { onExcessProperty: "error" })
+
+const base = "/api/knowledge"
+
+const refused = (status: number, code: string, error: string): KnowledgeRouteReply => ({
+  status,
+  body: { code, error },
+})
+
+export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteService | undefined>): readonly KnowledgeRoute[] {
+  async function withService(
+    principalId: string,
+    run: (service: KnowledgeRouteService, viewer: string) => Promise<KnowledgeRouteReply>,
+  ): Promise<KnowledgeRouteReply> {
+    const viewer = principalId.trim()
+    if (viewer === "") return refused(401, "KNOWLEDGE_UNAUTHENTICATED", "An authenticated principal is required.")
+    const service = await resolveService()
+    if (service === undefined) return refused(503, "KNOWLEDGE_UNAVAILABLE", "Knowledge service is not running.")
+    return run(service, viewer)
+  }
+
+  const withDoc = (
+    input: KnowledgeRouteInput,
+    run: (service: KnowledgeRouteService, viewer: string, docId: string) => Promise<KnowledgeRouteReply>,
+  ) => withService(input.principalId, (service, viewer) => {
+    const docId = (input.parameters.get("docId") ?? "").trim()
+    return docId === "" ? Promise.resolve(refused(400, "KNOWLEDGE_INVALID_ID", "Document identifier is required.")) : run(service, viewer, docId)
+  })
+
+  return [
+    {
+      method: "GET",
+      path: `${base}/documents`,
+      handler: (input) => withService(input.principalId, async (service, viewer) => {
+        const indexedOnly = input.query.get("indexedOnly") === "true"
+        const documents = await service.listDocuments(viewer, indexedOnly)
+        return { status: 200, body: { documents } }
+      }),
+    },
+    {
+      method: "GET",
+      path: `${base}/documents/{docId}`,
+      handler: (input) => withDoc(input, async (service, viewer, docId) => {
+        const detail = await service.readDocument(viewer, docId)
+        if (detail === undefined) return refused(404, "KNOWLEDGE_NOT_FOUND", "Document was not found or is not accessible.")
+        return {
+          status: 200,
+          body: {
+            document: detail.doc,
+            pinned: detail.lifecycle.pinned,
+            revision: detail.lifecycle.revision,
+            chunkCount: detail.chunks.length,
+            content: detail.content,
+          },
+        }
+      }),
+    },
+    {
+      method: "POST",
+      path: `${base}/documents`,
+      maxBodyBytes: 1_048_576,
+      handler: (input) => withService(input.principalId, async (service, viewer) => {
+        const parsed = decodeIngest(input.body)
+        if (Option.isNone(parsed)) return refused(400, "KNOWLEDGE_INVALID_BODY", "Invalid document ingestion payload.")
+        const body = parsed.value
+        const scope: DocumentScope = body.scope ?? "OwnerDocument"
+        const result = await service.ingestDocument({
+          docId: body.docId,
+          ownerId: viewer,
+          title: body.title,
+          content: body.content,
+          scope,
+          audience: body.audience,
+        }).catch(() => undefined)
+        if (result === undefined) return refused(400, "KNOWLEDGE_INGEST_REFUSED", "Document could not be ingested.")
+        return {
+          status: result.indexed !== undefined ? 201 : 422,
+          body: {
+            docId: result.docId,
+            document: result.doc,
+            chunkCount: result.chunks.length,
+            revision: result.lifecycle.revision,
+          },
+        }
+      }),
+    },
+    {
+      method: "POST",
+      path: `${base}/search`,
+      maxBodyBytes: 65_536,
+      handler: (input) => withService(input.principalId, async (service, viewer) => {
+        const parsed = decodeSearch(input.body)
+        if (Option.isNone(parsed)) return refused(400, "KNOWLEDGE_INVALID_QUERY", "Invalid search payload.")
+        const hits = await service.searchDocuments(viewer, parsed.value.query, {
+          limit: parsed.value.limit,
+          queryEmbedding: parsed.value.queryEmbedding,
+        })
+        return { status: 200, body: { hits } }
+      }),
+    },
+    {
+      method: "PATCH",
+      path: `${base}/documents/{docId}/pin`,
+      maxBodyBytes: 4_096,
+      handler: (input) => withService(input.principalId, async (service, viewer) => {
+        const docId = (input.parameters.get("docId") ?? "").trim()
+        const parsed = decodePin(input.body)
+        if (docId === "" || Option.isNone(parsed)) return refused(400, "KNOWLEDGE_INVALID_PIN", "Invalid pin request.")
+        const updated = await service.pinDocument(viewer, docId, parsed.value.pinned).catch(() => undefined)
+        if (updated === undefined) return refused(403, "KNOWLEDGE_PIN_REFUSED", "Pin update was refused.")
+        return {
+          status: 200,
+          body: { docId: updated.docId, pinned: updated.lifecycle.pinned, revision: updated.lifecycle.revision },
+        }
+      }),
+    },
+    {
+      method: "PATCH",
+      path: `${base}/documents/{docId}/share`,
+      maxBodyBytes: 16_384,
+      handler: (input) => withService(input.principalId, async (service, viewer) => {
+        const docId = (input.parameters.get("docId") ?? "").trim()
+        const parsed = decodeShare(input.body)
+        if (docId === "" || Option.isNone(parsed)) return refused(400, "KNOWLEDGE_INVALID_SHARE", "Invalid share request.")
+        const updated = await service.shareDocument(viewer, docId, parsed.value.scope, parsed.value.audience ?? []).catch(() => undefined)
+        if (updated === undefined) return refused(403, "KNOWLEDGE_SHARE_REFUSED", "Share update was refused.")
+        return {
+          status: 200,
+          body: { docId: updated.docId, document: updated.doc, revision: updated.lifecycle.revision },
+        }
+      }),
+    },
+    {
+      method: "DELETE",
+      path: `${base}/documents/{docId}`,
+      handler: (input) => withDoc(input, async (service, viewer, docId) => {
+        const removed = await service.removeDocument(viewer, docId).catch(() => undefined)
+        if (removed === undefined) return refused(403, "KNOWLEDGE_REMOVE_REFUSED", "Document removal was refused.")
+        return {
+          status: 200,
+          body: { docId: removed.docId, document: removed.doc, revision: removed.lifecycle.revision },
+        }
+      }),
+    },
+  ]
+}

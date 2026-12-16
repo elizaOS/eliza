@@ -1,0 +1,65 @@
+// spec/core/skeletonStreamState.md, "Story: Stream exact visible text without losing partial parser state"; spec/core/skeletonStreamState.md, "Ordered spans retain partial literal and value positions"
+import { assert, it } from "@effect/vitest"
+import type { ResponseSkeleton, ResponseSkeletonSpanKind } from "../src/types/model.vibe"
+import { ResponseSkeletonStreamExtractor } from "../src/utils/streaming.vibe"
+
+function orderedExtractor(prefixKey: string, kind: ResponseSkeletonSpanKind, chunksOut: string[]) {
+  const skeleton: ResponseSkeleton = {
+    spans: [
+      { kind: "literal", value: `{"${prefixKey}":` },
+      { kind, key: prefixKey },
+      { kind: "literal", value: `,"text":` },
+      { kind: "free-string", key: "text" },
+      { kind: "literal", value: "}" },
+    ],
+  }
+  return new ResponseSkeletonStreamExtractor({
+    skeleton,
+    streamFields: ["text"],
+    onChunk: (chunk) => {
+      chunksOut.push(chunk)
+    },
+  })
+}
+
+it("ordered ResponseSkeletonStreamExtractor consumes boolean and null value spans followed by delimiters", () => {
+  for (const [key, kind, literal, expected] of [
+    ["ok", "boolean", "true", "hello world"],
+    ["ok", "boolean", "false", "goodbye world"],
+    ["meta", "free-json", "null", "after null"],
+  ] as const) {
+    const streamed: string[] = []
+    const extractor = orderedExtractor(key, kind, streamed)
+    extractor.push(`{"${key}":${literal},"text":"${expected}"}`)
+    assert.strictEqual(streamed.join(""), expected)
+    extractor.flush()
+    assert.strictEqual(extractor.getValidatedFields().get("text"), expected)
+
+    const boundaryStreamed: string[] = []
+    const boundaryExtractor = orderedExtractor(key, kind, boundaryStreamed)
+    boundaryExtractor.push(`{"${key}":${literal}`)
+    boundaryExtractor.push(`,"text":"${expected}"}`)
+    assert.strictEqual(boundaryStreamed.join(""), expected)
+    boundaryExtractor.flush()
+    assert.strictEqual(boundaryExtractor.getValidatedFields().get("text"), expected)
+
+    const splitStreamed: string[] = []
+    const splitExtractor = orderedExtractor(key, kind, splitStreamed)
+    const payload = `{"${key}": ${literal} ,"text":"${expected}"}`
+    for (const ch of payload) {
+      splitExtractor.push(ch)
+    }
+    splitExtractor.flush()
+    assert.strictEqual(splitStreamed.join(""), expected)
+    assert.strictEqual(splitExtractor.getValidatedFields().get("text"), expected)
+  }
+})
+
+it("ordered ResponseSkeletonStreamExtractor does not treat identifier prefixes of boolean literals as complete values", () => {
+  const streamed: string[] = []
+  const extractor = orderedExtractor("ok", "boolean", streamed)
+  extractor.push(`{"ok":trueish,"text":"must-not-stream"}`)
+  assert.strictEqual(streamed.join(""), "")
+  extractor.flush()
+  assert.strictEqual(streamed.join(""), "")
+})

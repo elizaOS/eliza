@@ -18,11 +18,15 @@ different product leaves these observations unconfirmed.
 
 ## Story: Update a device by cable
 
-> As a product's operator, I want to update a device only from a signed record
-> of its channel, resuming from what the device shows, so that it never takes
+> As a product's operator, I want to update a device only from a record of a
+> signed release of its channel, resuming from what the device shows, so that it never takes
 > a foreign, older or unverifiable build and no update is assumed complete.
 
-### A candidate is admitted only from a signed record of the channel, with the same OTA certificate and AVB key, its build date as post-timestamp and no lower rollback index
+### A candidate is admitted only from a record of a signed release of the channel, with the same OTA certificate and AVB key, its build date as post-timestamp and no lower rollback index
+
+The operator reads the records produced by release signing. The records
+identify the package and signing keys by digest. Android recovery verifies
+the OTA signature when it takes the package.
 
 Both records are clean and name the channel, its product and device, and
 each carries a fingerprint, a build date, a security patch level, the
@@ -177,9 +181,12 @@ enter sideload itself: the shell reboots to recovery and the operator
 chooses "Apply update from ADB". A failed transfer is sent again. After a
 complete transfer the shell asks the device to reboot and tells the
 operator to choose the reboot where recovery stays open. Each wait, for
-sideload and for the updated boot, gives the operator twenty minutes. A run
-that ends without a verified update, and a check whose next step would
-refuse, exit with status 1 naming the journal's phase and the next step.
+sideload and for the updated boot, gives the operator twenty minutes. An
+apply that ends without verification, or a dry-run apply whose next step
+would refuse, exits with status 1. Once the apply has opened a journal,
+its failure names the journal phase and the next step from the latest
+device observation. Before then, it names the reason the update could not
+start.
 
 ```quint
 type NextStep = Verify | Sideload | Retry | Bootloader | Absent | Refuse

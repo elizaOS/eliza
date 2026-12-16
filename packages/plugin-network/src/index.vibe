@@ -1,8 +1,10 @@
-// spec/network/index.md, "Availability uses the member's own evidence and calendar window"; spec/network/index.md, "A stated weekday or day of the month is read on the member's own calendar"; spec/network/index.md, "Only the authenticated turn may request a state write or relay"; spec/network/index.md, "A successful Network action requires its own matching receipt"; spec/network/index.md, "Only unseen updates for the bound member appear in the read acknowledgement"
+// spec/network/index.md, "Availability uses the member's own evidence and calendar window"; spec/network/index.md, "A stated weekday or day of the month is read on the member's own calendar"; spec/network/index.md, "Only the authenticated turn may request a state write or relay"; spec/network/index.md, "A successful Network action requires its own matching receipt"; spec/network/index.md, "Only unseen updates for the bound member appear in the read acknowledgement"; spec/network/index.md, "SET_STATE, RELAY and GET_UPDATES act for the member's current turn alone"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
-import type { Action, ActionResult, Memory, Plugin } from "@elizaos/core"
+import { defineAction, type FiledOn, type Handled, type Memory, type Plugin, type Refused } from "@elizaos/core"
+import type { Sender } from "../gen/_machine.ts"
 import { isoEpochDay, statedNetworkWindow } from "./dates.vibe"
-import { initial, machineOver, effectiveNetworkAvailability, networkWindow, validNetworkAvailability, type Availability, type AvailabilityCue, type AvailabilityRequest, type MemberTurn, type NetworkAction, type NetworkOutcome } from "../gen/network.effect.vibe"
+import type { MaybeText } from "../gen/core__actionInput.effect.vibe"
+import { initial, machineOver, effectiveNetworkAvailability, networkRelay, networkSetState, networkUpdates, networkUpdatesFor, networkWindow, Schemas, validNetworkAvailability, type Availability, type AvailabilityCue, type AvailabilityRequest, type MemberTurn, type NetworkAction, type NetworkOutcome, type NetworkRelayInput, type NetworkSetStateInput } from "../gen/network.effect.vibe"
 import * as From from "./senders.auth.vibe"
 
 module node {
@@ -38,16 +40,30 @@ export interface NetworkServiceOptions {
   readonly secret: Redacted.Redacted<string>
 }
 
-const StateReceipt = Schema.Struct({ eventId: Schema.NullOr(Schema.String), previous: Schema.String, current: Schema.String, committedAt: Schema.String, replayed: Schema.Boolean, unchanged: Schema.Boolean })
-const RelayReceipt = Schema.Struct({ decision: Schema.Literals(["pass", "hold", "block", "none"]), senderNotice: Schema.String, delivered: Schema.Boolean, replayed: Schema.Boolean })
-const UpdatesReceipt = Schema.Struct({ items: Schema.Array(Schema.Struct({ summary: Schema.String })) })
-const SetStateParameters = Schema.Struct({ state: Schema.Literals(["open", "busy", "traveling", "paused"]), from: Schema.optionalKey(Schema.String), until: Schema.optionalKey(Schema.String), evidence: Schema.optionalKey(Schema.String), note: Schema.optionalKey(Schema.String) })
-const RelayParameters = Schema.Struct({ itemId: Schema.optionalKey(Schema.String) })
+schema StateReceipt {
+  readonly eventId: string | null
+  readonly previous: string
+  readonly current: string
+  readonly committedAt: string
+  readonly replayed: boolean
+  readonly unchanged: boolean
+}
+
+schema RelayReceipt {
+  readonly decision: "pass" | "hold" | "block" | "none"
+  readonly senderNotice: string
+  readonly delivered: boolean
+  readonly replayed: boolean
+}
+
+schema UpdatesReceipt {
+  readonly items: readonly Schema.Unknown[]
+}
 
 const application = { NtwrkApp: "ntwrk", SlopApp: "slop", PeonApp: "peon", FriendsApp: "friends" } as const
 const stateName: Record<Availability, string> = { OpenAvailability: "open", BusyAvailability: "busy", TravelingAvailability: "traveling", PausedAvailability: "paused" }
-const availabilityOf = { open: "OpenAvailability", busy: "BusyAvailability", traveling: "TravelingAvailability", paused: "PausedAvailability" } as const
-const failed = (text: string): ActionResult => ({ success: false, text, continueChain: false })
+const availabilityOf = { Open: "OpenAvailability", Busy: "BusyAvailability", Traveling: "TravelingAvailability", Paused: "PausedAvailability" } as const
+const failed = (text: string): Refused => ({ refused: text, continueChain: false })
 
 function safeOrigin(value: string): string | undefined {
   try {
@@ -71,8 +87,8 @@ export effect function postNetwork(options: NetworkServiceOptions, path: "/inter
 }
 
 function units(text: string): number[] { return Array.from({ length: text.length }, (_, index) => text.charCodeAt(index)) }
-function parameters(raw: unknown): unknown { return typeof raw === "object" && raw !== null && "parameters" in raw ? raw.parameters : raw }
 function isoDay(value: number): string | null { return value < 0 ? null : new Date(value * 86400000).toISOString() }
+function given(value: MaybeText): string | undefined { return value.tag === "SomeText" ? value.given : undefined }
 function cue(text: string): AvailabilityCue {
   if (/\b(?:travel(?:ing|ling)?|out of town|away)\b/i.test(text)) return "TravelCue"
   if (/\b(?:pause|stop matching|take a break)\b/i.test(text)) return "PauseCue"
@@ -81,53 +97,103 @@ function cue(text: string): AvailabilityCue {
   return "NoCue"
 }
 
+export effect function openNetworkOperation() {
+  const kept = try Ref.make(initial)
+  const machine = try machineOver(() => Ref.get(kept), next => Ref.set(kept, next))
+  return {
+    state: () => machine.get(),
+    bind: (turn: MemberTurn, by: Sender<"NetworkHost">) => machine.send({ type: "bindNetworkTurn", turn }, by),
+    requestAvailability: (availabilityRequest: AvailabilityRequest, by: Sender<"NetworkHost">) => machine.send({ type: "setNetworkAvailability", availabilityRequest }, by),
+    requestRelay: (itemId: string, by: Sender<"NetworkHost">) => machine.send({ type: "relayNetwork", itemId }, by),
+    observe: (turn: MemberTurn, operation: NetworkAction, result: NetworkOutcome, by: Sender<"NetworkService">) => machine.send({ type: "observeNetworkAction", turn, operation, result }, by),
+  }
+}
+
 export function createNetworkEdgePlugin(options: { readonly service: NetworkServiceOptions; readonly authority: NetworkTurnAuthority; readonly actionsEnabled?: boolean }): Plugin {
   const host = options.authority
   const turn: MemberTurn = { ...host.turn, messageUnits: units(host.text) }
   const bound = { ...(host.route === undefined ? {} : { networkAuthority: host.route }), memberId: turn.memberId, channel: host.channel, app: application[turn.app], messageId: turn.messageId }
   const isCurrent = (message: Memory) => typeof message.content.text === "string" && message.content.text.trim() === host.text.trim()
-  effect function run(action: "state" | "relay" | "updates", message: Memory, raw: unknown) {
-    if (!isCurrent(message)) return failed("The Network request no longer matches the member's turn.")
-    if (action === "updates") {
-      const receipt = try Schema.decodeUnknownEffect(UpdatesReceipt)(try postNetwork(options.service, "/internal/updates", turn.messageId, bound))
-      return { success: true, text: receipt.items.length === 0 ? "No new Network updates." : `Network updates:\n${receipt.items.map(item => `- ${item.summary}`).join("\n")}`, data: { count: receipt.items.length } } satisfies ActionResult
-    }
-    const kept = try Ref.make(initial)
-    const journal = try machineOver(() => Ref.get(kept), next => Ref.set(kept, next))
-    try journal.send({ type: "bindNetworkTurn", turn }, From.host)
-    if (action === "relay") {
-      if (host.singlePlayer) return failed("Relays are unavailable for this Network account.")
-      const input = try Schema.decodeUnknownEffect(RelayParameters)(parameters(raw) ?? {})
-      const itemId = input.itemId?.trim() ?? ""
-      const dispatched = try journal.send({ type: "relayNetwork", itemId }, From.host)
-      const receipt = try Schema.decodeUnknownEffect(RelayReceipt)(try postNetwork(options.service, "/internal/relay", turn.messageId, { ...bound, itemId: itemId === "" ? null : itemId, text: host.text }))
-      const result: NetworkOutcome = receipt.decision === "hold" ? { tag: "RelayHeld" } : receipt.decision === "block" ? { tag: "RelayBlocked" } : receipt.decision === "none" ? { tag: "RelayNotRequested" } : receipt.delivered ? { tag: "RelayDelivered", deliveryRequestId: turn.messageId } : { tag: "RelayUnconfirmed" }
-      try journal.send({ type: "observeNetworkAction", turn, operation: dispatched.state.operation, result }, From.service)
-      return { success: result.tag === "RelayDelivered", text: receipt.senderNotice || (result.tag === "RelayDelivered" ? "Passed on." : result.tag === "RelayUnconfirmed" ? "The service accepted the request. Delivery is unconfirmed." : "The message was not sent."), data: { decision: receipt.decision, delivered: receipt.delivered, replayed: receipt.replayed } } satisfies ActionResult
-    }
-    const input = try Schema.decodeUnknownEffect(SetStateParameters)(parameters(raw))
-    const evidence = input.evidence?.trim() || host.text
-    const at = try Clock.currentTimeMillis
-    const localDay = isoEpochDay(new Intl.DateTimeFormat("en-CA", { timeZone: host.timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at))
-    const request: AvailabilityRequest = { requested: availabilityOf[input.state], suggested: { begins: isoEpochDay(input.from), ends: isoEpochDay(input.until) }, today: localDay, words: { bodyUnits: turn.messageUnits, quoteUnits: units(evidence), quoteOffset: host.text.indexOf(evidence), cue: cue(evidence), statedWindow: localDay < 0 ? { begins: -1, ends: -1 } : statedNetworkWindow(host.text, localDay) } }
-    if ((input.note?.length ?? 0) > 280 || !validNetworkAvailability(request)) return failed("Those dates or that availability do not match the member's request.")
-    const next: NetworkAction = { tag: "SetAvailability", availability: effectiveNetworkAvailability(request), window: networkWindow(request) }
-    try journal.send({ type: "setNetworkAvailability", availabilityRequest: request }, From.host)
-    const idempotencyKey = `state:${turn.memberId}:${turn.messageId}`
-    const receipt = try Schema.decodeUnknownEffect(StateReceipt)(try postNetwork(options.service, "/internal/set-state", idempotencyKey, { ...bound, idempotencyKey, state: stateName[next.availability], from: isoDay(next.window.begins), until: isoDay(next.window.ends), note: input.note ?? null }))
-    if (!receipt.unchanged && (receipt.eventId === null || receipt.eventId === "")) return failed("The Network service did not confirm the change.")
-    const result: NetworkOutcome = receipt.unchanged ? { tag: "AvailabilityUnchanged" } : { tag: "AvailabilityCommitted", eventId: receipt.eventId ?? "" }
-    try journal.send({ type: "observeNetworkAction", turn, operation: next, result }, From.service)
-    return { success: true, text: receipt.unchanged ? `Your availability was already ${receipt.current}.` : `Your availability is now ${receipt.current}.`, data: { eventId: receipt.eventId, replayed: receipt.replayed } } satisfies ActionResult
+  const validate = (_runtime: unknown, message: Memory) => Promise.resolve(isCurrent(message))
+  function answered<R, E>(message: Memory, work: R!E!HttpClient.HttpClient): Promise<R | Refused> {
+    if (!isCurrent(message)) return Promise.resolve(failed("The Network request no longer matches the member's turn."))
+    return runPromise(Effect.catch(Effect.provide(work, FetchHttpClient.layer), () => succeed(failed("The Network service could not confirm this request."))))
+  }
+  effect function journal() {
+    const opened = try openNetworkOperation()
+    try opened.bind(turn, From.host)
+    return opened
   }
 
-  const action = (name: string, description: string, kind: "state" | "relay" | "updates", args: Action["parameters"]): Action => ({
-    name, description, contexts: ["network"], roleGate: { minRole: "GUEST" }, ...(args === undefined ? {} : { parameters: args }), validate: async (_runtime, message) => isCurrent(message),
-    handler: (_runtime, message, _state, raw) => runPromise(Effect.catch(Effect.provide(run(kind, message, raw), FetchHttpClient.layer), () => succeed(failed("The Network service could not confirm this request.")))),
-  })
+  effect function setState(input: NetworkSetStateInput, by: typeof From.host) {
+    const evidence = given(input.evidence)?.trim() || host.text
+    const at = try Clock.currentTimeMillis
+    const localDay = isoEpochDay(new Intl.DateTimeFormat("en-CA", { timeZone: host.timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at))
+    const request: AvailabilityRequest = { requested: availabilityOf[input.state], suggested: { begins: isoEpochDay(given(input.starts)), ends: isoEpochDay(given(input.until)) }, today: localDay, words: { bodyUnits: turn.messageUnits, quoteUnits: units(evidence), quoteOffset: host.text.indexOf(evidence), cue: cue(evidence), statedWindow: localDay < 0 ? { begins: -1, ends: -1 } : statedNetworkWindow(host.text, localDay) } }
+    const note = given(input.note)
+    if ((note?.length ?? 0) > 280 || !validNetworkAvailability(request)) return failed("Those dates or that availability do not match the member's request.")
+    const next: NetworkAction = { tag: "SetAvailability", availability: effectiveNetworkAvailability(request), window: networkWindow(request) }
+    const states = try journal()
+    const requested = try states.requestAvailability(request, by)
+    const idempotencyKey = `state:${turn.memberId}:${turn.messageId}`
+    const receipt = try Schema.decodeUnknownEffect(StateReceipt)(try postNetwork(options.service, "/internal/set-state", idempotencyKey, { ...bound, idempotencyKey, state: stateName[next.availability], from: isoDay(next.window.begins), until: isoDay(next.window.ends), note: note ?? null }))
+    if (!receipt.unchanged && (receipt.eventId === null || receipt.eventId === "")) return failed("The Network service did not confirm the change.")
+    const result: NetworkOutcome = receipt.unchanged ? { tag: "AvailabilityUnchanged" } : { tag: "AvailabilityCommitted", eventId: receipt.eventId ?? "" }
+    try states.observe(turn, next, result, From.service)
+    return {
+      text: receipt.unchanged ? `Your availability was already ${receipt.current}.` : `Your availability is now ${receipt.current}.`,
+      data: { eventId: receipt.eventId, replayed: receipt.replayed },
+      filed: [try Effect.orDie(Effect.try({ try: () => networkSetState.receipt("network.state", requested), catch: (e) => e }))],
+      resourceId: turn.memberId,
+    } satisfies Handled<FiledOn<typeof networkSetState, "SetState">>
+  }
+
+  effect function relay(input: NetworkRelayInput, by: typeof From.host) {
+    if (host.singlePlayer) return failed("Relays are unavailable for this Network account.")
+    const itemId = given(input.itemId)?.trim() ?? ""
+    const relays = try journal()
+    const dispatched = try relays.requestRelay(itemId, by)
+    const receipt = try Schema.decodeUnknownEffect(RelayReceipt)(try postNetwork(options.service, "/internal/relay", turn.messageId, { ...bound, itemId: itemId === "" ? null : itemId, text: host.text }))
+    const result: NetworkOutcome = receipt.decision === "hold" ? { tag: "RelayHeld" } : receipt.decision === "block" ? { tag: "RelayBlocked" } : receipt.decision === "none" ? { tag: "RelayNotRequested" } : receipt.delivered ? { tag: "RelayDelivered", deliveryRequestId: turn.messageId } : { tag: "RelayUnconfirmed" }
+    try relays.observe(turn, dispatched.state.operation, result, From.service)
+    const data = { decision: receipt.decision, delivered: receipt.delivered, replayed: receipt.replayed }
+    if (result.tag !== "RelayDelivered") return { ...failed(receipt.senderNotice || (result.tag === "RelayUnconfirmed" ? "The service accepted the request. Delivery is unconfirmed." : "The message was not sent.")), data }
+    return { text: receipt.senderNotice || "Passed on.", data, filed: [try Effect.orDie(Effect.try({ try: () => networkRelay.receipt("network.relay", dispatched), catch: (e) => e }))], resourceId: turn.messageId } satisfies Handled<FiledOn<typeof networkRelay, "RelayItem">>
+  }
+
+  effect function updates() {
+    const raw = try Schema.decodeUnknownEffect(UpdatesReceipt)(try postNetwork(options.service, "/internal/updates", turn.messageId, bound))
+    const decoded = try Schema.decodeUnknownEffect(Schema.Array(Schemas.NetworkUpdate))(raw.items)
+    const items = networkUpdatesFor(turn.memberId, [...decoded])
+    return {
+      text: items.length === 0 ? "No new Network updates." : `Network updates:\n${items.map(item => `- ${item.summary}`).join("\n")}`,
+      data: { count: items.length, updateIds: items.map(item => item.updateId) },
+      filed: [try Effect.orDie(Effect.try({ try: () => networkUpdates.debt("network.updates"), catch: (e) => e }))],
+      resourceId: turn.memberId,
+    } satisfies Handled<FiledOn<typeof networkUpdates, "ShowUpdates">>
+  }
+
   return { name: "@elizaos/plugin-network", description: "Network member availability, updates and relays", contexts: ["network"], actions: options.actionsEnabled === false ? [] : [
-    action("SET_STATE", "Change the member's availability only using their current words and dates.", "state", [{ name: "state", description: "open, busy, traveling, or paused", required: true, schema: { type: "string", enum: ["open", "busy", "traveling", "paused"] } }, { name: "evidence", description: "Exact words from the member's message", schema: { type: "string" } }, { name: "from", description: "Start date", schema: { type: "string" } }, { name: "until", description: "End date", schema: { type: "string" } }, { name: "note", description: "Member's reason", schema: { type: "string" } }]),
-    action("GET_UPDATES", "Show and acknowledge the member's new Network updates.", "updates", []),
-    action("RELAY", "Ask the Network to pass the member's exact message to an active introduction or plan.", "relay", [{ name: "itemId", description: "Optional exact active item identifier", schema: { type: "string" } }]),
+    defineAction(networkSetState, {
+      description: "Change the member's availability only using their current words and dates.",
+      describe: { state: "open, busy, traveling, or paused", evidence: "Exact words from the member's message", starts: "Start date", until: "End date", note: "Member's reason" },
+      validate,
+      sign: () => From.host,
+      handle: { SetState: (input, { by, message }) => answered(message, setState(input, by)) },
+    }),
+    defineAction(networkUpdates, {
+      description: "Show and acknowledge the member's new Network updates.",
+      describe: {},
+      validate,
+      sign: () => From.host,
+      handle: { ShowUpdates: (_, { message }) => answered(message, updates()) },
+    }),
+    defineAction(networkRelay, {
+      description: "Ask the Network to pass the member's exact message to an active introduction or plan.",
+      describe: { itemId: "Optional exact active item identifier" },
+      validate,
+      sign: () => From.host,
+      handle: { RelayItem: (input, { by, message }) => answered(message, relay(input, by)) },
+    }),
   ] }
 }

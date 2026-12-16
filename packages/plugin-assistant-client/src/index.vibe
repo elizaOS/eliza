@@ -1,5 +1,9 @@
-// spec/agent/deviceActions/operations.md, "A proposal is valid only when its shape, its need and its binding all hold"; spec/agent/deviceActions/operations.md, "A receipt is admitted only when its evidence agrees with what it reports"; spec/agent/deviceActions/operations.md, "Only a reversible local operation bound to the owner's current message may run without a review"
+// spec/agent/deviceActions/operations.md, "A proposal is valid only when its shape, its need and its binding all hold"; spec/agent/deviceActions/operations.md, "A receipt is admitted only when its evidence agrees with what it reports"; spec/agent/deviceActions/operations.md, "Only a reversible local operation bound to the owner's current message may run without a review"; spec/assistant/reminderPresentation.md, "Story: Carry an exact saved reminder to its delivery"
 export {
   foregroundReviewTypes, isForegroundReviewType, readForegroundReviewOperation, isForegroundReviewOperation, foregroundReviewOperationAvailable,
   ReviewResultRefused, foregroundReviewResult, type ForegroundReviewOperation,
 } from "./review.vibe"
+export {
+  ReminderPresentationInvalid, reminderPresentationAuthority, reminderPresentationValid, sharedReminderPresentationAuthority,
+  type IssuedReminderPresentation, type ReminderAuthority, type ReminderPresentationAuthority, type ReminderPresentationEvent,
+} from "./reminder-presentation.vibe"

@@ -16,7 +16,7 @@ import outside as O from "./outside"
 type Filter = AllChats | UnreadChats | PersonalChats | GroupChats | ChannelChats | ArchivedChats | FolderChats
 type Failure = Fine | Offline | Revoked | Unreachable
 type ListAnswer =
-  | ListOk({ found: int, following: str, unread: int, mentions: int, now: int })
+  | ListOk({ found: int, following: str, unread: int, mentions: int, now: int, seen: Set[str], muted: Set[str] })
   | ListErr({ failure: Failure })
 type Selection = { tab: Filter, folderId: int, query: str }
 type Count = { credentialRev: int, unread: int, mentions: int, at: int, fresh: bool }
@@ -46,10 +46,10 @@ pure val ticketValues = 1.to(20)
 pure val idValues = 1.to(8)
 pure val chatValues = Set("user:1", "channel:2")
 pure val answerValues = Set(
-  ListOk({ found: 0, following: "", unread: 0, mentions: 0, now: 1 }),
-  ListOk({ found: 2, following: "p1", unread: 2, mentions: 1, now: 5 }),
-  ListOk({ found: 2, following: "p2", unread: 2, mentions: 0, now: 5 }),
-  ListOk({ found: 1, following: "", unread: 1, mentions: 3, now: 5 }),
+  ListOk({ found: 0, following: "", unread: 0, mentions: 0, now: 1, seen: Set(), muted: Set() }),
+  ListOk({ found: 2, following: "p1", unread: 2, mentions: 1, now: 5, seen: Set("user:1", "channel:2"), muted: Set("user:1") }),
+  ListOk({ found: 2, following: "p2", unread: 2, mentions: 0, now: 5, seen: Set("user:1", "channel:2"), muted: Set() }),
+  ListOk({ found: 1, following: "", unread: 1, mentions: 3, now: 5, seen: Set("channel:2"), muted: Set() }),
   ListErr({ failure: Offline }),
   ListErr({ failure: Revoked }),
 )
@@ -114,7 +114,7 @@ pure def canListed(s: ChatList, ticket: int): bool = O::canAnswer(s.list, ticket
 
 pure def nonNegative(x: int): int = if (x >= 0) x else 0
 
-pure def pageListed(following: str, s: ChatList, found: int, unread: int, mentions: int, now: int): ChatList =
+pure def pageListed(following: str, s: ChatList, found: int, unread: int, mentions: int, now: int, pageChats: Set[str], pageMuted: Set[str]): ChatList =
   val counts = s.selected.tab == AllChats and s.selected.query == "" and not(s.further)
   val seen = nonNegative(unread)
   val fresh = following != "" and not(s.spent.contains(following))
@@ -124,6 +124,7 @@ pure def pageListed(following: str, s: ChatList, found: int, unread: int, mentio
     total: (if (s.further) s.total else 0) + nonNegative(found),
     cursor: if (fresh) following else "",
     count: if (counts) { credentialRev: s.credentialRev, unread: seen, mentions: if (mentions > seen) seen else nonNegative(mentions), at: now, fresh: true } else s.count,
+    mutedChats: s.mutedChats.exclude(pageChats).union(pageMuted),
   }
 
 pure def listed(s: ChatList, ticket: int, answer: ListAnswer): ChatList =
@@ -131,7 +132,7 @@ pure def listed(s: ChatList, ticket: int, answer: ListAnswer): ChatList =
     | ListErr(err) =>
       if (err.failure == Revoked) { ...initial, credentialRev: s.credentialRev, list: O::answer(s.list, false), failure: Revoked, muteOp: O::plan(s.muteOp.id) }
       else { ...s, list: O::answer(s.list, false), further: false, failure: if (err.failure == Fine) Unreachable else err.failure, count: { ...s.count, fresh: false } }
-    | ListOk(page) => pageListed(page.following, s, page.found, page.unread, page.mentions, page.now)
+    | ListOk(page) => pageListed(page.following, s, page.found, page.unread, page.mentions, page.now, page.seen, page.muted)
   }
 ```
 
@@ -146,6 +147,8 @@ pure def alwaysCursorUsedOnce(s: ChatList): bool = s.cursor != "" implies (not(s
 ```
 
 ### Muting or unmuting a chat is one attempt at a time, and the switch follows only Telegram's confirmed answer
+
+A read answers with the chats it saw and which of them Telegram has muted; taking the answer settles those chats' switches to Telegram's state, so a chat muted elsewhere shows muted here and can be unmuted here.
 
 ```quint
 pure def canToggleMute(s: ChatList, chat: str, muted: bool): bool =
@@ -191,7 +194,11 @@ pure def leadsToReadEnds(s: ChatList, after: ChatList): bool =
 pure val fair_listed = "weak"
 
 pure def sometimesSearchShown(s: ChatList): bool = s.selected.query != "" and s.list.status == O::Loaded and s.total > 0
+pure val eval_witness_sometimesSearchShown = (("sessionChanged", 1, true), ("search", "alex"), ("listed", 2, ListOk({ found: 1, following: "", unread: 1, mentions: 0, now: 5, seen: Set("user:1"), muted: Set() })))
 pure def sometimesSecondPageLoaded(s: ChatList): bool = s.pages >= 2
+pure val eval_witness_sometimesSecondPageLoaded = (("sessionChanged", 1, true), ("listed", 1, ListOk({ found: 2, following: "p1", unread: 2, mentions: 1, now: 5, seen: Set("user:1"), muted: Set() })), "loadMore", ("listed", 2, ListOk({ found: 1, following: "", unread: 1, mentions: 0, now: 5, seen: Set("channel:2"), muted: Set() })))
 pure def sometimesHomeAttentionReady(s: ChatList): bool = attention(s).standing == Ready and attention(s).unread > 0
+pure val eval_witness_sometimesHomeAttentionReady = (("sessionChanged", 1, true), ("listed", 1, ListOk({ found: 2, following: "", unread: 2, mentions: 1, now: 5, seen: Set("user:1"), muted: Set() })))
 pure def sometimesMutedChat(s: ChatList): bool = s.mutedChats.size() > 0
+pure val eval_witness_sometimesMutedChat = (("sessionChanged", 1, true), ("toggleMute", "user:1", true), ("muteAnswered", 1, "user:1", true, true, true))
 ```

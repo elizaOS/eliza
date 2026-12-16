@@ -42,7 +42,7 @@ final class DeviceAgentCredentials implements AgentCredentials {
     CredentialReader.Credential credential = reader.current();
     if (credential == null || !credential.account().complete()) return null;
     return new Active(credential.version(), credential.value(), credential.keyExpiresAt(),
-      new Account(credential.account().userId(), credential.account().organizationId()));
+      new Account(credential.account().userId(), credential.account().organizationId()), credential.ownerGeneration());
   }
 
   @Override public StorageKey storageKey(Account account, long epoch) {

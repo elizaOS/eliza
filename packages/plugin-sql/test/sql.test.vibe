@@ -1,0 +1,247 @@
+// spec/sql/index.md, "Story: Attach a SQL adapter only after its schema is ready"; spec/sql/index.md, "Applied migrations are a prefix of the desired sequence and must match their recorded checksum"; spec/sql/index.md, "A scoped read or mutation must name the active tenant and agent"; spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open"
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { PGlite } from "@electric-sql/pglite"
+import { vector } from "@electric-sql/pglite/vector"
+import { ChannelType, type UUID } from "@elizaos/core"
+import { Pool, type Client, type PoolClient } from "pg"
+import {
+  CORE_SCHEMA_MIGRATION,
+  createPgliteClient,
+  createPostgresClient,
+  createSqlAdapter,
+  openEmbeddedPostgresAdapter,
+  openPostgresAdapter,
+  prepareEmbeddedPostgres,
+  sqlPlugin,
+  sqlRecordVisible,
+} from "../src/index.vibe"
+
+const AGENT_A = "00000000-0000-0000-0000-000000000101" as UUID
+const AGENT_B = "00000000-0000-0000-0000-000000000102" as UUID
+const WORLD_1 = "00000000-0000-0000-0000-000000000110" as UUID
+const ROOM_1 = "00000000-0000-0000-0000-000000000120" as UUID
+const ENTITY_1 = "00000000-0000-0000-0000-000000000130" as UUID
+const ENTITY_2 = "00000000-0000-0000-0000-000000000131" as UUID
+const MEM_1 = "00000000-0000-0000-0000-000000000150" as UUID
+const MEM_2 = "00000000-0000-0000-0000-000000000151" as UUID
+const TASK_1 = "00000000-0000-0000-0000-000000000160" as UUID
+
+it.effect(`Attach an embedded PGlite adapter and keep it open across CRUD, vector search, and transactions (spec/sql/index.md, "Story: Attach a SQL adapter only after its schema is ready")`, effect () => {
+  const adapter = try openEmbeddedPostgresAdapter({ actor: { tenantId: "tenant-1", agentId: AGENT_A } })
+  try ensuring(tryPromise(async () => {
+    assert.isTrue(await adapter.isReady())
+    assert.deepStrictEqual(await adapter.createAgents([{ id: AGENT_A, name: "Postgres Eliza" }]), [AGENT_A])
+    assert.strictEqual(await adapter.countAgents(), 1)
+
+    await adapter.createWorlds([{ id: WORLD_1, agentId: AGENT_A, name: "Workspace" }])
+    await adapter.createRooms([{ id: ROOM_1, agentId: AGENT_A, worldId: WORLD_1, name: "Main", source: "api", type: ChannelType.DM }])
+    await adapter.createEntities([
+      { id: ENTITY_1, agentId: AGENT_A, names: ["Alice"] },
+      { id: ENTITY_2, agentId: AGENT_A, names: ["Bob"] },
+    ])
+    await adapter.createRoomParticipants([ENTITY_1, ENTITY_2], ROOM_1)
+    assert.deepStrictEqual(await adapter.areRoomParticipants([{ roomId: ROOM_1, entityId: ENTITY_1 }]), [true])
+
+    await adapter.ensureEmbeddingDimension(3)
+    await adapter.createMemories([
+      {
+        tableName: "messages",
+        memory: { id: MEM_1, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, content: { text: "pgvector alpha" }, embedding: [1, 0, 0], createdAt: 10 },
+      },
+      {
+        tableName: "messages",
+        memory: { id: MEM_2, agentId: AGENT_A, entityId: ENTITY_2, roomId: ROOM_1, worldId: WORLD_1, content: { text: "pgvector beta" }, embedding: [0, 1, 0], createdAt: 20 },
+      },
+    ])
+    const ranked = await adapter.searchMemories({ tableName: "messages", embedding: [0.9, 0.1, 0], match_threshold: 0.5, count: 1 })
+    assert.strictEqual(ranked.length, 1)
+    assert.strictEqual(ranked[0]?.id, MEM_1)
+
+    await adapter.createTasks([{ id: TASK_1, agentId: AGENT_A, roomId: ROOM_1, worldId: WORLD_1, entityId: ENTITY_1, name: "sync", tags: ["sql"], createdAt: 100 }])
+    assert.strictEqual((await adapter.getTasksByName("sync")).length, 1)
+
+    assert.isTrue(await adapter.compareAndSetCache("state", undefined, { v: 1 }))
+    assert.isFalse(await adapter.compareAndSetCache("state", undefined, { v: 2 }))
+    assert.isTrue(await adapter.compareAndSetCache("state", { v: 1 }, { v: 2 }))
+    assert.deepStrictEqual((await adapter.getCaches<{ v: number }>(["state"])).get("state"), { v: 2 })
+
+    let aborted = false
+    try {
+      await adapter.transaction(async (tx) => {
+        await tx.setCaches([{ key: "rolled-back", value: "ephemeral" }])
+        throw new Error("force rollback")
+      })
+    } catch {
+      aborted = true
+    }
+    assert.isTrue(aborted)
+    assert.isUndefined((await adapter.getCaches<string>(["rolled-back"])).get("rolled-back"))
+
+    await adapter.transaction(async (tx) => {
+      let parentCloseErr: unknown
+      try {
+        await adapter.close()
+      } catch (err) {
+        parentCloseErr = err
+      }
+      assert.strictEqual((parentCloseErr as { readonly code?: string } | undefined)?.code, "SQL_TX_ACTIVE")
+      assert.isTrue(await adapter.isReady())
+
+      let txCloseErr: unknown
+      try {
+        await tx.close()
+      } catch (err) {
+        txCloseErr = err
+      }
+      assert.strictEqual((txCloseErr as { readonly code?: string } | undefined)?.code, "SQL_TX_ACTIVE")
+      assert.isTrue(await tx.isReady())
+
+      await tx.setCaches([{ key: "tx-still-open", value: "ok" }])
+    })
+    assert.strictEqual((await adapter.getCaches<string>(["tx-still-open"])).get("tx-still-open"), "ok")
+  }), orDie(tryPromise(() => adapter.close())))
+})
+
+it.effect(`Enforce RLS tenant/agent scoping and reject cross-agent writes (spec/sql/index.md, "A scoped read or mutation must name the active tenant and agent")`, effect () => {
+  const db = try tryPromise(() => PGlite.create({ extensions: { vector } }))
+  const client = try Effect.try(() => createPgliteClient(db))
+  try ensuring(effect {
+    const adapterA = try openPostgresAdapter({ connection: client, actor: { tenantId: "tenant-a", agentId: AGENT_A } })
+    const adapterB = try openPostgresAdapter({ connection: client, actor: { tenantId: "tenant-b", agentId: AGENT_B } })
+
+    try tryPromise(async () => {
+      assert.isTrue(sqlRecordVisible({ tenantId: "tenant-a", agentId: AGENT_A }, { rowTenant: "tenant-a", rowAgent: AGENT_A }))
+      assert.isFalse(sqlRecordVisible({ tenantId: "tenant-a", agentId: AGENT_A }, { rowTenant: "tenant-b", rowAgent: AGENT_A }))
+
+      await adapterA.setCaches([{ key: "secret", value: "alpha-only" }])
+      await adapterB.setCaches([{ key: "secret", value: "beta-only" }])
+
+      assert.strictEqual((await adapterA.getCaches<string>(["secret"])).get("secret"), "alpha-only")
+      assert.strictEqual((await adapterB.getCaches<string>(["secret"])).get("secret"), "beta-only")
+
+      let rejectedCrossAgent = false
+      try {
+        await adapterA.createAgents([{ id: AGENT_B, name: "Wrong Agent" }])
+      } catch {
+        rejectedCrossAgent = true
+      }
+      assert.isTrue(rejectedCrossAgent)
+
+      const viaFactory = await createSqlAdapter({ agentId: AGENT_A, tenantId: "tenant-a", client })
+      assert.strictEqual((await viaFactory.getCaches<string>(["secret"])).get("secret"), "alpha-only")
+    })
+  }, orDie(tryPromise(() => client.close())))
+})
+
+it.effect(`Detect migration checksum conflicts and support durable PGlite reopening via sqlPlugin (spec/sql/index.md, "Applied migrations are a prefix of the desired sequence and must match their recorded checksum")`, effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const fs = try FileSystem.FileSystem
+      const path = try Path.Path
+      const folder = try fs.makeTempDirectoryScoped()
+      const dataDir = path.join(folder, "pglite-data")
+
+      const first = try prepareEmbeddedPostgres(dataDir, ["eliza_agents"], [CORE_SCHEMA_MIGRATION])
+      try Effect.try(() => assert.strictEqual(first.length, 1))
+
+      const conflict = try exit(prepareEmbeddedPostgres(dataDir, ["eliza_agents"], [{ ...CORE_SCHEMA_MIGRATION, checksum: "tampered-checksum" }]))
+      try Effect.try(() => assert.isTrue(Exit.isFailure(conflict)))
+
+      const pluginAdapter = try tryPromise(async () =>
+        await sqlPlugin.adapter!(AGENT_A, { ELIZA_TENANT_ID: "tenant-reopen", PGLITE_DATA_DIR: dataDir }),
+      )
+      try ensuring(tryPromise(async () => {
+        await pluginAdapter.setCaches([{ key: "persisted", value: 42 }])
+        assert.strictEqual((await pluginAdapter.getCaches<number>(["persisted"])).get("persisted"), 42)
+      }), orDie(tryPromise(() => pluginAdapter.close())))
+    })
+  }
+})
+
+it.effect(`createPostgresClient wraps pg Pool, pg Client, and connection strings with transactions and savepoints (spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open")`, effect () => {
+  try tryPromise(async () => {
+    const executed: string[] = []
+    let released = 0
+    let ended = 0
+    const mockQuery = async (sql: string, _params?: readonly unknown[]) => {
+      executed.push(sql)
+      return { rows: [{ ok: true }], rowCount: 1 }
+    }
+    const poolClient = {
+      query: mockQuery,
+      release: () => { released += 1 },
+    }
+    const fakePool = Object.assign(Object.create(Pool.prototype) as Pool, {
+      query: mockQuery,
+      connect: async () => poolClient as PoolClient,
+      end: async () => { ended += 1 },
+    })
+
+    const pgPoolClient = createPostgresClient(fakePool)
+    assert.strictEqual(pgPoolClient.kind, "postgres")
+    const qRes = await pgPoolClient.query<{ ok: boolean }>("SELECT 1")
+    assert.strictEqual(qRes.rows[0]?.ok, true)
+    assert.strictEqual(qRes.affectedRows, 1)
+    await pgPoolClient.exec("SELECT 2")
+
+    const txVal = await pgPoolClient.transaction(async (tx) => {
+      await tx.query("INSERT INTO demo VALUES ($1)", ["a"])
+      return await tx.transaction(async (nested) => {
+        await nested.exec("UPDATE demo SET v = 1")
+        return "committed"
+      })
+    })
+    assert.strictEqual(txVal, "committed")
+    assert.strictEqual(released, 1)
+    assert.isTrue(executed.includes("BEGIN"))
+    assert.isTrue(executed.includes("COMMIT"))
+    assert.isTrue(executed.some((s) => s.startsWith("SAVEPOINT sp_")))
+    assert.isTrue(executed.some((s) => s.startsWith("RELEASE SAVEPOINT sp_")))
+
+    let poolRollbackCaught = false
+    try {
+      await pgPoolClient.transaction(async (tx) => {
+        await tx.transaction(async () => {
+          throw new Error("nested abort")
+        })
+      })
+    } catch {
+      poolRollbackCaught = true
+    }
+    assert.isTrue(poolRollbackCaught)
+    assert.strictEqual(released, 2)
+    assert.isTrue(executed.some((s) => s.startsWith("ROLLBACK TO SAVEPOINT sp_")))
+    assert.isTrue(executed.includes("ROLLBACK"))
+    await pgPoolClient.close()
+    assert.strictEqual(ended, 1)
+
+    const clientSql: string[] = []
+    let clientEnded = 0
+    const fakeClient = {
+      query: async (sql: string) => {
+        clientSql.push(sql)
+        return { rows: [{ n: 7 }], rowCount: 1 }
+      },
+      end: async () => { clientEnded += 1 },
+    }
+    const pgDirect = createPostgresClient(fakeClient as Client)
+    assert.strictEqual((await pgDirect.query<{ n: number }>("SELECT 7")).rows[0]?.n, 7)
+    await pgDirect.exec("SELECT 8")
+    await pgDirect.transaction(async (tx) => { await tx.query("SELECT 9") })
+    let directRollback = false
+    try {
+      await pgDirect.transaction(async () => { throw new Error("client rollback") })
+    } catch {
+      directRollback = true
+    }
+    assert.isTrue(directRollback)
+    await pgDirect.close()
+    assert.strictEqual(clientEnded, 1)
+    assert.isTrue(clientSql.includes("BEGIN") && clientSql.includes("COMMIT") && clientSql.includes("ROLLBACK"))
+
+    const fromUrl = createPostgresClient("postgres://localhost:5432/eliza_test")
+    assert.strictEqual(fromUrl.kind, "postgres")
+    await fromUrl.close()
+  })
+})

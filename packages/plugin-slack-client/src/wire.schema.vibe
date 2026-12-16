@@ -1,6 +1,9 @@
-// spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/activity.md, "Each section lists the conversations it names"; spec/slack/reviewedSend.md, "A post ends sent, not sent, or unconfirmed, and an unconfirmed post is read back, never sent again"
+// spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/activity.md, "Each section lists the conversations it names"; spec/slack/reviewedSend.md, "A post ends sent, not sent, or unconfirmed, and an unconfirmed post is read back, never sent again"; spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
 const Text = Schema.String
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+
+export const slackUploadMaxBytes = 4 * 1024 * 1024
+export const slackUploadMaxBodyBytes = 6_291_456
 
 export const SlackSectionName = Schema.Literals(["all", "unread", "mentions", "channels", "direct"])
 export const SlackConversationKind = Schema.Literals(["channel", "private", "direct", "group"])
@@ -15,16 +18,118 @@ export const SlackSignedOutWire = Schema.Struct({ ok: Schema.Literal(true), revo
 export const SlackConversationWire = Schema.Struct({
   id: Text, kind: SlackConversationKind, name: Text, title: Text, latestTs: Text, lastRead: Text,
   counted: Schema.Boolean, unread: Count, unreadAtLeast: Schema.Boolean, mentions: Count, threadReplies: Count, muted: Schema.Boolean,
+  peer: Schema.optionalKey(Text),
+  peerImage: Schema.optionalKey(Text),
+  topic: Schema.optionalKey(Text),
+  purpose: Schema.optionalKey(Text),
+  memberCount: Schema.optionalKey(Count),
 })
 export const SlackConversationsWire = Schema.Struct({ conversations: Schema.Array(SlackConversationWire), nextCursor: Schema.optionalKey(Text) })
 
 export const SlackReactionWire = Schema.Struct({ name: Text, count: Count, mine: Schema.Boolean })
+export const SlackBlockConfirmWire = Schema.Struct({ title: Text, text: Text, confirm: Text, deny: Text })
+export const SlackBlockButtonWire = Schema.Struct({
+  type: Schema.Literal("button"),
+  actionId: Text,
+  text: Text,
+  value: Schema.optionalKey(Text),
+  url: Schema.optionalKey(Text),
+  style: Schema.optionalKey(Schema.Literals(["primary", "danger"])),
+  confirm: Schema.optionalKey(SlackBlockConfirmWire),
+})
+export const SlackBlockImageElementWire = Schema.Struct({
+  type: Schema.Literal("image"),
+  imageUrl: Text,
+  altText: Text,
+})
+export const SlackBlockContextElementWire = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("text"), text: Text }),
+  SlackBlockImageElementWire,
+])
+export const SlackBlockAccessoryWire = Schema.Union([SlackBlockButtonWire, SlackBlockImageElementWire])
+export const SlackBlockWire = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("header"), blockId: Schema.optionalKey(Text), text: Text }),
+  Schema.Struct({
+    type: Schema.Literal("section"),
+    blockId: Schema.optionalKey(Text),
+    text: Schema.optionalKey(Text),
+    fields: Schema.optionalKey(Schema.Array(Text)),
+    accessory: Schema.optionalKey(SlackBlockAccessoryWire),
+  }),
+  Schema.Struct({ type: Schema.Literal("divider"), blockId: Schema.optionalKey(Text) }),
+  Schema.Struct({
+    type: Schema.Literal("context"),
+    blockId: Schema.optionalKey(Text),
+    elements: Schema.Array(SlackBlockContextElementWire),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("image"),
+    blockId: Schema.optionalKey(Text),
+    imageUrl: Text,
+    altText: Text,
+    title: Schema.optionalKey(Text),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("actions"),
+    blockId: Schema.optionalKey(Text),
+    elements: Schema.Array(SlackBlockButtonWire),
+  }),
+])
+export const SlackAttachmentFieldWire = Schema.Struct({
+  title: Schema.optionalKey(Text),
+  value: Schema.optionalKey(Text),
+  short: Schema.optionalKey(Schema.Boolean),
+})
+export const SlackAttachmentWire = Schema.Struct({
+  color: Schema.optionalKey(Text),
+  fallback: Schema.optionalKey(Text),
+  pretext: Schema.optionalKey(Text),
+  authorName: Schema.optionalKey(Text),
+  authorLink: Schema.optionalKey(Text),
+  authorIcon: Schema.optionalKey(Text),
+  title: Schema.optionalKey(Text),
+  titleLink: Schema.optionalKey(Text),
+  text: Schema.optionalKey(Text),
+  serviceName: Schema.optionalKey(Text),
+  serviceIcon: Schema.optionalKey(Text),
+  fromUrl: Schema.optionalKey(Text),
+  imageUrl: Schema.optionalKey(Text),
+  thumbUrl: Schema.optionalKey(Text),
+  footer: Schema.optionalKey(Text),
+  fields: Schema.optionalKey(Schema.Array(SlackAttachmentFieldWire)),
+})
+export const SlackFileWire = Schema.Struct({
+  id: Text,
+  name: Text,
+  title: Schema.optionalKey(Text),
+  mimeType: Schema.optionalKey(Text),
+  fileType: Schema.optionalKey(Text),
+  size: Schema.optionalKey(Count),
+  permalink: Schema.optionalKey(Text),
+  thumbUrl: Schema.optionalKey(Text),
+  width: Schema.optionalKey(Count),
+  height: Schema.optionalKey(Count),
+})
 export const SlackMessageWire = Schema.Struct({
-  ts: Text, user: Text, userName: Text, text: Text, threadTs: Schema.optionalKey(Text), replyCount: Count, latestReply: Schema.optionalKey(Text),
+  ts: Text, user: Text, userName: Text, userImage: Schema.optionalKey(Text), text: Text, threadTs: Schema.optionalKey(Text), replyCount: Count, latestReply: Schema.optionalKey(Text),
   reactions: Schema.Array(SlackReactionWire), edited: Schema.Boolean, own: Schema.Boolean,
+  permalink: Schema.optionalKey(Text),
+  blocks: Schema.optionalKey(Schema.Array(SlackBlockWire)),
+  attachments: Schema.optionalKey(Schema.Array(SlackAttachmentWire)),
+  files: Schema.optionalKey(Schema.Array(SlackFileWire)),
 })
 export const SlackMessagesWire = Schema.Struct({ messages: Schema.Array(SlackMessageWire), nextCursor: Schema.optionalKey(Text) })
-export const SlackUserWire = Schema.Struct({ id: Text, name: Text, realName: Text, image: Schema.optionalKey(Text), deactivated: Schema.optionalKey(Schema.Boolean) })
+export const SlackUserWire = Schema.Struct({
+  id: Text,
+  name: Text,
+  realName: Text,
+  image: Schema.optionalKey(Text),
+  deactivated: Schema.optionalKey(Schema.Boolean),
+  title: Schema.optionalKey(Text),
+  statusText: Schema.optionalKey(Text),
+  statusEmoji: Schema.optionalKey(Text),
+  isBot: Schema.optionalKey(Schema.Boolean),
+})
 export const SlackUsersWire = Schema.Struct({ users: Schema.Array(SlackUserWire) })
 export const SlackSearchWire = Schema.Struct({
   matches: Schema.Array(Schema.Struct({ channel: Text, channelName: Text, ts: Text, user: Text, userName: Text, text: Text, threadTs: Schema.optionalKey(Text), permalink: Text })),
@@ -32,6 +137,25 @@ export const SlackSearchWire = Schema.Struct({
 })
 
 export const SlackSendWire = Schema.Struct({ channel: Text, text: Text, threadTs: Schema.optionalKey(Text), broadcast: Schema.optionalKey(Schema.Boolean) })
+export const SlackUploadFileWire = Schema.Struct({
+  base64: Schema.NonEmptyString,
+  fileName: Schema.NonEmptyString,
+  mimeType: Schema.NonEmptyString,
+  comment: Schema.optionalKey(Text),
+  initialComment: Schema.optionalKey(Text),
+  threadTs: Schema.optionalKey(Text),
+})
+export const SlackUploadedFileWire = Schema.Struct({
+  ok: Schema.Literal(true),
+  fileId: Text,
+  fileName: Text,
+  mimeType: Text,
+  size: Count,
+  channelId: Text,
+  threadTs: Schema.optionalKey(Text),
+  permalink: Schema.optionalKey(Text),
+  ts: Schema.optionalKey(Text),
+})
 export const SlackEditWire = Schema.Struct({ channel: Text, ts: Text, text: Text })
 export const SlackDeleteWire = Schema.Struct({ channel: Text, ts: Text })
 export const SlackReactWire = Schema.Struct({ channel: Text, ts: Text, name: Text, add: Schema.Boolean })
@@ -62,6 +186,22 @@ export const SlackActivityWire = Schema.Struct({
 })
 export const SlackActivityPageWire = Schema.Struct({ events: Schema.Array(SlackActivityWire), sequence: Count })
 
+export const SlackCommandName = Schema.Literals(["me", "shrug", "topic", "leave", "mute", "unmute"])
+export const SlackCommandCatalogEntryWire = Schema.Struct({ name: SlackCommandName, usage: Text, description: Text })
+export const SlackCommandsWire = Schema.Struct({ commands: Schema.Array(SlackCommandCatalogEntryWire) })
+export const SlackRunCommandWire = Schema.Struct({
+  channel: Text,
+  command: Text,
+  text: Schema.optionalKey(Text),
+  threadTs: Schema.optionalKey(Text),
+})
+export const SlackCommandResultWire = Schema.Struct({
+  ok: Schema.Literal(true),
+  kind: Schema.Literals(["posted", "updated", "left", "muted"]),
+  message: Text,
+  ts: Schema.optionalKey(Text),
+})
+
 export const SlackFailureWire = Schema.Struct({ error: Schema.Struct({ code: Text, message: Text }) })
 
 export type SlackSectionName = typeof SlackSectionName.Type
@@ -72,12 +212,27 @@ export type SlackSignInRequest = typeof SlackSignInRequestWire.Type
 export type SlackSignInStart = typeof SlackSignInStartWire.Type
 export type SlackConversationView = typeof SlackConversationWire.Type
 export type SlackConversationsPage = typeof SlackConversationsWire.Type
+export type SlackBlockConfirmView = typeof SlackBlockConfirmWire.Type
+export type SlackBlockButtonView = typeof SlackBlockButtonWire.Type
+export type SlackBlockImageElementView = typeof SlackBlockImageElementWire.Type
+export type SlackBlockContextElementView = typeof SlackBlockContextElementWire.Type
+export type SlackBlockAccessoryView = typeof SlackBlockAccessoryWire.Type
+export type SlackBlockView = typeof SlackBlockWire.Type
+export type SlackAttachmentFieldView = typeof SlackAttachmentFieldWire.Type
+export type SlackAttachmentView = typeof SlackAttachmentWire.Type
+export type SlackFileView = typeof SlackFileWire.Type
 export type SlackMessageView = typeof SlackMessageWire.Type
 export type SlackMessagesPage = typeof SlackMessagesWire.Type
 export type SlackUserView = typeof SlackUserWire.Type
 export type SlackSearchPage = typeof SlackSearchWire.Type
 export type SlackSendRequest = typeof SlackSendWire.Type
+export type SlackUploadFileRequest = typeof SlackUploadFileWire.Type
+export type SlackUploadedFileView = typeof SlackUploadedFileWire.Type
 export type SlackSendOutcome = typeof SlackSendOutcomeWire.Type
 export type SlackDraftView = typeof SlackDraftWire.Type
 export type SlackActivityView = typeof SlackActivityWire.Type
 export type SlackActivityPage = typeof SlackActivityPageWire.Type
+export type SlackCommandName = typeof SlackCommandName.Type
+export type SlackCommandCatalogEntry = typeof SlackCommandCatalogEntryWire.Type
+export type SlackRunCommandRequest = typeof SlackRunCommandWire.Type
+export type SlackCommandResult = typeof SlackCommandResultWire.Type

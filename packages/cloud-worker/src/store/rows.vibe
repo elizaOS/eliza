@@ -35,11 +35,11 @@ export function machineRows<S, Ev, Rejected, Corrupt>(table: string, generated: 
   return { table, initial: generated.initial, decodeState: generated.decodeState, apply: generated.apply, next: (state) => state }
 }
 
-export function outputRows<S, Ev, O, Rejected, Corrupt>(table: string, generated: {
+export function outputRows<S, Ev, Step extends { readonly state: S }, Rejected, Corrupt>(table: string, generated: {
   readonly initial: S
   readonly decodeState: (input: unknown) => S!Corrupt
-  readonly apply: (state: S, event: Ev) => { state: S; out: O }!Rejected
-}): MachineRows<S, Ev, { state: S; out: O }, Rejected, Corrupt> {
+  readonly apply: (state: S, event: Ev) => Step!Rejected
+}): MachineRows<S, Ev, Step, Rejected, Corrupt> {
   return { table, initial: generated.initial, decodeState: generated.decodeState, apply: generated.apply, next: (stepped) => stepped.state }
 }
 
@@ -50,14 +50,14 @@ export effect function loadRow<S, Ev, Out, Rejected, Corrupt>(tx: Tx, rows: Mach
   return { state, revision: toInt(found.revision), found: true }
 }
 
-export effect function stepRow<S, Ev, Out, Rejected, Corrupt>(
+export effect function stepLoadedRow<S, Ev, Out, Rejected, Corrupt>(
   tx: Tx,
   rows: MachineRows<S, Ev, Out, Rejected, Corrupt>,
   key: string,
+  loaded: Loaded<S>,
   event: Ev,
   columns: (state: S) => Columns
 ): Stepped<S, Out>!(StoreFailure | RowCorrupt | RowConflict | Rejected) {
-  const loaded = try loadRow(tx, rows, key)
   const out = try rows.apply(loaded.state, event)
   const state = rows.next(out)
   const extra = Object.entries(columns(state))
@@ -73,4 +73,14 @@ export effect function stepRow<S, Ev, Out, Rejected, Corrupt>(
       )
   if (written.length !== 1) throw new RowConflict({ table: rows.table, key })
   return { state, out, revision: toInt(written[0].revision) }
+}
+
+export effect function stepRow<S, Ev, Out, Rejected, Corrupt>(
+  tx: Tx,
+  rows: MachineRows<S, Ev, Out, Rejected, Corrupt>,
+  key: string,
+  event: Ev,
+  columns: (state: S) => Columns
+): Stepped<S, Out>!(StoreFailure | RowCorrupt | RowConflict | Rejected) {
+  return try stepLoadedRow(tx, rows, key, try loadRow(tx, rows, key), event, columns)
 }

@@ -1,5 +1,6 @@
 // spec/core/execution.md, "Story: Settle an action before publishing its callback"
 import { foreignSync, runDetached, type Foreign } from "../edge.vibe"
+import { serviceContractKey, serviceOf } from "../kinds/service.vibe"
 import { getTrajectoryContext } from "../trajectory-context.vibe"
 import type { RecordedStage, TrajectoryRecorder } from "./trajectory-recorder.vibe"
 
@@ -28,6 +29,11 @@ function resolveDatabaseStageLogger(
     ? (candidate as SemanticStageDatabaseLogger)
     : null
 }
+
+const trajectoriesStageLoggerKey = serviceContractKey(
+  "trajectories",
+  (found): found is SemanticStageDatabaseLogger => resolveDatabaseStageLogger(found) !== null,
+)
 
 effect function reportStageFailure(
   runtime: SemanticStageFanOutRuntime,
@@ -60,7 +66,7 @@ effect function recordSemanticStage(
   foreignSync(() => {
     const stepId = getTrajectoryContext()?.trajectoryStepId
     if (!stepId) return
-    const dbLogger = resolveDatabaseStageLogger(runtime.getService("trajectories"))
+    const dbLogger = serviceOf(runtime, trajectoriesStageLoggerKey)
     if (!dbLogger) return
     dbLogger.logSemanticStage({ stepId, stage })
   }) catch effect ({ cause }) => {

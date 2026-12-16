@@ -11,6 +11,7 @@ import { ContentType, type JsonValue } from "./types/primitives.vibe"
 import type { IAgentRuntime } from "./types/runtime.vibe"
 import { splitterSettings, splitWithSettings } from "./utils/recursive-character-text-splitter.vibe"
 import { formatTimestamp } from "./utils/time-format.vibe"
+import { defineOwnValue } from "./utils/type-guards.vibe"
 import { toWellFormedUnicode, truncateWellFormed, utf8ByteLength } from "./utils/unicode.vibe"
 
 export const addHeader = (header: string, body: string) => {
@@ -293,7 +294,7 @@ export function parseToonKeyValue<T = Record<string, unknown>>(
     const rawValue = line.slice(colonIndex + 1).trimStart()
     const value = parseToonScalar(rawValue.trim())
     if (arrayIndex === undefined) {
-      result[key] = value
+      defineOwnValue(result, key, value)
       continue
     }
 
@@ -301,7 +302,7 @@ export function parseToonKeyValue<T = Record<string, unknown>>(
     const current = result[key]
     const values = Array.isArray(current) ? current : []
     values[index] = value
-    result[key] = values
+    defineOwnValue(result, key, values)
   }
 
   return found ? (result as T) : null

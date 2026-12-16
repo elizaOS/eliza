@@ -36,16 +36,23 @@ export effect function mailReadAhead<T, E>(): MailReadAhead<T, E>!! {
       try pause()
       ready.delete(key)
       const token = {}
-      const finished = Effect.tap(read, (value) => sync(() => {
-        if (pending === null || pending.token !== token) return
-        pending = null
-        ready.set(key, { cursor, at: now, value })
-        while (ready.size > aheadLists) {
-          const oldest = ready.keys().next().value
-          if (oldest === undefined) break
-          ready.delete(oldest)
-        }
-      }))
+      const finished = Effect.tapError(
+        Effect.tap(read, (value) => effect {
+          const completedAt = try Clock.currentTimeMillis
+          if (pending === null || pending.token !== token) return
+          pending = null
+          ready.delete(key)
+          ready.set(key, { cursor, at: completedAt, value })
+          while (ready.size > aheadLists) {
+            const oldest = ready.keys().next().value
+            if (oldest === undefined) break
+            ready.delete(oldest)
+          }
+        }),
+        () => sync(() => {
+          if (pending !== null && pending.token === token) pending = null
+        }),
+      )
       pending = { token, key, cursor, at: now, fiber: try forkDetach(finished) }
     },
     effect take(key, cursor) {

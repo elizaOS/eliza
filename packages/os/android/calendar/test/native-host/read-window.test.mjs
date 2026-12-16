@@ -1,26 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import test from "node:test";
-import { fileURLToPath } from "node:url";
-
-const tests = dirname(fileURLToPath(import.meta.url));
-const plugin = resolve(tests, "../..");
-const source = process.env.ELIZA_CALENDAR_TEST_SOURCE || plugin;
-const cache = join(
-  homedir(),
-  ".gradle/caches/modules-2/files-2.1/org.json/json/20250517",
-);
-const json =
-  process.env.ELIZA_ORG_JSON_JAR ||
-  (existsSync(cache) &&
-    readdirSync(cache).flatMap((hash) =>
-      readdirSync(join(cache, hash))
-        .filter((name) => name === "json-20250517.jar")
-        .map((name) => join(cache, hash, name)),
-    )[0]);
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, json, providerSources, source, tests } from "./support.mjs";
 
 function readThroughJvm(main, sources) {
   const temporary = mkdtempSync(join(tmpdir(), "shared-calendar-window-"));
@@ -42,51 +25,38 @@ function readThroughJvm(main, sources) {
   }
 }
 
-const javaSource = join(
-  source,
-  "android/src/main/java/ai/eliza/plugins/calendar",
-);
-const stubs = join(plugin, "test/jvm/android");
+const fixtures = join(tests, "read-window");
 const dependencies = [
-  "content/ContentResolver.java",
-  "content/ContentUris.java",
-  "database/Cursor.java",
+  ...providerSources,
+  join(fixtures, "android/net/Uri.java"),
+  join(fixtures, "android/provider/CalendarContract.java"),
 ];
 const options = { skip: !json && "Pinned JVM JSON dependency unavailable" };
 
 test(
-  "shared Calendar range preserves complete reads and reports an explicit host bound",
+  `shared Calendar range preserves complete reads and reports an explicit host bound (spec/calendar/screen/index.md, "Story: See my days"; spec/calendar/screen/index.md, "A read the phone cut short, or Google gave only in part, is shown as limited, never as complete")`,
   options,
   () => {
     const output = readThroughJvm("CalendarReadWindowTest", [
-      join(javaSource, "CalendarConfiguration.java"),
-      join(javaSource, "read/CalendarReadAccess.java"),
-      ...dependencies.map((name) => join(stubs, name)),
-      ...[
-        "content/Intent.java",
-        "net/Uri.java",
-        "provider/CalendarContract.java",
-      ].map((name) => join(tests, "read-window/android", name)),
-      join(tests, "read-window/CalendarReadWindowTest.java"),
+      join(source, "CalendarConfiguration.java"),
+      join(source, "read/CalendarReadAccess.java"),
+      ...dependencies,
+      join(fixtures, "android/content/Intent.java"),
+      join(fixtures, "CalendarReadWindowTest.java"),
     ]);
     assert.match(output, /^PASS shared Calendar window:/);
   },
 );
 
 test(
-  "selected workflow Calendar reads preserve timed bounds and the reviewed civil days",
+  `selected workflow Calendar reads preserve timed bounds and the reviewed civil days (spec/calendar/screen/sharing.md, "Story: Let a reviewed step read my phone's calendars for the range I approved"; spec/calendar/screen/sharing.md, "An event is in the range when its time overlaps it; one without length when it begins inside")`,
   options,
   () => {
     const output = readThroughJvm("SelectedCalendarReaderTest", [
-      join(javaSource, "read/CalendarSourceIdentity.java"),
-      join(javaSource, "read/SelectedCalendarReader.java"),
-      ...dependencies.map((name) => join(stubs, name)),
-      ...[
-        "content/ContentValues.java",
-        "net/Uri.java",
-        "provider/CalendarContract.java",
-      ].map((name) => join(stubs, name)),
-      join(plugin, "test/jvm/SelectedCalendarReaderTest.java"),
+      join(source, "read/CalendarSourceIdentity.java"),
+      join(source, "read/SelectedCalendarReader.java"),
+      ...dependencies,
+      join(fixtures, "SelectedCalendarReaderTest.java"),
     ]);
     assert.match(output, /^PASS selected Calendar reader:/);
   },

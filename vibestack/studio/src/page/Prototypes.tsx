@@ -10,6 +10,7 @@ import {
   openPrototype,
   prototypeUrl,
   reloadPrototype,
+  reveal,
   setProtoMode,
   setProtoNotesOpen,
   setProtoViewport,
@@ -17,7 +18,8 @@ import {
   useStudio,
   type ProtoPickDraft,
 } from "./studio.ts";
-import { Icon, IconButton, InspectorToggle, Tooltip } from "./text.tsx";
+import { storyKey } from "../markdown.ts";
+import { Icon, IconButton, InspectorToggle, Tooltip, ViewportToggle } from "./text.tsx";
 
 type NotesScope = "page" | "all";
 
@@ -300,7 +302,12 @@ function NotesPanel({
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto p-3">
-        {S.protoPick && <NoteComposer pick={S.protoPick} />}
+        {S.protoPick && (
+          <NoteComposer
+            key={`${S.protoPick.file}:${S.protoPick.xy.join(",")}:${S.protoPick.sel ?? ""}`}
+            pick={S.protoPick}
+          />
+        )}
         {visibleNotes.length > 0 ? (
           visibleNotes.map((note) => (
             <NoteCard
@@ -316,6 +323,29 @@ function NotesPanel({
         ) : null}
       </div>
     </aside>
+  );
+}
+
+function StoryLinks({ file }: { file: PrototypeFile }) {
+  if (!file.stories?.length) return null;
+  const links = new Set(file.stories);
+  const found = S.specs.filter((spec) => !spec.deleted).flatMap((spec) => spec.outline.stories
+    .map((story) => ({ file: spec.file, title: story.title.trim(), id: spec.file + ', "' + story.title.trim() + '"' }))
+    .filter((story) => links.has(story.id)));
+  if (found.length === 1 && links.size === 1) {
+    const story = found[0];
+    return <button type="button" className={cn(focusRing, "truncate text-xs text-primary hover:underline")}
+      title={story.file} onClick={() => reveal(story.file, storyKey(story.title))}>{story.title}</button>;
+  }
+  return (
+    <select aria-label="Open linked story" value="" className={cn(focusRing, "max-w-48 truncate bg-card text-xs text-primary")}
+      onChange={(e) => {
+        const target = found.find((story) => story.id === e.target.value);
+        if (target) reveal(target.file, storyKey(target.title));
+      }}>
+      <option value="" disabled>{found.length} linked {found.length === 1 ? "story" : "stories"}{found.length < links.size ? " · check links" : ""}</option>
+      {found.map((story) => <option key={story.id} value={story.id}>{story.title} · {story.file}</option>)}
+    </select>
   );
 }
 
@@ -356,6 +386,7 @@ function PrototypeToolbar({
             {activeFile.file}
           </span>
         )}
+        <StoryLinks file={activeFile} />
       </div>
 
       <div className="flex flex-none items-center gap-1.5">
@@ -380,25 +411,7 @@ function PrototypeToolbar({
           </div>
         </Tooltip>
 
-        <div role="group" aria-label="Viewport" className="flex items-center rounded-md border border-border bg-background p-0.5">
-          {(["desktop", "mobile"] as const).map((vp) => (
-            <Tooltip key={vp} label={vp === "desktop" ? "Desktop viewport" : "Mobile viewport"} align="right">
-              <button
-                type="button"
-                aria-label={vp === "desktop" ? "Desktop viewport" : "Mobile viewport"}
-                aria-pressed={S.protoViewport === vp}
-                onClick={() => setProtoViewport(vp)}
-                className={cn(
-                  focusRing,
-                  "grid size-6 place-items-center rounded-sm transition-colors duration-fast",
-                  S.protoViewport === vp ? "bg-accent text-primary" : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <Icon name={vp} className="size-3.5" />
-              </button>
-            </Tooltip>
-          ))}
-        </div>
+        <ViewportToggle viewport={S.protoViewport} onChange={setProtoViewport} />
 
         <IconButton name="refresh" label="Reload prototype" onClick={reloadPrototype} />
 
@@ -458,8 +471,8 @@ export function Prototypes() {
   const frameFile = S.protoFrameFile && snap.files.some((f) => f.file === S.protoFrameFile)
     ? S.protoFrameFile
     : activeFile.file;
-  const frameSrc = prototypeUrl(snap.slot, frameFile, snap.filesStamp);
-  const openTabUrl = prototypeUrl(snap.slot, activeFile.file, snap.filesStamp);
+  const frameSrc = prototypeUrl(snap.slot, snap.token, frameFile, snap.filesStamp);
+  const openTabUrl = prototypeUrl(snap.slot, snap.token, activeFile.file, snap.filesStamp);
   const frameKey = `${snap.slot}:${frameFile}:${snap.filesStamp}:${S.protoReloadNonce}`;
 
   return (

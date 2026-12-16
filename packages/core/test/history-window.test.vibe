@@ -1,6 +1,6 @@
 // spec/core/context.md, "Story: Keep a long conversation within reach on a host with no reviewer"; spec/core/context.md, "A host with no reviewer defers old history by position, in fixed steps from a user message"
 import { assert, it } from "@effect/vitest"
-import { renderContextObject, segmentBlock, windowHistory, type ContextEvent } from "../src/index.vibe"
+import { renderContextObject, searchHistory, segmentBlock, windowHistory, type ContextEvent } from "../src/index.vibe"
 
 interface Row {
   readonly id: string
@@ -57,6 +57,27 @@ it('A recalled exchange stays out of the shown history, and what a request says 
     inHistory: recalled.shown.some(({ id }) => id === "m60" || id === "m61"),
     sameHistory: recalled.shown.map(({ id }) => id).join() === plain.shown.map(({ id }) => id).join(),
   }, { recalled: ["m60", "m61"], inHistory: false, sameHistory: true })
+})
+
+it('A history search ignores padding around the query, so a term at the start or end of a message still matches (spec/core/context.md, "Story: Keep a long conversation within reach on a host with no reviewer")', () => {
+  const candidates: Row[] = [
+    { id: "m1", fromUser: true, text: "Locker 4417 is at the riverside gym." },
+    { id: "m2", fromUser: false, text: "Noted, riverside gym locker 4417." },
+  ]
+  const search = (query: string) => {
+    const result = searchHistory(candidates, query, () => false)
+    return { matches: result.matches.map(({ id }) => id), byWords: result.byWords }
+  }
+  assert.deepStrictEqual(
+    [search("locker"), search(" locker "), search("\tlocker\n"), search(" 4417 "), search("   ")],
+    [
+      { matches: ["m1", "m2"], byWords: false },
+      { matches: ["m1", "m2"], byWords: false },
+      { matches: ["m1", "m2"], byWords: false },
+      { matches: ["m1", "m2"], byWords: false },
+      { matches: [], byWords: false },
+    ],
+  )
 })
 
 function prior(at: string, text: string): ContextEvent {

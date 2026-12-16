@@ -1,11 +1,13 @@
-// spec/pty/policy.md, "Interactive and vendor CLI spawning fail closed"
+// spec/pty/policy.md, "Interactive and vendor CLI spawning fail closed"; spec/pty/policy.md, "A session's credential leaves only into the environment of the child it spawns"
+
+import type { PtySessionCredential } from "./types.vibe"
 
 export type PtyVendorCliKind = "claude" | "codex"
 
 export interface ClaudeCliSpecOptions {
   cwd: string
   binPath: string
-  oauthToken?: string
+  oauthToken?: PtySessionCredential
   extraEnv?: Record<string, string | undefined>
 }
 
@@ -30,16 +32,12 @@ module node {
     if (!opts.binPath?.trim()) {
       throw new Error("claude interactive session requires a resolved binPath (the claude launcher).")
     }
-    const cwd = path.resolve(opts.cwd)
-    const oauthToken = opts.oauthToken?.trim()
     return {
       command: opts.binPath,
       args: [],
-      cwd,
-      env: {
-        ...(oauthToken ? { CLAUDE_CODE_OAUTH_TOKEN: oauthToken } : {}),
-        ...(opts.extraEnv ?? {}),
-      },
+      cwd: path.resolve(opts.cwd),
+      env: { ...(opts.extraEnv ?? {}) },
+      credentials: opts.oauthToken === undefined ? {} : { CLAUDE_CODE_OAUTH_TOKEN: opts.oauthToken },
       label: "claude · interactive",
       kind: "claude",
     }

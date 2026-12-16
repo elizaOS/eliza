@@ -1,15 +1,30 @@
-// spec/sqlite/index.md, "Story: Reopen my agent's SQLite database in the owning runtime"
+// spec/sqlite/index.md, "Story: Reopen my agent's SQLite database in the owning runtime"; spec/sqlite/index.md, "A file opens for its bound agent only under a current process lease"; spec/sqlite/index.md, "Only the next unapplied migration can change the SQLite schema version"; spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions"
 import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { openSqlite } from "../src/index.vibe"
+import { ChannelType, type UUID } from "@elizaos/core"
+import { fenceSqliteLease, openSqlite, openSqliteAdapter, sqlitePlugin } from "../src/index.vibe"
+
+const AGENT_A = "00000000-0000-0000-0000-000000000001" as UUID
+const WORLD_1 = "00000000-0000-0000-0000-000000000010" as UUID
+const ROOM_1 = "00000000-0000-0000-0000-000000000020" as UUID
+const ENTITY_1 = "00000000-0000-0000-0000-000000000030" as UUID
+const ENTITY_2 = "00000000-0000-0000-0000-000000000031" as UUID
+const COMP_1 = "00000000-0000-0000-0000-000000000040" as UUID
+const MEM_1 = "00000000-0000-0000-0000-000000000050" as UUID
+const MEM_2 = "00000000-0000-0000-0000-000000000051" as UUID
+const TASK_1 = "00000000-0000-0000-0000-000000000060" as UUID
+
+effect function tempDbPath(fileName: string) {
+  const fs = try FileSystem.FileSystem
+  const path = try Path.Path
+  const folder = try fs.makeTempDirectoryScoped()
+  return path.join(folder, fileName)
+}
 
 it.effect(`Reopen my agent's SQLite database in the owning runtime (spec/sqlite/index.md, "Story: Reopen my agent's SQLite database in the owning runtime")`, effect () => {
   provide NodeServices.layer {
     try scoped(effect {
-      const fs = try FileSystem.FileSystem
-      const path = try Path.Path
-      const folder = try fs.makeTempDirectoryScoped()
-      const databasePath = path.join(folder, "agent.sqlite")
+      const databasePath = try tempDbPath("agent.sqlite")
       const lease = { processKey: "fixture", leaseGeneration: 1 }
       const firstMigration = { revision: 1, sql: "CREATE TABLE todo (id integer primary key, body text not null)" }
       const secondMigration = { revision: 2, sql: "ALTER TABLE todo ADD COLUMN completed integer not null default 0" }
@@ -20,6 +35,132 @@ it.effect(`Reopen my agent's SQLite database in the owning runtime (spec/sqlite/
       const second = try openSqlite(databasePath, "agent-a", lease, [firstMigration, secondMigration])
       const row = try ensuring(Effect.try(() => second.prepare("SELECT body, completed FROM todo WHERE id = 1").get()), orDie(Effect.try(() => second.close())))
       try Effect.try(() => assert.deepStrictEqual(row && { ...row }, { body: "renew", completed: 0 }))
+    })
+  }
+})
+
+it.effect(`Stale and mismatched leases are refused after fencing (spec/sqlite/index.md, "A file opens for its bound agent only under a current process lease")`, effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const databasePath = try tempDbPath("fenced.sqlite")
+      const lease1 = { processKey: "host-1", leaseGeneration: 1 }
+      const lease2 = { processKey: "host-2", leaseGeneration: 2 }
+
+      const initialDb = try openSqlite(databasePath, "agent-a", lease1, [])
+      try Effect.try(() => initialDb.close())
+
+      const wrongProcess = try exit(openSqlite(databasePath, "agent-a", { processKey: "host-2", leaseGeneration: 1 }, []))
+      try Effect.try(() => assert.isTrue(Exit.isFailure(wrongProcess)))
+
+      const nonIncreasingFence = try exit(fenceSqliteLease(databasePath, { processKey: "host-2", leaseGeneration: 1 }))
+      try Effect.try(() => assert.isTrue(Exit.isFailure(nonIncreasingFence)))
+
+      try fenceSqliteLease(databasePath, lease2)
+
+      const staleReopen = try exit(openSqlite(databasePath, "agent-a", lease1, []))
+      try Effect.try(() => assert.isTrue(Exit.isFailure(staleReopen)))
+
+      const currentReopen = try openSqlite(databasePath, "agent-a", lease2, [])
+      try Effect.try(() => currentReopen.close())
+    })
+  }
+})
+
+it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart recovery (spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions")`, effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const databasePath = try tempDbPath("full.sqlite")
+
+      const adapter = try openSqliteAdapter({ path: databasePath, agentId: AGENT_A })
+      try ensuring(effect {
+        try tryPromise(async () => {
+          assert.isTrue(await adapter.isReady())
+          assert.deepStrictEqual(await adapter.createAgents([{ id: AGENT_A, name: "Eliza", bio: ["assistant"] }]), [AGENT_A])
+          assert.strictEqual(await adapter.countAgents(), 1)
+          assert.isTrue(await adapter.updateAgents([{ agentId: AGENT_A, agent: { name: "Eliza Updated" } }]))
+          const [agent] = await adapter.getAgentsByIds([AGENT_A])
+          assert.strictEqual(agent?.name, "Eliza Updated")
+
+          await adapter.createWorlds([{ id: WORLD_1, agentId: AGENT_A, name: "Home" }])
+          await adapter.createRooms([{ id: ROOM_1, agentId: AGENT_A, worldId: WORLD_1, name: "General", source: "cli", type: ChannelType.DM }])
+          await adapter.createEntities([
+            { id: ENTITY_1, agentId: AGENT_A, names: ["Ada Lovelace"] },
+            { id: ENTITY_2, agentId: AGENT_A, names: ["Grace Hopper"] },
+          ])
+          await adapter.createRoomParticipants([ENTITY_1, ENTITY_2], ROOM_1)
+          assert.deepStrictEqual(await adapter.areRoomParticipants([{ roomId: ROOM_1, entityId: ENTITY_1 }]), [true])
+          await adapter.updateParticipantUserStates([{ roomId: ROOM_1, entityId: ENTITY_1, state: "FOLLOWED" }])
+          assert.deepStrictEqual(await adapter.getParticipantUserStates([{ roomId: ROOM_1, entityId: ENTITY_1 }]), ["FOLLOWED"])
+
+          await adapter.createComponents([{
+            id: COMP_1,
+            entityId: ENTITY_1,
+            agentId: AGENT_A,
+            roomId: ROOM_1,
+            worldId: WORLD_1,
+            sourceEntityId: ENTITY_1,
+            type: "profile",
+            createdAt: 1000,
+            data: { visits: 1, tags: ["eng"] },
+          }])
+          await adapter.patchComponents([{ componentId: COMP_1, ops: [{ op: "increment", path: "visits", value: 2 }, { op: "push", path: "tags", value: "math" }] }])
+          const [comp] = await adapter.getComponentsByIds([COMP_1])
+          assert.deepStrictEqual(comp?.data, { visits: 3, tags: ["eng", "math"] })
+
+          await adapter.ensureEmbeddingDimension(3)
+          const seededMemories = [
+            { id: MEM_1, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, content: { text: "alpha vector" }, embedding: [1, 0, 0], createdAt: 10 },
+            { id: MEM_2, agentId: AGENT_A, entityId: ENTITY_2, roomId: ROOM_1, worldId: WORLD_1, content: { text: "beta vector" }, embedding: [0, 1, 0], createdAt: 20 },
+          ]
+          await adapter.createMemories(seededMemories.map((memory) => ({ tableName: "messages", memory })))
+          const ranked = await adapter.searchMemories({ tableName: "messages", embedding: [0.95, 0.05, 0], match_threshold: 0.5, count: 1 })
+          assert.strictEqual(ranked.length, 1)
+          assert.strictEqual(ranked[0]?.id, MEM_1)
+
+          const relIds = await adapter.createRelationships([{ sourceEntityId: ENTITY_1, targetEntityId: ENTITY_2, tags: ["colleague"] }])
+          assert.strictEqual(relIds.length, 1)
+          const rels = await adapter.getRelationships({ entityIds: [ENTITY_1], tags: ["colleague"] })
+          assert.strictEqual(rels.length, 1)
+
+          await adapter.createTasks([{ id: TASK_1, agentId: AGENT_A, roomId: ROOM_1, worldId: WORLD_1, entityId: ENTITY_1, name: "daily", tags: ["ops"], createdAt: 50 }])
+          assert.strictEqual((await adapter.getTasksByName("daily")).length, 1)
+
+          await adapter.createLogs([{ entityId: ENTITY_1, roomId: ROOM_1, type: "audit", body: { status: "ok" } }])
+          assert.strictEqual((await adapter.getLogs({ roomId: ROOM_1, type: "audit" })).length, 1)
+
+          assert.isTrue(await adapter.compareAndSetCache("cursor", undefined, { seq: 1 }))
+          assert.isFalse(await adapter.compareAndSetCache("cursor", undefined, { seq: 2 }))
+          assert.isTrue(await adapter.compareAndSetCache("cursor", { seq: 1 }, { seq: 2 }))
+          assert.deepStrictEqual((await adapter.getCaches<{ seq: number }>(["cursor"])).get("cursor"), { seq: 2 })
+
+          let rolledBack = false
+          try {
+            await adapter.transaction(async (tx) => {
+              await tx.setCaches([{ key: "tx-key", value: "transient" }])
+              throw new Error("abort transaction")
+            })
+          } catch {
+            rolledBack = true
+          }
+          assert.isTrue(rolledBack)
+          assert.isUndefined((await adapter.getCaches<string>(["tx-key"])).get("tx-key"))
+        })
+      }, orDie(tryPromise(() => adapter.close())))
+
+      try fenceSqliteLease(databasePath, { processKey: "restarted-host", leaseGeneration: 2 })
+      const reopened = try tryPromise(async () =>
+        await sqlitePlugin.adapter!(AGENT_A, {
+          SQLITE_DATABASE_PATH: databasePath,
+          SQLITE_PROCESS_KEY: "restarted-host",
+          SQLITE_LEASE_GENERATION: "2",
+        }),
+      )
+      try ensuring(tryPromise(async () => {
+        const [recoveredAgent] = await reopened.getAgentsByIds([AGENT_A])
+        assert.strictEqual(recoveredAgent?.name, "Eliza Updated")
+        assert.strictEqual((await reopened.getMemoriesByIds([MEM_1, MEM_2])).length, 2)
+        assert.deepStrictEqual((await reopened.getCaches<{ seq: number }>(["cursor"])).get("cursor"), { seq: 2 })
+      }), orDie(tryPromise(() => reopened.close())))
     })
   }
 })

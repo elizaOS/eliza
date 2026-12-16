@@ -2,6 +2,8 @@ package ai.eliza.plugins.system
 
 import android.Manifest
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
@@ -30,6 +32,9 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class SystemFlashlightTestActivity : BridgeActivity() {
+    @Volatile var services: Context? = null
+    override fun getApplicationContext(): Context = services ?: super.getApplicationContext()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         registerPlugin(SystemPlugin::class.java)
         super.onCreate(savedInstanceState)
@@ -107,6 +112,55 @@ class SystemFlashlightInstrumentedTest {
         } while (SystemClock.elapsedRealtime() < deadline)
         screenshot("flashlight-$id-missing.png")
         fail("Native camera permission dialog missing $id")
+    }
+
+    @Test
+    fun readRolesAndSwitchesThroughCapacitorWhileAndroidVolumeIsPending() {
+        ActivityScenario.launch(SystemFlashlightTestActivity::class.java).use { screen ->
+            fun awaitValue(expression: String): String {
+                val deadline = SystemClock.elapsedRealtime() + 15_000
+                while (SystemClock.elapsedRealtime() < deadline) {
+                    val value = evaluate(screen, expression)
+                    if (value != "null") return value
+                }
+                throw AssertionError("Capacitor did not return $expression")
+            }
+            assertEquals("true", awaitValue("window.Capacitor?.nativePromise ? true : null"))
+            val reading = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            screen.onActivity { host ->
+                host.services = object : ContextWrapper(host.applicationContext) {
+                    override fun getSystemService(name: String): Any? {
+                        if (name == Context.AUDIO_SERVICE) {
+                            reading.countDown()
+                            check(release.await(10, TimeUnit.SECONDS))
+                        }
+                        return super.getSystemService(name)
+                    }
+                }
+            }
+            try {
+                evaluate(screen, """
+                    const read = (method, data = {}) => window.Capacitor.nativePromise("ElizaSystem", method, data)
+                    const fail = error => { window.problem = String(error) }
+                    read("getDeviceSettings").then(value => window.levels = value.volumes).catch(fail)
+                """.trimIndent())
+                assertTrue(reading.await(5, TimeUnit.SECONDS))
+                evaluate(screen, """
+                    Promise.all([read("getStatus"), read("getSystemFacts", {field: "battery"}), read("getBuildInfo")])
+                      .then(([status, power, build]) => window.independent = {status, power, build}).catch(fail)
+                """.trimIndent())
+                val result = JSONObject(awaitValue("window.problem || window.independent"))
+                assertTrue(result.getJSONObject("status").getJSONArray("roles").length() > 0)
+                assertTrue(result.getJSONObject("power").getInt("batteryPercent") in 0..100)
+                assertTrue(result.getJSONObject("build").has("launcher"))
+                assertEquals("true", evaluate(screen, "window.levels === undefined"))
+            } finally {
+                release.countDown()
+                screen.onActivity { it.services = null }
+            }
+            assertTrue(JSONArray(awaitValue("window.problem || window.levels")).length() > 0)
+        }
     }
 
     @Test fun flashlightValidatesBeforePermission_andVerifiesNativeDenialGrantAndTorch() {

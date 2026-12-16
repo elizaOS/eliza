@@ -4,6 +4,7 @@ module node {
   import { type LocalRoute, textOf, unitsOf } from "@elizaos/agent"
   import { enabled, initial, roleFor, step, type Event, type Frame, type Progress, type ReplyStream } from "../../gen/agent__conversation__replyStream.ts"
   import { failureKind, type Admission, type ReplyKind } from "../../gen/agent__conversation__turns.ts"
+  import type { ShownStep } from "../../gen/agent__conversation__planning.ts"
 
   export type Activity = "thinking" | "streaming" | "running_action" | "running_tool" | "evaluating" | "waking" | "speaking"
 
@@ -31,6 +32,7 @@ module node {
     | { readonly type: "acknowledgment"; readonly text: string }
     | { readonly type: "status"; readonly activity: string }
     | { readonly type: "tool"; readonly name: string; readonly label: string }
+    | { readonly type: "steps"; readonly steps: readonly { readonly name: string; readonly label: string; readonly status: StepStatus }[] }
     | { readonly type: "reply_ready"; readonly fullText: string; readonly actionResults: readonly ActionResultFrame[] }
     | DoneFrame
     | ErrorFrame
@@ -46,6 +48,7 @@ module node {
     readonly acknowledge: (text: string) => boolean
     readonly status: (activity: Activity) => void
     readonly tool: (name: string, label: string) => void
+    readonly steps: (steps: readonly ShownStep[]) => void
     readonly ready: (fullText: string, actionResults: readonly ActionResultFrame[]) => void
   }
 
@@ -122,6 +125,7 @@ module node {
     restart(fullText: string, provisional: boolean): boolean { return this.#send({ type: "restartText", units: unitsOf(fullText), provisional }) }
     acknowledge(text: string): boolean { return this.#send({ type: "acknowledge", units: unitsOf(text) }) }
     progress(progress: Progress): boolean { return this.#send({ type: "showProgress", progress }) }
+    steps(shownSteps: readonly ShownStep[]): boolean { return this.#send({ type: "showSteps", shownSteps: [...shownSteps] }) }
 
     ready(fullText: string, actionResults: readonly ActionResultFrame[]): boolean {
       const event: Event = { type: "announceReply", units: unitsOf(fullText), results: actionResults.length }
@@ -142,10 +146,14 @@ module node {
     leave(): boolean { return this.#send({ type: "clientLeft" }) }
   }
 
+  type StepStatus = "running" | "done" | "proposed" | "not_done"
+  const stepStatus: Readonly<Record<ShownStep["ended"], StepStatus>> = { StepRunning: "running", StepDone: "done", StepProposed: "proposed", StepNotDone: "not_done" }
+
   function progressFrame(progress: Progress): ReplyFrame | undefined {
     switch (progress.tag) {
       case "Activity": return { type: "status", activity: progress.activity }
       case "ToolUse": return { type: "tool", name: progress.name, label: progress.label }
+      case "Steps": return { type: "steps", steps: progress.steps.map(({ name, label, ended }) => ({ name, label, status: stepStatus[ended] })) }
       case "NoProgress": return undefined
     }
   }
@@ -173,6 +181,7 @@ module node {
       acknowledge: (text) => wire.acknowledge(text),
       status: (activity) => { wire.progress({ tag: "Activity", activity }) },
       tool: (name, label) => { wire.progress({ tag: "ToolUse", name, label }) },
+      steps: (steps) => { wire.steps(steps) },
       ready: (fullText, actionResults) => { wire.ready(fullText, actionResults) },
     }
     const body = new ReadableStream<Uint8Array>({

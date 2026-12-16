@@ -146,8 +146,8 @@ function extractForwardedForCandidates(member: string): string[] | null {
     if (!parameter) continue
     const pair = FORWARDED_PAIR.exec(parameter)
     if (!pair) return null
+    if (pair[2] === "") return null
     if (pair[1].toLowerCase() === "for") candidates.push(pair[2])
-    else if (pair[2] === "") return null
   }
   return candidates
 }
@@ -167,8 +167,11 @@ function proxyHeaderElements(headerName: string, raw: string): ProxyElement[] {
 function stripMatchingQuotes(value: string): string {
   const trimmed = value.trim()
   if (
-    (trimmed.startsWith("\"") && trimmed.endsWith("\""))
-    || (trimmed.startsWith("'") && trimmed.endsWith("'"))
+    trimmed.length >= 2
+    && (
+      (trimmed.startsWith("\"") && trimmed.endsWith("\""))
+      || (trimmed.startsWith("'") && trimmed.endsWith("'"))
+    )
   ) {
     return trimmed.slice(1, -1)
   }
@@ -249,7 +252,10 @@ export function isLoopbackRemoteAddress(
   if (!remoteAddress) return false
   const normalized = remoteAddress.trim().toLowerCase()
   if (ipFamily(normalized) === 0) return false
-  return isLoopbackBindHost(normalized) || normalized.startsWith("::ffff:0:127.")
+  const zoneIndex = normalized.indexOf("%")
+  const address = zoneIndex < 0 ? normalized : normalized.slice(0, zoneIndex)
+  if (ipFamily(address) === 0) return false
+  return isLoopbackBindHost(address) || address.startsWith("::ffff:0:127.")
 }
 
 const LOCAL_APP_PROTOCOLS = new Set([
@@ -342,7 +348,12 @@ function isTrustedLocalOrigin(raw: string, host: string | null): boolean {
 }
 
 function isTrustedLocalReferer(raw: string, host: string | null): boolean {
-  return isTrustedLocalBrowserUrl(raw.trim(), host, true)
+  const trimmed = raw.trim()
+  const parsed = URL.parse(trimmed)
+  if (parsed && LOCAL_APP_PROTOCOLS.has(parsed.protocol)) {
+    return true
+  }
+  return isTrustedLocalBrowserUrl(trimmed, host, true)
 }
 
 export function isTrustedLocalRequest(
@@ -375,7 +386,14 @@ export function isTrustedLocalRequest(
   if (origin && !isTrustedLocalOrigin(origin, host)) return false
 
   const referer = firstHeaderValue(req.headers.referer)
-  if (!origin && referer && !isTrustedLocalReferer(referer, host)) return false
+  const normalizedOrigin = origin?.trim().toLowerCase()
+  if (
+    (!normalizedOrigin || normalizedOrigin === "null")
+    && referer
+    && !isTrustedLocalReferer(referer, host)
+  ) {
+    return false
+  }
 
   return true
 }

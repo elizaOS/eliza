@@ -19,7 +19,7 @@ public final class CalendarInsertHandoff {
   JSONObject event = new JSONObject();
   for (String key : new String[]{"title", "body", "location", "begin", "end", "allDay", "timeZone"}) if (input.has(key)) event.put(key, input.get(key));
   String rule = input.optString("rrule", "");
-  if (!event.has("timeZone")) event.put("timeZone", "UTC");
+  if (!event.has("timeZone")) event.put("timeZone", input.optBoolean("allDay", false) ? "UTC" : CalendarEventOptions.defaultZone());
   // The handoff accepts any rule the editor understands, but still refuses malformed text.
   if (rule.length() > 500 || rule.indexOf(0) >= 0 || !rule.isEmpty() && !rule.matches("[A-Z0-9=;,:+-]+")) throw new IllegalArgumentException("Unsupported repeat rule");
   CalendarEventOptions options = CalendarEventOptions.parse(event.put("rrule", ""));

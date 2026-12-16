@@ -266,7 +266,7 @@ export class PairingService extends Service {
 
   private readonly pairingReplyClaims = new Map<string, number>()
 
-  constructor(runtime: IAgentRuntime, config?: PairingConfig) {
+  constructor(runtime?: IAgentRuntime, config?: PairingConfig) {
     super(runtime)
     this.pairing = { config: { ...DEFAULT_PAIRING_CONFIG, ...config }, admission: Semaphore.makeUnsafe(1) }
   }

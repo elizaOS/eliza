@@ -87,17 +87,17 @@ lemma GiveBackFacts(doc: int, s: DocumentGrants)
     && step.state.nextId == s.nextId
     && (forall d :: d in step.state.granted <==> d in s.granted && !(d == doc && !holds(s.entries, doc) && !(doc in s.noteKeeps)))
     && (forall e :: e in step.out ==> e == ReleaseGrant(doc) && !holds(step.state.entries, doc) && !(doc in step.state.noteKeeps) && !(doc in step.state.granted))
-    && (forall d :: d in s.granted ==> d in step.state.granted || typed0_os__android__files__documentGrants(ReleaseGrant(d)) in step.out)
+    && (forall d :: d in s.granted ==> d in step.state.granted || ReleaseGrant(d) in step.out)
 {
   SetRemoveInt(s.granted, doc);
 }
 
 lemma RestartOutFold(f: (seq<GrantEffect>, SelectedDocument) -> seq<GrantEffect>, acc: seq<GrantEffect>, rest: seq<SelectedDocument>, dropped: seq<int>)
-  requires forall a, e :: f(a, e) == (if ((e.doc in dropped) && !((typed0_os__android__files__documentGrants(ReleaseGrant(e.doc)) in a))) then (a + [ReleaseGrant(e.doc)]) else a)
+  requires forall a, e :: f(a, e) == (if ((e.doc in dropped) && !((ReleaseGrant(e.doc) in a))) then (a + [ReleaseGrant(e.doc)]) else a)
   ensures var res := Std.Collections.Seq.FoldLeft(f, acc, rest);
     (forall x :: x in acc ==> x in res)
     && (forall x :: x in res ==> x in acc || (x.ReleaseGrant? && x.doc in dropped))
-    && (forall e :: e in rest && e.doc in dropped ==> typed0_os__android__files__documentGrants(ReleaseGrant(e.doc)) in res)
+    && (forall e :: e in rest && e.doc in dropped ==> ReleaseGrant(e.doc) in res)
   decreases |rest|
 {
   if |rest| > 0 {
@@ -105,7 +105,7 @@ lemma RestartOutFold(f: (seq<GrantEffect>, SelectedDocument) -> seq<GrantEffect>
     RestartOutFold(f, next, rest[1..], dropped);
     var res := Std.Collections.Seq.FoldLeft(f, next, rest[1..]);
     if rest[0].doc in dropped {
-      assert typed0_os__android__files__documentGrants(ReleaseGrant(rest[0].doc)) in next;
+      assert ReleaseGrant(rest[0].doc) in next;
     }
     assert rest == [rest[0]] + rest[1..];
   }
@@ -284,7 +284,7 @@ lemma restart_ensures(s: DocumentGrants)
       ProofLib.FilterMember(pDrop, s.granted, d);
     }
     SetDiffInt(s.granted, local_10);
-    var f := (acc: seq<GrantEffect>, e: SelectedDocument) => (if ((e.doc in local_10) && !((typed0_os__android__files__documentGrants(ReleaseGrant(e.doc)) in acc))) then (acc + [ReleaseGrant(e.doc)]) else acc);
+    var f := (acc: seq<GrantEffect>, e: SelectedDocument) => (if ((e.doc in local_10) && !((ReleaseGrant(e.doc) in acc))) then (acc + [ReleaseGrant(e.doc)]) else acc);
     RestartOutFold(f, [], s.entries, local_10);
     IdsBridge(restart(s).state);
   }

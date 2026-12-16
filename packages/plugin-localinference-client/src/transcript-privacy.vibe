@@ -1,0 +1,94 @@
+// spec/localInference/transcriptPrivacy.md, "Story: Share a transcript only as its consent allows"; spec/localInference/transcriptPrivacy.md, "Capture consent is recorded once and never changes afterwards"; spec/localInference/transcriptPrivacy.md, "Redaction makes a variant and never changes the original"; spec/localInference/transcriptPrivacy.md, "A transcript is shared only when its capture consent was granted or not required"; spec/localInference/transcriptPrivacy.md, "The full transcript is shared only by an admin; the redacted one by its owner or an admin"; spec/localInference/transcriptPrivacy.md, "Only an admin shares with the whole meeting, and only the redacted transcript"
+import {
+  Machine as TranscriptPrivacyMachine, Rejected as TranscriptPrivacyRejected, audioRedactionAvailable, canRecordConsent, canRedactForAll,
+  canRedactTranscript, canShareTranscript, consentAllowsSharing, decodeState, initial, machine, mayRedact, mayShareWith, meetingRoster,
+  redactedVariantFor,
+  type CaptureConsent, type Event as TranscriptPrivacyEvent, type RedactedVariant, type Requester, type ShareMode, type TranscriptGrant,
+  type TranscriptPrivacy,
+} from "../gen/localInference__transcriptPrivacy.effect.vibe"
+
+export {
+  TranscriptPrivacyMachine, TranscriptPrivacyRejected, audioRedactionAvailable, canRecordConsent, canRedactForAll, canRedactTranscript,
+  canShareTranscript, consentAllowsSharing, mayRedact, mayShareWith, meetingRoster, redactedVariantFor,
+}
+export type { CaptureConsent, RedactedVariant, Requester, ShareMode, TranscriptGrant, TranscriptPrivacy, TranscriptPrivacyEvent }
+
+export schema TranscriptConsentValue = "ConsentUnrecorded" | "ConsentGranted" | "ConsentNotRequired" | "ConsentDenied" | "ConsentUnknown"
+export schema TranscriptShareModeValue = "FullShare" | "RedactedShare"
+export schema TranscriptRequesterValue = "OwnerRequester" | "AdminRequester" | "OtherRequester"
+export schema TranscriptVariantValue = "NoVariant" | "TextVariant" | "AudioVariant"
+
+export schema TranscriptGrantView {
+  readonly grantee: string
+  readonly mode: TranscriptShareModeValue
+  readonly grantedByAdmin: boolean
+}
+
+export schema TranscriptPrivacyView {
+  readonly consent: TranscriptConsentValue
+  readonly originalRevision: number
+  readonly hasAudio: boolean
+  readonly variant: TranscriptVariantValue
+  readonly grants: readonly TranscriptGrantView[]
+  readonly sharingAllowed: boolean
+}
+
+export interface RedactionEvidence {
+  readonly detailsFound: boolean
+  readonly audioVerified: boolean
+}
+
+export function transcriptPrivacy(options?: { readonly hasAudio?: boolean }) {
+  const hasAudio = options?.hasAudio ?? true
+  return hasAudio ? machine() : Layer.unwrap(effect {
+    return machine(try orDie(decodeState({ ...initial, hasAudio: false })))
+  })
+}
+
+export function transcriptPrivacyView(state: TranscriptPrivacy): TranscriptPrivacyView {
+  return {
+    consent: state.consent,
+    originalRevision: state.originalRevision,
+    hasAudio: state.hasAudio,
+    variant: state.variant,
+    grants: state.grants.map((grant) => ({ grantee: grant.grantee, mode: grant.mode, grantedByAdmin: grant.grantedByAdmin })),
+    sharingAllowed: consentAllowsSharing(state.consent),
+  }
+}
+
+export effect function currentTranscriptPrivacy(): TranscriptPrivacyView!!TranscriptPrivacyMachine {
+  return transcriptPrivacyView(try (try TranscriptPrivacyMachine).get())
+}
+
+export effect function recordTranscriptConsent(consent: CaptureConsent) {
+  return try (try TranscriptPrivacyMachine).send({ type: "recordConsent", consent })
+}
+
+export effect function redactStoredTranscript(requester: Requester, evidence: RedactionEvidence) {
+  return try (try TranscriptPrivacyMachine).send({
+    type: "redactTranscript",
+    requester,
+    detailsFound: evidence.detailsFound,
+    audioVerified: evidence.audioVerified,
+  })
+}
+
+export effect function shareStoredTranscript(requester: Requester, grantee: string, mode: ShareMode, evidence: RedactionEvidence) {
+  return try (try TranscriptPrivacyMachine).send({
+    type: "shareTranscript",
+    requester,
+    grantee,
+    mode,
+    detailsFound: evidence.detailsFound,
+    audioVerified: evidence.audioVerified,
+  })
+}
+
+export effect function shareRedactedWithMeeting(requester: Requester, evidence: RedactionEvidence) {
+  return try (try TranscriptPrivacyMachine).send({
+    type: "redactForAll",
+    requester,
+    detailsFound: evidence.detailsFound,
+    audioVerified: evidence.audioVerified,
+  })
+}

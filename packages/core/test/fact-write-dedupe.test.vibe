@@ -46,3 +46,34 @@ it('A merge still accumulates evidence onto a clean stored list, and reports no 
     null,
   )
 })
+
+const factWithRevisions = (evidence: unknown, revisions: unknown): Memory => ({
+  id: stringToUuid("fact-write-dedupe-test"),
+  entityId: stringToUuid("fact-write-dedupe-entity"),
+  roomId: stringToUuid("fact-write-dedupe-room"),
+  content: { text: "Balance: -10 USD" },
+  metadata: { type: "custom", extractionEvidenceIds: evidence, extractionSourceRevisions: revisions } as Memory["metadata"],
+})
+
+const mergedRevisions = (existing: Memory, incoming: Memory): unknown => {
+  const merged = mergeStrongerFactMetadata(existing, incoming)
+  return merged === null
+    ? null
+    : (merged as { extractionSourceRevisions?: unknown }).extractionSourceRevisions ?? null
+}
+
+it('A merge reports no upgrade when the incoming source revisions repeat the stored ones, and keeps a new or changed revision (spec/core/factWrites.md, "Story: Merge every contribution once into its canonical fact")', () => {
+  const stored = factWithRevisions(["evidence-a"], { src1: "r1" })
+  assert.strictEqual(
+    mergeStrongerFactMetadata(stored, factWithRevisions(["evidence-a"], { src1: "r1" })),
+    null,
+  )
+  assert.deepStrictEqual(
+    mergedRevisions(stored, factWithRevisions(["evidence-a"], { src1: "r1", src2: "r2" })),
+    { src1: "r1", src2: "r2" },
+  )
+  assert.deepStrictEqual(
+    mergedRevisions(stored, factWithRevisions(["evidence-a"], { src1: "r2" })),
+    { src1: "r2" },
+  )
+})

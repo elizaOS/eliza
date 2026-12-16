@@ -29,13 +29,28 @@ export interface RawConnectorAttachment {
   text?: string
 }
 
+function normalizeAttachmentId(
+  id: string | number | undefined,
+  fallback: string | undefined,
+  url: string,
+): string {
+  if (typeof id === "string") {
+    const trimmed = id.trim()
+    if (trimmed) return trimmed
+  } else if (typeof id === "number" && Number.isFinite(id)) {
+    return String(id)
+  }
+  const trimmedFallback = fallback?.trim()
+  return trimmedFallback ? trimmedFallback : url
+}
+
 export function toMedia(
   raw: RawConnectorAttachment,
   opts?: { idFallback?: string },
 ): Media {
   const contentType = contentTypeForMime(raw.mimeType)
   const media: Media = {
-    id: String(raw.id ?? opts?.idFallback ?? raw.url),
+    id: normalizeAttachmentId(raw.id, opts?.idFallback, raw.url),
     url: raw.url,
     contentType,
   }
@@ -43,10 +58,11 @@ export function toMedia(
   if (raw.description) media.description = raw.description
   if (raw.text) media.text = raw.text
   if (raw.fileName) media.filename = raw.fileName
-  if (typeof raw.size === "number" && Number.isFinite(raw.size)) {
+  if (typeof raw.size === "number" && Number.isFinite(raw.size) && raw.size >= 0) {
     media.size = raw.size
   }
-  if (raw.mimeType) media.mimeType = raw.mimeType.split(";")[0]?.trim()
+  const normalizedMime = raw.mimeType?.split(";")[0]?.trim().toLowerCase()
+  if (normalizedMime) media.mimeType = normalizedMime
   return media
 }
 

@@ -7,6 +7,7 @@ import type { Delivery } from "../../src/schedule/trigger-delivery.vibe";
 import type { TriggerDraft, TriggerTiming } from "../../src/schedule/trigger-routes.vibe";
 import { promptTriggers, type Fired, type PromptTriggers, type ScheduleFacts, type TriggerHost } from "../../src/schedule/triggers.vibe";
 import { openDeviceStorage } from "../../src/storage/index.vibe";
+import { fixedClock } from "../support/driver-harness.ts";
 import { scratchDirectory, type Scratch } from "../support/scratch.ts";
 
 type Observed =
@@ -22,15 +23,7 @@ const cronExpression = "0 * * * *";
 const cancelled: Delivery = { kind: "Turn", turn: "Cancelled", reason: "aborted" };
 
 let now = 0;
-const clock: Clock.Clock = {
-  currentTimeMillisUnsafe: () => now,
-  currentTimeMillis: Effect.sync(() => now),
-  currentTimeNanosUnsafe: () => BigInt(now) * 1_000_000n,
-  currentTimeNanos: Effect.sync(() => BigInt(now) * 1_000_000n),
-  monotonicTimeNanosUnsafe: () => BigInt(now) * 1_000_000n,
-  monotonicTimeNanos: Effect.sync(() => BigInt(now) * 1_000_000n),
-  sleep: () => Effect.void,
-};
+const clock: Clock.Clock = fixedClock(() => now);
 
 const facts = { processStartedAt: 0, next: 0 };
 const scheduleFacts: ScheduleFacts = {

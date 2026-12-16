@@ -38,7 +38,7 @@ type Capability =
   | RemindersLocalRecordV1 | RemindersLocalRecordV2 | RemindersCreateV1 | PhotosLibraryV1 | PhotosViewV1 | CameraCapturePhotoV1
   | FilesBrowserV1 | MapsSelectedReadV1 | ClockHandoffV1 | ClockHandoffV2 | SmsSendV1 | MmsSendV1 | SmsComposeV1
   | MessagesReadV1 | PhoneDialV1 | PhoneCallV1 | ContactsWriteV1 | VoicemailReadV1 | VoicemailDeleteV1
-  | SmsLatestSenderV1 | SmsLatestSenderV2 | NotesRecordV1 | PhotosViewSelectedV1 | CameraLibraryIdV1 | CameraCaptureLensV1
+  | SmsLatestSenderV1 | SmsLatestSenderV2 | NotesRecordV1 | PhotosViewSelectedV1 | PhotosViewNewestV1 | CameraLibraryIdV1 | CameraCaptureLensV1
   | SmsComposeV2 | ContactsWriteV2 | ContactsShowV1 | ContactsReadV1 | ContactsLookupV1 | PhoneKeypadV1
   | BrowserSearchV1 | BrowserTabsV1 | BrowserTabsCloseAllV1 | BrowserTabsShowV1 | BrowserFindV1 | BrowserHistoryV1 | BrowserOpenNewTabV1 | BrowserOpenDirectV1
   | FilesShownTargetV1 | TelephonyViewsV1 | ContactsDraftV1 | CalendarDraftV1 | CalendarDayReadV1 | CalendarEditDraftV1 | MessagesRecentReadV1 | CallsRecentReadV1 | ScreenControlV1 | SystemControlsV1
@@ -54,7 +54,7 @@ pure def capabilityName(c: Capability): str = match c {
   | SmsComposeV1 => "sms.compose.v1" | MessagesReadV1 => "messages.read.v1" | PhoneDialV1 => "phone.dial.v1" | PhoneCallV1 => "phone.call.v1"
   | ContactsWriteV1 => "contacts.write.v1" | VoicemailReadV1 => "voicemail.read.v1" | VoicemailDeleteV1 => "voicemail.delete.v1"
   | SmsLatestSenderV1 => "sms.latest-sender.v1" | SmsLatestSenderV2 => "sms.latest-sender.v2" | NotesRecordV1 => "notes.record.v1"
-  | PhotosViewSelectedV1 => "photos.view-selected.v1" | CameraLibraryIdV1 => "camera.capture-library-id.v1" | CameraCaptureLensV1 => "camera.capture-lens.v1"
+  | PhotosViewSelectedV1 => "photos.view-selected.v1" | PhotosViewNewestV1 => "photos.view-newest.v1" | CameraLibraryIdV1 => "camera.capture-library-id.v1" | CameraCaptureLensV1 => "camera.capture-lens.v1"
   | SmsComposeV2 => "sms.compose.v2" | ContactsWriteV2 => "contacts.write.v2" | ContactsShowV1 => "contacts.show.v1"
   | ContactsReadV1 => "contacts.read.v1" | ContactsLookupV1 => "contacts.lookup.v1" | PhoneKeypadV1 => "phone.keypad.v1"
   | BrowserSearchV1 => "browser.search.v1" | BrowserTabsV1 => "browser.tabs.v1" | BrowserTabsCloseAllV1 => "browser.tabs.close-all.v1"
@@ -72,7 +72,7 @@ pure val otherCapabilities: Set[Capability] = Set(
   FilesBrowserV1,
   MapsSelectedReadV1, ClockHandoffV1, ClockHandoffV2, SmsSendV1, MmsSendV1, SmsComposeV1, MessagesReadV1, PhoneDialV1,
   PhoneCallV1, ContactsWriteV1, VoicemailReadV1, VoicemailDeleteV1, SmsLatestSenderV1, SmsLatestSenderV2, NotesRecordV1,
-  PhotosViewSelectedV1, CameraLibraryIdV1, CameraCaptureLensV1, SmsComposeV2, ContactsWriteV2, ContactsShowV1, ContactsReadV1, ContactsLookupV1,
+  PhotosViewSelectedV1, PhotosViewNewestV1, CameraLibraryIdV1, CameraCaptureLensV1, SmsComposeV2, ContactsWriteV2, ContactsShowV1, ContactsReadV1, ContactsLookupV1,
   PhoneKeypadV1, BrowserSearchV1, BrowserTabsV1, BrowserTabsCloseAllV1, BrowserTabsShowV1, BrowserFindV1, BrowserHistoryV1,
   BrowserOpenNewTabV1, BrowserOpenDirectV1, FilesShownTargetV1, TelephonyViewsV1, ContactsDraftV1, CalendarDraftV1, CalendarDayReadV1, CalendarEditDraftV1, MessagesRecentReadV1, CallsRecentReadV1, ScreenControlV1, SystemControlsV1)
 pure def capabilityVocabulary(records: Set[Capability], others: Set[Capability]): Set[Capability] = records.union(others)
@@ -126,10 +126,32 @@ capabilities the enrolled device declared when it registered; the header's
 rules do not apply, so a device that declared both reminder record versions
 still meets a reminder need.
 
+An owner can review missing controls separately on an upgraded device.
+Those additions belong only to new private owner turns and never enter
+the declaration a workflow reads.
+
 ```quint
 pure def declaredNegotiation(names: List[str]): Negotiation = Negotiated({ capabilities: namedCapabilities(names) })
 pure def lawADeclaredCapabilityIsNegotiated(names: List[str], c: Capability): bool =
   negotiatedHas(declaredNegotiation(names), c) iff names.includes(capabilityName(c))
+```
+
+### Only confirmed missing controls offered now can be added while idle
+
+An upgrade can add system controls or Notes organization, once each,
+only when named on this request and missing from the owner's current
+declaration. The entire list must pass. The device still needs the usual
+operation review, admission and claim on a subsequent request.
+
+```quint
+pure def ownerControl(name: str): bool =
+  name == capabilityName(SystemControlsV1) or name == capabilityName(NotesOrganizeV1)
+pure def acceptsOwnerControls(held: List[str], added: List[str], offered: Negotiation, confirmed: bool, idle: bool): bool =
+  confirmed and idle and added.length() > 0 and added.length() <= 2 and distinctNames(added) and
+  added.every(name => ownerControl(name) and not(held.includes(name)) and
+    negotiatedHas(offered, if (name == capabilityName(SystemControlsV1)) SystemControlsV1 else NotesOrganizeV1))
+pure def lawAControlUpgradeNeedsConfirmationAndIdle(confirmed: bool, idle: bool): bool =
+  acceptsOwnerControls(List(), List(capabilityName(SystemControlsV1)), Negotiated({ capabilities: Set(SystemControlsV1) }), confirmed, idle) iff (confirmed and idle)
 ```
 
 ### An operation runs only on a request that negotiated what it needs

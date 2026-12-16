@@ -1,5 +1,5 @@
 // spec/computerUse/index.md, "Story: Control an authorized computer session"; spec/computerUse/batching.md, "Story: Execute a bounded sequence of desktop actions in a single LLM turn"; spec/computerUse/approvals.md, "Story: Gate computer-use commands by approval mode and operator decisions"; spec/computerUse/index.md, "A session grants only the operations its bound target can carry out, and each command is its own operation"
-import { ElizaError, Service, type IAgentRuntime } from "@elizaos/core"
+import { ElizaError, Service, serviceContractKey, serviceOf, type IAgentRuntime } from "@elizaos/core"
 import {
   apply as applyBatch,
   initial as initialBatchMachine,
@@ -28,7 +28,7 @@ import {
   statNativePath,
   writeNativeBytes,
   writeNativeFile,
-} from "./platform-native.ts"
+} from "./platform-native.vibe"
 import {
   captureDesktopScreenshot,
   detectDesktopControlCapabilities,
@@ -175,6 +175,8 @@ function isBrowserServiceDelegate(candidate: unknown): candidate is BrowserServi
   )
 }
 
+const browserDelegateServiceKey = serviceContractKey("browser", isBrowserServiceDelegate)
+
 function defaultHostDriver(): ComputerUseHostDriver {
   return {
     captureScreenshot: () => runPromise(captureDesktopScreenshot()),
@@ -208,14 +210,65 @@ function defaultCdpTransport(): BrowserCdpTransport {
   }
 }
 
-let activeComputerUseService: ComputerUseService | undefined
+const servicesByRuntime = new WeakMap<IAgentRuntime, ComputerUseService>()
+const runtimesByService = new WeakMap<ComputerUseService, IAgentRuntime>()
+const activeRuntimeOrder: WeakRef<IAgentRuntime>[] = []
 
-export function getActiveComputerUseService(): ComputerUseService | undefined {
-  return activeComputerUseService
+function pruneActiveRuntimes(): void {
+  for (let i = activeRuntimeOrder.length - 1; i >= 0; i -= 1) {
+    const rt = activeRuntimeOrder[i]?.deref()
+    if (!rt || !servicesByRuntime.has(rt)) {
+      activeRuntimeOrder.splice(i, 1)
+    }
+  }
 }
 
-export function setActiveComputerUseService(service: ComputerUseService | undefined): void {
-  activeComputerUseService = service
+export function getActiveComputerUseService(runtime?: IAgentRuntime): ComputerUseService | undefined {
+  if (runtime) {
+    return servicesByRuntime.get(runtime)
+  }
+  pruneActiveRuntimes()
+  for (let i = activeRuntimeOrder.length - 1; i >= 0; i -= 1) {
+    const rt = activeRuntimeOrder[i]?.deref()
+    const found = rt ? servicesByRuntime.get(rt) : undefined
+    if (found) return found
+  }
+  return undefined
+}
+
+export function setActiveComputerUseService(
+  service: ComputerUseService | undefined,
+  runtime?: IAgentRuntime,
+): void {
+  const targetRuntime = runtime ?? (service ? runtimesByService.get(service) : undefined)
+  if (!targetRuntime) {
+    if (service === undefined) {
+      pruneActiveRuntimes()
+      const latest = activeRuntimeOrder[activeRuntimeOrder.length - 1]?.deref()
+      if (latest) {
+        servicesByRuntime.delete(latest)
+        activeRuntimeOrder.pop()
+      }
+    }
+    return
+  }
+  if (service === undefined) {
+    servicesByRuntime.delete(targetRuntime)
+    pruneActiveRuntimes()
+    return
+  }
+  servicesByRuntime.set(targetRuntime, service)
+  runtimesByService.set(service, targetRuntime)
+  pruneActiveRuntimes()
+  const existingIdx = activeRuntimeOrder.findIndex((ref) => ref.deref() === targetRuntime)
+  if (existingIdx >= 0) {
+    activeRuntimeOrder.splice(existingIdx, 1)
+  }
+  activeRuntimeOrder.push(new WeakRef(targetRuntime))
+}
+
+function toRecord(value: object): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(value))
 }
 
 interface ManagedBrowserState {
@@ -278,6 +331,9 @@ export class ComputerUseService extends Service {
     } = {},
   ) {
     super(runtime)
+    if (runtime) {
+      runtimesByService.set(this, runtime)
+    }
     const envMode = getEnvValue("COMPUTER_USE_APPROVAL_MODE")
     const approvalMode: ApprovalMode = options.config?.approvalMode
       ?? (isApprovalMode(envMode) ? envMode : "smart_approve")
@@ -306,13 +362,14 @@ export class ComputerUseService extends Service {
 
   static override async start(runtime: IAgentRuntime): Promise<ComputerUseService> {
     const instance = new ComputerUseService(runtime)
-    setActiveComputerUseService(instance)
+    setActiveComputerUseService(instance, runtime)
     return instance
   }
 
   override async stop(): Promise<void> {
-    if (getActiveComputerUseService() === this) {
-      setActiveComputerUseService(undefined)
+    const rt = runtimesByService.get(this)
+    if (rt && getActiveComputerUseService(rt) === this) {
+      setActiveComputerUseService(undefined, rt)
     }
     this.approvals.cancelAll("ComputerUseService stopped")
     for (const session of this.sessionManager.list()) {
@@ -368,13 +425,13 @@ export class ComputerUseService extends Service {
     return this.approvals.resolveApproval(id, approved, reason)
   }
 
-  async awaitApproval(command: string, parameters: Record<string, unknown> = {}, signal?: AbortSignal): Promise<string | null> {
-    const resolution = await this.approvals.requestApproval(command, parameters, signal)
+  async awaitApproval(command: string, parameters: object = {}, signal?: AbortSignal): Promise<string | null> {
+    const resolution = await this.approvals.requestApproval(command, toRecord(parameters), signal)
     if (resolution.approved) return null
     return resolution.reason ?? `Command "${command}" denied in ${resolution.mode} mode`
   }
 
-  async requireApproval(command: string, parameters: Record<string, unknown> = {}, signal?: AbortSignal): Promise<void> {
+  async requireApproval(command: string, parameters: object = {}, signal?: AbortSignal): Promise<void> {
     const denied = await this.awaitApproval(command, parameters, signal)
     if (denied) throw new ElizaError(denied, { code: "approval_denied", context: { command } })
   }
@@ -553,7 +610,7 @@ export class ComputerUseService extends Service {
     if (params.action === "batch") {
       return this.executeDesktopBatch(params, signal)
     }
-    const approvalError = await this.awaitApproval(params.action, params as unknown as Record<string, unknown>, signal)
+    const approvalError = await this.awaitApproval(params.action, params, signal)
     if (approvalError) {
       this.recordHistory(params.action, false, approvalError, approvalError)
       return { success: false, error: approvalError, errorCode: "approval_denied" }
@@ -572,7 +629,7 @@ export class ComputerUseService extends Service {
     }
     const stopOnError = params.stopOnError ?? true
     for (const step of steps) {
-      const approvalError = await this.awaitApproval(step.action, step as unknown as Record<string, unknown>, signal)
+      const approvalError = await this.awaitApproval(step.action, step, signal)
       if (approvalError) {
         return { success: false, error: approvalError, errorCode: "approval_denied" }
       }
@@ -840,7 +897,7 @@ export class ComputerUseService extends Service {
   }
 
   async executeWindowAction(params: WindowActionParams, signal?: AbortSignal): Promise<WindowActionResult> {
-    const approvalError = await this.awaitApproval(params.action, params as unknown as Record<string, unknown>, signal)
+    const approvalError = await this.awaitApproval(params.action, params, signal)
     if (approvalError) {
       return { success: false, error: approvalError, errorCode: "approval_denied" }
     }
@@ -931,7 +988,7 @@ export class ComputerUseService extends Service {
       this.recordHistory("browser_execute", false, reason, reason)
       return { success: false, error: reason, errorCode: "browser_execute_disabled" }
     }
-    const approvalError = await this.awaitApproval(`browser_${params.action}`, params as unknown as Record<string, unknown>, signal)
+    const approvalError = await this.awaitApproval(`browser_${params.action}`, params, signal)
     if (approvalError) {
       return { success: false, error: approvalError, errorCode: "approval_denied" }
     }
@@ -947,10 +1004,8 @@ export class ComputerUseService extends Service {
         return { success: false, error: checked.failure.reason, errorCode: "invalid_browser_tab_id" }
       }
     }
-    const browserDelegate: unknown = typeof this.runtime?.getService === "function"
-      ? this.runtime.getService("browser")
-      : undefined
-    if (isBrowserServiceDelegate(browserDelegate) && browserDelegate.executeBrowserAction) {
+    const browserDelegate = this.runtime ? serviceOf(this.runtime, browserDelegateServiceKey) : null
+    if (browserDelegate?.executeBrowserAction) {
       const delegated = await browserDelegate.executeBrowserAction(params)
       this.recordHistory(`browser_${params.action}`, delegated.success, delegated.message ?? `Delegated browser_${params.action}`, delegated.error)
       return delegated
@@ -1142,7 +1197,7 @@ export class ComputerUseService extends Service {
   }
 
   async executeFileAction(params: FileActionParams, signal?: AbortSignal): Promise<FileActionResult> {
-    const approvalError = await this.awaitApproval(`file_${params.action}`, params as unknown as Record<string, unknown>, signal)
+    const approvalError = await this.awaitApproval(`file_${params.action}`, params, signal)
     if (approvalError) {
       return { success: false, error: approvalError, errorCode: "approval_denied" }
     }
@@ -1151,12 +1206,12 @@ export class ComputerUseService extends Service {
     if (!preCheck.allowed) {
       return { success: false, error: preCheck.reason ?? "Blocked file path", errorCode: "blocked_path" }
     }
-    const canonical = await resolveCanonicalPath(rawPath)
-    const postCheck = validateFilePath(canonical)
-    if (!postCheck.allowed) {
-      return { success: false, error: postCheck.reason ?? "Blocked canonical file path", errorCode: "blocked_path" }
-    }
     try {
+      const canonical = await resolveCanonicalPath(rawPath)
+      const postCheck = validateFilePath(canonical)
+      if (!postCheck.allowed) {
+        return { success: false, error: postCheck.reason ?? "Blocked canonical file path", errorCode: "blocked_path" }
+      }
       switch (params.action) {
         case "read": {
           const content = await readNativeFile(canonical)
@@ -1231,7 +1286,7 @@ export class ComputerUseService extends Service {
   }
 
   async executeTerminalAction(params: TerminalActionParams, signal?: AbortSignal): Promise<TerminalActionResult> {
-    const approvalError = await this.awaitApproval(`terminal_${params.action}`, params as unknown as Record<string, unknown>, signal)
+    const approvalError = await this.awaitApproval(`terminal_${params.action}`, params, signal)
     if (approvalError) {
       return { success: false, error: approvalError, errorCode: "approval_denied" }
     }
@@ -1405,6 +1460,11 @@ export class ComputerUseService extends Service {
   }
 }
 
+export const computerUseServiceKey = serviceContractKey(
+  COMPUTERUSE_SERVICE_TYPE,
+  (found: unknown): found is ComputerUseService => found instanceof ComputerUseService,
+)
+
 export type VisionContextBBox = readonly [number, number, number, number]
 
 export interface VisionContextFocusedWindow {
@@ -1438,8 +1498,7 @@ export class VisionContextProvider extends Service {
   }
 
   async getContext(): Promise<VisionContext> {
-    const found: unknown = this.runtime.getService(COMPUTERUSE_SERVICE_TYPE)
-    const service = found instanceof ComputerUseService ? found : undefined
+    const service = serviceOf(this.runtime, computerUseServiceKey) ?? undefined
     const observing = service !== undefined && service.observationAutoApproved()
     const scene = service && observing ? (service.getCurrentScene() ?? await service.refreshScene("idle")) : null
     const openApps = !observing

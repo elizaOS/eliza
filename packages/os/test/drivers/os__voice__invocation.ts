@@ -17,7 +17,7 @@ const pending = (p: Pending): WithoutArrival<Pending> => {
 
 const answer = (a: Answer): Observed["answer"] => a.tag === "VoiceStart" ? { tag: a.tag, origin: a.origin } : { tag: a.tag };
 
-export const driver: Driver<Observed> = jvmDriver("ai.eliza.plugins.system.InvocationReplay");
+export const driver: Driver<Observed> & AsyncDisposable = jvmDriver("ai.eliza.plugins.system.InvocationReplay");
 
 export const options: Options<Observed> = {
   keys: ["invocation"],

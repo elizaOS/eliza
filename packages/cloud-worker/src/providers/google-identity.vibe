@@ -29,12 +29,14 @@ export interface IdTokenReading {
   readonly audienceOk: boolean
   readonly nonce: string | undefined
   readonly subject: string | undefined
+  readonly hostedDomain: string | undefined
   readonly verifiedEmail: string | undefined
   readonly givenName: string | undefined
 }
 
 export interface GoogleIdentity {
   readonly subject: string
+  readonly hostedDomain: string | undefined
   readonly verifiedEmail: string | undefined
   readonly givenName: string | undefined
 }
@@ -43,7 +45,7 @@ export type CodeExchange =
   | { readonly kind: "IdentityVerified"; readonly identity: GoogleIdentity }
   | { readonly kind: Exclude<GoogleAnswer, "IdentityVerified"> }
 
-const unread: IdTokenReading = { expiresAt: undefined, signatureOk: false, issuerOk: false, audienceOk: false, nonce: undefined, subject: undefined, verifiedEmail: undefined, givenName: undefined }
+const unread: IdTokenReading = { expiresAt: undefined, signatureOk: false, issuerOk: false, audienceOk: false, nonce: undefined, subject: undefined, hostedDomain: undefined, verifiedEmail: undefined, givenName: undefined }
 const failed: CodeExchange = { kind: "TokenExchangeFailed" }
 export const googleSubjectPattern = /^[A-Za-z0-9_-]{1,255}$/
 
@@ -54,6 +56,7 @@ const Claims = Schema.Struct({
   sub: Schema.optionalKey(Schema.String),
   nonce: Schema.optionalKey(Schema.String),
   email: Schema.optionalKey(Schema.String),
+  hd: Schema.optionalKey(Schema.String),
   email_verified: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.String])),
   given_name: Schema.optionalKey(Schema.String),
   name: Schema.optionalKey(Schema.String)
@@ -86,6 +89,7 @@ function reading(google: GoogleProfile, raw: unknown, now: number, audience: "br
     audienceOk: audiences.length === 1 && audiences[0] === (audience === "native" ? google.serverClientId : google.clientId),
     nonce: claims.nonce,
     subject: claims.sub !== undefined && googleSubjectPattern.test(claims.sub) ? claims.sub : undefined,
+    hostedDomain: named(claims.hd)?.toLowerCase(),
     verifiedEmail: claims.email_verified === true || claims.email_verified === "true" ? email : undefined,
     givenName: named(claims.given_name) ?? named(claims.name)
   }
@@ -130,7 +134,7 @@ export effect function exchangeGoogleCode(google: GoogleProfile, request: { read
     const token = try readIdToken(google, { idToken: reply.id_token, audience: "browser" })
     if (!token.signatureOk || !token.issuerOk || !token.audienceOk) return failed
     if (token.subject === undefined) return { kind: "IdentityIncomplete" } satisfies CodeExchange
-    return { kind: "IdentityVerified", identity: { subject: token.subject, verifiedEmail: token.verifiedEmail, givenName: token.givenName } } satisfies CodeExchange
+    return { kind: "IdentityVerified", identity: { subject: token.subject, hostedDomain: token.hostedDomain, verifiedEmail: token.verifiedEmail, givenName: token.givenName } } satisfies CodeExchange
   }
   return try timeoutOrElse(answered, { duration: providerTimeout, orElse: () => succeed(failed) })
 }

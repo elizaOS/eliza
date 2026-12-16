@@ -22,3 +22,8 @@ export function agentDigest(files: readonly string[]): string {
   for (const file of files) hash.update(path.basename(file)).update("\0").update(fs.readFileSync(file)).update("\0");
   return hash.digest("hex").slice(0, 16);
 }
+
+export function bootstrapDigest(files: readonly string[]): string {
+  const bootstrap = files.find((file) => path.basename(file) === "bootstrap.sh");
+  return bootstrap ? createHash("sha256").update(fs.readFileSync(bootstrap)).digest("hex").slice(0, 16) : "";
+}

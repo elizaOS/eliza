@@ -59,6 +59,7 @@ const Plans = Schema.Struct({
     amountCents: cents,
     currency: Schema.Literal("usd"),
     interval: Schema.Literal("month"),
+    includedPlanUsage: Schema.optionalKey(Schema.Literal(true)),
     allowance: Schema.Struct({ amountUsd: Schema.String })
   }))
 })

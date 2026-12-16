@@ -1,0 +1,42 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { firstHeaderValue, getProvidedApiToken, tokenMatches } from "../src/security/request-token.vibe"
+
+it('getProvidedApiToken skips blank fallback headers, handles wide Bearer OWS, and rejects CRLF Bearer separators (spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work")', () => {
+  assert.deepStrictEqual(
+    [
+      getProvidedApiToken({ headers: { "x-eliza-token": "", "x-api-key": "fallback-key" } }),
+      getProvidedApiToken({ headers: { "x-eliza-token": "   ", "x-elizaos-token": "\t", "x-api-token": "fallback-token" } }),
+      getProvidedApiToken({ headers: { "x-eliza-token": ["", "array-token"] } }),
+      getProvidedApiToken({ headers: { authorization: "Bearer         wide-ows-token" } }),
+      getProvidedApiToken({ headers: { authorization: "Bearer\t\ttab-token" } }),
+      getProvidedApiToken({ headers: { authorization: "Bearer\nnewline-injected" } }),
+      getProvidedApiToken({ headers: { authorization: "Bearer\r\ncrlf-injected" } }),
+      getProvidedApiToken({ headers: { authorization: "Bearer abc def" } }),
+      getProvidedApiToken({ headers: { authorization: "Bearer abc\x00def" } }),
+      getProvidedApiToken({ headers: { "x-api-key": "abc\r\nInjected: x" } }),
+      getProvidedApiToken({ headers: { "x-eliza-token": "bad token" } }),
+      getProvidedApiToken({ headers: { authorization: "Bearer standard-token", "x-api-key": "ignored-key" } }),
+      firstHeaderValue(["one", "two"]),
+      tokenMatches("secret-123", "secret-123"),
+      tokenMatches("secret-123", "wrong-token"),
+    ],
+    [
+      "fallback-key",
+      "fallback-token",
+      "array-token",
+      "wide-ows-token",
+      "tab-token",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "standard-token",
+      "one",
+      true,
+      false,
+    ],
+  )
+})

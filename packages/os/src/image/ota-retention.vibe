@@ -1,4 +1,4 @@
-// spec/os/update/operator.md, "A release is retained as known-good only from an admitted release-keys record with no placeholder, whose target files and vbmeta match the record"
+// spec/os/update/operator.md, "A release is retained as known-good only from an admitted release-keys record with no placeholder, whose target files and vbmeta match the record"; spec/os/image/signing.md, "Verified boot signs the enrolled device's complete chain with SHA256_RSA4096"
 import { retentionAdmitted, type BuildKeys } from "../../gen/os__update__operator.effect.vibe"
 import type { ReleaseChannel } from "../../gen/os__image__signing.effect.vibe"
 import { parseDigest } from "./apk.vibe"
@@ -19,7 +19,7 @@ const manifestFile = "known-good.json"
 const label = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_.-]*$/))
 const digest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
 const count = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER))
-const file = Schema.Struct({ file: label, sha256: digest, sizeBytes: count })
+schema file { readonly file: label; readonly sha256: digest; readonly sizeBytes: count }
 const retained = Schema.Struct({
   schema: Schema.Literal(1),
   kind: Schema.Literal("aosp-known-good-retention"),
@@ -47,7 +47,7 @@ function buildKeys(fingerprint: string): BuildKeys {
 }
 
 effect function inspect(channel: ReleaseChannel, recordFile: string, signedTargetFiles: string, signedImage: string) {
-  const release = try loadReleaseRecord(recordFile, channel)
+  const release = try loadReleaseRecord(recordFile, channel, "release")
   const wire = release.record
   const record = try releaseArtifact(recordFile)
   const targetFiles = try releaseArtifact(signedTargetFiles)
@@ -68,10 +68,10 @@ effect function inspect(channel: ReleaseChannel, recordFile: string, signedTarge
 export effect function retainKnownGood(options: RetainKnownGoodOptions) {
   const files = try FileSystem.FileSystem
   const path = try Path.Path
-  const { model: channel } = try releaseChannel((try readSigningJson(options.channel)).value)
-  const source = try inspect(channel, options.record, options.signedTargetFiles, options.signedImage)
   const archive = path.resolve(options.archiveDir)
   if (try files.exists(archive)) throw new OtaRefused({ reason: "Retain known-good bytes in a new directory" })
+  const { model: channel } = try releaseChannel((try readSigningJson(options.channel)).value)
+  const source = try inspect(channel, options.record, options.signedTargetFiles, options.signedImage)
   const expected = [source.record, source.signedTargetFiles, source.signedImage]
   if (new Set([...expected.map((part) => part.file), manifestFile]).size !== expected.length + 1 ||
       expected.some(({ file }) => !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(file))) throw new OtaRefused({ reason: "Recovery filenames collide or are not plain basenames" })
@@ -91,19 +91,22 @@ export effect function retainKnownGood(options: RetainKnownGoodOptions) {
       try files.chmod(target, 0o444)
     }
     try files.writeFile(path.join(staging, manifestFile), utf8.encode(`${JSON.stringify(pinned, null, 2)}\n`), { flag: "wx", mode: 0o444 })
-    try files.chmod(staging, 0o555)
-    if (try files.exists(archive)) throw new OtaRefused({ reason: "Retain known-good bytes in a new directory" })
-    try files.rename(staging, archive)
-  }, () => ignore(effect {
-    try files.chmod(staging, 0o700)
-    try files.remove(staging, { recursive: true, force: true })
-  }))
+    try Effect.uninterruptible(effect {
+      try files.makeDirectory(archive, { mode: 0o700 })
+      try files.rename(staging, archive)
+      try files.chmod(archive, 0o555)
+    })
+  }, () => ignore(files.remove(staging, { recursive: true, force: true })))
   return { retained: true, archiveDir: archive, manifest: pinned, executed: false }
 }
 
-export effect function knownGoodRecoveryPlan(channelFile: string, archive: string) {
+export effect function knownGoodRecoveryPlan(channelFile: string, archiveDir: string) {
   const path = try Path.Path
   const { model: channel } = try releaseChannel((try readSigningJson(channelFile)).value)
+  const files = try FileSystem.FileSystem
+  const archive = try files.realPath(archiveDir)
+  const directory = try files.stat(archive)
+  if (directory.type !== "Directory" || (directory.mode & 0o222) !== 0) throw new OtaRefused({ reason: "Retain the signed inputs in a new read-only directory before planning recovery" })
   const manifest = try decodeManifest((try readSigningJson(path.join(archive, manifestFile))).value)
   const locate = (file: string) => path.join(archive, file)
   const source = try inspect(channel, locate(manifest.record.file), locate(manifest.signedTargetFiles.file), locate(manifest.signedImage.file))

@@ -22,29 +22,30 @@ const Package = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/
 const Hex = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
 const Commit = Schema.String.check(Schema.isPattern(/^[a-f0-9]{40}$/))
 const PackageText = Schema.String.check(Schema.makeFilter((value) => Package.test(value)))
-const Review = Schema.Struct({
-  schemaVersion: Schema.Literal(1),
-  qualified: Schema.Boolean,
-  inputs: Schema.Struct({
-    packageName: PackageText,
-    launcher: Hex,
-    listener: Hex,
-    launcherDescriptor: Hex,
-    listenerDescriptor: Hex,
-    certificate: Hex,
-    sourceLock: Hex,
-    sdkCommit: Commit,
-    sepolicy: Hex,
-    patches: Schema.Array(Schema.Struct({ name: Schema.String, manifestSha256: Hex })),
-  }),
-  gates: Schema.Array(Schema.Struct({
-    gate: Schema.String,
-    result: Schema.Union([
-      Schema.Struct({ status: Schema.Literal("pass"), evidenceSha256: Hex }),
-      Schema.Struct({ status: Schema.Literals(["fail", "unknown", "pending"]) }),
-    ]),
-  })),
-})
+schema ReviewPatch { readonly name: string; readonly manifestSha256: Hex }
+schema ReviewInputs {
+  readonly packageName: PackageText
+  readonly launcher: Hex
+  readonly listener: Hex
+  readonly launcherDescriptor: Hex
+  readonly listenerDescriptor: Hex
+  readonly certificate: Hex
+  readonly sourceLock: Hex
+  readonly sdkCommit: Commit
+  readonly sepolicy: Hex
+  readonly patches: readonly ReviewPatch[]
+}
+const ReviewGateResult = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("pass"), evidenceSha256: Hex }),
+  Schema.Struct({ status: Schema.Literals(["fail", "unknown", "pending"]) }),
+])
+schema ReviewGate { readonly gate: string; readonly result: ReviewGateResult }
+schema Review {
+  readonly schemaVersion: 1
+  readonly qualified: boolean
+  readonly inputs: ReviewInputs
+  readonly gates: readonly ReviewGate[]
+}
 const decodeReview = Schema.decodeUnknownEffect(Review)
 
 export interface EnrolledListenerQualification {

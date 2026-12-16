@@ -1,7 +1,8 @@
-// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"; spec/core/stateComposition.md, "Core's own providers are offered in their contexts, the session to users and recent failures to any caller"
+import { sendPolicyProvider, sessionProvider, sessionSkillsProvider } from "../../gen/core__stateComposition.effect.vibe"
 import { runDetached } from "../edge.vibe"
+import { defineProvider, type ProviderShell } from "../kinds/provider.vibe"
 import type { Provider, ProviderResult } from "../types/components.vibe"
-import type { AgentContext } from "../types/contexts.vibe"
 import type { Memory, MemoryMetadata } from "../types/memory.vibe"
 import type { SessionEntry } from "../types/session.vibe"
 
@@ -9,11 +10,6 @@ interface SessionContext {
   sessionId?: string
   sessionKey?: string
   entry?: SessionEntry
-}
-
-interface SessionProviderOptions {
-  storePath?: string
-  name?: string
 }
 
 export function extractSessionContext(memory: Memory): SessionContext | null {
@@ -41,19 +37,15 @@ export function extractSessionContext(memory: Memory): SessionContext | null {
   }
 }
 
-function turnSessionProvider(
-  identity: Pick<Provider, "name" | "description" | "position">,
-  contexts: AgentContext[],
+function turnSession(
+  identity: Pick<Provider, "description" | "position">,
   respond: (context: SessionContext | null) => ProviderResult,
-): Provider {
+): ProviderShell {
   return {
     ...identity,
     dynamic: true,
-    contexts,
-    contextGate: { anyOf: [...contexts] },
     cacheStable: false,
     cacheScope: "turn",
-    roleGate: { minRole: "USER" },
     get: (_runtime, message) => runDetached(sync(() => respond(extractSessionContext(message)))),
   }
 }
@@ -109,12 +101,11 @@ function describeSession(context: SessionContext): ProviderResult {
   }
 }
 
-export function createSessionProvider(options?: SessionProviderOptions): Provider {
-  return turnSessionProvider(
-    { name: options?.name ?? "session", description: "Current session context and state" },
-    ["general", "messaging"],
+export function createSessionProvider(): Provider {
+  return defineProvider(sessionProvider, turnSession(
+    { description: "Current session context and state" },
     (context) => context ? describeSession(context) : { text: "", data: { hasSession: false } },
-  )
+  ))
 }
 
 function describeSessionSkills(context: SessionContext): ProviderResult {
@@ -141,12 +132,11 @@ function describeSessionSkills(context: SessionContext): ProviderResult {
   }
 }
 
-export function createSessionSkillsProvider(options?: SessionProviderOptions): Provider {
-  return turnSessionProvider(
-    { name: options?.name ?? "sessionSkills", description: "Skills active in the current session" },
-    ["general", "agent_internal"],
+export function createSessionSkillsProvider(): Provider {
+  return defineProvider(sessionSkillsProvider, turnSession(
+    { description: "Skills active in the current session" },
     (context) => context ? describeSessionSkills(context) : { text: "", data: { hasSkills: false } },
-  )
+  ))
 }
 
 function describeSendPolicy(context: SessionContext | null): ProviderResult {
@@ -174,18 +164,17 @@ function describeSendPolicy(context: SessionContext | null): ProviderResult {
   }
 }
 
-export function createSendPolicyProvider(options?: SessionProviderOptions): Provider {
-  return turnSessionProvider(
-    { name: options?.name ?? "sendPolicy", description: "Session send policy enforcement", position: 100 },
-    ["general", "messaging"],
+export function createSendPolicyProvider(): Provider {
+  return defineProvider(sendPolicyProvider, turnSession(
+    { description: "Session send policy enforcement", position: 100 },
     describeSendPolicy,
-  )
+  ))
 }
 
-export function getSessionProviders(options?: Pick<SessionProviderOptions, "storePath">): Provider[] {
+export function getSessionProviders(): Provider[] {
   return [
-    createSessionProvider(options),
-    createSessionSkillsProvider(options),
-    createSendPolicyProvider(options),
+    createSessionProvider(),
+    createSessionSkillsProvider(),
+    createSendPolicyProvider(),
   ]
 }

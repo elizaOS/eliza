@@ -1,0 +1,692 @@
+// spec/meetings/index.md, "Meetings actions and providers serve owner-only meeting capture and bounded transcripts"; spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"; spec/meetings/import.md, "Transcript retrieval windows stay strictly bounded in segment count and character budget"; spec/meetings/disclosure.md, "Story: Enforce fail-closed transcript disclosure on session reads"
+import {
+  defineAction,
+  logger,
+  MEETING_PLATFORM_LABELS,
+  OWNER_EXCLUSIVE_DISCLOSURE_GATE,
+  parseMeetingUrl,
+  promoteSubactionsToActions,
+  serviceOf,
+  type AccessContext,
+  type Action,
+  type ActionParameter,
+  type ActionResult,
+  type Handled,
+  type HandlerCallback,
+  type IAgentRuntime,
+  type MeetingSession,
+  type Memory,
+  type ParsedMeetingUrl,
+  type ProviderDataRecord,
+  type Refused,
+  type State,
+  type UUID,
+} from "@elizaos/core"
+import type { MaybeFlag, MaybeInt, MaybeText } from "../gen/core__actionInput.effect.vibe"
+import {
+  getMeetingTranscriptAction as getMeetingTranscriptActionInstance,
+  joinMeetingAction as joinMeetingActionInstance,
+  leaveMeetingAction as leaveMeetingActionInstance,
+  meetingsAction as meetingsActionInstance,
+} from "../gen/meetings.effect.vibe"
+import { canViewerReadTranscriptRow, selectSessionForViewer } from "./disclosure.vibe"
+import { MeetingJoinError, ZoomCloudImportError } from "./platform-native.vibe"
+import { meetingsServiceKey, type MeetingService } from "./service.vibe"
+import { formatBoundedTranscriptWindow, readTranscriptRow } from "./transcript-writer.vibe"
+import { redactMeetingUrl } from "./types.vibe"
+
+export const SUPPORTED_MEETING_OPS = ["import_zoom", "join", "leave", "status", "transcript"] as const
+export type MeetingOp = (typeof SUPPORTED_MEETING_OPS)[number]
+
+export const MEETING_URL_PARAMETER: ActionParameter = {
+  name: "meetingUrl",
+  description: "Google Meet, Microsoft Teams, or Zoom link (omit if already in message).",
+  descriptionCompressed: "Meeting URL.",
+  required: false,
+  aliases: ["url", "meeting_url", "link"],
+  schema: { type: "string" },
+}
+
+export const SESSION_ID_PARAMETER: ActionParameter = {
+  name: "sessionId",
+  description: "Meeting session ID from ACTIVE_MEETINGS.",
+  descriptionCompressed: "Session ID.",
+  required: false,
+  aliases: ["session_id", "session"],
+  schema: { type: "string" },
+}
+
+export function messageText(message: Memory | null | undefined): string {
+  const content = message?.content
+  if (!content) return ""
+  const text = (content as { readonly text?: unknown }).text
+  return typeof text === "string" ? text : ""
+}
+
+function rawParam(options: unknown, key: string): unknown {
+  if (!options || typeof options !== "object") return undefined
+  const record = options as Record<string, unknown>
+  if (record[key] !== undefined) return record[key]
+  const parameters = record.parameters
+  if (parameters && typeof parameters === "object") {
+    return (parameters as Record<string, unknown>)[key]
+  }
+  return undefined
+}
+
+export function optionString(options: unknown, key: string): string | null {
+  const value = rawParam(options, key)
+  return typeof value === "string" && value.trim() ? value.trim() : null
+}
+
+function optionInteger(options: unknown, key: string): number | undefined {
+  const value = rawParam(options, key)
+  return typeof value === "number" && Number.isSafeInteger(value) ? value : undefined
+}
+
+function optionBoolean(options: unknown, key: string): boolean | undefined {
+  const value = rawParam(options, key)
+  return typeof value === "boolean" ? value : undefined
+}
+
+const URL_RE = /https?:\/\/[^\s<>"')\]\u0080-\uffff]+/gi
+
+export function findMeetingUrlInText(text: string): ParsedMeetingUrl | null {
+  for (const match of text.matchAll(URL_RE)) {
+    const raw = match[0]
+    if (!raw) continue
+    const parsed = parseMeetingUrl(raw.replace(/[.,;!?]+$/, ""))
+    if (parsed) return parsed
+  }
+  return null
+}
+
+export function resolveMeetingUrl(message: Memory, options: unknown): ParsedMeetingUrl | null {
+  const explicit = optionString(options, "meetingUrl") ?? optionString(options, "url")
+  if (explicit) {
+    const parsed = parseMeetingUrl(explicit)
+    if (parsed) return parsed
+  }
+  return findMeetingUrlInText(messageText(message))
+}
+
+export async function reply(
+  callback: HandlerCallback | undefined,
+  success: boolean,
+  text: string,
+  data?: ProviderDataRecord,
+): Promise<ActionResult> {
+  await callback?.({ text })
+  return data ? { success, text, data } : { success, text }
+}
+
+type MeetingServiceView = Pick<MeetingService, "requestJoin" | "stopSession" | "listSessions" | "getSession" | "importZoomMeeting" | "pendingSessionWorkCount" | "waitForSessionCompletion" | "getRuntime" | "stop">
+
+export async function requireMeetingService(
+  runtime: IAgentRuntime,
+  callback: HandlerCallback | undefined,
+  notRunningText: string,
+): Promise<{ service: MeetingServiceView } | { bail: ActionResult }> {
+  const service = serviceOf(runtime, meetingsServiceKey)
+  if (service) return { service }
+  return { bail: await reply(callback, false, notRunningText) }
+}
+
+export function resolveTargetSession(
+  sessions: MeetingSession[],
+  message: Memory,
+  options: unknown,
+  fallback: "single-or-ambiguous" | "most-recent",
+): MeetingSession | "ambiguous" | null {
+  const sessionId = optionString(options, "sessionId")
+  if (sessionId) return sessions.find((s) => s.id === sessionId) ?? null
+  const parsed = resolveMeetingUrl(message, options)
+  if (parsed) {
+    return (
+      sessions.find(
+        (s) => s.platform === parsed.platform && s.nativeMeetingId === parsed.nativeMeetingId,
+      ) ?? null
+    )
+  }
+  if (fallback === "most-recent") return sessions[0] ?? null
+  if (sessions.length === 1) return sessions[0] ?? null
+  return sessions.length === 0 ? null : "ambiguous"
+}
+
+function normalizeMeetingOp(options: unknown, message?: Memory): MeetingOp {
+  const raw = (optionString(options, "action") ?? optionString(options, "subaction") ?? "").toLowerCase()
+  if (raw === "join" || raw === "leave" || raw === "transcript" || raw === "status" || raw === "import_zoom") {
+    return raw
+  }
+  if (optionString(options, "meetingId")) return "import_zoom"
+  const text = message ? messageText(message) : ""
+  if (/\b(leave|exit|stop|end|drop)\b/i.test(text)) return "leave"
+  if (/\b(transcript|notes|summary|what was said)\b/i.test(text)) return "transcript"
+  if (/\b(status|active|list)\b/i.test(text) && !findMeetingUrlInText(text)) return "status"
+  return "join"
+}
+
+function accessContextFromOptions(options: unknown): AccessContext | undefined {
+  if (!options || typeof options !== "object") return undefined
+  const ctx = (options as { readonly accessContext?: unknown }).accessContext
+  return ctx && typeof ctx === "object" ? (ctx as AccessContext) : undefined
+}
+
+function accessContextFromState(state: State | undefined): AccessContext | undefined {
+  if (!state || typeof state !== "object") return undefined
+  const ctx = (state as { readonly accessContext?: unknown }).accessContext
+  return ctx && typeof ctx === "object" ? (ctx as AccessContext) : undefined
+}
+
+function accessContextFromMessage(message: Memory | undefined): AccessContext | undefined {
+  const metadata = message?.metadata
+  if (!metadata || typeof metadata !== "object") return undefined
+  const ctx = (metadata as { readonly accessContext?: unknown }).accessContext
+  return ctx && typeof ctx === "object" ? (ctx as AccessContext) : undefined
+}
+
+function textOf(value: MaybeText): string | undefined {
+  return value.tag === "SomeText" && value.given.trim() ? value.given.trim() : undefined
+}
+
+function intOf(value: MaybeInt): number | undefined {
+  return value.tag === "SomeInt" && Number.isSafeInteger(value.given) ? value.given : undefined
+}
+
+function flagOf(value: MaybeFlag): boolean | undefined {
+  return value.tag === "SomeFlag" ? value.given : undefined
+}
+
+function toDefinedOutcome(result: ActionResult): Handled<readonly []> | Refused {
+  if (!result.success) {
+    const errorText = typeof result.error === "string" ? result.error : result.error?.message
+    return {
+      refused: result.text ?? errorText ?? "Meeting action failed.",
+      ...(result.data ? { data: result.data } : {}),
+    }
+  }
+  return {
+    text: result.text ?? "",
+    ...(result.data ? { data: result.data } : {}),
+    filed: [],
+  }
+}
+
+async function handleJoinOp(
+  runtime: IAgentRuntime,
+  message: Memory,
+  options: unknown,
+  callback: HandlerCallback | undefined,
+): Promise<ActionResult> {
+  const parsed = resolveMeetingUrl(message, options)
+  if (!parsed) {
+    return reply(callback, false, "I need a meeting link to join — paste a Google Meet, Microsoft Teams, or Zoom URL.")
+  }
+  const svc = await requireMeetingService(runtime, callback, "The meetings service isn't running, so I can't join calls right now.")
+  if ("bail" in svc) return svc.bail
+  try {
+    const session = await svc.service.requestJoin({
+      platform: parsed.platform,
+      meetingUrl: parsed.meetingUrl,
+      botName: optionString(options, "botName") ?? undefined,
+      language: optionString(options, "language") ?? undefined,
+      retainAudio: optionBoolean(options, "retainAudio"),
+      maxDurationMs: optionInteger(options, "maxDurationMs"),
+    })
+    return reply(
+      callback,
+      true,
+      `Joining ${MEETING_PLATFORM_LABELS[session.platform]} ${session.nativeMeetingId} as "${session.botName}" (session ${session.id}, transcript ${session.transcriptId}).`,
+      { sessionId: session.id, transcriptId: session.transcriptId, platform: session.platform },
+    )
+  } catch (err) {
+    const out =
+      err instanceof MeetingJoinError
+        ? `I can't join that meeting: ${err.message}`
+        : `Joining the meeting failed: ${err instanceof Error ? err.message : String(err)}`
+    logger.warn({ error: err instanceof Error ? err.message : String(err) }, "[MeetingService] JOIN_MEETING failed")
+    return reply(callback, false, out)
+  }
+}
+
+async function handleLeaveOp(
+  runtime: IAgentRuntime,
+  message: Memory,
+  options: unknown,
+  callback: HandlerCallback | undefined,
+): Promise<ActionResult> {
+  const svc = await requireMeetingService(runtime, callback, "The meetings service isn't running.")
+  if ("bail" in svc) return svc.bail
+  const active = svc.service.listSessions({ active: true })
+  const target = resolveTargetSession(active, message, options, "single-or-ambiguous")
+  if (target === null) {
+    return reply(callback, false, "I'm not in that meeting right now — nothing to leave.")
+  }
+  if (target === "ambiguous") {
+    const list = active.map((s) => `${MEETING_PLATFORM_LABELS[s.platform]} ${s.nativeMeetingId} (${s.id})`).join(", ")
+    return reply(callback, false, `I'm in ${active.length} meetings (${list}) — which one should I leave?`)
+  }
+  const label = `${MEETING_PLATFORM_LABELS[target.platform]} ${target.nativeMeetingId}`
+  if (!svc.service.stopSession(target.id as UUID)) {
+    return reply(callback, false, `That ${label} meeting already ended — the transcript is in the Transcripts view.`)
+  }
+  return reply(
+    callback,
+    true,
+    `Leaving ${label}. The transcript is saved in the Transcripts view.`,
+    { sessionId: target.id, transcriptId: target.transcriptId },
+  )
+}
+
+async function handleTranscriptOp(
+  runtime: IAgentRuntime,
+  message: Memory,
+  options: unknown,
+  callback: HandlerCallback | undefined,
+): Promise<ActionResult> {
+  const svc = await requireMeetingService(runtime, callback, "The meetings service isn't running.")
+  if ("bail" in svc) return svc.bail
+  const target = resolveTargetSession(svc.service.listSessions(), message, options, "most-recent")
+  if (!target || target === "ambiguous" || !target.transcriptId) {
+    return reply(callback, false, "I haven't attended a meeting with a transcript yet.")
+  }
+  const row = await runtime.getMemoryById(target.transcriptId as UUID)
+  const accessContext = accessContextFromOptions(options)
+  const disclosure = canViewerReadTranscriptRow(runtime, accessContext, row)
+  if (disclosure === "NoDisclosure") {
+    return reply(callback, false, "Access to that meeting transcript is restricted.")
+  }
+  const transcript = row ? readTranscriptRow(row) : null
+  if (!transcript) {
+    return reply(callback, false, `The transcript record for that meeting (${target.transcriptId}) is missing.`)
+  }
+  const label = `${MEETING_PLATFORM_LABELS[target.platform]} ${target.nativeMeetingId}`
+  if (transcript.segments.length === 0) {
+    return reply(callback, false, `No speech has been transcribed in ${label} yet (status: ${transcript.status}).`)
+  }
+  const bounded = formatBoundedTranscriptWindow(transcript.segments, {
+    offset: optionInteger(options, "offset"),
+    limit: optionInteger(options, "limit"),
+    maxChars: optionInteger(options, "maxChars"),
+    query: optionString(options, "query") ?? undefined,
+  })
+  if (!bounded.text) {
+    return reply(callback, false, `No transcript segments matched in ${label} (status: ${transcript.status}).`)
+  }
+  const rangeNote = `segments ${bounded.window.offset + 1}-${bounded.window.offset + bounded.window.returnedSegments} of ${bounded.matchedSegments}`
+  const moreNote = bounded.nextOffset !== null ? ` (more available at offset=${bounded.nextOffset})` : ""
+  const redactedNote = disclosure === "RedactedDisclosure" ? " [redacted]" : ""
+  return reply(
+    callback,
+    true,
+    `Transcript of ${label} (${transcript.status}, ${rangeNote}${moreNote})${redactedNote}:\n\n${bounded.text}`,
+    {
+      sessionId: target.id,
+      transcriptId: transcript.id,
+      offset: bounded.window.offset,
+      returnedSegments: bounded.window.returnedSegments,
+      totalSegments: bounded.totalSegments,
+      hasMore: bounded.window.hasMore,
+      nextOffset: bounded.nextOffset,
+    },
+  )
+}
+
+async function handleStatusOp(
+  runtime: IAgentRuntime,
+  options: unknown,
+  callback: HandlerCallback | undefined,
+): Promise<ActionResult> {
+  const svc = await requireMeetingService(runtime, callback, "The meetings service isn't running.")
+  if ("bail" in svc) return svc.bail
+  const activeOnly = optionBoolean(options, "activeOnly") ?? false
+  const sessions = svc.service.listSessions({ active: activeOnly })
+  if (sessions.length === 0) {
+    return reply(callback, true, activeOnly ? "No active meetings." : "No meetings recorded yet.", { sessions: [] })
+  }
+  const accessContext = accessContextFromOptions(options)
+  const projected = await Promise.all(
+    sessions.slice(0, 15).map((s) => selectSessionForViewer(runtime, accessContext, s)),
+  )
+  const summary = projected.map((s) => ({
+    id: s.id,
+    platform: s.platform,
+    meetingId: s.nativeMeetingId,
+    url: redactMeetingUrl(s.meetingUrl),
+    status: s.status,
+    transcriptId: s.transcriptId ?? null,
+  }))
+  const lines = summary.map((s) => `- ${s.platform} ${s.meetingId} [${s.status}] session=${s.id}`)
+  const truncatedNote = sessions.length > projected.length ? `, showing first ${projected.length}` : ""
+  return reply(
+    callback,
+    true,
+    `Meetings (${sessions.length}${truncatedNote}):\n${lines.join("\n")}`,
+    { sessions: summary, totalSessions: sessions.length },
+  )
+}
+
+async function handleImportZoomOp(
+  runtime: IAgentRuntime,
+  options: unknown,
+  callback: HandlerCallback | undefined,
+): Promise<ActionResult> {
+  const svc = await requireMeetingService(runtime, callback, "The meetings service isn't running.")
+  if ("bail" in svc) return svc.bail
+  const meetingId = optionString(options, "meetingId")
+  if (!meetingId) {
+    return reply(callback, false, "meetingId is required to import a Zoom cloud meeting.")
+  }
+  try {
+    const imported = await svc.service.importZoomMeeting({
+      meetingId,
+      retainRecordings: optionBoolean(options, "retainRecordings"),
+    })
+    return reply(
+      callback,
+      true,
+      `Imported Zoom meeting ${imported.artifact.meeting.id} (${imported.transcript.segments.length} segments, transcript ${imported.transcript.id}).`,
+      {
+        transcriptId: imported.transcript.id,
+        artifactId: imported.artifact.artifactId,
+        segmentCount: imported.transcript.segments.length,
+        warnings: imported.warnings,
+      },
+    )
+  } catch (err) {
+    const msg = err instanceof ZoomCloudImportError ? `${err.code}: ${err.message}` : err instanceof Error ? err.message : String(err)
+    return reply(callback, false, `Zoom cloud import failed: ${msg}`)
+  }
+}
+
+const MEETING_PARAM_DESCRIPTIONS = {
+  action: "Meeting operation.",
+  activeOnly: "Filter status to active sessions.",
+  botName: "Notetaker display name.",
+  language: "BCP-47 language tag (e.g. en, de).",
+  limit: "Max transcript segments to return (<=200).",
+  maxChars: "Max transcript chars (<=16000).",
+  maxDurationMs: "Max meeting duration cap in ms.",
+  meetingId: "Zoom cloud meeting ID or UUID.",
+  meetingUrl: "Meet, Teams, or Zoom URL.",
+  offset: "Zero-based segment offset.",
+  query: "Filter transcript segments by text or speaker.",
+  retainAudio: "Retain mixed session WAV audio.",
+  retainRecordings: "Retain Zoom cloud audio/video files.",
+  sessionId: "Target meeting session ID.",
+} as const
+
+async function runLeaveHandler(
+  input: { readonly meetingUrl: MaybeText; readonly sessionId: MaybeText },
+  runtime: IAgentRuntime,
+  message: Memory,
+  callback: HandlerCallback | undefined,
+) {
+  return toDefinedOutcome(await handleLeaveOp(runtime, message, { meetingUrl: textOf(input.meetingUrl), sessionId: textOf(input.sessionId) }, callback))
+}
+
+export const meetingsAction: Action = defineAction(meetingsActionInstance, {
+  description: "Manage live notetaker bots on Google Meet, Microsoft Teams, and Zoom (join, leave, status), read bounded transcripts, and import Zoom cloud recordings.",
+  descriptionCompressed: "Meetings bot (Meet|Teams|Zoom): join|leave|transcript|status|import_zoom.",
+  routingHint: "Use MEETINGS when a Meet/Teams/Zoom link is shared to join, leave, inspect status, read transcripts, or import Zoom cloud recordings.",
+  similes: [
+    "JOIN_MEETING",
+    "LEAVE_MEETING",
+    "GET_MEETING_TRANSCRIPT",
+    "INVITE_TO_MEETING",
+    "ATTEND_MEETING",
+    "TAKE_MEETING_NOTES",
+    "TRANSCRIBE_MEETING",
+    "RECORD_MEETING",
+    "SEND_NOTETAKER",
+    "JOIN_CALL",
+    "EXIT_MEETING",
+    "STOP_MEETING_TRANSCRIPTION",
+    "MEETING_NOTES",
+    "SHOW_MEETING_TRANSCRIPT",
+    "IMPORT_ZOOM_MEETING",
+  ],
+  tags: ["domain:meetings", "capability:transcription"],
+  disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
+  private: true,
+  modelClass: "TEXT_SMALL",
+  toolSchemaStrict: true,
+  cacheStable: true,
+  cacheScope: "agent",
+  subActions: [...SUPPORTED_MEETING_OPS],
+  describe: MEETING_PARAM_DESCRIPTIONS,
+  bounds: {
+    limit: { minimum: 1, maximum: 200 },
+    maxChars: { minimum: 1, maximum: 16000 },
+    maxDurationMs: { minimum: 1 },
+    offset: { minimum: 0 },
+  },
+  inferSubaction: (params) => normalizeMeetingOp({ parameters: params }),
+  summarize: (result, params) => {
+    const op = normalizeMeetingOp({ parameters: params })
+    const status = result?.success ? "ok" : "err"
+    const target = optionString({ parameters: params }, "sessionId") ?? optionString({ parameters: params }, "meetingId") ?? "-"
+    return `MEETINGS.${op} [${status}] target=${target}`
+  },
+  validate: async (runtime, message, _state, options) => {
+    const service = serviceOf(runtime, meetingsServiceKey)
+    if (!service) return false
+    const op = normalizeMeetingOp(options, message)
+    if (op === "leave") {
+      if (service.listSessions({ active: true }).length === 0) return false
+      if (optionString(options, "sessionId") || optionString(options, "meetingUrl")) return true
+      return /\b(leave|exit|stop|end|drop)\b/i.test(messageText(message))
+    }
+    if (op === "transcript") return service.listSessions().length > 0
+    return true
+  },
+  handle: {
+    Join: async (input, { runtime, message, callback }) =>
+      toDefinedOutcome(
+        await handleJoinOp(
+          runtime,
+          message,
+          {
+            meetingUrl: textOf(input.meetingUrl),
+            botName: textOf(input.botName),
+            language: textOf(input.language),
+            retainAudio: flagOf(input.retainAudio),
+            maxDurationMs: intOf(input.maxDurationMs),
+          },
+          callback,
+        ),
+      ),
+    Leave: (input, { runtime, message, callback }) => runLeaveHandler(input, runtime, message, callback),
+    Transcript: async (input, { runtime, message, state, callback }) =>
+      toDefinedOutcome(
+        await handleTranscriptOp(
+          runtime,
+          message,
+          {
+            meetingUrl: textOf(input.meetingUrl),
+            sessionId: textOf(input.sessionId),
+            offset: intOf(input.offset),
+            limit: intOf(input.limit),
+            maxChars: intOf(input.maxChars),
+            query: textOf(input.query),
+            accessContext: accessContextFromState(state) ?? accessContextFromMessage(message),
+          },
+          callback,
+        ),
+      ),
+    Status: async (input, { runtime, message, state, callback }) =>
+      toDefinedOutcome(
+        await handleStatusOp(
+          runtime,
+          {
+            activeOnly: flagOf(input.activeOnly),
+            accessContext: accessContextFromState(state) ?? accessContextFromMessage(message),
+          },
+          callback,
+        ),
+      ),
+    ImportZoom: async (input, { runtime, callback }) =>
+      toDefinedOutcome(
+        await handleImportZoomOp(
+          runtime,
+          {
+            meetingId: input.meetingId,
+            retainRecordings: flagOf(input.retainRecordings),
+          },
+          callback,
+        ),
+      ),
+  },
+})
+
+export function buildPromotedMeetingActions(): readonly Action[] {
+  return promoteSubactionsToActions(meetingsAction, {
+    overrides: {
+      join: {
+        description: "Send notetaker bot into a Google Meet, Teams, or Zoom call.",
+        descriptionCompressed: "Join Meet/Teams/Zoom call.",
+        similes: ["JOIN_MEETING", "ATTEND_MEETING", "TRANSCRIBE_MEETING", "JOIN_CALL"],
+        modelClass: "TEXT_SMALL",
+        summarize: (result) => `MEETINGS_JOIN [${result?.success ? "ok" : "err"}]`,
+      },
+      leave: {
+        description: "Leave an active meeting and finalize its transcript.",
+        descriptionCompressed: "Leave active meeting.",
+        similes: ["LEAVE_MEETING", "EXIT_MEETING", "STOP_MEETING_TRANSCRIPTION"],
+        modelClass: "TEXT_SMALL",
+        summarize: (result) => `MEETINGS_LEAVE [${result?.success ? "ok" : "err"}]`,
+      },
+      transcript: {
+        description: "Read a bounded window of a live or finalized meeting transcript.",
+        descriptionCompressed: "Read bounded transcript window.",
+        similes: ["GET_MEETING_TRANSCRIPT", "MEETING_NOTES", "SHOW_MEETING_TRANSCRIPT"],
+        modelClass: "TEXT_SMALL",
+        summarize: (result) => `MEETINGS_TRANSCRIPT [${result?.success ? "ok" : "err"}]`,
+      },
+      status: {
+        description: "List active or completed meeting transcription sessions.",
+        descriptionCompressed: "List meeting sessions.",
+        similes: ["LIST_MEETINGS", "MEETING_STATUS"],
+        modelClass: "TEXT_SMALL",
+        summarize: (result) => `MEETINGS_STATUS [${result?.success ? "ok" : "err"}]`,
+      },
+      import_zoom: {
+        description: "Import a completed Zoom cloud meeting transcript and recordings.",
+        descriptionCompressed: "Import Zoom cloud recording.",
+        similes: ["IMPORT_ZOOM_MEETING"],
+        modelClass: "TEXT_SMALL",
+        summarize: (result) => `MEETINGS_IMPORT_ZOOM [${result?.success ? "ok" : "err"}]`,
+      },
+    },
+  })
+}
+
+export const joinMeetingAction: Action = defineAction(joinMeetingActionInstance, {
+  disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
+  modelClass: "TEXT_SMALL",
+  toolSchemaStrict: true,
+  similes: ["INVITE_TO_MEETING", "ATTEND_MEETING", "TAKE_MEETING_NOTES", "TRANSCRIBE_MEETING", "RECORD_MEETING", "SEND_NOTETAKER", "JOIN_CALL"],
+  description: "Join a live Google Meet, Microsoft Teams, or Zoom call as a disclosed notetaker bot and transcribe it live.",
+  descriptionCompressed: "Join Meet/Teams/Zoom call as notetaker.",
+  describe: {
+    botName: "Notetaker display name.",
+    language: "BCP-47 language tag.",
+    meetingUrl: "Google Meet, Microsoft Teams, or Zoom link (omit if already in message).",
+  },
+  summarize: (result) => `JOIN_MEETING [${result?.success ? "ok" : "err"}]`,
+  validate: async (runtime) => serviceOf(runtime, meetingsServiceKey) !== null,
+  handle: {
+    JoinMeeting: async (input, { runtime, message, callback }) =>
+      toDefinedOutcome(
+        await handleJoinOp(
+          runtime,
+          message,
+          {
+            botName: textOf(input.botName),
+            language: textOf(input.language),
+            meetingUrl: textOf(input.meetingUrl),
+          },
+          callback,
+        ),
+      ),
+  },
+})
+
+export const leaveMeetingAction: Action = defineAction(leaveMeetingActionInstance, {
+  disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
+  modelClass: "TEXT_SMALL",
+  toolSchemaStrict: true,
+  similes: ["EXIT_MEETING", "STOP_MEETING_TRANSCRIPTION"],
+  description: "Leave an active meeting the notetaker bot is attending and finalize its transcript.",
+  descriptionCompressed: "Leave active meeting.",
+  describe: {
+    meetingUrl: "Google Meet, Microsoft Teams, or Zoom link (omit if already in message).",
+    sessionId: "Meeting session ID from ACTIVE_MEETINGS.",
+  },
+  summarize: (result) => `LEAVE_MEETING [${result?.success ? "ok" : "err"}]`,
+  validate: async (runtime, message, _state, options) => {
+    const service = serviceOf(runtime, meetingsServiceKey)
+    if (!service || service.listSessions({ active: true }).length === 0) return false
+    if (optionString(options, "sessionId") || optionString(options, "meetingUrl")) return true
+    return /\b(leave|exit|stop|end|drop)\b/i.test(messageText(message))
+  },
+  handle: {
+    LeaveMeeting: (input, { runtime, message, callback }) => runLeaveHandler(input, runtime, message, callback),
+  },
+})
+
+export const getMeetingTranscriptAction: Action = defineAction(getMeetingTranscriptActionInstance, {
+  disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
+  modelClass: "TEXT_SMALL",
+  toolSchemaStrict: true,
+  similes: ["MEETING_NOTES", "SHOW_MEETING_TRANSCRIPT"],
+  description: "Retrieve a bounded window of a live or finalized meeting transcript.",
+  descriptionCompressed: "Read bounded meeting transcript.",
+  describe: {
+    limit: "Max segments (<=200).",
+    maxChars: "Max chars (<=16000).",
+    meetingUrl: "Google Meet, Microsoft Teams, or Zoom link (omit if already in message).",
+    offset: "Segment offset.",
+    query: "Text or speaker filter.",
+    sessionId: "Meeting session ID from ACTIVE_MEETINGS.",
+  },
+  bounds: {
+    limit: { minimum: 1, maximum: 200 },
+    maxChars: { minimum: 1, maximum: 16000 },
+    offset: { minimum: 0 },
+  },
+  summarize: (result) => `GET_MEETING_TRANSCRIPT [${result?.success ? "ok" : "err"}]`,
+  validate: async (runtime) => {
+    const service = serviceOf(runtime, meetingsServiceKey)
+    return service !== null && service.listSessions().length > 0
+  },
+  handle: {
+    GetMeetingTranscript: async (input, { runtime, message, state, callback }) =>
+      toDefinedOutcome(
+        await handleTranscriptOp(
+          runtime,
+          message,
+          {
+            limit: intOf(input.limit),
+            maxChars: intOf(input.maxChars),
+            meetingUrl: textOf(input.meetingUrl),
+            offset: intOf(input.offset),
+            query: textOf(input.query),
+            sessionId: textOf(input.sessionId),
+            accessContext: accessContextFromState(state) ?? accessContextFromMessage(message),
+          },
+          callback,
+        ),
+      ),
+  },
+})
+
+export const MEETINGS_PARITY_MATRIX = {
+  services: ["MeetingService (meetings)"],
+  actions: ["MEETINGS (join|leave|transcript|status|import_zoom)", "JOIN_MEETING", "LEAVE_MEETING", "GET_MEETING_TRANSCRIPT"],
+  providers: ["MEETING_CAPABILITIES (cacheStable)", "ACTIVE_MEETINGS (dynamic, owner-exclusive)"],
+  routes: ["POST /api/meetings", "GET /api/meetings", "POST /api/meetings/import/zoom", "GET /api/meetings/{id}", "DELETE /api/meetings/{id}"],
+  platforms: ["GoogleMeetAdapter (VoteLockTable + Humanized Input)", "MsTeamsAdapter (TeamsCaptionRouter)", "ZoomAdapter (ZoomSpeakerAttributor + PulsePcmCapture + CloudImport)"],
+  pipeline: ["SpeakerStreamManager (LocalAgreement-2 + hard-cap + generation isolation)", "HallucinationFilter (EN/ES/PT/RU)", "RuntimeModelAsrBackend + timedAsr", "MeetingTranscriptWriter + Knowledge Mirror"],
+  security: ["Fail-closed capture policy (cloud/org)", "Per-viewer fail-closed disclosure", "Redacted URL secrets", "Bounded transcript windows", "SSRF-guarded bounded Zoom cloud import"],
+} as const

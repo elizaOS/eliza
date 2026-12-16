@@ -32,6 +32,7 @@ import {
   type PcmDecode,
   type SourceConfiguration,
 } from "../../gen/os__android__voicemail.effect.vibe"
+import { fileReceipt } from "../../gen/_machine.ts"
 import { actionJournalPlugin, queuedDeletions } from "./action-journal.vibe"
 import { BridgeUnavailable, MalformedReply, NativeRejection, nativeCall, settled } from "./bridge.vibe"
 import { hiddenRecords, parseStagedDeletion } from "./deletion-window.vibe"
@@ -437,7 +438,10 @@ effect function fetchAudio(store: Voicemails, plugin: PhoneNativePlugin, id: Voi
     try refusal(store, id, rowAt((try store.book.get()).rows, row).audio === "AudioOnPhone" ? "audio-not-on-phone" : "audio-already-asked")
   }
   const { status } = try reply("fetchVoicemailAudio", Fetch, () => plugin.fetchVoicemailAudio({ id }))
-  if (status !== "ready") try orDie(store.book.send({ type: "requestAudio", facts, id: row, sent: status === "fetching" ? "SentToSource" : "NoSourceToAsk" }))
+  if (status !== "ready") {
+    const asked = try orDie(store.book.send({ type: "requestAudio", facts, id: row, sent: status === "fetching" ? "SentToSource" : "NoSourceToAsk" }))
+    for (const told of asked.out) fileReceipt("os__android__voicemail", told.tag, asked)
+  }
   return status
 }
 
@@ -457,7 +461,9 @@ effect function pcm(store: Voicemails, plugin: PhoneNativePlugin, id: VoicemailI
   if (Exit.isFailure(answer) && rejected === undefined) return try failCause(answer.cause)
   const wav = Exit.isSuccess(answer) ? answer.value : undefined
   const decode = wav === undefined ? rejected ?? { tag: "Undecodable" } : try decodeOf(wav)
-  const out = (try orDie(store.book.send({ type: "decodePcm", facts, id: row, decode }))).out[0]
+  const decoded = try orDie(store.book.send({ type: "decodePcm", facts, id: row, decode }))
+  const out = decoded.out[0]
+  if (out !== undefined) fileReceipt("os__android__voicemail", out.tag, decoded)
   if (out?.tag === "PcmRefused") throw new VoicemailPcmRefused({ id, reason: out.reason })
   if (wav === undefined) return try malformed("voicemailPcm", "No PCM was returned")
   return { ...wav }
@@ -470,6 +476,7 @@ effect function markHeard(store: Voicemails, plugin: PhoneNativePlugin, id: Voic
   const providerReply: ProviderReply = effect { return writtenReply((try answer).status) } catch (failure) => failure instanceof BridgeUnavailable ? "NothingWritten" : "NoReply"
   const step = try orDie(store.book.send({ type: "writeRow", facts, id: row, reply: providerReply }))
   const out = step.out[0]
+  if (out !== undefined) fileReceipt("os__android__voicemail", out.tag, step)
   const written = out?.tag === "Wrote" ? out.written : "Uncertain"
   return { written, receipt: receiptOfWrite(written), listing: try listing(store) }
 }

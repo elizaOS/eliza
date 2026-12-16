@@ -8,12 +8,12 @@ module android {
   import type {
     AndroidCalendarEvent,
     AndroidCalendarPlugin,
-    AndroidCalendarReadback,
     AndroidCalendarRecurrence,
     AndroidCalendarRow,
     CalendarPick,
   } from "../../src/bridges/definitions/calendar.ts"
   import type { AndroidReminderRecord, AndroidRemindersPlugin } from "../../src/bridges/definitions/reminders.ts"
+  import type { Readback } from "../../gen/os__android__calendar.ts"
 
   export const T0 = Date.UTC(2026, 10, 20, 9)
   export const DAY = 86400000
@@ -74,6 +74,11 @@ module android {
   export function androidCalendar(phone: Device): AndroidCalendarPlugin {
     const find = (id: string) => phone.rows.find((one) => one.event.id === id)
     const revisionOf = (one: Row) => `r${one.event.id}.${one.revision}`
+    const checkInspect = (id: string): Row | { readonly status: "permission-required" | "unavailable" | "conflict" } => {
+      if (!phone.granted) return { status: "permission-required" }
+      if (!phone.unlocked) return { status: "unavailable" }
+      return find(id) ?? { status: "conflict" }
+    }
     return {
       checkPermissions: async () => ({ calendar: phone.granted ? "granted" : "denied" }),
       requestAccess: async () => {
@@ -99,12 +104,10 @@ module android {
       insertHandoff: async ({ event }) =>
         event.title.trim() === "" ? { status: "invalid" } : { status: "opened", alertsPrefilled: (event.alerts ?? []).length > 0 },
       inspect: async ({ id }) => {
-        if (!phone.granted) return { status: "permission-required" }
-        if (!phone.unlocked) return { status: "unavailable" }
-        const one = find(id)
-        if (one === undefined) return { status: "conflict" }
-        if (one.recurrence !== "one-off") return { status: "external" }
-        return { status: "ready", revision: revisionOf(one), sourceRevision: "s7" }
+        const checked = checkInspect(id)
+        if ("status" in checked) return checked
+        if (checked.recurrence !== "one-off") return { status: "external" }
+        return { status: "ready", revision: revisionOf(checked), sourceRevision: "s7" }
       },
       save: async ({ id, expected, title, body, location, begin, end }) => {
         phone.saves += 1
@@ -119,15 +122,13 @@ module android {
         return { status: "saved", id, calendarId: CALENDAR.id }
       },
       inspectDeletion: async ({ id }) => {
-        if (!phone.granted) return { status: "permission-required" }
-        if (!phone.unlocked) return { status: "unavailable" }
-        const one = find(id)
-        if (one === undefined) return { status: "conflict" }
+        const checked = checkInspect(id)
+        if ("status" in checked) return checked
         return {
           status: "ready",
-          recurrence: one.recurrence,
+          recurrence: checked.recurrence,
           writable: true,
-          revision: revisionOf(one),
+          revision: revisionOf(checked),
           sourceRevision: "s7",
           evidence: {
             selectedRow: "ParentRow",
@@ -137,8 +138,8 @@ module android {
             otherExceptions: false,
             liveException: "NoLiveException",
             instances: 1,
-            begin: one.event.begin,
-            finish: one.event.end,
+            begin: checked.event.begin,
+            finish: checked.event.end,
             exceptionOriginal: -1,
           },
         }
@@ -148,7 +149,7 @@ module android {
         if (!phone.granted) return { status: "permission-required" }
         const one = find(id)
         if (one === undefined || revisionOf(one) !== revision) return { status: "conflict" }
-        const kept: AndroidCalendarReadback = { parentAfter: "ParentLive", fieldsMatch: false, exclusionExact: false, cancelledAtStart: 0, instanceRemains: false }
+        const kept: Readback = { parentAfter: "ParentLive", fieldsMatch: false, exclusionExact: false, cancelledAtStart: 0, instanceRemains: false }
         if (change === "DeleteRow") {
           phone.rows = phone.rows.filter((other) => other !== one)
           return { status: "committed", readback: { ...kept, parentAfter: "ParentGone" } }
@@ -250,7 +251,7 @@ it.live("Read a bounded range and open Android's editor without taking it for a 
   ))
 })
 
-it.live("Change only the event I reviewed, under the current ticket, and block after a lost answer until an explicit read (spec/os/android/calendar.md, \"Story: Change exactly the event I reviewed\"; spec/os/android/calendar.md, \"Only the current inspection ticket supplies the native confirmation\"; spec/os/android/calendar.md, \"An edit compares the reviewed revision and changes the row in one provider batch\")", () => effect {
+it.live("Change only the event I reviewed, under the current ticket, and block after a lost answer until an explicit read (spec/os/android/calendar.md, \"Story: Change exactly the event I reviewed\"; spec/os/android/calendar.md, \"Only the current inspection ticket supplies the native confirmation\"; spec/os/android/calendar.md, \"An edit compares the reviewed revision and changes the row in one provider batch\"; spec/os/android/bridge.md, \"An Uncertain write blocks another write until an explicit read that began after it settled\")", () => effect {
   const phone = device()
   phone.granted = true
   const calendar = calendarClient({ plugin: androidCalendar(phone) })
@@ -429,6 +430,7 @@ it.live("Arm one alarm per dated reminder and change none that is being deleted 
     ["deleting", reminderRecord("deleting", { pendingDeletion: "token-1" })],
     ["posted", reminderRecord("posted", { status: "posted", postedAt: T0 })],
     ["todo", reminderRecord("todo", { undated: true, status: "todo", mode: "none", history: [] } as never)],
+    ["todo-deleting", reminderRecord("todo-deleting", { undated: true, status: "todo", mode: "none", history: [], pendingDeletion: "token-3" } as never)],
   ])
   const writes: string[] = []
   const reminders = remindersClient({ plugin: androidReminders(records, writes) })
@@ -441,11 +443,13 @@ it.live("Arm one alarm per dated reminder and change none that is being deleted 
   const todoSchedule = try refusal(() => reminders.schedule({ id: "todo", title: "Dated now", at: T0 + DAY }))
   const todoCancel = try promise(() => reminders.cancel(target("todo")))
   const absentCancel = try refusal(() => reminders.cancel(target("missing")))
+  const todoDeletingCancel = try refusal(() => reminders.cancel(target("todo-deleting")))
+  const todoDeletingStanding = reminderStanding(records.get("todo-deleting"))
   const standings = ["fresh", "deleting", "todo", "missing"].map((id) => reminderStanding(records.get(id)))
   const closed = reminderStanding(reminderRecord("done", { status: "completed", completedAt: T0 }))
 
   try Effect.try(() => assert.deepStrictEqual(
-    { created: created.status, rescheduled: rescheduled.status, deletingSchedule, deletingCancel, todoSchedule, todoCancel: todoCancel.status, absentCancel, standings, closed, writes },
+    { created: created.status, rescheduled: rescheduled.status, deletingSchedule, deletingCancel, todoSchedule, todoCancel: todoCancel.status, absentCancel, todoDeletingCancel, todoDeletingStanding, standings, closed, writes },
     {
       created: "scheduled",
       rescheduled: "scheduled",
@@ -454,10 +458,12 @@ it.live("Arm one alarm per dated reminder and change none that is being deleted 
       todoSchedule: "not allowed schedule todo",
       todoCancel: "cancelled",
       absentCancel: "not allowed cancel missing",
+      todoDeletingCancel: "not allowed cancel todo-deleting",
+      todoDeletingStanding: { kind: "Untimed", deletion: "DeletionPending" },
       standings: [
         { kind: "Stored", status: "StoredScheduled", deletion: "NotDeleting" },
         { kind: "Stored", status: "StoredScheduled", deletion: "DeletionPending" },
-        { kind: "Untimed" },
+        { kind: "Untimed", deletion: "NotDeleting" },
         { kind: "Absent" },
       ],
       closed: { kind: "Stored", status: "StoredClosed", deletion: "NotDeleting" },

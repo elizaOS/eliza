@@ -2,43 +2,41 @@
 import { chooseMime, type MimeCandidate } from "../../gen/core__media.effect.vibe"
 import { foreign, promised } from "../edge.vibe"
 
-const EXT_BY_MIME: Record<string, string> = {
-  "image/heic": ".heic",
-  "image/heif": ".heif",
-  "image/jpeg": ".jpg",
-  "image/png": ".png",
-  "image/webp": ".webp",
-  "image/gif": ".gif",
-  "audio/ogg": ".ogg",
-  "audio/mpeg": ".mp3",
-  "audio/x-m4a": ".m4a",
-  "audio/mp4": ".m4a",
-  "video/mp4": ".mp4",
-  "video/quicktime": ".mov",
-  "application/pdf": ".pdf",
-  "application/json": ".json",
-  "application/zip": ".zip",
-  "application/gzip": ".gz",
-  "application/x-tar": ".tar",
-  "application/x-7z-compressed": ".7z",
-  "application/vnd.rar": ".rar",
-  "application/msword": ".doc",
-  "application/vnd.ms-excel": ".xls",
-  "application/vnd.ms-powerpoint": ".ppt",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
-  "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
-  "text/csv": ".csv",
-  "text/plain": ".txt",
-  "text/markdown": ".md",
-}
+const EXT_BY_MIME: ReadonlyMap<string, string> = new Map([
+  ["image/heic", ".heic"],
+  ["image/heif", ".heif"],
+  ["image/jpeg", ".jpg"],
+  ["image/png", ".png"],
+  ["image/webp", ".webp"],
+  ["image/gif", ".gif"],
+  ["audio/ogg", ".ogg"],
+  ["audio/mpeg", ".mp3"],
+  ["audio/x-m4a", ".m4a"],
+  ["audio/mp4", ".m4a"],
+  ["video/mp4", ".mp4"],
+  ["video/quicktime", ".mov"],
+  ["application/pdf", ".pdf"],
+  ["application/json", ".json"],
+  ["application/zip", ".zip"],
+  ["application/gzip", ".gz"],
+  ["application/x-tar", ".tar"],
+  ["application/x-7z-compressed", ".7z"],
+  ["application/vnd.rar", ".rar"],
+  ["application/msword", ".doc"],
+  ["application/vnd.ms-excel", ".xls"],
+  ["application/vnd.ms-powerpoint", ".ppt"],
+  ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx"],
+  ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx"],
+  ["application/vnd.openxmlformats-officedocument.presentationml.presentation", ".pptx"],
+  ["text/csv", ".csv"],
+  ["text/plain", ".txt"],
+  ["text/markdown", ".md"],
+])
 
-const MIME_BY_EXT: Record<string, string> = {
-  ...Object.fromEntries(
-    Object.entries(EXT_BY_MIME).map(([mime, ext]) => [ext, mime]),
-  ),
-  ".jpeg": "image/jpeg",
-}
+const MIME_BY_EXT: ReadonlyMap<string, string> = new Map([
+  ...Array.from(EXT_BY_MIME.entries(), ([mime, ext]): [string, string] => [ext, mime]),
+  [".jpeg", "image/jpeg"],
+])
 
 function normalizeHeaderMime(mime?: string | null): string | undefined {
   if (!mime) return undefined
@@ -49,14 +47,24 @@ function normalizeHeaderMime(mime?: string | null): string | undefined {
 export function getFileExtension(filePath?: string | null): string | undefined {
   if (!filePath) return undefined
   let candidate = filePath
+  const isHttpUrl = /^https?:\/\//i.test(filePath)
   try {
-    if (/^https?:\/\//i.test(filePath)) candidate = new URL(filePath).pathname
-  } catch {}
+    if (isHttpUrl) candidate = new URL(filePath).pathname
+  } catch {
+    candidate = filePath.split(/[?#]/, 1)[0] ?? ""
+  }
 
-  const base = candidate.split(/[\\/]/).pop() ?? ""
+  let base = candidate.split(/[\\/]/).pop() ?? ""
+  if (/[?#]/.test(base)) {
+    const beforeSuffix = base.split(/[?#]/, 1)[0] ?? ""
+    const prefixDot = beforeSuffix.lastIndexOf(".")
+    if (prefixDot > 0 && prefixDot < beforeSuffix.length - 1) {
+      base = beforeSuffix
+    }
+  }
   const dotIndex = base.lastIndexOf(".")
-  if (dotIndex === -1) return undefined
-  const ext = base.slice(dotIndex + 1).toLowerCase()
+  if (dotIndex <= 0) return undefined
+  const ext = (base.slice(dotIndex + 1).split(/[?#]/, 1)[0] ?? "").toLowerCase()
   return ext ? `.${ext}` : undefined
 }
 
@@ -76,7 +84,7 @@ export effect function detectMime(opts: {
   filePath?: string
 }) {
   const ext = getFileExtension(opts.filePath)
-  const extension = mimeCandidate(ext ? MIME_BY_EXT[ext] : undefined)
+  const extension = mimeCandidate(ext ? MIME_BY_EXT.get(ext) : undefined)
   const header = mimeCandidate(normalizeHeaderMime(opts.headerMime))
   const sniffed = try sniffMime(opts.buffer)
   return chooseMime(mimeCandidate(sniffed), extension, header) || undefined
@@ -84,8 +92,8 @@ export effect function detectMime(opts: {
 export const detectMimePromise = promised(detectMime)
 
 export function extensionForMime(mime?: string | null): string | undefined {
-  if (!mime) return undefined
-  return EXT_BY_MIME[mime.toLowerCase()]
+  const normalized = normalizeHeaderMime(mime)
+  return normalized ? EXT_BY_MIME.get(normalized) : undefined
 }
 
 effect function sniffMime(buffer?: Uint8Array) {

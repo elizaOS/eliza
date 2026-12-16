@@ -1,0 +1,172 @@
+// spec/github/deviceFlow.md, "The owning agent can poll its pending flow only after the provider interval, before expiry"; spec/github/deviceFlow.md, "A slow-down response delays the same flow by another five seconds"
+import { assert, describe, it } from "@effect/vitest"
+import { GitHubDeviceConnectionFailed, startGitHubDeviceConnection } from "../src/device-flow.vibe"
+
+module node {
+  import { Deferred, Effect, Layer } from "effect"
+  import { HttpClient, HttpClientResponse } from "effect/http"
+  import { AgentRuntime, type IAgentRuntime } from "@elizaos/core"
+
+  export function deviceFlowApi(
+    handler: (method: string, url: string, body: string) => { status?: number; json: unknown } | Effect.Effect<{ status?: number; json: unknown }>,
+  ) {
+    const client = HttpClient.make((request, url) => {
+      const body = request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : ""
+      const reply = handler(request.method, url.href, body)
+      const toResponse = (entry: { status?: number; json: unknown }) =>
+        HttpClientResponse.fromWeb(request, new Response(JSON.stringify(entry.json), {
+          status: entry.status ?? 200,
+          headers: { "content-type": "application/json" },
+        }))
+      if (Effect.isEffect(reply)) {
+        return Effect.map(reply, toResponse)
+      }
+      return Effect.succeed(toResponse(reply))
+    })
+    return Layer.succeed(HttpClient.HttpClient, client)
+  }
+
+  export function failingSetSettingRuntime(stored: Array<[string, string | boolean | null, boolean | undefined]>): IAgentRuntime {
+    const runtime = new AgentRuntime({ character: { name: "GitHubDevice", bio: [] }, logLevel: "fatal", settings: { GITHUB_OAUTH_CLIENT_ID: "client-id-123" } })
+    runtime.setSetting = (key: string, value: string | boolean | null, secret?: boolean) => {
+      stored.push([key, value, secret])
+      throw new Error("credential store unavailable")
+    }
+    return runtime
+  }
+
+  export function gatedPending(startedPoll: Deferred.Deferred<void>, gate: Deferred.Deferred<void>) {
+    return Effect.gen(function* () {
+      yield* Deferred.succeed(startedPoll, undefined)
+      yield* Deferred.await(gate)
+      return { status: 200, json: { error: "authorization_pending" } }
+    })
+  }
+  /** @throws {never} */
+  export function recordingRuntime(stored: string[]): IAgentRuntime {
+    const runtime = new AgentRuntime({ character: { name: "GitHubRecorder", bio: [] }, logLevel: "fatal", settings: { GITHUB_OAUTH_CLIENT_ID: "client-id-123" } })
+    runtime.setSetting = (key: string) => { stored.push(key) }
+    return runtime
+  }
+}
+import { deviceFlowApi, failingSetSettingRuntime, gatedPending, recordingRuntime } from node
+
+function challengeJson(deviceCode: string, userCode: string, verificationUri = "https://github.com/login/device") {
+  return { device_code: deviceCode, user_code: userCode, verification_uri: verificationUri, expires_in: 900, interval: 5 }
+}
+
+describe("GitHub device flow hardening (spec/github/deviceFlow.md, \"Story: Sign in to GitHub from the account setup screen\")", () => {
+  it.effect("rejects verification_uri values with non-default port, query string, or fragment (spec/github/deviceFlow.md, \"Story: Sign in to GitHub from the account setup screen\")", () => effect {
+    const runtime = recordingRuntime([])
+    const badUris = [
+      "https://github.com:8443/login/device",
+      "https://github.com/login/device?user_code=EVIL-1234",
+      "https://github.com/login/device#spoof",
+    ]
+    for (const verificationUri of badUris) {
+      const layer = try Effect.try(() => deviceFlowApi(() => ({
+        json: challengeJson("dev-code-1", "ABCD-1234", verificationUri),
+      })))
+      const error = try Effect.flip(Effect.provide(startGitHubDeviceConnection(runtime, "agent-1"), layer))
+      try Effect.try(() => {
+        assert.instanceOf(error, GitHubDeviceConnectionFailed)
+        assert.strictEqual(error.stage, "challenge", `expected challenge rejection for ${verificationUri}`)
+      })
+    }
+  })
+
+  it.effect("consumes the device flow into failed state instead of wedging in polling when setSetting throws (spec/github/deviceFlow.md, \"The owning agent can poll its pending flow only after the provider interval, before expiry\")", () => effect {
+    const stored: Array<[string, string | boolean | null, boolean | undefined]> = []
+    const runtime = try Effect.try(() => failingSetSettingRuntime(stored))
+    const layer = try Effect.try(() => deviceFlowApi((method, url) => {
+      if (method === "POST" && url === "https://github.com/login/device/code") {
+        return { json: challengeJson("dev-code-2", "EFGH-5678") }
+      }
+      if (method === "POST" && url === "https://github.com/login/oauth/access_token") {
+        return { json: { access_token: "gho_secret_token_value" } }
+      }
+      if (method === "GET" && url === "https://api.github.com/user") {
+        return { json: { login: "octocat" } }
+      }
+      return { status: 404, json: { error: "unexpected" } }
+    }))
+
+    provide layer {
+      const started = try startGitHubDeviceConnection(runtime, "agent-1")
+      const firstFailure = try Effect.flip(started.poll(started.flowId, "agent-1"))
+      try Effect.try(() => {
+        assert.strictEqual(stored.length, 1)
+        assert.instanceOf(firstFailure, GitHubDeviceConnectionFailed)
+        assert.strictEqual(firstFailure.stage, "storage")
+      })
+
+      const secondFailure = try Effect.flip(started.poll(started.flowId, "agent-1"))
+      try Effect.try(() => {
+        assert.instanceOf(secondFailure, GitHubDeviceConnectionFailed)
+        assert.strictEqual(secondFailure.stage, "unknown-flow")
+      })
+    }
+  })
+
+  it.effect("rejects whitespace-only GitHub login without storing token and handles concurrent expiry during non-token poll (spec/github/deviceFlow.md, \"The owning agent can poll its pending flow only after the provider interval, before expiry\")", () => effect {
+    const stored: string[] = []
+    const runtime = recordingRuntime(stored)
+    const blankLoginLayer = try Effect.try(() => deviceFlowApi((method, url) => {
+      if (method === "POST" && url === "https://github.com/login/device/code") {
+        return { json: challengeJson("dev-code-3", "IJKL-9012") }
+      }
+      if (method === "POST" && url === "https://github.com/login/oauth/access_token") {
+        return { json: { access_token: "gho_blank_login_token" } }
+      }
+      if (method === "GET" && url === "https://api.github.com/user") {
+        return { json: { login: "   " } }
+      }
+      return { status: 404, json: { error: "unexpected" } }
+    }))
+
+    provide blankLoginLayer {
+      const blankStarted = try startGitHubDeviceConnection(runtime, "agent-1")
+      const blankFailure = try Effect.flip(blankStarted.poll(blankStarted.flowId, "agent-1"))
+      try Effect.try(() => {
+        assert.deepStrictEqual(stored, [])
+        assert.instanceOf(blankFailure, GitHubDeviceConnectionFailed)
+        assert.strictEqual(blankFailure.stage, "provider")
+      })
+    }
+
+    const gate = try Deferred.make<void>()
+    const startedPoll = try Deferred.make<void>()
+    const expiryLayer = try Effect.try(() => deviceFlowApi((method, url) => {
+      if (method === "POST" && url === "https://github.com/login/device/code") {
+        return {
+          json: {
+            device_code: "dev-code-4",
+            user_code: "MNOP-3456",
+            verification_uri: "https://github.com/login/device",
+            expires_in: 1,
+            interval: 1,
+          },
+        }
+      }
+      if (method === "POST" && url === "https://github.com/login/oauth/access_token") {
+        return gatedPending(startedPoll, gate)
+      }
+      return { status: 404, json: { error: "unexpected" } }
+    }))
+
+    provide expiryLayer {
+      const flow = try startGitHubDeviceConnection(runtime, "agent-1")
+      const inFlight = try Effect.forkChild(flow.poll(flow.flowId, "agent-1"))
+      try Deferred.await(startedPoll)
+      try TestClock.adjust("2 seconds")
+      const expiredResult = try flow.poll(flow.flowId, "agent-1")
+      try Effect.try(() => assert.deepStrictEqual(expiredResult, { status: "expired" }))
+      try Deferred.succeed(gate, undefined)
+      const staleFailure = try Effect.flip(Fiber.join(inFlight))
+      try Effect.try(() => {
+        assert.instanceOf(staleFailure, GitHubDeviceConnectionFailed)
+        assert.strictEqual(staleFailure.stage, "expired")
+      })
+    }
+  })
+})

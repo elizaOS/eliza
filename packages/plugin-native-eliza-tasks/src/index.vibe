@@ -1,7 +1,23 @@
-// spec/nativeElizaTasks/index.md, "Story: Schedule a background wake without stacking duplicate requests"
-import type { ElizaTasksPlugin } from "./native-contract.vibe"
+// spec/nativeElizaTasks/index.md, "Story: Schedule a background wake without stacking duplicate requests"; spec/nativeElizaTasks/index.md, "Refresh and processing have separate pending slots"; spec/nativeElizaTasks/index.md, "A platform wake consumes its slot and a remote push needs host opt-in"
+import { nativeReply } from "@elizaos/os-bridges"
+import {
+  Machine,
+  NotAnEvent,
+  Rejected,
+  canScheduleNext,
+  machine,
+  type TaskSchedule,
+  type WakeKind,
+} from "../gen/nativeElizaTasks.effect.vibe"
+import type {
+  ElizaTaskKind,
+  ElizaTasksPlugin,
+  ElizaTasksScheduleOptions,
+  ElizaTasksWakeEvent,
+} from "./native-contract.vibe"
 
 export type * from "./native-contract.vibe"
+export type { TaskSchedule, WakeKind } from "../gen/nativeElizaTasks.effect.vibe"
 
 module capacitor {
   import { registerPlugin } from "@capacitor/core"
@@ -13,22 +29,160 @@ import { native } from capacitor
 
 export const ElizaTasks = native
 
-import { nativeReply } from "@elizaos/os-bridges"
-import { canScheduleNext, initial } from "../gen/nativeElizaTasks.effect.vibe"
+schema ScheduleResult {
+  readonly scheduled: boolean
+  readonly identifier: "ai.eliza.tasks.refresh" | "ai.eliza.tasks.processing"
+  readonly earliestBeginAtMs: number | null
+  readonly reason: string | null
+  readonly processingScheduled?: boolean
+  readonly processingReason?: string | null
+}
 
-const ScheduleResult = Schema.Struct({
-  scheduled: Schema.Boolean,
-  identifier: Schema.Literals(["ai.eliza.tasks.refresh", "ai.eliza.tasks.processing"]),
-  earliestBeginAtMs: Schema.NullOr(Schema.Int),
-  reason: Schema.NullOr(Schema.String),
-})
+schema TaskStatusResult {
+  readonly supported: boolean
+  readonly platform: "ios" | "android" | "web"
+  readonly refreshScheduled: boolean
+  readonly processingScheduled: boolean
+  readonly lastWakeFiredAtMs: number | null
+  readonly lastWakeKind: "refresh" | "processing" | "remote-push" | null
+  readonly reason: string | null
+}
+
+schema CancelResult {
+  readonly cancelled: boolean
+}
+
+schema WakeEventSchema {
+  readonly kind: "refresh" | "processing" | "remote-push"
+  readonly identifier: "ai.eliza.tasks.refresh" | "ai.eliza.tasks.processing" | "ai.eliza.tasks.remote-push"
+  readonly deadlineSec: number
+  readonly firedAtMs: number
+  readonly payload: Record<string, Schema.Unknown>
+}
 
 export error InvalidWakeDelay { delaySeconds: number }
+export error TaskScheduleRefused { reason: string }
 
-export effect function scheduleNativeWake(options: Parameters<ElizaTasksPlugin["scheduleNext"]>[0], port: ElizaTasksPlugin = ElizaTasks) {
+export const elizaTasksMachine = machine
+
+const wakeKinds = {
+  refresh: "RefreshWake",
+  processing: "ProcessingWake",
+  "remote-push": "RemotePushWake",
+} as const satisfies Record<ElizaTaskKind, WakeKind>
+
+export effect function currentTaskSchedule() {
+  const scheduler = try Machine
+  return try scheduler.get()
+}
+
+export effect function scheduleTaskWake(
+  options?: ElizaTasksScheduleOptions,
+  port: ElizaTasksPlugin = ElizaTasks,
+) {
   const nowMs = try Clock.currentTimeMillis
-  const delaySeconds = options?.earliestBeginSec
-  if (delaySeconds !== undefined && (!Number.isSafeInteger(delaySeconds * 1000) ||
-      !canScheduleNext(initial, nowMs, delaySeconds * 1000, true))) throw new InvalidWakeDelay({ delaySeconds })
-  return try nativeReply("ElizaTasks", "scheduleNext", ScheduleResult, () => port.scheduleNext(options))
+  const delaySeconds = options?.earliestBeginSec ?? 15 * 60
+  const delayMs = Math.round(delaySeconds * 1000)
+  const scheduler = try Machine
+  const current = try scheduler.get()
+  if (!Number.isSafeInteger(nowMs) || !Number.isSafeInteger(delayMs) ||
+      !canScheduleNext(current, nowMs, delayMs, true)) {
+    throw new InvalidWakeDelay({ delaySeconds })
+  }
+  const reply = try nativeReply("ElizaTasks", "scheduleNext", ScheduleResult, () => port.scheduleNext(options))
+  const alsoProcessing = options?.alsoProcessing === true && reply.processingScheduled !== false
+  const schedule = scheduler.send({
+    type: "scheduleNext",
+    nowMs,
+    delayMs,
+    platformAccepted: reply.scheduled,
+    alsoProcessing,
+  }) catch effect () => {
+    throw new TaskScheduleRefused({
+      reason: reply.reason ?? "Platform refused background task schedule request.",
+    })
+  }
+  return { reply, schedule }
+}
+
+export effect function cancelTaskWakes(port: ElizaTasksPlugin = ElizaTasks) {
+  const scheduler = try Machine
+  const current = try scheduler.get()
+  if (current.refreshAt === 0 && current.processingAt === 0) {
+    throw new TaskScheduleRefused({ reason: "No pending background wake slots to cancel." })
+  }
+  const reply = try nativeReply("ElizaTasks", "cancelAll", CancelResult, () => port.cancelAll())
+  if (!reply.cancelled) {
+    throw new TaskScheduleRefused({ reason: "Platform refused to cancel background wake slots." })
+  }
+  const schedule = scheduler.send({ type: "cancelWakes" }) catch effect () => {
+    throw new TaskScheduleRefused({ reason: "No pending background wake slots to cancel." })
+  }
+  return { cancelled: reply.cancelled, schedule }
+}
+
+export effect function recordTaskWake(
+  event: Pick<ElizaTasksWakeEvent, "kind" | "firedAtMs">,
+  remotePushEnabled = false,
+) {
+  const scheduler = try Machine
+  const firedAtMs = event.firedAtMs
+  if (!Number.isSafeInteger(firedAtMs)) {
+    throw new TaskScheduleRefused({ reason: "Wake firedAtMs must be a safe integer." })
+  }
+  return scheduler.send({
+    type: "recordWake",
+    kind: wakeKinds[event.kind],
+    nowMs: firedAtMs,
+    remotePushEnabled,
+  }) catch effect () => {
+    throw new TaskScheduleRefused({
+      reason: `Refused ${event.kind} wake at ${firedAtMs}.`,
+    })
+  }
+}
+
+export effect function readTaskStatus(port: ElizaTasksPlugin = ElizaTasks) {
+  return try nativeReply("ElizaTasks", "getStatus", TaskStatusResult, () => port.getStatus())
+}
+
+export effect function receiveTaskScheduleEvent(input: unknown) {
+  const scheduler = try Machine
+  return scheduler.receive(input) catch effect (error) => {
+    if (error instanceof NotAnEvent) {
+      throw new TaskScheduleRefused({ reason: "Malformed background task schedule event." })
+    }
+    if (error instanceof Rejected) {
+      throw new TaskScheduleRefused({ reason: `Background task scheduler rejected ${error.event.type}.` })
+    }
+    throw new TaskScheduleRefused({ reason: "Background task schedule event refused." })
+  }
+}
+
+export effect function observeTaskWakes(
+  onWake: (event: ElizaTasksWakeEvent, schedule: TaskSchedule) => void,
+  options?: { readonly remotePushEnabled?: boolean },
+  port: ElizaTasksPlugin = ElizaTasks,
+) {
+  const scheduler = try Machine
+  const remotePushEnabled = options?.remotePushEnabled === true
+  const handle = try acquireRelease(
+    tryPromise(() => port.addListener("wake", (raw) => {
+      const decoded = Schema.decodeUnknownOption(WakeEventSchema)(raw)
+      if (Option.isNone(decoded)) return
+      const wake = decoded.value
+      const kind = wakeKinds[wake.kind]
+      const updated = runSync(Effect.orElseSucceed(scheduler.send({
+        type: "recordWake",
+        kind,
+        nowMs: wake.firedAtMs,
+        remotePushEnabled,
+      }), () => undefined))
+      if (updated !== undefined) onWake(wake, updated)
+    })),
+    (listener) => effect {
+      tryPromise(() => listener.remove()) catch () => undefined
+    },
+  )
+  return handle
 }

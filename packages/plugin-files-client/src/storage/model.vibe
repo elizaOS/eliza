@@ -197,8 +197,18 @@ export const FILTER_KINDS = ["image", "video", "audio", "document", "pdf", "fold
 export type FilterKind = typeof FILTER_KINDS[number]
 
 const FilterText = Schema.String.check(Schema.isMaxLength(120), Schema.makeFilter((text: string) => text.trim() !== "" && !filterControlCharacter.test(text)))
+const realFilterDate = (value: string): boolean => {
+  if (!Number.isFinite(Date.parse(value))) return false
+  const year = Number(value.slice(0, 4))
+  const month = Number(value.slice(5, 7))
+  const day = Number(value.slice(8, 10))
+  const civil = new Date(0)
+  civil.setUTCFullYear(year, month - 1, day)
+  if (civil.getUTCFullYear() !== year || civil.getUTCMonth() !== month - 1 || civil.getUTCDate() !== day) return false
+  return value.length === 10 || Number(value.slice(11, 13)) <= 23
+}
 const FilterDate = Schema.String.check(Schema.isMaxLength(40), Schema.isPattern(/^\d{4}-\d\d-\d\d(?:T[\d:.]+(?:Z|[+-]\d\d:\d\d))?$/),
-  Schema.makeFilter((value: string) => Number.isFinite(Date.parse(value))))
+  Schema.makeFilter(realFilterDate))
 const FilterFolder = Schema.String.check(Schema.makeFilter((value: string) => !value.startsWith("/") && validPath(value, true) !== undefined))
 const FilterFields = {
   text: Schema.optionalKey(FilterText),

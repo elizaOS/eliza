@@ -1,10 +1,10 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
-import { defaultProvision, jobKey, type Invocation } from "../client.ts";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import { defaultProvision, jobKey, Outage, refusesUpload, type Invocation } from "../client.ts";
 import { boxHomeFiles, loadMachine, packRemote } from "../machine.ts";
-import { boxRequirements, parseRemoteProject, requirementsFor, route, scriptOf, type Requirements } from "../project.ts";
+import { boxRequirements, isOutput, parseRemoteProject, requirementsFor, returnsToLaptop, route, scriptOf, type Requirements } from "../project.ts";
 import { writeFiles } from "./files.ts";
 
 const GB = 1024 ** 3;
@@ -38,6 +38,60 @@ describe("outputs", () => {
     expect(() => parseRemoteProject({ outputs: ["../up"] }, "x", "strict")).toThrow(/outputs/);
     expect(() => parseRemoteProject({ outputs: "gen/**" }, "x", "strict")).toThrow(/outputs/);
   });
+
+  it("leaves lazy outputs, by default the traces under any gen/, on the box and brings every other file back", () => {
+    const needs = requirementsFor([], null);
+    expect(needs.lazyOutputs).toEqual(["gen/traces/**", "**/gen/traces/**"]);
+    const files = ["gen/model.ts", "gen/traces/checkout/1.itf.json", "apps/app/gen/traces/a.json", "apps/app/gen/machine.ts", "src/traces/kept.ts", "pnpm-lock.yaml", "gen/tracesx/a"];
+    expect(files.map((file) => [isOutput(needs, file), returnsToLaptop(needs, file)])).toEqual([
+      [true, true], [true, false], [true, false], [true, true], [false, true], [false, true], [true, true],
+    ]);
+    const own = requirementsFor([parseRemoteProject({ lazyOutputs: ["coverage/**"] }, "x", "strict")], null);
+    expect(["gen/traces/a.json", "coverage/lcov.info"].map((file) => returnsToLaptop(own, file))).toEqual([true, false]);
+    expect(returnsToLaptop(requirementsFor([{ lazyOutputs: [] }], null), "gen/traces/a.json")).toBe(true);
+    expect(() => parseRemoteProject({ lazyOutputs: ["/abs/**"] }, "x", "strict")).toThrow(/lazyOutputs/);
+  });
+});
+
+describe("env", () => {
+  it("copies a named variable from the shell and sets NAME=value itself, whatever the value holds", () => {
+    const project = parseRemoteProject({ env: ["CLOUDFLARE_API_TOKEN", "VITEST_MAX_WORKERS=2", "EMPTY=", "URL=https://x.test/?a=b c"] }, "x", "strict");
+    expect(requirementsFor([project], null)).toMatchObject({
+      envNames: ["CLOUDFLARE_API_TOKEN"], envValues: { VITEST_MAX_WORKERS: "2", EMPTY: "", URL: "https://x.test/?a=b c" },
+    });
+    expect(requirementsFor([], null)).toMatchObject({ envNames: [], envValues: {} });
+    for (const bad of ["NOT VALID", "1ST=x", "=x", ""]) expect(() => parseRemoteProject({ env: [bad] }, "x", "strict")).toThrow(/env/);
+  });
+});
+
+describe("history", () => {
+  it("is never uploaded past 50 MB of what the box lacks, unless VSR_UPLOAD_HISTORY=1 asks", () => {
+    const MB = 1024 ** 2;
+    expect([
+      refusesUpload(51 * MB, {}), refusesUpload(50 * MB, {}),
+      refusesUpload(900 * MB, { VSR_UPLOAD_HISTORY: "1" }), refusesUpload(900 * MB, { VSR_UPLOAD_HISTORY: "0" }),
+    ]).toEqual([true, false, false, true]);
+  });
+});
+
+describe("outage", () => {
+  it("gives up on a box after 30 minutes awake and six failed tries since this machine last woke, never counting a sleep", () => {
+    let wall = 1_000_000_000, up = 5000;
+    vi.spyOn(Date, "now").mockImplementation(() => wall);
+    vi.spyOn(performance, "now").mockImplementation(() => up);
+    try {
+      const outage = new Outage();
+      const fail = (wallMs: number, upMs: number) => { wall += wallMs; up += upMs; outage.failed(); return outage.hopeless(); };
+      expect([fail(0, 0), fail(10 * 60_000, 10 * 60_000)]).toEqual([false, false]);
+      expect(fail(60 * 60_000, 1000)).toBe(false);
+      expect([fail(10 * 60_000, 10 * 60_000), fail(15 * 60_000, 15 * 60_000)]).toEqual([false, false]);
+      expect([fail(10_000, 10_000), fail(10_000, 10_000), fail(10_000, 10_000)]).toEqual([false, false, true]);
+      outage.over();
+      expect(fail(31 * 60_000, 31 * 60_000)).toBe(false);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
 });
 
 describe("command names", () => {
@@ -47,6 +101,17 @@ describe("command names", () => {
     expect(scriptOf("pnpm", ["dlx", "cowsay", "hi"])).toBe("cowsay");
     expect(scriptOf("vsr", ["/usr/local/bin/dafny", "verify"])).toBe("dafny");
     expect(scriptOf("vsr", ["node", "vibestack/spec.ts", "check"])).toBe("node");
+    expect([
+      scriptOf("pnpm", ["exec", "env", "-u", "TURBO_CACHE_DIR", "pnpm", "verify"]),
+      scriptOf("pnpm", ["exec", "env", "NODE_OPTIONS=--max-old-space-size=4608", "eslint", "."]),
+      scriptOf("vsr", ["pnpm", "--filter", "web", "test"]),
+      scriptOf("vsr", ["env", "-i", "CI=1", "/usr/bin/env", "VITEST_MAX_WORKERS=2", "pnpm", "run", "check"]),
+      scriptOf("vsr", ["env", "CI=1"]),
+      scriptOf("pnpm", ["exec", "env", "-S", "CI=1 pnpm --dir x verify"]),
+      scriptOf("vsr", ["env", "-P", "/usr/local/bin", "-u", "X", "--", "pnpm", "lint"]),
+      scriptOf("vsr", ["npm", "run", "verify:browser", "--", "--grep", "x"]),
+      scriptOf("vsr", ["npm", "test"]),
+    ]).toEqual(["verify", "eslint", "test", "check", null, "verify", "lint", "verify:browser", "test"]);
     const needs = (script: string | null): Requirements => requirementsFor([{ commands: { dafny: { memoryGb: 16 } } }], script);
     expect(needs(scriptOf("vsr", ["dafny", "verify"]))).toMatchObject({ memoryBytes: 16 * GB });
     expect(route("pnpm", ["exec", "vitest"], needs)).toEqual({ where: "remote", argv: ["pnpm", "exec", "vitest"], script: "vitest" });
@@ -80,12 +145,17 @@ describe("job key", () => {
 });
 
 describe("default provision", () => {
-  it("installs Dafny for vibestack projects, Chromium where Playwright is locked and Quint's evaluator where Quint is", () => {
+  it("runs doctor --install for vibestack and the projects on it, and otherwise Chromium where the root declares Playwright and Quint's evaluator where Quint is locked", () => {
+    const tools = "  playwright:\n  '@informalsystems/quint':\n";
     expect(defaultProvision(project("plain", { "package.json": "{}" }))).toEqual([]);
-    expect(defaultProvision(project("tools", { "vibestack/spec.ts": "", "pnpm-lock.yaml": "  '@playwright/test':\n  '@informalsystems/quint':\n" })))
-      .toEqual(["node vibestack/spec.ts doctor --install-dafny", "pnpm exec playwright install --with-deps chromium", expect.stringContaining("quint_evaluator-$(uname -m)-unknown-linux-gnu")]);
-    expect(defaultProvision(project("app", { "package.json": JSON.stringify({ devDependencies: { vibestack: "^1.0.0" } }) })))
-      .toEqual(["pnpm exec vibestack doctor --install-dafny"]);
+    expect(defaultProvision(project("checkout", { "vibestack/spec.ts": "", "package.json": JSON.stringify({ devDependencies: { playwright: "1.65.0" } }), "pnpm-lock.yaml": tools })))
+      .toEqual(["node vibestack/spec.ts doctor --install"]);
+    expect(defaultProvision(project("template", { "package.json": JSON.stringify({ devDependencies: { vibestack: "^1.0.0", "@vitest/browser-playwright": "5.1.0" } }), "pnpm-lock.yaml": tools, "packages/ui/package.json": JSON.stringify({ devDependencies: { playwright: "1.65.0" } }) })))
+      .toEqual(["pnpm exec vibestack doctor --install"]);
+    expect(defaultProvision(project("nested", { "package.json": "{}", "pnpm-lock.yaml": tools })))
+      .toEqual([expect.stringContaining("quint_evaluator-$(uname -m)-unknown-linux-gnu")]);
+    expect(defaultProvision(project("browser", { "package.json": JSON.stringify({ devDependencies: { "@playwright/test": "1.65.0" } }), "pnpm-lock.yaml": "  '@playwright/test':\n" })))
+      .toEqual(["pnpm exec playwright install --with-deps chromium"]);
   });
 });
 
@@ -112,8 +182,10 @@ describe("shared spec results", () => {
     process.env.XDG_CONFIG_HOME = config;
     try {
       const machine = (body: unknown) => { writeFiles(config, { "vibestack/remote.json": JSON.stringify(body) }); return loadMachine().sharedCache; };
-      expect([machine({ sharedCache: { spec: "r" } }), machine({ sharedCache: { spec: "everything" } }), machine({ sharedCache: "rw" }), machine({})])
-        .toEqual([{ spec: "r" }, undefined, undefined, undefined]);
+      expect([machine({ sharedCache: { spec: "r" } }), machine({ sharedCache: { spec: "off" } }), machine({ sharedCache: {} }), machine({})])
+        .toEqual([{ spec: "r" }, { spec: "off" }, undefined, undefined]);
+      const mistyped = [{ spec: "ro" }, { spec: "read" }, { spec: "OFF" }, { spec: false }, { spec: "everything" }, { Spec: "off" }, { spec: "off", specs: "off" }, "off", "rw", false, null, ["off"]];
+      expect(mistyped.filter((sharedCache) => { try { machine({ sharedCache }); return true; } catch (error) { return !/remote\.json: sharedCache must be \{ "spec": "rw" \| "r" \| "off" \}/.test((error as Error).message); } })).toEqual([]);
     } finally {
       if (before === undefined) delete process.env.XDG_CONFIG_HOME;
       else process.env.XDG_CONFIG_HOME = before;

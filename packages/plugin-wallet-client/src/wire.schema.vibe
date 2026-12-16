@@ -1,4 +1,4 @@
-// spec/wallet/custody.md, "Story: Hold my own keys on my device"; spec/wallet/requests.md, "A request waits with the exact terms it was asked with"; spec/wallet/index.md, "A review binds the complete immutable wallet operation"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"
+// spec/wallet/custody.md, "Story: Hold my own keys on my device"; spec/wallet/requests.md, "A request waits with the exact terms it was asked with"; spec/wallet/index.md, "A review binds the complete immutable wallet operation"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"; spec/wallet/index.md, "Story: Enforce exact spend limits when making a payment"; spec/wallet/index.md, "The payment must fit each budget before it spends"
 export schema WalletFamilyName = "evm" | "solana"
 
 export schema CustodyState = "none" | "ready" | "off" | "unavailable"
@@ -100,6 +100,7 @@ export schema WalletAsk {
   readonly token?: string
   readonly recipient: string
   readonly amount: string
+  readonly service?: string
 }
 
 export schema WalletRequestRow {
@@ -177,10 +178,94 @@ export schema WalletOperation {
   readonly reservedAt: number
   readonly status: "notSent" | "pending" | "confirmed" | "failed"
   readonly operationRef: string
+  readonly service?: string
 }
 
 export schema WalletActivity {
   readonly operations: readonly WalletOperation[]
+}
+
+export schema WalletSpendLimits {
+  readonly globalRequest: string
+  readonly serviceRequest: string
+  readonly globalDay: string
+  readonly serviceDay: string
+}
+
+export schema WalletSpendRoom {
+  readonly service: string
+  readonly family: WalletFamilyName
+  readonly chainId: string
+  readonly asset: string
+  readonly spentToday: string
+  readonly reservedToday: string
+  readonly remaining: WalletSpendLimits
+  readonly autonomousTradesToday: number
+}
+
+export schema WalletOperationKind =
+  | "AssetTransfer"
+  | "TokenSwap"
+  | "BridgeTransfer"
+  | "GovernanceWrite"
+  | "TokenLaunch"
+  | "OpenLiquidity"
+  | "CloseLiquidity"
+  | "RepositionLiquidity"
+  | "LendAsset"
+  | "WithdrawLoan"
+  | "OpenPerpetual"
+  | "ClosePerpetual"
+  | "PredictionTrade"
+  | "PayForService"
+  | "RawWalletCall"
+
+export schema WalletBackendKind = "LocalSigner" | "RemoteSigner"
+
+export schema WalletPreviewMode = "WalletQuote" | "WalletSimulation"
+
+export schema WalletOperationPreviewRequest {
+  readonly family: WalletFamilyName
+  readonly chainId: string
+  readonly backend: WalletBackendKind
+  readonly operation: WalletOperationKind
+  readonly intentMode: WalletPreviewMode
+  readonly account: string
+  readonly recipient: string
+  readonly asset: string
+  readonly atomicUnits: string
+  readonly service?: string
+  readonly outputAsset?: string
+  readonly minimumOutputUnits?: string
+  readonly quoteExpiresAt?: number
+  readonly slippageBps?: number
+  readonly destinationChainId?: string
+  readonly governanceCalldata?: string
+  readonly poolId?: string
+  readonly tickRange?: string
+  readonly positionId?: string
+  readonly venueId?: string
+  readonly venueInstructions?: string
+}
+
+export schema WalletOperationPreviewResponse {
+  readonly intentId: string
+  readonly commitment: string
+  readonly family: WalletFamilyName
+  readonly chainId: string
+  readonly backend: WalletBackendKind
+  readonly operation: WalletOperationKind
+  readonly intentMode: WalletPreviewMode
+  readonly account: string
+  readonly recipient: string
+  readonly asset: string
+  readonly atomicUnits: string
+  readonly venueId: string
+  readonly observedAt: number
+  readonly quoteUntil: number
+  readonly maximumFee: string
+  readonly simulationOk: boolean
+  readonly requiresReview: boolean
 }
 
 export schema WalletRefusal {
@@ -197,6 +282,8 @@ export const walletPaths = {
   holdings: "/api/wallet/holdings",
   activity: "/api/wallet/activity",
   requests: "/api/wallet/requests",
+  spendRoom: "/api/wallet/spend-room",
+  previewOperation: "/api/wallet/operations/preview",
   review: (id: number) => `/api/wallet/requests/${id}/review`,
   decide: (id: number) => `/api/wallet/requests/${id}/decide`,
 } as const

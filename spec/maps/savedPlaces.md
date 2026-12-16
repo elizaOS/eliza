@@ -4,8 +4,8 @@ The phone keeps the owner's saved places: a label, a coordinate and, for a
 provider place, the provider's identity. It keeps no cached provider details
 and no location history. The agent may read the list through a read-only
 port; only the owner's Maps screen changes it. The assistant keeps its own
-saved places for the owner, which the agent writes only through a save the
-owner asked for.
+saved places for the owner, which the agent writes only through a save or a
+removal the owner asked for.
 
 ## Story: Keep my saved places safe on this phone
 
@@ -107,4 +107,41 @@ pure def destinationSource(savedId: bool, placeId: bool, point: bool, named: boo
 pure def lawASavedIdIsNeverReadAnotherWay(placeId: bool, point: bool, named: bool): bool =
   destinationSource(true, placeId, point, named) == FromSavedPlace
 pure def lawNothingGivenIsNoDestination(savedId: bool): bool = (destinationSource(savedId, false, false, false) == NoDestination) iff not(savedId)
+```
+
+## Story: Remove a place I saved with my assistant
+
+> As the owner, I want "remove that Starbucks from my saved places" to take
+> it off the places my assistant keeps, and never to remove another one.
+
+### A place saved with the assistant is removed by its id, or by a name only one saved place has
+
+A removal names the saved place by its id in the saved list, or by words
+that the label or the place name of exactly one saved place holds. An id
+that is not in the list, or words no saved place holds, removes nothing
+and says so; words that several saved places hold remove nothing and ask
+which one, listing them by label and address. A removal is reported done
+only after the list without that place is committed against the revision
+it read, as a save is. Its change history stays as it was, so a later save
+of the same place under a derived key is a new save. Places kept only on
+the phone's Maps screen are not the assistant's to remove, and the reply
+says so when none of the assistant's places matches. The owner can request
+this removal in the general or Maps context. A successful removal reports the
+saved-place store's original durable receipt for that place.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as AI from "../core/actionInput"
+type MapsSavedRemoveInput = RemovePlace({ savedPlaceId: AI::MaybeText, query: AI::MaybeText })
+pure val mapsSavedRemove: Action = { name: "MAPS_SAVED_REMOVE", contexts: Set(C::General), ownContexts: Set("maps"), role: Z::Owner, via: Map(), machine: reflected, effects: [
+  { name: "maps.saved-place.remove", on: "RemovePlace", resource: "maps.saved-place", binding: Unmodeled("The saved-place store commits the revised list on disk and returns its receipt."), commit: Durable } ] }
+type RemoveCourse = RemoveSaved | AskWhichSaved | NoneSaved
+pure def removeCourse(byId: bool, idSaved: bool, holding: int): RemoveCourse =
+  if (byId) (if (idSaved) RemoveSaved else NoneSaved)
+  else if (holding == 1) RemoveSaved
+  else if (holding <= 0) NoneSaved
+  else AskWhichSaved
+pure def lawAnIdNotSavedRemovesNothing(holding: int): bool = removeCourse(true, false, holding) == NoneSaved
+pure def lawWordsSeveralHoldAreAsked(idSaved: bool, holding: int): bool = holding > 1 implies removeCourse(false, idSaved, holding) == AskWhichSaved
+pure def lawWordsNoneHoldRemoveNothing(idSaved: bool): bool = removeCourse(false, idSaved, 0) == NoneSaved
 ```

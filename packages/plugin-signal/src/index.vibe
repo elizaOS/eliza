@@ -1,0 +1,110 @@
+// spec/signal/index.md, "Loopback bridge and keystore secrets leave only to their named sinks"; spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"; spec/signal/agent.md, "Story: Control Signal agentically with strict anti-injection boundaries"
+import type { Plugin } from "@elizaos/core"
+import { instances as signalSettings, signalBridgeAdmits, validDisappearingSeconds, validSignalReadLimit } from "../gen/signal.effect.vibe"
+import { SignalService } from "./account/module.vibe"
+
+export const signalPlugin: Plugin = {
+  name: "@elizaos/plugin-signal",
+  description: "Signal messaging plugin with onboarding, device linking, migration, Group V2, safety numbers, and policy-gated agentic control",
+  services: [SignalService],
+  settings: signalSettings.Setting,
+}
+
+export default signalPlugin
+
+export {
+  configuredSignalApi,
+  signalAccountModule,
+  signalAccountModuleName,
+  signalAccountModuleWith,
+  signalAccountServiceType,
+  SignalService,
+  type SignalAccountOptions,
+} from "./account/module.vibe"
+export {
+  openSignalAgent,
+  signalAccountProvider,
+  signalAccountProviderName,
+  signalActions,
+  signalContext,
+  signalInboundTriageEvaluator,
+  signalInboundTriageEvaluatorName,
+  signalOpLabel,
+  signalThreadContextProvider,
+  signalThreadContextProviderName,
+  SignalProposalRefused,
+  type SignalAgent,
+  type SignalAgentOptions,
+  type SignalPolicyStorage,
+  type SignalProposalNotices,
+  type SignalProposed,
+} from "./account/agent.vibe"
+export {
+  openSignalAccount,
+  openSignalNotices,
+  SignalAccountRefused,
+  type SignalAccount,
+  type SignalAccountHost,
+  type SignalNoticePort,
+  type SignalNotices,
+} from "./account/service.vibe"
+export { signalAccountRoutes } from "./account/routes.vibe"
+export {
+  createAndroidLoopbackSignalApi,
+  createSignalServiceHttpApi,
+  type SignalBackendStorage,
+  type SignalStoreCipher,
+} from "./account/backends.ts"
+export {
+  androidLoopbackSignalApi,
+  deriveProvisionFingerprint,
+  openLocalStore,
+  sealLocalStore,
+  verifyLoopbackToken,
+} from "./account/sign-in.egress.vibe"
+export {
+  revokedCodes,
+  troubleOf,
+  modeOf,
+  type SignalAccountUpdate,
+  type SignalAuthResult,
+  type SignalChatQuery,
+  type SignalCodeDelivery,
+  type SignalIncomingUpdate,
+  type SignalObserveSendReceipt,
+  type SignalQrProvisioning,
+  type SignalTransferStartResult,
+  type SignalTrouble,
+  type SignalUserApi,
+} from "./account/api.vibe"
+export {
+  computeBackupMac,
+  computeSafetyNumber60,
+  decodeProvisionEnvelope,
+  decodeProvisionMessage,
+  decodeSignalContent,
+  decodeSignalEnvelope,
+  decodeValidatedBase64,
+  encodeProvisionEnvelope,
+  encodeProvisionMessage,
+  encodeSignalEnvelope,
+  encodeSignalTextContent,
+  generateEphemeralX25519,
+  normalizeE164Phone,
+  openEncryptedPayload,
+  padSignalPlaintext,
+  parseSignalLinkUri,
+  sealEncryptedPayload,
+  SignalWireError,
+  unpadSignalPlaintext,
+  verifyBearerConstantTime,
+  type DecodedProvisionEnvelope,
+  type DecodedProvisionMessage,
+  type DecodedSignalAttachment,
+  type DecodedSignalContent,
+  type DecodedSignalEnvelope,
+  type DecodedSignalQuote,
+  type DecodedSignalReaction,
+  type ParsedLinkDeviceUri,
+} from "./account/wire.ts"
+export { signalBridgeAdmits, validDisappearingSeconds, validSignalReadLimit }

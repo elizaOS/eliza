@@ -1,5 +1,7 @@
 // The assistant's state kept in one JSON file, so that a crash loses only what spec/assistant.md keeps in memory
 // (spec/assistant.md, "Story: Survive a restart").
+import * as Random from "effect/Random"
+import * as SecureRandom from "effect/crypto/SecureRandom"
 import { apply, decodeState, initial, Machine, machineOver, NotAState } from "../gen/assistant.effect.vibe"
 import type * as T from "../gen/assistant.effect.vibe"
 import { sentBy } from "./actors.auth.vibe"
@@ -16,26 +18,65 @@ import { sentBy } from "./actors.auth.vibe"
  * Pending effects and their delivery counter are saved with the state. `deliver` in agent.vibe retries them with
  * their original number after a restart; the World confirms each number idempotently before it is removed.
  */
+const encoder = new TextEncoder()
+
+effect function randomHex16() {
+  const secure = try Effect.serviceOption(SecureRandom.SecureRandom)
+  if (Option.isSome(secure)) return try secure.value.uuidV4()
+  const parts: string[] = []
+  for (let i = 0; i < 4; i += 1) {
+    parts.push((try Random.nextIntBetween(0, 0x100000000)).toString(16).padStart(8, "0"))
+  }
+  return parts.join("")
+}
+
 export effect function opened(file: string) {
   const fs = try FileSystem.FileSystem
   const path = try Path.Path
+  const dir = path.dirname(file)
+  const base = path.basename(file)
+  let cached: { readonly raw: string; readonly state: T.Assistant } | undefined
   effect function save(state: T.Assistant) {
-    try scoped(effect {
-      const directory = try fs.makeTempDirectoryScoped({ directory: path.dirname(file), prefix: ".assistant-" })
-      const temporary = path.join(directory, "state.json")
-      try scoped(effect {
-        const temp = try fs.open(temporary, { flag: "wx", mode: 0o600 })
-        try temp.writeAll(new TextEncoder().encode(JSON.stringify(state)))
-        try temp.sync
-      })
-      try fs.rename(temporary, file)
-    })
+    const raw = JSON.stringify(state)
+    if (cached !== undefined && cached.raw === raw) return
+    const encoded = encoder.encode(raw)
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const temporary = path.join(dir, `.${base}.${try randomHex16()}.tmp`)
+      let created = false
+      let renamed = false
+      const done = try catchTag(scoped(effect {
+        try Effect.addFinalizer(() => created && !renamed ? Effect.ignore(fs.remove(temporary)) : Effect.void)
+        try scoped(effect {
+          const temp = try fs.open(temporary, { flag: "wx", mode: 0o600 })
+          created = true
+          try temp.writeAll(encoded)
+          try temp.sync
+        })
+        try fs.rename(temporary, file)
+        renamed = true
+        scoped(effect { try (try fs.open(dir)).sync }) catch () => undefined
+        return true
+      }), "PlatformError", (error) =>
+        error.reason._tag === "AlreadyExists" && attempt < 7
+          ? Effect.succeed(false)
+          : Effect.fail(error)
+      )
+      if (done) {
+        cached = { raw, state }
+        return
+      }
+    }
   }
   effect function load() {
-    const text = (try fs.exists(file)) ? try fs.readFileString(file) : undefined
-    return text === undefined
-      ? initial
-      : try mapError(flatMap(Effect.try(() => JSON.parse(text)), decodeState), () => new NotAState({ input: "saved assistant state" }))
+    if (!(try fs.exists(file))) {
+      cached = undefined
+      return initial
+    }
+    const text = try fs.readFileString(file)
+    if (cached !== undefined && cached.raw === text) return cached.state
+    const state = try mapError(flatMap(Effect.try(() => JSON.parse(text)), decodeState), () => new NotAState({ input: "saved assistant state" }))
+    cached = { raw: text, state }
+    return state
   }
   try save((try apply(try load(), { type: "restart" }, sentBy("World"))).state)
   return try machineOver(load, (next) => orDie(save(next)))

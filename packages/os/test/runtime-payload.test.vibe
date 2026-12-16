@@ -13,11 +13,22 @@ module node {
   import { createServer, type Server } from "node:http"
   import type { AddressInfo } from "node:net"
   import path from "node:path"
-  import { crc32 } from "node:zlib"
+  import { crc32, deflateRawSync } from "node:zlib"
   import { compileAdapter } from "./drivers/jvm-adapter.ts"
 
   /** @throws {never} */
   export const sha256 = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex")
+
+  function finishZip(locals: Buffer[], centrals: Buffer[], count: number, offset: number): Uint8Array {
+    const directory = Buffer.concat(centrals)
+    const end = Buffer.alloc(22)
+    end.writeUInt32LE(0x06054b50, 0)
+    end.writeUInt16LE(count, 8)
+    end.writeUInt16LE(count, 10)
+    end.writeUInt32LE(directory.length, 12)
+    end.writeUInt32LE(offset, 16)
+    return new Uint8Array(Buffer.concat([...locals, directory, end]))
+  }
 
   /** @throws {never} */
   export function storedZip(entries: Readonly<Record<string, Uint8Array>>): Uint8Array {
@@ -46,14 +57,69 @@ module node {
       centrals.push(central, nameBytes)
       offset += 30 + nameBytes.length + data.length
     }
-    const directory = Buffer.concat(centrals)
-    const end = Buffer.alloc(22)
-    end.writeUInt32LE(0x06054b50, 0)
-    end.writeUInt16LE(Object.keys(entries).length, 8)
-    end.writeUInt16LE(Object.keys(entries).length, 10)
-    end.writeUInt32LE(directory.length, 12)
-    end.writeUInt32LE(offset, 16)
-    return new Uint8Array(Buffer.concat([...locals, directory, end]))
+    return finishZip(locals, centrals, Object.keys(entries).length, offset)
+  }
+
+  /** @throws {never} */
+  export function zipWithComment(archive: Uint8Array, comment: Uint8Array): Uint8Array {
+    const out = Buffer.alloc(archive.length + comment.length)
+    Buffer.from(archive).copy(out, 0)
+    out.writeUInt16LE(comment.length, archive.length - 2)
+    Buffer.from(comment).copy(out, archive.length)
+    return new Uint8Array(out)
+  }
+
+  /** @throws {never} */
+  export function corruptEntryCrc(archive: Uint8Array, entryName: string): Uint8Array {
+    const out = Buffer.from(archive)
+    const nameBytes = Buffer.from(entryName)
+    const eocd = out.length - 22
+    let at = out.readUInt32LE(eocd + 16)
+    const count = out.readUInt16LE(eocd + 10)
+    for (let i = 0; i < count; i++) {
+      const len = out.readUInt16LE(at + 28)
+      const name = out.subarray(at + 46, at + 46 + len)
+      if (name.equals(nameBytes)) {
+        out.writeUInt32LE((out.readUInt32LE(at + 16) ^ 0xffffffff) >>> 0, at + 16)
+        break
+      }
+      at += 46 + len + out.readUInt16LE(at + 30) + out.readUInt16LE(at + 32)
+    }
+    return new Uint8Array(out)
+  }
+
+  /** @throws {never} */
+  export function deflatedZipWithDeclaredSize(entries: Readonly<Record<string, { readonly data: Uint8Array; readonly declaredSize?: number }>>): Uint8Array {
+    const locals: Buffer[] = []
+    const centrals: Buffer[] = []
+    let offset = 0
+    for (const [name, spec] of Object.entries(entries)) {
+      const nameBytes = Buffer.from(name)
+      const compressed = deflateRawSync(spec.data)
+      const declaredSize = spec.declaredSize ?? spec.data.length
+      const local = Buffer.alloc(30)
+      local.writeUInt32LE(0x04034b50, 0)
+      local.writeUInt16LE(20, 4)
+      local.writeUInt16LE(8, 8)
+      local.writeUInt32LE(crc32(spec.data), 14)
+      local.writeUInt32LE(compressed.length, 18)
+      local.writeUInt32LE(declaredSize, 22)
+      local.writeUInt16LE(nameBytes.length, 26)
+      const central = Buffer.alloc(46)
+      central.writeUInt32LE(0x02014b50, 0)
+      central.writeUInt16LE(20, 4)
+      central.writeUInt16LE(20, 6)
+      central.writeUInt16LE(8, 10)
+      central.writeUInt32LE(crc32(spec.data), 16)
+      central.writeUInt32LE(compressed.length, 20)
+      central.writeUInt32LE(declaredSize, 24)
+      central.writeUInt16LE(nameBytes.length, 28)
+      central.writeUInt32LE(offset, 42)
+      locals.push(local, nameBytes, compressed)
+      centrals.push(central, nameBytes)
+      offset += 30 + nameBytes.length + compressed.length
+    }
+    return finishZip(locals, centrals, Object.keys(entries).length, offset)
   }
 
   export interface Release {
@@ -83,7 +149,7 @@ module node {
     return out.split("\n").filter((line) => line !== "")
   }
 }
-import { closeRelease, payloadStartErrors, serveRelease, sha256, storedZip, type Release } from node
+import { closeRelease, corruptEntryCrc, deflatedZipWithDeclaredSize, payloadStartErrors, serveRelease, sha256, storedZip, zipWithComment, type Release } from node
 
 const VERSION = "26.13.1"
 const NDK = "29.0.14206865"
@@ -227,6 +293,10 @@ it.effect("Ship the agent with a pinned Node runtime and only the files my build
     assert.deepStrictEqual(withWorker.workflowWorker, { runtimeDir: "agent/workflow-worker", executable: "worker.mjs", sha256: workerSha })
     assert.includeMembers(withWorker.inventory.map((row) => row.path), ["assets/agent/workflow-worker/worker.mjs", "assets/agent/workflow-worker/lib/helper.mjs"])
 
+    const workerPathBundle = path.join(root, "worker-path-bundle")
+    try writeTree(workerPathBundle, { "agent.mjs": agentText, "manifest.json": JSON.stringify({ ...manifest, workflowWorkerSha256: workerSha }), "workflow-worker": "stray file at the worker runtime path" })
+    assert.strictEqual(try refusal({ ...base, bundleDir: workerPathBundle, workflowWorker, output: out("worker-path") }), "PayloadInputInvalid")
+
     const leftovers = (try files.readDirectory(path.join(root, "out"))).sort()
     assert.deepStrictEqual(leftovers, ["admitted", "both-abis", "built", "sounds", "worker"])
   }
@@ -281,3 +351,75 @@ it.effect('Start the agent only on an intact payload: a damaged extraction is re
     assert.deepStrictEqual(try start(), [`Size of lib/arm64-v8a/libeliza_node.so differs: expected ${elf.length}, found 5`])
   }
 }, 180_000)
+
+it.effect("Validate ZIP EOCD comment length, CRC32, and inflate bounds when extracting fetched Node runtimes (spec/os/build/runtimePayload.md, \"Story: Ship the agent with a pinned Node runtime\")", effect () => {
+  provide NodeServices.layer, FetchHttpClient.layer {
+    const files = try FileSystem.FileSystem
+    const path = try Path.Path
+    const fixtures = try fixture("runtime-payload")
+    const root = try scratch("payload-zip-validation")
+    const bundleDir = path.join(fixtures, "bundle")
+    const elf = try files.readFile(path.join(fixtures, "node-arm64-v8a.so"))
+
+    const baseZip = runtimeZip(elf, NOTICE_TEXT)
+    const commentWithEocdSig = new Uint8Array(26)
+    commentWithEocdSig.set([0x50, 0x4b, 0x05, 0x06], 0)
+    const commentedZip = zipWithComment(baseZip, commentWithEocdSig)
+    const badCrcZip = corruptEntryCrc(baseZip, "LICENSE")
+    const noticeBytes = new TextEncoder().encode(NOTICE_TEXT)
+    const bombZip = deflatedZipWithDeclaredSize({
+      "manifest.json": { data: new TextEncoder().encode("{}") },
+      "libeliza_node.so": { data: elf },
+      LICENSE: { data: new Uint8Array(64 * 1024).fill(65), declaredSize: noticeBytes.length },
+    })
+
+    const served = try release({
+      "/commented.zip": commentedZip,
+      "/bad-crc.zip": badCrcZip,
+      "/bomb.zip": bombZip,
+    })
+
+    const commentedUrl = `${served.base}/commented.zip`
+    const commentedLock = try lockFile(path.join(root, "commented"), [
+      { abi: "arm64-v8a", sha256: sha256(elf), url: commentedUrl, archiveSha256: sha256(commentedZip) },
+    ])
+    const staged = try stageRuntimePayload({
+      abi: ["arm64-v8a"],
+      bundleDir,
+      lock: commentedLock,
+      runtimes: [{ kind: "fetched", abi: "arm64-v8a", url: commentedUrl }],
+      output: path.join(root, "out-commented"),
+    })
+    assert.strictEqual(staged.inventory.some((row) => row.path === NOTICE_PATH), true)
+
+    const badCrcUrl = `${served.base}/bad-crc.zip`
+    const badCrcLock = try lockFile(path.join(root, "bad-crc"), [
+      { abi: "arm64-v8a", sha256: sha256(elf), url: badCrcUrl, archiveSha256: sha256(badCrcZip) },
+    ])
+    assert.strictEqual(
+      try refusal({
+        abi: ["arm64-v8a"],
+        bundleDir,
+        lock: badCrcLock,
+        runtimes: [{ kind: "fetched", abi: "arm64-v8a", url: badCrcUrl }],
+        output: path.join(root, "out-bad-crc"),
+      }),
+      "RuntimeFetchFailed",
+    )
+
+    const bombUrl = `${served.base}/bomb.zip`
+    const bombLock = try lockFile(path.join(root, "bomb"), [
+      { abi: "arm64-v8a", sha256: sha256(elf), url: bombUrl, archiveSha256: sha256(bombZip) },
+    ])
+    assert.strictEqual(
+      try refusal({
+        abi: ["arm64-v8a"],
+        bundleDir,
+        lock: bombLock,
+        runtimes: [{ kind: "fetched", abi: "arm64-v8a", url: bombUrl }],
+        output: path.join(root, "out-bomb"),
+      }),
+      "RuntimeFetchFailed",
+    )
+  }
+})

@@ -116,18 +116,28 @@ pure def lawDuplicateFolderNamesBreakTheList(count: int, uniqueIds: bool, namesA
 A move or a filter names a folder only from the folder list the device sent
 with the turn, by its name there; with no list, or a name the list does not
 have, nothing is proposed, and taking a note out of its folder names none.
-A new folder's name is words the owner said in this message. A move is of
-the phone note open in Notes, as its [read](./read.md) targets it.
+A new folder needs an explicit request to create it by that name in this
+message. When the owner asks for a new Notes folder by name from Home
+and the phone offers the operation here, tell the planner to propose
+the folder for review on the phone. This works with an empty folder
+list and does not require opening Notes or a note first.
+
+Naming a destination for a move or filter does not request a new
+folder, even if the device has no such folder. A move is of the phone
+note open in Notes, as its [read](./read.md) targets it.
 
 ```quint
 type FolderUse = ListedFolder | NoFolderNamed | NewFolderName
-pure def folderGrounded(folderUse: FolderUse, listSent: bool, inDeviceList: bool, inOwnerWords: bool): bool =
+pure def folderGrounded(folderUse: FolderUse, listSent: bool, inDeviceList: bool, inOwnerWords: bool, createAsked: bool): bool =
   if (folderUse == ListedFolder) listSent and inDeviceList
-  else if (folderUse == NewFolderName) inOwnerWords
+  else if (folderUse == NewFolderName) inOwnerWords and createAsked
   else true
-pure def lawAnUnlistedFolderIsNeverProposed(listSent: bool, inOwnerWords: bool): bool =
-  not(folderGrounded(ListedFolder, listSent, false, inOwnerWords)) and not(folderGrounded(ListedFolder, false, true, inOwnerWords))
-pure def lawANewFolderIsNamedByTheOwner(listSent: bool, inDeviceList: bool): bool =
-  not(folderGrounded(NewFolderName, listSent, inDeviceList, false))
-pure def lawNoFolderNeedsNoList(inDeviceList: bool, inOwnerWords: bool): bool = folderGrounded(NoFolderNamed, false, inDeviceList, inOwnerWords)
+pure def lawAnUnlistedFolderIsNeverProposed(listSent: bool, inOwnerWords: bool, createAsked: bool): bool =
+  not(folderGrounded(ListedFolder, listSent, false, inOwnerWords, createAsked)) and not(folderGrounded(ListedFolder, false, true, inOwnerWords, createAsked))
+pure def lawANewFolderIsNamedByTheOwner(listSent: bool, inDeviceList: bool, createAsked: bool): bool =
+  not(folderGrounded(NewFolderName, listSent, inDeviceList, false, createAsked))
+pure def lawNamingAFolderDoesNotRequestCreation(listSent: bool, inDeviceList: bool, inOwnerWords: bool): bool =
+  not(folderGrounded(NewFolderName, listSent, inDeviceList, inOwnerWords, false))
+pure def lawNoFolderNeedsNoList(inDeviceList: bool, inOwnerWords: bool, createAsked: bool): bool =
+  folderGrounded(NoFolderNamed, false, inDeviceList, inOwnerWords, createAsked)
 ```

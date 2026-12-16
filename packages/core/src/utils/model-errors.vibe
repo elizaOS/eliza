@@ -16,16 +16,17 @@ const TRANSIENT_MODEL_ERROR_PATTERNS = [
   "etimedout",
   "timeout",
   "timed out",
-  "529",
-  "503",
-  "502",
-  "504",
 ]
+
+const TRANSIENT_HTTP_STATUS_PATTERN = /(?<!\d)(?:502|503|504|529)(?![\da-z])/
 
 export function isTransientModelError(error: unknown): boolean {
   if (isModelFundingAuthorityError(error)) return false
   const message = formatError(error).toLowerCase()
-  return TRANSIENT_MODEL_ERROR_PATTERNS.some((pattern) => message.includes(pattern))
+  return (
+    TRANSIENT_MODEL_ERROR_PATTERNS.some((pattern) => message.includes(pattern))
+    || TRANSIENT_HTTP_STATUS_PATTERN.test(message)
+  )
 }
 
 export function isModelFundingAuthorityError(error: unknown): boolean {
@@ -206,10 +207,14 @@ function* modelErrorChain(error: unknown, limit = 12): Generator<object> {
 }
 
 function httpStatusValue(raw: unknown): number | undefined {
-  if (typeof raw === "number") return Number.isFinite(raw) ? raw : undefined
+  if (typeof raw === "number") {
+    return Number.isInteger(raw) && raw > 0 ? raw : undefined
+  }
   if (typeof raw !== "string") return undefined
-  const parsed = Number(raw)
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
+  const trimmed = raw.trim()
+  if (!trimmed) return undefined
+  const parsed = Number(trimmed)
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined
 }
 
 export function readHttpStatus(node: object): number | undefined {
@@ -291,13 +296,15 @@ export function modelProviderErrorDetail(
   let url: string | undefined
   for (const node of modelErrorChain(error)) {
     status ??= readHttpStatus(node)
-    if (responseBodyExcerpt === undefined) {
-      const body = (node as { responseBody?: unknown }).responseBody
-      if (typeof body === "string" && body.trim().length > 0) {
+    const body = (node as { responseBody?: unknown }).responseBody
+    if (typeof body === "string" && body.trim().length > 0) {
+      if (responseBodyExcerpt === undefined) {
         responseBodyExcerpt = body
           .replace(/\s+/g, " ")
           .trim()
           .slice(0, RESPONSE_BODY_EXCERPT_MAX_CHARS)
+      }
+      if (providerMessage === undefined) {
         providerMessage = providerMessageFromBody(body)
       }
     }

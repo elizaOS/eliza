@@ -1,0 +1,145 @@
+// spec/browser/manualActivity.md, "Story: Ask about manual activity when the browser's record leaves it uncertain"; spec/browser/manualActivity.md, "Story: Let a known harmless form step explain only its own readback"; spec/browser/manualActivity.md, "Upstream validates evidence and scopes the question to the exact recorded activity"; spec/browser/manualActivity.md, "A named gap can follow the upstream's own pointed form for only one observation"; spec/browser/manualActivity.md, "Each observed submit must fit its own closed window"; spec/browser/manualActivity.md, "A host answer can cover a harmless landing and expires at the next risky page change"
+import * as ActivitySpec from "../gen/browser__manualActivity.effect.vibe"
+import { field, record } from "./native-command.vibe"
+
+export type ManualBrowserSubmit = ActivitySpec.BrowserSubmit
+export type ManualGapId = ActivitySpec.GapId
+export type ManualActivityRecord = ActivitySpec.Activity
+export type ManualUpstreamPoint = ActivitySpec.UpstreamPoint
+export type ManualSubmitWindow = ActivitySpec.SubmitWindow
+export type ManualShownFormStep = ActivitySpec.ShownFormStep
+export type ManualWaitingPage = ActivitySpec.WaitingPage
+
+export const isSafeBrowserInt = ActivitySpec.safeBrowserInt
+export const isAdmissibleSubmit = ActivitySpec.admissibleSubmit
+export const isActivityValid = ActivitySpec.activityValid
+export const isEarlierSubmit = ActivitySpec.earlierSubmit
+export const evaluateActivityQuestion = ActivitySpec.activityQuestion
+export const pointedFormExplainsNamedGap = ActivitySpec.explainsNamedGap
+export const isOpenWindowCandidate = ActivitySpec.openCandidate
+export const doesShownCloseWindow = ActivitySpec.closesWindow
+export const closeWindowForStep = ActivitySpec.closeForStep
+export const openSubmitWindow = ActivitySpec.openedWindow
+export const recordShownFormStep = ActivitySpec.recordShown
+export const submitFitsWindow = ActivitySpec.fitsWindow
+export const isPointedOnlyActivity = ActivitySpec.pointedOnly
+export const isLandingEligible = ActivitySpec.landingEligible
+export const isOnlyLandingGap = ActivitySpec.onlyLandingGap
+export const doesHostCoverLanding = ActivitySpec.hostCoversLanding
+export const shouldWithdrawHostAnswer = ActivitySpec.withdrawHostAnswer
+
+export interface ParsedBrowserActivity {
+  readonly record: ManualActivityRecord
+  readonly gapIdStrings: readonly string[]
+  readonly valid: boolean
+}
+
+const GAP_ID_PATTERN = /^[0-9a-f-]{36}$/
+
+function parseSubmit(raw: unknown): ManualBrowserSubmit {
+  const entry = record(raw)
+  if (entry === undefined) {
+    return { formSubmit: false, originString: false, documentString: false, origin: "", documentId: "", epoch: 0, observedAt: 0, credentialMarkerValid: false, credential: false, idPresent: false, eventId: "" }
+  }
+  const kind = field(entry, "kind")
+  const origin = field(entry, "origin")
+  const documentId = field(entry, "documentId")
+  const epoch = field(entry, "epoch")
+  const observedAt = field(entry, "observedAt")
+  const credential = field(entry, "credential")
+  const eventId = field(entry, "eventId")
+  const credentialMarkerValid = credential === undefined || credential === true
+  const epochSafe = typeof epoch === "number" && Number.isSafeInteger(epoch)
+  const observedSafe = typeof observedAt === "number" && Number.isSafeInteger(observedAt)
+  return {
+    formSubmit: kind === undefined || kind === "form-submit",
+    originString: typeof origin === "string",
+    documentString: typeof documentId === "string",
+    origin: typeof origin === "string" ? origin : "",
+    documentId: typeof documentId === "string" ? documentId : "",
+    epoch: epochSafe ? epoch : Number.MAX_SAFE_INTEGER + 1,
+    observedAt: observedSafe ? observedAt : Number.MAX_SAFE_INTEGER + 1,
+    credentialMarkerValid,
+    credential: credential === true,
+    idPresent: typeof eventId === "string" && eventId.length > 0,
+    eventId: typeof eventId === "string" ? eventId : "",
+  }
+}
+
+function parseGapId(raw: unknown): ManualGapId {
+  if (typeof raw !== "string") return { idString: false, idUnits: 0, lowerHexOrHyphen: false }
+  return { idString: true, idUnits: raw.length, lowerHexOrHyphen: GAP_ID_PATTERN.test(raw) }
+}
+
+export function parseBrowserActivity(raw: unknown): ParsedBrowserActivity {
+  if (raw === undefined || raw === null) {
+    const empty: ManualActivityRecord = {
+      present: false, eventsArray: true, events: [], overflowBoolean: true, overflow: false,
+      gapBoolean: true, captureGap: false, idsPresent: false, idsArray: true, gapIds: [],
+    }
+    return { record: empty, gapIdStrings: [], valid: true }
+  }
+  const obj = record(raw)
+  if (obj === undefined) {
+    const invalid: ManualActivityRecord = {
+      present: true, eventsArray: false, events: [], overflowBoolean: false, overflow: false,
+      gapBoolean: false, captureGap: false, idsPresent: false, idsArray: false, gapIds: [],
+    }
+    return { record: invalid, gapIdStrings: [], valid: false }
+  }
+  const rawEvents = field(obj, "events")
+  const eventsArray = Array.isArray(rawEvents)
+  const events = eventsArray ? rawEvents.map(parseSubmit) : []
+  const rawOverflow = field(obj, "overflow")
+  const rawCaptureGap = field(obj, "captureGap")
+  const rawGapIds = field(obj, "gapIds")
+  const idsPresent = rawGapIds !== undefined
+  const idsArray = !idsPresent || Array.isArray(rawGapIds)
+  const gapIds = Array.isArray(rawGapIds) ? rawGapIds.map(parseGapId) : []
+  const gapIdStrings = Array.isArray(rawGapIds) ? rawGapIds.filter((entry): entry is string => typeof entry === "string") : []
+  const parsed: ManualActivityRecord = {
+    present: true,
+    eventsArray,
+    events,
+    overflowBoolean: typeof rawOverflow === "boolean",
+    overflow: rawOverflow === true,
+    gapBoolean: typeof rawCaptureGap === "boolean",
+    captureGap: rawCaptureGap === true,
+    idsPresent,
+    idsArray,
+    gapIds,
+  }
+  return { record: parsed, gapIdStrings, valid: isActivityValid(parsed) }
+}
+
+export function canonicalAddressWithoutFragment(address: string): string | undefined {
+  const parsed = URL.parse(address.trim())
+  if (parsed === null) return undefined
+  parsed.hash = ""
+  return parsed.href
+}
+
+export function buildManualActivityQuestionKey(
+  activity: ManualActivityRecord,
+  epoch: number,
+  documentId: string,
+  remainingGapIds: readonly string[],
+  hasUnexplainedGap: boolean,
+): string {
+  const eventParts = activity.events.map((event) => ({
+    origin: event.origin,
+    documentId: event.documentId,
+    epoch: event.epoch,
+    observedAt: event.observedAt,
+    credential: event.credential,
+    ...(event.idPresent ? { eventId: event.eventId } : {}),
+  }))
+  const gapComponent = hasUnexplainedGap
+    ? { epoch, documentId, gapIds: remainingGapIds.length > 0 ? [...remainingGapIds] : ["<anonymous>"] }
+    : null
+  return JSON.stringify({ events: eventParts, overflow: activity.overflow, gap: gapComponent })
+}
+
+export function explainedGapIdentity(epoch: number, documentId: string, gapId: string): string {
+  return `${epoch}:${documentId}:${gapId}`
+}

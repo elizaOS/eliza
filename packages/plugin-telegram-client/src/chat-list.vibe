@@ -1,5 +1,6 @@
 // spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/chats.md, "Each cursor is spent by the page it loads and never asked again"; spec/telegram/chats.md, "Muting or unmuting a chat is one attempt at a time, and the switch follows only Telegram's confirmed answer"
-import { attention, enabled, initial, machineOver, type Attention, type ChatList, type Effect as ListEffect, type Event as ListEvent, type Failure, type Filter, type ListAnswer } from "../gen/telegram__chats.effect.vibe"
+import { attention, enabled, initial, machineOver, type Attention, type ChatList, type Effect as ListEffect, type Event as ListEvent, type Failure, type Filter, type ListAnswer, type Moved } from "../gen/telegram__chats.effect.vibe"
+import { fileReceipt, type Proven } from "../gen/_machine.ts"
 import type { TelegramAccountClient, TelegramAccountFailure } from "./client.vibe"
 import type { ChatFilter, Folder, TelegramChat } from "./wire.schema.vibe"
 
@@ -34,11 +35,14 @@ export effect function chatListScreen(client: TelegramAccountClient, limit = 25)
   const rows = try Ref.make<readonly TelegramChat[]>([])
   const folders = try Ref.make<readonly Folder[]>([])
 
-  effect function read(effect: Extract<ListEffect, { tag: "ReadChats" }>): void!! {
+  type Listed = Proven<Moved, "telegram__chats", ListEvent>
+
+  effect function read(moved: Listed, effect: Extract<ListEffect, { tag: "ReadChats" }>): void!! {
     const page = client.chats({ filter: filters[effect.tab], folderId: effect.folderId, query: effect.query, cursor: effect.cursor, limit }) catch (failure) => ({ failed: failureOf(failure) })
     const answer: ListAnswer = "failed" in page
       ? { tag: "ListErr", failure: page.failed }
-      : { tag: "ListOk", found: page.found, following: page.cursor, unread: page.unread, mentions: page.mentions, now: page.now }
+      : { tag: "ListOk", found: page.found, following: page.cursor, unread: page.unread, mentions: page.mentions, now: page.now, seen: page.chats.map((chat) => chat.chat), muted: page.chats.filter((chat) => chat.muteUntil > Math.floor(page.now / 1000)).map((chat) => chat.chat) }
+    if (!("failed" in page)) fileReceipt("telegram__chats", effect.tag, moved)
     const taken = machine.send({ type: "listed", ticket: effect.ticket, answer }) catch () => undefined
     if (taken === undefined) return
     if ("failed" in page) {
@@ -52,10 +56,12 @@ export effect function chatListScreen(client: TelegramAccountClient, limit = 25)
     try Ref.set(folders, page.folders)
   }
 
-  effect function mute(effect: Extract<ListEffect, { tag: "SetMute" }>): void!! {
+  effect function mute(moved: Listed, effect: Extract<ListEffect, { tag: "SetMute" }>): void!! {
     const answer = client.mute(effect.chat, effect.muted) catch () => ({ outcome: "unknown" as const, chat: effect.chat, muteUntil: 0 })
+    if (answer.outcome === "delivered") fileReceipt("telegram__chats", effect.tag, moved)
     const taken = machine.send({ type: "muteAnswered", id: effect.id, chat: effect.chat, muted: effect.muted, ok: answer.outcome === "delivered", known: answer.outcome !== "unknown" }) catch () => undefined
-    if (taken !== undefined && answer.outcome === "delivered") try Ref.update(rows, (shown) => shown.map((row) => row.chat === effect.chat ? { ...row, muteUntil: answer.muteUntil } : row))
+    if (taken === undefined) return
+    if (answer.outcome === "delivered") try Ref.update(rows, (shown) => shown.map((row) => row.chat === effect.chat ? { ...row, muteUntil: answer.muteUntil } : row))
   }
 
   return {
@@ -70,8 +76,8 @@ export effect function chatListScreen(client: TelegramAccountClient, limit = 25)
         try Ref.set(folders, [])
       }
       for (const effect of moved.out) {
-        if (effect.tag === "ReadChats") try read(effect)
-        else try mute(effect)
+        if (effect.tag === "ReadChats") try read(moved, effect)
+        else try mute(moved, effect)
       }
       return true
     },

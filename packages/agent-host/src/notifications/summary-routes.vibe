@@ -1,0 +1,102 @@
+// spec/agent/notificationSummaries.md, "Each change to notification summaries has a route of its own that sends its step, and status and digest are read over two more"
+import { EndpointRefused, localRead, localRoute, type LocalRoute } from "@elizaos/agent"
+import {
+  clearDigestRoute,
+  digestRoute,
+  instances,
+  policyRoute,
+  statusRoute,
+  summarizeRoute,
+} from "../../gen/agent__notificationSummaries.effect.vibe"
+import { isValidPackageName } from "./classifier.vibe"
+import type { NotificationSummaryCoordinator } from "./summaries.vibe"
+
+const NonblankString = Schema.String.check(Schema.isPattern(/\S/))
+const VisibilitySchema = Schema.Literals(["public", "private", "secret"])
+const RouterModeSchema = Schema.Literals(["auto", "local-only", "cloud-only", "offline"])
+
+const PolicyPatchSchema = Schema.Struct({
+  summarizationEnabled: Schema.optionalKey(Schema.Boolean),
+  cloudFallbackEnabled: Schema.optionalKey(Schema.Boolean),
+  optedOutPackages: Schema.optionalKey(Schema.Array(Schema.String)),
+})
+
+const SummarizeBodySchema = Schema.Struct({
+  id: NonblankString,
+  packageName: Schema.String,
+  appName: Schema.optionalKey(Schema.String),
+  sender: Schema.optionalKey(Schema.String),
+  title: Schema.optionalKey(Schema.String),
+  text: Schema.optionalKey(Schema.String),
+  bigText: Schema.optionalKey(Schema.String),
+  subText: Schema.optionalKey(Schema.String),
+  category: Schema.optionalKey(Schema.String),
+  visibility: Schema.optionalKey(VisibilitySchema),
+  isConversation: Schema.optionalKey(Schema.Boolean),
+  deviceLocked: Schema.optionalKey(Schema.Boolean),
+  userUnlocked: Schema.optionalKey(Schema.Boolean),
+  timestampMs: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  routerMode: Schema.optionalKey(RouterModeSchema),
+})
+
+const decodePolicyPatch = Schema.decodeUnknownOption(PolicyPatchSchema, { onExcessProperty: "error" })
+const decodeSummarizeBody = Schema.decodeUnknownOption(SummarizeBodySchema, { onExcessProperty: "error" })
+
+const refusalOf = (failure: { readonly _tag: string }) => match (failure._tag) {
+  when "Rejected": new EndpointRefused({ status: 409, code: "notification_summary_rejected" });
+  default: new EndpointRefused({ status: 500, code: failure._tag });
+}
+
+const refusing = <A, E extends { readonly _tag: string }>(work: A!E) => Effect.mapError(work, refusalOf)
+
+export function notificationSummaryRoutes(summaries: NotificationSummaryCoordinator): readonly LocalRoute[] {
+  return [
+    localRead(instances.Endpoint, statusRoute, {
+      read: () => summaries.status(),
+    }),
+    localRead(instances.Endpoint, digestRoute, {
+      read: () => summaries.digest(),
+    }),
+    localRoute(instances.Endpoint, policyRoute, {
+      maxBodyBytes: 16384,
+      handle: effect (input) => {
+        const parsed = decodePolicyPatch(input.body)
+        if (parsed._tag !== "Some") {
+          throw new EndpointRefused({ status: 400, code: "invalid_notification_summary_policy" })
+        }
+        const packages = parsed.value.optedOutPackages
+        if (packages !== undefined && packages.some((entry) => !isValidPackageName(entry.trim()))) {
+          throw new EndpointRefused({ status: 400, code: "invalid_opted_out_package" })
+        }
+        const updated = try refusing(summaries.updatePolicy(parsed.value))
+        return {
+          done: updated.status,
+          filed: try orDie(Effect.try(() => policyRoute.receipt("answered", updated.proof))),
+        }
+      },
+    }),
+    localRoute(instances.Endpoint, summarizeRoute, {
+      maxBodyBytes: 32768,
+      handle: effect (input) => {
+        const parsed = decodeSummarizeBody(input.body)
+        if (parsed._tag !== "Some") {
+          throw new EndpointRefused({ status: 400, code: "invalid_notification_summary_request" })
+        }
+        const summarized = try refusing(summaries.summarize(parsed.value, input.signal))
+        return {
+          done: summarized.result,
+          filed: try orDie(Effect.try(() => summarizeRoute.receipt("answered", summarized.proof))),
+        }
+      },
+    }),
+    localRoute(instances.Endpoint, clearDigestRoute, {
+      handle: effect () => {
+        const cleared = try refusing(summaries.clearDigest())
+        return {
+          done: cleared.digest,
+          filed: try orDie(Effect.try(() => clearDigestRoute.receipt("answered", cleared.proof))),
+        }
+      },
+    }),
+  ]
+}

@@ -1,32 +1,20 @@
-// spec/webSearch/index.md, "Story: Search the web through my selected profile"; spec/webSearch/edge.md, "Story: Bound edge provider selection and public article fetches"
+// spec/webSearch/index.md, "Story: Search the web through my selected profile"; spec/webSearch/edge.md, "Story: Bound edge provider selection and public article fetches"; spec/webSearch/index.md, "WEB_SEARCH searches the public web for any caller"
 import type { Action, Plugin } from "@elizaos/core"
 import { searchBrowserFirstWeb } from "./browser-search.vibe"
-import { createWebSearchEdgePlugin, runWebSearchWith, webSearchEdgeAction } from "./edge.vibe"
+import { createWebSearchAction, runWebSearchWith } from "./edge.vibe"
 
 export error WebSearchFailed { reason: string }
 
-export const webSearchAction: Action = {
-  ...webSearchEdgeAction,
-  override: true,
-  contexts: ["general", "research", "web", "code"],
-  contextGate: { anyOf: ["general", "research", "web", "code"] },
-  description:
-    "Search the current web using the agent's explicitly authorized Chromium profile. Uses public keyless search only when no eligible browser is available before dispatch. Dispatched searches are never replayed through another provider.",
-  descriptionCompressed: "Search web via authorized browser or keyless fallback.",
-  handler: async (runtime, message, state, options, callback) => {
-    const action = createWebSearchEdgePlugin((query, runOpts) =>
-      runWebSearchWith(
-        query,
-        (value) => searchBrowserFirstWeb(runtime, value, { signal: runOpts?.signal }),
-        { signal: runOpts?.signal },
-      ),
-    ).actions?.[0]
-    if (!action) {
-      return { success: false, text: "WEB_SEARCH action is missing.", error: "WEB_SEARCH action is missing." }
-    }
-    return action.handler(runtime, message, state, options, callback)
+export const webSearchAction: Action = createWebSearchAction(
+  (runtime) => (query, runOpts) =>
+    runWebSearchWith(query, (value) => searchBrowserFirstWeb(runtime, value, { signal: runOpts?.signal }), { signal: runOpts?.signal }),
+  {
+    override: true,
+    description:
+      "Search the current web using the agent's explicitly authorized Chromium profile. Uses public keyless search only when no eligible browser is available before dispatch. Dispatched searches are never replayed through another provider.",
+    descriptionCompressed: "Search web via authorized browser or keyless fallback.",
   },
-}
+)
 
 export const webSearchPlugin: Plugin = {
   name: "@elizaos/plugin-web-search",
@@ -39,6 +27,7 @@ export default webSearchPlugin
 
 export {
   compactWebSearchDigest,
+  createWebSearchAction,
   createWebSearchEdgePlugin,
   fetchKeylessWeb,
   runWebSearchEdge,
@@ -70,6 +59,8 @@ export {
   searchAuthorizedBrowser,
   searchAuthorizedBrowserEffect,
   searchBrowserFirstWeb,
+  WebSearchSession,
+  type BrowserFirstSearchOptions,
 } from "./browser-search.vibe"
 
 export type {

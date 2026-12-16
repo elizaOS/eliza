@@ -1,21 +1,17 @@
-// spec/computerUse/observation.md, "Story: Minimize vision tokens while keeping coordinates and history strictly bounded"
-import type { IAgentRuntime, Memory, Provider, ProviderResult, State } from "@elizaos/core"
+// spec/computerUse/observation.md, "Story: Minimize vision tokens while keeping coordinates and history strictly bounded"; spec/computerUse/observation.md, "The capability catalog, the live state and the desktop scene are offered to the owner alone"
+import { defineProvider, serviceOf, type IAgentRuntime, type Memory, type ProviderResult, type State } from "@elizaos/core"
+import { computerCapabilitiesProvider as capabilitiesInstance, computerStateProvider as stateInstance, sceneProvider as sceneInstance } from "../gen/computerUse__observation.effect.vibe"
 import { currentPlatform } from "./platform.vibe"
 import { serializeSceneForPrompt } from "./scene.vibe"
-import { COMPUTERUSE_SERVICE_TYPE, ComputerUseService } from "./service.vibe"
+import { computerUseServiceKey, type ComputerUseService } from "./service.vibe"
 
 function getComputerUseService(runtime: IAgentRuntime): ComputerUseService | undefined {
-  const found: unknown = runtime.getService(COMPUTERUSE_SERVICE_TYPE)
-  return found instanceof ComputerUseService ? found : undefined
+  return serviceOf(runtime, computerUseServiceKey) ?? undefined
 }
 
-export const computerCapabilitiesProvider: Provider = {
-  name: "computerCapabilities",
+export const computerCapabilitiesProvider = defineProvider(capabilitiesInstance, {
   description: "Static computer-use platform capability catalog and batching guidance.",
   descriptionCompressed: "Static computer-use capabilities.",
-  contexts: ["admin", "automation", "browser", "files", "terminal"],
-  contextGate: { anyOf: ["admin", "automation", "browser", "files", "terminal"] },
-  roleGate: { minRole: "OWNER" },
   cacheStable: true,
   cacheScope: "agent",
   get: async (runtime: IAgentRuntime): Promise<ProviderResult> => {
@@ -46,15 +42,11 @@ export const computerCapabilitiesProvider: Provider = {
       data: payload,
     }
   },
-}
+})
 
-export const computerStateProvider: Provider = {
-  name: "computerState",
+export const computerStateProvider = defineProvider(stateInstance, {
   description: "Live computer state: screen dimensions, displays, active sessions, approval queue, and recent actions.",
   descriptionCompressed: "Live screen, displays, sessions, approvals, recent actions.",
-  contexts: ["admin", "automation", "browser", "files", "terminal"],
-  contextGate: { anyOf: ["admin", "automation", "browser", "files", "terminal"] },
-  roleGate: { minRole: "OWNER" },
   cacheStable: false,
   cacheScope: "turn",
   dynamic: true,
@@ -93,15 +85,11 @@ export const computerStateProvider: Provider = {
       data: compact,
     }
   },
-}
+})
 
-export const sceneProvider: Provider = {
-  name: "scene",
+export const sceneProvider = defineProvider(sceneInstance, {
   description: "Current desktop scene graph with focused window, open apps, OCR/AX targets, and secure-field redaction.",
   descriptionCompressed: "Redacted desktop scene (focused window, apps, OCR/AX).",
-  contexts: ["admin", "automation", "screen_time"],
-  contextGate: { anyOf: ["admin", "automation", "screen_time"] },
-  roleGate: { minRole: "OWNER" },
   cacheStable: false,
   cacheScope: "turn",
   dynamic: true,
@@ -126,4 +114,4 @@ export const sceneProvider: Provider = {
       data: { scene },
     }
   },
-}
+})

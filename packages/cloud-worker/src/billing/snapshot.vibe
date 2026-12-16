@@ -1,5 +1,5 @@
 // spec/cloud/billing/entitlements.md, "Story: Read my billing state in one snapshot"; spec/cloud/billing/subscriptions.md, "Story: Keep my plan as the provider says it is"; spec/cloud/billing/subscriptions.md, "Story: Change my plan one command at a time"; spec/cloud/deployment.md, "A route of a capability the environment does not enable is refused as 404 capability_unavailable"
-import { accountServiceLane, billingSnapshot, mapsFundingLane, type AllowanceView, type BillingRead, type MapsFunding } from "../../gen/cloud__billing__entitlements.effect.vibe"
+import { accountServiceLane, billingSnapshot, deploymentPolicy, includesUsage, mapsFundingLane, type AllowanceView, type BillingRead, type MapsFunding } from "../../gen/cloud__billing__entitlements.effect.vibe"
 import { Deployment } from "@elizaos/cloud"
 import { dunningEndsAt, type CancelControl, type ControlAction, type Subscription } from "../../gen/cloud__billing__subscriptions.effect.vibe"
 import type { AccountStatus as SpecAccountStatus } from "../../gen/cloud__identity__accounts.effect.vibe"
@@ -13,7 +13,7 @@ import { loadRow, type RowCorrupt } from "../store/rows.vibe"
 import { Store, type StoreFailure, toInt, toText, type Tx } from "../store/connection.vibe"
 import { fundsRows, type Funds } from "./funds.vibe"
 import { parsePlanKey, wirePlanKey, type PaidPlanKey, type WirePlanKey } from "./plans.vibe"
-import { hasAccountCompute, mapsFundingOf, planSummary, readLatestPeriod, readPolicyRead, type PlanSource } from "./policy.vibe"
+import { hasAccountCompute, mapsFundingOf, planSummary, readLatestPeriod, readPolicyRead, usageEnabled, type PlanSource } from "./policy.vibe"
 
 export type AccountStatus = "active" | "deleting" | "erased"
 export type WireSubscriptionStatus = "pending" | "incomplete" | "active" | "dunning" | "past_due" | "unpaid" | "canceled" | "incomplete_expired"
@@ -66,6 +66,7 @@ export interface BillingSnapshot {
   readonly grant: SnapshotGrant | null
   readonly allowance: SnapshotAllowance | null
   readonly funding: Readonly<Record<"inference" | "speech" | "maps", WireFundingLane>>
+  readonly includedPlanUsage?: true
   readonly sponsoredInference?: true
   readonly sponsoredMaps?: true
   readonly complimentaryCompute?: { readonly priceMicros: 0; readonly effectiveUntil: null }
@@ -181,18 +182,23 @@ effect function readSnapshot(tx: Tx, caller: { readonly userId: string; readonly
   const account = wireAccountStatuses[snapshot.account]
   if (account === null) throw new SnapshotUnreadable({ organizationId: caller.organizationId, problem: "account row" })
   const lane = snapshot.lane === "AllowanceThenCredits" ? "allowanceThenCredits" : "creditsOnly"
-  const inference = accountServiceLane(snapshot.policy, "MeteredInference", snapshot.complimentaryCompute)
-  const maps = mapsFundingLane({ tag: "PolicyOf", policy: snapshot.policy }, mapsFunding)
+  const enabled = try usageEnabled()
+  const selected = deploymentPolicy({ tag: "PolicyReadable", subscription: read.subscription, grants: read.grants }, enabled, now)
+  if (selected.tag !== "PolicyOf") throw new SnapshotUnreadable({ organizationId: caller.organizationId, problem: "billing policy" })
+  const included = snapshot.account === "Active" && includesUsage(enabled, selected.policy, now)
+  const inference = accountServiceLane(selected.policy, "MeteredInference", included || snapshot.complimentaryCompute)
+  const maps = mapsFundingLane(selected, included ? "MapsIncluded" : mapsFunding)
   return {
     schemaVersion: 3,
     observedAt: snapshot.observedAt,
     account: { status: account },
     balance: { usdMicros: snapshot.balance, revision },
-    plan: planSummary(snapshot.policy),
+    plan: planSummary(selected.policy),
     subscription: subscriptionView(read.subscription, snapshot.control),
     grant: try grantView(tx, caller.organizationId, now),
     allowance: allowanceView(period, snapshot.allowance),
     funding: { inference: lane, speech: lane, maps: lane },
+    ...(included ? { includedPlanUsage: true as const } : {}),
     ...(snapshot.complimentaryCompute ? { complimentaryCompute: { priceMicros: 0 as const, effectiveUntil: null } } : {}),
     ...(inference === "SponsoredInference" ? { sponsoredInference: true } : {}),
     ...(snapshot.account === "Active" && maps === "SponsoredMaps" ? { sponsoredMaps: true } : {})

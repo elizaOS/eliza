@@ -1,5 +1,6 @@
 // spec/cloud/identity/sessions.md, "Story: Stay signed in"; spec/cloud/identity/sessions.md, "Story: Sign out here, or end my other sessions"; spec/cloud/identity/sessions.md, "Story: Confirm it is me before a sensitive change"; spec/cloud/identity/sessions.md, "Story: Keep a tablet signed in to mail and calendar"
 import { type NotAState, type Rejected, apply, canActivateLease, canLogout, canMoveLease, canRecordStepUp, canRefresh, canRevokeOthers, decodeState, elapse, initial, offeredAccessEnd, offeredGeneration, refreshPerIp, refreshRefusal, revokeAll, sessionRefusal, type Assurance, type Event, type Family, type FamilyStep, type LeaseSecret, type Moment, type SessionEffect } from "../../gen/cloud__identity__sessions.effect.vibe"
+import { fileDebt, fileReceipt, type Proven } from "../../gen/_machine.ts"
 import { refused, type Refused, type RefusalReason } from "../http/refusal.vibe"
 import { json, sessionReply, jsonBody, type Route, type RouteContext, type Sweep } from "../http/routes.vibe"
 import { endGrantForLeaseTheft } from "../native-clients/grants.vibe"
@@ -82,12 +83,14 @@ export interface PresentedLease {
   readonly presented: number
 }
 
-effect function applyAt(family: Family, timed: Timed): FamilyStep!Rejected {
+type FamilyStepped = Proven<FamilyStep, "cloud__identity__sessions", Event>
+
+effect function applyAt(family: Family, timed: Timed): FamilyStepped!Rejected {
   const current = timed.now > family.now ? (try apply(family, { type: "elapse", elapsed: timed.now - family.now })).state : family
   return try apply(current, timed.event)
 }
 
-export const familyRows: MachineRows<Family, Timed, FamilyStep, Rejected, NotAState> = { table: "sessions", initial, decodeState, apply: applyAt, next: (stepped) => stepped.state }
+export const familyRows: MachineRows<Family, Timed, FamilyStepped, Rejected, NotAState> = { table: "sessions", initial, decodeState, apply: applyAt, next: (stepped) => stepped.state }
 
 function at(moment: Moment): number | null {
   return moment.tag === "At" ? moment.ms : null
@@ -101,7 +104,7 @@ function credentialRefused(reason: RefusalReason): Refused {
   return refused("AuthenticationRequired", reason === "NoReason" ? "CredentialRevoked" : reason)
 }
 
-export effect function stepFamily(tx: Tx, key: string, event: Event, now: number, more: (family: Family) => Columns = () => ({})): FamilyStep!(StoreFailure | RowCorrupt | RowConflict | Rejected) {
+export effect function stepFamily(tx: Tx, key: string, event: Event, now: number, more: (family: Family) => Columns = () => ({})): FamilyStepped!(StoreFailure | RowCorrupt | RowConflict | Rejected) {
   return (try stepRow(tx, familyRows, key, { event, now }, (family) => ({
     live: family.phase === "Live",
     access_expires_at: family.accessExpiresAt,
@@ -120,10 +123,14 @@ effect function lockAccount(tx: Tx, userId: string): { readonly epoch: number; r
   return { epoch: toInt(row.sessions_revoked_before), email: toText(row.email) ?? null, active: row.status === "active" }
 }
 
-effect function moveEpochs(tx: Tx, userId: string, out: ReadonlyArray<SessionEffect>, now: number): void!StoreFailure {
+effect function moveEpochs(tx: Tx, userId: string, out: ReadonlyArray<SessionEffect>, now: number): ReadonlyArray<SessionEffect>!StoreFailure {
+  const moved: SessionEffect[] = []
   for (const revoked of out) {
-    if (revoked.tag === "RevokePersonSessions") try tx.query("UPDATE accounts SET sessions_revoked_before = GREATEST(sessions_revoked_before, $2), updated_at = $3 WHERE key = $1", [userId, revoked.toEpoch, now])
+    if (revoked.tag !== "RevokePersonSessions") continue
+    try tx.query("UPDATE accounts SET sessions_revoked_before = GREATEST(sessions_revoked_before, $2), updated_at = $3 WHERE key = $1", [userId, revoked.toEpoch, now])
+    moved.push(revoked)
   }
+  return moved
 }
 
 effect function liveFamily(tx: Tx, key: string, now: number, userId?: string): { readonly family: Family; readonly epoch: number; readonly userId: string }!(StoreFailure | RowCorrupt | Refused) {
@@ -167,13 +174,13 @@ export effect function recordStepUp(tx: Tx, sessionKey: string, now: number): St
 export effect function revokeOthers(tx: Tx, sessionKey: string, userId: string, now: number): void!SessionFailure {
   const { family, epoch } = try liveFamily(tx, sessionKey, now, userId)
   if (!canRevokeOthers(family, epoch)) throw credentialRefused(sessionRefusal(family.generation, family, epoch))
-  const { out } = try stepFamily(tx, sessionKey, { type: "revokeOthers", personEpoch: epoch }, now)
-  try moveEpochs(tx, userId, out, now)
+  const revoked = try stepFamily(tx, sessionKey, { type: "revokeOthers", personEpoch: epoch }, now)
+  for (const moved of try moveEpochs(tx, userId, revoked.out, now)) fileReceipt("cloud__identity__sessions", moved.tag, revoked)
 }
 
 export effect function revokeAllSessions(tx: Tx, userId: string, now: number): void!(StoreFailure | Refused) {
   const { epoch } = try lockAccount(tx, userId)
-  try moveEpochs(tx, userId, [revokeAll(epoch)], now)
+  for (const moved of try moveEpochs(tx, userId, [revokeAll(epoch)], now)) fileDebt("cloud__identity__sessions", moved.tag)
 }
 
 effect function lockedRefresh(tx: Tx, digest: string, kind: "browser" | "device_lease", now: number) {
@@ -214,9 +221,10 @@ effect function refreshFamily(tx: Tx, token: string, now: number): Refreshed!Ses
     return { kind: "refused", reason: reason === "NoReason" ? "CredentialRevoked" : reason }
   }
   const { accessToken, refreshToken, access_digest, refresh_digest } = mintPair()
-  const { state, out } = try stepFamily(tx, key, { type: "refresh", presented, personEpoch: epoch }, now, (next): Columns => next.phase === "Reused" ? {} : { access_digest, refresh_digest })
+  const refreshed = try stepFamily(tx, key, { type: "refresh", presented, personEpoch: epoch }, now, (next): Columns => next.phase === "Reused" ? {} : { access_digest, refresh_digest })
+  const { state, out } = refreshed
   if (out.length > 0) {
-    try moveEpochs(tx, userId, out, now)
+    for (const moved of try moveEpochs(tx, userId, out, now)) fileReceipt("cloud__identity__sessions", moved.tag, refreshed)
     return { kind: "refused", reason: "CredentialRevoked" }
   }
   try tx.query("INSERT INTO cloud_spent_refresh (digest, access_digest, session_key, generation) VALUES ($1, $2, $3, $4)", [presentedDigest, accessDigest, key, family.generation])
@@ -347,12 +355,12 @@ export effect function presentedLease(tx: Tx, refresh: string, now: number): (Pr
   return { key, userId, grantKey: found.family.kind.grantKey, family, epoch, presented }
 }
 
-effect function endStolenLease(tx: Tx, lease: PresentedLease, out: ReadonlyArray<SessionEffect>): void!(StoreFailure | RowCorrupt | RowConflict) {
-  for (const effect of out) {
-    if (effect.tag === "EndLeaseAndGrant") {
-      try endGrantForLeaseTheft(tx, effect.grantKey)
-      try annotateLogs(logWarning("device lease reused"), { event: "security", grantKey: effect.grantKey, sessionKey: lease.key })
-    }
+effect function endStolenLease(tx: Tx, lease: PresentedLease, stepped: FamilyStepped): void!(StoreFailure | RowCorrupt | RowConflict) {
+  for (const effect of stepped.out) {
+    if (effect.tag !== "EndLeaseAndGrant") continue
+    try endGrantForLeaseTheft(tx, effect.grantKey)
+    fileReceipt("cloud__identity__sessions", effect.tag, stepped)
+    try annotateLogs(logWarning("device lease reused"), { event: "security", grantKey: effect.grantKey, sessionKey: lease.key })
   }
 }
 
@@ -370,10 +378,11 @@ export effect function rotateLease(tx: Tx, refresh: string, now: number): LeaseA
   if (presented === offeredGeneration(family) && presented !== family.generation) try commitOffered(tx, lease.key, family.generation)
   const access = secretText("eliza_lease_", 32, "base64url")
   const next = secretText("eliza_lease_refresh_", 40, "base64url")
-  const { state, out } = try stepFamily(tx, lease.key, { type: "refresh", presented, personEpoch: epoch }, now, (stepped): Columns =>
+  const refreshed = try stepFamily(tx, lease.key, { type: "refresh", presented, personEpoch: epoch }, now, (stepped): Columns =>
     stepped.phase === "Reused" ? { offered_access_digest: null, offered_refresh_digest: null } : { offered_access_digest: tokenDigest(access), offered_refresh_digest: tokenDigest(next) })
+  const { state, out } = refreshed
   if (out.length > 0) {
-    try endStolenLease(tx, lease, out)
+    try endStolenLease(tx, lease, refreshed)
     return refusedLease("CredentialRevoked")
   }
   return { kind: "done", value: { access, accessExpiresIn: seconds(offeredAccessEnd(state), now), refresh: next, refreshExpiresIn: seconds(state.refreshExpiresAt, now) } }

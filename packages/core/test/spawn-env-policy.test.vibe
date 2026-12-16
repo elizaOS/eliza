@@ -1,0 +1,48 @@
+// spec/core/security.md, "A spawned process never inherits a blocked environment key"
+import { assert, it } from "@effect/vitest"
+import {
+  isBlockedSpawnEnvKey,
+  sanitizeSpawnEnv,
+} from "../src/security/spawn-env-policy.vibe"
+
+it('spawn-env-policy blocks LD_* / OpenSSL loader hooks, malformed or padded env keys, and preserves __proto__ as an own property without prototype mutation (spec/core/security.md, "A spawned process never inherits a blocked environment key")', () => {
+  assert.deepStrictEqual(
+    [
+      isBlockedSpawnEnvKey("LD_PROFILE"),
+      isBlockedSpawnEnvKey("LD_ORIGIN_PATH"),
+      isBlockedSpawnEnvKey("ld_dynamic_weak"),
+      isBlockedSpawnEnvKey("OPENSSL_CONF"),
+      isBlockedSpawnEnvKey("OPENSSL_ENGINES"),
+      isBlockedSpawnEnvKey("OPENSSL_MODULES"),
+      isBlockedSpawnEnvKey(" LD_PRELOAD "),
+      isBlockedSpawnEnvKey("FOO=BAR"),
+      isBlockedSpawnEnvKey("SAFE\0KEY"),
+      isBlockedSpawnEnvKey(""),
+      isBlockedSpawnEnvKey("   "),
+      isBlockedSpawnEnvKey("LANG"),
+      isBlockedSpawnEnvKey("API_PORT"),
+    ],
+    [true, true, true, true, true, true, true, true, true, true, true, false, false],
+  )
+
+  const input: Record<string, string | undefined> = {
+    LANG: "en_US.UTF-8",
+    LD_PROFILE: "/tmp/evil.so",
+    OPENSSL_CONF: "/tmp/bad.cnf",
+    " LD_PRELOAD ": "/tmp/x.so",
+    "BAD=KEY": "1",
+  }
+  Object.defineProperty(input, "__proto__", {
+    value: "ordinary",
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  })
+  const sanitized = sanitizeSpawnEnv(input)
+
+  assert.strictEqual(Object.getPrototypeOf(sanitized), Object.prototype)
+  assert.strictEqual(Object.hasOwn(sanitized, "__proto__"), true)
+  assert.strictEqual(sanitized["__proto__"], "ordinary")
+  assert.strictEqual(sanitized.LANG, "en_US.UTF-8")
+  assert.deepStrictEqual(Object.keys(sanitized).sort(), ["LANG", "__proto__"])
+})

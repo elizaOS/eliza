@@ -5,7 +5,7 @@ import { json, type Route } from "../../src/http/routes.vibe"
 import { listening, respond } from "../../src/http/server.vibe"
 import { deploymentLayer, parseProfile } from "@elizaos/cloud"
 import { chatBody, chatIngressPerMinute, hasImage, quote } from "../../src/services/chat-request.vibe"
-import { countInferenceRate, readInferenceGrant, loadInferenceGrant, type InferenceDecision, type ObservedInferenceGrant } from "../../src/services/inference-admission.vibe"
+import { countInferenceRate, readInferenceGrant, readOnlyInferenceGrant, loadInferenceGrant, type InferenceDecision, type ObservedInferenceGrant } from "../../src/services/inference-admission.vibe"
 import { publicInferenceCapacity, requirePublicInferenceCapacity } from "../../src/services/public-inference-capacity.vibe"
 import { inferenceCache } from "../../src/services/inference-cache.vibe"
 import { serveInferenceCache } from "../support/database.ts"
@@ -230,9 +230,10 @@ describe("WP5 Inference: chat admission", () => {
     })
     const reservedForFirst = () => cloud.store.transaction((tx) => tx.query("SELECT reserved::integer FROM public_inference_capacity WHERE scope='org/owner-0'"))
 
+    error MissingCapacity { message: string }
     const first = publicInferenceCapacity(env, "stage-bound-0", run)
     const active = publicInferenceCapacity(env, "stage-bound-active", run)
-    if (!first || !active) throw new Error("Expected public inference capacity")
+    if (!first || !active) throw new MissingCapacity({ message: "Expected public inference capacity" })
     const warmFirst = first.take(grantFor("owner-0"), op, now, (start) => pending.push(start))
     const warmActive = active.take(grantFor("owner-active"), op, now, (start) => pending.push(start))
     try drain()
@@ -261,13 +262,13 @@ describe("WP5 Inference: chat admission", () => {
     const afterEviction = try reservedForFirst()
     const activeAfterRotation = publicInferenceCapacity(env, "stage-bound-active", run)
     const firstAfterRotation = publicInferenceCapacity(env, "stage-bound-0", run)
-    if (!activeAfterRotation || !firstAfterRotation) throw new Error("Expected public inference capacity after rotation")
+    if (!activeAfterRotation || !firstAfterRotation) throw new MissingCapacity({ message: "Expected public inference capacity after rotation" })
     const activeThird = activeAfterRotation.take(grantFor("owner-active"), op, now, (start) => pending.push(start))
     const evictedFirst = first.take(grantFor("owner-0"), op, now, (start) => pending.push(start))
     try drain()
     const sharedFirst = firstAfterRotation.take(grantFor("owner-0"), op, now, () => {})
     const lruStage = publicInferenceCapacity(env, "stage-slots-lru", run)
-    if (!lruStage) throw new Error("Expected LRU stage")
+    if (!lruStage) throw new MissingCapacity({ message: "Expected LRU stage" })
     lruStage.take(grantFor("hot-user"), op, now, (start) => pending.push(start))
     try drain()
     for (let index = 0; index < 512; index++) {
@@ -288,5 +289,116 @@ describe("WP5 Inference: chat admission", () => {
       )
       assert.ok("id" in hotSurvives)
     })
+  }), 180_000)
+
+  it.live('Read-only admission serves repeat calls within 3s from the isolate cache while still counting rates and bypassing on forceRefresh or replay (spec/cloud/identity/requestAuth.md, "A read-only deployment returns inference before accounting and revalidates verified accounts after idle time")', () => scoped(effect {
+    const cloud = try testCloud()
+    const owner = try signedCaller(cloud, "isolate-swr-owner")
+    const server = try acquireRelease(promise(() => serveInferenceCache()), (held) => promise(() => held.close()))
+    const baseCache = try Effect.fromNullishOr(inferenceCache({ INFERENCE_CACHE_URL: server.url, INFERENCE_CACHE_TOKEN: server.token }, "staging", "isolate-swr-admission"))
+    let commandCalls = 0
+    const cache = {
+      prefix: baseCache.prefix,
+      grantsPrefix: baseCache.grantsPrefix,
+      scopeId: baseCache.scopeId,
+      command: (args: ReadonlyArray<string | number>) => {
+        commandCalls += 1
+        return baseCache.command(args)
+      },
+    }
+    const started = try Clock.currentTimeMillis
+    const deferred: Array<() => Promise<void>> = []
+    const drain = () => promise(async () => {
+      while (deferred.length > 0) await Promise.all(deferred.splice(0).map((start) => start()))
+    })
+    const admit = (now: number, opts?: {
+      readonly forceRefresh?: boolean
+      readonly replay?: { readonly service: "inference"; readonly requestId: string }
+      readonly ingressSubject?: string
+      readonly ingressLimit?: number
+      readonly rateClass?: "CompletionsRequests" | "StandardRequests"
+    }) =>
+      promise(() => readOnlyInferenceGrant({
+        cache,
+        authorization: owner.headers.authorization,
+        now,
+        forceRefresh: opts?.forceRefresh,
+        rate: {
+          rateClass: opts?.rateClass ?? "CompletionsRequests",
+          ingress: { subject: opts?.ingressSubject ?? "127.0.0.1", limit: opts?.ingressLimit ?? 600 },
+          ...(opts?.replay === undefined ? {} : { replay: opts.replay }),
+        },
+        waitUntil: (start) => { deferred.push(start) },
+        refresh: () => runPromise(cloud.inside(loadInferenceGrant(owner.headers.authorization, true))),
+      }))
+    const cold = try admit(started)
+    try drain()
+    const warmFirst = try admit(started + 100)
+    try drain()
+    const beforeFastHit = commandCalls
+    const fastHit = try admit(started + 500)
+    const syncCommandsOnFastHit = commandCalls - beforeFastHit
+    const deferredOnFastHit = deferred.length
+    try drain()
+    const bgCommandsAfterDrain = commandCalls - beforeFastHit
+    const beforeOtherIp = commandCalls
+    const otherIp = try admit(started + 600, { ingressSubject: "10.0.0.2" })
+    const syncCommandsOnOtherIp = commandCalls - beforeOtherIp
+    try drain()
+    const beforeLowLimit = commandCalls
+    const lowLimitFirst = try admit(started + 700, { ingressSubject: "10.0.0.9", ingressLimit: 1 })
+    try drain()
+    const lowLimitSecond = try admit(started + 750, { ingressSubject: "10.0.0.9", ingressLimit: 1 })
+    const syncCommandsOnLowLimit = commandCalls - beforeLowLimit
+    try drain()
+    const beforeExpired = commandCalls
+    const afterTtl = try admit(started + 3_500)
+    const syncCommandsAfterTtl = commandCalls - beforeExpired
+    try drain()
+    const beforeReplay = commandCalls
+    const withReplay = try admit(started + 3_600, { replay: { service: "inference", requestId: "req-replay-1" } })
+    const syncCommandsOnReplay = commandCalls - beforeReplay
+    try drain()
+    const beforeForce = commandCalls
+    const forced = try admit(started + 3_700, { forceRefresh: true })
+    const syncCommandsOnForce = commandCalls - beforeForce
+    try drain()
+    try check(() => assert.deepStrictEqual({
+      coldKind: cold.kind,
+      warmFirstAllowed: warmFirst.kind === "allowed" && warmFirst.grant.caller.userId === owner.userId,
+      fastHitAllowed: fastHit.kind === "allowed" && fastHit.grant.caller.userId === owner.userId,
+      syncCommandsOnFastHit,
+      deferredCountedRates: deferredOnFastHit >= 1,
+      bgCommandsRanAfterDrain: bgCommandsAfterDrain >= 1,
+      otherIpAllowed: otherIp.kind === "allowed",
+      syncCommandsOnOtherIp,
+      lowLimitFirstAllowed: lowLimitFirst.kind === "allowed",
+      lowLimitSecondDenied: lowLimitSecond.kind === "denied" && lowLimitSecond.refusal.code === "RateLimited",
+      lowLimitCheckedRedis: syncCommandsOnLowLimit >= 2,
+      afterTtlAllowed: afterTtl.kind === "allowed",
+      syncCommandsAfterTtl,
+      withReplayAllowed: withReplay.kind === "allowed",
+      syncCommandsOnReplay,
+      forcedAllowed: forced.kind === "allowed",
+      syncCommandsOnForce,
+    }, {
+      coldKind: "denied",
+      warmFirstAllowed: true,
+      fastHitAllowed: true,
+      syncCommandsOnFastHit: 0,
+      deferredCountedRates: true,
+      bgCommandsRanAfterDrain: true,
+      otherIpAllowed: true,
+      syncCommandsOnOtherIp: 1,
+      lowLimitFirstAllowed: true,
+      lowLimitSecondDenied: true,
+      lowLimitCheckedRedis: true,
+      afterTtlAllowed: true,
+      syncCommandsAfterTtl: 1,
+      withReplayAllowed: true,
+      syncCommandsOnReplay: 1,
+      forcedAllowed: true,
+      syncCommandsOnForce: 1,
+    }))
   }), 180_000)
 })

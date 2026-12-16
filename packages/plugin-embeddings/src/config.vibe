@@ -1,4 +1,4 @@
-// spec/embeddings/index.md, "An endpoint attempt uses the configured representation and count"
+// spec/embeddings/index.md, "An endpoint attempt uses the configured representation and count"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
 import {
   logger,
   rawEnv,
@@ -7,10 +7,11 @@ import {
   type IAgentRuntime,
   type PluginAutoEnableContext,
 } from "@elizaos/core"
-import { autoEnableEmbedding, isValidVectorWidth } from "../gen/embeddings.effect.vibe"
+import { autoEnableEmbedding, embeddingApiKey, embeddingFallbackApiKey, isValidVectorWidth, Schemas, type SecretEmbeddingApiKey } from "../gen/embeddings.effect.vibe"
 import { providerFailure, type EmbeddingProviderFailed } from "./errors.vibe"
 
 export type VectorDimension = (typeof VECTOR_DIMS)[keyof typeof VECTOR_DIMS]
+export type EmbeddingApiKey = Redacted.Redacted<SecretEmbeddingApiKey>
 
 export const DEFAULT_EMBEDDING_MODEL = "text-embedding-3-small"
 export const DEFAULT_EMBEDDING_DIMENSIONS = VECTOR_DIMS.XXL
@@ -110,8 +111,8 @@ export function getEmbeddingBaseURL(runtime: IAgentRuntime): string | undefined 
   return nonEmptySetting(runtime, "EMBEDDING_BASE_URL")
 }
 
-export function getEmbeddingApiKey(runtime: IAgentRuntime): string | undefined {
-  return nonEmptySetting(runtime, "EMBEDDING_API_KEY")
+export function getEmbeddingApiKey(runtime: IAgentRuntime): EmbeddingApiKey | undefined {
+  return runtime.getSecret(embeddingApiKey.instance, Schemas.SecretEmbeddingApiKey)
 }
 
 export function getEmbeddingModel(runtime: IAgentRuntime): string {
@@ -122,8 +123,8 @@ export function getEmbeddingFallbackBaseURL(runtime: IAgentRuntime): string | un
   return nonEmptySetting(runtime, "EMBEDDING_FALLBACK_BASE_URL")
 }
 
-export function getEmbeddingFallbackApiKey(runtime: IAgentRuntime): string | undefined {
-  return nonEmptySetting(runtime, "EMBEDDING_FALLBACK_API_KEY")
+export function getEmbeddingFallbackApiKey(runtime: IAgentRuntime): EmbeddingApiKey | undefined {
+  return runtime.getSecret(embeddingFallbackApiKey.instance, Schemas.SecretEmbeddingApiKey)
 }
 
 export function getEmbeddingFallbackModel(runtime: IAgentRuntime): string {
@@ -144,14 +145,6 @@ export effect function resolveEmbeddingDimension(runtime: IAgentRuntime): Vector
   return try checkEmbeddingDimension(dimension)
 }
 
-export function getEndpointAuthHeader(apiKey: string | undefined): Record<string, string> {
-  return apiKey ? { Authorization: `Bearer ${apiKey}` } : {}
-}
-
-export function getAuthHeader(runtime: IAgentRuntime): Record<string, string> {
-  return getEndpointAuthHeader(getEmbeddingApiKey(runtime))
-}
-
 export function shouldEnable(ctx: PluginAutoEnableContext): boolean {
   const hasBaseUrl = typeof ctx.env.EMBEDDING_BASE_URL === "string"
     && ctx.env.EMBEDDING_BASE_URL.trim() !== ""
@@ -170,10 +163,8 @@ export function hasEmbeddingConfig(runtime: IAgentRuntime): boolean {
 export function readInitialPluginConfig(): Record<string, string | null> {
   return {
     EMBEDDING_BASE_URL: rawEnv("EMBEDDING_BASE_URL") ?? null,
-    EMBEDDING_API_KEY: rawEnv("EMBEDDING_API_KEY") ?? null,
     EMBEDDING_MODEL: rawEnv("EMBEDDING_MODEL") ?? null,
     EMBEDDING_FALLBACK_BASE_URL: rawEnv("EMBEDDING_FALLBACK_BASE_URL") ?? null,
-    EMBEDDING_FALLBACK_API_KEY: rawEnv("EMBEDDING_FALLBACK_API_KEY") ?? null,
     EMBEDDING_FALLBACK_MODEL: rawEnv("EMBEDDING_FALLBACK_MODEL") ?? null,
     EMBEDDING_DIMENSIONS: rawEnv("EMBEDDING_DIMENSIONS") ?? null,
   }

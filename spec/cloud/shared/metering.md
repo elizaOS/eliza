@@ -7,7 +7,7 @@ dispatch for chat, batch speech and each realtime speech direction before
 provider work, including sponsored work. The deployment's supplier permit
 is linked to the same receipt. Alpha releases pinned to the read-only Worker
 and the Grace Worker use [read-only admission](../identity/requestAuth.md#a-read-only-deployment-returns-inference-before-accounting-and-revalidates-verified-accounts-after-idle-time)
-for chat and speech. Their calls can share a funding observation and finish
+for chat, speech and map tiles. Their calls can share a funding observation and finish
 before the Worker records an outcome. Sponsored inference, speech and maps
 record the provider's cost against the deployment. This spec owns the `Hold` machine
 and the one lost-reply and replay policy; the services keep only validation,
@@ -159,7 +159,10 @@ funds. A known charge beyond the reservation can use idle credits.
 An unknown charge uses the original quote. An undispatched release
 uses none of the hold. An expired or fenced lease refuses new reservations.
 
-Maps keeps its request and answer in the database. Sponsored Maps holds
+A map tile takes a dispatch receipt in the cache, as an inference call
+does: from the organization's lease when it is account-funded, and against
+the deployment when Maps is sponsored. Every other Maps request keeps its
+request and answer in the database. Sponsored Maps holds
 only deployment funding and leaves cache leases alone. Account-funded
 Maps first tries its normal reservation in the database. If it needs idle
 money from the active cache lease, the cache records a return against that

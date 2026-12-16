@@ -1,0 +1,52 @@
+// spec/console/index.md, "The console excludes its listed file-writing agent tools from a launch"
+module node {
+  import { readFileSync } from "node:fs"
+
+  export function launchPlugins(launch: string): string[] {
+    const document: { policy?: { plugins?: { load?: unknown; product?: unknown } } } = JSON.parse(readFileSync(launch, "utf8"))
+    const plugins = document.policy?.plugins
+    const load = Array.isArray(plugins?.load) ? plugins.load.filter((name): name is string => typeof name === "string") : []
+    return typeof plugins?.product === "string" ? [...load, plugins.product] : load
+  }
+}
+
+export { launchPlugins } from node
+
+export interface PluginModule {
+  readonly name: string
+  readonly id: string
+}
+
+export type ToAgent =
+  | { readonly kind: "start"; readonly plugins: readonly PluginModule[] }
+  | { readonly kind: "swap"; readonly invalidate: readonly string[]; readonly plugins: readonly PluginModule[] }
+  | { readonly kind: "invoked"; readonly id: string; readonly answer: unknown }
+
+export type FromAgent =
+  | { readonly kind: "invoke"; readonly id: string; readonly payload: unknown }
+  | { readonly kind: "console"; readonly event: unknown }
+  | { readonly kind: "restart"; readonly cause: "AdapterChanged" | "AgentCrashed" }
+
+export function fromAgent(message: unknown): FromAgent | undefined {
+  if (typeof message !== "object" || message === null || !("kind" in message)) return undefined
+  if (message.kind === "restart" && "cause" in message && (message.cause === "AdapterChanged" || message.cause === "AgentCrashed")) return { kind: "restart", cause: message.cause }
+  if (message.kind === "console" && "event" in message) return { kind: "console", event: message.event }
+  if (message.kind === "invoke" && "id" in message && typeof message.id === "string" && "payload" in message) return { kind: "invoke", id: message.id, payload: message.payload }
+  return undefined
+}
+
+function isPluginModule(value: unknown): value is PluginModule {
+  return typeof value === "object" && value !== null && "name" in value && typeof value.name === "string" && "id" in value && typeof value.id === "string"
+}
+
+export function toAgent(message: unknown): ToAgent | undefined {
+  if (typeof message !== "object" || message === null || !("kind" in message)) return undefined
+  if (message.kind === "invoked" && "id" in message && typeof message.id === "string" && "answer" in message) return { kind: "invoked", id: message.id, answer: message.answer }
+  if (!("plugins" in message)) return undefined
+  const plugins = message.plugins
+  if (!Array.isArray(plugins) || !plugins.every(isPluginModule)) return undefined
+  if (message.kind === "start") return { kind: "start", plugins }
+  if (message.kind !== "swap" || !("invalidate" in message)) return undefined
+  const invalidate = message.invalidate
+  return Array.isArray(invalidate) && invalidate.every((file) => typeof file === "string") ? { kind: "swap", invalidate, plugins } : undefined
+}

@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/plugin-github",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "GitHub accounts, pull requests, issues and notifications.",
   "license": "MIT",

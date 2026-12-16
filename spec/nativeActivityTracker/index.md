@@ -49,3 +49,12 @@ pure def stepCollectorGenerationNeverDecreases(before: CollectorState, after: Co
 pure def sometimesCollectorRuns(s: CollectorState): bool = s.running
 pure val generationValues = Set(0, 1, 2, 3)
 ```
+
+### Collector generation is non-negative and positive while running
+
+The collector generation starts at zero, never becomes negative, and is strictly positive whenever a collector process is running.
+
+```quint
+pure def alwaysCollectorGenerationValid(s: CollectorState): bool =
+  s.generation >= 0 and (s.running implies s.generation > 0)
+```

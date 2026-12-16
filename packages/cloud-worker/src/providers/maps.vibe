@@ -1,9 +1,9 @@
-// spec/cloud/services/maps.md, "A deployment answers capabilities always, and any other operation only when its provider serves it"; spec/cloud/services/maps.md, "A request reaches the provider only under the standing that admitted it, for at most 10 seconds and 2 MiB"; spec/cloud/services/maps.md, "A dispatched request is charged what the provider billed, or its quote when the reply was lost, and one never dispatched is charged nothing"; spec/cloud/services/maps.md, "A place lookup asks for nearby places first only when preferred, and for the address only when there are none"; spec/cloud/services/maps.md, "A tile is never stored, and none is sent without a freshly admitted hold"; spec/cloud/services/maps.md, "Every tile a process serves shares one provider tile session, started beside the hold and renewed only near its expiry or when it is refused"; spec/cloud/services/maps.md, "A route whose endpoints coincide is a zero-length route, never a malformed answer"
+// spec/cloud/services/maps.md, "A deployment answers capabilities always, and any other operation only when its provider serves it"; spec/cloud/services/maps.md, "A request reaches the provider only under the standing that admitted it, for at most 10 seconds and 2 MiB"; spec/cloud/services/maps.md, "A dispatched request is charged what the provider billed, or its quote when the reply was lost, and one never dispatched is charged nothing"; spec/cloud/services/maps.md, "A place lookup asks for nearby places first only when preferred, and for the address only when there are none"; spec/cloud/services/maps.md, "A tile is never stored, and none is sent except as the provider's answer to a freshly admitted request"; spec/cloud/services/maps.md, "Every tile a process serves shares one provider tile session, started beside the hold and renewed only near its expiry or when it is refused"; spec/cloud/services/maps.md, "A device may keep a tile privately for as long as the provider's answer allows, and never longer than a day"; spec/cloud/services/maps.md, "A route whose endpoints coincide is a zero-length route, never a malformed answer"
 import { FetchHttpClient, HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
-import { billingOf, detailsPrice, geocodeBillingOf, geocodeFoundNothing, geocodePrice, nearbyPrice, offerOf, placeIdRefused, placeLookup, quoteOf, routeLine, searchPrice, supportsMode, tilePrice, tileSessionFresh, unclearAnswerIsInvalid, upstreamBodyCap, upstreamTimeout, type MapsProvider as ProviderKind, type SearchRank, type TravelMode as SpecMode } from "../../gen/cloud__services__maps.effect.vibe"
+import { billingOf, detailsPrice, geocodeBillingOf, geocodeFoundNothing, geocodePrice, nearbyPrice, offerOf, placeIdRefused, placeLookup, quoteOf, routeLine, searchPrice, supportsMode, tileCaching, tilePrice, tileSessionFresh, unclearAnswerIsInvalid, upstreamBodyCap, upstreamTimeout, type MapsProvider as ProviderKind, type SearchRank, type TileCaching, type TravelMode as SpecMode } from "../../gen/cloud__services__maps.effect.vibe"
 import type { Micros } from "../../gen/cloud__shared__types.ts"
 import {
-  type MapsSettings as MapsSettingsSchema, Deployment, MapsPlace, MapsRoute, tileUrlTemplate, type Coordinate, type MapsCapabilities, type MapsPlaceResponse, type MapsPlacesResponse, type MapsRouteStep, type MapsRoutesResponse, type MapsTransitDetails, type MapsViewportResponse, type Maneuver, type PlaceDetailsRequest, type ReverseRequest, type RoutesRequest, type TextSearchRequest, type TileAddress, type TravelMode, type ViewportRequest,
+  cacheDirectivesOf, deltaSecondsOf, type MapsSettings as MapsSettingsSchema, Deployment, MapsPlace, MapsRoute, tileUrlTemplate, type Coordinate, type MapsCapabilities, type MapsPlaceResponse, type MapsPlacesResponse, type MapsRouteStep, type MapsRoutesResponse, type MapsTransitDetails, type MapsViewportResponse, type Maneuver, type PlaceDetailsRequest, type ReverseRequest, type RoutesRequest, type TextSearchRequest, type TileAddress, type TravelMode, type ViewportRequest,
 } from "@elizaos/cloud"
 import { osmAttribution, osmMapsProvider, routeId } from "./maps-osm.vibe"
 
@@ -15,7 +15,7 @@ export type MapsReply<A> =
   | { readonly kind: "answered"; readonly value: A; readonly observedMicros: Micros }
   | { readonly kind: "refused"; readonly code: ProviderRefusal; readonly observedMicros: Micros }
   | { readonly kind: "unknown"; readonly cause: string; readonly code: LostReplyRefusal }
-export interface MapsTile { readonly bytes: Uint8Array; readonly contentType: "image/png" | "image/jpeg" | "image/webp"; readonly attribution: string }
+export interface MapsTile { readonly bytes: Uint8Array; readonly contentType: "image/png" | "image/jpeg" | "image/webp"; readonly attribution: string; readonly caching: TileCaching; readonly etag?: string }
 export type MapsContext = HttpClient.HttpClient | Deployment
 
 type ProviderSearch = { readonly query: string; readonly limit: number } & (
@@ -31,7 +31,7 @@ export interface MapsProvider {
   routes(request: RoutesRequest): MapsReply<MapsRoutesResponse>!!MapsContext
   tile?(address: TileAddress): MapsReply<MapsTile>!!MapsContext
   viewport?(request: ViewportRequest): MapsReply<MapsViewportResponse>!!MapsContext
-  prepareTiles?(): Effect.Effect<Effect.Effect<void>, never, MapsContext>
+  prepareTiles?(): (void!!)!!MapsContext
 }
 
 export const providerKindOf: Readonly<Record<MapsSettings["provider"], ProviderKind>> = { google: "GoogleMaps", osm: "OsmMaps", none: "NoMaps" }
@@ -87,7 +87,7 @@ error Rejected { status: number }
 error Lost { cause: string; code: LostReplyRefusal }
 type Stop = Refused | Rejected | Lost
 type Meter = { observed: Micros }
-type Got = { readonly status: number; readonly bytes: Uint8Array; readonly contentType: string | undefined }
+type Got = { readonly status: number; readonly bytes: Uint8Array; readonly headers: HttpClientResponse.HttpClientResponse["headers"] }
 type TileSession = { readonly token: string; readonly expiresAt: number; readonly format: MapsTile["contentType"] }
 
 effect function capped(response: HttpClientResponse.HttpClientResponse): Uint8Array!(Refused | Lost) {
@@ -114,7 +114,7 @@ effect function send(meter: Meter, request: HttpClientRequest.HttpClientRequest,
       if (billing === "CallNotBilled") throw new Rejected({ status: response.status })
       throw new Lost({ cause: `status ${response.status}`, code: unclearAnswerIsInvalid(response.status) ? "ProviderInvalidResponse" : "ProviderUnavailable" })
     }
-    return { status: response.status, bytes: try capped(response), contentType: response.headers["content-type"] }
+    return { status: response.status, bytes: try capped(response), headers: response.headers }
   }
   return try timeoutOrElse(exchange, { duration: upstreamTimeout, orElse: () => fail(new Lost({ cause: "timeout", code: "ProviderUnavailable" })) })
 }
@@ -502,9 +502,12 @@ function googleMapsProvider(settings: GoogleSettings): MapsProvider {
     tile: (address) => metered(effect (meter) => {
       const { session, got } = try withSession(meter, `/v1/2dtiles/${address.z}/${address.x}/${address.y}`, {}, tilePrice)
       if (got.status === 404) throw new Refused({ code: "UnsupportedRegion" })
-      const declared = got.contentType?.split(";")[0].trim().toLowerCase()
+      const declared = got.headers["content-type"]?.split(";")[0].trim().toLowerCase()
       const contentType = declared === "image/png" || declared === "image/jpeg" || declared === "image/webp" ? declared : session.format
-      return { bytes: got.bytes, contentType, attribution: tileAttribution } satisfies MapsTile
+      const given = cacheDirectivesOf(got.headers["cache-control"])
+      const caching = tileCaching(given.maxAge, deltaSecondsOf(got.headers.age), given.staleWhileRevalidate, given.mustRevalidate)
+      const etag = got.headers.etag
+      return { bytes: got.bytes, contentType, attribution: tileAttribution, caching, ...(etag === undefined ? {} : { etag }) } satisfies MapsTile
     }),
     viewport: (request) => metered(effect (meter) => {
       const params = { zoom: String(request.zoom), north: String(request.north), south: String(request.south), east: String(request.east), west: String(request.west) }

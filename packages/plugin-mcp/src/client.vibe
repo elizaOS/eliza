@@ -1,0 +1,107 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "An invocation can be sent once only after its original schema accepts the arguments"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
+import { Ajv } from "ajv"
+import { connectionAllowed, initial, machineOver, type McpInvocation, type McpServer, type Rejected } from "../gen/mcp.effect.vibe"
+import { McpConnectionPolicy, McpRefused, McpUnavailable } from "./policy.vibe"
+
+export interface McpInvocationSession<A, E, R> {
+  readonly state: () => McpInvocation!!
+  readonly submitArguments: (candidate: Readonly<Record<string, unknown>>) => McpInvocation!(McpRefused | Rejected)
+  readonly authorizeAndInvoke: () => A!(McpRefused | Rejected | E)!R
+}
+
+export effect function createMcpInvocationSession<A, E, R>(
+  serverId: string,
+  inputSchema: Readonly<Record<string, unknown>>,
+  invokeRemote: (args: Readonly<Record<string, unknown>>) => A!E!R,
+): McpInvocationSession<A, E, R>!McpRefused {
+  const validate = try Effect.try({
+    try: () => new Ajv({ strict: true, strictRequired: false, allErrors: false }).compile(inputSchema),
+    catch: () => new McpRefused({ serverId, reason: "unsupported tool input schema" }),
+  })
+  const kept = try Ref.make(initial)
+  const invocation = try machineOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
+  const acceptedArgs = try Ref.make<Readonly<Record<string, unknown>> | undefined>(undefined)
+  return {
+    state: () => invocation.get(),
+    effect submitArguments(candidate: Readonly<Record<string, unknown>>) {
+      const valid = try Effect.try({
+        try: () => validate(candidate),
+        catch: () => new McpRefused({ serverId, reason: "argument validation failed" }),
+      })
+      const next = try invocation.send({ type: "observeArguments", valid })
+      if (valid) try Ref.set(acceptedArgs, { ...candidate })
+      return next
+    },
+    effect authorizeAndInvoke() {
+      try invocation.send({ type: "authorizeInvocation" })
+      const args = try Ref.get(acceptedArgs)
+      if (args === undefined) throw new McpRefused({ serverId, reason: "validated arguments unavailable" })
+      return try invokeRemote(args)
+    },
+  }
+}
+
+effect function withClient<A, E, R>(server: McpServer, run: (client: Client) => A!E!R) {
+  const policy = try McpConnectionPolicy
+  const connection = try policy.admit(server)
+  if (connection === undefined || !connectionAllowed(server, true) ||
+    ((server.transport === "HttpTransport") !== (connection.kind === "http"))) {
+    throw new McpRefused({ serverId: server.serverId, reason: "connection not authorized" })
+  }
+  const session = try Effect.try({
+    try: () => ({
+      client: new Client({ name: "eliza", version: "4.0.0" }),
+      transport: connection.kind === "http"
+        ? new StreamableHTTPClientTransport(connection.url, { fetch: connection.fetch })
+        : new StdioClientTransport({ command: connection.command, args: [...connection.args], env: { ...connection.env }, stderr: "pipe" }),
+    }),
+    catch: () => new McpUnavailable({ serverId: server.serverId, operation: "create transport" }),
+  })
+  return try ensuring(effect {
+    try tryPromise({
+      try: () => session.client.connect(session.transport),
+      catch: () => new McpUnavailable({ serverId: server.serverId, operation: "connect" }),
+    })
+    return try run(session.client)
+  }, effect {
+    tryPromise({ try: () => session.client.close(), catch: () => undefined }) catch () => undefined
+  })
+}
+
+export effect function listMcpTools(server: McpServer) {
+  return try withClient(server, effect (client) =>
+    try tryPromise({ try: () => client.listTools(), catch: () => new McpUnavailable({ serverId: server.serverId, operation: "list tools" }) }))
+}
+
+export effect function callMcpTool(server: McpServer, toolName: string, argumentsToTry: readonly Readonly<Record<string, unknown>>[]) {
+  return try withClient(server, effect (client) => {
+    const listed = try tryPromise({
+      try: () => client.listTools(),
+      catch: () => new McpUnavailable({ serverId: server.serverId, operation: "list tools" }),
+    })
+    const matches = listed.tools.filter((tool) => tool.name === toolName)
+    const tool = matches[0]
+    if (matches.length !== 1 || tool === undefined) throw new McpRefused({ serverId: server.serverId, reason: "unknown or ambiguous tool" })
+    const session = try createMcpInvocationSession(server.serverId, tool.inputSchema, effect (args) =>
+      try tryPromise({
+        try: () => client.callTool({ name: toolName, arguments: { ...args } }),
+        catch: () => new McpUnavailable({ serverId: server.serverId, operation: "invoke tool" }),
+      }))
+    for (const candidate of argumentsToTry) {
+      const result = session.submitArguments(candidate) catch effect (error) => {
+        if (error instanceof McpRefused) throw error
+        throw new McpRefused({ serverId: server.serverId, reason: "argument observation rejected" })
+      }
+      if (result.phase === "InvocationRefused") break
+      if (result.phase !== "ReadyToInvoke") continue
+      return session.authorizeAndInvoke() catch effect (error) => {
+        if (error instanceof McpRefused || error instanceof McpUnavailable) throw error
+        throw new McpRefused({ serverId: server.serverId, reason: "invocation authorization rejected" })
+      }
+    }
+    throw new McpRefused({ serverId: server.serverId, reason: "invalid tool arguments" })
+  })
+}

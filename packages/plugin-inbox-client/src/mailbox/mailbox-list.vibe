@@ -222,16 +222,20 @@ export interface SavedMailbox {
 }
 
 const Text = Schema.String
-const Account = Schema.Struct({
-  configured: Schema.Boolean, connected: Schema.Boolean, reason: Text, connectionId: Schema.NullOr(Text),
-  grantedCapabilities: Schema.Array(Text), label: Text,
-})
+schema Account {
+  readonly configured: boolean
+  readonly connected: boolean
+  readonly reason: string
+  readonly connectionId: string | null
+  readonly grantedCapabilities: readonly string[]
+  readonly label: string
+}
 const Message = Schema.Struct({
   id: Text.check(Schema.isMinLength(1)), threadId: Text, subject: Text, from: Text, fromEmail: Schema.NullOr(Text), to: Schema.Array(Text),
   cc: Schema.Array(Text), hasAttachments: Schema.optionalKey(Schema.Boolean), snippet: Text, receivedAt: Text, unread: Schema.Boolean, starred: Schema.Boolean, historyId: Schema.NullOr(Text),
 })
-const Link = Schema.Struct({ href: Text, text: Text })
-const Attachment = Schema.Struct({ partId: Text, name: Text, mimeType: Text, size: Schema.Number, supported: Schema.Boolean })
+schema Link { readonly href: string; readonly text: string }
+schema Attachment { readonly partId: string; readonly name: string; readonly mimeType: string; readonly size: number; readonly supported: boolean }
 const Body = Schema.Struct({
   message: Message, bodyText: Text, bodyHtml: Schema.optionalKey(Text), bodyHtmlOmitted: Schema.optionalKey(Schema.Literal(true)),
   links: Schema.Array(Link), omittedLinks: Schema.optionalKey(Schema.Number), historyId: Schema.NullOr(Text),
@@ -241,11 +245,16 @@ const ListRow = Schema.Struct({
   key: Text, account: Text, at: Schema.Number, firstPageRevision: Schema.NullOr(Text), messages: Schema.Array(Message),
   query: Text, cursor: Schema.NullOr(Text), cursors: Schema.Array(Text), shifted: Schema.Boolean,
 })
-const BodyRow = Schema.Struct({ key: Text, account: Text, at: Schema.Number, body: Body })
-const Saved = Schema.Struct({
-  version: Schema.Literal(1), owner: Text, accounts: Schema.Array(Account), selected: Text, spamTrashSearch: Schema.Boolean,
-  lists: Schema.Array(Schema.Unknown), bodies: Schema.Array(Schema.Unknown),
-})
+schema BodyRow { readonly key: string; readonly account: string; readonly at: number; readonly body: Body }
+schema Saved {
+  readonly version: 1
+  readonly owner: string
+  readonly accounts: readonly Account[]
+  readonly selected: string
+  readonly spamTrashSearch: boolean
+  readonly lists: readonly Schema.Unknown[]
+  readonly bodies: readonly Schema.Unknown[]
+}
 const decodeSaved = Schema.decodeUnknownOption(Schema.fromJsonString(Saved))
 const decodeList = Schema.decodeUnknownOption(ListRow)
 const decodeBody = Schema.decodeUnknownOption(BodyRow)

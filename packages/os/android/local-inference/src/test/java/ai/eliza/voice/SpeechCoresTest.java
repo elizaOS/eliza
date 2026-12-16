@@ -22,6 +22,7 @@ public final class SpeechCoresTest {
   }
 
   @Test public void speechRunsOnTheBigCoresBetweenTwoAndEightThreads() {
+    assertEquals(4, SpeechCores.threads(new long[] {1950000, 1950000, 1950000, 1950000, 2600000, 2600000, 2600000, 3100000}, 8));
     assertEquals(5, SpeechCores.threads(new long[] {LITTLE, LITTLE, LITTLE, LITTLE, MID, MID, MID, MID, PRIME}, 9));
     assertEquals(4, SpeechCores.threads(new long[] {LITTLE, LITTLE, LITTLE, LITTLE, MID, MID, PRIME, PRIME}, 8));
     assertEquals(2, SpeechCores.threads(new long[] {1800000, 1800000, 1800000, 1800000, 1800000, 1800000, 3000000, 3000000}, 8));

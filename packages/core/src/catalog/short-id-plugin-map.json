@@ -15,8 +15,14 @@
 	"elizacloud": "@elizaos/plugin-elizacloud",
 	"evm": "@elizaos/plugin-wallet",
 	"form": "@elizaos/plugin-form",
+	"photo-graph": "@elizaos/capacitor-photo-graph",
+	"photoGraph": "@elizaos/capacitor-photo-graph",
+	"pty": "@elizaos/plugin-pty",
+	"safari-extension": "@elizaos/capacitor-safari-extension",
+	"safariExtension": "@elizaos/capacitor-safari-extension",
 	"selfcontrol": "@elizaos/plugin-personal-assistant",
 	"solana": "@elizaos/plugin-wallet",
+	"terminal": "@elizaos/plugin-pty",
 	"vision": "@elizaos/plugin-vision",
 	"wallet": "@elizaos/plugin-wallet"
 }

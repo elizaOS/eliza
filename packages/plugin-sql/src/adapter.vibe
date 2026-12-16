@@ -1,0 +1,1909 @@
+// spec/sql/index.md, "Story: Attach a SQL adapter only after its schema is ready"; spec/sql/index.md, "A scoped read or mutation must name the active tenant and agent"; spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open"
+module node {
+  import { randomUUID } from "node:crypto"
+  import type { PGlite, Transaction } from "@electric-sql/pglite"
+  import { Pool, type Client, type PoolClient } from "pg"
+  import {
+    DatabaseAdapter,
+    ElizaError,
+    encodeCacheCasValue,
+    filterMemoryReadByAccessContext,
+    rerankMemories,
+    type Agent,
+    type Component,
+    type EntitiesForRoomsResult,
+    type Entity,
+    type IDatabaseAdapter,
+    type Log,
+    type Memory,
+    type MemoryEmbeddingUpdate,
+    type MessageContentPublicationParams,
+    type MessageContentPublicationResult,
+    type MessageSearchHit,
+    type PairingAllowlistEntry,
+    type PairingAllowlistQuery,
+    type PairingAllowlistsResult,
+    type PairingRequest,
+    type PairingRequestQuery,
+    type PairingRequestsResult,
+    type Participant,
+    type ParticipantsForRoomsResult,
+    type ParticipantUserState,
+    type PatchOp,
+    type Relationship,
+    type Room,
+    type Task,
+    type UUID,
+    type World,
+  } from "@elizaos/core"
+  import { sqlScopeAllows, type SqlActor, type SqlRecordScope } from "../gen/sql.ts"
+
+  export interface SqlQueryResult<T = Record<string, unknown>> {
+    readonly rows: readonly T[]
+    readonly affectedRows?: number
+  }
+
+  export interface SqlQueryClient {
+    readonly kind: "pglite" | "postgres"
+    query<T = Record<string, unknown>>(sql: string, params?: readonly unknown[]): Promise<SqlQueryResult<T>>
+    exec(sql: string): Promise<void>
+    transaction<T>(fn: (tx: SqlQueryClient) => Promise<T>): Promise<T>
+    close(): Promise<void>
+  }
+
+  export const SQL_TENANT_TABLES = [
+    "eliza_agents",
+    "eliza_entities",
+    "eliza_worlds",
+    "eliza_rooms",
+    "eliza_participants",
+    "eliza_components",
+    "eliza_memories",
+    "eliza_relationships",
+    "eliza_tasks",
+    "eliza_logs",
+    "eliza_caches",
+    "eliza_pairing_requests",
+    "eliza_pairing_allowlist",
+  ] as const
+
+  export const SQL_CORE_SCHEMA_SQL = `
+    CREATE TABLE IF NOT EXISTS eliza_agents (
+      tenant_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      created_at BIGINT NOT NULL,
+      data JSONB NOT NULL,
+      PRIMARY KEY (tenant_id, agent_id, id)
+    );
+    CREATE TABLE IF NOT EXISTS eliza_entities (
+      tenant_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      created_at BIGINT NOT NULL,
+      data JSONB NOT NULL,
+      PRIMARY KEY (tenant_id, agent_id, id)
+    );
+    CREATE TABLE IF NOT EXISTS eliza_worlds (
+      tenant_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      created_at BIGINT NOT NULL,
+      data JSONB NOT NULL,
+      PRIMARY KEY (tenant_id, agent_id, id)
+    );
+    CREATE TABLE IF NOT EXISTS eliza_rooms (
+      tenant_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      world_id TEXT,
+      created_at BIGINT NOT NULL,
+      data JSONB NOT NULL,
+      PRIMARY KEY (tenant_id, agent_id, id)
+    );
+    CREATE TABLE IF NOT EXISTS eliza_participants (
+      tenant_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      room_id TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      user_state TEXT,
+      metadata JSONB,
+      created_at BIGINT NOT NULL,
+      PRIMARY KEY (tenant_id, agent_id, room_id, entity_id)
+    );
+    CREATE TABLE IF NOT EXISTS eliza_components (
+      tenant_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      room_id TEXT NOT NULL,
+      world_id TEXT NOT NULL,
+      source_entity_id TEXT NOT NULL,
+      type TEXT NOT NULL,
+      created_at BIGINT NOT NULL,
+      data JSONB NOT NULL,
+      PRIMARY KEY (tenant_id, agent_id, id)
+    );
+    CREATE TABLE IF NOT EXISTS eliza_memories (
+      tenant_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      room_id TEXT NOT NULL,
+      world_id TEXT,
+      table_name TEXT NOT NULL,
+      is_unique BOOLEAN NOT NULL DEFAULT false,
+      created_at BIGINT NOT NULL,
+      embedding JSONB,
+      data JSONB NOT NULL,
+      PRIMARY KEY (tenant_id, agent_id, id)
+    );
+    CREATE TABLE IF NOT EXISTS eliza_relationships (
+      tenant_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      source_entity_id TEXT NOT NULL,
+      target_entity_id TEXT NOT NULL,
+      created_at BIGINT NOT NULL,
+      data JSONB NOT NULL,
+      PRIMARY KEY (tenant_id, agent_id, id)
+    );
+    CREATE TABLE IF NOT EXISTS eliza_tasks (
+      tenant_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      room_id TEXT,
+      world_id TEXT,
+      entity_id TEXT,
+      created_at BIGINT NOT NULL,
+      data JSONB NOT NULL,
+      PRIMARY KEY (tenant_id, agent_id, id)
+    );
+    CREATE TABLE IF NOT EXISTS eliza_logs (
+      tenant_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      room_id TEXT NOT NULL,
+      type TEXT NOT NULL,
+      created_at BIGINT NOT NULL,
+      data JSONB NOT NULL,
+      PRIMARY KEY (tenant_id, agent_id, id)
+    );
+    CREATE TABLE IF NOT EXISTS eliza_caches (
+      tenant_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      key TEXT NOT NULL,
+      value JSONB NOT NULL,
+      updated_at BIGINT NOT NULL,
+      PRIMARY KEY (tenant_id, agent_id, key)
+    );
+    CREATE TABLE IF NOT EXISTS eliza_sql_meta (
+      tenant_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      key TEXT NOT NULL,
+      value TEXT NOT NULL,
+      PRIMARY KEY (tenant_id, agent_id, key)
+    );
+  ` + ["eliza_pairing_requests", "eliza_pairing_allowlist"].map(
+    (table) => `
+    CREATE TABLE IF NOT EXISTS ${table} (
+      tenant_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      channel TEXT NOT NULL,
+      sender_id TEXT NOT NULL,
+      created_at BIGINT NOT NULL,
+      data JSONB NOT NULL,
+      PRIMARY KEY (tenant_id, agent_id, id)
+    );`,
+  ).join("\n") + SQL_TENANT_TABLES.map(
+    (table) => `
+    ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY;
+    DROP POLICY IF EXISTS ${table}_tenant_isolation ON ${table};
+    CREATE POLICY ${table}_tenant_isolation ON ${table}
+      USING (
+        tenant_id = COALESCE(NULLIF(current_setting('app.tenant_id', true), ''), tenant_id)
+        AND agent_id = COALESCE(NULLIF(current_setting('app.agent_id', true), ''), agent_id)
+      );
+  `,
+  ).join("\n")
+
+  function wrapPgliteTx(tx: Transaction): SqlQueryClient {
+    return {
+      kind: "pglite",
+      async query<T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []): Promise<SqlQueryResult<T>> {
+        const res = await tx.query<T>(sql, [...params])
+        return { rows: res.rows, affectedRows: res.affectedRows }
+      },
+      async exec(sql: string): Promise<void> {
+        await tx.exec(sql)
+      },
+      async transaction<T>(fn: (nested: SqlQueryClient) => Promise<T>): Promise<T> {
+        return fn(wrapPgliteTx(tx))
+      },
+      async close(): Promise<void> {},
+    }
+  }
+
+  export function createPgliteClient(db: PGlite): SqlQueryClient {
+    return {
+      kind: "pglite",
+      async query<T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []): Promise<SqlQueryResult<T>> {
+        const res = await db.query<T>(sql, [...params])
+        return { rows: res.rows, affectedRows: res.affectedRows }
+      },
+      async exec(sql: string): Promise<void> {
+        await db.exec(sql)
+      },
+      async transaction<T>(fn: (tx: SqlQueryClient) => Promise<T>): Promise<T> {
+        return db.transaction((tx) => fn(wrapPgliteTx(tx)))
+      },
+      async close(): Promise<void> {
+        if (!db.closed) await db.close()
+      },
+    }
+  }
+
+  function wrapPgConnection(conn: PoolClient | Client): SqlQueryClient {
+    return {
+      kind: "postgres",
+      async query<T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []): Promise<SqlQueryResult<T>> {
+        const res = await conn.query(sql, [...params])
+        return { rows: res.rows as readonly T[], affectedRows: res.rowCount ?? undefined }
+      },
+      async exec(sql: string): Promise<void> {
+        await conn.query(sql)
+      },
+      async transaction<T>(fn: (tx: SqlQueryClient) => Promise<T>): Promise<T> {
+        const savepoint = `sp_${randomUUID().replace(/-/g, "")}`
+        await conn.query(`SAVEPOINT ${savepoint}`)
+        try {
+          const result = await fn(wrapPgConnection(conn))
+          await conn.query(`RELEASE SAVEPOINT ${savepoint}`)
+          return result
+        } catch (error) {
+          await conn.query(`ROLLBACK TO SAVEPOINT ${savepoint}`)
+          throw error
+        }
+      },
+      async close(): Promise<void> {},
+    }
+  }
+
+  export function createPostgresClient(connection: string | Pool | Client): SqlQueryClient {
+    if (typeof connection === "string") {
+      const pool = new Pool({ connectionString: connection })
+      return createPostgresClient(pool)
+    }
+    if (connection instanceof Pool) {
+      const pool = connection
+      return {
+        kind: "postgres",
+        async query<T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []): Promise<SqlQueryResult<T>> {
+          const res = await pool.query(sql, [...params])
+          return { rows: res.rows as readonly T[], affectedRows: res.rowCount ?? undefined }
+        },
+        async exec(sql: string): Promise<void> {
+          await pool.query(sql)
+        },
+        async transaction<T>(fn: (tx: SqlQueryClient) => Promise<T>): Promise<T> {
+          const client = await pool.connect()
+          try {
+            await client.query("BEGIN")
+            const result = await fn(wrapPgConnection(client))
+            await client.query("COMMIT")
+            return result
+          } catch (error) {
+            await client.query("ROLLBACK")
+            throw error
+          } finally {
+            client.release()
+          }
+        },
+        async close(): Promise<void> {
+          await pool.end()
+        },
+      }
+    }
+    const client = connection
+    return {
+      kind: "postgres",
+      async query<T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []): Promise<SqlQueryResult<T>> {
+        const res = await client.query(sql, [...params])
+        return { rows: res.rows as readonly T[], affectedRows: res.rowCount ?? undefined }
+      },
+      async exec(sql: string): Promise<void> {
+        await client.query(sql)
+      },
+      async transaction<T>(fn: (tx: SqlQueryClient) => Promise<T>): Promise<T> {
+        await client.query("BEGIN")
+        try {
+          const result = await fn(wrapPgConnection(client))
+          await client.query("COMMIT")
+          return result
+        } catch (error) {
+          await client.query("ROLLBACK")
+          throw error
+        }
+      },
+      async close(): Promise<void> {
+        await client.end()
+      },
+    }
+  }
+
+  function cosineSimilarity(left: readonly number[], right: readonly number[]): number {
+    if (left.length === 0 || left.length !== right.length) return -1
+    let dot = 0
+    let normLeft = 0
+    let normRight = 0
+    for (let i = 0; i < left.length; i += 1) {
+      const a = left[i]
+      const b = right[i]
+      dot += a * b
+      normLeft += a * a
+      normRight += b * b
+    }
+    const denom = Math.sqrt(normLeft) * Math.sqrt(normRight)
+    return denom === 0 ? -1 : dot / denom
+  }
+
+  function levenshtein(left: string, right: string): number {
+    const m = left.length
+    const n = right.length
+    if (m === 0) return n
+    if (n === 0) return m
+    let prev = Array.from({ length: n + 1 }, (_, i) => i)
+    let curr = new Array<number>(n + 1)
+    for (let i = 1; i <= m; i += 1) {
+      curr[0] = i
+      for (let j = 1; j <= n; j += 1) {
+        const cost = left.charCodeAt(i - 1) === right.charCodeAt(j - 1) ? 0 : 1
+        curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost)
+      }
+      const swap = prev
+      prev = curr
+      curr = swap
+    }
+    return prev[n]
+  }
+
+  function applyPatchOps(base: Record<string, unknown>, ops: readonly PatchOp[]): Record<string, unknown> {
+    const next: Record<string, unknown> = structuredClone(base)
+    for (const op of ops) {
+      const segments = op.path.split(".").filter((s) => s.length > 0)
+      if (segments.length === 0) continue
+      let target = next
+      for (let i = 0; i < segments.length - 1; i += 1) {
+        const key = segments[i]
+        const child = target[key]
+        if (child === null || typeof child !== "object" || Array.isArray(child)) target[key] = {}
+        target = target[key] as Record<string, unknown>
+      }
+      const leaf = segments[segments.length - 1]
+      if (op.op === "set") target[leaf] = op.value
+      else if (op.op === "remove") delete target[leaf]
+      else if (op.op === "increment") {
+        const current = typeof target[leaf] === "number" ? target[leaf] : 0
+        target[leaf] = current + (typeof op.value === "number" ? op.value : 1)
+      } else if (op.op === "push") {
+        const existing = Array.isArray(target[leaf]) ? [...target[leaf]] : []
+        existing.push(op.value)
+        target[leaf] = existing
+      }
+    }
+    return next
+  }
+
+  function matchesFilter(record: Record<string, unknown> | undefined, filter: Record<string, unknown> | undefined): boolean {
+    if (!filter) return true
+    if (!record) return false
+    for (const [key, expected] of Object.entries(filter)) {
+      if (JSON.stringify(record[key]) !== JSON.stringify(expected)) return false
+    }
+    return true
+  }
+
+  interface ScopedDataRow<T> {
+    readonly tenant_id: string
+    readonly agent_id: string
+    readonly data: T
+  }
+
+  export class SqlDatabaseAdapter extends DatabaseAdapter<SqlQueryClient> {
+    readonly messageContentSegmentCapability = 1 as const
+    readonly documentListQueryCapability = 4 as const
+
+    private closed = false
+    private txDepth = 0
+    private embeddingDimension: number | undefined
+
+    constructor(
+      client: SqlQueryClient,
+      private readonly actor: SqlActor,
+      private readonly ownsClient = true,
+    ) {
+      super()
+      if (actor.tenantId === "" || actor.agentId === "") {
+        throw new ElizaError("SQL adapter requires non-empty tenantId and agentId", { code: "SQL_INVALID_SCOPE" })
+      }
+      this.db = client
+    }
+
+    private requireOpen(): SqlQueryClient {
+      if (this.closed) throw new ElizaError("SQL database adapter is closed", { code: "SQL_CLOSED" })
+      return this.db
+    }
+
+    private assertScope(row: SqlRecordScope): void {
+      if (!sqlScopeAllows(this.actor, row)) {
+        throw new ElizaError("SQL row violates active tenant/agent RLS scope", { code: "SQL_RLS_VIOLATION" })
+      }
+    }
+
+    private own(candidate: UUID | undefined): UUID {
+      const target = (candidate ?? this.actor.agentId) as UUID
+      this.assertScope({ rowTenant: this.actor.tenantId, rowAgent: target })
+      return target
+    }
+
+    private filterVisible<T>(rows: readonly ScopedDataRow<T>[]): T[] {
+      return rows
+        .filter((row) => sqlScopeAllows(this.actor, { rowTenant: row.tenant_id, rowAgent: row.agent_id }))
+        .map((row) => row.data)
+    }
+
+    async initialize(): Promise<void> {
+      const client = this.requireOpen()
+      const res = await client.query<{ value: string }>(
+        "SELECT value FROM eliza_sql_meta WHERE tenant_id = $1 AND agent_id = $2 AND key = 'embedding_dimension'",
+        [this.actor.tenantId, this.actor.agentId],
+      )
+      if (res.rows[0]) {
+        const parsed = Number(res.rows[0].value)
+        if (Number.isSafeInteger(parsed) && parsed > 0) this.embeddingDimension = parsed
+      }
+    }
+
+    async runPluginMigrations(plugins: Array<{ name: string; schema?: Record<string, unknown> }>): Promise<void> {
+      this.requireOpen()
+      for (const plugin of plugins) {
+        if (plugin.schema && Object.keys(plugin.schema).length > 0) {
+          throw new ElizaError(`SQL adapter does not run dynamic plugin schemas for ${plugin.name}`, {
+            code: "SQL_UNSUPPORTED_PLUGIN_SCHEMA",
+          })
+        }
+      }
+    }
+
+    async isReady(): Promise<boolean> {
+      return !this.closed
+    }
+
+    async close(): Promise<void> {
+      if (this.closed) return
+      if (this.txDepth > 0) {
+        throw new ElizaError("Cannot close SQL database while a transaction is active", { code: "SQL_TX_ACTIVE" })
+      }
+      this.closed = true
+      if (this.ownsClient) await this.db.close()
+    }
+
+    async getConnection(): Promise<SqlQueryClient> {
+      return this.requireOpen()
+    }
+
+    async transaction<T>(callback: (tx: IDatabaseAdapter<SqlQueryClient>) => Promise<T>): Promise<T> {
+      const client = this.requireOpen()
+      this.txDepth += 1
+      try {
+        return await client.transaction(async (txClient) => {
+          await txClient.query("SELECT set_config('app.tenant_id', $1, true), set_config('app.agent_id', $2, true)", [
+            this.actor.tenantId,
+            this.actor.agentId,
+          ])
+          const txAdapter = new SqlDatabaseAdapter(txClient, this.actor, false)
+          txAdapter.embeddingDimension = this.embeddingDimension
+          txAdapter.txDepth = 1
+          try {
+            return await callback(txAdapter)
+          } finally {
+            txAdapter.txDepth = 0
+          }
+        })
+      } finally {
+        this.txDepth -= 1
+      }
+    }
+
+    async getAgents(): Promise<Partial<Agent>[]> {
+      const res = await this.requireOpen().query<ScopedDataRow<Agent>>(
+        "SELECT tenant_id, agent_id, data FROM eliza_agents WHERE tenant_id = $1 AND agent_id = $2 ORDER BY created_at, id",
+        [this.actor.tenantId, this.actor.agentId],
+      )
+      return this.filterVisible(res.rows)
+    }
+
+    async getAgentsByIds(agentIds: UUID[]): Promise<Agent[]> {
+      if (agentIds.length === 0) return []
+      const res = await this.requireOpen().query<ScopedDataRow<Agent>>(
+        "SELECT tenant_id, agent_id, data FROM eliza_agents WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
+        [this.actor.tenantId, this.actor.agentId, agentIds],
+      )
+      return this.filterVisible(res.rows)
+    }
+
+    async createAgents(agents: Partial<Agent>[]): Promise<UUID[]> {
+      const client = this.requireOpen()
+      const ids: UUID[] = []
+      for (const agent of agents) {
+        const id = this.own(agent.id)
+        const createdAt = Number(agent.createdAt ?? Date.now())
+        const stored = { ...agent, id, createdAt, updatedAt: Number(agent.updatedAt ?? createdAt) }
+        const res = await client.query<{ id: UUID }>(
+          "INSERT INTO eliza_agents (tenant_id, agent_id, id, created_at, data) VALUES ($1, $2, $3, $4, $5::jsonb) ON CONFLICT DO NOTHING RETURNING id",
+          [this.actor.tenantId, id, id, createdAt, JSON.stringify(stored)],
+        )
+        if (res.rows[0]) ids.push(res.rows[0].id)
+      }
+      return ids
+    }
+
+    async updateAgents(updates: Array<{ agentId: UUID; agent: Partial<Agent> }>): Promise<boolean> {
+      const client = this.requireOpen()
+      let updated = false
+      for (const entry of updates) {
+        const id = this.own(entry.agentId)
+        const [existing] = await this.getAgentsByIds([id])
+        if (!existing) continue
+        const merged = { ...existing, ...entry.agent, id, updatedAt: Date.now() }
+        await client.query(
+          "UPDATE eliza_agents SET data = $1::jsonb WHERE tenant_id = $2 AND agent_id = $3 AND id = $4",
+          [JSON.stringify(merged), this.actor.tenantId, id, id],
+        )
+        updated = true
+      }
+      return updated
+    }
+
+    async upsertAgents(agents: Partial<Agent>[]): Promise<void> {
+      const client = this.requireOpen()
+      for (const agent of agents) {
+        const id = this.own(agent.id)
+        const createdAt = Number(agent.createdAt ?? Date.now())
+        const stored = { ...agent, id, createdAt, updatedAt: Number(agent.updatedAt ?? Date.now()) }
+        await client.query(
+          `INSERT INTO eliza_agents (tenant_id, agent_id, id, created_at, data)
+           VALUES ($1, $2, $3, $4, $5::jsonb)
+           ON CONFLICT (tenant_id, agent_id, id) DO UPDATE SET data = EXCLUDED.data`,
+          [this.actor.tenantId, id, id, createdAt, JSON.stringify(stored)],
+        )
+      }
+    }
+
+    async deleteAgents(agentIds: UUID[]): Promise<boolean> {
+      if (agentIds.length === 0) return false
+      const res = await this.requireOpen().query<{ id: UUID }>(
+        "DELETE FROM eliza_agents WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[]) RETURNING id",
+        [this.actor.tenantId, this.actor.agentId, agentIds],
+      )
+      return res.rows.length > 0
+    }
+
+    async countAgents(): Promise<number> {
+      const res = await this.requireOpen().query<{ count: string }>(
+        "SELECT COUNT(*)::text AS count FROM eliza_agents WHERE tenant_id = $1 AND agent_id = $2",
+        [this.actor.tenantId, this.actor.agentId],
+      )
+      return Number(res.rows[0]?.count ?? 0)
+    }
+
+    async cleanupAgents(): Promise<void> {
+      this.requireOpen()
+    }
+
+    async createEntities(entities: Entity[]): Promise<UUID[]> {
+      const client = this.requireOpen()
+      const ids: UUID[] = []
+      for (const entity of entities) {
+        const agentId = this.own(entity.agentId)
+        const id = entity.id ?? (randomUUID() as UUID)
+        const res = await client.query<{ id: UUID }>(
+          "INSERT INTO eliza_entities (tenant_id, agent_id, id, created_at, data) VALUES ($1, $2, $3, $4, $5::jsonb) ON CONFLICT DO NOTHING RETURNING id",
+          [this.actor.tenantId, agentId, id, Date.now(), JSON.stringify({ ...entity, id, agentId })],
+        )
+        if (res.rows[0]) ids.push(res.rows[0].id)
+      }
+      return ids
+    }
+
+    async upsertEntities(entities: Entity[]): Promise<void> {
+      const client = this.requireOpen()
+      for (const entity of entities) {
+        const agentId = this.own(entity.agentId)
+        const id = entity.id ?? (randomUUID() as UUID)
+        await client.query(
+          `INSERT INTO eliza_entities (tenant_id, agent_id, id, created_at, data)
+           VALUES ($1, $2, $3, $4, $5::jsonb)
+           ON CONFLICT (tenant_id, agent_id, id) DO UPDATE SET data = EXCLUDED.data`,
+          [this.actor.tenantId, agentId, id, Date.now(), JSON.stringify({ ...entity, id, agentId })],
+        )
+      }
+    }
+
+    async getEntitiesByIds(entityIds: UUID[]): Promise<Entity[]> {
+      if (entityIds.length === 0) return []
+      const res = await this.requireOpen().query<ScopedDataRow<Entity>>(
+        "SELECT tenant_id, agent_id, data FROM eliza_entities WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
+        [this.actor.tenantId, this.actor.agentId, entityIds],
+      )
+      return this.filterVisible(res.rows)
+    }
+
+    async updateEntities(entities: Entity[]): Promise<void> {
+      const client = this.requireOpen()
+      for (const entity of entities) {
+        if (!entity.id) continue
+        const agentId = this.own(entity.agentId)
+        await client.query(
+          "UPDATE eliza_entities SET data = $1::jsonb WHERE tenant_id = $2 AND agent_id = $3 AND id = $4",
+          [JSON.stringify({ ...entity, agentId }), this.actor.tenantId, agentId, entity.id],
+        )
+      }
+    }
+
+    async deleteEntities(entityIds: UUID[]): Promise<void> {
+      if (entityIds.length === 0) return
+      await this.requireOpen().query(
+        "DELETE FROM eliza_entities WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
+        [this.actor.tenantId, this.actor.agentId, entityIds],
+      )
+    }
+
+    private async listScopedEntities(): Promise<Entity[]> {
+      const res = await this.requireOpen().query<ScopedDataRow<Entity>>(
+        "SELECT tenant_id, agent_id, data FROM eliza_entities WHERE tenant_id = $1 AND agent_id = $2 ORDER BY created_at, id",
+        [this.actor.tenantId, this.actor.agentId],
+      )
+      return this.filterVisible(res.rows)
+    }
+
+    private groupComponentsByEntity(comps: readonly Component[]): Map<UUID, Component[]> {
+      const byEntity = new Map<UUID, Component[]>()
+      for (const comp of comps) {
+        const list = byEntity.get(comp.entityId) ?? []
+        list.push(comp)
+        byEntity.set(comp.entityId, list)
+      }
+      return byEntity
+    }
+
+    async searchEntitiesByName(params: { query: string; agentId: UUID; limit?: number }): Promise<Entity[]> {
+      this.own(params.agentId)
+      const q = params.query.trim().toLowerCase()
+      const matched = (await this.listScopedEntities()).filter((e) => e.names.some((n) => n.toLowerCase().includes(q)))
+      return params.limit === undefined ? matched : matched.slice(0, params.limit)
+    }
+
+    async getEntitiesByNames(params: { names: string[]; agentId: UUID }): Promise<Entity[]> {
+      this.own(params.agentId)
+      const wanted = new Set(params.names.map((n) => n.toLowerCase()))
+      return (await this.listScopedEntities()).filter((e) => e.names.some((n) => wanted.has(n.toLowerCase())))
+    }
+
+    async queryEntities(params: Parameters<IDatabaseAdapter["queryEntities"]>[0]): Promise<Entity[]> {
+      this.own(params.agentId)
+      let entities = await this.listScopedEntities()
+      if (params.entityIds && params.entityIds.length > 0) {
+        const allow = new Set(params.entityIds)
+        entities = entities.filter((e) => e.id !== undefined && allow.has(e.id))
+      }
+      if (params.componentType || params.componentDataFilter || params.worldId || params.includeAllComponents) {
+        const comps = await this.getComponentsForEntities(
+          entities.flatMap((e) => (e.id ? [e.id] : [])),
+          params.worldId,
+        )
+        const byEntity = this.groupComponentsByEntity(comps)
+        entities = entities
+          .filter((entity) => {
+            if (!params.componentType && !params.componentDataFilter) return true
+            const list = entity.id ? (byEntity.get(entity.id) ?? []) : []
+            return list.some(
+              (c) =>
+                (!params.componentType || c.type === params.componentType)
+                && matchesFilter(c.data as Record<string, unknown> | undefined, params.componentDataFilter),
+            )
+          })
+          .map((entity) => (params.includeAllComponents && entity.id ? { ...entity, components: byEntity.get(entity.id) ?? [] } : entity))
+      }
+      const offset = params.offset ?? 0
+      return entities.slice(offset, params.limit === undefined ? undefined : offset + params.limit)
+    }
+
+    async getEntitiesForRooms(roomIds: UUID[], includeComponents = false): Promise<EntitiesForRoomsResult> {
+      const participants = await this.getParticipantsForRooms(roomIds)
+      const allIds = [...new Set(participants.flatMap((p) => p.entityIds))]
+      const entities = await this.getEntitiesByIds(allIds)
+      const byEntity = this.groupComponentsByEntity(includeComponents ? await this.getComponentsForEntities(allIds) : [])
+      const byId = new Map<UUID, Entity>(
+        entities.flatMap((e) => (e.id ? [[e.id, includeComponents ? { ...e, components: byEntity.get(e.id) ?? [] } : e]] : [])),
+      )
+      return participants.map(({ roomId, entityIds }) => ({
+        roomId,
+        entities: entityIds.flatMap((id) => {
+          const found = byId.get(id)
+          return found ? [found] : []
+        }),
+      }))
+    }
+
+    async createComponents(components: Component[]): Promise<UUID[]> {
+      const client = this.requireOpen()
+      const ids: UUID[] = []
+      for (const comp of components) {
+        const agentId = this.own(comp.agentId)
+        const id = comp.id ?? (randomUUID() as UUID)
+        const res = await client.query<{ id: UUID }>(
+          `INSERT INTO eliza_components (tenant_id, agent_id, id, entity_id, room_id, world_id, source_entity_id, type, created_at, data)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb) ON CONFLICT DO NOTHING RETURNING id`,
+          [this.actor.tenantId, agentId, id, comp.entityId, comp.roomId, comp.worldId, comp.sourceEntityId, comp.type, comp.createdAt, JSON.stringify({ ...comp, id, agentId })],
+        )
+        if (res.rows[0]) ids.push(res.rows[0].id)
+      }
+      return ids
+    }
+
+    async getComponentsByIds(componentIds: UUID[]): Promise<Component[]> {
+      if (componentIds.length === 0) return []
+      const res = await this.requireOpen().query<ScopedDataRow<Component>>(
+        "SELECT tenant_id, agent_id, data FROM eliza_components WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
+        [this.actor.tenantId, this.actor.agentId, componentIds],
+      )
+      return this.filterVisible(res.rows)
+    }
+
+    async getComponentsForEntities(entityIds: UUID[], worldId?: UUID, sourceEntityId?: UUID): Promise<Component[]> {
+      if (entityIds.length === 0) return []
+      const res = await this.requireOpen().query<ScopedDataRow<Component>>(
+        `SELECT tenant_id, agent_id, data FROM eliza_components
+         WHERE tenant_id = $1 AND agent_id = $2 AND entity_id = ANY($3::text[])
+           AND ($4::text IS NULL OR world_id = $4)
+           AND ($5::text IS NULL OR source_entity_id = $5)
+         ORDER BY created_at, id`,
+        [this.actor.tenantId, this.actor.agentId, entityIds, worldId ?? null, sourceEntityId ?? null],
+      )
+      return this.filterVisible(res.rows)
+    }
+
+    async getComponentsByNaturalKeys(
+      keys: Array<{ entityId: UUID; type: string; worldId?: UUID; sourceEntityId?: UUID }>,
+    ): Promise<(Component | null)[]> {
+      const client = this.requireOpen()
+      const results: (Component | null)[] = []
+      for (const key of keys) {
+        const res = await client.query<ScopedDataRow<Component>>(
+          `SELECT tenant_id, agent_id, data FROM eliza_components
+           WHERE tenant_id = $1 AND agent_id = $2 AND entity_id = $3 AND type = $4
+             AND ($5::text IS NULL OR world_id = $5)
+             AND ($6::text IS NULL OR source_entity_id = $6)
+           LIMIT 1`,
+          [this.actor.tenantId, this.actor.agentId, key.entityId, key.type, key.worldId ?? null, key.sourceEntityId ?? null],
+        )
+        results.push(this.filterVisible(res.rows)[0] ?? null)
+      }
+      return results
+    }
+
+    async updateComponents(components: Component[]): Promise<void> {
+      const client = this.requireOpen()
+      for (const comp of components) {
+        const agentId = this.own(comp.agentId)
+        await client.query(
+          "UPDATE eliza_components SET data = $1::jsonb WHERE tenant_id = $2 AND agent_id = $3 AND id = $4",
+          [JSON.stringify({ ...comp, agentId }), this.actor.tenantId, agentId, comp.id],
+        )
+      }
+    }
+
+    async upsertComponents(components: Component[]): Promise<void> {
+      const client = this.requireOpen()
+      for (const comp of components) {
+        const agentId = this.own(comp.agentId)
+        const id = comp.id ?? (randomUUID() as UUID)
+        await client.query(
+          `INSERT INTO eliza_components (tenant_id, agent_id, id, entity_id, room_id, world_id, source_entity_id, type, created_at, data)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
+           ON CONFLICT (tenant_id, agent_id, id) DO UPDATE SET data = EXCLUDED.data, type = EXCLUDED.type`,
+          [this.actor.tenantId, agentId, id, comp.entityId, comp.roomId, comp.worldId, comp.sourceEntityId, comp.type, comp.createdAt, JSON.stringify({ ...comp, id, agentId })],
+        )
+      }
+    }
+
+    async patchComponents(updates: Array<{ componentId: UUID; ops: PatchOp[] }>): Promise<void> {
+      await this.transaction(async (tx) => {
+        for (const item of updates) {
+          const [existing] = await tx.getComponentsByIds([item.componentId])
+          if (!existing) continue
+          const patched = applyPatchOps((existing.data ?? {}) as Record<string, unknown>, item.ops) as Component["data"]
+          await tx.updateComponents([{ ...existing, data: patched }])
+        }
+      })
+    }
+
+    async deleteComponents(componentIds: UUID[]): Promise<void> {
+      if (componentIds.length === 0) return
+      await this.requireOpen().query(
+        "DELETE FROM eliza_components WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
+        [this.actor.tenantId, this.actor.agentId, componentIds],
+      )
+    }
+
+    async getAllWorlds(): Promise<World[]> {
+      const res = await this.requireOpen().query<ScopedDataRow<World>>(
+        "SELECT tenant_id, agent_id, data FROM eliza_worlds WHERE tenant_id = $1 AND agent_id = $2 ORDER BY created_at, id",
+        [this.actor.tenantId, this.actor.agentId],
+      )
+      return this.filterVisible(res.rows)
+    }
+
+    async getWorldsByIds(worldIds: UUID[]): Promise<World[]> {
+      if (worldIds.length === 0) return []
+      const res = await this.requireOpen().query<ScopedDataRow<World>>(
+        "SELECT tenant_id, agent_id, data FROM eliza_worlds WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
+        [this.actor.tenantId, this.actor.agentId, worldIds],
+      )
+      return this.filterVisible(res.rows)
+    }
+
+    async createWorlds(worlds: World[]): Promise<UUID[]> {
+      const client = this.requireOpen()
+      const ids: UUID[] = []
+      for (const world of worlds) {
+        const agentId = this.own(world.agentId)
+        const res = await client.query<{ id: UUID }>(
+          "INSERT INTO eliza_worlds (tenant_id, agent_id, id, created_at, data) VALUES ($1, $2, $3, $4, $5::jsonb) ON CONFLICT DO NOTHING RETURNING id",
+          [this.actor.tenantId, agentId, world.id, Date.now(), JSON.stringify({ ...world, agentId })],
+        )
+        if (res.rows[0]) ids.push(res.rows[0].id)
+      }
+      return ids
+    }
+
+    async upsertWorlds(worlds: World[]): Promise<void> {
+      const client = this.requireOpen()
+      for (const world of worlds) {
+        const agentId = this.own(world.agentId)
+        await client.query(
+          `INSERT INTO eliza_worlds (tenant_id, agent_id, id, created_at, data)
+           VALUES ($1, $2, $3, $4, $5::jsonb)
+           ON CONFLICT (tenant_id, agent_id, id) DO UPDATE SET data = EXCLUDED.data`,
+          [this.actor.tenantId, agentId, world.id, Date.now(), JSON.stringify({ ...world, agentId })],
+        )
+      }
+    }
+
+    async updateWorlds(worlds: World[]): Promise<void> {
+      const client = this.requireOpen()
+      for (const world of worlds) {
+        const agentId = this.own(world.agentId)
+        await client.query(
+          "UPDATE eliza_worlds SET data = $1::jsonb WHERE tenant_id = $2 AND agent_id = $3 AND id = $4",
+          [JSON.stringify({ ...world, agentId }), this.actor.tenantId, agentId, world.id],
+        )
+      }
+    }
+
+    async deleteWorlds(worldIds: UUID[]): Promise<void> {
+      if (worldIds.length === 0) return
+      await this.requireOpen().query(
+        "DELETE FROM eliza_worlds WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
+        [this.actor.tenantId, this.actor.agentId, worldIds],
+      )
+    }
+
+    async getRoomsByIds(roomIds: UUID[]): Promise<Room[]> {
+      if (roomIds.length === 0) return []
+      const res = await this.requireOpen().query<ScopedDataRow<Room>>(
+        "SELECT tenant_id, agent_id, data FROM eliza_rooms WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
+        [this.actor.tenantId, this.actor.agentId, roomIds],
+      )
+      return this.filterVisible(res.rows)
+    }
+
+    async getRoomsByWorlds(worldIds: UUID[], limit?: number, offset = 0): Promise<Room[]> {
+      if (worldIds.length === 0) return []
+      const res = await this.requireOpen().query<ScopedDataRow<Room>>(
+        "SELECT tenant_id, agent_id, data FROM eliza_rooms WHERE tenant_id = $1 AND agent_id = $2 AND world_id = ANY($3::text[]) ORDER BY created_at, id",
+        [this.actor.tenantId, this.actor.agentId, worldIds],
+      )
+      return this.filterVisible(res.rows).slice(offset, limit === undefined ? undefined : offset + limit)
+    }
+
+    async createRooms(rooms: Room[]): Promise<UUID[]> {
+      const client = this.requireOpen()
+      const ids: UUID[] = []
+      for (const room of rooms) {
+        const agentId = this.own(room.agentId)
+        const res = await client.query<{ id: UUID }>(
+          "INSERT INTO eliza_rooms (tenant_id, agent_id, id, world_id, created_at, data) VALUES ($1, $2, $3, $4, $5, $6::jsonb) ON CONFLICT DO NOTHING RETURNING id",
+          [this.actor.tenantId, agentId, room.id, room.worldId ?? null, Date.now(), JSON.stringify({ ...room, agentId })],
+        )
+        if (res.rows[0]) ids.push(res.rows[0].id)
+      }
+      return ids
+    }
+
+    async upsertRooms(rooms: Room[]): Promise<void> {
+      const client = this.requireOpen()
+      for (const room of rooms) {
+        const agentId = this.own(room.agentId)
+        await client.query(
+          `INSERT INTO eliza_rooms (tenant_id, agent_id, id, world_id, created_at, data)
+           VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+           ON CONFLICT (tenant_id, agent_id, id) DO UPDATE SET world_id = EXCLUDED.world_id, data = EXCLUDED.data`,
+          [this.actor.tenantId, agentId, room.id, room.worldId ?? null, Date.now(), JSON.stringify({ ...room, agentId })],
+        )
+      }
+    }
+
+    async updateRooms(rooms: Room[]): Promise<void> {
+      const client = this.requireOpen()
+      for (const room of rooms) {
+        const agentId = this.own(room.agentId)
+        await client.query(
+          "UPDATE eliza_rooms SET world_id = $1, data = $2::jsonb WHERE tenant_id = $3 AND agent_id = $4 AND id = $5",
+          [room.worldId ?? null, JSON.stringify({ ...room, agentId }), this.actor.tenantId, agentId, room.id],
+        )
+      }
+    }
+
+    async deleteRooms(roomIds: UUID[]): Promise<void> {
+      if (roomIds.length === 0) return
+      await this.requireOpen().query(
+        "DELETE FROM eliza_rooms WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
+        [this.actor.tenantId, this.actor.agentId, roomIds],
+      )
+    }
+
+    async deleteRoomsByWorldIds(worldIds: UUID[]): Promise<void> {
+      if (worldIds.length === 0) return
+      await this.requireOpen().query(
+        "DELETE FROM eliza_rooms WHERE tenant_id = $1 AND agent_id = $2 AND world_id = ANY($3::text[])",
+        [this.actor.tenantId, this.actor.agentId, worldIds],
+      )
+    }
+
+    async createRoomParticipants(entityIds: UUID[], roomId: UUID): Promise<UUID[]> {
+      const client = this.requireOpen()
+      const ids: UUID[] = []
+      for (const entityId of entityIds) {
+        const id = randomUUID() as UUID
+        await client.query(
+          `INSERT INTO eliza_participants (tenant_id, agent_id, id, room_id, entity_id, user_state, metadata, created_at)
+           VALUES ($1, $2, $3, $4, $5, NULL, NULL, $6) ON CONFLICT DO NOTHING`,
+          [this.actor.tenantId, this.actor.agentId, id, roomId, entityId, Date.now()],
+        )
+        const existing = await client.query<{ id: UUID }>(
+          "SELECT id FROM eliza_participants WHERE tenant_id = $1 AND agent_id = $2 AND room_id = $3 AND entity_id = $4",
+          [this.actor.tenantId, this.actor.agentId, roomId, entityId],
+        )
+        if (existing.rows[0]) ids.push(existing.rows[0].id)
+      }
+      return ids
+    }
+
+    async deleteParticipants(participants: Array<{ entityId: UUID; roomId: UUID }>): Promise<boolean> {
+      const client = this.requireOpen()
+      let deleted = false
+      for (const p of participants) {
+        const res = await client.query<{ id: UUID }>(
+          "DELETE FROM eliza_participants WHERE tenant_id = $1 AND agent_id = $2 AND room_id = $3 AND entity_id = $4 RETURNING id",
+          [this.actor.tenantId, this.actor.agentId, p.roomId, p.entityId],
+        )
+        if (res.rows.length > 0) deleted = true
+      }
+      return deleted
+    }
+
+    async updateParticipants(
+      participants: Array<{ entityId: UUID; roomId: UUID; updates: Parameters<IDatabaseAdapter["updateParticipants"]>[0][number]["updates"] }>,
+    ): Promise<void> {
+      const client = this.requireOpen()
+      for (const p of participants) {
+        await client.query(
+          `UPDATE eliza_participants
+           SET user_state = COALESCE($1, user_state), metadata = COALESCE($2::jsonb, metadata)
+           WHERE tenant_id = $3 AND agent_id = $4 AND room_id = $5 AND entity_id = $6`,
+          [
+            p.updates.roomState !== undefined ? p.updates.roomState : null,
+            p.updates.metadata !== undefined ? JSON.stringify(p.updates.metadata) : null,
+            this.actor.tenantId,
+            this.actor.agentId,
+            p.roomId,
+            p.entityId,
+          ],
+        )
+      }
+    }
+
+    async getRoomsForParticipants(entityIds: UUID[]): Promise<UUID[]> {
+      if (entityIds.length === 0) return []
+      const res = await this.requireOpen().query<{ room_id: UUID }>(
+        "SELECT DISTINCT room_id FROM eliza_participants WHERE tenant_id = $1 AND agent_id = $2 AND entity_id = ANY($3::text[])",
+        [this.actor.tenantId, this.actor.agentId, entityIds],
+      )
+      return res.rows.map((r) => r.room_id)
+    }
+
+    async getParticipantsForEntities(entityIds: UUID[]): Promise<Participant[]> {
+      if (entityIds.length === 0) return []
+      const res = await this.requireOpen().query<{ id: UUID; entity_id: UUID }>(
+        "SELECT id, entity_id FROM eliza_participants WHERE tenant_id = $1 AND agent_id = $2 AND entity_id = ANY($3::text[])",
+        [this.actor.tenantId, this.actor.agentId, entityIds],
+      )
+      const entities = await this.getEntitiesByIds(entityIds)
+      const byId = new Map<UUID, Entity>(entities.flatMap((e) => (e.id ? [[e.id, e]] : [])))
+      return res.rows.flatMap((row) => {
+        const entity = byId.get(row.entity_id)
+        return entity ? [{ id: row.id, entity }] : []
+      })
+    }
+
+    async getParticipantsForRooms(roomIds: UUID[]): Promise<ParticipantsForRoomsResult> {
+      if (roomIds.length === 0) return []
+      const res = await this.requireOpen().query<{ room_id: UUID; entity_id: UUID }>(
+        "SELECT room_id, entity_id FROM eliza_participants WHERE tenant_id = $1 AND agent_id = $2 AND room_id = ANY($3::text[]) ORDER BY created_at, id",
+        [this.actor.tenantId, this.actor.agentId, roomIds],
+      )
+      const map = new Map<UUID, UUID[]>()
+      for (const row of res.rows) {
+        const list = map.get(row.room_id) ?? []
+        list.push(row.entity_id)
+        map.set(row.room_id, list)
+      }
+      return roomIds.map((roomId) => ({ roomId, entityIds: map.get(roomId) ?? [] }))
+    }
+
+    async areRoomParticipants(pairs: Array<{ roomId: UUID; entityId: UUID }>): Promise<boolean[]> {
+      const client = this.requireOpen()
+      const results: boolean[] = []
+      for (const p of pairs) {
+        const res = await client.query<{ id: UUID }>(
+          "SELECT id FROM eliza_participants WHERE tenant_id = $1 AND agent_id = $2 AND room_id = $3 AND entity_id = $4",
+          [this.actor.tenantId, this.actor.agentId, p.roomId, p.entityId],
+        )
+        results.push(res.rows.length > 0)
+      }
+      return results
+    }
+
+    async getParticipantUserStates(pairs: Array<{ roomId: UUID; entityId: UUID }>): Promise<ParticipantUserState[]> {
+      const client = this.requireOpen()
+      const results: ParticipantUserState[] = []
+      for (const p of pairs) {
+        const res = await client.query<{ user_state: string | null }>(
+          "SELECT user_state FROM eliza_participants WHERE tenant_id = $1 AND agent_id = $2 AND room_id = $3 AND entity_id = $4",
+          [this.actor.tenantId, this.actor.agentId, p.roomId, p.entityId],
+        )
+        const state = res.rows[0]?.user_state
+        results.push(state === "FOLLOWED" || state === "MUTED" ? state : null)
+      }
+      return results
+    }
+
+    async updateParticipantUserStates(
+      updates: Array<{ roomId: UUID; entityId: UUID; state: ParticipantUserState }>,
+    ): Promise<void> {
+      const client = this.requireOpen()
+      for (const u of updates) {
+        await client.query(
+          "UPDATE eliza_participants SET user_state = $1 WHERE tenant_id = $2 AND agent_id = $3 AND room_id = $4 AND entity_id = $5",
+          [u.state, this.actor.tenantId, this.actor.agentId, u.roomId, u.entityId],
+        )
+      }
+    }
+
+    private normalizeMemory(memory: Memory, tableName: string, unique?: boolean): { id: UUID; stored: Memory; embeddingJson: string | null } {
+      const agentId = this.own(memory.agentId)
+      if (tableName.length === 0) throw new ElizaError("Memory tableName is required", { code: "SQL_INVALID_TABLE" })
+      if (memory.embedding) {
+        if (this.embeddingDimension !== undefined && memory.embedding.length !== this.embeddingDimension) {
+          throw new ElizaError("Memory embedding dimension mismatch", { code: "SQL_EMBEDDING_DIMENSION" })
+        }
+        if (!memory.embedding.every(Number.isFinite)) {
+          throw new ElizaError("Memory embedding contains non-finite numbers", { code: "SQL_INVALID_EMBEDDING" })
+        }
+      }
+      const id = memory.id ?? (randomUUID() as UUID)
+      const createdAt = memory.createdAt ?? Date.now()
+      const stored: Memory = { ...memory, id, agentId, createdAt, unique: unique ?? memory.unique }
+      return { id, stored, embeddingJson: stored.embedding ? JSON.stringify(stored.embedding) : null }
+    }
+
+    private memoryRowParams(item: { memory: Memory; tableName: string; unique?: boolean }): { id: UUID; values: readonly unknown[] } {
+      const { id, stored, embeddingJson } = this.normalizeMemory(item.memory, item.tableName, item.unique)
+      return {
+        id,
+        values: [
+          this.actor.tenantId,
+          this.actor.agentId,
+          id,
+          stored.entityId,
+          stored.roomId,
+          stored.worldId ?? null,
+          item.tableName,
+          stored.unique === true,
+          stored.createdAt ?? Date.now(),
+          embeddingJson,
+          JSON.stringify(stored),
+        ],
+      }
+    }
+
+    async createMemories(memories: Array<{ memory: Memory; tableName: string; unique?: boolean }>): Promise<UUID[]> {
+      const client = this.requireOpen()
+      const ids: UUID[] = []
+      for (const item of memories) {
+        const { values } = this.memoryRowParams(item)
+        const res = await client.query<{ id: UUID }>(
+          `INSERT INTO eliza_memories (tenant_id, agent_id, id, entity_id, room_id, world_id, table_name, is_unique, created_at, embedding, data)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb) ON CONFLICT DO NOTHING RETURNING id`,
+          values,
+        )
+        if (res.rows[0]) ids.push(res.rows[0].id)
+      }
+      return ids
+    }
+
+    async upsertMemories(memories: Array<{ memory: Memory; tableName: string }>): Promise<void> {
+      const client = this.requireOpen()
+      for (const item of memories) {
+        const { values } = this.memoryRowParams(item)
+        await client.query(
+          `INSERT INTO eliza_memories (tenant_id, agent_id, id, entity_id, room_id, world_id, table_name, is_unique, created_at, embedding, data)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb)
+           ON CONFLICT (tenant_id, agent_id, id) DO UPDATE
+           SET table_name = EXCLUDED.table_name, is_unique = EXCLUDED.is_unique, embedding = EXCLUDED.embedding, data = EXCLUDED.data`,
+          values,
+        )
+      }
+    }
+
+    async updateMemories(memories: Array<Partial<Memory> & { id: UUID }>): Promise<void> {
+      await this.transaction(async (tx) => {
+        const client = await tx.getConnection()
+        for (const patch of memories) {
+          const res = await client.query<ScopedDataRow<Memory> & { table_name: string }>(
+            "SELECT tenant_id, agent_id, table_name, data FROM eliza_memories WHERE tenant_id = $1 AND agent_id = $2 AND id = $3",
+            [this.actor.tenantId, this.actor.agentId, patch.id],
+          )
+          const row = res.rows[0]
+          if (!row) continue
+          this.assertScope({ rowTenant: row.tenant_id, rowAgent: row.agent_id })
+          const merged: Memory = { ...row.data, ...patch, id: patch.id }
+          const { stored, embeddingJson } = this.normalizeMemory(merged, row.table_name)
+          await client.query(
+            "UPDATE eliza_memories SET is_unique = $1, embedding = $2::jsonb, data = $3::jsonb WHERE tenant_id = $4 AND agent_id = $5 AND id = $6",
+            [stored.unique === true, embeddingJson, JSON.stringify(stored), this.actor.tenantId, this.actor.agentId, patch.id],
+          )
+        }
+      })
+    }
+
+    async updateMemoryEmbedding(update: MemoryEmbeddingUpdate): Promise<boolean> {
+      this.own(update.expected.agentId)
+      if (this.embeddingDimension !== undefined && update.embedding.length !== this.embeddingDimension) {
+        throw new ElizaError("Memory embedding dimension mismatch", { code: "SQL_EMBEDDING_DIMENSION" })
+      }
+      const client = this.requireOpen()
+      const res = await client.query<ScopedDataRow<Memory>>(
+        "SELECT tenant_id, agent_id, data FROM eliza_memories WHERE tenant_id = $1 AND agent_id = $2 AND id = $3",
+        [this.actor.tenantId, this.actor.agentId, update.id],
+      )
+      const existing = this.filterVisible(res.rows)[0]
+      if (
+        !existing
+        || existing.roomId !== update.expected.roomId
+        || existing.entityId !== update.expected.entityId
+        || existing.content.text !== update.expected.text
+      ) {
+        return false
+      }
+      const next: Memory = { ...existing, embedding: [...update.embedding] }
+      const updated = await client.query<{ id: UUID }>(
+        "UPDATE eliza_memories SET embedding = $1::jsonb, data = $2::jsonb WHERE tenant_id = $3 AND agent_id = $4 AND id = $5 RETURNING id",
+        [JSON.stringify(update.embedding), JSON.stringify(next), this.actor.tenantId, this.actor.agentId, update.id],
+      )
+      return updated.rows.length > 0
+    }
+
+    async getMemoriesByIds(memoryIds: UUID[], tableName?: string): Promise<Memory[]> {
+      if (memoryIds.length === 0) return []
+      const res = await this.requireOpen().query<ScopedDataRow<Memory> & { id: UUID }>(
+        `SELECT tenant_id, agent_id, id, data FROM eliza_memories
+         WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])
+           AND ($4::text IS NULL OR table_name = $4)`,
+        [this.actor.tenantId, this.actor.agentId, memoryIds, tableName ?? null],
+      )
+      const byId = new Map<UUID, Memory>()
+      for (const row of res.rows) {
+        if (sqlScopeAllows(this.actor, { rowTenant: row.tenant_id, rowAgent: row.agent_id })) {
+          byId.set(row.id, row.data)
+        }
+      }
+      return memoryIds.flatMap((id) => {
+        const m = byId.get(id)
+        return m ? [m] : []
+      })
+    }
+
+    async getMemories(params: Parameters<IDatabaseAdapter["getMemories"]>[0]): Promise<Memory[]> {
+      if (params.agentId !== undefined) this.own(params.agentId)
+      if (params.cursor && params.offset !== undefined) {
+        throw new ElizaError("Choose cursor or offset, not both", { code: "SQL_INVALID_PAGINATION" })
+      }
+      const dir = params.orderDirection === "asc" ? "ASC" : "DESC"
+      const res = await this.requireOpen().query<ScopedDataRow<Memory>>(
+        `SELECT tenant_id, agent_id, data FROM eliza_memories
+         WHERE tenant_id = $1 AND agent_id = $2 AND table_name = $3
+           AND ($4::text IS NULL OR room_id = $4)
+           AND ($5::text IS NULL OR world_id = $5)
+           AND (NOT $6::boolean OR is_unique = true)
+           AND ($7::bigint IS NULL OR created_at >= $7)
+           AND ($8::bigint IS NULL OR created_at <= $8)
+         ORDER BY created_at ${dir}, id ${dir}`,
+        [
+          this.actor.tenantId,
+          this.actor.agentId,
+          params.tableName,
+          params.roomId ?? null,
+          params.worldId ?? null,
+          params.unique === true,
+          params.start ?? null,
+          params.end ?? null,
+        ],
+      )
+      const memberRooms = params.entityId === undefined ? undefined : new Set(await this.getRoomsForParticipants([params.entityId]))
+      const text = params.textContains?.trim().toLowerCase()
+      const ascending = params.orderDirection === "asc"
+      let memories = this.filterVisible(res.rows).filter((memory) => {
+        const recorded = memory.createdAt ?? 0
+        const tie = (memory.id ?? "").localeCompare(params.cursor?.id ?? "")
+        const afterCursor = params.cursor === undefined
+          || (ascending
+            ? recorded > params.cursor.createdAt || (recorded === params.cursor.createdAt && tie > 0)
+            : recorded < params.cursor.createdAt || (recorded === params.cursor.createdAt && tie < 0))
+        return afterCursor
+          && (memberRooms === undefined || memberRooms.has(memory.roomId))
+          && (params.authorEntityIds === undefined || params.authorEntityIds.includes(memory.entityId))
+          && !(params.excludeRoomIds?.includes(memory.roomId))
+          && (!text || memory.content.text?.toLowerCase().includes(text))
+          && matchesFilter(memory.metadata as Record<string, unknown> | undefined, params.metadata)
+      })
+      if (params.accessContext) {
+        memories = filterMemoryReadByAccessContext(
+          memories,
+          params.accessContext,
+          this.actor.agentId as UUID,
+          params.tableName === "messages" && params.accessContext.authorizedRoomIds !== undefined ? "room" : "private",
+        )
+      }
+      const offset = params.offset ?? 0
+      const limit = params.limit ?? params.count
+      return memories
+        .slice(offset, limit === undefined ? undefined : offset + limit)
+        .map((m) => (params.includeEmbedding === false ? { ...m, embedding: undefined } : m))
+    }
+
+    async getMemoriesByRoomIds(params: Parameters<IDatabaseAdapter["getMemoriesByRoomIds"]>[0]): Promise<Memory[]> {
+      if (params.roomIds.length === 0) return []
+      const all = await this.getMemories({
+        tableName: params.tableName,
+        textContains: params.textContains,
+        includeEmbedding: params.includeEmbedding,
+        accessContext: params.accessContext,
+      })
+      const roomSet = new Set(params.roomIds)
+      const offset = params.offset ?? 0
+      return all.filter((m) => roomSet.has(m.roomId)).slice(offset, params.limit === undefined ? undefined : offset + params.limit)
+    }
+
+    async getMemoriesByWorldId(params: { worldIds?: UUID[]; limit?: number; tableName?: string }): Promise<Memory[]> {
+      const res = await this.requireOpen().query<ScopedDataRow<Memory>>(
+        `SELECT tenant_id, agent_id, data FROM eliza_memories
+         WHERE tenant_id = $1 AND agent_id = $2
+           AND ($3::text[] IS NULL OR world_id = ANY($3))
+           AND ($4::text IS NULL OR table_name = $4)
+         ORDER BY created_at DESC, id DESC`,
+        [this.actor.tenantId, this.actor.agentId, params.worldIds && params.worldIds.length > 0 ? params.worldIds : null, params.tableName ?? null],
+      )
+      const memories = this.filterVisible(res.rows)
+      return params.limit === undefined ? memories : memories.slice(0, params.limit)
+    }
+
+    async searchMemories(params: Parameters<IDatabaseAdapter["searchMemories"]>[0]): Promise<Memory[]> {
+      const res = await this.requireOpen().query<ScopedDataRow<Memory> & { embedding: number[] }>(
+        `SELECT tenant_id, agent_id, data, embedding FROM eliza_memories
+         WHERE tenant_id = $1 AND agent_id = $2 AND table_name = $3 AND embedding IS NOT NULL
+           AND ($4::text IS NULL OR room_id = $4)
+           AND ($5::text IS NULL OR world_id = $5)
+           AND ($6::text IS NULL OR entity_id = $6)
+           AND (NOT $7::boolean OR is_unique = true)`,
+        [
+          this.actor.tenantId,
+          this.actor.agentId,
+          params.tableName,
+          params.roomId ?? null,
+          params.worldId ?? null,
+          params.entityId ?? null,
+          params.unique === true,
+        ],
+      )
+      const excluded = new Set(params.excludeRoomIds ?? [])
+      const threshold = params.match_threshold ?? Number.NEGATIVE_INFINITY
+      const scored = res.rows
+        .filter((row) => sqlScopeAllows(this.actor, { rowTenant: row.tenant_id, rowAgent: row.agent_id }))
+        .map((row) => ({ ...row.data, similarity: cosineSimilarity(params.embedding, row.embedding) }))
+        .filter((m) => !excluded.has(m.roomId) && m.similarity >= threshold)
+        .sort((a, b) => (b.similarity - a.similarity) || ((b.createdAt ?? 0) - (a.createdAt ?? 0)))
+      const readable = params.accessContext
+        ? filterMemoryReadByAccessContext(
+            scored,
+            params.accessContext,
+            this.actor.agentId as UUID,
+            params.tableName === "messages" && params.accessContext.authorizedRoomIds !== undefined ? "room" : "private",
+          )
+        : scored
+      const offset = params.offset ?? 0
+      const limit = params.count ?? params.limit
+      const sliced = readable.slice(offset, limit === undefined ? undefined : offset + limit)
+      return rerankMemories(params.query, sliced).map((m) => (params.includeEmbedding === false ? { ...m, embedding: undefined } : m))
+    }
+
+    async searchMessages(params: Parameters<IDatabaseAdapter["searchMessages"]>[0]): Promise<MessageSearchHit[]> {
+      const q = params.query.trim().toLowerCase()
+      if (q.length === 0 || params.roomIds.length === 0) return []
+      const memories = await this.getMemoriesByRoomIds({
+        roomIds: params.roomIds,
+        tableName: params.tableName ?? "messages",
+        accessContext: params.accessContext,
+      })
+      const hits: MessageSearchHit[] = memories
+        .filter((m) => {
+          const at = m.createdAt ?? 0
+          return (params.since === undefined || at >= params.since)
+            && (params.until === undefined || at <= params.until)
+            && (m.content.text?.toLowerCase().includes(q) ?? false)
+        })
+        .map((memory) => ({ memory, ftsRank: 1, trigramSimilarity: 1 }))
+      const offset = params.offset ?? 0
+      return hits.slice(offset, params.limit === undefined ? undefined : offset + params.limit)
+    }
+
+    async getCachedEmbeddings(params: Parameters<IDatabaseAdapter["getCachedEmbeddings"]>[0]) {
+      const res = await this.requireOpen().query<ScopedDataRow<Memory> & { embedding: number[] }>(
+        "SELECT tenant_id, agent_id, data, embedding FROM eliza_memories WHERE tenant_id = $1 AND agent_id = $2 AND table_name = $3 AND embedding IS NOT NULL",
+        [this.actor.tenantId, this.actor.agentId, params.query_table_name],
+      )
+      const results: Array<{ embedding: number[]; levenshtein_score: number }> = []
+      for (const row of res.rows) {
+        if (!sqlScopeAllows(this.actor, { rowTenant: row.tenant_id, rowAgent: row.agent_id })) continue
+        const fieldObj = Reflect.get(row.data, params.query_field_name)
+        const value = fieldObj && typeof fieldObj === "object" ? Reflect.get(fieldObj, params.query_field_sub_name) : undefined
+        if (typeof value !== "string") continue
+        const distance = levenshtein(params.query_input, value)
+        if (distance <= params.query_threshold) {
+          results.push({ embedding: row.embedding, levenshtein_score: distance })
+        }
+      }
+      return results.sort((a, b) => a.levenshtein_score - b.levenshtein_score).slice(0, params.query_match_count)
+    }
+
+    async deleteMemories(memoryIds: UUID[]): Promise<void> {
+      if (memoryIds.length === 0) return
+      await this.requireOpen().query(
+        "DELETE FROM eliza_memories WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
+        [this.actor.tenantId, this.actor.agentId, memoryIds],
+      )
+    }
+
+    async deleteAllMemories(roomIds: UUID[], tableName: string): Promise<void> {
+      if (roomIds.length === 0) return
+      await this.requireOpen().query(
+        "DELETE FROM eliza_memories WHERE tenant_id = $1 AND agent_id = $2 AND table_name = $3 AND room_id = ANY($4::text[])",
+        [this.actor.tenantId, this.actor.agentId, tableName, roomIds],
+      )
+    }
+
+    async countMemories(params: Parameters<IDatabaseAdapter["countMemories"]>[0]): Promise<number> {
+      if (params.agentId !== undefined) this.own(params.agentId)
+      const res = await this.requireOpen().query<ScopedDataRow<Memory>>(
+        `SELECT tenant_id, agent_id, data FROM eliza_memories
+         WHERE tenant_id = $1 AND agent_id = $2
+           AND ($3::text IS NULL OR table_name = $3)
+           AND ($4::text[] IS NULL OR room_id = ANY($4))
+           AND ($5::text IS NULL OR entity_id = $5)
+           AND (NOT $6::boolean OR is_unique = true)`,
+        [
+          this.actor.tenantId,
+          this.actor.agentId,
+          params.tableName ?? null,
+          params.roomIds && params.roomIds.length > 0 ? params.roomIds : null,
+          params.entityId ?? null,
+          params.unique === true,
+        ],
+      )
+      return this.filterVisible(res.rows).filter((m) => matchesFilter(m.metadata as Record<string, unknown> | undefined, params.metadata)).length
+    }
+
+    async ensureEmbeddingDimension(dimension: number): Promise<void> {
+      if (!Number.isSafeInteger(dimension) || dimension <= 0) {
+        throw new ElizaError("Embedding dimension must be a positive integer", { code: "SQL_INVALID_DIMENSION" })
+      }
+      this.embeddingDimension = dimension
+      await this.requireOpen().query(
+        `INSERT INTO eliza_sql_meta (tenant_id, agent_id, key, value)
+         VALUES ($1, $2, 'embedding_dimension', $3)
+         ON CONFLICT (tenant_id, agent_id, key) DO UPDATE SET value = EXCLUDED.value`,
+        [this.actor.tenantId, this.actor.agentId, String(dimension)],
+      )
+    }
+
+    async clearEmbeddingsOutsideActiveDimension(): Promise<UUID[]> {
+      if (this.embeddingDimension === undefined) return []
+      const client = this.requireOpen()
+      const res = await client.query<ScopedDataRow<Memory> & { id: UUID; embedding: number[] }>(
+        "SELECT tenant_id, agent_id, id, embedding, data FROM eliza_memories WHERE tenant_id = $1 AND agent_id = $2 AND embedding IS NOT NULL",
+        [this.actor.tenantId, this.actor.agentId],
+      )
+      const cleared: UUID[] = []
+      for (const row of res.rows) {
+        if (row.embedding.length !== this.embeddingDimension) {
+          await client.query(
+            "UPDATE eliza_memories SET embedding = NULL, data = $1::jsonb WHERE tenant_id = $2 AND agent_id = $3 AND id = $4",
+            [JSON.stringify({ ...row.data, embedding: undefined }), this.actor.tenantId, this.actor.agentId, row.id],
+          )
+          cleared.push(row.id)
+        }
+      }
+      return cleared
+    }
+
+    async createRelationships(
+      relationships: Array<{ sourceEntityId: UUID; targetEntityId: UUID; tags?: string[]; metadata?: Relationship["metadata"] }>,
+    ): Promise<UUID[]> {
+      const client = this.requireOpen()
+      const ids: UUID[] = []
+      for (const rel of relationships) {
+        const id = randomUUID() as UUID
+        const now = Date.now()
+        const stored: Relationship = {
+          id,
+          agentId: this.actor.agentId as UUID,
+          sourceEntityId: rel.sourceEntityId,
+          targetEntityId: rel.targetEntityId,
+          tags: rel.tags ?? [],
+          metadata: rel.metadata,
+          createdAt: new Date(now).toISOString(),
+        }
+        await client.query(
+          "INSERT INTO eliza_relationships (tenant_id, agent_id, id, source_entity_id, target_entity_id, created_at, data) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)",
+          [this.actor.tenantId, this.actor.agentId, id, rel.sourceEntityId, rel.targetEntityId, now, JSON.stringify(stored)],
+        )
+        ids.push(id)
+      }
+      return ids
+    }
+
+    async getRelationshipsByIds(relationshipIds: UUID[]): Promise<Relationship[]> {
+      if (relationshipIds.length === 0) return []
+      const res = await this.requireOpen().query<ScopedDataRow<Relationship>>(
+        "SELECT tenant_id, agent_id, data FROM eliza_relationships WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
+        [this.actor.tenantId, this.actor.agentId, relationshipIds],
+      )
+      return this.filterVisible(res.rows)
+    }
+
+    async getRelationshipsByPairs(pairs: Array<{ sourceEntityId: UUID; targetEntityId: UUID }>): Promise<(Relationship | null)[]> {
+      const client = this.requireOpen()
+      const results: (Relationship | null)[] = []
+      for (const pair of pairs) {
+        const res = await client.query<ScopedDataRow<Relationship>>(
+          "SELECT tenant_id, agent_id, data FROM eliza_relationships WHERE tenant_id = $1 AND agent_id = $2 AND source_entity_id = $3 AND target_entity_id = $4 LIMIT 1",
+          [this.actor.tenantId, this.actor.agentId, pair.sourceEntityId, pair.targetEntityId],
+        )
+        results.push(this.filterVisible(res.rows)[0] ?? null)
+      }
+      return results
+    }
+
+    async getRelationships(params: { entityIds?: UUID[]; tags?: string[]; limit?: number; offset?: number }): Promise<Relationship[]> {
+      const res = await this.requireOpen().query<ScopedDataRow<Relationship>>(
+        "SELECT tenant_id, agent_id, data FROM eliza_relationships WHERE tenant_id = $1 AND agent_id = $2 ORDER BY created_at, id",
+        [this.actor.tenantId, this.actor.agentId],
+      )
+      const entities = new Set(params.entityIds ?? [])
+      const matched = this.filterVisible(res.rows).filter(
+        (rel) =>
+          (entities.size === 0 || entities.has(rel.sourceEntityId) || entities.has(rel.targetEntityId))
+          && (params.tags === undefined || params.tags.every((t) => rel.tags.includes(t))),
+      )
+      const offset = params.offset ?? 0
+      return matched.slice(offset, params.limit === undefined ? undefined : offset + params.limit)
+    }
+
+    async updateRelationships(relationships: Relationship[]): Promise<void> {
+      const client = this.requireOpen()
+      for (const rel of relationships) {
+        const agentId = this.own(rel.agentId)
+        await client.query(
+          "UPDATE eliza_relationships SET source_entity_id = $1, target_entity_id = $2, data = $3::jsonb WHERE tenant_id = $4 AND agent_id = $5 AND id = $6",
+          [rel.sourceEntityId, rel.targetEntityId, JSON.stringify({ ...rel, agentId }), this.actor.tenantId, agentId, rel.id],
+        )
+      }
+    }
+
+    async deleteRelationships(relationshipIds: UUID[]): Promise<void> {
+      if (relationshipIds.length === 0) return
+      await this.requireOpen().query(
+        "DELETE FROM eliza_relationships WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
+        [this.actor.tenantId, this.actor.agentId, relationshipIds],
+      )
+    }
+
+    async createTasks(tasks: Task[]): Promise<UUID[]> {
+      const client = this.requireOpen()
+      const ids: UUID[] = []
+      for (const task of tasks) {
+        const agentId = this.own(task.agentId)
+        const id = task.id ?? (randomUUID() as UUID)
+        const createdAt = Number(task.createdAt ?? Date.now())
+        const res = await client.query<{ id: UUID }>(
+          `INSERT INTO eliza_tasks (tenant_id, agent_id, id, name, room_id, world_id, entity_id, created_at, data)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb) ON CONFLICT DO NOTHING RETURNING id`,
+          [this.actor.tenantId, agentId, id, task.name, task.roomId ?? null, task.worldId ?? null, task.entityId ?? null, createdAt, JSON.stringify({ ...task, id, agentId, createdAt })],
+        )
+        if (res.rows[0]) ids.push(res.rows[0].id)
+      }
+      return ids
+    }
+
+    async getTasksByIds(taskIds: UUID[]): Promise<Task[]> {
+      if (taskIds.length === 0) return []
+      const res = await this.requireOpen().query<ScopedDataRow<Task>>(
+        "SELECT tenant_id, agent_id, data FROM eliza_tasks WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
+        [this.actor.tenantId, this.actor.agentId, taskIds],
+      )
+      return this.filterVisible(res.rows)
+    }
+
+    async getTasksByName(name: string): Promise<Task[]> {
+      const res = await this.requireOpen().query<ScopedDataRow<Task>>(
+        "SELECT tenant_id, agent_id, data FROM eliza_tasks WHERE tenant_id = $1 AND agent_id = $2 AND name = $3 ORDER BY created_at, id",
+        [this.actor.tenantId, this.actor.agentId, name],
+      )
+      return this.filterVisible(res.rows)
+    }
+
+    async getTasks(params: Parameters<IDatabaseAdapter["getTasks"]>[0]): Promise<Task[]> {
+      if (params.agentIds.length > 0 && !params.agentIds.includes(this.actor.agentId as UUID)) return []
+      const res = await this.requireOpen().query<ScopedDataRow<Task>>(
+        `SELECT tenant_id, agent_id, data FROM eliza_tasks
+         WHERE tenant_id = $1 AND agent_id = $2
+           AND ($3::text IS NULL OR room_id = $3)
+           AND ($4::text IS NULL OR world_id = $4)
+           AND ($5::text IS NULL OR entity_id = $5)
+         ORDER BY created_at, id`,
+        [this.actor.tenantId, this.actor.agentId, params.roomId ?? null, params.worldId ?? null, params.entityId ?? null],
+      )
+      const matched = this.filterVisible(res.rows).filter((t) => (params.tags ?? []).every((tag) => t.tags?.includes(tag)))
+      const offset = params.offset ?? 0
+      return matched.slice(offset, params.limit === undefined ? undefined : offset + params.limit)
+    }
+
+    async updateTasks(updates: Array<{ id: UUID; task: Partial<Task> }>): Promise<void> {
+      await this.transaction(async (tx) => {
+        const client = await tx.getConnection()
+        for (const item of updates) {
+          const [existing] = await tx.getTasksByIds([item.id])
+          if (!existing) continue
+          const merged: Task = { ...existing, ...item.task, id: item.id, agentId: this.actor.agentId as UUID }
+          await client.query(
+            "UPDATE eliza_tasks SET name = $1, room_id = $2, world_id = $3, entity_id = $4, data = $5::jsonb WHERE tenant_id = $6 AND agent_id = $7 AND id = $8",
+            [merged.name, merged.roomId ?? null, merged.worldId ?? null, merged.entityId ?? null, JSON.stringify(merged), this.actor.tenantId, this.actor.agentId, item.id],
+          )
+        }
+      })
+    }
+
+    async deleteTasks(taskIds: UUID[]): Promise<void> {
+      if (taskIds.length === 0) return
+      await this.requireOpen().query(
+        "DELETE FROM eliza_tasks WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
+        [this.actor.tenantId, this.actor.agentId, taskIds],
+      )
+    }
+
+    async createLogs(params: Parameters<IDatabaseAdapter["createLogs"]>[0]): Promise<void> {
+      const client = this.requireOpen()
+      for (const entry of params) {
+        const id = randomUUID() as UUID
+        const at = entry.createdAt ?? new Date()
+        const stored = { id, entityId: entry.entityId, roomId: entry.roomId, type: entry.type, body: entry.body, createdAt: at.toISOString() }
+        await client.query(
+          "INSERT INTO eliza_logs (tenant_id, agent_id, id, entity_id, room_id, type, created_at, data) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)",
+          [this.actor.tenantId, this.actor.agentId, id, entry.entityId, entry.roomId, entry.type, at.getTime(), JSON.stringify(stored)],
+        )
+      }
+    }
+
+    async getLogs(params: Parameters<IDatabaseAdapter["getLogs"]>[0]): Promise<Log[]> {
+      const res = await this.requireOpen().query<ScopedDataRow<Omit<Log, "createdAt"> & { createdAt: string }>>(
+        `SELECT tenant_id, agent_id, data FROM eliza_logs
+         WHERE tenant_id = $1 AND agent_id = $2
+           AND ($3::text IS NULL OR entity_id = $3)
+           AND ($4::text IS NULL OR room_id = $4)
+           AND ($5::text IS NULL OR type = $5)
+         ORDER BY created_at DESC, id DESC`,
+        [this.actor.tenantId, this.actor.agentId, params.entityId ?? null, params.roomId ?? null, params.type ?? null],
+      )
+      const offset = params.offset ?? 0
+      return this.filterVisible(res.rows)
+        .slice(offset, params.limit === undefined ? undefined : offset + params.limit)
+        .map((row) => ({ ...row, createdAt: new Date(row.createdAt) }))
+    }
+
+    async getLogsByIds(logIds: UUID[]): Promise<Log[]> {
+      if (logIds.length === 0) return []
+      const res = await this.requireOpen().query<ScopedDataRow<Omit<Log, "createdAt"> & { createdAt: string }>>(
+        "SELECT tenant_id, agent_id, data FROM eliza_logs WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
+        [this.actor.tenantId, this.actor.agentId, logIds],
+      )
+      return this.filterVisible(res.rows).map((row) => ({ ...row, createdAt: new Date(row.createdAt) }))
+    }
+
+    async getLogInventory(params: { excludeTypes?: readonly string[] }) {
+      const excluded = new Set(params.excludeTypes ?? [])
+      return (await this.getLogs({}))
+        .filter((log) => !excluded.has(log.type))
+        .map(({ id, roomId, createdAt }) => ({ id, roomId, createdAt }))
+    }
+
+    async updateLogs(logs: Array<{ id: UUID; updates: Partial<Log> }>): Promise<void> {
+      const client = this.requireOpen()
+      for (const item of logs) {
+        const [existing] = await this.getLogsByIds([item.id])
+        if (!existing) continue
+        const nextCreatedAt = (item.updates.createdAt ?? existing.createdAt).toISOString()
+        await client.query(
+          "UPDATE eliza_logs SET data = $1::jsonb WHERE tenant_id = $2 AND agent_id = $3 AND id = $4",
+          [JSON.stringify({ ...existing, ...item.updates, id: item.id, createdAt: nextCreatedAt }), this.actor.tenantId, this.actor.agentId, item.id],
+        )
+      }
+    }
+
+    async deleteLogs(logIds: UUID[]): Promise<void> {
+      if (logIds.length === 0) return
+      await this.requireOpen().query(
+        "DELETE FROM eliza_logs WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
+        [this.actor.tenantId, this.actor.agentId, logIds],
+      )
+    }
+
+    async getCaches<T>(keys: string[]): Promise<Map<string, T>> {
+      if (keys.length === 0) return new Map()
+      const res = await this.requireOpen().query<{ tenant_id: string; agent_id: string; key: string; value: T }>(
+        "SELECT tenant_id, agent_id, key, value FROM eliza_caches WHERE tenant_id = $1 AND agent_id = $2 AND key = ANY($3::text[])",
+        [this.actor.tenantId, this.actor.agentId, keys],
+      )
+      const map = new Map<string, T>()
+      for (const row of res.rows) {
+        if (sqlScopeAllows(this.actor, { rowTenant: row.tenant_id, rowAgent: row.agent_id })) {
+          map.set(row.key, row.value)
+        }
+      }
+      return map
+    }
+
+    async setCaches<T>(entries: Array<{ key: string; value: T }>): Promise<boolean> {
+      const client = this.requireOpen()
+      const now = Date.now()
+      for (const entry of entries) {
+        await client.query(
+          `INSERT INTO eliza_caches (tenant_id, agent_id, key, value, updated_at)
+           VALUES ($1, $2, $3, $4::jsonb, $5)
+           ON CONFLICT (tenant_id, agent_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at`,
+          [this.actor.tenantId, this.actor.agentId, entry.key, JSON.stringify(entry.value), now],
+        )
+      }
+      return true
+    }
+
+    async deleteCaches(keys: string[]): Promise<boolean> {
+      if (keys.length === 0) return false
+      const res = await this.requireOpen().query<{ key: string }>(
+        "DELETE FROM eliza_caches WHERE tenant_id = $1 AND agent_id = $2 AND key = ANY($3::text[]) RETURNING key",
+        [this.actor.tenantId, this.actor.agentId, keys],
+      )
+      return res.rows.length > 0
+    }
+
+    async compareAndSetCache<T>(key: string, expected: unknown, replacement: T): Promise<boolean> {
+      const encodedReplacement = encodeCacheCasValue(replacement)
+      const encodedExpected = expected === undefined ? undefined : encodeCacheCasValue(expected)
+      const client = this.requireOpen()
+      if (encodedExpected === undefined) {
+        const res = await client.query<{ key: string }>(
+          `INSERT INTO eliza_caches (tenant_id, agent_id, key, value, updated_at)
+           VALUES ($1, $2, $3, $4::jsonb, $5) ON CONFLICT DO NOTHING RETURNING key`,
+          [this.actor.tenantId, this.actor.agentId, key, encodedReplacement, Date.now()],
+        )
+        return res.rows.length === 1
+      }
+      const res = await client.query<{ key: string }>(
+        `UPDATE eliza_caches SET value = $1::jsonb, updated_at = $2
+         WHERE tenant_id = $3 AND agent_id = $4 AND key = $5 AND value = $6::jsonb RETURNING key`,
+        [encodedReplacement, Date.now(), this.actor.tenantId, this.actor.agentId, key, encodedExpected],
+      )
+      return res.rows.length === 1
+    }
+
+    async getPairingRequests(queries: PairingRequestQuery[]): Promise<PairingRequestsResult> {
+      const client = this.requireOpen()
+      const results: PairingRequestsResult = []
+      for (const query of queries) {
+        this.own(query.agentId)
+        const res = await client.query<ScopedDataRow<Omit<PairingRequest, "createdAt" | "lastSeenAt"> & { createdAt: string; lastSeenAt: string }>>(
+          "SELECT tenant_id, agent_id, data FROM eliza_pairing_requests WHERE tenant_id = $1 AND agent_id = $2 AND channel = $3 ORDER BY created_at ASC",
+          [this.actor.tenantId, query.agentId, query.channel],
+        )
+        let items = this.filterVisible(res.rows).map((r) => ({ ...r, createdAt: new Date(r.createdAt), lastSeenAt: new Date(r.lastSeenAt) }))
+        if (query.createdAfter) {
+          const cutoff = query.createdAfter.getTime()
+          items = items.filter((r) => r.createdAt.getTime() > cutoff)
+        }
+        if (query.order === "newest") items.reverse()
+        const offset = query.offset ?? 0
+        results.push({
+          channel: query.channel,
+          agentId: query.agentId,
+          requests: items.slice(offset, query.limit === undefined ? undefined : offset + query.limit),
+        })
+      }
+      return results
+    }
+
+    async getPairingAllowlists(queries: PairingAllowlistQuery[]): Promise<PairingAllowlistsResult> {
+      const client = this.requireOpen()
+      const results: PairingAllowlistsResult = []
+      for (const query of queries) {
+        this.own(query.agentId)
+        const res = await client.query<ScopedDataRow<Omit<PairingAllowlistEntry, "createdAt"> & { createdAt: string }>>(
+          "SELECT tenant_id, agent_id, data FROM eliza_pairing_allowlist WHERE tenant_id = $1 AND agent_id = $2 AND channel = $3 ORDER BY created_at ASC",
+          [this.actor.tenantId, query.agentId, query.channel],
+        )
+        const items = this.filterVisible(res.rows).map((r) => ({ ...r, createdAt: new Date(r.createdAt) }))
+        if (query.order === "newest") items.reverse()
+        const offset = query.offset ?? 0
+        results.push({
+          channel: query.channel,
+          agentId: query.agentId,
+          entries: items.slice(offset, query.limit === undefined ? undefined : offset + query.limit),
+        })
+      }
+      return results
+    }
+
+    private async insertPairingRows<T extends { readonly id: UUID; readonly agentId: UUID; readonly channel: string; readonly senderId: string; readonly createdAt: Date }>(
+      table: "eliza_pairing_requests" | "eliza_pairing_allowlist",
+      rows: readonly T[],
+      encode: (item: T, agentId: UUID) => string,
+    ): Promise<UUID[]> {
+      const client = this.requireOpen()
+      const ids: UUID[] = []
+      for (const item of rows) {
+        const agentId = this.own(item.agentId)
+        const res = await client.query<{ id: UUID }>(
+          `INSERT INTO ${table} (tenant_id, agent_id, id, channel, sender_id, created_at, data)
+           VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb) ON CONFLICT DO NOTHING RETURNING id`,
+          [this.actor.tenantId, agentId, item.id, item.channel, item.senderId, item.createdAt.getTime(), encode(item, agentId)],
+        )
+        if (res.rows[0]) ids.push(res.rows[0].id)
+      }
+      return ids
+    }
+
+    async createPairingRequests(requests: PairingRequest[]): Promise<UUID[]> {
+      return this.insertPairingRows("eliza_pairing_requests", requests, (req, agentId) =>
+        JSON.stringify({ ...req, agentId, createdAt: req.createdAt.toISOString(), lastSeenAt: req.lastSeenAt.toISOString() }),
+      )
+    }
+
+    async updatePairingRequests(requests: PairingRequest[]): Promise<void> {
+      const client = this.requireOpen()
+      for (const req of requests) {
+        const agentId = this.own(req.agentId)
+        await client.query(
+          "UPDATE eliza_pairing_requests SET data = $1::jsonb WHERE tenant_id = $2 AND agent_id = $3 AND id = $4",
+          [JSON.stringify({ ...req, agentId, createdAt: req.createdAt.toISOString(), lastSeenAt: req.lastSeenAt.toISOString() }), this.actor.tenantId, agentId, req.id],
+        )
+      }
+    }
+
+    async deletePairingRequests(ids: UUID[]): Promise<void> {
+      if (ids.length === 0) return
+      await this.requireOpen().query(
+        "DELETE FROM eliza_pairing_requests WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
+        [this.actor.tenantId, this.actor.agentId, ids],
+      )
+    }
+
+    async createPairingAllowlistEntries(entries: PairingAllowlistEntry[]): Promise<UUID[]> {
+      return this.insertPairingRows("eliza_pairing_allowlist", entries, (entry, agentId) =>
+        JSON.stringify({ ...entry, agentId, createdAt: entry.createdAt.toISOString() }),
+      )
+    }
+
+    async updatePairingAllowlistEntries(entries: PairingAllowlistEntry[]): Promise<void> {
+      const client = this.requireOpen()
+      for (const entry of entries) {
+        const agentId = this.own(entry.agentId)
+        await client.query(
+          "UPDATE eliza_pairing_allowlist SET data = $1::jsonb WHERE tenant_id = $2 AND agent_id = $3 AND id = $4",
+          [JSON.stringify({ ...entry, agentId, createdAt: entry.createdAt.toISOString() }), this.actor.tenantId, agentId, entry.id],
+        )
+      }
+    }
+
+    async deletePairingAllowlistEntries(ids: UUID[]): Promise<void> {
+      if (ids.length === 0) return
+      await this.requireOpen().query(
+        "DELETE FROM eliza_pairing_allowlist WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
+        [this.actor.tenantId, this.actor.agentId, ids],
+      )
+    }
+
+    async publishMessageContentSegments(input: MessageContentPublicationParams): Promise<MessageContentPublicationResult> {
+      return this.transaction(async (tx) => {
+        const parentId = input.mode === "create" ? input.parent.id : input.messageId
+        const agentId = input.mode === "create" ? input.parent.agentId : input.agentId
+        this.own(agentId)
+        const [existing] = await tx.getMemoriesByIds([parentId], "messages")
+        if (input.mode === "create" && existing) return { status: "conflict" }
+        const removed = input.mode === "replace" ? input.removeSegmentIds : []
+        if (input.mode === "replace") {
+          if (!existing) return { status: "not_found" }
+          if (JSON.stringify(existing.content) !== JSON.stringify(input.expectedContent)) return { status: "conflict" }
+        }
+        await tx.deleteMemories(removed)
+        await tx.createMemories(input.segments.map((memory) => ({ memory, tableName: "message_content_segments" })))
+        const parent: Memory = input.mode === "create"
+          ? { ...input.parent, unique: input.parent.unique ?? true }
+          : { ...existing!, id: parentId, content: input.replacementContent }
+        await tx.upsertMemories([{ memory: parent, tableName: "messages" }])
+        const [stored] = await tx.getMemoriesByIds([parentId], "messages")
+        if (!stored) throw new ElizaError("Message publication failed", { code: "SQL_PUBLICATION_FAILED" })
+        return { status: input.mode === "create" ? "created" : "updated", parent: stored, removedSegmentIds: [...removed] }
+      })
+    }
+
+    private rejectUnsupported(operation: string): Promise<never> {
+      return Promise.reject(new ElizaError(`SQL adapter does not support ${operation}`, { code: "SQL_UNSUPPORTED_OPERATION" }))
+    }
+
+    readMessageContentRange(): Promise<never> { return this.rejectUnsupported("readMessageContentRange") }
+    queryDocuments(): Promise<never> { return this.rejectUnsupported("queryDocuments") }
+    getDocument(): Promise<never> { return this.rejectUnsupported("getDocument") }
+    queryDocumentFragments(): Promise<never> { return this.rejectUnsupported("queryDocumentFragments") }
+    compareAndSwapDocument(): Promise<never> { return this.rejectUnsupported("compareAndSwapDocument") }
+    updateDocumentDirectGrants(): Promise<never> { return this.rejectUnsupported("updateDocumentDirectGrants") }
+    replaceDocumentRevision(): Promise<never> { return this.rejectUnsupported("replaceDocumentRevision") }
+    deleteDocumentWithSnapshot(): Promise<never> { return this.rejectUnsupported("deleteDocumentWithSnapshot") }
+  }
+}
+
+import { createPgliteClient, createPostgresClient, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, type SqlQueryClient, type SqlQueryResult } from node
+export { createPgliteClient, createPostgresClient, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, type SqlQueryClient, type SqlQueryResult }

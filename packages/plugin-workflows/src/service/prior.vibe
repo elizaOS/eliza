@@ -4,7 +4,7 @@ import * as L from "../../gen/workflow__lifecycle.effect.vibe"
 import * as X from "../../gen/workflow__execution.effect.vibe"
 import { carriedActive, carriedAs, importedRun, importSettled, storeImport, type EarlierForm } from "../../gen/workflow__earlierStore.effect.vibe"
 import {
-  validatePhoneWorkflowSpec, workflowSha, type PhoneWorkflowSpec, digestPhoneSpec, HOSTED_DIGEST_METADATA_KEY, validateDigestSpec, type DigestSourceRecord, type DigestSpec, WORKFLOW_PHONE_SPEC_METADATA_KEY,
+  validatePhoneWorkflowSpec, workflowSha, type PhoneWorkflowSpec, digestPhoneSpec, HOSTED_DIGEST_METADATA_KEY, validateDigestSpec, type DigestSourceRecord, type DigestSpec, type HostedLiveSelection, type HostedNativeSelection, WORKFLOW_PHONE_SPEC_METADATA_KEY,
 } from "@elizaos/plugin-workflow-client"
 import type {
   DefinitionRow, EarlierExecutionRow, EarlierImportReceipt, EarlierRows, EarlierSourceRow, EarlierWorkflowRow, Revision, RunEvent, RunRow, workflowStore,
@@ -53,19 +53,48 @@ function sourceKey(ownerId: string, id: string): string {
   return JSON.stringify([ownerId, id])
 }
 
+function liveOf(value: unknown): HostedNativeSelection | HostedLiveSelection | undefined {
+  const live = record(value)
+  if (live === undefined) return undefined
+  if (live.provider === "native") {
+    const ownerId = text(live.ownerId)
+    const agentId = text(live.agentId)
+    const installationId = text(live.installationId)
+    const enrollmentId = text(live.enrollmentId)
+    const sourceId = text(live.sourceId)
+    const revision = text(live.revision)
+    if (ownerId === undefined || agentId === undefined || installationId === undefined || enrollmentId === undefined || sourceId === undefined || revision === undefined) return undefined
+    return { provider: "native", ownerId, agentId, installationId, enrollmentId, sourceId, revision }
+  }
+  if (live.provider === "google") {
+    const accountId = text(live.accountId)
+    const accountRevision = text(live.accountRevision)
+    const kind = live.kind
+    const windowHours = live.windowHours
+    const maxItems = live.maxItems
+    const calendarId = live.calendarId === undefined ? undefined : text(live.calendarId)
+    if (accountId === undefined || accountRevision === undefined || (kind !== "email" && kind !== "calendar")
+      || typeof windowHours !== "number" || typeof maxItems !== "number" || (live.calendarId !== undefined && calendarId === undefined)) return undefined
+    return { provider: "google", accountId, accountRevision, kind, windowHours, maxItems, ...(calendarId === undefined ? {} : { calendarId }) }
+  }
+  return undefined
+}
+
 function sourceOf(row: EarlierSourceRow): DigestSourceRecord | undefined {
   const source = record(row.source)
   if (source === undefined || source.id !== row.id) return undefined
   const kind = source.kind
   const revision = text(source.revision)
-  const fields = [text(source.label), text(source.text), text(source.observedAt), text(source.expiresAt)]
-  const live = source.live === undefined ? undefined : record(source.live)
+  const label = text(source.label)
+  const body = text(source.text)
+  const observedAt = text(source.observedAt)
+  const expiresAt = text(source.expiresAt)
+  const live = source.live === undefined ? undefined : liveOf(source.live)
   if ((kind !== "tasks" && kind !== "calendar" && kind !== "email" && kind !== "notes") || revision === undefined || !/^[a-f0-9]{64}$/.test(revision)) return undefined
-  if (fields.some((field) => field === undefined) || (source.live !== undefined && (live === undefined || (live.provider !== "native" && live.provider !== "google")))) return undefined
-  const [label, body, observedAt, expiresAt] = fields as string[]
+  if (label === undefined || body === undefined || observedAt === undefined || expiresAt === undefined || (source.live !== undefined && live === undefined)) return undefined
   return {
     id: row.id, revision, kind, label, text: body, observedAt, expiresAt, revoked: row.revoked || source.revoked === true,
-    ...(live === undefined ? {} : { live: live as unknown as NonNullable<DigestSourceRecord["live"]> }),
+    ...(live === undefined ? {} : { live }),
   }
 }
 

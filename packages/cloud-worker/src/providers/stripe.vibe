@@ -437,7 +437,12 @@ export effect function dispatchPlanUpgrade(terms: StripeUpgradeTerms, mutation: 
       ["proration_date", seconds(terms.effectiveAt)], ["expand[]", "latest_invoice"]
     ]
   })
-  const shape = Schema.Struct({ id: Schema.String, customer: Schema.String, livemode: Schema.Boolean, latest_invoice: StripeInvoice })
+  schema shape {
+    readonly id: string
+    readonly customer: string
+    readonly livemode: boolean
+    readonly latest_invoice: StripeInvoice
+  }
   const subscription = decoded(shape, response.body)
   const live = try livemode()
   const now = try Clock.currentTimeMillis

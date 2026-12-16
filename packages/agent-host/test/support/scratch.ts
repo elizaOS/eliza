@@ -1,8 +1,31 @@
 // spec/agent/host/launch.md, "Story: Start the agent from one launch document"; spec/agent/host/launch.md, "The launch frame is one stdin line with the token, the epoch, and the optional credential and storage key"
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { LaunchDocument } from "@elizaos/agent";
+import type { NativeMessagesPreparationTerms, NativeMessagesReviewTerms } from "../../src/access/auth.vibe";
+
+export function signMessagesReview(terms: NativeMessagesReviewTerms, epoch: number) {
+  const key = Buffer.from(messagesReviewTestKey, "base64url");
+  const content = [
+    "eliza.native.scheduled-messages-review.v1", epoch, terms.ownerId, terms.organizationId, terms.deviceId,
+    terms.enrollmentId, terms.ownerGeneration, terms.triggerId, terms.revision, terms.conversationId,
+    terms.digest, terms.decision, terms.grantExpiresAt, terms.id, terms.expiresAt,
+  ].join("\n");
+  return { key: key.toString("base64url"), proof: createHmac("sha256", key).update(content).digest("hex") };
+}
+
+export const messagesReviewTestKey = Buffer.alloc(32, 6).toString("base64url");
+
+export function signMessagesPreparation(terms: NativeMessagesPreparationTerms, epoch: number) {
+  const content = [
+    "eliza.native.scheduled-messages-review-prepare.v2", epoch, terms.ownerId, terms.organizationId, terms.deviceId,
+    terms.ownerGeneration, terms.triggerId, terms.revision, terms.conversationId,
+    terms.decision, terms.grantExpiresAt, terms.id, terms.expiresAt,
+  ].join("\n");
+  return createHmac("sha256", Buffer.from(messagesReviewTestKey, "base64url")).update(content).digest("hex");
+}
 
 export interface Scratch {
   readonly path: string;
@@ -32,8 +55,8 @@ export interface LaunchOptions {
   readonly callerRole?: "owner" | "user";
   readonly timeZone?: string;
   readonly retention?: { readonly days: number; readonly maxRowsPerRoom: number; readonly intervalMinutes: number };
-  readonly privacy?: { readonly secretSwap: boolean; readonly piiSwap: boolean };
-  readonly google?: { readonly gmailChanges: boolean; readonly calendarEdits: boolean };
+  readonly privacy?: NonNullable<LaunchDocument["privacy"]>;
+  readonly google?: { readonly gmailChanges: boolean; readonly calendarEdits: boolean; readonly driveChanges?: boolean };
   readonly workflowWorker?: { readonly runtimeDir: string; readonly executable: string; readonly sha256: string };
   readonly hostContextRevision?: number;
   readonly environment?: Readonly<Record<string, string>>;
@@ -93,6 +116,9 @@ export interface FrameOptions {
   readonly epoch?: number;
   readonly credential?: { readonly version: number; readonly value: string };
   readonly storageKey?: string;
+  readonly nativeMessagesReviewKey?: string;
+  readonly nativeMessagesReviewOwnerGeneration?: number;
+  readonly nativeScheduledMessages?: { readonly port: number; readonly token: string };
 }
 
 export interface LaunchFrame {
@@ -101,6 +127,9 @@ export interface LaunchFrame {
   readonly epoch: number;
   readonly credential?: { readonly version: number; readonly value: string };
   readonly storageKey?: string;
+  readonly nativeMessagesReviewKey?: string;
+  readonly nativeMessagesReviewOwnerGeneration?: number;
+  readonly nativeScheduledMessages?: FrameOptions["nativeScheduledMessages"];
 }
 
 /** @throws {never} */
@@ -111,5 +140,8 @@ export function launchFrame(options: FrameOptions = {}): LaunchFrame {
     epoch: options.epoch ?? 1,
     ...(options.credential === undefined ? {} : { credential: options.credential }),
     ...(options.storageKey === undefined ? {} : { storageKey: options.storageKey }),
+    ...(options.nativeMessagesReviewKey === undefined ? {} : { nativeMessagesReviewKey: options.nativeMessagesReviewKey }),
+    ...(options.nativeMessagesReviewOwnerGeneration === undefined ? {} : { nativeMessagesReviewOwnerGeneration: options.nativeMessagesReviewOwnerGeneration }),
+    ...(options.nativeScheduledMessages === undefined ? {} : { nativeScheduledMessages: options.nativeScheduledMessages }),
   };
 }

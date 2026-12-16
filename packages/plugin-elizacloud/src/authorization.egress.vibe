@@ -1,0 +1,46 @@
+// spec/elizaCloud/index.md, "An Eliza Cloud API key leaves only to Cloud authorization and credential fingerprinting"
+import { HttpClientRequest } from "effect/http"
+import { declassifyToElizaCloudAuthorization, type SecretElizaCloudKey } from "../gen/elizaCloud.effect.vibe"
+
+module node {
+  import { createHash } from "node:crypto"
+  import { createCloudClient, type CloudClient } from "@elizaos/cloud"
+  import { Redacted } from "effect"
+  import { declassifyToElizaCloudAuthorization, declassifyToElizaCloudFingerprint, type SecretElizaCloudKey } from "../gen/elizaCloud.effect.vibe"
+
+  /** @throws {never} */
+  export function elizaCloudKeyFingerprint(key: Redacted.Redacted<SecretElizaCloudKey>): string {
+    return createHash("sha256").update(declassifyToElizaCloudFingerprint(Redacted.value(key))).digest("hex")
+  }
+
+  /** @throws {never} */
+  export function createElizaCloudClient(
+    baseUrl: string,
+    key: Redacted.Redacted<SecretElizaCloudKey>,
+    baseFetch?: typeof globalThis.fetch,
+  ): CloudClient {
+    const send = baseFetch ?? globalThis.fetch
+    return createCloudClient({
+      baseUrl,
+      credential: () => undefined,
+      fetch: (input, init) => {
+        if (input instanceof Request) {
+          const headers = new Headers(input.headers)
+          headers.set("authorization", `Bearer ${declassifyToElizaCloudAuthorization(Redacted.value(key))}`)
+          return send(new Request(input, { ...init, headers }))
+        }
+        const headers = new Headers(init?.headers)
+        headers.set("authorization", `Bearer ${declassifyToElizaCloudAuthorization(Redacted.value(key))}`)
+        return send(input, { ...init, headers })
+      },
+    })
+  }
+}
+export { createElizaCloudClient, elizaCloudKeyFingerprint } from node
+
+export function elizaCloudAuthorized(
+  request: HttpClientRequest.HttpClientRequest,
+  key: Redacted.Redacted<SecretElizaCloudKey>,
+): HttpClientRequest.HttpClientRequest {
+  return HttpClientRequest.setHeader(request, "authorization", `Bearer ${declassifyToElizaCloudAuthorization(Redacted.value(key))}`)
+}

@@ -64,3 +64,127 @@ pure val requestValues = Set({ callerId: "owner", requestedAccount: "work", seen
 pure val bindingValues = Set({ installation: "chat-app", allowedSpaces: Set("team") })
 pure val deliveryValues = Set({ appId: "chat-app", spaceId: "team", eventId: "event-1" }, { appId: "other", spaceId: "team", eventId: "" })
 ```
+
+### An OAuth connection advances monotonically through connect, callback, refresh and revocation
+
+Each Google Workspace account starts disconnected at epoch 0. Starting an
+OAuth2 flow records the owner, explicit account identifier and pending state
+token without granting scopes. Completing the callback requires the exact
+owner, account and state token, a non-empty granted scope set and a positive
+token expiry, and advances the credential epoch. Refreshing an active token
+advances the epoch and extends the expiry. Revoking a pending or connected
+account advances the epoch and clears all granted scopes so old requests can
+never be authorized again.
+
+```quint
+type OAuthPhase = Disconnected | PendingOAuth | Connected | Revoked
+type WorkspaceConnection = { phase: OAuthPhase, accountOwner: str, accountId: str, pendingState: str, credentialEpoch: int, scopes: Set[GoogleScope], expiresAt: int }
+pure val initial: WorkspaceConnection = { phase: Disconnected, accountOwner: "", accountId: "", pendingState: "", credentialEpoch: 0, scopes: Set(), expiresAt: 0 }
+pure def connectionAccount(s: WorkspaceConnection): WorkspaceAccount =
+  { accountOwner: s.accountOwner, accountId: s.accountId, credentialEpoch: s.credentialEpoch, scopes: s.scopes, connected: s.phase == Connected }
+pure def canBeginConnect(s: WorkspaceConnection, ownerId: str, accountId: str, stateToken: str): bool =
+  s.phase != PendingOAuth and ownerId != "" and accountId != "" and stateToken != ""
+pure def beginConnect(s: WorkspaceConnection, ownerId: str, accountId: str, stateToken: str): WorkspaceConnection =
+  { phase: PendingOAuth, accountOwner: ownerId, accountId: accountId, pendingState: stateToken, credentialEpoch: s.credentialEpoch + 1, scopes: Set(), expiresAt: 0 }
+pure def canCompleteConnect(s: WorkspaceConnection, ownerId: str, accountId: str, stateToken: str, grantedScopes: Set[GoogleScope], expiresAt: int): bool =
+  s.phase == PendingOAuth and s.accountOwner == ownerId and s.accountId == accountId and s.pendingState == stateToken and grantedScopes.size() > 0 and expiresAt > 0
+pure def completeConnect(s: WorkspaceConnection, ownerId: str, accountId: str, stateToken: str, grantedScopes: Set[GoogleScope], expiresAt: int): WorkspaceConnection =
+  { phase: Connected, accountOwner: s.accountOwner, accountId: s.accountId, pendingState: "", credentialEpoch: s.credentialEpoch + 1, scopes: grantedScopes, expiresAt: expiresAt }
+pure def canRefreshToken(s: WorkspaceConnection, ownerId: str, accountId: str, nextExpiresAt: int): bool =
+  s.phase == Connected and s.accountOwner == ownerId and s.accountId == accountId and nextExpiresAt > s.expiresAt
+pure def refreshToken(s: WorkspaceConnection, ownerId: str, accountId: str, nextExpiresAt: int): WorkspaceConnection =
+  { ...s, credentialEpoch: s.credentialEpoch + 1, expiresAt: nextExpiresAt }
+pure def canRevokeConnection(s: WorkspaceConnection, ownerId: str, accountId: str): bool =
+  (s.phase == Connected or s.phase == PendingOAuth) and s.accountOwner == ownerId and s.accountId == accountId
+pure def revokeConnection(s: WorkspaceConnection, ownerId: str, accountId: str): WorkspaceConnection =
+  { phase: Revoked, accountOwner: s.accountOwner, accountId: s.accountId, pendingState: "", credentialEpoch: s.credentialEpoch + 1, scopes: Set(), expiresAt: 0 }
+pure def alwaysConnectedHasOwnerAndScopes(s: WorkspaceConnection): bool =
+  s.phase == Connected implies (s.accountOwner != "" and s.accountId != "" and s.credentialEpoch > 0 and s.scopes.size() > 0 and s.expiresAt > 0 and s.pendingState == "")
+pure def alwaysRevokedHasNoScopes(s: WorkspaceConnection): bool =
+  s.phase == Revoked implies (s.scopes.size() == 0 and s.pendingState == "" and not(connectionAccount(s).connected))
+pure def stepCredentialEpochNeverRewinds(before: WorkspaceConnection, after: WorkspaceConnection): bool =
+  before.credentialEpoch <= after.credentialEpoch
+```
+
+### Credential epoch is non-negative and pending OAuth flows carry owner, account and state
+
+Discovered by the proof: without stating that `credentialEpoch >= 0` and that a
+pending OAuth connection keeps a non-empty owner, account identifier and state
+token, induction over `completeConnect` could start from an unreachable
+`PendingOAuth` state with a negative epoch or blank identity.
+
+```quint
+pure def alwaysEpochNonNegativeAndPendingIdentified(s: WorkspaceConnection): bool =
+  s.credentialEpoch >= 0 and (s.phase == PendingOAuth implies (s.accountOwner != "" and s.accountId != "" and s.pendingState != ""))
+pure def sometimesWorkspaceConnected(s: WorkspaceConnection): bool =
+  s.phase == Connected and s.credentialEpoch >= 3
+pure val eval_witness_sometimesWorkspaceConnected = (
+  ("beginConnect", "owner", "work", "state-1"),
+  ("completeConnect", "owner", "work", "state-1", Set(GmailRead, CalendarRead), 100),
+  ("refreshToken", "owner", "work", 200)
+)
+pure def sometimesWorkspaceRevoked(s: WorkspaceConnection): bool =
+  s.phase == Revoked and s.credentialEpoch >= 3
+pure val eval_witness_sometimesWorkspaceRevoked = (
+  ("beginConnect", "owner", "work", "state-1"),
+  ("completeConnect", "owner", "work", "state-1", Set(GmailRead), 100),
+  ("revokeConnection", "owner", "work")
+)
+pure val ownerIdValues = Set("", "owner", "other")
+pure val accountIdValues = Set("", "work", "personal")
+pure val stateTokenValues = Set("", "state-1", "state-2")
+pure val grantedScopesValues = Set(Set(), Set(GmailRead), Set(GmailRead, GmailWrite, CalendarRead, CalendarWrite, DriveRead, DriveWrite, MeetRead, ContactsRead))
+pure val expiresAtValues = Set(0, 100, 200)
+pure val nextExpiresAtValues = Set(50, 100, 200, 300)
+```
+
+### Google Workspace secrets leave only through authorized OAuth, API, sealing and webhook verification sinks
+
+`GOOGLE_CLIENT_SECRET`, `GOOGLE_CHAT_SERVICE_ACCOUNT_KEY` and
+`GOOGLE_WORKSPACE_SEAL_KEY` are secret settings owned by the plugin. OAuth
+access and refresh tokens are sealed in the local credential store and leave
+only through `declassifyToGoogleOAuthExchange`, `declassifyToGoogleBearer`,
+`declassifyToGoogleTokenSeal` and `declassifyToGoogleChatVerify`.
+
+```quint
+import setting.* from "../kinds/setting"
+type SecretGoogleClientSecret = str
+type SecretGoogleToken = str
+type SecretGoogleChatKey = str
+pure val googleClientSecret: Setting = { key: "GOOGLE_CLIENT_SECRET", aliases: [], secret: true, fromProcess: true }
+pure val googleChatServiceAccountKey: Setting = { key: "GOOGLE_CHAT_SERVICE_ACCOUNT_KEY", aliases: [], secret: true, fromProcess: true }
+pure val googleWorkspaceSealKey: Setting = { key: "GOOGLE_WORKSPACE_SEAL_KEY", aliases: [], secret: true, fromProcess: true }
+pure def declassifyToGoogleOAuthExchange(s: SecretGoogleClientSecret): str = s
+pure def declassifyToGoogleBearer(t: SecretGoogleToken): str = t
+pure def declassifyToGoogleTokenSeal(k: SecretGoogleToken): str = k
+pure def declassifyToGoogleChatVerify(k: SecretGoogleChatKey): str = k
+```
+
+### The Google Workspace service, action and provider serve only the authenticated owner's connected accounts
+
+The `google_workspace` service owns OAuth2 connection lifecycles and sealed
+credentials. `GOOGLE_WORKSPACE` is offered to the owner in general and
+`google-workspace` contexts for Gmail, Calendar, Drive, Meet and Contacts.
+The `google-workspace-status` provider reports connected account summaries to
+the owner alone.
+
+```quint
+import service.* from "../kinds/service"
+import agent.* from "../kinds/agent"
+pure val googleWorkspaceService: Service = { key: "google_workspace", allowsMultiple: false, drives: Map("beginConnect" -> "beginConnect", "completeConnect" -> "completeConnect", "refreshToken" -> "refreshToken", "revokeConnection" -> "revokeConnection"), reads: Set("currentAccount", "listConnectedAccounts"), machine: reflected }
+type GoogleWorkspaceActionInput =
+  | GmailSearch({ accountId: str, query: str })
+  | GmailSend({ accountId: str, to: str, subject: str, body: str, fromContact: bool })
+  | GmailDraft({ accountId: str, to: str, subject: str, body: str })
+  | CalendarList({ accountId: str, calendarId: str })
+  | CalendarCreate({ accountId: str, calendarId: str, summary: str, startIso: str, endIso: str })
+  | CalendarUpdate({ accountId: str, calendarId: str, eventId: str, summary: str })
+  | CalendarDelete({ accountId: str, calendarId: str, eventId: str })
+  | DriveList({ accountId: str, query: str })
+  | DriveFetch({ accountId: str, fileId: str })
+  | DriveUpload({ accountId: str, name: str, mimeType: str, content: str })
+  | MeetGet({ accountId: str, meetingCode: str })
+  | ContactsSearch({ accountId: str, query: str })
+pure val googleWorkspaceAction: Action = { name: "GOOGLE_WORKSPACE", contexts: Set(C::General), ownContexts: Set("google-workspace"), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val googleWorkspaceProvider: Provider = { name: "google-workspace-status", contexts: Set(C::General), ownContexts: Set("google-workspace"), role: Z::Owner, ownerOnly: true }
+```

@@ -462,3 +462,13 @@ pure def lawAnAdmittedReminderIsInTheFuture(dueAt: int, alertsAt: int, alerts: b
 pure def lawASilentReminderIsDueWhenItFires(dueAt: int, alertMinutes: int): bool = alertAt(dueAt, alertMinutes, false) == dueAt
 pure def lawUnstatedNotesAreNeverKept(proposed: str): bool = reminderWordsKept(false, proposed) == ""
 ```
+
+### The owner's reminders that have not settled are offered to a turn that asks for them
+
+The owner's saved reminders that have not settled, with when they come, are offered in the general context. The provider names no role, so it is
+offered to guests, and a turn reads it only when it asks for it by name.
+
+```quint
+import agent.* from "../kinds/agent"
+pure val ownerRemindersProvider: Provider = { name: "PERSONAL_ASSISTANT_REMINDERS", contexts: Set(C::General), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
+```

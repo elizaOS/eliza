@@ -1,10 +1,12 @@
 // spec/agent/client/turns.md, "Story: Stop a reply without sending the next message against an uncertain room"; spec/agent/client/turns.md, "Story: Get the reply to my message even when the stream drops"
 import { assert, it } from "@effect/vitest"
+import { basicActionsModuleName } from "../src/plugins/basic-actions.vibe"
 import { cloudFake, deviceKey, host, startInProcess, type InProcess } from "./support/kernel.vibe"
 
 module node {
+  import { Effect } from "effect"
   import { createRuntimeJsonClient, RuntimeRequestError, TurnController, type RuntimeJsonBridge, type RuntimeStreamFrame, type TurnResult } from "@elizaos/agent"
-  import { held, text, type CloudFake } from "./support/cloud-fake.ts"
+  import { answering, held, text, toolCalls, type CloudFake, type Completion } from "./support/cloud-fake.ts"
 
   interface Sent { readonly method: string; readonly path: string; readonly clientMessageId?: unknown; readonly clientId?: string }
 
@@ -73,7 +75,7 @@ module node {
   const completions = (cloud: CloudFake) => cloud.calls.filter(({ path }) => path.endsWith("/chat/completions")).length
 
   async function modelCalled(cloud: CloudFake, count: number) {
-    while (completions(cloud) < count) await new Promise((resolve) => setTimeout(resolve, 20))
+    while (completions(cloud) < count) await Effect.runPromise(Effect.sleep("20 millis"))
   }
 
   const shown = (result: TurnResult) => {
@@ -83,6 +85,80 @@ module node {
       case "NotAccepted": return { kind: result.kind, status: result.refusal?.status }
       case "MaybeAccepted": case "ConversationLost": case "StoppedByOwner": case "RefusedBusy": case "RefusedStopUnconfirmed": return { kind: result.kind }
     }
+  }
+
+  export async function openingJourney(net: Network, cloud: CloudFake) {
+    const controller = controllerOver(net)
+    const model = Promise.withResolvers<void>()
+    const seen: string[] = []
+    const handoff = { name: "VIEWS", arguments: { cue: "[promise] I'll show you.", view: "notes" } }
+    cloud.script(held(model.promise, toolCalls("", handoff)), text("The Notes view is ready."))
+    const message = { text: "Could you please open Jottings?", metadata: { viewDelivery: "completed-action", viewClientId: "screen-1" } }
+    const result = await controller.send(message, {
+      headers: { "x-elizaos-client-id": "screen-1" },
+      stream: {
+        onAcknowledgment: (cue) => { seen.push(cue); model.resolve() },
+        onTool: (name) => { seen.push(name) },
+      },
+    })
+    const originalCalls = completions(cloud)
+    const tagsAsTheNoteSays = answering((body) => String((body as Completion).messages?.at(-1)?.content ?? "").includes("[answer]") ? "[answer] Notes is opening now." : "[promise] Notes is open.")
+    cloud.script(toolCalls("", { name: "VIEWS", arguments: { cue: "[promise] Opening Notes for you.", view: "notes" } }), text("[promise] Notes is open."), tagsAsTheNoteSays)
+    const tapped = await controller.send({ text: "Tap Notes", metadata: { viewDelivery: "completed-action", viewClientId: "screen-1" } }, { headers: { "x-elizaos-client-id": "screen-1" }, stream: {} })
+    const mistagged = {
+      result: shown(tapped), calls: completions(cloud) - originalCalls,
+      prepared: tapped.kind === "Replied" ? tapped.reply.actionResults.map(({ action }) => action) : [],
+    }
+    const checks: string[][] = []
+    for (const request of ["Launch the Example Music app.", "Open a file.", 'Alex said "Open Notes".', "Open Notes and read the file in my music app.", "Open my Notes app silently."]) {
+      const cues: string[] = []
+      cloud.script(text("[answer] I heard you."))
+      await controller.send({ text: request }, { stream: { onAcknowledgment: (cue) => { cues.push(cue) } } })
+      checks.push(cues)
+    }
+    return { seen, result: shown(result), modelCalls: originalCalls, mistagged, checks }
+  }
+
+  export async function narrationJourney(net: Network, cloud: CloudFake) {
+    const controller = controllerOver(net)
+    const run = async (request: string) => {
+      const narration: string[] = []
+      let sawSettled = false
+      cloud.script(
+        toolCalls("", { name: "CALCULATE", arguments: { expression: "2 +", cue: "" } }),
+        toolCalls("", { name: "VIEWS", arguments: { view: "notes", cue: "" } }),
+        text('[answer] The Notes view is ready. 2 + is not a complete calculation.\n[reported 1: "2 + is not a complete calculation."]'),
+      )
+      const answer = await controller.send({
+        text: request, metadata: { viewDelivery: "completed-action", viewClientId: "screen-1" },
+      }, {
+        headers: { "x-elizaos-client-id": "screen-1" },
+        stream: {
+          onSteps: (steps) => { sawSettled ||= steps.some(({ name, status }) => name === "VIEWS" && status !== "running") },
+          onNarration: (words) => { narration.push(words) },
+        },
+      })
+      return {
+        narratedFailure: narration.map((words) => words.startsWith("That step didn’t finish. Next I’ll ")),
+        sawSettled, replied: answer.kind === "Replied" && narration.every((words) => !answer.reply.text.includes(words)),
+      }
+    }
+    return [
+      await run("Calculate 2 + and then open Notes."),
+      await run("Calculate 2 + and then open Notes without commentary."),
+    ]
+  }
+
+  export async function receiptsForAliases(net: Network, cloud: CloudFake) {
+    const controller = controllerOver(net)
+    const heard: string[][] = []
+    for (const request of ["Open Jottings.", "Switch to My Sketches app."]) {
+      const receipts: string[] = []
+      cloud.script(text("[answer] I heard you."))
+      await controller.send({ text: request }, { stream: { onAcknowledgment: (cue) => { receipts.push(cue) } } })
+      heard.push(receipts)
+    }
+    return heard
   }
 
   export async function stopJourney(net: Network, cloud: CloudFake) {
@@ -130,7 +206,7 @@ module node {
     cloud.script(held(gate.promise, text("Back again.")))
     net.dropStreams = 1
     const sending = controller.send({ text: "Tell me something." }, { stream: {}, headers: { "X-ElizaOS-Client-Id": "screen-1" } })
-    while (net.sent.filter(({ path }) => path.endsWith("/messages")).length === 0) await new Promise((resolve) => setTimeout(resolve, 20))
+    while (net.sent.filter(({ path }) => path.endsWith("/messages")).length === 0) await Effect.runPromise(Effect.sleep("20 millis"))
     gate.resolve()
     const resent = await sending
     const posts = net.sent.filter(({ path }) => path.includes("/messages"))
@@ -169,14 +245,40 @@ module node {
     return { inBody: shown(inBody), atHead: shown(atHead), resent: posts() - before }
   }
 }
-import { dropJourney, network, refusedStreams, stopJourney } from node
+import { dropJourney, narrationJourney, network, openingJourney, receiptsForAliases, refusedStreams, stopJourney } from node
 
-effect function connected() {
+effect function connected(views = false, notesAlias = "jottings") {
   const cloud = try cloudFake(deviceKey)
-  const agent: InProcess = try startInProcess({ http: true, launch: { backend: { kind: "cloud", origin: cloud.origin } }, frame: { credential: { version: 1, value: deviceKey } } })
+  const agent: InProcess = try startInProcess({ http: true, launch: {
+    backend: { kind: "cloud", origin: cloud.origin },
+    ...(views ? { callerRole: "owner" as const, load: ["@elizaos/agent/views", basicActionsModuleName], allowed: ["REPLY", "VIEWS", "CALCULATE"], views: [{ id: "notes", path: "/notes", label: "Notes", aliases: [notesAlias] }] } : {}),
+  }, frame: { credential: { version: 1, value: deviceKey } } })
   const port = agent.transport.kind === "http" ? agent.transport.port : 0
-  return { cloud, net: network(port, agent.frame.token) }
+  return { agent, cloud, net: network(port, agent.frame.token) }
 }
+
+it.live('Hear one receipt for a declared name before planning, get the prepared view after a reply mistagged as a promise is asked again for its answer, and use the replacement agent’s own names after restart (spec/agent/conversation/planning.md, "A direct request to open an app gets one receipt before planning"; spec/agent/conversation/planning.md, "A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole"; spec/agent/views.md, "The views service reads the names declared for its running agent")', effect () => {
+  const { agent, cloud, net } = try connected(true)
+  const observed = try host("open a declared view", () => openingJourney(net, cloud))
+  const stopped = try host("stop the first agent", () => agent.agent.stop())
+  const replacement = try connected(true, "my sketches app")
+  const aliases = try host("open views on the replacement agent", () => receiptsForAliases(replacement.net, replacement.cloud))
+  try Effect.try(() => assert.deepStrictEqual({ ...observed, stopped, aliases }, {
+    seen: ["Sure.", "VIEWS"], result: { kind: "Replied", text: "The Notes view is ready." }, modelCalls: 2,
+    mistagged: { result: { kind: "Replied", text: "Notes is opening now." }, calls: 3, prepared: ["VIEWS"] },
+    checks: [["Sure."], [], [], [], []],
+    stopped: 0, aliases: [[], ["Sure."]],
+  }))
+}, 120_000)
+
+it.live('Hear a handoff after a failed step, with the same visible steps when the owner asks for silence (spec/agent/conversation/replyStream.md, "Progress is display only, and only the newest waiting progress is written")', effect () => {
+  const { cloud, net } = try connected(true)
+  const observed = try host("narrate received steps", () => narrationJourney(net, cloud))
+  try Effect.try(() => assert.deepStrictEqual(observed, [
+    { narratedFailure: [true], sawSettled: true, replied: true },
+    { narratedFailure: [], sawSettled: true, replied: true },
+  ]))
+}, 120_000)
 
 it.live('Stop a reply, wait for its receipt, refuse once after an uncertain Stop and send the next message to a new conversation (spec/agent/client/turns.md, "Story: Stop a reply without sending the next message against an uncertain room"; spec/agent/client/turns.md, "Stop is posted once for the posted turn, and only a receipt for its room and reason confirms it"; spec/agent/client/turns.md, "An uncertain Stop refuses the next send once and unbinds only the stopped conversation")', effect () => {
   const { cloud, net } = try connected()

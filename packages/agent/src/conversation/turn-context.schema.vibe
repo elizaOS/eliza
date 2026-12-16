@@ -78,8 +78,7 @@ const ReadPage = Schema.Struct({
 })
 const WithheldPage = Schema.Struct({ ...pageFields, withheld: Schema.Literals(["sensitive-page", "unreadable"]) })
 
-export const BrowserPage = Schema.Union([ReadPage, WithheldPage])
-export type BrowserPage = typeof BrowserPage.Type
+export schema BrowserPage = ReadPage | WithheldPage
 
 export const ReviewedEmail = Schema.Struct({
   from: line(512),
@@ -95,6 +94,7 @@ const ScreenControl = Schema.Struct({
   value: Schema.optionalKey(line(200)),
   disabled: Schema.optionalKey(Schema.Literal(true)),
   consequence: Schema.optionalKey(Schema.Literals(["outward", "destructive"])),
+  answers: Schema.optionalKey(Schema.Literal(true)),
 })
 export const ScreenDescription = Schema.Struct({
   view: Name,
@@ -104,7 +104,8 @@ export const ScreenDescription = Schema.Struct({
   controls: Schema.Array(ScreenControl).check(Schema.isMaxLength(screenControlsMost)),
   text: lines(2000),
   truncated: Schema.Boolean,
-})
+}).check(Schema.makeFilter((screen) => screen.controls.every(({ role, consequence, answers }) =>
+  answers === undefined || (role === "button" && consequence !== undefined && screen.layer !== undefined))))
 export type ScreenDescription = typeof ScreenDescription.Type
 export type ScreenControl = typeof ScreenControl.Type
 
@@ -328,11 +329,12 @@ function canonicalScreen(screen: ScreenDescription): ScreenDescription {
     revision: screen.revision,
     ...(screen.tab === undefined ? {} : { tab: screen.tab }),
     ...(screen.layer === undefined ? {} : { layer: screen.layer }),
-    controls: screen.controls.map(({ role, label, value, disabled, consequence }) => ({
+    controls: screen.controls.map(({ role, label, value, disabled, consequence, answers }) => ({
       role, label,
       ...(value === undefined ? {} : { value }),
       ...(disabled === undefined ? {} : { disabled }),
       ...(consequence === undefined ? {} : { consequence }),
+      ...(answers === undefined ? {} : { answers }),
     })),
     text: screen.text,
     truncated: screen.truncated,

@@ -1,6 +1,10 @@
-// spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown"; spec/pty/policy.md, "Sessions respect capacity, unique ids, and safe stop semantics"; spec/pty/policy.md, "Idle timeout, terminal geometry, and output slices stay within safe bounds"; spec/pty/policy.md, "Scrollback and default limits are fixed, and lost scrollback is reported"; spec/pty/policy.md, "The chat action reads, waits and resizes within fixed bounds"
-import { boundedOutputSlice } from "../gen/pty__policy.effect.vibe"
-import type { PtySpawn } from "./types.vibe"
+// spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown"; spec/pty/policy.md, "Sessions respect capacity, unique ids, and safe stop semantics"; spec/pty/policy.md, "Idle timeout, terminal geometry, and output slices stay within safe bounds"; spec/pty/policy.md, "Scrollback and default limits are fixed, and lost scrollback is reported"; spec/pty/policy.md, "The chat action reads, waits and resizes within fixed bounds"; spec/pty/policy.md, "A session's credential leaves only into the environment of the child it spawns"
+import type { Proven } from "../gen/_machine.ts"
+import { boundedOutputSlice, type Event, type PtyPool } from "../gen/pty__policy.effect.vibe"
+import type { PtySpawn, SendAndWaitResult } from "./types.vibe"
+
+export type PoolProof<Step extends Event["type"]> = Proven<PtyPool, "pty__policy", Extract<Event, { readonly type: Step }>>
+export type SentAndWaited = SendAndWaitResult & { readonly written: PoolProof<"writePoolSession"> }
 
 export type PtySpawnResolver = () => Promise<PtySpawn>
 
@@ -34,6 +38,7 @@ export function formatBoundedTail(
 ): { readonly text: string; readonly truncated: boolean; readonly omittedChars: number } {
   const allowedChars = boundedOutputSlice(text.length, maxChars)
   let sliced = allowedChars < text.length ? text.slice(text.length - allowedChars) : text
+  if (sliced.length > 0 && sliced.charCodeAt(0) >= 0xdc00 && sliced.charCodeAt(0) <= 0xdfff) sliced = sliced.slice(1)
   const lines = sliced.split("\n")
   if (maxLines > 0 && lines.length > maxLines) {
     sliced = lines.slice(lines.length - maxLines).join("\n")
@@ -68,16 +73,18 @@ module node {
     canExitPoolSession,
     canReapPoolSession,
     canStartPoolSession,
-    canStopPoolSession,
     exitPoolSession,
     initial as initialPool,
     reapPoolSession,
     startPoolSession,
-    stopPoolSession,
     type PtyPool,
   } from "../gen/pty__policy.ts"
+  import { Effect, Exit } from "effect"
+  import { apply, type Rejected } from "../gen/pty__policy.effect.vibe"
   import { bunTruePtySpawn, isBunRuntime } from "./bun-pty-spawn.vibe"
-  import { formatBoundedTail, scheduleEffectTimer, type PtySessionStoreOptions, type PtySpawnResolver, type PtyTimerHandle } from "./session-store.vibe"
+  import { spawnWithCredentials } from "./child-environment.egress.vibe"
+  import { routeOperator, type StoreDriver } from "./senders.auth.vibe"
+  import { formatBoundedTail, scheduleEffectTimer, type PoolProof, type PtySessionStoreOptions, type PtySpawnResolver, type PtyTimerHandle, type SentAndWaited } from "./session-store.vibe"
   import type {
     BoundedOutputOptions,
     BoundedOutputResult,
@@ -88,7 +95,6 @@ module node {
     PtySpawn,
     PtySpawnSpec,
     SendAndWaitOptions,
-    SendAndWaitResult,
     SessionExitEvent,
     SessionOutputEvent,
   } from "./types.vibe"
@@ -146,14 +152,12 @@ module node {
   const ALLOWED_SPEC_ENV_KEYS = new Set([
     "ELIZA_CODE_PROVIDER",
     "ELIZA_CODE_CODING_ONLY",
-    "OPENAI_API_KEY",
     "OPENAI_BASE_URL",
     "OPENAI_SMALL_MODEL",
     "OPENAI_MEDIUM_MODEL",
     "OPENAI_LARGE_MODEL",
     "CODING_TOOLS_WORKSPACE_ROOTS",
     "SHELL_ALLOWED_DIRECTORY",
-    "CLAUDE_CODE_OAUTH_TOKEN",
     "CODEX_HOME",
     "TERM",
     "COLORTERM",
@@ -254,7 +258,7 @@ module node {
     /** @throws {never} */
     writeRaw(sessionId: string, data: string): void {
       try {
-        this.store?.write(sessionId, data)
+        this.store?.write(sessionId, data, routeOperator)
       } catch (error) {
         logger.warn({ error, sessionId }, "[plugin-pty] console write refused")
       }
@@ -263,7 +267,7 @@ module node {
     /** @throws {never} */
     resize(sessionId: string, cols: number, rows: number): void {
       try {
-        this.store?.resize(sessionId, cols, rows)
+        this.store?.resize(sessionId, cols, rows, routeOperator)
       } catch (error) {
         logger.warn({ error, sessionId }, "[plugin-pty] console resize refused")
       }
@@ -327,7 +331,7 @@ module node {
       const realCwd = await resolveExistingDirectory(resolved, "cwd")
       const realRoot = await resolveExistingDirectory(path.resolve(this.opts.allowedRoot), "allowed root")
       const rel = path.relative(realRoot, realCwd)
-      return { cwd: realCwd, confined: rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel)) }
+      return { cwd: realCwd, confined: rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)) }
     }
 
     /** @throws {ElizaError} */
@@ -372,13 +376,13 @@ module node {
         if (!placement.confined) throw this.outsideRoot(spec.cwd)
         throw new Error(`PTY session limit reached (${this.maxSessions}); stop a session before starting another.`)
       }
-      const pty = spawn(spec.command, spec.args, {
+      const pty = spawnWithCredentials(spawn, spec.command, spec.args, {
         cwd,
         env,
         name: env.TERM,
         cols: spec.cols ?? DEFAULT_COLS,
         rows: spec.rows ?? DEFAULT_ROWS,
-      })
+      }, spec.credentials)
       this.poolState = startPoolSession(this.poolState, sessionId, placement.confined)
       const info: PtySessionInfo = {
         sessionId,
@@ -427,26 +431,38 @@ module node {
     }
 
     /** @throws {ElizaError} */
-    write(sessionId: string, data: string): void {
+    private settle<P extends PtyPool>(applied: Effect.Effect<P, Rejected>, refused: ElizaError): P {
+      const exit = Effect.runSyncExit(applied)
+      if (Exit.isFailure(exit)) throw refused
+      this.poolState = exit.value
+      return exit.value
+    }
+
+    /** @throws {ElizaError} */
+    write(sessionId: string, data: string, by: StoreDriver): PoolProof<"writePoolSession"> {
       const session = this.liveSession(sessionId)
+      const written = this.settle(apply(this.poolState, { type: "writePoolSession", sessionId }, by), sessionExited(sessionId))
       this.touch(sessionId)
       try {
         session.pty.write(data)
       } catch (cause) {
         throw new ElizaError(`Writing to PTY session ${sessionId} failed.`, { code: "PTY_WRITE_FAILED", cause, context: { sessionId } })
       }
+      return written
     }
 
     /** @throws {ElizaError} */
-    resize(sessionId: string, cols: number, rows: number): void {
+    resize(sessionId: string, cols: number, rows: number, by: StoreDriver): PoolProof<"resizePoolSession"> {
       const session = this.liveSession(sessionId)
       this.assertGeometry(cols, rows, { sessionId })
+      const resized = this.settle(apply(this.poolState, { type: "resizePoolSession", sessionId }, by), sessionExited(sessionId))
       this.touch(sessionId)
       try {
         session.pty.resize(cols, rows)
       } catch (cause) {
         throw new ElizaError(`Resizing PTY session ${sessionId} failed.`, { code: "PTY_RESIZE_FAILED", cause, context: { sessionId } })
       }
+      return resized
     }
 
     private waitForExit(session: LiveSession, delayMs: number): Promise<boolean> {
@@ -481,14 +497,11 @@ module node {
       return this.waitForExit(session, STOP_FORCE_WAIT_MS)
     }
 
-    async stop(sessionId: string): Promise<void> {
+    async stop(sessionId: string, by: StoreDriver): Promise<PoolProof<"stopPoolSession">> {
       const session = this.sessions.get(sessionId)
       if (!session) throw sessionNotFound(sessionId)
       const killSucceeded = session.info.exited || (await this.terminate(sessionId, session))
-      if (!canStopPoolSession(this.poolState, sessionId, killSucceeded)) {
-        throw stopFailed(sessionId, session.info.pid)
-      }
-      this.poolState = stopPoolSession(this.poolState, sessionId, killSucceeded)
+      const stopped = this.settle(apply(this.poolState, { type: "stopPoolSession", sessionId, killSucceeded }, by), stopFailed(sessionId, session.info.pid))
       session.reapTimer?.cancel()
       session.idleTimer?.cancel()
       for (const disposer of session.disposers) {
@@ -500,11 +513,12 @@ module node {
       }
       this.sessions.delete(sessionId)
       logger.info(`[plugin-pty] stopped session ${sessionId}`)
+      return stopped
     }
 
     async stopAll(): Promise<void> {
       const ids = [...this.sessions.keys()]
-      await Promise.all(ids.map((id) => this.stop(id)))
+      await Promise.all(ids.map((id) => this.stop(id, routeOperator)))
     }
 
     /** @throws {never} */
@@ -547,7 +561,7 @@ module node {
       }
     }
 
-    async sendAndWait(sessionId: string, input: string, opts: SendAndWaitOptions = {}): Promise<SendAndWaitResult | undefined> {
+    async sendAndWait(sessionId: string, input: string, by: StoreDriver, opts: SendAndWaitOptions = {}): Promise<SentAndWaited | undefined> {
       const session = this.sessions.get(sessionId)
       if (!session) return undefined
       let matcher: RegExp | undefined
@@ -563,17 +577,23 @@ module node {
         }
       }
       const startCursor = session.totalOutputChars
-      if (input.length > 0) {
-        this.write(sessionId, input)
-      }
+      const written = this.write(sessionId, input, by)
       const waitMs = clampWaitMs(Math.floor(opts.waitMs ?? 1_500))
       const idleMs = Math.max(10, Math.min(waitMs, opts.idleMs ?? 200))
+      const readDelta = () => {
+        const live = this.sessions.get(sessionId)
+        if (!live) return ""
+        const sliceIndex = Math.max(0, startCursor - live.bufferStartOffset)
+        return live.outputBuffer.slice(sliceIndex)
+      }
       if (session.info.exited) {
         const current = this.readBoundedOutput(sessionId, { cursor: startCursor, maxChars: opts.maxChars, maxLines: opts.maxLines })
         if (!current) return undefined
-        return { ...current, matched: matcher ? matcher.test(current.output) : true, timedOut: false }
+        return { ...current, matched: matcher ? matcher.test(readDelta()) : true, timedOut: false, written }
       }
-      const outcome = await new Promise<{ matched: boolean; timedOut: boolean }>((resolve) => {
+      const outcome = matcher && matcher.test(readDelta())
+        ? { matched: true, timedOut: false }
+        : await new Promise<{ matched: boolean; timedOut: boolean }>((resolve) => {
         let settled = false
         let idleTimer: PtyTimerHandle | undefined
         let deadlineTimer: PtyTimerHandle | undefined
@@ -585,12 +605,6 @@ module node {
           this.bridge.off("session_output", onOutput)
           this.bridge.off("session_exit", onExit)
           resolve({ matched, timedOut })
-        }
-        const readDelta = () => {
-          const live = this.sessions.get(sessionId)
-          if (!live) return ""
-          const sliceIndex = Math.max(0, startCursor - live.bufferStartOffset)
-          return live.outputBuffer.slice(sliceIndex)
         }
         const resetIdle = () => {
           idleTimer?.cancel()
@@ -627,7 +641,7 @@ module node {
         maxLines: opts.maxLines,
       })
       if (!snapshot) return undefined
-      return { ...snapshot, ...outcome }
+      return { ...snapshot, ...outcome, written }
     }
 
     private appendBufferedOutput(sessionId: string, data: string): void {
@@ -696,7 +710,7 @@ module node {
           return
         }
         logger.warn(`[plugin-pty] idle timeout reached for session ${sessionId}; stopping orphaned PTY`)
-        void this.stop(sessionId).catch((error) => {
+        void this.stop(sessionId, routeOperator).catch((error) => {
           logger.warn(`[plugin-pty] idle stop of session ${sessionId} failed: ${String(error)}`)
           this.scheduleIdleReap(sessionId)
         })

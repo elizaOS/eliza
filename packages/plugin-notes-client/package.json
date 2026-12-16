@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/plugin-notes-client",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "Browser-safe Notes client, formats, schemas, folder organization and selected-read contracts.",
   "license": "MIT",

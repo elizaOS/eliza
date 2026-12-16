@@ -1,3 +1,4 @@
+// spec/os/appUpdate/health.md, "Story: Check the screen without disturbing me"
 package ai.eliza.plugins.agent.health;
 import android.app.Activity;
 import android.net.Uri;

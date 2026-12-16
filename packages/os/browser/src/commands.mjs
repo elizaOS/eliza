@@ -3,9 +3,16 @@
 import { blockerSelectors, pageCommand } from "./page-command.mjs";
 import { BridgeError } from "./protocol.mjs";
 
-export { COMMIT_CONTROL, pageCommand } from "./page-command.mjs";
+export {
+  ACTION_CONSEQUENCE_ORDER,
+  COMMIT_CONTROL,
+  classifyActionConsequence,
+  dismissBlockerCommand,
+  pageCommand,
+} from "./page-command.mjs";
 
 const PAGE_ANSWER_MS = 10000;
+const isWebUrl = (url) => typeof url === "string" && /^https?:\/\//i.test(url);
 
 export const answeredInTime = (browser) =>
   Object.create(browser, {
@@ -91,7 +98,7 @@ export async function executeCommand(
     const all = await read(() => api.tabs.query({}));
     return {
       tabs: all
-        .filter((tab) => /^https?:/.test(tab.url ?? ""))
+        .filter((tab) => isWebUrl(tab.url))
         .map((tab) => ({
           id: String(tab.id),
           url: tab.url,
@@ -126,13 +133,18 @@ export async function executeCommand(
   if (action === "snapshot") {
     const deadline = Date.now() + 15000;
     while (
-      (!/^https?:/.test(tab.url ?? "") || tab.status === "loading") &&
-      /^https?:/.test(tab.pendingUrl ?? tab.url ?? "") &&
+      (!isWebUrl(tab.url) || tab.status === "loading") &&
+      isWebUrl(tab.pendingUrl ?? tab.url) &&
       Date.now() < deadline
     ) {
       await read(() => new Promise((resolve) => setTimeout(resolve, 50)));
       tab = await read(() => api.tabs.get(tabId));
     }
+    if (!isWebUrl(tab.pendingUrl ?? tab.url))
+      throw new BridgeError(
+        "POLICY_BLOCKED",
+        "Browser-internal pages cannot be controlled.",
+      );
     if (tab.status === "loading")
       throw new BridgeError(
         "UNAVAILABLE",
@@ -140,7 +152,7 @@ export async function executeCommand(
         "page-loading",
       );
   }
-  if (!/^https?:/.test(tab.url ?? ""))
+  if (!isWebUrl(tab.url))
     throw new BridgeError(
       "POLICY_BLOCKED",
       "Browser-internal pages cannot be controlled.",
@@ -191,6 +203,7 @@ export async function executeCommand(
       await read(() => api.webNavigation.getAllFrames({ tabId })),
     );
     if (
+      !Array.isArray(frames) ||
       !after ||
       before.length !== after.length ||
       frames.length !== before.length ||
@@ -203,8 +216,8 @@ export async function executeCommand(
           ) ||
           !frames.some(
             (read) =>
-              read.frameId === frame.frameId &&
-              read.documentId === frame.documentId,
+              read?.frameId === frame.frameId &&
+              read?.documentId === frame.documentId,
           ),
       )
     )
@@ -245,7 +258,7 @@ export async function executeCommand(
         "STALE_REF",
         "Use a selector from the latest snapshot.",
       );
-    const [result] = await effect(() =>
+    const results = await effect(() =>
       api.scripting.executeScript({
         target: { tabId, frameIds: [Number(match[2])] },
         func: pageCommand,
@@ -261,6 +274,7 @@ export async function executeCommand(
         world: "ISOLATED",
       }),
     );
+    const result = Array.isArray(results) ? results[0] : undefined;
     if (result?.result?.error)
       throw new BridgeError(
         result.result.error.kind,

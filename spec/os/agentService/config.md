@@ -18,10 +18,15 @@ The host file holds os's own fields, `service` (the subclass's class name),
 (backend, `cloudBaseUrl`, `smallModel`, `largeModel`, `imageModel`, own-key
 fields), `embeddings` and `embeddingDimensions`, `persistMemory`,
 `callerRole`, `views`, `timeZone`, `hostContextRevision`, `privacy`,
-`google`, `retention` and `environment`. The service forwards
+`google`, `retention` and `environment`. `views` is a list of at most 64
+views, at most 16384 bytes as JSON; a longer one refuses the start. The service forwards
 `hostContextRevision` as a positive safe integer when the host file
 provides it. A host file without `timeZone` launches with the device's zone
-at that start. There is no separate `cloud {…}` record. The character file is
+at that start. The host file names its backend exactly once. It accepts
+`model` or the schema 1 `cloud` record with `baseUrl` and optional
+`smallModel` and `largeModel`. A launch using the `cloud` record has a cloud
+backend, with empty strings for omitted model names and for the image model.
+The character file is
 `Launch`'s character and the policy file its `policy` (`actions.allowed`,
 `plugins.load`, optional `plugins.product`); a deny list or a refused-action
 list is not part of it. Reading the assets, JSON decoding, the class-name and
@@ -95,6 +100,8 @@ pure def routesAdmitted(d: AgentData): bool = Routes::validList(rendererRoutes(d
 
 ### The character, policy and launch settings are admitted exactly as the agent admits them
 
+The build and the service preserve both required privacy switches and the
+optional `localPiiRedaction` boolean in the agent's launch format.
 The service applies the agent's own checks, so a file it admits is never
 refused by the agent as a configuration error (exit 78). The backend's shape
 is checked here, as the agent would judge it with some named account signed
@@ -167,8 +174,8 @@ pure def lawLaunchNamesOnlyTheActiveKeysAccount(d: AgentData, cred: C::DeviceCre
 
 ### A launch carries the Google consent the owner saved, else the host file's
 
-The host file's `google` is what the agent may change in the owner's Gmail
-and Calendar until the owner chooses. A service subclass that keeps the
+The host file's `google` sets what the agent may change in the owner's Gmail,
+Calendar and Drive until the owner chooses. A service subclass that keeps the
 owner's own choice gives it once per launch, after the launch hook, and that
 launch carries it whole in place of the host file's; the rest of the
 document is unchanged. A subclass that keeps none leaves the host file's.
@@ -188,7 +195,7 @@ pure def consentedLaunch(v: StartVerdict, saved: SavedConsent): StartVerdict = m
 }
 pure def launchGoogle(v: StartVerdict): Launch::GoogleConsent = match v {
   | LaunchReady(r) => r.launch.document.google
-  | _ => { gmailChanges: false, calendarEdits: false }
+  | _ => { gmailChanges: false, calendarEdits: false, driveChanges: false }
 }
 pure def lawLaunchCarriesTheSavedConsentElseTheHostFiles(d: AgentData, cred: C::DeviceCredential, worker: RP::LaunchWorker, saved: SavedConsent): bool = {
   val v = startVerdict(d, cred, worker)
@@ -199,8 +206,8 @@ pure def lawLaunchCarriesTheSavedConsentElseTheHostFiles(d: AgentData, cred: C::
     | LaunchWithheld(w) => withheldAs(c, w.cause)
   }
 }
-pure val savedValues = Set(HostConsent, OwnerChose({ consent: { gmailChanges: true, calendarEdits: true } }),
-  OwnerChose({ consent: { gmailChanges: false, calendarEdits: true } }), OwnerChose({ consent: { gmailChanges: false, calendarEdits: false } }))
+pure val savedValues = Set(HostConsent, OwnerChose({ consent: { gmailChanges: true, calendarEdits: true, driveChanges: true } }),
+  OwnerChose({ consent: { gmailChanges: false, calendarEdits: true, driveChanges: false } }), OwnerChose({ consent: { gmailChanges: false, calendarEdits: false, driveChanges: false } }))
 ```
 
 ### Only a cloud launch is framed with the device key, and an own-key launch with the owner's provider key or none
@@ -240,9 +247,12 @@ pure val providerVersionValues = Set(0, 1, 2)
 When the consumer has registered the device's mail broker
 ([cloud requests](../signIn/cloudRequests.md)) and it opens for the launch's
 account, a cloud launch's process environment names the broker's loopback
-endpoint as `ELIZA_MANAGED_GMAIL_READ_BROKER` and a bearer made for this
-launch as `ELIZA_MANAGED_GMAIL_READ_BROKER_TOKEN`. The launch document never
-names either. An own-key or keyless launch, or a broker that is not
+endpoint as `ELIZA_MANAGED_GMAIL_READ_BROKER`,
+`ELIZA_MANAGED_CALENDAR_READ_BROKER` and `ELIZA_MANAGED_DRIVE_READ_BROKER`, and a
+bearer made for this launch as `ELIZA_MANAGED_GMAIL_READ_BROKER_TOKEN`,
+`ELIZA_MANAGED_CALENDAR_READ_BROKER_TOKEN` and
+`ELIZA_MANAGED_DRIVE_READ_BROKER_TOKEN`. The launch document never
+names any of them. An own-key or keyless launch, or a broker that is not
 registered or could not open, is handed none, and the agent then reads mail
 as it would without a device; no earlier launch's bearer is admitted from
 then on. The broker opens for a launch only once the live service goes on
@@ -316,9 +326,9 @@ pure def lawReadyLaunchFollowsFrameCredential(d: AgentData, cred: C::DeviceCrede
 }
 pure val workerValues = Set(RP::NoLaunchWorker, RP::NamedWorker({ runtimeDir: "files/worker", executable: "worker", sha256: "w1" }))
 pure val credValues = {
-  val active = { ...C::initial, lastVersion: 1, custody: C::Active({ version: 1, credentialId: "c1", account: { userId: "user1", organizationId: "org1" }, keyExpiresAt: 1000 }) }
+  val active = { ...C::initial, lastVersion: 1, custody: C::Active({ version: 1, credentialId: "c1", account: { userId: "user1", organizationId: "org1" }, keyExpiresAt: 1000, ownerGeneration: 1 }) }
   Set(C::initial, active, { ...active, custody: C::Expired({ account: { userId: "user1", organizationId: "org1" } }) },
-    { ...active, custody: C::Active({ version: 1, credentialId: "c1", account: { userId: "", organizationId: "org1" }, keyExpiresAt: 1000 }) })
+    { ...active, custody: C::Active({ version: 1, credentialId: "c1", account: { userId: "", organizationId: "org1" }, keyExpiresAt: 1000, ownerGeneration: 1 }) })
 }
 pure val otherCredValues = credValues
 pure val dValues = {
@@ -327,7 +337,7 @@ pure val dValues = {
   val status: Routes::Route = { method: Routes::Get, delivery: Routes::Buffered, path: List(Routes::Literal({ text: "api" }), Routes::Literal({ text: "status" })), query: List(), limit: Routes::AnySize }
   val cloud = Launch::CloudBackend({ baseUrl: "https://cloud.example", baseUrlShape: Launch::HttpsOrigin, smallModel: "", largeModel: "", imageModel: "" })
   val launch: HostLaunch = { backend: cloud, embeddings: Launch::NoEmbeddings, persistMemory: false, callerRole: Launch::ChatAsUser,
-    google: { gmailChanges: false, calendarEdits: false }, retention: Launch::KeepLogs, environment: List() }
+    google: { gmailChanges: false, calendarEdits: false, driveChanges: false }, retention: Launch::KeepLogs, environment: List() }
   val host: HostFile = { schema: 1, service: QualifiedClass({ className: "app.example.AgentService" }), notification: { channel: words, title: words, text: words, failure: failure },
     routes: List({ prefixes: List(List()), id: Routes::flatParam, routes: List(status) }), launch: launch }
   val good: AgentData = { hostBytes: 900, characterBytes: 400, policyBytes: 300, host: host,

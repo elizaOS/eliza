@@ -14,7 +14,21 @@ if (product.target != 'pixel10a' || product.releaseQualified != false || !(host 
     config.wakeNames.isEmpty() || config.wakeNames.size() > 8 || config.wakeNames.any { !(it instanceof String) || !(it ==~ /^[a-z][a-z0-9]{0,31}$/) } ||
     config.wakeNames.toSet().size() != config.wakeNames.size() ||
     (config.wakeLabel != null && !(config.wakeLabel ==~ /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}$/))) throw new GradleException('[sense] invalid product identity or wake names')
-// Wake names stay lowercase for recognition; the label is only what the user reads.
+// Wake names stay lowercase for recognition; the label is only what the user reads. It must
+// still be a phrase recognition acts on: the consent screen and notification tell the user
+// to say the label (and "<label>, stop listening"), and WakePhrase only acts on an optional
+// greeting followed by a wake name. A label outside that shape would instruct a phrase that
+// never invokes, or whose stop form invokes instead of pausing, and would hide the real
+// trigger word the always-on microphone checks for.
+if (config.wakeLabel != null) {
+    def wakeLabelWords = config.wakeLabel instanceof String ?
+        config.wakeLabel.toLowerCase().split('[^a-z0-9]+').findAll { it } : []
+    def wakeLabelName = wakeLabelWords.size() == 1 ? wakeLabelWords[0] :
+        wakeLabelWords.size() == 2 && ['hey', 'hi', 'ok', 'okay', 'hello', 'yo'].contains(wakeLabelWords[0]) ?
+            wakeLabelWords[1] : null
+    if (wakeLabelName == null || !config.wakeNames.contains(wakeLabelName))
+        throw new GradleException('[sense] wakeLabel must be a wake name, optionally after a greeting')
+}
 def wakeLabel = config.wakeLabel ?: config.wakeNames[0].substring(0, 1).toUpperCase() + config.wakeNames[0].substring(1)
 if (!project.hasProperty('elizaSenseSpeechProject')) throw new GradleException('[sense] elizaSenseSpeechProject is required')
 def literal = { value -> groovy.json.JsonOutput.toJson(value) }

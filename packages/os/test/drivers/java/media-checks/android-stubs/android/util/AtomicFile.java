@@ -8,6 +8,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 
 public class AtomicFile {
+  public static java.util.function.Consumer<File> beforeWrite = file -> {};
   private final File base;
   private final File next;
   private final File legacy;
@@ -40,6 +41,7 @@ public class AtomicFile {
   }
 
   public FileOutputStream startWrite() throws IOException {
+    beforeWrite.accept(base);
     restoreLegacy();
     return new FileOutputStream(next);
   }

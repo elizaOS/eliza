@@ -1,5 +1,5 @@
-// spec/os/image/signing.md, "An unmapped APK, APEX or verified-boot key refuses signing"; spec/os/image/signing.md, "Verified boot is signed with SHA256_RSA4096 and chains exactly vbmeta_system and vbmeta_vendor"; spec/os/image/signing.md, "The update package is built only after every re-signed APK and APEX verifies with a release certificate"
-import { bootChainAdmitted } from "../../gen/os__image__signing.effect.vibe"
+// spec/os/image/signing.md, "An unmapped APK, APEX or verified-boot key refuses signing"; spec/os/image/signing.md, "Verified boot signs the enrolled device's complete chain with SHA256_RSA4096"; spec/os/image/signing.md, "The update package is built only after every re-signed APK and APEX verifies with a release certificate"
+import { bootChainAdmitted, stallionRollbackLocation } from "../../gen/os__image__signing.effect.vibe"
 import { ChildProcess } from "effect/process"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import { SigningRefused } from "./signing-keys.vibe"
@@ -20,6 +20,8 @@ module node {
     readonly location: number
     readonly publicKeySha256: string
     readonly imageSha256: string
+    readonly hashes: readonly HashEntry[]
+    readonly coverage: readonly string[]
     readonly chains: readonly ChainEntry[]
   }
 
@@ -70,8 +72,80 @@ module node {
     return Number(value)
   }
 
-  export function verifiedVbmeta(bytes: Uint8Array, expectedKey: string): VerifiedBootImage {
-    const image = Buffer.from(bytes)
+  interface HashEntry {
+    readonly partition: string
+    readonly size: number
+    readonly salt: string
+    readonly digest: string
+    readonly encoded: string
+  }
+
+  function partitionName(name: Buffer): string {
+    const partition = name.toString("latin1")
+    if (!/^[a-z][a-z0-9_]*$/.test(partition)) throw new Error("Invalid AVB partition name")
+    return partition
+  }
+
+  function verifiedHash(bytes: Buffer, hash: HashEntry): void {
+    if (bytes.length !== hash.size || createHash("sha256").update(Buffer.from(hash.salt, "hex")).update(bytes).digest("hex") !== hash.digest) {
+      throw new Error("Image bytes differ from the signed hash for " + hash.partition)
+    }
+  }
+
+  function readDescriptors(block: Buffer) {
+    const chains: ChainEntry[] = []
+    const hashes: HashEntry[] = []
+    const coverage: string[] = []
+    let count = 0
+    for (let offset = 0; offset < block.length;) {
+      const prefix = bounded(block, offset, 16)
+      const tag = prefix.readBigUInt64BE(0)
+      const size = number(prefix, 8)
+      const body = bounded(block, offset + 16, size)
+      if (size % 8 !== 0) throw new Error("AVB descriptor size is not aligned")
+      if (tag === 4n) {
+        const head = bounded(body, 0, 76)
+        const location = head.readUInt32BE(0)
+        const name = bounded(body, 76, head.readUInt32BE(4))
+        const publicKey = bounded(body, 76 + name.length, head.readUInt32BE(8))
+        if (location === 0 || head.readUInt32BE(12) !== 0 || publicKey.length !== 1032 || publicKey.readUInt32BE(0) !== 4096) throw new Error("Invalid verified-boot chain")
+        chains.push({ partition: partitionName(name), location, publicKeySha256: sha256(publicKey) })
+      } else if (tag === 2n) {
+        const head = bounded(body, 0, 116)
+        const name = bounded(body, 116, head.readUInt32BE(40))
+        const salt = bounded(body, 116 + name.length, head.readUInt32BE(44))
+        const digest = bounded(body, 116 + name.length + salt.length, head.readUInt32BE(48))
+        const partition = partitionName(name)
+        coverage.push("hash/" + partition + "/" + head.readUInt32BE(52))
+        if (head.subarray(8, 40).equals(Buffer.concat([Buffer.from("sha256"), Buffer.alloc(26)])) && head.readUInt32BE(52) === 0 && digest.length === 32) {
+          hashes.push({ partition, size: number(head, 0), salt: salt.toString("hex"), digest: digest.toString("hex"),
+            encoded: bounded(block, offset, 16 + size).toString("hex") })
+        }
+      } else if (tag === 1n) {
+        const head = bounded(body, 0, 164)
+        const name = bounded(body, 164, head.readUInt32BE(88))
+        coverage.push("hashtree/" + partitionName(name) + "/" + head.readUInt32BE(100))
+      }
+      offset += 16 + size
+      count += 1
+    }
+    if (new Set(coverage.map((entry) => entry.split("/")[1])).size !== coverage.length) throw new Error("Duplicate AVB partition descriptor")
+    return { chains, hashes, coverage: coverage.sort(), count }
+  }
+
+  export function verifiedVbmeta(bytes: Uint8Array, expectedKey: string | undefined, partition: string): VerifiedBootImage {
+    const original = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    const footerPartition = partition === "boot" || partition === "init_boot"
+    let image = original
+    let payload: Buffer | undefined
+    if (footerPartition) {
+      const footer = bounded(original, original.length - 64, 64)
+      if (footer.toString("latin1", 0, 4) !== "AVBf" || footer.readUInt32BE(4) !== 1 || footer.readUInt32BE(8) !== 0) throw new Error("Invalid AVB boot image footer")
+      const content = bounded(original, 0, original.length - 64)
+      const offset = number(footer, 20)
+      payload = bounded(bounded(content, 0, offset), 0, number(footer, 12))
+      image = bounded(content, offset, number(footer, 28))
+    }
     const header = bounded(image, 0, 256)
     if (header.toString("ascii", 0, 4) !== "AVB0" || header.readUInt32BE(4) !== 1 ||
         header.readUInt32BE(28) !== 2 || header.readUInt32BE(120) !== 0) throw new Error("Invalid SHA256_RSA4096 verified-boot header")
@@ -81,35 +155,37 @@ module node {
     const signature = bounded(auth, number(header, 48), number(header, 56))
     const key = bounded(aux, number(header, 64), number(header, 72))
     const keySha256 = sha256(key)
-    if (key.length !== 1032 || key.readUInt32BE(0) !== 4096 || keySha256 !== expectedKey) throw new Error("AVB image has a different enrolled public key")
+    if (key.length !== 1032 || key.readUInt32BE(0) !== 4096 || (expectedKey !== undefined && keySha256 !== expectedKey)) throw new Error("AVB image has a different enrolled public key")
     const signed = Buffer.concat([header, aux])
     const publicKey = createPublicKey({ format: "jwk", key: { kty: "RSA", n: key.subarray(8, 520).toString("base64url"), e: "AQAB" } })
     if (hash.length !== 32 || !hash.equals(createHash("sha256").update(signed).digest()) || signature.length !== 512 ||
         !verify("sha256", signed, publicKey, signature)) throw new Error("AVB image signature does not verify")
-    const descriptors = bounded(aux, number(header, 96), number(header, 104))
-    const chains: ChainEntry[] = []
-    for (let offset = 0; offset < descriptors.length;) {
-      const prefix = bounded(descriptors, offset, 16)
-      const tag = prefix.readBigUInt64BE(0)
-      const size = number(prefix, 8)
-      const body = bounded(descriptors, offset + 16, size)
-      if (size % 8 !== 0) throw new Error("AVB descriptor size is not aligned")
-      if (tag === 4n) {
-        const head = bounded(body, 0, 76)
-        const location = head.readUInt32BE(0)
-        const name = bounded(body, 76, head.readUInt32BE(4))
-        const publicKey = bounded(body, 76 + name.length, head.readUInt32BE(8))
-        const partition = name.toString("utf8")
-        if (!/^[a-z][a-z0-9_]*$/.test(partition) || location === 0 || sha256(publicKey) !== expectedKey) throw new Error("Invalid verified-boot chain")
-        chains.push({ partition, location, publicKeySha256: expectedKey })
-      }
-      offset += 16 + size
+    const descriptors = readDescriptors(bounded(aux, number(header, 96), number(header, 104)))
+    if (payload !== undefined) {
+      const hash = descriptors.hashes.find((entry) => entry.partition === partition)
+      if (hash === undefined || hash.size === 0 || 256 + auth.length + aux.length !== image.length) throw new Error("Missing signed boot payload")
+      verifiedHash(payload, hash)
     }
     return { index: String(header.readBigUInt64BE(112)), location: header.readUInt32BE(124), publicKeySha256: keySha256,
-      imageSha256: sha256(image), chains }
+      imageSha256: sha256(original), ...descriptors }
+  }
+
+  export function firmwareHashMatches(image: Uint8Array, hash: HashEntry): void {
+    verifiedHash(Buffer.from(image.buffer, image.byteOffset, image.byteLength), hash)
+  }
+
+  export function carrierHashes(bytes: Uint8Array): readonly string[] {
+    const image = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    const header = bounded(image, 0, 256)
+    if (header.toString("latin1", 0, 4) !== "AVB0" || header.readUInt32BE(4) !== 1 || header.readUInt32BE(28) !== 0 ||
+        number(header, 12) !== 0 || header.readUInt32BE(120) !== 0 || number(header, 72) !== 0 || number(header, 88) !== 0 ||
+        256 + number(header, 20) !== image.length) throw new Error("Invalid descriptor-only firmware carrier")
+    const contents = readDescriptors(bounded(bounded(image, 256, number(header, 20)), number(header, 96), number(header, 104)))
+    if (contents.hashes.length !== contents.count) throw new Error("Foreign descriptor in firmware carrier")
+    return contents.hashes.map((hash) => hash.encoded).sort()
   }
 }
-import { newDigest, verifiedVbmeta, zipNames } from node
+import { type VerifiedBootImage, carrierHashes, firmwareHashMatches, newDigest, verifiedVbmeta, zipNames } from node
 export type { VerifiedBootImage } from node
 
 const literalMemberName = /^[A-Za-z0-9._+@/-]+$/
@@ -171,7 +247,7 @@ export effect function archiveEntry(zip: string, name: string, maxBytes: number 
   return try archiveBytes(zip, name, maxBytes)
 }
 
-export effect function archiveDigest(zip: string, name: string) {
+export effect function archiveDigest(zip: string, name: string, copy?: { readonly file: string; readonly sizeBytes: number }) {
   if (!literalMember(name)) throw new SigningRefused({ reason: "Invalid release ZIP entry" })
   const files = try FileSystem.FileSystem
   const spawner = try ChildProcessSpawner
@@ -179,8 +255,16 @@ export effect function archiveDigest(zip: string, name: string) {
   return try scoped(effect {
     const child = try spawner.spawn(unzipMember(archive, name))
     const hash = try Effect.try({ try: () => newDigest(), catch: (cause) => toolRefused("sha256", String(cause)) })
-    const digested = Stream.runForEach(child.stdout, (bytes) => Effect.try({ try: () => hash.update(bytes), catch: (cause) => toolRefused("sha256", String(cause)) }))
-    const [, stderr] = try.all [digested, Stream.mkString(Stream.decodeText(child.stderr))]
+    let remaining = copy?.sizeBytes
+    const checked = Stream.tap(child.stdout, (bytes) => effect {
+      if (remaining !== undefined) {
+        remaining -= bytes.length
+        if (remaining < 0) throw new SigningRefused({ reason: `Signing enlarged presigned package ${name}` })
+      }
+      try Effect.try({ try: () => hash.update(bytes), catch: (cause) => toolRefused("sha256", String(cause)) })
+    })
+    const consume = copy === undefined ? Stream.runDrain(checked) : Stream.run(checked, files.sink(copy.file, { flag: "wx", mode: 0o600 }))
+    const [, stderr] = try.all [consume, Stream.mkString(Stream.decodeText(child.stderr))]
     if ((try child.exitCode) !== 0) throw toolRefused("unzip", stderr)
     return try Effect.try({ try: () => hash.finish(), catch: (cause) => toolRefused("sha256", String(cause)) })
   })
@@ -192,7 +276,9 @@ export effect function properties(zip: string, name: string) {
   for (const line of raw.split(/\r?\n/)) {
     if (line.trim() === "" || line.startsWith("#")) continue
     const row = /^([A-Za-z0-9_.-]+)=(.*)$/.exec(line)
-    if (row === null || row[1] === undefined || row[2] === undefined || fields.has(row[1])) throw new SigningRefused({ reason: `Invalid or duplicate property in ${name}` })
+    if (row === null || row[1] === undefined || row[2] === undefined || (fields.has(row[1]) && fields.get(row[1]) !== row[2])) {
+      throw new SigningRefused({ reason: `Invalid or duplicate property in ${name}` })
+    }
     fields.set(row[1], row[2])
   }
   return Object.fromEntries(fields)
@@ -213,36 +299,134 @@ export effect function packageRows(zip: string, name: string) {
   return rows
 }
 
-export function chainedPartitions(metadata: Readonly<Record<string, string>>): string[] {
+export function chainedPartitions(metadata: Readonly<Record<string, string>>, device: string): string[] {
+  const partitionKey = device === "stallion" ? /^avb_([a-z][a-z0-9_]*)_key_path$/ : /^avb_(vbmeta_[a-z0-9_]+)_key_path$/
   return Object.keys(metadata).flatMap((name) => {
-    const chain = /^avb_(vbmeta_[a-z0-9_]+)_key_path$/.exec(name)?.[1]
-    return chain !== undefined && metadata[name] !== "" ? [chain] : []
+    const chain = partitionKey.exec(name)?.[1]
+    return chain !== undefined && chain !== "vbmeta" && metadata[name] !== "" ? [chain] : []
   })
 }
 
-export effect function verifiedBoot(zip: string, enrolledKey: string, algorithm: string) {
-  const images: Record<string, string> = {}
-  const rollbackIndexes: { partition: "vbmeta" | "vbmeta_system" | "vbmeta_vendor"; location: number; index: string }[] = []
-  const read = (partition: string) => effect {
-    const bytes = try archiveEntry(zip, `IMAGES/${partition}.img`, 32 * 1024 * 1024)
-    return try Effect.try({ try: () => verifiedVbmeta(bytes, enrolledKey), catch: (cause) => toolRefused(partition, String(cause)) })
+const bootPartitions = ["vbmeta", "vbmeta_system", "boot", "vbmeta_vendor", "init_boot"] as const
+const firmwarePartitions = ["abl", "bl1", "bl2", "bl31", "gcf", "gsa", "gsa_bl1", "ldfw", "pbl", "tzsw"]
+const firmwareCarrier = "alpha-stallion-stock-firmware.avbmeta"
+type BootPartition = typeof bootPartitions[number]
+export type BootAuthority = ReadonlyMap<BootPartition, VerifiedBootImage>
+
+export function stallionSigningMetadata(metadata: Readonly<Record<string, string>>, rootIndex: string, vendorDirectory: string): boolean {
+  const tokens = (metadata.avb_vbmeta_args ?? "").trim().split(/\s+/)
+  const permitted: Readonly<Record<string, string>> = {
+    "--padding_size": "4096",
+    "--rollback_index": rootIndex,
+    "--include_descriptors_from_image": "vendor/" + vendorDirectory + "/brand/image-features/verified-boot/" + firmwareCarrier,
   }
-  const top = try read("vbmeta")
+  const flags = tokens.filter((_, index) => index % 2 === 0)
+  return tokens.length === 2 * flags.length && new Set(flags).size === flags.length &&
+    flags.includes("--rollback_index") && flags.includes("--include_descriptors_from_image") &&
+    flags.every((name, index) => Object.hasOwn(permitted, name) && permitted[name] === tokens[2 * index + 1]) &&
+    bootPartitions.every((name) => metadata["avb_" + name + "_algorithm"] === "SHA256_RSA4096" &&
+      (name === "vbmeta" || metadata["avb_" + name + "_rollback_index_location"] === String(stallionRollbackLocation(name))))
+}
+
+function chainPartition(name: string): name is Exclude<BootPartition, "vbmeta"> {
+  return name === "vbmeta_system" || name === "vbmeta_vendor" || name === "boot" || name === "init_boot"
+}
+
+effect function bootImages(zip: string, device: string, algorithm: string, enrolledKey: string | undefined, factory: boolean) {
+  const observed = new Map<BootPartition, VerifiedBootImage>()
+  const images: Record<string, string> = {}
+  const rollbackIndexes: { partition: BootPartition; location: number; index: string }[] = []
+  const read = (partition: BootPartition, key: string | undefined) => effect {
+    const name = (factory ? "" : "IMAGES/") + partition + ".img"
+    const bytes = try archiveEntry(zip, name, partition === "boot" || partition === "init_boot" ? 128 * 1024 * 1024 : 32 * 1024 * 1024)
+    const image = try Effect.try({ try: () => verifiedVbmeta(bytes, key, partition), catch: (cause) => toolRefused(partition, String(cause)) })
+    observed.set(partition, image)
+    images[partition] = image.imageSha256
+    return image
+  }
+  const top = try read("vbmeta", enrolledKey)
   const names = top.chains.map(({ partition }) => partition)
-  if (!bootChainAdmitted(algorithm, names) || names.length !== new Set(names).size || top.location !== 0) {
+  if (!bootChainAdmitted(device, algorithm, names) || names.length !== new Set(names).size || top.location !== 0) {
     throw new SigningRefused({ reason: "A signed image has a different AVB chain or primary rollback location" })
   }
-  images.vbmeta = top.imageSha256
   rollbackIndexes.push({ partition: "vbmeta", location: top.location, index: top.index })
   for (const chain of top.chains) {
     const part = chain.partition
-    if (part !== "vbmeta_system" && part !== "vbmeta_vendor") throw new SigningRefused({ reason: "A signed image has a foreign AVB partition" })
-    const image = try read(part)
-    if (rollbackIndexes.some(({ location }) => location === chain.location) || image.chains.length !== 0 || (image.location !== 0 && image.location !== chain.location)) {
+    if (!chainPartition(part) || (device === "stallion" && chain.location !== stallionRollbackLocation(part)) ||
+        (enrolledKey !== undefined && chain.publicKeySha256 !== enrolledKey)) throw new SigningRefused({ reason: "A signed image has a foreign AVB partition, key or rollback location" })
+    const image = try read(part, chain.publicKeySha256)
+    if (rollbackIndexes.some(({ location }) => location === chain.location) || image.chains.length !== 0 ||
+        (image.location !== 0 && (device === "stallion" || image.location !== chain.location))) {
       throw new SigningRefused({ reason: "A signed image has a duplicate or inconsistent rollback location" })
     }
-    images[part] = image.imageSha256
     rollbackIndexes.push({ partition: part, location: chain.location, index: image.index })
   }
-  return { algorithm, publicKeySha256: top.publicKeySha256, chainedPartitions: names, images, rollbackIndexes }
+  return { observed, top, record: { algorithm, publicKeySha256: top.publicKeySha256, chainedPartitions: names, images, rollbackIndexes } }
+}
+
+export effect function stockBootAuthority(device: string, factory: string | undefined, digest: string | undefined) {
+  if (device !== "stallion") return undefined
+  if (factory === undefined || digest === undefined) throw new SigningRefused({ reason: "Stallion requires its pinned recovery factory archive" })
+  const files = try FileSystem.FileSystem
+  const path = try Path.Path
+  const spawner = try ChildProcessSpawner
+  return try scoped(effect {
+    const scratch = try files.makeTempDirectoryScoped()
+    const copy = path.join(scratch, "stock.zip")
+    const limit = 12 * 1024 * 1024 * 1024
+    const maximum = (bytes: number) => (chunk: Uint8Array) => effect {
+      bytes -= chunk.length
+      if (bytes < 0) throw new SigningRefused({ reason: "Factory archive exceeds its permitted size" })
+    }
+    const hash = try Effect.try({ try: () => newDigest(), catch: (cause) => toolRefused("factory", String(cause)) })
+    const checked = Stream.tap(Stream.tap(files.stream(factory), maximum(limit)), (chunk) =>
+      Effect.try({ try: () => hash.update(chunk), catch: (cause) => toolRefused("factory", String(cause)) }))
+    try Stream.run(checked, files.sink(copy, { flag: "wx", mode: 0o600 }))
+    const identity = try Effect.try({ try: () => hash.finish(), catch: (cause) => toolRefused("factory", String(cause)) })
+    if (identity.sha256 !== digest) throw new SigningRefused({ reason: "Recovery factory archive differs from the enrolled SHA-256" })
+    const members = (try archiveEntries(copy)).filter((name) => /^stallion-([A-Za-z0-9._-]+)\/image-stallion-\1\.zip$/.test(name))
+    const inner = members[0]
+    if (members.length !== 1 || inner === undefined) throw new SigningRefused({ reason: "Recovery factory archive lacks a unique stallion image archive" })
+    const nested = path.join(scratch, "images.zip")
+    const child = try spawner.spawn(unzipMember(copy, inner))
+    const [, stderr] = try.all [Stream.run(Stream.tap(child.stdout, maximum(limit)), files.sink(nested, { flag: "wx", mode: 0o600 })), Stream.mkString(Stream.decodeText(child.stderr))]
+    if ((try child.exitCode) !== 0) throw toolRefused("unzip", stderr)
+    try archiveEntries(nested)
+    return (try bootImages(nested, device, "SHA256_RSA4096", undefined, true)).observed
+  })
+}
+
+export effect function verifiedBoot(zip: string, device: string, enrolledKey: string | undefined, algorithm: string, authority: BootAuthority | undefined) {
+  const layout = try bootImages(zip, device, algorithm, enrolledKey, false)
+  if (device !== "stallion") return layout.record
+  if (authority === undefined) throw new SigningRefused({ reason: "Stallion lacks authenticated stock boot metadata" })
+  for (const [name, image] of layout.observed) {
+    const stock = authority.get(name)
+    if (stock === undefined || image.index.length < stock.index.length || (image.index.length === stock.index.length && image.index < stock.index) ||
+        image.coverage.length !== stock.coverage.length || image.coverage.some((entry, index) => entry !== stock.coverage[index])) {
+      throw new SigningRefused({ reason: "A signed image changes the factory partition coverage or lowers its rollback index: " + name })
+    }
+  }
+  const stock = authority.get("vbmeta")
+  const entries = try archiveEntries(zip)
+  const carriers = entries.filter((entry) => ["RADIO/", "IMAGES/", "PREBUILT_IMAGES/"].some((prefix) => entry === prefix + firmwareCarrier))
+  if (stock === undefined || carriers.length !== 1 || carriers[0] !== "RADIO/" + firmwareCarrier) throw new SigningRefused({ reason: "Missing or ambiguous stock firmware descriptor carrier" })
+  const bytes = try archiveEntry(zip, carriers[0])
+  const carried = try Effect.try({ try: () => carrierHashes(bytes), catch: (cause) => toolRefused("firmware carrier", String(cause)) })
+  const firmware = stock.hashes.filter((hash) => firmwarePartitions.includes(hash.partition))
+  const encoded = firmware.map((hash) => hash.encoded).sort()
+  if (encoded.length !== firmwarePartitions.length || carried.length !== encoded.length || carried.some((hash, index) => hash !== encoded[index])) {
+    throw new SigningRefused({ reason: "The carrier does not preserve the factory's ten firmware descriptors" })
+  }
+  for (const hash of firmware) {
+    const descriptor = layout.top.hashes.find((entry) => entry.partition === hash.partition)
+    const members = entries.filter((entry) => ["RADIO/", "IMAGES/", "PREBUILT_IMAGES/"].some((prefix) => entry === prefix + hash.partition + ".img"))
+    const member = members[0]
+    if (descriptor?.encoded !== hash.encoded || members.length !== 1 || member === undefined || hash.size <= 0 || hash.size > 128 * 1024 * 1024) {
+      throw new SigningRefused({ reason: "Missing or changed stock firmware descriptor or image: " + hash.partition })
+    }
+    const image = try archiveEntry(zip, member, hash.size)
+    try Effect.try({ try: () => firmwareHashMatches(image, hash), catch: (cause) => toolRefused(member, String(cause)) })
+  }
+  return layout.record
 }
