@@ -609,10 +609,14 @@ export effect function openRequest(adapter: IDatabaseAdapter, proposalId: string
   return { proposalId, machine, result: row.result, claim: row.claim, providerReceipt: row.providerReceipt, terms: row.terms, createdAt: row.createdAt }
 }
 
+export function deviceOriginWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 export effect function offerRequest(adapter: IDatabaseAdapter, offer: OfferEvent, by: Sender<SessionOwner>, terms: RequestTerms, ownerRevision?: number): DeviceRequestRecord!(DeviceStoreUnavailable | Rejected | ProposalIdTaken) {
   const enrolled = try currentEnrollment(adapter)
   const privateTurn = ownerRevision === enrolled.revision && terms.binding === "NoBinding" &&
-    offer.origin.conversationId !== "" && offer.origin.requestId !== "" && offer.origin.inReplyTo !== ""
+    deviceOriginWritten(offer.origin.conversationId) && deviceOriginWritten(offer.origin.requestId) && deviceOriginWritten(offer.origin.inReplyTo)
   const bridge = bridgeForOffer(enrolled.state, offer.capability, enrolled.ownerControls, privateTurn)
   const offered = try apply({ ...enrolled.state, bridge }, offer, by)
   const seeded = try stored("seed a device request", () => seedRequest(adapter, enrolled.revision, offered, terms))
