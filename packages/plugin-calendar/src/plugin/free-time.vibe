@@ -64,7 +64,7 @@ function markedFree(event: CalendarEvent): boolean {
 export function blockingSpans(events: readonly CalendarEvent[], timeZone: string): TimeWindow[] | undefined {
   const spans: TimeWindow[] = []
   for (const event of events) {
-    if (!eventBlocks(event.status.trim().toLowerCase() === "cancelled", ownerDeclined(event), markedFree(event))) continue
+    if (!eventBlocks(event.status.replace(/[\u200B-\u200D\uFEFF]/g, "").trim().toLowerCase() === "cancelled", ownerDeclined(event), markedFree(event))) continue
     const span = occupied(event, timeZone)
     if (span === undefined) return undefined
     spans.push(span)
