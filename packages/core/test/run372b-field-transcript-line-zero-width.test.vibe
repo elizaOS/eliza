@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { fieldLineWritten } from "../src/runtime/response-field-transcript.vibe"
+
+it("No field-transcript line renders as nothing", () => {
+  assert.isFalse(fieldLineWritten("\u200b"))
+  assert.isFalse(fieldLineWritten("  "))
+  assert.isTrue(fieldLineWritten("replyText: hi"))
+})

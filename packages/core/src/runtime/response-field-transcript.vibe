@@ -56,6 +56,10 @@ function closesFence(line: string, open: OpenFence): boolean {
   )
 }
 
+export function fieldLineWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 export function looksLikeRawFieldTranscript(text: unknown): boolean {
   if (typeof text !== "string" || text.length === 0) return false
   let fence: OpenFence | null = null
@@ -70,7 +74,7 @@ export function looksLikeRawFieldTranscript(text: unknown): boolean {
       fence = opened
       continue
     }
-    if (line.trim().length === 0) continue
+    if (!fieldLineWritten(line)) continue
     const match = FIELD_LINE.exec(line)
     if (!leadsWithFieldLine) {
       if (!match) return false
