@@ -172,26 +172,30 @@ function toTriggerInput(spec: ScheduleTriggerSpec, nowMs: number): TriggerInput 
   }
 }
 
+function finiteNextFireAtMs(value: number | null): number | null {
+  return value !== null && Number.isFinite(value) ? value : null
+}
+
 export function evaluateTrigger(spec: ScheduleTriggerSpec, nowMs: number): TriggerEvaluation {
   const input = toTriggerInput(spec, nowMs)
   const due = triggerDue(input)
   if (spec.kind === "cron") {
     const next = computeNextCronRunAtMs(spec.expression, nowMs, spec.timeZone ?? "UTC")
-    return { due, nextFireAtMs: next ?? null }
+    return { due, nextFireAtMs: finiteNextFireAtMs(next ?? null) }
   }
   if (spec.kind === "interval") {
     const next = nextIntervalFireAt(spec.lastFiredAt ?? 0, spec.intervalMs, nowMs)
-    return { due, nextFireAtMs: next > 0 ? next : null }
+    return { due, nextFireAtMs: finiteNextFireAtMs(next > 0 ? next : null) }
   }
   if (spec.kind === "once") {
-    return { due, nextFireAtMs: (spec.lastFiredAt ?? 0) === 0 && spec.atMs > nowMs ? spec.atMs : null }
+    return { due, nextFireAtMs: finiteNextFireAtMs((spec.lastFiredAt ?? 0) === 0 && spec.atMs > nowMs ? spec.atMs : null) }
   }
   if (spec.kind === "relative_to_anchor") {
     const target = spec.anchorTimeMs > 0 ? spec.anchorTimeMs + spec.offsetMs : null
-    return { due, nextFireAtMs: target !== null && target > nowMs ? target : null }
+    return { due, nextFireAtMs: finiteNextFireAtMs(target !== null && target > nowMs ? target : null) }
   }
   if (spec.kind === "during_window") {
-    return { due, nextFireAtMs: nowMs < spec.windowStartMs ? spec.windowStartMs : null }
+    return { due, nextFireAtMs: finiteNextFireAtMs(nowMs < spec.windowStartMs ? spec.windowStartMs : null) }
   }
   return { due, nextFireAtMs: null }
 }
