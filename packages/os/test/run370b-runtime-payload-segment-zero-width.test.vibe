@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { payloadSegmentWritten } from "../src/build/runtime-payload.vibe"
+
+it("No payload segment renders as nothing", () => {
+  assert.isFalse(payloadSegmentWritten("\u200b"))
+  assert.isFalse(payloadSegmentWritten("  "))
+  assert.isTrue(payloadSegmentWritten("assets"))
+})

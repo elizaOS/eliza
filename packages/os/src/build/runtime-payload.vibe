@@ -220,7 +220,11 @@ interface Runtime {
 const specAbi = (abi: AndroidAbi): Abi => abi === "arm64-v8a" ? "Arm64" : "X86_64"
 const androidAbi = (abi: Abi): AndroidAbi => abi === "Arm64" ? "arm64-v8a" : "x86_64"
 const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1)
-const safeRelative = (path: string) => path !== "" && !path.startsWith("/") && !path.includes("\\") && !path.includes("\0") && !path.split("/").some((part) => part === "" || part === "." || part === "..")
+export function payloadSegmentWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
+const safeRelative = (path: string) => path !== "" && !path.startsWith("/") && !path.includes("\\") && !path.includes("\0") && !path.split("/").some((part) => !payloadSegmentWritten(part) || part === "." || part === "..")
 
 function kindOf(path: string, origin: FileKind): FileKind {
   const name = baseName(path).toLowerCase()
