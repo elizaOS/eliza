@@ -592,6 +592,10 @@ effect function signedOwner(context: RouteContext) {
   return signed
 }
 
+export function quoteIdWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 effect function startCommand(spec: CommandSpec, context: RouteContext) {
   const signed = try signedOwner(context)
   const body = try jsonBody(context, CommandBody)
@@ -600,7 +604,7 @@ effect function startCommand(spec: CommandSpec, context: RouteContext) {
     ...signed, idempotencyKey: body.idempotencyKey, subscriptionId: body.subscriptionId, expectedRevision: body.expectedSubscriptionRevision
   }
   if (spec.kind !== "UndoCommand") return json(try runCommand(spec, request))
-  if (!idempotencyKeyPattern.test(body.idempotencyKey) || body.quoteId === "") throw refused("InvalidRequest")
+  if (!idempotencyKeyPattern.test(body.idempotencyKey) || (body.quoteId !== undefined && !quoteIdWritten(body.quoteId))) throw refused("InvalidRequest")
   const confirmed = { ...request, terms: body.quoteId === undefined ? undefined : { quoteId: body.quoteId } }
   return json(try confirmReviewedUndo(confirmed, body.quoteId, context.request.headers.authorization))
 }
