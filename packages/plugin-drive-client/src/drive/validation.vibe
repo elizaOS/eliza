@@ -188,7 +188,7 @@ export function parseBoundedSheetRange(range: string): { readonly rows: number; 
   const startRow = Number(match[2])
   const endCol = match[3] ? columnLettersToIndex(match[3]) : startCol
   const endRow = match[4] ? Number(match[4]) : startRow
-  if (!Number.isSafeInteger(startRow) || !Number.isSafeInteger(endRow) || startRow < 1 || endRow < startRow || endCol < startCol) {
+  if (!Number.isSafeInteger(startRow) || !Number.isSafeInteger(endRow) || startRow < 1 || endRow < startRow || endCol < startCol || endCol > 18_278) {
     return null
   }
   const rows = endRow - startRow + 1
