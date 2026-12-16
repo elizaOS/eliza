@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { ownerTextWritten } from "../src/device-actions/proposal/offer.vibe"
+
+it("No owner text renders as nothing", () => {
+  assert.isFalse(ownerTextWritten("\u200b"))
+  assert.isFalse(ownerTextWritten("  "))
+  assert.isTrue(ownerTextWritten("turn it up"))
+})
