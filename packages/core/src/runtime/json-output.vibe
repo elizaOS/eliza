@@ -58,18 +58,6 @@ function parseFirstObjectRegion<T extends object>(text: string): T | null {
   return null
 }
 
-// Models often write string values with single quotes the way
-// JavaScript or Python would: {"a": 'x'}, {"a": ['x', 'y']}. Rewrite
-// those value strings as JSON strings. A single-quoted string is
-// only rewritten in value position (an object value or an array
-// element) when its closing quote is unambiguous: the next
-// non-whitespace character must be ",", "}", "]", or the end of the
-// input. Ambiguous candidates (unterminated, a raw newline, a
-// malformed \u escape, or a closing quote followed by anything
-// else, as in 'it's') abort the repair, so the input stays
-// unsalvaged instead of guessing where the string ends. Canonical
-// JSON and double-quoted string contents are copied verbatim;
-// single-quoted keys are a separate repair and are copied whole.
 function repairJsonSingleQuotedValues(raw: string): string {
   let output = ""
   let changed = false
@@ -83,8 +71,6 @@ function repairJsonSingleQuotedValues(raw: string): string {
     const char = raw[index] ?? ""
     const frame = stack[stack.length - 1]
 
-    // Double-quoted strings are copied verbatim everywhere, so
-    // single quotes inside them are never touched.
     if (char === "\"") {
       let cursor = index + 1
       let escaped = false
@@ -126,8 +112,6 @@ function repairJsonSingleQuotedValues(raw: string): string {
         changed = true
         continue
       }
-      // Not in value position: copy a readable single-quoted span
-      // whole so its contents never disturb the frame stack.
       const span = readSingleQuotedValueString(raw, index)
       if (span) {
         output += raw.slice(index, span.end)
@@ -186,9 +170,6 @@ function repairJsonSingleQuotedValues(raw: string): string {
       continue
     }
 
-    // Any other non-whitespace character in value position starts a
-    // non-string value token (a number, true, ...): the value slot
-    // is taken, so a later "'" is not a value string.
     if (frame?.state === "value" && !isValueWhitespace(char)) {
       frame.state = "after"
     }
@@ -211,13 +192,6 @@ function skipValueWhitespace(raw: string, from: number): number {
   return cursor
 }
 
-// Decode a single-quoted string starting at raw[start] === "'".
-// Returns the decoded value and the index just past the closing
-// quote, or null when the quote is unterminated, spans a raw
-// newline, or carries a malformed \u escape. Escape decoding
-// follows JavaScript single-quote semantics: \' is an apostrophe,
-// \n is a newline, \uXXXX is a code unit, and any other escaped
-// character stands for itself.
 function readSingleQuotedValueString(
   raw: string,
   start: number,
@@ -264,6 +238,9 @@ function readSingleQuotedValueString(
         value += "\v"
         index += 2
         break
+      case "\n":
+      case "\r":
+        return null
       case "0":
         value += "\0"
         index += 2
