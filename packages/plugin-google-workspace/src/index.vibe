@@ -308,15 +308,17 @@ const VALID_SCOPES: ReadonlySet<string> = new Set([
   "ContactsRead",
 ])
 
-function filterScopes(raw: readonly string[] | undefined): GoogleScope[] {
+function filterScopes(raw: readonly string[] | undefined): GoogleScope[] | undefined {
   if (raw === undefined || raw.length === 0) {
     return ["GmailRead", "CalendarRead", "DriveRead", "MeetRead", "ContactsRead"]
   }
   const out: GoogleScope[] = []
   for (const item of raw) {
-    if (VALID_SCOPES.has(item)) out.push(item as GoogleScope)
+    const canonical = [...VALID_SCOPES].find((scope) => scope.toLowerCase() === item.trim().toLowerCase())
+    if (canonical === undefined) return undefined
+    if (!out.includes(canonical as GoogleScope)) out.push(canonical as GoogleScope)
   }
-  return out.length === 0 ? ["GmailRead"] : out
+  return out
 }
 
 function parseChatBinding(runtime: IAgentRuntime): ChatBinding {
@@ -336,6 +338,7 @@ function postOAuthRoute<A>(
   failureStatus: number,
   failureMsg: string,
   run: (svc: GoogleWorkspaceService, ownerId: string, body: A) => Promise<unknown>,
+  validate?: (body: A) => boolean,
 ): GoogleWorkspaceRoute {
   return {
     method: "POST",
@@ -347,7 +350,7 @@ function postOAuthRoute<A>(
         return { status: 503, body: { error: "Google Workspace service is unavailable." } }
       }
       const decoded = Schema.decodeUnknownExit(bodySchema)(req.body)
-      if (Exit.isFailure(decoded)) return { status: 400, body: { error: invalidMsg } }
+      if (Exit.isFailure(decoded) || (validate !== undefined && !validate(decoded.value))) return { status: 400, body: { error: invalidMsg } }
       try {
         return { status: 200, body: await run(svc, ownerId, decoded.value) }
       } catch {
@@ -371,7 +374,8 @@ export const googleWorkspaceRoutes: readonly GoogleWorkspaceRoute[] = [
     },
   },
   postOAuthRoute("/api/google-workspace/oauth/connect", ConnectStartBody, "Invalid connect payload.", 409, "Could not start Google Workspace OAuth flow.", async (svc, ownerId, body) =>
-    svc.beginConnect(ownerId, body.accountId, { redirectUri: body.redirectUri, scopes: filterScopes(body.scopes) }),
+    svc.beginConnect(ownerId, body.accountId, { redirectUri: body.redirectUri, scopes: filterScopes(body.scopes) ?? [] }),
+    (body) => filterScopes(body.scopes) !== undefined,
   ),
   postOAuthRoute("/api/google-workspace/oauth/callback", ConnectCallbackBody, "Invalid OAuth callback payload.", 403, "Google Workspace OAuth callback refused.", async (svc, ownerId, body) => ({
     connection: await svc.completeConnect(ownerId, body.accountId, { state: body.state, code: body.code, redirectUri: body.redirectUri }),
