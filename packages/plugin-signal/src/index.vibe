@@ -94,6 +94,7 @@ export {
   openEncryptedPayload,
   padSignalPlaintext,
   parseSignalLinkUri,
+  sanitizeSignalAttachmentFileName,
   sealEncryptedPayload,
   SignalWireError,
   unpadSignalPlaintext,
