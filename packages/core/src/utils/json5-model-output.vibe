@@ -38,6 +38,10 @@ effect function parseCandidate(source: string, allowArray: boolean) {
   return isContainer(parsed, allowArray) ? parsed : null
 }
 
+export function fenceLabelWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 effect function extractFencedJson5(text: string, allowArray: boolean) {
   const legacy = try legacyFenceCandidate(text, allowArray)
   if (legacy?.value && text.lastIndexOf("~~~", legacy.start) < 0) return legacy.value
@@ -49,7 +53,7 @@ effect function extractFencedJson5(text: string, allowArray: boolean) {
     const label = span.openLine.slice(span.indent.length + span.marker.length).trim().toLowerCase()
     const [infoToken] = label.split(/\s+/, 1)
     const tagged = infoToken === "json" || infoToken === "json5"
-    if (!tagged && (tilde || label !== "" || untagged !== null)) continue
+    if (!tagged && (tilde || fenceLabelWritten(label) || untagged !== null)) continue
     const source = text.slice(span.start + span.openLine.length, span.closeStart).trim()
     if (source === legacy?.source) continue
     const parsed = try parseCandidate(source, allowArray)

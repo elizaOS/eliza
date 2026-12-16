@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { fenceLabelWritten } from "../src/utils/json5-model-output.vibe"
+
+it("No fence label renders as nothing", () => {
+  assert.isFalse(fenceLabelWritten("\u200b"))
+  assert.isFalse(fenceLabelWritten("  "))
+  assert.isTrue(fenceLabelWritten("json"))
+})
