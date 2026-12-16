@@ -238,6 +238,8 @@ it.effect("parseJsonObject repairs zero-width characters between tokens in model
       zwBeforeNull: parseJsonObject("{\"a\": \u200Bnull}"),
       zwAfterMinus: parseJsonObject("{\"a\": -\u200B5}"),
       zwDeepNest: parseJsonObject("{\"a\": {\"b\": {\"c\":\u200B \"x\"}}}"),
+      zwLongRun: parseJsonObject("{\"a\":" + "\u200B".repeat(5000) + "1}"),
+      zwLongMixedRun: parseJsonObject("{\"a\"" + "\u200B\uFEFF\u2060".repeat(2000) + ": 1}"),
     },
     {
       zwBeforeColon: { a: 1 },
@@ -260,13 +262,11 @@ it.effect("parseJsonObject repairs zero-width characters between tokens in model
       zwBeforeNull: { a: null },
       zwAfterMinus: { a: -5 },
       zwDeepNest: { a: { b: { c: "x" } } },
+      zwLongRun: { a: 1 },
+      zwLongMixedRun: { a: 1 },
     },
   )
 
-  // Zero-width characters inside strings are content and stay
-  // untouched, and a zero-width character flanked by token
-  // characters on both sides is refused: joining 1<ZWSP>2 or
-  // tr<ZWSP>ue could invent a token the model never wrote.
   assert.deepStrictEqual(
     {
       canonical: parseJsonObject("{\"a\": 1, \"b\": [true, null, \"x\"]}"),
@@ -278,6 +278,7 @@ it.effect("parseJsonObject repairs zero-width characters between tokens in model
       badEscapeOnly: parseJsonObject("{\"a\": \"x\\y\"}"),
       escapedZwInString: parseJsonObject("{\"a\": \"\\u200b\"}"),
       digitsJoined: parseJsonObject("{\"a\": 1\u200B2}"),
+      digitsLongRunJoined: parseJsonObject("{\"a\": 1" + "\u200B".repeat(5000) + "2}"),
       literalJoined: parseJsonObject("{\"a\": tr\u200Bue}"),
       exponentJoined: parseJsonObject("{\"a\": 1e\u200B5}"),
       fractionJoined: parseJsonObject("{\"a\": 1.\u200B5}"),
@@ -297,6 +298,7 @@ it.effect("parseJsonObject repairs zero-width characters between tokens in model
       badEscapeOnly: { a: "x\\y" },
       escapedZwInString: { a: "\u200B" },
       digitsJoined: null,
+      digitsLongRunJoined: null,
       literalJoined: null,
       exponentJoined: null,
       fractionJoined: null,

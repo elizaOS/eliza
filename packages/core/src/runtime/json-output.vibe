@@ -58,27 +58,18 @@ function parseFirstObjectRegion<T extends object>(text: string): T | null {
   return null
 }
 
-// Models and copy-paste pipelines sometimes sprinkle zero-width
-// format characters (U+200B zero width space, U+200C zero width
-// non-joiner, U+200D zero width joiner, U+2060 word joiner, and
-// U+FEFF byte order mark) between JSON tokens: {"a"<ZWSP>: 1}.
-// JSON has no use for them outside strings, so delete them there.
-// Inside strings they are content (a ZWJ joins emoji sequences, a
-// ZWNJ is meaningful in Persian and Arabic text) and are copied
-// verbatim. A zero-width character flanked by token characters on
-// both sides (1<ZWSP>2, tr<ZWSP>ue) aborts the repair: joining the
-// halves could invent a token the model never wrote, so the input
-// stays unsalvaged instead of guessing.
 function repairJsonZeroWidthChars(raw: string): string {
   let output = ""
   let changed = false
   let inString = false
   let escaped = false
+  let previous = ""
 
   for (let index = 0; index < raw.length; index++) {
     const char = raw[index] ?? ""
     if (inString) {
       output += char
+      previous = char
       if (escaped) {
         escaped = false
       } else if (char === "\\") {
@@ -91,18 +82,24 @@ function repairJsonZeroWidthChars(raw: string): string {
     if (char === "\"") {
       inString = true
       output += char
+      previous = char
       continue
     }
     if (isZeroWidthChar(char)) {
-      const before = previousSignificantChar(raw, index)
-      const after = nextSignificantChar(raw, index)
-      if (isTokenChar(before) && isTokenChar(after)) {
+      let runEnd = index + 1
+      while (runEnd < raw.length && isZeroWidthChar(raw[runEnd] ?? "")) {
+        runEnd++
+      }
+      const after = runEnd < raw.length ? (raw[runEnd] ?? "") : ""
+      if (isTokenChar(previous) && isTokenChar(after)) {
         return raw
       }
       changed = true
+      index = runEnd - 1
       continue
     }
     output += char
+    previous = char
   }
 
   return changed ? output : raw
@@ -116,32 +113,6 @@ function isZeroWidthChar(char: string): boolean {
     || char === "\uFEFF"
 }
 
-// The nearest character before `index` that is not itself a
-// zero-width character, or "" at the start of the input.
-function previousSignificantChar(raw: string, index: number): string {
-  for (let cursor = index - 1; cursor >= 0; cursor--) {
-    const char = raw[cursor] ?? ""
-    if (!isZeroWidthChar(char)) return char
-  }
-  return ""
-}
-
-// The nearest character after `index` that is not itself a
-// zero-width character, or "" at the end of the input.
-function nextSignificantChar(raw: string, index: number): string {
-  for (let cursor = index + 1; cursor < raw.length; cursor++) {
-    const char = raw[cursor] ?? ""
-    if (!isZeroWidthChar(char)) return char
-  }
-  return ""
-}
-
-// Characters that can appear inside a bare JSON token (a number or
-// a true/false/null literal). Joining two of them across a deleted
-// zero-width character would invent a token, so that form is
-// refused. String delimiters and punctuation are not token
-// characters: a zero-width character next to them sits where JSON
-// whitespace could sit, and deleting it cannot merge two tokens.
 function isTokenChar(char: string): boolean {
   return /^[0-9A-Za-z.]$/.test(char)
 }
