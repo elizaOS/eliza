@@ -1,0 +1,29 @@
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import type { UUID } from "@elizaos/core"
+import { openSqliteAdapter } from "../src/index.vibe"
+
+const AGENT = "00000000-0000-0000-0000-000000000001" as UUID
+const ENTITY = "00000000-0000-0000-0000-000000000030" as UUID
+const COMP = "00000000-0000-0000-0000-000000000040" as UUID
+
+it.effect("patches no component data through a prototype path", effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const fs = try FileSystem.FileSystem
+      const path = try Path.Path
+      const folder = try fs.makeTempDirectoryScoped()
+      const adapter = try openSqliteAdapter({ path: path.join(folder, "patch.sqlite"), agentId: AGENT })
+      try tryPromise(async () => {
+        await adapter.createComponents([{
+          id: COMP, entityId: ENTITY, agentId: AGENT, roomId: ENTITY, worldId: ENTITY,
+          sourceEntityId: ENTITY, type: "profile", createdAt: 1000, data: { visits: 1 },
+        }])
+        await adapter.patchComponents([{ componentId: COMP, ops: [{ op: "set", path: "__proto__.run351polluted", value: "yes" }] }])
+        assert.strictEqual(({} as Record<string, unknown>).run351polluted, undefined)
+        const [comp] = await adapter.getComponentsByIds([COMP])
+        assert.deepStrictEqual(comp?.data, { visits: 1 })
+      })
+    })
+  }
+})
