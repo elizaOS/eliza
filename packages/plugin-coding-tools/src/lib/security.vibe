@@ -147,9 +147,10 @@ const BLOCKED_PROC_DESCRIPTOR =
 
 export function expandHome(input: string): string {
   const home = osHomeDir()
-  if (input === "~" || input === "$HOME") return home
+  if (input === "~" || input === "$HOME" || input === "${HOME}") return home
   if (input.startsWith("~/") || input.startsWith("~\\")) return pathJoin(home, input.slice(2))
   if (input.startsWith("$HOME/") || input.startsWith("$HOME\\")) return pathJoin(home, input.slice(6))
+  if (input.startsWith("${HOME}/") || input.startsWith("${HOME}\\")) return pathJoin(home, input.slice(8))
   return input
 }
 
