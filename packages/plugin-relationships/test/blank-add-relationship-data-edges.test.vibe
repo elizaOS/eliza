@@ -1,6 +1,6 @@
 // spec/relationships/index.md, "Story: Resolve people and manage the graph inside my agent"; spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person"; spec/relationships/index.md, "The two endpoints of a relationship must belong to the requested tenant"; spec/relationships/index.md, "Merging duplicates retargets the edges of that tenant and preserves other tenants"; spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges"; spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them"
 import { assert, it } from "@effect/vitest"
-import { graphAddRelationshipDataId, graphAddRelationshipDataText, graphAddRelationshipDataValue, graphAddRelationshipDataEdge } from "../src/index.vibe"
+import { graphAddRelationshipDataId, graphAddRelationshipDataText, graphAddRelationshipDataValue, graphAddRelationshipDataEdge, graphAddRelationshipDataEndpoint } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(graphAddRelationshipDataText("\u200b"), undefined)
@@ -31,8 +31,11 @@ it("return no add-relationship data with blank-rendering edges", () => {
   assert.strictEqual(graphAddRelationshipDataValue("\u200bana-1\u200b"), "ana-1")
   assert.strictEqual(graphAddRelationshipDataValue("\u2800"), "")
   assert.strictEqual(graphAddRelationshipDataValue("ana\u200b-1"), "ana\u200b-1")
-  const edge = graphAddRelationshipDataEdge({ edgeSpace: "\u200btenant-1", fromId: "ana-1\u2800", toId: "\u200bbo-1", relation: "\u200bknows\u200b" } as never)
-  assert.deepStrictEqual(edge, { edgeSpace: "tenant-1", fromId: "ana-1", toId: "bo-1", relation: "knows" })
+  const edge = graphAddRelationshipDataEdge({ edgeSpace: "owner\u200b", fromId: "ana-1", toId: "bo-1", relation: "\u200bknows\u200b" } as never)
+  assert.deepStrictEqual(edge, { edgeSpace: "owner\u200b", fromId: "ana-1", toId: "bo-1", relation: "knows" })
+  assert.strictEqual(graphAddRelationshipDataEndpoint("ana-1"), true)
+  assert.strictEqual(graphAddRelationshipDataEndpoint("\u200bana-1"), false)
+  assert.strictEqual(graphAddRelationshipDataEndpoint("ana-1\u2800"), false)
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
@@ -50,4 +53,9 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(graphAddRelationshipDataText("1\uFE0F\u20E3\uFE0F"), "1\uFE0F\u20E3\uFE0F")
   assert.strictEqual(graphAddRelationshipDataText("\u180B"), undefined)
   assert.strictEqual(graphAddRelationshipDataText("\u034F"), undefined)
+})
+
+it("keycap after text survives and alternating blank-mark tails strip", () => {
+  assert.strictEqual(graphAddRelationshipDataText("x1\uFE0F\u20E3"), "x1\uFE0F\u20E3")
+  assert.strictEqual(graphAddRelationshipDataText("Ship" + "\u200b\u0301".repeat(4000)), "Ship")
 })
