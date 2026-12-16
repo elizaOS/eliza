@@ -59,7 +59,7 @@ export const ANDROID_ARM64_KLEIDIAI_SYMBOLS = [
 ] as const;
 
 export function kleidiDirWritten(value: string): boolean {
-  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+  return value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim().length > 0;
 }
 
 
@@ -89,7 +89,7 @@ export function androidArm64SimdCmakeFlags(
     "-DGGML_USE_DOTPROD=ON",
     `-DGGML_CPU_KLEIDIAI=${kleidiEnabled ? "ON" : "OFF"}`,
   ];
-  const kleidiDir = env.ELIZA_ANDROID_KLEIDIAI_DIR?.trim();
+  const kleidiDir = env.ELIZA_ANDROID_KLEIDIAI_DIR?.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim();
   if (kleidiEnabled && kleidiDir && kleidiDirWritten(kleidiDir)) {
     flags.push(`-DFETCHCONTENT_SOURCE_DIR_KLEIDIAI=${kleidiDir}`);
   }
