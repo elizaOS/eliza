@@ -77,3 +77,12 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(knowledgeChunkReturnText("a\uFE0F\u0301\u034F"), "a\uFE0F")
   assert.strictEqual(knowledgeChunkReturnText("e\u0301\uFE0F"), "e\u0301\uFE0F")
 })
+
+it("returned chunks carry no blank-rendering chunk id", () => {
+  const base = { docId: "doc-1", index: 0, text: "ship it", tokens: ["ship"] }
+  assert.strictEqual(knowledgeChunkReturnChunk({ ...base, chunkId: "doc-1#0" } as never)?.chunkId, "doc-1#0")
+  assert.strictEqual(knowledgeChunkReturnChunk({ ...base, chunkId: "\u200bdoc-1#0" } as never), undefined)
+  assert.strictEqual(knowledgeChunkReturnChunk({ ...base, chunkId: "\u200b" } as never), undefined)
+  const scored = scoreChunksBm25AndCosine("ship", [{ ...base, chunkId: "\u200bdoc-1#0" }, { ...base, chunkId: "doc-1#1", index: 1 }] as never)
+  assert.deepStrictEqual(scored.map((entry) => entry.chunk.chunkId), ["doc-1#1"])
+})

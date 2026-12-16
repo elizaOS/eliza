@@ -211,7 +211,7 @@ export function knowledgeChunkReturnId(value: string | undefined): string | unde
 
 export function knowledgeChunkReturnChunk(chunk: KnowledgeChunk): KnowledgeChunk | undefined {
   const text = knowledgeChunkReturnText(chunk.text)
-  if (knowledgeChunkReturnId(chunk.docId) !== chunk.docId || text === undefined) return undefined
+  if (knowledgeChunkReturnId(chunk.docId) !== chunk.docId || knowledgeChunkReturnId(chunk.chunkId) !== chunk.chunkId || text === undefined) return undefined
   const tokens = chunk.tokens.filter((token) => knowledgeChunkReturnId(token) === token)
   if (tokens.length === 0) return undefined
   return { ...chunk, text, tokens }
