@@ -15,6 +15,8 @@ describe("observeWakeWord blank-rendering command", () => {
     try scoped(effect {
       try observeWakeWord(() => lease, (event) => { forwarded.push(event.command) }, port as never)
       handler?.({ wakeWord: "hey eliza", command: "\u200b", transcript: "hey eliza", postGap: 0.2 } as never)
+      handler?.({ wakeWord: "\u200b", command: "play music", transcript: "play music", postGap: 0.2 } as never)
+      handler?.({ wakeWord: "hey eliza", command: "\u2061", transcript: "hey eliza", postGap: 0.2 } as never)
       handler?.({ wakeWord: "hey eliza", command: "play music", transcript: "hey eliza play music", postGap: 0.2 } as never)
     })
     try Effect.try(() => assert.deepStrictEqual(forwarded, ["play music"]))
