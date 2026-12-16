@@ -15,11 +15,15 @@ import { connectAndMint, deviceName, perIp, signInClient, type Credential } from
 import { fileCarried, type GrantStepped } from "./grants.vibe"
 
 const pkceText = /^[A-Za-z0-9._~-]{43,128}$/
-const Text = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))
+export function signInTextWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
+const Text = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256), Schema.makeFilter(signInTextWritten))
 const SignInBody = Schema.Struct({
-  clientId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+  clientId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200), Schema.makeFilter(signInTextWritten)),
   environment: Schema.Literals(["production", "staging"]),
-  redirectUri: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(2000)),
+  redirectUri: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(2000), Schema.makeFilter(signInTextWritten)),
   state: Text,
   codeVerifier: Text,
   deviceName: Schema.optionalKey(Schema.String),
