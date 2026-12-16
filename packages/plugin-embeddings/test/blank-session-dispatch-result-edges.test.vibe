@@ -77,3 +77,8 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(embeddingSessionDispatchText("a\uFE0F\u0301\u034F"), "a\uFE0F")
   assert.strictEqual(embeddingSessionDispatchText("e\u0301\uFE0F"), "e\u0301\uFE0F")
 })
+
+it("exact enum spellings are not cleaned before validation", () => {
+  assert.strictEqual(embeddingSessionDispatchAllowed({ type: "finishEmbedding", attempt: "\u200bPrimaryAttempt", rows: [] } as never), false)
+  assert.strictEqual(embeddingSessionDispatchAllowed({ type: "\u2800cancelEmbedding" } as never), false)
+})

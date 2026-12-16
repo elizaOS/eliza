@@ -491,11 +491,11 @@ export function embeddingSessionDispatchId(value: string | undefined): string | 
 }
 
 export function embeddingSessionDispatchAllowed(event: EmbeddingRunEvent): boolean {
-  const type = embeddingSessionDispatchText(event.type)
-  if (type === undefined || embeddingSessionDispatchId(type) !== type || /\p{M}/u.test(type)) return false
+  const type = event.type
+  if (embeddingSessionDispatchId(type) !== type || /\p{M}/u.test(type)) return false
   if (type !== "beginEmbedding" && type !== "finishEmbedding" && type !== "failEmbedding" && type !== "cancelEmbedding") return false
   if (type === "finishEmbedding" || type === "failEmbedding") {
-    const attempt = embeddingSessionDispatchText(event.attempt)
+    const attempt = event.attempt
     return attempt === "PrimaryAttempt" || attempt === "FallbackAttempt"
   }
   return true
