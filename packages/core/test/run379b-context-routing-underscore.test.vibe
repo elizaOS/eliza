@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { isPageScopedRoutingContext, parseContextList } from "../src/utils/context-routing.vibe"
+
+it("A context spelled with underscores routes as its hyphenated name", () => {
+  assert.deepStrictEqual(parseContextList("page_home, PAGE\u2066-home; general"), ["page-home", "general"])
+  assert.strictEqual(isPageScopedRoutingContext("page_home"), true)
+  assert.strictEqual(isPageScopedRoutingContext("pa\u2069ge"), true)
+  assert.strictEqual(isPageScopedRoutingContext("page\u206a-home"), true)
+  assert.strictEqual(isPageScopedRoutingContext("general"), false)
+})
