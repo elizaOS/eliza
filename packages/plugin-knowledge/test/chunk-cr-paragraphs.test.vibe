@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { chunkText } from "../src/retrieval.vibe"
+
+describe("chunkText line endings", () => {
+  it("reads a carriage-return paragraph break as a paragraph break", () => {
+    const chunks = chunkText("doc", "First paragraph about apples.\r\rSecond paragraph about oranges.", { maxChars: 64 })
+    assert.deepEqual(chunks.map((chunk) => chunk.text), ["First paragraph about apples.\n\nSecond paragraph about oranges."])
+  })
+
+  it("reads a lone carriage return as a line break and keeps CRLF as one", () => {
+    assert.deepEqual(chunkText("doc", "line one\rline two").map((chunk) => chunk.text), ["line one\nline two"])
+    assert.deepEqual(chunkText("doc", "line one\r\nline two").map((chunk) => chunk.text), ["line one\nline two"])
+  })
+})
