@@ -128,8 +128,8 @@ function progressForRecords(records: readonly TrajectoryRecord[], errored: boole
 
 function normalizedLlmLabel(params: TrajectoryRuntimeLlmCallParams): string {
   const stepType = (params as TrajectoryLlmCallRecord).stepType
-  if (typeof stepType === "string" && stepType.replace(/[\s\u200b\ufeff\u2060]/gu, "") !== "") return stepType.trim()
-  if (typeof params.purpose === "string" && params.purpose.replace(/[\s\u200b\ufeff\u2060]/gu, "") !== "") return params.purpose.trim()
+  if (typeof stepType === "string" && stepType.replace(/[\s\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\u{e0100}-\u{e01ef}]/gu, "") !== "") return stepType.trim()
+  if (typeof params.purpose === "string" && params.purpose.replace(/[\s\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\u{e0100}-\u{e01ef}]/gu, "") !== "") return params.purpose.trim()
   return "response"
 }
 

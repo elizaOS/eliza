@@ -7,6 +7,7 @@ describe("TrajectoryLoggerService blank-rendering label", () => {
     const runId = service.startTrajectory("agent-1", { trajectoryId: "turn-1", source: "chat" })
     const stepId = service.startStep(runId, { timestamp: 1000 })
     service.logLlmCall({ stepId, runId, stepType: "\u200b", model: "m", provider: "p" } as never)
+    service.logLlmCall({ stepId, runId, stepType: "\u00ad\ufe0f", purpose: "\u034f\u2066", model: "m", provider: "p" } as never)
     const records = service.getTrajectory(runId)?.records ?? []
     try Effect.try(() => assert.strictEqual(records.at(-1)?.label, "response"))
   })
