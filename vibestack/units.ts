@@ -340,10 +340,14 @@ function namespace(dir: string, name: unknown): string {
  * running as this does, and which the next check begins by removing, and for gen/proof, which the proof stage keeps to
  * the units it proves (pipeline.ts, `proofStage`), so that a check that proves nothing again writes nothing there.
  */
+export function emittedSegmentWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+}
+
 function safeEmittedPath(baseDir: string, relPosix: string, label = "gen/"): string {
   const norm = relPosix.replaceAll("\\", "/").replace(/^(?:\.\/)+/, "");
   const parts = norm.split("/");
-  if (!norm || norm.startsWith("/") || norm.includes("\0") || parts.some((p) => p === "" || p === "." || p === "..") || parts[0] === ".git") {
+  if (!norm || norm.startsWith("/") || norm.includes("\0") || parts.some((p) => !emittedSegmentWritten(p) || p === "." || p === "..") || parts[0] === ".git") {
     throw new Error(`target backend emitted unsafe path "${relPosix}"`);
   }
   const full = path.resolve(baseDir, norm);
