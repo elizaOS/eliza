@@ -8,7 +8,7 @@ import { driveAccessProvider, driveRecentContextProvider, readDriveAccessContext
 import { buildPromotedDriveReadActions, driveContext, driveReadAction } from "./agent/read-actions.vibe"
 import {
   DRIVE_MAX_LIST_ITEMS, DRIVE_MAX_TEXT_BYTES, DRIVE_RECENT_MAX_ITEMS,
-  evaluateDrivePolicy, formatStorageBytes, isOwnerAloneTurn, refusedFromFailure, refusedFromGrantReason,
+  buildDriveApprovalCard, evaluateDrivePolicy, formatStorageBytes, isOwnerAloneTurn, refusedFromFailure, refusedFromGrantReason,
   sanitizeDriveLabel, toldOwner, truncateUtf8, utf8ByteLength, wrapUntrustedDriveData,
   type DriveApprovalBinding, type DriveApprovalRequest,
 } from "./agent/safety.vibe"
@@ -19,6 +19,7 @@ export {
   DRIVE_MAX_TEXT_BYTES,
   DRIVE_RECENT_MAX_ITEMS,
   agentDriveClient,
+  buildDriveApprovalCard,
   buildPromotedDriveReadActions,
   buildPromotedDriveWriteActions,
   cloudLinkOf,
