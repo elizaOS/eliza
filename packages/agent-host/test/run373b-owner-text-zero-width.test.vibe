@@ -3,6 +3,9 @@ import { ownerTextWritten } from "../src/device-actions/proposal/offer.vibe"
 
 it("No owner text renders as nothing", () => {
   assert.isFalse(ownerTextWritten("\u200b"))
+  assert.isFalse(ownerTextWritten("\u2060"))
+  assert.isFalse(ownerTextWritten("\u00ad"))
+  assert.isFalse(ownerTextWritten("\u2800"))
   assert.isFalse(ownerTextWritten("  "))
   assert.isTrue(ownerTextWritten("turn it up"))
 })
