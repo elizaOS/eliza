@@ -33,17 +33,24 @@ module node {
     return typeof value === "string" ? value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() : ""
   }
 
+  function frameNumber(value: unknown): unknown {
+    if (typeof value === "number") return value
+    if (typeof value === "string" && /^-?\d+(\.\d+)?$/.test(frameText(value))) return Number(frameText(value))
+    return value
+  }
+
   function frameValue(value: unknown): unknown {
     if (!value || typeof value !== "object" || Array.isArray(value)) return value
     const record = value as Record<string, unknown>
     const kind = frameText(record.kind)
     return {
-      ...(record.nonce === undefined ? {} : { nonce: frameText(record.nonce) }),
-      ...(record.check === undefined ? {} : { check: Number(record.check) }),
-      ...(record.proof === undefined ? {} : { proof: frameText(record.proof).toLowerCase() }),
-      ...(record.kind === undefined ? {} : { kind: kind.toLowerCase() === "read" ? "Read" : kind.toLowerCase() === "unavailable" ? "Unavailable" : kind }),
-      ...(record.partial === undefined ? {} : { partial: record.partial === true || frameText(record.partial).toLowerCase() === "true" }),
-      ...(record.texts === undefined ? {} : { texts: Array.isArray(record.texts) ? record.texts.map((text) => text && typeof text === "object" ? { kind: frameText((text as Record<string, unknown>).kind).toUpperCase(), direction: frameText((text as Record<string, unknown>).direction).toUpperCase(), date: Number((text as Record<string, unknown>).date), body: (text as Record<string, unknown>).body } : text) : record.texts }),
+      ...record,
+      ...(record.nonce === undefined ? {} : { nonce: typeof record.nonce === "string" ? frameText(record.nonce) : record.nonce }),
+      ...(record.check === undefined ? {} : { check: frameNumber(record.check) }),
+      ...(record.proof === undefined ? {} : { proof: typeof record.proof === "string" ? frameText(record.proof).toLowerCase() : record.proof }),
+      ...(record.kind === undefined ? {} : { kind: kind.toLowerCase() === "read" ? "Read" : kind.toLowerCase() === "unavailable" ? "Unavailable" : record.kind }),
+      ...(record.partial === undefined ? {} : { partial: record.partial === true || frameText(record.partial).toLowerCase() === "true" ? true : record.partial === false || frameText(record.partial).toLowerCase() === "false" ? false : record.partial }),
+      ...(record.texts === undefined ? {} : { texts: Array.isArray(record.texts) ? record.texts.map((text) => text && typeof text === "object" ? { ...(text as Record<string, unknown>), kind: frameText((text as Record<string, unknown>).kind).toUpperCase(), direction: frameText((text as Record<string, unknown>).direction).toUpperCase(), date: frameNumber((text as Record<string, unknown>).date) } : text) : record.texts }),
     }
   }
 
