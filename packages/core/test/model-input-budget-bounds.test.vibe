@@ -1,5 +1,6 @@
 // spec/core/models.md, "Story: Dispatch a complete admitted request"; spec/core/models.md, "Admission checks the complete request without changing its source bytes"
 import { assert, it } from "@effect/vitest"
+import type { ChatMessage, PromptSegment, ToolDefinition } from "../src/types/model.vibe"
 import {
   buildModelInputBudgetOrThrow,
   DEFAULT_CONTEXT_WINDOW_TOKENS,
@@ -22,10 +23,16 @@ it(`estimateTokensFromChars clamps non-finite and non-positive counts to zero ($
   assert.strictEqual(estimateTokensFromChars(8), 3)
 })
 
-it(`buildModelInputBudget falls back to per-field measurement when completeRequest is explicitly undefined (${SPEC})`, () => {
+it(`buildModelInputBudget falls back to per-field measurement when completeRequest is undefined or null (${SPEC})`, () => {
   const payload = "x".repeat(700)
   const withUndefined = buildModelInputBudgetOrThrow({
     completeRequest: undefined,
+    system: payload,
+    messages: [{ role: "user", content: payload }],
+    estimationMode: "utf8-upper-bound",
+  })
+  const withNull = buildModelInputBudgetOrThrow({
+    completeRequest: null,
     system: payload,
     messages: [{ role: "user", content: payload }],
     estimationMode: "utf8-upper-bound",
@@ -37,6 +44,7 @@ it(`buildModelInputBudget falls back to per-field measurement when completeReque
   })
   assert.strictEqual(withUndefined.estimatedInputTokens > 1400, true)
   assert.strictEqual(withUndefined.estimatedInputTokens, withoutKey.estimatedInputTokens)
+  assert.strictEqual(withNull.estimatedInputTokens, withoutKey.estimatedInputTokens)
 
   const withDefinedRequest = buildModelInputBudgetOrThrow({
     completeRequest: { text: "short" },
@@ -44,13 +52,25 @@ it(`buildModelInputBudget falls back to per-field measurement when completeReque
     estimationMode: "utf8-upper-bound",
   })
   assert.strictEqual(withDefinedRequest.estimatedInputTokens, JSON.stringify({ text: "short" }).length)
+})
 
-  const withNullRequest = buildModelInputBudgetOrThrow({
-    completeRequest: null,
-    system: payload,
+it(`buildModelInputBudget measures malformed non-array messages, promptSegments, and tools instead of dropping them (${SPEC})`, () => {
+  const largeText = "m".repeat(350)
+  const malformedHeuristic = buildModelInputBudgetOrThrow({
+    messages: largeText as unknown as readonly ChatMessage[],
+    promptSegments: { body: largeText } as unknown as readonly PromptSegment[],
+    tools: { name: "search", payload: largeText } as unknown as readonly ToolDefinition[],
+    estimationMode: "heuristic",
+  })
+  assert.strictEqual(malformedHeuristic.estimatedInputTokens >= 300, true)
+
+  const malformedUpperBound = buildModelInputBudgetOrThrow({
+    messages: largeText as unknown as readonly ChatMessage[],
+    promptSegments: { body: largeText } as unknown as readonly PromptSegment[],
+    tools: { name: "search", payload: largeText } as unknown as readonly ToolDefinition[],
     estimationMode: "utf8-upper-bound",
   })
-  assert.strictEqual(withNullRequest.estimatedInputTokens, 0)
+  assert.strictEqual(malformedUpperBound.estimatedInputTokens > 1050, true)
 })
 
 it(`buildModelInputBudget rejects non-positive context windows and clamps oversized or negative reserves (${SPEC})`, () => {

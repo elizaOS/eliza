@@ -85,30 +85,38 @@ function normalizeEstimationMode(mode: EstimationMode | undefined): EstimationMo
 effect function estimateModelInputTokens(args: ModelInput): number!ElizaError {
   const estimationMode = normalizeEstimationMode(args.estimationMode)
   const upperBound = estimationMode === "utf8-upper-bound"
-  if (Object.hasOwn(args, "completeRequest") && args.completeRequest !== undefined) {
+  if (Object.hasOwn(args, "completeRequest") && args.completeRequest != null) {
     const measured = try textMeasure(args.completeRequest, estimationMode)
     return upperBound ? measured : estimateTokensFromChars(measured)
   }
   const messages = Array.isArray(args.messages) ? args.messages : undefined
   const promptSegments = Array.isArray(args.promptSegments) ? args.promptSegments : undefined
   const tools = Array.isArray(args.tools) ? args.tools : undefined
-  const messageChars = upperBound
-    ? try textMeasure(messages, estimationMode)
+  const messageChars = upperBound || !messages
+    ? try textMeasure(args.messages, estimationMode)
     : try totalMeasure(
-      messages?.map((message) => (isRecordObject(message) ? message.content : message)) ?? [],
+      messages.map((message) =>
+        isRecordObject(message) && Object.hasOwn(message, "content") && message.content !== undefined
+          ? message.content
+          : message
+      ),
       estimationMode,
     )
   const segmentChars = messages && messages.length > 0
     ? 0
-    : upperBound
-    ? try textMeasure(promptSegments, estimationMode)
+    : upperBound || !promptSegments
+    ? try textMeasure(args.promptSegments, estimationMode)
     : try totalMeasure(
-      promptSegments?.map((segment) => (isRecordObject(segment) ? segment.content : segment)) ?? [],
+      promptSegments.map((segment) =>
+        isRecordObject(segment) && Object.hasOwn(segment, "content") && segment.content !== undefined
+          ? segment.content
+          : segment
+      ),
       estimationMode,
     )
-  const toolChars = upperBound
-    ? try textMeasure(tools, estimationMode)
-    : try totalMeasure(tools ?? [], estimationMode)
+  const toolChars = upperBound || !tools
+    ? try textMeasure(args.tools, estimationMode)
+    : try totalMeasure(tools, estimationMode)
   const additionalChars = try totalMeasure([
     args.system,
     args.prompt,
