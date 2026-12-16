@@ -36,6 +36,9 @@ export effect function importPriorDocument(prior: PriorDocumentText, importedAt:
   if (Object.keys(shape.noteRevisions ?? {}).some((id) => !ids.has(id)) || Object.values(shape.noteRevisions ?? {}).some((value) => value > shape.revision)) {
     throw new PriorRefused({ reason: "The earlier Notes document has an invalid note mutation revision." })
   }
+  if (Object.values(shape.noteCreations ?? {}).some((id) => !ids.has(id))) {
+    throw new PriorRefused({ reason: "The earlier Notes document has a creation for a note it does not hold." })
+  }
   const cleanup = shape.trashRecordingCleanup ?? []
   const distinct = (values: readonly string[]) => new Set(values).size === values.length
   if (!distinct(cleanup.map((row) => row.operationId)) || !distinct(cleanup.map((row) => row.audioId)) || !distinct(cleanup.map((row) => row.noteId))
