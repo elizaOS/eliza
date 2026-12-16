@@ -258,13 +258,17 @@ function evaluateAccount(
   return null
 }
 
+export function capabilityIdWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 effect function selectConnectedAccount(
   intent: AccountSelectionIntent,
   accounts: readonly ConnectedAccount[],
   policy: AccountSelectionPolicy,
   signals: readonly AccountSelectionSignal[],
 ): AccountSelectionResult!ElizaError {
-  if (intent.capabilityId.trim().length === 0) {
+  if (!capabilityIdWritten(intent.capabilityId)) {
     throw invalidSelectionInput(
       "Account selection intent capabilityId must be non-empty.",
       {},
