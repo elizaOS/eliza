@@ -66,3 +66,14 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(graphResolveValuesText("a\uFE0F\u0301\u034F"), "a\uFE0F")
   assert.strictEqual(graphResolveValuesText("e\u0301\uFE0F"), "e\u0301\uFE0F")
 })
+
+it("a keycap with selectors or a second enclosing mark is not mutated", () => {
+  assert.strictEqual(graphResolveValuesText("1\uFE0F\uFE0F\u20E3"), "1\uFE0F\uFE0F\u20E3")
+  assert.strictEqual(graphResolveValuesText("#\uFE0F\uFE0F\u20E3"), "#\uFE0F\uFE0F\u20E3")
+  assert.strictEqual(graphResolveValuesText("1\uFE0E\u20E3"), "1\uFE0E\u20E3")
+  assert.strictEqual(graphResolveValuesText("1\u{E0100}\u20E3"), "1\u{E0100}\u20E3")
+  assert.strictEqual(graphResolveValuesText("1\u034F\u20E3"), "1\u034F\u20E3")
+  assert.strictEqual(graphResolveValuesText("1\u20E3\u20DD"), "1\u20E3\u20DD")
+  assert.strictEqual(graphResolveValuesText("x1\u20E3\u20DD"), "x1\u20E3\u20DD")
+  assert.strictEqual(graphResolveValuesText("1\u20E3\u20E3"), "1\u20E3")
+})
