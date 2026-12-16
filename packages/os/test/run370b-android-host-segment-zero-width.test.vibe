@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { hostSegmentWritten } from "../src/build/android-host.vibe"
+
+it("No host segment renders as nothing", () => {
+  assert.isFalse(hostSegmentWritten("\u200b"))
+  assert.isFalse(hostSegmentWritten("  "))
+  assert.isTrue(hostSegmentWritten("app"))
+})
