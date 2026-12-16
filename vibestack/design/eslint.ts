@@ -20,6 +20,11 @@ export interface DesignContext {
   sourceCode: { getAllComments(): { value: string; loc?: object | null }[] }
   report(problem: object): void
 }
+export function disableReasonWritten(comment: string): boolean {
+  const reason = comment.split("--").slice(1).join("--")
+  return reason.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 const noLiteralColors = {
   meta: {
     type: "problem" as const,
@@ -48,7 +53,7 @@ const noLiteralColors = {
     return {
       Program() {
         for (const comment of context.sourceCode.getAllComments())
-          if (/eslint-disable.*design-system\/no-literal-colors(?!.*\s--\s+\S)/s.test(comment.value) && comment.loc) context.report({ loc: comment.loc, messageId: "reason" })
+          if (/eslint-disable.*design-system\/no-literal-colors/s.test(comment.value) && !disableReasonWritten(comment.value) && comment.loc) context.report({ loc: comment.loc, messageId: "reason" })
       },
       Literal: (node: DesignNode & { value?: unknown }) => report(node, node.value),
       TemplateElement: (node: DesignNode & { value: { cooked?: string | null } }) => report(node, node.value.cooked),
