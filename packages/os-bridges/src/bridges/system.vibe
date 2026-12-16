@@ -225,7 +225,7 @@ function fold(value: string): string {
 }
 
 export function filterLauncherApps(apps: readonly InstalledApp[], query: string): InstalledApp[] {
-  const needle = fold(query.trim())
+  const needle = fold(query.replace(/[\u200b-\u200d\ufeff]/g, "").trim())
   const sorted = [...apps].sort((a, b) => collator.compare(a.label, b.label) || a.packageName.localeCompare(b.packageName) || appKey(a).localeCompare(appKey(b)))
   if (!needle) return sorted
   const rank = (app: InstalledApp) => {
