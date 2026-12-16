@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { parseRemoteProject, requirementsFor } from "../../remote/project.ts"
+
+it("A remote project reads past its spelling", () => {
+  const project = parseRemoteProject({ " MemoryGB\\u2066 ": "8", CPUS: "4", Env: [" FOO\\u2069 = bar "], Node: "v26.13.1", Commands: { " verify\\u206a ": { MemoryGb: "16", Watch: "true" } }, Include: ["./src\\\\**\\ufe0f"] }, "remote", "strict")
+  assert.strictEqual(project.memoryGb, 8)
+  assert.deepStrictEqual(project.env, ["FOO=bar"])
+  assert.strictEqual(project.node, "26.13.1")
+  assert.strictEqual(requirementsFor([project], " verify ").memoryBytes, 16 * 1024 ** 3)
+})

@@ -107,20 +107,24 @@ export const LIMITS = { memoryGb: 4096, cpus: 512, timeoutMinutes: 7 * 24 * 60, 
 const isLimit = (key: string): key is keyof typeof LIMITS => Object.hasOwn(LIMITS, key);
 /** A variable's name, or `NAME=value`. */
 const ENV_ENTRY = /^([A-Za-z_][A-Za-z0-9_]*)(?:=(.*))?$/s;
+const projectText = (value: string): string => value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim();
+const projectKey = (key: string): string => [...KEYS, "watch", "local"].find((known) => known.toLowerCase() === projectText(key).toLowerCase()) ?? projectText(key);
+const envEntryText = (entry: string): string => { const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:=([\s\S]*))?$/.exec(projectText(entry)); return match ? match[1] + (match[2] === undefined ? "" : "=" + match[2].trim()) : projectText(entry); };
 
 function positive(value: unknown, field: string, source: string, max: number): number {
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || value > max) throw new Error(`${source}.${field} must be a number between 0 and ${max}`);
-  return value;
+  const number = typeof value === "string" ? Number(projectText(value)) : value;
+  if (typeof number !== "number" || !Number.isFinite(number) || number <= 0 || number > max) throw new Error(`${source}.${field} must be a number between 0 and ${max}`);
+  return number;
 }
 
 function strings(value: unknown, field: string, source: string, check?: (item: string) => boolean): string[] {
   if (!Array.isArray(value) || !value.every((item) => typeof item === "string" && item.length > 0 && (!check || check(item)))) {
     throw new Error(`${source}.${field} must be a list of ${check ? "valid " : ""}non-empty strings`);
   }
-  return value as string[];
+  return (value as string[]).map((item) => projectText(item).replace(/\\/g, "/"));
 }
 
-const relativeGlob = (item: string) => !item.startsWith("/") && !item.split("/").includes("..");
+const relativeGlob = (item: string) => { const spelled = projectText(item).replace(/\\/g, "/").replace(/^\.\//, ""); return !spelled.startsWith("/") && !spelled.split("/").includes(".."); };
 
 /**
  * "strict" rejects unknown keys (the repo's own config check); "lenient"
@@ -129,7 +133,8 @@ const relativeGlob = (item: string) => !item.startsWith("/") && !item.split("/")
 export function parseRemoteProject(raw: unknown, source: string, mode: "strict" | "lenient"): RemoteProject {
   if (!isRecord(raw)) throw new Error(`${source} must be an object`);
   const out: RemoteProject = {};
-  for (const [key, value] of Object.entries(raw)) {
+  for (const [rawKey, value] of Object.entries(raw)) {
+    const key = projectKey(rawKey);
     if (!KEYS.has(key)) {
       if (mode === "strict") throw new Error(`${source}: unknown key "${key}"`);
       continue;
@@ -138,22 +143,25 @@ export function parseRemoteProject(raw: unknown, source: string, mode: "strict" 
       case "memoryGb": case "cpus": case "timeoutMinutes": case "stallMinutes": out[key] = positive(value, key, source, LIMITS[key]); break;
       case "detachHours": out.detachHours = positive(value, key, source, 7 * 24); break;
       case "include": case "outputs": case "lazyOutputs": case "setupInputs": case "provisionInputs": out[key] = strings(value, key, source, relativeGlob); break;
-      case "env": out.env = strings(value, key, source, (entry) => ENV_ENTRY.test(entry)); break;
+      case "env": out.env = strings(value, key, source, (entry) => ENV_ENTRY.test(envEntryText(entry))).map(envEntryText); break;
       case "setup": case "provision": case "start": out[key] = strings(value, key, source); break;
       case "node":
-        if (typeof value !== "string" || !NODE_VERSION.test(value)) throw new Error(`${source}.node must be an exact version such as "${BOX_NODE}"`);
-        out.node = value;
+        if (typeof value !== "string" || !NODE_VERSION.test(projectText(value).replace(/^v/i, ""))) throw new Error(`${source}.node must be an exact version such as "${BOX_NODE}"`);
+        out.node = projectText(value).replace(/^v/i, "");
         break;
       case "commands": {
         if (!isRecord(value)) throw new Error(`${source}.commands must map script names to overrides`);
         out.commands = {};
-        for (const [name, override] of Object.entries(value)) {
+        for (const [rawName, override] of Object.entries(value)) {
+          const name = projectText(rawName);
           if (!isRecord(override)) throw new Error(`${source}.commands.${name} must be an object`);
           const parsed: CommandOverride = {};
-          for (const [field, item] of Object.entries(override)) {
+          for (const [rawField, item] of Object.entries(override)) {
+            const field = projectKey(rawField);
             if (field === "watch" || field === "local") {
-              if (typeof item !== "boolean") throw new Error(`${source}.commands.${name}.${field} must be true or false`);
-              parsed[field] = item;
+              const flag = typeof item === "string" ? projectText(item).toLowerCase() : item;
+              if (flag !== true && flag !== false && flag !== "true" && flag !== "false") throw new Error(`${source}.commands.${name}.${field} must be true or false`);
+              parsed[field] = flag === true || flag === "true";
             } else if (isLimit(field)) parsed[field] = positive(item, `commands.${name}.${field}`, source, LIMITS[field]);
             else if (mode === "strict") throw new Error(`${source}.commands.${name}: unknown key "${field}"`);
           }
@@ -169,10 +177,11 @@ export function parseRemoteProject(raw: unknown, source: string, mode: "strict" 
 /** Later layers win. `script` is the pnpm script or subcommand, or null. */
 export function requirementsFor(layers: readonly RemoteProject[], script: string | null): Requirements {
   const merged: RemoteProject = Object.assign({}, ...layers);
-  const overrides = layers.map((layer) => ({ ...layer.commands?.["*"], ...(script ? layer.commands?.[script] : undefined) }));
+  const spelledScript = script === null ? null : projectText(script);
+  const overrides = layers.map((layer) => ({ ...layer.commands?.["*"], ...(spelledScript ? layer.commands?.[spelledScript] : undefined) }));
   const override: CommandOverride = Object.assign({}, ...overrides);
   const memoryBytes = Math.round((override.memoryGb ?? merged.memoryGb ?? DEFAULTS.memoryGb) * GB);
-  const watch = override.watch ?? (script !== null && WATCHED.test(script));
+  const watch = override.watch ?? (spelledScript !== null && WATCHED.test(spelledScript));
   const env = (merged.env ?? []).map((entry) => ENV_ENTRY.exec(entry)!);
   const commandNames = new Set(layers.flatMap((layer) => Object.keys(layer.commands ?? {})));
   const mergedCommands: CommandOverride[] = [...commandNames].map((name) => Object.assign({}, ...layers.map((layer) => ({ ...layer.commands?.["*"], ...layer.commands?.[name] }))));
