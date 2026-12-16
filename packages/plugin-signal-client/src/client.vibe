@@ -236,6 +236,11 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
     return (Schema.decodeUnknownEffect(schema)(reply.body) catch effect () => { throw new SignalAccountInvalid({ path }) })
   }
   const encoded = (value: string) => encodeURIComponent(value)
+  const uniqueAttachments = (ids: readonly string[] | undefined) => {
+    if (ids === undefined) return undefined
+    const unique = [...new Set(ids.map((id) => id.trim()))].filter((id) => id !== "")
+    return unique.length === 0 ? undefined : unique
+  }
   return {
     status: () => call(SignalStatusWire, "GET", "/status"),
     registerStart: (input) => call(SignalStatusWire, "POST", "/register/start", input),
@@ -273,8 +278,8 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
     setDisappearing: (chat, seconds) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/disappearing`, { seconds }),
     history: (chat, cursor, limit) => call(SignalMessagePageWire, "GET", `/history${query({ chat, cursor, limit })}`),
     search: (text, chat, cursor, limit) => call(SignalSearchPageWire, "GET", `/search${query({ query: text, chat, cursor, limit })}`),
-    send: (chat, text, key, attachmentIds) => call(SignalChangeWire, "POST", "/send", { chat, text, ...(key === undefined ? {} : { key }), ...(attachmentIds === undefined ? {} : { attachmentIds }) }),
-    reply: (chat, replyTo, text, key, attachmentIds) => call(SignalChangeWire, "POST", "/reply", { chat, replyTo, text, ...(key === undefined ? {} : { key }), ...(attachmentIds === undefined ? {} : { attachmentIds }) }),
+    send: (chat, text, key, attachmentIds) => call(SignalChangeWire, "POST", "/send", { chat, text, ...(key === undefined ? {} : { key }), ...(uniqueAttachments(attachmentIds) === undefined ? {} : { attachmentIds: uniqueAttachments(attachmentIds) }) }),
+    reply: (chat, replyTo, text, key, attachmentIds) => call(SignalChangeWire, "POST", "/reply", { chat, replyTo, text, ...(key === undefined ? {} : { key }), ...(uniqueAttachments(attachmentIds) === undefined ? {} : { attachmentIds: uniqueAttachments(attachmentIds) }) }),
     forward: (fromChat, toChat, message) => call(SignalChangeWire, "POST", "/forward", { fromChat, toChat, message }),
     react: (chat, message, emoji) => call(SignalChangeWire, "POST", "/react", { chat, message, emoji }),
     edit: (chat, message, text) => call(SignalChangeWire, "POST", "/edit", { chat, message, text }),
