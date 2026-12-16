@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { memoryWaitMsOf } from "../box.ts"
+
+it("The memory wait reads only as long as the setting names", () => {
+  assert.strictEqual(memoryWaitMsOf("1e3"), 600000)
+  assert.strictEqual(memoryWaitMsOf("soon"), 600000)
+  assert.strictEqual(memoryWaitMsOf("5000"), 5000)
+})

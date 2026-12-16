@@ -41,7 +41,11 @@ import {
 const HOME = os.homedir();
 const ROOT = path.join(HOME, ".vibestack");
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
-const MEMORY_WAIT_MS = Number(process.env.VS_MEMORY_WAIT_MS ?? 10 * 60_000);
+export function memoryWaitMsOf(raw: string | undefined): number {
+  const text = raw?.trim() ?? "";
+  return /^\d+$/.test(text) ? Number(text) : 10 * 60_000;
+}
+const MEMORY_WAIT_MS = memoryWaitMsOf(process.env.VS_MEMORY_WAIT_MS);
 const WATCH_RESERVATION = 2 * 1024 ** 3;
 const PATH = [path.join(ROOT, "node", "bin"), path.join(HOME, ".local", "bin"), process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin"].join(":");
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/;
