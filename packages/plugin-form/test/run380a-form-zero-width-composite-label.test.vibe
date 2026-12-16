@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { resolveFormDefinition } from "../src/definition.vibe"
+
+describe("resolveFormDefinition zero-width composite label", () => {
+  it.effect("labels a composite field by the label its zero-width characters hide", effect () => {
+    const definition = try resolveFormDefinition({
+      formId: "intake",
+      controls: [{ name: "contact", children: [{ name: "address", label: "Add\u200bress\u2066\u2069\u206a\ufe0f" }, { name: "city", label: "City" }] }],
+    })
+    try Effect.try(() => assert.deepStrictEqual(definition.fields.map((field) => field.label), ["Address", "City"]))
+  })
+})
