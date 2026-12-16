@@ -77,3 +77,13 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(scheduleTriggerText("a\uFE0F\u0301\u034F"), "a\uFE0F")
   assert.strictEqual(scheduleTriggerText("e\u0301\uFE0F"), "e\u0301\uFE0F")
 })
+
+it("legitimate named triggers still evaluate as due", () => {
+  const now = Date.UTC(2026, 5, 1, 12, 0, 0)
+  const cron = evaluateTrigger({ kind: "cron", expression: "0 12 * * *", timeZone: "UTC", scheduledAt: now }, now)
+  assert.strictEqual(cron.due, true)
+  assert.notStrictEqual(cron.nextFireAtMs, null)
+  assert.strictEqual(evaluateTrigger({ kind: "after_task", dependsOnTaskId: "t1", dependencyCompleted: true }, now).due, true)
+  assert.strictEqual(evaluateTrigger({ kind: "relative_to_anchor", anchorName: "wake", anchorTimeMs: now - 1000, offsetMs: 500 }, now).due, true)
+  assert.strictEqual(scheduleTriggerNamed({ kind: "cron", expression: "0 12 * * *", timeZone: "Europe/London" }), true)
+})
