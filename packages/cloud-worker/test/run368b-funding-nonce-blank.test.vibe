@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { fundingNonceWritten } from "../src/services/inference-metering.vibe"
+
+it("No inference funding nonce renders as nothing", () => {
+  assert.isFalse(fundingNonceWritten("\u200b"))
+  assert.isFalse(fundingNonceWritten("\u2060"))
+  assert.isFalse(fundingNonceWritten("\u00ad"))
+  assert.isFalse(fundingNonceWritten("\u0600"))
+  assert.isFalse(fundingNonceWritten("  "))
+  assert.isTrue(fundingNonceWritten("nonce-1"))
+})

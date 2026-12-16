@@ -475,6 +475,10 @@ effect function closeFundingLease(cache: InferenceCache, organizationId: string,
   return true
 }
 
+export function fundingNonceWritten(value: string): boolean {
+  return value.replace(/(?:\p{Cf}|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}])/gu, "").trim().length > 0
+}
+
 export effect function refreshInferenceFunding(cache: InferenceCache, organizationId: string) {
   const now = try Clock.currentTimeMillis
   closeFundingLease(cache, organizationId, now) catch () => undefined
@@ -489,7 +493,7 @@ export effect function refreshInferenceFunding(cache: InferenceCache, organizati
       try releaseFundingLease({ ...fence, remainingAllowanceMicros: lease.remainingAllowanceMicros, remainingCreditMicros: lease.remainingCreditMicros })
       throw refused("ServiceUnavailable", "NoReason", now + 1000)
     }
-    if (typeof prepared !== "string" || prepared === "") throw refused("ServiceUnavailable")
+    if (typeof prepared !== "string" || !fundingNonceWritten(prepared)) throw refused("ServiceUnavailable")
     const opened = try activateFundingLease({ organizationId, leaseId: lease.id, activationNonce: prepared })
     opened.activationNonce
   }
@@ -580,7 +584,7 @@ export effect function primeInferenceReplay(cache: InferenceCache, organizationI
     const next = rows.length < 200 ? "ready" : toText(rows.at(-1)?.key)
     if (!next || next === cursor) throw refused("ServiceUnavailable")
     const moved = try command(cache, ["EVAL", importPage, keys.length + 1, marker, ...keys, cursor, next, ...states])
-    if (typeof moved !== "string" || moved === "") throw refused("ServiceUnavailable")
+    if (typeof moved !== "string" || !fundingNonceWritten(moved)) throw refused("ServiceUnavailable")
     cursor = moved
   }
 }
