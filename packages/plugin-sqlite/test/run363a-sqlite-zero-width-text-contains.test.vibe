@@ -1,0 +1,31 @@
+import { assert, describe, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import type { UUID } from "@elizaos/core"
+import { openSqliteAdapter } from "../src/index.vibe"
+
+const AGENT = "00000000-0000-0000-0000-000000000001" as UUID
+const MEM = "00000000-0000-0000-0000-000000000041" as UUID
+
+describe("getMemories zero-width textContains", () => {
+  it.effect("filters memories by the text its zero-width characters hide", effect () => {
+    provide NodeServices.layer {
+      try scoped(effect {
+        const fs = try FileSystem.FileSystem
+        const path = try Path.Path
+        const folder = try fs.makeTempDirectoryScoped()
+        const adapter = try openSqliteAdapter({ path: path.join(folder, "filter.sqlite"), agentId: AGENT })
+        const found = try tryPromise(async () => {
+          await adapter.createMemories([{ tableName: "messages", memory: { id: MEM, agentId: AGENT, entityId: AGENT, roomId: AGENT, content: { text: "Ada Lovelace notes" }, createdAt: 10 } as never }])
+          const rows = await adapter.getMemories({ tableName: "messages", textContains: "ada\u200b" } as never)
+          const blank = await adapter.getMemories({ tableName: "messages", textContains: "\u200b" } as never)
+          await adapter.close()
+          return { ids: rows.map((row) => row.id), blank: blank.length }
+        })
+        try Effect.try(() => {
+          assert.deepStrictEqual(found.ids, [MEM])
+          assert.strictEqual(found.blank, 1)
+        })
+      })
+    }
+  })
+})
