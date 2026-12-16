@@ -59,7 +59,8 @@ export function allowedRecipients(setting: Setting): readonly string[] {
 }
 
 function validCap(raw: string, fallback: string): string | undefined {
-  const value = raw === "" ? fallback : raw
+  const trimmed = raw.trim()
+  const value = trimmed === "" ? fallback : trimmed
   if (!/^[0-9]+$/.test(value)) return undefined
   const digitList = [...value].map((digit) => digit.charCodeAt(0) - 48)
   return validAtomicAmount(digitList) ? value : undefined

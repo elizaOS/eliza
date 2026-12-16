@@ -1,0 +1,20 @@
+// spec/wallet/index.md, "The payment must fit each budget before it spends"
+import { assert, describe, it } from "@effect/vitest"
+import { largestAtomic, spendCaps } from "../src/networks.vibe"
+
+describe("Wallet spend caps (spec/wallet/index.md, \"The payment must fit each budget before it spends\")", () => {
+  it.effect("Reads a spend cap however its setting padding names it, and a blank setting as no cap named", () => effect {
+    const padded = spendCaps((key) => (key === "WALLET_EVM_MAX_REQUEST_ATOMIC" ? " 1000 " : key === "WALLET_EVM_MAX_DAILY_ATOMIC" ? " 2000 " : ""), "EvmWallet")
+    const blank = spendCaps(() => " ", "EvmWallet")
+    const junk = spendCaps((key) => (key === "WALLET_EVM_MAX_REQUEST_ATOMIC" ? " 10x " : ""), "EvmWallet")
+
+    try Effect.try(() => {
+      assert.strictEqual(padded?.globalRequest, "1000")
+      assert.strictEqual(padded?.globalDay, "2000")
+      assert.strictEqual(padded?.serviceRequest, "1000")
+      assert.strictEqual(blank?.globalRequest, largestAtomic.EvmWallet)
+      assert.strictEqual(blank?.globalDay, largestAtomic.EvmWallet)
+      assert.strictEqual(junk, undefined)
+    })
+  })
+})
