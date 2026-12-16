@@ -372,7 +372,13 @@ export function graphProviderValuesText(value: string | undefined): string | und
   // visible base and stay; alternating blank-plus-mark tails cut in
   // one pass at that first blank, so the strip stays linear.
   const selector = new RegExp(`([\\uFE00-\\uFE0F\\u{E0100}-\\u{E01EF}]+)${blankTail}*$`, "u").exec(trimmed)
-  const selectorBase = selector === null ? undefined : [...trimmed.slice(0, selector.index)].at(-1)
+  // A dangling mark in front of the selector does not anchor it: walk
+  // back over non-blank marks and require a visible base with no
+  // intervening whitespace or blank-rendering character.
+  const selectorBefore = selector === null ? [] : [...trimmed.slice(0, selector.index)]
+  let selectorAnchor = selectorBefore.length - 1
+  while (selectorAnchor >= 0 && /\p{M}/u.test(selectorBefore[selectorAnchor]) && !new RegExp(`^(?:${GRAPH_PROVIDER_VALUES_BLANK_RENDERING.source})$`, "u").test(selectorBefore[selectorAnchor])) selectorAnchor -= 1
+  const selectorBase = selectorAnchor >= 0 ? selectorBefore[selectorAnchor] : undefined
   if (selector !== null && selectorBase !== undefined && !/\s/u.test(selectorBase) && !new RegExp(`^(?:${GRAPH_PROVIDER_VALUES_BLANK_RENDERING.source})$`, "u").test(selectorBase) && cleaned !== "" && !cleaned.endsWith(selector[1])) cleaned += selector[1]
   // Keycap sequences ("1️⃣") and tag-sequence flags (black flag plus tag
   // characters) are visible graphemes too: their extenders are blank-class
@@ -394,7 +400,10 @@ export function graphProviderValuesText(value: string | undefined): string | und
   // them like the selector when they directly follow a visible base; a
   // lone or whitespace-dangling extender still reads as unset/stripped.
   const extender = new RegExp(`([\\u180B-\\u180D\\u180F\\u034F]+|\\p{M}[\\u200C\\u200D][\\u180B-\\u180D\\u180F\\u034F]*)${blankTail}*$`, "u").exec(trimmed)
-  const extenderBase = extender === null ? undefined : [...trimmed.slice(0, extender.index)].at(-1)
+  const extenderBefore = extender === null ? [] : [...trimmed.slice(0, extender.index)]
+  let extenderAnchor = extenderBefore.length - 1
+  while (extenderAnchor >= 0 && /\p{M}/u.test(extenderBefore[extenderAnchor]) && !new RegExp(`^(?:${GRAPH_PROVIDER_VALUES_BLANK_RENDERING.source})$`, "u").test(extenderBefore[extenderAnchor])) extenderAnchor -= 1
+  const extenderBase = extenderAnchor >= 0 ? extenderBefore[extenderAnchor] : undefined
   if (extender !== null && extenderBase !== undefined && !/\s/u.test(extenderBase) && !new RegExp(`^(?:${GRAPH_PROVIDER_VALUES_BLANK_RENDERING.source})$`, "u").test(extenderBase) && cleaned !== "" && !cleaned.endsWith(extender[1])) {
     const extenderFirst = [...extender[1]][0]
     cleaned += extenderFirst !== undefined && cleaned.endsWith(extenderFirst) ? extender[1].slice(extenderFirst.length) : extender[1]
@@ -423,13 +432,13 @@ export const relationshipsContextProvider = defineProvider(relationshipsContextP
   dynamic: true,
   get: async (runtime) => {
     const service = getService(runtime)
-    if (!service) return { text: "", data: { relationships: [] } }
+    if (!service) return { text: "", values: { relationshipCount: 0 }, data: { count: 0 } }
     const tenant = tenantOf(runtime)
     const edges = graphProviderValuesEdges(await service.listRelationships(tenant))
     const text = edges.length === 0
       ? ""
       : ["# Relationships", ...edges.map((e) => `- ${e.fromId} -[${e.relation}]-> ${e.toId}`)].join("\n")
-    return { text, values: { relationshipCount: edges.length }, data: { count: edges.length, relationships: edges } }
+    return { text, values: { relationshipCount: edges.length }, data: { count: edges.length } }
   },
 })
 

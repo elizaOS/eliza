@@ -55,3 +55,18 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(graphProviderValuesText("\u180B"), undefined)
   assert.strictEqual(graphProviderValuesText("\u034F"), undefined)
 })
+
+it("a dangling mark does not anchor a selector or extender", () => {
+  assert.strictEqual(graphProviderValuesText("Buy milk \u0301\uFE0F"), "Buy milk")
+  assert.strictEqual(graphProviderValuesText("a\u200B\u0301\u034F"), "a")
+  assert.strictEqual(graphProviderValuesText("a\uFE0F\u0301\u034F"), "a\uFE0F")
+  assert.strictEqual(graphProviderValuesText("e\u0301\uFE0F"), "e\u0301\uFE0F")
+})
+
+it("edged space or endpoint edges are omitted from the count", () => {
+  const edges = graphProviderValuesEdges([
+    { edgeSpace: "\u200btenant-1", fromId: "ana-1", toId: "bo-1", relation: "knows" },
+    { edgeSpace: "tenant-1", fromId: "ana-1", toId: "bo-1\u2800", relation: "knows" },
+  ] as never)
+  assert.deepStrictEqual(edges, [])
+})
