@@ -434,6 +434,10 @@ async function runVerifySubcommand(
   return allOk ? 0 : 1;
 }
 
+export function timeoutMsOf(raw: string): number | undefined {
+  return /^\d+$/.test(raw) && Number(raw) >= 1 && Number(raw) <= 2147483647 ? Number(raw) : undefined;
+}
+
 /** Run `vibestack emulate <audit|status|capture|verify>` and return a process exit code. */
 export async function runEmulateCommand(
   args: readonly string[],
@@ -590,8 +594,8 @@ export async function runEmulateCommand(
       const timeoutRaw = getFlag(parsed, "timeout");
       let timeoutMs: number | undefined;
       if (timeoutRaw !== undefined) {
-        const parsedTimeout = Number.parseInt(timeoutRaw, 10);
-        if (!Number.isFinite(parsedTimeout) || parsedTimeout <= 0) {
+        const parsedTimeout = timeoutMsOf(timeoutRaw);
+        if (parsedTimeout === undefined) {
           throw new CliUsageError(`--timeout must be a positive integer (got ${timeoutRaw})`);
         }
         timeoutMs = parsedTimeout;
