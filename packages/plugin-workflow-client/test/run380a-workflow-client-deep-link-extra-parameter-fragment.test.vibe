@@ -13,6 +13,14 @@ describe("workflow run deep link extra parameter and fragment", () => {
         { runId: "run-1", workflowId: "flow-1", versionId: "v1" },
       )
       assert.isUndefined(parseWorkflowRunDeepLink("eliza://workflows/runs/run-1?workflowId=flow-1&source=push#receipt"))
+      assert.deepStrictEqual(
+        parseWorkflowRunDeepLink("eliza://workflows/runs/run-1?workflowId=flow-1&versionId=v1&source=push.notification&campaign=spring%20sale#receipt/detail.1"),
+        { runId: "run-1", workflowId: "flow-1", versionId: "v1" },
+      )
+      assert.deepStrictEqual(
+        parseWorkflowRunDeepLink("eliza://workflows/runs/run-1?workflowId=flow-1&versionId=v1&workflowId=flow-2&versionId=v2"),
+        { runId: "run-1", workflowId: "flow-1", versionId: "v1" },
+      )
     })
   })
 })
