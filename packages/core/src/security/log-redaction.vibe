@@ -125,6 +125,45 @@ export const SENSITIVE_ASSIGNMENT_PATTERNS: readonly string[] = [
 export const CEREBRAS_KEY_PATTERN = /\b(csk-[A-Za-z0-9_-]{8,})(?![A-Za-z0-9_-])/g
 export const CODING_CONFIRMATION_PATTERN = /\b(ct_confirm_[A-Za-z0-9_-]{24})(?![A-Za-z0-9_-])/g
 
+// One shared table of provider secret-token formats. Log redaction, the
+// coding-tools secret detector/masker and the orchestrator diff gate all
+// consume this list, so a format recognised on one surface is recognised on
+// every surface instead of each keeping a divergent partial copy. Entries
+// wrapped as /pattern/flags keep their flags (case-sensitive prefixes);
+// compile entries with compileSensitiveTextPattern below.
+export const PROVIDER_SECRET_TOKEN_PATTERNS: readonly { readonly name: string; readonly pattern: string }[] = [
+  { name: "openai_key", pattern: String.raw`\b(sk-[A-Za-z0-9_-]{8,})(?![A-Za-z0-9_-])` },
+  { name: "cerebras_key", pattern: CEREBRAS_KEY_PATTERN.source },
+  { name: "confirmation", pattern: CODING_CONFIRMATION_PATTERN.source },
+  { name: "stripe_secret", pattern: String.raw`\b((?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,})\b` },
+  { name: "stripe_webhook", pattern: String.raw`\b(whsec_[A-Za-z0-9]{20,})\b` },
+  {
+    name: "aws_access_key",
+    pattern: String.raw`/\b((?:AKIA|ASIA|ABIA|ACCA|AROA|AIDA|AGPA|ANPA|ANVA|AIPA)[A-Z0-9]{16})\b/g`,
+  },
+  { name: "github_token", pattern: String.raw`\b(ghp_[A-Za-z0-9]{20,})\b` },
+  { name: "github_fine_grained_pat", pattern: String.raw`\b(github_pat_[A-Za-z0-9_]{20,})\b` },
+  { name: "slack_token", pattern: String.raw`\b(xox[baprsoe]-[A-Za-z0-9-]{10,})(?![A-Za-z0-9_-])` },
+  { name: "slack_app_token", pattern: String.raw`\b(xapp-[A-Za-z0-9-]{10,})(?![A-Za-z0-9_-])` },
+  { name: "groq_key", pattern: String.raw`\b(gsk_[A-Za-z0-9_-]{10,})(?![A-Za-z0-9_-])` },
+  { name: "google_api_key", pattern: String.raw`\b(AIza[0-9A-Za-z\-_]{20,})(?![0-9A-Za-z\-_])` },
+  { name: "perplexity_key", pattern: String.raw`\b(pplx-[A-Za-z0-9_-]{10,})(?![A-Za-z0-9_-])` },
+  { name: "npm_token", pattern: String.raw`\b(npm_[A-Za-z0-9]{10,})\b` },
+  { name: "huggingface_token", pattern: String.raw`\b(hf_[A-Za-z0-9]{20,})(?![A-Za-z0-9_-])` },
+  { name: "gitlab_token", pattern: String.raw`\b(glpat-[A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])` },
+  {
+    name: "sendgrid_key",
+    pattern: String.raw`\b(SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])`,
+  },
+  { name: "replicate_token", pattern: String.raw`\b(r8_[A-Za-z0-9]{20,})(?![A-Za-z0-9_-])` },
+  {
+    name: "telegram_bot_token",
+    pattern: String.raw`(?<![0-9A-Fa-f]{4}-)\b(\d{6,}:[A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])`,
+  },
+  { name: "google_oauth_refresh_token", pattern: String.raw`/(1\/\/[A-Za-z0-9_\-]{10,})/g` },
+  { name: "google_oauth_access_token", pattern: String.raw`/\b(ya29\.[A-Za-z0-9_\-.]{10,})/g` },
+]
+
 export const SENSITIVE_TEXT_PATTERNS: readonly string[] = [
   ...SENSITIVE_ASSIGNMENT_PATTERNS,
   String
@@ -147,22 +186,7 @@ export const SENSITIVE_TEXT_PATTERNS: readonly string[] = [
   String.raw`\b[a-z][a-z0-9+.-]*:\/\/([^\s/@]+)@`,
   String
     .raw`-----BEGIN [A-Z ]*PRIVATE KEY-----(?:(?!-----BEGIN [A-Z ]*PRIVATE KEY-----)[\s\S])+?(?:-----END [A-Z ]*PRIVATE KEY-----|(?=-----BEGIN [A-Z ]*PRIVATE KEY-----))|-----BEGIN [A-Z ]*PRIVATE KEY-----(?=-----BEGIN [A-Z ]*PRIVATE KEY-----)`,
-  String.raw`\b(sk-[A-Za-z0-9_-]{8,})(?![A-Za-z0-9_-])`,
-  CEREBRAS_KEY_PATTERN.source,
-  CODING_CONFIRMATION_PATTERN.source,
-  String.raw`\b((?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,})\b`,
-  String.raw`/\b((?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16})\b/g`,
-  String.raw`\b(ghp_[A-Za-z0-9]{20,})\b`,
-  String.raw`\b(github_pat_[A-Za-z0-9_]{20,})\b`,
-  String.raw`\b(xox[baprsoe]-[A-Za-z0-9-]{10,})(?![A-Za-z0-9_-])`,
-  String.raw`\b(xapp-[A-Za-z0-9-]{10,})(?![A-Za-z0-9_-])`,
-  String.raw`\b(gsk_[A-Za-z0-9_-]{10,})(?![A-Za-z0-9_-])`,
-  String.raw`\b(AIza[0-9A-Za-z\-_]{20,})(?![0-9A-Za-z\-_])`,
-  String.raw`\b(pplx-[A-Za-z0-9_-]{10,})(?![A-Za-z0-9_-])`,
-  String.raw`\b(npm_[A-Za-z0-9]{10,})\b`,
-  String.raw`(?<![0-9A-Fa-f]{4}-)\b(\d{6,}:[A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])`,
-  String.raw`/(1\/\/[A-Za-z0-9_\-]{10,})/g`,
-  String.raw`/\b(ya29\.[A-Za-z0-9_\-.]{10,})/g`,
+  ...PROVIDER_SECRET_TOKEN_PATTERNS.map((entry) => entry.pattern),
 ]
 
 export function compileSensitiveTextPattern(raw: string): RegExp | null {
