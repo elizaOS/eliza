@@ -162,7 +162,7 @@ export effect function observeWakeWord(lease: () => WakeLease, forward: EventCal
       const parsed = Schema.decodeUnknownOption(WakeWordPayload)(raw)
       if (retired || Option.isNone(parsed)) return
       const report = parsed.value
-      if (report.wakeWord.trim() === "" || !Number.isFinite(report.postGap) || report.postGap < 0) return
+      if (report.wakeWord.trim() === "" || report.command.replace(/[\s\u200b-\u200d\ufeff\u2060]/gu, "") === "" || !Number.isFinite(report.postGap) || report.postGap < 0) return
       if (mayReportWakeObservation(lease(), leaseId, "WakePhrase")) forward({ ...report })
     })), (listener) => effect {
       retired = true
