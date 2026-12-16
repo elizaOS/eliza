@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { blankResetMessage } from "../src/bridges/reset.vibe"
+
+it("No reset message renders as nothing", () => {
+  assert.isTrue(blankResetMessage("\u200b"))
+  assert.isFalse(blankResetMessage("Reset opened"))
+})
