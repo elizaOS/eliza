@@ -11,5 +11,10 @@ describe("joinNativeWifi capitalised receipt status", () => {
     }
     const joined = try joinNativeWifi({ ssid: "HomeWifi" }, device as never)
     try Effect.try(() => assert.strictEqual(joined.report, "WifiJoined"))
+    for (const [status, report] of [["SavedNetwork", "WifiNoAnswer"], ["WrongPassword", "WifiDisconnected"], ["Declined", "WifiDisconnected"], [" Connected ", "WifiJoined"]] as const) {
+      const variant = { ...device, addNetworkWithApproval: async () => ({ status }) }
+      const outcome = try joinNativeWifi({ ssid: "HomeWifi" }, variant as never)
+      try Effect.try(() => assert.strictEqual(outcome.report, report))
+    }
   })
 })

@@ -20,7 +20,8 @@ export effect function joinNativeWifi(network: ConnectOptions, device: WiFiClien
     return { receipt, report: wifiJoinReport(network.ssid, panel === "Opened", { tag: "WifiNoAnswer" }) }
   }
   const receipt = try tryPromise(() => device.addNetworkWithApproval(network))
-  const receiptStatus = ({ connected: "connected", captiveportal: "captivePortal", savednetwork: "savedNetwork", declined: "declined", notconnected: "notConnected", wrongpassword: "wrongPassword" } as Record<string, string>)[receipt.status.toLowerCase()] ?? receipt.status
+  const rawStatus = typeof receipt.status === "string" ? receipt.status.trim() : ""
+  const receiptStatus = ({ connected: "connected", captiveportal: "captivePortal", savednetwork: "savedNetwork", declined: "declined", notconnected: "notConnected", wrongpassword: "wrongPassword" } as Record<string, string>)[rawStatus.toLowerCase()] ?? rawStatus
   if (receiptStatus === "savedNetwork") {
     const panel = capabilities?.internetPanel === false
       ? ("Refused" as const)
