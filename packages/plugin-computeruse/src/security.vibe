@@ -111,8 +111,8 @@ const DANGEROUS_COMMAND_PATTERNS: readonly DangerousPattern[] = [
   { pattern: /\b(?:shutdown|reboot|halt|poweroff)\b/i, reason: "System power-state command is blocked." },
   { pattern: /\bFormat-Volume\b/i, reason: "PowerShell disk formatting (Format-Volume) is blocked." },
   { pattern: /\bClear-Disk\b/i, reason: "PowerShell disk wipe (Clear-Disk) is blocked." },
-  { pattern: /\bcurl\b[^|\n]*\|\s*(?:sudo\s+)?(?:(?:\/[A-Za-z0-9_.-]+)+\/)?(?:sh|bash|zsh|dash)\b/i, reason: "Piping remote curl output directly to a shell is blocked." },
-  { pattern: /\bwget\b[^|\n]*\|\s*(?:sudo\s+)?(?:(?:\/[A-Za-z0-9_.-]+)+\/)?(?:sh|bash|zsh|dash)\b/i, reason: "Piping remote wget output directly to a shell is blocked." },
+  { pattern: /\bcurl\b[^|\n]*\|\s*(?:sudo\s+)?(?:(?:\/[A-Za-z0-9_.-]+)+\/)?(?:sh|bash|zsh|dash|ksh|ash|mksh|fish)\b/i, reason: "Piping remote curl output directly to a shell is blocked." },
+  { pattern: /\bwget\b[^|\n]*\|\s*(?:sudo\s+)?(?:(?:\/[A-Za-z0-9_.-]+)+\/)?(?:sh|bash|zsh|dash|ksh|ash|mksh|fish)\b/i, reason: "Piping remote wget output directly to a shell is blocked." },
 ]
 
 export function isBrowserExecuteAllowed(): boolean {
