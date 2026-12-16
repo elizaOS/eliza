@@ -2,7 +2,8 @@ import { assert, it } from "@effect/vitest"
 import { writtenConnectorId } from "../src/roles.vibe"
 
 it("No connector identity renders as nothing", () => {
-  assert.isFalse(writtenConnectorId("\u200b"))
-  assert.isFalse(writtenConnectorId("  "))
-  assert.isTrue(writtenConnectorId("user-1"))
+  assert.strictEqual(writtenConnectorId("\u200b"), undefined)
+  assert.strictEqual(writtenConnectorId("  "), undefined)
+  assert.strictEqual(writtenConnectorId("user-1"), "user-1")
+  assert.strictEqual(writtenConnectorId("\u200buser-1"), "user-1")
 })
