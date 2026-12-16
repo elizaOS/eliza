@@ -4,7 +4,7 @@ import { clearLocationWatch, locationWatchMachine, registerLocationWatch } from 
 describe("location watch zero-width identifier", () => {
   it.effect("clears the location watch its zero-width characters hide", effect () => {
     provide locationWatchMachine() {
-      const registered = try registerLocationWatch("watch\u200b-1", "PreciseLocation")
+      const registered = try registerLocationWatch("watch\u2061-1", "PreciseLocation")
       const cleared = try clearLocationWatch("watch-1")
       try Effect.try(() => {
         assert.strictEqual(registered.watchId, "watch-1")
