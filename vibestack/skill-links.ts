@@ -532,12 +532,12 @@ const marked = (file: string) => readText(file)?.includes(HOOK_MARKER) === true;
  * Every other line is the user's and stays; nothing when all that is left is a shebang.
  */
 export function hookLineWritten(value: string): boolean {
-  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+  return value.replace(/(?:\p{Cc}|\p{Cf}|\p{Cs}|\p{Co}|\p{Cn}|\p{M}|\p{Default_Ignorable_Code_Point}|[\u11a7\u11ff\u{16fe4}]|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}])/gu, "").trim().length > 0;
 }
 
 function withOurLines(text: string, ours: string[]): string | undefined {
   const lines = text.split("\n").flatMap((line) => line.includes(LAUNCHER) ? [] : line.includes(HOOK_MARKER) ? ours : [line]);
-  return lines.every((line) => !hookLineWritten(line) || line.startsWith("#!")) ? undefined : lines.join("\n");
+  return lines.every((line) => !hookLineWritten(line) || line.replace(/(?:\p{Cc}|\p{Cf}|\p{Cs}|\p{Co}|\p{Cn}|\p{M}|\p{Default_Ignorable_Code_Point}|[\u11a7\u11ff\u{16fe4}]|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}])/gu, "").trimStart().startsWith("#!")) ? undefined : lines.join("\n");
 }
 
 /** What the hook script at `file` should hold: Vibestack's lines made current, beside any lines the user added. */

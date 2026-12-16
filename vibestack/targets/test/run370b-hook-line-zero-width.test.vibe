@@ -3,6 +3,9 @@ import { hookLineWritten } from "../../skill-links.ts"
 
 it("No hook line renders as nothing", () => {
   assert.isFalse(hookLineWritten("\u200b"))
+  assert.isFalse(hookLineWritten("\u2060"))
+  assert.isFalse(hookLineWritten("\u00ad"))
+  assert.isFalse(hookLineWritten("\ufe0f"))
   assert.isFalse(hookLineWritten("  "))
   assert.isTrue(hookLineWritten("echo hi"))
 })
