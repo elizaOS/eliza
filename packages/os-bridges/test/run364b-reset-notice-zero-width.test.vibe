@@ -3,5 +3,6 @@ import { blankResetMessage } from "../src/bridges/reset.vibe"
 
 it("No reset message renders as nothing", () => {
   assert.isTrue(blankResetMessage("\u200b"))
+  assert.isTrue(blankResetMessage("\u2060"))
   assert.isFalse(blankResetMessage("Reset opened"))
 })

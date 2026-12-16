@@ -20,7 +20,7 @@ export { resetPlugin }
 export const DATA_RESET_UNCONFIRMED = "Reset could not be opened. No completed reset is confirmed."
 
 export function blankResetMessage(message: string): boolean {
-  return message.replace(/[\u200b-\u200d\ufeff]/g, "").trim() === ""
+  return message.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc\u{E0001}\u{E0020}-\u{E007F}]/gu, "").trim() === ""
 }
 
 export effect function reviewReset(plugin: DataResetPlugin): DataResetReviewResult!! {
@@ -28,7 +28,7 @@ export effect function reviewReset(plugin: DataResetPlugin): DataResetReviewResu
   const status = typeof answer?.status === "string" ? answer.status : ""
   const message = typeof answer?.message === "string" ? answer.message : ""
   const notice = reviewNotice(status, message.length, blankResetMessage(message))
-  return { notice, message: notice === "ShellUnavailable" ? DATA_RESET_UNCONFIRMED : message }
+  return { notice, message: notice === "ShellUnavailable" || blankResetMessage(message) ? DATA_RESET_UNCONFIRMED : message }
 }
 
 export function reviewDataReset(plugin: DataResetPlugin = resetPlugin()): Promise<DataResetReviewResult> {
