@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { slackDraftDeepLink } from "../src/index.vibe"
+
+describe("slackDraftDeepLink zero-width draft id", () => {
+  it.effect("links a Slack draft by the id its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(slackDraftDeepLink("dra\u200bft-1\u2066\u2069\u206a\ufe0f"), "/slack/drafts/draft-1")
+      assert.strictEqual(slackDraftDeepLink("draft-1"), "/slack/drafts/draft-1")
+    })
+  })
+})
