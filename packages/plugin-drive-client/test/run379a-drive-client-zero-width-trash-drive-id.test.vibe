@@ -17,5 +17,8 @@ describe("managedDriveClient delete and emptyTrash zero-width driveId", () => {
       assert.isTrue(calls[0]?.includes("driveId=drive_1") && !calls[0]?.includes("%E2%80%8B"))
       assert.isTrue(calls[1]?.includes("driveId=drive_1"))
     })
+    client.emptyTrash({ ownerConfirmed: true, driveId: "\u200b" }) catch () => undefined
+    client.deleteFilePermanently("file_1", { ownerConfirmed: true, driveId: "\u2066\u2069" }) catch () => undefined
+    try Effect.try(() => assert.strictEqual(calls.length, 2))
   })
 })
