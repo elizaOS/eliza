@@ -5,7 +5,11 @@ import { readSpecs } from "vibestack/formal";
 import { z } from "zod";
 import { ownerResolves, type RuleRef, type Successor } from "./gen/core__consumerContracts.ts";
 
-const name = z.string().min(1);
+export function consumerNameWritten(value: string): boolean {
+  return value.replace(/(?:\p{Cc}|\p{Cf}|\p{Cs}|\p{Co}|\p{Cn}|\p{M}|\p{Default_Ignorable_Code_Point}|[\u11a7\u11ff\u{16fe4}]|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}])/gu, "").trim().length > 0;
+}
+
+const name = z.string().min(1).refine(consumerNameWritten);
 const pinned = z.object({ sourceCommit: name });
 const site = z.object({ file: name, line: z.number().int(), module: name });
 const retired = z.object({ imports: z.array(site.extend({ names: z.array(name), reason: name })) });
