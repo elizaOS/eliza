@@ -1,0 +1,28 @@
+// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
+import { assert, it } from "@effect/vitest"
+import { todoTargetRefId, todoTargetRefText } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(todoTargetRefText("\u200b"), undefined)
+  assert.strictEqual(todoTargetRefText("\u2800"), undefined)
+  assert.strictEqual(todoTargetRefText("\uFFFC"), undefined)
+  assert.strictEqual(todoTargetRefText("\u{16FE4}"), undefined)
+  assert.strictEqual(todoTargetRefText("\u11A7"), undefined)
+  assert.strictEqual(todoTargetRefText("\u11FF"), undefined)
+  assert.strictEqual(todoTargetRefText("\u0301"), undefined)
+  assert.strictEqual(todoTargetRefText("\uFFFF"), undefined)
+  assert.strictEqual(todoTargetRefText("\uD800"), undefined)
+  assert.strictEqual(todoTargetRefText("\uE000"), undefined)
+  assert.strictEqual(todoTargetRefText("\u0378"), undefined)
+  assert.strictEqual(todoTargetRefText("e\u0301"), "e\u0301")
+  assert.strictEqual(todoTargetRefText("report\u200b"), "report")
+  assert.strictEqual(todoTargetRefText("Ana \u0301"), "Ana")
+})
+
+it("select no to-do by a blank-rendering reference spelling", () => {
+  assert.strictEqual(todoTargetRefId("t-3"), "t-3")
+  assert.strictEqual(todoTargetRefId("t-\u200b3"), undefined)
+  assert.strictEqual(todoTargetRefId("t\u200b-3"), undefined)
+  assert.strictEqual(todoTargetRefId("\u200bt-3"), undefined)
+  assert.strictEqual(todoTargetRefId("\u200b"), undefined)
+})
