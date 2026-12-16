@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import type { IAgentRuntime, UUID } from "@elizaos/core"
-import { KnowledgeService } from "../src/service.vibe"
+import { KnowledgeService, KnowledgeStore, listDocuments, readDocument } from "../src/service.vibe"
 
 describe("knowledge read zero-width viewer", () => {
   it.effect("reads a document for the viewer its zero-width characters hide", effect () => {
@@ -15,9 +15,33 @@ describe("knowledge read zero-width viewer", () => {
     const service = new KnowledgeService(runtime)
     try service.ingestDocumentEffect({
       docId: "doc-viewer", ownerId: "owner-1", title: "Guide",
-      content: "Distributed consensus notes.", autoIndex: false,
+      content: "Distributed consensus notes.", autoIndex: true,
     })
     const read = try service.readDocumentEffect("own\u200ber\u2066-1\u2069\u206a\ufe0f", "doc-viewer")
     try Effect.try(() => assert.strictEqual(read?.doc.docId, "doc-viewer"))
+    const disguised = "own\u200ber\u2066-1\u2069\u206a\ufe0f"
+    const store = {
+      list: (viewerId: string) => service.listDocumentsEffect(viewerId, false),
+      document: (viewerId: string, docId: string) => Effect.map(service.readDocumentEffect(viewerId, docId), (detail) => detail?.doc),
+      setPinned: () => effect { return false },
+    }
+    const exported = try provide KnowledgeStore = store {
+      return try readDocument(disguised, "doc-viewer")
+    }
+    const listed = try provide KnowledgeStore = store {
+      return try listDocuments(disguised, false)
+    }
+    const searched = try service.searchDocumentsEffect(disguised, "consensus")
+    const denied = try service.readDocumentEffect("own\u200ber-2", "doc-viewer")
+    const invisible = try service.readDocumentEffect("\u200b\u2066", "doc-viewer")
+    const deniedList = try service.listDocumentsEffect("own\u200ber-2", false)
+    try Effect.try(() => {
+      assert.strictEqual(exported.docId, "doc-viewer")
+      assert.deepStrictEqual(listed.map((doc) => doc.docId), ["doc-viewer"])
+      assert.deepStrictEqual(searched.map((hit) => hit.doc.docId), ["doc-viewer"])
+      assert.strictEqual(denied, undefined)
+      assert.strictEqual(invisible, undefined)
+      assert.deepStrictEqual(deniedList, [])
+    })
   })
 })
