@@ -250,7 +250,22 @@ describe("Health connectors, interval summaries, and screen-time classification 
       androidLauncher: classifyScreenSignal({ platform: "android", appId: "com.android.launcher" }),
       unconfirmed: classifyScreenSignal({ platform: "ios", appId: "com.example.notes" }),
       foreground: classifyScreenSignal({ platform: "ios", appId: "com.example.notes", foreground: true }),
+      mateDialog: classifyScreenSignal({ platform: "linux", processName: "mate-screensaver-dialog", foreground: true }),
+      mateDialogUpper: classifyScreenSignal({ platform: "linux", processName: "MATE-SCREENSAVER-DIALOG", foreground: true }),
+      mateDialogAppId: classifyScreenSignal({ platform: "linux", appId: "mate-screensaver-dialog" }),
+      xfceDialog: classifyScreenSignal({ platform: "linux", processName: "xfce4-screensaver-dialog", foreground: true }),
+      xfceDialogScreenOff: classifyScreenSignal({ platform: "linux", processName: "xfce4-screensaver-dialog", screenOn: false, foreground: true }),
+      xfceDialogLockedFlag: classifyScreenSignal({ platform: "linux", processName: "xfce4-screensaver-dialog", deviceLocked: true }),
+      mateDaemon: classifyScreenSignal({ platform: "linux", processName: "mate-screensaver", foreground: true }),
+      xfceDaemon: classifyScreenSignal({ platform: "linux", processName: "xfce4-screensaver", foreground: true }),
+      dialogLookalike: classifyScreenSignal({ platform: "linux", processName: "mate-screensaver-dialogs", foreground: true }),
     }
+    const dialogBreakdown = screenBreakdown(ownerId, window, [
+      { subjectId: ownerId, sourceId: "linux", fromMs: 1000, untilMs: 4000, processName: "mate-screensaver-dialog", foreground: true },
+      { subjectId: ownerId, sourceId: "linux", fromMs: 4000, untilMs: 6000, appId: "com.example.notes", foreground: true },
+      { subjectId: ownerId, sourceId: "linux", fromMs: 6000, untilMs: 9000, processName: "xfce4-screensaver-dialog", screenOn: false, foreground: true },
+      { subjectId: ownerId, sourceId: "linux", fromMs: 9000, untilMs: 10_000, appId: "com.example.notes", foreground: true },
+    ])
     const breakdown = screenBreakdown(ownerId, window, [
       { subjectId: ownerId, sourceId: "ios", fromMs: 1000, untilMs: 4000, appId: "com.example.notes", foreground: true },
       { subjectId: ownerId, sourceId: "macos", fromMs: 3000, untilMs: 5000, appId: "com.example.editor", foreground: true },
@@ -276,6 +291,24 @@ describe("Health connectors, interval summaries, and screen-time classification 
       assert.strictEqual(screenSignalIsActive("ScreenBlank"), false)
       assert.strictEqual(screenSignalIsActive("InactivityPlaceholder"), false)
       assert.strictEqual(screenSignalIsActive("UnconfirmedUse"), false)
+      assert.strictEqual(classified.mateDialog, "DeviceLocked")
+      assert.strictEqual(classified.mateDialogUpper, "DeviceLocked")
+      assert.strictEqual(classified.mateDialogAppId, "DeviceLocked")
+      assert.strictEqual(classified.xfceDialog, "DeviceLocked")
+      assert.strictEqual(classified.xfceDialogScreenOff, "DeviceLocked")
+      assert.strictEqual(classified.xfceDialogLockedFlag, "DeviceLocked")
+      assert.strictEqual(classified.mateDaemon, "ForegroundUse")
+      assert.strictEqual(classified.xfceDaemon, "ForegroundUse")
+      assert.strictEqual(classified.dialogLookalike, "ForegroundUse")
+      assert.strictEqual(dialogBreakdown.activeMs, 3000)
+      assert.strictEqual(dialogBreakdown.excludedCount, 2)
+      assert.deepStrictEqual(dialogBreakdown.signalCounts, {
+        ForegroundUse: 2,
+        DeviceLocked: 2,
+        ScreenBlank: 0,
+        InactivityPlaceholder: 0,
+        UnconfirmedUse: 0,
+      })
       assert.strictEqual(breakdown.activeMs, 4000)
       assert.strictEqual(breakdown.excludedCount, 4)
       assert.deepStrictEqual(breakdown.signalCounts, {
