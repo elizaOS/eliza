@@ -248,7 +248,7 @@ function findMatching(text: string, openAt: number, open: string, close: string)
 }
 
 export function fieldWritten(value: string): boolean {
-  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+  return value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u3164\ufeff]/gu, "").trim().length > 0;
 }
 
 function parseParams(raw: string): { name: string; type: string }[] {

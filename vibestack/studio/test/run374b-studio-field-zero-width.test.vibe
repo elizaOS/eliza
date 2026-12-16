@@ -1,8 +1,11 @@
 import { assert, it } from "@effect/vitest"
-import { fieldWritten } from "../../studio/src/graph.ts"
+import { fieldWritten } from "../src/graph.ts"
 
 it("No studio field renders as nothing", () => {
   assert.isFalse(fieldWritten("\u200b"))
+  assert.isFalse(fieldWritten("\u2060"))
+  assert.isFalse(fieldWritten("\u00ad"))
+  assert.isFalse(fieldWritten("\u3164"))
   assert.isFalse(fieldWritten("  "))
   assert.isTrue(fieldWritten("title"))
 })
