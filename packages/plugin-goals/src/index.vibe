@@ -77,6 +77,98 @@ function formatGoalLine(row: GoalViewRow): string {
   return `- "${row.title}" [${row.goalId}] (${formatStatus(row.goalStatus)}, ${row.goalReview})`
 }
 
+const GOAL_HISTORY_COUNT_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+const GOAL_HISTORY_COUNT_BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, lone surrogates, private-use or
+// unassigned code points, noncharacters) name nothing here: a value made only
+// of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; blank edges are stripped and a
+// visible value is otherwise returned unmutated. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible. A lone mark
+// dangling after whitespace at the trailing edge is stripped with it.
+export function goalHistoryCountText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  let cleaned = trimmed.replace(GOAL_HISTORY_COUNT_BLANK_EDGE, "")
+  // A trailing blank edge followed by dangling marks blocks the edge
+  // strip; the one-pass tail cut below handles it linearly.
+  // A variation selector after a visible base is part of the grapheme
+  // ("❤️"), not blank edge filler; a lone selector still reads as unset.
+  const blankTail = `[\\s\\p{M}${GOAL_HISTORY_COUNT_BLANK_RENDERING.source.slice(1, -1)}]`
+  const tail = new RegExp(`${blankTail}+$`, "u").exec(cleaned)
+  if (tail !== null) {
+    const blankOnly = new RegExp(`^(?:${GOAL_HISTORY_COUNT_BLANK_RENDERING.source})$`, "u")
+    let cut = -1
+    let offset = 0
+    for (const char of tail[0]) {
+      if (char.trim() === "" || blankOnly.test(char)) { cut = offset; break }
+      offset += char.length
+    }
+    if (cut >= 0) cleaned = cleaned.slice(0, tail.index + cut)
+  }
+  // Marks before the first blank in the tail belong to the preceding
+  // visible base and stay; alternating blank-plus-mark tails cut in
+  // one pass at that first blank, so the strip stays linear.
+  const selector = new RegExp(`([\\uFE00-\\uFE0F\\u{E0100}-\\u{E01EF}]+)${blankTail}*$`, "u").exec(trimmed)
+  // A dangling mark in front of the selector does not anchor it: walk
+  // back over non-blank marks and require a visible base with no
+  // intervening whitespace or blank-rendering character.
+  const selectorBefore = selector === null ? [] : [...trimmed.slice(0, selector.index)]
+  let selectorAnchor = selectorBefore.length - 1
+  while (selectorAnchor >= 0 && /\p{M}/u.test(selectorBefore[selectorAnchor]) && !new RegExp(`^(?:${GOAL_HISTORY_COUNT_BLANK_RENDERING.source})$`, "u").test(selectorBefore[selectorAnchor])) selectorAnchor -= 1
+  const selectorBase = selectorAnchor >= 0 ? selectorBefore[selectorAnchor] : undefined
+  if (selector !== null && selectorBase !== undefined && !/\s/u.test(selectorBase) && !new RegExp(`^(?:${GOAL_HISTORY_COUNT_BLANK_RENDERING.source})$`, "u").test(selectorBase) && cleaned !== "" && !cleaned.endsWith(selector[1])) cleaned += selector[1]
+  // Keycap sequences ("1️⃣") and tag-sequence flags (black flag plus tag
+  // characters) are visible graphemes too: their extenders are blank-class
+  // or marks, so restore them after the trailing strip like the selector.
+  const grapheme = new RegExp(`([#*0-9]\\uFE0F?\\u20E3[\\uFE00-\\uFE0F\\u{E0100}-\\u{E01EF}]*|\\u{1F3F4}[\\u{E0020}-\\u{E007F}]+)${blankTail}*$`, "u").exec(trimmed)
+  if (grapheme !== null && cleaned !== "" && !cleaned.endsWith(grapheme[1])) {
+    // Restore by suffix overlap: the selector restore above may already
+    // have appended the keycap variation selector, so append only the
+    // grapheme suffix not already present (the enclosing keycap mark).
+    let overlap = 0
+    for (let length = Math.min(cleaned.length, grapheme[1].length); length > 0; length -= 1) {
+      if (cleaned.endsWith(grapheme[1].slice(0, length))) { overlap = length; break }
+    }
+    cleaned += grapheme[1].slice(overlap)
+  }
+  // Other trailing grapheme extenders are visible too: Mongolian free
+  // variation selectors, the combining grapheme joiner, and a ZWJ/ZWNJ
+  // directly after an Indic virama select the rendered form, so restore
+  // them like the selector when they directly follow a visible base; a
+  // lone or whitespace-dangling extender still reads as unset/stripped.
+  const extender = new RegExp(`([\\u180B-\\u180D\\u180F\\u034F]+|\\p{M}[\\u200C\\u200D][\\u180B-\\u180D\\u180F\\u034F]*)${blankTail}*$`, "u").exec(trimmed)
+  const extenderBefore = extender === null ? [] : [...trimmed.slice(0, extender.index)]
+  let extenderAnchor = extenderBefore.length - 1
+  while (extenderAnchor >= 0 && /\p{M}/u.test(extenderBefore[extenderAnchor]) && !new RegExp(`^(?:${GOAL_HISTORY_COUNT_BLANK_RENDERING.source})$`, "u").test(extenderBefore[extenderAnchor])) extenderAnchor -= 1
+  const extenderBase = extenderAnchor >= 0 ? extenderBefore[extenderAnchor] : undefined
+  if (extender !== null && extenderBase !== undefined && !/\s/u.test(extenderBase) && !new RegExp(`^(?:${GOAL_HISTORY_COUNT_BLANK_RENDERING.source})$`, "u").test(extenderBase) && cleaned !== "" && !cleaned.endsWith(extender[1])) {
+    const extenderFirst = [...extender[1]][0]
+    cleaned += extenderFirst !== undefined && cleaned.endsWith(extenderFirst) ? extender[1].slice(extenderFirst.length) : extender[1]
+  }
+  return cleaned.replace(GOAL_HISTORY_COUNT_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+export function goalHistoryCountId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (goalHistoryCountText(trimmed) !== trimmed) return undefined
+  return trimmed.replace(GOAL_HISTORY_COUNT_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
+export function goalHistoryCountEntries(entries: readonly GoalReviewEntry[]): GoalReviewEntry[] {
+  return entries.flatMap((entry) => {
+    const reviewText = goalHistoryCountText(entry.reviewText)
+    if (goalHistoryCountId(entry.reviewOwner) !== entry.reviewOwner || goalHistoryCountId(entry.reviewGoal) !== entry.reviewGoal || reviewText === undefined) return []
+    return [{ ...entry, reviewText }]
+  })
+}
+
 function formatHistoryLine(entry: GoalReviewEntry): string {
   return `- [${entry.recordedAt}] ${entry.reviewText}`
 }
@@ -114,7 +206,7 @@ export const goalViewsAction: Action = defineAction(goalViewsActionInstance, {
       const ownerId = isOwnerMessage(runtime, message)
       if (ownerId === undefined) return ownerRefused
       const goalId = input.goalId.trim()
-      if (goalId === "") return { refused: "Provide a goal identifier to view its check-in history." }
+      if (goalHistoryCountId(goalId) !== goalId) return { refused: "Provide a goal identifier to view its check-in history." }
       const directory = await runtimeGoalDirectoryFor(runtime)
       const entries = await runPromise(Effect.orElseSucceed(effect {
         provide GoalDirectory = directory {
@@ -122,10 +214,11 @@ export const goalViewsAction: Action = defineAction(goalViewsActionInstance, {
         }
       }, () => undefined))
       if (entries === undefined) return { refused: "Could not read check-in history from storage." }
-      const text = entries.length === 0
+      const visibleEntries = goalHistoryCountEntries(entries)
+      const text = visibleEntries.length === 0
         ? `No check-in history recorded for goal "${goalId}".`
-        : [`Check-in history for "${goalId}":`, ...entries.map(formatHistoryLine)].join("\n")
-      return { text, data: { ownerId, goalId, entries }, filed: [] } satisfies Handled<readonly []>
+        : [`Check-in history for "${goalId}":`, ...visibleEntries.map(formatHistoryLine)].join("\n")
+      return { text, data: { ownerId, goalId, entries: visibleEntries, count: visibleEntries.length }, filed: [] } satisfies Handled<readonly []>
     },
     ImportGoal: async (input, { runtime, message }) => {
       const ownerId = isOwnerMessage(runtime, message)
