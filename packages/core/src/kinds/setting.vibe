@@ -23,8 +23,12 @@ export function sealedBy(sealed: ReadonlySet<string>, settings: readonly Setting
   return settings.reduce((into, setting) => new Set(sealing([...into], [...settingNames(setting)], setting.secret)), sealed)
 }
 
+export function secretTextWritten(value: string): boolean {
+  return value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, "").trim().length > 0
+}
+
 export function readSecretSetting<S>(input: SecretSettingInput<S>, raw: unknown): Redacted.Redacted<S> | undefined {
   const text = typeof raw === "string" ? raw.trim() : ""
-  if (text === "") return undefined
+  if (!secretTextWritten(text)) return undefined
   return Option.getOrUndefined(Option.flatMap(Schema.decodeUnknownOption(Schemas.SecretSettingText)(text), (sealed) => owned(input, sealed)))
 }
