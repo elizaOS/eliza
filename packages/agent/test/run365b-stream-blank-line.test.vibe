@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { blankStreamLine } from "../src/client/stream-reader.vibe"
+
+it("A line that renders as nothing ends a reply stream frame", () => {
+  assert.isTrue(blankStreamLine("\u200b"))
+  assert.isTrue(blankStreamLine("  "))
+  assert.isFalse(blankStreamLine("data: {}"))
+})
