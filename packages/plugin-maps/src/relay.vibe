@@ -180,7 +180,13 @@ export effect function mapsNavigationRelay(limits: RelayLimits = defaultLimits) 
   }
 
   effect function handle(key: string, input: unknown): RelayReply!RelayRefused {
-    const message = try mapError(decodeMessage(input), () => new RelayRefused({ reason: "Invalid navigation request" }))
+    const decoded = try mapError(decodeMessage(input), () => new RelayRefused({ reason: "Invalid navigation request" }))
+    const message = {
+      ...decoded,
+      conversationId: decoded.conversationId.toLowerCase(),
+      offerId: decoded.offerId.toLowerCase(),
+      ...(decoded.id === undefined ? {} : { id: decoded.id.toLowerCase() }),
+    }
     const answer = try serialize(effect {
       const now = try Clock.currentTimeMillis
       try sweep(now)
@@ -247,7 +253,7 @@ export effect function mapsNavigationRelay(limits: RelayLimits = defaultLimits) 
       const scope = try scopeOf(key)
       const offer = scope.offer
       const state = try scope.machine.get()
-      if (!turnActive() || offer === undefined || offer.conversationId !== conversationId || now - offer.seenAt > limits.liveMs
+      if (!turnActive() || offer === undefined || offer.conversationId !== conversationId.toLowerCase() || now - offer.seenAt > limits.liveMs
         || state.phase === "Queued" || state.phase === "Leased") throw unreached()
       try send(scope, { type: "queueCommand" })
       const pending: Pending = { id: commandId(), expiresAt: now + limits.commandMs, operation, done: try Deferred.make<MapsDeviceNavigationStatus, DeviceNavigationFailure>(), turnActive, deliveredAt: 0 }
@@ -265,7 +271,7 @@ export effect function mapsNavigationRelay(limits: RelayLimits = defaultLimits) 
     handle,
     state: effect (key: string) => try (try scopeOf(key)).machine.get(),
     scopeFor: (conversationId: string): string | undefined => {
-      for (const [key, scope] of scopes) if (scope.offer?.conversationId === conversationId) return key
+      for (const [key, scope] of scopes) if (scope.offer?.conversationId === conversationId.toLowerCase()) return key
       return undefined
     },
     navigation: (key: string, conversationId: string, turnActive: () => boolean): MapsDeviceNavigation => ({
@@ -274,7 +280,7 @@ export effect function mapsNavigationRelay(limits: RelayLimits = defaultLimits) 
         const offer = scope?.offer
         const now = try Clock.currentTimeMillis
         const state = scope === undefined ? undefined : try scope.machine.get()
-        return turnActive() && offer !== undefined && offer.conversationId === conversationId && now - offer.seenAt <= limits.liveMs
+        return turnActive() && offer !== undefined && offer.conversationId === conversationId.toLowerCase() && now - offer.seenAt <= limits.liveMs
           && state !== undefined && state.phase !== "Queued" && state.phase !== "Leased"
       }),
       select: (place) => dispatch(key, conversationId, turnActive, { kind: "select", place }),

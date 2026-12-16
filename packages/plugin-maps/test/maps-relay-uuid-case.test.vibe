@@ -1,0 +1,22 @@
+// spec/maps/relay.md, "A queued command waits for the phone's current offer and survives a new offer it never reached"
+import { assert, it } from "@effect/vitest"
+import { mapsNavigationRelay } from "../src/relay.vibe"
+
+it.live(`A phone offer spelled with uppercase UUIDs is the same offer when polled and answered in lowercase (spec/maps/relay.md, "A queued command waits for the phone's current offer and survives a new offer it never reached")`, effect () => {
+  const relay = try mapsNavigationRelay({ leaseMs: 1_000, commandMs: 3_000, liveMs: 2_000, idleMs: 30_000, pollMs: 20 })
+  const conversationId = "11111111-2222-4333-8444-555555555aaa"
+  const offerId = "aaaaaaaa-2222-4333-8444-555555555555"
+  const agent = relay.navigation("scope", conversationId, () => true)
+  try relay.handle("scope", { phase: "open", conversationId: conversationId.toUpperCase(), offerId: offerId.toUpperCase() })
+  const available = try agent.available()
+  const queued = fork agent.stop()
+  try sleep("20 millis")
+  const delivered = try relay.handle("scope", { phase: "poll", conversationId, offerId })
+  const id = delivered.request?.id ?? ""
+  try relay.handle("scope", { phase: "result", conversationId, offerId, id: id.toUpperCase(), status: { state: "stopped" } })
+  const stopped = try join queued
+  try Effect.try(() => assert.deepStrictEqual(
+    { available, operation: delivered.request?.operation, stopped: stopped.state },
+    { available: true, operation: { kind: "stop" }, stopped: "stopped" },
+  ))
+})
