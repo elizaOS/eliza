@@ -158,10 +158,14 @@ export function detectMissingPrebuildRemediation(messages: readonly string[]): s
 const MAX_VITEST_OUTPUT_CHARS = 64 * 1024;
 export const DEFAULT_QA_TIMEOUT_MS = 300_000;
 
+export function qaTimeoutMsOf(raw: string | undefined): number {
+  const text = raw?.trim() ?? "";
+  const configuredTimeout = /^\d+$/.test(text) ? Number(text) : Number.NaN;
+  return configuredTimeout > 0 && configuredTimeout <= 2_147_483_647 ? configuredTimeout : DEFAULT_QA_TIMEOUT_MS;
+}
+
 function qaSpawnLimits(): { readonly timeoutMs: number; readonly maxOutputChars: number } {
-  const configuredTimeout = Number(process.env.VIBESTACK_QA_TIMEOUT_MS);
-  const timeoutMs = Number.isInteger(configuredTimeout) && configuredTimeout > 0 && configuredTimeout <= 2_147_483_647
-    ? configuredTimeout : DEFAULT_QA_TIMEOUT_MS;
+  const timeoutMs = qaTimeoutMsOf(process.env.VIBESTACK_QA_TIMEOUT_MS);
   return { timeoutMs, maxOutputChars: MAX_VITEST_OUTPUT_CHARS };
 }
 
