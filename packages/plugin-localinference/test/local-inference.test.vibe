@@ -325,6 +325,8 @@ it.effect(`Embed with the assigned model in its vector space and serve speech on
     const wav = decodeWav(audio as Uint8Array)
     assert.deepStrictEqual([wav?.sampleRate, wav?.samples.length], [24000, 3])
     const heard = try promise(() => runtime.getModel(ModelType.TRANSCRIPTION)!(runtime, { audio: encodeWav({ sampleRate: 16000, samples: new Float32Array(8) }) }))
+    assert.strictEqual(decodeWav(encodeWav({ sampleRate: 44100.5, samples: new Float32Array(2) }))?.sampleRate, 44100)
+    assert.strictEqual(decodeWav(encodeWav({ sampleRate: Number.NaN, samples: new Float32Array(2) }))?.sampleRate, 1)
     assert.strictEqual(heard, "heard 8 samples at 16000")
     assert.includeMembers(calls, ["warm bge-small-en-v1.5", "speak Your keys are on the hook."])
     try promise(() => Promise.resolve(plugin.dispose?.()))
