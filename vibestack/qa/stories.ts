@@ -528,6 +528,10 @@ function isSupportFile(file: string) {
   return /(?:^|\/)(?:src\/bin\/driver[^/]*|tests?|androidTest|__tests__|emulators|fixtures|prototype|drivers|generated|gen)\/|(?:^|\/)(?:driver(?:_[^/]+)?|bombadil)\.[^/]+$/.test(file);
 }
 
+export function ruleCodeWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+}
+
 export function storyLinkProblems(root: string, stories: readonly QaStory[], markup: StoryMarkup, auditAll = false, invalid = new Set<string>()): string[] {
   const problems = [...markup.errors];
   const report = (id: string, message: string) => {
@@ -549,7 +553,7 @@ export function storyLinkProblems(root: string, stories: readonly QaStory[], mar
   for (const story of stories) {
     if (story.bindings.length === 0 && (!auditAll || (!story.srcFiles.length && !story.testFiles.length))) continue;
     const at = story.spec + ":" + story.line + " " + story.title;
-    if (story.rules.length === 0 || story.rules.some((rule) => !rule.code.trim())) report(story.id, at + " needs rules with Quint");
+    if (story.rules.length === 0 || story.rules.some((rule) => !ruleCodeWritten(rule.code))) report(story.id, at + " needs rules with Quint");
     const cfg = ownerConfigFor(root, story.owner ? story.owner + "/" : "");
     if (cfg.lang === "specs-only") continue;
     if (!story.srcFiles.length) report(story.id, at + " cite " + story.id + " in the implementation");
