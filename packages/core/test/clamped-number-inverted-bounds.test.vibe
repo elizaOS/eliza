@@ -1,0 +1,10 @@
+// spec/core/numbers.md, "Canonical integers reject signs, leading zeroes, padding, fractions and unsafe values"
+import { assert, it } from "@effect/vitest"
+import { parseClampedFloat, parseClampedInteger } from "../src/utils/number-parsing.vibe"
+
+it('a clamped number with inverted bounds falls back instead of returning a value outside them (spec/core/numbers.md, "Canonical integers reject signs, leading zeroes, padding, fractions and unsafe values")', () => {
+  assert.strictEqual(parseClampedFloat("5", { min: 10, max: 0, fallback: 1 }), 1)
+  assert.strictEqual(parseClampedInteger("5", { min: 10, max: 0, fallback: 1 }), 1)
+  assert.strictEqual(parseClampedFloat("5", { min: 0, max: 10, fallback: 1 }), 5)
+  assert.strictEqual(parseClampedInteger("99", { min: 0, max: 10, fallback: 1 }), 10)
+})
