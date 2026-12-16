@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { contentFieldWritten } from "../src/types/content.vibe"
+
+it("No content reference field renders as nothing", () => {
+  assert.isFalse(contentFieldWritten("\u200b"))
+  assert.isFalse(contentFieldWritten("  "))
+  assert.isTrue(contentFieldWritten("restart-safe"))
+})

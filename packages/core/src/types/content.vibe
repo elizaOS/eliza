@@ -136,9 +136,13 @@ effect function optionalSafeOffset(value: unknown, label: string): (number | und
   return value === undefined ? undefined : try safeOffset(value, label, invalid)
 }
 
+export function contentFieldWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 effect function optionalNonEmptyString(value: unknown, label: string): (string | undefined)!InvalidContentContract {
   if (value === undefined) return undefined
-  if (typeof value !== "string" || value.trim().length === 0) throw invalid(`${label} must be a nonempty string when present`)
+  if (typeof value !== "string" || !contentFieldWritten(value)) throw invalid(`${label} must be a nonempty string when present`)
   return value
 }
 
