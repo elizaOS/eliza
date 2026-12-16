@@ -15,12 +15,12 @@ describe("device file batch duplicate spelled paths", () => {
         return { status: "ready", outcomes: input.paths.map((path) => ({ path, status: "trashed" })) }
       },
     }
-    const paths = ["/Documents/notes.txt", "/Documents/./notes.txt", "//Documents//notes.txt", "/Documents/a.txt"]
+    const paths = ["/Documents/notes.txt", "/Documents/./notes.txt", "//Documents//notes.txt", "/Documents/caf\u00e9.txt", "/Documents/cafe\u0301.txt", "/Documents/a.txt"]
     try moveDeviceFiles({ rootPath: "/Documents", paths, dest: "/Documents/reports" }, device as never)
     try deleteDeviceFiles({ rootPath: "/Documents", paths }, device as never)
     try Effect.try(() => assert.deepStrictEqual(sent, [
-      ["/Documents/notes.txt", "/Documents/a.txt"],
-      ["/Documents/notes.txt", "/Documents/a.txt"],
+      ["/Documents/notes.txt", "/Documents/caf\u00e9.txt", "/Documents/a.txt"],
+      ["/Documents/notes.txt", "/Documents/caf\u00e9.txt", "/Documents/a.txt"],
     ]))
   })
 })
