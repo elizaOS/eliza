@@ -6,11 +6,16 @@ describe("parseSwayOutputs impossible size", () => {
     const displays = parseSwayOutputs(JSON.stringify([
       { name: "DP-1", active: true, rect: { x: 0, y: 0, width: -800, height: 0 }, scale: 1 },
       { name: "DP-2", active: true, rect: { x: 0, y: 0, width: 2560, height: 1440 }, scale: 1 },
+      { name: "DP-3", active: true, rect: { x: 10.5, y: -2.5, width: 800.5, height: 600.9 }, scale: 1 },
     ]))
+    const overflow = parseSwayOutputs('[{"name":"DP-4","active":true,"rect":{"x":1e999,"y":0,"width":800,"height":600},"scale":1e999}]')
     try Effect.try(() => {
       assert.strictEqual(displays[0]?.bounds.width, 1920)
       assert.strictEqual(displays[0]?.bounds.height, 1080)
       assert.strictEqual(displays[1]?.bounds.width, 2560)
+      assert.deepStrictEqual(displays[2]?.bounds, { x: 10, y: -2, width: 800, height: 600 })
+      assert.strictEqual(overflow[0]?.bounds.x, 0)
+      assert.strictEqual(overflow[0]?.scaleFactor, 1)
     })
   })
 })
