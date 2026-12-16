@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { Tokenizer, foldForSearch } from "../src/retrieval.vibe"
+
+it("A word tokenizes past characters that render as nothing", () => {
+  assert.deepStrictEqual(new Tokenizer().tokenize("hel\u2066lo wor\ufe0fld").tokens, ["hello", "world"])
+  assert.deepStrictEqual(new Tokenizer().tokenize("hello world").tokens, ["hello", "world"])
+  assert.strictEqual(foldForSearch("hel\u206alo"), "hello")
+  assert.strictEqual(foldForSearch("a\u2800b"), "a\u2800b")
+  assert.strictEqual(foldForSearch("a\u115fb"), "a\u115fb")
+  assert.strictEqual(foldForSearch("a\u17b4b"), "a\u17b4b")
+  assert.deepStrictEqual(new Tokenizer().tokenize("hel\u2800lo world").tokens, ["hel", "lo", "world"])
+})
