@@ -192,10 +192,10 @@ export function mcpSessionStateId(value: string | undefined): string | undefined
 }
 
 export function mcpSessionStateState(state: McpInvocation): McpInvocation {
-  const phase = typeof state.phase === "string" ? mcpSessionStateText(state.phase) : undefined
+  const phase = typeof state.phase === "string" && mcpSessionStateId(state.phase) === state.phase && !/\p{M}/u.test(state.phase) ? state.phase : undefined
   return {
     ...state,
-    ...(typeof state.phase === "string" ? { phase: (phase !== undefined && mcpSessionStateId(phase) === phase && !/\p{M}/u.test(phase) ? phase : "InvocationRefused") as McpInvocation["phase"] } : {}),
+    ...(typeof state.phase === "string" ? { phase: (phase ?? "InvocationRefused") as McpInvocation["phase"] } : {}),
   }
 }
 

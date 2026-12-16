@@ -29,7 +29,7 @@ it("return no MCP invocation session state with blank-rendering edges", () => {
   assert.strictEqual(mcpSessionStateText("\u200b"), undefined)
   assert.strictEqual(mcpSessionStateId("ReadyToInvoke"), "ReadyToInvoke")
   assert.deepStrictEqual(mcpSessionStateState({ phase: "ReadyToInvoke" } as never).phase, "ReadyToInvoke")
-  assert.deepStrictEqual(mcpSessionStateState({ phase: "\u200bReadyToInvoke\u2800" } as never).phase, "ReadyToInvoke")
+  assert.deepStrictEqual(mcpSessionStateState({ phase: "\u200bReadyToInvoke\u2800" } as never).phase, "InvocationRefused")
   assert.deepStrictEqual(mcpSessionStateState({ phase: "\u2800" } as never).phase, "InvocationRefused")
   assert.deepStrictEqual(mcpSessionStateState({ phase: "Ready\u200bToInvoke" } as never).phase, "InvocationRefused")
 })
@@ -75,4 +75,8 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(mcpSessionStateText("a\u200B\u0301\u034F"), "a")
   assert.strictEqual(mcpSessionStateText("a\uFE0F\u0301\u034F"), "a\uFE0F")
   assert.strictEqual(mcpSessionStateText("e\u0301\uFE0F"), "e\u0301\uFE0F")
+})
+
+it("exact enum spellings are not cleaned before validation", () => {
+  assert.deepStrictEqual(mcpSessionStateState({ phase: "Ready\u200bToInvoke" } as never).phase, "InvocationRefused")
 })
