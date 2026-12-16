@@ -51,3 +51,10 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(embeddingAutoEnableText("\u180B"), undefined)
   assert.strictEqual(embeddingAutoEnableText("\u034F"), undefined)
 })
+
+it("an env key with a trailing combining mark still enables", () => {
+  assert.strictEqual(embeddingAutoEnableName("EMBEDDING_API_KEY\u0301"), "EMBEDDING_API_KEY")
+  assert.strictEqual(embeddingAutoEnableName("EMBEDDING_API_KEY\u20E3"), "EMBEDDING_API_KEY")
+  assert.strictEqual(embeddingAutoEnableEnvValue({ "EMBEDDING_API_KEY\u0301": "secret" }, "EMBEDDING_API_KEY"), "secret")
+  assert.strictEqual(shouldEnable({ env: { EMBEDDING_BASE_URL: "https://example.com", "EMBEDDING_API_KEY\u0301": "secret" } } as never), true)
+})

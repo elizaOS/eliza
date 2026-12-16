@@ -213,7 +213,7 @@ export function embeddingAutoEnableName(key: string): string | undefined {
   const cleaned = embeddingAutoEnableText(key)
   if (cleaned === undefined) return undefined
   if (embeddingAutoEnableId(cleaned) === cleaned) return cleaned
-  const stripped = cleaned.replace(/[\uFE00-\uFE0F\u{E0100}-\u{E01EF}\u034F\u180B-\u180D\u180F]+$/u, "")
+  const stripped = cleaned.replace(/[\uFE00-\uFE0F\u{E0100}-\u{E01EF}\u034F\u180B-\u180D\u180F\p{M}]+$/u, "")
   return stripped !== "" && embeddingAutoEnableId(stripped) === stripped ? stripped : undefined
 }
 
