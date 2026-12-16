@@ -5,4 +5,8 @@ it("A version orders by the segments it writes", () => {
   assert.notStrictEqual(compareVersion("1.a", "1.0"), 0)
   assert.strictEqual(compareVersion("1.02", "1.2"), 0)
   assert.isBelow(compareVersion("1.9", "1.10"), 0)
+  assert.isBelow(compareVersion("1.2", "1.10"), 0)
+  assert.isBelow(compareVersion("1.10", "1.1a"), 0)
+  assert.isAbove(compareVersion("1.1a", "1.2"), 0)
+  assert.isAbove(compareVersion("1.9007199254740993", "1.9007199254740992"), 0)
 })

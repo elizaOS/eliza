@@ -328,18 +328,22 @@ export function deriveFacts(raw: RawAdbCaptures) {
   }
 }
 
+function segmentOrder(segment: string): readonly [number, string, string] {
+  const match = /^(\d*)(.*)$/s.exec(segment)
+  const digits = (match?.[1] || "0").replace(/^0+(?=\d)/, "")
+  return [/^\d+$/.test(segment) ? 0 : 1, digits, match?.[2] ?? ""]
+}
+
 export function compareVersion(a: string, b: string) {
   const pa = String(a).split(".")
   const pb = String(b).split(".")
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const left = pa[i] ?? "0"
-    const right = pb[i] ?? "0"
-    if (/^\d+$/.test(left) && /^\d+$/.test(right)) {
-      const d = Number(left) - Number(right)
-      if (d) return d
-    } else if (left !== right) {
-      return left < right ? -1 : 1
-    }
+    const [leftKind, leftDigits, leftSuffix] = segmentOrder(pa[i] ?? "0")
+    const [rightKind, rightDigits, rightSuffix] = segmentOrder(pb[i] ?? "0")
+    if (leftKind !== rightKind) return leftKind - rightKind
+    if (leftDigits.length !== rightDigits.length) return leftDigits.length - rightDigits.length
+    if (leftDigits !== rightDigits) return leftDigits < rightDigits ? -1 : 1
+    if (leftSuffix !== rightSuffix) return leftSuffix < rightSuffix ? -1 : 1
   }
   return 0
 }
