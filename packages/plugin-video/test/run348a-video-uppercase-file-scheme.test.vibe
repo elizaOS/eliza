@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseLocalVideoPath } from "../src/index.vibe"
+
+describe("parseLocalVideoPath scheme case", () => {
+  it.effect("reads the local video its file scheme case names", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(parseLocalVideoPath("FILE:///tmp/ferry.mp4"), "/tmp/ferry.mp4")
+      assert.strictEqual(parseLocalVideoPath("file:///tmp/ferry.mp4"), "/tmp/ferry.mp4")
+    })
+  })
+})
