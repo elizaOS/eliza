@@ -374,7 +374,7 @@ module node {
   function applyPatchOps(base: Record<string, unknown>, ops: readonly PatchOp[]): Record<string, unknown> {
     const next: Record<string, unknown> = structuredClone(base)
     for (const op of ops) {
-      const segments = op.path.split(".").filter((s) => s.length > 0)
+      const segments = op.path.split(".").map((s) => s.replace(/[\u200b\ufeff\u2060]/gu, "").trim()).filter((s) => s.length > 0)
       if (segments.length === 0) continue
       let target = next
       for (let i = 0; i < segments.length - 1; i += 1) {
