@@ -1,0 +1,51 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"; spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
+import { assert, it } from "@effect/vitest"
+import { mcpToolResultKeyId, mcpToolResultKeyText, mcpToolResultKeyValue, mcpToolResultKeyName, toolText } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpToolResultKeyText("\u200b"), undefined)
+  assert.strictEqual(mcpToolResultKeyText("\u2800"), undefined)
+  assert.strictEqual(mcpToolResultKeyText("\uFFFC"), undefined)
+  assert.strictEqual(mcpToolResultKeyText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpToolResultKeyText("\u11A7"), undefined)
+  assert.strictEqual(mcpToolResultKeyText("\u11FF"), undefined)
+  assert.strictEqual(mcpToolResultKeyText("\u0301"), undefined)
+  assert.strictEqual(mcpToolResultKeyText("\uFFFF"), undefined)
+  assert.strictEqual(mcpToolResultKeyText("\uD800"), undefined)
+  assert.strictEqual(mcpToolResultKeyText("\uE000"), undefined)
+  assert.strictEqual(mcpToolResultKeyText("\u0378"), undefined)
+  assert.strictEqual(mcpToolResultKeyText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpToolResultKeyText("report\u200b"), "report")
+  assert.strictEqual(mcpToolResultKeyText("Ana \u0301"), "Ana")
+  assert.strictEqual(mcpToolResultKeyText("status"), "status")
+  assert.strictEqual(mcpToolResultKeyText("class"), "class")
+  assert.strictEqual(mcpToolResultKeyText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(mcpToolResultKeyText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpToolResultKeyText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("return no MCP tool result by a key with blank-rendering edges", () => {
+  assert.strictEqual(mcpToolResultKeyText("content"), "content")
+  assert.strictEqual(mcpToolResultKeyText("\u200b"), undefined)
+  assert.strictEqual(mcpToolResultKeyId("content"), "content")
+  assert.strictEqual(mcpToolResultKeyName("content\uFE0F"), "content")
+  assert.strictEqual(mcpToolResultKeyValue({ "content\u200b": [] }, "content")?.length, 0)
+  assert.strictEqual(toolText({ "content\u200b": [{ "type\u2800": "text", "text\u200b": "hello" }] }), "hello")
+  assert.strictEqual(toolText({ content: [{ type: "text", text: "exact" }], "content\u200b": [{ type: "text", text: "edged" }] }), "exact")
+  assert.strictEqual(toolText({ "structuredContent\u200b": { answer: 42 } }), "{\"answer\":42}")
+  assert.strictEqual(toolText({ "con\u200btent": [{ type: "text", text: "hello" }] }), "")
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(mcpToolResultKeyText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(mcpToolResultKeyText("hello \u{E0100}"), "hello")
+  assert.strictEqual(mcpToolResultKeyText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(mcpToolResultKeyText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(mcpToolResultKeyText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(mcpToolResultKeyText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(mcpToolResultKeyText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(mcpToolResultKeyText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpToolResultKeyText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(mcpToolResultKeyText("\u180B"), undefined)
+  assert.strictEqual(mcpToolResultKeyText("\u034F"), undefined)
+})
