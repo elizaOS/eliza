@@ -37,6 +37,14 @@ const defaultTiming: WorkflowOfferTiming = { deadlineMs: 600_000, pollMs: 1_000 
 
 const refused = (code: string) => new WorkflowStepRefused({ code, message: `The phone did not perform the workflow step: ${code}` })
 
+export function declaredCapabilityNames(declared: readonly string[]): string[] {
+  return [...new Set(declared.map((name) => name.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()).filter(Boolean))]
+}
+
+function deviceIdText(id: string): string {
+  return id.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
 interface EnrolledDevice {
   readonly by: Sender<SessionOwner>
   readonly declared: readonly string[]
@@ -48,7 +56,7 @@ effect function enrolledDevice(adapter: IDatabaseAdapter): (EnrolledDevice | und
   if (state.enrollment.tag !== "Enrolled") return undefined
   const by = enrolledAs(state.enrollment)
   return {
-    by, declared: state.bridge.devices.find((device) => device.id === by.connector)?.capabilities ?? [],
+    by, declared: declaredCapabilityNames(state.bridge.devices.find((device) => deviceIdText(device.id) === deviceIdText(by.connector))?.capabilities ?? []),
     target: { installationId: by.connector, enrollmentId: enrollmentId(state), protocol: state.enrollment.workflowProtocol },
   }
 }
@@ -91,7 +99,7 @@ effect function offered(adapter: IDatabaseAdapter, timing: WorkflowOfferTiming, 
   })))
   const checked = validate(operation, declaredNegotiation([...device.declared]), "WorkflowBinding")
   const needs = checked === undefined ? undefined : capabilityNamesOf(checked)
-  const capability = needs?.required[0] ?? needs?.oneOf.find((name) => device.declared.includes(name))
+  const capability = needs?.required[0] ?? needs?.oneOf.find((name) => device.declared.includes(deviceIdText(name)))
   if (binding === undefined || checked === undefined || capability === undefined) throw refused("DEVICE_STEP_UNSUPPORTED")
   const { kind: _kind, ...workflow } = binding
   const payload = try Effect.orDie(Effect.try(() => devicePayload({ operation: checked.operation, workflow }, device.by, device.target.enrollmentId, "")))
