@@ -298,12 +298,24 @@ function run(command: string, args: string[], options: { shell?: boolean } = {})
   });
 }
 
+export function idleMinutesOf(raw: string): number | undefined {
+  return /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : undefined;
+}
+
+export function sshPortOf(raw: string): number | undefined {
+  if (!/^\d+$/.test(raw.trim())) return undefined;
+  const port = Number(raw.trim());
+  return port >= 1 && port <= 65535 ? port : undefined;
+}
+
 async function add(args: string[]): Promise<number> {
   const kind = args.shift();
   if (kind === "boat") {
     const { boatPlan } = await import("./boat.ts");
     const maxType = option(args, "--max-type") as BoatType | undefined;
     const idle = option(args, "--idle-minutes");
+    const idleMinutes = idle === undefined ? undefined : idleMinutesOf(idle);
+    if (idle !== undefined && idleMinutes === undefined) throw new Error("--idle-minutes takes a whole number of minutes");
     const name = option(args, "--name") ?? "boat";
     if (spawnSync("boat", ["--version"], { stdio: "ignore" }).status !== 0) {
       console.log("installing the boat CLI from https://boat.dev/install");
@@ -325,7 +337,7 @@ async function add(args: string[]): Promise<number> {
         kind: "boat",
         ...(previous?.kind === "boat" ? previous : {}),
         ...(chosen ? { maxType: chosen.type } : {}),
-        ...(idle ? { idleMinutes: Number(idle) } : {}),
+        ...(idleMinutes === undefined ? {} : { idleMinutes }),
       };
       machine.defaultProvider ||= name;
       saveMachine(machine);
@@ -341,16 +353,18 @@ async function add(args: string[]): Promise<number> {
     const providerName = option(args, "--provider") ?? "pool";
     const name = option(args, "--name") ?? host.replace(/[^A-Za-z0-9._-]/g, "-");
     const user = option(args, "--user"), port = option(args, "--port"), identityFile = option(args, "--identity");
+    const sshPort = port === undefined ? undefined : sshPortOf(port);
+    if (port !== undefined && sshPort === undefined) throw new Error("--port takes a port number, 1 to 65535");
     await withLocalLock("machine-config", () => {
       const machine = loadMachine();
       const existing = machine.providers[providerName];
       const boxes = existing?.kind === "ssh" ? existing.boxes.filter((box) => box.name !== name) : [];
-      boxes.push({ name, host, ...(user ? { user } : {}), ...(port ? { port: Number(port) } : {}), ...(identityFile ? { identityFile: path.resolve(identityFile) } : {}) });
+      boxes.push({ name, host, ...(user ? { user } : {}), ...(sshPort === undefined ? {} : { port: sshPort }), ...(identityFile ? { identityFile: path.resolve(identityFile) } : {}) });
       machine.providers[providerName] = { kind: "ssh", boxes };
       machine.defaultProvider ||= providerName;
       saveMachine(machine);
     });
-    const probe = await sshRun({ host, port: port ? Number(port) : null, user: user ?? null, identityFile: identityFile ? path.resolve(identityFile) : null, hostKeyAlias: null, knownHostsFile: null }, "uname -m && nproc && awk '/MemTotal/ {print int($2/1048576)\" GB\"}' /proc/meminfo", { timeoutMs: 30_000 });
+    const probe = await sshRun({ host, port: sshPort ?? null, user: user ?? null, identityFile: identityFile ? path.resolve(identityFile) : null, hostKeyAlias: null, knownHostsFile: null }, "uname -m && nproc && awk '/MemTotal/ {print int($2/1048576)\" GB\"}' /proc/meminfo", { timeoutMs: 30_000 });
     console.log(probe.code === 0 ? `box ${name}: ${probe.stdout.toString().trim().split("\n").join(", ")}` : `box ${name} added, but ssh failed: ${probe.stderr.trim()}`);
     return 0;
   }
