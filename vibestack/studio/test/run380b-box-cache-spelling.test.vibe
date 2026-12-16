@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { boxCache } from "../../remote/packs.ts"
+
+it("A box cache reads past its spelling", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "run380b-"))
+  fs.mkdirSync(path.join(home, ".config", "vibestack"), { recursive: true })
+  fs.writeFileSync(path.join(home, ".config", "vibestack", "turbo-cache.json"), "\\ufeff" + JSON.stringify({ apiUrl: " https://cache.example/\\u2066 ", boxToken: "\\u2069", writeToken: " write\\u206a-token\\ufe0f " }))
+  assert.deepStrictEqual(boxCache(home), { apiUrl: "https://cache.example", token: "write-token", role: "write" })
+})
