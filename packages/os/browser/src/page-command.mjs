@@ -43,6 +43,10 @@ export const ACTION_CONSEQUENCE_ORDER = Object.freeze([
  * Page guidance keeps its state on `globalThis`, so with a scope a task
  * policy that names a guidance `actionId` is denied.
  */
+export function accessibleNameWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+}
+
 export function pageCommand(
   command,
   snapshotId,
@@ -560,10 +564,10 @@ export function pageCommand(
     const labelled = idText(node.getAttribute("aria-labelledby"), node);
     if (labelled) return labelled;
     const aria = node.getAttribute("aria-label")?.trim();
-    if (aria) return aria;
+    if (aria && accessibleNameWritten(aria)) return aria;
     const labels = [...(node.labels ?? [])]
       .map((label) => readVisibleText(label))
-      .filter(Boolean)
+      .filter((label) => accessibleNameWritten(label))
       .join(" ");
     if (labels) return labels;
     const host = soleShadowHost(node);

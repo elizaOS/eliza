@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { accessibleNameWritten } from "../browser/src/page-command.mjs"
+
+it("No aria label renders as nothing", () => {
+  assert.isFalse(accessibleNameWritten("\u200b"))
+  assert.isFalse(accessibleNameWritten("  "))
+  assert.isTrue(accessibleNameWritten("Send"))
+})
