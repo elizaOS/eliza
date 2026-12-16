@@ -14,7 +14,10 @@ module node {
   import { isRefused, type AgentEvent, type EventSubscriptions } from "./events-port.vibe"
   import type { LocalCall, LocalRouter } from "@elizaos/agent"
 
-  const Id = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128))
+  export function frameIdWritten(value: string): boolean {
+    return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+  }
+  const Id = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128), Schema.makeFilter(frameIdWritten))
   const Headers = Schema.Record(Schema.String, Schema.String)
   const HttpFrame = Schema.Struct({
     id: Id,
@@ -441,4 +444,4 @@ module node {
   }
 }
 
-export { Exchanges, inboundOf, listenOnSocket, localRouteClass, parseFrame, receive, type Answer, type Connection, type Peer, type Detail, type FeedAccess, type Head, type Parsed, type Wiring } from node
+export { Exchanges, frameIdWritten, inboundOf, listenOnSocket, localRouteClass, parseFrame, receive, type Answer, type Connection, type Peer, type Detail, type FeedAccess, type Head, type Parsed, type Wiring } from node

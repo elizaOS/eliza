@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { frameIdWritten } from "../src/access/socket.vibe"
+
+it("No socket frame id renders as nothing", () => {
+  assert.isFalse(frameIdWritten("\u200b"))
+  assert.isFalse(frameIdWritten("  "))
+  assert.isTrue(frameIdWritten("frame-1"))
+})
