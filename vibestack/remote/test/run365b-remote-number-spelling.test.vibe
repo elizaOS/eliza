@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { idleMinutesOf, sshPortOf } from "../cli.ts"
+
+it("Remote idle minutes and ssh ports read only as their spelling names", () => {
+  assert.strictEqual(idleMinutesOf("soon"), undefined)
+  assert.strictEqual(idleMinutesOf("30"), 30)
+  assert.strictEqual(sshPortOf("0x16"), undefined)
+  assert.strictEqual(sshPortOf("2222"), 2222)
+})
