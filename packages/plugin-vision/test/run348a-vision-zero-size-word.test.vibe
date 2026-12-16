@@ -1,0 +1,45 @@
+import { assert, describe, it } from "@effect/vitest"
+import { AgentRuntime, Service, type UUID } from "@elizaos/core"
+import { VisionService } from "../src/index.vibe"
+
+const OWNER_ID = "11111111-1111-4111-8111-111111111111" as UUID
+const SAMPLE_DATA_URL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+
+class ProtectionStub extends Service {
+  static override serviceType = "screen-capture-protection"
+  override capabilityDescription = "Test screen protection stub."
+  isScreenProtected(): Promise<boolean> { return Promise.resolve(false) }
+  override stop(): Promise<void> { return Promise.resolve() }
+}
+
+describe("vision OCR zero-size word", () => {
+  it("grounds no OCR word with no size on screen", async () => {
+    const runtime = new AgentRuntime({
+      enableAutonomy: false, logLevel: "fatal",
+      settings: { ELIZA_ADMIN_ENTITY_ID: OWNER_ID, VISION_MODE: "screen" },
+    })
+    runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+    const protection = new ProtectionStub()
+    const originalGetService = runtime.getService.bind(runtime)
+    runtime.getService = (<T extends Service>(name: string): T | null =>
+      name === "screen-capture-protection" ? (protection as unknown as T) : originalGetService<T>(name)) as typeof runtime.getService
+    const service = await VisionService.start(runtime, {
+      screenAvailable: true,
+      captureProvider: async () => ({
+        dataUrl: SAMPLE_DATA_URL, width: 640, height: 480,
+        controlTable: [
+          "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext",
+          "5\t1\t1\t1\t1\t1\t10\t20\t80\t16\t95\tSubmit",
+          "5\t1\t1\t1\t1\t2\t100\t20\t0\t16\t95\tGhost",
+        ].join("\n"),
+      }),
+    })
+    try {
+      const screenRead = await service.observe("ScreenSource", "ReadControls", false)
+      assert.deepStrictEqual(screenRead.elements.map((element) => element.text), ["Submit"])
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+})
