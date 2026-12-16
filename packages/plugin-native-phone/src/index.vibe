@@ -20,8 +20,8 @@ export function phoneAuthorityFromStatus(status: TelephonyStatus, options: Phone
     supported: status.voiceCapable,
     dialerAvailable: status.roles.dialer.available || status.defaultDialer !== null,
     telecomAvailable: options.telecomAvailable ?? (status.voiceCapable && status.roles.dialer.held),
-    callGrant: options.callGrant ?? (status.permissions.phoneState === "granted"),
-    historyGrant: status.permissions.callLog === "granted",
+    callGrant: options.callGrant ?? (status.permissions.phoneState.trim().toLowerCase() === "granted"),
+    historyGrant: status.permissions.callLog.trim().toLowerCase() === "granted",
     owner: options.owner ?? true,
   }
 }
