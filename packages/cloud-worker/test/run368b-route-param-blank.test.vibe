@@ -3,6 +3,9 @@ import { routeParamWritten } from "../src/http/routes.vibe"
 
 it("No route parameter renders as nothing", () => {
   assert.isFalse(routeParamWritten("\u200b"))
+  assert.isFalse(routeParamWritten("\u2060"))
+  assert.isFalse(routeParamWritten("\u00ad"))
+  assert.isFalse(routeParamWritten("\u0600"))
   assert.isFalse(routeParamWritten("  "))
   assert.isTrue(routeParamWritten("user-1"))
 })
