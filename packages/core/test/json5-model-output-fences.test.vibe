@@ -214,3 +214,67 @@ it.effect("Read whole model responses with formal and compact fences (spec/core/
     unlabeled: '{"ok": true}',
   })
 })
+
+it.effect("parseJsonObject salvages typographic quotes and Unicode spaces (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
+  const witnesses: Record<string, unknown> = {
+    curlyPair: parseJsonObject("{\u201Ca\u201D: 1}"),
+    curlyValue: parseJsonObject("{\u201Ca\u201D: \u201Cx\u201D}"),
+    nested: parseJsonObject("{\u201Ca\u201D: {\u201Cb\u201D: [1, 2]}}"),
+    mixedDelimiters: parseJsonObject("{\"a\": \u201Cx\u201D}"),
+    straightQuoteInsideCurly: parseJsonObject("{\u201Ca\u201D: \u201Csay \"hi\"\u201D}"),
+    braceInsideCurly: parseJsonObject("{\u201Ca\u201D: \u201C}\u201D}"),
+    nbspSeparators: parseJsonObject("{\"a\":\u00A01,\u00A0\"b\":\u202F2}"),
+    curlyAndNbsp: parseJsonObject("{\u201Ca\u201D:\u00A0\u201Cx\u201D}"),
+    proseWrapped: parseJsonObject("Here is it: {\u201Ca\u201D: 1} done"),
+    rawNewlineInCurly: parseJsonObject("{\u201Ca\u201D: \u201Cline1\nline2\u201D}"),
+    escapeKeptInCurly: parseJsonObject("{\u201Ca\u201D: \u201Cx\\ny\u201D}"),
+    badEscapeInCurly: parseJsonObject("{\u201Ca\u201D: \u201Cx\\qy\u201D}"),
+    curlyArray: parseJsonObject("{\u201Ca\u201D: [\u201Cx\u201D, \u201Cy\u201D]}"),
+    emptyCurly: parseJsonObject("{\u201Ca\u201D: \u201C\u201D}"),
+    curlyKeyWithSpace: parseJsonObject("{\u201Ca b\u201D: 1}"),
+    nbspInsideCurlyKept: parseJsonObject("{\u201Ca\u201D: \u201Cx\u00A0y\u201D}"),
+    ideographicSpace: parseJsonObject("{\"a\":\u30001}"),
+  }
+  assert.deepStrictEqual(witnesses, {
+    curlyPair: { a: 1 },
+    curlyValue: { a: "x" },
+    nested: { a: { b: [1, 2] } },
+    mixedDelimiters: { a: "x" },
+    straightQuoteInsideCurly: { a: "say \"hi\"" },
+    braceInsideCurly: { a: "}" },
+    nbspSeparators: { a: 1, b: 2 },
+    curlyAndNbsp: { a: "x" },
+    proseWrapped: { a: 1 },
+    rawNewlineInCurly: { a: "line1\nline2" },
+    escapeKeptInCurly: { a: "x\ny" },
+    badEscapeInCurly: { a: "x\\qy" },
+    curlyArray: { a: ["x", "y"] },
+    emptyCurly: { a: "" },
+    curlyKeyWithSpace: { "a b": 1 },
+    nbspInsideCurlyKept: { a: "x\u00A0y" },
+    ideographicSpace: { a: 1 },
+  })
+
+  const controls: Record<string, unknown> = {
+    canonical: parseJsonObject("{\"a\": 1}"),
+    curlyInsideStraightKept: parseJsonObject("{\"a\": \"\u201Cx\u201D\"}"),
+    nbspInsideStraightKept: parseJsonObject("{\"a\": \"x\u00A0y\"}"),
+    unpairedCurly: parseJsonObject("{\u201Ca\u201D: 1"),
+    reversedCurly: parseJsonObject("{\u201Ca\u201D: \u201Dx\u201C}"),
+    curlySingleOnly: parseJsonObject("{\u2018a\u2019: 1}"),
+    unterminatedCurlyValue: parseJsonObject("{\u201Ca\u201D: \u201Cx}"),
+    proseCurlyOnly: parseJsonObject("\u201Chello\u201D"),
+    curlyTrailingComma: parseJsonObject("{\u201Ca\u201D: 1,}"),
+  }
+  assert.deepStrictEqual(controls, {
+    canonical: { a: 1 },
+    curlyInsideStraightKept: { a: "\u201Cx\u201D" },
+    nbspInsideStraightKept: { a: "x\u00A0y" },
+    unpairedCurly: null,
+    reversedCurly: null,
+    curlySingleOnly: null,
+    unterminatedCurlyValue: null,
+    proseCurlyOnly: null,
+    curlyTrailingComma: null,
+  })
+})

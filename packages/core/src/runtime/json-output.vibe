@@ -40,6 +40,11 @@ function parseObjectCandidateWithRepairs<T extends object>(
         extent,
       )
       ?? parseObjectCandidate<T>(repairJsonStringEscapes(text), extent)
+      ?? parseObjectCandidate<T>(repairJsonTypographicQuotes(text), extent)
+      ?? parseObjectCandidate<T>(
+        repairJsonStringEscapes(repairJsonTypographicQuotes(text)),
+        extent,
+      )
   )
 }
 
@@ -185,6 +190,123 @@ export function extractJsonObjectSpans(
     start = raw.indexOf("{", end >= 0 ? end : start + 1)
   }
   return spans
+}
+
+// Models sometimes write JSON with typographic double quotes as the
+// string delimiters ({\u201Ca\u201D: \u201Cx\u201D}) or with
+// non-breaking and other Unicode spaces between tokens, neither of
+// which JSON.parse accepts: JSON strings are delimited only by the
+// straight quote and JSON whitespace is only space, tab, and the two
+// line breaks. This repair rewrites only what sits outside straight
+// strings: a curly opening quote becomes a straight quote and starts
+// a string that the matching curly closing quote ends, and a Unicode
+// space outside any string becomes a plain space. Inside a curly
+// string the content is preserved: a straight quote is escaped, a
+// backslash escape the model wrote is kept when JSON allows it and
+// read as a literal backslash otherwise, and a raw control character
+// is escaped as the escape repair does. Inside a straight string
+// nothing is touched, so curly quotes and non-breaking spaces that
+// are string content stay content. A curly closing quote with no
+// curly string open, or a curly string left open at the end, aborts
+// the repair and returns the input untouched rather than guessing
+// where a string ends. Curly single quotes are never delimiters
+// here: they are apostrophes too often to read as quotes. Canonical
+// JSON is never altered: it holds no curly quote or Unicode space
+// outside strings, and when nothing is substituted the input is
+// returned byte-identical.
+function repairJsonTypographicQuotes(raw: string): string {
+  let output = ""
+  let changed = false
+  let inStraightString = false
+  let inCurlyString = false
+  let escaped = false
+
+  for (let index = 0; index < raw.length; index++) {
+    const char = raw[index] ?? ""
+
+    if (inStraightString) {
+      output += char
+      if (escaped) {
+        escaped = false
+      } else if (char === "\\") {
+        escaped = true
+      } else if (char === "\"") {
+        inStraightString = false
+      }
+      continue
+    }
+
+    if (inCurlyString) {
+      if (escaped) {
+        if (isValidJsonEscape(raw, index)) {
+          output += `\\${char}`
+          if (char === "u") {
+            output += raw.slice(index + 1, index + 5)
+            index += 4
+          }
+        } else {
+          output += `\\\\${escapeRawJsonStringChar(char)}`
+        }
+        escaped = false
+        continue
+      }
+      if (char === "\\") {
+        escaped = true
+        continue
+      }
+      if (char === "\u201D") {
+        output += "\""
+        inCurlyString = false
+        continue
+      }
+      if (char === "\"") {
+        output += "\\\""
+        continue
+      }
+      output += escapeRawJsonStringChar(char)
+      continue
+    }
+
+    if (char === "\"") {
+      output += char
+      inStraightString = true
+      continue
+    }
+    if (char === "\u201C") {
+      output += "\""
+      changed = true
+      inCurlyString = true
+      continue
+    }
+    if (char === "\u201D") {
+      return raw
+    }
+    if (isTypographicSpace(char)) {
+      output += " "
+      changed = true
+      continue
+    }
+    output += char
+  }
+
+  if (inCurlyString) {
+    return raw
+  }
+  if (escaped) {
+    output += "\\\\"
+  }
+  return changed ? output : raw
+}
+
+function isTypographicSpace(char: string): boolean {
+  const code = char.codePointAt(0) ?? 0
+  return (
+    code === 0x00a0
+    || (code >= 0x2000 && code <= 0x200a)
+    || code === 0x202f
+    || code === 0x205f
+    || code === 0x3000
+  )
 }
 
 function repairJsonStringEscapes(
