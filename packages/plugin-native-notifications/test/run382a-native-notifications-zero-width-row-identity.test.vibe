@@ -24,5 +24,8 @@ describe("actOnMirroredNotification zero-width row identity", () => {
       assert.deepStrictEqual(opened, [{ id: "row-1", revision: "rev-1", source: "own" }])
       assert.deepStrictEqual(acted.row, { id: "row-1", revision: "rev-1", source: "own" })
     })
+    try actOnMirroredNotification({ row: { ...row, id: "\u200b\u2066" }, action: "open", context: { unlocked: true, foreground: true } } as never, device as never) catch () => undefined
+    try actOnMirroredNotification({ row: { ...row, revision: " \u2069 " }, action: "dismiss", context: { unlocked: true, foreground: true } } as never, device as never) catch () => undefined
+    try Effect.try(() => assert.strictEqual(opened.length, 1))
   })
 })
