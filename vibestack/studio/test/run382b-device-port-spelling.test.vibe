@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { parseCommandPort, portOfUrl } from "../src/device.ts"
+
+it("A device port reads past its spelling", () => {
+  assert.strictEqual(parseCommandPort("vite --PORT=5174"), 5174)
+  assert.strictEqual(parseCommandPort("vite -p=5175\\u2066"), 5175)
+  assert.strictEqual(parseCommandPort("vite --port 5176\\u2069"), 5176)
+  assert.strictEqual(portOfUrl(" http://localhost:3000\\u206a "), 3000)
+  assert.strictEqual(portOfUrl("HTTPS://example.test\\ufe0f"), 443)
+})
