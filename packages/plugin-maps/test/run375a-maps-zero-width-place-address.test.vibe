@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { agentPlace, placeOf } from "../src/service.vibe"
+
+describe("place address zero-width characters", () => {
+  it.effect("addresses a place by the address its zero-width characters hide", effect () => {
+    const ref = { provider: "google", providerPlaceId: "place-1", name: "Ferry Building", coordinates: { latitude: 1, longitude: 2 }, formattedAddress: "1 Fer\u200bry Building" }
+    try Effect.try(() => {
+      assert.strictEqual(placeOf(ref as never, 10).address, "1 Ferry Building")
+      assert.strictEqual(agentPlace({ providerId: "google", id: "place-1", name: "Ferry Building", coordinate: { latitude: 1, longitude: 2 }, attribution: "Google", fetchedAt: 10, address: "1 Fer\u200bry Building" } as never).formattedAddress, "1 Ferry Building")
+    })
+  })
+})
