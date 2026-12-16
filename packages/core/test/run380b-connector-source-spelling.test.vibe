@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { isPassiveConnectorSource, normalizeConnectorSource, registerConnectorSourceMetadata, unregisterConnectorSourceMetadataOwner } from "../src/connectors.vibe"
+
+it("A connector source reads past its spelling", () => {
+  registerConnectorSourceMetadata(" Run380B-Chat ", { aliases: ["chat\\u2066-app"], sourceKind: "Passive" as never }, " Run380B-Owner ")
+  assert.strictEqual(normalizeConnectorSource("CHAT\\u2069-APP"), "run380b-chat")
+  assert.strictEqual(normalizeConnectorSource("run380b\\u206a-chat"), "run380b-chat")
+  assert.strictEqual(isPassiveConnectorSource("run380b-chat\\ufe0f"), true)
+  unregisterConnectorSourceMetadataOwner("run380b\\u2066-owner")
+  assert.strictEqual(isPassiveConnectorSource("run380b-chat"), false)
+})

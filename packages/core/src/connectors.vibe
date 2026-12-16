@@ -23,6 +23,10 @@ export interface ConnectorSourceDefinition extends ConnectorSourceMetadata {
 
 const DEFAULT_CONNECTOR_SOURCE_OWNER = "manual"
 
+function sourceText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase()
+}
+
 const registeredMetadataByOwner = new Map<
   string,
   Map<string, ConnectorSourceMetadata>
@@ -105,10 +109,10 @@ export function registerConnectorSourceMetadata(
   metadata: ConnectorSourceMetadata,
   owner = DEFAULT_CONNECTOR_SOURCE_OWNER,
 ): void {
-  const key = canonical.trim().toLowerCase()
+  const key = sourceText(canonical)
   if (!key) return
 
-  const ownerKey = owner.trim() || DEFAULT_CONNECTOR_SOURCE_OWNER
+  const ownerKey = sourceText(owner) || DEFAULT_CONNECTOR_SOURCE_OWNER
   let ownerMetadata = registeredMetadataByOwner.get(ownerKey)
   if (!ownerMetadata) {
     ownerMetadata = new Map()
@@ -119,7 +123,7 @@ export function registerConnectorSourceMetadata(
   const mergedAliases = new Set([
     key,
     ...(existing?.aliases ?? []),
-    ...(metadata.aliases ?? []).map((alias) => alias.trim().toLowerCase()),
+    ...(metadata.aliases ?? []).map((alias) => sourceText(alias)).filter(Boolean),
   ])
   ownerMetadata.set(key, {
     ...existing,
@@ -140,7 +144,7 @@ export function registerConnectorSourceDefinitions(
 }
 
 export function unregisterConnectorSourceMetadataOwner(owner: string): void {
-  const ownerKey = owner.trim()
+  const ownerKey = sourceText(owner)
   if (!ownerKey) return
   registeredMetadataByOwner.delete(ownerKey)
   rebuildRawToCanonical()
@@ -157,7 +161,7 @@ export function normalizeConnectorSource(
     return ""
   }
 
-  const trimmed = source.trim().toLowerCase()
+  const trimmed = sourceText(source)
   if (!trimmed) {
     return ""
   }
@@ -192,7 +196,7 @@ export function isPassiveConnectorSource(
   source: string | null | undefined,
 ): boolean {
   const metadata = getConnectorSourceMetadata(source)
-  return Boolean(metadata?.isPassive || metadata?.sourceKind === "passive")
+  return Boolean(metadata?.isPassive || sourceText(metadata?.sourceKind ?? "") === "passive")
 }
 
 export function getConnectorIdentityMetadataMapping(
