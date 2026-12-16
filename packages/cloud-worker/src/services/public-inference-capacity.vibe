@@ -10,12 +10,17 @@ import { Store, toInt, type Tx } from "../store/connection.vibe"
 import { cachedGrantExpiry, type ObservedInferenceGrant } from "./inference-admission.vibe"
 import type { DeferInference } from "./inference-runtime.vibe"
 
+export function providerNameWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 const money = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1_000_000_000_000 }))
+const Written = Schema.String.check(Schema.isMinLength(1), Schema.makeFilter(providerNameWritten))
 const limitsSchema = Schema.Struct({
   globalMicros: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5_000_000 })),
   accountMicros: money,
-  providers: Schema.Record(Schema.String, money),
-  maximumPerCallMicros: Schema.Record(Schema.String, Schema.Record(Schema.String, money)),
+  providers: Schema.Record(Written, money),
+  maximumPerCallMicros: Schema.Record(Written, Schema.Record(Written, money)),
   batchMicrosPerSecond: Schema.optionalKey(money),
   pcmBatchMicrosPerSecond: Schema.optionalKey(money),
   reportedTokenPrices: Schema.optionalKey(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Struct({ inputPer1K: money, outputPer1K: money, router: Schema.optionalKey(Schema.Struct({ endpoint: Schema.NonEmptyString, maximumPromptPer1K: money, maximumCompletionPer1K: money })) }))))
