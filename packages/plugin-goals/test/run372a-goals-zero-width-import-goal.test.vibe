@@ -37,5 +37,9 @@ describe("goal import action zero-width goal id", () => {
       assert.strictEqual(result.success, true)
       assert.include(result.text ?? "", "[goal-piano]")
     })
+    const refused = try tryPromise(() => goalViewsAction.handler(runtime, message, undefined, {
+      parameters: { action: "import_goal", goalId: "\u200b\ufeff", title: "Invisible" },
+    }))
+    try Effect.try(() => assert.strictEqual(refused.success, false))
   })
 })
