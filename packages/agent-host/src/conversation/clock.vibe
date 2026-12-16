@@ -196,9 +196,13 @@ function statedEventTime(reply: string, title: string | undefined): StatedEventT
   const lead = reply.slice(0, only.index)
   const { zoneStated, otherText } = eventZoneContext(lead, reply.slice(only.index + only[0].length))
   if (clockMention.test(otherText)) return undefined
-  const start = only[1] !== undefined ? minuteOf(only[1], only[2], only[3] ?? only[6]) : minuteOf(only[7], only[8], undefined)
+  const sharedStart = only[1] !== undefined ? minuteOf(only[1], only[2], only[3] ?? only[6]) : minuteOf(only[7], only[8], undefined)
   const end = only[1] !== undefined ? minuteOf(only[4], only[5], only[6]) : minuteOf(only[9], only[10], undefined)
-  if (start === undefined || end === undefined) return undefined
+  if (sharedStart === undefined || end === undefined) return undefined
+  // A shared meridiem belongs to the end: "11–12 PM" starts at 11 AM and
+  // "11–12 AM" at 11 PM, so a start read with the end's meridiem that lands
+  // after the end is read with the other one.
+  const start = only[1] !== undefined && only[3] === undefined && sharedStart > end ? (sharedStart + 720) % 1440 : sharedStart
   const clause = lead.split(coordinatedCalendarAction).at(-1) ?? lead
   const claim: EventTimeClaim = /\bto\b/i.test(only[0]) && readsAsMove(clause, title)
     ? { tag: "EventMoveStart", start: end }
