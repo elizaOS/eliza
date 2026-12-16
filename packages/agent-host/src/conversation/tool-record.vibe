@@ -98,6 +98,10 @@ function cutNested(text: string): string {
   return boundary >= Math.floor(maxRecordedValueChars / 2) ? head.slice(0, boundary) : truncateWellFormed(text, maxRecordedValueChars)
 }
 const plainOf = (text: string) => text.replace(/\s+/gu, " ").trim()
+export function recordedValueWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 const cutCue = (text: string) => text.length > maxCueLength ? truncateWellFormed(text, maxCueLength) : text
 const cutCopy = (value: string, said: string) =>
   (value.length <= maxRecordedValueChars && value.endsWith("\u2026") && said.startsWith(value.slice(0, -1)))
@@ -119,7 +123,7 @@ function bounded(value: unknown, depth: number, budget: { left: number }, normal
   }
   if (typeof value === "string") {
     const text = normalizeText ? plainOf(value) : value
-    if ((normalizeText && text === "") || budget.left <= 0) return undefined
+    if ((normalizeText && !recordedValueWritten(text)) || budget.left <= 0) return undefined
     budget.left -= 1
     return depth === 0 ? cut(text) : cutNested(text)
   }
