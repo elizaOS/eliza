@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { chromiumText, renderBrowserOverlay, validateBrowserOverlayDescriptor } from "../src/browser/chromium.vibe"
+
+it("A browser descriptor reads past its spelling", () => effect {
+  const sha = "AB".repeat(32)
+  const descriptor = try validateBrowserOverlayDescriptor({ vendor: "Vendor\\\\Fixture\\u2066", modulePrefix: " fixture\\u2069 ", partition: " System\\u206a ", browser: { packageName: " ORG.Chromium.Chrome ", sha256: sha.match(/.{2}/g).join(":"), signerSha256: sha }, webview: null })
+  assert.strictEqual(descriptor.vendor, "vendor/fixture")
+  assert.strictEqual(descriptor.modulePrefix, "Fixture")
+  assert.strictEqual(descriptor.partition, "system")
+  assert.strictEqual(descriptor.browser.packageName, "org.chromium.chrome")
+  assert.strictEqual(descriptor.browser.sha256, "ab".repeat(32))
+  assert.strictEqual(chromiumText(" pin\\ufe0f "), "pin")
+  assert.isTrue(renderBrowserOverlay(descriptor)["Android.bp"].includes("FixtureOwnedChromium"))
+})

@@ -183,9 +183,17 @@ function specPin(apk: PinnedApk): ApkPin {
   return { packageName: apk.packageName, sha256: apk.sha256, signer: apk.signerSha256 }
 }
 
+export function chromiumText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
+function digestText(value: unknown): string {
+  return chromiumText(text(value)).toLowerCase().replace(/[:\s]/g, "")
+}
+
 function pinnedApk(value: unknown): PinnedApk {
   const raw = isRecord(value) ? value : {}
-  return { packageName: text(raw.packageName), sha256: text(raw.sha256), signerSha256: text(raw.signerSha256) }
+  return { packageName: chromiumText(text(raw.packageName)).toLowerCase(), sha256: digestText(raw.sha256), signerSha256: digestText(raw.signerSha256) }
 }
 
 function pinnedApkValid(apk: PinnedApk): boolean {
@@ -198,11 +206,11 @@ function supplied(facts: ApkFacts | undefined): SuppliedApk {
 
 function descriptorOf(input: unknown): { readonly reviewed: BrowserOverlayDescriptor; readonly spec: OverlayDescriptor } {
   const raw = isRecord(input) ? input : {}
-  const partition = raw.partition === undefined ? "product" : raw.partition
+  const partition = raw.partition === undefined ? "product" : chromiumText(text(raw.partition)).toLowerCase()
   const browser = pinnedApk(raw.browser)
   const webview = raw.webview === undefined || raw.webview === null ? null : pinnedApk(raw.webview)
-  const vendor = text(raw.vendor)
-  const modulePrefix = text(raw.modulePrefix)
+  const vendor = chromiumText(text(raw.vendor)).toLowerCase().replace(/\\/g, "/")
+  const modulePrefix = chromiumText(text(raw.modulePrefix)).replace(/^./, (letter) => letter.toUpperCase())
   const namesValid = /^vendor\/[a-z0-9_]+$/.test(vendor) && /^[A-Z][A-Za-z0-9]*$/.test(modulePrefix) && (partition === "product" || partition === "system")
     && pinnedApkValid(browser) && (webview === null || pinnedApkValid(webview))
   return {
@@ -360,31 +368,32 @@ export effect function stageBrowserOverlay(options: StageBrowserOverlay) {
 }
 
 function parseReference(value: unknown): ProvenanceReference | undefined {
-  if (!isRecord(value) || Object.keys(value).sort().join(",") !== "path,sha256" || typeof value.path !== "string" || typeof value.sha256 !== "string" || !HEX64.test(value.sha256)) return undefined
-  return { path: value.path, sha256: value.sha256 }
+  if (!isRecord(value) || Object.keys(value).sort().join(",") !== "path,sha256" || typeof value.path !== "string" || typeof value.sha256 !== "string" || !HEX64.test(digestText(value.sha256))) return undefined
+  return { path: chromiumText(value.path).replace(/\\/g, "/").replace(/^\.\//, ""), sha256: digestText(value.sha256) }
 }
 
 function parseAppPin(value: unknown, app: BrowserApp): BrowserAppPin | undefined {
   if (!isRecord(value)) return undefined
   const apk = pinnedApk(value)
-  const channel = value.channel
+  const channel = chromiumText(text(value.channel)).toLowerCase()
+  const kind = chromiumText(text(value.kind)).toLowerCase()
   if (!pinnedApkValid(apk) || (channel !== "stable" && channel !== "development")) return undefined
-  if (value.kind === "upstream") {
-    const source = (() => { try { return new URL(text(value.sourceUrl)) } catch { return undefined } })()
+  if (kind === "upstream") {
+    const source = (() => { try { return new URL(chromiumText(text(value.sourceUrl))) } catch { return undefined } })()
     const expected = app === "browser" ? apk.packageName === UPSTREAM_BROWSER_PACKAGE : apk.packageName !== UPSTREAM_BROWSER_PACKAGE && apk.packageName !== OWNED_BROWSER_PACKAGE
     if (source === undefined || source.protocol !== "https:" || source.username !== "" || source.password !== "" || !expected) return undefined
-    return { ...apk, channel, kind: "upstream", sourceUrl: source.href }
+    return { ...apk, channel: channel as "stable" | "development", kind: "upstream", sourceUrl: source.href }
   }
   const component = value.component
-  if (value.kind !== "owned" || app !== "browser" || apk.packageName !== OWNED_BROWSER_PACKAGE || !isRecord(component)) return undefined
+  if (kind !== "owned" || app !== "browser" || apk.packageName !== OWNED_BROWSER_PACKAGE || !isRecord(component)) return undefined
   const provenance = parseReference(component.provenance)
-  if (Object.keys(component).sort().join(",") !== "chromiumRevision,launcherApplication,launcherSignerSha256,provenance" || !COMMIT.test(text(component.chromiumRevision))
-    || !HEX64.test(text(component.launcherSignerSha256)) || nativeHostOf(text(component.launcherSignerSha256), text(component.launcherApplication)) === undefined || provenance === undefined) return undefined
+  if (Object.keys(component).sort().join(",") !== "chromiumRevision,launcherApplication,launcherSignerSha256,provenance" || !COMMIT.test(digestText(component.chromiumRevision))
+    || !HEX64.test(digestText(component.launcherSignerSha256)) || nativeHostOf(digestText(component.launcherSignerSha256), chromiumText(text(component.launcherApplication))) === undefined || provenance === undefined) return undefined
   return {
     ...apk,
-    channel,
+    channel: channel as "stable" | "development",
     kind: "owned",
-    component: { chromiumRevision: text(component.chromiumRevision), launcherSignerSha256: text(component.launcherSignerSha256), launcherApplication: text(component.launcherApplication), provenance },
+    component: { chromiumRevision: digestText(component.chromiumRevision), launcherSignerSha256: digestText(component.launcherSignerSha256), launcherApplication: chromiumText(text(component.launcherApplication)), provenance },
   }
 }
 
