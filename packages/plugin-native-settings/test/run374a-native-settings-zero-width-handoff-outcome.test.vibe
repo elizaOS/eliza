@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { openProtectedSettings } from "../src/index.vibe"
+
+describe("openProtectedSettings zero-width handoff outcome", () => {
+  it.effect("confirms a settings handoff by the outcome its zero-width characters hide", effect () => {
+    const device = {
+      openDisplaySettings: async () => ({ outcome: "Op\u200bened" }),
+      openSettingsPage: async () => ({ outcome: "Opened" }),
+      openSettings: async () => ({ outcome: "Opened" }),
+    }
+    const result = try openProtectedSettings("display", device as never)
+    try Effect.try(() => assert.strictEqual(result.outcome, "SettingsOpened"))
+  })
+})
