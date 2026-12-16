@@ -149,8 +149,8 @@ export effect function observeGatewayEvents(
   port: GatewayPlugin = Gateway,
 ) {
   const gateway = try Machine
-  const current = try gateway.get()
-  if (!mayRouteGatewayRpc(current, endpointId, generation)) {
+  const state = try gateway.get()
+  if (!mayRouteGatewayRpc(state, endpointId, generation)) {
     throw new GatewaySessionRefused()
   }
   return try acquireRelease(
