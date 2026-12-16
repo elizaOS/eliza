@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { allowedOrigin } from "../src/worker/legacy.vibe"
+
+it("A configured origin reads past its trailing slashes", () => {
+  assert.isTrue(allowedOrigin("https://app.example.com", "https://app.example.com/"))
+  assert.isTrue(allowedOrigin("https://app.example.com", "https://app.example.com"))
+  assert.isFalse(allowedOrigin("https://evil.example.com", "https://app.example.com/"))
+  assert.isFalse(allowedOrigin(null, "https://app.example.com/"))
+})
