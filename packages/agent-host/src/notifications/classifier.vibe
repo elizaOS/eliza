@@ -238,7 +238,12 @@ function replaceAsciiControlChars(text: string): string {
 }
 
 function stripHiddenChars(text: string, replacement: string): string {
-  return stripInvisibleFormatChars(text, replacement).replace(/[\u200c\u200d\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/gu, replacement)
+  // Detection only, never rewrites what anyone reads: alongside the
+  // shared table this screen also folds ZWNJ/ZWJ, variation selectors
+  // and the braille blank (U+2800), which the shared strip/reject
+  // table deliberately keeps for legitimate joining, emoji, CJK
+  // glyph variants and braille spacing.
+  return stripInvisibleFormatChars(text, replacement).replace(/[\u200c\u200d\u2800\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/gu, replacement)
 }
 
 function normalizeScreenField(field: string, replaceHiddenWithSpace: boolean): string {

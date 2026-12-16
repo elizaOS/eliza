@@ -349,6 +349,8 @@ it.effect('Canonical privacy screen fails closed on OTPs, PINs, credentials, fin
     { payload: { id: "cred-cgj", packageName: "com.example.mail", title: "Alert", text: "Pass\u034fword reset link" }, expected: "credential" },
     { payload: { id: "otp-vs-split", packageName: "com.example.sms", title: "Msg", text: "Your cod\ufe0fe is 123456" }, expected: "otp_code" },
     { payload: { id: "otp-vss-split", packageName: "com.example.sms", title: "Msg", text: "Your cod\u{e0100}e is 123456" }, expected: "otp_code" },
+    { payload: { id: "otp-braille-blank-split", packageName: "com.example.sms", title: "Msg", text: "Your cod\u2800e is 123456" }, expected: "otp_code" },
+    { payload: { id: "cred-hangul-filler", packageName: "com.example.mail", title: "Alert", text: "Pass\u3164word reset link" }, expected: "credential" },
     { payload: { id: "fin-1", packageName: "com.chase.sig.android", title: "Account", text: "Statement available" }, expected: "financial" },
     { payload: { id: "fin-2", packageName: "com.example.mail", title: "Alert", text: "Unauthorized charge on your credit card" }, expected: "financial" },
     { payload: { id: "sec-1", packageName: "com.example.chat", title: "Sam", text: "Lunch tomorrow", visibility: "secret" }, expected: "visibility_secret" },

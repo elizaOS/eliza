@@ -11,6 +11,7 @@ describe("invisible format character table", () => {
       "می‌خواهم",
       "👩‍💻 family 👨‍👩‍👧",
       "❤️ notes",
+      "\u2801\u2800\u2803 braille",
       "éclair",
       "line\nbreak\ttab",
     ]) {
@@ -39,6 +40,14 @@ describe("invisible format character table", () => {
       "Alice\u{e0001}Bob",
       "Alice\u{e0041}Bob",
       "Alice\u{e007f}Bob",
+      "Alice\u115fBob",
+      "Alice\u1160Bob",
+      "Alice\u17b4Bob",
+      "Alice\u17b5Bob",
+      "Alice\u3164Bob",
+      "Alice\uffa0Bob",
+      "Alice\ufff0Bob",
+      "Alice\ufff8Bob",
     ]) {
       assert.strictEqual(hasInvisibleFormatChars(text), true, JSON.stringify(text))
       assert.strictEqual(stripInvisibleFormatChars(text), "AliceBob")
