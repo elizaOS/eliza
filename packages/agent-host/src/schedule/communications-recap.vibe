@@ -49,7 +49,7 @@ export function slackCoverage(data: unknown): string {
       ...(unreturned === 0 ? [] : [`${unreturned} indexed but not returned`]),
       ...(invalid === 0 ? [] : [`${invalid} without a usable timestamp`]),
     ]
-    const label = workspace.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/[!-/:-@[-`{-~]/g, "\\$&")
+    const label = workspace.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").replace(/[!-/:-@[-`{-~]/g, "\\$&")
     return `${label} ${coverage}${gaps.length === 0 ? "" : ` (${gaps.join(", ")})`}`
   })
   if (reports.skippedWorkspaces > 0) details.push(`${reports.skippedWorkspaces} unread ${reports.skippedWorkspaces === 1 ? "workspace" : "workspaces"}`)
