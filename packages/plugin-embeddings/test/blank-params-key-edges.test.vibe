@@ -1,0 +1,64 @@
+// spec/embeddings/index.md, "Story: Embed every input in the configured vector space"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
+import { assert, it } from "@effect/vitest"
+import { embeddingParamsKeyId, embeddingParamsKeyText, embeddingParamsKeyValue, embeddingParamsKeyName, extractText, extractSignal } from "../src/embedding.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(embeddingParamsKeyText("\u200b"), undefined)
+  assert.strictEqual(embeddingParamsKeyText("\u2800"), undefined)
+  assert.strictEqual(embeddingParamsKeyText("\uFFFC"), undefined)
+  assert.strictEqual(embeddingParamsKeyText("\u{16FE4}"), undefined)
+  assert.strictEqual(embeddingParamsKeyText("\u11A7"), undefined)
+  assert.strictEqual(embeddingParamsKeyText("\u11FF"), undefined)
+  assert.strictEqual(embeddingParamsKeyText("\u0301"), undefined)
+  assert.strictEqual(embeddingParamsKeyText("\uFFFF"), undefined)
+  assert.strictEqual(embeddingParamsKeyText("\uD800"), undefined)
+  assert.strictEqual(embeddingParamsKeyText("\uE000"), undefined)
+  assert.strictEqual(embeddingParamsKeyText("\u0378"), undefined)
+  assert.strictEqual(embeddingParamsKeyText("e\u0301"), "e\u0301")
+  assert.strictEqual(embeddingParamsKeyText("report\u200b"), "report")
+  assert.strictEqual(embeddingParamsKeyText("Ana \u0301"), "Ana")
+  assert.strictEqual(embeddingParamsKeyText("status"), "status")
+  assert.strictEqual(embeddingParamsKeyText("class"), "class")
+  assert.strictEqual(embeddingParamsKeyText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(embeddingParamsKeyText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(embeddingParamsKeyText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("read no embedding params by a key with blank-rendering edges", () => {
+  assert.strictEqual(embeddingParamsKeyText("text"), "text")
+  assert.strictEqual(embeddingParamsKeyText("\u200b"), undefined)
+  assert.strictEqual(embeddingParamsKeyId("text"), "text")
+  assert.strictEqual(embeddingParamsKeyValue({ "text\u200b": "hello" }, "text"), "hello")
+  assert.strictEqual(embeddingParamsKeyValue({ text: "exact", "text\u200b": "edged" }, "text"), "exact")
+  assert.strictEqual(embeddingParamsKeyValue({ "te\u200bxt": "hello" }, "text"), undefined)
+  assert.strictEqual(extractText({ "text\u2800": "hello" }), "hello")
+  assert.strictEqual(extractText({ "te\u200bxt": "hello" }), undefined)
+  const signal = new AbortController().signal
+  assert.strictEqual(extractSignal({ "signal\u200b": signal }), signal)
+  assert.strictEqual(extractSignal({ "sig\u200bnal": signal }), undefined)
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(embeddingParamsKeyText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(embeddingParamsKeyText("hello \u{E0100}"), "hello")
+  assert.strictEqual(embeddingParamsKeyText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(embeddingParamsKeyText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(embeddingParamsKeyText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(embeddingParamsKeyText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(embeddingParamsKeyText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(embeddingParamsKeyText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(embeddingParamsKeyText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(embeddingParamsKeyText("\u180B"), undefined)
+  assert.strictEqual(embeddingParamsKeyText("\u034F"), undefined)
+})
+
+it("a params key with a trailing grapheme extender reads as its visible name", () => {
+  assert.strictEqual(embeddingParamsKeyName("text\uFE0F"), "text")
+  assert.strictEqual(embeddingParamsKeyName("text\u034F"), "text")
+  assert.strictEqual(embeddingParamsKeyName("text\u180B"), "text")
+  assert.strictEqual(embeddingParamsKeyName("text\u{E0100}"), "text")
+  assert.strictEqual(embeddingParamsKeyName("te\u200bxt"), undefined)
+  assert.strictEqual(extractText({ "text\uFE0F": "hello" }), "hello")
+  assert.strictEqual(extractText(null), null)
+  assert.strictEqual(extractSignal(null), undefined)
+})
