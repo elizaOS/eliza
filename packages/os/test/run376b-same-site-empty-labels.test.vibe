@@ -5,4 +5,6 @@ it("A site reads past empty labels in its host", () => {
   assert.isTrue(sameSite("example..com", "example.com"))
   assert.isTrue(sameSite("sub.example.com", "example.com"))
   assert.isFalse(sameSite("example..com", "other.com"))
+  assert.isFalse(sameSite(".example.com", "example.com"))
+  assert.isFalse(sameSite("127..0.1", "127.0.1"))
 })
