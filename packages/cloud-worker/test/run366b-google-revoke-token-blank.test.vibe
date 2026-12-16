@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { revokeTokenWritten } from "../src/identity/deletion-providers.vibe"
+
+it("No Google revoke token renders as nothing", () => {
+  assert.isFalse(revokeTokenWritten("\u200b"))
+  assert.isTrue(revokeTokenWritten("1//token"))
+})
