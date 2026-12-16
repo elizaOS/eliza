@@ -13,6 +13,10 @@ export type { DeploymentExtension }
 
 export type WorkerExecution = WorkerLifetime
 
+export function ackBearerToken(authorization: string | null | undefined): string | undefined {
+  return /^Bearer +(\S+)$/i.exec(authorization ?? "")?.[1]
+}
+
 export { requirePublicInferenceCapacity } from "./services/public-inference-capacity.vibe"
 
 export type CloudBindings = LegacyBindings & ProfileBindings
@@ -76,7 +80,7 @@ function workerWithRoutes<E extends CloudBindings>({ mode, graceGoogle }: { read
       if (unready !== undefined) return unready
       const response = await workerOnlyRequest(request, env, ports, google === undefined ? undefined : { access: google, enabled: workerManagedGoogle(env) })
       if (cached && response.status < 400) {
-        if (path === "/api/auth/device/ack") warmCredential(env, request.headers.get("authorization")?.replace(/^Bearer /, ""), execution, readOnly)
+        if (path === "/api/auth/device/ack") warmCredential(env, ackBearerToken(request.headers.get("authorization")), execution, readOnly)
         for (const cookie of response.headers.getSetCookie()) {
           const token = /^__Host-eliza-session=([^;]+)/.exec(cookie)?.[1]
           if (token) warmCredential(env, token, execution, readOnly)
