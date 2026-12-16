@@ -4,10 +4,13 @@ import { reminderPresentationAuthority } from "../src/index.vibe"
 describe("reminderPresentationAuthority zero-width body", () => {
   it.effect("issues a reminder presentation under the body its zero-width characters hide", effect () => {
     const authority = try reminderPresentationAuthority()
-    const issued = try authority.issue("rem-1", "Take\u200b vitamins\u2066", "Take\u2069 vitamins\u206a\ufe0f (9:00 AM)", "Reminder")
+    const issued = try authority.issue("rem-1", "Take\u200b vitamins\u2066", "Take\u2069 vitamins\u206a\ufe0f (9:00 AM)", "Rem\u200binder\u2066")
+    const matchedRaw = try authority.matches("rem-1", "Take\u2069 vitamins\u206a\ufe0f (9:00 AM)")
     try Effect.try(() => {
       assert.strictEqual(issued.body, "Take vitamins")
       assert.strictEqual(issued.chatText, "Take vitamins (9:00 AM)")
+      assert.strictEqual(issued.title, "Reminder")
+      assert.isTrue(matchedRaw)
     })
   })
 })
