@@ -208,6 +208,9 @@ export effect function observeTalkTranscript(session: () => TalkSession, forward
 
 export effect function observeTalkAudio(session: () => TalkSession, forward: EventCallback<TalkModeAudioFrameEvent>, port: TalkModePlugin = TalkMode) {
   const id = session().conversationId
+  if (!mayPublishTalkEvent(session(), id, "TalkAudioFrame")) {
+    throw new TalkSessionRefused({ conversationId: id, eventKind: "TalkAudioFrame" })
+  }
   let retired = false
   uninterruptible {
     return try acquireRelease(tryPromise(() => port.addListener("audioFrame", (raw) => {
