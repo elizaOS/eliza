@@ -68,6 +68,10 @@ export function buildVoiceGatePrompt(
   )
 }
 
+export function voiceTextWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 export effect function ensureAgentVoice(
   runtime: IAgentRuntime,
   content: Content,
@@ -109,7 +113,7 @@ export effect function ensureAgentVoice(
     return content
   }
   const raw = typeof content.text === "string" ? content.text : ""
-  if (raw.trim().length === 0) return content
+  if (!voiceTextWritten(raw)) return content
   if (content.agentVoiced === true) return content
   if (typeof runtime.useModel !== "function") return content
 
