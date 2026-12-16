@@ -3,6 +3,8 @@ import { providerFieldWritten } from "../src/types/provider-integrations.vibe"
 
 it("No provider integration field renders as nothing", () => {
   assert.isFalse(providerFieldWritten("\u200b"))
+  assert.isFalse(providerFieldWritten("\u0007"))
+  assert.isFalse(providerFieldWritten("\u0301"))
   assert.isFalse(providerFieldWritten("\u2060"))
   assert.isFalse(providerFieldWritten("\u00ad"))
   assert.isFalse(providerFieldWritten("\u0600"))
