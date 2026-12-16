@@ -43,7 +43,9 @@ const ROOT = path.join(HOME, ".vibestack");
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
 export function memoryWaitMsOf(raw: string | undefined): number {
   const text = raw?.trim() ?? "";
-  return /^\d+$/.test(text) ? Number(text) : 10 * 60_000;
+  if (!/^\d+$/.test(text)) return 10 * 60_000;
+  const parsed = Number(text);
+  return Number.isSafeInteger(parsed) ? parsed : 10 * 60_000;
 }
 const MEMORY_WAIT_MS = memoryWaitMsOf(process.env.VS_MEMORY_WAIT_MS);
 const WATCH_RESERVATION = 2 * 1024 ** 3;
