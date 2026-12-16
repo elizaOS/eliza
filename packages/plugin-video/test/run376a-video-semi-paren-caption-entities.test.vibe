@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { normalizeCaptionText } from "../src/index.vibe"
+
+describe("normalizeCaptionText semicolon and parenthesis entities", () => {
+  it.effect("reads a semicolon or parenthesis caption entity as the punctuation it shows", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(normalizeCaptionText("Wait&semi; &lpar;now&rpar;"), "Wait; (now)")
+      assert.strictEqual(normalizeCaptionText("fish &amp;semi; chips"), "fish &semi; chips")
+    })
+  })
+})
