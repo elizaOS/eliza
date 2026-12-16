@@ -45,6 +45,8 @@ function urlMatchLength(matched: string): number {
 }
 
 export function countTwitterWeightedLength(text: string): number {
+  // X weighs the NFC form: a decomposed accent is one character, not two.
+  text = text.normalize("NFC")
   if (text.length === 0) return 0
   let total = 0
   let cursor = 0
@@ -115,7 +117,7 @@ export function splitTweetContent(
   maxLength: number = X_TWEET_MAX_LENGTH,
   firstChunkMaxLength: number = maxLength,
 ): string[] {
-  const normalized = text.trim()
+  const normalized = text.trim().normalize("NFC")
   if (normalized.length === 0) return []
   const firstBudget = Math.max(1, Math.min(firstChunkMaxLength, maxLength))
   if (countTwitterWeightedLength(normalized) <= firstBudget) return [normalized]
