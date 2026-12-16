@@ -183,9 +183,13 @@ function safeRelative(value: unknown, allowEmpty = false): boolean {
   return !value.startsWith("/") && !value.includes("\\") && value.split("/").every((part) => part !== "" && part !== "." && part !== "..")
 }
 
+export function androidCommandWritten(value: string): boolean {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}]/gu, "").trim().length > 0
+}
+
 function isCommand(value: unknown): value is AndroidCommand {
   return typeof value === "object" && value !== null && "command" in value && "args" in value
-    && typeof value.command === "string" && value.command !== "" && Array.isArray(value.args) && value.args.every((arg) => typeof arg === "string")
+    && typeof value.command === "string" && androidCommandWritten(value.command) && Array.isArray(value.args) && value.args.every((arg) => typeof arg === "string")
 }
 
 function overlaps(one: string, other: string): boolean {
