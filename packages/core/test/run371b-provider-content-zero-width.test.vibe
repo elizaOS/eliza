@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { providerContentWritten } from "../src/runtime/context-renderer.vibe"
+
+it("No provider content renders as nothing", () => {
+  assert.isFalse(providerContentWritten("\u200b"))
+  assert.isFalse(providerContentWritten("  "))
+  assert.isTrue(providerContentWritten("weather"))
+})
