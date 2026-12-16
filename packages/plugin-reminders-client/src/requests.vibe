@@ -31,12 +31,15 @@ function keyed(request: HttpClientRequest.HttpClientRequest, key: string, body?:
   return body === undefined ? marked : HttpClientRequest.bodyJsonUnsafe(marked, { ...body, idempotencyKey: key })
 }
 
+const written = (value: string | undefined): string | undefined =>
+  value === undefined ? undefined : value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() || undefined
+
 export function reminderWriteRequest(write: ReminderWrite, key: string): HttpClientRequest.HttpClientRequest {
   switch (write.kind) {
     case "createItem":
-      return keyed(HttpClientRequest.post(`${remindersRoutePrefix}/items`), key, { ...write.item, ...(write.createOnly === true ? { createOnly: true } : {}) })
+      return keyed(HttpClientRequest.post(`${remindersRoutePrefix}/items`), key, { ...write.item, title: written(write.item.title), ...(write.createOnly === true ? { createOnly: true } : {}) })
     case "updateItem":
-      return keyed(HttpClientRequest.patch(itemPath(write.id)), key, write.item)
+      return keyed(HttpClientRequest.patch(itemPath(write.id)), key, { ...write.item, title: written(write.item.title) })
     case "completeItem":
       return keyed(HttpClientRequest.post(itemPath(write.id, "complete")), key, {})
     case "reopenItem":
@@ -52,9 +55,9 @@ export function reminderWriteRequest(write: ReminderWrite, key: string): HttpCli
     case "deleteItem":
       return keyed(HttpClientRequest.delete(itemPath(write.id)), key)
     case "createList":
-      return keyed(HttpClientRequest.post(`${remindersRoutePrefix}/lists`), key, write.list)
+      return keyed(HttpClientRequest.post(`${remindersRoutePrefix}/lists`), key, { ...write.list, name: written(write.list.name) })
     case "updateList":
-      return keyed(HttpClientRequest.patch(listPath(write.id)), key, write.list)
+      return keyed(HttpClientRequest.patch(listPath(write.id)), key, { ...write.list, name: written(write.list.name) })
     case "deleteList":
       return keyed(HttpClientRequest.delete(listPath(write.id), { urlParams: { mode: write.removal } }), key)
   }
