@@ -139,6 +139,7 @@ module node {
 
     private closed = false
     private txDepth = 0
+    private rollbackFailure: Core.ElizaError | undefined
     private embeddingDimension: number | undefined
 
     constructor(
@@ -265,6 +266,7 @@ module node {
 
     async transaction<T>(callback: (tx: Core.IDatabaseAdapter<DatabaseSync>) => Promise<T>): Promise<T> {
       const db = this.openDb()
+      if (this.rollbackFailure) throw this.rollbackFailure
       const depth = this.txDepth
       const savepoint = `eliza_sp_${depth}`
       db.exec(depth === 0 ? "BEGIN IMMEDIATE" : `SAVEPOINT ${savepoint}`)
@@ -272,18 +274,30 @@ module node {
       try {
         const result = await callback(this)
         db.exec(depth === 0 ? "COMMIT" : `RELEASE SAVEPOINT ${savepoint}`)
+        this.txDepth -= 1
         return result
       } catch (error) {
         try {
           if (depth === 0) db.exec("ROLLBACK")
           else db.exec(`ROLLBACK TO SAVEPOINT ${savepoint}; RELEASE SAVEPOINT ${savepoint}`)
-        } catch {
+        } catch (rollbackError) {
           // A failed COMMIT/RELEASE may already have ended the transaction;
-          // the original error is the one the caller must see.
+          // only then is the original error the one the caller must see.
+          if (depth === 0 && !db.isTransaction) {
+            this.txDepth -= 1
+            throw error
+          }
+          // The connection is still inside the transaction, so depth must
+          // stay where it is (close() stays blocked) and later calls must
+          // fail with the rollback error, not a bare BEGIN failure.
+          this.rollbackFailure = new Core.ElizaError(
+            `SQLite rollback failed and the transaction is still open: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)} (original error: ${error instanceof Error ? error.message : String(error)})`,
+            { code: "SQLITE_ROLLBACK_FAILED", cause: rollbackError },
+          )
+          throw this.rollbackFailure
         }
-        throw error
-      } finally {
         this.txDepth -= 1
+        throw error
       }
     }
 
