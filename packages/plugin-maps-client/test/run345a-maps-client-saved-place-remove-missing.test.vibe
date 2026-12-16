@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { savedPlaces } from "../src/client/saved-places.vibe"
+
+describe("savedPlaces remove missing place", () => {
+  it.effect("confirms no saved-place removal for a place that is not there", effect () => {
+    provide KeyValueStore.layerMemory {
+      const places = try savedPlaces("maps/saved-remove-missing")
+      const home = try places.save({ label: "Home", coordinate: { latitude: 37.7749, longitude: -122.4194 } })
+      const refused = places.remove("missing-place") catch (error) => error.code
+      const kept = try places.read()
+      try Effect.try(() => {
+        assert.strictEqual(refused, "unavailable")
+        assert.deepStrictEqual(kept.map((saved) => saved.id), [home.id])
+      })
+    }
+  })
+})
