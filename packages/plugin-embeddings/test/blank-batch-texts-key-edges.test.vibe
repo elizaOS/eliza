@@ -1,0 +1,59 @@
+// spec/embeddings/index.md, "Story: Embed every input in the configured vector space"
+import { assert, it } from "@effect/vitest"
+import { embeddingBatchParamsId, embeddingBatchParamsText, embeddingBatchParamsTexts, embeddingBatchParamsName } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(embeddingBatchParamsText("\u200b"), undefined)
+  assert.strictEqual(embeddingBatchParamsText("\u2800"), undefined)
+  assert.strictEqual(embeddingBatchParamsText("\uFFFC"), undefined)
+  assert.strictEqual(embeddingBatchParamsText("\u{16FE4}"), undefined)
+  assert.strictEqual(embeddingBatchParamsText("\u11A7"), undefined)
+  assert.strictEqual(embeddingBatchParamsText("\u11FF"), undefined)
+  assert.strictEqual(embeddingBatchParamsText("\u0301"), undefined)
+  assert.strictEqual(embeddingBatchParamsText("\uFFFF"), undefined)
+  assert.strictEqual(embeddingBatchParamsText("\uD800"), undefined)
+  assert.strictEqual(embeddingBatchParamsText("\uE000"), undefined)
+  assert.strictEqual(embeddingBatchParamsText("\u0378"), undefined)
+  assert.strictEqual(embeddingBatchParamsText("e\u0301"), "e\u0301")
+  assert.strictEqual(embeddingBatchParamsText("report\u200b"), "report")
+  assert.strictEqual(embeddingBatchParamsText("Ana \u0301"), "Ana")
+  assert.strictEqual(embeddingBatchParamsText("status"), "status")
+  assert.strictEqual(embeddingBatchParamsText("class"), "class")
+  assert.strictEqual(embeddingBatchParamsText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(embeddingBatchParamsText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(embeddingBatchParamsText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("read no embedding batch by a texts key with blank-rendering edges", () => {
+  assert.strictEqual(embeddingBatchParamsText("texts"), "texts")
+  assert.strictEqual(embeddingBatchParamsText("\u200b"), undefined)
+  assert.strictEqual(embeddingBatchParamsId("texts"), "texts")
+  assert.strictEqual(embeddingBatchParamsName("texts\uFE0F"), "texts")
+  assert.deepStrictEqual(embeddingBatchParamsTexts({ "texts\u200b": ["a", "b"] }), ["a", "b"])
+  assert.deepStrictEqual(embeddingBatchParamsTexts({ "texts\u2800": ["a"] }), ["a"])
+  assert.deepStrictEqual(embeddingBatchParamsTexts({ texts: ["exact"], "texts\u200b": ["edged"] }), ["exact"])
+  assert.deepStrictEqual(embeddingBatchParamsTexts({ "te\u200bxts": ["a"] }), [])
+  assert.deepStrictEqual(embeddingBatchParamsTexts({}), [])
+  assert.deepStrictEqual(embeddingBatchParamsTexts(null), [])
+  assert.deepStrictEqual(embeddingBatchParamsTexts({ "texts\u200b": "a" }), [])
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(embeddingBatchParamsText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(embeddingBatchParamsText("hello \u{E0100}"), "hello")
+  assert.strictEqual(embeddingBatchParamsText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(embeddingBatchParamsText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(embeddingBatchParamsText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(embeddingBatchParamsText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(embeddingBatchParamsText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(embeddingBatchParamsText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(embeddingBatchParamsText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(embeddingBatchParamsText("\u180B"), undefined)
+  assert.strictEqual(embeddingBatchParamsText("\u034F"), undefined)
+})
+
+it("a batch with non-string entries reads as no batch", () => {
+  assert.deepStrictEqual(embeddingBatchParamsTexts({ "texts\u200b": [1, null] }), [])
+  assert.deepStrictEqual(embeddingBatchParamsTexts({ texts: ["a", 1] }), [])
+  assert.deepStrictEqual(embeddingBatchParamsTexts({ "texts\u200b": ["a", "b"] }), ["a", "b"])
+})
