@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { parseJunitXml } from "../junit.ts"
+
+it("No test duration reads from a time that is not one", () => {
+  const xml = (time: string) => `<testsuite><testcase classname="A" name="b" time="${time}"/></testsuite>`
+  assert.strictEqual(parseJunitXml(xml("1.2abc"))[0]?.durationMs, 0)
+  assert.strictEqual(parseJunitXml(xml("1.2"))[0]?.durationMs, 1200)
+  assert.strictEqual(parseJunitXml(xml("1.0E-4"))[0]?.durationMs, 0)
+  assert.strictEqual(parseJunitXml(xml(".5"))[0]?.durationMs, 500)
+})
