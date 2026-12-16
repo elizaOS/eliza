@@ -50,7 +50,7 @@ export function hasOtherAttendees(event: CalendarEvent): boolean {
 }
 
 export function answeredWith(event: CalendarEvent, response: CalendarInvitationResponse): boolean {
-  return event.attendees.some((attendee) => attendee.self && attendee.responseStatus === response)
+  return event.attendees.some((attendee) => attendee.self && attendee.responseStatus?.trim().toLowerCase() === response.trim().toLowerCase())
 }
 
 export function fieldsOf(event: CalendarEvent): CalendarEventFields {
