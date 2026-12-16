@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { classifyScreenSignal } from "../src/signals.vibe"
+
+describe("classifyScreenSignal zero-width process token", () => {
+  it.effect("classifies a screen signal by the process its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(classifyScreenSignal({ processName: "key\u200bguard", foreground: true }), "DeviceLocked")
+      assert.strictEqual(classifyScreenSignal({ appId: "com.android.key\u2066guard\u2069", foreground: true }), "DeviceLocked")
+      assert.strictEqual(classifyScreenSignal({ processName: "key\u206aguard\ufe0f", foreground: true }), "DeviceLocked")
+      assert.strictEqual(classifyScreenSignal({ processName: "browser", foreground: true }), "ForegroundUse")
+    })
+  })
+})
