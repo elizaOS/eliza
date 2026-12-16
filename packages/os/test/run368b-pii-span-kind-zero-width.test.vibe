@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { spanKindWritten } from "../src/inference/index.vibe"
+
+it("No PII span kind renders as nothing", () => {
+  assert.isFalse(spanKindWritten("\u200b"))
+  assert.isFalse(spanKindWritten("  "))
+  assert.isTrue(spanKindWritten("email"))
+})

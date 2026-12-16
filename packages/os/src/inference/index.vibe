@@ -195,6 +195,10 @@ function utf8ByteOffsetsToUtf16(text: string): Map<number, number> {
   return offsets
 }
 
+export function spanKindWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 function decodePiiSpans(text: string, wireSpans: readonly (typeof PiiWireSpan.Type)[]): PiiDetectedSpan[] | undefined {
   if (wireSpans.length === 0) return []
   const offsets = utf8ByteOffsetsToUtf16(text)
@@ -202,7 +206,7 @@ function decodePiiSpans(text: string, wireSpans: readonly (typeof PiiWireSpan.Ty
   for (const span of wireSpans) {
     const start = offsets.get(span.startByte)
     const end = offsets.get(span.endByte)
-    if (start === undefined || end === undefined || end <= start || !Number.isFinite(span.score) || !span.kind.trim()) return undefined
+    if (start === undefined || end === undefined || end <= start || !Number.isFinite(span.score) || !spanKindWritten(span.kind)) return undefined
     const slice = text.slice(start, end)
     if (slice !== span.value) return undefined
     spans.push({ kind: span.kind, value: slice, start, end, score: span.score })
