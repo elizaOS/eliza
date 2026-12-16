@@ -85,6 +85,17 @@ function advanceFenceState(line: string, openFence: OpenFence | null): OpenFence
   return openFence
 }
 
+const graphemeSegmenter = new Intl.Segmenter("en", { granularity: "grapheme" })
+
+function graphemePiece(text: string, budget: number): string {
+  let end = 0
+  for (const { segment } of graphemeSegmenter.segment(text)) {
+    if (end + segment.length > budget) break
+    end += segment.length
+  }
+  return end > 0 ? text.slice(0, end) : truncateWellFormed(text, budget)
+}
+
 function splitSingleLongLine(line: string, budget: number): string[] {
   if (budget < 1) return []
   const normalized = toWellFormedUnicode(line)
@@ -95,7 +106,7 @@ function splitSingleLongLine(line: string, budget: number): string[] {
       parts.push(rest)
       break
     }
-    const piece = truncateWellFormed(rest, budget)
+    const piece = graphemePiece(rest, budget)
     if (piece.length === 0) break
     const lastSpace = piece.lastIndexOf(" ")
     const cut = lastSpace > Math.floor(budget * 0.5) ? piece.slice(0, lastSpace) : piece

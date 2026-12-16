@@ -268,6 +268,10 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
     const tightParts = try Effect.try(() => chunkDiscordText(tightFenced, { maxChars: 60, maxLines: 12 }))
     const tightCombined = tightParts.join("\n")
     const modeParts = try Effect.try(() => chunkDiscordTextWithMode("Para one.\n\nPara two.\n\nPara three.", { maxChars: 20, chunkMode: "newline" }))
+    const accented = "e\u0301".repeat(30)
+    const accentedParts = try Effect.try(() => chunkDiscordText(accented, { maxChars: 21 }))
+    const flags = "\u{1F1EE}\u{1F1E9}".repeat(10)
+    const flagParts = try Effect.try(() => chunkDiscordText(flags, { maxChars: 22 }))
     let nested: Record<string, unknown> = { text: "leaf" }
     for (let i = 0; i < 60; i += 1) nested = { content: nested }
     const boundedText = normalizeDiscordMessageText(nested)
@@ -285,6 +289,10 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
       assert.strictEqual((tightCombined.match(/a/g) ?? []).length, 80)
       assert.strictEqual((tightCombined.match(/b/g) ?? []).length, 80)
       assert.isTrue(modeParts.length >= 2 && modeParts.every((p) => p.length <= 20))
+      assert.deepStrictEqual(accentedParts.map((p) => p.length), [20, 20, 20])
+      assert.strictEqual(accentedParts.join(""), accented)
+      assert.deepStrictEqual(flagParts.map((p) => p.length), [20, 20])
+      assert.strictEqual(flagParts.join(""), flags)
       assert.strictEqual(boundedText, "")
       assert.deepStrictEqual(coalesced?.meta.originalIds, ["1001", "1002"])
       assert.deepStrictEqual(coalesced?.meta.attachmentIds, ["att-1", "att-2"])
