@@ -7,6 +7,10 @@ export const COMMIT_GRANT_MAX_MS = 60000;
 export const COMMIT_PATTERN_MAX_LENGTH = 4096;
 
 /** Hosts supply storage, page lookup and cleanup; model/page data cannot bind tasks. */
+export function selectorWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+}
+
 export function createTaskBindings({
   bindings,
   read,
@@ -205,7 +209,7 @@ export function createTaskBindings({
             (key) => !["selector", "action"].includes(key),
           ) ||
           typeof target.selector !== "string" ||
-          !target.selector ||
+          !selectorWritten(target.selector) ||
           target.selector.length > 256 ||
           ![
             "click",
