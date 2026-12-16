@@ -190,6 +190,7 @@ const decodeStoredScreenEvents = Schema.decodeUnknownOption(Schema.Array(Recorde
 const appleSleepValues = new Set(["asleep", "asleepcore", "asleepdeep", "asleeprem", "asleepunspecified", "hkcategoryvaluesleepanalysisasleep", "hkcategoryvaluesleepanalysisasleepcore", "hkcategoryvaluesleepanalysisasleepdeep", "hkcategoryvaluesleepanalysisasleeprem", "hkcategoryvaluesleepanalysisasleepunspecified", "1", "3", "4", "5"])
 const appleExcludedSleepValues = new Set(["awake", "inbed", "hkcategoryvaluesleepanalysisawake", "hkcategoryvaluesleepanalysisinbed", "0", "2"])
 const googleFitSleepActivities = new Set([72, 109, 110, 111])
+const googleFitSleepSegments = new Set([2, 4, 5, 6])
 
 function normalizeSourceSegment(raw: string | undefined, fallback: string): string {
   const cleaned = (raw ?? "").trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "")
@@ -393,7 +394,7 @@ export effect function decodeGoogleFitPayload(ownerId: string, payload: unknown)
       const dataType = (point.dataTypeName ?? datasetSource ?? "").toLowerCase()
       if (dataType.includes("sleep")) {
         const segmentCode = point.value?.[0]?.intVal
-        if (segmentCode === 1 || segmentCode === 3) continue
+        if (segmentCode !== undefined && !googleFitSleepSegments.has(segmentCode)) continue
         observations.push({ subjectId, sourceId, kind: "SleepInterval", span })
       } else if (dataType.includes("screen")) {
         const label = point.value?.[0]?.stringVal
