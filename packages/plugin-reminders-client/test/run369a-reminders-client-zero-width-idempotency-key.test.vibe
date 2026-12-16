@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { reminderWriteRequest } from "../src/requests.vibe"
+
+describe("reminderWriteRequest zero-width idempotency key", () => {
+  it.effect("writes a reminder under the idempotency key its zero-width characters hide", effect () => {
+    const request = reminderWriteRequest({ kind: "completeItem", id: "rem-1" }, "idem\u200b-1")
+    try Effect.try(() => {
+      assert.strictEqual(request.headers["idempotency-key"], "idem-1")
+      assert.strictEqual(request.url, "/api/reminders/items/rem-1/complete")
+    })
+  })
+})

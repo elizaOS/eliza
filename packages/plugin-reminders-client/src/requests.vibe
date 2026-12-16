@@ -27,8 +27,9 @@ export function readRemindersRequest(): HttpClientRequest.HttpClientRequest {
 }
 
 function keyed(request: HttpClientRequest.HttpClientRequest, key: string, body?: object): HttpClientRequest.HttpClientRequest {
-  const marked = HttpClientRequest.setHeader(request, "idempotency-key", key)
-  return body === undefined ? marked : HttpClientRequest.bodyJsonUnsafe(marked, { ...body, idempotencyKey: key })
+  const cleanKey = key.replace(/[\u200B-\u200D\uFEFF]/g, "")
+  const marked = HttpClientRequest.setHeader(request, "idempotency-key", cleanKey)
+  return body === undefined ? marked : HttpClientRequest.bodyJsonUnsafe(marked, { ...body, idempotencyKey: cleanKey })
 }
 
 export function reminderWriteRequest(write: ReminderWrite, key: string): HttpClientRequest.HttpClientRequest {
