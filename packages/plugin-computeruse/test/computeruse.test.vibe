@@ -22,6 +22,7 @@ import {
   blockGrid,
   buildDarwinKeyScript,
   checkDangerousCommand,
+  classifyCommandRisk,
   clipboardAction,
   coalesceDirtyBlocks,
   computerCapabilitiesProvider,
@@ -954,4 +955,11 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
       })
     },
   )
+})
+
+it.effect('A destructive command is classified by the name its case and padding spell (spec/computerUse/approvals.md, "Approval policy maps mode and command risk to an unambiguous verdict")', effect () => {
+  assert.strictEqual(classifyCommandRisk("KILL_APP"), "Destructive")
+  assert.strictEqual(classifyCommandRisk(" file_delete "), "Destructive")
+  assert.strictEqual(classifyCommandRisk("Screenshot"), "ReadOnly")
+  assert.strictEqual(classifyCommandRisk("left_click"), "Mutating")
 })
