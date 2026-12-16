@@ -3,6 +3,9 @@ import { bundleNameWritten } from "../src/bundle/build.vibe"
 
 it("No bundle package name renders as nothing", () => {
   assert.isFalse(bundleNameWritten("\u200b"))
+  assert.isFalse(bundleNameWritten("\u2060"))
+  assert.isFalse(bundleNameWritten("\u00ad"))
+  assert.isFalse(bundleNameWritten("\u0600"))
   assert.isFalse(bundleNameWritten("  "))
   assert.isTrue(bundleNameWritten("agent-pkg"))
 })
