@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { grantMonthKey } from "../src/billing/allowance.vibe"
+
+it("A grant month keys by its whole month count", () => {
+  assert.strictEqual(grantMonthKey("g1", 2.9), "grant/g1/2")
+  assert.strictEqual(grantMonthKey("g1", -1), "grant/g1/0")
+  assert.strictEqual(grantMonthKey("g1", 3), "grant/g1/3")
+})
