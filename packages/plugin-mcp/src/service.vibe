@@ -270,17 +270,14 @@ export function mcpConnectSnapshotTools(tools: readonly McpDiscoveredTool[]): Mc
 
 export function mcpConnectSnapshotServers(servers: readonly McpServerSnapshot[]): McpServerSnapshot[] {
   return servers.flatMap((entry) => {
-    const status = mcpConnectSnapshotText(entry.status)
-    const transport = mcpConnectSnapshotText(entry.server.transport)
     if (mcpConnectSnapshotId(entry.server.serverId) !== entry.server.serverId) return []
-    if (status !== "disconnected" && status !== "connected" && status !== "error") return []
-    if (transport !== "HttpTransport" && transport !== "StdioTransport") return []
+    if (entry.status !== "disconnected" && entry.status !== "connected" && entry.status !== "error") return []
+    if (entry.server.transport !== "HttpTransport" && entry.server.transport !== "StdioTransport") return []
     const { lastError: rawLastError, ...rest } = entry
     const lastError = rawLastError === undefined ? undefined : mcpConnectSnapshotText(rawLastError)
     return [{
       ...rest,
-      server: { ...entry.server, transport: transport as McpServerSnapshot["server"]["transport"] },
-      status: status as McpServerConnectionStatus,
+      server: { ...entry.server },
       tools: mcpConnectSnapshotTools(entry.tools),
       ...(lastError === undefined ? {} : { lastError }),
     }]

@@ -87,3 +87,8 @@ it("a keycap with selectors or a second enclosing mark is not mutated", () => {
   assert.strictEqual(mcpConnectSnapshotText("x1\u20E3\u20DD"), "x1\u20E3\u20DD")
   assert.strictEqual(mcpConnectSnapshotText("1\u20E3\u20E3"), "1\u20E3")
 })
+
+it("exact enum spellings are not cleaned before validation", () => {
+  assert.deepStrictEqual(mcpConnectSnapshotServers([{ server: { serverId: "srv-9", serverEpoch: 1, transport: "HttpTransport", enabled: true }, status: "\u200bconnected", reconnectAttempts: 0, tools: [] }] as never), [])
+  assert.deepStrictEqual(mcpConnectSnapshotServers([{ server: { serverId: "srv-9", serverEpoch: 1, transport: "\u200bHttpTransport", enabled: true }, status: "connected", reconnectAttempts: 0, tools: [] }] as never), [])
+})
