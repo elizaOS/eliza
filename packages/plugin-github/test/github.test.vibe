@@ -169,7 +169,7 @@ describe(`List pull requests and triage notifications under the selected account
     const member = { ...owner, entityId: MEMBER_ID }
     const notifications = { parameters: { action: "notification_triage" } }
     const refused = try run(runtime, member, notifications, api.layer)
-    const pulls = { parameters: { action: " PR_List ", repo: "octo/projects", state: "Closed" } }
+    const pulls = { parameters: { action: " PR_List ", repo: "https://www.github.com/octo/projects", state: "Closed" } }
     const guest = { ...owner, entityId: GUEST_ID }
     const guestRead = try run(runtime, guest, pulls, api.layer)
     try Effect.try(() => assert.deepStrictEqual([refused.success, guestRead.success, secretReads, api.sent], [false, false, [], []]))
