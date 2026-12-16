@@ -781,8 +781,8 @@ module node {
             if (!passes) return false
           }
           if (allowedRooms && !allowedRooms.has(mem.roomId)) return false
-          if (params.authorEntityIds && !params.authorEntityIds.includes(mem.entityId)) return false
-          if (params.excludeRoomIds?.includes(mem.roomId)) return false
+          if (params.authorEntityIds && !params.authorEntityIds.map((id) => id.replace(/[\u200b-\u200d\ufeff\u2060]/gu, "")).includes(mem.entityId)) return false
+          if (params.excludeRoomIds?.map((id) => id.replace(/[\u200b-\u200d\ufeff\u2060]/gu, "")).includes(mem.roomId)) return false
           if (queryLower && !(mem.content.text?.toLowerCase().includes(queryLower))) return false
           return objectMatches(mem.metadata as Record<string, unknown> | undefined, params.metadata)
         })

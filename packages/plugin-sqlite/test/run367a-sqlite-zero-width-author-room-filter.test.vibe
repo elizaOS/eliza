@@ -1,0 +1,31 @@
+import { assert, describe, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import type { UUID } from "@elizaos/core"
+import { openSqliteAdapter } from "../src/index.vibe"
+
+const AGENT = "00000000-0000-0000-0000-000000000001" as UUID
+const MEM = "00000000-0000-0000-0000-000000000041" as UUID
+
+describe("getMemories zero-width author and room filter ids", () => {
+  it.effect("filters memories by the author and room ids their zero-width characters hide", effect () => {
+    provide NodeServices.layer {
+      try scoped(effect {
+        const fs = try FileSystem.FileSystem
+        const path = try Path.Path
+        const folder = try fs.makeTempDirectoryScoped()
+        const adapter = try openSqliteAdapter({ path: path.join(folder, "filter.sqlite"), agentId: AGENT })
+        const found = try tryPromise(async () => {
+          await adapter.createMemories([{ tableName: "messages", memory: { id: MEM, agentId: AGENT, entityId: AGENT, roomId: AGENT, content: { text: "Ada Lovelace notes" }, createdAt: 10 } as never }])
+          const byAuthor = await adapter.getMemories({ tableName: "messages", authorEntityIds: ["00000000-\u200b0000-0000-0000-000000000001"] } as never)
+          const excluded = await adapter.getMemories({ tableName: "messages", excludeRoomIds: ["00000000-\u200b0000-0000-0000-000000000001"] } as never)
+          await adapter.close()
+          return { ids: byAuthor.map((row) => row.id), excluded: excluded.length }
+        })
+        try Effect.try(() => {
+          assert.deepStrictEqual(found.ids, [MEM])
+          assert.strictEqual(found.excluded, 0)
+        })
+      })
+    }
+  })
+})
