@@ -816,7 +816,7 @@ module node {
         [params.tableName, this.agentId],
         [
           ["room_id = ?", params.roomId],
-          ["world_id = ?", params.worldId],
+          ["world_id = ?", params.worldId?.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "")],
           ["entity_id = ?", params.entityId],
         ],
       )
