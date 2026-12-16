@@ -120,8 +120,11 @@ export function extractScopePaths(text: string): readonly string[] {
 }
 
 export function scopeSetsOverlap(left: readonly string[], right: readonly string[]): boolean {
-  for (const a of left) {
-    for (const b of right) {
+  const normalizeScope = (path: string) => path.replace(/\\/g, "/").replace(/^[^/]+/u, (root) => root.toLowerCase())
+  for (const rawA of left) {
+    const a = normalizeScope(rawA)
+    for (const rawB of right) {
+      const b = normalizeScope(rawB)
       if (a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)) return true
     }
   }
