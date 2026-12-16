@@ -172,6 +172,16 @@ it.effect('Confirmed SMS and MMS sends succeed only with provider authority and 
   })
   const deniedStatus = try inspectSmsSendStatus({ review: smsReview, operationId: operationIdOf("op-sms-denied")! }, deniedBridge.client)
 
+  const duplicateBridge = createFakeMessagesBridge({
+    status: makeTelephonyStatus({ ownsSmsRole: true }),
+    smsStatus: "sent",
+    smsParts: [
+      { index: 0, recipientIndex: 0, partIndex: 0, sent: "success", delivery: "unknown" },
+      { index: 0, recipientIndex: 0, partIndex: 0, sent: "success", delivery: "unknown" },
+    ],
+  })
+  const duplicateStatus = try inspectSmsSendStatus({ review: smsReview, operationId: operationIdOf("op-sms-duplicate")! }, duplicateBridge.client)
+
   const sending = classifyNativeSendParts({ expectedParts: 2, appliedParts: 1, rejectedParts: 0, providerAccepted: true })
   const unknown = classifyNativeSendParts({ expectedParts: 2, appliedParts: 0, rejectedParts: 0, providerAccepted: false })
   const notSent = classifyNativeSendParts({ expectedParts: 2, appliedParts: 0, rejectedParts: 2, providerAccepted: false })
@@ -183,6 +193,7 @@ it.effect('Confirmed SMS and MMS sends succeed only with provider authority and 
     partialStatus: partialStatus.sendStatus,
     cancelledStatus: cancelledStatus.sendStatus,
     deniedStatus: deniedStatus.sendStatus,
+    duplicateStatus: duplicateStatus.sendStatus,
     sending,
     unknown,
     notSent,
@@ -194,6 +205,7 @@ it.effect('Confirmed SMS and MMS sends succeed only with provider authority and 
     partialStatus: "MessagePartiallySent",
     cancelledStatus: "MessageNotSent",
     deniedStatus: "MessageNotSent",
+    duplicateStatus: "MessageUnknown",
     sending: "MessageSending",
     unknown: "MessageUnknown",
     notSent: "MessageNotSent",
