@@ -3,6 +3,8 @@ import { signingValueWritten } from "../src/image/signing.vibe"
 
 it("No signing option value renders as nothing", () => {
   assert.isFalse(signingValueWritten("\u200b"))
+  assert.isFalse(signingValueWritten("\u0007"))
+  assert.isFalse(signingValueWritten("\u0301"))
   assert.isFalse(signingValueWritten("\u2060"))
   assert.isFalse(signingValueWritten("\u00ad"))
   assert.isFalse(signingValueWritten("\u0600"))
