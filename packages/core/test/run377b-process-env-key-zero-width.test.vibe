@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { isProcessOnlyEnvKey } from "../src/security/process-env-policy.vibe"
+
+it("A process-only env key reads past characters that render as nothing", () => {
+  assert.isTrue(isProcessOnlyEnvKey("ELIZA_\u2066TEE_ATTESTATION"))
+  assert.isTrue(isProcessOnlyEnvKey("ELIZA_MANAGED_\u2069GMAIL_ACCOUNT"))
+  assert.isTrue(isProcessOnlyEnvKey("ELIZA_PROTECTED_PROFILE"))
+  assert.isFalse(isProcessOnlyEnvKey("PATH"))
+})
