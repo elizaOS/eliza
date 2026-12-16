@@ -84,6 +84,10 @@ export effect function registerAwarenessContributor(
   }
 }
 
+export function awarenessLineWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 export effect function composeAwarenessSummary(
   contributors: AwarenessContributors,
   runtime: IAgentRuntime,
@@ -94,7 +98,7 @@ export effect function composeAwarenessSummary(
       try foreignSync(() => runtime.reportError("AwarenessRegistry.summary", error.cause, { contributorId: contributor.id }))
       return `[${contributor.id}: unavailable]`
     }
-    if (line === "") continue
+    if (!awarenessLineWritten(line)) continue
     lines.push(toWellFormedUnicode(contributor.trusted ? line : sanitize(line)))
   }
   return `[Self Status v${SELF_STATUS_SCHEMA_VERSION}]\n${lines.join("\n")}`

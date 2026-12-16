@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { awarenessLineWritten } from "../src/awareness.vibe"
+
+it("No awareness line renders as nothing", () => {
+  assert.isFalse(awarenessLineWritten("\u200b"))
+  assert.isFalse(awarenessLineWritten("  "))
+  assert.isTrue(awarenessLineWritten("awake"))
+})
