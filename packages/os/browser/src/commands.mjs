@@ -112,6 +112,11 @@ export async function executeCommand(
     };
   }
   if (action === "open") {
+    if (!isWebUrl(command.url))
+      throw new BridgeError(
+        "POLICY_BLOCKED",
+        "Only web pages can be opened in the browser.",
+      );
     const context =
       prepared ?? (await read(() => prepareCommand(api, command)));
     const tab = await effect(() =>
@@ -128,6 +133,8 @@ export async function executeCommand(
       requiresReadback: true,
     };
   }
+  if (!/^(?:0|[1-9]\d*)$/.test(String(command.id)))
+    throw new BridgeError("STALE_REF", "Use a tab from the latest list.");
   const tabId = Number(command.id);
   let tab = await read(() => api.tabs.get(tabId));
   if (action === "snapshot") {
@@ -157,8 +164,14 @@ export async function executeCommand(
       "POLICY_BLOCKED",
       "Browser-internal pages cannot be controlled.",
     );
-  if (action === "navigate")
+  if (action === "navigate") {
+    if (!isWebUrl(command.url))
+      throw new BridgeError(
+        "POLICY_BLOCKED",
+        "Only web pages can be opened in the browser.",
+      );
     await effect(() => api.tabs.update(tabId, { url: command.url }));
+  }
   else if (action === "close") await effect(() => api.tabs.remove(tabId));
   else if (action === "back") await effect(() => api.tabs.goBack(tabId));
   else if (action === "forward") await effect(() => api.tabs.goForward(tabId));
