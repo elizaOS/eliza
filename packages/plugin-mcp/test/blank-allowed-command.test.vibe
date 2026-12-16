@@ -1,0 +1,27 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport"
+import { assert, it } from "@effect/vitest"
+import { mcpAllowedCommandId, mcpAllowedCommandText } from "../src/policy.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpAllowedCommandText("\u200b"), undefined)
+  assert.strictEqual(mcpAllowedCommandText("\u2800"), undefined)
+  assert.strictEqual(mcpAllowedCommandText("\uFFFC"), undefined)
+  assert.strictEqual(mcpAllowedCommandText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpAllowedCommandText("\u11A7"), undefined)
+  assert.strictEqual(mcpAllowedCommandText("\u11FF"), undefined)
+  assert.strictEqual(mcpAllowedCommandText("\u0301"), undefined)
+  assert.strictEqual(mcpAllowedCommandText("\uFFFF"), undefined)
+  assert.strictEqual(mcpAllowedCommandText("\uD800"), undefined)
+  assert.strictEqual(mcpAllowedCommandText("\uE000"), undefined)
+  assert.strictEqual(mcpAllowedCommandText("\u0378"), undefined)
+  assert.strictEqual(mcpAllowedCommandText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpAllowedCommandText("report\u200b"), "report")
+  assert.strictEqual(mcpAllowedCommandText("Ana \u0301"), "Ana")
+})
+
+it("allow no MCP stdio command by a blank-rendering allowed entry", () => {
+  assert.strictEqual(mcpAllowedCommandId("node"), "node")
+  assert.strictEqual(mcpAllowedCommandId("/usr/bin/node.exe"), "/usr/bin/node.exe")
+  assert.strictEqual(mcpAllowedCommandId("\u200b"), undefined)
+  assert.strictEqual(mcpAllowedCommandId("nod\u200be"), undefined)
+})
