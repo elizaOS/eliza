@@ -3,6 +3,11 @@ import { rootWritten } from "../../eslint.ts"
 
 it("No workspace root renders as nothing", () => {
   assert.isFalse(rootWritten("\u200b"))
+  assert.isFalse(rootWritten("\u2060"))
+  assert.isFalse(rootWritten("\u00ad"))
+  assert.isFalse(rootWritten("\u0600"))
+  assert.isFalse(rootWritten("\u0007"))
+  assert.isFalse(rootWritten("\u0301"))
   assert.isFalse(rootWritten("  "))
   assert.isTrue(rootWritten("/srv/repo"))
 })
