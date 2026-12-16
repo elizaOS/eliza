@@ -1,7 +1,12 @@
 import { assert, it } from "@effect/vitest"
-import { writtenReminderText } from "../src/types/reminder-presentation.vibe"
+import { createReminderPresentationOrThrow, writtenReminderText } from "../src/types/reminder-presentation.vibe"
 
 it("No reminder presentation body or title renders as nothing", () => {
   assert.isFalse(writtenReminderText("\u200b"))
+  assert.isFalse(writtenReminderText("\u2060"))
+  assert.isFalse(writtenReminderText("\u00ad"))
   assert.isTrue(writtenReminderText("Dentist"))
+  assert.throws(() => createReminderPresentationOrThrow("\u2060", "\u2060Dentist", "Dentist"))
+  assert.throws(() => createReminderPresentationOrThrow("Dentist", "Dentist tomorrow", "\u00ad"))
+  assert.strictEqual(createReminderPresentationOrThrow("Dentist", "Dentist tomorrow", "Dentist").body, "Dentist")
 })
