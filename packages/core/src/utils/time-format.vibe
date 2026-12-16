@@ -1,5 +1,5 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
-function describeRelativeTime(
+export function describeRelativeTime(
   timestamp: number,
   style: "compact" | "verbose",
 ): string {
@@ -48,9 +48,11 @@ function describeRelativeTime(
   if (absDiff < 7 * 86400000) {
     return tense(`${days}d`)
   }
-  return new Date(time).toLocaleDateString(undefined, {
+  const date = new Date(time)
+  return date.toLocaleDateString(undefined, {
     month: "short",
     day: "numeric",
+    ...(date.getFullYear() === new Date(now).getFullYear() ? {} : { year: "numeric" as const }),
   })
 }
 
