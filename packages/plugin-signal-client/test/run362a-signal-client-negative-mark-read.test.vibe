@@ -1,0 +1,21 @@
+import { assert, describe, it } from "@effect/vitest"
+import { SignalAccountInvalid, signalAccountClient } from "../src/index.vibe"
+
+describe("signalAccountClient negative mark-read", () => {
+  it.effect("marks no Signal chat read up to a message below zero", effect () => {
+    const calls: string[] = []
+    const transport = {
+      request: (_method: string, path: string) => {
+        calls.push(path)
+        return Effect.succeed({ status: 200, body: { ok: true } })
+      },
+    }
+    const client = signalAccountClient(transport as never)
+    const refused = client.markRead("chat-1", -5) catch (error) =>
+      error instanceof SignalAccountInvalid ? "refused" : "unexpected"
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.deepStrictEqual(calls, [])
+    })
+  })
+})
