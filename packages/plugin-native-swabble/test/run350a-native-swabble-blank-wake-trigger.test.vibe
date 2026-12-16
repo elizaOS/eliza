@@ -9,7 +9,7 @@ describe("startWakeListening blank-rendering trigger", () => {
       checkPermissions: async () => ({ microphone: "granted", speechRecognition: "granted" }),
       start: async () => { starts += 1; return { started: true } },
     }
-    const refused = startWakeListening(lease, { config: { triggers: ["\u200b"] } }, port as never) catch (error) =>
+    const refused = startWakeListening(lease, { config: { triggers: ["\u200d", "\u2800"] } }, port as never) catch (error) =>
       error instanceof SwabbleLeaseRefused ? "refused" : "unexpected"
     try Effect.try(() => {
       assert.strictEqual(refused, "refused")
