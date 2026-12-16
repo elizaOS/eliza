@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { getElizaNamespace } from "../src/utils/state-dir.vibe"
+
+it("The state namespace reads past its padding", () => {
+  assert.strictEqual(getElizaNamespace({ ELIZA_NAMESPACE: " custom " } as never), "custom")
+  assert.strictEqual(getElizaNamespace({ ELIZA_NAMESPACE: "   " } as never), "eliza")
+})
