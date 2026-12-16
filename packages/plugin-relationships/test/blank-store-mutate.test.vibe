@@ -46,3 +46,10 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(graphStoreMutateText("\u180B"), undefined)
   assert.strictEqual(graphStoreMutateText("\u034F"), undefined)
 })
+
+it("interior blank-rendering characters do not split a stored text field", () => {
+  assert.strictEqual(JSON.stringify(graphStoreMutateEvent({ type: "recordIdentity", claim: { tenant: "tenant-1", entity: "entity-1", identitySource: "email", identityValue: "ada\u200b@example.com" } })), JSON.stringify({ type: "recordIdentity", claim: { tenant: "tenant-1", entity: "entity-1", identitySource: "email", identityValue: "ada@example.com" } }))
+  assert.strictEqual(JSON.stringify(graphStoreMutateEvent({ type: "addEntity", space: "tenant-1", entityId: "entity-1", entityName: "A\u200bda" })), JSON.stringify({ type: "addEntity", space: "tenant-1", entityId: "entity-1", entityName: "Ada" }))
+  assert.strictEqual(JSON.stringify(graphStoreMutateEvent({ type: "addRelationship", edge: { edgeSpace: "tenant-1", fromId: "entity-1", toId: "entity-2", relation: "kno\u2800ws" } })), JSON.stringify({ type: "addRelationship", edge: { edgeSpace: "tenant-1", fromId: "entity-1", toId: "entity-2", relation: "knows" } }))
+  assert.strictEqual(JSON.stringify(graphStoreMutateEvent({ type: "addEntity", space: "tenant-1", entityId: "entity-1", entityName: "a\u2764\uFE0Fb" })), JSON.stringify({ type: "addEntity", space: "tenant-1", entityId: "entity-1", entityName: "a\u2764\uFE0Fb" }))
+})
