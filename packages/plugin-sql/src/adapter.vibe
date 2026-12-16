@@ -720,7 +720,7 @@ module node {
           })
           .map((entity) => (params.includeAllComponents && entity.id ? { ...entity, components: byEntity.get(entity.id) ?? [] } : entity))
       }
-      const offset = params.offset ?? 0
+      const offset = Number.isFinite(params.offset) ? Math.max(0, Math.floor(params.offset)) : 0
       const limit = params.limit === undefined ? undefined : Number.isFinite(params.limit) ? Math.max(0, Math.floor(params.limit)) : 0
       return entities.slice(offset, limit === undefined ? undefined : offset + limit)
     }
@@ -1533,7 +1533,7 @@ module node {
           (entities.size === 0 || entities.has(rel.sourceEntityId) || entities.has(rel.targetEntityId))
           && (params.tags === undefined || params.tags.every((t) => rel.tags.includes(t))),
       )
-      const offset = params.offset ?? 0
+      const offset = Number.isFinite(params.offset) ? Math.max(0, Math.floor(params.offset)) : 0
       const limit = params.limit === undefined ? undefined : Number.isFinite(params.limit) ? Math.max(0, Math.floor(params.limit)) : 0
       return matched.slice(offset, limit === undefined ? undefined : offset + limit)
     }
@@ -1603,7 +1603,7 @@ module node {
         [this.actor.tenantId, this.actor.agentId, params.roomId ?? null, params.worldId ?? null, params.entityId ?? null],
       )
       const matched = this.filterVisible(res.rows).filter((t) => (params.tags ?? []).every((tag) => t.tags?.includes(tag)))
-      const offset = params.offset ?? 0
+      const offset = Number.isFinite(params.offset) ? Math.max(0, Math.floor(params.offset)) : 0
       const limit = params.limit === undefined ? undefined : Number.isFinite(params.limit) ? Math.max(0, Math.floor(params.limit)) : 0
       return matched.slice(offset, limit === undefined ? undefined : offset + limit)
     }
@@ -1654,7 +1654,7 @@ module node {
          ORDER BY created_at DESC, id DESC`,
         [this.actor.tenantId, this.actor.agentId, params.entityId ?? null, params.roomId ?? null, params.type ?? null],
       )
-      const offset = params.offset ?? 0
+      const offset = Number.isFinite(params.offset) ? Math.max(0, Math.floor(params.offset)) : 0
       const limit = params.limit === undefined ? undefined : Number.isFinite(params.limit) ? Math.max(0, Math.floor(params.limit)) : 0
       return this.filterVisible(res.rows)
         .slice(offset, limit === undefined ? undefined : offset + limit)
