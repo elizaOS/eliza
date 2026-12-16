@@ -75,8 +75,9 @@ export function fromSpecApprovalMode(mode: SpecApprovalMode): ApprovalMode {
 }
 
 export function classifyCommandRisk(command: string): CommandRisk {
-  if (READ_ONLY_COMMANDS.has(command)) return "ReadOnly"
-  if (DESTRUCTIVE_COMMANDS.has(command)) return "Destructive"
+  const normalized = command.trim().toLowerCase()
+  if (READ_ONLY_COMMANDS.has(normalized)) return "ReadOnly"
+  if (DESTRUCTIVE_COMMANDS.has(normalized)) return "Destructive"
   return "Mutating"
 }
 
