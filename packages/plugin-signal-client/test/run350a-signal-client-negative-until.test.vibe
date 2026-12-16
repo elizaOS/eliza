@@ -1,0 +1,24 @@
+import { assert, describe, it } from "@effect/vitest"
+import { SignalAccountInvalid, signalAccountClient } from "../src/index.vibe"
+
+describe("signalAccountClient negative until time", () => {
+  it.effect("mutes or pins nothing until a time before the epoch", effect () => {
+    const calls: string[] = []
+    const transport = {
+      request: (_method: string, path: string) => {
+        calls.push(path)
+        return Effect.succeed({ status: 200, body: { ok: true } })
+      },
+    }
+    const client = signalAccountClient(transport as never)
+    const muteRefused = client.muteChat("chat-1", true, -1) catch (error) =>
+      error instanceof SignalAccountInvalid ? "refused" : "unexpected"
+    const pinRefused = client.pinMessage("chat-1", 7, 1.5) catch (error) =>
+      error instanceof SignalAccountInvalid ? "refused" : "unexpected"
+    try Effect.try(() => {
+      assert.strictEqual(muteRefused, "refused")
+      assert.strictEqual(pinRefused, "refused")
+      assert.deepStrictEqual(calls, [])
+    })
+  })
+})
