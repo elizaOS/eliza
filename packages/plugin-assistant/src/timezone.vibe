@@ -19,13 +19,17 @@ import { ianaZone } from node
 const aliases: Readonly<Record<string, string>> = {
   z: "UTC", zulu: "UTC", utc: "UTC", gmt: "UTC", "+00:00": "UTC", "-00:00": "UTC",
   pt: "America/Los_Angeles", pst: "America/Los_Angeles", pdt: "America/Los_Angeles", pacific: "America/Los_Angeles",
+  "pacific standard": "America/Los_Angeles", "pacific daylight": "America/Los_Angeles", "pacific daylight saving": "America/Los_Angeles",
   mt: "America/Denver", mst: "America/Denver", mdt: "America/Denver", mountain: "America/Denver",
+  "mountain standard": "America/Denver", "mountain daylight": "America/Denver", "mountain daylight saving": "America/Denver",
   ct: "America/Chicago", cst: "America/Chicago", cdt: "America/Chicago", central: "America/Chicago",
+  "central standard": "America/Chicago", "central daylight": "America/Chicago", "central daylight saving": "America/Chicago",
   et: "America/New_York", est: "America/New_York", edt: "America/New_York", eastern: "America/New_York",
+  "eastern standard": "America/New_York", "eastern daylight": "America/New_York", "eastern daylight saving": "America/New_York",
 }
 
 export function resolveZone(named: string): string | undefined {
-  const plain = named.trim().replace(/[.,!;]+$/u, "").replace(/\s+time$/iu, "").trim()
+  const plain = named.trim().replace(/\s+/gu, " ").replace(/[.,!;]+$/u, "").replace(/\s+time$/iu, "").trim()
   if (plain === "" || plain.length > 64) return undefined
   const alias = plain.toLowerCase()
   if (Object.hasOwn(aliases, alias)) return aliases[alias]
