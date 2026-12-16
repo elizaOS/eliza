@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { declaredContentLength } from "../src/http/transport.vibe"
+
+it("A declared body length that is not a length is refused", () => {
+  assert.strictEqual(declaredContentLength(undefined), 0)
+  assert.strictEqual(declaredContentLength("12"), 12)
+  assert.strictEqual(declaredContentLength("-5"), undefined)
+  assert.strictEqual(declaredContentLength("0x10"), undefined)
+  assert.strictEqual(declaredContentLength(""), undefined)
+})

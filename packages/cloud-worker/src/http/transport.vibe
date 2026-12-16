@@ -19,6 +19,11 @@ import { authenticateIn, deviceKeyPerMinute, inferenceCredential, type Caller } 
 import { defaultMaxBodyBytes, matchRoute, type CloudContext, type Route } from "./routes.vibe"
 
 const requestIdPattern = /^[A-Za-z0-9._:-]{8,128}$/
+
+export function declaredContentLength(raw: string | undefined): number | undefined {
+  if (raw === undefined) return 0
+  return /^\d+$/.test(raw) && Number.isSafeInteger(Number(raw)) ? Number(raw) : undefined
+}
 type Compatibility = (route: Route) => (HttpServerResponse.HttpServerResponse | undefined)!Refused
 
 interface TransportOptions {
@@ -104,8 +109,8 @@ effect function dispatch(routes: ReadonlyArray<Route>, options: TransportOptions
   if (compute === undefined && route.ingressPerMinute !== undefined) try admit({ subject: Option.getOrElse(request.remoteAddress, () => "unknown"), scope: `ingress-${route.path}`, limit: route.ingressPerMinute, widthMs: minute })
   const offered = routeOffered(deployment.settings, route)
   const limit = route.maxBodyBytes ?? defaultMaxBodyBytes
-  const declared = Number(request.headers["content-length"] ?? "0")
-  if (offered && (!Number.isSafeInteger(declared) || declared > limit)) throw refused("ContentTooLarge")
+  const declared = declaredContentLength(request.headers["content-length"])
+  if (offered && (declared === undefined || declared > limit)) throw refused("ContentTooLarge")
   const authorization = request.headers.authorization
   const compatibleResponse = effect {
     if (offered && compatibility !== undefined) return try compatibility(route)
