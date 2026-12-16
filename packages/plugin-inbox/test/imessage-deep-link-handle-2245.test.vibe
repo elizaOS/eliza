@@ -1,0 +1,14 @@
+// spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+import { assert, it } from "@effect/vitest"
+import { buildDeepLink } from "../src/inbox/deep-links.vibe"
+
+it("an iMessage email handle keeps its own slashes and marks inside the deep link (spec/inbox/display.md, \"Only an absolute web link without credentials is kept, and its shown text is plain\")", () => {
+  assert.strictEqual(buildDeepLink({ source: "imessage", room: { handle: "a/b@example.com" } }), "imessage://a%2Fb@example.com")
+  assert.strictEqual(buildDeepLink({ source: "imessage", room: { handle: "a#b@example.com" } }), "imessage://a%23b@example.com")
+  assert.strictEqual(buildDeepLink({ source: "imessage", room: { handle: "a?b@example.com" } }), "imessage://a%3Fb@example.com")
+})
+
+it("an ordinary iMessage handle still links exactly as before (spec/inbox/display.md, \"Only an absolute web link without credentials is kept, and its shown text is plain\")", () => {
+  assert.strictEqual(buildDeepLink({ source: "imessage", room: { handle: "+15551234567" } }), "imessage://+15551234567")
+  assert.strictEqual(buildDeepLink({ source: "imessage", room: { handle: "ana.lee+news@example.com" } }), "imessage://ana.lee+news@example.com")
+})

@@ -82,7 +82,7 @@ export function buildDeepLink(args: {
       ?? imessageDirectAddress(room.chat_identifier)
       ?? imessageDirectAddress(room.chatId)
       ?? imessageDirectAddress(room.channelId)
-    return handle ? `imessage://${handle}` : null
+    return handle ? `imessage://${encodeURIComponent(handle).replace(/%40/gu, "@").replace(/%2B/gu, "+")}` : null
   }
 
   if (source === "whatsapp") {
