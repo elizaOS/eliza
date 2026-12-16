@@ -198,7 +198,7 @@ export effect function observeTalkTranscript(session: () => TalkSession, forward
       if (Option.isNone(parsed)) return
       const report = parsed.value
       if (report.transcript.trim() === "") return
-      forward({ ...report })
+      forward(report.source !== undefined && report.source.replace(/[\s\u200b-\u200d\ufeff\u2060]/gu, "") === "" ? { ...report, source: undefined } : { ...report })
     })), (listener) => effect {
       retired = true
       tryPromise(() => listener.remove()) catch () => undefined
