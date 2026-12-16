@@ -56,7 +56,8 @@ function adoptAlarm(row: EarlierAlarm, id: number, at: Moment): Alarm {
   const minute = whole(row.minute, 0, 59, 0)
   const daysMask = whole(row.daysMask, 0, 127, 0)
   const snoozeUntil = whole(row.snoozeUntilMs, 0, Number.MAX_SAFE_INTEGER, 0)
-  const phase = !enabled ? "Idle" : row.phase === "ringing" ? "Ringing" : row.phase === "snoozed" && snoozeUntil > 0 ? "Snoozed" : "Idle"
+  const savedPhase = row.phase?.trim().toLowerCase()
+  const phase = !enabled ? "Idle" : savedPhase === "ringing" ? "Ringing" : savedPhase === "snoozed" && snoozeUntil > 0 ? "Snoozed" : "Idle"
   const keptFireAt = enabled ? whole(row.fireAtMs, 0, Number.MAX_SAFE_INTEGER, 0) : 0
   const fireAt = enabled && phase === "Idle" && keptFireAt === 0 ? nextAlarmAt(hour, minute, daysMask, at.now, at.zone) : keptFireAt
   return {
