@@ -35,7 +35,9 @@ it("return no MCP provider text or values with blank-rendering edges", () => {
     ] },
     { server: { serverId: "srv-2", serverEpoch: 1, transport: "HttpTransport", enabled: true }, status: "connect\u200bed", reconnectAttempts: 0, tools: [] },
   ] as never)
-  assert.deepStrictEqual(servers.map((entry) => [entry.server.serverId, entry.tools.map((tool) => tool.name), entry.lastError]), [["srv-1", ["search"], undefined]])
+  assert.deepStrictEqual(servers.map((entry) => [entry.server.serverId, entry.tools.map((tool) => tool.name), entry.lastError]), [["srv-1", ["search", "fetch"], undefined]])
+  assert.deepStrictEqual(servers[0]?.tools.map((tool) => tool.description), ["Search docs", "Call fetch on srv-1."])
+  assert.deepStrictEqual(mcpProviderRecountTools([{ serverId: "srv-1", name: "ping", description: "" }] as never).map((tool) => tool.description), ["Call ping on srv-1."])
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
@@ -86,4 +88,9 @@ it("a keycap with selectors or a second enclosing mark is not mutated", () => {
   assert.strictEqual(mcpProviderRecountText("1\u20E3\u20DD"), "1\u20E3\u20DD")
   assert.strictEqual(mcpProviderRecountText("x1\u20E3\u20DD"), "x1\u20E3\u20DD")
   assert.strictEqual(mcpProviderRecountText("1\u20E3\u20E3"), "1\u20E3")
+})
+
+it("exact enum spellings are not cleaned before validation", () => {
+  assert.deepStrictEqual(mcpProviderRecountServers([{ server: { serverId: "srv-9", serverEpoch: 1, transport: "HttpTransport", enabled: true }, status: "\u200bconnected", reconnectAttempts: 0, tools: [] }] as never), [])
+  assert.deepStrictEqual(mcpProviderRecountServers([{ server: { serverId: "srv-9", serverEpoch: 1, transport: "\u200bHttpTransport", enabled: true }, status: "connected", reconnectAttempts: 0, tools: [] }] as never), [])
 })

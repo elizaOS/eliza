@@ -414,25 +414,22 @@ export function mcpProviderRecountId(value: string | undefined): string | undefi
 export function mcpProviderRecountTools(tools: readonly McpDiscoveredTool[]): McpDiscoveredTool[] {
   return tools.flatMap((tool) => {
     const name = mcpProviderRecountText(tool.name)
-    const description = mcpProviderRecountText(tool.description)
-    if (mcpProviderRecountId(tool.serverId) !== tool.serverId || name === undefined || description === undefined) return []
+    if (mcpProviderRecountId(tool.serverId) !== tool.serverId || name === undefined) return []
+    const description = mcpProviderRecountText(tool.description) ?? `Call ${name} on ${tool.serverId}.`
     return [{ ...tool, name, description }]
   })
 }
 
 export function mcpProviderRecountServers(servers: readonly McpServerSnapshot[]): McpServerSnapshot[] {
   return servers.flatMap((entry) => {
-    const status = mcpProviderRecountText(entry.status)
-    const transport = mcpProviderRecountText(entry.server.transport)
     if (mcpProviderRecountId(entry.server.serverId) !== entry.server.serverId) return []
-    if (status !== "disconnected" && status !== "connected" && status !== "error") return []
-    if (transport !== "HttpTransport" && transport !== "StdioTransport") return []
+    if (entry.status !== "disconnected" && entry.status !== "connected" && entry.status !== "error") return []
+    if (entry.server.transport !== "HttpTransport" && entry.server.transport !== "StdioTransport") return []
     const { lastError: rawLastError, ...rest } = entry
     const lastError = rawLastError === undefined ? undefined : mcpProviderRecountText(rawLastError)
     return [{
       ...rest,
-      server: { ...entry.server, transport: transport as McpServerSnapshot["server"]["transport"] },
-      status: status as McpServerConnectionStatus,
+      server: { ...entry.server },
       tools: mcpProviderRecountTools(entry.tools),
       ...(lastError === undefined ? {} : { lastError }),
     }]
