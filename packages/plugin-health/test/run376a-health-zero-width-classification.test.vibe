@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { classifyScreenSignal } from "../src/signals.vibe"
+
+describe("classifyScreenSignal zero-width classification", () => {
+  it.effect("classifies a screen signal by the classification its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(classifyScreenSignal({ classification: "lock\u200bed", foreground: true }), "DeviceLocked")
+      assert.strictEqual(classifyScreenSignal({ classification: "device\u2066_locked\u2069", foreground: true }), "DeviceLocked")
+      assert.strictEqual(classifyScreenSignal({ classification: "lock\u206aed\ufe0f", foreground: true }), "DeviceLocked")
+      assert.strictEqual(classifyScreenSignal({ classification: "foreground", foreground: true }), "ForegroundUse")
+    })
+  })
+})

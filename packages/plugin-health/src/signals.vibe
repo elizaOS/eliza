@@ -107,7 +107,7 @@ function normalizedTokens(input: ScreenEventInput): readonly string[] {
 }
 
 function normalizedClassification(raw: string | undefined): string {
-  return typeof raw === "string" ? raw.trim().toLowerCase().replace(/[\s-]+/g, "_") : ""
+  return typeof raw === "string" ? raw.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\u{e0100}-\u{e01ef}]/gu, "").trim().toLowerCase().replace(/[\s-]+/g, "_") : ""
 }
 
 export function classifyScreenSignal(input: ScreenEventInput): ScreenSignal {
