@@ -1,0 +1,60 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
+import { assert, it } from "@effect/vitest"
+import { mcpProviderDataId, mcpProviderDataText, mcpProviderDataValue, mcpProviderDataTools, mcpProviderDataServers } from "../src/service.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpProviderDataText("\u200b"), undefined)
+  assert.strictEqual(mcpProviderDataText("\u2800"), undefined)
+  assert.strictEqual(mcpProviderDataText("\uFFFC"), undefined)
+  assert.strictEqual(mcpProviderDataText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpProviderDataText("\u11A7"), undefined)
+  assert.strictEqual(mcpProviderDataText("\u11FF"), undefined)
+  assert.strictEqual(mcpProviderDataText("\u0301"), undefined)
+  assert.strictEqual(mcpProviderDataText("\uFFFF"), undefined)
+  assert.strictEqual(mcpProviderDataText("\uD800"), undefined)
+  assert.strictEqual(mcpProviderDataText("\uE000"), undefined)
+  assert.strictEqual(mcpProviderDataText("\u0378"), undefined)
+  assert.strictEqual(mcpProviderDataText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpProviderDataText("report\u200b"), "report")
+  assert.strictEqual(mcpProviderDataText("Ana \u0301"), "Ana")
+  assert.strictEqual(mcpProviderDataText("status"), "status")
+  assert.strictEqual(mcpProviderDataText("class"), "class")
+  assert.strictEqual(mcpProviderDataText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(mcpProviderDataText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpProviderDataText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("return no MCP provider data with blank-rendering edges", () => {
+  assert.strictEqual(mcpProviderDataText("srv"), "srv")
+  assert.strictEqual(mcpProviderDataText("\u200b"), undefined)
+  assert.strictEqual(mcpProviderDataId("srv"), "srv")
+  assert.strictEqual(mcpProviderDataValue("\u200bsrv\u200b"), "srv")
+  assert.strictEqual(mcpProviderDataValue("\u2800"), "")
+  assert.strictEqual(mcpProviderDataValue("sr\u200bv"), "sr\u200bv")
+  const tools = mcpProviderDataTools([{ serverId: "\u200bsrv", name: "search\u2800", description: "\u200bSearch the web" }])
+  assert.deepStrictEqual(tools, [{ serverId: "srv", name: "search", description: "Search the web" }])
+  const servers = mcpProviderDataServers([{ server: { serverId: "\u200bsrv", serverEpoch: 1, transport: "StdioTransport", enabled: true }, status: "error", tools, reconnectAttempts: 1, lastError: "\u200b" }] as never)
+  assert.strictEqual(servers[0]?.server.serverId, "srv")
+  assert.strictEqual(servers[0]?.lastError, undefined)
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(mcpProviderDataText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(mcpProviderDataText("hello \u{E0100}"), "hello")
+  assert.strictEqual(mcpProviderDataText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(mcpProviderDataText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(mcpProviderDataText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(mcpProviderDataText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(mcpProviderDataText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(mcpProviderDataText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpProviderDataText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(mcpProviderDataText("\u180B"), undefined)
+  assert.strictEqual(mcpProviderDataText("\u034F"), undefined)
+})
+
+it("a trailing extender run survives whole", () => {
+  assert.strictEqual(mcpProviderDataText("\❤\️\️"), "\❤\️\️")
+  assert.strictEqual(mcpProviderDataText("x\͏\͏"), "x\͏\͏")
+  assert.strictEqual(mcpProviderDataText("x\᠋\᠌"), "x\᠋\᠌")
+  assert.strictEqual(mcpProviderDataText("1\️\⃣\️"), "1\️\⃣\️")
+})
