@@ -1,6 +1,6 @@
 // spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
 import { assert, it } from "@effect/vitest"
-import { todoListRowId, todoListRowText, todoListRows } from "../src/index.vibe"
+import { normalizeTodoText, todoListRowId, todoListRowText, todoListRows } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(todoListRowText("\u200b"), undefined)
@@ -43,4 +43,11 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(todoListRowText("Buy milk \uFE0F\u0301"), "Buy milk")
   assert.strictEqual(todoListRowText("\u180B"), undefined)
   assert.strictEqual(todoListRowText("\u034F"), undefined)
+})
+
+it("displayed content matches stored content with blank-rendering edges", () => {
+  assert.strictEqual(normalizeTodoText("\u200bBuy milk\u200b"), "buy milk")
+  assert.strictEqual(normalizeTodoText("Buy milk"), "buy milk")
+  assert.strictEqual(normalizeTodoText("buy\u200bmilk"), "buymilk")
+  assert.strictEqual(normalizeTodoText("\u2800"), "")
 })
