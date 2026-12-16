@@ -39,5 +39,29 @@ describe("goal history action invisible goal identifier", () => {
       assert.strictEqual(result.success, true)
       assert.include(result.text ?? "", "Practiced etude")
     })
+    const imported = try tryPromise(() => goalViewsAction.handler(runtime, message, undefined, {
+      parameters: { action: "import_goal", goalId: "goal\u200b-guitar", title: "Guitar" },
+    }))
+    try directory.recordCheckin({ reviewOwner: ownerId, reviewGoal: "goal\u200b-guitar", recordedAt: 6000, reviewText: "Practiced chords" })
+    const guitar = try tryPromise(() => goalViewsAction.handler(runtime, message, undefined, {
+      parameters: { action: "goal_history", goalId: "goal\u200b-guitar" },
+    }))
+    const twin = try tryPromise(() => goalViewsAction.handler(runtime, message, undefined, {
+      parameters: { action: "import_goal", goalId: "goal-guitar", title: "Guitar again" },
+    }))
+    const invisible = try tryPromise(() => goalViewsAction.handler(runtime, message, undefined, {
+      parameters: { action: "goal_history", goalId: "\u200b\u2066" },
+    }))
+    const stranger: Memory = { ...message, entityId: "00000000-0000-4000-8000-0000000000bb" as UUID }
+    const denied = try tryPromise(() => goalViewsAction.handler(runtime, stranger, undefined, {
+      parameters: { action: "goal_history", goalId: "goal-piano" },
+    }))
+    try Effect.try(() => {
+      assert.include(imported.text ?? "", "[goal-guitar]")
+      assert.include(guitar.text ?? "", "Practiced chords")
+      assert.include(twin.text ?? "", "cannot be imported")
+      assert.notInclude(invisible.text ?? "", "Practiced")
+      assert.notInclude(denied.text ?? "", "Practiced etude")
+    })
   })
 })
