@@ -9,8 +9,12 @@ export interface Sms {
   readonly text: string
 }
 
+export function smsSecretName(name: string): string {
+  return name
+}
+
 export function smsAdapterKind(kind: string): string {
-  return kind.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase().replace(/_/g, "-")
+  return kind.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim().toLowerCase().replace(/_/g, "-")
 }
 
 function smsText(value: string): string {
@@ -26,8 +30,8 @@ export effect function deliverSms(sms: Sms): void!Refused!DeliveryContext {
     case "loopback":
       return try keepLoopback(smsText(sms.to), sms.text)
     case "https": {
-      const account = deployment.secret(smsAdapterKind((adapter as { accountEnv: string }).accountEnv).toUpperCase().replace(/-/g, "_")) catch effect () => { throw refused("ProviderUnavailable") }
-      const token = deployment.secret(smsAdapterKind((adapter as { tokenEnv: string }).tokenEnv).toUpperCase().replace(/-/g, "_")) catch effect () => { throw refused("ProviderUnavailable") }
+      const account = deployment.secret(smsSecretName((adapter as { accountEnv: string }).accountEnv)) catch effect () => { throw refused("ProviderUnavailable") }
+      const token = deployment.secret(smsSecretName((adapter as { tokenEnv: string }).tokenEnv)) catch effect () => { throw refused("ProviderUnavailable") }
       const form = new URLSearchParams({ To: smsText(sms.to), From: smsText((adapter as { from: string }).from), Body: sms.text })
       return try posted(HttpClientRequest.post(smsText((adapter as { url: string }).url)).pipe(
         HttpClientRequest.basicAuth(account, token),
