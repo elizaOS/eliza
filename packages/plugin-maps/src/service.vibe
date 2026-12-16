@@ -77,7 +77,7 @@ export function pointRef(point: Coordinate, name: string | undefined): AgentPlac
 export function placeOf(ref: AgentPlaceRef, fetchedAt: number): Place {
   return {
     providerId: ref.provider, id: ref.providerPlaceId, name: ref.name, coordinate: ref.coordinates, attribution: "", fetchedAt,
-    ...(ref.formattedAddress === undefined ? {} : { address: ref.formattedAddress }), ...(ref.categories === undefined ? {} : { categories: ref.categories }),
+    ...(ref.formattedAddress === undefined ? {} : { address: ref.formattedAddress.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "") }), ...(ref.categories === undefined ? {} : { categories: ref.categories }),
   }
 }
 
@@ -87,7 +87,7 @@ export function agentPlace(found: Place): AgentPlaceRef {
     providerPlaceId: found.id,
     name: found.name,
     coordinates: found.coordinate,
-    ...(found.address === undefined ? {} : { formattedAddress: found.address }),
+    ...(found.address === undefined ? {} : { formattedAddress: found.address.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "") }),
     categories: [...(found.categories ?? [])],
   }
 }
