@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { textOf, unitsOf } from "../src/conversation/code-units.vibe"
+
+it("Reply text rebuilds only from whole code units", () => {
+  assert.strictEqual(textOf(unitsOf("hi")), "hi")
+  assert.throws(() => textOf([65536]))
+  assert.throws(() => textOf([104.5]))
+})
