@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { bundleSegmentWritten } from "../src/bundle/payload.vibe"
+
+it("No bundle segment renders as nothing", () => {
+  assert.isFalse(bundleSegmentWritten("\u200b"))
+  assert.isFalse(bundleSegmentWritten("  "))
+  assert.isTrue(bundleSegmentWritten("plugin"))
+})
