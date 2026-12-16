@@ -276,6 +276,7 @@ export class TrajectoryLoggerService extends Service {
   }
 
   startStep(trajectoryId: string, envState?: { readonly timestamp?: number; readonly parentStepId?: string }): string {
+    if (!this.enabled) return ""
     const target = this.activeMap.get(trajectoryId)
     if (!target) return ""
     this.seq += 1
@@ -296,7 +297,7 @@ export class TrajectoryLoggerService extends Service {
     kind: TraceKind,
     patch: (record: TrajectoryRecord) => TrajectoryRecord,
   ): MutableTrajectory | undefined {
-    if (!trajectoryId) return undefined
+    if (!this.enabled || !trajectoryId) return undefined
     const target = this.activeMap.get(trajectoryId)
     if (!target || !this.applySync({ type: "recordTrace", runId: trajectoryId, kind })) return undefined
     const lastIdx = target.records.length - 1
@@ -416,7 +417,7 @@ export class TrajectoryLoggerService extends Service {
   }
 
   applyReward(trajectoryId: string, reward: number): void {
-    if (!Number.isFinite(reward)) return
+    if (!this.enabled || !Number.isFinite(reward)) return
     const active = this.activeMap.get(trajectoryId)
     if (active) {
       active.reward += reward
