@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { readNativeContacts } from "../src/index.vibe"
+
+describe("readNativeContacts zero-width query", () => {
+  it.effect("searches contacts by the query its zero-width characters hide", effect () => {
+    const asked: string[] = []
+    const device = {
+      status: async () => ({ available: true, readable: true, writable: true }),
+      list: async (ask: { query: string }) => { asked.push(ask.query); return { contacts: [], next: null } },
+    }
+    try readNativeContacts(device as never, { query: " gra\u200bce\u2066\u2069\u206a\ufe0f ", limit: 10 } as never)
+    try Effect.try(() => assert.deepStrictEqual(asked, ["grace"]))
+  })
+})
