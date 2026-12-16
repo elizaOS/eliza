@@ -11,6 +11,7 @@ import { ContentType, type JsonValue } from "./types/primitives.vibe"
 import type { IAgentRuntime } from "./types/runtime.vibe"
 import { splitterSettings, splitWithSettings } from "./utils/recursive-character-text-splitter.vibe"
 import { formatTimestamp } from "./utils/time-format.vibe"
+import { parseListSettingValue } from "./utils/env.vibe"
 import { defineOwnValue } from "./utils/type-guards.vibe"
 import { toWellFormedUnicode, truncateWellFormed, utf8ByteLength } from "./utils/unicode.vibe"
 
@@ -353,7 +354,7 @@ export function parseKeyValueXml<T = Record<string, unknown>>(
       result[key] = hasXmlTags
         ? value
         : value
-        ? value.split(",").map((entry) => entry.trim())
+        ? parseListSettingValue(value)
         : []
     } else {
       result[key] = value

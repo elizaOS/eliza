@@ -1,7 +1,7 @@
 // spec/pty/policy.md, "HTTP routes enforce terminal token or trusted local access"; spec/pty/policy.md, "The terminal run token is compared only by digest in constant time"; spec/pty/policy.md, "Scrollback and default limits are fixed, and lost scrollback is reported"; spec/pty/policy.md, "Idle timeout, terminal geometry, and output slices stay within safe bounds"; spec/pty/policy.md, "Store sessions belong to the operator, not to a self-reported client"; spec/pty/policy.md, "Interactive and vendor CLI spawning fail closed"; spec/pty/policy.md, "Launcher Cloud authority owns or disables the Cloud tuple"; spec/pty/policy.md, "A session's credential leaves only into the environment of the child it spawns"
 
 module node {
-  import { ElizaError, type IAgentRuntime, logger, readSecretSetting, serviceOf } from "@elizaos/core"
+  import { ElizaError, type IAgentRuntime, logger, parseListSettingValue, readSecretSetting, serviceOf } from "@elizaos/core"
   import {
     evaluateRouteAccess,
     evaluateSpawnGate,
@@ -70,10 +70,7 @@ module node {
   }
 
   function splitCsv(v: string | undefined): string[] {
-    return (v ?? "")
-      .split(",")
-      .map((part) => part.trim())
-      .filter(Boolean)
+    return parseListSettingValue(v)
   }
 
   function normalizeBaseUrl(raw: string): string {
