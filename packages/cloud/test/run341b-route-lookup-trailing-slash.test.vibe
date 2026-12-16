@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { lookupPath } from "../src/client/routes.vibe"
+
+it("A listed route is found past a trailing slash", () => {
+  assert.deepStrictEqual(lookupPath("Get", "/api/v1/models/"), lookupPath("Get", "/api/v1/models"))
+  assert.strictEqual(lookupPath("Get", "/api/v1/models/").tag, "Listed")
+})
