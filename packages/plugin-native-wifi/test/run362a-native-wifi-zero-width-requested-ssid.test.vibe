@@ -11,9 +11,11 @@ describe("joinNativeWifi zero-width requested ssid", () => {
       openInternetPanel: async () => "Opened",
     }
     const joined = try joinNativeWifi({ ssid: "Home\u200bWifi" }, device as never)
+    const refused = try joinNativeWifi({ ssid: "\u200b\ufeff" }, device as never)
     try Effect.try(() => {
       assert.deepStrictEqual(asked, ["HomeWifi"])
       assert.strictEqual(joined.report, "WifiJoined")
+      assert.notStrictEqual(refused.report, "WifiJoined")
     })
   })
 })
