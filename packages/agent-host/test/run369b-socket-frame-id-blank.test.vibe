@@ -3,6 +3,11 @@ import { frameIdWritten } from "../src/access/socket.vibe"
 
 it("No socket frame id renders as nothing", () => {
   assert.isFalse(frameIdWritten("\u200b"))
+  assert.isFalse(frameIdWritten("\u2060"))
+  assert.isFalse(frameIdWritten("\u00ad"))
+  assert.isFalse(frameIdWritten("\u0600"))
+  assert.isFalse(frameIdWritten("\u0007"))
+  assert.isFalse(frameIdWritten("\u0301"))
   assert.isFalse(frameIdWritten("  "))
   assert.isTrue(frameIdWritten("frame-1"))
 })
