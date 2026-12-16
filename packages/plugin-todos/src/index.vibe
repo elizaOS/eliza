@@ -59,8 +59,14 @@ export function renderTodos(todos: readonly Todo[], includeClosed: boolean): str
 
 const loosePunctuation = /(?<![\p{L}\p{N}])#|#(?=[\p{L}\p{N}])|(?!#)\p{P}/gu
 
+const unaccentedLetters: Readonly<Record<string, string>> = {
+  "ø": "o", "đ": "d", "ł": "l", "æ": "ae", "œ": "oe", "ß": "ss", "þ": "th", "ð": "d",
+}
+
 export function normalizeTodoText(text: string): string {
-  return text.normalize("NFKC").normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().replace(loosePunctuation, " ").replace(/\s+/gu, " ").trim()
+  return text.normalize("NFKC").normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase()
+    .replace(/[øđłæœßþð]/gu, (letter) => unaccentedLetters[letter] ?? letter)
+    .replace(loosePunctuation, " ").replace(/\s+/gu, " ").trim()
 }
 
 function wordsOf(text: string): Set<string> {
