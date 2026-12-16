@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { createObservedAnswer, parseGoalContract } from "../src/website-goal.vibe"
+
+describe("createObservedAnswer blank-rendering review quote", () => {
+  it.effect("supports no requirement by a review quote that renders as nothing", effect () => {
+    const contract = parseGoalContract("Read the price", {
+      segments: [{ text: "Read the price", role: "requirement", kind: "read", condition: "Price visible" }],
+    })
+    const review = (text: string) => ({ entries: [{ status: "supported", quotes: [{ sourceId: "current", text }] }] })
+    try Effect.try(() => {
+      assert.isDefined(contract)
+      assert.strictEqual(createObservedAnswer(contract as never, review("\u200b") as never, "https://example.test/item", "Price \u200b visible"), undefined)
+      assert.isDefined(createObservedAnswer(contract as never, review("Price") as never, "https://example.test/item", "Price visible"))
+    })
+  })
+})
