@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { databaseIdentityText } from "../src/store/identity.vibe"
+
+it("No database identity renders as nothing", () => {
+  assert.strictEqual(databaseIdentityText("\u2066"), undefined)
+  assert.strictEqual(databaseIdentityText("\ufe0f"), undefined)
+  assert.strictEqual(databaseIdentityText("prod\u2069uction"), "production")
+  assert.strictEqual(databaseIdentityText("production"), "production")
+})

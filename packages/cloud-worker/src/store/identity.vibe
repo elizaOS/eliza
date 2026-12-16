@@ -1,5 +1,5 @@
 // spec/cloud/deployment.md, "An instance starts only for an accepted profile, on its environment's own readable database, seeded only in staging, with loopback delivery only on PGlite"; spec/cloud/deployment.md, "A Worker serves only after the server's own start checks pass and its bindings agree with its profile"
-import { Store, toText, type StoreFailure, type Tx } from "./connection.vibe"
+import { Store, type StoreFailure, type Tx } from "./connection.vibe"
 
 export error DatabaseIdentityMismatch { expected: string; found: string }
 export error DatabaseUnreadable { problem: string }
@@ -9,6 +9,12 @@ export type DatabaseIdentity =
   | { readonly kind: "identified"; readonly digest: string; readonly environment: string }
   | { readonly kind: "unreadable"; readonly problem: string }
 
+export function databaseIdentityText(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const text = value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+  return text.length > 0 ? text : undefined
+}
+
 export effect function readIdentity(tx: Tx): DatabaseIdentity!StoreFailure {
   const table = try tx.query("SELECT to_regclass('cloud_identity') IS NOT NULL AS present")
   if (table[0]?.present !== true) {
@@ -16,8 +22,8 @@ export effect function readIdentity(tx: Tx): DatabaseIdentity!StoreFailure {
     return objects.length ? { kind: "unreadable", problem: "the database holds objects but no cloud identity" } : { kind: "fresh" }
   }
   const rows = try tx.query("SELECT digest, environment FROM cloud_identity")
-  const digest = toText(rows[0]?.digest)
-  const environment = toText(rows[0]?.environment)
+  const digest = databaseIdentityText(rows[0]?.digest)
+  const environment = databaseIdentityText(rows[0]?.environment)
   if (rows.length !== 1 || digest === undefined || environment === undefined) return { kind: "unreadable", problem: "the cloud identity row is missing or malformed" }
   return { kind: "identified", digest, environment }
 }
