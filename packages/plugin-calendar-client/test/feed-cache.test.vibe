@@ -1,0 +1,21 @@
+// spec/calendar/managedFeed.md, "An event's change time is the provider's edit time, never the refresh time"
+import { describe, expect, it } from "@effect/vitest"
+import { providerChangeTime, providerTimestamps } from "../src/feed/cache.vibe"
+
+describe("providerTimestamps", () => {
+  it("reads the fallback edit time when the first spelling is unreadable", () => {
+    const metadata = { updated: "not-a-date", updatedAt: "2026-10-14T10:00:00Z" }
+    expect(providerTimestamps(metadata).editedAt).toBe("2026-10-14T10:00:00.000Z")
+    expect(providerChangeTime(metadata)).toBe("2026-10-14T10:00:00.000Z")
+  })
+
+  it("reads the fallback creation time when the first spelling is unreadable", () => {
+    expect(providerTimestamps({ created: 42, createdAt: "2026-10-01T09:30:00Z" }).createdAt)
+      .toBe("2026-10-01T09:30:00.000Z")
+  })
+
+  it("still reports no valid clock when every spelling is unreadable", () => {
+    expect(providerTimestamps({ updated: "not-a-date", updatedAt: "also-not-a-date" }).valid).toBe(false)
+    expect(providerChangeTime({ updated: "not-a-date", updatedAt: "also-not-a-date" })).toBeUndefined()
+  })
+})
