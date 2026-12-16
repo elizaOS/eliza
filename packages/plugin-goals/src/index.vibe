@@ -166,6 +166,17 @@ export function goalListValuesText(value: string | undefined): string | undefine
       while (i < chars.length && /^[\u{E0020}-\u{E007F}]$/u.test(chars[i])) i += 1
       if (i > suffixStart) grapheme = base + chars.slice(suffixStart, i).join("")
     }
+    if (grapheme !== undefined) {
+      // A keycap without VS16 is already in cleaned with any dangling
+      // marks after it (the combining enclosing mark is not blank), so
+      // drop those trailing marks before the overlap test or the whole
+      // grapheme is appended a second time.
+      const cleanedChars = [...cleaned]
+      let markEnd = cleanedChars.length
+      while (markEnd > 0 && isMark(cleanedChars[markEnd - 1]) && !grapheme.endsWith(cleanedChars[markEnd - 1])) markEnd -= 1
+      const withoutMarks = cleanedChars.slice(0, markEnd).join("")
+      if (withoutMarks.endsWith(grapheme)) cleaned = withoutMarks
+    }
     if (grapheme !== undefined && !cleaned.endsWith(grapheme)) {
       let overlap = 0
       for (let length = Math.min(cleaned.length, grapheme.length); length > 0; length -= 1) {
