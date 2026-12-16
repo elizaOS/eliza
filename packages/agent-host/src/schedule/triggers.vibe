@@ -139,8 +139,20 @@ interface Moved {
 
 const scheduleOf = { once: "OnceAt", cron: "CronSchedule", event: "OnRuntimeEvent" } as const satisfies Record<TriggerTiming["kind"], TriggerType>
 
+export function triggerText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
+export function triggerTimingKind(kind: string): TriggerTiming["kind"] {
+  return triggerText(kind).toLowerCase() as TriggerTiming["kind"]
+}
+
+function triggerDraftText(draft: TriggerDraft): TriggerDraft {
+  return { ...draft, displayName: triggerText(draft.displayName), instructions: draft.instructions, timezone: triggerText(draft.timezone), ...(draft.program === undefined ? {} : { program: triggerText(draft.program) }), ...(draft.deliveryConversationId === undefined ? {} : { deliveryConversationId: triggerText(draft.deliveryConversationId) }), timing: { ...draft.timing, kind: triggerTimingKind(draft.timing.kind), ...(draft.timing.kind === "event" || triggerTimingKind(draft.timing.kind) === "event" ? { eventKind: triggerText((draft.timing as { eventKind?: string }).eventKind ?? "") } : {}), ...(triggerTimingKind(draft.timing.kind) === "cron" ? { expression: triggerText((draft.timing as { expression?: string }).expression ?? "") } : {}) } as TriggerTiming }
+}
+
 function atOf(facts: ScheduleFacts, timing: TriggerTiming, timezone: string, now: number): number {
-  switch (timing.kind) {
+  switch (triggerTimingKind(timing.kind)) {
     case "once": return timing.at
     case "cron": return facts.nextInstant(timing.expression, timezone, now) ?? 0
     case "event": return 0
@@ -166,7 +178,7 @@ function savedOf(id: string, state: Trigger, details: TriggerDetails): SavedTrig
 function detailsOf(draft: TriggerDraft, program: TriggerDraft["program"]): TriggerDetails {
   const timing = draft.timing
   const own = { displayName: draft.displayName, instructions: draft.instructions, timezone: draft.timezone }
-  switch (timing.kind) {
+  switch (triggerTimingKind(timing.kind)) {
     case "once": return { ...own, triggerType: "once", scheduledAtIso: new Date(timing.at).toISOString() }
     case "cron": return { ...own, triggerType: "cron", cronExpression: timing.expression, ...(program === undefined ? {} : { program }) }
     case "event": return { ...own, triggerType: "event", eventKind: timing.eventKind }
@@ -184,9 +196,10 @@ function storedRun(record: RunRecord, startedAt: number, finishedAt: number, err
 }
 
 function runOf(stored: StoredRun): TriggerRun {
-  const record: RunRecord = stored.status === "RunSkipped"
+  const status = triggerText(stored.status)
+  const record: RunRecord = status === "RunSkipped"
     ? { tag: "Missed", scheduledAt: stored.missedOccurrenceAt ?? stored.startedAt }
-    : { tag: "Ran", source: stored.source, turn: stored.status === "RunSuccess" ? "Completed" : "Failed" }
+    : { tag: "Ran", source: triggerText(stored.source) as typeof stored.source, turn: status === "RunSuccess" ? "Completed" : "Failed" }
   return { startedAt: stored.startedAt, finishedAt: stored.finishedAt, record, error: stored.error }
 }
 
@@ -317,6 +330,7 @@ export function promptTriggers(deps: TriggerDeps): PromptTriggers {
   }
 
   effect function create(draft: TriggerDraft): TriggerWrite!! {
+    draft = triggerDraftText(draft)
     return try serial(effect {
       if (draft.program !== undefined && !recapTriggerAdmitted(draft.timing.kind === "cron", draft.deliveryConversationId !== undefined)) return refusal("Invalid")
       const resolved = try promise(() => delivery.resolveRoom(draft.deliveryConversationId))
@@ -335,6 +349,7 @@ export function promptTriggers(deps: TriggerDeps): PromptTriggers {
   }
 
   effect function edit(id: string, draft: TriggerDraft, expected: RevisionCheck): TriggerWrite!! {
+    draft = triggerDraftText(draft)
     return try serial(effect {
       const row = try orDie(getTrigger(host.adapter, id))
       if (row === undefined) return { kind: "notFound" } satisfies TriggerWrite
@@ -418,7 +433,7 @@ export function promptTriggers(deps: TriggerDeps): PromptTriggers {
   const target: TriggerEventTarget = {
     eventTriggers: (name) => runPromise(effect {
       return (try saved()).flatMap((row) =>
-        row.state.enabled && row.state.schedule === "OnRuntimeEvent" && row.state.eventKind === name ? [row.id] : [])
+        row.state.enabled && row.state.schedule === "OnRuntimeEvent" && triggerText(row.state.eventKind) === triggerText(name) ? [row.id] : [])
     }),
     receiveEvent: (triggerId, eventId, name, byTrigger) => runPromise(effect {
       try whenIdle(triggerId, { type: "receiveEvent", eventId, name, byTrigger })
