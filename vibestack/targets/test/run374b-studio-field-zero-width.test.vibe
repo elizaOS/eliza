@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { fieldWritten } from "../../studio/src/graph.ts"
+
+it("No studio field renders as nothing", () => {
+  assert.isFalse(fieldWritten("\u200b"))
+  assert.isFalse(fieldWritten("  "))
+  assert.isTrue(fieldWritten("title"))
+})

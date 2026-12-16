@@ -247,6 +247,10 @@ function findMatching(text: string, openAt: number, open: string, close: string)
   return -1;
 }
 
+export function fieldWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+}
+
 function parseParams(raw: string): { name: string; type: string }[] {
   if (!raw.trim()) return [];
   return splitTopLevel(raw, ",").flatMap((part) => {
@@ -254,7 +258,7 @@ function parseParams(raw: string): { name: string; type: string }[] {
     if (at < 0) return [];
     const name = part.slice(0, at).trim();
     const type = collapse(part.slice(at + 1));
-    return name ? [{ name, type }] : [];
+    return fieldWritten(name) && fieldWritten(type) ? [{ name, type }] : [];
   });
 }
 
@@ -269,7 +273,7 @@ function parseRecordFields(body: string): { name: string; type: string }[] | und
     if (at < 0) continue;
     const name = part.slice(0, at).trim();
     const type = collapse(part.slice(at + 1));
-    if (name && type) fields.push({ name, type });
+    if (fieldWritten(name) && fieldWritten(type)) fields.push({ name, type });
   }
   return fields;
 }
