@@ -1,0 +1,89 @@
+// spec/goals/index.md, "Story: Review my goals and check-in history"; spec/goals/index.md, "Only the owner's goals are returned in the selected status group"; spec/goals/index.md, "A goal's history is scoped to the exact owner and goal identifier"
+import { assert, it } from "@effect/vitest"
+import { goalEffectReturnId, goalEffectReturnText, goalEffectReturnEntries, goalEffectReturnFilter, goalEffectReturnRow, goalEffectReturnRows } from "../src/store.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(goalEffectReturnText("\u200b"), undefined)
+  assert.strictEqual(goalEffectReturnText("\u2800"), undefined)
+  assert.strictEqual(goalEffectReturnText("\uFFFC"), undefined)
+  assert.strictEqual(goalEffectReturnText("\u{16FE4}"), undefined)
+  assert.strictEqual(goalEffectReturnText("\u11A7"), undefined)
+  assert.strictEqual(goalEffectReturnText("\u11FF"), undefined)
+  assert.strictEqual(goalEffectReturnText("\u0301"), undefined)
+  assert.strictEqual(goalEffectReturnText("\uFFFF"), undefined)
+  assert.strictEqual(goalEffectReturnText("\uD800"), undefined)
+  assert.strictEqual(goalEffectReturnText("\uE000"), undefined)
+  assert.strictEqual(goalEffectReturnText("\u0378"), undefined)
+  assert.strictEqual(goalEffectReturnText("e\u0301"), "e\u0301")
+  assert.strictEqual(goalEffectReturnText("report\u200b"), "report")
+  assert.strictEqual(goalEffectReturnText("Ana \u0301"), "Ana")
+  assert.strictEqual(goalEffectReturnText("status"), "status")
+  assert.strictEqual(goalEffectReturnText("class"), "class")
+  assert.strictEqual(goalEffectReturnText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(goalEffectReturnText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(goalEffectReturnText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("return no goal list or history effect rows with blank-rendering edges", () => {
+  assert.strictEqual(goalEffectReturnText("Ship it"), "Ship it")
+  assert.strictEqual(goalEffectReturnText("\u200b"), undefined)
+  assert.strictEqual(goalEffectReturnId("goal-1"), "goal-1")
+  assert.strictEqual(goalEffectReturnFilter("ActiveGoals"), true)
+  assert.strictEqual(goalEffectReturnFilter("\u200bActiveGoals" as never), false)
+  const rows = goalEffectReturnRows("owner-1", "AllGoals", [
+    { ownerId: "owner-1", goalId: "goal-1", title: "\u200bShip it\u2800", goalStatus: "GoalActive", goalReview: "ReviewIdle" },
+    { ownerId: "owner-2", goalId: "goal-2", title: "Other", goalStatus: "GoalActive", goalReview: "ReviewIdle" },
+    { ownerId: "owner-1", goalId: "goal-3", title: "Hidden", goalStatus: "\u200bGoalActive", goalReview: "ReviewIdle" },
+  ] as never)
+  assert.deepStrictEqual(rows.map((row) => row.title), ["Ship it"])
+  assert.deepStrictEqual(goalEffectReturnRows("owner-1", "\u200bAllGoals" as never, rows), [])
+  const entries = goalEffectReturnEntries("owner-1", "goal-1", [
+    { reviewOwner: "owner-1", reviewGoal: "goal-1", recordedAt: 1, reviewText: "\u200bChecked in\u2800" },
+    { reviewOwner: "owner-1", reviewGoal: "goal-2", recordedAt: 2, reviewText: "Other" },
+    { reviewOwner: "owner-1", reviewGoal: "goal-1", recordedAt: 3, reviewText: "\u2800" },
+  ] as never)
+  assert.deepStrictEqual(entries.map((entry) => entry.reviewText), ["Checked in"])
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(goalEffectReturnText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(goalEffectReturnText("hello \u{E0100}"), "hello")
+  assert.strictEqual(goalEffectReturnText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(goalEffectReturnText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(goalEffectReturnText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(goalEffectReturnText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(goalEffectReturnText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(goalEffectReturnText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(goalEffectReturnText("1\u20E3\u0301"), "1\u20E3")
+  assert.strictEqual(goalEffectReturnText("#\u20E3\u0301"), "#\u20E3")
+  assert.strictEqual(goalEffectReturnText("*\u20E3\u0301"), "*\u20E3")
+  assert.strictEqual(goalEffectReturnText("x1\u20E3\u0301"), "x1\u20E3")
+  assert.strictEqual(goalEffectReturnText("1\u20E3"), "1\u20E3")
+  assert.strictEqual(goalEffectReturnText("1\u20E3\u20E3"), "1\u20E3")
+  assert.strictEqual(goalEffectReturnText("#\u20E3\u20E3"), "#\u20E3")
+  assert.strictEqual(goalEffectReturnText("x1\u20E3\u20E3"), "x1\u20E3")
+  assert.strictEqual(goalEffectReturnText("1\u20E3\u0301\u20E3"), "1\u20E3")
+  assert.strictEqual(goalEffectReturnText("1\uFE0F\uFE0F\u20E3"), "1\uFE0F\uFE0F\u20E3")
+  assert.strictEqual(goalEffectReturnText("#\uFE0F\uFE0F\u20E3"), "#\uFE0F\uFE0F\u20E3")
+  assert.strictEqual(goalEffectReturnText("1\uFE0E\u20E3"), "1\uFE0E\u20E3")
+  assert.strictEqual(goalEffectReturnText("1\u{E0100}\u20E3"), "1\u{E0100}\u20E3")
+  assert.strictEqual(goalEffectReturnText("1\u034F\u20E3"), "1\u034F\u20E3")
+  assert.strictEqual(goalEffectReturnText("1\u20E3\u20DD"), "1\u20E3\u20DD")
+  assert.strictEqual(goalEffectReturnText("x1\u20E3\u20DD"), "x1\u20E3\u20DD")
+  assert.strictEqual(goalEffectReturnText("1\uFE0F\u20E3\u20DD"), "1\uFE0F\u20E3\u20DD")
+  assert.strictEqual(goalEffectReturnText("1\u20E3\u20DD\u0301"), "1\u20E3\u20DD\u0301")
+  assert.strictEqual(goalEffectReturnText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(goalEffectReturnText("\u2764\uFE0F\uFE0F"), "\u2764\uFE0F\uFE0F")
+  assert.strictEqual(goalEffectReturnText("x\u034F\u034F"), "x\u034F\u034F")
+  assert.strictEqual(goalEffectReturnText("1\uFE0F\u20E3\uFE0F"), "1\uFE0F\u20E3\uFE0F")
+  assert.strictEqual(goalEffectReturnText("x1\uFE0F\u20E3"), "x1\uFE0F\u20E3")
+  assert.strictEqual(goalEffectReturnText("hello 1\uFE0F\u20E3"), "hello 1\uFE0F\u20E3")
+  assert.strictEqual(goalEffectReturnText("Ship" + "\u200b\u0301".repeat(4000)), "Ship")
+  assert.strictEqual(goalEffectReturnText("\u180B"), undefined)
+  assert.strictEqual(goalEffectReturnText("\u034F"), undefined)
+  assert.strictEqual(goalEffectReturnText("Buy milk \u0301\uFE0F"), "Buy milk")
+  assert.strictEqual(goalEffectReturnText("\u2764 \u0301\uFE0F"), "\u2764")
+  assert.strictEqual(goalEffectReturnText("a\u200B\u0301\u034F"), "a")
+  assert.strictEqual(goalEffectReturnText("a\uFE0F\u0301\u034F"), "a\uFE0F")
+  assert.strictEqual(goalEffectReturnText("e\u0301\uFE0F"), "e\u0301\uFE0F")
+})
