@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { receiptFieldWritten } from "../src/types/effects.vibe"
+
+it("No effect receipt field renders as nothing", () => {
+  assert.isFalse(receiptFieldWritten("\u200b"))
+  assert.isFalse(receiptFieldWritten("  "))
+  assert.isTrue(receiptFieldWritten("receipt-1"))
+})
