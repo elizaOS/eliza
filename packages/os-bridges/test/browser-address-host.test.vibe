@@ -1,0 +1,19 @@
+// spec/os/browser/address.md, "A web address is HTTP or HTTPS with a valid host, no credentials, clean text and at most 8,192 units"
+import { assert, describe, it } from "@effect/vitest"
+import { isSecureWebAddress, isWebAddress } from "../src/browser/address.ts"
+
+describe("web address host", () => {
+  it("accepts no host whose labels a hostname cannot hold", () => {
+    const invalid = [
+      "https://exa_mple.com/",
+      "https://example..com/",
+      "https://.example.com/",
+      "https://-bad.com/",
+      "https://bad-.com/",
+    ]
+    assert.deepStrictEqual(invalid.map((address) => isWebAddress(address)), [false, false, false, false, false])
+    assert.strictEqual(isSecureWebAddress("https://example.com./"), true)
+    assert.strictEqual(isSecureWebAddress("https://nas/"), true)
+    assert.strictEqual(isSecureWebAddress("https://[::1]:8080/"), true)
+  })
+})

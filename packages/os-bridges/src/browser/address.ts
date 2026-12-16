@@ -24,6 +24,12 @@ function schemeOf(url: URL | null): WebScheme {
   return url?.protocol === "https:" ? "HttpsScheme" : url?.protocol === "http:" ? "HttpScheme" : "OtherScheme";
 }
 
+function validHostname(hostname: string): boolean {
+  if (hostname.startsWith("[")) return hostname.endsWith("]");
+  const name = hostname.endsWith(".") ? hostname.slice(0, -1) : hostname;
+  return name.length > 0 && name.length <= 253 && name.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label));
+}
+
 function hasUserInfo(url: URL | null): boolean {
   return url !== null && (url.username !== "" || url.password !== "");
 }
@@ -70,7 +76,7 @@ export function webAddress(href: string): WebAddress {
     units: href.length,
     cleanText: !UNREADABLE.test(href) && !WHITESPACE.test(href),
     scheme: schemeOf(url),
-    validHost: authority !== undefined && SERVER.test(authority) && url !== null && url.hostname !== "",
+    validHost: authority !== undefined && SERVER.test(authority) && url !== null && validHostname(url.hostname),
     userInfo: authority?.includes("@") === true || hasUserInfo(url),
   };
 }
