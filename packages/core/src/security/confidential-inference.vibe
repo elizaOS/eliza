@@ -96,22 +96,27 @@ function rejection(code: string): ElizaError {
   )
 }
 
+export function profileTextWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 function isUsableProfile(profile: ConfidentialInferenceProfile): boolean {
   return (
     typeof profile.revision === "string"
-    && profile.revision.trim().length > 0
+    && profileTextWritten(profile.revision)
     && Array.isArray(profile.routes)
+    && profile.routes.length > 0
     && profile.routes.every(
       (route) =>
         typeof route.id === "string"
-        && route.id.trim().length > 0
+        && profileTextWritten(route.id)
         && typeof route.endpoint === "string"
         && typeof route.model === "string"
-        && route.model.length > 0
+        && profileTextWritten(route.model)
         && Array.isArray(route.modelTypes)
         && route.modelTypes.length > 0
         && route.modelTypes.every(
-          (modelType: unknown) => typeof modelType === "string" && modelType.length > 0,
+          (modelType: unknown) => typeof modelType === "string" && profileTextWritten(modelType),
         ),
     )
     && Number.isFinite(profile.expiresAt)

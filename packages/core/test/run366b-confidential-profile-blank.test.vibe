@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { profileTextWritten } from "../src/security/confidential-inference.vibe"
+
+it("No confidential profile name renders as nothing", () => {
+  assert.isFalse(profileTextWritten("\u200b"))
+  assert.isFalse(profileTextWritten("  "))
+  assert.isTrue(profileTextWritten("route-1"))
+})
