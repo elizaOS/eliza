@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { consumerNameWritten } from "../consumer-contracts.ts"
+
+it("No consumer contract name renders as nothing", () => {
+  assert.isFalse(consumerNameWritten("\u200b"))
+  assert.isFalse(consumerNameWritten("  "))
+  assert.isTrue(consumerNameWritten("core"))
+})

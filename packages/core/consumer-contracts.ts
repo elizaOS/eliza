@@ -5,7 +5,11 @@ import { readSpecs } from "vibestack/formal";
 import { z } from "zod";
 import { ownerResolves, type RuleRef, type Successor } from "./gen/core__consumerContracts.ts";
 
-const name = z.string().min(1);
+export function consumerNameWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+}
+
+const name = z.string().min(1).refine(consumerNameWritten);
 const pinned = z.object({ sourceCommit: name });
 const site = z.object({ file: name, line: z.number().int(), module: name });
 const retired = z.object({ imports: z.array(site.extend({ names: z.array(name), reason: name })) });
