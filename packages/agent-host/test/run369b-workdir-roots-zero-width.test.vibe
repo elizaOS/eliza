@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { rootsWritten } from "../src/host/process.vibe"
+
+it("No workdir roots setting renders as nothing", () => {
+  assert.isFalse(rootsWritten("\u200b"))
+  assert.isFalse(rootsWritten("\u2060"))
+  assert.isFalse(rootsWritten("\u00ad"))
+  assert.isFalse(rootsWritten("\u0600"))
+  assert.isFalse(rootsWritten("\u0007"))
+  assert.isFalse(rootsWritten("\u0301"))
+  assert.isFalse(rootsWritten("  "))
+  assert.isTrue(rootsWritten("/srv/work"))
+})
