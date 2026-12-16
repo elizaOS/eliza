@@ -433,6 +433,10 @@ effect function normalizeModelParameters(
   return normalized
 }
 
+export function legacyValueWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 function admitLegacyRequiredAlternatives(
   action: Action,
   schema: ActionParametersJsonSchema,
@@ -455,7 +459,7 @@ function admitLegacyRequiredAlternatives(
       if (
         alternativeSchema.type !== "string"
         || typeof value !== "string"
-        || value.trim().length === 0
+        || !legacyValueWritten(value)
       ) {
         return false
       }

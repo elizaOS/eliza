@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { legacyValueWritten } from "../src/actions/validate-tool-args.vibe"
+
+it("No legacy alternative value renders as nothing", () => {
+  assert.isFalse(legacyValueWritten("\u200b"))
+  assert.isFalse(legacyValueWritten("  "))
+  assert.isTrue(legacyValueWritten("value-1"))
+})
