@@ -234,6 +234,8 @@ it.effect("parseJsonObject salvages typographic quotes and Unicode spaces (spec/
     curlyKeyWithSpace: parseJsonObject("{\u201Ca b\u201D: 1}"),
     nbspInsideCurlyKept: parseJsonObject("{\u201Ca\u201D: \u201Cx\u00A0y\u201D}"),
     ideographicSpace: parseJsonObject("{\"a\":\u30001}"),
+    oghamSpace: parseJsonObject("{\"a\":\u16801,\u1680\"b\":\u16802}"),
+    oghamInsideStraightKept: parseJsonObject("{\"a\": \"x\u1680y\"}"),
   }
   assert.deepStrictEqual(witnesses, {
     curlyPair: { a: 1 },
@@ -253,6 +255,8 @@ it.effect("parseJsonObject salvages typographic quotes and Unicode spaces (spec/
     curlyKeyWithSpace: { "a b": 1 },
     nbspInsideCurlyKept: { a: "x\u00A0y" },
     ideographicSpace: { a: 1 },
+    oghamSpace: { a: 1, b: 2 },
+    oghamInsideStraightKept: { a: "x\u1680y" },
   })
 
   const controls: Record<string, unknown> = {
