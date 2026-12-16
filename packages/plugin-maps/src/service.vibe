@@ -145,7 +145,7 @@ export function mapsService(link: MapsCloudLink) {
   }
 
   effect function search(query: string, near?: Coordinate, limit?: number, rank?: "distance"): PlaceResults!MapsFailure {
-    const text = query.replace(/[\u200b\ufeff\u2060]/gu, "").trim()
+    const text = query.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}]/gu, "").trim()
     if (!boundedText(text, 300)) throw new MapsFailure({ code: "unsupported", message: "Search text is too long or empty." })
     const aroundPoint = near !== undefined && rank === "distance"
     const cloudRanks = aroundPoint ? (try offer())?.distanceRank === true : false

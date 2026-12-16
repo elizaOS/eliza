@@ -11,6 +11,7 @@ describe("mapsService search zero-width query", () => {
       },
     }
     const found = try mapsService(link as never).search("caf\u200be")
+      const found2 = try mapsService(link as never).search("caf\u200ce")
     try Effect.try(() => {
       assert.deepStrictEqual(found.places, [])
       assert.deepStrictEqual(bodies, [{ query: "cafe" }])
