@@ -64,7 +64,7 @@ export function getSetting(runtime: IAgentRuntime, key: string, defaultValue?: s
 
 export function getTrimmedSetting(runtime: IAgentRuntime, key: string): string {
   const value = getSetting(runtime, key)
-  return value === undefined ? "" : value.trim()
+  return value === undefined ? "" : value.replace(/[\u200b\ufeff\u2060]/gu, "").trim()
 }
 
 export function hasNonEmptySetting(runtime: IAgentRuntime, key: string): boolean {
