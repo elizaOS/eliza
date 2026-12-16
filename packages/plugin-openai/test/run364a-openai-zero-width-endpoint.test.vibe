@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { resolveOpenAIBaseURL } from "../src/config.vibe"
+
+describe("resolveOpenAIBaseURL zero-width endpoint", () => {
+  it.effect("routes to the endpoint its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(
+        resolveOpenAIBaseURL((key) => ({ OPENAI_BASE_URL: "https://api.cere\u200bbras.ai/v1" }[key]), () => false),
+        "https://api.cerebras.ai/v1",
+      )
+      assert.strictEqual(resolveOpenAIBaseURL(() => undefined, () => false), "https://api.openai.com/v1")
+    })
+  })
+})

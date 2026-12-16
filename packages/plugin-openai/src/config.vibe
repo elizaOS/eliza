@@ -50,7 +50,7 @@ function readProcessEnv(key: string): string | undefined {
 }
 
 function normalizeEndpointSetting(value: string | undefined): string | undefined {
-  const normalized = value?.trim()
+  const normalized = value?.replace(/[\u200b\ufeff\u2060]/gu, "").trim()
   return normalized ? normalized : undefined
 }
 
