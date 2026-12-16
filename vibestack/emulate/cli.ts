@@ -435,7 +435,7 @@ async function runVerifySubcommand(
 }
 
 export function timeoutMsOf(raw: string): number | undefined {
-  return /^[1-9]\d*$/.test(raw) && Number.isSafeInteger(Number(raw)) ? Number(raw) : undefined;
+  return /^\d+$/.test(raw) && Number(raw) >= 1 && Number(raw) <= 2147483647 ? Number(raw) : undefined;
 }
 
 /** Run `vibestack emulate <audit|status|capture|verify>` and return a process exit code. */
