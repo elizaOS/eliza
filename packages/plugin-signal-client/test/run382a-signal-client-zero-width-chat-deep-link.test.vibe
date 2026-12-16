@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { signalChatDeepLink } from "../src/index.vibe"
+
+describe("signalChatDeepLink zero-width chat identity", () => {
+  it.effect("links a Signal chat by the identity its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(signalChatDeepLink("aci\u200b:alice\u2066\u2069\u206a\ufe0f"), "/signal/chats/aci%3Aalice")
+      assert.strictEqual(signalChatDeepLink("aci:alice"), "/signal/chats/aci%3Aalice")
+    })
+  })
+})
