@@ -44,9 +44,11 @@ export interface SpeechRecognitionWindow {
 }
 
 export function browserRecognitionConstructor(browser: SpeechRecognitionWindow): SpeechRecognitionCtor | undefined {
-  const source = speechProvider(browser.SpeechRecognition !== undefined, browser.webkitSpeechRecognition !== undefined)
-  return source === "StandardRecognition" ? browser.SpeechRecognition :
-    source === "WebkitRecognition" ? browser.webkitSpeechRecognition : undefined
+  const standard = typeof browser.SpeechRecognition === "function" ? browser.SpeechRecognition : undefined
+  const webkit = typeof browser.webkitSpeechRecognition === "function" ? browser.webkitSpeechRecognition : undefined
+  const source = speechProvider(standard !== undefined, webkit !== undefined)
+  return source === "StandardRecognition" ? standard :
+    source === "WebkitRecognition" ? webkit : undefined
 }
 
 export function changedSpeechResults(event: SpeechRecognitionResultEvent): RecognitionSegment[] {
