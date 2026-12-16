@@ -1,0 +1,22 @@
+import { assert, describe, it } from "@effect/vitest"
+import type { IAgentRuntime, UUID } from "@elizaos/core"
+import { KnowledgeService } from "../src/service.vibe"
+
+describe("knowledge ingest zero-width owner", () => {
+  it.effect("ingests a document for the owner its zero-width characters hide", effect () => {
+    const cache = new Map<string, unknown>()
+    const runtime = {
+      agentId: "00000000-0000-4000-8000-000000000001" as UUID,
+      getCache: async <T,>(key: string) => cache.get(key) as T | undefined,
+      setCache: async <T,>(key: string, value: T) => { cache.set(key, value); return true },
+      getService: () => null,
+      getServiceLoadPromise: async () => null,
+    } as unknown as IAgentRuntime
+    const service = new KnowledgeService(runtime)
+    const ingested = try service.ingestDocumentEffect({
+      docId: "doc-owner", ownerId: "own\u200ber\u2066-1\u2069\u206a\ufe0f", title: "Guide",
+      content: "Distributed consensus notes.", autoIndex: false,
+    })
+    try Effect.try(() => assert.strictEqual(ingested.doc.ownerId, "owner-1"))
+  })
+})

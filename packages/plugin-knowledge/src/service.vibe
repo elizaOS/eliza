@@ -275,7 +275,7 @@ export class KnowledgeService extends Service {
       const ingested = try machine.send({
         type: "ingest",
         docId: assignedId,
-        ownerId: params.ownerId.trim(),
+        ownerId: params.ownerId.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\u{e0100}-\u{e01ef}]/gu, "").trim(),
         scope,
         audience,
         title: params.title.trim(),
