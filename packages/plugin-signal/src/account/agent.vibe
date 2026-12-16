@@ -247,6 +247,10 @@ function parseGroupCommand(raw: string): ParsedGroupCommand {
   return { op, target: rest, members: rest.split(",").map((s) => s.trim()).filter(Boolean) }
 }
 
+function isSignalTimerSeconds(secs: number): secs is SignalDisappearingTimer {
+  return secs === 0 || secs === 30 || secs === 300 || secs === 3600 || secs === 86400 || secs === 604800 || secs === 2419200
+}
+
 function outcomeForAccountError(err: SignalAccountRefused): "not-delivered" | "unknown" {
   return err.code === "UNREACHABLE" || err.code === "BRIDGE_TIMEOUT" || err.code === "BRIDGE_UNREACHABLE" || err.status >= 500
     ? "unknown"
@@ -275,7 +279,10 @@ effect function dispatchOp(
       return map(account.remove(eff.chat, Math.max(1, eff.targetMsg), eff.text === "everyone"), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
     case "SetTimer": {
       const secs = Number(eff.text)
-      const timer: SignalDisappearingTimer = secs === 30 || secs === 300 || secs === 3600 || secs === 86400 || secs === 604800 || secs === 2419200 ? secs : 0
+      // spec/signal/index.md: timers are Signal's discrete options only. An
+      // out-of-set value must never silently become 0 (timer off).
+      if (!isSignalTimerSeconds(secs)) return "not-delivered"
+      const timer: SignalDisappearingTimer = secs
       return map(account.setDisappearing(eff.chat, timer), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
     }
     case "VerifySafety":
@@ -878,10 +885,13 @@ function writeActions(account: SignalAccount, agent: SignalAgent, signedIn: <A>(
       description: "Propose Signal chat management (pin, mute, archive, disappearing timer, block/unblock, accept/delete request).",
       describe: { chat: "Signal chat ID.", chatAction: "Management operation.", seconds: "Disappearing timer seconds when chatAction is set_disappearing." },
       handle: {
-        ProposeSignalManageChat: ({ chat, chatAction, seconds }) => signedIn(() => {
+        ProposeSignalManageChat: ({ chat, chatAction, seconds }) => signedIn(effect () => {
           const isTimer = chatAction === "SetDisappearing"
+          if (isTimer && (seconds.tag !== "SomeInt" || !isSignalTimerSeconds(seconds.given))) {
+            return refused("Provide disappearing timer seconds as one of Signal's options: 0 (off), 30, 300, 3600, 86400, 604800, or 2419200.", "bounds")
+          }
           const text = isTimer ? String(seconds.tag === "SomeInt" ? seconds.given : 0) : (chatActionWire[chatAction] ?? "mute")
-          return stage((p) => signalManageChat.receipt("signal.propose_manage_chat", p), { opKind: isTimer ? "SetTimer" : "ManageChat", chat: chat.trim(), targetMsg: 0, text }, `Chat update for ${chat.trim()}`)
+          return try stage((p) => signalManageChat.receipt("signal.propose_manage_chat", p), { opKind: isTimer ? "SetTimer" : "ManageChat", chat: chat.trim(), targetMsg: 0, text }, `Chat update for ${chat.trim()}`)
         }) as Promise<Handled<FiledOn<typeof signalManageChat, "ProposeSignalManageChat">> | Refused>,
       },
     }),
