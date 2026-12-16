@@ -236,12 +236,10 @@ export function goalRouteListCountId(value: string | undefined): string | undefi
 
 export function goalRouteListCountRow(row: GoalViewRow): GoalViewRow | undefined {
   const title = goalRouteListCountText(row.title)
-  const goalStatus = goalRouteListCountText(row.goalStatus)
-  const goalReview = goalRouteListCountText(row.goalReview)
   if (goalRouteListCountId(row.ownerId) !== row.ownerId || goalRouteListCountId(row.goalId) !== row.goalId || title === undefined) return undefined
-  if (goalStatus === undefined || goalRouteListCountId(goalStatus) !== goalStatus || /\p{M}/u.test(goalStatus)) return undefined
-  if (goalReview === undefined || goalRouteListCountId(goalReview) !== goalReview || /\p{M}/u.test(goalReview)) return undefined
-  return { ...row, title, goalStatus: goalStatus as GoalViewRow["goalStatus"], goalReview: goalReview as GoalViewRow["goalReview"] }
+  if (goalRouteListCountId(row.goalStatus) !== row.goalStatus || /\p{M}/u.test(row.goalStatus)) return undefined
+  if (goalRouteListCountId(row.goalReview) !== row.goalReview || /\p{M}/u.test(row.goalReview)) return undefined
+  return { ...row, title }
 }
 
 export function goalRouteListCountRows(ownerId: string, rows: readonly GoalViewRow[]): GoalViewRow[] {
