@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { generateInputWritten } from "../src/runtime/dispatch.vibe"
+
+it("No generation input renders as nothing", () => {
+  assert.isFalse(generateInputWritten("\u200b"))
+  assert.isFalse(generateInputWritten("\u2060"))
+  assert.isFalse(generateInputWritten("\u00ad"))
+  assert.isFalse(generateInputWritten("\u0600"))
+  assert.isFalse(generateInputWritten("\u0007"))
+  assert.isFalse(generateInputWritten("\u0301"))
+  assert.isFalse(generateInputWritten("  "))
+  assert.isTrue(generateInputWritten("hello"))
+})
