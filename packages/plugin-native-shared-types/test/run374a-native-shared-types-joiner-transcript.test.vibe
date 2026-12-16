@@ -5,10 +5,12 @@ describe("changedSpeechResults joiner transcript", () => {
   it.effect("forwards a speech segment by the transcript its joiner characters hide", effect () => {
     const segments = changedSpeechResults({
       resultIndex: 0,
-      results: { length: 2,
+      results: { length: 4,
         0: { isFinal: true, 0: { transcript: "hel\u200clo", confidence: 0.9 } },
-        1: { isFinal: true, 0: { transcript: "wor\u200dld", confidence: 0.9 } } },
+        1: { isFinal: true, 0: { transcript: "\u200c\u200d", confidence: 0.9 } },
+        2: { isFinal: true, 0: { transcript: "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", confidence: 0.9 } },
+        3: { isFinal: true, 0: { transcript: "wor\u200dld", confidence: 0.9 } } },
     } as never)
-    try Effect.try(() => assert.deepStrictEqual(segments.map((segment) => segment.transcript), ["hello", "world"]))
+    try Effect.try(() => assert.deepStrictEqual(segments.map((segment) => segment.transcript), ["hel\u200clo", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", "wor\u200dld"]))
   })
 })
