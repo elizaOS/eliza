@@ -85,3 +85,7 @@ it("a keycap with selectors or a second enclosing mark is not mutated", () => {
   assert.strictEqual(todoListValuesText("x1\u20E3\u20DD"), "x1\u20E3\u20DD")
   assert.strictEqual(todoListValuesText("1\u20E3\u20E3"), "1\u20E3")
 })
+
+it("exact enum spellings are not cleaned before validation", () => {
+  assert.deepStrictEqual(todoListValuesVisible([{ todoId: 9, content: "Ship it", todoStatus: "\u200bTodoPending" }] as never), [])
+})
