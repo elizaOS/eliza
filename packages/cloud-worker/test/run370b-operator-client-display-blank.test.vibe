@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { clientDisplayWritten } from "../src/operator/clients.vibe"
+
+it("No operator client display name renders as nothing", () => {
+  assert.isFalse(clientDisplayWritten("\u200b"))
+  assert.isFalse(clientDisplayWritten("\u2060"))
+  assert.isFalse(clientDisplayWritten("\u00ad"))
+  assert.isFalse(clientDisplayWritten("\u0600"))
+  assert.isFalse(clientDisplayWritten("\u0007"))
+  assert.isFalse(clientDisplayWritten("\u0301"))
+  assert.isFalse(clientDisplayWritten("  "))
+  assert.isTrue(clientDisplayWritten("Eliza"))
+})
