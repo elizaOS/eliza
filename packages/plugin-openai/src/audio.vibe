@@ -272,7 +272,33 @@ export function handleTranscription(runtime: IAgentRuntime, input: Transcription
     const providedName = "name" in blob && typeof (blob as { name?: unknown }).name === "string"
       ? (blob as { name: string }).name
       : ""
-    const filename = providedName || getFilenameForMimeType(try resolveUploadMimeType(blob, declaredMime))
+    const resolvedMimeType = try resolveUploadMimeType(blob, declaredMime)
+    const providedExtension = providedName.includes(".")
+      ? providedName.split(".").pop()?.toLowerCase() ?? ""
+      : ""
+    const knownAudioExtensions = new Set([
+      "wav",
+      "mp3",
+      "ogg",
+      "oga",
+      "opus",
+      "flac",
+      "m4a",
+      "mp4",
+      "aac",
+      "webm",
+    ])
+    // The transcription endpoint reads the format from the filename
+    // extension, so a provided name is only kept when its extension
+    // matches the sniffed format (or, when sniffing was inconclusive,
+    // names a known audio format at all).
+    const filename =
+      providedName
+      && (providedExtension === getExtensionForMimeType(resolvedMimeType)
+        || (resolvedMimeType === "application/octet-stream"
+          && knownAudioExtensions.has(providedExtension)))
+        ? providedName
+        : getFilenameForMimeType(resolvedMimeType)
     const formData = buildTranscriptionFormData({
       blob,
       filename,
