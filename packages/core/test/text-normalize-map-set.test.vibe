@@ -1,0 +1,22 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { toMultilineTextOrThrow } from "../src/utils/text-normalize.vibe"
+
+it("keeps the text a map or set holds instead of flattening it away", () => {
+  assert.strictEqual(
+    toMultilineTextOrThrow(new Map([["greeting", "hello"]])),
+    "greeting: hello",
+  )
+  assert.strictEqual(
+    toMultilineTextOrThrow(new Set(["hello", "world"])),
+    "hello\nworld",
+  )
+  assert.strictEqual(
+    toMultilineTextOrThrow({ notes: new Set(["hello"]) }),
+    "notes: hello",
+  )
+  const cyclic = new Map<string, unknown>()
+  cyclic.set("self", cyclic)
+  cyclic.set("greeting", "hello")
+  assert.strictEqual(toMultilineTextOrThrow(cyclic), "greeting: hello")
+})
