@@ -54,50 +54,60 @@ const BASE_IGNORE_DIRS = [
   ".build", ".gradle", ".vibe", ".turbo",
 ] as const;
 
+const TARGET_ALIASES: Readonly<Record<string, BuiltinTargetLang>> = {
+  typescript: "ts", javascript: "ts", js: "ts", py: "python", rs: "rust", sol: "solidity", kt: "kotlin", vibe: "vibelang",
+};
+
+export function targetLangText(id: TargetLang): TargetLang {
+  const spelled = String(id).replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase();
+  return (TARGET_ALIASES[spelled] ?? spelled) as TargetLang;
+}
+
 function isBuiltinTargetLang(id: TargetLang): id is BuiltinTargetLang {
-  return Object.hasOwn(TARGET_LOADERS, id);
+  return Object.hasOwn(TARGET_LOADERS, targetLangText(id));
 }
 
 export function hasTarget(id: TargetLang): boolean {
-  return registry.has(id) || isBuiltinTargetLang(id);
+  return registry.has(targetLangText(id)) || isBuiltinTargetLang(id);
 }
 
 export function registerTarget(backend: TargetBackend): void {
-  registry.set(backend.id, backend);
+  registry.set(targetLangText(backend.id), backend);
 }
 
 export function unregisterTarget(id: TargetLang): void {
-  registry.delete(id);
+  registry.delete(targetLangText(id));
 }
 
 export function getTarget(id: TargetLang): TargetBackend | undefined {
-  return registry.get(id);
+  return registry.get(targetLangText(id));
 }
 
 export function requireTarget(id: TargetLang): TargetBackend {
-  const found = registry.get(id);
+  const found = registry.get(targetLangText(id));
   if (found) return found;
   if (isBuiltinTargetLang(id)) {
-    throw new Error(`target backend "${id}" is not loaded yet; call loadTarget("${id}") first`);
+    throw new Error(`target backend "${targetLangText(id)}" is not loaded yet; call loadTarget("${targetLangText(id)}") first`);
   }
   throw new Error(`unsupported Vibestack target language "${id}"`);
 }
 
 export async function loadTarget(id: TargetLang): Promise<TargetBackend | undefined> {
-  const cached = registry.get(id);
+  const lang = targetLangText(id) as BuiltinTargetLang;
+  const cached = registry.get(lang);
   if (cached) return cached;
-  if (!isBuiltinTargetLang(id)) return undefined;
-  let inflight = pendingLoads.get(id);
+  if (!isBuiltinTargetLang(lang)) return undefined;
+  let inflight = pendingLoads.get(lang);
   if (!inflight) {
-    inflight = TARGET_LOADERS[id]()
+    inflight = TARGET_LOADERS[lang]()
       .then((backend) => {
-        if (!registry.has(id)) registry.set(id, backend);
-        return registry.get(id);
+        if (!registry.has(lang)) registry.set(lang, backend);
+        return registry.get(lang);
       })
       .finally(() => {
-        pendingLoads.delete(id);
+        pendingLoads.delete(lang);
       });
-    pendingLoads.set(id, inflight);
+    pendingLoads.set(lang, inflight);
   }
   return inflight;
 }
