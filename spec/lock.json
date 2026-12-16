@@ -10035,8 +10035,8 @@
         "b3f9cf0fb85f"
       ],
       "Story: Authorize Drive access through the owner's Google connection / Every Drive route checks its auth class, usable grant, expected account and allowlisted Google origin": [
-        "f052ae006232",
-        "8ef49a9c2375",
+        "48dd8ee33a28",
+        "239f7f68404c",
         "59378816015b"
       ],
       "## Story: List, search, read, stream and export Drive files safely within bounds": [
@@ -10060,9 +10060,9 @@
         "417a8808e357"
       ],
       "Story: Upload files reliably via multipart or 256 KiB-aligned resumable chunks / Multipart uploads are bounded to 5 MiB, and resumable sessions advance monotonically by 256 KiB-aligned non-final chunks": [
-        "7cc38e0372d3",
-        "3410ab614354",
-        "ec15878ccedc"
+        "e52bb4223486",
+        "ff676f076c65",
+        "260d9102152f"
       ],
       "## Story: Edit Docs, Sheets and Slides safely with optimistic concurrency, bounds and SSRF protection": [
         "8417a732bf42"
@@ -14596,9 +14596,9 @@
         "03cc9bc54dc7"
       ],
       "Story: Connect and read Google Drive incrementally without leaking across accounts / Drive requests read first, upgrades to write without losing held capabilities, and scopes caches to one session and connection": [
-        "2fe2811c5008",
-        "b0b294fb9e2a",
-        "6e40d4de9279"
+        "a1da4958ea09",
+        "8d93f2c54dd7",
+        "f27ed40d27ef"
       ],
       "Story: Connect and read Google Drive incrementally without leaking across accounts / Every managed Drive transport failure classifies into one actionable client failure kind": [
         "726eb30a4f65",
@@ -14608,8 +14608,8 @@
         "6b1bdd59e49c"
       ],
       "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval / Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action": [
-        "b54cbf0c155c",
-        "c6a46a89fc41"
+        "201d76b0f0fc",
+        "4c8fee4c44f8"
       ],
       "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval / DRIVE_READ, DRIVE_EDIT, DRIVE_ORGANIZE, DRIVE_SHARE and the Drive providers are offered to the owner alone in general and drive contexts": [
         "aba13cb62623",
@@ -25343,9 +25343,9 @@
         "02c9c12eefed",
         "9d58a046bbbf"
       ],
-      "Story: Let my agent read my mail without holding a mail credential / The broker forwards only the owner's Gmail and Calendar reads, with the lease, while the launch's owner holds it": [
-        "137f85b1a5bf",
-        "1f4f52c18392",
+      "Story: Let my agent read my mail without holding a mail credential / The broker forwards only the owner's Gmail, Calendar and Drive reads, with the lease, while the launch's owner holds it": [
+        "e8e4d1d23d86",
+        "1f9f046515dc",
         "f6c70ea7336b"
       ],
       "Story: Let my agent read my mail without holding a mail credential / The agent gets the cloud's status and body, or a refusal naming why nothing was read, and never the credential that read it": [
