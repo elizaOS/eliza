@@ -3,6 +3,8 @@ import { labelWritten } from "../src/device-actions/enrollment.vibe"
 
 it("No enrollment label renders as nothing", () => {
   assert.isFalse(labelWritten("\u200b"))
+  assert.isFalse(labelWritten("\u2060"))
+  assert.isFalse(labelWritten("\u00ad"))
   assert.isFalse(labelWritten("  "))
   assert.isTrue(labelWritten("phone"))
 })
