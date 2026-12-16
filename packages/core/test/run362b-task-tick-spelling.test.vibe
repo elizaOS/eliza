@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { writtenTickMs } from "../src/services/task.vibe"
+
+it("The task tick limit reads as its spelling names it", () => {
+  assert.strictEqual(writtenTickMs("1e3"), undefined)
+  assert.strictEqual(writtenTickMs("0x2710"), undefined)
+  assert.strictEqual(writtenTickMs(" 5000 "), 5000)
+})
