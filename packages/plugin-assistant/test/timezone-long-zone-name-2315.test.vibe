@@ -1,0 +1,35 @@
+// spec/assistant/timezone.md, "A stated zone replaces the stored zone only when the resolver knows it"
+import { assert, it } from "@effect/vitest"
+import { resolveZone } from "../src/timezone.vibe"
+
+it.effect("resolveZone reads the long standard/daylight names of the zones its aliases name (spec/assistant/timezone.md)", () =>
+  effect {
+    const actual = try Effect.try(() => ({
+      pacificStandard: resolveZone("Pacific Standard Time"),
+      pacificDaylight: resolveZone("Pacific Daylight Time"),
+      mountainStandard: resolveZone("Mountain Standard Time"),
+      centralDaylight: resolveZone("Central Daylight Time"),
+      easternStandard: resolveZone("Eastern Standard Time"),
+      easternDaylightSaving: resolveZone("Eastern Daylight Saving Time"),
+      spaced: resolveZone("Pacific  Standard   Time"),
+      abbreviated: resolveZone("PST"),
+      short: resolveZone("Pacific Time"),
+      named: resolveZone("America/New_York"),
+      unknown: resolveZone("Pacific Standard-ish Time"),
+      empty: resolveZone(""),
+    }))
+    assert.deepStrictEqual(actual, {
+      pacificStandard: "America/Los_Angeles",
+      pacificDaylight: "America/Los_Angeles",
+      mountainStandard: "America/Denver",
+      centralDaylight: "America/Chicago",
+      easternStandard: "America/New_York",
+      easternDaylightSaving: "America/New_York",
+      spaced: "America/Los_Angeles",
+      abbreviated: "America/Los_Angeles",
+      short: "America/Los_Angeles",
+      named: "America/New_York",
+      unknown: undefined,
+      empty: undefined,
+    })
+  })
