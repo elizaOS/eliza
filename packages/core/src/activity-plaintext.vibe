@@ -732,11 +732,15 @@ function trajectoryRecordFromInput(
   return isRecord(record.trajectory) ? record.trajectory : record
 }
 
+export function stepsJsonWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 function parseTrajectoryStepsJson(value: unknown): {
   steps: TrajectoryStepRecord[]
   invalid: boolean
 } {
-  if (typeof value !== "string" || value.trim().length === 0) {
+  if (typeof value !== "string" || !stepsJsonWritten(value)) {
     return { steps: [], invalid: false }
   }
   try {
