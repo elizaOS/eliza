@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { createTodoItem, makeMemoryTodoStoreLayer } from "../src/index.vibe"
+
+describe("createTodoItem non-boolean affirmation", () => {
+  it.effect("adds no duplicate to-do on an affirmation that is not a boolean", effect () => {
+    provide makeMemoryTodoStoreLayer() {
+      try createTodoItem("owner-a", "k1", "Buy milk")
+      const after = try createTodoItem("owner-a", "k2", "Buy milk", "false" as never)
+      try Effect.try(() => assert.deepStrictEqual(after.todos.map((todo) => todo.content), ["Buy milk"]))
+    }
+  })
+})
