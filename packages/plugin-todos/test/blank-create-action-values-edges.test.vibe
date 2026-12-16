@@ -65,3 +65,10 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(todoCreateValuesText("a\uFE0F\u0301\u034F"), "a\uFE0F")
   assert.strictEqual(todoCreateValuesText("e\u0301\uFE0F"), "e\u0301\uFE0F")
 })
+
+it("a keycap followed by a second U+20E3 is not duplicated", () => {
+  assert.strictEqual(todoCreateValuesText("1\u20E3\u20E3"), "1\u20E3")
+  assert.strictEqual(todoCreateValuesText("#\u20E3\u20E3"), "#\u20E3")
+  assert.strictEqual(todoCreateValuesText("x1\u20E3\u20E3"), "x1\u20E3")
+  assert.strictEqual(todoCreateValuesText("1\u20E3\u0301\u20E3"), "1\u20E3")
+})
