@@ -215,7 +215,7 @@ export effect function observeTalkAudio(session: () => TalkSession, forward: Eve
       const parsed = Schema.decodeUnknownOption(AudioFrame)(raw)
       if (Option.isNone(parsed)) return
       const frame = parsed.value
-      if (frame.pcm16 === "" || frame.samples <= 0 || frame.sampleRate <= 0 ||
+      if (frame.pcm16 === "" || frame.samples <= 0 || !Number.isFinite(frame.sampleRate) || frame.sampleRate < 8000 || frame.sampleRate > 48000 ||
           frame.frameIndex < 0 || !Number.isFinite(frame.timestamp) || frame.timestamp < 0 ||
           !Number.isFinite(frame.rms) || frame.rms < 0 || frame.rms > 1) return
       forward(frame)

@@ -1,0 +1,30 @@
+import { assert, describe, it } from "@effect/vitest"
+import { observeTalkAudio, type TalkSession } from "../src/index.vibe"
+
+describe("observeTalkAudio sample rate", () => {
+  it.effect("publishes no audio frame at a sample rate a start would refuse", effect () => {
+    const session: TalkSession = {
+      conversationId: "talk-1", ownerSession: true, active: true,
+      captureLease: true, outputFocus: true, onCall: false,
+    }
+    const seen: number[] = []
+    let handler: ((event: unknown) => void) | undefined
+    const port = {
+      addListener: async (_name: string, listener: (event: unknown) => void) => {
+        handler = listener
+        return { remove: async () => {} }
+      },
+    }
+    try scoped(effect {
+      try observeTalkAudio(() => session, (event) => { seen.push(event.sampleRate) }, port as never)
+      const frame = { pcm16: "AAAA", channels: 1, samples: 320, rms: 0.25, timestamp: 1000, frameIndex: 0 }
+      handler?.({ ...frame, sampleRate: 96000 })
+      handler?.({ ...frame, sampleRate: 4000 })
+      handler?.({ ...frame, sampleRate: Number.NaN })
+      handler?.({ ...frame, sampleRate: 8000 })
+      handler?.({ ...frame, sampleRate: 48000 })
+      handler?.({ ...frame, sampleRate: 16000 })
+    })
+    try Effect.try(() => assert.deepStrictEqual(seen, [8000, 48000, 16000]))
+  })
+})
