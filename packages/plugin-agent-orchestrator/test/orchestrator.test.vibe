@@ -2087,3 +2087,24 @@ it.effect('Detail lookup by task id shows an archived task while plain history s
     assert.ok(!(plain.promptData as { tasks: { id: string }[] }).tasks.some((t) => t.id === taskId), "plain history still hides archived tasks")
   })
 })
+
+it.effect('A swarm event reaches every listener and the broadcast even when one listener throws (spec/agentOrchestrator/lanesAndRouting.md, "Multi-lane wave execution prevents scope collisions and enforces concurrency and budget caps")', effect () => {
+  const swarm = new SwarmCoordinatorService()
+  const seen: string[] = []
+  swarm.subscribe(() => {
+    throw new Error("listener down")
+  })
+  swarm.subscribe((event) => {
+    seen.push(`listener:${event.type}`)
+    swarm.subscribe(() => {
+      seen.push("late")
+    })
+  })
+  swarm.setWsBroadcast((event) => {
+    seen.push(`broadcast:${event.type}`)
+  })
+  swarm.publish({ type: "task.done", sessionId: "s-1", timestamp: 1, data: null })
+  try Effect.try(() => {
+    assert.deepStrictEqual(seen, ["listener:task.done", "broadcast:task.done"])
+  })
+})
