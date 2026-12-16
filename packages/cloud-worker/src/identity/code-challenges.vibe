@@ -94,7 +94,8 @@ effect function applyAt(challenge: Challenge, timed: Timed): ChallengeStepped!Re
 export const challengeRows: MachineRows<Challenge, Timed, ChallengeStepped, Rejected, NotAState> = { table: "code_challenges", initial, decodeState, apply: applyAt, next: (stepped) => stepped.state }
 
 export function clientAddress(context: RouteContext): string {
-  return Option.getOrElse(context.request.remoteAddress, () => "unknown")
+  const address = Option.getOrElse(context.request.remoteAddress, () => "").trim()
+  return address === "" ? "unknown" : address
 }
 
 function purposeKey(purpose: CodePurpose): string {

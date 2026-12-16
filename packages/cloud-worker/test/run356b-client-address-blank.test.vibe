@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { clientAddress } from "../src/identity/code-challenges.vibe"
+
+const at = (value: string) => ({ request: { remoteAddress: { _tag: "Some", value } } }) as never
+
+it("No client address is named only by spaces", () => {
+  assert.strictEqual(clientAddress(at("   ")), "unknown")
+  assert.strictEqual(clientAddress(at(" 203.0.113.9 ")), "203.0.113.9")
+})
