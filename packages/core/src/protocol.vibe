@@ -2467,7 +2467,10 @@ export {
 } from "./utils/model-retry.vibe"
 export {
   type CanonicalIntegerResult,
+  type IntegerSettingResult,
   parseCanonicalIntegerOrThrow as parseCanonicalInteger,
+  type ParseIntegerSettingOptions,
+  parseIntegerSettingValue,
   type ParseCanonicalIntegerOptions,
   parseClampedFloat,
   parseClampedInteger,

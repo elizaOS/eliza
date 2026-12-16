@@ -2,6 +2,7 @@
 import {
   ElizaError,
   logger,
+  parseIntegerSettingValue,
   processEnv,
   readSecretSetting,
   thrown,
@@ -226,10 +227,9 @@ effect function parseIntegerSettingEffect(options: {
   entry?: string
 }): number!ElizaError {
   const { code, setting, value, allowZero, entry } = options
-  const trimmed = value.trim()
-  const parsed = Number(trimmed)
+  const parsed = parseIntegerSettingValue(value, { allowZero })
   const minimum = allowZero ? 0 : 1
-  if (/^\d+$/.test(trimmed) && Number.isSafeInteger(parsed) && parsed >= minimum) {
+  if (typeof parsed === "number") {
     return parsed
   }
   throw new ElizaError(
@@ -254,20 +254,20 @@ export effect function getCoTBudgetEffect(
   const specificKey =
     modelSize === "small" ? "ANTHROPIC_COT_BUDGET_SMALL" : "ANTHROPIC_COT_BUDGET_LARGE"
   const specificValue = getRawSetting(runtime, specificKey)
-  if (specificValue !== undefined) {
+  if (parseIntegerSettingValue(specificValue, { allowZero: true }) !== undefined) {
     return try parseIntegerSettingEffect({
       code: "ANTHROPIC_COT_BUDGET_INVALID",
       setting: specificKey,
-      value: specificValue,
+      value: specificValue ?? "",
       allowZero: true,
     })
   }
   const sharedValue = getRawSetting(runtime, "ANTHROPIC_COT_BUDGET")
-  if (sharedValue !== undefined) {
+  if (parseIntegerSettingValue(sharedValue, { allowZero: true }) !== undefined) {
     return try parseIntegerSettingEffect({
       code: "ANTHROPIC_COT_BUDGET_INVALID",
       setting: "ANTHROPIC_COT_BUDGET",
-      value: sharedValue,
+      value: sharedValue ?? "",
       allowZero: true,
     })
   }

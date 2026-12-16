@@ -1,5 +1,5 @@
 // spec/sqlite/index.md, "Story: Reopen my agent's SQLite database in the owning runtime"; spec/sqlite/index.md, "A file opens for its bound agent only under a current process lease"; spec/sqlite/index.md, "Only the next unapplied migration can change the SQLite schema version"; spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions"
-import type { IDatabaseAdapter, Plugin, UUID } from "@elizaos/core"
+import { parseIntegerSettingValue, type IDatabaseAdapter, type Plugin, type UUID } from "@elizaos/core"
 import {
   apply,
   canAcquireLease,
@@ -347,8 +347,8 @@ export const sqlitePlugin: Plugin = {
   adapter: async (agentId: UUID, settings: Record<string, string>): Promise<IDatabaseAdapter> => {
     const dbPath = settings.SQLITE_DATABASE_PATH ?? ""
     const processKey = settings.SQLITE_PROCESS_KEY ?? "eliza-sqlite-host"
-    const parsedGen = Number(settings.SQLITE_LEASE_GENERATION ?? "1")
-    const leaseGeneration = Number.isSafeInteger(parsedGen) && parsedGen > 0 ? parsedGen : 1
+    const parsedGen = parseIntegerSettingValue(settings.SQLITE_LEASE_GENERATION)
+    const leaseGeneration = typeof parsedGen === "number" ? parsedGen : 1
     return createSqliteAdapter({ path: dbPath, agentId, lease: { processKey, leaseGeneration } })
   },
 }

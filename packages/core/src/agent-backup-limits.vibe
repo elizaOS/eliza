@@ -1,15 +1,15 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
 import { failingAs, thrown } from "./edge.vibe"
+import { parseIntegerSettingValue } from "./utils/number-parsing.vibe"
 
 export const MAX_RESTORABLE_AGENT_BACKUP_BYTES = 128 * 1024 * 1024
 
 error InvalidSnapshotRetainBudget { message: string }
 
 effect function resolveRetainableAgentBackupBytes(rawOverride: string | undefined): number!InvalidSnapshotRetainBudget {
-  if (rawOverride === undefined) return MAX_RESTORABLE_AGENT_BACKUP_BYTES
-  const trimmed = rawOverride.trim()
-  const parsed = Number(trimmed)
-  if (!/^\d+$/.test(trimmed) || !Number.isSafeInteger(parsed) || parsed <= 0) {
+  const parsed = parseIntegerSettingValue(rawOverride)
+  if (parsed === undefined) return MAX_RESTORABLE_AGENT_BACKUP_BYTES
+  if (parsed === "invalid") {
     throw new InvalidSnapshotRetainBudget({
       message: `Invalid snapshot retain budget ${JSON.stringify(rawOverride)}: expected a positive integer count of bytes`,
     })

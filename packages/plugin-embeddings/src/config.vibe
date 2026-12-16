@@ -1,6 +1,7 @@
 // spec/embeddings/index.md, "An endpoint attempt uses the configured representation and count"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
 import {
   logger,
+  parseIntegerSettingValue,
   rawEnv,
   resolveSetting,
   VECTOR_DIMS,
@@ -16,7 +17,6 @@ export type EmbeddingApiKey = Redacted.Redacted<SecretEmbeddingApiKey>
 export const DEFAULT_EMBEDDING_MODEL = "text-embedding-3-small"
 export const DEFAULT_EMBEDDING_DIMENSIONS = VECTOR_DIMS.XXL
 const VALID_DIMENSIONS: readonly number[] = Object.values(VECTOR_DIMS)
-const DECIMAL_INTEGER_PATTERN = /^\d+$/
 
 export function getSetting(
   runtime: IAgentRuntime,
@@ -34,15 +34,11 @@ export effect function readPositiveIntegerSetting(
   defaultValue: number,
 ): number!EmbeddingProviderFailed {
   const value = getSetting(runtime, key)
-  const trimmed = value?.trim()
-  if (trimmed === undefined || trimmed === "") {
+  const parsed = parseIntegerSettingValue(value)
+  if (parsed === undefined) {
     return defaultValue
   }
-  if (!DECIMAL_INTEGER_PATTERN.test(trimmed)) {
-    throw providerFailure({ reason: `Setting '${key}' must be a valid integer, got: ${value}` })
-  }
-  const parsed = Number.parseInt(trimmed, 10)
-  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+  if (parsed === "invalid") {
     throw providerFailure({ reason: `Setting '${key}' must be a valid integer, got: ${value}` })
   }
   return parsed
@@ -133,7 +129,7 @@ export function getEmbeddingFallbackModel(runtime: IAgentRuntime): string {
 
 export function hasExplicitDimensions(runtime: IAgentRuntime): boolean {
   const value = getSetting(runtime, "EMBEDDING_DIMENSIONS")
-  return typeof value === "string" && value.trim().length > 0
+  return parseIntegerSettingValue(value) !== undefined
 }
 
 export effect function resolveEmbeddingDimension(runtime: IAgentRuntime): VectorDimension!EmbeddingProviderFailed {
