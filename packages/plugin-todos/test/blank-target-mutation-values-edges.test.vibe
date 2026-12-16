@@ -1,0 +1,67 @@
+// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
+import { assert, it } from "@effect/vitest"
+import { todoTargetValuesId, todoTargetValuesText, todoTargetValuesVisible } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(todoTargetValuesText("\u200b"), undefined)
+  assert.strictEqual(todoTargetValuesText("\u2800"), undefined)
+  assert.strictEqual(todoTargetValuesText("\uFFFC"), undefined)
+  assert.strictEqual(todoTargetValuesText("\u{16FE4}"), undefined)
+  assert.strictEqual(todoTargetValuesText("\u11A7"), undefined)
+  assert.strictEqual(todoTargetValuesText("\u11FF"), undefined)
+  assert.strictEqual(todoTargetValuesText("\u0301"), undefined)
+  assert.strictEqual(todoTargetValuesText("\uFFFF"), undefined)
+  assert.strictEqual(todoTargetValuesText("\uD800"), undefined)
+  assert.strictEqual(todoTargetValuesText("\uE000"), undefined)
+  assert.strictEqual(todoTargetValuesText("\u0378"), undefined)
+  assert.strictEqual(todoTargetValuesText("e\u0301"), "e\u0301")
+  assert.strictEqual(todoTargetValuesText("report\u200b"), "report")
+  assert.strictEqual(todoTargetValuesText("Ana \u0301"), "Ana")
+  assert.strictEqual(todoTargetValuesText("status"), "status")
+  assert.strictEqual(todoTargetValuesText("class"), "class")
+  assert.strictEqual(todoTargetValuesText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(todoTargetValuesText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoTargetValuesText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("return no to-do target mutation values with blank-rendering edges", () => {
+  assert.strictEqual(todoTargetValuesText("Ship it"), "Ship it")
+  assert.strictEqual(todoTargetValuesText("\u200b"), undefined)
+  assert.strictEqual(todoTargetValuesId("owner-1"), "owner-1")
+  const todos = todoTargetValuesVisible([
+    { todoId: 1, content: "\u200bShip it\u2800", todoStatus: "\u200bTodoCompleted" },
+    { todoId: 2, content: "\u2800", todoStatus: "TodoPending" },
+    { todoId: 3, content: "Later", todoStatus: "Todo\u200bPending" },
+  ] as never)
+  assert.deepStrictEqual(todos.map((todo) => [todo.content, todo.todoStatus]), [["Ship it", "TodoCompleted"]])
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(todoTargetValuesText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(todoTargetValuesText("hello \u{E0100}"), "hello")
+  assert.strictEqual(todoTargetValuesText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(todoTargetValuesText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(todoTargetValuesText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(todoTargetValuesText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(todoTargetValuesText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(todoTargetValuesText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoTargetValuesText("1\u20E3\u0301"), "1\u20E3")
+  assert.strictEqual(todoTargetValuesText("#\u20E3\u0301"), "#\u20E3")
+  assert.strictEqual(todoTargetValuesText("*\u20E3\u0301"), "*\u20E3")
+  assert.strictEqual(todoTargetValuesText("x1\u20E3\u0301"), "x1\u20E3")
+  assert.strictEqual(todoTargetValuesText("1\u20E3"), "1\u20E3")
+  assert.strictEqual(todoTargetValuesText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(todoTargetValuesText("\u2764\uFE0F\uFE0F"), "\u2764\uFE0F\uFE0F")
+  assert.strictEqual(todoTargetValuesText("x\u034F\u034F"), "x\u034F\u034F")
+  assert.strictEqual(todoTargetValuesText("1\uFE0F\u20E3\uFE0F"), "1\uFE0F\u20E3\uFE0F")
+  assert.strictEqual(todoTargetValuesText("x1\uFE0F\u20E3"), "x1\uFE0F\u20E3")
+  assert.strictEqual(todoTargetValuesText("hello 1\uFE0F\u20E3"), "hello 1\uFE0F\u20E3")
+  assert.strictEqual(todoTargetValuesText("Ship" + "\u200b\u0301".repeat(4000)), "Ship")
+  assert.strictEqual(todoTargetValuesText("\u180B"), undefined)
+  assert.strictEqual(todoTargetValuesText("\u034F"), undefined)
+  assert.strictEqual(todoTargetValuesText("Buy milk \u0301\uFE0F"), "Buy milk")
+  assert.strictEqual(todoTargetValuesText("\u2764 \u0301\uFE0F"), "\u2764")
+  assert.strictEqual(todoTargetValuesText("a\u200B\u0301\u034F"), "a")
+  assert.strictEqual(todoTargetValuesText("a\uFE0F\u0301\u034F"), "a\uFE0F")
+  assert.strictEqual(todoTargetValuesText("e\u0301\uFE0F"), "e\u0301\uFE0F")
+})
