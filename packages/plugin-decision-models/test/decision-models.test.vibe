@@ -295,6 +295,32 @@ describe("Cloudflare Workers AI Clef adapter", () => {
     assert.isTrue(calls[1]!.url.endsWith("/@cf/cloudflare/clef-omni"))
   })
 
+  it.live("reads a Clef model selector past its letter case", () => effect {
+    const { calls, fetchFn } = captureFetch((req) =>
+      makeJsonResponse({
+        model: String(req.bodyJson.model),
+        answers: { q1: { type: "noul", noul: 0.5 } },
+      }),
+    )
+    const adapter = createCloudflareClefAdapter({
+      accountId: "acct_123",
+      apiToken: "cf-tok",
+      model: "@CF/Cloudflare/CLEF-FLASH",
+      fetchFn,
+    })
+    assert.strictEqual(adapter.model, "@cf/cloudflare/clef-flash")
+    const result = try runAsync(() =>
+      adapter.decide({
+        state: { msg: "case" },
+        questions: { q1: { type: "noul", instructions: "Ok?" } },
+      }),
+    )
+    assert.strictEqual(result.model, "clef-flash")
+    assert.strictEqual(calls.length, 1)
+    assert.isTrue(calls[0]!.url.endsWith("/@cf/cloudflare/clef-flash"))
+    assert.strictEqual(calls[0]!.bodyJson.model, "clef-flash")
+  })
+
   it.live("fails cleanly on Cloudflare success:false envelopes, HTTP errors, and malformed JSON", () => effect {
     const cfErrAdapter = createCloudflareClefAdapter({
       accountId: "acct_123",
