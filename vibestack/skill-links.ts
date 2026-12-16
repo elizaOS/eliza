@@ -531,9 +531,13 @@ const marked = (file: string) => readText(file)?.includes(HOOK_MARKER) === true;
  * A marked hook script with Vibestack's lines, the marker and each one that runs the launcher, replaced by `ours`.
  * Every other line is the user's and stays; nothing when all that is left is a shebang.
  */
+export function hookLineWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+}
+
 function withOurLines(text: string, ours: string[]): string | undefined {
   const lines = text.split("\n").flatMap((line) => line.includes(LAUNCHER) ? [] : line.includes(HOOK_MARKER) ? ours : [line]);
-  return lines.every((line) => line.trim() === "" || line.startsWith("#!")) ? undefined : lines.join("\n");
+  return lines.every((line) => !hookLineWritten(line) || line.startsWith("#!")) ? undefined : lines.join("\n");
 }
 
 /** What the hook script at `file` should hold: Vibestack's lines made current, beside any lines the user added. */
