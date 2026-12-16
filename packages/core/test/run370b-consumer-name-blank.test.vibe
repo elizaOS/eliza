@@ -3,6 +3,11 @@ import { consumerNameWritten } from "../consumer-contracts.ts"
 
 it("No consumer contract name renders as nothing", () => {
   assert.isFalse(consumerNameWritten("\u200b"))
+  assert.isFalse(consumerNameWritten("\u2060"))
+  assert.isFalse(consumerNameWritten("\u00ad"))
+  assert.isFalse(consumerNameWritten("\u0600"))
+  assert.isFalse(consumerNameWritten("\u0007"))
+  assert.isFalse(consumerNameWritten("\u0301"))
   assert.isFalse(consumerNameWritten("  "))
   assert.isTrue(consumerNameWritten("core"))
 })
