@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { decodeScheduledFrame } from "../src/schedule/scheduled-messages-transport.vibe"
+
+it("A scheduled Messages frame reads past its spelling", () => {
+  const decoded = decodeScheduledFrame("\\ufeff" + JSON.stringify({ kind: " read\\u2066 ", texts: [{ kind: "sms", direction: "incoming\\u2069", date: "1700000000000", body: "hi" }], partial: "false" }))
+  assert.strictEqual(decoded._tag, "Some")
+  assert.deepStrictEqual(decoded._tag === "Some" ? decoded.value : undefined, { kind: "Read", texts: [{ kind: "SMS", direction: "INCOMING", date: 1700000000000, body: "hi" }], partial: false })
+  assert.strictEqual(decodeScheduledFrame(JSON.stringify({ kind: "Unavailable\\u206a" }))._tag, "Some")
+})
