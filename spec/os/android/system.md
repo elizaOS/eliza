@@ -160,10 +160,12 @@ pure def lawSetupOpensOnlyListedApps(target: SetupTarget, listing: PackageListin
 
 Switches, interruption filter, transport, validation, captive portal and battery: a
 missing, refused or unrecognized answer is unknown. Wi-Fi is on for 1 and 2, off for 0 and 3.
-The full report runs in the background. A request for the active Wi-Fi
-transport or the location switch reads only that field. Neither waits for
-the other, the battery, or a pending full report. A busy source supplies
-no answer to the next request.
+The full report runs in the background. The active Wi-Fi transport,
+Wi-Fi switch, Bluetooth, mobile data, location switch, interruption filter
+and battery can each be read separately. Each asks only its own source,
+independent of the other readings and any pending full report. A busy
+source supplies no answer to the next request. Role, volume, build and
+locale checks leave the bridge free for other calls, including app changes.
 
 ```quint
 type SwitchFact = FactOn | FactOff | FactUnknown

@@ -133,7 +133,8 @@ module android {
         level.current = Math.min(level.max, Math.max(0, volume))
         return { stream, current: phone.unreadable.includes(stream) ? -1 : level.current, max: level.max }
       },
-      getSystemFacts: async (options?: { field: string }) => options
+      getSystemFacts: async (options?: { field: string }) => options?.field === "battery"
+        ? { batteryPercent: 53, charging: false } : options
         ? { [options.field]: options.field === "wifiActive" }
         : { wifiEnabled: false, bluetoothEnabled: "yes", airplaneMode: false, batteryPercent: 140, interruptionFilter: "priority" },
       openAppInfo: async (target: { packageName: string; user?: string }) => {
@@ -260,6 +261,7 @@ it.live("Report device facts honestly (spec/os/android/system.md, \"Story: Repor
 
   const facts = try promise(() => system.getSystemFacts())
   const wifi = try promise(() => system.getSystemFacts({ field: "wifiActive" }))
+  const battery = try promise(() => system.getSystemFacts({ field: "battery" }))
   const locationSwitch = try promise(() => system.getSystemFacts({ field: "locationEnabled" }))
   const switches = try promise(() => system.switchStates())
   const unbuilt = try refusal(() => system.getLaunchInfo())
@@ -282,6 +284,7 @@ it.live("Report device facts honestly (spec/os/android/system.md, \"Story: Repor
       facts,
       wifi,
       locationSwitch,
+      battery,
       switches: [switches.wifiEnabled, switches.bluetoothEnabled, switches.airplaneMode, switches.locationEnabled],
       unbuilt,
       fresh: fresh.kind === "fix" ? [fresh.source, fresh.precise] : fresh.kind,
@@ -295,6 +298,7 @@ it.live("Report device facts honestly (spec/os/android/system.md, \"Story: Repor
       facts: { wifiEnabled: false, airplaneMode: false, interruptionFilter: "priority" },
       wifi: { wifiActive: true },
       locationSwitch: { locationEnabled: false },
+      battery: { batteryPercent: 53, charging: false },
       switches: ["off", "unknown", "off", "unknown"],
       unbuilt: "BridgeUnavailable",
       fresh: ["fresh", false],

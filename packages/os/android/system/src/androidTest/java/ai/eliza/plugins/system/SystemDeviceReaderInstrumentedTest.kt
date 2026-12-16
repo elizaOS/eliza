@@ -30,7 +30,7 @@ class SystemDeviceReaderInstrumentedTest {
 
     @Test
     fun readConnectivityAndLocationWhileThePowerReportWaits() {
-        val reading = CountDownLatch(1)
+        val reading = CountDownLatch(2)
         val release = CountDownLatch(1)
         val delayed = object : ContextWrapper(context) {
             override fun registerReceiver(receiver: BroadcastReceiver?, filter: IntentFilter): Intent? {
@@ -47,6 +47,7 @@ class SystemDeviceReaderInstrumentedTest {
             return reply
         }
         val report = request(null)
+        val battery = request("battery")
         try {
             assertTrue(reading.await(3, TimeUnit.SECONDS))
             for (field in listOf("wifiActive", "locationEnabled")) {
@@ -54,12 +55,24 @@ class SystemDeviceReaderInstrumentedTest {
                 assertEquals(setOf(field), facts.keys)
                 assertTrue(facts[field] is Boolean)
             }
+            for (field in listOf("wifiEnabled", "bluetoothEnabled", "mobileDataEnabled", "interruptionFilter")) {
+                val facts = requireNotNull(request(field).get(2, TimeUnit.SECONDS))
+                assertTrue(facts.keys.all { it == field })
+                if (field == "interruptionFilter" || field == "wifiEnabled") assertTrue(facts.containsKey(field))
+            }
+            assertEquals(null, request("invalid").get(1, TimeUnit.SECONDS))
+            assertEquals(null, request("battery").get(1, TimeUnit.SECONDS))
             assertEquals(null, request(null).get(1, TimeUnit.SECONDS))
+            assertTrue(!battery.isDone)
             assertTrue(!report.isDone)
         } finally {
             release.countDown()
         }
-        assertTrue(requireNotNull(report.get(3, TimeUnit.SECONDS))["batteryPercent"] is Int)
+        val complete = requireNotNull(report.get(3, TimeUnit.SECONDS))
+        assertTrue(complete["batteryPercent"] is Int)
+        val power = requireNotNull(battery.get(3, TimeUnit.SECONDS))
+        assertEquals(complete.filterKeys { it in setOf("batteryPercent", "charging", "plugged") }, power)
+        assertEquals(power, request("battery").get(2, TimeUnit.SECONDS))
     }
 
     @Test

@@ -207,7 +207,7 @@ export interface SystemPlugin {
   openWriteSettings(): Promise<void>;
   openDisplaySettings(): Promise<void>;
   openSoundSettings(): Promise<void>;
-  getSystemFacts(options?: { field: "wifiActive" | "locationEnabled" }): Promise<SystemFacts>;
+  getSystemFacts(options?: { field: "wifiActive" | "wifiEnabled" | "bluetoothEnabled" | "mobileDataEnabled" | "locationEnabled" | "interruptionFilter" | "battery" }): Promise<SystemFacts>;
   openSettingsPage(options: { page: SystemSettingsPage }): Promise<SystemSettingsPageResult>;
   openNotificationShade(): Promise<{ status: NotificationShadeOutcome }>;
   getBuildInfo(): Promise<SystemBuildInfo>;

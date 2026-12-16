@@ -21,6 +21,9 @@ import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
 import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 
 @CapacitorPlugin(
     name = "ElizaSystem",
@@ -35,11 +38,34 @@ open class SystemPlugin : Plugin() {
     // exercised by an instrumented androidTest without a Capacitor Bridge / WebView
     // (issue #9967). This plugin stays a thin Capacitor binding: read via the
     // reader, then marshal the result into the unchanged JS wire shape.
-    private val reader by lazy { SystemDeviceReader(context) }
+    private val reader by lazy { SystemDeviceReader(context.applicationContext) }
+    private val pending = Collections.newSetFromMap(ConcurrentHashMap<Answer<*>, Boolean>())
+    @Volatile private var destroyed = false
+
+    private class Answer<T>(send: (T?) -> Unit) : SystemFacts.Reply<T> {
+        private val deliver = AtomicReference<((T?) -> Unit)?>(send)
+
+        override fun complete(value: T?) {
+            deliver.getAndSet(null)?.invoke(value)
+        }
+    }
+
+    private fun <T : Any> reply(call: PluginCall, encode: (T) -> JSObject): Answer<T> {
+        lateinit var answer: Answer<T>
+        answer = Answer { result ->
+            pending.remove(answer)
+            if (destroyed) call.reject("System plugin was destroyed", "CANCELLED")
+            else if (result == null) call.reject("System information is unavailable", "UNAVAILABLE")
+            else call.resolve(encode(result))
+        }
+        pending.add(answer)
+        if (destroyed) answer.complete(null)
+        return answer
+    }
 
     @PluginMethod
     fun getStatus(call: PluginCall) {
-        call.resolve(statusToJs(reader.readStatus()))
+        roles.request(reader::readStatus, reply(call, ::statusToJs))
     }
 
     @PluginMethod
@@ -158,7 +184,7 @@ open class SystemPlugin : Plugin() {
 
     @PluginMethod
     fun getDeviceSettings(call: PluginCall) {
-        call.resolve(deviceSettingsToJs(reader.readDeviceSettings()))
+        device.request(reader::readDeviceSettings, reply(call, ::deviceSettingsToJs))
     }
 
     /**
@@ -180,14 +206,9 @@ open class SystemPlugin : Plugin() {
     /** System switch, transport and power facts; a key Android did not answer is absent (unknown). */
     @PluginMethod
     fun getSystemFacts(call: PluginCall) {
-        SystemFacts.request(context.applicationContext, call.data.opt("field")) { values ->
-            if (values == null) call.reject("System information is unavailable", "UNAVAILABLE")
-            else {
-                val facts = JSObject()
-                for ((key, value) in values) facts.put(key, value)
-                call.resolve(facts)
-            }
-        }
+        SystemFacts.request(context.applicationContext, call.data.opt("field"), reply(call) { values ->
+            JSObject().apply { for ((key, value) in values) put(key, value) }
+        })
     }
 
     /**
@@ -378,6 +399,8 @@ open class SystemPlugin : Plugin() {
     }
 
     override fun handleOnDestroy() {
+        destroyed = true
+        pending.forEach { it.complete(null) }
         launcherWatch?.close()
         launcherWatch = null
         super.handleOnDestroy()
@@ -552,16 +575,12 @@ open class SystemPlugin : Plugin() {
 
     @PluginMethod
     fun getBuildInfo(call: PluginCall) {
-        val result = JSObject()
-        try {
-            result.put("launcher", isLauncherBuild())
-            result.put("version", buildVersion())
-        } catch (error: Exception) {
-            // Reported, never read as "not the launcher" or an empty version.
-            call.reject("Build info could not be read", error)
-            return
-        }
-        call.resolve(result)
+        build.request({
+            JSObject().apply {
+                put("launcher", isLauncherBuild())
+                put("version", buildVersion())
+            }
+        }, reply(call) { it })
     }
 
     @PluginMethod
@@ -573,10 +592,12 @@ open class SystemPlugin : Plugin() {
 
     @PluginMethod
     fun getLocaleInfo(call: PluginCall) {
-        val result = JSObject()
-        result.put("locale", localeTag())
-        result.put("hour24", is24HourClock())
-        call.resolve(result)
+        locale.request({
+            JSObject().apply {
+                put("locale", localeTag())
+                put("hour24", is24HourClock())
+            }
+        }, reply(call) { it })
     }
 
     private fun iconDataUrl(packageName: String): String? =
@@ -628,5 +649,9 @@ open class SystemPlugin : Plugin() {
 
     private companion object {
         const val LAUNCHER_ICON_PX = 96
+        val roles = SystemFacts.Source(2)
+        val device = SystemFacts.Source(2)
+        val build = SystemFacts.Source(2)
+        val locale = SystemFacts.Source(2)
     }
 }

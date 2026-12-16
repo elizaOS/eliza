@@ -379,6 +379,7 @@ effect function instrument(name: string, namespace: string, tests: readonly stri
 it.effect.skipIf(!emulator || nativeTools.kind === "missing")('Read the location switch while a battery report waits (spec/os/android/system.md, "A fact is reported only as Android answered it, and unknown is never off")', effect () => {
   try instrument("system", "ai.eliza.plugins.system", [
     "SystemDeviceReaderInstrumentedTest#readConnectivityAndLocationWhileThePowerReportWaits",
+    "SystemFlashlightInstrumentedTest#readRolesAndSwitchesThroughCapacitorWhileAndroidVolumeIsPending",
   ])
 }, 1_200_000)
 
