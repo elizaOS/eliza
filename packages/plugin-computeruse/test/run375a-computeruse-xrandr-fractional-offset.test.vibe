@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseXrandrMonitors } from "../src/platform.vibe"
+
+describe("parseXrandrMonitors fractional offset", () => {
+  it.effect("reads an Xrandr display at the offset its fraction names", effect () => {
+    const displays = parseXrandrMonitors(" 0: +*DP-1 2560/597x1440/336+10.5+20.5 DP-1")
+    const real = parseXrandrMonitors(" 0: +*DP-1 2560/597x1440/336+10+20 DP-1")
+    try Effect.try(() => {
+      assert.strictEqual(displays.length, 1)
+      assert.strictEqual(displays[0]?.bounds.x, 10)
+      assert.strictEqual(displays[0]?.bounds.y, 20)
+      assert.strictEqual(real[0]?.bounds.x, 10)
+    })
+  })
+})
