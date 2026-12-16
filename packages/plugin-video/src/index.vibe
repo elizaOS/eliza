@@ -233,9 +233,20 @@ function directAudio(raw: unknown): URL | undefined {
   return undefined
 }
 
+const nullMetadataFields = new Set(["description", "channel", "duration", "thumbnail", "upload_date", "subtitles", "automatic_captions"])
+
+// yt-dlp reports an unavailable optional field as an explicit null, while
+// Schema.optionalKey only accepts the field being absent. Drop null optional
+// fields so one unavailable value cannot reject the whole metadata record;
+// a null required field (id, title) still fails the decode below.
+function withoutNullMetadataFields(raw: unknown): unknown {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return raw
+  return Object.fromEntries(Object.entries(raw).filter(([key, value]) => value !== null || !nullMetadataFields.has(key)))
+}
+
 effect function inspectVideoPage(url: URL) {
   const raw = try tryPromise({ try: (signal) => inspect(url, signal), catch: (cause) => new VideoFailure({ reason: "Video site metadata could not be read.", cause }) })
-  const info = try Schema.decodeUnknownEffect(videoMetadata)(raw)
+  const info = try Schema.decodeUnknownEffect(videoMetadata)(withoutNullMetadataFields(raw))
   const date = info.upload_date
   const uploaded = date !== undefined && /^\d{8}$/.test(date) && compactVideoDateValid(Number(date.slice(0, 4)), Number(date.slice(4, 6)), Number(date.slice(6)))
     ? `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6)}` : undefined
