@@ -134,17 +134,21 @@ export interface DisclosedArtifactUrl {
   redacted: boolean
 }
 
+export function artifactUrlWritten(value: string): boolean {
+  return value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, "").trim().length > 0
+}
+
 export function selectDisclosedArtifactUrl(
   disclosure: ArtifactDisclosure,
   urls: ArtifactVariantUrls,
 ): DisclosedArtifactUrl | null {
   if (disclosure === "none") return null
   if (disclosure === "redacted") {
-    return typeof urls.redactedUrl === "string" && urls.redactedUrl.length > 0
+    return typeof urls.redactedUrl === "string" && artifactUrlWritten(urls.redactedUrl)
       ? { disclosure, url: urls.redactedUrl, redacted: true }
       : null
   }
-  return typeof urls.fullUrl === "string" && urls.fullUrl.length > 0
+  return typeof urls.fullUrl === "string" && artifactUrlWritten(urls.fullUrl)
     ? { disclosure, url: urls.fullUrl, redacted: false }
     : null
 }
