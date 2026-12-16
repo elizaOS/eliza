@@ -1315,17 +1315,27 @@ export class XDmAdapter {
   }
 
   async sendDraft(runtime: IAgentRuntime, draftId: string): Promise<{ readonly externalId: string }> {
+    const parts = draftId.split(":")
+    let recipient = ""
+    let text = ""
+    let accountId: string | undefined
+    try {
+      if (parts[0] !== "twitter" || parts.length < 4 || parts.length > 5) {
+        throw new Error("malformed draftId")
+      }
+      recipient = decodeURIComponent(parts[1] ?? "")
+      text = decodeURIComponent(parts[3] ?? "")
+      accountId = parts[4] ? decodeURIComponent(parts[4]) : undefined
+    } catch {
+      throw new ElizaError(`Invalid XDmAdapter draftId: ${draftId}`, { code: "X_DM_DRAFT_INVALID" })
+    }
+    if (recipient.trim() === "" || text.trim() === "") {
+      throw new ElizaError(`Invalid XDmAdapter draftId: ${draftId}`, { code: "X_DM_DRAFT_INVALID" })
+    }
     const service = serviceOf(runtime, xServiceKey)
     if (!service) {
       throw new ElizaError("X runtime service is unavailable", { code: "X_SERVICE_UNAVAILABLE" })
     }
-    const parts = draftId.split(":")
-    if (parts[0] !== "twitter" || parts.length < 4) {
-      throw new ElizaError(`Invalid XDmAdapter draftId: ${draftId}`, { code: "X_DM_DRAFT_INVALID" })
-    }
-    const recipient = decodeURIComponent(parts[1] ?? "")
-    const text = decodeURIComponent(parts[3] ?? "")
-    const accountId = parts[4] ? decodeURIComponent(parts[4]) : undefined
     const sent = await service.sendDirectMessageForAccount(accountId, {
       ...(recipient.includes("-") ? { conversationId: recipient } : { participantId: recipient }),
       text,
