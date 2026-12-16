@@ -66,11 +66,11 @@ function isCredentialKey(key: string): boolean {
 
 export function writtenConversationLength(value: unknown): number {
   const text = String(value).trim()
-  return /^[1-9]\d*$/.test(text) && Number.isSafeInteger(Number(text)) ? Number(text) : 100
+  return /^[1-9]\d*$/.test(text) && Number(text) <= 10000 ? Number(text) : 100
 }
 
 function conversationLengthOf(options: AgentRuntimeOptions): number {
-  if (options.conversationLength !== undefined) return options.conversationLength
+  if (options.conversationLength !== undefined) return writtenConversationLength(options.conversationLength)
   return options.settings?.CONVERSATION_LENGTH ? writtenConversationLength(options.settings.CONVERSATION_LENGTH) : 100
 }
 

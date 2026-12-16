@@ -5,4 +5,7 @@ it("The conversation length reads as its spelling names it", () => {
   assert.strictEqual(writtenConversationLength("10abc"), 100)
   assert.strictEqual(writtenConversationLength("-5"), 100)
   assert.strictEqual(writtenConversationLength(" 25 "), 25)
+  assert.strictEqual(writtenConversationLength("999999999"), 100)
+  assert.strictEqual(writtenConversationLength(-5), 100)
+  assert.strictEqual(writtenConversationLength(2.5), 100)
 })
