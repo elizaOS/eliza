@@ -512,7 +512,15 @@ export class VideoService extends Service {
     this.#sessions.set(key, session)
 
     const execution = (async () => {
-      if (previous !== undefined) await previous.dispose()
+      if (previous !== undefined) {
+        try {
+          await previous.dispose()
+        } catch (error) {
+          if (this.#sessions.get(key) === session) this.#sessions.set(key, previous)
+          await session.dispose().catch(() => undefined)
+          throw error
+        }
+      }
       return session.runEffect(
         effect {
           const run = try Machine

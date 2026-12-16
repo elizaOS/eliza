@@ -245,15 +245,33 @@ describe('Transcribe a video and reuse only completed work (spec/video/index.md,
         assert.strictEqual(new TextDecoder().decode(dotDotDownloaded), "dot-dot-clip-bytes")
 
         const dispose = VideoRunSession.prototype.dispose
+        let failedSession: VideoRunSession | undefined
+        let failedSessionDisposeAttempts = 0
+        let rejectNextDispose = true
         VideoRunSession.prototype.dispose = async function (this: VideoRunSession) {
+          if (failedSession === undefined) failedSession = this
+          if (this === failedSession) failedSessionDisposeAttempts += 1
           await pause(50)
+          if (rejectNextDispose) {
+            rejectNextDispose = false
+            throw new Error("dispose failed once")
+          }
           return dispose.call(this)
         }
         let retries: Uint8Array[]
         try {
+          const rejectedRetries = await Promise.all(
+            Array.from({ length: 4 }, () =>
+              service.convertMedia(env.localClip, "wav").catch((err: unknown) => err),
+            ),
+          )
+          for (const rejected of rejectedRetries) {
+            assert.ok(rejected instanceof Error && rejected.message === "dispose failed once")
+          }
           retries = await Promise.all(
             Array.from({ length: 4 }, () => service.convertMedia(env.localClip, "wav")),
           )
+          assert.strictEqual(failedSessionDisposeAttempts, 2)
         } finally {
           VideoRunSession.prototype.dispose = dispose
         }
