@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseTweetV2ToV1 } from "../src/client.vibe"
+
+describe("parseTweetV2ToV1 zero-width author", () => {
+  it.effect("names a post author by the username and name their zero-width characters hide", effect () => {
+    const tweet = parseTweetV2ToV1(
+      { id: "1", text: "ferry", author_id: "2" } as never,
+      { users: [{ id: "2", username: "a\u200bda", name: "Ada Love\u200blace" }] } as never,
+    )
+    try Effect.try(() => {
+      assert.strictEqual(tweet.username, "ada")
+      assert.strictEqual(tweet.name, "Ada Lovelace")
+    })
+  })
+})
