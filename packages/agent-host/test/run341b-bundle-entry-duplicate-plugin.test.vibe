@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { bundleEntrySource } from "../src/bundle/entry.vibe"
+
+it("Each plugin package is bundled once", () => {
+  const source = bundleEntrySource({ plugins: ["a", "a"], productPlugin: "a", cli: "cli" })
+  assert.strictEqual(source.split('from "a"').length - 1, 1)
+  assert.strictEqual(source.split('packageName: "a"').length - 1, 1)
+})
