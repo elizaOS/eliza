@@ -149,7 +149,8 @@ export function outputPage(content: string, offset: number, total: number, foote
   if (offset + content.length === total && !truncateHead(content).truncated) return { text: content, nextOffset: total }
   const reserve = footer(total).length + 1
   const page = truncateHead(content, DEFAULT_OUTPUT_MAX_LINES - 1, DEFAULT_OUTPUT_MAX_BYTES - reserve)
-  const end = page.text.length - (page.text.length % quantum)
+  const boundedQuantum = Number.isSafeInteger(quantum) && quantum > 0 ? quantum : 1
+  const end = page.text.length - (page.text.length % boundedQuantum)
   const shown = end === 0 && content.startsWith("\n") ? "\n" : page.text.slice(0, end)
   const nextOffset = offset + shown.length
   return { text: `${shown}\n${footer(nextOffset)}`, nextOffset }
