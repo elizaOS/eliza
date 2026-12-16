@@ -52,6 +52,9 @@ effect function totalMeasure(values: readonly unknown[], mode: EstimationMode): 
 }
 
 export function estimateTokensFromChars(chars: number): number {
+  if (!Number.isFinite(chars) || chars <= 0) {
+    return 0
+  }
   return Math.ceil(chars / 3.5)
 }
 
@@ -71,24 +74,41 @@ interface ModelInput {
   estimationMode?: EstimationMode
 }
 
+function isRecordObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function normalizeEstimationMode(mode: EstimationMode | undefined): EstimationMode {
+  return mode === "utf8-upper-bound" ? "utf8-upper-bound" : "heuristic"
+}
+
 effect function estimateModelInputTokens(args: ModelInput): number!ElizaError {
-  const estimationMode = args.estimationMode ?? "heuristic"
+  const estimationMode = normalizeEstimationMode(args.estimationMode)
   const upperBound = estimationMode === "utf8-upper-bound"
-  if (Object.hasOwn(args, "completeRequest")) {
+  if (Object.hasOwn(args, "completeRequest") && args.completeRequest !== undefined) {
     const measured = try textMeasure(args.completeRequest, estimationMode)
     return upperBound ? measured : estimateTokensFromChars(measured)
   }
+  const messages = Array.isArray(args.messages) ? args.messages : undefined
+  const promptSegments = Array.isArray(args.promptSegments) ? args.promptSegments : undefined
+  const tools = Array.isArray(args.tools) ? args.tools : undefined
   const messageChars = upperBound
-    ? try textMeasure(args.messages, estimationMode)
-    : try totalMeasure(args.messages?.map((message) => message.content) ?? [], estimationMode)
-  const segmentChars = args.messages && args.messages.length > 0
+    ? try textMeasure(messages, estimationMode)
+    : try totalMeasure(
+      messages?.map((message) => (isRecordObject(message) ? message.content : message)) ?? [],
+      estimationMode,
+    )
+  const segmentChars = messages && messages.length > 0
     ? 0
     : upperBound
-    ? try textMeasure(args.promptSegments, estimationMode)
-    : try totalMeasure(args.promptSegments?.map((segment) => segment.content) ?? [], estimationMode)
+    ? try textMeasure(promptSegments, estimationMode)
+    : try totalMeasure(
+      promptSegments?.map((segment) => (isRecordObject(segment) ? segment.content : segment)) ?? [],
+      estimationMode,
+    )
   const toolChars = upperBound
-    ? try textMeasure(args.tools, estimationMode)
-    : try totalMeasure(args.tools ?? [], estimationMode)
+    ? try textMeasure(tools, estimationMode)
+    : try totalMeasure(tools ?? [], estimationMode)
   const additionalChars = try totalMeasure([
     args.system,
     args.prompt,
@@ -108,21 +128,26 @@ export effect function buildModelInputBudget(args: ModelInput & {
   reserveTokens?: number
   modelName?: string
 }): ModelInputBudget!ElizaError {
-  const explicitWindow = Number.isFinite(args.contextWindowTokens) && args.contextWindowTokens
+  const explicitWindow = typeof args.contextWindowTokens === "number"
+      && Number.isFinite(args.contextWindowTokens)
+      && args.contextWindowTokens > 0
     ? Math.max(1, Math.floor(args.contextWindowTokens))
     : undefined
 
   const contextWindowTokens = explicitWindow ?? DEFAULT_CONTEXT_WINDOW_TOKENS
-  const reserveTokens = Number.isFinite(args.reserveTokens) && args.reserveTokens !== undefined
-    ? Math.max(0, Math.floor(args.reserveTokens))
+  const rawReserveTokens = typeof args.reserveTokens === "number"
+      && Number.isFinite(args.reserveTokens)
+      && args.reserveTokens >= 0
+    ? Math.floor(args.reserveTokens)
     : DEFAULT_INPUT_RESERVE_TOKENS
+  const reserveTokens = Math.min(rawReserveTokens, contextWindowTokens)
 
   const dispatchThresholdTokens = Math.max(
     1,
     contextWindowTokens - reserveTokens,
   )
   const estimatedInputTokens = try estimateModelInputTokens(args)
-  const estimationMode = args.estimationMode ?? "heuristic"
+  const estimationMode = normalizeEstimationMode(args.estimationMode)
   return {
     estimatedInputTokens,
     contextWindowTokens,
@@ -136,14 +161,16 @@ export const buildModelInputBudgetOrThrow = thrown(buildModelInputBudget)
 export function withModelInputBudgetProviderOptions<
   T extends Record<string, unknown>,
 >(providerOptions: T, budget: ModelInputBudget): T {
-  const eliza = typeof providerOptions.eliza === "object" && providerOptions.eliza !== null
-    ? (providerOptions.eliza as Record<string, unknown>)
+  const baseOptions: Record<string, unknown> = isRecordObject(providerOptions)
+    ? providerOptions
     : {}
+  const rawEliza = Object.hasOwn(baseOptions, "eliza") ? baseOptions.eliza : undefined
+  const eliza = isRecordObject(rawEliza) ? rawEliza : {}
   return {
-    ...providerOptions,
+    ...baseOptions,
     eliza: {
       ...eliza,
       modelInputBudget: budget,
     },
-  } as T
+  } as unknown as T
 }
