@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { decodeMailPreview } from "../src/mailbox/preview.vibe"
+
+describe("decodeMailPreview exclamation and question entities", () => {
+  it.effect("reads an exclamation or question entity as the punctuation it shows", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(decodeMailPreview("Wait&excl; Really&quest;"), "Wait! Really?")
+      assert.strictEqual(decodeMailPreview("a&amp;b"), "a&b")
+    })
+  })
+})
