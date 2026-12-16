@@ -83,6 +83,25 @@ const screenTimeSignal: MobileSignalsHealthSnapshot = {
   observedAt: 5000,
 }
 
+const androidScreenTimeSignal: MobileSignalsHealthSnapshot = {
+  ...screenTimeSignal,
+  observedAt: 6000,
+  sleep: { available: false, isSleeping: false, asleepAt: null, awakeAt: null, durationMinutes: null, stage: null },
+  biometrics: { sampleAt: null, heartRateBpm: null, restingHeartRateBpm: null, heartRateVariabilityMs: null, respiratoryRate: null, bloodOxygenPercent: null },
+  screenTime: {
+    ...screenTimeSignal.screenTime,
+    reportAvailable: false,
+    coarseSummaryAvailable: false,
+    android: {
+      usageAccessGranted: true,
+      packageUsageStatsPermissionDeclared: true,
+      canOpenUsageAccessSettings: true,
+      foregroundEventsAvailable: true,
+      totalTimeForegroundMs: 3_600_000,
+    },
+  },
+}
+
 function makeFakeSignalsPort(supported = true) {
   let listener: ((signal: MobileSignalsSignal) => void) | undefined
   let stops = 0
@@ -199,6 +218,7 @@ it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-d
         classifyMobileSignal(deviceBattery),
         classifyMobileSignal(screenTimeSignal),
         classifyMobileSignal(healthBase),
+        classifyMobileSignal(androidScreenTimeSignal),
       ],
       unsupportedStart,
       seen,
@@ -212,7 +232,7 @@ it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-d
       stops: getStops(),
       listenerRemoved: getListenerRemoved(),
     }, {
-      kinds: ["DeviceWake", "DeviceLock", "DeviceBattery", "ScreenTimeSignal", "HealthSignal"],
+      kinds: ["DeviceWake", "DeviceLock", "DeviceBattery", "ScreenTimeSignal", "HealthSignal", "ScreenTimeSignal"],
       unsupportedStart: "unsupported",
       seen: ["DeviceWake", "DeviceLock", "DeviceBattery", "ScreenTimeSignal", "HealthSignal"],
       healthDeniedWhileLocked: "protected-denied",
