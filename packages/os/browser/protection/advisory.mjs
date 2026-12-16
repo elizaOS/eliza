@@ -129,6 +129,10 @@ const defaultCopy = {
  * `unscannedWhileLoading: false` draws no unscanned bar until the first list refresh has
  * finished (no protection record is saved yet): a first start whose lists are still
  * downloading shows nothing, and a refresh that ended without lists shows the bar. */
+export function advisoryLabelWritten(value) {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+}
+
 export function createProtectionAdvisory(
   api,
   {
@@ -146,7 +150,7 @@ export function createProtectionAdvisory(
     Object.keys(copy).some((key) => !(key in defaultCopy)) ||
     Object.values(labels).some(
       (value) =>
-        typeof value !== "string" || !value.trim() || value.length > 400,
+        typeof value !== "string" || !advisoryLabelWritten(value) || value.length > 400,
     ) ||
     !Array.isArray(referenceDomains) ||
     referenceDomains.some((value) => typeof value !== "string")

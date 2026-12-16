@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { advisoryLabelWritten } from "../browser/protection/advisory.mjs"
+
+it("No protection advisory label renders as nothing", () => {
+  assert.isFalse(advisoryLabelWritten("\u200b"))
+  assert.isTrue(advisoryLabelWritten("Check this site"))
+})
