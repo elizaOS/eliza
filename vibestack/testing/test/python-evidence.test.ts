@@ -37,6 +37,14 @@ describe("Python story evidence", () => {
     )).toEqual(["test_label", "test_next"]);
   });
 
+  it("keeps the tests around a plain string concatenated after a nested f-string", () => {
+    expect(active(
+      "def test_label():",
+      "    assert f\"{f'x''{'}\" == \"x{\"",
+      "def test_next(): assert work()",
+    )).toEqual(["test_label", "test_next"]);
+  });
+
   it("respects imported aliases and module or class marks even after an active definition", () => {
     expect(active(
       "import pytest as pt",
