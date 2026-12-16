@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { parseViewInteractionClientId } from "../src/views/view-interact-protocol.vibe"
+
+it("A view client id reads past its padding", () => {
+  assert.strictEqual(parseViewInteractionClientId(" client-1 "), "client-1")
+  assert.strictEqual(parseViewInteractionClientId("cli\u2066ent-1"), "client-1")
+  assert.strictEqual(parseViewInteractionClientId("cli\u2069ent-1"), "client-1")
+  assert.strictEqual(parseViewInteractionClientId("client-1\u206a"), "client-1")
+  assert.strictEqual(parseViewInteractionClientId("client\ufe0f-1"), "client-1")
+  assert.strictEqual(parseViewInteractionClientId("bad id!"), undefined)
+})
