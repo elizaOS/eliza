@@ -1,0 +1,48 @@
+// spec/relationships/index.md, "Story: Resolve people and manage the graph inside my agent"; spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person"; spec/relationships/index.md, "The two endpoints of a relationship must belong to the requested tenant"; spec/relationships/index.md, "Merging duplicates retargets the edges of that tenant and preserves other tenants"; spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges"; spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them"
+import { assert, it } from "@effect/vitest"
+import { graphStoreMutateId, graphStoreMutateText, graphStoreMutateEvent } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(graphStoreMutateText("\u200b"), undefined)
+  assert.strictEqual(graphStoreMutateText("\u2800"), undefined)
+  assert.strictEqual(graphStoreMutateText("\uFFFC"), undefined)
+  assert.strictEqual(graphStoreMutateText("\u{16FE4}"), undefined)
+  assert.strictEqual(graphStoreMutateText("\u11A7"), undefined)
+  assert.strictEqual(graphStoreMutateText("\u11FF"), undefined)
+  assert.strictEqual(graphStoreMutateText("\u0301"), undefined)
+  assert.strictEqual(graphStoreMutateText("\uFFFF"), undefined)
+  assert.strictEqual(graphStoreMutateText("\uD800"), undefined)
+  assert.strictEqual(graphStoreMutateText("\uE000"), undefined)
+  assert.strictEqual(graphStoreMutateText("\u0378"), undefined)
+  assert.strictEqual(graphStoreMutateText("e\u0301"), "e\u0301")
+  assert.strictEqual(graphStoreMutateText("report\u200b"), "report")
+  assert.strictEqual(graphStoreMutateText("Ana \u0301"), "Ana")
+  assert.strictEqual(graphStoreMutateText("status"), "status")
+  assert.strictEqual(graphStoreMutateText("class"), "class")
+  assert.strictEqual(graphStoreMutateText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(graphStoreMutateText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(graphStoreMutateText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("mutate no graph through the store with a blank-rendering event field", () => {
+  assert.strictEqual(graphStoreMutateText("knows"), "knows")
+  assert.strictEqual(graphStoreMutateText("​"), undefined)
+  assert.strictEqual(graphStoreMutateId("entity-1"), "entity-1")
+  assert.strictEqual(JSON.stringify(graphStoreMutateEvent({ type: "addEntity", space: "tenant-1", entityId: "entity-1", entityName: "​Ada​" })), JSON.stringify({ type: "addEntity", space: "tenant-1", entityId: "entity-1", entityName: "Ada" }))
+  assert.strictEqual(graphStoreMutateEvent({ type: "addEntity", space: "​", entityId: "entity-1", entityName: "Ada" }), undefined)
+  assert.strictEqual(graphStoreMutateEvent({ type: "mergeGraphEntities", tenant: "tenant-1", targetId: "entity-1", sourceIds: ["​entity-2​"] }), undefined)
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(graphStoreMutateText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(graphStoreMutateText("hello \u{E0100}"), "hello")
+  assert.strictEqual(graphStoreMutateText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(graphStoreMutateText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(graphStoreMutateText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(graphStoreMutateText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(graphStoreMutateText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(graphStoreMutateText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(graphStoreMutateText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(graphStoreMutateText("\u180B"), undefined)
+  assert.strictEqual(graphStoreMutateText("\u034F"), undefined)
+})
