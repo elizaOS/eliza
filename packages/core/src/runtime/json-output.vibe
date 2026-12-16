@@ -193,26 +193,18 @@ export function extractJsonObjectSpans(
   return spans
 }
 
-// JSON whitespace is only space, tab, carriage return, and line feed,
-// but models and terminals also emit form feeds, vertical tabs, next
-// line, and Unicode line and paragraph separators as spacing between
-// tokens, and JSON.parse rejects every one of them. Rewrite those
-// characters to a plain space outside strings. Inside a string they
-// are content: next line and the separators are legal raw in a JSON
-// string, and a raw form feed or vertical tab is already escaped by
-// repairJsonStringEscapes, so string content is copied untouched and
-// the composed attempt covers an object with both kinds of damage.
-// Input with no such character outside a string is returned as-is.
 function repairJsonControlWhitespace(raw: string): string {
-  let output = ""
+  if (!hasJsonControlWhitespace(raw)) {
+    return raw
+  }
+  let output: string | null = null
   let inString = false
   let escaped = false
-  let changed = false
 
   for (let index = 0; index < raw.length; index++) {
     const char = raw[index] ?? ""
     if (inString) {
-      output += char
+      if (output !== null) output += char
       if (escaped) {
         escaped = false
       } else if (char === "\\") {
@@ -224,18 +216,28 @@ function repairJsonControlWhitespace(raw: string): string {
     }
     if (char === "\"") {
       inString = true
-      output += char
+      if (output !== null) output += char
       continue
     }
     if (isJsonControlWhitespace(char)) {
+      if (output === null) output = raw.slice(0, index)
       output += " "
-      changed = true
       continue
     }
-    output += char
+    if (output !== null) output += char
   }
 
-  return changed ? output : raw
+  return output ?? raw
+}
+
+function hasJsonControlWhitespace(raw: string): boolean {
+  return (
+    raw.includes("\u000b")
+    || raw.includes("\u000c")
+    || raw.includes("\u0085")
+    || raw.includes("\u2028")
+    || raw.includes("\u2029")
+  )
 }
 
 function isJsonControlWhitespace(char: string): boolean {
