@@ -34,6 +34,7 @@ interface ManagedServerEntry {
   status: McpServerConnectionStatus
   tools: McpDiscoveredTool[]
   reconnectAttempts: number
+  connectionGeneration: number
   lastError?: string
 }
 
@@ -126,6 +127,7 @@ export class McpService extends Service {
         status: "disconnected",
         tools: [],
         reconnectAttempts: prior?.reconnectAttempts ?? 0,
+        connectionGeneration: 0,
       })
     }
   }
@@ -158,6 +160,8 @@ export class McpService extends Service {
       delete entry.lastError
       return this.getServers().find((item) => item.server.serverId === serverId)
     }
+    entry.connectionGeneration += 1
+    const generation = entry.connectionGeneration
     const activePolicy = this.policy()
     const outcome = await runPromise(effect {
       return (effect {
@@ -170,6 +174,9 @@ export class McpService extends Service {
         reason: failure instanceof McpRefused ? failure.reason : failure instanceof McpUnavailable ? `${failure.operation} failed` : "connection failed",
       })
     })
+    if (this.entries.get(serverId) !== entry || entry.connectionGeneration !== generation) {
+      return this.getServers().find((item) => item.server.serverId === serverId)
+    }
     if (outcome.ok) {
       entry.status = "connected"
       entry.tools = outcome.tools.map((tool) => ({
@@ -187,7 +194,12 @@ export class McpService extends Service {
   }
 
   async connectAll(): Promise<readonly McpServerSnapshot[]> {
-    for (const serverId of this.entries.keys()) {
+    const captured = new Map(
+      [...this.entries].map(([serverId, entry]) => [serverId, { entry, generation: entry.connectionGeneration }] as const),
+    )
+    for (const [serverId, snapshot] of captured) {
+      const entry = this.entries.get(serverId)
+      if (entry !== snapshot.entry || entry.connectionGeneration !== snapshot.generation) continue
       await this.connect(serverId)
     }
     return this.getServers()
@@ -205,6 +217,7 @@ export class McpService extends Service {
   disconnect(serverId: string): void {
     const entry = this.entries.get(serverId)
     if (entry === undefined) return
+    entry.connectionGeneration += 1
     entry.status = "disconnected"
     entry.tools = []
     delete entry.lastError
