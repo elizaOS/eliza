@@ -406,8 +406,12 @@ function normalizeRelPath(raw: string, label: string): RelPath {
   return raw as RelPath
 }
 
+export function rootWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+}
+
 function parseOptions(options: WorkspaceBarrelsOptions): { readonly root: string; readonly ratchet: NormalizedRatchet } {
-  if (!options || typeof options.root !== "string" || !options.root.trim()) {
+  if (!options || typeof options.root !== "string" || !rootWritten(options.root)) {
     throw new Error("withWorkspaceBarrels: options.root must be a non-empty workspace root path.")
   }
   const root = canonicalPath(options.root)
