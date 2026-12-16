@@ -9,19 +9,27 @@ export interface Sms {
   readonly text: string
 }
 
+export function smsAdapterKind(kind: string): string {
+  return kind.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase().replace(/_/g, "-")
+}
+
+function smsText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
 export effect function deliverSms(sms: Sms): void!Refused!DeliveryContext {
   const deployment = try Deployment
   const adapter = deployment.settings.sms
-  switch (adapter.kind) {
+  switch (smsAdapterKind(adapter.kind)) {
     case "none":
       throw refused("ProviderUnavailable")
     case "loopback":
-      return try keepLoopback(sms.to, sms.text)
+      return try keepLoopback(smsText(sms.to), sms.text)
     case "https": {
-      const account = deployment.secret(adapter.accountEnv) catch effect () => { throw refused("ProviderUnavailable") }
-      const token = deployment.secret(adapter.tokenEnv) catch effect () => { throw refused("ProviderUnavailable") }
-      const form = new URLSearchParams({ To: sms.to, From: adapter.from, Body: sms.text })
-      return try posted(HttpClientRequest.post(adapter.url).pipe(
+      const account = deployment.secret(smsAdapterKind((adapter as { accountEnv: string }).accountEnv).toUpperCase().replace(/-/g, "_")) catch effect () => { throw refused("ProviderUnavailable") }
+      const token = deployment.secret(smsAdapterKind((adapter as { tokenEnv: string }).tokenEnv).toUpperCase().replace(/-/g, "_")) catch effect () => { throw refused("ProviderUnavailable") }
+      const form = new URLSearchParams({ To: smsText(sms.to), From: smsText((adapter as { from: string }).from), Body: sms.text })
+      return try posted(HttpClientRequest.post(smsText((adapter as { url: string }).url)).pipe(
         HttpClientRequest.basicAuth(account, token),
         HttpClientRequest.bodyText(form.toString(), "application/x-www-form-urlencoded")
       ))
