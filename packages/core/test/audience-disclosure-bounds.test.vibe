@@ -295,3 +295,44 @@ it.effect("audienceAdmissionGateFailure and disclosureSubjectRecord fail closed 
     undefined,
   )
 })
+
+it.effect("blank-rendering private-use, unassigned, surrogate, and default-ignorable entity ids fail closed (spec/core/authorization.md, \"Story: Read only the authorized records\")", effect () => {
+  const blankIds = [
+    "\uE000",
+    "\u{F0000}",
+    "\u0378",
+    "\u{E0000}",
+    "\uD800",
+    "\u{E0020}",
+    "\uFE0F",
+    "\u{1D159}",
+    "\u2800\u3164\uFFA0",
+  ] as readonly UUID[]
+
+  for (const blankId of blankIds) {
+    assert.deepStrictEqual(
+      disclosureSubjectRecord({
+        scope: "room",
+        scopedEntityId: blankId,
+      }),
+      { scope: "owner-private" },
+    )
+    assert.deepStrictEqual(
+      disclosureSubjectRecord({
+        scope: "room",
+        grants: [{ entityId: blankId, mode: "full" }],
+      }),
+      { scope: "owner-private" },
+    )
+    assert.strictEqual(
+      typeof audienceAdmissionGateFailure(
+        { scope: "room" },
+        makeAudience({
+          canonicalOwnerEntityId: null,
+          participantEntityIds: [AGENT_ID, blankId],
+        }),
+      ),
+      "string",
+    )
+  }
+})

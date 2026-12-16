@@ -30,7 +30,8 @@ const LEVEL_RANK: Readonly<Record<DisclosureLevel, number>> = Object.freeze({
 
 const EMPTY_UUIDS: readonly UUID[] = Object.freeze([])
 
-const INVISIBLE_CHAR_RE = /[\p{Cf}\p{Cc}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180e\u2800\u3164\uffa0]/gu
+const INVISIBLE_CHAR_RE =
+  /[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800\u3164\uffa0\u{1d159}]/gu
 const LEADING_COMBINING_MARK_RE = /^\p{M}/u
 
 function isRecord(value: unknown): value is Record<string, unknown> {
