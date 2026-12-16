@@ -71,10 +71,11 @@ module node {
         const key = held
         held = undefined
         if (key === undefined) return { kind: "KeyMissing" }
-        const text = Redacted.value(key)
+        const text = Redacted.value(key).replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8\u0000-\u001f\u007f-\u009f]/gu, "").replace(/\s+/g, "")
         Redacted.wipeUnsafe(key)
         const bytes = Buffer.from(text, "base64")
-        const canonical = bytes.toString("base64") === text || bytes.toString("base64url") === text
+        const unpadded = text.replace(/=+$/, "")
+        const canonical = bytes.toString("base64").replace(/=+$/, "") === unpadded || bytes.toString("base64url") === unpadded
         if (!canonical || bytes.length !== 32) {
           bytes.fill(0)
           return { kind: "KeyWrongLength" }
