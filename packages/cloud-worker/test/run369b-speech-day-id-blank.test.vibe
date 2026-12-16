@@ -3,6 +3,11 @@ import { speechDayWritten } from "../src/services/speech-session.vibe"
 
 it("No speech day id renders as nothing", () => {
   assert.isFalse(speechDayWritten("\u200b"))
+  assert.isFalse(speechDayWritten("\u2060"))
+  assert.isFalse(speechDayWritten("\u00ad"))
+  assert.isFalse(speechDayWritten("\u0600"))
+  assert.isFalse(speechDayWritten("\u0007"))
+  assert.isFalse(speechDayWritten("\u0301"))
   assert.isFalse(speechDayWritten("  "))
   assert.isTrue(speechDayWritten("day-1"))
 })
