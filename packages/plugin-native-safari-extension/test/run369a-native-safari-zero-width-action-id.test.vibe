@@ -1,0 +1,27 @@
+import { assert, describe, it } from "@effect/vitest"
+import { approveManagedSafariAction, dismissManagedSafariAction, executeManagedSafariAction, proposeManagedSafariAction, resetManagedSafariSlot, safariExtensionMachine } from "../src/index.vibe"
+
+describe("safari zero-width action id", () => {
+  it.effect("approves, executes and dismisses the Safari action its zero-width characters hide", effect () => {
+    const port = {
+      getStatus: async () => ({
+        ok: true, engine: "test", passiveCaptureEnabled: true, overlayPillEnabled: false,
+        allowedDomains: ["example.com"], blockedDomains: [], activeTabUrl: null, activeTabTitle: null, capturedCount: 0,
+      }),
+      enqueueAction: async () => ({ ok: true, id: "act-1" }),
+    }
+    provide safariExtensionMachine() {
+      try proposeManagedSafariAction({ kind: "click", targetDomain: "example.com", reason: "Open the ferry page", id: "act-1" }, port as never)
+      const approved = try approveManagedSafariAction("act\u200b-1")
+      const executed = try executeManagedSafariAction("act\u200b-1")
+      try resetManagedSafariSlot()
+      try proposeManagedSafariAction({ kind: "scroll", targetDomain: "example.com", reason: "Read the timetable", id: "act-2" }, port as never)
+      const dismissed = try dismissManagedSafariAction("act\u200b-2")
+      try Effect.try(() => {
+        assert.strictEqual(approved.phase, "ActionApproved")
+        assert.strictEqual(executed.executedCount, 1)
+        assert.strictEqual(dismissed.phase, "ActionDismissed")
+      })
+    }
+  })
+})
