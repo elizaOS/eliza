@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { blankTranscript } from "../src/bridges/phone.vibe"
+
+it("A voicemail transcript that renders as nothing reads as blank", () => {
+  assert.isTrue(blankTranscript("\u200b"))
+  assert.isFalse(blankTranscript(null))
+  assert.isFalse(blankTranscript("Call me back"))
+})

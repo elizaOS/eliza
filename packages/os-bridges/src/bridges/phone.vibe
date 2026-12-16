@@ -336,10 +336,14 @@ function sourcesOf(state: VoicemailCarrierState): SourceConfiguration[] {
   }
 }
 
+export function blankTranscript(value: string | null): boolean {
+  return value !== null && value.replace(/[\u200b-\u200d\ufeff]/g, "").trim() === ""
+}
+
 effect function parseVoicemails(raw: unknown) {
   const list = try parsed("listVoicemail", Listing, raw)
   const ordered = list.voicemails.every((row, index) => index === 0 || (list.voicemails[index - 1]?.date ?? 0) >= row.date)
-  const blank = list.voicemails.some((row) => row.carrierTranscript !== null && row.carrierTranscript.trim() === "")
+  const blank = list.voicemails.some((row) => blankTranscript(row.carrierTranscript))
   if (!ordered || blank || (list.state === "unsupported" && list.voicemails.length > 0)) try malformed("listVoicemail", "The voicemail rows are out of order or unreadable")
   return { state: list.state, voicemails: list.voicemails.map((row): VoicemailEntry => ({ ...row, id: row.id as VoicemailId })) }
 }
