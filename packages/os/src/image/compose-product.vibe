@@ -144,8 +144,12 @@ module node {
     return Buffer.concat([...locals, directory, end])
   }
 
+  export function archiveNameWritten(value: string): boolean {
+    return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+  }
+
   function safeName(name: string): boolean {
-    return name !== "" && !name.startsWith("/") && !name.includes("\\") && !name.split("/").some((part) => part === "" || part === "." || part === "..")
+    return name !== "" && !name.startsWith("/") && !name.includes("\\") && !name.split("/").some((part) => !archiveNameWritten(part) || part === "." || part === "..")
   }
 
   /** @throws {never} */
@@ -196,6 +200,7 @@ module node {
   }
 }
 import { animationParts, enrolledCertificate, inspectBootArchive, parseJson, removeEmptyDirectory, sha256Hex, storedZip, textOf, urlParts, utf8, type ArchiveFile } from node
+export { archiveNameWritten } from node
 
 type RawRecord = Readonly<Record<string, unknown>>
 
