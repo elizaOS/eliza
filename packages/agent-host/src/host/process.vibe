@@ -176,6 +176,10 @@ module node {
     for (const result of started) if (result.status === "rejected") throw result.reason
   }
 
+  export function rootsWritten(value: string | undefined): boolean {
+    return value !== undefined && value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+  }
+
   async function pluginSettings({ launch, stateDirectory }: StartAgentInput, agentId: string) {
     const settings = { ...launch.environment }
     const { load, product } = launch.policy.plugins
@@ -188,7 +192,7 @@ module node {
     await privateDirectory(directory)
     settings.ORCHESTRATOR_TASK_STORE_PATH = resolve(directory, "tasks.json")
     settings.ACP_AUDIT_LOG_PATH = resolve(directory, "audit.jsonl")
-    if (!settings.ELIZA_ALLOWED_WORKDIR_ROOTS?.trim() && !settings.CODING_TOOLS_WORKSPACE_ROOTS?.trim()) {
+    if (!rootsWritten(settings.ELIZA_ALLOWED_WORKDIR_ROOTS) && !rootsWritten(settings.CODING_TOOLS_WORKSPACE_ROOTS)) {
       const workspace = resolve(directory, "workspaces")
       if (workspace.includes(delimiter) || workspace.includes(",")) throw new Error("Ambiguous workspace root")
       await privateDirectory(workspace)
@@ -461,7 +465,7 @@ import type { BootFailure } from "../../gen/agent__host__launch.ts"
 import { exitedCode } from "../../gen/agent__host__process.ts"
 import { Machine, machine } from "../../gen/agent__host__process.effect.vibe"
 import { boot, type Lifecycle, type RunningAgent, type StartAgentInput } from node
-export { type AgentStatus, type RunningAgent, type StartAgentInput, type SwapReport } from node
+export { rootsWritten, type AgentStatus, type RunningAgent, type StartAgentInput, type SwapReport } from node
 export type { AgentProcess as ProcessPhase } from "../../gen/agent__host__process.ts"
 
 export error AgentBootFailed { phase: BootFailure }
