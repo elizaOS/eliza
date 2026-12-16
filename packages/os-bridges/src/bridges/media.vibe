@@ -2,6 +2,7 @@
 import { rowVerified, rowsComplete, type RowOutcome as RowReply } from "../../gen/os__android__media__rows.effect.vibe"
 import { MalformedReply, nativeCall, settled } from "./bridge.vibe"
 import type {
+  AlbumChange,
   BatchReport,
   DeviceLibraryClient,
   DeviceLibraryPlugin,
@@ -135,6 +136,14 @@ effect function receipt(plugin: string, method: string, operationId: string, cal
   return answered
 }
 
+effect function albumWritten(plugin: string, change: AlbumChange, call: () => Promise<unknown>) {
+  const written = try reply(plugin, "changeAlbum", AlbumWritten, call)
+  if (change.operation !== "create") try sameRows(plugin, "changeAlbum", [change.id], [written.id])
+  if (written.status !== (change.operation === "delete" ? "deleted" : "saved"))
+    throw new MalformedReply({ plugin, method: "changeAlbum", issue: "The reply does not report the album change that was asked for" })
+  return written
+}
+
 effect function deleted(plugin: string, call: () => Promise<unknown>) {
   const answered = try reply(plugin, "deletePreparedTrash", Receipt, call)
   const settledRows: TrashReceipt = { ...answered, status: answered.skippedIds.length + answered.failedIds.length === 0 ? "deleted" : "partial" }
@@ -188,7 +197,7 @@ export function photosClient(plugin: PhotosPlugin = photosPlugin(), name = "Eliz
     cancelDeleteTrash: (confirmation) => settled(done(name, "cancelDeleteTrash", () => plugin.cancelDeleteTrash({ confirmation }))),
     deletePreparedTrash: (confirmation) => settled(deleted(name, () => plugin.deletePreparedTrash({ confirmation }))),
     albums: async () => (await settled(reply(name, "albums", AlbumList, () => plugin.albums()))).items,
-    changeAlbum: (change) => settled(reply(name, "changeAlbum", AlbumWritten, () => plugin.changeAlbum(change))),
+    changeAlbum: (change) => settled(albumWritten(name, change, () => plugin.changeAlbum(change))),
   }
 }
 
