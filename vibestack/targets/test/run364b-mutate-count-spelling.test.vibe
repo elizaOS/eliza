@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { mutateCountOf } from "../../mutate.ts"
+
+it("Mutate counts read only as the numbers they write", () => {
+  assert.strictEqual(mutateCountOf("0x10"), undefined)
+  assert.strictEqual(mutateCountOf("1e1"), undefined)
+  assert.strictEqual(mutateCountOf("250"), 250)
+})

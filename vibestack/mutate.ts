@@ -458,6 +458,10 @@ export async function mutateSpec(specPath: string, opts: MutateOptions = {}): Pr
   }
 }
 
+export function mutateCountOf(raw: string): number | undefined {
+  return /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : undefined;
+}
+
 export async function runMutateCommand(args: string[], cwd = process.cwd()): Promise<number> {
   const json = args.includes("--json");
   const noInvariants = args.includes("--no-invariants");
@@ -468,12 +472,12 @@ export async function runMutateCommand(args: string[], cwd = process.cwd()): Pro
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === "--json" || arg === "--no-invariants") continue;
-    if (arg === "--samples" && i + 1 < args.length) { samples = Number(args[++i]); continue; }
-    if (arg.startsWith("--samples=")) { samples = Number(arg.slice("--samples=".length)); continue; }
-    if (arg === "--steps" && i + 1 < args.length) { steps = Number(args[++i]); continue; }
-    if (arg.startsWith("--steps=")) { steps = Number(arg.slice("--steps=".length)); continue; }
-    if (arg === "--concurrency" && i + 1 < args.length) { concurrency = Number(args[++i]); continue; }
-    if (arg.startsWith("--concurrency=")) { concurrency = Number(arg.slice("--concurrency=".length)); continue; }
+    if (arg === "--samples" && i + 1 < args.length) { samples = mutateCountOf(args[++i]); continue; }
+    if (arg.startsWith("--samples=")) { samples = mutateCountOf(arg.slice("--samples=".length)); continue; }
+    if (arg === "--steps" && i + 1 < args.length) { steps = mutateCountOf(args[++i]); continue; }
+    if (arg.startsWith("--steps=")) { steps = mutateCountOf(arg.slice("--steps=".length)); continue; }
+    if (arg === "--concurrency" && i + 1 < args.length) { concurrency = mutateCountOf(args[++i]); continue; }
+    if (arg.startsWith("--concurrency=")) { concurrency = mutateCountOf(arg.slice("--concurrency=".length)); continue; }
     if (arg.startsWith("-")) throw new Error(`unknown option for mutate: ${arg}`);
     positional.push(arg);
   }
