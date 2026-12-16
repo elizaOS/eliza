@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { chunkWritten } from "../src/utils/recursive-character-text-splitter.vibe"
+
+it("No text chunk renders as nothing", () => {
+  assert.isFalse(chunkWritten("\u200b"))
+  assert.isFalse(chunkWritten("  "))
+  assert.isTrue(chunkWritten("first chunk"))
+})
