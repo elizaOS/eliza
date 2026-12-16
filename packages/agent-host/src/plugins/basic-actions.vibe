@@ -170,9 +170,13 @@ export effect function calculate(expression: string): Calculation!ExpressionRefu
 
 const calculateName = calculateInstance.instance.name
 
+export function expressionWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 async function evaluate(given: string): Promise<Handled<readonly []> | Refused> {
   const expression = given.trim()
-  if (expression === "") {
+  if (!expressionWritten(expression)) {
     return { refused: `${calculateName} needs an expression, such as "3847 * 292".`, data: { expression, refusal: "MissingExpression" } }
   }
   const calculated = await runPromise(Effect.result(calculate(expression)))
