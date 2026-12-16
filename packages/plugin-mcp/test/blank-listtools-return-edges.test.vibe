@@ -1,0 +1,62 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "An invocation can be sent once only after its original schema accepts the arguments"
+import { assert, it } from "@effect/vitest"
+import { mcpListToolsReturnId, mcpListToolsReturnText, mcpListToolsReturnTools } from "../src/client.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpListToolsReturnText("\u200b"), undefined)
+  assert.strictEqual(mcpListToolsReturnText("\u2800"), undefined)
+  assert.strictEqual(mcpListToolsReturnText("\uFFFC"), undefined)
+  assert.strictEqual(mcpListToolsReturnText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpListToolsReturnText("\u11A7"), undefined)
+  assert.strictEqual(mcpListToolsReturnText("\u11FF"), undefined)
+  assert.strictEqual(mcpListToolsReturnText("\u0301"), undefined)
+  assert.strictEqual(mcpListToolsReturnText("\uFFFF"), undefined)
+  assert.strictEqual(mcpListToolsReturnText("\uD800"), undefined)
+  assert.strictEqual(mcpListToolsReturnText("\uE000"), undefined)
+  assert.strictEqual(mcpListToolsReturnText("\u0378"), undefined)
+  assert.strictEqual(mcpListToolsReturnText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpListToolsReturnText("report\u200b"), "report")
+  assert.strictEqual(mcpListToolsReturnText("Ana \u0301"), "Ana")
+  assert.strictEqual(mcpListToolsReturnText("status"), "status")
+  assert.strictEqual(mcpListToolsReturnText("class"), "class")
+  assert.strictEqual(mcpListToolsReturnText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(mcpListToolsReturnText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpListToolsReturnText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("return no MCP listTools tools with blank-rendering edges", () => {
+  assert.strictEqual(mcpListToolsReturnText("search"), "search")
+  assert.strictEqual(mcpListToolsReturnText("\u200b"), undefined)
+  assert.strictEqual(mcpListToolsReturnId("search"), "search")
+  const tools = mcpListToolsReturnTools([
+    { name: "\u200bsearch\u2800", description: "\u200bSearch docs\u200b", inputSchema: { type: "object" } },
+    { name: "\u2800", description: "Hidden", inputSchema: { type: "object" } },
+    { name: "fetch", description: "\u200b", inputSchema: { type: "object" } },
+  ] as never)
+  assert.deepStrictEqual(tools.map((tool) => [tool.name, tool.description]), [["search", "Search docs"], ["fetch", undefined]])
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(mcpListToolsReturnText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(mcpListToolsReturnText("hello \u{E0100}"), "hello")
+  assert.strictEqual(mcpListToolsReturnText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(mcpListToolsReturnText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(mcpListToolsReturnText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(mcpListToolsReturnText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(mcpListToolsReturnText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(mcpListToolsReturnText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpListToolsReturnText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(mcpListToolsReturnText("\u2764\uFE0F\uFE0F"), "\u2764\uFE0F\uFE0F")
+  assert.strictEqual(mcpListToolsReturnText("x\u034F\u034F"), "x\u034F\u034F")
+  assert.strictEqual(mcpListToolsReturnText("1\uFE0F\u20E3\uFE0F"), "1\uFE0F\u20E3\uFE0F")
+  assert.strictEqual(mcpListToolsReturnText("x1\uFE0F\u20E3"), "x1\uFE0F\u20E3")
+  assert.strictEqual(mcpListToolsReturnText("hello 1\uFE0F\u20E3"), "hello 1\uFE0F\u20E3")
+  assert.strictEqual(mcpListToolsReturnText("Ship" + "\u200b\u0301".repeat(4000)), "Ship")
+  assert.strictEqual(mcpListToolsReturnText("\u180B"), undefined)
+  assert.strictEqual(mcpListToolsReturnText("\u034F"), undefined)
+  assert.strictEqual(mcpListToolsReturnText("Buy milk \u0301\uFE0F"), "Buy milk")
+  assert.strictEqual(mcpListToolsReturnText("\u2764 \u0301\uFE0F"), "\u2764")
+  assert.strictEqual(mcpListToolsReturnText("a\u200B\u0301\u034F"), "a")
+  assert.strictEqual(mcpListToolsReturnText("a\uFE0F\u0301\u034F"), "a\uFE0F")
+  assert.strictEqual(mcpListToolsReturnText("e\u0301\uFE0F"), "e\u0301\uFE0F")
+})
