@@ -3,6 +3,9 @@ import { grantTextWritten } from "../src/native-clients/grants.vibe"
 
 it("No device grant client renders as nothing", () => {
   assert.isFalse(grantTextWritten("\u200b"))
+  assert.isFalse(grantTextWritten("\u2060"))
+  assert.isFalse(grantTextWritten("\u00ad"))
+  assert.isFalse(grantTextWritten("\u0600"))
   assert.isFalse(grantTextWritten("  "))
   assert.isTrue(grantTextWritten("client-1"))
 })
