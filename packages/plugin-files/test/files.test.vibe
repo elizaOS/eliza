@@ -13,6 +13,8 @@ import { registerDeviceProposalFamily } from "@elizaos/agent-host"
 import { filesProposalFamily } from "../src/device-proposals.vibe"
 
 module node {
+  import { execFileSync } from "node:child_process"
+  import { platform } from "node:os"
   import { Effect } from "effect"
   import { AgentRuntime, stringToUuid } from "@elizaos/core"
   import { deviceOwner, negotiatedOwnerTurn, type DeviceTurn, type Grounding } from "@elizaos/agent-host"
@@ -54,12 +56,18 @@ module node {
     return filesProposalFamily.guidance(chatTurn(runtime, capabilities, onFiles))
   }
 
+  export function makeFifo(target: string): boolean {
+    if (platform() === "win32") return false
+    execFileSync("mkfifo", [target])
+    return true
+  }
+
   export function chatRuntime(): AgentRuntime {
     return new AgentRuntime({ character: { name: "Eliza", bio: [] } })
   }
 }
 
-import { chatRuntime, guidanceFor, offeredForms, onFiles, onHome, proposeFiles, type Screen } from node
+import { chatRuntime, guidanceFor, makeFifo, offeredForms, onFiles, onHome, proposeFiles, type Screen } from node
 
 const check = (assertion: () => void) => Effect.try(assertion)
 const both = [FILES_CAPABILITY, FILES_SHOWN_TARGET_CAPABILITY]
@@ -532,6 +540,9 @@ it.effect(`Keep the agent's working files inside its workspace (spec/files/works
         Effect.flip(files.write("escape/planted.txt", "x")),
         Effect.flip(files.write("", "x")),
       ]
+      const fifoRefusals = makeFifo(path.join(state, "workspace", "pipe"))
+        ? try.all [Effect.flip(files.write("pipe", "x")), Effect.flip(files.read("pipe"))]
+        : []
       const read = try files.read("./notes//today.md")
       const binary = try files.read("notes/img.png", "base64")
       const listed = try files.list("")
@@ -539,6 +550,7 @@ it.effect(`Keep the agent's working files inside its workspace (spec/files/works
         assert.equal(read, "# Today")
         assert.equal(binary, "iVBORw0KGgoAAAANSUhEUg==")
         assert.deepEqual(refusals.map((refusal) => refusal.reason), ["invalid_path", "invalid_path", "invalid_path", "invalid_path", "invalid_path", "invalid_path", "outside_workspace", "outside_workspace", "invalid_path"])
+        assert.isTrue(fifoRefusals.every((refusal) => refusal.reason === "failed"))
         assert.deepEqual([...listed].sort((a, b) => a.name.localeCompare(b.name)), [{ name: "escape", type: "directory" }, { name: "notes", type: "directory" }])
       })
       assert.equal(try fs.exists(path.join(outside, "planted.txt")), false)
