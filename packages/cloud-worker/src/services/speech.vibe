@@ -40,8 +40,12 @@ function profileOf(settings: SpeechSettings): SpeechProfile {
   }
 }
 
+export function speechPickWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 function pickOf(id: string | undefined): SpeechPick {
-  return id === undefined ? { tag: "ProfileDefault" } : { tag: "Named", id }
+  return id === undefined || !speechPickWritten(id) ? { tag: "ProfileDefault" } : { tag: "Named", id }
 }
 
 function ttsRequestOf(body: SynthesisBody): TtsRequest {
