@@ -2190,6 +2190,10 @@ function collectRustWorkspaceCrates(ownerDir: string): { ownCrates: Set<string>;
   return { ownCrates, manifests: [...new Set(manifests)] };
 }
 
+export function cargoSectionName(section: string): string {
+  return section.replace(/[\u200b-\u200d\ufeff]/g, "").trim();
+}
+
 function checkCargoTomlLints(ownerDir: string, manifests: readonly string[], issues: PolyglotLintIssue[]): void {
   const forbiddenClippy = new Set(["unwrap_used", "expect_used", "panic", "todo", "unimplemented", "dbg_macro", "all"]);
   for (const rel of manifests) {
@@ -2202,7 +2206,7 @@ function checkCargoTomlLints(ownerDir: string, manifests: readonly string[], iss
       const clean = lines[idx]!.replace(/#.*$/, "").trim();
       if (!clean) continue;
       const hdr = /^\[([^\]]+)\]$/.exec(clean);
-      if (hdr) { section = hdr[1]!.trim(); continue; }
+      if (hdr) { section = cargoSectionName(hdr[1]!); continue; }
       const isRustLints = section === "lints.rust" || section === "workspace.lints.rust";
       const isClippyLints = section === "lints.clippy" || section === "workspace.lints.clippy";
       if (!isRustLints && !isClippyLints) continue;
