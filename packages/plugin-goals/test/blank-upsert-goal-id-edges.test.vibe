@@ -50,3 +50,14 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(goalUpsertKnownText("\u180B"), undefined)
   assert.strictEqual(goalUpsertKnownText("\u034F"), undefined)
 })
+
+it("keycap after text survives and alternating blank-mark tails strip", () => {
+  assert.strictEqual(goalUpsertKnownText("x1\uFE0F\u20E3"), "x1\uFE0F\u20E3")
+  assert.strictEqual(goalUpsertKnownText("Ship" + "\u200b\u0301".repeat(4000)), "Ship")
+})
+
+it("an interior-plus-edge candidate replaces the stored duplicate", () => {
+  const interior = goalUpsertKnownRow({ ownerId: "owner-1", goalId: "\u200bgoal\u200b-3", title: "Ship", goalStatus: "GoalActive", goalReview: "ReviewIdle" } as never)
+  const stored = [{ goalId: "goal\u200b-3" }, { goalId: "goal-2" }] as never
+  assert.deepStrictEqual(goalUpsertKnownExisting(stored, interior).map((goal) => goal.goalId), ["goal-2"])
+})
