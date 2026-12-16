@@ -803,8 +803,9 @@ module node {
     }
 
     async getMemoriesByWorldId(params: { worldIds?: Core.UUID[]; limit?: number; tableName?: string }): Promise<Core.Memory[]> {
-      const extraClauses = params.worldIds?.length ? ["agent_id = ?", `world_id IN (${qMarks(params.worldIds.length)})`] : ["agent_id = ?"]
-      const extraArgs: SQLInputValue[] = params.worldIds?.length ? [this.agentId, ...params.worldIds] : [this.agentId]
+      const worldIds = params.worldIds?.map((id) => id.replace(/[\u200b\ufeff\u2060]/gu, ""))
+      const extraClauses = worldIds?.length ? ["agent_id = ?", `world_id IN (${qMarks(worldIds.length)})`] : ["agent_id = ?"]
+      const extraArgs: SQLInputValue[] = worldIds?.length ? [this.agentId, ...worldIds] : [this.agentId]
       const { where, args } = buildFilterSql(extraClauses, extraArgs, [["table_name = ?", params.tableName]])
       const found = this.openDb().prepare(`SELECT data FROM eliza_memories ${where} ORDER BY created_at DESC, id DESC`).all(...args).map((r) => decodeJson<Core.Memory>(r.data))
       return slicePage(found, 0, params.limit)
