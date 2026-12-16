@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { decodeMailPreview } from "../src/mailbox/preview.vibe"
+
+describe("decodeMailPreview percent, number and dollar entities", () => {
+  it.effect("reads a percent, number or dollar entity as the symbol it shows", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(decodeMailPreview("100&percnt; &num;1 &dollar;5"), "100% #1 $5")
+      assert.strictEqual(decodeMailPreview("a&amp;b"), "a&b")
+    })
+  })
+})
