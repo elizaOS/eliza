@@ -1,0 +1,39 @@
+import { assert, describe, it } from "@effect/vitest"
+import { workerArtifactClosure } from "../src/index.vibe"
+
+module node {
+  import { chmod, mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+
+  export async function scratchDir(): Promise<{ readonly path: string; remove(): Promise<void> }> {
+    const path = await mkdtemp(join(await realpath(tmpdir()), "workflow-worker-pkg-"))
+    await chmod(path, 0o700)
+    return { path, remove: () => rm(path, { recursive: true, force: true }) }
+  }
+
+  export async function writeFiles(root: string, files: Readonly<Record<string, string>>): Promise<void> {
+    for (const [rel, text] of Object.entries(files)) {
+      await mkdir(join(root, rel, ".."), { recursive: true })
+      await writeFile(join(root, rel), text)
+    }
+  }
+}
+import { scratchDir, writeFiles } from node
+
+describe("workerArtifactClosure prototype-named dependency", () => {
+  it.live("stages a closure dependency named like a prototype member", effect () => {
+    const dir = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))
+    try promise(() => writeFiles(dir.path, {
+      "package.json": JSON.stringify({ name: "fake-worker", type: "module" }),
+      "dist/src/worker/main.js": 'import "toString"\n',
+      "node_modules/toString/package.json": JSON.stringify({ name: "toString", version: "1.0.0", main: "index.js" }),
+      "node_modules/toString/index.js": "export const t = 1\n",
+    }))
+    const closure = try workerArtifactClosure(dir.path)
+    try Effect.try(() => {
+      assert.strictEqual(closure.dependencies["toString"], "1.0.0")
+      assert.include(closure.entries.map((entry) => entry.path), "node_modules/toString/package.json")
+    })
+  })
+})
