@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { agentPlace, placeOf } from "../src/service.vibe"
+
+describe("place categories zero-width characters", () => {
+  it.effect("lists a place under the categories their zero-width characters hide", effect () => {
+    const ref = { provider: "google", providerPlaceId: "place-1", name: "Ferry Building", coordinates: { latitude: 1, longitude: 2 }, categories: ["caf\u200be\u2066", "cafe", "\u2069\u206a\ufe0f", "landmark"] }
+    try Effect.try(() => {
+      assert.deepStrictEqual(placeOf(ref as never, 10).categories, ["cafe", "landmark"])
+      assert.deepStrictEqual(agentPlace({ providerId: "google", id: "place-1", name: "Ferry Building", coordinate: { latitude: 1, longitude: 2 }, attribution: "Google", fetchedAt: 10, categories: ["caf\u200be", "cafe"] } as never).categories, ["cafe"])
+    })
+  })
+})
