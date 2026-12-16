@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { writtenField } from "../src/device-actions/operation-schemas/device.schema.vibe"
+
+it("No field is filled only with what renders as nothing", () => {
+  assert.isFalse(writtenField("\u200b"))
+  assert.isTrue(writtenField("Groceries"))
+})
