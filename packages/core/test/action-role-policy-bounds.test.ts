@@ -100,6 +100,120 @@ describe("action-role-policy fail-closed bounds", () => {
     ])
   })
 
+  it("computes a fail-closed floor for noneOf-only gates and unparseable declared roles", () => {
+    setPolicy(
+      JSON.stringify({
+        "noneof-guest-loosened": "GUEST",
+        "noneof-guest-preserved": "MEMBER",
+        "noneof-member-loosened": "MEMBER",
+        "noneof-owner-loosened": "ADMIN",
+        "allof-denied-conflict": "ADMIN",
+        "invalid-min": "ADMIN",
+        "invalid-roles-only": "ADMIN",
+        "invalid-roles-mixed": "ADMIN",
+        "invalid-anyof": "ADMIN",
+        "invalid-allof": "ADMIN",
+        "invalid-noneof": "ADMIN",
+        "non-array-roles": "ADMIN",
+        "non-object-gate": "ADMIN",
+      }),
+    )
+
+    const warnings = runWarnings([
+      { name: "noneof-guest-loosened", roleGate: { noneOf: ["GUEST"] } },
+      { name: "noneof-guest-preserved", roleGate: { noneOf: ["GUEST"] } },
+      { name: "noneof-member-loosened", roleGate: { noneOf: ["GUEST", "MEMBER"] } },
+      { name: "noneof-owner-loosened", roleGate: { noneOf: ["OWNER"] } },
+      { name: "allof-denied-conflict", roleGate: { allOf: ["MEMBER"], noneOf: ["MEMBER"] } },
+      { name: "invalid-min", roleGate: { minRole: "SUPERADMIN" as unknown as "OWNER" } },
+      { name: "invalid-roles-only", roleGate: { roles: ["SUPERADMIN" as unknown as "OWNER"] } },
+      {
+        name: "invalid-roles-mixed",
+        roleGate: { roles: ["GUEST", "SUPERADMIN" as unknown as "OWNER"] },
+      },
+      { name: "invalid-anyof", roleGate: { anyOf: ["BOGUS" as unknown as "OWNER"] } },
+      { name: "invalid-allof", roleGate: { allOf: ["MEMBER", "BOGUS" as unknown as "OWNER"] } },
+      { name: "invalid-noneof", roleGate: { noneOf: ["BOGUS" as unknown as "OWNER"] } },
+      { name: "non-array-roles", roleGate: { roles: "ADMIN" as unknown as ["ADMIN"] } },
+      { name: "non-object-gate", roleGate: "OWNER" as unknown as { minRole: "OWNER" } },
+    ])
+
+    expect(warnings).toEqual([
+      {
+        type: "loosens",
+        actionName: "noneof-guest-loosened",
+        policyRole: "GUEST",
+        declaredRole: "MEMBER",
+      },
+      {
+        type: "loosens",
+        actionName: "noneof-member-loosened",
+        policyRole: "MEMBER",
+        declaredRole: "ADMIN",
+      },
+      {
+        type: "loosens",
+        actionName: "noneof-owner-loosened",
+        policyRole: "ADMIN",
+        declaredRole: "OWNER",
+      },
+      {
+        type: "loosens",
+        actionName: "allof-denied-conflict",
+        policyRole: "ADMIN",
+        declaredRole: "OWNER",
+      },
+      {
+        type: "loosens",
+        actionName: "invalid-min",
+        policyRole: "ADMIN",
+        declaredRole: "OWNER",
+      },
+      {
+        type: "loosens",
+        actionName: "invalid-roles-only",
+        policyRole: "ADMIN",
+        declaredRole: "OWNER",
+      },
+      {
+        type: "loosens",
+        actionName: "invalid-roles-mixed",
+        policyRole: "ADMIN",
+        declaredRole: "OWNER",
+      },
+      {
+        type: "loosens",
+        actionName: "invalid-anyof",
+        policyRole: "ADMIN",
+        declaredRole: "OWNER",
+      },
+      {
+        type: "loosens",
+        actionName: "invalid-allof",
+        policyRole: "ADMIN",
+        declaredRole: "OWNER",
+      },
+      {
+        type: "loosens",
+        actionName: "invalid-noneof",
+        policyRole: "ADMIN",
+        declaredRole: "OWNER",
+      },
+      {
+        type: "loosens",
+        actionName: "non-array-roles",
+        policyRole: "ADMIN",
+        declaredRole: "OWNER",
+      },
+      {
+        type: "loosens",
+        actionName: "non-object-gate",
+        policyRole: "ADMIN",
+        declaredRole: "OWNER",
+      },
+    ])
+  })
+
   it("keeps the strictest declared role when duplicate action names are registered", () => {
     setPolicy(JSON.stringify({ "delete-all": "MEMBER" }))
 

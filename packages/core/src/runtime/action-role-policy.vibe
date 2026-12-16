@@ -8,13 +8,17 @@ import { normalizeGateRole, roleRank } from "./context-gates.vibe"
 
 let cachedActionRolePolicy: { raw: string | undefined; policy: ReadonlyMap<string, RoleGateRole> } | undefined
 
-const ACTION_ROLE_POLICY_ROLES = new Set<RoleGateRole>([
+const ORDERED_ACTION_ROLE_POLICY_ROLES: readonly RoleGateRole[] = [
   "NONE",
   "GUEST",
   "MEMBER",
   "ADMIN",
   "OWNER",
-])
+]
+
+const ACTION_ROLE_POLICY_ROLES = new Set<RoleGateRole>(ORDERED_ACTION_ROLE_POLICY_ROLES)
+
+const MAX_DECLARED_ROLE: RoleGateRole = "OWNER"
 
 const CONTROL_CHAR_PATTERN = /[\r\n\u0000-\u001f\u007f-\u009f]/g
 
@@ -228,43 +232,81 @@ function higherRole(
   return roleRank(b) > roleRank(a) ? b : a
 }
 
-function parseRoleList(values: unknown): RoleGateRole[] {
+function parseDeclaredRoleList(values: unknown): { roles: RoleGateRole[]; hasInvalid: boolean } {
+  if (values === undefined) {
+    return { roles: [], hasInvalid: false }
+  }
   if (!Array.isArray(values)) {
-    return []
+    return { roles: [], hasInvalid: true }
   }
   const roles: RoleGateRole[] = []
+  let hasInvalid = false
   for (const value of values) {
     const parsed = parseActionRolePolicyRole(value)
     if (parsed) {
       roles.push(parsed)
+    } else {
+      hasInvalid = true
     }
   }
-  return roles
+  return { roles, hasInvalid }
+}
+
+function roleStrictlyAbove(role: RoleGateRole): RoleGateRole {
+  const rank = roleRank(role)
+  for (const candidate of ORDERED_ACTION_ROLE_POLICY_ROLES) {
+    if (roleRank(candidate) > rank) {
+      return candidate
+    }
+  }
+  return MAX_DECLARED_ROLE
 }
 
 function declaredGateMinimumRole(gate: PolicyRoleGate | undefined): RoleGateRole | undefined {
-  if (!gate || typeof gate !== "object") {
+  if (gate === undefined || gate === null) {
     return undefined
   }
-  let minimum = parseActionRolePolicyRole(gate.minRole)
-  for (const required of parseRoleList(gate.allOf)) {
+  if (typeof gate !== "object" || Array.isArray(gate)) {
+    return MAX_DECLARED_ROLE
+  }
+  let minimum: RoleGateRole | undefined
+  if (gate.minRole !== undefined) {
+    const parsedMin = parseActionRolePolicyRole(gate.minRole)
+    if (!parsedMin) {
+      return MAX_DECLARED_ROLE
+    }
+    minimum = parsedMin
+  }
+  const allOf = parseDeclaredRoleList(gate.allOf)
+  const rolesList = parseDeclaredRoleList(gate.roles)
+  const anyOfList = parseDeclaredRoleList(gate.anyOf)
+  const noneOf = parseDeclaredRoleList(gate.noneOf)
+  if (allOf.hasInvalid || rolesList.hasInvalid || anyOfList.hasInvalid || noneOf.hasInvalid) {
+    return MAX_DECLARED_ROLE
+  }
+  const denied = new Set(noneOf.roles)
+  for (const deniedRole of denied) {
+    minimum = higherRole(minimum, roleStrictlyAbove(deniedRole))
+  }
+  for (const required of allOf.roles) {
+    if (denied.has(required)) {
+      return MAX_DECLARED_ROLE
+    }
     minimum = higherRole(minimum, required)
   }
-  const combinedAnyOf = [...parseRoleList(gate.roles), ...parseRoleList(gate.anyOf)]
+  const combinedAnyOf = [...rolesList.roles, ...anyOfList.roles]
   if (combinedAnyOf.length > 0) {
-    const denied = new Set(parseRoleList(gate.noneOf))
     const allowed = combinedAnyOf.filter((role) => !denied.has(role))
     if (allowed.length === 0) {
-      minimum = higherRole(minimum, "OWNER")
-    } else {
-      let anyOfFloor = allowed[0]
-      for (let i = 1; i < allowed.length; i++) {
-        if (roleRank(allowed[i]) < roleRank(anyOfFloor)) {
-          anyOfFloor = allowed[i]
-        }
-      }
-      minimum = higherRole(minimum, anyOfFloor)
+      return MAX_DECLARED_ROLE
     }
+    let anyOfFloor = allowed[0]
+    for (let i = 1; i < allowed.length; i++) {
+      if (roleRank(allowed[i]) < roleRank(anyOfFloor)) {
+        anyOfFloor = allowed[i]
+      }
+    }
+    minimum = higherRole(minimum, anyOfFloor)
   }
   return minimum
 }
