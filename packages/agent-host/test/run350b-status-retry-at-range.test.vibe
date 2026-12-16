@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { lastFailure } from "../src/host/status.vibe"
+
+it("Status reports no retry time that is not a time", () => {
+  const bad = lastFailure({ tag: "CloudFailure", failure: { tag: "LimitReached", retryAt: -1 }, at: 10 } as never)
+  assert.strictEqual("retryAt" in (bad.lastCloudFailure ?? {}), false)
+  const good = lastFailure({ tag: "CloudFailure", failure: { tag: "LimitReached", retryAt: 20 }, at: 10 } as never)
+  assert.strictEqual(good.lastCloudFailure?.retryAt, 20)
+})
