@@ -1583,7 +1583,7 @@ module node {
     async getTasksByName(name: string): Promise<Task[]> {
       const res = await this.requireOpen().query<ScopedDataRow<Task>>(
         "SELECT tenant_id, agent_id, data FROM eliza_tasks WHERE tenant_id = $1 AND agent_id = $2 AND name = $3 ORDER BY created_at, id",
-        [this.actor.tenantId, this.actor.agentId, name],
+        [this.actor.tenantId, this.actor.agentId, name.replace(/[\u200b\ufeff\u2060]/gu, "").trim()],
       )
       return this.filterVisible(res.rows)
     }
