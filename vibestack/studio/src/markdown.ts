@@ -8,7 +8,8 @@ export interface Item { quint: boolean; text: string }
 
 /** The key a story has in the review ledger, `## <title>`, and a rule's, `<story> / <heading>`. */
 export const storyKey = (title: string) => `## ${title.trim()}`;
-export const ruleKey = (story: string, title: string) => `${story.trim()} / ${title.trim()}`;
+const keyPart = (title: string) => title.trim().replaceAll("\\", "\\\\").replaceAll("/", "\\/");
+export const ruleKey = (story: string, title: string) => `${keyPart(story)} / ${keyPart(title)}`;
 /** Which story or rule of which spec a node is, as the manifest and the page's origins name it. */
 export const nodeId = (file: string, key: string) => `${file}\0${key}`;
 /** The mark of each kind of change in the manifest (./doc.ts), in the prompt and on the page. */
