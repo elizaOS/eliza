@@ -2,9 +2,15 @@ import { assert, it } from "@effect/vitest"
 import { parseRemoteProject, requirementsFor } from "../../remote/project.ts"
 
 it("A remote project reads past its spelling", () => {
-  const project = parseRemoteProject({ " MemoryGB\\u2066 ": "8", CPUS: "4", Env: [" FOO\\u2069 = bar "], Node: "v26.13.1", Commands: { " verify\\u206a ": { MemoryGb: "16", Watch: "true" } }, Include: ["./src\\\\**\\ufe0f"] }, "remote", "strict")
+  const project = parseRemoteProject({ " MemoryGB\\u2066 ": "8", CPUS: "4", Env: [" FOO\\u2069 = bar ", " WIN = C:\\\\tools\\\\bin "], Node: "v26.13.1", Commands: { " verify\\u206a ": { MemoryGb: "16", Watch: "true" } }, Include: ["./src\\\\**\\ufe0f"], Setup: ["sed 's/\\\\foo/bar/' file"], Provision: ["echo C:\\\\tools"], Start: ["run \\\\d+"] }, "remote", "strict")
   assert.strictEqual(project.memoryGb, 8)
-  assert.deepStrictEqual(project.env, ["FOO=bar"])
+  assert.strictEqual(project.cpus, 4)
+  assert.strictEqual(project.commands?.verify.watch, true)
+  assert.deepStrictEqual(project.include, ["./src/**"])
+  assert.deepStrictEqual(project.setup, ["sed 's/\\\\foo/bar/' file"])
+  assert.deepStrictEqual(project.provision, ["echo C:\\\\tools"])
+  assert.deepStrictEqual(project.start, ["run \\\\d+"])
+  assert.deepStrictEqual(project.env, ["FOO=bar", "WIN=C:\\\\tools\\\\bin"])
   assert.strictEqual(project.node, "26.13.1")
   assert.strictEqual(requirementsFor([project], " verify ").memoryBytes, 16 * 1024 ** 3)
 })

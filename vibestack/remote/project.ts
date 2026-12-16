@@ -107,9 +107,9 @@ export const LIMITS = { memoryGb: 4096, cpus: 512, timeoutMinutes: 7 * 24 * 60, 
 const isLimit = (key: string): key is keyof typeof LIMITS => Object.hasOwn(LIMITS, key);
 /** A variable's name, or `NAME=value`. */
 const ENV_ENTRY = /^([A-Za-z_][A-Za-z0-9_]*)(?:=(.*))?$/s;
-const projectText = (value: string): string => value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim();
+const projectText = (value: string): string => value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim();
 const projectKey = (key: string): string => [...KEYS, "watch", "local"].find((known) => known.toLowerCase() === projectText(key).toLowerCase()) ?? projectText(key);
-const envEntryText = (entry: string): string => { const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:=([\s\S]*))?$/.exec(projectText(entry)); return match ? match[1] + (match[2] === undefined ? "" : "=" + match[2].trim()) : projectText(entry); };
+const envEntryText = (entry: string): string => { const eq = entry.indexOf("="); const name = projectText(eq === -1 ? entry : entry.slice(0, eq)); return eq === -1 ? name : name + "=" + entry.slice(eq + 1).trim(); };
 
 function positive(value: unknown, field: string, source: string, max: number): number {
   const number = typeof value === "string" ? Number(projectText(value)) : value;
@@ -117,11 +117,11 @@ function positive(value: unknown, field: string, source: string, max: number): n
   return number;
 }
 
-function strings(value: unknown, field: string, source: string, check?: (item: string) => boolean): string[] {
+function strings(value: unknown, field: string, source: string, check?: (item: string) => boolean, glob = false): string[] {
   if (!Array.isArray(value) || !value.every((item) => typeof item === "string" && item.length > 0 && (!check || check(item)))) {
     throw new Error(`${source}.${field} must be a list of ${check ? "valid " : ""}non-empty strings`);
   }
-  return (value as string[]).map((item) => projectText(item).replace(/\\/g, "/"));
+  return (value as string[]).map((item) => glob ? projectText(item).replace(/\\/g, "/" : item);
 }
 
 const relativeGlob = (item: string) => { const spelled = projectText(item).replace(/\\/g, "/").replace(/^\.\//, ""); return !spelled.startsWith("/") && !spelled.split("/").includes(".."); };
@@ -142,7 +142,7 @@ export function parseRemoteProject(raw: unknown, source: string, mode: "strict" 
     switch (key) {
       case "memoryGb": case "cpus": case "timeoutMinutes": case "stallMinutes": out[key] = positive(value, key, source, LIMITS[key]); break;
       case "detachHours": out.detachHours = positive(value, key, source, 7 * 24); break;
-      case "include": case "outputs": case "lazyOutputs": case "setupInputs": case "provisionInputs": out[key] = strings(value, key, source, relativeGlob); break;
+      case "include": case "outputs": case "lazyOutputs": case "setupInputs": case "provisionInputs": out[key] = strings(value, key, source, relativeGlob, true); break;
       case "env": out.env = strings(value, key, source, (entry) => ENV_ENTRY.test(envEntryText(entry))).map(envEntryText); break;
       case "setup": case "provision": case "start": out[key] = strings(value, key, source); break;
       case "node":
