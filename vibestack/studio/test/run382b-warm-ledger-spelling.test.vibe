@@ -10,4 +10,11 @@ it("A spec ledger reads past its spelling", () => {
   assert.strictEqual(ledger.published[0]?.format, "keyed")
   assert.deepStrictEqual(ledger.fresh, ["slug/entry"])
   assert.deepStrictEqual(ledger.reads, { slug: "plain" })
+  const empty = parseLedger({})
+  const base = { box: "box-1", imported: {}, published: [{ sha256: sha, bytes: "12", entries: "2", at: "2026-01-01", format: "keyed" }], fresh: [], reads: {} }
+  assert.deepStrictEqual(parseLedger({ ...base, published: [{ ...base.published[0], bytes: "lots" }] }), empty)
+  assert.deepStrictEqual(parseLedger({ ...base, published: [{ ...base.published[0], entries: null }] }), empty)
+  assert.deepStrictEqual(parseLedger({ ...base, published: [{ ...base.published[0], at: "  " }] }), empty)
+  assert.deepStrictEqual(parseLedger({ ...base, box: "  " }), empty)
+  assert.deepStrictEqual(parseLedger({ ...base, imported: { [sha]: "2026-01-01", [sha.toLowerCase()]: "2026-01-02" } }), empty)
 })
