@@ -95,10 +95,13 @@ export function evaluateCloudTextReadiness(
   largeModelId: string,
 ): TextReadiness {
   const aliases = expandCatalogAliases(listedIds)
+  const listed = new Set(aliases)
+  const resolveConfigured = (modelId: string): string =>
+    expandCatalogAliases([modelId]).find((alias) => listed.has(alias)) ?? normalizeCloudModelIdentifier(modelId)
   return cloudTextReadiness(
     catalogState,
     aliases,
-    normalizeCloudModelIdentifier(smallModelId),
-    normalizeCloudModelIdentifier(largeModelId),
+    resolveConfigured(smallModelId),
+    resolveConfigured(largeModelId),
   )
 }
