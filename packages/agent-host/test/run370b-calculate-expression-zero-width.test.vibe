@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { expressionWritten } from "../src/plugins/basic-actions.vibe"
+
+it("No calculate expression renders as nothing", () => {
+  assert.isFalse(expressionWritten("\u200b"))
+  assert.isFalse(expressionWritten("\u2060"))
+  assert.isFalse(expressionWritten("\u00ad"))
+  assert.isFalse(expressionWritten("\u0600"))
+  assert.isFalse(expressionWritten("\u0007"))
+  assert.isFalse(expressionWritten("\u0301"))
+  assert.isFalse(expressionWritten("  "))
+  assert.isTrue(expressionWritten("3847 * 292"))
+})
