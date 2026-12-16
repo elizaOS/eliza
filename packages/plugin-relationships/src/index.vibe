@@ -143,9 +143,10 @@ export function makeDatabaseGraphStoreLayer(adapter: GraphCacheAdapter, cacheKey
 }
 
 export effect function resolveIdentity(tenant: string, source: string, identity: string) {
-  if (tenant === "" || source === "" || identity === "") return undefined
-  const graph = try (try GraphStore).snapshot(tenant)
-  const matching = findIdentity(graph.identities, tenant, source, identity)
+  const scopedTenant = tenant.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim()
+  if (scopedTenant === "" || source === "" || identity === "") return undefined
+  const graph = try (try GraphStore).snapshot(scopedTenant)
+  const matching = findIdentity(graph.identities, scopedTenant, source, identity)
   return matching.length === 1 ? matching[0] : undefined
 }
 
@@ -157,9 +158,7 @@ export effect function readRelationships(tenant: string) {
 
 export effect function addGraphEntity(space: string, entityId: string, entityName: string) {
   const store = try GraphStore
-  return try store.mutate({ type: "addEntity", space, entityId, entityName })
-}
-
+  return try store.mutate({ type: "addEntity", space: space.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim(), entityId: entityId.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim(), entityName })\n}\n
 export effect function addGraphRelationship(edge: GraphEdge) {
   const store = try GraphStore
   return try store.mutate({ type: "addRelationship", edge })
@@ -169,8 +168,8 @@ export effect function recordGraphIdentity(claim: GraphIdentity) {
   const store = try GraphStore
   const scoped = {
     ...claim,
-    tenant: claim.tenant.replace(/[\u200b\ufeff\u2060]/gu, "").trim(),
-    entity: claim.entity.replace(/[\u200b\ufeff\u2060]/gu, "").trim(),
+    tenant: claim.tenant.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim(),
+    entity: claim.entity.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim(),
   }
   return try store.mutate({ type: "recordIdentity", claim: scoped })
 }
