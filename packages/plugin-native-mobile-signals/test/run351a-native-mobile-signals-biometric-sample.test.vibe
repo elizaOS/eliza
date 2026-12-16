@@ -1,0 +1,42 @@
+import { assert, describe, it } from "@effect/vitest"
+import {
+  mobileSignalsMachine, observeMobileSignals,
+  type MobileSignal, type SignalGrants,
+} from "../src/index.vibe"
+
+describe("observeMobileSignals biometric sample time", () => {
+  it.effect("publishes no biometric sample time under the screen-time grant", effect () => {
+    let listener: ((signal: never) => void) | undefined
+    const port = {
+      startMonitoring: async () => ({ enabled: true, supported: true, platform: "android", snapshot: null, healthSnapshot: null }),
+      stopMonitoring: async () => ({ stopped: true }),
+      addListener: async (_name: string, fn: (signal: never) => void) => {
+        listener = fn
+        return { remove: async () => undefined }
+      },
+    }
+    const grants: SignalGrants = {
+      deviceAllowed: true, screenTimeAllowed: true,
+      healthAllowed: false, protectedDataAvailable: true,
+    }
+    const seen: MobileSignal[] = []
+    provide mobileSignalsMachine() {
+      try Effect.scoped(effect {
+        try observeMobileSignals(() => grants, (_signal, kind) => { seen.push(kind) }, { emitInitial: false }, port as never)
+        listener?.({
+          source: "mobile_health", platform: "android", state: "idle", observedAt: 4000,
+          idleState: "idle", idleTimeSeconds: 120, onBattery: true, healthSource: "health_connect",
+          screenTime: { reportAvailable: true, coarseSummaryAvailable: false },
+          permissions: { sleep: false, biometrics: false },
+          sleep: { available: false, isSleeping: false, asleepAt: null, awakeAt: null, durationMinutes: null, stage: null },
+          biometrics: {
+            sampleAt: 1234, heartRateBpm: null, restingHeartRateBpm: null,
+            heartRateVariabilityMs: null, respiratoryRate: null, bloodOxygenPercent: null,
+          },
+          warnings: [], metadata: {},
+        } as never)
+      })
+    }
+    try Effect.try(() => assert.deepStrictEqual(seen, []))
+  })
+})
