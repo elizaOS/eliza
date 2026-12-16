@@ -163,11 +163,15 @@ schema LegacyConnection {
   refreshingUntil: number
 }
 
+export function grantTokenWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 effect function verifiedTokens(row: Row) {
   const expires = toInt(row.expires_at)
   if (!Number.isSafeInteger(expires) || expires <= 0) return undefined
   const opened = openTokens(toText(row.tokens) ?? "") catch () => undefined
-  return opened !== undefined && opened.accessToken !== "" && opened.expiresAt === expires ? opened : undefined
+  return opened !== undefined && grantTokenWritten(opened.accessToken) && opened.expiresAt === expires ? opened : undefined
 }
 
 effect function legacyConnection(row: Row) {
@@ -225,7 +229,7 @@ export effect function storeGrant(tx: Tx, landing: GrantLanding) {
     subject: landing.subject,
     granted: knownScopes(landing.grantedScopes),
     lifetime: landing.tokens.expiresAt - landing.now,
-    refreshable: landing.tokens.refreshToken !== ""
+    refreshable: grantTokenWritten(landing.tokens.refreshToken)
   }
   return try stepRow(tx, connectionRows, landing.connectionId, { at: landing.now, event }, connectionColumns({
     organization_id: landing.owner.organizationId,

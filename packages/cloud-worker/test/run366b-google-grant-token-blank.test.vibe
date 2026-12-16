@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { grantTokenWritten } from "../src/services/google/grant-access.vibe"
+
+it("No Google grant token renders as nothing", () => {
+  assert.isFalse(grantTokenWritten("\u200b"))
+  assert.isTrue(grantTokenWritten("ya29.token"))
+})
