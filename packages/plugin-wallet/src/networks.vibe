@@ -87,7 +87,7 @@ export function spendCaps(setting: Setting, family: WalletFamily, service = "def
 export function networkPlan(setting: Setting, family: WalletFamily): NetworkPlan | undefined {
   const evm = family === "EvmWallet"
   const prefix = evm ? "WALLET_EVM" : "WALLET_SOLANA"
-  const rpc = setting(`${prefix}_RPC_URL`)
+  const rpc = setting(`${prefix}_RPC_URL`).replace(/[\u200b\ufeff\u2060]/gu, "")
   const chainId = setting(`${prefix}_CHAIN_ID`)
   if (rpc === "" || chainId === "") return undefined
   const feeCap = setting(`${prefix}_MAX_FEE_ATOMIC`)

@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { networkPlan } from "../src/networks.vibe"
+
+describe("networkPlan zero-width rpc url", () => {
+  it.effect("plans the network its rpc url zero-width characters hide", effect () => {
+    const settings: Record<string, string> = {
+      WALLET_EVM_RPC_URL: "https://rpc\u200b.example",
+      WALLET_EVM_CHAIN_ID: "1",
+    }
+    const plan = networkPlan((key) => settings[key] ?? "", "EvmWallet")
+    try Effect.try(() => {
+      assert.strictEqual(plan?.rpc, "https://rpc.example")
+      assert.strictEqual(plan?.label, "Ethereum")
+    })
+  })
+})
