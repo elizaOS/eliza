@@ -259,7 +259,7 @@ export effect function driveUploadFile(
   endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
 ) {
   const boundary = "eliza_workspace_drive_boundary"
-  const metadata = JSON.stringify({ name: file.name, mimeType: file.mimeType })
+  const metadata = JSON.stringify({ name: file.name.replace(/[\u200b\ufeff\u2060]/gu, ""), mimeType: file.mimeType })
   const multipart = [
     `--${boundary}`,
     "Content-Type: application/json; charset=UTF-8",
