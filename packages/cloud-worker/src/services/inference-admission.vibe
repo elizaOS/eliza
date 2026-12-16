@@ -19,11 +19,16 @@ import type { InferenceCache } from "./inference-cache.vibe"
 
 export { inferenceCredential, type InferenceCredential }
 
+export function callerIdWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
+const WrittenId = Schema.String.check(Schema.isMinLength(1), Schema.makeFilter(callerIdWritten))
 const nonnegative = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
-const owner = { userId: Schema.NonEmptyString, organizationId: Schema.NonEmptyString }
+const owner = { userId: WrittenId, organizationId: WrittenId }
 const caller = Schema.Union([
-  Schema.Struct({ ...owner, kind: Schema.Literal("deviceKey"), credentialScope: Schema.NonEmptyString, grantKey: Schema.NonEmptyString, expiresAt: nonnegative }),
-  Schema.Struct({ ...owner, kind: Schema.Literal("session"), sessionKey: Schema.NonEmptyString, accessExpiresAt: nonnegative, authAt: nonnegative, stepUpAt: nonnegative, mfaAt: nonnegative }),
+  Schema.Struct({ ...owner, kind: Schema.Literal("deviceKey"), credentialScope: WrittenId, grantKey: WrittenId, expiresAt: nonnegative }),
+  Schema.Struct({ ...owner, kind: Schema.Literal("session"), sessionKey: WrittenId, accessExpiresAt: nonnegative, authAt: nonnegative, stepUpAt: nonnegative, mfaAt: nonnegative }),
 ])
 schema price {
   readonly modelId: Schema.NonEmptyString
