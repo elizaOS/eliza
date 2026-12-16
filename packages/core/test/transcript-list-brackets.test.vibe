@@ -1,0 +1,23 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { splitTranscriptList } from "../src/runtime/response-field-transcript.vibe"
+
+it.effect("splitTranscriptList reads a bracketed transcript list as its items (spec/core/execution.md)", () =>
+  effect {
+    const actual = try Effect.try(() => ({
+      bracketed: splitTranscriptList("[general, coding]"),
+      quoted: splitTranscriptList('["general", \'coding\']'),
+      plain: splitTranscriptList("general, coding"),
+      empty: splitTranscriptList("[]"),
+      none: splitTranscriptList("none"),
+      loneBracket: splitTranscriptList("[general"),
+    }))
+    assert.deepStrictEqual(actual, {
+      bracketed: ["general", "coding"],
+      quoted: ["general", "coding"],
+      plain: ["general", "coding"],
+      empty: [],
+      none: [],
+      loneBracket: ["[general"],
+    })
+  })
