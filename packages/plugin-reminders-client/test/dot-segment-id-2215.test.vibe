@@ -1,0 +1,14 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"
+import { assert, it } from "@effect/vitest"
+import { reminderWriteRequest } from "../src/index.vibe"
+
+it("a dot-only reminder id stays one path segment (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\")", () => {
+  assert.strictEqual(reminderWriteRequest({ kind: "deleteItem", id: ".." }, "k1").url, "/api/reminders/items/%2E%2E")
+  assert.strictEqual(reminderWriteRequest({ kind: "completeItem", id: "." }, "k2").url, "/api/reminders/items/%2E/complete")
+  assert.strictEqual(reminderWriteRequest({ kind: "updateList", id: "..", list: { name: "x" } }, "k3").url, "/api/reminders/lists/%2E%2E")
+})
+
+it("an ordinary reminder id keeps its path (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\")", () => {
+  assert.strictEqual(reminderWriteRequest({ kind: "deleteItem", id: "rem-1" }, "k4").url, "/api/reminders/items/rem-1")
+  assert.strictEqual(reminderWriteRequest({ kind: "deleteItem", id: "a.b" }, "k5").url, "/api/reminders/items/a%2Eb")
+})
