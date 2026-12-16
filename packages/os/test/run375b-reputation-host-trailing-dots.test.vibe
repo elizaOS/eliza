@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { reputationHost } from "../browser/protection/reputation.mjs"
+
+it("A website host reads past every trailing dot", () => {
+  assert.strictEqual(reputationHost("evil.example.."), "evil.example")
+  assert.strictEqual(reputationHost("evil.example."), "evil.example")
+  assert.strictEqual(reputationHost("evil.example"), "evil.example")
+})
