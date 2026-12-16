@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { readStringField } from "../src/conversation/message-service.vibe"
+
+it("No speaker is named by text that renders as nothing", () => {
+  assert.strictEqual(readStringField({ senderName: "\u200b", username: "gondal" }, ["senderName", "username"]), "gondal")
+  assert.strictEqual(readStringField({ senderName: " Gondal " }, ["senderName"]), "Gondal")
+})

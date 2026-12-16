@@ -162,11 +162,16 @@ function primaryRoleOf(roles: readonly RoleGateRole[]): string {
   return roles[0] ?? "GUEST"
 }
 
-function readStringField(record: unknown, keys: readonly string[]): string | undefined {
+export function writtenName(value: unknown): string | undefined {
+  const written = typeof value === "string" ? value.replace(/[\u200b-\u200d\ufeff]/g, "").trim() : ""
+  return written === "" ? undefined : written
+}
+
+export function readStringField(record: unknown, keys: readonly string[]): string | undefined {
   if (typeof record !== "object" || record === null) return undefined
   for (const key of keys) {
-    const value = Reflect.get(record, key)
-    if (typeof value === "string" && value.trim() !== "") return value.trim()
+    const written = writtenName(Reflect.get(record, key))
+    if (written !== undefined) return written
   }
   return undefined
 }
@@ -176,7 +181,7 @@ async function speakerNameOf(runtime: AgentRuntime, memory: Memory): Promise<str
     ?? readStringField(memory.content, ["senderName", "speakerName", "authorName", "username"])
   if (fromMeta !== undefined) return fromMeta
   const entity = await runtime.getEntityById(memory.entityId).catch(() => null)
-  const fromEntity = entity?.names?.find((name) => name.trim() !== "")
+  const fromEntity = entity?.names?.map(writtenName).find((name) => name !== undefined)
     ?? readStringField(entity?.metadata, ["displayName", "username", "name"])
   return fromEntity ?? String(memory.entityId).slice(0, 8)
 }
