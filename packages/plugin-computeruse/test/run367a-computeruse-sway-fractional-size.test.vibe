@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseSwayOutputs } from "../src/platform.vibe"
+
+describe("parseSwayOutputs fractional size", () => {
+  it.effect("reads no Sway display size from a fraction of a dimension", effect () => {
+    const displays = parseSwayOutputs(JSON.stringify([
+      { name: "DP-1", active: true, rect: { x: 0, y: 0, width: 2560.5, height: 1440.5 }, scale: 1 },
+      { name: "DP-2", active: true, rect: { x: 0, y: 0, width: 2560, height: 1440 }, scale: 1 },
+    ]))
+    try Effect.try(() => {
+      assert.strictEqual(displays[0]?.bounds.width, 1920)
+      assert.strictEqual(displays[0]?.bounds.height, 1080)
+      assert.strictEqual(displays[1]?.bounds.width, 2560)
+    })
+  })
+})
