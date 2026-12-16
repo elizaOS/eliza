@@ -1,0 +1,21 @@
+import { assert, describe, it } from "@effect/vitest"
+import { discoverGateways, listDiscoveredGateways } from "../src/index.vibe"
+
+describe("gateway zero-width duplicate identity", () => {
+  it.effect("lists each discovered gateway once however its identity is split by zero-width characters", effect () => {
+    const gateway = (stableId: string) => ({
+      stableId, name: "Local Eliza", host: "gw.local", port: 18789, tlsEnabled: false, isLocal: true,
+    })
+    const reply = { status: "ok", gateways: [gateway("gw-1"), gateway("gw\u200b-1"), gateway("gw-2")] }
+    const port = {
+      startDiscovery: async () => reply,
+      getDiscoveredGateways: async () => reply,
+    }
+    const discovered = try discoverGateways({ timeout: 500 }, port as never)
+    const listed = try listDiscoveredGateways(port as never)
+    try Effect.try(() => {
+      assert.deepStrictEqual(discovered.gateways.map((entry) => entry.stableId), ["gw-1", "gw-2"])
+      assert.deepStrictEqual(listed.gateways.map((entry) => entry.stableId), ["gw-1", "gw-2"])
+    })
+  })
+})
