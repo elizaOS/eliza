@@ -1,0 +1,23 @@
+import { assert, describe, it } from "@effect/vitest"
+import { elizaTasksMachine, observeTaskWakes } from "../src/index.vibe"
+
+describe("observeTaskWakes negative fired time", () => {
+  it.effect("observes no wake fired before time began", effect () => {
+    const observed: number[] = []
+    let listener: ((event: never) => void) | undefined
+    const port = {
+      addListener: async (_name: string, fn: (event: never) => void) => {
+        listener = fn
+        return { remove: async () => {} }
+      },
+    }
+    provide elizaTasksMachine() {
+      try scoped(effect {
+        try observeTaskWakes((wake) => { observed.push(wake.firedAtMs) }, {}, port as never)
+        listener?.({ kind: "refresh", identifier: "ai.eliza.tasks.refresh", deadlineSec: 25, firedAtMs: -1, payload: {} } as never)
+        listener?.({ kind: "refresh", identifier: "ai.eliza.tasks.refresh", deadlineSec: 25, firedAtMs: 1000, payload: {} } as never)
+      })
+      try Effect.try(() => assert.deepStrictEqual(observed, [1000]))
+    }
+  })
+})
