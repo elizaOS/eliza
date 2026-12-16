@@ -79,7 +79,7 @@ export function embeddingExplicitDimensionsId(value: string | undefined): string
 }
 
 export function embeddingExplicitDimensionsValue(value: string | undefined): boolean {
-  return embeddingExplicitDimensionsText(value) !== undefined
+  return embeddingExplicitDimensionsId(value) !== undefined
 }
 
 const VALID_DIMENSIONS: readonly number[] = Object.values(VECTOR_DIMS)

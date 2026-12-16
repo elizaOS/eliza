@@ -29,7 +29,7 @@ it("count no blank-rendering embedding dimensions setting as explicit", () => {
   assert.strictEqual(embeddingExplicitDimensionsText("\u200b"), undefined)
   assert.strictEqual(embeddingExplicitDimensionsId("1536"), "1536")
   assert.strictEqual(embeddingExplicitDimensionsValue("1536"), true)
-  assert.strictEqual(embeddingExplicitDimensionsValue("\u200b1536\u200b"), true)
+  assert.strictEqual(embeddingExplicitDimensionsValue("\u200b1536\u200b"), false)
   assert.strictEqual(embeddingExplicitDimensionsValue("\u2800"), false)
   assert.strictEqual(embeddingExplicitDimensionsValue(""), false)
   assert.strictEqual(embeddingExplicitDimensionsValue(undefined), false)
@@ -47,4 +47,10 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(embeddingExplicitDimensionsText("Buy milk \uFE0F\u0301"), "Buy milk")
   assert.strictEqual(embeddingExplicitDimensionsText("\u180B"), undefined)
   assert.strictEqual(embeddingExplicitDimensionsText("\u034F"), undefined)
+})
+
+it("a dimensions setting with an interior blank-rendering character is not explicit", () => {
+  assert.strictEqual(embeddingExplicitDimensionsValue("15\u200b36"), false)
+  assert.strictEqual(embeddingExplicitDimensionsValue("1536"), true)
+  assert.strictEqual(embeddingExplicitDimensionsValue(" 1536 "), true)
 })
