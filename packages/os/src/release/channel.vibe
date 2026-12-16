@@ -100,6 +100,14 @@ module node {
 }
 import { fetchConstrained } from node
 
+export function manifestJsonText(text: string): string {
+  return text.replace(/^[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]+/gu, "").trim()
+}
+
+export function artifactShaText(sha256: string): string {
+  return sha256.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().replace(/[:\s]/g, "").toLowerCase()
+}
+
 export interface VerifyApkChannelOptions {
   readonly manifestUrl: string
   readonly policy: ApkManifestPolicy
@@ -159,7 +167,7 @@ async function verifyArtifactDownload(
       if (full.sizeBytes !== expectedSizeBytes) {
         problems.push(`artifact size ${full.sizeBytes} does not match manifest sizeBytes ${expectedSizeBytes}`)
       }
-      if (full.sha256 !== expectedSha256) {
+      if (artifactShaText(full.sha256) !== artifactShaText(expectedSha256)) {
         problems.push(`artifact sha256 ${full.sha256} does not match manifest sha256 ${expectedSha256}`)
       }
     }
@@ -207,7 +215,7 @@ async function verifyChannel<T>(options: {
         problems: [`manifest fetch returned HTTP ${fetched.status}`],
       }
     }
-    rawJson = JSON.parse(fetched.body.toString("utf8"))
+    rawJson = JSON.parse(manifestJsonText(fetched.body.toString("utf8")))
   } catch (cause) {
     return {
       ok: false,
