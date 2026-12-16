@@ -90,7 +90,7 @@ export effect function scheduleTaskWake(
     throw new InvalidWakeDelay({ delaySeconds })
   }
   const reply = try nativeReply("ElizaTasks", "scheduleNext", ScheduleResult, () => port.scheduleNext(options))
-  const alsoProcessing = options?.alsoProcessing === true && reply.processingScheduled !== false
+  const alsoProcessing = options?.alsoProcessing === true && reply.processingScheduled === true
   const schedule = scheduler.send({
     type: "scheduleNext",
     nowMs,
