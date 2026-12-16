@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { replyTextWritten } from "../src/device-actions/proposal/turn.vibe"
+
+it("No reply that renders as nothing counts as read", () => {
+  assert.isFalse(replyTextWritten("\u200b"))
+  assert.isTrue(replyTextWritten("Done"))
+})

@@ -59,6 +59,10 @@ module node {
 
   const unread: ReplyBefore = { kind: "Unread" }
 
+  export function replyTextWritten(text: string): boolean {
+    return text.replace(/[\u200b-\u200d\ufeff]/g, "").trim() !== ""
+  }
+
   async function replyBefore(runtime: AgentRuntime, message: Memory & { readonly id: UUID }, startedAt: number): Promise<ReplyBefore> {
     const recent = await runtime.getMemories({ tableName: "messages", roomId: message.roomId, agentId: runtime.agentId, end: startedAt, count: 4, orderBy: "createdAt", orderDirection: "desc" })
     const [newest] = recent
@@ -67,7 +71,7 @@ module node {
       .toSorted((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))
     if (newest?.entityId !== runtime.agentId) return unread
     const text = await storedText(runtime.adapter, newest)
-    return text.trim() === "" ? unread : { kind: "Read", text }
+    return replyTextWritten(text) ? { kind: "Read", text } : unread
   }
 
   export function deviceTurnFor(runtime: IAgentRuntime, message: Memory): DeviceTurn | undefined {
@@ -128,4 +132,4 @@ module node {
   }
 }
 
-export { completedActionRenderer, deviceTurnFor, deviceTurnPort, ownerWords, turnLive, type DeviceTurnOptions, type DeviceTurnPort, type DeviceTurnSession, type DeviceTurnStart, type TurnOffer } from node
+export { completedActionRenderer, deviceTurnFor, deviceTurnPort, ownerWords, replyTextWritten, turnLive, type DeviceTurnOptions, type DeviceTurnPort, type DeviceTurnSession, type DeviceTurnStart, type TurnOffer } from node
