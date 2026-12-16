@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseIsoTimestampSec } from "../src/limits-and-text.vibe"
+
+describe("parseIsoTimestampSec invalid date", () => {
+  it.effect("reads no timestamp from a date that cannot be read", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(parseIsoTimestampSec("not-a-date"), undefined)
+      assert.strictEqual(parseIsoTimestampSec(""), undefined)
+      assert.strictEqual(parseIsoTimestampSec("2026-12-15T00:00:00Z"), Date.parse("2026-12-15T00:00:00Z") / 1000)
+    })
+  })
+})
