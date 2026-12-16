@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { segmentWritten } from "../android/build-consumer.mjs"
+
+it("No consumer path segment renders as nothing", () => {
+  assert.isFalse(segmentWritten("\u200b"))
+  assert.isFalse(segmentWritten("  "))
+  assert.isTrue(segmentWritten("app"))
+})
