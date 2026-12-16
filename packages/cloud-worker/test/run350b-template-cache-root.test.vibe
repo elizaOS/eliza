@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { pathToFileURL } from "node:url"
+import { builtTemplate } from "../src/pages/node-templates.vibe"
+
+it("A built template is cached under its own root", async () => {
+  const roots = ["one", "two"].map((name) => {
+    const root = mkdtempSync(join(tmpdir(), "run350b-"))
+    mkdirSync(join(root, "pages"))
+    writeFileSync(join(root, "pages", "page.html"), name)
+    return pathToFileURL(join(root, "src", "pages", "node-templates.vibe")).href
+  })
+  assert.strictEqual(await builtTemplate("page.html", roots[0]), "one")
+  assert.strictEqual(await builtTemplate("page.html", roots[1]), "two")
+})
