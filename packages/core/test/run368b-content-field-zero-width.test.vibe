@@ -3,6 +3,8 @@ import { contentFieldWritten } from "../src/types/content.vibe"
 
 it("No content reference field renders as nothing", () => {
   assert.isFalse(contentFieldWritten("\u200b"))
+  assert.isFalse(contentFieldWritten("\u0007"))
+  assert.isFalse(contentFieldWritten("\u0301"))
   assert.isFalse(contentFieldWritten("\u2060"))
   assert.isFalse(contentFieldWritten("\u00ad"))
   assert.isFalse(contentFieldWritten("\u0600"))
