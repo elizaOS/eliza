@@ -3,6 +3,11 @@ import { payloadSegmentWritten } from "../src/build/runtime-payload.vibe"
 
 it("No payload segment renders as nothing", () => {
   assert.isFalse(payloadSegmentWritten("\u200b"))
+  assert.isFalse(payloadSegmentWritten("\u2060"))
+  assert.isFalse(payloadSegmentWritten("\u00ad"))
+  assert.isFalse(payloadSegmentWritten("\u0600"))
+  assert.isFalse(payloadSegmentWritten("\u0007"))
+  assert.isFalse(payloadSegmentWritten("\u0301"))
   assert.isFalse(payloadSegmentWritten("  "))
   assert.isTrue(payloadSegmentWritten("assets"))
 })
