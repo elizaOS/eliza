@@ -94,14 +94,15 @@ export function messageBodyText(body: string | undefined): string {
   return (body ?? "").replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8]/gu, "").trim()
 }
 
-function textWithoutBody(text: string, body: string | undefined, keeps: (rest: string) => boolean = () => true): { readonly text: string; readonly bodyNumbers: readonly string[] } {
+export function textWithoutBody(text: string, body: string | undefined, keeps: (rest: string) => boolean = () => true): { readonly text: string; readonly bodyNumbers: readonly string[] } {
   const trimmed = messageBodyText(body)
   if (trimmed === "") return { text, bodyNumbers: [] }
-  const cuts = bodyOccurrences(text, trimmed).map((at) => `${text.slice(0, at)} ${text.slice(at + trimmed.length)}`).reverse()
+  const cleanText = text.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8]/gu, "")
+  const cuts = bodyOccurrences(cleanText, trimmed).map((at) => `${cleanText.slice(0, at)} ${cleanText.slice(at + trimmed.length)}`).reverse()
   const [last] = cuts
   if (last !== undefined) return { text: cuts.find(keeps) ?? last, bodyNumbers: [] }
   const [written, spoken] = ownerTiers(trimmed)
-  return { text, bodyNumbers: [...written, ...spoken] }
+  return { text: cleanText, bodyNumbers: [...written, ...spoken] }
 }
 
 function numbersIn(rest: string, bodyNumbers: readonly string[]): Tiers {
