@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { messageWritten } from "../src/tasks/surface-channel.vibe"
+
+it("No surface refusal message renders as nothing", () => {
+  assert.isFalse(messageWritten("\u200b"))
+  assert.isFalse(messageWritten("  "))
+  assert.isTrue(messageWritten("stale ref"))
+})
