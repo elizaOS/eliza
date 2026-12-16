@@ -176,6 +176,8 @@ effect function read(host: ApprovalsHost): Stored!ApprovalsUnavailable {
   const details = new Map(kept.value.details.map((row) => [row.id, row] as const))
   const matched = details.size === kept.value.details.length && details.size === queue.newestFirst.length && queue.newestFirst.every((id) => details.has(id))
   if (!matched) throw new ApprovalsUnavailable({ reason: "the stored approval details do not match the queue" })
+  const dated = kept.value.details.every((row) => instant(Date.parse(row.expiresAt)) !== undefined && instant(Date.parse(row.createdAt)) !== undefined && instant(Date.parse(row.updatedAt)) !== undefined)
+  if (!dated) throw new ApprovalsUnavailable({ reason: "the stored approval queue is malformed" })
   return { queue, details }
 }
 
