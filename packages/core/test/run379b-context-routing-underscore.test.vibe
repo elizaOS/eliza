@@ -7,4 +7,6 @@ it("A context spelled with underscores routes as its hyphenated name", () => {
   assert.strictEqual(isPageScopedRoutingContext("pa\u2069ge"), true)
   assert.strictEqual(isPageScopedRoutingContext("page\u206a-home"), true)
   assert.strictEqual(isPageScopedRoutingContext("general"), false)
+  assert.deepStrictEqual(parseContextList("social_posting, screen_time"), ["social_posting", "screen_time"])
+  assert.deepStrictEqual(parseContextList("page_home, social_posting"), ["page-home", "social_posting"])
 })
