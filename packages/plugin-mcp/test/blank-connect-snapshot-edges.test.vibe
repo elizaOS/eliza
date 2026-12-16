@@ -35,7 +35,9 @@ it("return no MCP connect snapshot with blank-rendering edges", () => {
     ] },
     { server: { serverId: "srv-2", serverEpoch: 1, transport: "HttpTransport", enabled: true }, status: "connect\u200bed", reconnectAttempts: 0, tools: [] },
   ] as never)
-  assert.deepStrictEqual(servers.map((entry) => [entry.server.serverId, entry.tools.map((tool) => tool.name), entry.lastError]), [["srv-1", ["search"], undefined]])
+  assert.deepStrictEqual(servers.map((entry) => [entry.server.serverId, entry.tools.map((tool) => tool.name), entry.lastError]), [["srv-1", ["search", "fetch"], undefined]])
+  assert.deepStrictEqual(servers[0]?.tools.map((tool) => tool.description), ["Search docs", "Call fetch on srv-1."])
+  assert.deepStrictEqual(mcpConnectSnapshotTools([{ serverId: "srv-1", name: "ping", description: "" }] as never).map((tool) => tool.description), ["Call ping on srv-1."])
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
@@ -73,4 +75,15 @@ it("a keycap followed by a second U+20E3 is not duplicated", () => {
   assert.strictEqual(mcpConnectSnapshotText("#\u20E3\u20E3"), "#\u20E3")
   assert.strictEqual(mcpConnectSnapshotText("x1\u20E3\u20E3"), "x1\u20E3")
   assert.strictEqual(mcpConnectSnapshotText("1\u20E3\u0301\u20E3"), "1\u20E3")
+})
+
+it("a keycap with selectors or a second enclosing mark is not mutated", () => {
+  assert.strictEqual(mcpConnectSnapshotText("1\uFE0F\uFE0F\u20E3"), "1\uFE0F\uFE0F\u20E3")
+  assert.strictEqual(mcpConnectSnapshotText("#\uFE0F\uFE0F\u20E3"), "#\uFE0F\uFE0F\u20E3")
+  assert.strictEqual(mcpConnectSnapshotText("1\uFE0E\u20E3"), "1\uFE0E\u20E3")
+  assert.strictEqual(mcpConnectSnapshotText("1\u{E0100}\u20E3"), "1\u{E0100}\u20E3")
+  assert.strictEqual(mcpConnectSnapshotText("1\u034F\u20E3"), "1\u034F\u20E3")
+  assert.strictEqual(mcpConnectSnapshotText("1\u20E3\u20DD"), "1\u20E3\u20DD")
+  assert.strictEqual(mcpConnectSnapshotText("x1\u20E3\u20DD"), "x1\u20E3\u20DD")
+  assert.strictEqual(mcpConnectSnapshotText("1\u20E3\u20E3"), "1\u20E3")
 })
