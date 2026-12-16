@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { addGraphEntity, makeMemoryGraphStoreLayer, recordGraphIdentity, resolveIdentity } from "../src/index.vibe"
+
+describe("resolveIdentity invisible tenant", () => {
+  it.effect("resolves an identity in the tenant its invisible characters hide", effect () => {
+    provide makeMemoryGraphStoreLayer() {
+      try addGraphEntity("owner", "ada", "Ada Lovelace")
+      try recordGraphIdentity({ tenant: "owner", entity: "ada", identitySource: "email", identityValue: "ada@example.com" })
+      const resolved = try resolveIdentity("own\u200ber\u2066\u2069\u206a\ufe0f", "email", "ada@example.com")
+      try Effect.try(() => assert.strictEqual(resolved, "ada"))
+    }
+  })
+})
