@@ -55,3 +55,19 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(goalOverviewProviderText("\u180B"), undefined)
   assert.strictEqual(goalOverviewProviderText("\u034F"), undefined)
 })
+
+it("a dangling mark does not anchor a selector or extender", () => {
+  assert.strictEqual(goalOverviewProviderText("Buy milk \u0301\uFE0F"), "Buy milk")
+  assert.strictEqual(goalOverviewProviderText("a\u200B\u0301\u034F"), "a")
+  assert.strictEqual(goalOverviewProviderText("a\uFE0F\u0301\u034F"), "a\uFE0F")
+  assert.strictEqual(goalOverviewProviderText("e\u0301\uFE0F"), "e\u0301\uFE0F")
+})
+
+it("interior-blank status or review rows are omitted", () => {
+  const rows = goalOverviewProviderRows([
+    { ownerId: "owner-1", goalId: "goal-1", title: "Ship", goalStatus: "Goal\u200bActive", goalReview: "ReviewIdle" },
+    { ownerId: "owner-1", goalId: "goal-2", title: "Ship", goalStatus: "GoalActive", goalReview: "Review\u2800Idle" },
+    { ownerId: "owner-1", goalId: "goal-3", title: "Ship", goalStatus: "\u200bGoalActive", goalReview: "ReviewIdle" },
+  ] as never)
+  assert.deepStrictEqual(rows.map((row) => row.goalId), ["goal-3"])
+})
