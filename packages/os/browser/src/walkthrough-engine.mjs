@@ -1505,9 +1505,10 @@ Rules:
 
 const RETRYABLE_HTTP_STATUSES = new Set([408, 429, 500, 502, 503, 504, 520, 522, 524]);
 
-const parseRetryAfterMs = (headerValue) => {
+export const parseRetryAfterMs = (headerValue) => {
   if (!headerValue) return null;
-  const seconds = Number(headerValue);
+  const text = String(headerValue).trim();
+  const seconds = /^\d+(?:\.\d+)?$/.test(text) ? Number(text) : NaN;
   if (Number.isFinite(seconds) && seconds >= 0) {
     return Math.min(15_000, Math.max(250, Math.round(seconds * 1000)));
   }
