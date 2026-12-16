@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { parseAndValidateCharacter, validateCharacter } from "../src/character-schema.vibe"
+
+it("A character reads past its spelling", () => {
+  const result = parseAndValidateCharacter("\\ufeff" + JSON.stringify({ Name: " Eliza\\u2066 ", Plugins: [" @elizaos/plugin-sql\\u2069 ", "\\u206a"], Topics: ["AI", " ai\\ufe0f "], Settings: { Default_Temperature: "0.7", providers_total_timeout_ms: "5000" }, Advanced_Memory: "true", MessageExamples: [{ name: "user", content: { text: "hi", channelType: "dm", attachments: [{ id: "1", url: "https://example.test/a.png", contentType: "Image" }] } }] }))
+  assert.isTrue(result.success)
+  assert.strictEqual(result.data?.name, "Eliza")
+  assert.deepStrictEqual(result.data?.plugins, ["@elizaos/plugin-sql"])
+  assert.strictEqual((result.data?.settings as { defaultTemperature?: number })?.defaultTemperature, 0.7)
+  assert.isTrue(validateCharacter({ name: "\\u2066" }).success === false)
+})

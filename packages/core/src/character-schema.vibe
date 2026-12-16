@@ -323,8 +323,56 @@ export interface CharacterValidationResult {
   }
 }
 
+function characterText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
+function characterKey(value: string): string {
+  return characterText(value).toLowerCase().replace(/[_\- ]/g, "")
+}
+
+function characterList(value: unknown): unknown {
+  return Array.isArray(value) ? [...new Set(value.map((entry) => typeof entry === "string" ? characterText(entry) : entry).filter((entry) => entry !== ""))] : value
+}
+
+function characterValue(key: string, value: unknown): unknown {
+  if (key === "id" && typeof value === "string") return characterText(value).replace(/^\{|\}$/g, "").toLowerCase()
+  if ((key === "name" || key === "username") && typeof value === "string") return characterText(value)
+  if (["plugins", "topics", "adjectives", "postExamples"].includes(key)) return characterList(value)
+  if (key === "bio" && Array.isArray(value)) return characterList(value)
+  if ((key === "advancedPlanning" || key === "advancedMemory") && typeof value === "string") return characterKey(value) === "true"
+  if (key === "settings" && value && typeof value === "object" && !Array.isArray(value)) {
+    const known = ["shouldRespondModel", "providersTotalTimeoutMs", "alwaysRespondChannels", "alwaysRespondSources", "defaultTemperature", "maxReplyTokens", "defaultFrequencyPenalty", "defaultPresencePenalty", "extra", "secrets"]
+    return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([name, entry]) => {
+      const field = known.find((candidate) => characterKey(candidate) === characterKey(name)) ?? characterText(name)
+      return [field, typeof entry === "string" && ["providersTotalTimeoutMs", "defaultTemperature", "defaultFrequencyPenalty", "defaultPresencePenalty"].includes(field) ? Number(characterText(entry)) : entry]
+    }))
+  }
+  if (key === "secrets" && value && typeof value === "object" && !Array.isArray(value)) return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([name, entry]) => [characterText(name), entry]))
+  if (key === "messageExamples" && Array.isArray(value)) return value.map((group) => {
+    const examples = Array.isArray(group) ? group : (group as { examples?: unknown[] })?.examples
+    if (!Array.isArray(examples)) return group
+    const mapped = examples.map((example) => {
+      const content = (example as { content?: Record<string, unknown> })?.content
+      if (!content || typeof content !== "object") return example
+      return { ...(example as object), content: { ...content, ...(typeof content.channelType === "string" ? { channelType: characterText(content.channelType).toUpperCase().replace(/-/g, "_") } : {}), ...(Array.isArray(content.attachments) ? { attachments: content.attachments.map((media) => media && typeof media === "object" && typeof (media as { contentType?: unknown }).contentType === "string" ? { ...(media as object), contentType: characterText((media as { contentType: string }).contentType).toLowerCase() } : media) } : {}) } }
+    })
+    return Array.isArray(group) ? mapped : { ...(group as object), examples: mapped }
+  })
+  return value
+}
+
+function normalizeCharacterInput(data: unknown): unknown {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return data
+  const known = ["id", "name", "username", "system", "templates", "bio", "messageExamples", "postExamples", "topics", "adjectives", "documents", "knowledge", "plugins", "settings", "secrets", "style", "advancedPlanning", "advancedMemory"]
+  return Object.fromEntries(Object.entries(data as Record<string, unknown>).map(([name, value]) => {
+    const field = known.find((candidate) => characterKey(candidate) === characterKey(name)) ?? characterText(name)
+    return [field, characterValue(field, value)]
+  }))
+}
+
 export function validateCharacter(data: unknown): CharacterValidationResult {
-  const result = characterSchema.safeParse(data)
+  const result = characterSchema.safeParse(normalizeCharacterInput(data))
 
   if (result.success) {
     return {
@@ -349,7 +397,7 @@ export function parseAndValidateCharacter(
   jsonString: string,
 ): CharacterValidationResult {
   try {
-    const parsed = JSON.parse(jsonString)
+    const parsed = JSON.parse(jsonString.replace(/^[\s\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]+/gu, ""))
     return validateCharacter(parsed)
   } catch (error) {
     return {
