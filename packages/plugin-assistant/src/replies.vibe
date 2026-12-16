@@ -27,10 +27,16 @@ function ended(receipt: EffectReceipt, reverted: ReadonlySet<string>): ResultEnd
 
 export function turnResults(attempts: readonly Attempt[]): TurnResult[] {
   const reverted = revertedEffectReceiptIds(attempts.flatMap((attempt) => attempt.receipts))
-  return attempts.flatMap(({ actionName, success, receipts }) => receipts.length === 0
-    ? [{ actionName, target: "", ended: success ? "EndApplied" : "EndRefused" } satisfies TurnResult]
-    : receipts.filter((receipt) => receipt.outcome !== "rolled_back")
-      .map((receipt) => ({ actionName, target: receiptTarget(receipt), ended: ended(receipt, reverted) } satisfies TurnResult)))
+  return attempts.flatMap(({ actionName, success, receipts }) => {
+    const kept = receipts.filter((receipt) => receipt.outcome !== "rolled_back")
+    if (kept.length === 0) {
+      const rolledBack = receipts[0]
+      return [rolledBack === undefined
+        ? { actionName, target: "", ended: success ? "EndApplied" : "EndRefused" } satisfies TurnResult
+        : { actionName, target: receiptTarget(rolledBack), ended: "EndRefused" } satisfies TurnResult]
+    }
+    return kept.map((receipt) => ({ actionName, target: receiptTarget(receipt), ended: ended(receipt, reverted) } satisfies TurnResult))
+  })
 }
 
 export type Proven =
