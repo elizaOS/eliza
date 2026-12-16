@@ -21,6 +21,10 @@ export type ReleasePackage = "vibestack" | "vibestack-studio" | "create-vibestac
 const RELEASE_VERSION = /^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
 const LATEST_RELEASE_TIMEOUT_MS = 30_000;
 
+export function upgradeLineWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+}
+
 export function versionedReleaseTarballUrl(pkg: ReleasePackage, version: string): string {
   const bare = version.startsWith("v") ? version.slice(1) : version;
   return `${GITHUB_RELEASES_BASE}/download/v${bare}/${pkg}-${bare}.tgz`;
@@ -1005,7 +1009,7 @@ function replaceYamlPin(content: string, section: "catalog" | "overrides", pkg: 
   };
   const removeTop = (header: number) => {
     lines.splice(header, 1);
-    if (header > 0 && lines[header - 1]?.trim() === "" && (lines[header]?.trim() === "" || header === lines.length)) lines.splice(header - 1, 1);
+    if (header > 0 && !upgradeLineWritten(lines[header - 1] ?? "") && (!upgradeLineWritten(lines[header] ?? "") || header === lines.length)) lines.splice(header - 1, 1);
   };
   if (!hasEntry(block.header)) {
     if (block.parent === undefined) removeTop(block.header);
