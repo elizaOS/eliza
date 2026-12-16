@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { unwrapWholeCodeFence } from "../src/markdown/code.vibe"
+
+it("No compact fence unwraps by a language that only prefixes its label", () => {
+  assert.strictEqual(unwrapWholeCodeFence("```javascript code```", ["java"]).compactBody, undefined)
+  assert.strictEqual(unwrapWholeCodeFence("```java code```", ["java"]).compactBody?.body, "code")
+})
