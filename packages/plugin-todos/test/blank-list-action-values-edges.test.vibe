@@ -60,3 +60,10 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(todoListValuesText("a\uFE0F\u0301\u034F"), "a\uFE0F")
   assert.strictEqual(todoListValuesText("e\u0301\uFE0F"), "e\u0301\uFE0F")
 })
+
+it("a keycap without VS16 followed by a dangling mark is not duplicated", () => {
+  assert.strictEqual(todoListValuesText("1\u20E3\u0301"), "1\u20E3")
+  assert.strictEqual(todoListValuesText("#\u20E3\u0301"), "#\u20E3")
+  assert.strictEqual(todoListValuesText("*\u20E3\u0301"), "*\u20E3")
+  assert.strictEqual(todoListValuesText("x1\u20E3\u0301"), "x1\u20E3")
+})
