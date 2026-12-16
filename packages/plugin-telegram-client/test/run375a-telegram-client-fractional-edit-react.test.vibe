@@ -1,0 +1,21 @@
+import { assert, describe, it } from "@effect/vitest"
+import { telegramAccountClient } from "../src/client.vibe"
+
+describe("telegramAccountClient fractional edit and react", () => {
+  it.effect("edits and reacts to a Telegram message by a whole id", effect () => {
+    const bodies: unknown[] = []
+    const transport = {
+      effect request(_method: string, _path: string, body?: unknown) {
+        bodies.push(body)
+        return { status: 200, body: {} }
+      },
+    }
+    const client = telegramAccountClient(transport as never)
+    client.edit("user:2001", 41.9, "fixed") catch () => undefined
+    client.react("user:2001", 42.9, "ok") catch () => undefined
+    try Effect.try(() => assert.deepStrictEqual(bodies, [
+      { chat: "user:2001", message: 41, text: "fixed" },
+      { chat: "user:2001", message: 42, emoji: "ok" },
+    ]))
+  })
+})
