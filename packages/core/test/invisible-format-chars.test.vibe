@@ -10,6 +10,7 @@ describe("invisible format character table", () => {
       "café notes",
       "می‌خواهم",
       "👩‍💻 family 👨‍👩‍👧",
+      "❤️ notes",
       "éclair",
       "line\nbreak\ttab",
     ]) {
@@ -20,6 +21,8 @@ describe("invisible format character table", () => {
 
   it("flags every invisible or reordering family member", () => {
     for (const text of [
+      "Alice\u00adBob",
+      "Alice\u034fBob",
       "Alice\u061cBob",
       "Alice\u200eBob",
       "Alice\u200fBob",
