@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { settledArguments } from "../src/conversation/planning.vibe"
+
+it("No report point settles that its spelling does not name", () => {
+  assert.strictEqual(settledArguments({ told: [{ point: "1e0", sentence: "done" }] }).told.size, 0)
+  assert.strictEqual(settledArguments({ told: [{ point: "1", sentence: "done" }] }).told.get(1)?.[0], "done")
+  assert.strictEqual(settledArguments({ told: [{ point: 0, sentence: "done" }] }).told.size, 0)
+  assert.strictEqual(settledArguments({ told: [{ point: -1, sentence: "done" }] }).told.size, 0)
+})

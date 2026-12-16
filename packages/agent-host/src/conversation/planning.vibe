@@ -236,12 +236,12 @@ function settledJson(text: string): Record<string, unknown> | "Malformed" | unde
   return "Malformed"
 }
 
-function settledArguments(args: Record<string, unknown>): { readonly reply: string | undefined; readonly told: ReadonlyMap<number, readonly string[]> } {
+export function settledArguments(args: Record<string, unknown>): { readonly reply: string | undefined; readonly told: ReadonlyMap<number, readonly string[]> } {
   const told = new Map<number, string[]>()
   for (const entry of Array.isArray(args.told) ? args.told : []) {
     const { point, sentence } = (typeof entry === "object" && entry !== null ? entry : {}) as { point?: unknown; sentence?: unknown }
-    const at = typeof point === "number" ? point : typeof point === "string" ? Number(point) : Number.NaN
-    if (Number.isInteger(at) && typeof sentence === "string") told.set(at, [...told.get(at) ?? [], sentence.replace(quoteMarks, "")])
+    const at = typeof point === "number" ? point : typeof point === "string" && /^[1-9]\d*$/.test(point.trim()) && Number.isSafeInteger(Number(point.trim())) ? Number(point.trim()) : Number.NaN
+    if (Number.isSafeInteger(at) && at > 0 && typeof sentence === "string") told.set(at, [...told.get(at) ?? [], sentence.replace(quoteMarks, "")])
   }
   return { reply: typeof args.reply === "string" ? args.reply : undefined, told }
 }
