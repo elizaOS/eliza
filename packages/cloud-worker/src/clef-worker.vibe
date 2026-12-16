@@ -42,10 +42,10 @@ const choiceAnswer = Schema.decodeUnknownOption(Schema.Struct({
 const maxBytes = 160 * 1024
 const providerDeadlineMs = CLEF_DECISION_TIMEOUT_MS - 5_000
 
-function publicText(text: string) {
+export function publicText(text: string) {
   return text.replace(/https?:\/\/\S+|[\w.+-]+@[\w.-]+\.[\w-]+|\bBearer\s+[^\s]+|\b\d{6}\b|\b(?:\d[ -]?){12,19}\b/giu, "…")
     .replace(/\b(password|passcode|otp|pin|secret|cookie|token)\s*[:=]\s*[^\s]+/giu, "$1: …")
-    .replace(/[\p{Cc}\p{Cf}]/gu, " ").trim()
+    .replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8\u0000-\u001f\u007f-\u009f]/gu, " ").trim()
 }
 
 function question(request: ClefDecisionRequest): { state: unknown; questions: Record<string, Question> } {

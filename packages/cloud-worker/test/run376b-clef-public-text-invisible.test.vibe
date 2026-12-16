@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { publicText } from "../src/clef-worker.vibe"
+
+it("Decision text reads past characters that render as nothing", () => {
+  assert.strictEqual(publicText("open\u2066 settings\ufe0f"), "open  settings")
+  assert.strictEqual(publicText("\u2069\u206a"), "")
+  assert.strictEqual(publicText("open settings"), "open settings")
+})
