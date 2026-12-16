@@ -61,6 +61,17 @@ it.effect(`Attach an embedded PGlite adapter and keep it open across CRUD, vecto
     await adapter.createTasks([{ id: TASK_1, agentId: AGENT_A, roomId: ROOM_1, worldId: WORLD_1, entityId: ENTITY_1, name: "sync", tags: ["sql"], createdAt: 100 }])
     assert.strictEqual((await adapter.getTasksByName("sync")).length, 1)
 
+    await adapter.createLogs([
+      { entityId: ENTITY_1, roomId: ROOM_1, type: "audit", body: { status: "ok" }, createdAt: new Date(1000) },
+      { entityId: ENTITY_1, roomId: ROOM_1, type: "trace", body: { status: "skip" }, createdAt: new Date(2000) },
+    ])
+    const [auditLog] = await adapter.getLogs({ roomId: ROOM_1, type: "audit" })
+    assert.isDefined(auditLog?.id)
+    await adapter.updateLogs([{ id: auditLog!.id!, updates: { roomId: ENTITY_2, type: "kept", createdAt: new Date(3000) } }])
+    assert.deepStrictEqual(await adapter.getLogInventory({ excludeTypes: ["trace"] }), [
+      { id: auditLog!.id, roomId: ENTITY_2, createdAt: new Date(3000) },
+    ])
+
     assert.isTrue(await adapter.compareAndSetCache("state", undefined, { v: 1 }))
     assert.isFalse(await adapter.compareAndSetCache("state", undefined, { v: 2 }))
     assert.isTrue(await adapter.compareAndSetCache("state", { v: 1 }, { v: 2 }))
