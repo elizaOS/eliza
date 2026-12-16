@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { compareVersion } from "../src/image/device-qualification-facts.vibe"
+
+it("A version orders by the segments it writes", () => {
+  assert.notStrictEqual(compareVersion("1.a", "1.0"), 0)
+  assert.strictEqual(compareVersion("1.02", "1.2"), 0)
+  assert.isBelow(compareVersion("1.9", "1.10"), 0)
+})
