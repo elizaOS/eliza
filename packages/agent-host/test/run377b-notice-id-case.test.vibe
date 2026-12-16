@@ -1,0 +1,28 @@
+import { assert, it } from "@effect/vitest"
+import { NotificationService, type AgentNotification } from "@elizaos/core"
+import { noticeIdText } from "../src/notifications/routes.vibe"
+import { ask, host, startInProcess } from "./support/kernel.vibe"
+
+it("A notice id reads past its letter case", () => {
+  assert.strictEqual(noticeIdText("00000000-0000-4000-8000-0000000000A1"), "00000000-0000-4000-8000-0000000000a1")
+  assert.strictEqual(noticeIdText("00000000-0000-4000-8000-0000000000a1"), "00000000-0000-4000-8000-0000000000a1")
+  assert.strictEqual(noticeIdText("not-a-notice"), undefined)
+})
+
+it.effect("Marking a notice read by its uppercase id marks the stored lowercase notice", effect () => {
+  const agent = try startInProcess({ launch: { load: ["@elizaos/agent/notifications"] } })
+  try host("inbox start", () => agent.agent.runtime.getServiceLoadPromise(NotificationService.serviceType))
+  const service = agent.agent.runtime.getService(NotificationService.serviceType)
+  assert.instanceOf(service, NotificationService)
+  let notice: AgentNotification | undefined
+  for (let attempt = 0; attempt < 24 && notice === undefined; attempt++) {
+    const made = try host("notify", () => (service as NotificationService).notify({ title: "Uppercase mark", category: "reminder" }))
+    if (/[a-f]/.test(made.id)) notice = made
+  }
+  assert.isDefined(notice)
+  const marked = try ask(agent, { method: "POST", path: `/api/notifications/${notice.id.toUpperCase()}/read` })
+  assert.deepStrictEqual(marked, { status: 200, body: { ok: true } })
+  assert.deepStrictEqual(
+    (service as NotificationService).listIncludingExpired().filter((row) => row.readAt != null).map((row) => row.id),
+    [notice.id])
+}, 120_000)
