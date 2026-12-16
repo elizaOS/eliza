@@ -76,6 +76,11 @@ export function mcpSchemaShapeValue(node: SchemaNode, name: string): unknown {
   return undefined
 }
 
+export function mcpSchemaShapeKeyword(keyword: string): string {
+  const cleaned = mcpSchemaShapeText(keyword)
+  return cleaned !== undefined && mcpSchemaShapeId(cleaned) === cleaned ? cleaned : keyword
+}
+
 export function mcpSchemaShapeFacets(node: SchemaNode): ShapeFacet[] {
   return declaredFacets(node)
 }
@@ -197,8 +202,9 @@ function collectConstraints(node: unknown, depth: number, all: Set<SchemaConstra
   const shape = projectShape(declaredFacets(node), isTypedSchema(node, unionDepth), depth)
   if (shape.anyValue) {
     for (const keyword of Object.keys(node)) {
-      if (keyword === "description" || keyword === "title") continue
-      const kind = classifyKeyword(keyword)
+      const name = mcpSchemaShapeKeyword(keyword)
+      if (name === "description" || name === "title") continue
+      const kind = classifyKeyword(name)
       all.add(kind)
       omitted.add(kind)
     }
@@ -206,33 +212,35 @@ function collectConstraints(node: unknown, depth: number, all: Set<SchemaConstra
   }
   const union = unionBranches(node)
   for (const [keyword, value] of Object.entries(node)) {
-    if (keyword === "description" || keyword === "title") continue
-    if (keyword === "required") {
+    const name = mcpSchemaShapeKeyword(keyword)
+    if (name === "description" || name === "title") continue
+    if (name === "required") {
       all.add("RequiredConstraint")
-      if (Array.isArray(value) && value.some((name) => typeof name !== "string" || !isSchemaNode(node.properties) || !Object.hasOwn(node.properties, name))) {
+      const properties = mcpSchemaShapeValue(node, "properties")
+      if (Array.isArray(value) && value.some((requiredName) => typeof requiredName !== "string" || !isSchemaNode(properties) || !Object.keys(properties).some((propertyName) => mcpSchemaShapeKeyword(propertyName) === mcpSchemaShapeKeyword(requiredName)))) {
         omitted.add("RequiredConstraint")
       }
       continue
     }
-    if (keyword === "anyOf" && union !== undefined && node.oneOf === undefined) {
+    if (name === "anyOf" && union !== undefined && mcpSchemaShapeValue(node, "oneOf") === undefined) {
       all.add("UnionConstraint")
       for (const branch of union) collectConstraints(branch, depth, all, omitted, unionDepth + 1)
       continue
     }
-    if (!WIRE_KEYWORDS.has(keyword)) {
-      const kind = classifyKeyword(keyword)
+    if (!WIRE_KEYWORDS.has(name)) {
+      const kind = classifyKeyword(name)
       all.add(kind)
       omitted.add(kind)
-      if ((keyword === "oneOf" || keyword === "anyOf") && Array.isArray(value)) {
+      if ((name === "oneOf" || name === "anyOf") && Array.isArray(value)) {
         for (const branch of value) collectConstraints(branch, depth, all, omitted, unionDepth + 1)
       }
       continue
     }
-    if (keyword === "properties" && isSchemaNode(value)) {
+    if (name === "properties" && isSchemaNode(value)) {
       for (const child of Object.values(value)) collectConstraints(child, depth + 1, all, omitted, unionDepth)
-    } else if (keyword === "items") {
+    } else if (name === "items") {
       collectConstraints(value, depth + 1, all, omitted, unionDepth)
-    } else if (keyword === "additionalProperties" && isSchemaNode(value)) {
+    } else if (name === "additionalProperties" && isSchemaNode(value)) {
       collectConstraints(value, depth + 1, all, omitted, unionDepth)
     }
   }

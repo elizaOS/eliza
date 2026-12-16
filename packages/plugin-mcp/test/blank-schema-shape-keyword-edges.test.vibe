@@ -1,6 +1,6 @@
 // spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"; spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"
 import { assert, it } from "@effect/vitest"
-import { mcpSchemaShapeId, mcpSchemaShapeText, mcpSchemaShapeValue, mcpSchemaShapeFacets, mcpToolParameters } from "../src/schema.vibe"
+import { mcpSchemaShapeId, mcpSchemaShapeText, mcpSchemaShapeValue, mcpSchemaShapeFacets, mcpSchemaShapeKeyword, mcpToolParameters, projectMcpSchema } from "../src/schema.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(mcpSchemaShapeText("\u200b"), undefined)
@@ -49,4 +49,12 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(mcpSchemaShapeText("Buy milk \uFE0F\u0301"), "Buy milk")
   assert.strictEqual(mcpSchemaShapeText("\u180B"), undefined)
   assert.strictEqual(mcpSchemaShapeText("\u034F"), undefined)
+})
+
+it("constraint accounting follows schema keywords with blank-rendering edges", () => {
+  assert.strictEqual(mcpSchemaShapeKeyword("properties\u200b"), "properties")
+  assert.strictEqual(mcpSchemaShapeKeyword("prop\u200berties"), "prop\u200berties")
+  const clean = projectMcpSchema({ type: "object", required: ["a"], properties: { a: { type: "string", pattern: "^x$" } } })
+  assert.deepStrictEqual(projectMcpSchema({ type: "object", required: ["a"], "properties\u200b": { a: { type: "string", pattern: "^x$" } } }), clean)
+  assert.deepStrictEqual(projectMcpSchema({ type: "object", "required\u2800": ["a"], properties: { a: { type: "string", pattern: "^x$" } } }), clean)
 })
