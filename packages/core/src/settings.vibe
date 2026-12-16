@@ -116,9 +116,14 @@ export function clearSaltCache(): void {
 
 const SETTINGS_V2_AAD = new TextEncoder().encode("elizaos:settings:v2")
 
+export function envelopeText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").replace(/\s+/g, "").replace(/^v2:/i, "v2:")
+}
+
 function isEncryptedV1(value: string): boolean {
-  if (value.charCodeAt(32) !== 58) return false
-  const parts = value.split(":")
+  const text = envelopeText(value)
+  if (text.charCodeAt(32) !== 58) return false
+  const parts = text.split(":")
   if (parts.length !== 2) return false
 
   const [ivHex, ciphertextHex] = parts
@@ -130,8 +135,9 @@ function isEncryptedV1(value: string): boolean {
 }
 
 function isEncryptedV2(value: string): boolean {
-  if (!value.startsWith("v2:")) return false
-  const parts = value.trimEnd().split(":")
+  const text = envelopeText(value)
+  if (!text.startsWith("v2:")) return false
+  const parts = text.split(":")
   if (parts.length !== 4) return false
   const [, ivHex, ciphertextHex, tagHex] = parts
   return (
@@ -175,7 +181,7 @@ effect function decryptEnvelope(value: string, salt: string) {
   if (kind === "Plaintext") {
     return value
   }
-  const parts = value.trimEnd().split(":")
+  const parts = envelopeText(value).split(":")
   const key = settingsKey(salt)
 
   if (kind === "AuthenticatedGcm") {
