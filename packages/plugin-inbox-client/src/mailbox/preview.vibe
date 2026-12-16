@@ -46,8 +46,10 @@ const NAMED_ENTITIES: Readonly<Record<string, string>> = {
   "&bull;": "\u2022",
   "&middot;": "\u00b7",
   "&dagger;": "\u2020",
+  "&Dagger;": "\u2021",
   "&permil;": "\u2030",
   "&prime;": "\u2032",
+  "&Prime;": "\u2033",
   "&lsaquo;": "\u2039",
   "&rsaquo;": "\u203a",
   "&laquo;": "\u00ab",
@@ -69,8 +71,7 @@ const NAMED_ENTITIES: Readonly<Record<string, string>> = {
 }
 
 function decodeHtmlEntity(reference: string): string {
-  const lower = reference.toLowerCase()
-  const mapped = NAMED_ENTITIES[lower]
+  const mapped = NAMED_ENTITIES[reference] ?? NAMED_ENTITIES[reference.toLowerCase()]
   if (mapped !== undefined) return mapped
   const numeric = /^&#(x[0-9a-f]{1,6}|[0-9]{1,7});$/i.exec(reference)
   if (numeric === null) return reference
