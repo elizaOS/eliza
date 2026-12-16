@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { copyrightWritten } from "../src/providers/maps.vibe"
+
+it("No map is credited by a copyright that renders as nothing", () => {
+  assert.isFalse(copyrightWritten("\u200b"))
+  assert.isTrue(copyrightWritten("Map data"))
+})
