@@ -1,0 +1,22 @@
+import { assert, describe, it } from "@effect/vitest"
+import { formatBoundedTranscriptWindow } from "../src/transcript-writer.vibe"
+
+describe("formatBoundedTranscriptWindow character bound", () => {
+  it.effect("splits no surrogate pair at the transcript window character bound", effect () => {
+    const bounded = formatBoundedTranscriptWindow(
+      [
+        {
+          id: "seg-1",
+          speakerLabel: "Speaker",
+          startMs: 0,
+          endMs: 1000,
+          text: `${"a".repeat(382)}🤖tail`,
+          words: [],
+        },
+      ],
+      { maxChars: 400 },
+    )
+    try Effect.try(() => assert.strictEqual(bounded.text, `[00:00] Speaker: ${"a".repeat(382)}`))
+    try Effect.try(() => assert.strictEqual(bounded.truncatedByChars, true))
+  })
+})
