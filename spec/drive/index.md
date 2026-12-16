@@ -23,16 +23,17 @@ capability the selected connection already holds (including Gmail and Calendar
 via `include_granted_scopes=true`). An account is readable when connected with
 a connection id and `google.drive.read`; it is writable only when it also holds
 `google.drive.write`. Cached Drive metadata, thumbnails and unsent edit
-proposals belong strictly to one `(session, connection, readable)` identity and
-are dropped whenever the session changes, the connection changes or read access
-ends.
+proposals belong to one session and one verified Google link. The link
+identifies the Cloud connection, Google subject and time of linking. Drop
+the cache when any of these changes, when the link cannot be established
+or when read access ends. Reconnecting the same address starts a new link.
 
 ```quint
 import drive as D from "../cloud/services/google/drive"
 type DriveGrantAsk = AskDriveRead | AskDriveWrite
 type DriveGrantTier = DriveNoTier | DriveReadOnlyTier | DriveWriteTier
 type DriveGrant = { connected: bool, hasConnection: bool, held: Set[D::DriveCapability] }
-type DriveCacheIdentity = { session: str, connection: str, readable: bool }
+type DriveCacheIdentity = { session: str, link: D::DriveLink, readable: bool }
 pure def driveAskedCapabilities(ask: DriveGrantAsk): Set[D::DriveCapability] =
   if (ask == AskDriveRead) Set(D::CapDriveRead) else Set(D::CapDriveRead, D::CapDriveWrite)
 pure def driveConsentCapabilities(ask: DriveGrantAsk, held: Set[D::DriveCapability]): Set[D::DriveCapability] =
@@ -44,9 +45,9 @@ pure def driveGrantTier(grant: DriveGrant): DriveGrantTier =
   else if (grant.held.contains(D::CapDriveWrite)) DriveWriteTier
   else DriveReadOnlyTier
 pure def driveCacheKeyed(identity: DriveCacheIdentity): bool =
-  identity.session != "" and identity.connection != "" and identity.readable
+  identity.session != "" and D::knownDriveLink(identity.link) and identity.readable
 pure def driveCacheDropped(before: DriveCacheIdentity, after: DriveCacheIdentity): bool =
-  not(driveCacheKeyed(before)) or not(driveCacheKeyed(after)) or before.session != after.session or before.connection != after.connection
+  not(driveCacheKeyed(before)) or not(driveCacheKeyed(after)) or before.session != after.session or not(D::matchesDriveLink(before.link, after.link))
 pure val heldValues = Set(Set(), Set(D::CapDriveRead), Set(D::CapDriveRead, D::CapDriveWrite))
 pure val grantValues = Set(
   { connected: true, hasConnection: true, held: Set(D::CapDriveRead) },
@@ -54,18 +55,21 @@ pure val grantValues = Set(
   { connected: true, hasConnection: false, held: Set(D::CapDriveRead) },
   { connected: false, hasConnection: true, held: Set(D::CapDriveRead, D::CapDriveWrite) })
 pure val beforeValues = Set(
-  { session: "s1", connection: "c1", readable: true },
-  { session: "s1", connection: "c2", readable: true },
-  { session: "s2", connection: "c1", readable: true },
-  { session: "s1", connection: "c1", readable: false },
-  { session: "", connection: "c1", readable: true })
+  { session: "s1", link: D::firstDriveLink, readable: true },
+  { session: "s1", link: { ...D::firstDriveLink, linkedAt: "2026-01-01T00:00:00.001Z" }, readable: true },
+  { session: "s1", link: { ...D::firstDriveLink, subject: "other" }, readable: true },
+  { session: "s1", link: { ...D::firstDriveLink, grantId: "g2" }, readable: true },
+  { session: "s1", link: D::noDriveLink, readable: true },
+  { session: "s2", link: D::firstDriveLink, readable: true },
+  { session: "s1", link: D::firstDriveLink, readable: false },
+  { session: "", link: D::firstDriveLink, readable: true })
 pure val afterValues = beforeValues
 pure def lawEveryDriveConsentIncludesReadAndKeepsHeld(ask: DriveGrantAsk, held: Set[D::DriveCapability]): bool =
   driveConsentCapabilities(ask, held).contains(D::CapDriveRead) and held.subseteq(driveConsentCapabilities(ask, held))
 pure def lawUnreadableDriveAccountHasNoTier(grant: DriveGrant): bool =
   not(driveAccountReadable(grant)) implies driveGrantTier(grant) == DriveNoTier
 pure def lawAccountOrSessionChangeDropsDriveCache(before: DriveCacheIdentity, after: DriveCacheIdentity): bool =
-  (before.session != after.session or before.connection != after.connection or not(after.readable)) implies driveCacheDropped(before, after)
+  (before.session != after.session or before.link != after.link or not(after.readable)) implies driveCacheDropped(before, after)
 ```
 
 ### Every managed Drive transport failure classifies into one actionable client failure kind
@@ -160,10 +164,41 @@ owner-approval boundary (never by LLM action arguments) — none of them ever
 auto-runs under `PrefDirect`. The host keeps the original approval card and,
 after the owner confirms, passes it to `runApprovedDriveAction` once. A copied
 card, message metadata and model arguments cannot grant approval. The action
-rechecks the runtime, owner, room, exact connection, full decoded input and
-current sharing target before acting. A different account, revision, payload,
+rechecks the runtime, owner, room, exact Google link, full decoded input
+and current sharing target before acting. Each request names the reviewed
+connection, Google subject and link time. A read dispatched by the host for
+a reviewed account must use that link on its first lookup. A missing or
+different link, a different requested account or reuse of a completed
+dispatch cannot fall back to an ordinary account lookup. Ordinary chat
+reads still select a connected account by name or ID. The agent checks
+the link again before disclosing results, including recent files and storage usage. An incomplete
+link or a relink cannot carry over a review, even for the same subject. A different account, revision, payload,
 recipient or decision requires fresh review. High-risk approval cards name
 the exact file, verified target recipient or public badge and applicable role.
+
+Stopping a request consumes its approval. The assistant checks for
+cancellation while verifying the account and sharing target and again
+before sending the change. A successful check that arrives after the stop
+cannot start a write or send a notification. If a change has already
+started, stopping it prevents further steps, including filling in a new
+document or spreadsheet. The assistant asks the owner to check Drive
+because it cannot tell whether the change took effect.
+
+A write also stops without a verified result if Drive acknowledges a
+change but a later step fails, including the final account check. The
+assistant asks the owner to check Drive before retrying. A new document
+without a revision cannot be reported as filled in. A refusal before any
+change keeps its original reason. A failed check alone is no evidence
+that the owner cancelled.
+
+After sending a change, a lost connection, an unreadable success response
+or a server failure (HTTP 5xx) leaves the result uncertain. The first
+change may already have created a file or sent a sharing notification.
+The assistant stops the chain and asks the owner to check Drive before
+retrying. The same failures while checking the account before dispatch
+keep their original cause. An explicit refusal of the first change,
+including a permission denial or rate limit, also keeps its cause.
+
 Docs and Slides edits both require the revision read by the caller. Providers
 (`DRIVE_ACCESS`, `DRIVE_RECENT_CONTEXT`) emit at most 10 metadata-only recent
 items and never auto-load file bodies into system prompts; agent file reads wrap
@@ -184,6 +219,19 @@ type DriveAgentPolicy = {
   explicitOwnerConfirmed: bool
 }
 type DriveAgentVerdict = AgentRunNow | AgentAwaitOwnerApproval | AgentRefused
+type DriveWriteStatus = DriveWriteLive | DriveWriteStopped | DriveWriteUncertain
+pure def driveWriteStatus(stopped: bool, dispatched: bool): DriveWriteStatus =
+  if (not(stopped)) DriveWriteLive else if (dispatched) DriveWriteUncertain else DriveWriteStopped
+pure def lawStoppedDriveWritesCannotContinue(dispatched: bool): bool =
+  driveWriteStatus(true, dispatched) != DriveWriteLive and
+    ((driveWriteStatus(true, dispatched) == DriveWriteUncertain) == dispatched)
+pure def failedDriveWriteNeedsCheck(dispatched: bool, acknowledged: bool, unclearReply: bool): bool =
+  dispatched and (acknowledged or unclearReply)
+pure def lawPreflightCannotReportAnUncertainChange(unclearReply: bool): bool =
+  not(failedDriveWriteNeedsCheck(false, false, unclearReply))
+pure def lawTheFirstWriteCanHaveAnUncertainReply(unclearReply: bool): bool =
+  failedDriveWriteNeedsCheck(true, false, unclearReply) == unclearReply and
+    failedDriveWriteNeedsCheck(true, true, unclearReply)
 pure val driveRecentContextMaxItems: int = 10
 pure def driveProviderPayloadValid(itemCount: int, includesFileBodies: bool): bool =
   itemCount >= 0 and itemCount <= driveRecentContextMaxItems and not(includesFileBodies)

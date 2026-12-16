@@ -1,4 +1,4 @@
-// spec/os/signIn/cloudRequests.md, "The agent reaches the broker only by a bodiless GET on the loopback host, without an origin, with the current launch's bearer"; spec/os/signIn/cloudRequests.md, "The broker forwards only the owner's Gmail and Calendar reads, with the lease, while the launch's owner holds it"; spec/os/signIn/cloudRequests.md, "The agent gets the cloud's status and body, or a refusal naming why nothing was read, and never the credential that read it"
+// spec/os/signIn/cloudRequests.md, "The agent reaches the broker only by a bodiless GET on the loopback host, without an origin, with the current launch's bearer"; spec/os/signIn/cloudRequests.md, "The broker forwards only the owner's Gmail, Calendar and Drive reads, with the lease, while the launch's owner holds it"; spec/os/signIn/cloudRequests.md, "The agent gets the cloud's status and body, or a refusal naming why nothing was read, and never the credential that read it"
 package ai.eliza.plugins.signin;
 
 import ai.eliza.os.agent.RouteGate.Method;
@@ -60,8 +60,8 @@ public final class GoogleBrokerPolicy {
   private static final String DRIVE_DOCS_PREFIX = DRIVE_PREFIX + "docs/";
   private static final String DRIVE_SHEETS_PREFIX = DRIVE_PREFIX + "sheets/";
   private static final String DRIVE_SLIDES_PREFIX = DRIVE_PREFIX + "slides/";
-  private static final List<String> DRIVE_SCOPE_FIELDS = List.of("side", "grantId", "expectedAccountId");
-  private static final List<String> DRIVE_PAGE_FIELDS = List.of("side", "grantId", "expectedAccountId", "pageSize", "pageToken");
+  private static final List<String> DRIVE_SCOPE_FIELDS = List.of("side", "grantId", "expectedAccountId", "expectedLinkedAt");
+  private static final List<String> DRIVE_PAGE_FIELDS = List.of("side", "grantId", "expectedAccountId", "expectedLinkedAt", "pageSize", "pageToken");
   private static final Map<Read, List<String>> PARTS = Map.ofEntries(
     Map.entry(Read.ACCOUNT_LIST, List.of("api", "v1", "eliza", "google", "accounts")),
     Map.entry(Read.MAIL_SEARCH, List.of("api", "v1", "eliza", "google", "gmail", "search")),
@@ -90,18 +90,18 @@ public final class GoogleBrokerPolicy {
     Map.entry(Read.CALENDAR_EVENT_READ, List.of("side", "grantId", "calendarId", "expectedAccountId")),
     Map.entry(Read.DRIVE_ABOUT, DRIVE_SCOPE_FIELDS),
     Map.entry(Read.DRIVE_DRIVES, DRIVE_PAGE_FIELDS),
-    Map.entry(Read.DRIVE_FILES, List.of("side", "grantId", "expectedAccountId", "pageSize", "pageToken", "orderBy", "corpora", "driveId", "parentId",
+    Map.entry(Read.DRIVE_FILES, List.of("side", "grantId", "expectedAccountId", "expectedLinkedAt", "pageSize", "pageToken", "orderBy", "corpora", "driveId", "parentId",
       "nameContains", "fullTextContains", "mimeType", "excludeFolders", "trashed", "starred", "sharedWithMe",
       "modifiedAfter", "modifiedBefore", "ownerEmail", "writerEmail", "readerEmail")),
     Map.entry(Read.DRIVE_FILE_READ, DRIVE_SCOPE_FIELDS),
-    Map.entry(Read.DRIVE_FILE_CONTENT, List.of("side", "grantId", "expectedAccountId", "rangeStart", "rangeEnd", "previewKind")),
-    Map.entry(Read.DRIVE_FILE_EXPORT, List.of("side", "grantId", "expectedAccountId", "mimeType", "sourceMimeType")),
+    Map.entry(Read.DRIVE_FILE_CONTENT, List.of("side", "grantId", "expectedAccountId", "expectedLinkedAt", "rangeStart", "rangeEnd", "previewKind")),
+    Map.entry(Read.DRIVE_FILE_EXPORT, List.of("side", "grantId", "expectedAccountId", "expectedLinkedAt", "mimeType", "sourceMimeType")),
     Map.entry(Read.DRIVE_FILE_PERMISSIONS, DRIVE_PAGE_FIELDS),
     Map.entry(Read.DRIVE_FILE_ACCESS_PROPOSALS, DRIVE_PAGE_FIELDS),
-    Map.entry(Read.DRIVE_FILE_COMMENTS, List.of("side", "grantId", "expectedAccountId", "pageSize", "pageToken", "includeDeleted")),
+    Map.entry(Read.DRIVE_FILE_COMMENTS, List.of("side", "grantId", "expectedAccountId", "expectedLinkedAt", "pageSize", "pageToken", "includeDeleted")),
     Map.entry(Read.DRIVE_DOC_READ, DRIVE_SCOPE_FIELDS),
-    Map.entry(Read.DRIVE_SHEET_READ, List.of("side", "grantId", "expectedAccountId", "ranges", "includeGridData")),
-    Map.entry(Read.DRIVE_SHEET_VALUES, List.of("side", "grantId", "expectedAccountId", "range", "valueRenderOption", "majorDimension")),
+    Map.entry(Read.DRIVE_SHEET_READ, List.of("side", "grantId", "expectedAccountId", "expectedLinkedAt", "ranges", "includeGridData")),
+    Map.entry(Read.DRIVE_SHEET_VALUES, List.of("side", "grantId", "expectedAccountId", "expectedLinkedAt", "range", "valueRenderOption", "majorDimension")),
     Map.entry(Read.DRIVE_SLIDE_READ, DRIVE_SCOPE_FIELDS),
     Map.entry(Read.NOT_BROKERED, List.of()));
   private static final List<Read> STATIC_READS = List.of(

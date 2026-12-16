@@ -49,6 +49,7 @@ export interface ManagedDriveTransport {
 export interface DriveScopeContext {
   readonly grantId?: string
   readonly expectedAccountId?: string
+  readonly expectedLinkedAt?: string
   readonly side?: "owner"
 }
 
@@ -84,6 +85,7 @@ function scopeQuery(scope?: DriveScopeContext): Readonly<Record<string, string |
     side: scope?.side ?? "owner",
     grantId: scope?.grantId,
     expectedAccountId: scope?.expectedAccountId,
+    expectedLinkedAt: scope?.expectedLinkedAt,
   }
 }
 
@@ -92,6 +94,7 @@ function scopeBody(scope?: DriveScopeContext): Readonly<Record<string, unknown>>
     side: scope?.side ?? "owner",
     ...(scope?.grantId === undefined ? {} : { grantId: scope.grantId }),
     ...(scope?.expectedAccountId === undefined ? {} : { expectedAccountId: scope.expectedAccountId }),
+    ...(scope?.expectedLinkedAt === undefined ? {} : { expectedLinkedAt: scope.expectedLinkedAt }),
   }
 }
 
@@ -264,6 +267,8 @@ function connectionOf(row: typeof DriveConnectionWire.Type): GoogleDriveConnecti
 function accountOf(row: typeof DriveConnectionWire.Type): DriveAccount {
   return {
     ...connectionOf(row),
+    googleAccountId: row.identity?.id ?? null,
+    linkedAt: row.linkedAt ?? null,
     label: row.identity?.email || row.identity?.name || "Google account",
     email: row.identity?.email ?? null,
   }

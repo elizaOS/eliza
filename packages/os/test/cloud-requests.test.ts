@@ -142,7 +142,7 @@ describe("Reach my account's cloud services without holding my key", () => {
 });
 
 describe("Let my agent read my mail without holding a mail credential", () => {
-  it("forwards only the launch owner's Gmail and Calendar reads from a private, current bearer, and says why anything else read nothing (spec/os/signIn/cloudRequests.md, \"The agent reaches the broker only by a bodiless GET on the loopback host, without an origin, with the current launch's bearer\"; spec/os/signIn/cloudRequests.md, \"The broker forwards only the owner's Gmail and Calendar reads, with the lease, while the launch's owner holds it\"; spec/os/signIn/cloudRequests.md, \"The agent gets the cloud's status and body, or a refusal naming why nothing was read, and never the credential that read it\"; spec/os/agentService/config.md, \"Only a cloud launch is handed the mail broker, by its address and a bearer for that launch, never a credential\")", () => {
+  it("forwards only the launch owner's Gmail, Calendar and Drive reads from a private, current bearer, and says why anything else read nothing (spec/os/signIn/cloudRequests.md, \"The agent reaches the broker only by a bodiless GET on the loopback host, without an origin, with the current launch's bearer\"; spec/os/signIn/cloudRequests.md, \"The broker forwards only the owner's Gmail, Calendar and Drive reads, with the lease, while the launch's owner holds it\"; spec/os/signIn/cloudRequests.md, \"The agent gets the cloud's status and body, or a refusal naming why nothing was read, and never the credential that read it\"; spec/os/agentService/config.md, \"Only a cloud launch is handed the mail broker, by its address and a bearer for that launch, never a credential\")", () => {
     const main = "ai.eliza.plugins.signin.GoogleBrokerJourney";
     const seen = JSON.parse(execFileSync(javaTool("java"), ["-cp", compileAdapter(main), main], { encoding: "utf8", timeout: 120_000 })) as Record<string, string>;
     const notBrokered = '404 {"reason":"not-brokered"}';
@@ -165,6 +165,8 @@ describe("Let my agent read my mail without holding a mail credential", () => {
       driveAbout: '200 {"accounts":[]}',
       driveDrives: '200 {"accounts":[]}',
       driveFiles: '200 {"accounts":[]}',
+      reviewedDriveFiles: '200 {"accounts":[]}',
+      calendarWithDriveLink: notBrokered,
       driveFile: '200 {"accounts":[]}',
       driveFileContent: '200 {"accounts":[]}',
       driveFileExport: '200 {"accounts":[]}',
@@ -227,6 +229,7 @@ describe("Let my agent read my mail without holding a mail credential", () => {
         "/api/v1/eliza/google/drive/about?side=owner&grantId=g1 as owner",
         "/api/v1/eliza/google/drive/drives?side=owner&grantId=g1&pageSize=50 as owner",
         "/api/v1/eliza/google/drive/files?side=owner&grantId=g1&pageSize=25&trashed=false as owner",
+        "/api/v1/eliza/google/drive/files?side=owner&grantId=g1&expectedAccountId=sub1&expectedLinkedAt=2026-12-10T12%3A00%3A00.000Z&pageSize=10 as owner",
         "/api/v1/eliza/google/drive/files/file_1-a?side=owner&grantId=g1 as owner",
         "/api/v1/eliza/google/drive/files/file_1-a/content?side=owner&grantId=g1&rangeStart=0&rangeEnd=1023&previewKind=agent_text as owner",
         "/api/v1/eliza/google/drive/files/file_1-a/export?side=owner&grantId=g1&mimeType=text%2Fplain as owner",

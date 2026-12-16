@@ -1,4 +1,4 @@
-// spec/os/signIn/cloudRequests.md, "Story: Let my agent read my mail without holding a mail credential"; spec/os/agentService/config.md, "Only a cloud launch is handed the mail broker, by its address and a bearer for that launch, never a credential"; spec/os/signIn/cloudRequests.md, "The agent reaches the broker only by a bodiless GET on the loopback host, without an origin, with the current launch's bearer"; spec/os/signIn/cloudRequests.md, "The broker forwards only the owner's Gmail and Calendar reads, with the lease, while the launch's owner holds it"; spec/os/signIn/cloudRequests.md, "The agent gets the cloud's status and body, or a refusal naming why nothing was read, and never the credential that read it"
+// spec/os/signIn/cloudRequests.md, "Story: Let my agent read my mail without holding a mail credential"; spec/os/agentService/config.md, "Only a cloud launch is handed the mail broker, by its address and a bearer for that launch, never a credential"; spec/os/signIn/cloudRequests.md, "The agent reaches the broker only by a bodiless GET on the loopback host, without an origin, with the current launch's bearer"; spec/os/signIn/cloudRequests.md, "The broker forwards only the owner's Gmail, Calendar and Drive reads, with the lease, while the launch's owner holds it"; spec/os/signIn/cloudRequests.md, "The agent gets the cloud's status and body, or a refusal naming why nothing was read, and never the credential that read it"
 package ai.eliza.plugins.signin;
 
 import ai.eliza.os.agent.AgentCredentials;
@@ -36,6 +36,8 @@ public final class GoogleBrokerJourney {
   private static final String DRIVE_ABOUT = "/api/v1/eliza/google/drive/about?side=owner&grantId=g1";
   private static final String DRIVE_DRIVES = "/api/v1/eliza/google/drive/drives?side=owner&grantId=g1&pageSize=50";
   private static final String DRIVE_FILES = "/api/v1/eliza/google/drive/files?side=owner&grantId=g1&pageSize=25&trashed=false";
+  private static final String DRIVE_LINK = "?side=owner&grantId=g1&expectedAccountId=sub1&expectedLinkedAt=2026-12-10T12%3A00%3A00.000Z";
+  static final String REVIEWED_DRIVE_FILES = "/api/v1/eliza/google/drive/files" + DRIVE_LINK + "&pageSize=10";
   private static final String DRIVE_FILE = "/api/v1/eliza/google/drive/files/file_1-a?side=owner&grantId=g1";
   private static final String DRIVE_FILE_CONTENT = "/api/v1/eliza/google/drive/files/file_1-a/content?side=owner&grantId=g1&rangeStart=0&rangeEnd=1023&previewKind=agent_text";
   private static final String DRIVE_FILE_EXPORT = "/api/v1/eliza/google/drive/files/file_1-a/export?side=owner&grantId=g1&mimeType=text%2Fplain";
@@ -153,6 +155,8 @@ public final class GoogleBrokerJourney {
       seen.add(take("driveAbout", read(first, DRIVE_ABOUT)));
       seen.add(take("driveDrives", read(first, DRIVE_DRIVES)));
       seen.add(take("driveFiles", read(first, DRIVE_FILES)));
+      seen.add(take("reviewedDriveFiles", read(first, REVIEWED_DRIVE_FILES)));
+      seen.add(take("calendarWithDriveLink", read(first, "/api/v1/eliza/google/calendar/calendars" + DRIVE_LINK)));
       seen.add(take("driveFile", read(first, DRIVE_FILE)));
       seen.add(take("driveFileContent", read(first, DRIVE_FILE_CONTENT)));
       seen.add(take("driveFileExport", read(first, DRIVE_FILE_EXPORT)));

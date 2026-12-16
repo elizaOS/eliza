@@ -4,7 +4,7 @@ import { serviceContractKey, serviceOf, type IAgentRuntime } from "@elizaos/core
 import {
   DriveChangesDisabled, DriveProtocolFailed, DriveUnreachable, driveAccountGrantTier, driveAccountIsReadable,
   driveAccountIsWritable, extractCloudRefusalDetails, managedDriveClient,
-  type DriveAccount, type DriveAccountTier, type DriveFailure, type DriveScopeContext, type ManagedDriveClient,
+  driveGrantScope, hasDriveLink, sameDriveLink, type LinkedDriveAccount, type DriveAccount, type DriveAccountTier, type DriveFailure, type DriveScopeContext, type ManagedDriveClient,
   type ManagedDriveTransport,
 } from "@elizaos/plugin-drive-client"
 import { FetchHttpClient, type HttpClient } from "effect/http"
@@ -90,10 +90,10 @@ export function agentDriveClient(runtime: IAgentRuntime): ManagedDriveClient | u
   return transport === undefined ? undefined : managedDriveClient(transport)
 }
 
-export type ReadableDriveAccount = DriveAccount & { readonly connectionId: string }
+export type ReadableDriveAccount = LinkedDriveAccount
 
 function isReadableAccount(account: DriveAccount): account is ReadableDriveAccount {
-  return driveAccountIsReadable(account)
+  return driveAccountIsReadable(account) && hasDriveLink(account)
 }
 
 function highestGrantTier(grants: readonly ReadableDriveAccount[]): DriveAccountTier {
@@ -141,21 +141,21 @@ export effect function withVerifiedDriveGrant<A>(
   const { grants } = before.success
   if (grants.length === 0) return { kind: "refused", reason: "not-connected" }
   const target = typeof requestedAccount === "object"
-    ? grants.find(grant => grant.connectionId === requestedAccount.connectionId)
+    ? grants.find(grant => sameDriveLink(requestedAccount, grant))
     : matchDriveAccount(grants, requestedAccount)
   if (target === undefined) {
+    if (typeof requestedAccount === "object") return { kind: "refused", reason: "grant-revoked" }
     return { kind: "refused", reason: "account-not-found", accounts: grants.map((g) => g.label).filter((l) => l !== "") }
   }
   if (requireWrite && !driveAccountIsWritable(target)) {
     return { kind: "refused", reason: "write-not-granted" }
   }
-  const scope: DriveScopeContext = { grantId: target.connectionId, side: "owner" }
-  const answer = try Effect.result(run(scope, target))
+  const answer = try Effect.result(run(driveGrantScope(target), target))
   if (Result.isFailure(answer)) return { kind: "failed", error: answer.failure }
 
   const after = try Effect.result(observeDriveGrants(client))
   if (Result.isFailure(after)) return { kind: "failed", error: after.failure }
-  const stillHeld = after.success.grants.find((g) => g.connectionId === target.connectionId)
+  const stillHeld = after.success.grants.find((g) => sameDriveLink(target, g))
   if (stillHeld === undefined || (requireWrite && !driveAccountIsWritable(stillHeld))) {
     return { kind: "refused", reason: "grant-revoked" }
   }
