@@ -1,9 +1,17 @@
 import { assert, it } from "@effect/vitest"
-import { databaseIdentityText } from "../src/store/identity.vibe"
+import { databaseIdentityText, readIdentity } from "../src/store/identity.vibe"
 
 it("No database identity renders as nothing", () => {
   assert.strictEqual(databaseIdentityText("\u2066"), undefined)
   assert.strictEqual(databaseIdentityText("\ufe0f"), undefined)
-  assert.strictEqual(databaseIdentityText("prod\u2069uction"), "production")
+  assert.strictEqual(databaseIdentityText("prod\u2069uction"), undefined)
   assert.strictEqual(databaseIdentityText("production"), "production")
+})
+
+it.effect("A stored identity carrying format characters reads unreadable, never cleaned into a match", effect () => {
+  const txOf = (digest: string) => ({
+    query: effect (sql: string) => sql.includes("to_regclass") ? [{ present: true }] : [{ digest, environment: "production" }],
+  })
+  assert.strictEqual((try readIdentity(txOf("abc\u2069def") as never)).kind, "unreadable")
+  assert.deepStrictEqual(try readIdentity(txOf("abcdef") as never), { kind: "identified", digest: "abcdef", environment: "production" })
 })
