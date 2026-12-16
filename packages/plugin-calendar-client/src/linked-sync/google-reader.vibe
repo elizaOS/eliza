@@ -111,8 +111,9 @@ export effect function googleCalendarReadEvent(event: GoogleCalendarEvent, calen
   const timeZone = event.timezone ?? calendar.timeZone
   if (event.isAllDay) {
     if (timeZone === null) throw new GoogleCalendarInvalidResponse()
-    begin = try civilMidnight(begin, timeZone)
-    end = try civilMidnight(end, timeZone)
+    try Effect.try({ try: () => new Intl.DateTimeFormat("en-US", { timeZone }), catch: () => new GoogleCalendarInvalidResponse() })
+    begin = try civilMidnight(begin, "UTC")
+    end = try civilMidnight(end, "UTC")
     if (!Number.isFinite(begin) || !Number.isFinite(end) || end <= begin) throw new GoogleCalendarInvalidResponse()
   } else if (timeZone !== null) {
     try Effect.try({ try: () => new Intl.DateTimeFormat("en-US", { timeZone }), catch: () => new GoogleCalendarInvalidResponse() })
