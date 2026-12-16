@@ -47,6 +47,7 @@ function defaultRowAccess(row: NoticeRow): NoticeRowAccess {
 function appAllowsPreview(status: MirrorStatus, row: NoticeRow, previewsEnabled: boolean): boolean {
   if (!previewsEnabled) return false
   if (row.source === "own") return true
+  if (row.appLabel.replace(/[\s\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc]/gu, "") === "") return false
   const matched = status.apps.filter((app) => app.label === row.appLabel)
   return matched.length > 0 && matched.every((app) => app.available && app.preview)
 }
