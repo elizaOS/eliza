@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { safeIntegerTypes } from "../src/worker-platform.vibe"
+
+it("No int8 value reads from text that is not a decimal integer", () => {
+  const read = safeIntegerTypes.getTypeParser(20)
+  assert.strictEqual(read("42"), 42)
+  assert.strictEqual(read("-7"), -7)
+  assert.throws(() => read(""))
+  assert.throws(() => read("0x10"))
+  assert.throws(() => read("+1"))
+  assert.throws(() => read(" 1"))
+})
