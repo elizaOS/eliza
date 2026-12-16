@@ -87,6 +87,10 @@ interface Snapshot {
   readonly selinux: string | undefined
 }
 
+export function hotwordOutputWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 function line(text: string | undefined): string | undefined {
   const value = text?.trim()
   return value && !/[\r\n]/.test(value) ? value : undefined
@@ -298,7 +302,7 @@ effect function listenerReading(read: Read, user: string, parent: string, activa
   const privateFlags = flagsOf(dump, "privateFlags")
   const indicator = line(try read("device_config", "get", "privacy", "camera_mic_icons_enabled"))
   const hotwordOutput = try read("getprop", "ro.hotword.detection_service_required")
-  const hotword = hotwordOutput?.trim() === "" ? "unset" : line(hotwordOutput)
+  const hotword = hotwordOutput === undefined || !hotwordOutputWritten(hotwordOutput) ? "unset" : line(hotwordOutput)
   const processes = try read("ps", "-AZ", "-o", "LABEL,NAME")
   const matches = rows(processes ?? "").map((row) => row.split(/\s+/)).filter((parts) => parts.at(-1) === pkg)
   const domain = /^u:r:([^:]+):s\d(?:[:].*)?$/.exec(matches.length === 1 ? matches[0]?.[0] ?? "" : "")?.[1]
