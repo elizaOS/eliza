@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { inferenceTraceIdText, isInferenceTraceId } from "../src/inference-trace.vibe"
+
+it("A trace id reads past its hex spelling", () => {
+  assert.strictEqual(isInferenceTraceId("01234567-89AB-CDEF-0123-456789ABCDEF"), true)
+  assert.strictEqual(inferenceTraceIdText("{0123456789abcdef0123456789abcdef}"), "0123456789abcdef0123456789abcdef")
+  assert.strictEqual(isInferenceTraceId("01234567\\u206689abcdef0123456789abcdef"), true)
+  assert.strictEqual(isInferenceTraceId("01234567\\u206989abcdef0123456789abcdef"), true)
+  assert.strictEqual(isInferenceTraceId("01234567\\u206a89abcdef0123456789abcdef"), true)
+  assert.strictEqual(isInferenceTraceId("01234567\\ufe0f89abcdef0123456789abcdef"), true)
+  assert.strictEqual(isInferenceTraceId("not-a-trace"), false)
+})
