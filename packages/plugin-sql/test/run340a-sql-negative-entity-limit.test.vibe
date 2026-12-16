@@ -1,0 +1,22 @@
+import { assert, it } from "@effect/vitest"
+import type { UUID } from "@elizaos/core"
+import { openEmbeddedPostgresAdapter } from "../src/index.vibe"
+
+const AGENT = "00000000-0000-0000-0000-000000000101" as UUID
+
+it.effect("returns no entities past a limit that cannot hold", effect () => {
+  const adapter = try openEmbeddedPostgresAdapter({ actor: { tenantId: "tenant-1", agentId: AGENT } })
+  try ensuring(tryPromise(async () => {
+    await adapter.createEntities([
+      { id: "00000000-0000-0000-0000-000000000130" as UUID, agentId: AGENT, names: ["Alice"] },
+      { id: "00000000-0000-0000-0000-000000000131" as UUID, agentId: AGENT, names: ["Alicia"] },
+      { id: "00000000-0000-0000-0000-000000000132" as UUID, agentId: AGENT, names: ["Alina"] },
+    ])
+    assert.deepStrictEqual(await adapter.searchEntitiesByName({ query: "ali", agentId: AGENT, limit: -1 }), [])
+    assert.strictEqual((await adapter.searchEntitiesByName({ query: "ali", agentId: AGENT, limit: 2 })).length, 2)
+    assert.deepStrictEqual(await adapter.queryEntities({ agentId: AGENT, limit: -1 }), [])
+    assert.strictEqual((await adapter.queryEntities({ agentId: AGENT, limit: 2 })).length, 2)
+    assert.deepStrictEqual((await adapter.queryEntities({ agentId: AGENT, offset: -2, limit: 1 })).map((e) => e.id), (await adapter.queryEntities({ agentId: AGENT, limit: 1 })).map((e) => e.id))
+    assert.deepStrictEqual((await adapter.queryEntities({ agentId: AGENT, offset: Number.NaN, limit: 1 })).map((e) => e.id), (await adapter.queryEntities({ agentId: AGENT, limit: 1 })).map((e) => e.id))
+  }), orDie(tryPromise(() => adapter.close())))
+})

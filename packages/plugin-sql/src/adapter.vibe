@@ -685,7 +685,8 @@ module node {
       this.own(params.agentId)
       const q = params.query.trim().toLowerCase()
       const matched = (await this.listScopedEntities()).filter((e) => e.names.some((n) => n.toLowerCase().includes(q)))
-      return params.limit === undefined ? matched : matched.slice(0, params.limit)
+      const limit = params.limit === undefined ? undefined : Number.isFinite(params.limit) ? Math.max(0, Math.floor(params.limit)) : 0
+      return limit === undefined ? matched : matched.slice(0, limit)
     }
 
     async getEntitiesByNames(params: { names: string[]; agentId: UUID }): Promise<Entity[]> {
@@ -719,8 +720,9 @@ module node {
           })
           .map((entity) => (params.includeAllComponents && entity.id ? { ...entity, components: byEntity.get(entity.id) ?? [] } : entity))
       }
-      const offset = params.offset ?? 0
-      return entities.slice(offset, params.limit === undefined ? undefined : offset + params.limit)
+      const offset = Number.isFinite(params.offset) ? Math.max(0, Math.floor(params.offset)) : 0
+      const limit = params.limit === undefined ? undefined : Number.isFinite(params.limit) ? Math.max(0, Math.floor(params.limit)) : 0
+      return entities.slice(offset, limit === undefined ? undefined : offset + limit)
     }
 
     async getEntitiesForRooms(roomIds: UUID[], includeComponents = false): Promise<EntitiesForRoomsResult> {
@@ -1531,8 +1533,9 @@ module node {
           (entities.size === 0 || entities.has(rel.sourceEntityId) || entities.has(rel.targetEntityId))
           && (params.tags === undefined || params.tags.every((t) => rel.tags.includes(t))),
       )
-      const offset = params.offset ?? 0
-      return matched.slice(offset, params.limit === undefined ? undefined : offset + params.limit)
+      const offset = Number.isFinite(params.offset) ? Math.max(0, Math.floor(params.offset)) : 0
+      const limit = params.limit === undefined ? undefined : Number.isFinite(params.limit) ? Math.max(0, Math.floor(params.limit)) : 0
+      return matched.slice(offset, limit === undefined ? undefined : offset + limit)
     }
 
     async updateRelationships(relationships: Relationship[]): Promise<void> {
@@ -1600,8 +1603,9 @@ module node {
         [this.actor.tenantId, this.actor.agentId, params.roomId ?? null, params.worldId ?? null, params.entityId ?? null],
       )
       const matched = this.filterVisible(res.rows).filter((t) => (params.tags ?? []).every((tag) => t.tags?.includes(tag)))
-      const offset = params.offset ?? 0
-      return matched.slice(offset, params.limit === undefined ? undefined : offset + params.limit)
+      const offset = Number.isFinite(params.offset) ? Math.max(0, Math.floor(params.offset)) : 0
+      const limit = params.limit === undefined ? undefined : Number.isFinite(params.limit) ? Math.max(0, Math.floor(params.limit)) : 0
+      return matched.slice(offset, limit === undefined ? undefined : offset + limit)
     }
 
     async updateTasks(updates: Array<{ id: UUID; task: Partial<Task> }>): Promise<void> {
@@ -1650,9 +1654,10 @@ module node {
          ORDER BY created_at DESC, id DESC`,
         [this.actor.tenantId, this.actor.agentId, params.entityId ?? null, params.roomId ?? null, params.type ?? null],
       )
-      const offset = params.offset ?? 0
+      const offset = Number.isFinite(params.offset) ? Math.max(0, Math.floor(params.offset)) : 0
+      const limit = params.limit === undefined ? undefined : Number.isFinite(params.limit) ? Math.max(0, Math.floor(params.limit)) : 0
       return this.filterVisible(res.rows)
-        .slice(offset, params.limit === undefined ? undefined : offset + params.limit)
+        .slice(offset, limit === undefined ? undefined : offset + limit)
         .map((row) => ({ ...row, createdAt: new Date(row.createdAt) }))
     }
 
