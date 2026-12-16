@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { accountStatusText, grantRevokedText } from "../src/billing/snapshot.vibe"
+
+it("A billing account status reads past its spelling", () => {
+  assert.strictEqual(accountStatusText(" Active "), "active")
+  assert.strictEqual(accountStatusText("del\\u2066eting"), "deleting")
+  assert.strictEqual(accountStatusText("era\\u2069sed"), "erased")
+  assert.strictEqual(accountStatusText("active\\u206a"), "active")
+  assert.strictEqual(accountStatusText("active\\ufe0f"), "active")
+  assert.strictEqual(grantRevokedText(" True "), true)
+  assert.strictEqual(accountStatusText("unknown"), undefined)
+})
