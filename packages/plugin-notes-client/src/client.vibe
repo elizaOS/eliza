@@ -374,7 +374,7 @@ export function noteScheduleText(note: StickyNote): string {
   if (actions.length > 0) return actions.join("\n")
   const items = openItems(data.items)
   if (items.length > 0) return items.join("\n")
-  return note.body.trim()
+  return note.body.replace(/[\u200b\ufeff\u2060]/gu, "").trim()
 }
 
 export async function noteScheduleDraft(note: StickyNote, kind: NoteScheduleKind): Promise<NoteScheduleDraftResult> {
