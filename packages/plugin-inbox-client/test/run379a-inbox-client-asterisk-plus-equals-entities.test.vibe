@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { decodeMailPreview } from "../src/mailbox/preview.vibe"
+
+describe("decodeMailPreview asterisk, plus and equals entities", () => {
+  it.effect("reads an asterisk, plus or equals entity as the symbol it shows", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(decodeMailPreview("2 &ast; 3 &plus; 4 &equals; 10"), "2 * 3 + 4 = 10")
+      assert.strictEqual(decodeMailPreview("a&amp;b"), "a&b")
+    })
+  })
+})
