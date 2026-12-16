@@ -111,8 +111,8 @@ export function classifyMobileSignal(signal: MobileSignalsSignal): MobileSignal 
   return "DeviceWake"
 }
 
-function healthDataPresent(health: Pick<MobileSignalsHealthSnapshot, "permissions" | "sleep" | "biometrics">): boolean {
-  return health.permissions.sleep || health.permissions.biometrics ||
+function healthDataPresent(health: Pick<MobileSignalsHealthSnapshot, "permissions" | "sleep" | "biometrics" | "warnings">): boolean {
+  return (health.warnings?.length ?? 0) > 0 || health.permissions.sleep || health.permissions.biometrics ||
     health.sleep.available || health.sleep.asleepAt !== null || health.sleep.awakeAt !== null ||
     health.biometrics.heartRateBpm !== null || health.biometrics.restingHeartRateBpm !== null ||
     health.biometrics.heartRateVariabilityMs !== null || health.biometrics.respiratoryRate !== null ||
