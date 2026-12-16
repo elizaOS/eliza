@@ -27,6 +27,7 @@ export function scanPythonLines(lines: readonly string[]): PythonSource {
         if (ch === '"' || ch === "'") {
           const quote = raw.startsWith(ch.repeat(3), i) ? ch.repeat(3) : ch;
           stack.push({ quote, formatted: /^(?:f|rf|fr)$/i.test(frame.prefix), depth: 0, prefix: "" });
+          frame.prefix = "";
           i += quote.length;
           continue;
         }
