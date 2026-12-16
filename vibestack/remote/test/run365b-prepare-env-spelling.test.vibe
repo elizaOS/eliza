@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { envNonNegOf } from "../prepare.ts"
+
+it("Prepare waits read only as long as their settings name", () => {
+  assert.strictEqual(envNonNegOf("1e3", 900), 900)
+  assert.strictEqual(envNonNegOf(" ", 900), 900)
+  assert.strictEqual(envNonNegOf("5000", 900), 5000)
+})
