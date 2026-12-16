@@ -367,12 +367,12 @@ export effect function stageBrowserOverlay(options: StageBrowserOverlay) {
   }
 }
 
-function parseReference(value: unknown): ProvenanceReference | undefined {
+export function parseReference(value: unknown): ProvenanceReference | undefined {
   if (!isRecord(value) || Object.keys(value).sort().join(",") !== "path,sha256" || typeof value.path !== "string" || typeof value.sha256 !== "string" || !HEX64.test(digestText(value.sha256))) return undefined
   return { path: chromiumText(value.path).replace(/\\/g, "/").replace(/^\.\//, ""), sha256: digestText(value.sha256) }
 }
 
-function parseAppPin(value: unknown, app: BrowserApp): BrowserAppPin | undefined {
+export function parseAppPin(value: unknown, app: BrowserApp): BrowserAppPin | undefined {
   if (!isRecord(value)) return undefined
   const apk = pinnedApk(value)
   const channel = chromiumText(text(value.channel)).toLowerCase()
