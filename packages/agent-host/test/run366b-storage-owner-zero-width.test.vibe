@@ -1,7 +1,16 @@
 import { assert, it } from "@effect/vitest"
-import { storageOwnerWritten } from "../src/storage/index.vibe"
+import { openDeviceStorage, storageOwnerWritten } from "../src/storage/index.vibe"
 
-it("No device storage owner renders as nothing", () => {
+it("No device storage owner renders as nothing", async () => {
   assert.isFalse(storageOwnerWritten("\u200b"))
+  assert.isFalse(storageOwnerWritten("\u2060"))
+  assert.isFalse(storageOwnerWritten("\u00ad"))
   assert.isTrue(storageOwnerWritten("user-1"))
+  let refused = false
+  try {
+    await openDeviceStorage({ embeddingDimensions: 0, account: { userId: "\u2060", organizationId: "org-1" } } as never)
+  } catch {
+    refused = true
+  }
+  assert.isTrue(refused)
 })
