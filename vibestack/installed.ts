@@ -13,7 +13,11 @@ export class InstallationChanged extends Error {
  * What was said of installed files, remembered across processes while each is unchanged: the same device, inode, size,
  * and modification and change times, which a copy or an archive cannot set back. An unchanged toolchain is not read again.
  */
-export const LASTING = path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "vibestack", "toolchain.json");
+export function lastingPath(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): string {
+  const xdg = env.XDG_CACHE_HOME;
+  return path.join(xdg && path.isAbsolute(xdg) ? xdg : path.join(home, ".cache"), "vibestack", "toolchain.json");
+}
+export const LASTING = lastingPath();
 const MAX_TOOLCHAIN_ENTRIES = 512;
 const PRUNE_EXISTENCE_THRESHOLD = 256;
 const TOUCH_FLUSH_AGE_MS = 60 * 60 * 1000;
@@ -110,9 +114,9 @@ export function stampsMatchRestored(recorded: string, current: string): boolean 
     if (recLines[i] === curLines[i]) continue;
     const r = recLines[i].split(":");
     const c = curLines[i].split(":");
-    if (r.length !== 5 || c.length !== 5) return false;
+    if (r.length !== 6 || c.length !== 6) return false;
     if (r[0] === c[0] && r[1] === c[1]) return false;
-    if (r[2] !== c[2]) return false;
+    if (r[2] !== c[2] || r[5] !== c[5]) return false;
     if (r[3] !== c[3]) {
       try {
         const rm = BigInt(r[3]);
@@ -219,7 +223,18 @@ export function pinnedEvaluators(root: string): { exe: string; home: string; pin
   return { exe, home, pinned };
 }
 
-function readEvaluator(root: string, observed?: string[]): string | undefined {
+interface ObservedManager {
+  file: string;
+  dev: bigint;
+  ino: bigint;
+  size: bigint;
+  mtimeNs: bigint;
+  ctimeNs: bigint;
+  mode: bigint;
+  digest: string;
+}
+
+function readEvaluator(root: string, observed?: string[], managers?: ObservedManager[]): string | undefined {
   const found = pinnedEvaluators(root);
   if (!found) return undefined;
   const { exe, home } = found;
@@ -233,9 +248,23 @@ function readEvaluator(root: string, observed?: string[]): string | undefined {
       if (observed) {
         const directory = path.dirname(file);
         const homeStat = fs.lstatSync(home, { bigint: true });
-        observed.push(exe, manager, stamp([manager]), file, fs.realpathSync(file), at,
+        observed.push(exe, manager, file, fs.realpathSync(file), at,
           `${homeStat.dev}:${homeStat.ino}:${homeStat.isSymbolicLink() ? "l" : "d"}`, fs.realpathSync(home),
           formatStamp(fs.lstatSync(directory, { bigint: true })), stamp([directory]));
+      }
+      if (managers) {
+        const mStat = fs.statSync(manager, { bigint: true });
+        if (!mStat.isFile()) return undefined;
+        managers.push({
+          file: manager,
+          dev: mStat.dev,
+          ino: mStat.ino,
+          size: mStat.size,
+          mtimeNs: mStat.mtimeNs,
+          ctimeNs: mStat.ctimeNs,
+          mode: mStat.mode & 0o700n,
+          digest: executableDigest(manager, formatStamp(mStat)),
+        });
       }
       digests.add(executableDigest(file, at));
     } catch { return undefined; }
@@ -312,10 +341,25 @@ export interface Evaluator { id: string; unchanged: () => boolean }
 
 export function installedEvaluator(root: string): Evaluator | undefined {
   const observed: string[] = [];
-  const id = readEvaluator(root, observed);
+  const managers: ObservedManager[] = [];
+  const id = readEvaluator(root, observed, managers);
   return id ? { id, unchanged: () => {
     const current: string[] = [];
-    return readEvaluator(root, current) === id && current.length === observed.length && current.every((value, i) => value === observed[i]);
+    if (readEvaluator(root, current) !== id || current.length !== observed.length || !current.every((value, i) => value === observed[i])) return false;
+    for (const m of managers) {
+      let stat: fs.BigIntStats;
+      try { stat = fs.statSync(m.file, { bigint: true }); } catch { return false; }
+      if (!stat.isFile() || stat.dev !== m.dev || stat.ino !== m.ino || stat.size !== m.size || stat.mtimeNs !== m.mtimeNs || (stat.mode & 0o700n) !== m.mode) return false;
+      if (stat.ctimeNs === m.ctimeNs) continue;
+      if (stat.nlink < 2n) return false;
+      try {
+        if (createHash("sha256").update(fs.readFileSync(m.file)).digest("hex") !== m.digest) return false;
+        const after = fs.statSync(m.file, { bigint: true });
+        if (!after.isFile() || after.dev !== m.dev || after.ino !== m.ino || after.size !== m.size || after.mtimeNs !== m.mtimeNs || (after.mode & 0o700n) !== m.mode) return false;
+        m.ctimeNs = after.ctimeNs;
+      } catch { return false; }
+    }
+    return true;
   } } : undefined;
 }
 
