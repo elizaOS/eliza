@@ -51,7 +51,7 @@ export function browserRecognitionConstructor(browser: SpeechRecognitionWindow):
 
 export function changedSpeechResults(event: SpeechRecognitionResultEvent): RecognitionSegment[] {
   const { results, resultIndex } = event
-  if (!Number.isSafeInteger(results.length) || !Number.isSafeInteger(resultIndex)) return []
+  if (!Number.isSafeInteger(results.length) || !Number.isSafeInteger(resultIndex) || resultIndex < 0) return []
   const changed: RecognitionSegment[] = []
   for (let index = resultIndex; mayReadResult(index, resultIndex, results.length); index += 1) {
     const entry = results[index]

@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { changedSpeechResults } from "../src/index.vibe"
+
+describe("changedSpeechResults negative result index", () => {
+  it.effect("forwards no speech segment from a result index below zero", effect () => {
+    const results = [{ isFinal: true, 0: { transcript: "hello", confidence: 0.9 } }]
+    try Effect.try(() => {
+      assert.deepStrictEqual(changedSpeechResults({ results, resultIndex: -1 } as never), [])
+      assert.strictEqual(changedSpeechResults({ results, resultIndex: 0 } as never).length, 1)
+    })
+  })
+})
