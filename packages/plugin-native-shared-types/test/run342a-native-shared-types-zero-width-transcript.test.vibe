@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { changedSpeechResults } from "../src/index.vibe"
+
+describe("changedSpeechResults zero-width transcript", () => {
+  it.effect("forwards no speech segment whose transcript renders as nothing", effect () => {
+    const segments = changedSpeechResults({
+      resultIndex: 0,
+      results: {
+        length: 4,
+        0: { isFinal: true, 0: { transcript: "\u200b", confidence: 0.9 } },
+        1: { isFinal: true, 0: { transcript: "\u200c\u200d", confidence: 0.9 } },
+        2: { isFinal: true, 0: { transcript: "\u00ad", confidence: 0.9 } },
+        3: { isFinal: true, 0: { transcript: "hello", confidence: 0.9 } },
+      },
+    })
+    try Effect.try(() => assert.deepStrictEqual(segments.map((segment) => segment.transcript), ["hello"]))
+  })
+})
