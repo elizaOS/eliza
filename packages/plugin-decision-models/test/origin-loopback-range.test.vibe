@@ -1,0 +1,22 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"
+import { assert, it } from "@effect/vitest"
+import { validateOriginUrl } from "../src/validation.vibe"
+
+it.effect("validateOriginUrl reads every 127/8 address as loopback (spec/core/models.md)", () =>
+  effect {
+    const second = try validateOriginUrl("http://127.0.0.2:8787/", "test")
+    const far = try validateOriginUrl("http://127.53.0.9:8787/", "test")
+    const named = try validateOriginUrl("http://app.localhost:8787/", "test")
+    const outside = try Effect.exit(validateOriginUrl("http://128.0.0.1:8787/", "test"))
+    const lookalike = try Effect.exit(validateOriginUrl("http://localhost.evil.example.com:8787/", "test"))
+    assert.deepStrictEqual(
+      { second, far, named, outside: Exit.isFailure(outside), lookalike: Exit.isFailure(lookalike) },
+      {
+        second: "http://127.0.0.2:8787",
+        far: "http://127.53.0.9:8787",
+        named: "http://app.localhost:8787",
+        outside: true,
+        lookalike: true,
+      },
+    )
+  })
