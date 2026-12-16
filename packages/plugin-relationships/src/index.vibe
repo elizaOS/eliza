@@ -266,6 +266,156 @@ async function withTenantGraph<R>(
   return run(service, tenantOf(runtime))
 }
 
+const GRAPH_ADD_ENTITY_VALUES_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, lone surrogates, private-use or
+// unassigned code points, noncharacters) name nothing here: a value made only
+// of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; blank edges are stripped and a
+// visible value is otherwise returned unmutated. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible. A lone mark
+// dangling after whitespace at the trailing edge is stripped with it.
+export function graphAddEntityValuesText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  const chars = [...trimmed]
+  const blankOnly = new RegExp(`^(?:${GRAPH_ADD_ENTITY_VALUES_BLANK_RENDERING.source})$`, "u")
+  const isMark = (char: string) => /\p{M}/u.test(char)
+  const isSpace = (char: string) => /\s/u.test(char)
+  const isBlankTail = (char: string) => blankOnly.test(char) || isMark(char) || isSpace(char)
+  // Edge strip in one pass each way: leading blank/mark/space and trailing
+  // blank/space characters are filler, interior characters are untouched.
+  // Scanning code points directly keeps the strip linear even for a long
+  // selector or mark run that does not reach the end of the string, where
+  // overlapping restore regexes backtracked catastrophically.
+  let start = 0
+  let end = chars.length
+  while (start < end && isBlankTail(chars[start])) start += 1
+  while (end > start && (blankOnly.test(chars[end - 1]) || isSpace(chars[end - 1]))) end -= 1
+  // A trailing blank edge followed by dangling marks blocks the edge
+  // strip; cut the tail at its first blank or space in one pass. Marks
+  // before that blank belong to the preceding visible base and stay.
+  let tailStart = end
+  while (tailStart > start && isBlankTail(chars[tailStart - 1])) tailStart -= 1
+  let cut = end
+  for (let index = tailStart; index < end; index += 1) {
+    if (blankOnly.test(chars[index]) || isSpace(chars[index])) { cut = index; break }
+  }
+  let cleaned = chars.slice(start, cut).join("")
+  // Grapheme extenders stripped above are restored only when they sit in
+  // the trailing blank tail directly after a visible base, with nothing
+  // but non-blank marks in between: a dangling mark, blank or space in
+  // front of an extender does not anchor it, so the strip is idempotent.
+  let suffixStart = chars.length
+  while (suffixStart > 0 && isBlankTail(chars[suffixStart - 1])) suffixStart -= 1
+  const base = suffixStart > 0 ? chars[suffixStart - 1] : undefined
+  const anchored = (index: number) => {
+    if (base === undefined || cleaned === "") return false
+    for (let i = suffixStart; i < index; i += 1) {
+      if (!isMark(chars[i]) || blankOnly.test(chars[i])) return false
+    }
+    return true
+  }
+  // A variation selector after a visible base is part of the grapheme
+  // ("❤️"), not blank edge filler; a lone selector still reads as unset.
+  const isSelector = (char: string) => /^[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]$/u.test(char)
+  let selectorIndex = -1
+  for (let i = suffixStart; i < chars.length; i += 1) {
+    if (isSelector(chars[i])) { selectorIndex = i; break }
+  }
+  if (selectorIndex >= 0 && anchored(selectorIndex)) {
+    let selectorEnd = selectorIndex
+    while (selectorEnd < chars.length && isSelector(chars[selectorEnd])) selectorEnd += 1
+    const run = chars.slice(selectorIndex, selectorEnd).join("")
+    if (!cleaned.endsWith(run)) cleaned += run
+  }
+  // Keycap sequences ("1️⃣") and tag-sequence flags (black flag plus tag
+  // characters) are visible graphemes too: restore them after the
+  // trailing strip like the selector, by suffix overlap so a selector
+  // already restored is not appended twice.
+  if (base !== undefined && cleaned !== "") {
+    let grapheme: string | undefined
+    if (/^[#*0-9]$/u.test(base)) {
+      let i = suffixStart
+      if (chars[i] === "\uFE0F") i += 1
+      if (chars[i] === "\u20E3") {
+        i += 1
+        while (i < chars.length && isSelector(chars[i])) i += 1
+        grapheme = base + chars.slice(suffixStart, i).join("")
+      }
+    } else if (base === "\u{1F3F4}") {
+      let i = suffixStart
+      while (i < chars.length && /^[\u{E0020}-\u{E007F}]$/u.test(chars[i])) i += 1
+      if (i > suffixStart) grapheme = base + chars.slice(suffixStart, i).join("")
+    }
+    if (grapheme !== undefined) {
+      // A keycap without VS16 is already in cleaned with any dangling
+      // marks after it (the combining enclosing mark is not blank), so
+      // drop those trailing marks before the overlap test or the whole
+      // grapheme is appended a second time.
+      const cleanedChars = [...cleaned]
+      let markEnd = cleanedChars.length
+      while (markEnd > 0 && isMark(cleanedChars[markEnd - 1]) && !grapheme.endsWith(cleanedChars[markEnd - 1])) markEnd -= 1
+      const withoutMarks = cleanedChars.slice(0, markEnd).join("")
+      if (withoutMarks.endsWith(grapheme)) cleaned = withoutMarks
+    }
+    if (grapheme !== undefined && !cleaned.endsWith(grapheme)) {
+      let overlap = 0
+      for (let length = Math.min(cleaned.length, grapheme.length); length > 0; length -= 1) {
+        if (cleaned.endsWith(grapheme.slice(0, length))) { overlap = length; break }
+      }
+      cleaned += grapheme.slice(overlap)
+    }
+  }
+  // Other trailing grapheme extenders are visible too: Mongolian free
+  // variation selectors, the combining grapheme joiner, and a ZWJ/ZWNJ
+  // directly after an Indic virama select the rendered form, so restore
+  // them like the selector when they directly follow a visible base; a
+  // lone or whitespace-dangling extender still reads as unset/stripped.
+  const isExtender = (char: string) => /^[\u180B-\u180D\u180F\u034F]$/u.test(char)
+  let extenderIndex = -1
+  let extenderEnd = -1
+  for (let i = suffixStart; i < chars.length; i += 1) {
+    if (isExtender(chars[i])) {
+      extenderIndex = i
+      extenderEnd = i
+      while (extenderEnd < chars.length && isExtender(chars[extenderEnd])) extenderEnd += 1
+      break
+    }
+    if (isMark(chars[i]) && (chars[i + 1] === "\u200C" || chars[i + 1] === "\u200D")) {
+      extenderIndex = i
+      extenderEnd = i + 2
+      while (extenderEnd < chars.length && isExtender(chars[extenderEnd])) extenderEnd += 1
+      break
+    }
+  }
+  if (extenderIndex >= 0 && anchored(extenderIndex)) {
+    const extender = chars.slice(extenderIndex, extenderEnd).join("")
+    if (!cleaned.endsWith(extender)) {
+      const first = chars[extenderIndex]
+      cleaned += cleaned.endsWith(first) ? extender.slice(first.length) : extender
+    }
+  }
+  return cleaned.replace(GRAPH_ADD_ENTITY_VALUES_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+export function graphAddEntityValuesId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (graphAddEntityValuesText(trimmed) !== trimmed) return undefined
+  return trimmed.replace(GRAPH_ADD_ENTITY_VALUES_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
+export function graphAddEntityValuesCounts(graph: RelationshipGraph): { readonly entityCount: number; readonly relationshipCount: number; readonly identityCount: number } {
+  const entities = graph.entities.filter((entity) => graphAddEntityValuesId(entity.space) === entity.space && graphAddEntityValuesId(entity.entityId) === entity.entityId && graphAddEntityValuesText(entity.entityName) !== undefined)
+  const entityKeys = new Set(entities.map((entity) => `${entity.space}\u0000${entity.entityId}`))
+  const edges = graph.edges.filter((edge) => graphAddEntityValuesId(edge.edgeSpace) === edge.edgeSpace && graphAddEntityValuesId(edge.fromId) === edge.fromId && graphAddEntityValuesId(edge.toId) === edge.toId && graphAddEntityValuesText(edge.relation) !== undefined && entityKeys.has(`${edge.edgeSpace}\u0000${edge.fromId}`) && entityKeys.has(`${edge.edgeSpace}\u0000${edge.toId}`))
+  const identities = graph.identities.filter((claim) => graphAddEntityValuesId(claim.tenant) === claim.tenant && graphAddEntityValuesId(claim.entity) === claim.entity && graphAddEntityValuesId(claim.identitySource) === claim.identitySource && graphAddEntityValuesId(claim.identityValue) === claim.identityValue)
+  return { entityCount: entities.length, relationshipCount: edges.length, identityCount: identities.length }
+}
+
 export const relationshipsAction = defineAction(relationshipsActionInstance, {
   description: "Manage non-identity entities and relationships inside the active tenant's relationship graph.",
   similes: ["MANAGE_RELATIONSHIPS", "GRAPH_RELATIONS", "ADD_RELATIONSHIP"],
@@ -282,11 +432,16 @@ export const relationshipsAction = defineAction(relationshipsActionInstance, {
   handle: {
     AddEntity: (input, tools) =>
       withTenantGraph(tools.runtime, async (service, tenant) => {
+        const entityName = graphAddEntityValuesText(input.entityName)
+        if (graphAddEntityValuesId(input.entityId) !== input.entityId || entityName === undefined) {
+          return { refused: "Entity could not be added." }
+        }
         try {
-          const graph = await service.addEntity(tenant, input.entityId, input.entityName)
+          const graph = await service.addEntity(tenant, input.entityId, entityName)
           return {
             filed: [] as const,
-            text: `Added entity "${input.entityName}" (${input.entityId}).`,
+            text: `Added entity "${entityName}" (${input.entityId}).`,
+            values: graphAddEntityValuesCounts(graph),
             data: { revision: graph.revision, entityId: input.entityId },
           }
         } catch {

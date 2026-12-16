@@ -1,0 +1,71 @@
+// spec/relationships/index.md, "Story: Resolve people and manage the graph inside my agent"; spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person"; spec/relationships/index.md, "The two endpoints of a relationship must belong to the requested tenant"; spec/relationships/index.md, "Merging duplicates retargets the edges of that tenant and preserves other tenants"; spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges"; spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them"
+import { assert, it } from "@effect/vitest"
+import { graphAddEntityValuesId, graphAddEntityValuesText, graphAddEntityValuesCounts } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(graphAddEntityValuesText("\u200b"), undefined)
+  assert.strictEqual(graphAddEntityValuesText("\u2800"), undefined)
+  assert.strictEqual(graphAddEntityValuesText("\uFFFC"), undefined)
+  assert.strictEqual(graphAddEntityValuesText("\u{16FE4}"), undefined)
+  assert.strictEqual(graphAddEntityValuesText("\u11A7"), undefined)
+  assert.strictEqual(graphAddEntityValuesText("\u11FF"), undefined)
+  assert.strictEqual(graphAddEntityValuesText("\u0301"), undefined)
+  assert.strictEqual(graphAddEntityValuesText("\uFFFF"), undefined)
+  assert.strictEqual(graphAddEntityValuesText("\uD800"), undefined)
+  assert.strictEqual(graphAddEntityValuesText("\uE000"), undefined)
+  assert.strictEqual(graphAddEntityValuesText("\u0378"), undefined)
+  assert.strictEqual(graphAddEntityValuesText("e\u0301"), "e\u0301")
+  assert.strictEqual(graphAddEntityValuesText("report\u200b"), "report")
+  assert.strictEqual(graphAddEntityValuesText("Ana \u0301"), "Ana")
+  assert.strictEqual(graphAddEntityValuesText("status"), "status")
+  assert.strictEqual(graphAddEntityValuesText("class"), "class")
+  assert.strictEqual(graphAddEntityValuesText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(graphAddEntityValuesText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(graphAddEntityValuesText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("return no add-entity action values with blank-rendering edges", () => {
+  assert.strictEqual(graphAddEntityValuesText("Ana"), "Ana")
+  assert.strictEqual(graphAddEntityValuesText("\u200b"), undefined)
+  assert.strictEqual(graphAddEntityValuesId("ana-1"), "ana-1")
+  const counts = graphAddEntityValuesCounts({
+    revision: 3,
+    entities: [
+      { space: "tenant-1", entityId: "ana-1", entityName: "\u200bAna" },
+      { space: "tenant-1", entityId: "\u200bbo-1", entityName: "Bo" },
+    ],
+    edges: [{ edgeSpace: "tenant-1", fromId: "ana-1", toId: "bo-1", relation: "knows" }],
+    identities: [{ tenant: "tenant-1", entity: "ana-1", identitySource: "email", identityValue: "ana@example.com" }],
+  } as never)
+  assert.deepStrictEqual(counts, { entityCount: 1, relationshipCount: 0, identityCount: 1 })
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(graphAddEntityValuesText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(graphAddEntityValuesText("hello \u{E0100}"), "hello")
+  assert.strictEqual(graphAddEntityValuesText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(graphAddEntityValuesText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(graphAddEntityValuesText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(graphAddEntityValuesText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(graphAddEntityValuesText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(graphAddEntityValuesText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(graphAddEntityValuesText("1\u20E3\u0301"), "1\u20E3")
+  assert.strictEqual(graphAddEntityValuesText("#\u20E3\u0301"), "#\u20E3")
+  assert.strictEqual(graphAddEntityValuesText("*\u20E3\u0301"), "*\u20E3")
+  assert.strictEqual(graphAddEntityValuesText("x1\u20E3\u0301"), "x1\u20E3")
+  assert.strictEqual(graphAddEntityValuesText("1\u20E3"), "1\u20E3")
+  assert.strictEqual(graphAddEntityValuesText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(graphAddEntityValuesText("\u2764\uFE0F\uFE0F"), "\u2764\uFE0F\uFE0F")
+  assert.strictEqual(graphAddEntityValuesText("x\u034F\u034F"), "x\u034F\u034F")
+  assert.strictEqual(graphAddEntityValuesText("1\uFE0F\u20E3\uFE0F"), "1\uFE0F\u20E3\uFE0F")
+  assert.strictEqual(graphAddEntityValuesText("x1\uFE0F\u20E3"), "x1\uFE0F\u20E3")
+  assert.strictEqual(graphAddEntityValuesText("hello 1\uFE0F\u20E3"), "hello 1\uFE0F\u20E3")
+  assert.strictEqual(graphAddEntityValuesText("Ship" + "\u200b\u0301".repeat(4000)), "Ship")
+  assert.strictEqual(graphAddEntityValuesText("\u180B"), undefined)
+  assert.strictEqual(graphAddEntityValuesText("\u034F"), undefined)
+  assert.strictEqual(graphAddEntityValuesText("Buy milk \u0301\uFE0F"), "Buy milk")
+  assert.strictEqual(graphAddEntityValuesText("\u2764 \u0301\uFE0F"), "\u2764")
+  assert.strictEqual(graphAddEntityValuesText("a\u200B\u0301\u034F"), "a")
+  assert.strictEqual(graphAddEntityValuesText("a\uFE0F\u0301\u034F"), "a\uFE0F")
+  assert.strictEqual(graphAddEntityValuesText("e\u0301\uFE0F"), "e\u0301\uFE0F")
+})
