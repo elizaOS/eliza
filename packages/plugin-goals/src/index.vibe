@@ -132,7 +132,7 @@ export const goalViewsAction: Action = defineAction(goalViewsActionInstance, {
       if (ownerId === undefined) return ownerRefused
       const row: GoalViewRow = {
         ownerId,
-        goalId: input.goalId.trim(),
+        goalId: input.goalId.replace(/[\u200b\ufeff\u2060]/gu, "").trim(),
         title: input.title.trim(),
         goalStatus: input.status.tag === "SomeGoalStatus" ? input.status.given : "GoalActive",
         goalReview: input.review.tag === "SomeGoalReview" ? input.review.given : "ReviewIdle",
