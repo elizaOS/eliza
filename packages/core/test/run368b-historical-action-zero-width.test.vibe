@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { historicalTextWritten } from "../src/runtime/completion-context.vibe"
+
+it("No historical action or scope renders as nothing", () => {
+  assert.isFalse(historicalTextWritten("\u200b"))
+  assert.isFalse(historicalTextWritten("  "))
+  assert.isTrue(historicalTextWritten("mail.send"))
+})

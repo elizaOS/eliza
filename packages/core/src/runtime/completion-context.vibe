@@ -306,6 +306,10 @@ interface HistoricalEvidenceBinding {
 
 error UnparsableHistoricalReceipt { cause: unknown }
 
+export function historicalTextWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 effect function historicalEntryBound(
   observation: unknown,
   event: ContextSegmentEvent,
@@ -320,7 +324,7 @@ effect function historicalEntryBound(
     || Object.keys(observation).sort().join(",") !== "actionName,receipt,success"
     || !("actionName" in observation)
     || typeof observation.actionName !== "string"
-    || !observation.actionName.trim()
+    || !historicalTextWritten(observation.actionName)
     || !("success" in observation)
     || typeof observation.success !== "boolean"
     || (!effects && observation.success !== true)
@@ -372,7 +376,7 @@ effect function keepsHistoricalEvidence(
       || Object.keys(receipt).sort().join(",") !== `${field},requestSourceEventId,scope`
       || !("scope" in receipt)
       || typeof receipt.scope !== "string"
-      || !receipt.scope.trim()
+      || !historicalTextWritten(receipt.scope)
       || !Array.isArray(entries)
       || !entries.length
     ) {
