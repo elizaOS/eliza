@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { spokenForm } from "../src/screen/speech-text.vibe"
+
+describe("spokenForm congruent and proportional signs", () => {
+  it.effect("says a congruent or proportional sign in words", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(spokenForm("a ≅ b."), "a is congruent to b.")
+      assert.strictEqual(spokenForm("c ∝ d"), "c is proportional to d")
+    })
+  })
+})
