@@ -1,0 +1,67 @@
+// spec/goals/index.md, "Story: Review my goals and check-in history"; spec/goals/index.md, "Only the owner's goals are returned in the selected status group"; spec/goals/index.md, "A goal's history is scoped to the exact owner and goal identifier"; spec/goals/index.md, "GOAL_VIEWS lists the owner's goals, reads check-in history, and imports eligible records"; spec/goals/index.md, "The owner's goal overview is offered in the goals and general contexts"
+import { assert, it } from "@effect/vitest"
+import { goalHistoryValuesId, goalHistoryValuesText, goalHistoryValuesEntries } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(goalHistoryValuesText("\u200b"), undefined)
+  assert.strictEqual(goalHistoryValuesText("\u2800"), undefined)
+  assert.strictEqual(goalHistoryValuesText("\uFFFC"), undefined)
+  assert.strictEqual(goalHistoryValuesText("\u{16FE4}"), undefined)
+  assert.strictEqual(goalHistoryValuesText("\u11A7"), undefined)
+  assert.strictEqual(goalHistoryValuesText("\u11FF"), undefined)
+  assert.strictEqual(goalHistoryValuesText("\u0301"), undefined)
+  assert.strictEqual(goalHistoryValuesText("\uFFFF"), undefined)
+  assert.strictEqual(goalHistoryValuesText("\uD800"), undefined)
+  assert.strictEqual(goalHistoryValuesText("\uE000"), undefined)
+  assert.strictEqual(goalHistoryValuesText("\u0378"), undefined)
+  assert.strictEqual(goalHistoryValuesText("e\u0301"), "e\u0301")
+  assert.strictEqual(goalHistoryValuesText("report\u200b"), "report")
+  assert.strictEqual(goalHistoryValuesText("Ana \u0301"), "Ana")
+  assert.strictEqual(goalHistoryValuesText("status"), "status")
+  assert.strictEqual(goalHistoryValuesText("class"), "class")
+  assert.strictEqual(goalHistoryValuesText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(goalHistoryValuesText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(goalHistoryValuesText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("return no goal history action values with blank-rendering edges", () => {
+  assert.strictEqual(goalHistoryValuesText("Checked in"), "Checked in")
+  assert.strictEqual(goalHistoryValuesText("\u200b"), undefined)
+  assert.strictEqual(goalHistoryValuesId("goal-1"), "goal-1")
+  const entries = goalHistoryValuesEntries([
+    { reviewOwner: "owner-1", reviewGoal: "goal-1", recordedAt: 1, reviewText: "\u200bChecked in\u2800" },
+    { reviewOwner: "\u200bowner-1", reviewGoal: "goal-1", recordedAt: 2, reviewText: "Hidden" },
+    { reviewOwner: "owner-1", reviewGoal: "goal-1", recordedAt: 3, reviewText: "\u2800" },
+  ] as never)
+  assert.deepStrictEqual(entries.map((entry) => entry.reviewText), ["Checked in"])
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(goalHistoryValuesText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(goalHistoryValuesText("hello \u{E0100}"), "hello")
+  assert.strictEqual(goalHistoryValuesText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(goalHistoryValuesText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(goalHistoryValuesText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(goalHistoryValuesText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(goalHistoryValuesText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(goalHistoryValuesText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(goalHistoryValuesText("1\u20E3\u0301"), "1\u20E3")
+  assert.strictEqual(goalHistoryValuesText("#\u20E3\u0301"), "#\u20E3")
+  assert.strictEqual(goalHistoryValuesText("*\u20E3\u0301"), "*\u20E3")
+  assert.strictEqual(goalHistoryValuesText("x1\u20E3\u0301"), "x1\u20E3")
+  assert.strictEqual(goalHistoryValuesText("1\u20E3"), "1\u20E3")
+  assert.strictEqual(goalHistoryValuesText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(goalHistoryValuesText("\u2764\uFE0F\uFE0F"), "\u2764\uFE0F\uFE0F")
+  assert.strictEqual(goalHistoryValuesText("x\u034F\u034F"), "x\u034F\u034F")
+  assert.strictEqual(goalHistoryValuesText("1\uFE0F\u20E3\uFE0F"), "1\uFE0F\u20E3\uFE0F")
+  assert.strictEqual(goalHistoryValuesText("x1\uFE0F\u20E3"), "x1\uFE0F\u20E3")
+  assert.strictEqual(goalHistoryValuesText("hello 1\uFE0F\u20E3"), "hello 1\uFE0F\u20E3")
+  assert.strictEqual(goalHistoryValuesText("Ship" + "\u200b\u0301".repeat(4000)), "Ship")
+  assert.strictEqual(goalHistoryValuesText("\u180B"), undefined)
+  assert.strictEqual(goalHistoryValuesText("\u034F"), undefined)
+  assert.strictEqual(goalHistoryValuesText("Buy milk \u0301\uFE0F"), "Buy milk")
+  assert.strictEqual(goalHistoryValuesText("\u2764 \u0301\uFE0F"), "\u2764")
+  assert.strictEqual(goalHistoryValuesText("a\u200B\u0301\u034F"), "a")
+  assert.strictEqual(goalHistoryValuesText("a\uFE0F\u0301\u034F"), "a\uFE0F")
+  assert.strictEqual(goalHistoryValuesText("e\u0301\uFE0F"), "e\u0301\uFE0F")
+})
