@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { TrajectoryLoggerService } from "../src/index.vibe"
+
+describe("TrajectoryLoggerService zero-width provider step id", () => {
+  it.effect("records a provider access under the step its zero-width characters hide", effect () => {
+    const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+    const runId = service.startTrajectory("agent-1", { trajectoryId: "turn-1", source: "chat" })
+    const stepId = service.startStep(runId)
+    service.logProviderAccess({ stepId: stepId.replace("-", "\u200b-"), providerName: "memory", purpose: "read", durationMs: 1 } as never)
+      service.logProviderAccess({ stepId: stepId.replace("-", "\u200c-"), providerName: "memory", purpose: "read", durationMs: 1 } as never)
+      service.logProviderAccess({ stepId: stepId.replace("-", "\u0600-"), providerName: "memory", purpose: "read", durationMs: 1 } as never)
+    const steps = service.getTrajectory(runId)?.steps ?? []
+    try Effect.try(() => assert.strictEqual(steps[0]?.providerAccesses?.[0]?.providerName, "memory"))
+  })
+})
