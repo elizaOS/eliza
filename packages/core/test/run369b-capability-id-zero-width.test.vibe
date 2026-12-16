@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { capabilityIdWritten } from "../src/capabilities/retrieval.vibe"
+
+it("No capability id renders as nothing", () => {
+  assert.isFalse(capabilityIdWritten("\u200b"))
+  assert.isFalse(capabilityIdWritten("\u2060"))
+  assert.isFalse(capabilityIdWritten("\u00ad"))
+  assert.isFalse(capabilityIdWritten("\u0600"))
+  assert.isFalse(capabilityIdWritten("\u0007"))
+  assert.isFalse(capabilityIdWritten("\u0301"))
+  assert.isFalse(capabilityIdWritten("  "))
+  assert.isTrue(capabilityIdWritten("mail.send"))
+})
