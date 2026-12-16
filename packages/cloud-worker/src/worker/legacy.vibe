@@ -29,6 +29,10 @@ interface WorkerOnlyRoute<E extends LegacyBindings> {
   readonly serve: (request: Request, env: E, db: Client, ports: WorkerPorts<E>) => Promise<Response>
 }
 
+export function allowedOrigin(origin: string | null, configured: string | undefined): boolean {
+  return origin !== null && configured !== undefined && origin === configured.replace(/\/+$/, "")
+}
+
 const remindersPath = "/api/v1/calendar-reminders/device"
 const mailLeaseReads = [
   "/api/v1/eliza/google/status", "/api/v1/eliza/google/gmail/triage", "/api/v1/eliza/google/gmail/search", "/api/v1/eliza/google/gmail/read",
@@ -80,7 +84,7 @@ function admitGraceDevice(request: Request, db: Client, access: "MailLease" | "D
 async function graceGoogleRequest<E extends LegacyBindings>(request: Request, env: E, db: Client, ports: WorkerPorts<E>, access: GraceGoogleAccess) {
   const browser = !request.headers.has("authorization")
   const origin = request.headers.get("origin")
-  if (browser && origin !== env.WEB_ORIGIN && !(access === "GraceCallback" && origin === null)) return refusal(403, "forbidden_origin")
+  if (browser && !allowedOrigin(origin, env.WEB_ORIGIN) && !(access === "GraceCallback" && origin === null)) return refusal(403, "forbidden_origin")
   if (!graceGoogleAdmits(access, !browser)) return refusal(401, "authentication_required")
   const deviceWrite = graceDeviceWrite(access, !browser)
   const credential = access === "GraceArrival" ? await cloudCredential(request) : null
@@ -216,7 +220,7 @@ function corsFor(request: Request, env: LegacyBindings, path: string) {
         : "Authorization, Content-Type, Idempotency-Key",
     } : {}),
   })
-  return { origin, cors, foreign: origin !== null && origin !== env.WEB_ORIGIN && origin !== env.PUBLIC_API_ORIGIN }
+  return { origin, cors, foreign: origin !== null && !allowedOrigin(origin, env.WEB_ORIGIN) && !allowedOrigin(origin, env.PUBLIC_API_ORIGIN) }
 }
 
 export async function workerOnlyRequest<E extends LegacyBindings>(request: Request, env: E, ports: WorkerPorts<E>, google?: { access: GraceGoogleAccess; enabled: boolean }, decision?: () => Promise<Response>): Promise<Response> {
@@ -224,7 +228,7 @@ export async function workerOnlyRequest<E extends LegacyBindings>(request: Reque
   const route = workerOnlyRoutes<E>().find((each) => each.owns(path, ports))
   const { origin, cors, foreign } = corsFor(request, env, path)
   if (foreign) return WorkerResponse.json({ error: "forbidden_origin" }, { status: 403 })
-  if (google !== undefined && (destination !== env.PUBLIC_API_ORIGIN || !google.enabled)) return WorkerResponse.json({ error: "capability_unavailable" }, { status: 404, headers: cors })
+  if (google !== undefined && (!allowedOrigin(destination, env.PUBLIC_API_ORIGIN) || !google.enabled)) return WorkerResponse.json({ error: "capability_unavailable" }, { status: 404, headers: cors })
   if (request.method === "OPTIONS") return new WorkerResponse(null, { status: 204, headers: cors })
   if (request.method !== "GET" && !origin && !request.headers.has("authorization") &&
       path !== "/api/auth/device/exchange" && !ownsPasswordBackupPath(path)) {
