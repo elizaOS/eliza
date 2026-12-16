@@ -1,8 +1,13 @@
 import { assert, it } from "@effect/vitest"
-import { checkpointTextWritten } from "../src/runtime/history-window.vibe"
+import { checkpointTextWritten, parseCompactionCheckpoint } from "../src/runtime/history-window.vibe"
 
 it("No compaction checkpoint text renders as nothing", () => {
   assert.isFalse(checkpointTextWritten("\u200b"))
+  assert.isFalse(checkpointTextWritten("\u2060"))
   assert.isFalse(checkpointTextWritten("  "))
   assert.isTrue(checkpointTextWritten("msg-1"))
+  const base = { version: 1, compactedCount: 2, summary: "Earlier", standingInstructions: [], participants: [], highlights: [] }
+  assert.strictEqual(parseCompactionCheckpoint({ ...base, boundaryId: " msg-1 " })?.boundaryId, "msg-1")
+  assert.isUndefined(parseCompactionCheckpoint({ ...base, boundaryId: "\u2060" }))
+  assert.isUndefined(parseCompactionCheckpoint({ ...base, boundaryId: "msg-1", highlights: ["\u00ad"] }))
 })
