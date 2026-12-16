@@ -148,6 +148,10 @@ effect function ensureAgentInfrastructure(runtime: IAgentRuntime) {
 
 export const ensureAgentInfrastructurePromise = promised(failingAs(Error, ensureAgentInfrastructure))
 
+export function dimensionWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 effect function ensureEmbeddingDimension(runtime: IAgentRuntime) {
   const adapter = runtime.adapter
   const model = runtime.getModel(ModelType.TEXT_EMBEDDING)
@@ -161,7 +165,7 @@ effect function ensureEmbeddingDimension(runtime: IAgentRuntime) {
 
   const configured = runtime.getSetting("EMBEDDING_DIMENSIONS")
   const raw = typeof configured === "number" ? String(configured) : typeof configured === "string" ? configured.trim() : ""
-  if (raw === "") {
+  if (!dimensionWritten(raw)) {
     logger.debug(
       { src: "provisioning", agentId: runtime.agentId },
       "EMBEDDING_DIMENSIONS not set, skipping (set it in character settings to avoid LLM detection)",
