@@ -8,6 +8,7 @@ import android.widget.EditText;
 import androidx.test.core.app.ActivityScenario;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.Test;
 import static org.junit.Assert.*;
@@ -22,6 +23,87 @@ public final class PasswordEditorInstrumentedTest {
       for (int i = 0; i < group.getChildCount(); i++) fields(group.getChildAt(i), found);
     }
   }
+
+  private enum Withdrawal { LOCK, REPLACED, REPLACED_WITH_BLANK_NUMBER, UNAVAILABLE_WITH_BLANK_MONTH }
+
+  // spec/os/android/passwords/vault.md, "A native card editor saves only for its original unlock and owner"
+  @Test public void cardEditorWithdrawsTheWholeDraftOnOwnerReplacementOrLock() {
+    for (Withdrawal withdrawal : Withdrawal.values()) {
+      Object owner = new Object();
+      AtomicBoolean current = new AtomicBoolean(true);
+      AtomicInteger checks = new AtomicInteger();
+      AtomicInteger cancelled = new AtomicInteger();
+      try (var scenario = ActivityScenario.launch(Host.class)) {
+        scenario.onActivity(activity -> {
+          try {
+            var vault = PasswordVaultAccess.get(activity);
+            vault.lock();
+            long ticket = vault.begin();
+            assertTrue(vault.complete(ticket, true));
+            CardEditor.open(activity, vault, ticket, PasswordEditorPolicy.CREATE, owner, () -> {
+              assertTrue(Thread.holdsLock(vault));
+              assertTrue(Thread.holdsLock(owner));
+              checks.incrementAndGet();
+              if (!current.get() && withdrawal == Withdrawal.UNAVAILABLE_WITH_BLANK_MONTH) throw new IllegalStateException();
+              return current.get();
+            }, new CardEditor.Result() {
+              @Override public void saved(String id, long revision) { fail("Retired edit saved"); }
+              @Override public void cancelled() {
+                assertFalse(Thread.holdsLock(vault));
+                assertFalse(Thread.holdsLock(owner));
+                cancelled.incrementAndGet();
+              }
+            });
+          } catch (Exception failure) { throw new AssertionError(failure); }
+        });
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+        scenario.onActivity(activity -> {
+          try {
+            var vault = PasswordVaultAccess.get(activity);
+            long version = vault.useCards(store -> store.mutationVersion());
+            List<EditText> drafts = new ArrayList<>();
+            View save = null;
+            for (View root : WindowInspector.getGlobalWindowViews()) {
+              List<EditText> candidate = new ArrayList<>();
+              fields(root, candidate);
+              if (candidate.size() != 8) continue;
+              var params = (WindowManager.LayoutParams) root.getLayoutParams();
+              assertTrue((params.flags & WindowManager.LayoutParams.FLAG_SECURE) != 0);
+              drafts.addAll(candidate);
+              save = root.findViewById(android.R.id.button1);
+            }
+            assertNotNull(save);
+            assertEquals(8, drafts.size());
+            for (EditText field : drafts) field.setText("1");
+            drafts.get(4).setText("2038");
+            if (withdrawal == Withdrawal.REPLACED_WITH_BLANK_NUMBER || withdrawal == Withdrawal.UNAVAILABLE_WITH_BLANK_MONTH) {
+              drafts.get(withdrawal == Withdrawal.REPLACED_WITH_BLANK_NUMBER ? 1 : 3).setText("");
+              assertTrue(save.performClick());
+              assertEquals(0, cancelled.get());
+              assertEquals("1", drafts.get(0).getText().toString());
+              assertEquals(version, vault.useCards(store -> store.mutationVersion()).longValue());
+            }
+            int before = checks.get();
+            assertTrue(before > 0);
+            if (withdrawal == Withdrawal.LOCK) {
+              vault.lock();
+            } else {
+              synchronized (owner) { current.set(false); }
+              assertTrue(save.performClick());
+              assertTrue(checks.get() > before);
+              assertEquals(1, cancelled.get());
+              assertEquals(version, vault.useCards(store -> store.mutationVersion()).longValue());
+              vault.lock();
+            }
+            assertEquals(1, cancelled.get());
+            for (EditText field : drafts) assertEquals("", field.getText().toString());
+          } catch (Exception failure) { throw new AssertionError(failure); }
+        });
+      }
+      assertEquals(1, cancelled.get());
+    }
+  }
+
   @Test public void editorProtectsDraftsRejectsOverlapAndClearsOnStop() throws Exception {
     AtomicInteger cancellations = new AtomicInteger();
     List<EditText> drafts = new ArrayList<>();
@@ -29,8 +111,7 @@ public final class PasswordEditorInstrumentedTest {
       scenario.onActivity(activity -> {
         try {
           PasswordVaultAccess access = PasswordVaultAccess.get(activity);
-          access.lock();
-          Thread retirement = new Thread(PasswordVaultAccess::closeSurfaces);
+          Thread retirement = new Thread(() -> access.lockAndDismiss(false));
           retirement.start();
           retirement.join();
           PasswordEditor.Result result = new PasswordEditor.Result() {
