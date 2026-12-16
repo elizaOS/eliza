@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { noticeIdText } from "../src/notifications/routes.vibe"
+
+it("A notice id reads past its letter case", () => {
+  assert.strictEqual(noticeIdText("00000000-0000-4000-8000-0000000000A1"), "00000000-0000-4000-8000-0000000000a1")
+  assert.strictEqual(noticeIdText("00000000-0000-4000-8000-0000000000a1"), "00000000-0000-4000-8000-0000000000a1")
+  assert.strictEqual(noticeIdText("not-a-notice"), undefined)
+})

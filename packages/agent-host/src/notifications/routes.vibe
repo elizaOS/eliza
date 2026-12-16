@@ -9,6 +9,10 @@ const decimal = /^(0|[1-9][0-9]*)$/
 const uuidShape = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const startingRetrySeconds = 1
 
+export function noticeIdText(id: string): string | undefined {
+  return uuidShape.test(id) ? id.toLowerCase() : undefined
+}
+
 interface Availability {
   readonly status: InboxStatus
   readonly service: NotificationService | undefined
@@ -56,7 +60,7 @@ function listParams(query: ReadonlyMap<string, string>): ListParams {
   const given = (key: typeof listKeys[number]): string[] => query.has(key) ? [query.get(key) ?? ""] : []
   return {
     nativeTransport: given("nativeTransport"),
-    nativeEpoch: given("nativeEpoch").map((text) => uuidShape.test(text) ? "EpochUuid" : "NotUuid"),
+    nativeEpoch: given("nativeEpoch").map((text) => noticeIdText(text) !== undefined ? "EpochUuid" : "NotUuid"),
     limit: given("limit").map(decimalText),
     afterSequence: given("afterSequence").map(decimalText),
     throughSequence: given("throughSequence").map(decimalText),
@@ -70,7 +74,7 @@ function nativeQuery(query: ReadonlyMap<string, string>): NativeNotificationQuer
   const through = query.get("throughSequence")
   return {
     ...(limit === undefined ? {} : { limit: Number(limit) }),
-    ...(epoch === undefined ? {} : { nativeEpoch: epoch }),
+    ...(epoch === undefined ? {} : { nativeEpoch: noticeIdText(epoch) ?? epoch }),
     ...(after === undefined ? {} : { afterSequence: Number(after) }),
     ...(through === undefined ? {} : { throughSequence: Number(through) }),
   }
@@ -164,8 +168,9 @@ function markReply(runtime: AgentRuntime, answer: MarkReadAnswer): Answer {
   }
 }
 
-effect function markAnswered(runtime: AgentRuntime, id: string) {
-  const requested: NoticeIdText = uuidShape.test(id) ? { tag: "NoticeUuid", id } : { tag: "NotNoticeUuid" }
+effect function markAnswered(runtime: AgentRuntime, givenId: string) {
+  const id = noticeIdText(givenId) ?? givenId
+  const requested: NoticeIdText = noticeIdText(givenId) !== undefined ? { tag: "NoticeUuid", id } : { tag: "NotNoticeUuid" }
   const inbox = requested.tag === "NotNoticeUuid" ? absent("InboxStarting") : try inboxOf(runtime)
   const service = inbox.service
   const rows = inbox.notices.map(noticeOf)
