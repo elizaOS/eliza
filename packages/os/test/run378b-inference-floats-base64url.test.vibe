@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { floatsFromBase64 } from "../src/inference/socket.vibe"
+
+it("Inference samples read past their base64 spelling", () => {
+  assert.deepStrictEqual(floatsFromBase64("AACAPwAAAMA"), new Float32Array([1, -2]))
+  assert.deepStrictEqual(floatsFromBase64("AACAPwAAAMA="), new Float32Array([1, -2]))
+  assert.deepStrictEqual(floatsFromBase64("AACAPw\u2066AAAMA"), new Float32Array([1, -2]))
+  assert.deepStrictEqual(floatsFromBase64("AACAPw\u2069AAAMA="), new Float32Array([1, -2]))
+  assert.strictEqual(floatsFromBase64("not samples!"), undefined)
+})

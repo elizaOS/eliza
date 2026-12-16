@@ -190,9 +190,10 @@ module node {
 
   /** @throws {never} */
   export function floatsFromBase64(text: string): Float32Array | undefined {
-    if (text.length === 0 || text.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(text)) return undefined
-    const bytes = Buffer.from(text, "base64")
-    if (bytes.length === 0 || bytes.length % 4 !== 0 || bytes.toString("base64") !== text) return undefined
+    const spelled = text.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8\u0000-\u001f\u007f-\u009f]/gu, "").replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "")
+    if (spelled.length === 0 || spelled.length % 4 === 1 || !/^[A-Za-z0-9+/]*$/.test(spelled)) return undefined
+    const bytes = Buffer.from(spelled, "base64")
+    if (bytes.length === 0 || bytes.length % 4 !== 0 || bytes.toString("base64").replace(/=+$/, "") !== spelled) return undefined
     const samples = new Float32Array(bytes.length / 4)
     for (let index = 0; index < samples.length; index++) samples[index] = bytes.readFloatLE(index * 4)
     return samples
