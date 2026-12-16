@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { readNonEmptyString } from "../src/utils/type-guards.vibe"
+
+it("No blank string reads as a non-empty string", () => {
+  assert.strictEqual(readNonEmptyString("   "), undefined)
+  assert.strictEqual(readNonEmptyString(""), undefined)
+  assert.strictEqual(readNonEmptyString("\u200b"), undefined)
+  assert.strictEqual(readNonEmptyString("\u2060"), undefined)
+  assert.strictEqual(readNonEmptyString("\u2800"), undefined)
+  assert.strictEqual(readNonEmptyString(" notes "), " notes ")
+})
