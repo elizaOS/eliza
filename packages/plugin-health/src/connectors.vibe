@@ -252,7 +252,7 @@ function deduplicateObservations(items: readonly HealthObservation[]): HealthObs
   const seen = new Set<string>()
   const unique: HealthObservation[] = []
   for (const item of items) {
-    const key = `${item.subjectId}|${item.sourceId}|${item.kind}|${item.span.fromMs}|${item.span.untilMs}`
+    const key = JSON.stringify([item.subjectId, item.sourceId, item.kind, item.span.fromMs, item.span.untilMs])
     if (!seen.has(key)) {
       seen.add(key)
       unique.push(item)
@@ -265,7 +265,7 @@ function deduplicateScreenEvents(events: readonly RecordedScreenEvent[]): Record
   const seen = new Set<string>()
   const unique: RecordedScreenEvent[] = []
   for (const event of events) {
-    const key = `${event.subjectId}|${event.sourceId}|${event.fromMs}|${event.untilMs}|${event.appId ?? ""}|${event.bundleId ?? ""}|${event.classification ?? ""}|${String(event.deviceLocked)}|${String(event.screenOn)}|${String(event.foreground)}`
+    const key = JSON.stringify([event.subjectId, event.sourceId, event.fromMs, event.untilMs, event.appId ?? "", event.bundleId ?? "", event.classification ?? "", event.deviceLocked ?? null, event.screenOn ?? null, event.foreground ?? null])
     if (!seen.has(key)) {
       seen.add(key)
       unique.push(event)

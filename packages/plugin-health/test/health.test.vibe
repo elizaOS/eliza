@@ -9,6 +9,7 @@ import {
   decodeAppleHealthPayload,
   decodeGoogleFitPayload,
   decodeHealthConnectPayload,
+  decodeHealthConnectorPayload,
   healthPlugin,
   healthSummaryAction,
   healthSummaryProvider,
@@ -477,6 +478,19 @@ describe("Health connectors, interval summaries, and screen-time classification 
       assert.ok(screenAction.text?.includes("1 inactivity/unconfirmed excluded"))
       assert.strictEqual(healthSummaryProvider.disclosureGate?.require, "owner_exclusive")
       assert.ok(providerResult.text?.includes("Sleep: 7h 30m"))
+    })
+  })
+
+  it.effect("Keeps distinct raw screen events whose identifiers contain the key separator (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const batch = try decodeHealthConnectorPayload(ownerId, "raw", {
+      screenEvents: [
+        { subjectId: ownerId, sourceId: "phone", fromMs: 1000, untilMs: 2000, appId: "a|b", bundleId: "c", classification: "foreground" },
+        { subjectId: ownerId, sourceId: "phone", fromMs: 1000, untilMs: 2000, appId: "a", bundleId: "b|c", classification: "foreground" },
+        { subjectId: ownerId, sourceId: "phone", fromMs: 1000, untilMs: 2000, appId: "a|b", bundleId: "c", classification: "foreground" },
+      ],
+    })
+    try Effect.try(() => {
+      assert.strictEqual(batch.screenEvents.length, 2)
     })
   })
 })
