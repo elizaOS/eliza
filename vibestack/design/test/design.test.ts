@@ -248,6 +248,9 @@ test("a build rewrites only what changed and returns those files, and the ESLint
   expect(await lint("good.tsx", empty)).toEqual([])
   const withSerif = linter("serif", JSON.stringify({ ...tokens, font: { ...tokens.font, serif: "Georgia, serif" } }))
   expect(await lint("good.tsx", withSerif, 'export const S = () => <p className="font-serif">x</p>\n')).toEqual([])
+  const withPalette = linter("palette", JSON.stringify({ ...tokens, color: { light: { ...tokens.color.light, white: "oklch(1 0 0)", "red-500": "oklch(0.6 0.2 25)" }, dark: tokens.color.dark } }))
+  expect(await lint("palette.tsx", withPalette, 'export const P = () => <p className="bg-white text-red-500">x</p>\n')).toEqual([])
+  expect((await lint("palette.tsx", withPalette, 'export const P = () => <p className="bg-black">x</p>\n')).map(({ line, ruleId }: { line: number; ruleId: string }) => [line, ruleId])).toEqual([[1, restricted]])
   expect((await lint("scales.tsx", withScales)).map(({ line, ruleId }: { line: number; ruleId: string }) => [line, ruleId]))
     .toEqual(Array.from({ length: 12 }, (_, i) => [3 + i, restricted]))
 
