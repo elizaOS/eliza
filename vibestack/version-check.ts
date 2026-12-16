@@ -309,7 +309,8 @@ export async function refreshVersionCache(
 }
 
 export function shouldSkipVersionCheck(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
-  if (env.VIBESTACK_SKIP_VERSION_CHECK === "1" || env.VIBESTACK_OFFLINE === "1") return true;
+  const switchedOn = (value: string | undefined) => value !== undefined && /^(?:1|true|yes|on)$/i.test(value.replace(/[\s\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u11a7\u11ff\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc\p{Mn}\p{Me}\p{Cf}\p{Co}\p{Cn}\p{Cs}]+/gu, ""));
+  if (switchedOn(env.VIBESTACK_SKIP_VERSION_CHECK) || switchedOn(env.VIBESTACK_OFFLINE)) return true;
   if (env.VIBESTACK_LATEST_VERSION) return false;
   const inCi = env.CI === "true" || env.CI === "1" || env.GITHUB_ACTIONS === "true";
   if (inCi && env.VIBESTACK_CHECK_VERSION !== "1") return true;
