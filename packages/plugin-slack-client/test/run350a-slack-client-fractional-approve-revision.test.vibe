@@ -1,0 +1,36 @@
+import { assert, describe, it } from "@effect/vitest"
+import { SlackAgentFailed, slackAgent } from "../src/index.vibe"
+
+module node {
+  import { Effect, Layer } from "effect"
+  import { HttpClient, HttpClientResponse } from "effect/http"
+
+  export function mockHttp() {
+    const sent: string[] = []
+    const client = HttpClient.make((request, url) => {
+      sent.push(`${url.origin}${url.pathname}`)
+      return Effect.succeed(HttpClientResponse.fromWeb(
+        request,
+        new Response(JSON.stringify({ accounts: [], signIn: "available" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      ))
+    })
+    return { sent, layer: Layer.succeed(HttpClient.HttpClient, client) }
+  }
+}
+import { mockHttp } from node
+
+describe("slackAgent fractional approve revision", () => {
+  it.effect("approves no Slack draft at a fraction of a revision", effect () => {
+    const api = mockHttp()
+    const client = slackAgent({ base: "http://agent.local" }, api.layer)
+    const refused = client.approve("draft-1", 1.5) catch (error) =>
+      error instanceof SlackAgentFailed ? "refused" : "unexpected"
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.deepStrictEqual(api.sent, [])
+    })
+  })
+})
