@@ -172,7 +172,12 @@ export function findCity(query: string): City | undefined {
     const name = fold(entry.city)
     return name.startsWith(needle) || needle.startsWith(`${name},`) || needle.startsWith(`${name} `)
   })
-  return named.length === 1 ? named[0] : undefined
+  if (named.length === 1) return named[0]
+  if (needle.length >= 4) {
+    const zoned = cities.filter((entry) => entry.timeZone.toLowerCase().includes(needle))
+    if (zoned.length === 1) return zoned[0]
+  }
+  return undefined
 }
 
 export function searchCities(query: string): readonly City[] {
