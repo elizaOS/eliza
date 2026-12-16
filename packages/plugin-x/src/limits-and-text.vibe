@@ -204,7 +204,7 @@ export function splitXDirectMessageContent(text: string): string[] {
 }
 
 export function normalizeTweetWords(text: string): string[] {
-  const withoutUrls = text.replace(URL_PATTERN, " ")
+  const withoutUrls = text.replace(/[\u200b\ufeff\u2060]/gu, "").replace(URL_PATTERN, " ")
   const cleaned = withoutUrls.toLowerCase().replace(/[^\p{L}\p{N}#@\s]+/gu, " ")
   return cleaned.split(/\s+/u).filter((w) => w.length > 0)
 }
