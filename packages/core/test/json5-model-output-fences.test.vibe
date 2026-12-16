@@ -214,3 +214,91 @@ it.effect("Read whole model responses with formal and compact fences (spec/core/
     unlabeled: '{"ok": true}',
   })
 })
+
+it.effect("parseJsonObject repairs single-quoted string values in model output (spec/core/execution.md, \"Story: Settle an action before publishing its callback\")", effect () => {
+  assert.deepStrictEqual(
+    {
+      singleQuotedValue: parseJsonObject("{\"a\": 'x'}"),
+      emptyValue: parseJsonObject("{\"a\": ''}"),
+      twoValues: parseJsonObject("{\"a\": 'x', \"b\": 'y'}"),
+      nestedValue: parseJsonObject("{\"outer\": {\"inner\": 'x'}}"),
+      arrayValues: parseJsonObject("{\"a\": ['x', 'y']}"),
+      mixedArray: parseJsonObject("{\"a\": [1, 'x', true, null]}"),
+      objectInArray: parseJsonObject("{\"a\": [{\"b\": 'x'}]}"),
+      escapedApostrophe: parseJsonObject("{\"a\": 'it\\'s'}"),
+      doubleQuoteInside: parseJsonObject("{\"a\": 'say \"hi\"'}"),
+      backslashValue: parseJsonObject("{\"a\": 'a\\\\b'}"),
+      newlineEscape: parseJsonObject("{\"a\": 'a\\nb'}"),
+      unicodeEscape: parseJsonObject("{\"a\": '\\u0041'}"),
+      braceInside: parseJsonObject("{\"a\": 'x}y'}"),
+      commaInside: parseJsonObject("{\"a\": 'x,y', \"b\": 2}"),
+      unicodeValue: parseJsonObject("{\"a\": 'café ☕'}"),
+      proseWrapped: parseJsonObject("Result: {\"a\": 'x'}"),
+      withBadEscape: parseJsonObject("{\"a\": \"x\\y\", \"b\": 'z'}"),
+      multiline: parseJsonObject("{\n  \"a\": 'x',\n  \"b\": ['y']\n}"),
+      deepNest: parseJsonObject("{\"a\": {\"b\": {\"c\": 'x'}}}"),
+    },
+    {
+      singleQuotedValue: { a: "x" },
+      emptyValue: { a: "" },
+      twoValues: { a: "x", b: "y" },
+      nestedValue: { outer: { inner: "x" } },
+      arrayValues: { a: ["x", "y"] },
+      mixedArray: { a: [1, "x", true, null] },
+      objectInArray: { a: [{ b: "x" }] },
+      escapedApostrophe: { a: "it's" },
+      doubleQuoteInside: { a: 'say "hi"' },
+      backslashValue: { a: "a\\b" },
+      newlineEscape: { a: "a\nb" },
+      unicodeEscape: { a: "A" },
+      braceInside: { a: "x}y" },
+      commaInside: { a: "x,y", b: 2 },
+      unicodeValue: { a: "café ☕" },
+      proseWrapped: { a: "x" },
+      withBadEscape: { a: "x\\y", b: "z" },
+      multiline: { a: "x", b: ["y"] },
+      deepNest: { a: { b: { c: "x" } } },
+    },
+  )
+
+  // Canonical values and single quotes inside double-quoted strings
+  // are untouched, and ambiguous or out-of-scope forms stay
+  // unsalvaged: an unescaped apostrophe makes the closing quote
+  // ambiguous, and single-quoted keys are a separate repair.
+  assert.deepStrictEqual(
+    {
+      canonical: parseJsonObject('{"a": "x"}'),
+      apostropheInString: parseJsonObject('{"a": "it\'s fine"}'),
+      singleQuotesInString: parseJsonObject('{"a": "\'x\'"}'),
+      unescapedApostrophe: parseJsonObject("{\"a\": 'it's'}"),
+      unterminatedValue: parseJsonObject("{\"a\": 'x}"),
+      rawNewlineValue: parseJsonObject("{\"a\": 'x\ny'}"),
+      badUnicodeEscape: parseJsonObject("{\"a\": '\\u00zz'}"),
+      concatenatedValues: parseJsonObject("{\"a\": 'x' + 'y'}"),
+      singleQuotedKey: parseJsonObject("{'a': 1}"),
+      singleQuotedPair: parseJsonObject("{'a': 'x'}"),
+      bareKeyValue: parseJsonObject("{a: 'x'}"),
+      trailingComma: parseJsonObject("{\"a\": 'x',}"),
+      pythonLiteral: parseJsonObject("{\"a\": True}"),
+      missingComma: parseJsonObject("{\"a\": 'x' \"b\": 2}"),
+      truncated: parseJsonObject("{\"a\": 'x'"),
+    },
+    {
+      canonical: { a: "x" },
+      apostropheInString: { a: "it's fine" },
+      singleQuotesInString: { a: "'x'" },
+      unescapedApostrophe: null,
+      unterminatedValue: null,
+      rawNewlineValue: null,
+      badUnicodeEscape: null,
+      concatenatedValues: null,
+      singleQuotedKey: null,
+      singleQuotedPair: null,
+      bareKeyValue: null,
+      trailingComma: null,
+      pythonLiteral: null,
+      missingComma: null,
+      truncated: null,
+    },
+  )
+})

@@ -40,6 +40,11 @@ function parseObjectCandidateWithRepairs<T extends object>(
         extent,
       )
       ?? parseObjectCandidate<T>(repairJsonStringEscapes(text), extent)
+      ?? parseObjectCandidate<T>(repairJsonSingleQuotedValues(text), extent)
+      ?? parseObjectCandidate<T>(
+        repairJsonSingleQuotedValues(repairJsonStringEscapes(text)),
+        extent,
+      )
   )
 }
 
@@ -48,6 +53,232 @@ function parseFirstObjectRegion<T extends object>(text: string): T | null {
     const parsed = parseObjectCandidateWithRepairs<T>(text.slice(start, end))
     if (parsed) {
       return parsed
+    }
+  }
+  return null
+}
+
+// Models often write string values with single quotes the way
+// JavaScript or Python would: {"a": 'x'}, {"a": ['x', 'y']}. Rewrite
+// those value strings as JSON strings. A single-quoted string is
+// only rewritten in value position (an object value or an array
+// element) when its closing quote is unambiguous: the next
+// non-whitespace character must be ",", "}", "]", or the end of the
+// input. Ambiguous candidates (unterminated, a raw newline, a
+// malformed \u escape, or a closing quote followed by anything
+// else, as in 'it's') abort the repair, so the input stays
+// unsalvaged instead of guessing where the string ends. Canonical
+// JSON and double-quoted string contents are copied verbatim;
+// single-quoted keys are a separate repair and are copied whole.
+function repairJsonSingleQuotedValues(raw: string): string {
+  let output = ""
+  let changed = false
+  const stack: Array<{
+    kind: "object" | "array"
+    state: "key" | "colon" | "value" | "after"
+  }> = []
+
+  let index = 0
+  while (index < raw.length) {
+    const char = raw[index] ?? ""
+    const frame = stack[stack.length - 1]
+
+    // Double-quoted strings are copied verbatim everywhere, so
+    // single quotes inside them are never touched.
+    if (char === "\"") {
+      let cursor = index + 1
+      let escaped = false
+      while (cursor < raw.length) {
+        const inner = raw[cursor] ?? ""
+        if (escaped) {
+          escaped = false
+        } else if (inner === "\\") {
+          escaped = true
+        } else if (inner === "\"") {
+          cursor++
+          break
+        }
+        cursor++
+      }
+      output += raw.slice(index, cursor)
+      index = cursor
+      if (frame?.kind === "object" && frame.state === "key") {
+        frame.state = "colon"
+      } else if (frame?.state === "value") {
+        frame.state = "after"
+      }
+      continue
+    }
+
+    if (char === "'") {
+      if (frame?.state === "value") {
+        const parsed = readSingleQuotedValueString(raw, index)
+        if (!parsed) return raw
+        const next = raw[skipValueWhitespace(raw, parsed.end)]
+        if (
+          next !== undefined && next !== "," && next !== "}" && next !== "]"
+        ) {
+          return raw
+        }
+        output += JSON.stringify(parsed.value)
+        index = parsed.end
+        frame.state = "after"
+        changed = true
+        continue
+      }
+      // Not in value position: copy a readable single-quoted span
+      // whole so its contents never disturb the frame stack.
+      const span = readSingleQuotedValueString(raw, index)
+      if (span) {
+        output += raw.slice(index, span.end)
+        index = span.end
+        if (frame?.kind === "object" && frame.state === "key") {
+          frame.state = "colon"
+        }
+        continue
+      }
+      output += char
+      index++
+      continue
+    }
+
+    if (char === "{") {
+      stack.push({ kind: "object", state: "key" })
+      output += char
+      index++
+      continue
+    }
+    if (char === "[") {
+      stack.push({ kind: "array", state: "value" })
+      output += char
+      index++
+      continue
+    }
+    if (char === "}") {
+      if (frame?.kind === "object") stack.pop()
+      const parent = stack[stack.length - 1]
+      if (parent?.state === "value") parent.state = "after"
+      output += char
+      index++
+      continue
+    }
+    if (char === "]") {
+      if (frame?.kind === "array") stack.pop()
+      const parent = stack[stack.length - 1]
+      if (parent?.state === "value") parent.state = "after"
+      output += char
+      index++
+      continue
+    }
+    if (char === ":") {
+      if (frame?.kind === "object" && frame.state === "colon") {
+        frame.state = "value"
+      }
+      output += char
+      index++
+      continue
+    }
+    if (char === ",") {
+      if (frame?.kind === "object") frame.state = "key"
+      else if (frame?.kind === "array") frame.state = "value"
+      output += char
+      index++
+      continue
+    }
+
+    // Any other non-whitespace character in value position starts a
+    // non-string value token (a number, true, ...): the value slot
+    // is taken, so a later "'" is not a value string.
+    if (frame?.state === "value" && !isValueWhitespace(char)) {
+      frame.state = "after"
+    }
+    output += char
+    index++
+  }
+
+  return changed ? output : raw
+}
+
+function isValueWhitespace(char: string): boolean {
+  return char === " " || char === "\t" || char === "\n" || char === "\r"
+}
+
+function skipValueWhitespace(raw: string, from: number): number {
+  let cursor = from
+  while (cursor < raw.length && isValueWhitespace(raw[cursor] ?? "")) {
+    cursor++
+  }
+  return cursor
+}
+
+// Decode a single-quoted string starting at raw[start] === "'".
+// Returns the decoded value and the index just past the closing
+// quote, or null when the quote is unterminated, spans a raw
+// newline, or carries a malformed \u escape. Escape decoding
+// follows JavaScript single-quote semantics: \' is an apostrophe,
+// \n is a newline, \uXXXX is a code unit, and any other escaped
+// character stands for itself.
+function readSingleQuotedValueString(
+  raw: string,
+  start: number,
+): { value: string; end: number } | null {
+  let value = ""
+  let index = start + 1
+  while (index < raw.length) {
+    const char = raw[index] ?? ""
+    if (char === "'") {
+      return { value, end: index + 1 }
+    }
+    if (char === "\n" || char === "\r") {
+      return null
+    }
+    if (char !== "\\") {
+      value += char
+      index++
+      continue
+    }
+    const next = raw[index + 1]
+    if (next === undefined) return null
+    switch (next) {
+      case "n":
+        value += "\n"
+        index += 2
+        break
+      case "r":
+        value += "\r"
+        index += 2
+        break
+      case "t":
+        value += "\t"
+        index += 2
+        break
+      case "b":
+        value += "\b"
+        index += 2
+        break
+      case "f":
+        value += "\f"
+        index += 2
+        break
+      case "v":
+        value += "\v"
+        index += 2
+        break
+      case "0":
+        value += "\0"
+        index += 2
+        break
+      case "u": {
+        const hex = raw.slice(index + 2, index + 6)
+        if (!/^[0-9a-fA-F]{4}$/.test(hex)) return null
+        value += String.fromCharCode(parseInt(hex, 16))
+        index += 6
+        break
+      }
+      default:
+        value += next
+        index += 2
+        break
     }
   }
   return null
