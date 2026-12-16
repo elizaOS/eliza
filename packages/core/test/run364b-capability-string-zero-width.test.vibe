@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { writtenCapabilityString } from "../src/capabilities/decoder.vibe"
+
+it("No blank-rendering string is a non-empty capability string", () => {
+  assert.isFalse(writtenCapabilityString("\u200b"))
+  assert.isTrue(writtenCapabilityString("chat"))
+})
