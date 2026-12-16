@@ -344,24 +344,25 @@ export class TrajectoryLoggerService extends Service {
   }
 
   logProviderAccess(params: TrajectoryProviderAccessParams): void {
-    const trajectoryId = this.stepToTrajectory.get(params.stepId) ?? params.runId
+    const stepId = params.stepId.replace(/[\u200b\ufeff\u2060]/gu, "")
+    const trajectoryId = this.stepToTrajectory.get(stepId) ?? params.runId
     const target = this.recordActiveTrace(
       trajectoryId,
       { tag: "ProviderRead" },
       (last) => ({
         ...last,
         label: params.providerName,
-        stepId: params.stepId,
+        stepId,
         details: { purpose: params.purpose, durationMs: params.durationMs, tokenCount: params.tokenCount },
       }),
     )
     if (!target || !trajectoryId) return
-    const step = target.steps.find((s) => s.stepId === params.stepId)
+    const step = target.steps.find((s) => s.stepId === stepId)
     if (step) {
       step.providerAccesses = [
         ...(step.providerAccesses ?? []),
         {
-          stepId: params.stepId,
+          stepId,
           trajectoryId,
           providerName: params.providerName,
           purpose: params.purpose,
