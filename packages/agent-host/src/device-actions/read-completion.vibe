@@ -44,6 +44,10 @@ module node {
   type CompletionRequest = { readonly hint: Hint; readonly version?: 1 }
   type Reply = { readonly version?: 1; readonly messageId: UUID; readonly requestId: string; readonly conversationId: string; readonly inReplyTo: string; readonly text: string }
 
+  export function emptyBody(body: string): boolean {
+    return body.replace(/[\u200b-\u200d\ufeff]/g, "").trim() === ""
+  }
+
   // spec/agent/deviceActions/telephony.md, "A read of the owner's recent texts covers only the window, the person and the unread texts the owner asked about"
   export function recentTextContext(input: unknown, raw: unknown): string | undefined {
     const operation = readOperation(input)?.operation
@@ -57,7 +61,7 @@ module node {
     const day = operation.window === "today" && operation.person === undefined && !operation.unreadOnly
     const positions = day ? threads.flatMap(({ texts }, index) => {
       const received = texts.flatMap((text, at) => text.direction === "in" ? [at + 1] : [])
-      const empty = received.filter((at) => texts[at - 1].body.trim() === "")
+      const empty = received.filter((at) => emptyBody(texts[at - 1].body))
       return received.length === 0 ? [] : [{ conversation: index + 1, received, ...(empty.length ? { empty } : {}) }]
     }) : undefined
     return [

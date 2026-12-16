@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { emptyBody } from "../src/device-actions/read-completion.vibe"
+
+it("A blank-rendering text counts among the empty", () => {
+  assert.isTrue(emptyBody("\u200b"))
+  assert.isFalse(emptyBody("Running late"))
+})
