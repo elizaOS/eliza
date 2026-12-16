@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { given } from "../src/views/show-action.vibe"
+
+it("No view opens by a name that renders as nothing", () => {
+  assert.strictEqual(given("\u200b"), undefined)
+  assert.strictEqual(given("\ufeff"), undefined)
+  assert.strictEqual(given(" \u200b "), undefined)
+  assert.strictEqual(given("\u{E0061}\u{E0062}"), undefined)
+  assert.strictEqual(given("\u{E0001}"), undefined)
+  assert.strictEqual(given(" \u{E0061} "), undefined)
+  assert.strictEqual(given(" notes "), "notes")
+  assert.strictEqual(given("no\u200btes"), "no\u200btes")
+})

@@ -111,8 +111,9 @@ async function noteIsCurrent(runtime: IAgentRuntime, noteId: string, query: stri
   return service !== null && await service.matchesSavedEditor(noteId, query) === true
 }
 
-function given(text: string): string | undefined {
-  return text.trim() === "" ? undefined : text.trim()
+export function given(text: string): string | undefined {
+  const written = text.trim()
+  return written.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc\u{E0001}\u{E0020}-\u{E007F}]/gu, "") === "" ? undefined : written
 }
 
 function openingWords(runtime: IAgentRuntime, message: Memory, clientId: string, viewId: string, label: string): string {
