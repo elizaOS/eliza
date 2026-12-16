@@ -186,6 +186,23 @@ describe("webSearchEdgePlugin and edge evidence", () => {
       webSearchSourceUrls("Bracketed: [https://example.com/a] and {https://example.net/b}; balanced https://example.org/c_[d]"),
     ).toEqual(["https://example.com/a", "https://example.net/b", "https://example.org/c_[d]"])
 
+    const ranked = webSearchSourceEvidence(
+      JSON.stringify({
+        results: Array.from({ length: 10 }, (_, index) => ({
+          url: `https://example.com/r${index + 1}`,
+          title: `R${index + 1}`,
+          text: `Result ${index + 1}`,
+        })),
+      }),
+    )
+    expect(ranked.sourceUrls).toEqual(
+      Array.from({ length: 10 }, (_, index) => `https://example.com/r${index + 1}`),
+    )
+    expect(ranked.sources.map((source) => source.url)).toEqual(ranked.sourceUrls)
+    expect(
+      compactWebSearchDigest("q", "parallel", "plain", ranked).results.map((result) => result.url),
+    ).toEqual(Array.from({ length: 8 }, (_, index) => `https://example.com/r${index + 1}`))
+
     const decoded = JSON.stringify({
       results: [
         {
@@ -496,7 +513,7 @@ describe("Authorized browser-first web search", () => {
         actionName: "WEB_SEARCH",
         provider: "browser",
         query: "train schedules",
-        sourceUrls: ["https://rail.example/fares", "https://rail.example/schedules"],
+        sourceUrls: ["https://rail.example/schedules", "https://rail.example/fares"],
         sources: [],
       },
       promptData: {
@@ -506,8 +523,8 @@ describe("Authorized browser-first web search", () => {
         count: 2,
         totalUrls: 2,
         results: [
-          { url: "https://rail.example/fares", title: "Rail Fares", snippet: "Rail Fares" },
           { url: "https://rail.example/schedules", title: "Rail Schedules", snippet: "Rail Schedules" },
+          { url: "https://rail.example/fares", title: "Rail Fares", snippet: "Rail Fares" },
         ],
       },
     })
