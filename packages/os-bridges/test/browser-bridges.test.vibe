@@ -337,3 +337,18 @@ it.live("The dock reports its state and each helper event once, and a web host r
     },
   ))
 })
+
+it.live("Show no existing surface whose reply names another realm (spec/os/browser/surface/lifecycle.md, \"Story: Keep each web surface owned by the current screen\")", () => effect {
+  const foreign = surfaceDevice({ "browser-tab:a": { ...shown, epoch: 1 } }, realm)
+  const readForeign = try refusal(() => surfaceState(realm, "browser-tab:a", foreign.plugin))
+  const listedForeign = try refusal(() => surfaceStates(realm, foreign.plugin))
+  const absent = surfaceDevice({ "browser-tab:a": { exists: false, foregrounded: false, currentUrl: null, process: null, storage: null, owner: null, session: null, epoch: null } }, realm)
+  const readAbsent = try tryPromise(() => surfaceState(realm, "browser-tab:a", absent.plugin))
+  const honest = surfaceDevice({ "browser-tab:a": shown }, realm)
+  const read = try tryPromise(() => surfaceState(realm, "browser-tab:a", honest.plugin))
+  const listed = try tryPromise(() => surfaceStates(realm, honest.plugin))
+  try Effect.try(() => assert.deepStrictEqual(
+    { readForeign: readForeign.startsWith("MalformedReply"), listedForeign: listedForeign.startsWith("MalformedReply"), readAbsent, read, listed },
+    { readForeign: true, listedForeign: true, readAbsent: { exists: false, foregrounded: false, currentUrl: null, process: null, storage: null, owner: null, session: null, epoch: null }, read: shown, listed: { surfaces: [{ ...shown, id: "browser-tab:a" }] } },
+  ))
+})
