@@ -1247,4 +1247,14 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.strictEqual(asciiSummary, `DISCORD_MESSAGE(send ch=1): ${"a".repeat(132)}`)
     })
   })
+
+  it.effect("Drops display-spoofing Discord attachment names but keeps ordinary ones (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+    const mgr = new AttachmentManager({} as never)
+    const spoofed = try promise(() => mgr.processAttachment({ id: "att-spoof", url: "https://cdn.discordapp.com/attachments/1/2/evil.bin", size: 10, contentType: "application/octet-stream", name: "evil\u202egnp.exe" } as never))
+    const ordinary = try promise(() => mgr.processAttachment({ id: "att-ok", url: "https://cdn.discordapp.com/attachments/1/2/cafe.bin", size: 10, contentType: "application/octet-stream", name: "café notes.txt" } as never))
+    try Effect.try(() => {
+      assert.strictEqual(spoofed?.title, "attachment")
+      assert.strictEqual(ordinary?.title, "café notes.txt")
+    })
+  })
 })
