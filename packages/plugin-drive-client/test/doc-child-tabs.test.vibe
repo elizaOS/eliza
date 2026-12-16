@@ -1,0 +1,26 @@
+// spec/cloud/services/google/drive.md, "Docs v1 and Slides v1 edits require native Workspace files and an exact requiredRevisionId"
+import { assert, it } from "@effect/vitest"
+import { extractDocPlainText } from "../src/index.vibe"
+
+const tab = (title: string, text: string, childTabs?: readonly unknown[]) => ({
+  tabProperties: { title },
+  documentTab: { body: { content: [{ paragraph: { elements: [{ textRun: { content: text } }] } }] } },
+  ...(childTabs === undefined ? {} : { childTabs }),
+})
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const text = extractDocPlainText({
+      documentId: "doc_1",
+      title: "Roadmap",
+      revisionId: "rev_1",
+      body: null,
+      raw: {},
+      tabs: [
+        tab("Main", "parent\n", [tab("Child", "child\n", [tab("Grandchild", "grandchild\n")])]),
+        tab("Second", "second\n"),
+      ],
+    })
+    assert.strictEqual(text, "# Main\nparent\n# Child\nchild\n# Grandchild\ngrandchild\n# Second\nsecond")
+  })
+})
