@@ -86,7 +86,7 @@ export function createWalletClient(options: WalletClientOptions = {}): WalletCli
       "GET",
       selected === undefined
         ? walletPaths.holdings
-        : `${walletPaths.holdings}?family=${encodeURIComponent(selected.family)}&account=${encodeURIComponent(selected.address)}`,
+        : `${walletPaths.holdings}?family=${encodeURIComponent(selected.family.replace(/[\u200B-\u200D\uFEFF]/g, "").trim())}&account=${encodeURIComponent(selected.address.replace(/[\u200B-\u200D\uFEFF]/g, "").trim())}`,
       WalletHoldings,
     ),
     activity: () => request("GET", walletPaths.activity, WalletActivity),
