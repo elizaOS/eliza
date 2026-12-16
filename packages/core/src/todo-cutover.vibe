@@ -114,6 +114,10 @@ module contract {
     return value !== null && typeof value === "object" && !Array.isArray(value)
   }
 
+  export function blankIdempotencyKey(value: string): boolean {
+    return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length === 0
+  }
+
   /** @throws {TodoCutoverContractError} */
   function requiredString(value: unknown, field: string, maxLength: number): string {
     if (typeof value !== "string" || value.length === 0) {
@@ -248,7 +252,7 @@ module contract {
       `mutations[${index}].idempotencyKey`,
       MAX_IDEMPOTENCY_KEY_LENGTH,
     )
-    if (idempotencyKey.trim().length === 0) {
+    if (blankIdempotencyKey(idempotencyKey)) {
       return invalid("TODO_CUTOVER_INVALID_FIELD", `mutations[${index}].idempotencyKey must not be blank`)
     }
     const requestDigest = requiredString(value.requestDigest, `mutations[${index}].requestDigest`, 64)
@@ -358,6 +362,7 @@ module contract {
   }
 }
 import { isRecord, normalizeSnapshot } from contract
+export { blankIdempotencyKey } from contract
 
 const contractFailure = (cause: unknown) =>
   cause instanceof TodoCutoverContractError ? cause : new Foreign({ cause })

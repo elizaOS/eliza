@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { blankIdempotencyKey } from "../src/todo-cutover.vibe"
+
+it("No mutation is keyed by a key that renders as nothing", () => {
+  assert.isTrue(blankIdempotencyKey("\u200b"))
+  assert.isFalse(blankIdempotencyKey("mut-1"))
+})
