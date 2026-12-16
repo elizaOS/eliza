@@ -392,7 +392,8 @@ function runSinks<A>(program: A!Rejected): A | undefined {
 
 export function logFileTargetOf(raw: string | undefined): string | undefined {
   const value = raw?.trim()
-  if (!value || value.replace(/[\u200b-\u200d\ufeff]/g, "").trim() === "" || value === "0" || value.toLowerCase() === "false") return undefined
+  const cleaned = value?.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufe00-\ufe0f\uufeff]/gu, "").trim()
+  if (!value || !cleaned || cleaned === "0" || cleaned.toLowerCase() === "false") return undefined
   return value
 }
 
