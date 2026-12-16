@@ -169,7 +169,7 @@ function batchRequest(input: DeviceRootRequest & { readonly paths: readonly stri
   return {
     paths: input.paths,
     ...(input.volume === undefined ? {} : { volume: input.volume }),
-    ...(input.reviewed === undefined ? {} : { reviewed: input.reviewed }),
+    ...(input.reviewed === undefined ? {} : { reviewed: [...new Map(input.reviewed.map((path) => [(cleanSegments(path) ?? [path]).join("/"), path])).values()] }),
   }
 }
 
