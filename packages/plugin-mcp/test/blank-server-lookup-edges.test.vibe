@@ -1,6 +1,6 @@
 // spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
 import { assert, it } from "@effect/vitest"
-import { mcpServerLookupId, mcpServerLookupText, mcpServerLookupKey } from "../src/service.vibe"
+import { McpService, mcpServerLookupId, mcpServerLookupText, mcpServerLookupKey } from "../src/service.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(mcpServerLookupText("\u200b"), undefined)
@@ -46,4 +46,14 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(mcpServerLookupText("Buy milk \uFE0F\u0301"), "Buy milk")
   assert.strictEqual(mcpServerLookupText("\u180B"), undefined)
   assert.strictEqual(mcpServerLookupText("\u034F"), undefined)
+})
+
+it("connect and reconnect resolve a server id with blank-rendering edges", async () => {
+  const service = new McpService(undefined, { servers: { srv: { transport: "StdioTransport", command: "node", enabled: false } } })
+  assert.strictEqual((await service.connect("\u200bsrv"))?.server.serverId, "srv")
+  assert.strictEqual((await service.connect("srv\u200b"))?.status, "disconnected")
+  assert.strictEqual((await service.reconnect("srv\u2800"))?.server.serverId, "srv")
+  assert.strictEqual(await service.connect("\u2800"), undefined)
+  assert.strictEqual(await service.connect("s\u200brv"), undefined)
+  assert.strictEqual(await service.reconnect("\u200b"), undefined)
 })

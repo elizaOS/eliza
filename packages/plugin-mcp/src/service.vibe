@@ -218,13 +218,14 @@ export class McpService extends Service {
   }
 
   async connect(serverId: string): Promise<McpServerSnapshot | undefined> {
-    const entry = this.entries.get(serverId)
+    const key = mcpServerLookupKey(serverId) ?? serverId
+    const entry = this.entries.get(key)
     if (entry === undefined) return undefined
     if (!entry.server.enabled) {
       entry.status = "disconnected"
       entry.tools = []
       delete entry.lastError
-      return this.getServers().find((item) => item.server.serverId === serverId)
+      return this.getServers().find((item) => item.server.serverId === key)
     }
     const activePolicy = this.policy()
     const outcome = await runPromise(effect {
@@ -241,9 +242,9 @@ export class McpService extends Service {
     if (outcome.ok) {
       entry.status = "connected"
       entry.tools = outcome.tools.map((tool) => ({
-        serverId,
+        serverId: key,
         name: tool.name,
-        description: tool.description ?? `Call ${tool.name} on ${serverId}.`,
+        description: tool.description ?? `Call ${tool.name} on ${key}.`,
       }))
       delete entry.lastError
     } else {
@@ -251,7 +252,7 @@ export class McpService extends Service {
       entry.tools = []
       entry.lastError = outcome.reason
     }
-    return this.getServers().find((item) => item.server.serverId === serverId)
+    return this.getServers().find((item) => item.server.serverId === key)
   }
 
   async connectAll(): Promise<readonly McpServerSnapshot[]> {
@@ -262,12 +263,13 @@ export class McpService extends Service {
   }
 
   async reconnect(serverId: string): Promise<McpServerSnapshot | undefined> {
-    const entry = this.entries.get(serverId)
+    const key = mcpServerLookupKey(serverId) ?? serverId
+    const entry = this.entries.get(key)
     if (entry === undefined) return undefined
     entry.server = { ...entry.server, serverEpoch: entry.server.serverEpoch + 1 }
     entry.reconnectAttempts += 1
     entry.status = "disconnected"
-    return this.connect(serverId)
+    return this.connect(key)
   }
 
   disconnect(serverId: string): void {
