@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { envelopeKind, envelopeText } from "../src/settings.vibe"
+
+it("A settings envelope reads past its spelling", () => {
+  const iv = "ab".repeat(12)
+  const tag = "cd".repeat(32)
+  assert.strictEqual(envelopeKind(` V2: ${iv} : ${"ef".repeat(8)} : ${tag} `), "AuthenticatedGcm")
+  assert.strictEqual(envelopeKind(`v2:${iv.slice(0, 6)}\\u2066${iv.slice(6)}:${"ef".repeat(8)}:${tag}\\u2069`), "AuthenticatedGcm")
+  assert.strictEqual(envelopeKind(` ${"ab".repeat(16)} : ${"cd".repeat(16)} `), "LegacyCbc")
+  assert.strictEqual(envelopeKind("plain\\u206atext"), "Plaintext")
+  assert.strictEqual(envelopeText(" V2: AB\\ufe0f : CD "), "v2:AB:CD")
+})
