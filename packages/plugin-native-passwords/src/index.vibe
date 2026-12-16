@@ -81,8 +81,9 @@ export effect function removeVaultEntry(
     expectedRevisionMatches: options.expectedRevision === options.currentRevision,
   })
   try requireVaultAuthority(authority, "RemoveVaultEntry")
-  try tryPromise(() => device.remove(options.id, options.expectedRevision))
-  return { removed: true as const, id: options.id, revision: options.expectedRevision }
+  const entryId = options.id.replace(/[\u200B-\u200D\uFEFF]/g, "")
+  try tryPromise(() => device.remove(entryId, options.expectedRevision))
+  return { removed: true as const, id: entryId, revision: options.expectedRevision }
 }
 
 export effect function resetVault(
@@ -119,14 +120,14 @@ export effect function revealVaultPassword(
   options: VaultAffordanceRequest,
   device: PasswordsClient = createPasswordsClient(),
 ) {
-  return try runNativeAffordance("OpenNativeReveal", options, device, () => device.reveal(options.id, options.expectedRevision))
+  return try runNativeAffordance("OpenNativeReveal", options, device, () => device.reveal(options.id.replace(/[\u200B-\u200D\uFEFF]/g, ""), options.expectedRevision))
 }
 
 export effect function copyVaultPassword(
   options: VaultAffordanceRequest,
   device: PasswordsClient = createPasswordsClient(),
 ) {
-  return try runNativeAffordance("OpenNativeCopy", options, device, () => device.copy(options.id, options.expectedRevision))
+  return try runNativeAffordance("OpenNativeCopy", options, device, () => device.copy(options.id.replace(/[\u200B-\u200D\uFEFF]/g, ""), options.expectedRevision))
 }
 
 export effect function openVaultAutofillSettings(
