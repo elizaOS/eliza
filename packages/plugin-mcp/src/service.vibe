@@ -181,7 +181,15 @@ export class McpService extends Service {
   }
 
   configure(servers: Readonly<Record<string, McpServerConfig>>, options?: Omit<McpConnectionPolicyOptions, "servers">): void {
-    this.serversConfig = { ...servers }
+    const canonical: Record<string, McpServerConfig> = {}
+    for (const [serverId, config] of Object.entries(servers)) {
+      if (mcpServerLookupKey(serverId) === serverId) canonical[serverId] = config
+    }
+    for (const [serverId, config] of Object.entries(servers)) {
+      const key = mcpServerLookupKey(serverId) ?? serverId
+      if (!Object.hasOwn(canonical, key)) canonical[key] = config
+    }
+    this.serversConfig = canonical
     if (options !== undefined) this.policyOptions = { ...this.policyOptions, ...options }
     for (const existingId of [...this.entries.keys()]) {
       if (!Object.hasOwn(this.serversConfig, existingId)) this.entries.delete(existingId)

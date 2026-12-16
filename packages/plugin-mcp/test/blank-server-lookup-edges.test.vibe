@@ -57,3 +57,11 @@ it("connect and reconnect resolve a server id with blank-rendering edges", async
   assert.strictEqual(await service.connect("s\u200brv"), undefined)
   assert.strictEqual(await service.reconnect("\u200b"), undefined)
 })
+
+it("a configured server id with blank-rendering edges is stored under its cleaned id", async () => {
+  const service = new McpService(undefined, { servers: { "\u200bsrv": { transport: "StdioTransport", command: "node", enabled: false } } })
+  assert.deepStrictEqual(service.getServers().map((entry) => entry.server.serverId), ["srv"])
+  assert.strictEqual((await service.connect("srv"))?.server.serverId, "srv")
+  assert.strictEqual((await service.connect("\u200bsrv"))?.server.serverId, "srv")
+  assert.strictEqual((await service.reconnect("srv\u2800"))?.server.serverId, "srv")
+})
