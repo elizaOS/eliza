@@ -34,6 +34,10 @@ function isPathStrictlyWithinRoot(rootPath: string, targetPath: string): boolean
   return root !== undefined && target !== undefined && target.length > root.length && isPathWithinRoot(rootPath, targetPath)
 }
 
+function volumeField(input: DeviceRootRequest): { readonly volume?: string } {
+  return input.volume === undefined || input.volume.replace(/[\u200B-\u200D\uFEFF]/g, "").trim() === "" ? {} : { volume: input.volume.trim() }
+}
+
 function isSafeChildName(name: string): boolean {
   return name.length > 0 && name !== "." && name !== ".." && !name.includes("/") && !name.includes("\\") && !name.includes("\0")
 }
@@ -120,7 +124,7 @@ export effect function listDeviceFiles(
   if (!allowed) {
     return { outcome: deviceFileOutcome(fence, "DeviceList", "FileDenied"), entries: emptyEntries, truncated: false }
   }
-  const reply = tryPromise(() => device.storageList({ path: input.path, ...(input.volume === undefined ? {} : { volume: input.volume }) })) catch () => undefined
+  const reply = tryPromise(() => device.storageList({ path: input.path, ...volumeField(input) })) catch () => undefined
   const observed: FileEffect = reply === undefined ? "FileUnavailable" : filesStatusToEffect(reply.status)
   const outcome = deviceFileOutcome(fence, "DeviceList", observed)
   return {
@@ -138,7 +142,7 @@ export effect function readDeviceFile(
   if (!allowed) {
     return { outcome: deviceFileOutcome(fence, "DeviceRead", "FileDenied"), selection: undefined }
   }
-  const reply = tryPromise(() => device.storageSelect({ path: input.path, ...(input.volume === undefined ? {} : { volume: input.volume }) })) catch () => undefined
+  const reply = tryPromise(() => device.storageSelect({ path: input.path, ...volumeField(input) })) catch () => undefined
   const observed: FileEffect = reply === undefined ? "FileUnavailable" : reply.status === "selected" ? "FileApplied" : filesStatusToEffect(reply.status)
   const outcome = deviceFileOutcome(fence, "DeviceRead", observed)
   return {
@@ -156,7 +160,7 @@ export effect function makeDeviceDirectory(
   if (!allowed) {
     return { outcome: deviceFileOutcome(fence, "DeviceMakeDirectory", "FileDenied"), path: undefined }
   }
-  const reply = tryPromise(() => device.storageCreateFolder({ parent: input.parent, name: input.name, ...(input.volume === undefined ? {} : { volume: input.volume }) })) catch () => undefined
+  const reply = tryPromise(() => device.storageCreateFolder({ parent: input.parent, name: input.name, ...volumeField(input) })) catch () => undefined
   const observed: FileEffect = reply === undefined ? "FileUnavailable" : filesStatusToEffect(reply.status)
   const outcome = deviceFileOutcome(fence, "DeviceMakeDirectory", observed)
   return {
@@ -168,7 +172,7 @@ export effect function makeDeviceDirectory(
 function batchRequest(input: DeviceRootRequest & { readonly paths: readonly string[]; readonly reviewed?: readonly string[] }) {
   return {
     paths: input.paths,
-    ...(input.volume === undefined ? {} : { volume: input.volume }),
+    ...volumeField(input),
     ...(input.reviewed === undefined ? {} : { reviewed: input.reviewed }),
   }
 }
