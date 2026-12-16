@@ -79,6 +79,7 @@ function isModernO200kModel(modelName: string): boolean {
     normalized.includes("4o")
     || normalized.includes("gpt-5")
     || normalized.includes("gpt-4.1")
+    || normalized.includes("gpt-4.5")
     || /(?:^|[/:_-])o[134](?:$|[/:_-])/.test(normalized)
   )
 }
