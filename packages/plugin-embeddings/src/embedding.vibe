@@ -571,11 +571,18 @@ export function embeddingParamsKeyId(value: string | undefined): string | undefi
   return trimmed.replace(EMBEDDING_PARAMS_KEY_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
 }
 
+export function embeddingParamsKeyName(key: string): string | undefined {
+  const cleaned = embeddingParamsKeyText(key)
+  if (cleaned === undefined) return undefined
+  if (embeddingParamsKeyId(cleaned) === cleaned) return cleaned
+  const stripped = cleaned.replace(/[\uFE00-\uFE0F\u{E0100}-\u{E01EF}\u034F\u180B-\u180D\u180F]+$/u, "")
+  return stripped !== "" && embeddingParamsKeyId(stripped) === stripped ? stripped : undefined
+}
+
 export function embeddingParamsKeyValue(params: Readonly<Record<string, unknown>>, name: string): unknown {
   if (Object.hasOwn(params, name)) return params[name]
   for (const [key, value] of Object.entries(params)) {
-    const cleaned = embeddingParamsKeyText(key)
-    if (cleaned !== undefined && embeddingParamsKeyId(cleaned) === cleaned && cleaned === name) return value
+    if (embeddingParamsKeyName(key) === name) return value
   }
   return undefined
 }

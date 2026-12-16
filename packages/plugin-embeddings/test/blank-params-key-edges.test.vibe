@@ -1,6 +1,6 @@
 // spec/embeddings/index.md, "Story: Embed every input in the configured vector space"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
 import { assert, it } from "@effect/vitest"
-import { embeddingParamsKeyId, embeddingParamsKeyText, embeddingParamsKeyValue, extractText, extractSignal } from "../src/embedding.vibe"
+import { embeddingParamsKeyId, embeddingParamsKeyText, embeddingParamsKeyValue, embeddingParamsKeyName, extractText, extractSignal } from "../src/embedding.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(embeddingParamsKeyText("\u200b"), undefined)
@@ -50,4 +50,15 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(embeddingParamsKeyText("Buy milk \uFE0F\u0301"), "Buy milk")
   assert.strictEqual(embeddingParamsKeyText("\u180B"), undefined)
   assert.strictEqual(embeddingParamsKeyText("\u034F"), undefined)
+})
+
+it("a params key with a trailing grapheme extender reads as its visible name", () => {
+  assert.strictEqual(embeddingParamsKeyName("text\uFE0F"), "text")
+  assert.strictEqual(embeddingParamsKeyName("text\u034F"), "text")
+  assert.strictEqual(embeddingParamsKeyName("text\u180B"), "text")
+  assert.strictEqual(embeddingParamsKeyName("text\u{E0100}"), "text")
+  assert.strictEqual(embeddingParamsKeyName("te\u200bxt"), undefined)
+  assert.strictEqual(extractText({ "text\uFE0F": "hello" }), "hello")
+  assert.strictEqual(extractText(null), null)
+  assert.strictEqual(extractSignal(null), undefined)
 })
