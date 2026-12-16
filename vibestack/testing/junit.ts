@@ -47,7 +47,7 @@ export function parseJunitXml(xml: string): ParsedJunitTestCase[] {
     const classname = attrs.classname ?? "";
     const name = attrs.name ?? "test";
     const file = attrs.file;
-    const rawTime = attrs.time && /^\d+(?:\.\d+)?$/.test(attrs.time.trim()) ? Number(attrs.time.trim()) : 0;
+    const rawTime = attrs.time && /^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(attrs.time.trim()) ? Number(attrs.time.trim()) : 0;
     const durationMs = Number.isFinite(rawTime) && rawTime >= 0 ? Math.round(rawTime * 1000) : 0;
 
     const failureMessages: string[] = [];
