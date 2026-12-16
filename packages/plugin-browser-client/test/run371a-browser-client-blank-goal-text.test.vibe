@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseGoalContract } from "../src/website-goal.vibe"
+
+describe("parseGoalContract blank-rendering goal text", () => {
+  it.effect("accepts no goal whose text renders as nothing", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(parseGoalContract("\u200b", {
+        segments: [{ text: "\u200b", role: "requirement", kind: "read", condition: "Price visible" }],
+      }), undefined)
+      assert.isDefined(parseGoalContract("Read the price", {
+        segments: [{ text: "Read the price", role: "requirement", kind: "read", condition: "Price visible" }],
+      }))
+    })
+  })
+})
