@@ -183,6 +183,11 @@ module walk {
       return emit(ctx, JSON.stringify(value))
     }
 
+    if (value instanceof Date) {
+      const at = value.getTime()
+      return emit(ctx, Number.isFinite(at) ? JSON.stringify(value.toISOString()) : "null")
+    }
+
     enterContainer(value, ctx)
     try {
       if (isCanonicalArray(value, ctx)) {
