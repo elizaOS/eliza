@@ -283,7 +283,7 @@ jobs:
           hash=$(node vibestack/spec.ts tasks "${PKG}#test" --only --dry=json 2>/dev/null \
             | jq -er --arg task "${PKG}#test" '.tasks[] | select(.taskId == $task) | .hash' || true)
           if [[ $hash =~ ^[0-9a-f]{16}$ ]]; then
-            printf 'hash=%s\nkey=test-shard-v1-%s-%s-%s-%sof%s-%s\n' "$hash" "$RUNNER_OS" "$RUNNER_ARCH" "$LABEL" "$SHARD" "$SHARDS" "$hash" >> "$GITHUB_OUTPUT"
+            printf 'hash=%s\nkey=test-shard-v2-%s-%s-%s-%sof%s-%s\n' "$hash" "$RUNNER_OS" "$RUNNER_ARCH" "$LABEL" "$SHARD" "$SHARDS" "$hash" >> "$GITHUB_OUTPUT"
           fi
       - name: Check per-shard test receipt cache
         id: restore-shard-cache
@@ -291,9 +291,11 @@ jobs:
         continue-on-error: true
         uses: actions/cache/restore@v6
         with:
-          path: .cache/test-shard-ok.txt
+          path: |
+            .cache/test-shard-ok.txt
+            ${{ matrix.dir }}/.cache/test-result-normal.json
+            ${{ matrix.dir }}/.cache/test-result-normal-shard-${{ matrix.shard }}-of-${{ matrix.shards }}.json
           key: ${{ steps.shard-key.outputs.key }}
-          lookup-only: true
       - name: Run package Vitest suite
         if: steps.restore-shard-cache.outputs.cache-hit != 'true'
         env:
@@ -318,20 +320,24 @@ jobs:
           mkdir -p .cache
           printf '%s %s/%s\n' "$PKG" "$SHARD" "$SHARDS" > .cache/test-shard-ok.txt
       - name: Stage a complete unit test receipt
-        if: matrix.shards == 1 && steps.restore-shard-cache.outputs.cache-hit != 'true'
         env:
           DIR: ${{ matrix.dir }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ matrix.shards }}
         run: |
-          receipt="$DIR/.cache/test-result-normal.json"
+          if (( SHARDS == 1 )); then
+            receipt="$DIR/.cache/test-result-normal.json"
+          else
+            receipt="$DIR/.cache/test-result-normal-shard-${SHARD}-of-${SHARDS}.json"
+          fi
           if [[ -f $receipt ]]; then
             mkdir -p "$RUNNER_TEMP/unit-test-receipts"
             cp --parents -- "$receipt" "$RUNNER_TEMP/unit-test-receipts/"
           fi
       - name: Upload the complete unit test receipt
-        if: matrix.shards == 1 && steps.restore-shard-cache.outputs.cache-hit != 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: unit-test-receipts-${{ matrix.label }}
+          name: unit-test-receipts-${{ matrix.label }}-${{ matrix.shard }}
           path: ${{ runner.temp }}/unit-test-receipts
           if-no-files-found: ${{ matrix.label == 'agent-host' && 'error' || 'ignore' }}
           include-hidden-files: true
@@ -341,7 +347,10 @@ jobs:
         continue-on-error: true
         uses: actions/cache/save@v6
         with:
-          path: .cache/test-shard-ok.txt
+          path: |
+            .cache/test-shard-ok.txt
+            ${{ matrix.dir }}/.cache/test-result-normal.json
+            ${{ matrix.dir }}/.cache/test-result-normal-shard-${{ matrix.shard }}-of-${{ matrix.shards }}.json
           key: ${{ steps.shard-key.outputs.key }}
       - if: failure()
         uses: actions/upload-artifact@v7
@@ -811,12 +820,15 @@ jobs:
         env:
           RECEIPTS: ${{ runner.temp }}/unit-test-receipts
         run: |
+          shopt -s nullglob
           for dir in . apps/* packages/* vibestack/studio; do
             [[ -f $dir/package.json ]] || continue
-            receipt="$RECEIPTS/$dir/.cache/test-result-normal.json"
-            [[ -f $receipt && ! -L $receipt ]] || continue
-            mkdir -p "$dir/.cache"
-            cp -- "$receipt" "$dir/.cache/test-result-normal.json"
+            receipts=("$RECEIPTS/$dir/.cache/test-result-normal.json" "$RECEIPTS/$dir/.cache"/test-result-normal-shard-*-of-*.json)
+            for receipt in "${receipts[@]}"; do
+              [[ -f $receipt && ! -L $receipt ]] || continue
+              mkdir -p "$dir/.cache"
+              cp -- "$receipt" "$dir/.cache/$(basename "$receipt")"
+            done
           done
       - id: verify-tasks
         env:
