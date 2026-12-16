@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { place } from "../src/client/contracts.vibe"
+
+describe("place blank-rendering category", () => {
+  it.effect("keeps no place category that renders as nothing", effect () => {
+    const kept = try place({
+      providerId: "cloud", id: "place-1", name: "Ferry Building",
+      coordinate: { latitude: 37.7955, longitude: -122.3937 },
+      categories: ["\u200b", "fer\u200bry", "ferry", " cafe "],
+      attribution: "OpenStreetMap contributors", fetchedAt: 1700000000000,
+    })
+    try Effect.try(() => assert.deepStrictEqual(kept.categories, ["ferry", "cafe"]))
+  })
+})
