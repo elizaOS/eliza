@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { sanitizeTopic } from "../src/index.vibe"
+
+describe("sanitizeTopic bound", () => {
+  it.effect("cuts no topic through the character it ends on", effect () => {
+    const topic = sanitizeTopic(`${"a".repeat(63)}\u{1f600}`)
+    try Effect.try(() => {
+      assert.strictEqual(topic, "a".repeat(63))
+      assert.strictEqual(/[\ud800-\udbff]$/.test(topic), false)
+      assert.strictEqual(sanitizeTopic(`${"a".repeat(62)}\u{1f1fa}\u{1f1f8}`), "a".repeat(62))
+      assert.strictEqual(sanitizeTopic(`${"a".repeat(63)}e\u0301`), "a".repeat(63))
+    })
+  })
+})

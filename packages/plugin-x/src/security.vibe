@@ -426,7 +426,13 @@ export function sanitizeTopic(topic: string): string {
     .replace(/[\r\n\t]+/gu, " ")
     .replace(/["`\\]/gu, "")
     .trim()
-  return cleaned.slice(0, 64)
+  if (cleaned.length <= 64) return cleaned
+  let capped = ""
+  for (const item of new Intl.Segmenter("en", { granularity: "grapheme" }).segment(cleaned)) {
+    if (capped.length + item.segment.length > 64) break
+    capped += item.segment
+  }
+  return capped
 }
 
 module node {
