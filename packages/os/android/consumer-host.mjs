@@ -212,6 +212,10 @@ function workspaceRoot(directory) {
  * authored Android directory as the output: generated build files sit beside
  * authored sources, and no unowned file is ever replaced.
  */
+export function appNameWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+}
+
 export function generateAndroidConsumerHost({
   consumerRoot,
   upstreamRoot,
@@ -274,7 +278,7 @@ export function generateAndroidConsumerHost({
   );
   requireValue(
     typeof identity.appName === "string" &&
-      identity.appName.trim() &&
+      appNameWritten(identity.appName) &&
       [...identity.appName].every(
         (character) =>
           character.codePointAt(0) >= 32 && character.codePointAt(0) !== 127,
