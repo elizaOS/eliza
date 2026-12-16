@@ -2642,6 +2642,38 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(seenBodies[3]?.response_format).toBeUndefined();
     expect(wOut2.action?.kind).toBe("click");
 
+    // A provider that spells usage in camelCase and sends no total: the
+    // total is prompt + completion, as it already is for snake_case.
+    const camelPlanner = createOpenAICompatiblePlanner({
+      baseUrl: "https://llm.example/v1",
+      model: "small-model",
+      fetch: () => Promise.resolve(new Response(
+        JSON.stringify({
+          choices: [{ message: { content: JSON.stringify({ kind: "click", ref: "e0", reason: "Camel" }) } }],
+          usage: { promptTokens: 180, completionTokens: 24 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      )),
+    });
+    const camelOut = await camelPlanner.plan(baseInput);
+    expect(camelOut.usage).toEqual({ promptTokens: 180, completionTokens: 24, totalTokens: 204 });
+
+    // Counts sent as JSON strings must be coerced, not concatenated:
+    // "180" + 24 would otherwise total "18024".
+    const stringPlanner = createOpenAICompatiblePlanner({
+      baseUrl: "https://llm.example/v1",
+      model: "small-model",
+      fetch: () => Promise.resolve(new Response(
+        JSON.stringify({
+          choices: [{ message: { content: JSON.stringify({ kind: "click", ref: "e0", reason: "String" }) } }],
+          usage: { promptTokens: "180", completionTokens: 24 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      )),
+    });
+    const stringOut = await stringPlanner.plan(baseInput);
+    expect(stringOut.usage).toEqual({ promptTokens: 180, completionTokens: 24, totalTokens: 204 });
+
     let repairCalls = 0;
     const repairPlanner = createOpenAICompatiblePlanner({
       baseUrl: "https://llm.example/v1",
