@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { getConnectorAccountCatalogEntry, normalizeConnectorCatalogId } from "../src/connector-account-catalog.vibe"
+
+it("A connector id reads past underscores and invisible characters", () => {
+  assert.strictEqual(normalizeConnectorCatalogId("google_workspace"), "google-workspace")
+  assert.strictEqual(normalizeConnectorCatalogId("plugin_twitter"), "x")
+  assert.strictEqual(normalizeConnectorCatalogId("goo\u2066gle"), "google")
+  assert.strictEqual(normalizeConnectorCatalogId("tele\u2069gram"), "telegram")
+  assert.strictEqual(normalizeConnectorCatalogId("slack\u206a"), "slack")
+  assert.strictEqual(normalizeConnectorCatalogId("whats\ufe0fapp"), "whatsapp")
+  assert.strictEqual(getConnectorAccountCatalogEntry("google_workspace")?.connectorId, "google")
+})
