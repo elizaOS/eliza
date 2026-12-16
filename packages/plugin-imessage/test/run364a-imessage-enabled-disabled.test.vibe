@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { shouldEnableIMessage } from "../src/accounts.vibe"
+
+describe("shouldEnableIMessage disabled spelling", () => {
+  it.effect("enables no iMessage connector switched off as disabled", effect () => {
+    try Effect.try(() => {
+      assert.isFalse(shouldEnableIMessage({ env: { IMESSAGE_ENABLED: "disabled" }, config: {} }))
+      assert.isTrue(shouldEnableIMessage({ env: { IMESSAGE_ENABLED: "on" }, config: {} }))
+    })
+  })
+})
