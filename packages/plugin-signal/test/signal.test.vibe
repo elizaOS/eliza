@@ -21,10 +21,12 @@ import {
   openSignalAccount,
   openSignalAgent,
   parseSignalLinkUri,
+  revokedCodes,
   sealLocalStore,
   signalAccountRoutes,
   signalActions,
   signalBridgeAdmits,
+  troubleOf,
   verifyBearerConstantTime,
 } from "../src/index.vibe"
 import { Schemas as SignalSchemas } from "../gen/signal.effect.vibe"
@@ -771,4 +773,10 @@ it.effect("Wire protobuf round-trips, AttachmentPointer decode, real X25519 DH, 
     assert.strictEqual(signalBridgeAdmits(false, true), false)
     assert.strictEqual(verifyBearerConstantTime("Bearer wrong-token-123456", "secret-token-123456"), false)
   })
+})
+
+it.effect("A revoked-session trouble code is read past its padding and letter case", effect () => {
+  assert.strictEqual(troubleOf({ code: " session_revoked " }).code, "SESSION_REVOKED")
+  assert.ok(revokedCodes.has(troubleOf({ code: " session_revoked " }).code))
+  assert.strictEqual(troubleOf({ code: "  " }).code, "UNREACHABLE")
 })
