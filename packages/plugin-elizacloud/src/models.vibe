@@ -2,6 +2,8 @@
 import type { ChatMessage as CloudChatMessage, ChatRequest, ContentPart } from "@elizaos/cloud"
 import type {
   GenerateTextParams,
+  GenerateTextResult,
+  ToolCall,
   IAgentRuntime,
   ImageGenerationParams,
   ImageGenerationResult,
@@ -138,7 +140,59 @@ function buildChatMessages(params: GenerateTextParams): CloudChatMessage[] {
   return messages
 }
 
-effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, params: GenerateTextParams): string!CloudModelFailed {
+function cloudTools(params: GenerateTextParams): ChatRequest["tools"] {
+  const [first, ...rest] = (params.tools ?? []).map((tool) => ({
+    type: "function" as const,
+    function: {
+      name: tool.name,
+      ...(tool.description === undefined ? {} : { description: tool.description }),
+      ...(tool.parameters === undefined ? {} : { parameters: tool.parameters as Record<string, unknown> }),
+      ...(tool.strict === undefined ? {} : { strict: tool.strict }),
+    },
+  }))
+  return first === undefined ? undefined : [first, ...rest]
+}
+
+function cloudToolChoice(params: GenerateTextParams): ChatRequest["tool_choice"] {
+  const choice = params.toolChoice
+  if (choice === undefined || typeof choice === "string") return choice
+  const name = "function" in choice ? choice.function.name : choice.name
+  return { type: "function", function: { name } }
+}
+
+interface StreamedToolCall {
+  id: string
+  name: string
+  argumentsText: string
+}
+
+function collectToolCallDeltas(slots: Map<number, StreamedToolCall>, raw: readonly unknown[] | undefined): void {
+  for (const entry of raw ?? []) {
+    if (typeof entry !== "object" || entry === null) continue
+    const delta = entry as { index?: unknown; id?: unknown; function?: { name?: unknown; arguments?: unknown } }
+    const index = typeof delta.index === "number" && Number.isSafeInteger(delta.index) && delta.index >= 0 ? delta.index : slots.size
+    const slot = slots.get(index) ?? { id: "", name: "", argumentsText: "" }
+    if (typeof delta.id === "string" && delta.id !== "") slot.id = delta.id
+    if (typeof delta.function?.name === "string" && delta.function.name !== "") slot.name = delta.function.name
+    if (typeof delta.function?.arguments === "string") slot.argumentsText += delta.function.arguments
+    slots.set(index, slot)
+  }
+}
+
+function streamedToolCalls(slots: Map<number, StreamedToolCall>): ToolCall[] {
+  return [...slots.entries()].toSorted(([a], [b]) => a - b)
+    .filter(([, slot]) => slot.name !== "")
+    .map(([index, slot]) => {
+      let parsed: unknown
+      try { parsed = JSON.parse(slot.argumentsText) } catch { parsed = undefined }
+      const args = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+        ? parsed as ToolCall["arguments"]
+        : slot.argumentsText
+      return { id: slot.id === "" ? `call_${index}` : slot.id, name: slot.name, arguments: args }
+    })
+}
+
+effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, params: GenerateTextParams): (string | GenerateTextResult)!CloudModelFailed {
   const access = try requireCloudAccess(runtime)
   const [firstMessage, ...restMessages] = buildChatMessages(params)
   if (firstMessage === undefined) {
@@ -147,6 +201,8 @@ effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, param
   const client = createElizaCloudClient(access.origin, access.key, access.fetchFn)
   const [firstStop, ...restStop] = params.stopSequences ?? []
   const format = typeof params.responseFormat === "string" ? params.responseFormat : params.responseFormat?.type
+  const tools = cloudTools(params)
+  const toolChoice = cloudToolChoice(params)
   const request: ChatRequest = {
     model: params.model !== undefined && params.model.trim() !== "" ? params.model.trim() : modelId,
     messages: [firstMessage, ...restMessages],
@@ -155,15 +211,19 @@ effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, param
     ...(params.topP === undefined ? {} : { top_p: params.topP }),
     ...(firstStop === undefined ? {} : { stop: [firstStop, ...restStop] }),
     ...(format === "json_object" || format === "text" ? { response_format: { type: format } } : {}),
+    ...(tools === undefined ? {} : { tools }),
+    ...(toolChoice === undefined ? {} : { tool_choice: toolChoice }),
   }
   const stream = try tryPromise({
     try: () => client.chatCompletionStream(request, { signal: params.signal }),
     catch: (cause) => new CloudModelFailed({ stage: "chat", status: 0, detail: cause instanceof Error ? cause.message : "Cloud chat stream failed." }),
   })
   let collected = ""
+  const toolSlots = new Map<number, StreamedToolCall>()
   try tryPromise({
     try: async () => {
       for await (const chunk of stream) {
+        collectToolCallDeltas(toolSlots, chunk.choices[0]?.delta.tool_calls)
         const delta = chunk.choices[0]?.delta.content
         if (typeof delta === "string" && delta.length > 0) {
           collected += delta
@@ -175,6 +235,9 @@ effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, param
     },
     catch: (cause) => new CloudModelFailed({ stage: "stream", status: 0, detail: cause instanceof Error ? cause.message : "Cloud chat stream interrupted." }),
   })
+  if ((params.tools !== undefined && params.tools.length > 0) || params.toolChoice !== undefined) {
+    return { text: collected, toolCalls: streamedToolCalls(toolSlots) }
+  }
   return collected
 }
 
@@ -241,14 +304,19 @@ effect function executeAuthorizedBinary(
   })
 }
 
-export function handleCloudTextSmall(runtime: IAgentRuntime, params: GenerateTextParams): Promise<string> {
-  const models = resolveEffectiveCloudModels(runtime)
-  return runPromise(runChatCompletion(runtime, models.small.modelId, params))
+type CloudTextHandler = {
+  (runtime: IAgentRuntime, params: GenerateTextParams & { readonly tools: NonNullable<GenerateTextParams["tools"]> }): Promise<GenerateTextResult>
+  (runtime: IAgentRuntime, params: GenerateTextParams): Promise<string>
 }
 
-export function handleCloudTextLarge(runtime: IAgentRuntime, params: GenerateTextParams): Promise<string> {
+export const handleCloudTextSmall: CloudTextHandler = (runtime, params) => {
   const models = resolveEffectiveCloudModels(runtime)
-  return runPromise(runChatCompletion(runtime, models.large.modelId, params))
+  return runPromise(runChatCompletion(runtime, models.small.modelId, params)) as Promise<never>
+}
+
+export const handleCloudTextLarge: CloudTextHandler = (runtime, params) => {
+  const models = resolveEffectiveCloudModels(runtime)
+  return runPromise(runChatCompletion(runtime, models.large.modelId, params)) as Promise<never>
 }
 
 export function handleCloudTextEmbedding(runtime: IAgentRuntime, params: TextEmbeddingParams | string | null): Promise<number[]> {
