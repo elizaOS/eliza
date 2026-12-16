@@ -25,7 +25,7 @@ function formatted(at: number, timeZone: string, options: Intl.DateTimeFormatOpt
 
 export function localDay(at: number, timeZone: string): string | undefined {
   try {
-    const parts = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(at)
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone: timeZone.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim(), year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(at)
     const part = (type: string) => parts.find((one) => one.type === type)?.value ?? ""
     const day = `${part("year")}-${part("month")}-${part("day")}`
     return /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : undefined

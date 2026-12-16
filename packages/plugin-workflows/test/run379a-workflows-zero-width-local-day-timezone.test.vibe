@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { localDay } from "../src/when.vibe"
+
+describe("localDay zero-width timezone", () => {
+  it.effect("reads the local day in the timezone its zero-width characters hide", effect () => {
+    const at = Date.UTC(2026, 11, 20, 5, 0)
+    try Effect.try(() => {
+      assert.strictEqual(localDay(at, "Asia/\u200bJakarta\u2066\u2069\u206a\ufe0f"), "2026-12-20")
+      assert.strictEqual(localDay(at, "Asia/Jakarta"), "2026-12-20")
+    })
+  })
+})
