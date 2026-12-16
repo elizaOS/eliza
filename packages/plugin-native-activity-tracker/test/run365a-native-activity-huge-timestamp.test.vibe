@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { activityCollectorMachine, parseCollectorLine, startActivityCollector, stopActivityCollector } from "../src/index.vibe"
+
+describe("parseCollectorLine huge timestamp", () => {
+  it.effect("publishes no collector line from an instant that cannot hold", effect () => {
+    provide activityCollectorMachine() {
+      const started = try startActivityCollector("MacCollector", true)
+      const huge = try parseCollectorLine('{"ts":1e20,"event":"activate","bundleId":"com.apple.Safari","appName":"Safari"}', started.generation)
+      const valid = try parseCollectorLine('{"ts":1714000000000,"event":"activate","bundleId":"com.apple.Safari","appName":"Safari"}', started.generation)
+      try stopActivityCollector()
+      try Effect.try(() => {
+        assert.strictEqual(Option.isNone(huge), true)
+        assert.strictEqual(Option.isSome(valid), true)
+      })
+    }
+  })
+})
