@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { parseDurationMsOrThrow } from "../src/utils/duration.vibe"
+
+it("A leading decimal point reads as a duration", () => {
+  assert.strictEqual(parseDurationMsOrThrow(".5s"), 500)
+  assert.strictEqual(parseDurationMsOrThrow(".25m"), 15000)
+  assert.strictEqual(parseDurationMsOrThrow("1.5s"), 1500)
+})

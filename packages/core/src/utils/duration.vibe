@@ -20,7 +20,7 @@ error InvalidDuration { message: string }
 effect function parseDurationMs(raw: string, opts?: DurationMsParseOptions) {
   const trimmed = typeof raw === "string" ? raw.trim().toLowerCase() : ""
   if (!trimmed) throw new InvalidDuration({ message: "invalid duration (empty)" })
-  const m = /^(\d+(?:\.\d+)?)(ms|s|m|h|d)?$/.exec(trimmed)
+  const m = /^(\d+(?:\.\d+)?|\.\d+)(ms|s|m|h|d)?$/.exec(trimmed)
   const unit = (m?.[2] as DurationUnit | undefined) ?? opts?.defaultUnit ?? "ms"
   const milliseconds = Number(m?.[1]) * DURATION_UNIT_MS[unit]
   if (!m || !Number.isFinite(milliseconds) || !Number.isSafeInteger(Math.round(milliseconds))) {
