@@ -12,6 +12,8 @@ describe("native system zero-width settings page", () => {
       },
     }
     try openNativeSystemSettings(" disp\u200blay " as never, authority as never, device as never)
-    try Effect.try(() => assert.deepStrictEqual(opened, ["display"]))
+    try openNativeSystemSettings("disp\u2060lay" as never, authority as never, device as never)
+    try openNativeSystemSettings("disp\u00adlay" as never, authority as never, device as never)
+    try Effect.try(() => assert.deepStrictEqual(opened, ["display", "display", "display"]))
   })
 })
