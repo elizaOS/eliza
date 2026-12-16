@@ -126,6 +126,10 @@ effect function viewMachine() {
   }
 }
 
+export function savedNoteIdWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 export effect function makeViewHost(port: ViewFeedPort, newId: () => string = newViewId) {
   const views = try viewMachine()
   const waiting = new Map<string, Waiting>()
@@ -200,7 +204,7 @@ export effect function makeViewHost(port: ViewFeedPort, newId: () => string = ne
     show: (requestId: string, clientId: string, target: string) =>
       navigation({ type: "showView", requestId, clientId, target }, requestId, clientId),
     showSavedNote: (requestId: string, clientId: string, noteId: string) =>
-      noteId === "" ? Effect.succeed(undefined)
+      !savedNoteIdWritten(noteId) ? Effect.succeed(undefined)
         : navigation({ type: "prepareNavigation", requestId, clientId, viewId: "notes" }, requestId, clientId, noteId),
     claim: effect (binding: RequestBinding, targetProtocol?: "saved-note-v1") => {
       const entry = waiting.get(binding.requestId)
@@ -210,7 +214,7 @@ export effect function makeViewHost(port: ViewFeedPort, newId: () => string = ne
       const state = try send({ type: "claimRequest", binding, claimId })
       if (state === undefined) return undefined
       if (entry !== undefined && waiterAt(state, binding.requestId).kind === "Navigation") fork.detached expire(binding.requestId, entry.done, navigationClaimLeaseMs)
-      return noteId === "" ? { claimId } : { claimId, target: { kind: "saved-note" as const, noteId } }
+      return !savedNoteIdWritten(noteId) ? { claimId } : { claimId, target: { kind: "saved-note" as const, noteId } }
     },
     answer: effect (binding: RequestBinding, claimId: string, reply: Reply, answer: ViewAnswer) => {
       const entry = waiting.get(binding.requestId)
