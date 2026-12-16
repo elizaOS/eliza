@@ -1,0 +1,12 @@
+// spec/discord/coordination.md, "Story: Coordinate multi-bot speaker leases and token-bound account disable policy"
+import { assert, it } from "@effect/vitest"
+import { compareDiscordSnowflake } from "../src/coordination.vibe"
+
+it.effect("a zero-padded snowflake orders by its number, not by its padding", () => effect {
+  try Effect.try(() => {
+    assert.strictEqual(compareDiscordSnowflake("000100", "200"), -1)
+    assert.strictEqual(compareDiscordSnowflake("200", "000100"), 1)
+    assert.strictEqual(compareDiscordSnowflake("0100", "100"), 0)
+    assert.strictEqual(compareDiscordSnowflake("100", "200"), -1)
+  })
+})
