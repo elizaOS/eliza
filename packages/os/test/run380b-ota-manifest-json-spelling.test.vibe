@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { artifactShaText, manifestJsonText } from "../src/release/channel.vibe"
+
+it("An OTA manifest reads past its spelling", () => {
+  assert.deepStrictEqual(JSON.parse(manifestJsonText("\\ufeff\\u2066 {\"ok\":true} ")), { ok: true })
+  assert.strictEqual(manifestJsonText("\\u2069{\"ok\":true}"), "{\"ok\":true}")
+  assert.strictEqual(manifestJsonText("\\u206a{\"ok\":true}"), "{\"ok\":true}")
+  assert.strictEqual(manifestJsonText("\\ufe0f{\"ok\":true}"), "{\"ok\":true}")
+  assert.strictEqual(artifactShaText(" AB:CD "), "abcd")
+})
