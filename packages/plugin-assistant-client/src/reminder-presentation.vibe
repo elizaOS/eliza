@@ -39,16 +39,18 @@ export effect function reminderPresentationAuthority(): ReminderPresentationAuth
     state: () => machine.get(),
     step,
     issue: (identity, body, chatText, title) => effect {
-      const bodyPresent = body.trim() !== ""
+      const cleanBody = body.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\u{e0100}-\u{e01ef}]/gu, "")
+      const cleanChatText = chatText.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\u{e0100}-\u{e01ef}]/gu, "")
+      const bodyPresent = cleanBody.trim() !== ""
       const titlePresent = title.trim() !== ""
-      const startsWithBody = chatText.startsWith(body)
+      const startsWithBody = cleanChatText.startsWith(cleanBody)
       const current = try machine.get()
       if (!canIssue(current, identity, bodyPresent, titlePresent, startsWithBody)) {
         throw new ReminderPresentationInvalid({ reason: "REMINDER_PRESENTATION_INVALID" })
       }
-      const next = try step({ type: "issue", identity, body, chatText, title, bodyPresent, titlePresent, startsWithBody })
+      const next = try step({ type: "issue", identity, body: cleanBody, chatText: cleanChatText, title, bodyPresent, titlePresent, startsWithBody })
       if (next === undefined) throw new ReminderPresentationInvalid({ reason: "REMINDER_PRESENTATION_INVALID" })
-      return Object.freeze({ identity, body, chatText, title })
+      return Object.freeze({ identity, body: cleanBody, chatText: cleanChatText, title })
     },
     isTrusted: (identity) => map(machine.get(), (state) => presentationTrusted(state, identity)),
     matches: (identity, chatText) => map(machine.get(), (state) => presentationMatches(state, identity, chatText)),
