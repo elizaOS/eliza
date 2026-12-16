@@ -1,0 +1,39 @@
+// spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
+import { assert, describe, it } from "@effect/vitest"
+import { sanitizeAttachmentFileName } from "../src/utils/unicode.vibe"
+
+describe("attachment file name display-spoofing predicate", () => {
+  it("keeps ordinary names, including accented and spaced names", () => {
+    assert.strictEqual(sanitizeAttachmentFileName("photo.png"), "photo.png")
+    assert.strictEqual(sanitizeAttachmentFileName("café notes.txt"), "café notes.txt")
+    assert.strictEqual(sanitizeAttachmentFileName("  report 2026.pdf  "), "report 2026.pdf")
+    assert.strictEqual(sanitizeAttachmentFileName("a".repeat(255)), "a".repeat(255))
+    assert.strictEqual(sanitizeAttachmentFileName("emoji 😀.png"), "emoji 😀.png")
+  })
+
+  it("drops bidi, control, unassigned and lone-surrogate names", () => {
+    for (const name of [
+      "evil\u202egnp.exe",
+      "evil\u2066gnp.exe\u2069",
+      "evil\u061cgnp.exe",
+      "evil\u200e.txt",
+      "evil\u200f.txt",
+      "evil\u0000.txt",
+      "evil\u0085.txt",
+      "evil\u007f.txt",
+      "evil\u0378.txt",
+      "evil\ud800.txt",
+      "evil\udc00.txt",
+    ]) {
+      assert.strictEqual(sanitizeAttachmentFileName(name), undefined, JSON.stringify(name))
+    }
+  })
+
+  it("drops path, blank and over-long names", () => {
+    for (const name of ["../escape.txt", "a/b.txt", "a\\b.txt", ".", "..", "", "   ", "a".repeat(256)]) {
+      assert.strictEqual(sanitizeAttachmentFileName(name), undefined, JSON.stringify(name))
+    }
+    assert.strictEqual(sanitizeAttachmentFileName(undefined), undefined)
+    assert.strictEqual(sanitizeAttachmentFileName(null), undefined)
+  })
+})

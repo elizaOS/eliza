@@ -1,5 +1,5 @@
 // spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"
-import { promised } from "@elizaos/core"
+import { promised, sanitizeAttachmentFileName } from "@elizaos/core"
 import type { ContentType, Media } from "@elizaos/core"
 import { DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES, fetchRemoteMedia } from "./fetch.vibe"
 
@@ -57,7 +57,8 @@ export function toMedia(
   if (raw.title) media.title = raw.title
   if (raw.description) media.description = raw.description
   if (raw.text) media.text = raw.text
-  if (raw.fileName) media.filename = raw.fileName
+  const fileName = sanitizeAttachmentFileName(raw.fileName)
+  if (fileName) media.filename = fileName
   if (typeof raw.size === "number" && Number.isFinite(raw.size) && raw.size >= 0) {
     media.size = raw.size
   }
