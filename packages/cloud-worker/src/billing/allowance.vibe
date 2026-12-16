@@ -6,7 +6,7 @@ import { Deployment, type CloudEnvironment } from "@elizaos/cloud"
 import { allowanceStatus, periodRows, stepPeriod, type WireAllowanceState } from "../shared/metering.vibe"
 import { loadRow, RowCorrupt, stepRow, type RowConflict } from "../store/rows.vibe"
 import { type Row, Store, type StoreFailure, toInt, toText, type Tx } from "../store/connection.vibe"
-import { existingRenewalPeriod, InvalidAllowancePeriod, renewalKey } from "./stripe-ledger.vibe"
+import { existingRenewalPeriod, InvalidAllowancePeriod, invoiceIdText, renewalKey } from "./stripe-ledger.vibe"
 import { parsePlanKey } from "./plans.vibe"
 import { hasSubscriptionLimits, type PolicyUnreadable } from "./policy.vibe"
 
@@ -123,7 +123,7 @@ export effect function openRenewal(tx: Tx, organizationId: string, invoice: Rene
       throw new InvalidAllowancePeriod({ key: existing.key })
     return { ...existing, moved: false }
   }
-  return try openOnce(tx, organizationId, renewalKey(deployment.environment, invoice.invoiceId), { type: "openRenewal", ...invoice }, now)
+  return try openOnce(tx, organizationId, renewalKey(deployment.environment, invoice.invoiceId), { type: "openRenewal", ...invoice, invoiceId: invoiceIdText(invoice.invoiceId) }, now)
 }
 
 export effect function openGrantMonths(tx: Tx, organizationId: string, grant: GrantTerm, now: number): ReadonlyArray<PeriodStep>!(AllowanceFailure | PolicyUnreadable) {
