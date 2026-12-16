@@ -505,9 +505,13 @@ effect function ensureGroupedNotification(
   })
 }
 
+export function notificationTextWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 effect function notifySerialized(inbox: Inbox, input: NotificationInput, coalesceGroup: boolean) {
   const title = input.title?.trim()
-  if (!title) {
+  if (!title || !notificationTextWritten(title)) {
     throw new TitleRequired({ message: "[NotificationService] notification.title is required" })
   }
   if (inbox.nativeSequence >= Number.MAX_SAFE_INTEGER) {
@@ -531,7 +535,7 @@ effect function notifySerialized(inbox: Inbox, input: NotificationInput, coalesc
   const notification: AgentNotification = {
     id: try asUUID(randomUuid()),
     title,
-    body: input.body?.trim()
+    body: input.body !== undefined && notificationTextWritten(input.body)
       ? category === "reminder" && input.source === "lifeops"
         ? input.body
         : input.body.trim()
