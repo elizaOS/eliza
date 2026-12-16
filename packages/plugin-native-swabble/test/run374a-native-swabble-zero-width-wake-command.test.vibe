@@ -13,9 +13,10 @@ describe("observeWakeWord zero-width command", () => {
       },
     }
     try scoped(effect {
-      try observeWakeWord(() => lease, (event) => { forwarded.push(event.command) }, port as never)
-      handler?.({ wakeWord: "hey eliza", command: "play mu\u200bsic", transcript: "hey eliza play music", postGap: 0.2 } as never)
+      try observeWakeWord(() => lease, (event) => { forwarded.push(event.wakeWord + "|" + event.command + "|" + event.transcript) }, port as never)
+      handler?.({ wakeWord: "hey\u200b eliza", command: "play mu\u200bsic", transcript: "hey eliza play\u2060 music", postGap: 0.2 } as never)
+      handler?.({ wakeWord: "\u200b\u2060", command: "play music", transcript: "play music", postGap: 0.2 } as never)
     })
-    try Effect.try(() => assert.deepStrictEqual(forwarded, ["play music"]))
+    try Effect.try(() => assert.deepStrictEqual(forwarded, ["hey eliza|play music|hey eliza play music"]))
   })
 })
