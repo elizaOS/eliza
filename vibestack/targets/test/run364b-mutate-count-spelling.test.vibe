@@ -1,8 +1,19 @@
 import { assert, it } from "@effect/vitest"
-import { mutateCountOf } from "../../mutate.ts"
+import { mutateCountOf, runMutateCommand } from "../../mutate.ts"
 
 it("Mutate counts read only as the numbers they write", () => {
-  assert.strictEqual(mutateCountOf("0x10"), undefined)
-  assert.strictEqual(mutateCountOf("1e1"), undefined)
+  assert.throws(() => mutateCountOf("0x10"), /positive whole number/)
+  assert.throws(() => mutateCountOf("1e1"), /positive whole number/)
+  assert.throws(() => mutateCountOf("0"), /positive whole number/)
   assert.strictEqual(mutateCountOf("250"), 250)
+})
+
+it("A present but invalid mutate count is refused, not defaulted", async () => {
+  let refused = false
+  try {
+    await runMutateCommand(["--samples", "0x10", "spec.json"])
+  } catch {
+    refused = true
+  }
+  assert.isTrue(refused)
 })

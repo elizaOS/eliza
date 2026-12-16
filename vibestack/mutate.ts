@@ -458,8 +458,13 @@ export async function mutateSpec(specPath: string, opts: MutateOptions = {}): Pr
   }
 }
 
-export function mutateCountOf(raw: string): number | undefined {
-  return /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : undefined;
+export function mutateCountOf(raw: string): number {
+  const text = raw.trim();
+  const parsed = /^\d+$/.test(text) ? Number(text) : Number.NaN;
+  if (!Number.isSafeInteger(parsed) || parsed === 0) {
+    throw new Error(`mutate count must be a positive whole number: ${raw}`);
+  }
+  return parsed;
 }
 
 export async function runMutateCommand(args: string[], cwd = process.cwd()): Promise<number> {
