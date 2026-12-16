@@ -1061,7 +1061,7 @@ export function lockPidOf(raw: string): number {
   return /^\d+$/.test(text) ? Number(text) : Number.NaN;
 }
 
-function prunePrograms(programsDir: string, keepViews: ReadonlySet<string>, cacheDir: string) {
+export function prunePrograms(programsDir: string, keepViews: ReadonlySet<string>, cacheDir: string) {
   let release: (() => void) | number | undefined;
   try {
     const lockRoot = locksDir(cacheDir);
