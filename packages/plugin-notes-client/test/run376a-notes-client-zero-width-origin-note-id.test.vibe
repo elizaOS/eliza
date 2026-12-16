@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { noteOriginOf, recordNoteOriginOf, resolveNoteLink } from "../src/client.vibe"
+
+const revision = "a".repeat(64)
+
+describe("note origin zero-width note identifier", () => {
+  it.effect("resolves a note origin by the note identifier its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(recordNoteOriginOf({ version: 2, noteId: "note\u200b-1\u2066\u2069\u206a\ufe0f", revision })?.noteId, "note-1")
+      assert.strictEqual(noteOriginOf({ version: 1, noteId: "note\u200b-1", audioId: "audio-1", revision })?.noteId, "note-1")
+      const resolved = resolveNoteLink({ version: 2, noteId: "note\u200b-1", revision }, [{ id: "note-1", title: "Errands" }])
+      assert.strictEqual(resolved.status, "found")
+    })
+  })
+})
