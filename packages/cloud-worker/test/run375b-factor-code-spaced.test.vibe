@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { sixDigitCode } from "../src/identity/second-factor.vibe"
+
+it("A second-factor code reads however its digits are grouped", () => {
+  assert.strictEqual(sixDigitCode("123 456"), "123456")
+  assert.strictEqual(sixDigitCode("123-456"), "123456")
+  assert.strictEqual(sixDigitCode("12345"), undefined)
+})
