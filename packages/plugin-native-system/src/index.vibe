@@ -103,7 +103,7 @@ export effect function openNativeSystemSettings(
   device: SystemClient = System,
 ) {
   try requireSystemSurface(authority, "OpenSystemSettings")
-  const result = try tryPromise(() => device.openSettingsPage({ page }))
+  const result = try tryPromise(() => device.openSettingsPage({ page: page.replace(/[\u200B-\u200D\uFEFF]/g, "").trim() as SystemSettingsPage }))
   return { result, handoff: isSystemHandoff("OpenSystemSettings") }
 }
 
