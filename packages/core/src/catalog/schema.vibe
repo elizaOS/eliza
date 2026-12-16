@@ -102,12 +102,16 @@ export const resourcesSchema = z.object({
 
 export type Resources = z.infer<typeof resourcesSchema>
 
+export function catalogNameWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 const commonFields = {
   id: z
     .string()
     .min(1)
     .regex(/^[a-z0-9][a-z0-9-]*$/, "id must be kebab-case ascii"),
-  name: z.string().min(1),
+  name: z.string().min(1).refine(catalogNameWritten),
   description: z.string().optional(),
   npmName: z.string().optional(),
   version: z.string().optional(),

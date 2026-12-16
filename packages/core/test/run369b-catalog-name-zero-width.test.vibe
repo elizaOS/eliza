@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { catalogNameWritten } from "../src/catalog/schema.vibe"
+
+it("No catalog entry name renders as nothing", () => {
+  assert.isFalse(catalogNameWritten("\u200b"))
+  assert.isFalse(catalogNameWritten("  "))
+  assert.isTrue(catalogNameWritten("Mail"))
+})
