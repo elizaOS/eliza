@@ -57,7 +57,14 @@ export effect function listVaultMetadata(
 ): PasswordEntrySummary[]!(VaultOperationRefused | Cause.UnknownError) {
   const status = try tryPromise(() => device.status())
   try requireVaultAuthority(vaultAuthorityFromStatus(status, options), "ListVaultMetadata")
-  const entries = try tryPromise(() => device.list())
+  const listed = try tryPromise(() => device.list())
+  const seen = new Set<string>()
+  const entries = listed.filter((entry) => {
+    const id = entry.id.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "")
+    if (seen.has(id)) return false
+    seen.add(id)
+    return true
+  })
   return try guardPublicVaultPayload("ListVaultMetadata", "PublicVaultMetadata", entries)
 }
 
