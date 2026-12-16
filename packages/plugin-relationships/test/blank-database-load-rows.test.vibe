@@ -1,0 +1,51 @@
+// spec/relationships/index.md, "Story: Resolve people and manage the graph inside my agent"; spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person"; spec/relationships/index.md, "The two endpoints of a relationship must belong to the requested tenant"; spec/relationships/index.md, "Merging duplicates retargets the edges of that tenant and preserves other tenants"; spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges"; spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them"
+import { assert, it } from "@effect/vitest"
+import { graphDatabaseLoadId, graphDatabaseLoadText, graphDatabaseLoadGraph } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(graphDatabaseLoadText("\u200b"), undefined)
+  assert.strictEqual(graphDatabaseLoadText("\u2800"), undefined)
+  assert.strictEqual(graphDatabaseLoadText("\uFFFC"), undefined)
+  assert.strictEqual(graphDatabaseLoadText("\u{16FE4}"), undefined)
+  assert.strictEqual(graphDatabaseLoadText("\u11A7"), undefined)
+  assert.strictEqual(graphDatabaseLoadText("\u11FF"), undefined)
+  assert.strictEqual(graphDatabaseLoadText("\u0301"), undefined)
+  assert.strictEqual(graphDatabaseLoadText("\uFFFF"), undefined)
+  assert.strictEqual(graphDatabaseLoadText("\uD800"), undefined)
+  assert.strictEqual(graphDatabaseLoadText("\uE000"), undefined)
+  assert.strictEqual(graphDatabaseLoadText("\u0378"), undefined)
+  assert.strictEqual(graphDatabaseLoadText("e\u0301"), "e\u0301")
+  assert.strictEqual(graphDatabaseLoadText("report\u200b"), "report")
+  assert.strictEqual(graphDatabaseLoadText("Ana \u0301"), "Ana")
+  assert.strictEqual(graphDatabaseLoadText("status"), "status")
+  assert.strictEqual(graphDatabaseLoadText("class"), "class")
+  assert.strictEqual(graphDatabaseLoadText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(graphDatabaseLoadText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(graphDatabaseLoadText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("load no relationship graph with blank-rendering rows from the database cache", () => {
+  assert.strictEqual(graphDatabaseLoadText("Ana"), "Ana")
+  assert.strictEqual(graphDatabaseLoadText("\u200b"), undefined)
+  assert.strictEqual(graphDatabaseLoadId("ana-1"), "ana-1")
+  const loaded = graphDatabaseLoadGraph({ revision: 3, entities: [{ space: "\u200btenant-1\u200b", entityId: "\u2800ana-1\u2800", entityName: "\u200bAna\u200b" }, { space: "tenant-1", entityId: "bob-1", entityName: "Bob" }, { space: "tenant-1", entityId: "\u200b", entityName: "Ghost" }], edges: [{ edgeSpace: "tenant-1", fromId: "\u200bana-1", toId: "bob-1", relation: "\u200bknows\u200b" }, { edgeSpace: "tenant-1", fromId: "ana-1", toId: "bob-1", relation: "\u2800" }], identities: [{ tenant: "\u200btenant-1", entity: "ana-1", identitySource: "email", identityValue: "ana@example.com" }, { tenant: "tenant-1", entity: "ghost-1", identitySource: "email", identityValue: "ghost@example.com" }] })
+  assert.strictEqual(loaded.revision, 3)
+  assert.deepStrictEqual(loaded.entities.map((entity) => entity.entityId), ["ana-1", "bob-1"])
+  assert.strictEqual(loaded.entities[0]?.entityName, "Ana")
+  assert.deepStrictEqual(loaded.edges.map((edge) => edge.relation), ["knows"])
+  assert.deepStrictEqual(loaded.identities.map((claim) => claim.entity), ["ana-1"])
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(graphDatabaseLoadText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(graphDatabaseLoadText("hello \u{E0100}"), "hello")
+  assert.strictEqual(graphDatabaseLoadText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(graphDatabaseLoadText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(graphDatabaseLoadText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(graphDatabaseLoadText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(graphDatabaseLoadText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(graphDatabaseLoadText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(graphDatabaseLoadText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(graphDatabaseLoadText("\u180B"), undefined)
+  assert.strictEqual(graphDatabaseLoadText("\u034F"), undefined)
+})
