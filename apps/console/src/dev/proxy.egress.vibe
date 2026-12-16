@@ -12,8 +12,8 @@ module node {
       payload: {
         path: request.path,
         method: request.method,
-        headers: { authorization: `Bearer ${declassifyToAuthorization(token)}`, ...(request.body === "" ? {} : { "content-type": "application/json" }) },
-        ...(request.body === "" ? {} : { body: request.body }),
+        headers: { authorization: `Bearer ${declassifyToAuthorization(token)}`, ...(request.body.trim() === "" ? {} : { "content-type": "application/json" }) },
+        ...(request.body.trim() === "" ? {} : { body: request.body }),
       },
     })
   }
