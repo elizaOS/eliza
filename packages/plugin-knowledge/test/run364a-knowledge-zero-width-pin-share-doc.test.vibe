@@ -1,0 +1,29 @@
+import { assert, describe, it } from "@effect/vitest"
+import { knowledgeRoutes, type KnowledgeRouteService } from "../src/index.vibe"
+
+describe("knowledge pin and share zero-width document id", () => {
+  it.effect("pins and shares the document its zero-width route identifier hides", effect () => {
+    const seen: string[] = []
+    const service = {
+      pinDocument: async (_viewer: string, docId: string) => {
+        seen.push(docId)
+        return docId === "doc-1" ? { docId, lifecycle: { pinned: true, revision: 2 } } : undefined
+      },
+      shareDocument: async (_viewer: string, docId: string) => {
+        seen.push(docId)
+        return docId === "doc-1" ? { docId, doc: { docId }, lifecycle: { revision: 3 } } : undefined
+      },
+    } as unknown as KnowledgeRouteService
+    const routes = knowledgeRoutes(async () => service)
+    const pin = routes.find((route) => route.path.endsWith("/pin"))!
+    const share = routes.find((route) => route.path.endsWith("/share"))!
+    const replies = try tryPromise(async () => [
+      await pin.handler({ principalId: "owner-1", parameters: new Map([["docId", "doc\u200b-1"]]), query: new Map(), body: { pinned: true } }),
+      await share.handler({ principalId: "owner-1", parameters: new Map([["docId", "doc\u200b-1"]]), query: new Map(), body: { scope: "SharedDocument", audience: [] } }),
+    ])
+    try Effect.try(() => {
+      assert.deepStrictEqual(replies.map((reply) => reply.status), [200, 200])
+      assert.deepStrictEqual(seen, ["doc-1", "doc-1"])
+    })
+  })
+})
