@@ -127,7 +127,7 @@ export effect function indexPhotoGraphAsset(access: PhotoAccess, assetId: string
 
 export effect function armPhotoGraphRegion(regionId: string) {
   const index = try Machine
-  return index.send({ type: "armGeofence", regionId }) catch effect () => {
+  return index.send({ type: "armGeofence", regionId: regionId.replace(/[\u200B-\u200D\uFEFF]/g, "") }) catch effect () => {
     throw new PhotoGraphRefused({
       reason: `Cannot arm geofence region "${regionId}".`,
     })
@@ -136,7 +136,7 @@ export effect function armPhotoGraphRegion(regionId: string) {
 
 export effect function disarmPhotoGraphRegion(regionId: string) {
   const index = try Machine
-  return index.send({ type: "disarmGeofence", regionId }) catch effect () => {
+  return index.send({ type: "disarmGeofence", regionId: regionId.replace(/[\u200B-\u200D\uFEFF]/g, "") }) catch effect () => {
     throw new PhotoGraphRefused({
       reason: `Cannot disarm geofence region "${regionId}".`,
     })

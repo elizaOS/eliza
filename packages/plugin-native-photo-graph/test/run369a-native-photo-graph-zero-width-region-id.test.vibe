@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { armPhotoGraphRegion, currentPhotoGraphIndex, disarmPhotoGraphRegion, photoGraphMachine } from "../src/index.vibe"
+
+describe("photo graph zero-width region id", () => {
+  it.effect("arms and disarms each geofence region under the identity its zero-width characters hide", effect () => {
+    provide photoGraphMachine() {
+      try armPhotoGraphRegion("fer\u200bry")
+      const armed = try currentPhotoGraphIndex()
+      try disarmPhotoGraphRegion("ferry")
+      const disarmed = try currentPhotoGraphIndex()
+      try Effect.try(() => {
+        assert.deepStrictEqual(armed.monitoredRegions, ["ferry"])
+        assert.deepStrictEqual(disarmed.monitoredRegions, [])
+      })
+    }
+  })
+})
