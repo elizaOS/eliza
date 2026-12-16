@@ -149,11 +149,15 @@ effect function init(context: RouteContext) {
   return json({ authUrl, ...(target.kind === "app" ? { appReturn: 2 } : {}) })
 }
 
+export function callbackCodeWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 function googleInput(query: URLSearchParams): BrowserInput {
   const codes = query.getAll("code")
   const errors = query.getAll("error")
   const code = codes[0] ?? ""
-  if (codes.length === 1 && errors.length === 0 && code.length > 0 && code.length <= 2048) return { kind: "code", code }
+  if (codes.length === 1 && errors.length === 0 && callbackCodeWritten(code) && code.length <= 2048) return { kind: "code", code }
   return { kind: "error", callback: codes.length === 0 && errors.length === 1 && errors[0] === "access_denied" ? "DeniedCallback" : "IncompleteCallback" }
 }
 
