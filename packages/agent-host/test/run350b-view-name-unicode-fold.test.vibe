@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { foldName } from "../src/views/declarations.vibe"
+
+it("A view name folds past how its accents are composed", () => {
+  assert.strictEqual(foldName("Cafe\u0301"), foldName("Caf\u00e9"))
+  assert.strictEqual(foldName("  Chat "), "chat")
+})
