@@ -89,6 +89,10 @@ function lines(value: string): string[] {
   return result
 }
 
+export function segmentLineWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 function units(
   value: string,
   unit: "line" | "fragment",
@@ -103,7 +107,7 @@ function units(
       else fragments[last] += line
       if (
         !(index === 0 && continuesNonBlankLine)
-        && line.replace(/[\r\n]/gu, "").trim().length === 0
+        && !segmentLineWritten(line)
       ) {
         fragments.push("")
       }
@@ -124,7 +128,7 @@ function lineRanges(value: string): LineRange[] {
     return {
       start,
       end: offset,
-      blank: text.replace(/[\r\n]/gu, "").trim().length === 0,
+      blank: !segmentLineWritten(text),
     }
   })
 }
