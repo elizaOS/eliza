@@ -105,6 +105,13 @@ it.effect(`Drive all 9 TODO umbrella action branches and currentTodosProvider th
     })
     assert.isTrue(started?.success)
 
+    const listedInProgress = await todosAction.handler(runtime, msg(30, "list in progress"), undefined, {
+      parameters: { action: "list_todos", status: "in progress" },
+    })
+    assert.isTrue(listedInProgress?.success)
+    assert.include(listedInProgress?.text ?? "", "Buy oat milk")
+    assert.notInclude(listedInProgress?.text ?? "", "Buy sourdough bread")
+
     const ctx = await currentTodosProvider.get(runtime, msg(15, "show"), { values: {}, data: {}, text: "" })
     assert.include(ctx.text ?? "", "Buy oat milk (t-1)")
 
