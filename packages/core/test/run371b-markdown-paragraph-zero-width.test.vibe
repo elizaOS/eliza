@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { paragraphWritten } from "../src/markdown/chunk.vibe"
+
+it("No markdown paragraph renders as nothing", () => {
+  assert.isFalse(paragraphWritten("\u200b"))
+  assert.isFalse(paragraphWritten("  "))
+  assert.isTrue(paragraphWritten("hello"))
+})

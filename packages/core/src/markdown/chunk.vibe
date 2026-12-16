@@ -85,6 +85,10 @@ function splitPlainText(text: string, limit: number): string[] {
 
 export const chunkTextOrThrow = thrown(chunkText)
 
+export function paragraphWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 effect function chunkByParagraph(
   text: string,
   limit: number,
@@ -129,7 +133,7 @@ effect function chunkByParagraph(
   const chunks: string[] = []
   for (const part of parts) {
     const paragraph = part.replace(/\s+$/g, "")
-    if (!paragraph.trim()) {
+    if (!paragraphWritten(paragraph)) {
       continue
     }
     if (paragraph.length <= limit) {
