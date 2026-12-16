@@ -326,6 +326,10 @@ describe('Plugin metadata, auto-enable, strict config, and dimension probe (spec
     assert.strictEqual(getEmbeddingFallbackModel(configured), "custom-model")
     assert.strictEqual(getBooleanSetting(configured, "FEATURE_FLAG", false), true)
     assert.strictEqual(getBooleanSetting(configured, "MISSING_FLAG", true), true)
+    const { runtime: blankFlag } = makeRuntime({ BLANK_FLAG: "   ", ON_FLAG: "on", OFF_FLAG: "off" })
+    assert.strictEqual(getBooleanSetting(blankFlag, "BLANK_FLAG", true), true)
+    assert.strictEqual(getBooleanSetting(blankFlag, "ON_FLAG", false), true)
+    assert.strictEqual(getBooleanSetting(blankFlag, "OFF_FLAG", true), false)
     assert.strictEqual(validateEmbeddingDimension(384), 384)
 
     for (const bad of ["1536abc", "384.0", "1e3", "+384", "-384", "0", "0x180"]) {
