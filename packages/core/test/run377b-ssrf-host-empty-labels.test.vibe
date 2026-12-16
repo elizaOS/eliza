@@ -7,4 +7,8 @@ it("A private host reads past empty labels", () => {
   assert.isTrue(isLoopbackHost("localhost.."))
   assert.isTrue(isPrivateIpAddress("127..0.0.1"))
   assert.isFalse(isBlockedHostname("example.com.."))
+  assert.isTrue(isBlockedHostname("metadata\u3002google\u3002internal"))
+  assert.isTrue(isLoopbackHost("localhost\uff0e"))
+  assert.isTrue(isPrivateIpAddress("127\uff610\uff610\uff611"))
+  assert.isFalse(isBlockedHostname("example\u3002com"))
 })
