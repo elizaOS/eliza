@@ -3,6 +3,11 @@ import { signInTextWritten } from "../src/native-clients/mobile-google.vibe"
 
 it("No mobile sign-in client renders as nothing", () => {
   assert.isFalse(signInTextWritten("\u200b"))
+  assert.isFalse(signInTextWritten("\u2060"))
+  assert.isFalse(signInTextWritten("\u00ad"))
+  assert.isFalse(signInTextWritten("\u0600"))
+  assert.isFalse(signInTextWritten("\u0007"))
+  assert.isFalse(signInTextWritten("\u0301"))
   assert.isFalse(signInTextWritten("  "))
   assert.isTrue(signInTextWritten("client-1"))
 })
