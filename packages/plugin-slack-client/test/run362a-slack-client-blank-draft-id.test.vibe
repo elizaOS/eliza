@@ -28,8 +28,17 @@ describe("slackAgent blank-rendering draft id", () => {
     const client = slackAgent({ base: "http://agent.local" }, api.layer)
     const refused = client.decline("\u200b") catch (error) =>
       error instanceof SlackAgentFailed ? "refused" : "unexpected"
+    const braille = client.decline("\u2800") catch (error) =>
+      error instanceof SlackAgentFailed ? "refused" : "unexpected"
+    const grapheme = client.decline("\u034f") catch (error) =>
+      error instanceof SlackAgentFailed ? "refused" : "unexpected"
+    const operator = client.revise("\u2061", "x") catch (error) =>
+      error instanceof SlackAgentFailed ? "refused" : "unexpected"
     try Effect.try(() => {
       assert.strictEqual(refused, "refused")
+      assert.strictEqual(braille, "refused")
+      assert.strictEqual(grapheme, "refused")
+      assert.strictEqual(operator, "refused")
       assert.deepStrictEqual(api.sent, [])
     })
   })
