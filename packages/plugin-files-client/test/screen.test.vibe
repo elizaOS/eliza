@@ -4,6 +4,7 @@ import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { filesClient, type ElizaFilesPlugin, type FileOutcomeRow } from "@elizaos/os-bridges"
 import { decodeFilesOperation, type FilesAgentOperation } from "../src/contract.vibe"
 import { fittedSize, imageAdmitted, pageSetAdmitted } from "../src/documents/images.vibe"
+import { itemKindOf, pictureFitsMessage, previewKindOf, previewsInFiles } from "../src/screen/items.vibe"
 import {
   type FilesAnswers, type FilesCategoryGroups, type FilesTrashing,
   FileHandles, FilesBrowsing, FilesChange, FilesDestination, FilesItems, FilesPreview, FilesRecent, FilesScreenHost, FilesSearch, FilesTrash, FilesTrashFacts,
@@ -744,4 +745,15 @@ it.effect('Refuse an image before it can exhaust the device (spec/files/images.m
     fittedSize(4096, 2048),
     fittedSize(640, 480),
   ], [true, false, false, false, true, false, false, false, { width: 2048, height: 1024 }, { width: 640, height: 480 }])
+})
+
+it.effect('A file kind reads its media type past case and parameters (spec/files/screen/preview.md, "Story: Look at a file")', effect () => {
+  try Effect.try(() => {
+    assert.equal(itemKindOf({ directory: false, mimeType: "IMAGE/PNG" }), "Image")
+    assert.equal(itemKindOf({ directory: false, mimeType: " Application/PDF ; version=1.7" }), "Pdf")
+    assert.equal(previewKindOf("Video/MP4"), "Media")
+    assert.isTrue(previewsInFiles("TEXT/PLAIN; charset=utf-8"))
+    assert.isTrue(pictureFitsMessage({ mimeType: "Image/JPEG", bytes: 10 }))
+    assert.equal(itemKindOf({ directory: false, mimeType: "application/octet-stream" }), "Other")
+  })
 })
