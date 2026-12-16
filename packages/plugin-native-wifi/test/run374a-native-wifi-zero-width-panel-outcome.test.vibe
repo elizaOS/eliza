@@ -7,6 +7,12 @@ describe("openNativeWifiPanel zero-width panel outcome", () => {
       openInternetPanel: async () => "Op\u200bened",
     }
     const opened = try openNativeWifiPanel("HomeWifi", device as never)
-    try Effect.try(() => assert.strictEqual(opened.report, "WifiApprovalPending"))
+    const isolate = try openNativeWifiPanel("HomeWifi", { openInternetPanel: async () => "Open\u2066ed" } as never)
+    const trailing = try openNativeWifiPanel("HomeWifi", { openInternetPanel: async () => "Opened\u2069" } as never)
+    try Effect.try(() => {
+      assert.strictEqual(opened.report, "WifiApprovalPending")
+      assert.strictEqual(isolate.report, "WifiApprovalPending")
+      assert.strictEqual(trailing.report, "WifiApprovalPending")
+    })
   })
 })
