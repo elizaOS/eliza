@@ -147,6 +147,11 @@ export function triggerTimingKind(kind: string): TriggerTiming["kind"] {
   return triggerText(kind).toLowerCase() as TriggerTiming["kind"]
 }
 
+export function triggerTimingValid(kind: string): boolean {
+  const spelled = triggerTimingKind(kind)
+  return spelled === "once" || spelled === "cron" || spelled === "event"
+}
+
 function triggerDraftText(draft: TriggerDraft): TriggerDraft {
   return { ...draft, displayName: triggerText(draft.displayName), instructions: draft.instructions, timezone: triggerText(draft.timezone), ...(draft.program === undefined ? {} : { program: triggerText(draft.program) }), ...(draft.deliveryConversationId === undefined ? {} : { deliveryConversationId: triggerText(draft.deliveryConversationId) }), timing: { ...draft.timing, kind: triggerTimingKind(draft.timing.kind), ...(draft.timing.kind === "event" || triggerTimingKind(draft.timing.kind) === "event" ? { eventKind: triggerText((draft.timing as { eventKind?: string }).eventKind ?? "") } : {}), ...(triggerTimingKind(draft.timing.kind) === "cron" ? { expression: triggerText((draft.timing as { expression?: string }).expression ?? "") } : {}) } as TriggerTiming }
 }
@@ -331,6 +336,7 @@ export function promptTriggers(deps: TriggerDeps): PromptTriggers {
 
   effect function create(draft: TriggerDraft): TriggerWrite!! {
     draft = triggerDraftText(draft)
+    if (!triggerTimingValid(draft.timing.kind)) return refusal("Invalid")
     return try serial(effect {
       if (draft.program !== undefined && !recapTriggerAdmitted(draft.timing.kind === "cron", draft.deliveryConversationId !== undefined)) return refusal("Invalid")
       const resolved = try promise(() => delivery.resolveRoom(draft.deliveryConversationId))
@@ -350,6 +356,7 @@ export function promptTriggers(deps: TriggerDeps): PromptTriggers {
 
   effect function edit(id: string, draft: TriggerDraft, expected: RevisionCheck): TriggerWrite!! {
     draft = triggerDraftText(draft)
+    if (!triggerTimingValid(draft.timing.kind)) return refusal("Invalid")
     return try serial(effect {
       const row = try orDie(getTrigger(host.adapter, id))
       if (row === undefined) return { kind: "notFound" } satisfies TriggerWrite
