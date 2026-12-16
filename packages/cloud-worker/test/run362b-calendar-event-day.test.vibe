@@ -5,4 +5,7 @@ it("No calendar event lands on a day that does not exist", () => {
   assert.isFalse(eventDayWritten("2026-02-30"))
   assert.isTrue(eventDayWritten("2026-03-02"))
   assert.isTrue(eventDayWritten("2026-03-02T09:00:00Z"))
+  assert.isTrue(eventDayWritten("0099-01-01"))
+  assert.isTrue(eventDayWritten("0001-06-15"))
+  assert.isFalse(eventDayWritten("2026-03-02T24:00:00Z"))
 })

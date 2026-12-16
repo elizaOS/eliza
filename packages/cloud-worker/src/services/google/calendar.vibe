@@ -97,8 +97,12 @@ const eventIdPattern = /^[A-Za-z0-9_-]{1,1024}$/
 const isoDateTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/
 const isoDate = /^\d{4}-\d{2}-\d{2}$/
 export function eventDayWritten(value: string): boolean {
-  const day = new Date(Date.UTC(Number(value.slice(0, 4)), Number(value.slice(5, 7)) - 1, Number(value.slice(8, 10))))
-  return day.toISOString().slice(0, 10) === value.slice(0, 10)
+  const day = new Date(0)
+  day.setUTCFullYear(Number(value.slice(0, 4)), Number(value.slice(5, 7)) - 1, Number(value.slice(8, 10)))
+  if (day.toISOString().slice(0, 10) !== value.slice(0, 10)) return false
+  if (value.length <= 10) return true
+  const [hour, minute, second] = value.slice(11, 19).split(":").map(Number)
+  return hour < 24 && minute < 60 && second < 60
 }
 const reviewedRule = /^RRULE:FREQ=(?:DAILY|WEEKLY(?:;BYDAY=MO,TU,WE,TH,FR)?)(?:;UNTIL=(\d{8}(?:T\d{6}Z)?))?$/
 const reviewedException = /^EXDATE(;VALUE=DATE)?:(\d{8}(?:T\d{6}Z)?)$/
