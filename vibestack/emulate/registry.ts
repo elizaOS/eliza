@@ -82,12 +82,16 @@ function normalizeRelPosix(file: string): string {
   return file.replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/+$/, "");
 }
 
+export function emulatorTextWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+}
+
 function validateEntry(raw: unknown, index: number, source: string): EmulatorEntry {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     throw new Error(`${source}: entries[${index}] must be an object`);
   }
   const rec = raw as Record<string, unknown>;
-  if (typeof rec.service !== "string" || !rec.service.trim()) {
+  if (typeof rec.service !== "string" || !emulatorTextWritten(rec.service)) {
     throw new Error(`${source}: entries[${index}].service must be a non-empty string`);
   }
   if (typeof rec.kind !== "string" || !VALID_KINDS.has(rec.kind)) {
@@ -113,7 +117,7 @@ function validateEntry(raw: unknown, index: number, source: string): EmulatorEnt
     : undefined;
   let startCommand: string | undefined;
   if (rec.startCommand !== undefined) {
-    if (typeof rec.startCommand !== "string" || !rec.startCommand.trim()) {
+    if (typeof rec.startCommand !== "string" || !emulatorTextWritten(rec.startCommand)) {
       throw new Error(`${source}: entries[${index}].startCommand must be a non-empty string`);
     }
     startCommand = rec.startCommand.trim();
@@ -127,7 +131,7 @@ function validateEntry(raw: unknown, index: number, source: string): EmulatorEnt
   }
   let healthPath: string | undefined;
   if (rec.healthPath !== undefined) {
-    if (typeof rec.healthPath !== "string" || !rec.healthPath.trim()) {
+    if (typeof rec.healthPath !== "string" || !emulatorTextWritten(rec.healthPath)) {
       throw new Error(`${source}: entries[${index}].healthPath must be a non-empty string`);
     }
     const trimmedHealth = rec.healthPath.trim();
