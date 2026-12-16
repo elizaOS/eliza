@@ -340,10 +340,14 @@ function namespace(dir: string, name: unknown): string {
  * running as this does, and which the next check begins by removing, and for gen/proof, which the proof stage keeps to
  * the units it proves (pipeline.ts, `proofStage`), so that a check that proves nothing again writes nothing there.
  */
+export function emittedSegmentWritten(value: string): boolean {
+  return value.replace(/(?:\p{Cc}|\p{Cf}|\p{Cs}|\p{Co}|\p{Cn}|\p{M}|\p{Default_Ignorable_Code_Point}|[\u11a7\u11ff\u{16fe4}]|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}])/gu, "").trim().length > 0;
+}
+
 function safeEmittedPath(baseDir: string, relPosix: string, label = "gen/"): string {
   const norm = relPosix.replaceAll("\\", "/").replace(/^(?:\.\/)+/, "");
   const parts = norm.split("/");
-  if (!norm || norm.startsWith("/") || norm.includes("\0") || parts.some((p) => p === "" || p === "." || p === "..") || parts[0] === ".git") {
+  if (!norm || norm.startsWith("/") || norm.includes("\0") || parts.some((p) => !emittedSegmentWritten(p) || p === "." || p === "..") || parts[0] === ".git") {
     throw new Error(`target backend emitted unsafe path "${relPosix}"`);
   }
   const full = path.resolve(baseDir, norm);

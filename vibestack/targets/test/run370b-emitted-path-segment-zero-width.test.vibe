@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { emittedSegmentWritten } from "../../units.ts"
+
+it("No emitted segment renders as nothing", () => {
+  assert.isFalse(emittedSegmentWritten("\u200b"))
+  assert.isFalse(emittedSegmentWritten("\u2060"))
+  assert.isFalse(emittedSegmentWritten("\u00ad"))
+  assert.isFalse(emittedSegmentWritten("\u034f"))
+  assert.isFalse(emittedSegmentWritten("  "))
+  assert.isTrue(emittedSegmentWritten("gen"))
+})
