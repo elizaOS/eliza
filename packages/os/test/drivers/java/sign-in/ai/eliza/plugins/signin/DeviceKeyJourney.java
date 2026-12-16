@@ -73,6 +73,7 @@ public final class DeviceKeyJourney {
     final AtomicInteger rotations = new AtomicInteger(), reused = new AtomicInteger(), secrets = new AtomicInteger();
     final AtomicReference<Runnable> beforeMailReply = new AtomicReference<>();
     final AtomicReference<Runnable> beforeBillingReply = new AtomicReference<>();
+    final AtomicReference<Runnable> beforeRefreshReply = new AtomicReference<>();
     final List<String> billingBearers = new CopyOnWriteArrayList<>();
     final AtomicReference<Runnable> beforeLeaseReply = new AtomicReference<>();
     final List<Family> families = new CopyOnWriteArrayList<>();
@@ -309,6 +310,8 @@ public final class DeviceKeyJourney {
         }
         case "POST " + AccountSession.REFRESH -> {
           int n = refreshes.incrementAndGet();
+          Runnable before = beforeRefreshReply.getAndSet(null);
+          if (before != null) before.run();
           try { Thread.sleep(300); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
           if (!("refresh-" + n).equals(CredentialJson.text(body, "refreshToken"))) { answer(x, 401, "{\"error\":\"authentication_required\"}"); return; }
           answer(x, 200, "{\"accessToken\":\"access-" + (n + 1) + "\",\"refreshToken\":\"refresh-" + (n + 1) + "\",\"accessExpiresAt\":" + (now + 900_000) + "}");
@@ -669,6 +672,28 @@ public final class DeviceKeyJourney {
     return CredentialJson.quote(what) + ":" + (value instanceof String text ? CredentialJson.quote(text) : String.valueOf(value));
   }
 
+  // spec/os/signIn/credential.md, "A reader starts a refresh only when none is in flight, and later readers wait for it"
+  private boolean signOutDuringRefresh() {
+    String credential = store.current().credentialId();
+    var requested = store.reviewedSignOut(credential);
+    int cancelled = store.beginSignIn();
+    var during = store.reviewedSignOut(credential);
+    store.signInEnded(cancelled);
+    if (requested.getAsBoolean() || during.getAsBoolean()) return false;
+
+    var remove = store.reviewedSignOut(credential);
+    var session = new AccountSession(store, client);
+    if (!session.grant(ACCOUNT, "old-access", "refresh-" + (cloud.refreshes.get() + 1), clock.get() + 1)) return false;
+    clock.incrementAndGet();
+    var refused = new AtomicReference<>(false);
+    cloud.beforeRefreshReply.set(() -> {
+      if ("SIGNED_IN".equals(signIn()) && session.grant(ACCOUNT, "new-access", "new-refresh", clock.get() + 60_000)) {
+        refused.set(!remove.getAsBoolean());
+      }
+    });
+    return session.accessToken() == null && refused.get() && "new-access".equals(session.accessToken());
+  }
+
   private String run() throws Exception {
     List<String> seen = new ArrayList<>();
     String prefix = "sign-in:" + DeviceCredentialStore.authorityDigest(cloud.origin().toString()) + ":";
@@ -679,12 +704,19 @@ public final class DeviceKeyJourney {
     seen.add(take("lostReplyAskedAgainWithSameProof", cloud.proofs.size() == 2 && cloud.proofs.get(0).equals(cloud.proofs.get(1))));
     seen.add(take("keyHiddenFromText", !store.current().toString().contains(store.current().value())));
 
+    var queuedRemoval = store.reviewedSignOut(store.current().credentialId());
     seen.add(take("secondSignIn", signIn()));
     seen.add(take("secondHeld", held()));
     int secondGeneration = ownerGeneration();
     seen.add(take("explicitSignInReplacedOwnerGeneration", firstGeneration == 1 && secondGeneration == 2));
     seen.add(take("owedAfterReplace", store.owed().size()));
     String successor = store.current().credentialId();
+    var replacement = new AccountSession(store, client);
+    boolean granted = replacement.grant(ACCOUNT, "replacement-access", "replacement-refresh", clock.get() + 60_000);
+    var beforeRemoval = store.state();
+    seen.add(take("staleSignOutKeptReplacement", granted && !queuedRemoval.getAsBoolean()
+        && !store.reviewedSignOut("wrong-credential").getAsBoolean() && !store.reviewedSignOut("").getAsBoolean()
+        && beforeRemoval.equals(store.state()) && "replacement-access".equals(replacement.accessToken())));
     String named = ",\"successor\":" + CredentialJson.quote(successor);
     String saved = slots.read(prefix + "credential");
     slots.write(prefix + "credential", saved.replace(named, "").replace(",\"lease\":false", named)
@@ -703,7 +735,8 @@ public final class DeviceKeyJourney {
     seen.add(take("revokedAfterReplace", String.join(",", cloud.revoked)));
 
     cloud.offline = true;
-    store.signOut();
+    var remove = store.reviewedSignOut(successor);
+    seen.add(take("reviewedSignOutOnce", remove.getAsBoolean() && !remove.getAsBoolean()));
     seen.add(take("signOutEndedOwnerGeneration", ownerGeneration() == 0));
     String record = slots.read(prefix + "credential");
     seen.add(take("dutyStoredWithSignOut", record.contains("\"duties\":[{\"version\":2,")));
@@ -756,6 +789,7 @@ public final class DeviceKeyJourney {
     seen.add(CredentialJson.quote("notices") + ":[" + String.join(",", notices) + "]");
     seen.add(leaseJourney(seen, prefix));
     boolean resetWasSignedIn = "SIGNED_IN".equals(signIn()) && ownerGeneration() > 0;
+    seen.add(take("signOutDuringRefresh", resetWasSignedIn && signOutDuringRefresh()));
     store.reset();
     start();
     seen.add(take("resetEndedOwnerGeneration", resetWasSignedIn && ownerGeneration() == 0));
