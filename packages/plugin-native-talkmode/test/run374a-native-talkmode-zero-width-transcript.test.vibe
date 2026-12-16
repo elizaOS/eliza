@@ -1,0 +1,25 @@
+import { assert, describe, it } from "@effect/vitest"
+import { observeTalkTranscript } from "../src/index.vibe"
+
+describe("observeTalkTranscript zero-width transcript", () => {
+  it.effect("forwards a talk transcript by the words its zero-width characters hide", effect () => {
+    const session = {
+      conversationId: "talk-1", ownerSession: true, active: true,
+      captureLease: true, outputFocus: true, onCall: false,
+    }
+    const seen: unknown[] = []
+    let handler: ((event: never) => void) | undefined
+    const port = {
+      addListener: async (_name: string, listener: (event: never) => void) => {
+        handler = listener
+        return { remove: async () => undefined }
+      },
+    }
+    try scoped(effect {
+      try observeTalkTranscript(() => session, (event) => { seen.push(event.transcript) }, port as never)
+      handler?.({ transcript: "hel\u200blo", isFinal: true, source: "mic" } as never)
+      handler?.({ transcript: "\u200b", isFinal: true, source: "mic" } as never)
+    })
+    try Effect.try(() => assert.deepStrictEqual(seen, ["hello"]))
+  })
+})
