@@ -130,7 +130,7 @@ const defaultCopy = {
  * finished (no protection record is saved yet): a first start whose lists are still
  * downloading shows nothing, and a refresh that ended without lists shows the bar. */
 export function advisoryLabelWritten(value) {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc\u{E0001}\u{E0020}-\u{E007F}]/gu, "").trim().length > 0;
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}]/gu, "").trim().length > 0;
 }
 
 export function createProtectionAdvisory(

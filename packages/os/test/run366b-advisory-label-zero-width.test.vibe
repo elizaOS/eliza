@@ -5,5 +5,8 @@ it("No protection advisory label renders as nothing", () => {
   assert.isFalse(advisoryLabelWritten("\u200b"))
   assert.isFalse(advisoryLabelWritten("\u2060"))
   assert.isFalse(advisoryLabelWritten("\u2066"))
+  assert.isFalse(advisoryLabelWritten("\ufff9"))
+  assert.isFalse(advisoryLabelWritten("\ufffb"))
+  assert.isFalse(advisoryLabelWritten("\u{E0100}"))
   assert.isTrue(advisoryLabelWritten("Check this site"))
 })
