@@ -1,6 +1,6 @@
 // spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"; spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"
 import { assert, it } from "@effect/vitest"
-import { mcpSchemaKeywordId, mcpSchemaKeywordText, mcpSchemaKeywordValue, classifyKeyword } from "../src/schema.vibe"
+import { mcpSchemaKeywordId, mcpSchemaKeywordText, mcpSchemaKeywordValue, mcpSchemaKeywordSibling, classifyKeyword } from "../src/schema.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(mcpSchemaKeywordText("\u200b"), undefined)
@@ -48,4 +48,12 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(mcpSchemaKeywordText("Buy milk \uFE0F\u0301"), "Buy milk")
   assert.strictEqual(mcpSchemaKeywordText("\u180B"), undefined)
   assert.strictEqual(mcpSchemaKeywordText("\u034F"), undefined)
+})
+
+it("sibling schema keywords are read by their cleaned spelling", () => {
+  assert.deepStrictEqual(mcpSchemaKeywordSibling({ "properties\u200b": { a: { type: "string" } } }, "properties"), { a: { type: "string" } })
+  assert.deepStrictEqual(mcpSchemaKeywordSibling({ "oneOf\u2800": [{ type: "string" }] }, "oneOf"), [{ type: "string" }])
+  assert.deepStrictEqual(mcpSchemaKeywordSibling({ properties: { a: {} }, "properties\u200b": { b: {} } }, "properties"), { a: {} })
+  assert.strictEqual(mcpSchemaKeywordSibling({ "prop\u200berties": {} }, "properties"), undefined)
+  assert.strictEqual(mcpSchemaKeywordSibling({ type: "object" }, "properties"), undefined)
 })

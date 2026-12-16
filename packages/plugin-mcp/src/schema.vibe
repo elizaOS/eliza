@@ -176,6 +176,14 @@ export function classifyKeyword(keyword: string): SchemaConstraint {
   return "BoundsConstraint"
 }
 
+export function mcpSchemaKeywordSibling(node: SchemaNode, name: string): unknown {
+  if (Object.hasOwn(node, name)) return node[name]
+  for (const [keyword, value] of Object.entries(node)) {
+    if (mcpSchemaKeywordValue(keyword) === name) return value
+  }
+  return undefined
+}
+
 function collectConstraints(node: unknown, depth: number, all: Set<SchemaConstraint>, omitted: Set<SchemaConstraint>, unionDepth = 0): void {
   if (node === false) {
     all.add("BoundsConstraint")
@@ -199,12 +207,13 @@ function collectConstraints(node: unknown, depth: number, all: Set<SchemaConstra
     if (name === "description" || name === "title") continue
     if (name === "required") {
       all.add("RequiredConstraint")
-      if (Array.isArray(value) && value.some((name) => typeof name !== "string" || !isSchemaNode(node.properties) || !Object.hasOwn(node.properties, name))) {
+      const properties = mcpSchemaKeywordSibling(node, "properties")
+      if (Array.isArray(value) && value.some((requiredName) => typeof requiredName !== "string" || !isSchemaNode(properties) || !Object.keys(properties).some((propertyName) => mcpSchemaKeywordValue(propertyName) === requiredName))) {
         omitted.add("RequiredConstraint")
       }
       continue
     }
-    if (name === "anyOf" && union !== undefined && node.oneOf === undefined) {
+    if (name === "anyOf" && union !== undefined && mcpSchemaKeywordSibling(node, "oneOf") === undefined) {
       all.add("UnionConstraint")
       for (const branch of union) collectConstraints(branch, depth, all, omitted, unionDepth + 1)
       continue
