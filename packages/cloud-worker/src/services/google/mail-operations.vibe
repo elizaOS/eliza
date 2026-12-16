@@ -87,6 +87,10 @@ const providerId = /^[A-Za-z0-9_-]{1,256}$/
 const historyId = /^\d{1,32}$/
 const digestPattern = /^[0-9a-f]{64}$/
 const requestIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+export function grantIdWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 const partIdPattern = /^[0-9.]{1,32}$/
 const unclear: Outcome = { reply: { tag: "Unclear" }, result: null }
 const nothingSeen: Seen = { lookup: { tag: "NothingSeen" }, result: null }
@@ -460,7 +464,7 @@ effect function lookupSeen(scope: Scope, kind: OperationKind, target: Target) {
 effect function scopeOf(context: RouteContext, grantId: string, requestId: string): Scope!Refused {
   const owner = ownerOf(context.caller)
   if (owner === undefined) throw refused("AuthenticationRequired")
-  if (!requestIdPattern.test(requestId) || grantId.length === 0 || grantId.length > 128) throw refused("InvalidRequest")
+  if (!requestIdPattern.test(requestId) || !grantIdWritten(grantId) || grantId.length > 128) throw refused("InvalidRequest")
   return { owner, grantId, requestId: requestId.toLowerCase() }
 }
 
