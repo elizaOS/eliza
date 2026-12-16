@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { writtenReminderText } from "../src/types/reminder-presentation.vibe"
+
+it("No reminder presentation body or title renders as nothing", () => {
+  assert.isFalse(writtenReminderText("\u200b"))
+  assert.isTrue(writtenReminderText("Dentist"))
+})

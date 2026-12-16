@@ -11,12 +11,16 @@ export type ReminderPresentation = {
 }
 const registryKey = Symbol.for("eliza.saved-reminder-presentation.authority")
 const issued = () => getAmbientSingleton(registryKey, () => new WeakSet<object>())
+export function writtenReminderText(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 effect function createReminderPresentation(
   body: string,
   chatText: string,
   title: string,
 ): ReminderPresentation!ElizaError {
-  if (!body.trim() || !title.trim() || !chatText.startsWith(body)) {
+  if (!writtenReminderText(body) || !writtenReminderText(title) || !chatText.startsWith(body)) {
     throw new ElizaError("Invalid saved reminder presentation", {
       code: "REMINDER_PRESENTATION_INVALID",
     })
