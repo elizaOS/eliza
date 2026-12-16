@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { creditAvailable } from "../src/billing/funds.vibe"
+
+it("No available credit reads below nothing", () => {
+  assert.strictEqual(creditAvailable({ creditBalance: 5, creditHeld: 8 } as never), 0)
+  assert.strictEqual(creditAvailable({ creditBalance: 8, creditHeld: 5 } as never), 3)
+})
