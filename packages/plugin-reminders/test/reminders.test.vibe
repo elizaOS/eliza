@@ -545,6 +545,8 @@ it.effect("An invalid due time, written or numeric, leaves reminders and their s
     const moved = await run({ op: "update", id: itemOf(lastMinute).id, dueTime: "9 AM" })
     const repeated = await phone.call("PATCH", datedPath, { recurrence: "daily" })
     const datedItem = itemOf(repeated)
+    const cased = await phone.call("POST", items, { title: "Cased repeat", dueDate, dueMinute: 540, alertMinutes: 0, recurrence: "Daily", priority: "High" })
+    const casedItem = itemOf(cased)
     const removedDay = await phone.call("PATCH", datedPath, { dueDate: null })
     const undatedItem = itemOf(removedDay)
     return {
@@ -558,6 +560,7 @@ it.effect("An invalid due time, written or numeric, leaves reminders and their s
       dateOnly: [dateOnly?.success, dateOnlyItem?.dueMinute, dateOnlyTask],
       cleared: [cleared.status, clearItem?.dueMinute, clearItem?.agentTaskId === prior.agentTaskId, scheduled.tasks.get(prior.agentTaskId ?? "")?.trigger],
       datedChanges: [moved?.success, repeated.status, datedItem.dueDate, datedItem.dueMinute, datedItem.recurrence],
+      casedChoice: [cased.status, casedItem.recurrence, casedItem.priority],
       dayCleared: [removedDay.status, undatedItem.dueDate, undatedItem.dueMinute, undatedItem.recurrence, undatedItem.agentTaskId],
     }
   })
@@ -578,6 +581,7 @@ it.effect("An invalid due time, written or numeric, leaves reminders and their s
     dateOnly: [true, null, { kind: "once", atIso: "2026-12-04T14:00:00.000Z" }],
     cleared: [200, null, true, { kind: "once", atIso: "2026-12-04T14:00:00.000Z" }],
     datedChanges: [true, 200, dueDate, 540, "daily"],
+    casedChoice: [201, "daily", "high"],
     dayCleared: [200, null, null, "none", null],
   }))
 })
