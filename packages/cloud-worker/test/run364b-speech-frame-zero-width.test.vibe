@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { blankSpeechLine } from "../src/providers/speech.vibe"
+
+it("A line that renders as nothing is a blank speech line", () => {
+  assert.isTrue(blankSpeechLine("\u200b"))
+  assert.isFalse(blankSpeechLine("{\"audio_base64\":\"AAAA\"}"))
+})

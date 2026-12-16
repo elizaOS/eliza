@@ -315,6 +315,10 @@ export effect function synthesize(settings: SpeechSettings, synthesis: Synthesis
   return response.stream.pipe(Stream.mapError((): SpeechFailure => new ProviderUnreachable()), Stream.interruptWhen(expired))
 }
 
+export function blankSpeechLine(line: string): boolean {
+  return line.replace(/[\u200b-\u200d\ufeff]/g, "").trim() === ""
+}
+
 export function timedFrames(source: Stream.Stream<Uint8Array, SpeechFailure>): Stream.Stream<TimedFrame, SpeechFailure> {
   const decoder = new TextDecoder()
   let partial = ""
@@ -338,7 +342,7 @@ export function timedFrames(source: Stream.Stream<Uint8Array, SpeechFailure>): S
   })
   return Stream.flatMap(Stream.concat(lines, Stream.suspend(() => Stream.succeed(partial + decoder.decode()))), (line) => {
     if (line === null) return Stream.fail(new ProviderInvalidResponse())
-    if (line.trim() === "") return Stream.empty
+    if (blankSpeechLine(line)) return Stream.empty
     const frame = timedFrameOf(line)
     return frame === undefined ? Stream.fail(new ProviderInvalidResponse()) : Stream.succeed(frame)
   })
