@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { runtimeAbiText } from "../android/android-runtime-inventory.mjs"
+
+it("An Android ABI reads past its spelling", () => {
+  assert.strictEqual(runtimeAbiText("arm64_v8a"), "arm64-v8a")
+  assert.strictEqual(runtimeAbiText(" ARM64-V8A "), "arm64-v8a")
+  assert.strictEqual(runtimeAbiText("x86-64"), "x86_64")
+  assert.strictEqual(runtimeAbiText("arm64-\u2066v8a"), "arm64-v8a")
+  assert.strictEqual(runtimeAbiText("arm64-\u2069v8a"), "arm64-v8a")
+})
