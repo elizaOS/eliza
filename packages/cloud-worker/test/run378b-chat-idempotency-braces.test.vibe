@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { chatRequestIdText } from "../src/services/chat.vibe"
+
+it("A chat idempotency key reads past its braces", () => {
+  assert.strictEqual(chatRequestIdText("{123E4567-E89B-12D3-A456-426614174000}"), "123e4567-e89b-12d3-a456-426614174000")
+  assert.strictEqual(chatRequestIdText("123e4567-\u2066e89b-12d3-a456-426614174000"), "123e4567-e89b-12d3-a456-426614174000")
+  assert.strictEqual(chatRequestIdText("{123e4567-e89b-\u206912d3-a456-426614174000}"), "123e4567-e89b-12d3-a456-426614174000")
+  assert.strictEqual(chatRequestIdText("123e4567-e89b-12d3-\u206aa456-426614174000"), "123e4567-e89b-12d3-a456-426614174000")
+  assert.strictEqual(chatRequestIdText("\ufe0f123e4567-e89b-12d3-a456-426614174000"), "123e4567-e89b-12d3-a456-426614174000")
+})
