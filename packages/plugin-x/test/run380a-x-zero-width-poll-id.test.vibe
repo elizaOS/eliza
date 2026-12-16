@@ -11,5 +11,23 @@ describe("parseTweetV2ToV1 zero-width poll identifier", () => {
       } as never,
     )
     try Effect.try(() => assert.strictEqual(tweet.poll?.id, "poll-1"))
+    const exact = parseTweetV2ToV1(
+      { id: "1", text: "ferry or bus?", author_id: "2", attachments: { poll_ids: ["poll\u200b-1"] } } as never,
+      {
+        users: [{ id: "2", username: "ada", name: "Ada Lovelace" }],
+        polls: [{ id: "poll-1", options: [{ position: 1, label: "Clean", votes: 1 }] }, { id: "poll\u200b-1", options: [{ position: 1, label: "Exact", votes: 2 }] }],
+      } as never,
+    )
+    const missing = parseTweetV2ToV1(
+      { id: "1", text: "ferry or bus?", author_id: "2", attachments: { poll_ids: ["poll-1"] } } as never,
+      {
+        users: [{ id: "2", username: "ada", name: "Ada Lovelace" }],
+        polls: [{ options: [{ position: 1, label: "Ferry", votes: 3 }] }],
+      } as never,
+    )
+    try Effect.try(() => {
+      assert.strictEqual(exact.poll?.options[0]?.label, "Exact")
+      assert.strictEqual(missing.poll, null)
+    })
   })
 })
