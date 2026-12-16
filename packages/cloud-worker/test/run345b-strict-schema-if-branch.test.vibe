@@ -1,0 +1,28 @@
+import { assert, it } from "@effect/vitest"
+import { chatBody } from "../src/services/chat-request.vibe"
+
+it.effect("A strict schema open inside its if branch is refused", () =>
+  effect {
+    const body = {
+      model: "m",
+      messages: [{ role: "user", content: "hi" }],
+      response_format: {
+        type: "json_schema",
+        json_schema: {
+          name: "x",
+          strict: true,
+          schema: {
+            type: "object",
+            properties: {},
+            required: [],
+            additionalProperties: false,
+            if: { type: "object", properties: { a: { type: "string" } } },
+          },
+        },
+      },
+    }
+    const context = { request: { headers: { "content-type": "application/json" }, json: Effect.succeed(body) } }
+    const exit = try Effect.exit(chatBody(context as never))
+    assert.strictEqual(exit._tag, "Failure")
+  },
+)

@@ -45,7 +45,7 @@ export function hasImage(body: ChatRequest): boolean {
 
 const schemaMaps = ["properties", "patternProperties", "$defs", "definitions", "dependentSchemas", "dependencies"]
 const schemaLists = ["anyOf", "oneOf", "allOf", "prefixItems"]
-const schemaValues = ["additionalItems", "additionalProperties", "contains", "then", "else", "unevaluatedItems", "unevaluatedProperties"]
+const schemaValues = ["additionalItems", "additionalProperties", "contains", "if", "then", "else", "not", "propertyNames", "unevaluatedItems", "unevaluatedProperties"]
 
 function closedSchema(schema: unknown): boolean {
   const pending = [schema]
