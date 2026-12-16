@@ -162,8 +162,9 @@ export effect function observeWakeWord(lease: () => WakeLease, forward: EventCal
       const parsed = Schema.decodeUnknownOption(WakeWordPayload)(raw)
       if (retired || Option.isNone(parsed)) return
       const report = parsed.value
-      if (report.wakeWord.trim() === "" || !Number.isFinite(report.postGap) || report.postGap < 0) return
-      if (mayReportWakeObservation(lease(), leaseId, "WakePhrase")) forward({ ...report })
+      const written = (value: string) => value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\u{e0100}-\u{e01ef}]/gu, "")
+      if (written(report.wakeWord).trim() === "" || !Number.isFinite(report.postGap) || report.postGap < 0) return
+      if (mayReportWakeObservation(lease(), leaseId, "WakePhrase")) forward({ ...report, wakeWord: written(report.wakeWord), command: written(report.command), transcript: written(report.transcript) })
     })), (listener) => effect {
       retired = true
       tryPromise(() => listener.remove()) catch () => undefined
