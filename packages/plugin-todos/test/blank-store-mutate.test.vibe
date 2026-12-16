@@ -1,0 +1,48 @@
+// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
+import { assert, it } from "@effect/vitest"
+import { todoStoreMutateId, todoStoreMutateText, todoStoreMutateEvent } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(todoStoreMutateText("\u200b"), undefined)
+  assert.strictEqual(todoStoreMutateText("\u2800"), undefined)
+  assert.strictEqual(todoStoreMutateText("\uFFFC"), undefined)
+  assert.strictEqual(todoStoreMutateText("\u{16FE4}"), undefined)
+  assert.strictEqual(todoStoreMutateText("\u11A7"), undefined)
+  assert.strictEqual(todoStoreMutateText("\u11FF"), undefined)
+  assert.strictEqual(todoStoreMutateText("\u0301"), undefined)
+  assert.strictEqual(todoStoreMutateText("\uFFFF"), undefined)
+  assert.strictEqual(todoStoreMutateText("\uD800"), undefined)
+  assert.strictEqual(todoStoreMutateText("\uE000"), undefined)
+  assert.strictEqual(todoStoreMutateText("\u0378"), undefined)
+  assert.strictEqual(todoStoreMutateText("e\u0301"), "e\u0301")
+  assert.strictEqual(todoStoreMutateText("report\u200b"), "report")
+  assert.strictEqual(todoStoreMutateText("Ana \u0301"), "Ana")
+  assert.strictEqual(todoStoreMutateText("status"), "status")
+  assert.strictEqual(todoStoreMutateText("class"), "class")
+  assert.strictEqual(todoStoreMutateText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(todoStoreMutateText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoStoreMutateText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("mutate no to-dos through the store under a blank-rendering owner id or event field", () => {
+  assert.strictEqual(todoStoreMutateText("Buy milk"), "Buy milk")
+  assert.strictEqual(todoStoreMutateText("​"), undefined)
+  assert.strictEqual(todoStoreMutateId("owner-1"), "owner-1")
+  assert.strictEqual(JSON.stringify(todoStoreMutateEvent({ type: "createTodo", key: "key-1", content: "​Buy milk​", affirmed: false })), JSON.stringify({ type: "createTodo", key: "key-1", content: "Buy milk", affirmed: false }))
+  assert.strictEqual(todoStoreMutateEvent({ type: "previewClear", key: "​" }), undefined)
+  assert.strictEqual(todoStoreMutateEvent({ type: "createTodo", key: "key-1", content: "⠀", affirmed: false }), undefined)
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(todoStoreMutateText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(todoStoreMutateText("hello \u{E0100}"), "hello")
+  assert.strictEqual(todoStoreMutateText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(todoStoreMutateText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(todoStoreMutateText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(todoStoreMutateText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(todoStoreMutateText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(todoStoreMutateText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoStoreMutateText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(todoStoreMutateText("\u180B"), undefined)
+  assert.strictEqual(todoStoreMutateText("\u034F"), undefined)
+})
