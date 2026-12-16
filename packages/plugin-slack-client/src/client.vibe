@@ -96,7 +96,7 @@ export function slackAgent(connection: SlackAgentConnection, http: Layer.Layer<H
     edit: (accountId, channel, ts, text) => Effect.asVoid(call("POST", `${account(accountId)}/messages/edit`, Done, { channel, ts, text })),
     remove: (accountId, channel, ts) => Effect.asVoid(call("POST", `${account(accountId)}/messages/delete`, Done, { channel, ts })),
     react: (accountId, channel, ts, name, add) => Effect.asVoid(call("POST", `${account(accountId)}/reactions`, Done, { channel, ts, name, add })),
-    search: (accountId, search, page) => call("GET", `${account(accountId)}/search${query({ query: search, page: page === undefined ? undefined : String(page) })}`, SlackSearchWire),
+    search: (accountId, search, page) => call("GET", `${account(accountId)}/search${query({ query: search, page: page !== undefined && Number.isSafeInteger(page) && page > 0 ? String(page) : undefined })}`, SlackSearchWire),
     commands: (accountId) => Effect.map(call("GET", `${account(accountId)}/commands`, SlackCommandsWire), (listed) => listed.commands),
     runCommand: (accountId, request) => call("POST", `${account(accountId)}/commands`, SlackCommandResultWire, request),
     drafts: () => Effect.map(call("GET", "/api/slack/drafts", SlackDraftsWire), (listed) => listed.drafts),

@@ -294,6 +294,7 @@ describe('Slack client screen machine, deep links, sections, and agent HTTP clie
     try client.remove("T1", "C1", "1700.2")
     try client.react("T1", "C1", "1700.2", "thumbsup", true)
     assert.strictEqual((try client.search("T1", "hello", 2)).total, 1)
+    assert.strictEqual((try client.search("T1", "hello", 0)).total, 1)
     assert.strictEqual((try client.commands("T1"))[0]?.name, "shrug")
     assert.strictEqual((try client.runCommand("T1", { channel: "C1", command: "/shrug", text: "ok" })).kind, "posted")
     assert.strictEqual((try client.drafts()).length, 1)
@@ -306,6 +307,8 @@ describe('Slack client screen machine, deep links, sections, and agent HTTP clie
     assert.isTrue(api.sent.every((req) => req.authorization === "Bearer tok-1"))
     assert.isTrue(api.sent.some((req) => req.path === "/api/slack/accounts/T1/conversations?section=unread&query=gen&cursor=0"))
     assert.isTrue(api.sent.some((req) => req.path === "/api/slack/activity?after=0&account=T1&channel=C1"))
+    assert.isTrue(api.sent.some((req) => req.path === "/api/slack/accounts/T1/search?query=hello&page=2"))
+    assert.isTrue(api.sent.some((req) => req.path === "/api/slack/accounts/T1/search?query=hello"))
 
     const captureFailure = (work: unknown!SlackAgentFailed) =>
       Effect.match(work, {
