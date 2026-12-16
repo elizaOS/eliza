@@ -1,0 +1,69 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
+import { assert, it } from "@effect/vitest"
+import { mcpConnectSnapshotId, mcpConnectSnapshotText, mcpConnectSnapshotServers, mcpConnectSnapshotTools } from "../src/service.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpConnectSnapshotText("\u200b"), undefined)
+  assert.strictEqual(mcpConnectSnapshotText("\u2800"), undefined)
+  assert.strictEqual(mcpConnectSnapshotText("\uFFFC"), undefined)
+  assert.strictEqual(mcpConnectSnapshotText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpConnectSnapshotText("\u11A7"), undefined)
+  assert.strictEqual(mcpConnectSnapshotText("\u11FF"), undefined)
+  assert.strictEqual(mcpConnectSnapshotText("\u0301"), undefined)
+  assert.strictEqual(mcpConnectSnapshotText("\uFFFF"), undefined)
+  assert.strictEqual(mcpConnectSnapshotText("\uD800"), undefined)
+  assert.strictEqual(mcpConnectSnapshotText("\uE000"), undefined)
+  assert.strictEqual(mcpConnectSnapshotText("\u0378"), undefined)
+  assert.strictEqual(mcpConnectSnapshotText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpConnectSnapshotText("report\u200b"), "report")
+  assert.strictEqual(mcpConnectSnapshotText("Ana \u0301"), "Ana")
+  assert.strictEqual(mcpConnectSnapshotText("status"), "status")
+  assert.strictEqual(mcpConnectSnapshotText("class"), "class")
+  assert.strictEqual(mcpConnectSnapshotText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(mcpConnectSnapshotText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpConnectSnapshotText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("return no MCP connect snapshot with blank-rendering edges", () => {
+  assert.strictEqual(mcpConnectSnapshotText("search"), "search")
+  assert.strictEqual(mcpConnectSnapshotText("\u200b"), undefined)
+  assert.strictEqual(mcpConnectSnapshotId("srv-1"), "srv-1")
+  const servers = mcpConnectSnapshotServers([
+    { server: { serverId: "srv-1", serverEpoch: 1, transport: "HttpTransport", enabled: true }, status: "connected", reconnectAttempts: 0, lastError: "\u200b", tools: [
+      { serverId: "srv-1", name: "\u200bsearch\u2800", description: "\u200bSearch docs" },
+      { serverId: "srv-1", name: "fetch", description: "\u2800" },
+    ] },
+    { server: { serverId: "srv-2", serverEpoch: 1, transport: "HttpTransport", enabled: true }, status: "connect\u200bed", reconnectAttempts: 0, tools: [] },
+  ] as never)
+  assert.deepStrictEqual(servers.map((entry) => [entry.server.serverId, entry.tools.map((tool) => tool.name), entry.lastError]), [["srv-1", ["search"], undefined]])
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(mcpConnectSnapshotText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(mcpConnectSnapshotText("hello \u{E0100}"), "hello")
+  assert.strictEqual(mcpConnectSnapshotText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(mcpConnectSnapshotText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(mcpConnectSnapshotText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(mcpConnectSnapshotText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(mcpConnectSnapshotText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(mcpConnectSnapshotText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpConnectSnapshotText("1\u20E3\u0301"), "1\u20E3")
+  assert.strictEqual(mcpConnectSnapshotText("#\u20E3\u0301"), "#\u20E3")
+  assert.strictEqual(mcpConnectSnapshotText("*\u20E3\u0301"), "*\u20E3")
+  assert.strictEqual(mcpConnectSnapshotText("x1\u20E3\u0301"), "x1\u20E3")
+  assert.strictEqual(mcpConnectSnapshotText("1\u20E3"), "1\u20E3")
+  assert.strictEqual(mcpConnectSnapshotText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(mcpConnectSnapshotText("\u2764\uFE0F\uFE0F"), "\u2764\uFE0F\uFE0F")
+  assert.strictEqual(mcpConnectSnapshotText("x\u034F\u034F"), "x\u034F\u034F")
+  assert.strictEqual(mcpConnectSnapshotText("1\uFE0F\u20E3\uFE0F"), "1\uFE0F\u20E3\uFE0F")
+  assert.strictEqual(mcpConnectSnapshotText("x1\uFE0F\u20E3"), "x1\uFE0F\u20E3")
+  assert.strictEqual(mcpConnectSnapshotText("hello 1\uFE0F\u20E3"), "hello 1\uFE0F\u20E3")
+  assert.strictEqual(mcpConnectSnapshotText("Ship" + "\u200b\u0301".repeat(4000)), "Ship")
+  assert.strictEqual(mcpConnectSnapshotText("\u180B"), undefined)
+  assert.strictEqual(mcpConnectSnapshotText("\u034F"), undefined)
+  assert.strictEqual(mcpConnectSnapshotText("Buy milk \u0301\uFE0F"), "Buy milk")
+  assert.strictEqual(mcpConnectSnapshotText("\u2764 \u0301\uFE0F"), "\u2764")
+  assert.strictEqual(mcpConnectSnapshotText("a\u200B\u0301\u034F"), "a")
+  assert.strictEqual(mcpConnectSnapshotText("a\uFE0F\u0301\u034F"), "a\uFE0F")
+  assert.strictEqual(mcpConnectSnapshotText("e\u0301\uFE0F"), "e\u0301\uFE0F")
+})
