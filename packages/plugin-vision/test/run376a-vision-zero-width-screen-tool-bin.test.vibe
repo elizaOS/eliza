@@ -16,6 +16,15 @@ describe("resolveCaptureCommand zero-width screen tool bin", () => {
         }).bin,
         "ffmpeg.exe",
       )
+      let threw = false
+      try {
+        resolveCaptureCommand("linux", "ScreenSource", "", "/tmp/a.png", {
+          linuxScreenTool: { bin: "\u200b\u2066", args: (file) => [file] },
+        })
+      } catch {
+        threw = true
+      }
+      assert.isTrue(threw)
     })
   })
 })
