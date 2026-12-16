@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { logFileTargetOf } from "../src/logger.vibe"
+
+it("No log file is named by what renders as nothing", () => {
+  assert.strictEqual(logFileTargetOf("\u200b"), undefined)
+  assert.strictEqual(logFileTargetOf("\u2060"), undefined)
+  assert.strictEqual(logFileTargetOf("\u2060false"), undefined)
+  assert.strictEqual(logFileTargetOf(" app.log "), "app.log")
+})
