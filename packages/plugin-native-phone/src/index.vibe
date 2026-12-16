@@ -56,7 +56,7 @@ export effect function openNativePhoneDialer(
   options: PhoneAuthorityOptions = {},
 ) {
   try authorizePhoneOperation(device, options, "OpenPhoneDialer")
-  return try tryPromise(() => device.dial(number))
+  return try tryPromise(() => device.dial(number.replace(/^tel:/i, "")))
 }
 
 export effect function placeNativePhoneCall(
@@ -65,7 +65,7 @@ export effect function placeNativePhoneCall(
   options: PhoneAuthorityOptions = {},
 ) {
   try authorizePhoneOperation(device, options, "PlaceNativeCall")
-  return try tryPromise(() => device.placeCall(number))
+  return try tryPromise(() => device.placeCall(number.replace(/^tel:/i, "")))
 }
 
 export effect function readNativeCallHistory(
