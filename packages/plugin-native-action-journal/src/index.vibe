@@ -78,7 +78,8 @@ export effect function finishJournalEntry(
   result?: Readonly<Record<string, unknown>>,
 ) {
   const journal = try Machine
-  const next = journal.send({ type: "finish", receipt }) catch effect (error) => {
+  const finished = { ...receipt, terminal: receipt.terminal.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\u{e0100}-\u{e01ef}]/gu, "") as Receipt["terminal"] }
+  const next = journal.send({ type: "finish", receipt: finished }) catch effect (error) => {
     throw new ActionJournalRefused({
       reason: `Cannot finish proposal "${receipt.reserved.proposalId}" as ${receipt.terminal} from phase ${error.state.tag}.`,
     })
@@ -87,8 +88,8 @@ export effect function finishJournalEntry(
     try tryPromise(() => client.finish({
       scope: receipt.reserved.ownerScope,
       proposalId: receipt.reserved.proposalId,
-      status: terminalToBridgeStatus[receipt.terminal],
-      summary: receipt.summaryDigest,
+      status: terminalToBridgeStatus[finished.terminal],
+      summary: finished.summaryDigest,
       ...(result === undefined ? {} : { result }),
     }))
   }
