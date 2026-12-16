@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { changedSpeechResults } from "../src/index.vibe"
+
+describe("changedSpeechResults joiner transcript", () => {
+  it.effect("forwards a speech segment by the transcript its joiner characters hide", effect () => {
+    const segments = changedSpeechResults({
+      resultIndex: 0,
+      results: { length: 2,
+        0: { isFinal: true, 0: { transcript: "hel\u200clo", confidence: 0.9 } },
+        1: { isFinal: true, 0: { transcript: "wor\u200dld", confidence: 0.9 } } },
+    } as never)
+    try Effect.try(() => assert.deepStrictEqual(segments.map((segment) => segment.transcript), ["hello", "world"]))
+  })
+})
