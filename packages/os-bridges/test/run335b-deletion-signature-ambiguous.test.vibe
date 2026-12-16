@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { deletionNoticeSignature } from "../src/bridges/deletion-window.vibe"
+
+it("Different deletion sets sign differently however ids are split", () => {
+  const one = deletionNoticeSignature([{ kind: "CalendarEvent", id: "a,queued|reminder,b", phase: "queued", window: "WindowOpen" } as never])
+  const two = deletionNoticeSignature([
+    { kind: "CalendarEvent", id: "a", phase: "queued", window: "WindowOpen" } as never,
+    { kind: "ReminderOccurrence", id: "b", phase: "queued", window: "WindowOpen" } as never,
+  ])
+  assert.notStrictEqual(one, two)
+})
