@@ -1,0 +1,22 @@
+// spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"
+import { assert, describe, it } from "@effect/vitest"
+import { fetchWithSsrfGuard } from "../src/network/fetch-guard.vibe"
+
+describe("fetchWithSsrfGuard finalUrl", () => {
+  it.effect("reports the normalized address it fetched, without the fragment it never sent", effect () => {
+    const seen: string[] = []
+    const fetchImpl = async (input: string) => {
+      seen.push(input)
+      return new Response("ok", { status: 200 })
+    }
+    const reached = try fetchWithSsrfGuard({
+      url: "HTTPS://EXAMPLE.COM:443/a/../b#frag",
+      fetchImpl: fetchImpl as never,
+    })
+    try Effect.try(() => {
+      assert.deepStrictEqual(seen, ["https://example.com/b"])
+      assert.strictEqual(reached.finalUrl, "https://example.com/b")
+    })
+    try promise(() => reached.release())
+  })
+})
