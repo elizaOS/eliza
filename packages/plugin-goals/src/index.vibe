@@ -265,12 +265,10 @@ export function goalListValuesId(value: string | undefined): string | undefined 
 export function goalListValuesRows(rows: readonly GoalViewRow[]): GoalViewRow[] {
   return rows.flatMap((row) => {
     const title = goalListValuesText(row.title)
-    const goalStatus = goalListValuesText(row.goalStatus)
-    const goalReview = goalListValuesText(row.goalReview)
     if (goalListValuesId(row.ownerId) !== row.ownerId || goalListValuesId(row.goalId) !== row.goalId || title === undefined) return []
-    if (goalStatus === undefined || goalListValuesId(goalStatus) !== goalStatus || /\p{M}/u.test(goalStatus)) return []
-    if (goalReview === undefined || goalListValuesId(goalReview) !== goalReview || /\p{M}/u.test(goalReview)) return []
-    return [{ ...row, title, goalStatus: goalStatus as GoalViewRow["goalStatus"], goalReview: goalReview as GoalViewRow["goalReview"] }]
+    if (goalListValuesId(row.goalStatus) !== row.goalStatus || /\p{M}/u.test(row.goalStatus)) return []
+    if (goalListValuesId(row.goalReview) !== row.goalReview || /\p{M}/u.test(row.goalReview)) return []
+    return [{ ...row, title }]
   })
 }
 
