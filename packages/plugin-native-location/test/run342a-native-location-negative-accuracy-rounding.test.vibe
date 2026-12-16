@@ -1,0 +1,37 @@
+import { assert, describe, it } from "@effect/vitest"
+import { NativeLocationRejected, locationWatchMachine, readCurrentDeviceLocation, watchDeviceLocation } from "../src/index.vibe"
+
+describe("readCurrentDeviceLocation negative accuracy", () => {
+  it.effect("uses no location fix by an accuracy below zero", effect () => {
+    const nowMs = try Clock.currentTimeMillis
+    const client = {
+      checkPermissions: async () => ({ location: "granted", accuracy: "precise" }),
+      getCurrentPosition: async () => ({
+        kind: "fix", source: "fresh", precise: true,
+        coords: { latitude: 37.7749, longitude: -122.4194, accuracy: -0.0004, timestamp: nowMs },
+      }),
+    }
+    const refused = readCurrentDeviceLocation(client as never) catch (error) =>
+      error instanceof NativeLocationRejected ? "refused" : "unexpected"
+    try Effect.try(() => assert.strictEqual(refused, "refused"))
+    const published: number[] = []
+    let listener: ((update: unknown) => void) | undefined
+    const watchClient = {
+      checkPermissions: async () => ({ location: "granted", accuracy: "precise" }),
+      watchPosition: async () => ({ watchId: "watch-negative-accuracy" }),
+      clearWatch: async () => undefined,
+      onLocation: async (fn: (update: unknown) => void) => {
+        listener = fn
+        return { remove: async () => undefined }
+      },
+    }
+    provide locationWatchMachine() {
+      try Effect.scoped(effect {
+        try watchDeviceLocation(watchClient as never, (result) => { published.push(result.coords.latitude) }, { maxAge: 60_000 })
+        listener?.({ coords: { latitude: 37.7749, longitude: -122.4194, accuracy: -0.0004, timestamp: nowMs }, cached: false })
+        listener?.({ coords: { latitude: 37.775, longitude: -122.4194, accuracy: 5, timestamp: nowMs }, cached: false })
+      })
+    }
+    try Effect.try(() => assert.deepStrictEqual(published, [37.775]))
+  })
+})
