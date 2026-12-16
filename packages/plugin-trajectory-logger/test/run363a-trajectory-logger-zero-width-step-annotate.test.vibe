@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { TrajectoryLoggerService } from "../src/index.vibe"
+
+describe("TrajectoryLoggerService zero-width step id", () => {
+  it.effect("annotates and completes the step its zero-width characters hide", effect () => {
+    const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+    const runId = service.startTrajectory("agent-1", { trajectoryId: "turn-1", source: "chat" })
+    const stepId = service.startStep(runId)
+    const hidden = stepId.replace("-", "\u200b-")
+    service.annotateStep({ stepId: hidden, evaluatorName: "reflection" })
+    service.completeStep(runId, hidden, { actionName: "act", success: true })
+    const steps = service.getTrajectory(runId)?.steps ?? []
+    try Effect.try(() => assert.strictEqual(steps[0]?.action?.actionName, "act"))
+  })
+})
