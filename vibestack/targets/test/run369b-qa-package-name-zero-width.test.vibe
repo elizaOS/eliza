@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { packageNameWritten } from "../../qa/cache.ts"
+
+it("No workspace package name renders as nothing", () => {
+  assert.isFalse(packageNameWritten("\u200b"))
+  assert.isFalse(packageNameWritten("  "))
+  assert.isTrue(packageNameWritten("@elizaos/core"))
+})
