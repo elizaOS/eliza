@@ -904,6 +904,10 @@ async function executeQaRun(
  * CLI handler for `vibestack qa <plan|run|record|status|clean>`.
  * Returns the process exit code (0 on success, 1 on failure/invalid usage).
  */
+export function storyQueryWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+}
+
 export async function runQaCommand(
   args: readonly string[],
   root = process.cwd(),
@@ -932,7 +936,7 @@ export async function runQaCommand(
   }
 
   if (flags.positionals.length > 1) return fail("qa takes a single project directory");
-  if (flags.story !== undefined && !flags.story.trim()) return fail("--story requires a nonempty query");
+  if (flags.story !== undefined && !storyQueryWritten(flags.story)) return fail("--story requires a nonempty query");
   const targetRoot = flags.positionals[0] ? path.resolve(root, flags.positionals[0]) : path.resolve(root);
 
   try {

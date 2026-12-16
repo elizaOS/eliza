@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { storyQueryWritten } from "../../qa/cli.ts"
+
+it("No QA story query renders as nothing", () => {
+  assert.isFalse(storyQueryWritten("\u200b"))
+  assert.isFalse(storyQueryWritten("  "))
+  assert.isTrue(storyQueryWritten("Sign in"))
+})
