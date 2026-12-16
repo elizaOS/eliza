@@ -70,12 +70,16 @@ const decodeConnect = Schema.decodeUnknownOption(Schema.Struct({
 }), { onExcessProperty: "error" })
 const decodeConnection = Schema.decodeUnknownOption(Schema.Struct({ connectionId: WireId }), { onExcessProperty: "error" })
 const decodeResultReply = Schema.decodeUnknownOption(Schema.Struct({ connectionId: WireId, id: WireId, result: Schema.Unknown }), { onExcessProperty: "error" })
+export function messageWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 const decodeErrorReply = Schema.decodeUnknownOption(Schema.Struct({
   connectionId: WireId,
   id: WireId,
   error: Schema.Struct({
     code: Schema.String.check(Schema.makeFilter((code: string) => codePattern.test(code))),
-    message: Schema.String.check(Schema.makeFilter((message: string) => message.length <= 1024)),
+    message: Schema.String.check(Schema.makeFilter((message: string) => message.length <= 1024 && messageWritten(message))),
   }),
 }), { onExcessProperty: "error" })
 
