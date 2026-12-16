@@ -179,7 +179,7 @@ export effect function blockWebsite(domain: string, port: WebsiteBlockerPlugin =
   const status = try getStatus(port)
   const nowMs = try Clock.currentTimeMillis
   const window = websiteWindow(status.endsAt)
-  const mode: WebsiteMode = status.matchMode === "subdomain" ? "IncludeSubdomains" : "ExactDomain"
+  const mode: WebsiteMode = status.matchMode.replace(/[\u200B-\u200D\uFEFF]/g, "") === "subdomain" ? "IncludeSubdomains" : "ExactDomain\"
   const allowed = status.allowedWebsites.some((rule) => matchesDomain(domain, rule, mode))
   let relationship: DomainRelation = "DomainUnrelated"
   for (const rule of status.blockedWebsites) {
