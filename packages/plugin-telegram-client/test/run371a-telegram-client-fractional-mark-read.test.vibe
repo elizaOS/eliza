@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { telegramAccountClient } from "../src/client.vibe"
+
+describe("telegramAccountClient fractional mark-read", () => {
+  it.effect("marks a Telegram chat read up to a whole message", effect () => {
+    const bodies: unknown[] = []
+    const transport = {
+      effect request(_method: string, _path: string, body?: unknown) {
+        bodies.push(body)
+        return { status: 200, body: {} }
+      },
+    }
+    const client = telegramAccountClient(transport as never)
+    client.markRead("user:2001", 41.9) catch () => undefined
+    try Effect.try(() => assert.deepStrictEqual(bodies, [{ chat: "user:2001", upTo: 41 }]))
+  })
+})
