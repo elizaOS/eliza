@@ -18,5 +18,12 @@ describe("observeWakeTranscript blank-rendering segment", () => {
       handler?.({ transcript: "\u200b\u2066", isFinal: true, segments: [{ text: "\u2069", start: 0, duration: 1, isFinal: true }] } as never)
     })
     try Effect.try(() => assert.deepStrictEqual(forwarded, ["play music", "play music"]))
+    forwarded.length = 0
+    const emoji = "\u{1f468}\u200d\u{1f469}\u200d\u{1f467} \u2764\ufe0f"
+    try scoped(effect {
+      try observeWakeTranscript(() => lease, (event) => { forwarded.push(event.transcript, ...event.segments.map((segment) => segment.text)) }, port as never)
+      handler?.({ transcript: emoji, isFinal: true, segments: [{ text: emoji, start: 0, duration: 1, isFinal: true }] } as never)
+    })
+    try Effect.try(() => assert.deepStrictEqual(forwarded, [emoji, emoji]))
   })
 })

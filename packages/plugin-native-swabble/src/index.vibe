@@ -180,9 +180,9 @@ export effect function observeWakeTranscript(lease: () => WakeLease, forward: Ev
       if (retired || Option.isNone(parsed)) return
       const report = parsed.value
       const observation: WakeObservation = report.isFinal ? "FinalWakeTranscript" : "InterimWakeTranscript"
-      const transcript = report.transcript.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
-      if (transcript.trim() !== "" && mayReportWakeObservation(lease(), leaseId, observation)) {
-        forward({ ...report, transcript, segments: report.segments.map((segment) => ({ ...segment, text: segment.text.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "") })).filter((segment) => segment.text.trim() !== "") })
+      const transcript = report.transcript.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u180f\u200b-\u200c\u200e-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}]/gu, "")
+      if (transcript.replace(/[\u200d\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/gu, "").trim() !== "" && mayReportWakeObservation(lease(), leaseId, observation)) {
+        forward({ ...report, transcript, segments: report.segments.map((segment) => ({ ...segment, text: segment.text.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u180f\u200b-\u200c\u200e-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}]/gu, "") })).filter((segment) => segment.text.replace(/[\u200d\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/gu, "").trim() !== "") })
       }
     })), (listener) => effect {
       retired = true
