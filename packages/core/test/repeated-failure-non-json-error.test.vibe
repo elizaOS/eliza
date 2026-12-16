@@ -1,0 +1,33 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  assertRepeatedFailureLimitOrThrow,
+  TrajectoryLimitExceeded,
+} from "../src/runtime/limits.vibe"
+
+describe("repeated failure signature for non-JSON errors", () => {
+  it("counts repeated BigInt errors instead of crashing while signing them", () => {
+    const failure = { toolName: "lookup", error: 10n, success: false }
+    assert.throws(
+      () =>
+        assertRepeatedFailureLimitOrThrow({
+          failures: [failure, failure, failure],
+          latestFailure: failure,
+          maxRepeatedFailures: 2,
+        }),
+      TrajectoryLimitExceeded,
+    )
+  })
+
+  it("does not crash signing circular or function errors", () => {
+    const circular: Record<string, unknown> = {}
+    circular.self = circular
+    for (const error of [circular, () => "boom"]) {
+      assertRepeatedFailureLimitOrThrow({
+        failures: [],
+        latestFailure: { toolName: "lookup", error, success: false },
+        maxRepeatedFailures: 0,
+      })
+    }
+  })
+})
