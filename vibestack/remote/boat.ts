@@ -175,14 +175,16 @@ export function findKey(value: unknown, key: string): unknown {
 
 /** The SSH address in `boat info` output: `sshEndpoint` (host:port) when set, else `ip`. */
 export function addressOf(info: unknown): { host: string; port: number | null } | null {
-  const endpoint = findKey(info, "sshEndpoint");
-  if (typeof endpoint === "string" && endpoint) {
-    const match = endpoint.match(/^\[?([^\]]+?)\]?:(\d+)$/);
-    if (match) return { host: match[1]!, port: Number(match[2]) };
-    return { host: endpoint, port: null };
+  const spelled = (value: unknown) => typeof value === "string" ? value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim() : "";
+  const endpoint = spelled(findKey(info, "sshEndpoint"));
+  if (endpoint) {
+    const bare = endpoint.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").replace(/^[^@/]+@/, "").split(/[/?#]/)[0] ?? "";
+    const match = bare.match(/^\[([^\]]+)\](?::(\d+))?$/) ?? bare.match(/^([^:\]]+?)(?::(\d+))?$/);
+    if (match) return { host: match[1]!.replace(/[\u3002\uff0e\uff61]/g, "."), port: match[2] ? Number(match[2]) : null };
+    return { host: bare, port: null };
   }
-  const ip = findKey(info, "ip");
-  return typeof ip === "string" && ip ? { host: ip, port: null } : null;
+  const ip = spelled(findKey(info, "ip"));
+  return ip ? { host: ip.replace(/^\[/, "").replace(/\]$/, ""), port: null } : null;
 }
 
 export function boatProvider(name: string, config: Extract<ProviderConfig, { kind: "boat" }>): Provider {
