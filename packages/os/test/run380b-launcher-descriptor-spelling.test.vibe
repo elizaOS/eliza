@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { validateDescriptor } from "../aosp/stage-launcher-overlay.ts"
+
+it("A launcher descriptor reads past its spelling", () => {
+  const sha = "AB".repeat(32)
+  const d = validateDescriptor({ schemaVersion: "1", brand: " Eliza\\u2066 ", moduleName: " Launcher\\u2069 ", packageName: " COM.Eliza\\u206a.Launcher ", apkSha256: sha.match(/.{2}/g).join(":"), certificateSha256: sha, partition: " Product\\ufe0f ", defaultPermissions: ["android.permission.camera"] } as never)
+  assert.strictEqual(d.packageName, "com.eliza.launcher")
+  assert.strictEqual(d.apkSha256, "ab".repeat(32))
+  assert.strictEqual(d.partition, "product")
+  assert.deepStrictEqual(d.defaultPermissions, ["android.permission.CAMERA"])
+})
