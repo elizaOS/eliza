@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { mailAdapterKind } from "../src/providers/mail.vibe"
+
+it("A mail adapter kind reads past its spelling", () => {
+  assert.strictEqual(mailAdapterKind(" HTTPS "), "https")
+  assert.strictEqual(mailAdapterKind("bind\\u2066ing"), "binding")
+  assert.strictEqual(mailAdapterKind("loop\\u2069back"), "loopback")
+  assert.strictEqual(mailAdapterKind("https\\u206a"), "https")
+  assert.strictEqual(mailAdapterKind("https\\ufe0f"), "https")
+})
