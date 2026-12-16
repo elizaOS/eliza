@@ -1,0 +1,202 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { deriveCompactionContentManifestsOrThrow } from "../src/runtime/content-access-manifest.vibe"
+import type { PlannerStep, PlannerTrajectory } from "../src/runtime/planner-types.vibe"
+import type { ContentReference, ReadView } from "../src/types/content.vibe"
+
+const SPEC = 'spec/core/execution.md, "Story: Settle an action before publishing its callback"'
+const LAST_USED_AT = "2026-12-16T20:00:00.000Z"
+const SHA_A = "a".repeat(64)
+const SHA_B = "b".repeat(64)
+
+function stepWith(
+  iteration: number,
+  data: Record<string, unknown>,
+  toolName = "read_file",
+): PlannerStep {
+  return {
+    iteration,
+    toolCall: { name: toolName },
+    result: { success: true, data },
+  }
+}
+
+function makeReadView(
+  reference: ContentReference,
+  start: number,
+  end: number,
+  sliceRevision?: string,
+): ReadView {
+  return {
+    reference,
+    slice: {
+      range: { unit: "line", start, end },
+      hasPrevious: start > 0,
+      hasMore: false,
+      ...(sliceRevision === undefined ? {} : { revision: sliceRevision }),
+      completeness: "complete",
+      sliceSha256: start === 0 ? SHA_A : SHA_B,
+    },
+  }
+}
+
+it(`deriveCompactionContentManifests keeps the earliest expiresAt and stays synchronized when merging revision and expiry (${SPEC})`, () => {
+  const firstRef: ContentReference = {
+    kind: "file",
+    ref: "doc-sync-1",
+    resumability: "restart-safe",
+    expiresAt: "2026-12-20T00:00:00.000Z",
+  }
+  const secondRef: ContentReference = {
+    kind: "file",
+    ref: "doc-sync-1",
+    resumability: "restart-safe",
+    revision: "rev-2",
+    expiresAt: "2026-12-25T00:00:00.000Z",
+  }
+  const thirdRef: ContentReference = {
+    kind: "file",
+    ref: "doc-sync-2",
+    resumability: "restart-safe",
+    revision: "rev-1",
+  }
+  const fourthRef: ContentReference = {
+    kind: "file",
+    ref: "doc-sync-2",
+    resumability: "restart-safe",
+    revision: "rev-1",
+    expiresAt: "2026-12-17T00:00:00.000Z",
+  }
+
+  const manifests = deriveCompactionContentManifestsOrThrow(
+    {
+      archivedSteps: [stepWith(1, { firstRef, thirdRef })],
+      steps: [stepWith(2, { secondRef, fourthRef })],
+    },
+    { lastUsedAt: LAST_USED_AT },
+  )
+
+  assert.strictEqual(manifests.length, 1)
+  const byRef = new Map(manifests[0].contentRefs.map((entry) => [entry.reference.ref, entry]))
+  const sync1 = byRef.get("doc-sync-1")
+  const sync2 = byRef.get("doc-sync-2")
+  assert.strictEqual(sync1?.revision, "rev-2")
+  assert.strictEqual(sync1?.expiresAt, "2026-12-20T00:00:00.000Z")
+  assert.strictEqual(sync1?.reference.expiresAt, "2026-12-20T00:00:00.000Z")
+  assert.strictEqual(sync2?.expiresAt, "2026-12-17T00:00:00.000Z")
+  assert.strictEqual(sync2?.reference.expiresAt, "2026-12-17T00:00:00.000Z")
+})
+
+it(`deriveCompactionContentManifests propagates ReadView slice.revision and rejects conflicting slice revisions (${SPEC})`, () => {
+  const baseRef: ContentReference = {
+    kind: "document",
+    ref: "doc-slice-rev",
+    resumability: "restart-safe",
+  }
+  const manifests = deriveCompactionContentManifestsOrThrow(
+    {
+      archivedSteps: [],
+      steps: [
+        stepWith(1, { view: makeReadView(baseRef, 0, 10, "rev-a") }),
+        stepWith(2, { view: makeReadView(baseRef, 10, 20, "rev-a") }),
+      ],
+    },
+    { lastUsedAt: LAST_USED_AT },
+  )
+  assert.strictEqual(manifests.length, 1)
+  assert.strictEqual(manifests[0].contentRefs[0].revision, "rev-a")
+  assert.strictEqual(manifests[0].contentRefs[0].reference.revision, "rev-a")
+  assert.strictEqual(manifests[0].contentRefs[0].rangesUsed.length, 2)
+
+  assert.throws(
+    () =>
+      deriveCompactionContentManifestsOrThrow(
+        {
+          archivedSteps: [],
+          steps: [
+            stepWith(1, { view: makeReadView(baseRef, 0, 10, "rev-a") }),
+            stepWith(2, { view: makeReadView(baseRef, 10, 20, "rev-b") }),
+          ],
+        },
+        { lastUsedAt: LAST_USED_AT },
+      ),
+    /conflicting source revisions/,
+  )
+})
+
+it(`deriveCompactionContentManifests survives throwing getters, binary views, and getter-flipping objects (${SPEC})`, () => {
+  const goodRef: ContentReference = {
+    kind: "file",
+    ref: "safe-doc",
+    resumability: "restart-safe",
+    revision: "rev-1",
+  }
+  const revocable = Proxy.revocable<Record<string, unknown>>({ nested: 1 }, {})
+  revocable.revoke()
+  const hostile: Record<string, unknown> = {
+    goodRef,
+    rawBytes: new Uint8Array(4096),
+    revoked: revocable.proxy,
+  }
+  Object.defineProperty(hostile, "boom", {
+    enumerable: true,
+    get() {
+      return revocable.proxy.nested
+    },
+  })
+
+  let flipCount = 0
+  const flippingRef: Record<string, unknown> = {
+    kind: "file",
+    ref: "flip-doc",
+    resumability: "restart-safe",
+  }
+  Object.defineProperty(flippingRef, "revision", {
+    enumerable: true,
+    get() {
+      flipCount += 1
+      return flipCount <= 1 ? "rev-stable" : "rev-mutated"
+    },
+  })
+
+  const manifests = deriveCompactionContentManifestsOrThrow(
+    {
+      archivedSteps: [],
+      steps: [stepWith(1, { hostile, flippingRef })],
+    },
+    { lastUsedAt: LAST_USED_AT },
+  )
+
+  assert.strictEqual(manifests.length, 1)
+  const byRef = new Map(manifests[0].contentRefs.map((entry) => [entry.reference.ref, entry]))
+  assert.strictEqual(byRef.get("safe-doc")?.revision, "rev-1")
+  assert.strictEqual(byRef.get("flip-doc")?.revision, "rev-stable")
+  assert.strictEqual(byRef.get("flip-doc")?.reference.revision, "rev-stable")
+  assert.strictEqual(flipCount, 1)
+})
+
+it(`deriveCompactionContentManifests tolerates nullish trajectory lists, blank tool names, and non-string timestamps safely (${SPEC})`, () => {
+  const ref: ContentReference = {
+    kind: "file",
+    ref: "blank-tool-doc",
+    resumability: "restart-safe",
+  }
+  const manifests = deriveCompactionContentManifestsOrThrow(
+    {
+      archivedSteps: undefined as unknown as PlannerTrajectory["archivedSteps"],
+      steps: [null as unknown as PlannerStep, stepWith(1, { ref }, "   ")],
+    },
+    { lastUsedAt: LAST_USED_AT },
+  )
+  assert.strictEqual(manifests.length, 1)
+  assert.strictEqual(manifests[0].contentRefs[0].reason, "tool:unknown")
+
+  assert.throws(
+    () =>
+      deriveCompactionContentManifestsOrThrow(
+        { archivedSteps: [], steps: [] },
+        { lastUsedAt: 1700000000000 as unknown as string },
+      ),
+    /ISO-8601 UTC timestamp/,
+  )
+})
