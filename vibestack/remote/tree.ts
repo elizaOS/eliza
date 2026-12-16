@@ -164,6 +164,17 @@ export async function snapshot(repo: Repo, options: SnapshotOptions): Promise<Sn
     const nested = untracked.filter((file) => file.endsWith("/")).map((dir) => dir.slice(0, -1));
     const pathspec = [".", ...[...skipped, ...nested].map((file) => `:(exclude,literal)${file}`)];
     await git(worktree, ["-c", "core.untrackedCache=true", "add", "-A", "--", ...pathspec], { env });
+    // An included file git ignores (an output, a secret file) is untracked too: over the cap it is
+    // skipped and reported like any other, not force-added past the cap. One the index already
+    // tracks travels with the tracked files whatever its size, so it is not reported as skipped.
+    const oversized = includedAll.filter((file) => {
+      if (skippedSet.has(file)) return false;
+      try { return fs.lstatSync(path.join(worktree, file)).size > options.maxFileBytes; } catch { return false; }
+    });
+    if (oversized.length) {
+      const tracked = new Set((await git(worktree, ["ls-files", "-z", "-c"], { env })).toString().split(NUL).filter(Boolean));
+      for (const file of oversized) if (!tracked.has(file)) { skipped.push(file); skippedSet.add(file); }
+    }
     const included = includedAll.filter((file) => !skippedSet.has(file));
     if (included.length) await git(worktree, ["add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"], { env, input: included.join(NUL) });
     const tree = await text(worktree, ["write-tree"], env);
