@@ -3,6 +3,11 @@ import { policyFieldWritten } from "../native/ota-trust/scripts/compose-source.m
 
 it("No OTA policy field renders as nothing", () => {
   assert.isFalse(policyFieldWritten("\u200b"))
+  assert.isFalse(policyFieldWritten("\u2060"))
+  assert.isFalse(policyFieldWritten("\u00ad"))
+  assert.isFalse(policyFieldWritten("\u0600"))
+  assert.isFalse(policyFieldWritten("\u0007"))
+  assert.isFalse(policyFieldWritten("\u0301"))
   assert.isFalse(policyFieldWritten("  "))
   assert.isTrue(policyFieldWritten("eliza"))
 })
