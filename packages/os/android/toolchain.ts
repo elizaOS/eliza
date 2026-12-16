@@ -8,11 +8,16 @@ const JAVA_MAJOR = 21;
 const JVM_ROOT = "/usr/lib/jvm";
 
 export function candidateWritten(value: string): boolean {
-  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+  return value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim().length > 0;
 }
 
 function firstExisting(paths: readonly (string | undefined)[]): string | null {
-  return paths.find((candidate): candidate is string => candidate !== undefined && candidateWritten(candidate) && fs.existsSync(candidate)) ?? null;
+  for (const candidate of paths) {
+    if (candidate === undefined) continue;
+    const cleaned = candidate.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim();
+    if (cleaned !== "" && fs.existsSync(cleaned)) return cleaned;
+  }
+  return null;
 }
 
 export function resolveAndroidSdkRoot(env: NodeJS.ProcessEnv = process.env): string | null {

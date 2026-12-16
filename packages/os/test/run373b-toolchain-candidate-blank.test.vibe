@@ -1,8 +1,11 @@
 import { assert, it } from "@effect/vitest"
-import { candidateWritten } from "../android/toolchain.ts"
+import { candidateWritten, resolveAndroidSdkRoot } from "../android/toolchain.ts"
 
 it("No toolchain candidate renders as nothing", () => {
   assert.isFalse(candidateWritten("\u200b"))
+  assert.isFalse(candidateWritten("\u2060"))
+  assert.isFalse(candidateWritten("\u00ad"))
   assert.isFalse(candidateWritten("  "))
   assert.isTrue(candidateWritten("/opt/android-sdk"))
+  assert.strictEqual(resolveAndroidSdkRoot({ ANDROID_SDK_ROOT: "\u2060", ANDROID_HOME: " /tmp " }), "/tmp")
 })
