@@ -1,0 +1,38 @@
+// spec/agent/host/launch.md, "A phone agent without a usable system resolver resolves external names through the native host's resolvers"
+import { assert, describe, it } from "@effect/vitest"
+import { explicitLookup, type FamilyResolver } from "../src/host/mobile-dns.vibe"
+
+const resolver: FamilyResolver = {
+  resolve4: (_hostname, callback) => callback(Object.assign(new Error("no A"), { code: "ENOTFOUND" }), []),
+  resolve6: (_hostname, callback) => callback(null, ["2001:db8::1"]),
+}
+
+describe("mobile explicit lookup", () => {
+  it("resolves an AAAA-only name instead of reporting it missing", async () => {
+    const lookup = explicitLookup(resolver)
+    const answer = await new Promise<{ address: unknown; family: unknown }>((resolve, reject) => {
+      lookup("v6-only.example", {}, (error, address, family) => error ? reject(error) : resolve({ address, family }))
+    })
+    assert.deepStrictEqual(answer, { address: "2001:db8::1", family: 6 })
+  })
+
+  it("honours a family 6 request and an all request", async () => {
+    const lookup = explicitLookup(resolver)
+    const six = await new Promise<{ address: unknown; family: unknown }>((resolve, reject) => {
+      lookup("v6-only.example", { family: 6 }, (error, address, family) => error ? reject(error) : resolve({ address, family }))
+    })
+    assert.deepStrictEqual(six, { address: "2001:db8::1", family: 6 })
+    const all = await new Promise<unknown>((resolve, reject) => {
+      lookup("v6-only.example", { all: true }, (error, address) => error ? reject(error) : resolve(address))
+    })
+    assert.deepStrictEqual(all, [{ address: "2001:db8::1", family: 6 }])
+  })
+
+  it("answers localhost in the family asked for", async () => {
+    const lookup = explicitLookup(resolver)
+    const answer = await new Promise<{ address: unknown; family: unknown }>((resolve, reject) => {
+      lookup("localhost", { family: 6 }, (error, address, family) => error ? reject(error) : resolve({ address, family }))
+    })
+    assert.deepStrictEqual(answer, { address: "::1", family: 6 })
+  })
+})
