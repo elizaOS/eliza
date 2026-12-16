@@ -12,6 +12,10 @@ describe("resolveCaptureCommand zero-width capture file", () => {
         resolveCaptureCommand("linux", "CameraSource", "0", "/tmp/ca\u200bpture.png").args.slice(-1),
         ["/tmp/capture.png"],
       )
+      assert.deepStrictEqual(resolveCaptureCommand("linux", "ScreenSource", "", "/tmp/ca\u200bpture.png", { linuxScreenTool: { bin: "grim", args: (file: string) => [file] } }).args, ["/tmp/capture.png"])
+      assert.deepStrictEqual(resolveCaptureCommand("win32", "ScreenSource", "", "/tmp/ca\u200bpture.png", { windowsScreenTool: { bin: "shot", args: (file: string) => [file] } }).args, ["/tmp/capture.png"])
+      assert.throws(() => resolveCaptureCommand("darwin", "ScreenSource", "", "\u200b"))
+      assert.throws(() => resolveCaptureCommand("darwin", "ScreenSource", "", "  "))
     })
   })
 })
