@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { scheduleTextWritten } from "../src/schedule/store.vibe"
+import { scheduleDetailsStored, scheduleDetailsWritten, scheduleTextWritten } from "../src/schedule/store.vibe"
 
 it("No schedule text renders as nothing", () => {
   assert.isFalse(scheduleTextWritten("\u2066"))
@@ -8,4 +8,9 @@ it("No schedule text renders as nothing", () => {
   assert.isFalse(scheduleTextWritten("\ufe0f"))
   assert.isFalse(scheduleTextWritten("  "))
   assert.isTrue(scheduleTextWritten("Morning recap"))
+  const written = { displayName: "Morning", instructions: "Say good morning", triggerType: "cron", timezone: "UTC", cronExpression: "0 8 * * *" }
+  assert.isTrue(scheduleDetailsWritten(written))
+  assert.isFalse(scheduleDetailsWritten({ ...written, displayName: "\u2066" }))
+  assert.isFalse(scheduleDetailsWritten({ ...written, timezone: "\ufe0f" }))
+  assert.strictEqual(scheduleDetailsStored({ ...written, displayName: "\u2066" }).displayName, "\u2066")
 })
