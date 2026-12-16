@@ -191,8 +191,12 @@ function distinct(addresses: ReadonlyArray<string>, without: ReadonlyArray<strin
   return kept
 }
 
+export function subjectWritten(parent: string | undefined): boolean {
+  return parent !== undefined && parent.replace(/[\u200b-\u200d\ufeff]/g, "").trim() !== ""
+}
+
 function replySubject(parent: string | undefined): ReadonlyArray<string> {
-  if (parent === undefined || parent.trim() === "") return ["Re:", "Re: (no subject)"]
+  if (!subjectWritten(parent)) return ["Re:", "Re: (no subject)"]
   return [/^re:/i.test(parent) ? parent : `Re: ${parent}`]
 }
 

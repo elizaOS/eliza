@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { subjectWritten } from "../src/services/google/mail-compose.vibe"
+
+it("No reply goes under a subject that renders as nothing", () => {
+  assert.isFalse(subjectWritten("\u200b"))
+  assert.isFalse(subjectWritten(undefined))
+  assert.isTrue(subjectWritten(" Hello "))
+})
