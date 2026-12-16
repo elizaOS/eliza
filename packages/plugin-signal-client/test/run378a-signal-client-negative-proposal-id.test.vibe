@@ -1,0 +1,27 @@
+import { assert, describe, it } from "@effect/vitest"
+import { SignalAccountInvalid, signalAccountClient } from "../src/index.vibe"
+
+describe("signalAccountClient negative proposal id", () => {
+  it.effect("decides no Signal proposal below zero", effect () => {
+    const calls: string[] = []
+    const transport = {
+      request: (_method: string, path: string) => {
+        calls.push(path)
+        return Effect.succeed({ status: 200, body: { ok: true } })
+      },
+    }
+    const client = signalAccountClient(transport as never)
+    const declined = client.declineProposal(-5) catch (error) =>
+      error instanceof SignalAccountInvalid ? "refused" : "unexpected"
+    const approved = client.approveProposal(-1, 1) catch (error) =>
+      error instanceof SignalAccountInvalid ? "refused" : "unexpected"
+    const undone = client.undoAutoSend(1.5) catch (error) =>
+      error instanceof SignalAccountInvalid ? "refused" : "unexpected"
+    try Effect.try(() => {
+      assert.strictEqual(declined, "refused")
+      assert.strictEqual(approved, "refused")
+      assert.strictEqual(undone, "refused")
+      assert.deepStrictEqual(calls, [])
+    })
+  })
+})
