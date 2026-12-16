@@ -111,6 +111,12 @@ function paged<Page extends { readonly next: "" | MediaCursor }>(page: Page): Om
 effect function batch(plugin: string, method: string, items: readonly Reviewed[], call: () => Promise<unknown>) {
   const report = try reply(plugin, method, Batch, call)
   try sameRows(plugin, method, items.map((item) => item.id), report.outcomes.map((row) => row.id))
+  // The row id was held to the request; the item carried on the row was
+  // not. An outcome for one item carrying another item would hand the
+  // caller that other photo or video, revision and all, as the result of
+  // trashing, restoring or favouriting the one that was asked for.
+  if (report.outcomes.some((row) => row.item !== undefined && "kind" in row.item && row.item.id !== row.id))
+    throw new MalformedReply({ plugin, method, issue: "The reply carries an item other than the one its row names" })
   const outcomes = report.outcomes.map((row): RowOutcome => row.item !== undefined && "kind" in row.item ? { id: row.id, status: row.status, item: row.item } : { id: row.id, status: row.status })
   const confirmed: BatchReport = { status: rowsComplete(outcomes.map((row) => REPLY[row.status])) ? "complete" : "partial", outcomes }
   return confirmed
@@ -224,3 +230,4 @@ export function selectedDocumentsClient(plugin: SelectedDocumentsPlugin, name = 
     forget: (selectionId) => settled(done(name, "forgetSelected", () => plugin.forgetSelected({ selectionId }))),
   }
 }
+
