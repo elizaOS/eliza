@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { atomicOf } from "../src/units.vibe"
+
+describe("atomicOf zero-width amount", () => {
+  it.effect("reads an amount past the zero-width characters it hides", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(atomicOf("1\u200b.25", 9), "1250000000")
+      assert.strictEqual(atomicOf("1.25", 9), "1250000000")
+      assert.strictEqual(atomicOf("1.2.5", 9), undefined)
+    })
+  })
+})
