@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { componentOption } from "../browser/chromium/component/chromium-component.mjs"
+
+it("A chromium component option reads after an equals sign", () => {
+  assert.strictEqual(componentOption(["--source=/tmp/src"], "--source"), "/tmp/src")
+  assert.strictEqual(componentOption(["--source", "/tmp/src"], "--source"), "/tmp/src")
+  assert.strictEqual(componentOption(["--source="], "--source"), undefined)
+})
