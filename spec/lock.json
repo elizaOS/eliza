@@ -22913,6 +22913,11 @@
         "4590b4c30504",
         "666693841c73"
       ],
+      "Story: Keep revealed and copied passwords with their current owner / A native card editor saves only for its original unlock and owner": [
+        "bda36da6e490",
+        "8f2439e8a41c",
+        "e30aec52da66"
+      ],
       "Story: Keep revealed and copied passwords with their current owner / A copied password is cleared from the clipboard only while it is still the app's own clip": [
         "3907adaf8da5",
         "6601a89c7d89"
