@@ -474,9 +474,18 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
       const { log, service, runtime } = try makeGradientService({ approvalMode: "full_control", screenshotAfterAction: true })
       const ocrMissing = try promise(() => service.executeDesktopAction({ action: "ocr" }))
       const openInjected = try promise(() => service.executeDesktopAction({ action: "open", target: "https://x.test/&calc" }))
+      const openEncodedQuery = try promise(() =>
+        service.executeDesktopAction({ action: "open", target: "https://example.com/a%20b?x=1&y=2" }),
+      )
+      const openBadEncoding = try promise(() =>
+        service.executeDesktopAction({ action: "open", target: "https://example.com/a%zzb" }),
+      )
       try Effect.try(() => {
         assert.strictEqual(ocrMissing.errorCode, "ocr_unavailable")
         assert.strictEqual(openInjected.errorCode, "invalid_target")
+        assert.strictEqual(openEncodedQuery.success, true)
+        assert.strictEqual(openBadEncoding.errorCode, "invalid_target")
+        assert.include(log, "open:https://example.com/a%20b?x=1&y=2")
       })
 
       const batchSteps: Array<Record<string, string | number[]>> = [
@@ -500,7 +509,7 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
         assert.strictEqual(batchActionRes.promptData?.stepsExecuted, 3)
         assert.strictEqual(batchActionRes.promptData?.stepsRequested, 3)
         assert.strictEqual(useComputerAction.summarize?.(batchActionRes, { action: "batch" }), "COMPUTER_USE batch ok")
-        assert.deepStrictEqual(log, ["click:left:50,60", "type:vibestack", "key:Enter", "screenshot"])
+        assert.deepStrictEqual(log, ["open:https://example.com/a%20b?x=1&y=2", "click:left:50,60", "type:vibestack", "key:Enter", "screenshot"])
       })
 
       const abortBatchRes = try promise(() =>
