@@ -205,3 +205,13 @@ it.effect('Clear only my reviewed notification history (spec/os/android/notifica
   const empty = try promise(() => client.mirrorHistory())
   try Effect.try(() => assert.deepStrictEqual([stale, kept, empty], [true, [row], []]))
 })
+
+it.effect('Confirm no notice clear outcome naming another notice (spec/os/android/notificationMirror.md, \"Act on exactly the notice I see\")', () => effect {
+  const device = phone()
+  const base = plugin(device)
+  const other = noticesClient({ plugin: { ...base, clear: async () => ({ outcomes: [{ id: "other", status: "requested" }] }) } })
+  const refused = try promise(() => other.clear([{ id: "one", revision: "r1", source: "own" }]).then(() => "accepted", (error: { _tag?: string }) => error._tag))
+  const own = noticesClient({ plugin: { ...base, clear: async () => ({ outcomes: [{ id: "one", status: "requested" }] }) } })
+  const cleared = try promise(() => own.clear([{ id: "one", revision: "r1", source: "own" }]))
+  try Effect.try(() => assert.deepStrictEqual([refused, cleared], ["MalformedReply", [{ id: "one", status: "requested" }]]))
+})
