@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { HookService } from "../src/services/hook.vibe"
+
+it("A hook config path must be configured, not inherited", () => {
+  const service = new HookService()
+  assert.strictEqual(service.checkRequirements({ config: ["constructor"] }, {}).eligible, false)
+  assert.strictEqual(service.checkRequirements({ config: ["constructor"] }, { constructor: true }).eligible, true)
+})
