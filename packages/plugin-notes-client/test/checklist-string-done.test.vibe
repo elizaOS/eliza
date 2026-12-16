@@ -1,0 +1,19 @@
+// spec/notes/read.md, "Wire and authored content have different boundaries"
+import { assert, it } from "@effect/vitest"
+import { editAuthoredNoteFormat } from "../src/format.vibe"
+
+it.effect("toggling done on a string checklist item stores the checked state instead of dropping it", () => effect {
+  const format = { kind: "list", data: { items: ["Milk", { t: "Eggs", done: false }] } } as const
+  const next = try editAuthoredNoteFormat(format as never, { field: "checklist", index: 0, expectedText: "Milk", done: true })
+  try Effect.try(() => {
+    assert.deepStrictEqual(next.data.items, [{ t: "Milk", done: true }, { t: "Eggs", done: false }])
+  })
+})
+
+it.effect("renaming a string checklist item without a done change keeps it a string", () => effect {
+  const format = { kind: "list", data: { items: ["Milk"] } } as const
+  const next = try editAuthoredNoteFormat(format as never, { field: "checklist", index: 0, expectedText: "Milk", text: "Oat milk" })
+  try Effect.try(() => {
+    assert.deepStrictEqual(next.data.items, ["Oat milk"])
+  })
+})
