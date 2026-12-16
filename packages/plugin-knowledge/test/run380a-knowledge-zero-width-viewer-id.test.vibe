@@ -1,0 +1,23 @@
+import { assert, describe, it } from "@effect/vitest"
+import type { IAgentRuntime, UUID } from "@elizaos/core"
+import { KnowledgeService } from "../src/service.vibe"
+
+describe("knowledge read zero-width viewer", () => {
+  it.effect("reads a document for the viewer its zero-width characters hide", effect () => {
+    const cache = new Map<string, unknown>()
+    const runtime = {
+      agentId: "00000000-0000-4000-8000-000000000001" as UUID,
+      getCache: async <T,>(key: string) => cache.get(key) as T | undefined,
+      setCache: async <T,>(key: string, value: T) => { cache.set(key, value); return true },
+      getService: () => null,
+      getServiceLoadPromise: async () => null,
+    } as unknown as IAgentRuntime
+    const service = new KnowledgeService(runtime)
+    try service.ingestDocumentEffect({
+      docId: "doc-viewer", ownerId: "owner-1", title: "Guide",
+      content: "Distributed consensus notes.", autoIndex: false,
+    })
+    const read = try service.readDocumentEffect("own\u200ber\u2066-1\u2069\u206a\ufe0f", "doc-viewer")
+    try Effect.try(() => assert.strictEqual(read?.doc.docId, "doc-viewer"))
+  })
+})
