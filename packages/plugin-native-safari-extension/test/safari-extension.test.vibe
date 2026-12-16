@@ -562,6 +562,8 @@ it.effect('Eliza agent plugin exposes Safari memory search, active-tab analysis,
   const blockedSearch = try searchSafariMemory("sony", 5, blockedNow.port)
   const blockedProvider = createSafariExtensionPlugin(blockedNow.port).providers?.[0]
   const blockedContext = try tryPromise(() => blockedProvider!.get(runtime, message, state))
+  const blockedAnalyze = analyzeActiveSafariTab("Are there hidden fees?", blockedNow.port) catch (error) =>
+    error instanceof SafariActionRefused ? error.domain : "unexpected"
 
   try equal({
     searchSuccess: searchRes?.success,
@@ -583,6 +585,7 @@ it.effect('Eliza agent plugin exposes Safari memory search, active-tab analysis,
     blockedProviderMentionsTab: blockedContext.text?.includes("Kyoto Machiya Townhouse"),
     blockedProviderTabUrl: blockedContext.values?.safariActiveTabUrl,
     blockedProviderRecentCount: (blockedContext.data?.recentSafariPages as unknown[] | undefined)?.length,
+    blockedAnalyze,
   }, {
     searchSuccess: true,
     searchCount: 1,
@@ -603,6 +606,7 @@ it.effect('Eliza agent plugin exposes Safari memory search, active-tab analysis,
     blockedProviderMentionsTab: false,
     blockedProviderTabUrl: "",
     blockedProviderRecentCount: 0,
+    blockedAnalyze: "airbnb.com",
   })
 })
 
