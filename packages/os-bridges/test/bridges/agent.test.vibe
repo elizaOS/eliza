@@ -203,3 +203,13 @@ it.live("Stream a reply in order, stop it once, and hear my screen's live events
     },
   ))
 })
+
+it.live("Open no stream or subscription under another call's id (spec/os/agentService/channel.md, \"Story: Stream a reply and stop it\"; spec/os/agentService/channel.md, \"Abort settles only the caller's own pending call, once\")", () => effect {
+  const phone = device()
+  const base = androidAgent(phone)
+  const agent = agentClient({ ...base, requestStream: async () => ({ id: "reply-9999" }), subscribeEvents: async () => ({ id: "voice-9999" }) })
+  const stream = try refusal(() => agent.requestStream({ id: "reply-0001", method: "POST", path: "/api/conversations/messages/stream" }))
+  const voice = try refusal(() => agent.subscribeEvents({ id: "voice-0001", topic: "voice" }))
+  const own = try promise(() => agentClient(base).requestStream({ id: "reply-0002", method: "POST", path: "/api/conversations/messages/stream" }))
+  try Effect.try(() => assert.deepStrictEqual([stream, voice, own], ["malformed requestStream", "malformed subscribeEvents", { id: "reply-0002" }]))
+})

@@ -1,5 +1,5 @@
 // spec/os/agentService/channel.md, "Story: Ask the agent only on the routes my app allows"; spec/os/agentService/channel.md, "Story: Stream a reply and stop it"; spec/os/agentService/channel.md, "Story: Receive the agent's live events for my screen"
-import { BridgeUnavailable, nativeReply, settled } from "./bridge.vibe"
+import { BridgeUnavailable, MalformedReply, nativeReply, settled } from "./bridge.vibe"
 import type { AgentEvents, AgentStatus, ElizaAgentPlugin, ScheduledMessagesReviewOutcome, WalletPrivateKeyImport, WalletPrivateKeyReveal } from "./definitions/agent.ts"
 import { Schemas } from "../../gen/os__agentService__channel.effect.vibe"
 
@@ -80,6 +80,12 @@ function heard<Name extends keyof AgentEvents>(name: Name, listener: (event: Age
     }))
 }
 
+effect function namedCall(method: string, id: string, run: () => Promise<unknown>) {
+  const reply = try nativeReply(PLUGIN, method, CallId, run)
+  if (reply.id !== id) throw new MalformedReply({ plugin: PLUGIN, method, issue: "The reply names another call" })
+  return reply
+}
+
 export function agentClient(plugin: ElizaAgentPlugin = agentPlugin()): ElizaAgentPlugin {
   return {
     getStatus: () => settled(Effect.catchIf(nativeReply(PLUGIN, "getStatus", Status, () => plugin.getStatus()), (failure) => failure instanceof BridgeUnavailable, () => Effect.succeed(noPlugin))),
@@ -87,9 +93,9 @@ export function agentClient(plugin: ElizaAgentPlugin = agentPlugin()): ElizaAgen
     stop: () => settled(nativeReply(PLUGIN, "stop", Status, () => plugin.stop())),
     restart: () => settled(nativeReply(PLUGIN, "restart", Status, () => plugin.restart())),
     request: (options) => settled(nativeReply(PLUGIN, "request", Response, () => plugin.request(options))),
-    requestStream: (options) => settled(nativeReply(PLUGIN, "requestStream", CallId, () => plugin.requestStream(options))),
+    requestStream: (options) => settled(namedCall("requestStream", options.id, () => plugin.requestStream(options))),
     abort: (options) => settled(nativeReply(PLUGIN, "abort", Abort, () => plugin.abort(options))),
-    subscribeEvents: (options) => settled(nativeReply(PLUGIN, "subscribeEvents", CallId, () => plugin.subscribeEvents(options))),
+    subscribeEvents: (options) => settled(namedCall("subscribeEvents", options.id, () => plugin.subscribeEvents(options))),
     unsubscribeEvents: (options) => settled(nativeReply(PLUGIN, "unsubscribeEvents", Abort, () => plugin.unsubscribeEvents(options))),
     reviewRecovery: () => settled(nativeReply(PLUGIN, "reviewRecovery", Review, () => plugin.reviewRecovery())),
     archiveRecovery: (options) => settled(nativeReply(PLUGIN, "archiveRecovery", Archive, () => plugin.archiveRecovery(options))),
@@ -111,3 +117,4 @@ export function agentClient(plugin: ElizaAgentPlugin = agentPlugin()): ElizaAgen
     addListener: (eventName, listener) => plugin.addListener(eventName, heard(eventName, listener)),
   }
 }
+
