@@ -116,7 +116,7 @@ export effect function currentPhotoGraphIndex() {
 
 export effect function indexPhotoGraphAsset(access: PhotoAccess, assetId: string) {
   const index = try Machine
-  return index.send({ type: "indexAsset", access, assetId }) catch effect () => {
+  return index.send({ type: "indexAsset", access, assetId: assetId.replace(/[\u200B-\u200D\uFEFF]/g, "").trim() }) catch effect () => {
     throw new PhotoGraphRefused({
       reason: access === "PhotosDenied"
         ? "Photos access is denied; cannot index asset."
