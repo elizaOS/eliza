@@ -61,3 +61,17 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(todoServiceStateText("\u180B"), undefined)
   assert.strictEqual(todoServiceStateText("\u034F"), undefined)
 })
+
+it("a dangling mark does not anchor a selector or extender", () => {
+  assert.strictEqual(todoServiceStateText("Buy milk \u0301\uFE0F"), "Buy milk")
+  assert.strictEqual(todoServiceStateText("a\u200B\u0301\u034F"), "a")
+  assert.strictEqual(todoServiceStateText("a\uFE0F\u0301\u034F"), "a\uFE0F")
+  assert.strictEqual(todoServiceStateText("e\u0301\uFE0F"), "e\u0301\uFE0F")
+})
+
+it("a blank-only last outcome reads as unset", () => {
+  const state = todoServiceStateValue({ todos: [{ todoId: 1, content: "Ship it", todoStatus: "TodoPending" }], lastOutcome: "\u200b", previewIds: [1] } as never)
+  assert.strictEqual(state.lastOutcome, undefined)
+  const interior = todoServiceStateValue({ todos: [{ todoId: 1, content: "Ship it", todoStatus: "Todo\u200bPending" }], lastOutcome: "Applied", previewIds: [1] } as never)
+  assert.deepStrictEqual(interior.todos, [])
+})

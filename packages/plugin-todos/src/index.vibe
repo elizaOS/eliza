@@ -258,7 +258,13 @@ export function todoServiceStateText(value: string | undefined): string | undefi
   // visible base and stay; alternating blank-plus-mark tails cut in
   // one pass at that first blank, so the strip stays linear.
   const selector = new RegExp(`([\\uFE00-\\uFE0F\\u{E0100}-\\u{E01EF}]+)${blankTail}*$`, "u").exec(trimmed)
-  const selectorBase = selector === null ? undefined : [...trimmed.slice(0, selector.index)].at(-1)
+  // A dangling mark in front of the selector does not anchor it: walk
+  // back over non-blank marks and require a visible base with no
+  // intervening whitespace or blank-rendering character.
+  const selectorBefore = selector === null ? [] : [...trimmed.slice(0, selector.index)]
+  let selectorAnchor = selectorBefore.length - 1
+  while (selectorAnchor >= 0 && /\p{M}/u.test(selectorBefore[selectorAnchor]) && !new RegExp(`^(?:${TODO_SERVICE_STATE_BLANK_RENDERING.source})$`, "u").test(selectorBefore[selectorAnchor])) selectorAnchor -= 1
+  const selectorBase = selectorAnchor >= 0 ? selectorBefore[selectorAnchor] : undefined
   if (selector !== null && selectorBase !== undefined && !/\s/u.test(selectorBase) && !new RegExp(`^(?:${TODO_SERVICE_STATE_BLANK_RENDERING.source})$`, "u").test(selectorBase) && cleaned !== "" && !cleaned.endsWith(selector[1])) cleaned += selector[1]
   // Keycap sequences ("1️⃣") and tag-sequence flags (black flag plus tag
   // characters) are visible graphemes too: their extenders are blank-class
@@ -280,7 +286,10 @@ export function todoServiceStateText(value: string | undefined): string | undefi
   // them like the selector when they directly follow a visible base; a
   // lone or whitespace-dangling extender still reads as unset/stripped.
   const extender = new RegExp(`([\\u180B-\\u180D\\u180F\\u034F]+|\\p{M}[\\u200C\\u200D][\\u180B-\\u180D\\u180F\\u034F]*)${blankTail}*$`, "u").exec(trimmed)
-  const extenderBase = extender === null ? undefined : [...trimmed.slice(0, extender.index)].at(-1)
+  const extenderBefore = extender === null ? [] : [...trimmed.slice(0, extender.index)]
+  let extenderAnchor = extenderBefore.length - 1
+  while (extenderAnchor >= 0 && /\p{M}/u.test(extenderBefore[extenderAnchor]) && !new RegExp(`^(?:${TODO_SERVICE_STATE_BLANK_RENDERING.source})$`, "u").test(extenderBefore[extenderAnchor])) extenderAnchor -= 1
+  const extenderBase = extenderAnchor >= 0 ? extenderBefore[extenderAnchor] : undefined
   if (extender !== null && extenderBase !== undefined && !/\s/u.test(extenderBase) && !new RegExp(`^(?:${TODO_SERVICE_STATE_BLANK_RENDERING.source})$`, "u").test(extenderBase) && cleaned !== "" && !cleaned.endsWith(extender[1])) {
     const extenderFirst = [...extender[1]][0]
     cleaned += extenderFirst !== undefined && cleaned.endsWith(extenderFirst) ? extender[1].slice(extenderFirst.length) : extender[1]
@@ -300,7 +309,7 @@ export function todoServiceStateValue(state: Todos): Todos {
   const todos = state.todos.flatMap((todo) => {
     const content = todoServiceStateText(todo.content)
     const todoStatus = todoServiceStateText(todo.todoStatus)
-    if (content === undefined || todoStatus === undefined) return []
+    if (content === undefined || todoStatus === undefined || todoServiceStateId(todoStatus) !== todoStatus || /\p{M}/u.test(todoStatus)) return []
     return [{ ...todo, content, todoStatus: todoStatus as TodoStatus }]
   })
   const visibleIds = new Set(todos.map((todo) => todo.todoId))
@@ -308,7 +317,7 @@ export function todoServiceStateValue(state: Todos): Todos {
   return {
     ...state,
     todos,
-    ...(lastOutcome === undefined ? {} : { lastOutcome: lastOutcome as Todos["lastOutcome"] }),
+    ...(typeof state.lastOutcome === "string" ? { lastOutcome: lastOutcome as Todos["lastOutcome"] } : {}),
     ...(Array.isArray(state.previewIds) ? { previewIds: state.previewIds.filter((id) => visibleIds.has(id)) } : {}),
   }
 }
