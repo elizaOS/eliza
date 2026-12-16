@@ -13,9 +13,11 @@ describe("telegramAccountClient fractional history and search limits", () => {
     const client = telegramAccountClient(transport as never)
     client.history("user:2001", undefined, 2.9) catch () => undefined
     client.search("ada", undefined, undefined, 3.7) catch () => undefined
+    client.history("user:2001", undefined, Number.NaN) catch () => undefined
     try Effect.try(() => assert.deepStrictEqual(calls, [
       "/api/telegram/account/history?chat=user%3A2001&limit=2",
       "/api/telegram/account/search?query=ada&limit=3",
+      "/api/telegram/account/history?chat=user%3A2001",
     ]))
   })
 })
