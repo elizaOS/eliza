@@ -166,8 +166,15 @@ export effect function makeDeviceDirectory(
 }
 
 function batchRequest(input: DeviceRootRequest & { readonly paths: readonly string[]; readonly reviewed?: readonly string[] }) {
+  const seen = new Set<string>()
+  const paths = input.paths.filter((path) => {
+    const key = (cleanSegments(path) ?? [path]).map((segment) => segment.normalize("NFC")).join("/")
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
   return {
-    paths: input.paths,
+    paths,
     ...(input.volume === undefined ? {} : { volume: input.volume }),
     ...(input.reviewed === undefined ? {} : { reviewed: input.reviewed }),
   }

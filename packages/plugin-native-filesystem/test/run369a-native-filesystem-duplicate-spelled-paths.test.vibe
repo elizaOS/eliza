@@ -1,0 +1,26 @@
+import { assert, describe, it } from "@effect/vitest"
+import { deleteDeviceFiles, moveDeviceFiles } from "../src/index.vibe"
+
+describe("device file batch duplicate spelled paths", () => {
+  it.effect("moves and deletes each listed file once however its path is spelled", effect () => {
+    const sent: string[][] = []
+    const device = {
+      storageState: async () => ({ status: "ready", access: "granted", volumes: [] }),
+      storageTransfer: async (input: { readonly paths: readonly string[] }) => {
+        sent.push([...input.paths])
+        return { status: "ready", outcomes: input.paths.map((path) => ({ path, status: "moved" })) }
+      },
+      storageTrash: async (input: { readonly paths: readonly string[] }) => {
+        sent.push([...input.paths])
+        return { status: "ready", outcomes: input.paths.map((path) => ({ path, status: "trashed" })) }
+      },
+    }
+    const paths = ["/Documents/notes.txt", "/Documents/./notes.txt", "//Documents//notes.txt", "/Documents/caf\u00e9.txt", "/Documents/cafe\u0301.txt", "/Documents/a.txt"]
+    try moveDeviceFiles({ rootPath: "/Documents", paths, dest: "/Documents/reports" }, device as never)
+    try deleteDeviceFiles({ rootPath: "/Documents", paths }, device as never)
+    try Effect.try(() => assert.deepStrictEqual(sent, [
+      ["/Documents/notes.txt", "/Documents/caf\u00e9.txt", "/Documents/a.txt"],
+      ["/Documents/notes.txt", "/Documents/caf\u00e9.txt", "/Documents/a.txt"],
+    ]))
+  })
+})
