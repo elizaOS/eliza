@@ -1,0 +1,48 @@
+// spec/embeddings/index.md, "A failed primary can use a configured fallback once"
+import { assert, it } from "@effect/vitest"
+import { embeddingProviderHeaderId, embeddingProviderHeaderText, embeddingProviderHeaders } from "../src/errors.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(embeddingProviderHeaderText("\u200b"), undefined)
+  assert.strictEqual(embeddingProviderHeaderText("\u2800"), undefined)
+  assert.strictEqual(embeddingProviderHeaderText("\uFFFC"), undefined)
+  assert.strictEqual(embeddingProviderHeaderText("\u{16FE4}"), undefined)
+  assert.strictEqual(embeddingProviderHeaderText("\u11A7"), undefined)
+  assert.strictEqual(embeddingProviderHeaderText("\u11FF"), undefined)
+  assert.strictEqual(embeddingProviderHeaderText("\u0301"), undefined)
+  assert.strictEqual(embeddingProviderHeaderText("\uFFFF"), undefined)
+  assert.strictEqual(embeddingProviderHeaderText("\uD800"), undefined)
+  assert.strictEqual(embeddingProviderHeaderText("\uE000"), undefined)
+  assert.strictEqual(embeddingProviderHeaderText("\u0378"), undefined)
+  assert.strictEqual(embeddingProviderHeaderText("e\u0301"), "e\u0301")
+  assert.strictEqual(embeddingProviderHeaderText("report\u200b"), "report")
+  assert.strictEqual(embeddingProviderHeaderText("Ana \u0301"), "Ana")
+  assert.strictEqual(embeddingProviderHeaderText("status"), "status")
+  assert.strictEqual(embeddingProviderHeaderText("class"), "class")
+  assert.strictEqual(embeddingProviderHeaderText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(embeddingProviderHeaderText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(embeddingProviderHeaderText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("report no blank-rendering response header from an embedding provider failure", () => {
+  assert.strictEqual(embeddingProviderHeaderText("x-request-id"), "x-request-id")
+  assert.strictEqual(embeddingProviderHeaderText("\u200b"), undefined)
+  assert.strictEqual(embeddingProviderHeaderId("x-request-id"), "x-request-id")
+  assert.strictEqual(JSON.stringify(embeddingProviderHeaders({ "\u200bX-Request-Id\u200b": "\u200breq-1\u200b", "x-empty": "\u2800", "x-\u200bbad": "req-2" })), JSON.stringify({ "x-request-id": "req-1" }))
+  assert.strictEqual(embeddingProviderHeaders({ "x-empty": "\u200b" }), undefined)
+  assert.strictEqual(embeddingProviderHeaders(undefined), undefined)
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(embeddingProviderHeaderText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(embeddingProviderHeaderText("hello \u{E0100}"), "hello")
+  assert.strictEqual(embeddingProviderHeaderText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(embeddingProviderHeaderText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(embeddingProviderHeaderText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(embeddingProviderHeaderText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(embeddingProviderHeaderText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(embeddingProviderHeaderText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(embeddingProviderHeaderText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(embeddingProviderHeaderText("\u180B"), undefined)
+  assert.strictEqual(embeddingProviderHeaderText("\u034F"), undefined)
+})
