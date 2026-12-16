@@ -356,4 +356,24 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
       assert.strictEqual(formPlugin.evaluators?.length, 1)
     })
   })
+
+  it.effect("Finds a registered definition by the form id as registration stored it, past its padding (spec/form/index.md, \"Form sessions are managed by one form service, exposed in turn context, updated by the evaluator, and controlled by form actions\")", () => effect {
+    const { formService } = formRuntime(() => 1_000)
+    try formService.registerDefinitionEffect({
+      formId: " intake ",
+      ttlMs: 10_000,
+      controls: [{ name: "name", required: true }],
+    })
+    try Effect.try(() => assert.strictEqual(formService.getDefinition(" intake ")?.formId, "intake"))
+    const started = try formService.startSessionEffect(
+      { ownerId: "00000000-0000-4000-8000-0000000000ad", sessionId: "s-padded" },
+      { formId: " intake " },
+    )
+    try Effect.try(() => {
+      assert.strictEqual(started.session.formId, "intake")
+      assert.deepStrictEqual(started.session.visibleFields, ["name"])
+      assert.deepStrictEqual(started.session.requiredFields, ["name"])
+      assert.strictEqual(started.session.expiresAt, 11_000)
+    })
+  })
 })
