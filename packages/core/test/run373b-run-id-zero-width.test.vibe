@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { runIdWritten } from "../src/services/agent-event-bridge.vibe"
+
+it("No content run id renders as nothing", () => {
+  assert.isFalse(runIdWritten("\u200b"))
+  assert.isFalse(runIdWritten("  "))
+  assert.isTrue(runIdWritten("run-1"))
+})
