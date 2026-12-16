@@ -377,13 +377,25 @@ async function run(input: string, o: { main: string; step: string; invariant: st
   return result.status === "ok" ? 0 : result.status === "violation" ? 1 : 2;
 }
 
+export function simulatorCountOf(raw: string): number | undefined {
+  if (raw === "") return 0;
+  return /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : undefined;
+}
+
+export function simulatorSeedOf(raw: string): bigint | undefined {
+  if (raw === "") return 0n;
+  return /^-?\d+$/.test(raw.trim()) ? BigInt(raw.trim()) : undefined;
+}
+
 function answer(args: string[]) {
   const text = { type: "string", default: "" } as const;
   const { positionals: [command, input], values } = parseArgs({ args, allowPositionals: true, options: { out: text, main: text, step: text, invariant: text, "max-samples": text, "max-steps": text, "n-traces": text, "n-threads": text, seed: text, mbt: { type: "boolean", default: false }, "out-itf": text } });
   if (command === "typecheck") return typecheck(input, values.out);
   if (command === "compile") return compile(input, values.main);
   if (command === "evaluate") return evaluate(input, values.main, values.out);
-  return run(input, { main: values.main, step: values.step, invariant: values.invariant, samples: Number(values["max-samples"]), steps: Number(values["max-steps"]), traces: Number(values["n-traces"]), threads: Number(values["n-threads"]), seed: BigInt(values.seed), mbt: values.mbt, itf: values["out-itf"] });
+  const samples = simulatorCountOf(values["max-samples"]), steps = simulatorCountOf(values["max-steps"]), traces = simulatorCountOf(values["n-traces"]), threads = simulatorCountOf(values["n-threads"]), seed = simulatorSeedOf(values.seed);
+  if (samples === undefined || steps === undefined || traces === undefined || threads === undefined || seed === undefined) throw new Error("--max-samples, --max-steps, --n-traces, --n-threads, and --seed take written decimal numbers");
+  return run(input, { main: values.main, step: values.step, invariant: values.invariant, samples, steps, traces, threads, seed, mbt: values.mbt, itf: values["out-itf"] });
 }
 
 if (import.meta.main) {

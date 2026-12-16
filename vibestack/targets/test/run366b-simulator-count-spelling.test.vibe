@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { simulatorCountOf, simulatorSeedOf } from "../../simulator.ts"
+
+it("Simulator counts read only as their spelling names", () => {
+  assert.strictEqual(simulatorCountOf("0x10"), undefined)
+  assert.strictEqual(simulatorCountOf("16"), 16)
+  assert.strictEqual(simulatorSeedOf("0x10"), undefined)
+  assert.strictEqual(simulatorSeedOf("16"), 16n)
+})
