@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { optionalGuidanceText } from "../browser/src/task-guidance.mjs"
+
+it("No task guidance text renders as nothing", () => {
+  assert.isFalse(optionalGuidanceText("\u200b", 600))
+  assert.isFalse(optionalGuidanceText("\u2060", 600))
+  assert.isFalse(optionalGuidanceText("\u00ad", 600))
+  assert.isTrue(optionalGuidanceText("Tap Send", 600))
+})
