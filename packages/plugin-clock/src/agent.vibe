@@ -70,7 +70,8 @@ const unknownDays = (unknown: readonly string[]) =>
 
 function labelOf(label: MaybeText, fallback: string): string | undefined {
   if (label.tag === "NoText") return fallback
-  return Option.isSome(Schema.decodeUnknownOption(ClockLabel)(label.given.trim())) ? label.given.trim() : undefined
+  const asked = label.given.replace(/[\u200B-\u200D\uFEFF]/g, "").trim()
+  return Option.isSome(Schema.decodeUnknownOption(ClockLabel)(asked)) ? asked : undefined
 }
 
 const alarmLine = (alarm: Alarm) => `${hourMinute(alarm.hour, alarm.minute)}${alarm.label ? ` "${alarm.label}"` : ""} ${alarm.enabled ? alarm.phase.toLowerCase() : "off"}${alarm.missed ? ", missed" : ""} [${alarm.id}]`

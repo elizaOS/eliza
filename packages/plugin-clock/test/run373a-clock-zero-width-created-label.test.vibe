@@ -1,0 +1,35 @@
+import { assert, describe, it } from "@effect/vitest"
+import { clockActions } from "../src/agent.vibe"
+
+describe("clock zero-width created label", () => {
+  it.effect("names an alarm or timer by the label its zero-width characters hide", effect () => {
+    const labels: string[] = []
+    const snapshot = {
+      now: 1700000000000, zone: "UTC",
+      alarms: { issued: 1, items: [{ id: 1, hour: 7, minute: 30, daysMask: 0, label: "Wake", enabled: true, phase: "Idle", snoozeMinutes: 10, missed: false }] },
+      timers: { issued: 1, items: [{ id: 1, durationMs: 600000, remainingMs: 600000, label: "Tea", status: "Running" }] },
+      world: { cities: [] },
+    }
+    const keeper = {
+      moment: () => ({ now: snapshot.now, zone: "UTC" }),
+      snapshot: effect () => snapshot,
+      alarm: effect (intent: { label?: string }) => { labels.push(intent.label ?? ""); return snapshot },
+      timer: effect (intent: { label?: string }) => { labels.push(intent.label ?? ""); return snapshot },
+      world: effect () => snapshot,
+      wake: () => {},
+      close: () => {},
+    }
+    const actions = clockActions(keeper as never)
+    const created = try tryPromise(() => actions[0]!.handler({} as never, { content: { text: "" } } as never, undefined, {
+      parameters: { action: "create", hour: 7, minute: 30, label: "Wa\u200bke" },
+    } as never)) as { success?: boolean }
+    const started = try tryPromise(() => actions[1]!.handler({} as never, { content: { text: "" } } as never, undefined, {
+      parameters: { action: "start", durationSeconds: 600, label: "Te\u200ba" },
+    } as never)) as { success?: boolean }
+    try Effect.try(() => {
+      assert.strictEqual(created.success, true)
+      assert.strictEqual(started.success, true)
+      assert.deepStrictEqual(labels, ["Wake", "Tea"])
+    })
+  })
+})
