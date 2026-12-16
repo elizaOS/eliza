@@ -153,12 +153,16 @@ export const REPUTATION_FEEDS = [
  */
 export const plausibleTime = (time, now = Date.now()) =>
   Number.isFinite(time) && time <= now + 300000;
+export function threatLineWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+}
+
 export function parseThreatDomains(text, minimum = 1000) {
   const domains = new Set();
   let invalid = 0;
   for (const line of text.split(/\r?\n/)) {
     const host = line.trim().toLowerCase();
-    if (!host || host.startsWith("#")) continue;
+    if (!threatLineWritten(host) || host.startsWith("#")) continue;
     if (
       host.length <= 253 &&
       host.includes(".") &&
