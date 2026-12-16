@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { slackDraftDeepLink } from "../src/client.vibe"
+
+describe("slackDraftDeepLink encoding", () => {
+  it.effect("encodes a Slack draft deep link as the one segment it names", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(slackDraftDeepLink("draft/1?x=2"), "/slack/drafts/draft%2F1%3Fx%3D2")
+      assert.strictEqual(slackDraftDeepLink("slack-draft-1"), "/slack/drafts/slack-draft-1")
+    })
+  })
+})
