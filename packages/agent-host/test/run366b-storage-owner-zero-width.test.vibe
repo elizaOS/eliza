@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { storageOwnerWritten } from "../src/storage/index.vibe"
+
+it("No device storage owner renders as nothing", () => {
+  assert.isFalse(storageOwnerWritten("\u200b"))
+  assert.isTrue(storageOwnerWritten("user-1"))
+})
