@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { snapshotTextWritten } from "../src/runtime/trajectory-provider-attribution.vibe"
+
+it("No provider snapshot text renders as nothing", () => {
+  assert.isFalse(snapshotTextWritten("\u200b"))
+  assert.isFalse(snapshotTextWritten("  "))
+  assert.isTrue(snapshotTextWritten("weather"))
+})
