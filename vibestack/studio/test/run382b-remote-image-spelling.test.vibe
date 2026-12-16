@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { debt, imageOf } from "../../remote/image.ts"
+
+it("A saved image reads past its spelling", () => {
+  const now = 1700000000000
+  const machine = { providers: { Boat: { kind: " Boat\\u2066 ", templates: { Repo: " vs-repo-1\\u2069 " }, templateFacts: { Repo: { name: "vs-repo-1", savedAt: String(now), setup: " setup-1 ", provision: "prov-1\\u206a", node: "v22.1.0", specResults: "100", depot: " /depot\\ufe0f " } } } } }
+  const image = imageOf(machine as never, "boat", "repo")
+  assert.strictEqual(image?.name, "vs-repo-1")
+  assert.strictEqual(image?.node, "22.1.0")
+  assert.strictEqual(image?.specResults, 100)
+  assert.deepStrictEqual(debt(image, { setup: "setup-1", provision: "prov-1", node: "22.1.0", specResults: 100, depot: "/depot" }, now), { kind: "fresh" })
+})

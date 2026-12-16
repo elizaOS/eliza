@@ -57,6 +57,19 @@ interface SaveState {
 const IDLE: SaveState = { attemptAt: 0, failure: null, retired: [], kept: null, saved: null };
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const stateKey = (provider: string, repoKey: string) => `${provider}.${repoKey}`;
+
+export function imageText(value: unknown): string {
+  return typeof value === "string" ? value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() : "";
+}
+
+function nodeText(value: string): string {
+  return imageText(value).replace(/^v/i, "");
+}
+
+function savedAtText(value: string): number {
+  const text = imageText(value);
+  return /^\d+$/.test(text) ? Number(text) : Date.parse(text);
+}
 const readSave = (key: string): SaveState => ({ ...IDLE, ...readState<Partial<SaveState>>("image", key) });
 
 /**
@@ -68,11 +81,11 @@ const readSave = (key: string): SaveState => ({ ...IDLE, ...readState<Partial<Sa
 export function debt(image: ImageFacts | null, box: BoxFacts, now: number): ImageDebt {
   const stale = (why: Stale): ImageDebt => ({ kind: "stale", why });
   if (!image) return stale("none");
-  const savedAt = Date.parse(image.savedAt);
+  const savedAt = savedAtText(image.savedAt);
   if (Number.isNaN(savedAt)) return stale("unknown");
-  if (image.node !== box.node) return stale("node");
-  if (image.setup !== box.setup) return stale("setup");
-  if (image.provision !== box.provision) return stale("provision");
+  if (nodeText(image.node) !== nodeText(box.node)) return stale("node");
+  if (imageText(image.setup) !== imageText(box.setup)) return stale("setup");
+  if (imageText(image.provision) !== imageText(box.provision)) return stale("provision");
   if (box.specResults - image.specResults >= SPEC_BEHIND || box.specResults > image.specResults * (1 + SPEC_BEHIND_SHARE)) return stale("spec");
   return now - savedAt > MAX_AGE_MS ? stale("age") : { kind: "fresh" };
 }
@@ -88,22 +101,23 @@ export function saveDue(image: ImageFacts | null, box: BoxFacts, now: number, ho
   const due = debt(image, box, now);
   if (due.kind === "fresh") return null;
   const shared = (depot: string) => depot.startsWith(`${home}${path.sep}`);
-  if (image && now - (Date.parse(image.savedAt) || 0) < SAVE_EVERY_MS) return null;
+  if (image && now - (savedAtText(image.savedAt) || 0) < SAVE_EVERY_MS) return null;
   return image && shared(image.depot) && !shared(box.depot) ? null : due.why;
 }
 
 /** The repository's image as remote.json records it; null when it has none. */
 export function imageOf(machine: MachineConfig, provider: string, repoKey: string): ImageFacts | null {
-  const entry = machine.providers[provider];
-  if (entry?.kind !== "boat") return null;
-  const template: unknown = entry.templates?.[repoKey];
-  const facts: unknown = entry.templateFacts?.[repoKey];
-  const saved = typeof template === "string" && isRecord(facts) && facts.name === template ? facts : template;
-  const text = (value: unknown) => (typeof value === "string" ? value : "");
-  if (typeof saved === "string" && saved) return { name: saved, savedAt: "", setup: "", provision: "", node: "", specResults: 0, depot: "" };
-  if (!isRecord(saved) || typeof saved.name !== "string" || !saved.name) return null;
+  const plainKey = (record: Record<string, unknown> | undefined, key: string) => record ? Object.entries(record).find(([name]) => imageText(name).toLowerCase() === imageText(key).toLowerCase())?.[1] : undefined;
+  const entry = plainKey(machine.providers as Record<string, unknown>, provider) as MachineConfig["providers"][string] | undefined;
+  if (imageText(entry?.kind).toLowerCase() !== "boat") return null;
+  const template: unknown = plainKey(entry.templates as Record<string, unknown> | undefined, repoKey);
+  const facts: unknown = plainKey(entry.templateFacts as Record<string, unknown> | undefined, repoKey);
+  const saved = typeof template === "string" && isRecord(facts) && imageText(facts.name) === imageText(template) ? { ...facts, specResults: Number(facts.specResults) } : template;
+  const text = (value: unknown) => imageText(value);
+  if (typeof saved === "string" && imageText(saved)) return { name: imageText(saved), savedAt: "", setup: "", provision: "", node: "", specResults: 0, depot: "" };
+  if (!isRecord(saved) || typeof saved.name !== "string" || !imageText(saved.name)) return null;
   return {
-    name: saved.name, savedAt: text(saved.savedAt), setup: text(saved.setup), provision: text(saved.provision), node: text(saved.node),
+    name: imageText(saved.name), savedAt: text(saved.savedAt), setup: text(saved.setup), provision: text(saved.provision), node: nodeText(text(saved.node)),
     specResults: typeof saved.specResults === "number" ? saved.specResults : 0, depot: text(saved.depot),
   };
 }
