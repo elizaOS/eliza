@@ -89,6 +89,10 @@ function refused(reason: TabRefusal): Promise<never> {
   return Promise.reject(new TabRefused({ reason, message: REFUSAL_TEXT[reason] }))
 }
 
+export function tabSessionWritten(session: string): boolean {
+  return session.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 export class BrowserTabSession {
   private readonly states = new Map<string, BrowserTab>()
   private readonly numbers = new Map<string, number>()
@@ -103,7 +107,7 @@ export class BrowserTabSession {
   constructor(options: BrowserTabSessionOptions = {}) {
     this.session = options.session ?? newSessionId()
     this.maxTabs = options.maxTabs ?? DEFAULT_MAX_TABS
-    this.invalid = this.session === "" || this.session.length > 100 ? "invalid-session" : !Number.isInteger(this.maxTabs) || this.maxTabs < 1 ? "invalid-tab-limit" : undefined
+    this.invalid = !tabSessionWritten(this.session) || this.session.length > 100 ? "invalid-session" : !Number.isInteger(this.maxTabs) || this.maxTabs < 1 ? "invalid-tab-limit" : undefined
   }
 
   get closed(): boolean {

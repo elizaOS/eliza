@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { tabSessionWritten } from "../src/bridges/tab-host.vibe"
+
+it("No browser tab session renders as nothing", () => {
+  assert.isFalse(tabSessionWritten("\u200b"))
+  assert.isTrue(tabSessionWritten("session-1"))
+})
