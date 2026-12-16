@@ -174,6 +174,9 @@ it.effect('Attached touch listener forwards only while attached and enabled, and
   try scoped(effect {
     try observeCanvasTouch(() => activeFrame, "drawing", (event) => { touches.push(event) }, port)
     emitTouch({ type: "start", touches: [{ id: 1, x: 10, y: 20 }], timestamp: 500 })
+    emitTouch({ type: "move", touches: [{ id: 1.5, x: 11, y: 21 }], timestamp: 508 })
+    emitTouch({ type: "move", touches: [{ id: 2, x: 11, y: 21, force: Number.NaN }], timestamp: 512 })
+    emitTouch({ type: "move", touches: [{ id: 2, x: 11, y: 21, force: 0.5 }], timestamp: 514 })
     activeFrame = { ...attachedFrame, attached: false }
     emitTouch({ type: "move", touches: [{ id: 1, x: 15, y: 25 }], timestamp: 516 })
   })
@@ -197,7 +200,10 @@ it.effect('Attached touch listener forwards only while attached and enabled, and
     badSizeClear,
     wrongIdPush,
   }, {
-    touches: [{ type: "start", touches: [{ id: 1, x: 10, y: 20 }], timestamp: 500 }],
+    touches: [
+      { type: "start", touches: [{ id: 1, x: 10, y: 20 }], timestamp: 500 },
+      { type: "move", touches: [{ id: 2, x: 11, y: 21, force: 0.5 }], timestamp: 514 },
+    ],
     touchRemoved: 1,
     missingLayer: "layer-refused",
     retiredSnap: "ReadCanvasPixels",
