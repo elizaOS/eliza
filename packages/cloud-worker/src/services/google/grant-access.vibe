@@ -163,11 +163,15 @@ schema LegacyConnection {
   refreshingUntil: number
 }
 
+export function grantTokenWritten(value: string): boolean {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc\u{E0001}\u{E0020}-\u{E007F}]/gu, "").trim().length > 0
+}
+
 effect function verifiedTokens(row: Row) {
   const expires = toInt(row.expires_at)
   if (!Number.isSafeInteger(expires) || expires <= 0) return undefined
   const opened = openTokens(toText(row.tokens) ?? "") catch () => undefined
-  return opened !== undefined && opened.accessToken !== "" && opened.expiresAt === expires ? opened : undefined
+  return opened !== undefined && grantTokenWritten(opened.accessToken) && opened.expiresAt === expires ? opened : undefined
 }
 
 effect function legacyConnection(row: Row) {
@@ -185,7 +189,7 @@ effect function legacyConnection(row: Row) {
       const opened = try verifiedTokens(row)
       const verified = opened !== undefined && legacy?.expiresAt === expiry && legacy?.tokens === sealed
       const status = legacy?.status === "Error" ? "Errored" : legacy?.status
-      const refreshable = verified && Boolean(opened?.refreshToken)
+      const refreshable = verified && opened !== undefined && grantTokenWritten(opened.refreshToken)
       const active = verified && status === "Active" && row.status === status
       const heldLease = Number(row.refreshing_until)
       if (active && refreshable && Number.isSafeInteger(heldLease) && heldLease > 0 && heldLease === legacy?.refreshingUntil) lease = heldLease
@@ -225,7 +229,7 @@ export effect function storeGrant(tx: Tx, landing: GrantLanding) {
     subject: landing.subject,
     granted: knownScopes(landing.grantedScopes),
     lifetime: landing.tokens.expiresAt - landing.now,
-    refreshable: landing.tokens.refreshToken !== ""
+    refreshable: grantTokenWritten(landing.tokens.refreshToken)
   }
   return try stepRow(tx, connectionRows, landing.connectionId, { at: landing.now, event }, connectionColumns({
     organization_id: landing.owner.organizationId,
@@ -342,7 +346,7 @@ effect function grantStatus(row: Row, time: number) {
   let verified = true
   if (!legacy && state.status === "Active" && expiry !== undefined) {
     const opened = try verifiedTokens(row)
-    verified = opened !== undefined && opened.expiresAt === expiry && (opened.refreshToken !== "") === hasRefreshToken
+    verified = opened !== undefined && opened.expiresAt === expiry && grantTokenWritten(opened.refreshToken) === hasRefreshToken
   }
   const reason = verified ? statusReason(true, state) : reasonOf(true, "Expired", "AccessLost")
   const known = state.scopes.map(scopeName)
