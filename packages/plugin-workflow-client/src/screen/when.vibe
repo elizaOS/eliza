@@ -22,6 +22,34 @@ module words {
       if (minutes <= 0 || 60 % minutes !== 0) return undefined
       return minutes === 1 ? "Every minute" : `Every ${String(minutes)} minutes`
     }
+    const minuteList15Days7 = /^(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+)$/.exec(minute)
+    const dayList7 = /^(\d),(\d),(\d),(\d),(\d),(\d),(\d)$/.exec(weekday)
+    if (minuteList15Days7 && dayList7 && /^\d+$/.test(hour) && Number(hour) <= 23 && date === "*") {
+      const first = Number(minuteList15Days7[1])
+      const second = Number(minuteList15Days7[2])
+      const third = Number(minuteList15Days7[3])
+      const fourth = Number(minuteList15Days7[4])
+      const fifth = Number(minuteList15Days7[5])
+      const sixth = Number(minuteList15Days7[6])
+      const seventh = Number(minuteList15Days7[7])
+      const eighth = Number(minuteList15Days7[8])
+      const ninth = Number(minuteList15Days7[9])
+      const tenth = Number(minuteList15Days7[10])
+      const eleventh = Number(minuteList15Days7[11])
+      const twelfth = Number(minuteList15Days7[12])
+      const thirteenth = Number(minuteList15Days7[13])
+      const fourteenth = Number(minuteList15Days7[14])
+      const fifteenth = Number(minuteList15Days7[15])
+      const dayFirst = Number(dayList7[1])
+      const daySecond = Number(dayList7[2])
+      const dayThird = Number(dayList7[3])
+      const dayFourth = Number(dayList7[4])
+      const dayFifth = Number(dayList7[5])
+      const daySixth = Number(dayList7[6])
+      const daySeventh = Number(dayList7[7])
+      if (first > 59 || second > 59 || third > 59 || fourth > 59 || fifth > 59 || sixth > 59 || seventh > 59 || eighth > 59 || ninth > 59 || tenth > 59 || eleventh > 59 || twelfth > 59 || thirteenth > 59 || fourteenth > 59 || fifteenth > 59 || first >= second || second >= third || third >= fourth || fourth >= fifth || fifth >= sixth || sixth >= seventh || seventh >= eighth || eighth >= ninth || ninth >= tenth || tenth >= eleventh || eleventh >= twelfth || twelfth >= thirteenth || thirteenth >= fourteenth || fourteenth >= fifteenth || dayFirst > 6 || daySecond > 6 || dayThird > 6 || dayFourth > 6 || dayFifth > 6 || daySixth > 6 || daySeventh > 6 || dayFirst >= daySecond || daySecond >= dayThird || dayThird >= dayFourth || dayFourth >= dayFifth || dayFifth >= daySixth || daySixth >= daySeventh) return undefined
+      return `Every ${dayNames[dayFirst] ?? ""}, ${dayNames[daySecond] ?? ""}, ${dayNames[dayThird] ?? ""}, ${dayNames[dayFourth] ?? ""}, ${dayNames[dayFifth] ?? ""}, ${dayNames[daySixth] ?? ""} and ${dayNames[daySeventh] ?? ""} at ${clockWords(Number(hour), first)}, ${clockWords(Number(hour), second)}, ${clockWords(Number(hour), third)}, ${clockWords(Number(hour), fourth)}, ${clockWords(Number(hour), fifth)}, ${clockWords(Number(hour), sixth)}, ${clockWords(Number(hour), seventh)}, ${clockWords(Number(hour), eighth)}, ${clockWords(Number(hour), ninth)}, ${clockWords(Number(hour), tenth)}, ${clockWords(Number(hour), eleventh)}, ${clockWords(Number(hour), twelfth)}, ${clockWords(Number(hour), thirteenth)}, ${clockWords(Number(hour), fourteenth)} and ${clockWords(Number(hour), fifteenth)}`
+    }
     if (minute === "0" && hour === "*" && date === "*" && weekday === "*") return "Every hour"
     if (!/^\d+$/.test(minute) || !/^\d+$/.test(hour) || date !== "*" || Number(minute) > 59 || Number(hour) > 23) return undefined
     const time = clockWords(Number(hour), Number(minute))
