@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { classifyDomainRelation, matchesDomain } from "../src/index.vibe"
+
+describe("websiteblocker digit-bearing top label", () => {
+  it.effect("blocks no domain ending in a digit-bearing label", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(matchesDomain("example.c0m", "example.c0m"), false)
+      assert.strictEqual(classifyDomainRelation("www.example.1com", "example.1com"), "DomainUnrelated")
+      assert.strictEqual(matchesDomain("example.com", "example.com"), true)
+      assert.strictEqual(matchesDomain("192.168.1.1", "192.168.1.1"), true)
+      assert.strictEqual(matchesDomain("localhost", "localhost"), true)
+    })
+  })
+})

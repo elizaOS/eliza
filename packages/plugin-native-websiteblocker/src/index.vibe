@@ -118,7 +118,11 @@ function normalizeDomain(raw: string): string {
   const parsed = URL.parse(`https://${trimmed}`)
   if (parsed === null) return ""
   const domain = parsed.hostname.replace(/^\.+|\.+$/g, "")
-  return domain === "" || domain.includes("..") ? "" : domain
+  const labels = domain.split(".")
+  const topLabel = labels.at(-1) ?? ""
+  const ipLike = labels.every((label) => /^[0-9]+$/.test(label))
+  const topLabelHolds = ipLike || labels.length === 1 || /^[a-z]+$/.test(topLabel) || /^xn--[a-z0-9-]+$/.test(topLabel)
+  return domain === "" || domain.includes("..") || !topLabelHolds ? "" : domain
 }
 
 export function classifyDomainRelation(candidateDomain: string, ruleDomain: string): DomainRelation {
