@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { routeSegmentWritten } from "../src/host/module.vibe"
+
+it("No route segment renders as nothing", () => {
+  assert.isFalse(routeSegmentWritten("\u200b"))
+  assert.isFalse(routeSegmentWritten("  "))
+  assert.isTrue(routeSegmentWritten("wallet"))
+})
