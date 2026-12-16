@@ -24,6 +24,7 @@ export function parseJsonObject<T extends object>(raw: string): T | null {
   return (
     parseFirstObjectRegion<T>(candidate)
       ?? parseFirstObjectRegion<T>(repairJsonStringEscapes(candidate))
+      ?? parseFirstObjectRegion<T>(repairJsonControlWhitespace(candidate))
   )
 }
 
@@ -40,6 +41,11 @@ function parseObjectCandidateWithRepairs<T extends object>(
         extent,
       )
       ?? parseObjectCandidate<T>(repairJsonStringEscapes(text), extent)
+      ?? parseObjectCandidate<T>(repairJsonControlWhitespace(text), extent)
+      ?? parseObjectCandidate<T>(
+        repairJsonStringEscapes(repairJsonControlWhitespace(text)),
+        extent,
+      )
   )
 }
 
@@ -185,6 +191,62 @@ export function extractJsonObjectSpans(
     start = raw.indexOf("{", end >= 0 ? end : start + 1)
   }
   return spans
+}
+
+// JSON whitespace is only space, tab, carriage return, and line feed,
+// but models and terminals also emit form feeds, vertical tabs, next
+// line, and Unicode line and paragraph separators as spacing between
+// tokens, and JSON.parse rejects every one of them. Rewrite those
+// characters to a plain space outside strings. Inside a string they
+// are content: next line and the separators are legal raw in a JSON
+// string, and a raw form feed or vertical tab is already escaped by
+// repairJsonStringEscapes, so string content is copied untouched and
+// the composed attempt covers an object with both kinds of damage.
+// Input with no such character outside a string is returned as-is.
+function repairJsonControlWhitespace(raw: string): string {
+  let output = ""
+  let inString = false
+  let escaped = false
+  let changed = false
+
+  for (let index = 0; index < raw.length; index++) {
+    const char = raw[index] ?? ""
+    if (inString) {
+      output += char
+      if (escaped) {
+        escaped = false
+      } else if (char === "\\") {
+        escaped = true
+      } else if (char === "\"") {
+        inString = false
+      }
+      continue
+    }
+    if (char === "\"") {
+      inString = true
+      output += char
+      continue
+    }
+    if (isJsonControlWhitespace(char)) {
+      output += " "
+      changed = true
+      continue
+    }
+    output += char
+  }
+
+  return changed ? output : raw
+}
+
+function isJsonControlWhitespace(char: string): boolean {
+  const code = char.codePointAt(0) ?? 0
+  return (
+    code === 0x000b
+    || code === 0x000c
+    || code === 0x0085
+    || code === 0x2028
+    || code === 0x2029
+  )
 }
 
 function repairJsonStringEscapes(
