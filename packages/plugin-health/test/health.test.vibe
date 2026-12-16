@@ -250,6 +250,13 @@ describe("Health connectors, interval summaries, and screen-time classification 
         {
           type: "HKCategoryTypeIdentifierSleepAnalysis",
           value: "asleepDeep",
+          startDate: "2026-2-30",
+          endDate: "2026-03-02T06:00:00Z",
+          sourceName: "Apple Watch",
+        },
+        {
+          type: "HKCategoryTypeIdentifierSleepAnalysis",
+          value: "asleepDeep",
           startDate: "2024-02-29T00:00:00Z",
           endDate: "2024-02-29T06:00:00Z",
           sourceName: "Apple Watch",
