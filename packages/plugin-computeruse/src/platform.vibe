@@ -355,7 +355,7 @@ export function parseXrandrMonitors(output: string): DisplayDescriptor[] {
   const lines = output.split("\n")
   let id = 0
   for (const line of lines) {
-    const match = /^\s*(\d+):\s+\+(\*?)([^\s]+)\s+(\d+)\/\d+x(\d+)\/\d+\+(-?\d+)\+(-?\d+)/.exec(line)
+    const match = /^\s*(\d+):\s+\+(\*?)([^\s]+)\s+(\d+(?:\.\d+)?)\/\d+x(\d+(?:\.\d+)?)\/\d+\+(-?\d+)\+(-?\d+)/.exec(line)
     if (!match) continue
     displays.push({
       id,
@@ -363,8 +363,8 @@ export function parseXrandrMonitors(output: string): DisplayDescriptor[] {
       bounds: {
         x: Number(match[6] ?? 0),
         y: Number(match[7] ?? 0),
-        width: Number(match[4] ?? 1920),
-        height: Number(match[5] ?? 1080),
+        width: Number.isInteger(Number(match[4])) && Number(match[4]) > 0 ? Number(match[4]) : 1920,
+        height: Number.isInteger(Number(match[5])) && Number(match[5]) > 0 ? Number(match[5]) : 1080,
       },
       scaleFactor: 1,
       primary: match[2] === "*",
