@@ -1,0 +1,51 @@
+// spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"; spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"
+import { assert, it } from "@effect/vitest"
+import { mcpSchemaKeywordId, mcpSchemaKeywordText, mcpSchemaKeywordValue, classifyKeyword } from "../src/schema.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpSchemaKeywordText("\u200b"), undefined)
+  assert.strictEqual(mcpSchemaKeywordText("\u2800"), undefined)
+  assert.strictEqual(mcpSchemaKeywordText("\uFFFC"), undefined)
+  assert.strictEqual(mcpSchemaKeywordText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpSchemaKeywordText("\u11A7"), undefined)
+  assert.strictEqual(mcpSchemaKeywordText("\u11FF"), undefined)
+  assert.strictEqual(mcpSchemaKeywordText("\u0301"), undefined)
+  assert.strictEqual(mcpSchemaKeywordText("\uFFFF"), undefined)
+  assert.strictEqual(mcpSchemaKeywordText("\uD800"), undefined)
+  assert.strictEqual(mcpSchemaKeywordText("\uE000"), undefined)
+  assert.strictEqual(mcpSchemaKeywordText("\u0378"), undefined)
+  assert.strictEqual(mcpSchemaKeywordText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpSchemaKeywordText("report\u200b"), "report")
+  assert.strictEqual(mcpSchemaKeywordText("Ana \u0301"), "Ana")
+  assert.strictEqual(mcpSchemaKeywordText("status"), "status")
+  assert.strictEqual(mcpSchemaKeywordText("class"), "class")
+  assert.strictEqual(mcpSchemaKeywordText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(mcpSchemaKeywordText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpSchemaKeywordText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("classify no MCP schema constraint by a keyword with blank-rendering edges", () => {
+  assert.strictEqual(mcpSchemaKeywordText("pattern"), "pattern")
+  assert.strictEqual(mcpSchemaKeywordText("\u200b"), undefined)
+  assert.strictEqual(mcpSchemaKeywordId("pattern"), "pattern")
+  assert.strictEqual(mcpSchemaKeywordValue("\u200bpattern\u200b"), "pattern")
+  assert.strictEqual(mcpSchemaKeywordValue("pat\u200btern"), "pat\u200btern")
+  assert.strictEqual(classifyKeyword("\u200bpattern\u200b"), "PatternConstraint")
+  assert.strictEqual(classifyKeyword("\u2800format\u2800"), "FormatConstraint")
+  assert.strictEqual(classifyKeyword("\u200brequired\u200b"), "RequiredConstraint")
+  assert.strictEqual(classifyKeyword("pat\u200btern"), "BoundsConstraint")
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(mcpSchemaKeywordText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(mcpSchemaKeywordText("hello \u{E0100}"), "hello")
+  assert.strictEqual(mcpSchemaKeywordText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(mcpSchemaKeywordText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(mcpSchemaKeywordText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(mcpSchemaKeywordText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(mcpSchemaKeywordText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(mcpSchemaKeywordText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpSchemaKeywordText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(mcpSchemaKeywordText("\u180B"), undefined)
+  assert.strictEqual(mcpSchemaKeywordText("\u034F"), undefined)
+})
