@@ -220,7 +220,11 @@ interface Runtime {
 const specAbi = (abi: AndroidAbi): Abi => abi === "arm64-v8a" ? "Arm64" : "X86_64"
 const androidAbi = (abi: Abi): AndroidAbi => abi === "Arm64" ? "arm64-v8a" : "x86_64"
 const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1)
-const safeRelative = (path: string) => path !== "" && !path.startsWith("/") && !path.includes("\\") && !path.includes("\0") && !path.split("/").some((part) => part === "" || part === "." || part === "..")
+export function payloadSegmentWritten(value: string): boolean {
+  return value.replace(/(?:\p{Cc}|\p{Cf}|\p{Cs}|\p{Co}|\p{Cn}|\p{M}|\p{Default_Ignorable_Code_Point}|[\u11a7\u11ff\u{16fe4}]|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}])/gu, "").trim().length > 0
+}
+
+const safeRelative = (path: string) => path !== "" && !path.startsWith("/") && !path.includes("\\") && !path.includes("\0") && !path.split("/").some((part) => !payloadSegmentWritten(part) || part === "." || part === "..")
 
 function kindOf(path: string, origin: FileKind): FileKind {
   const name = baseName(path).toLowerCase()
