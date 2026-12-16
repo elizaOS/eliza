@@ -1,0 +1,71 @@
+// spec/core/numbers.md, "Canonical integers reject signs, leading zeroes, padding, fractions and unsafe values"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  MAX_RESTORABLE_AGENT_BACKUP_BYTES,
+  parseIntegerSettingValue,
+  parsePositiveFloat,
+  resolveRetainableAgentBackupBytes,
+} from "../src/index.vibe"
+
+describe('Shared integer-setting grammar (spec/core/numbers.md, "Canonical integers reject signs, leading zeroes, padding, fractions and unsafe values")', () => {
+  it("reads decimal digit spellings as their value", () => {
+    for (const [value, expected] of [
+      ["42", 42],
+      [" 42 ", 42],
+      ["007", 7],
+      ["1", 1],
+      ["3600000", 3600000],
+      ["４２", 42],
+      ["4\u200b2", 42],
+      ["\ufeff42", 42],
+    ] as const) {
+      assert.strictEqual(parseIntegerSettingValue(value), expected, `${JSON.stringify(value)} must read as ${expected}`)
+    }
+  })
+
+  it("treats blank and blank-rendering input as absent", () => {
+    for (const value of [undefined, null, "", "   ", "\u200b", "\ufeff", " \u200b "]) {
+      assert.strictEqual(parseIntegerSettingValue(value), undefined, `${JSON.stringify(value)} must be absent`)
+    }
+  })
+
+  it("refuses non-decimal spellings Number() would have accepted", () => {
+    for (const value of [
+      "0x2a",
+      "0b101010",
+      "0o52",
+      "4.2e1",
+      "+42",
+      "-42",
+      "42.0",
+      "42.5",
+      "4_2",
+      "42ms",
+      "Infinity",
+      "9007199254740993",
+    ]) {
+      assert.strictEqual(parseIntegerSettingValue(value), "invalid", `${JSON.stringify(value)} must be invalid`)
+    }
+  })
+
+  it("refuses zero unless the caller allows it", () => {
+    assert.strictEqual(parseIntegerSettingValue("0"), "invalid")
+    assert.strictEqual(parseIntegerSettingValue("00"), "invalid")
+    assert.strictEqual(parseIntegerSettingValue("0", { allowZero: true }), 0)
+    assert.strictEqual(parseIntegerSettingValue("42", { allowZero: true }), 42)
+  })
+
+  it("keeps the float helpers' JavaScript finite-number behaviour", () => {
+    assert.strictEqual(parsePositiveFloat("0.5"), 0.5)
+    assert.strictEqual(parsePositiveFloat("1e-3"), 0.001)
+  })
+
+  it("reads the agent-backup budget through the same grammar", () => {
+    assert.strictEqual(resolveRetainableAgentBackupBytes(undefined), MAX_RESTORABLE_AGENT_BACKUP_BYTES)
+    assert.strictEqual(resolveRetainableAgentBackupBytes(""), MAX_RESTORABLE_AGENT_BACKUP_BYTES)
+    assert.strictEqual(resolveRetainableAgentBackupBytes("\u200b"), MAX_RESTORABLE_AGENT_BACKUP_BYTES)
+    assert.strictEqual(resolveRetainableAgentBackupBytes("1024"), 1024)
+    assert.throws(() => resolveRetainableAgentBackupBytes("0x400"))
+    assert.throws(() => resolveRetainableAgentBackupBytes("0"))
+  })
+})
