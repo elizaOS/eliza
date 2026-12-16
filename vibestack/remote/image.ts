@@ -112,13 +112,14 @@ export function imageOf(machine: MachineConfig, provider: string, repoKey: strin
   if (imageText(entry?.kind).toLowerCase() !== "boat") return null;
   const template: unknown = plainKey(entry.templates as Record<string, unknown> | undefined, repoKey);
   const facts: unknown = plainKey(entry.templateFacts as Record<string, unknown> | undefined, repoKey);
-  const saved = typeof template === "string" && isRecord(facts) && imageText(facts.name) === imageText(template) ? { ...facts, specResults: Number(facts.specResults) } : template;
+  const specCount = (value: unknown) => { const count = Number(value); return Number.isFinite(count) && count >= 0 ? count : 0; };
+  const saved = typeof template === "string" && isRecord(facts) && imageText(facts.name) === imageText(template) ? { ...facts, specResults: specCount(facts.specResults) } : template;
   const text = (value: unknown) => imageText(value);
   if (typeof saved === "string" && imageText(saved)) return { name: imageText(saved), savedAt: "", setup: "", provision: "", node: "", specResults: 0, depot: "" };
   if (!isRecord(saved) || typeof saved.name !== "string" || !imageText(saved.name)) return null;
   return {
     name: imageText(saved.name), savedAt: text(saved.savedAt), setup: text(saved.setup), provision: text(saved.provision), node: nodeText(text(saved.node)),
-    specResults: typeof saved.specResults === "number" ? saved.specResults : 0, depot: text(saved.depot),
+    specResults: specCount(saved.specResults), depot: text(saved.depot),
   };
 }
 
