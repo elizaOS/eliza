@@ -14,6 +14,7 @@ export interface DriveFakeState {
   readonly slideRevisions: Map<string, string>;
   readonly uploads: Map<string, { readonly totalBytes: number; readonly name: string; readonly mimeType: string; uploadedBytes: number }>;
   exportTooLarge?: "provider" | "body";
+  aboutRedirectLocation?: string;
   downloadLocation?: string;
   uploadLocation?: string;
   probeLocation?: string;
@@ -80,6 +81,9 @@ export function mountGoogleDrive(state: DriveFakeState, originOf: () => string):
     }
     const base = `${originOf()}/google/api`;
     if (request.method === "GET" && path === "/drive/v3/about") {
+      if (state.aboutRedirectLocation !== undefined) {
+        return { status: 302, headers: { location: state.aboutRedirectLocation }, body: {} };
+      }
       return { status: 200, body: { user: { displayName: "Ada", emailAddress: "drive@example.com", me: true }, storageQuota: { limit: "16106127360", usage: "1024", usageInDrive: "1024", usageInDriveTrash: "0" }, canCreateDrives: true, folderColorPalette: ["#4285f4"], exportFormats: {}, importFormats: {} } };
     }
     if (request.method === "GET" && path === "/drive/v3/drives") {

@@ -3,7 +3,7 @@ import {
   driveAccountReadable, driveAskedCapabilities, driveCacheDropped, driveCacheKeyed, driveConsentCapabilities, driveGrantTier,
   type DriveCacheIdentity, type DriveGrantAsk, type DriveGrantTier,
 } from "../../gen/drive.effect.vibe"
-import type { DriveCapability } from "../../gen/cloud__services__google__drive.effect.vibe"
+import { knownDriveLink, matchesDriveLink, type DriveCapability, type DriveLink } from "../../gen/cloud__services__google__drive.effect.vibe"
 import type { DriveAccount } from "./types.vibe"
 
 export const GOOGLE_IDENTITY_CAPABILITY = "google.basic_identity"
@@ -81,17 +81,45 @@ export function driveAccountGrantTier(account: DriveAccount | null | undefined):
   return tierNames[driveGrantTier(grantOf(account))]
 }
 
+function linkOf(account: DriveAccount | null | undefined): DriveLink {
+  const linkedAt = account?.linkedAt ?? ""
+  const instant = Date.parse(linkedAt)
+  return {
+    grantId: account?.connectionId ?? "",
+    subject: account?.googleAccountId ?? "",
+    linkedAt: Number.isFinite(instant) && new Date(instant).toISOString() === linkedAt ? linkedAt : "",
+  }
+}
+
+export type LinkedDriveAccount = DriveAccount & {
+  readonly connectionId: string
+  readonly googleAccountId: string
+  readonly linkedAt: string
+}
+
+export function hasDriveLink(account: DriveAccount): account is LinkedDriveAccount {
+  return knownDriveLink(linkOf(account))
+}
+
+export function sameDriveLink(before: DriveAccount, after: DriveAccount): boolean {
+  return matchesDriveLink(linkOf(before), linkOf(after))
+}
+
+export function driveGrantScope(account: LinkedDriveAccount) {
+  return { grantId: account.connectionId, expectedAccountId: account.googleAccountId, expectedLinkedAt: account.linkedAt, side: "owner" } as const
+}
+
 function cacheIdentityOf(sessionId: string | null | undefined, account: DriveAccount | null | undefined): DriveCacheIdentity {
   return {
     session: sessionId ?? "",
-    connection: account?.connectionId ?? "",
+    link: linkOf(account),
     readable: driveAccountIsReadable(account),
   }
 }
 
 export function driveCacheKey(sessionId: string | null | undefined, account: DriveAccount | null | undefined): string | null {
   const identity = cacheIdentityOf(sessionId, account)
-  return driveCacheKeyed(identity) ? JSON.stringify([identity.session, identity.connection, DRIVE_READ_CAPABILITY]) : null
+  return driveCacheKeyed(identity) ? JSON.stringify([identity.session, identity.link, DRIVE_READ_CAPABILITY]) : null
 }
 
 export interface DriveGrantSnapshot {

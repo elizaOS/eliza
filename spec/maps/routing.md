@@ -390,6 +390,11 @@ pure def lawOnlyAConfirmedShareSendsTheLocation(d: ShareDecision): bool = shares
 
 ### Asked where Maps works, the reply states only what Cloud Maps reports
 
+A direct question about coverage needs the current account’s successful
+coverage response on this turn. Without that response, say coverage could
+not be verified. A network connection or location fix says nothing about
+which regions the service covers.
+
 The reply names the regions and dataset revision Cloud Maps reports, the
 travel modes it routes and whether it offers alternatives, that it does
 not look up places from coordinates when it says so, which of live

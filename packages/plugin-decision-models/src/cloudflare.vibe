@@ -1,0 +1,154 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"; spec/core/models.md, "An aborted active dispatch eventually settles as cancelled"
+import {
+  type DecisionModel,
+  type DecisionParams,
+  type DecisionResult,
+  type IAgentRuntime,
+} from "@elizaos/core"
+import { decisionCredential, cloudflareToken, readRuntimeOrEnvString, requestDecision, type DecisionFetch } from "./http.egress.vibe"
+import {
+  DEFAULT_DECISION_TIMEOUT_MS,
+  DecisionModelFailed,
+  MAX_CLEF2_IMAGE_BYTES,
+  MAX_CLEF2_IMAGES,
+  MAX_CLEF_SMALL_IMAGE_BYTES,
+  MAX_CLEF_SMALL_IMAGES,
+  encodeDecisionImages,
+  parseSystemOneResult,
+  validateDecisionParams,
+  validateOriginUrl,
+} from "./validation.vibe"
+
+export const CLOUDFLARE_DECISION_PROVIDER = "cloudflare-workers-ai"
+export const DEFAULT_CLOUDFLARE_AI_BASE_URL = "https://api.cloudflare.com/client/v4"
+export const DEFAULT_CLOUDFLARE_CLEF_MODEL = "clef-2"
+
+export type CloudflareClefModelSelector = "clef-2" | "clef-flash" | "clef-omni"
+
+export interface CloudflareClefAdapterOptions {
+  readonly accountId: string
+  readonly apiToken: string | Redacted.Redacted<string>
+  readonly model?: CloudflareClefModelSelector | string
+  readonly baseUrl?: string
+  readonly defaultTimeoutMs?: number
+  readonly fetchFn?: DecisionFetch
+}
+
+effect function normalizeClefModelSelector(raw: string | undefined) {
+  const trimmed = (raw ?? DEFAULT_CLOUDFLARE_CLEF_MODEL).trim()
+  const withoutPrefix = trimmed.startsWith("@cf/cloudflare/") ? trimmed.slice("@cf/cloudflare/".length) : trimmed
+  if (withoutPrefix === "clef-2" || withoutPrefix === "clef-flash" || withoutPrefix === "clef-omni") {
+    return withoutPrefix as CloudflareClefModelSelector
+  }
+  throw new DecisionModelFailed({
+    provider: CLOUDFLARE_DECISION_PROVIDER,
+    stage: "validation",
+    status: 400,
+    detail: `Unsupported Cloudflare Clef model "${trimmed}": expected clef-2, clef-flash, or clef-omni.`,
+    retryable: false,
+  })
+}
+
+export function resolveCloudflareClefOptions(runtime?: IAgentRuntime): CloudflareClefAdapterOptions | undefined {
+  const accountId = readRuntimeOrEnvString(runtime, "CLOUDFLARE_ACCOUNT_ID")
+  const apiToken = decisionCredential(runtime, cloudflareToken)
+  if (accountId === "" || apiToken === undefined) return undefined
+  const model = readRuntimeOrEnvString(runtime, "CLOUDFLARE_CLEF_MODEL") || DEFAULT_CLOUDFLARE_CLEF_MODEL
+  const baseUrl = readRuntimeOrEnvString(undefined, "CLOUDFLARE_AI_BASE_URL")
+    || readRuntimeOrEnvString(undefined, "CLOUDFLARE_AI_GATEWAY_URL")
+    || readRuntimeOrEnvString(undefined, "CLOUDFLARE_API_BASE_URL")
+    || DEFAULT_CLOUDFLARE_AI_BASE_URL
+  return { accountId, apiToken, model, baseUrl }
+}
+
+effect function unwrapCloudflareEnvelope(parsed: unknown) {
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return parsed
+  const obj = parsed as Record<string, unknown>
+  if ("success" in obj) {
+    if (obj.success !== true) {
+      throw new DecisionModelFailed({
+        provider: CLOUDFLARE_DECISION_PROVIDER,
+        stage: "provider_error",
+        status: 502,
+        detail: "Invalid model payload or provider error (Cloudflare Workers AI returned success=false).",
+        retryable: false,
+      })
+    }
+    if ("result" in obj && typeof obj.result === "object" && obj.result !== null) {
+      return obj.result
+    }
+  }
+  return parsed
+}
+
+export function createCloudflareClefAdapter(options: CloudflareClefAdapterOptions): DecisionModel {
+  const accountId = options.accountId.trim()
+  const redactedToken = typeof options.apiToken === "string" ? Redacted.make(options.apiToken.trim()) : options.apiToken
+  const rawBaseUrl = options.baseUrl ?? DEFAULT_CLOUDFLARE_AI_BASE_URL
+  const rawDefaultModel = options.model ?? DEFAULT_CLOUDFLARE_CLEF_MODEL
+  const defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_DECISION_TIMEOUT_MS
+  const cleanedLabel = rawDefaultModel.trim().startsWith("@cf/cloudflare/")
+    ? rawDefaultModel.trim()
+    : `@cf/cloudflare/${rawDefaultModel.trim() || DEFAULT_CLOUDFLARE_CLEF_MODEL}`
+
+  const decideEffect = effect (params: DecisionParams): DecisionResult!DecisionModelFailed => {
+    if (accountId === "") {
+      throw new DecisionModelFailed({
+        provider: CLOUDFLARE_DECISION_PROVIDER,
+        stage: "config",
+        status: 400,
+        detail: "CLOUDFLARE_ACCOUNT_ID is required for Cloudflare Clef decision models.",
+        retryable: false,
+      })
+    }
+    if (typeof options.apiToken === "string" && options.apiToken.trim() === "") {
+      throw new DecisionModelFailed({
+        provider: CLOUDFLARE_DECISION_PROVIDER,
+        stage: "config",
+        status: 401,
+        detail: "CLOUDFLARE_API_TOKEN is required for Cloudflare Clef decision models.",
+        retryable: false,
+      })
+    }
+    const baseUrl = try validateOriginUrl(rawBaseUrl, CLOUDFLARE_DECISION_PROVIDER)
+    const defaultModel = try normalizeClefModelSelector(rawDefaultModel)
+    try validateDecisionParams(params, CLOUDFLARE_DECISION_PROVIDER)
+    const selector = try normalizeClefModelSelector(params.model ?? defaultModel)
+    const maxImages = selector === "clef-2" ? MAX_CLEF2_IMAGES : MAX_CLEF_SMALL_IMAGES
+    const maxBytes = selector === "clef-2" ? MAX_CLEF2_IMAGE_BYTES : MAX_CLEF_SMALL_IMAGE_BYTES
+    const encodedImages = try encodeDecisionImages(params.images, CLOUDFLARE_DECISION_PROVIDER, maxImages, maxBytes)
+
+    const payload: Record<string, unknown> = {
+      model: selector,
+      state: params.state,
+      questions: params.questions,
+    }
+    if (encodedImages.length > 0) {
+      payload.images = encodedImages.map((img) => ({
+        content_type: img.mediaType,
+        base64: img.base64,
+      }))
+    }
+
+    const endpoint = `${baseUrl}/accounts/${encodeURIComponent(accountId)}/ai/run/@cf/cloudflare/${selector}`
+    const { parsed, latencyMs } = try requestDecision({
+      provider: CLOUDFLARE_DECISION_PROVIDER,
+      endpoint, token: redactedToken, payload,
+      timeoutMs: params.timeoutMs ?? defaultTimeoutMs, signal: params.signal, fetchFn: options.fetchFn,
+    })
+    const unwrapped = try unwrapCloudflareEnvelope(parsed)
+    return try parseSystemOneResult(
+      unwrapped,
+      params.questions,
+      CLOUDFLARE_DECISION_PROVIDER,
+      `@cf/cloudflare/${selector}`,
+      latencyMs,
+    )
+  }
+
+  return {
+    provider: CLOUDFLARE_DECISION_PROVIDER,
+    model: cleanedLabel,
+    decide: (params) => runPromise(decideEffect(params)),
+  }
+}

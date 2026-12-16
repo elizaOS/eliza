@@ -1,0 +1,212 @@
+// spec/agent/conversation/replyStream.md, "A frame marks its text provisional while any of it may be taken back, and only a whole text clears the mark"; spec/agent/conversation/planning.md, "The first admitted tool calls can acknowledge a turn that has not already sent a receipt"; spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"
+import { assert, describe, it } from "@effect/vitest"
+import { text, toolCalls } from "./support/cloud-fake.ts"
+import { host, startCloudOwner, stream } from "./support/kernel.vibe"
+import { conversation } from "./support/streaming.vibe"
+import { basicActionsModuleName } from "../src/plugins/basic-actions.vibe"
+import { builtinModuleFactories } from "../src/plugins/profile.vibe"
+import { configurePlannerProfile, executeToolSearch, offeredDeviceOpTypes, registerAppGuideSections, registeredDeviceOpSchemas, runActionTool } from "../src/conversation/planner-profile.vibe"
+import { cueRule, hostCueRule } from "../src/conversation/reply-text.vibe"
+import { sanitizeHistoricalWireText } from "../src/conversation/message-service.vibe"
+import { adapterRoomHistoryCache } from "../src/conversation/room-history-cache.vibe"
+import { registerDeviceProposalFamily } from "../src/device-actions/proposal/registry.vibe"
+import { negotiatedOwnerTurn } from "../src/device-actions/test-turn.vibe"
+
+type Frame = {
+  readonly type: string
+  readonly text?: string
+  readonly fullText?: string
+  readonly provisional?: boolean
+}
+
+function framesOf(raw: string): Frame[] {
+  return raw.split("\n\n").flatMap((chunk) => {
+    const line = chunk.split("\n").find((entry) => entry.startsWith("data: "))
+    if (line === undefined) return []
+    try { return [JSON.parse(line.slice(6)) as Frame] } catch { return [] }
+  })
+}
+
+describe("Fast chat hot-path optimizations", () => {
+  it.live("streamCleanRepliesImmediately streams clean direct and post-tool answers non-provisionally while keeping guarded turns provisional (spec/agent/conversation/replyStream.md, \"A frame marks its text provisional while any of it may be taken back, and only a whole text clears the mark\")", effect () => {
+    const { cloud, agent } = try startCloudOwner(
+      { load: [basicActionsModuleName], allowed: ["REPLY", "IGNORE", "NONE", "CALCULATE"] },
+      { modules: builtinModuleFactories },
+    )
+    configurePlannerProfile(agent.agent.runtime, { streamCleanRepliesImmediately: true })
+    const { id } = try conversation(agent)
+
+    const sendStream = effect (words: string) => {
+      const answer = try stream(agent, { method: "POST", path: `/api/conversations/${id}/messages/stream`, body: { text: words } })
+      return framesOf(answer.text)
+    }
+
+    try Effect.sync(() => cloud.script(text("[answer] Hello ", "world.")))
+    const directFrames = try sendStream("Say hello.")
+    const directTokens = directFrames.filter(({ type }) => type === "token")
+
+    try Effect.sync(() => cloud.script(
+      toolCalls("", { name: "CALCULATE", arguments: { expression: "6 * 7" } }),
+      text("[answer] That is ", "42."),
+    ))
+    const toolFrames = try sendStream("What is 6 times 7?")
+    const toolTokens = toolFrames.filter(({ type }) => type === "token")
+
+    try Effect.sync(() => cloud.script(
+      toolCalls("", { name: "CALCULATE", arguments: { expression: "two plus two" } }),
+      text("[answer] Done!"),
+      text(`[answer] I couldn't compute that.\n[reported 1: "I couldn't compute that."]`),
+    ))
+    const failedFrames = try sendStream("Add two plus two.")
+    const failedTokens = failedFrames.filter(({ type }) => type === "token")
+
+    try Effect.sync(() => cloud.script(text("[answer] It's noon.")))
+    const timeFrames = try sendStream("What time is it?")
+    const timeTokens = timeFrames.filter(({ type }) => type === "token")
+
+    try Effect.try(() => assert.deepStrictEqual({
+      directHasNonProvisionalFirst: directTokens.length > 0 && directTokens[0]?.provisional !== true,
+      directDone: directFrames.at(-1)?.fullText,
+      toolHasNonProvisionalFirst: toolTokens.length > 0 && toolTokens[0]?.provisional !== true,
+      toolDone: toolFrames.at(-1)?.fullText,
+      failedFirstStillProvisional: failedTokens.length > 1 && failedTokens[0]?.provisional === true,
+      timeFirstStillProvisional: timeTokens.length > 1 && timeTokens[0]?.provisional === true,
+    }, {
+      directHasNonProvisionalFirst: true,
+      directDone: "Hello world.",
+      toolHasNonProvisionalFirst: true,
+      toolDone: "That is 42.",
+      failedFirstStillProvisional: true,
+      timeFirstStillProvisional: true,
+    }))
+  }, 120_000)
+
+  it.live("Compact cueRule and opt-in useHostCues omit cue parameters while still emitting host intent acknowledgments (spec/agent/conversation/planning.md, \"The first admitted tool calls can acknowledge a turn that has not already sent a receipt\")", effect () => {
+    const { cloud, agent } = try startCloudOwner(
+      { load: [basicActionsModuleName], allowed: ["REPLY", "IGNORE", "NONE", "CALCULATE"] },
+      { modules: builtinModuleFactories },
+    )
+    configurePlannerProfile(agent.agent.runtime, { useHostCues: true })
+    const { id } = try conversation(agent)
+
+    try Effect.sync(() => cloud.script(
+      toolCalls("", { name: "CALCULATE", arguments: { expression: "2 + 2" } }),
+      text("[answer] 4."),
+    ))
+    const answer = try stream(agent, { method: "POST", path: `/api/conversations/${id}/messages/stream`, body: { text: "What is 2 plus 2?" } })
+    const frames = framesOf(answer.text)
+    const firstRequest = cloud.calls.find(({ path }) => path.endsWith("/chat/completions"))?.body as {
+      readonly messages?: readonly { readonly role: string; readonly content?: string }[]
+      readonly tools?: readonly { readonly function?: { readonly name: string; readonly parameters?: { readonly properties?: Record<string, unknown> } } }[]
+    } | undefined
+    const systemText = firstRequest?.messages?.find(({ role }) => role === "system")?.content ?? ""
+    const calcTool = firstRequest?.tools?.find(({ function: fn }) => fn?.name === "CALCULATE")
+    const ackFrame = frames.find(({ type }) => type === "acknowledgment")
+
+    try Effect.try(() => assert.deepStrictEqual({
+      compactCueRule: cueRule.length < 700,
+      usesHostCueRule: systemText.includes(hostCueRule) && !systemText.includes(cueRule),
+      omitsCueField: calcTool !== undefined && !Object.hasOwn(calcTool.function?.parameters?.properties ?? {}, "cue"),
+      emittedHostAck: typeof ackFrame?.text === "string" && ackFrame.text.startsWith("I'll "),
+      done: frames.at(-1)?.fullText,
+    }, {
+      compactCueRule: true,
+      usesHostCueRule: true,
+      omitsCueField: true,
+      emittedHostAck: true,
+      done: "4.",
+    }))
+  }, 120_000)
+
+  it.live("Persisted wireText keeps compact clock lines, RoomHistoryCache stays warm across turns and invalidates on delete, and cached tool_search & device-op exports work (spec/agent/conversation/planning.md, \"Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history\")", effect () => {
+    const { cloud, agent } = try startCloudOwner(
+      { load: [basicActionsModuleName], allowed: ["REPLY", "IGNORE", "NONE", "CALCULATE"] },
+      { modules: builtinModuleFactories },
+    )
+    const runtime = agent.agent.runtime
+    configurePlannerProfile(runtime, {
+      coreTools: ["REPLY"],
+      appGuideSections: [{ id: "alarm-guide", title: "Alarms", content: "Manage alarms in the Clock app.", keywords: ["alarm", "wake"] }],
+    })
+    const { id, roomId } = try conversation(agent)
+
+    try Effect.sync(() => cloud.script(text("[answer] First."), text("[answer] Second.")))
+    try stream(agent, { method: "POST", path: `/api/conversations/${id}/messages/stream`, body: { text: "Turn one." } })
+    const cache = adapterRoomHistoryCache(runtime.adapter)
+    const cachedAfterTurn1 = cache?.get(roomId, 200)
+    try stream(agent, { method: "POST", path: `/api/conversations/${id}/messages/stream`, body: { text: "Turn two." } })
+    const cachedAfterTurn2 = cache?.get(roomId, 200)
+    const persistedUser = cachedAfterTurn2?.recent.find((entry) => entry.entityId !== runtime.agentId && typeof entry.content.wireText === "string")
+    const wireText = String(persistedUser?.content.wireText ?? "")
+
+    const sanitizedLegacy = sanitizeHistoricalWireText(
+      "Hi\n\nNote from the agent host, not the person:\nLocal date: 2026-12-16 (America/New_York). Wednesday, December 16, 2026 at 8:00 AM EST. Resolve today/tomorrow from this local date, not the UTC date. UTC instant: 2026-12-16T13:00Z. Today in America/New_York is Wednesday 2026-12-16. Next 7 days: Thursday 2026-12-17, Friday 2026-12-18.",
+      "Hi",
+    )
+
+    const targetId = cachedAfterTurn2?.recent[0]?.id
+    if (targetId !== undefined) try host("delete cached message", () => runtime.deleteMemory(targetId))
+    const cachedAfterDelete = cache?.get(roomId, 200)
+
+    const sampleMessage = cachedAfterTurn2?.recent[0]
+    const search1 = sampleMessage === undefined ? undefined : executeToolSearch(runtime, sampleMessage, runtime.actions, { query: "alarm wake", kind: "app_guide" }, ["OWNER"], false)
+    const search2 = sampleMessage === undefined ? undefined : executeToolSearch(runtime, sampleMessage, runtime.actions, { query: "alarm wake", kind: "app_guide" }, ["OWNER"], false)
+    registerAppGuideSections(runtime, [{ id: "timer-guide", title: "Timers", content: "Start countdown timers.", keywords: ["countdown", "timer"] }])
+    const search3 = sampleMessage === undefined ? undefined : executeToolSearch(runtime, sampleMessage, runtime.actions, { query: "countdown timer", kind: "app_guide" }, ["OWNER"], false)
+
+    try registerDeviceProposalFamily(runtime, {
+      name: "system",
+      types: ["system_volume"],
+      guidance: () => ["Adjust volume."],
+      forms: [{
+        types: ["system_volume"],
+        offered: () => true,
+        guidance: ["Adjust device volume."],
+        schema: { type: "object", properties: { type: { type: "string", enum: ["system_volume"] }, level: { type: "number" } }, required: ["type"] },
+      }],
+      ground: () => ({ tag: "Refused", reason: "fixture" } as never),
+      proposedText: () => undefined,
+      settledText: () => undefined,
+    })
+    const deviceTurn = negotiatedOwnerTurn([], {
+      runtime,
+      by: { kind: "owner" } as never,
+      message: (sampleMessage ?? { id: roomId, roomId, entityId: runtime.agentId, content: { text: "Turn volume down" } }) as never,
+      ownerText: "Turn volume down",
+      observation: undefined,
+      completedActionNavigation: false,
+      completesReads: false,
+      conversationId: id,
+      requestId: "req-1",
+      startedAt: Date.now(),
+      timeZone: undefined,
+    } as never)
+    const offeredOps = offeredDeviceOpTypes(runtime, deviceTurn)
+    const registeredSchemas = registeredDeviceOpSchemas(runtime)
+
+    try Effect.try(() => assert.deepStrictEqual({
+      cacheWarmAfterTurn1: cachedAfterTurn1 !== undefined && cachedAfterTurn1.recent.length >= 2,
+      cacheWarmAfterTurn2: cachedAfterTurn2 !== undefined && cachedAfterTurn2.recent.length >= 4,
+      cacheInvalidatedOnDelete: cachedAfterDelete === undefined,
+      wireTextHasCompactDate: (wireText.includes("Local date: ") || wireText.includes("Agent time: ") || wireText.includes("Server time: "))
+        && !wireText.includes("Next 7 days:") && !wireText.includes("Resolve today/tomorrow") && !wireText.includes("ISO (UTC):"),
+      sanitizedStripsNext7Days: sanitizedLegacy.includes("Local date: 2026-12-16 (America/New_York).") && !sanitizedLegacy.includes("Next 7 days:") && !sanitizedLegacy.includes("Resolve today/tomorrow"),
+      runActionMentionsRetrievedAndArgs: (runActionTool.description ?? "").includes("[retrieved_tools]") && String((runActionTool.parameters?.properties as Record<string, { description?: string }> | undefined)?.args?.description ?? "").includes("nested action or op"),
+      cachedSearchDeterministic: search1?.text === search2?.text && (search1?.text ?? "").includes("alarm-guide"),
+      updatedGuideInvalidatesSearch: (search3?.text ?? "").includes("timer-guide"),
+      offeredIncludesFixture: offeredOps.includes("system_volume"),
+      registeredIncludesFixture: registeredSchemas.some((entry) => entry.type === "system_volume" && entry.family === "system"),
+    }, {
+      cacheWarmAfterTurn1: true,
+      cacheWarmAfterTurn2: true,
+      cacheInvalidatedOnDelete: true,
+      wireTextHasCompactDate: true,
+      sanitizedStripsNext7Days: true,
+      runActionMentionsRetrievedAndArgs: true,
+      cachedSearchDeterministic: true,
+      updatedGuideInvalidatesSearch: true,
+      offeredIncludesFixture: true,
+      registeredIncludesFixture: true,
+    }))
+  }, 120_000)
+})

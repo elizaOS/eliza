@@ -11,12 +11,17 @@ export { type ActionResultFrame, type ReplyFrame } from "./conversation/stream.v
 export { publishEventServiceType, type PublishEventService } from "./conversation/events.vibe"
 export { recordOf as deviceConversation } from "./conversation/conversations.vibe"
 export { type TurnReply } from "./conversation/turns.vibe"
-export { activityLabel, agentCache, offeredActions, offeredOnlyWhere, showsApp, turnNotes, turnReadsFirst } from "./conversation/planning.vibe"
-export { ownerMessageService } from "./conversation/message-service.vibe"
+export { activityLabel, agentCache, isSafeParallelReadCall, offeredActions, offeredOnlyWhere, showsApp, turnNotes, turnReadsFirst, type PlanTelemetry } from "./conversation/planning.vibe"
+export { ownerMessageService, type AgentTurnProcessingOptions, type TurnTelemetry } from "./conversation/message-service.vibe"
 export {
-  configurePlannerProfile, GET_LIVE_CONTEXT_NAME, plannerProfileOf, registerAppGuideSections, registerLiveContextScope, RUN_ACTION_NAME, TOOL_SEARCH_NAME,
-  type AppGuideSection, type LiveContextScope, type PlannerProfile,
+  configurePlannerProfile, executeToolSearch, GET_LIVE_CONTEXT_NAME, offeredDeviceOpTypes, plannerProfileOf, registerAppGuideSections, registeredDeviceOpSchemas, registerLiveContextScope, RUN_ACTION_NAME, TOOL_SEARCH_NAME,
+  type AppGuideSection, type DecisionRoutingConfig, type LiveContextScope, type PlannerProfile, type RegisteredDeviceOpSchema, type ToolSearchCandidate,
 } from "./conversation/planner-profile.vibe"
+export {
+  classifyPreTurn, domainForActionName, evaluateScoreAnswer, executeToolSearchWithDecision, formatDecisionPreamble, isScoreRelevant, selectPlannerModel, shouldSuppressPhoneReadNudge,
+  type DecisionMessagingSource, type DecisionModelTier, type DecisionShortlistAction, type DecisionShortlistDeviceOp, type DecisionShortlistGuide,
+  type DecisionTurnRoute, type PreTurnDecisionResult, type ScoreEvaluation,
+} from "./conversation/decision-router.vibe"
 export { cloudLinkServiceKey, cloudServiceType, type CloudLinkReply, type CloudLinkRequest, type CloudLinkService, type GoogleAdmission, type GoogleChange } from "./models/cloud-link.vibe"
 export { ownerApprovals } from "./approvals/queue.vibe"
 export { scheduledTasksServiceKey, scheduledTasksServiceType, type FireResult, type ScheduledTasksApi, type VerbRequest, type VerbResult } from "./schedule/scheduled-task-routes.vibe"

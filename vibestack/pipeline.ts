@@ -164,7 +164,7 @@ function nextStepLabelsFor(root: string, config?: ResolvedVibestackConfig): { ch
   const vendored = fs.existsSync(path.join(root, "vibestack/spec.ts"));
   const command = (name: "check" | "accept" | "qa") => {
     const script = scripts[name]?.trim() ?? "";
-    const local = vendored && new RegExp(`^node (?:--import [^ ]+ )?vibestack/spec[.]ts ${name}$`).test(script);
+    const local = vendored && new RegExp(`^node (?:--max-old-space-size=[1-9][0-9]* )?(?:--import [^ ]+ )?vibestack/spec[.]ts ${name}$`).test(script);
     if (local || new RegExp(`^(?:pnpm (?:exec )?)?(?:spec|vibestack) ${name}$`).test(script)) return `pnpm ${name}`;
     if (vendored) return `node vibestack/spec.ts ${name}`;
     return hasPackage ? vibestackCommand(name) : `vibestack ${name}`;

@@ -2,7 +2,7 @@
   "schema": 1,
   "engine": {
     "repository": "https://github.com/elizaOS/llama.cpp.git",
-    "commit": "86cbaad8de32a685d90fb91565db88abd10350ee",
+    "commit": "8725b8503afd23f9afe5158c82f0e4694d888ec8",
     "ffiInclude": "tools/omnivoice/include",
     "library": "libelizainference.so"
   },

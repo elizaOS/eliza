@@ -7,26 +7,38 @@ package ai.eliza.plugins.location
 
 import android.Manifest
 import android.content.Context
+import android.content.ContextWrapper
 import android.location.Criteria
 import android.location.Location
 import android.location.LocationManager
 import android.os.Build
+import android.os.Bundle
+import android.os.Looper
 import android.os.SystemClock
 import androidx.test.core.app.ActivityScenario
 import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
+import com.getcapacitor.BridgeActivity
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+
+class LocationBridgeTestActivity : BridgeActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        registerPlugin(LocationPlugin::class.java)
+        super.onCreate(savedInstanceState)
+    }
+}
 
 @RunWith(AndroidJUnit4::class)
 class LocationFixReaderInstrumentedTest {
@@ -71,6 +83,7 @@ class LocationFixReaderInstrumentedTest {
 
     @Test
     fun currentFixAndCacheReadBackExactFrameworkCoordinates() {
+        val registered = CountDownLatch(1)
         val delivered = CountDownLatch(1)
         val result = AtomicReference<Location>()
         instrumentation.runOnMainSync {
@@ -78,8 +91,9 @@ class LocationFixReaderInstrumentedTest {
                 assertFalse(cached)
                 result.set(fix)
                 delivered.countDown()
-            }, { code, message -> fail("$code: $message") })
+            }, { code, message -> fail("$code: $message") }, registered::countDown)
         }
+        assertTrue(registered.await(2, TimeUnit.SECONDS))
         inject(37.4219999)
         assertTrue("Framework fix must be delivered", delivered.await(4, TimeUnit.SECONDS))
         assertEquals(37.4219999, result.get().latitude, 0.000001)
@@ -93,6 +107,50 @@ class LocationFixReaderInstrumentedTest {
             }, { code, message -> fail("$code: $message") })
         }
         assertTrue("Cached read must settle", cachedResult.await(1, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun navigationAndTimeoutContinueDuringProviderLookup() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val settled = CountDownLatch(1)
+        val outcome = AtomicReference<String>()
+        val lookupThread = AtomicReference<Thread>()
+        val delayed = object : ContextWrapper(context) {
+            override fun getSystemService(name: String): Any? {
+                if (name == Context.LOCATION_SERVICE) {
+                    lookupThread.set(Thread.currentThread())
+                    entered.countDown()
+                    if (Looper.myLooper() != Looper.getMainLooper()) {
+                        check(release.await(5, TimeUnit.SECONDS))
+                    }
+                }
+                return super.getSystemService(name)
+            }
+        }
+        try {
+            instrumentation.runOnMainSync {
+                handles += LocationFixReader(delayed).getCurrentPosition("high", 500, 0, { _, _ ->
+                    outcome.set("fix")
+                    settled.countDown()
+                }, { code, _ ->
+                    outcome.set(code)
+                    settled.countDown()
+                })
+            }
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            assertNotSame("Location lookup ran on the UI thread", Looper.getMainLooper().thread, lookupThread.get())
+            requireNotNull(scenario).moveToState(Lifecycle.State.STARTED)
+            assertEquals(Lifecycle.State.STARTED, scenario?.state)
+            assertTrue(settled.await(2, TimeUnit.SECONDS))
+            assertEquals("TIMEOUT", outcome.get())
+        } finally {
+            release.countDown()
+        }
+        requireNotNull(scenario).moveToState(Lifecycle.State.RESUMED)
+        inject(39.0)
+        instrumentation.waitForIdleSync()
+        assertEquals("TIMEOUT", outcome.get())
     }
 
     @Test
@@ -118,16 +176,19 @@ class LocationFixReaderInstrumentedTest {
 
     @Test
     fun watchDeliversUpdatesAndCancellationStopsDelivery() {
+        val registered = CountDownLatch(1)
         val delivered = CountDownLatch(1)
         val callbacks = AtomicInteger()
         lateinit var watch: LocationFixReader.RequestHandle
         instrumentation.runOnMainSync {
-            watch = reader.watchPosition("high", 0, 0f, {
+            watch = reader.watchPosition("high", 0, 0f, 0, registered::countDown, { _, cached ->
+                assertFalse(cached)
                 callbacks.incrementAndGet()
                 delivered.countDown()
-            }, { fail(it) })
+            }, { code, message -> fail("$code: $message") })
             handles += watch
         }
+        assertTrue(registered.await(2, TimeUnit.SECONDS))
         inject(36.0)
         assertTrue(delivered.await(3, TimeUnit.SECONDS))
         instrumentation.runOnMainSync { watch.cancel(); watch.cancel() }
@@ -136,6 +197,68 @@ class LocationFixReaderInstrumentedTest {
         SystemClock.sleep(200)
         instrumentation.waitForIdleSync()
         assertEquals(count, callbacks.get())
+    }
+
+    @Test
+    fun capacitorRegistersAWatchAndClearsItWhileAnotherFixIsPending() {
+        ActivityScenario.launch(LocationBridgeTestActivity::class.java).use { screen ->
+            fun evaluate(script: String): String {
+                val response = AtomicReference<String>()
+                val done = CountDownLatch(1)
+                screen.onActivity { activity ->
+                    activity.bridge.webView.evaluateJavascript(script) {
+                        response.set(it)
+                        done.countDown()
+                    }
+                }
+                assertTrue(done.await(5, TimeUnit.SECONDS))
+                return response.get()
+            }
+            fun awaitResult(expression: String): String {
+                val deadline = SystemClock.elapsedRealtime() + 15_000
+                while (SystemClock.elapsedRealtime() < deadline) {
+                    val result = evaluate(expression)
+                    if (result != "null") return result
+                }
+                throw AssertionError("The WebView did not answer: $expression")
+            }
+            assertEquals("true", awaitResult("window.Capacitor?.nativePromise ? true : null"))
+            evaluate("""
+                const bridge = window.Capacitor
+                const call = (method, data = {}) => bridge.nativePromise("ElizaLocation", method, data)
+                const fail = error => { window.problem = String(error) }
+                const fixes = []
+                const watch = bridge.addListener("ElizaLocation", "locationChange", value => fixes.push(value))
+                call("checkPermissions").then(async permission => {
+                    const first = await call("watchPosition", {accuracy: "high", maxAge: 0})
+                    window.watching = { ...permission, ...first }
+                }).catch(fail)
+            """.trimIndent())
+            val watch = JSONObject(awaitResult("window.problem || window.watching"))
+            assertEquals("granted", watch.getString("location"))
+            assertEquals("precise", watch.getString("accuracy"))
+            assertTrue(watch.getString("watchId").isNotBlank())
+            inject(36.25)
+            val live = JSONObject(awaitResult("window.problem || fixes[0]"))
+            assertFalse(live.getBoolean("cached"))
+            assertEquals(36.25, live.getJSONObject("coords").getDouble("latitude"), 0.000001)
+            evaluate("""
+                const pending = call("getCurrentPosition", {accuracy: "high", maxAge: 0, timeout: 1000})
+                    .then(() => "unexpected fix", error => error.code)
+                call("clearWatch", {watchId: window.watching.watchId}).then(async () => {
+                    const cached = await call("getCurrentPosition", {accuracy: "high", maxAge: 60000, timeout: 3000})
+                    window.result = { cached, outcome: await pending }
+                }).catch(fail)
+            """.trimIndent())
+            val result = JSONObject(awaitResult("window.problem || window.result"))
+            val cached = result.getJSONObject("cached")
+            assertTrue(cached.getBoolean("cached"))
+            assertEquals(36.25, cached.getJSONObject("coords").getDouble("latitude"), 0.000001)
+            assertEquals("TIMEOUT", result.getString("outcome"))
+            inject(37.0)
+            instrumentation.waitForIdleSync()
+            assertEquals("1", evaluate("fixes.length"))
+        }
     }
 
     @Test

@@ -68,6 +68,7 @@
     "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && vibelang -p tsconfig.build.json && node --input-type=module -e \"import { chmodSync, readFileSync, writeFileSync } from 'node:fs'; import { nativeControlProgram } from './android/browser-surface/native-control-channel.mjs'; const cli = 'dist/src/cli.js'; writeFileSync(cli, readFileSync(cli, 'utf8').replace(/^#!.*/, '#!/usr/bin/env node')); chmodSync(cli, 0o755); writeFileSync('android/browser-surface/resources/control-channel.js', nativeControlProgram());\"",
     "typecheck": "vibelang --noEmit -p .",
     "test": "vitest run",
+    "qa:twins": "node browser/website-twins.ts",
     "jvm:prepare": "node test/drivers/jvm-adapter.ts --compile",
     "driver:os__agentService__channel": "node test/drivers/os__agentService__channel.ts",
     "driver:os__agentService__lifecycle": "node test/drivers/os__agentService__lifecycle.ts",

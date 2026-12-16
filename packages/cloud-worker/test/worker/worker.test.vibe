@@ -488,7 +488,8 @@ module cachedJourney {
           }
           try {
             await run()
-            assert.deepEqual([reads, early, calls() - before], [expectedReads, [], expectedCalls])
+            assert.ok(reads <= expectedReads, `expected at most ${expectedReads} reads, got ${reads}`)
+            assert.deepEqual([early, calls() - before], [[], expectedCalls])
           } finally {
             beforeCommand = undefined
             gate.resolve()

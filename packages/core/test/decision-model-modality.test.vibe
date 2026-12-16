@@ -1,0 +1,125 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"; spec/core/secretSession.md, "A conversation with stable references gives a value the same reference in every turn, and restores only references its session wrote"; spec/core/pseudonymSession.md, "Replacement and restoration share the exact current mapping"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  ModelType,
+  TEXT_GENERATION_MODEL_TYPES,
+  type DecisionParams,
+} from "../src/types/model.vibe"
+import {
+  LLM_MODE_OVERRIDE_MODEL_TYPES,
+  PII_SWAP_SKIP_MODEL_TYPES,
+  SECRET_SWAP_SKIP_MODEL_TYPES,
+  modalityForModelType,
+} from "../src/runtime/model-modality.vibe"
+import { cloneModelRequestGraph } from "../src/runtime/model-dispatch.vibe"
+import {
+  PseudonymSession,
+  collectPiiPromptLeaves,
+  substitutePseudonymsInValue,
+} from "../src/security/pii-pseudonymizer.vibe"
+import {
+  SecretSwapSession,
+  substituteSecretsInValue,
+} from "../src/security/secret-swap.vibe"
+
+const ONE_PIXEL_PNG_BASE64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01])
+
+describe("ModelType.DECISION modality and security boundaries", () => {
+  it.live("maps ModelType.DECISION to decision modality outside text generation and skip sets", () => effect {
+    assert.strictEqual(ModelType.DECISION, "DECISION")
+    assert.strictEqual(modalityForModelType(ModelType.DECISION), "decision")
+    assert.isFalse((TEXT_GENERATION_MODEL_TYPES as readonly string[]).includes(ModelType.DECISION))
+    assert.isFalse(SECRET_SWAP_SKIP_MODEL_TYPES.has(ModelType.DECISION))
+    assert.isFalse(PII_SWAP_SKIP_MODEL_TYPES.has(ModelType.DECISION))
+    assert.isFalse(LLM_MODE_OVERRIDE_MODEL_TYPES.has(ModelType.DECISION))
+  })
+
+  it.live("cloneModelRequestGraph preserves Uint8Array image bytes without plain-object corruption", () => effect {
+    const params: DecisionParams = {
+      state: { user: "hello" },
+      questions: {
+        q1: { type: "noul", instructions: "Is this a greeting?" },
+      },
+      images: [
+        { mediaType: "image/png", data: PNG_BYTES, refId: "shot_1" },
+        { mediaType: "image/png", data: ONE_PIXEL_PNG_BASE64, refId: "shot_2" },
+      ],
+    }
+    const cloned = cloneModelRequestGraph(params)
+    assert.notStrictEqual(cloned, params)
+    assert.isTrue(cloned.images?.[0]?.data instanceof Uint8Array)
+    assert.deepStrictEqual(Array.from(cloned.images?.[0]?.data as Uint8Array), Array.from(PNG_BYTES))
+    assert.strictEqual(cloned.images?.[1]?.data, ONE_PIXEL_PNG_BASE64)
+  })
+
+  it.live("SecretSwap redacts secrets in DecisionParams.state while preserving binary and base64 images", () => effect {
+    const secretToken = "sk-live-clef2-test-secret-9876543210abcdef"
+    const secretDigits = "1234567890123456"
+    const session = new SecretSwapSession({
+      knownSecrets: { TEST_TOKEN: secretToken, KEY: secretDigits },
+    })
+    const params: DecisionParams = {
+      state: {
+        transcript: `Please route this request with key ${secretToken} immediately.`,
+      },
+      questions: {
+        has_secret: {
+          type: "noul",
+          instructions: "Does the message mention example@example.com or ask to route urgently?",
+        },
+      },
+      images: [
+        { mediaType: "image/png", data: PNG_BYTES, refId: "img_bin" },
+        { mediaType: "image/png", data: ONE_PIXEL_PNG_BASE64, refId: "img_b64" },
+        { mediaType: "image/png", data: secretDigits },
+      ],
+    }
+
+    const swapped = try substituteSecretsInValue(session, params, {
+      authoredFields: ["tools", "responseSchema", "questions"],
+      conversationFields: ["messages", "prompt", "system", "promptSegments", "state"],
+    })
+
+    const stateJson = JSON.stringify(swapped.state)
+    assert.isFalse(stateJson.includes(secretToken))
+    assert.isFalse(JSON.stringify(swapped.images).includes(secretDigits))
+    assert.isTrue(stateJson.includes("__ELIZA_SECRET_"))
+    assert.isTrue(swapped.images?.[0]?.data instanceof Uint8Array)
+    assert.deepStrictEqual(Array.from(swapped.images?.[0]?.data as Uint8Array), Array.from(PNG_BYTES))
+    assert.strictEqual(swapped.images?.[1]?.data, ONE_PIXEL_PNG_BASE64)
+    assert.strictEqual(swapped.images?.[0]?.mediaType, "image/png")
+    assert.strictEqual(swapped.images?.[1]?.mediaType, "image/png")
+  })
+
+  it.live("PiiPseudonymizer collects and substitutes state text while skipping opaque image payloads", () => effect {
+    const email = "alice.wonderland@acme-corp.example"
+    const session = new PseudonymSession({ salt: "decision-modality-test-salt" })
+    session.learnSpans(`Contact ${email} soon`, [
+      { kind: "email", value: email, start: 8, end: 8 + email.length },
+    ])
+
+    const params: DecisionParams = {
+      state: { note: `Contact ${email} soon` },
+      questions: {
+        reply: { type: "noul", instructions: "Should the agent reply?" },
+      },
+      images: [
+        { mediaType: "image/png", data: PNG_BYTES, refId: "img_bin" },
+        { mediaType: "image/png", data: ONE_PIXEL_PNG_BASE64, refId: "img_b64" },
+      ],
+    }
+
+    const leaves = try collectPiiPromptLeaves(params)
+    assert.isFalse(leaves.includes(ONE_PIXEL_PNG_BASE64))
+    assert.isTrue(leaves.some((leaf) => leaf.includes(email)))
+
+    const substituted = try substitutePseudonymsInValue(session, params)
+    const stateJson = JSON.stringify(substituted.state)
+    assert.isFalse(stateJson.includes(email))
+    assert.isTrue(substituted.images?.[0]?.data instanceof Uint8Array)
+    assert.deepStrictEqual(Array.from(substituted.images?.[0]?.data as Uint8Array), Array.from(PNG_BYTES))
+    assert.strictEqual(substituted.images?.[1]?.data, ONE_PIXEL_PNG_BASE64)
+  })
+})

@@ -10,6 +10,7 @@ module node {
     type UUID, type World,
   } from "@elizaos/core"
   import { seedable } from "../../gen/agent__storage__database.ts"
+  import { AdapterRoomHistoryCache, registerAdapterRoomHistoryCache } from "../conversation/room-history-cache.vibe"
   import { commitReadCompletion, readCompletionPublication } from "../device-actions/store.vibe"
   import { migrations as shipped, type DeviceStorageSnapshot, type Migration } from "./schema.vibe"
   import { claimDeviceState } from "./identity.vibe"
@@ -79,15 +80,21 @@ module node {
 
     private closing: Promise<void> | undefined
     private readonly running = new Set<Promise<unknown>>()
+    private readonly historyCache: AdapterRoomHistoryCache | undefined
 
     constructor(
       db: DB,
       private readonly agentId: UUID,
       private readonly dimensions: number,
       private readonly release?: () => Promise<void>,
+      private readonly onTxMemoryWrite?: () => void,
     ) {
       super()
       this.db = db
+      if (db instanceof PGlite) {
+        this.historyCache = new AdapterRoomHistoryCache()
+        registerAdapterRoomHistoryCache(this, this.historyCache, (id, fields) => this.patchMessageContentFields(id, fields))
+      }
     }
 
     private dispatch<A>(operation: () => Promise<A>): Promise<A> {
@@ -128,7 +135,12 @@ module node {
     transaction<A>(callback: (tx: IDatabaseAdapter<DB>) => Promise<A>): Promise<A> {
       const db = this.db
       if (!(db instanceof PGlite)) return Promise.reject(new UnsupportedStorageOperation("nested transactions"))
-      return this.dispatch(() => db.transaction((tx) => callback(new DeviceAdapter(tx, this.agentId, this.dimensions))))
+      let txTouchedMemories = false
+      return this.dispatch(() => db.transaction((tx) => callback(new DeviceAdapter(tx, this.agentId, this.dimensions, undefined, () => {
+        txTouchedMemories = true
+      })))).finally(() => {
+        if (txTouchedMemories) this.historyCache?.invalidateAll()
+      })
     }
 
     private async records<A>(collection: Collection, filters: { keys?: readonly string[]; rooms?: readonly UUID[]; worlds?: readonly UUID[]; tableName?: string } = {}): Promise<Array<{ key: string; data: A; table_name: string | null }>> {
@@ -231,7 +243,10 @@ module node {
     async createRooms(rooms: Room[]): Promise<UUID[]> { return await this.write("rooms", rooms.map((room) => this.room(room)), "create") }
     async upsertRooms(rooms: Room[]): Promise<void> { await this.write("rooms", rooms.map((room) => this.room(room)), "put") }
     async updateRooms(rooms: Room[]): Promise<void> { await this.write("rooms", rooms.map((room) => this.room(room)), "update") }
-    async deleteRooms(keys: UUID[]): Promise<void> { await this.remove("rooms", keys) }
+    async deleteRooms(keys: UUID[]): Promise<void> {
+      await this.remove("rooms", keys)
+      this.historyCache?.invalidateRooms(keys)
+    }
     async getRoomsByWorlds(worlds: UUID[], limit?: number, offset = 0): Promise<Room[]> {
       return (await this.values<Room>("rooms", { worlds })).slice(offset, limit === undefined ? undefined : offset + limit)
     }
@@ -297,15 +312,29 @@ module node {
     }
 
     async createMemories(inputs: Parameters<IDatabaseAdapter["createMemories"]>[0]): Promise<UUID[]> {
-      return await this.write("memories", inputs.map(({ memory, tableName, unique }) => this.memory(memory, tableName, unique)), "create")
+      this.onTxMemoryWrite?.()
+      const writes = inputs.map(({ memory, tableName, unique }) => this.memory(memory, tableName, unique))
+      const inserted = await this.write("memories", writes, "create")
+      if (this.historyCache !== undefined && inserted.length > 0) {
+        const insertedKeys = new Set(inserted)
+        const createdMessages = writes
+          .filter((entry) => entry.tableName === "messages" && insertedKeys.has(entry.key as UUID))
+          .map((entry) => entry.data as Memory)
+        if (createdMessages.length > 0) this.historyCache.appendInserted(createdMessages)
+      }
+      return inserted
     }
 
     async upsertMemories(inputs: Parameters<IDatabaseAdapter["upsertMemories"]>[0]): Promise<void> {
+      this.onTxMemoryWrite?.()
       await this.write("memories", inputs.map(({ memory, tableName }) => this.memory(memory, tableName)), "put")
+      if (this.historyCache !== undefined) {
+        const rooms = inputs.flatMap(({ memory, tableName }) => tableName === "messages" && memory.roomId !== undefined ? [memory.roomId] : [])
+        if (rooms.length > 0) this.historyCache.invalidateRooms(rooms)
+      }
     }
 
-    async updateMemories(updates: Parameters<IDatabaseAdapter["updateMemories"]>[0]): Promise<void> {
-      if (this.db instanceof PGlite) return this.transaction((tx) => tx.updateMemories(updates))
+    private async applyMemoryUpdates(updates: Parameters<IDatabaseAdapter["updateMemories"]>[0]): Promise<Memory[]> {
       const existing = await this.records<Memory>("memories", { keys: updates.map((value) => value.id) })
       const rows = new Map(existing.map((row) => [row.key, row]))
       const writes = updates.flatMap((update) => {
@@ -313,6 +342,33 @@ module node {
         return found?.table_name ? [this.memory({ ...found.data, ...update }, found.table_name)] : []
       })
       await this.write("memories", writes, "update")
+      return writes.filter((entry) => entry.tableName === "messages").map((entry) => entry.data as Memory)
+    }
+
+    async patchMessageContentFields(id: UUID, fields: Partial<Memory["content"]>): Promise<void> {
+      if (!(this.db instanceof PGlite)) return
+      const db = this.db
+      const patched = await this.dispatch(() => db.transaction(async (tx) => {
+        const txAdapter = new DeviceAdapter(tx, this.agentId, this.dimensions)
+        const existing = await txAdapter.records<Memory>("memories", { keys: [id] })
+        const found = existing[0]
+        if (found?.table_name !== "messages") return [] as Memory[]
+        const next = txAdapter.memory({ ...found.data, content: { ...found.data.content, ...fields } }, found.table_name)
+        await txAdapter.write("memories", [next], "update")
+        return [next.data as Memory]
+      }))
+      if (patched.length > 0) this.historyCache?.patchUpdated(patched)
+    }
+
+    async updateMemories(updates: Parameters<IDatabaseAdapter["updateMemories"]>[0]): Promise<void> {
+      if (this.db instanceof PGlite) {
+        const db = this.db
+        const patched = await this.dispatch(() => db.transaction((tx) => new DeviceAdapter(tx, this.agentId, this.dimensions).applyMemoryUpdates(updates)))
+        if (patched.length > 0) this.historyCache?.patchUpdated(patched)
+        return
+      }
+      this.onTxMemoryWrite?.()
+      await this.applyMemoryUpdates(updates)
     }
 
     async getMemoriesByIds(keys: UUID[], tableName?: string): Promise<Memory[]> {
@@ -405,13 +461,19 @@ module node {
           JSON.stringify(Reflect.get(memory.metadata ?? {}, key)) === JSON.stringify(value))).length
     }
 
-    async deleteMemories(keys: UUID[]): Promise<void> { await this.remove("memories", keys) }
+    async deleteMemories(keys: UUID[]): Promise<void> {
+      this.onTxMemoryWrite?.()
+      await this.remove("memories", keys)
+      this.historyCache?.invalidateAll()
+    }
 
     async deleteAllMemories(rooms: UUID[], tableName: string): Promise<void> {
+      this.onTxMemoryWrite?.()
       await this.dispatch(() => this.db.query(
         "DELETE FROM device_records WHERE collection = 'memories' AND room_id = ANY($1::text[]) AND table_name = $2",
         [rooms, tableName],
       ))
+      if (tableName === "messages") this.historyCache?.invalidateRooms(rooms)
     }
 
     async searchMemories(input: Parameters<IDatabaseAdapter["searchMemories"]>[0]): Promise<Memory[]> {
@@ -478,9 +540,16 @@ module node {
       }), "create")
     }
 
-    async getLogInventory(input: Parameters<IDatabaseAdapter["getLogInventory"]>[0]): ReturnType<IDatabaseAdapter["getLogInventory"]> {
-      return (await this.getLogs({})).filter((row) => !input.excludeTypes?.includes(row.type))
-        .map(({ id, roomId, createdAt }) => ({ id, roomId, createdAt }))
+    // spec/agent/storage/database.md, "A sweep deletes only log rows past the age bound or beyond the newest rows of their room"
+    async getLogInventory({ excludeTypes }: Parameters<IDatabaseAdapter["getLogInventory"]>[0]): ReturnType<IDatabaseAdapter["getLogInventory"]> {
+      const filter = excludeTypes?.length ? "AND (data->>'type' IS NULL OR data->>'type' <> ALL($1::text[]))" : ""
+      const { rows } = await this.dispatch(() => this.db.query<{ key: UUID; room_id: UUID | null; created_at: number | bigint }>(
+        `SELECT key, room_id, created_at FROM device_records
+          WHERE collection = 'logs' ${filter}
+          ORDER BY created_at DESC, key DESC`,
+        filter ? [excludeTypes] : [],
+      ))
+      return rows.map(({ key, room_id, created_at }) => ({ id: key, roomId: room_id ?? undefined, createdAt: new Date(Number(created_at)) }))
     }
 
     async deleteLogs(keys: UUID[]): Promise<void> { await this.remove("logs", keys) }
@@ -521,12 +590,16 @@ module node {
       const db = this.db
       if (db instanceof PGlite) {
         const completion = input.mode === "create" ? readCompletionPublication(this, input.parent.id) : undefined
-        return this.transaction(async (tx) => {
-          if (completion !== undefined && !await commitReadCompletion(tx, completion)) return { status: "conflict" }
-          const published = await tx.publishMessageContentSegments!(input)
-          if (completion !== undefined && published.status !== "created") throw new Error("The read completion message could not be published")
-          return published
-        })
+        const published = await this.dispatch(() => db.transaction(async (tx) => {
+          const txAdapter = new DeviceAdapter(tx, this.agentId, this.dimensions)
+          if (completion !== undefined && !await commitReadCompletion(txAdapter, completion)) return { status: "conflict" as const }
+          const result = await txAdapter.publishMessageContentSegments(input)
+          if (completion !== undefined && result.status !== "created") throw new Error("The read completion message could not be published")
+          return result
+        }))
+        if (published.status === "created") this.historyCache?.appendInserted([published.parent])
+        else if (published.status === "updated") this.historyCache?.patchUpdated([published.parent])
+        return published
       }
       const parentId = input.mode === "create" ? input.parent.id : input.messageId
       const agentId = input.mode === "create" ? input.parent.agentId : input.agentId

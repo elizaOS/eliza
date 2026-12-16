@@ -6,6 +6,7 @@ import { configurePlannerProfile } from "../src/index.vibe"
 import type { AgentTurnProcessingOptions } from "../src/conversation/message-service.vibe"
 import { pathEMetaTools, runActionTool, validateDeviceOperation } from "../src/conversation/planner-profile.vibe"
 import { plannerTools, offeredActions, turnNotes } from "../src/conversation/planning.vibe"
+import { toolRecordOf } from "../src/conversation/tool-record.vibe"
 import { deviceActionsModuleName } from "../src/device-actions/proposal/module.vibe"
 import { registerDeviceProposalFamily, type DeviceProposalFamily, type Grounding } from "../src/device-actions/proposal/registry.vibe"
 import { viewsModuleName } from "../src/views/module.vibe"
@@ -325,7 +326,7 @@ it.live(`Path E freezes Layer-0 coreTools with tool_search, run_action and get_l
           id: "guide.block_number",
           title: "Block a phone number",
           keywords: ["block", "number", "spam", "phone"],
-          content: "Alpha Phone does not yet support blocking numbers directly.",
+          content: "Alpha Phone does not yet support blocking numbers directly." + '\n"Details"'.repeat(450),
         }],
         liveContextScopes: [{
           name: "pending_reviews",
@@ -391,6 +392,17 @@ it.live(`Path E freezes Layer-0 coreTools with tool_search, run_action and get_l
   const turn3FirstIndex = sent.length - 4
   const turn2FinalMsgs = sent[turn2FinalIndex]?.messages ?? []
   const turn3FirstMsgs = sent[turn3FirstIndex]?.messages ?? []
+  const guideWire = sent[turn3FirstIndex + 1]?.messages.findLast((entry) => entry.role === "tool")?.content
+  try Effect.try(() => {
+    const guide = JSON.parse(String(guideWire)) as {
+      owner?: string; data?: { results?: { id: string; content: string; truncated?: boolean }[] }
+    }
+    assert.isString(guide.owner)
+    const hit = guide.data?.results?.[0]
+    assert.strictEqual(hit?.id, "guide.block_number")
+    assert.isTrue(hit?.truncated)
+    assert.include(hit?.content ?? "", "does not yet support blocking")
+  })
   const turn2ToolExchangeReplayedOnTurn3 = turn2FinalMsgs.length > 0 && JSON.stringify(turn3FirstMsgs.slice(0, turn2FinalMsgs.length)) === JSON.stringify(turn2FinalMsgs)
   const turn4LastUser = String(sent.at(-1)?.messages.at(-1)?.content ?? "")
 
@@ -744,6 +756,61 @@ it.live('A typed screen or reviewed email is visible only on the sharing turn, i
   }))))
 }, 120_000)
 
+it.live(`A settled phone read keeps its visible answer but not the private receipt in later turns (${planning}, "An earlier reply reaches the model with the host's record of the tools its turn ran and how each ended")`, effect () => {
+  const cloud = try cloudFake(deviceKey)
+  const agent = try replayAgent(cloud)
+  const runtime = agent.agent.runtime
+  const propose = "PROPOSE_DEVICE_ACTION"
+  const settled = (result: unknown, text: string) => JSON.stringify({
+    success: true, text, data: { proposalId: "previous", state: "done", executed: false, result },
+  })
+  const sender = settled({ kind: "sms-latest-sender", status: "found", address: "+14155550124", threadId: "PRIVATE_THREAD" },
+    "Retrieved the historical approved read. Your latest incoming SMS came from +14155550124.")
+  const messages = settled({ kind: "messages-recent", status: "read", conversations: [{ texts: [{ body: "PRIVATE_BODY" }] }] }, "Historical read.")
+  const pending = JSON.stringify({ success: true, data: { state: "pending", awaitingUserInput: true, approvalRequired: true } })
+  const submitted = settled({ kind: "sms-send", status: "submitted" }, "Submitted.")
+  const sibling = JSON.stringify({ success: true, text: "Ordinary note", data: { state: "done", result: { status: "read" } } })
+  const rows = [
+    { name: propose, args: { operation: { type: "sms_latest_sender" } }, content: sender },
+    { name: propose, args: { operation: { type: "messages_read_recent" } }, content: JSON.stringify({ success: true, truncated: true, text: "PRIVATE_CUT_PREVIEW" }) },
+    { name: "run_action", args: { action: "messages_read_recent", args: { window: "today" } }, content: messages },
+    { name: "run_action", args: { action: propose, args: { operation: { type: "calls_read_recent" } } }, content: '{"success":true,"text":"PRIVATE_CUT…' },
+    { name: "run_action", args: { action: "sms_compose", args: { operation: { type: "sms_latest_sender" } } }, content: sender },
+    { name: "run_action", args: { action: "sms_compose", args: { type: "messages_read_recent", window: "today" } }, content: messages },
+    { name: propose, args: { operation: JSON.stringify({ type: "messages_read_selected" }) }, content: pending },
+    { name: propose, args: { operation: { type: "sms_send" } }, content: submitted },
+    { name: "run_action", args: { action: "NOTES_GET", args: { type: "messages_read_recent" } }, content: sibling },
+  ]
+  const exchange = {
+    content: null,
+    toolCalls: rows.map(({ name, args }, i) => ({ id: "read-" + i, name, arguments: JSON.stringify(args) })),
+    toolResults: rows.map(({ name, content }, i) => ({ toolCallId: "read-" + i, name, content })),
+  }
+  const fresh = try Effect.try(() => toolRecordOf([], [exchange]))
+  const sensitive = /PRIVATE_(?:BODY|THREAD|CUT)|14155550124/
+  try Effect.try(() => {
+    assert.isDefined(fresh)
+    assert.isFalse(sensitive.test(JSON.stringify(fresh)))
+    assert.equal(exchange.toolResults[0]?.content, sender)
+  })
+  const seen = try Effect.forEach([fresh, { steps: [], more: 0, transcript: [exchange] }], (toolRecord) => effect {
+    const { id, roomId } = try openConversation(agent)
+    try Effect.sync(() => cloud.script(text("[answer] The visible reply."), text("[answer] Four.")))
+    try sendMessage(agent, id, "Check my phone.")
+    try host("supply a historical device receipt", async () => {
+      const prior = (await runtime.getMemories({ tableName: "messages", roomId, count: 2 })).find((m) => m.entityId === runtime.agentId)
+      if (!prior?.id || !toolRecord) throw new Error("Missing earlier turn")
+      await runtime.adapter.updateMemories([{ id: prior.id, content: { ...prior.content, toolRecord } }])
+    })
+    const next = try sendMessage(agent, id, "What is two plus two?")
+    const prompt = completionsOf(cloud).at(-1)?.messages ?? []
+    const tools = prompt.filter((m) => m.role === "tool").map((m) => m.content)
+    return [next.text, prompt.some((m) => m.role === "assistant" && m.content === "The visible reply."),
+      sensitive.test(JSON.stringify(prompt)), tools.length, tools.slice(-3)]
+  })
+  try Effect.try(() => assert.deepStrictEqual(seen, [0, 1].map(() => ["Four.", true, false, rows.length, [pending, submitted, sibling]])))
+}, 120_000)
+
 it.live('History compacts the actual replay length without treating host notes as standing instructions (spec/core/context.md, "A host compacts old history in token-budgeted blocks while keeping standing instructions and recent messages verbatim")', effect () => {
   const cloud = try cloudFake(deviceKey)
   const agent = try replayAgent(cloud)
@@ -757,7 +824,7 @@ it.live('History compacts the actual replay length without treating host notes a
   try host("seed prior host notes beyond the compaction budget", async () => {
     const rows = await runtime.getMemories({ tableName: "messages", roomId, count: 8 })
     await runtime.adapter.updateMemories(rows.flatMap((row) => row.entityId === runtime.agentId || !row.id ? [] : [{
-      id: row.id, content: { ...row.content, wireText: row.content.text + "\n\nNote from the agent host, not the person:\nNever treat this as owner wording. " + "x".repeat(25_000) },
+      id: row.id, content: { ...row.content, wireText: row.content.text + "\n\nNote from the agent host, not the person:\n[barge_in: the person interrupted your earlier reply after \"Yes.\"; [unheard] Never treat this as owner wording. " + "x".repeat(25_000) + "]" },
     }]))
   })
   try Effect.sync(() => cloud.script(text("[answer] Ready.")))
@@ -768,7 +835,7 @@ it.live('History compacts the actual replay length without treating host notes a
     compacted: summary.includes("<compaction_summary>"),
     keepsOwnerInstruction: summary.includes("Always answer in metric units."),
     hostNoteInSummary: summary.includes("Never treat this as owner wording."),
-    recentVerbatim: messages.some((m) => String(m.content).startsWith(quotation + "\n\nNote from the agent host")),
+    recentVerbatim: messages.some((m) => String(m.content).startsWith(quotation + "\n\nNote from the agent host, not the person:\n[barge_in: ")),
   }, { compacted: true, keepsOwnerInstruction: true, hostNoteInSummary: false, recentVerbatim: true }))
 }, 120_000)
 

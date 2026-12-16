@@ -7,6 +7,7 @@
 // spec/agent/conversation/planning.md, "Text that repeats the agent host's notes is never delivered or streamed, and is asked again once as a blank"
 // spec/agent/conversation/planning.md, "A response that is only a written call of an offered tool runs as that call, and one copying the host's own data is asked again once"
 // spec/agent/conversation/planning.md, "A batch of terminal actions settles the turn in one hop when every call succeeds with no open failure"
+// spec/agent/conversation/planning.md, "Story: Hear only what my phone read or did"
 import {
   type Action, type ActionParameterSchema, type ActionResult, type AgentRuntime, type EffectReceipt, type IAgentRuntime, type GenerateTextParams, type GenerateTextResult,
   type AgentContext, type HistorySource, type Memory, type Provider, type RoleGateRole, type State, type StreamChunkCallback, type JSONSchema, type ToolCall, type ToolDefinition,
@@ -20,10 +21,11 @@ import { originAfterResend } from "../../gen/agent__conversation__turns.ts"
 import { actionIntent, asksForQuietActions, readTurnContext, unauthoredTurnAllowsCall } from "@elizaos/agent"
 import { ModelRefusal } from "../models/chat.vibe"
 import { asksWhatIs, claimsWork } from "./claims.vibe"
-import type { Ungrounded } from "./clock.vibe"
-import { codingContextTool, executeGetLiveContext, executeToolSearch, findDeviceOpType, GET_LIVE_CONTEXT_NAME, hasDeferredToolProfile, pathEMetaTools, plannerProfileOf, RUN_ACTION_NAME, TOOL_SEARCH_NAME, validateActionArguments, validateDeviceOperation } from "./planner-profile.vibe"
+import { mayNeedEventOrPhoneCheck, type Ungrounded } from "./clock.vibe"
+import { codingContextTool, executeGetLiveContext, findDeviceOpType, GET_LIVE_CONTEXT_NAME, hasDeferredToolProfile, pathEMetaTools, plannerProfileOf, RUN_ACTION_NAME, TOOL_SEARCH_NAME, validateActionArguments, validateDeviceOperation } from "./planner-profile.vibe"
+import { executeToolSearchWithDecision, selectPlannerModel, type PreTurnDecisionResult } from "./decision-router.vibe"
 import { actionNameKey, asksSomething, composeReply, cueOf, declaredOf, draftOf, holdsHostText, hostObjects, shownUpTo, streamable, withCue, withoutOfferedCalls, withoutWrittenCalls, writtenCallFree, writtenCallOf } from "./reply-text.vibe"
-import type { RecordedExchange, RecordedToolResult } from "./tool-record.vibe"
+import { estimateChatMessagesTokens, type RecordedExchange, type RecordedToolResult, unshownResult } from "./tool-record.vibe"
 
 module node {
   import { randomUUID } from "node:crypto"
@@ -262,6 +264,23 @@ function echoesHostText(sentence: string, hostTexts: readonly string[], ownerSai
     runsOf(host).some((run) => said.has(run) && !ownerRuns.has(run)) || tokensOf(host).some((token) => tokens.has(token) && !ownerTokens.has(token)))
 }
 
+export interface PlanTelemetry {
+  readonly plannerDurationMs: number
+  readonly modelCalls: number
+  readonly reaskCalls: number
+  readonly toolCalls: number
+  readonly toolSearchCalls: number
+  readonly runActionCalls: number
+  readonly liveContextCalls: number
+  readonly estimatedSystemTokens: number
+  readonly estimatedToolsTokens: number
+  readonly estimatedInputTokensTotal: number
+  readonly reportedPromptTokens: number
+  readonly reportedCompletionTokens: number
+  readonly toolCount: number
+  readonly cutOff: boolean
+}
+
 export interface PlannedTurn {
   readonly reply: string
   readonly notices: readonly FailureNotice[]
@@ -273,6 +292,7 @@ export interface PlannedTurn {
   readonly firstEchoes: boolean
   readonly reask: (points: readonly Point[], notes: readonly string[]) => Promise<Reasked>
   readonly compose: (prose: string | undefined) => string
+  readonly currentTelemetry: () => PlanTelemetry
 }
 
 export interface Reasked {
@@ -295,8 +315,11 @@ export interface PlanInput {
   readonly cacheRoomId?: string
   readonly codeProviders?: ReadonlyMap<string, Provider>
   readonly group?: boolean
+  readonly decision?: PreTurnDecisionResult
+  readonly canStreamUnheld?: boolean
   readonly signal: AbortSignal
   readonly onStreamChunk?: StreamChunkCallback
+  readonly onReplyChunk?: (chunk: string, provisional: boolean, messageId?: string, accumulated?: string) => void | Promise<void>
   readonly onReplyRestart?: (fullText: string) => void
   readonly onPlanningAcknowledgment?: (text: string) => boolean | void | Promise<boolean | void>
   readonly onActivityStatus?: (activity: { actionName: string; label: string }) => void | Promise<void>
@@ -332,10 +355,15 @@ export const turnNotes = new WeakMap<Action, (runtime: IAgentRuntime, message: M
 
 export interface ReadFirst {
   readonly requiresSuccess?: true
+  readonly singleProposal?: true
+  readonly insteadOfView?: string
   readonly note: string
   readonly notRead: string
+  readonly unverifiedClaim?: (answer: string) => boolean
   readonly reads: (params: Record<string, unknown>) => boolean
 }
+
+type OwedRead = ReadFirst & { readonly action: string }
 
 export const turnReadsFirst = new WeakMap<Action, (runtime: IAgentRuntime, message: Memory) => readonly ReadFirst[]>()
 
@@ -494,8 +522,6 @@ function errorText(error: ActionResult["error"]): string | undefined {
   return typeof error === "string" ? error : error.message
 }
 
-const unshownResult = "The owner sees none of this tool text. Your reply is the only thing you tell them, so say in it what this did or found."
-
 const lookElsewhere = "This place could not be looked in. Stay within the sources the person asked for. Before you say nothing was found, use the other tools of this turn that can read those sources. Do not substitute phone texts for another app. Tell the person what you found and which source could not be read."
 
 const reportsAs = (step: number) => `This step did not happen as asked. If your reply tells the person so, end your reply with a line of its own, [reported ${step}: "…"], holding the one sentence of your reply that tells it, copied exactly.`
@@ -553,8 +579,8 @@ export function agentCache(runtime: IAgentRuntime, stage: "planner" | "evaluator
   return { cerebras: { promptCacheKey: `eliza-workflow-v1:${sha256Hex(`${JSON.stringify(scope)}:${stage}`)}` } }
 }
 
-export async function sentAtMostTwice<T>(send: (bind: (params: GenerateTextParams) => GenerateTextParams) => Promise<T>, signal: AbortSignal): Promise<T> {
-  const attempts = modelAttemptCapture()
+export async function sentAtMostTwice<T>(send: (bind: (params: GenerateTextParams) => GenerateTextParams) => Promise<T>, signal: AbortSignal, onProviderStart?: () => void): Promise<T> {
+  const attempts = modelAttemptCapture(onProviderStart)
   try {
     return await send(attempts.bind)
   } catch (error: unknown) {
@@ -563,7 +589,7 @@ export async function sentAtMostTwice<T>(send: (bind: (params: GenerateTextParam
     await sleepWithAbort(wait, signal)
     signal.throwIfAborted()
     try {
-      return await send((params) => params)
+      return await send(attempts.bind)
     } catch (resent: unknown) {
       throw withOriginMet(error, resent)
     }
@@ -613,11 +639,14 @@ function textsOf(content: ChatMessage["content"]): string[] {
   return Array.isArray(content) ? content.flatMap((part: unknown) => typeof part === "object" && part !== null && "text" in part && typeof part.text === "string" ? [part.text] : []) : []
 }
 
-function answerOf(value: unknown): { text: string; toolCalls: ToolCall[] } {
-  if (typeof value === "string") return { text: value, toolCalls: [] }
-  if (typeof value !== "object" || value === null) return { text: "", toolCalls: [] }
+function answerOf(value: unknown): { text: string; toolCalls: ToolCall[]; promptTokens: number; completionTokens: number } {
+  if (typeof value === "string") return { text: value, toolCalls: [], promptTokens: 0, completionTokens: 0 }
+  if (typeof value !== "object" || value === null) return { text: "", toolCalls: [], promptTokens: 0, completionTokens: 0 }
   const answer = value as Partial<GenerateTextResult>
-  return { text: typeof answer.text === "string" ? answer.text : "", toolCalls: Array.isArray(answer.toolCalls) ? answer.toolCalls : [] }
+  const usage = answer.usage
+  const promptTokens = typeof usage?.promptTokens === "number" && Number.isFinite(usage.promptTokens) && usage.promptTokens > 0 ? usage.promptTokens : 0
+  const completionTokens = typeof usage?.completionTokens === "number" && Number.isFinite(usage.completionTokens) && usage.completionTokens > 0 ? usage.completionTokens : 0
+  return { text: typeof answer.text === "string" ? answer.text : "", toolCalls: Array.isArray(answer.toolCalls) ? answer.toolCalls : [], promptTokens, completionTokens }
 }
 
 function replyText(call: ToolCall): string | undefined {
@@ -712,12 +741,13 @@ function settleReply(steps: readonly PlannedStep[]): SettledReply {
 
 export function plannerTools(runtime: AgentRuntime, message: Memory, actions: readonly Action[], codeProviders?: ReadonlyMap<string, Provider>): ToolDefinition[] {
   const profile = plannerProfileOf(runtime)
+  const useHostCues = profile.useHostCues === true
   const coreSet = profile.coreTools !== undefined && profile.coreTools.length > 0 ? new Set(profile.coreTools) : undefined
   const directActions = coreSet === undefined ? actions : actions.filter((action) => coreSet.has(action.name))
   const domainTools: ToolDefinition[] = directActions.length === 0 ? [] : buildPlannerToolsFromActions(directActions.toSorted(byName).map((action) => forTurn(runtime, message, action)))
-    .map((tool) => messageServiceActions.has(tool.name) ? tool : withCue(tool))
+    .map((tool) => useHostCues || messageServiceActions.has(tool.name) ? tool : withCue(tool))
   const metaTools: ToolDefinition[] = hasDeferredToolProfile(runtime)
-    ? pathEMetaTools(codeProviders).map((tool) => tool.name === RUN_ACTION_NAME ? withCue(tool) : tool)
+    ? pathEMetaTools(codeProviders).map((tool) => !useHostCues && tool.name === RUN_ACTION_NAME ? withCue(tool) : tool)
     : codeProviders?.size ? [codingContextTool(codeProviders)] : []
   const tools: ToolDefinition[] = [...domainTools, ...metaTools].toSorted(byName)
   if (offersContextRestore(tools.length)) {
@@ -741,30 +771,46 @@ const readOnlyOpsByAction: Readonly<Record<string, { readonly field: string; rea
   CALENDAR: { field: "action", values: new Set(["list", "get", "free_time", "list_calendars"]) },
   OWNER_REMINDERS: { field: "action", values: new Set(["list"]) },
   OWNER_GOALS: { field: "action", values: new Set(["list"]) },
-  TODO: { field: "action", values: new Set(["list"]) },
+  OWNER_TODOS: { field: "action", values: new Set(["list"]) },
   OWNER_ROUTINES: { field: "action", values: new Set(["list"]) },
 }
 
-function unwrapCallTarget(
-  call: ToolCall,
-  params: Record<string, unknown>,
-  named: ReadonlyMap<string, Action>,
-): { readonly action: Action | undefined; readonly params: Record<string, unknown>; readonly callName: string } {
-  if (call.name !== RUN_ACTION_NAME) {
+interface ActionCatalog {
+  readonly named: ReadonlyMap<string, Action>
+  readonly runtime: IAgentRuntime
+}
+
+interface CallTarget {
+  readonly action: Action | undefined
+  readonly params: Record<string, unknown> | undefined
+  readonly callName: string
+}
+
+function unwrapCallTarget(call: ToolCall, params: Record<string, unknown>, { named, runtime }: ActionCatalog): CallTarget {
+  if (call.name !== RUN_ACTION_NAME || !hasDeferredToolProfile(runtime)) {
     return { action: named.get(call.name), params, callName: call.name }
   }
   const requested = typeof params.action === "string" ? params.action.trim() : ""
-  const targetArgs = typeof params.args === "object" && params.args !== null && !Array.isArray(params.args)
+  const args = typeof params.args === "object" && params.args !== null && !Array.isArray(params.args)
     ? params.args as Record<string, unknown>
-    : {}
+    : undefined
   const target = requested === "" ? undefined : findNamedAction(named, requested)
-  return { action: target, params: targetArgs, callName: target?.name ?? call.name }
+  if (target === undefined && requested !== "") {
+    const deviceOp = findDeviceOpType(runtime, requested)
+    const propose = named.get("PROPOSE_DEVICE_ACTION")
+    if (deviceOp !== undefined && propose !== undefined) {
+      const normalized = args === undefined || (typeof args.operation === "object" && args.operation !== null)
+        ? args : { operation: { type: deviceOp, ...args } }
+      return { action: propose, params: normalized, callName: propose.name }
+    }
+  }
+  return { action: target, params: args, callName: target?.name ?? call.name }
 }
 
-function isSafeParallelReadCall(action: Action | undefined, params: Record<string, unknown>, callName?: string): boolean {
+export function isSafeParallelReadCall(action: Action | undefined, params: Record<string, unknown>, callName?: string): boolean {
   if (callName === TOOL_SEARCH_NAME || callName === GET_LIVE_CONTEXT_NAME) return true
   if (action === undefined || tagsMayProduceEffects(action.tags)) return false
-  const spec = readOnlyOpsByAction[action.name]
+  const spec = Object.hasOwn(readOnlyOpsByAction, action.name) ? readOnlyOpsByAction[action.name] : undefined
   if (spec !== undefined) {
     const value = params[spec.field]
     return value === undefined ? spec.values.has(undefined) : typeof value === "string" && spec.values.has(value.trim().toLowerCase())
@@ -772,22 +818,21 @@ function isSafeParallelReadCall(action: Action | undefined, params: Record<strin
   return readOnlyActionNames.has(action.name) || action.tags?.some((tag) => tag.trim().toLowerCase() === "capability:read") === true
 }
 
-function operationIdentity(call: ToolCall, params: Record<string, unknown>, named: ReadonlyMap<string, Action>): string {
-  if (call.name === RUN_ACTION_NAME && typeof params.args === "object" && params.args !== null && !Array.isArray(params.args)) {
-    const target = unwrapCallTarget(call, params, named)
-    if (target.action !== undefined) return `${target.action.name}\u0000${canonical(target.params)}`
+function operationIdentity(call: ToolCall, params: Record<string, unknown>, target: CallTarget): string {
+  if (call.name === RUN_ACTION_NAME && target.action !== undefined && target.params !== undefined) {
+    return `${target.action.name}\u0000${canonical(target.params)}`
   }
   return `${isDiscoveryActionName(call.name) ? DISCOVER_ACTIONS_NAME : call.name}\u0000${canonical(params)}`
 }
 
-function canRunBatchInParallel(work: readonly ToolCall[], named: ReadonlyMap<string, Action>): boolean {
+function canRunBatchInParallel(work: readonly ToolCall[], catalog: ActionCatalog): boolean {
   const identities = new Set<string>()
   const allRead = work.every((call) => {
     const params = paramsOf(call)
     if (params === undefined) return false
-    const unwrapped = unwrapCallTarget(call, params, named)
-    if (!isSafeParallelReadCall(unwrapped.action, unwrapped.params, unwrapped.callName)) return false
-    const key = operationIdentity(call, params, named)
+    const unwrapped = unwrapCallTarget(call, params, catalog)
+    if (unwrapped.params === undefined || !isSafeParallelReadCall(unwrapped.action, unwrapped.params, unwrapped.callName)) return false
+    const key = operationIdentity(call, params, unwrapped)
     if (identities.has(key)) return false
     identities.add(key)
     return true
@@ -880,14 +925,17 @@ function settleCall(prior: Map<string, PriorCall>, item: Extract<PlannedCall, { 
   }
 }
 
-function plannedToolRunner(input: PlanInput, allActions: readonly Action[], named: ReadonlyMap<string, Action>, steps: PlannedStep[], conversation: ChatMessage[], cues: WeakMap<ToolCall, string>) {
+function plannedToolRunner(input: PlanInput, allActions: readonly Action[], catalog: ActionCatalog, steps: PlannedStep[], conversation: ChatMessage[], cues: WeakMap<ToolCall, string>, viewRedirect?: ReadFirst) {
   const { runtime, message, state, roles, signal } = input
+  const { named } = catalog
   const turnContext = readTurnContext(message)
   const hasOwnerWords = Boolean(message.content.text?.trim())
   const hasAttachments = (message.content.attachments ?? []).length > 0
   const hasContextSubject = turnContext.reviewedEmail !== undefined || turnContext.useSelectedVoiceNoteTranscript === true
   const seen = new Set<string>()
   const settlements = new Map<string, PriorCall>()
+  const redirect = (action: Action, params: Record<string, unknown>) => elsewhereOf(runtime, message, action, params) ??
+    (action.name === "VIEWS" && viewRedirect?.insteadOfView ? { code: viewRedirect.insteadOfView, text: viewRedirect.note } : undefined)
   let shown: ShownStep[] = []
   type BeforeWork = (call: ToolCall, label: string) => void | Promise<void>
   const admit = async (call: ToolCall): Promise<PlannedCall> => {
@@ -899,7 +947,8 @@ function plannedToolRunner(input: PlanInput, allActions: readonly Action[], name
     if ((call.name === TOOL_SEARCH_NAME || (call.name === GET_LIVE_CONTEXT_NAME && !input.codeProviders?.size) || call.name === RUN_ACTION_NAME) && !hasDeferredToolProfile(runtime)) {
       return { kind: "done", call, result: { success: false, text: "This tool is unavailable.", data: { executionStatus: "not_started" } } }
     }
-    const identity = operationIdentity(call, params, named)
+    const resolved = unwrapCallTarget(call, params, catalog)
+    const identity = operationIdentity(call, params, resolved)
     const previous = settlements.get(identity) ?? "ToolOpen"
     const dispatch = toolDispatch(seen.has(identity), typeof previous === "object" ? "ToolSucceeded" : previous)
     seen.add(identity)
@@ -912,23 +961,9 @@ function plannedToolRunner(input: PlanInput, allActions: readonly Action[], name
       return { kind: "meta", call, params, identity }
     }
     if (call.name === RUN_ACTION_NAME) {
-      const requested = typeof params.action === "string" ? params.action.trim() : ""
-      const rawArgs = typeof params.args === "object" && params.args !== null && !Array.isArray(params.args) ? params.args as Record<string, unknown> : undefined
-      let target = requested === "" ? undefined : findNamedAction(named, requested)
-      let targetArgs = rawArgs
-      if (target === undefined && requested !== "") {
-        const deviceOp = findDeviceOpType(runtime, requested)
-        const proposeAction = named.get("PROPOSE_DEVICE_ACTION")
-        if (deviceOp !== undefined && proposeAction !== undefined) {
-          target = proposeAction
-          if (rawArgs !== undefined) {
-            targetArgs = "operation" in rawArgs && typeof rawArgs.operation === "object" && rawArgs.operation !== null
-              ? rawArgs
-              : { operation: { type: deviceOp, ...rawArgs } }
-          }
-        }
-      }
+      const { action: target, params: targetArgs } = resolved
       if (target === undefined) {
+        const requested = typeof params.action === "string" ? params.action.trim() : ""
         return {
           kind: "done", call,
           result: {
@@ -970,7 +1005,7 @@ function plannedToolRunner(input: PlanInput, allActions: readonly Action[], name
           },
         }
       }
-      const elsewhere = elsewhereOf(runtime, message, target, targetArgs)
+      const elsewhere = redirect(target, targetArgs)
       if (!isTurnStep(callAdmission(elsewhere !== undefined)) && elsewhere !== undefined) return { kind: "done", call, result: elsewhereRefusal(elsewhere) }
       if (!unauthoredTurnAllowsCall(hasOwnerWords, hasAttachments, hasContextSubject, isReadOnlyForUnauthoredTurn(target.name, target, targetArgs))) {
         return {
@@ -984,7 +1019,7 @@ function plannedToolRunner(input: PlanInput, allActions: readonly Action[], name
       }
       return { kind: "run", call, targetAction: target.name, params: targetArgs, identity, label: activityLabel(runtime, target, targetArgs) }
     }
-    const action = named.get(call.name)
+    const action = resolved.action
     if (action === undefined) {
       const result = await executePlannedToolCall(runtime, { message }, { id: call.id, name: call.name, params }, { actions: [], abortSignal: signal })
       return { kind: "done", call, result }
@@ -999,7 +1034,7 @@ function plannedToolRunner(input: PlanInput, allActions: readonly Action[], name
         },
       }
     }
-    const elsewhere = elsewhereOf(runtime, message, action, params)
+    const elsewhere = redirect(action, params)
     if (!isTurnStep(callAdmission(elsewhere !== undefined)) && elsewhere !== undefined) return { kind: "done", call, result: elsewhereRefusal(elsewhere) }
     if (!unauthoredTurnAllowsCall(hasOwnerWords, hasAttachments, hasContextSubject, isReadOnlyForUnauthoredTurn(call.name, action, params))) {
       return {
@@ -1024,7 +1059,7 @@ function plannedToolRunner(input: PlanInput, allActions: readonly Action[], name
       if (item.kind === "done") return { result: item.result, captured: [] }
       if (item.kind === "meta") {
         const result = item.call.name === TOOL_SEARCH_NAME
-          ? executeToolSearch(runtime, message, allActions, item.params, roles, input.group === true)
+          ? await executeToolSearchWithDecision(runtime, message, allActions, item.params, roles, input.group === true, signal)
           : await executeGetLiveContext(runtime, message, state, item.params, roles, input.group === true, input.codeProviders)
         return { result, captured: [] }
       }
@@ -1080,7 +1115,10 @@ function plannedToolRunner(input: PlanInput, allActions: readonly Action[], name
     } else if (item.kind === "meta") {
       settlements.set(item.identity, "ToolOpen")
     }
-    const content = toolMessage(result, coaching, failedStep, lookedNowhere)
+    const wire = item.kind === "meta" && item.call.name === TOOL_SEARCH_NAME && result.success
+      ? { success: true, data: result.data }
+      : result
+    const content = toolMessage(wire, coaching, failedStep, lookedNowhere)
     batchResults.push({ toolCallId: item.call.id, name: item.call.name, content })
     conversation.push({ role: "tool", toolCallId: item.call.id, name: item.call.name, content })
     return { cutOff: stoppedAtModelMaximum(result), coached: coaching }
@@ -1090,7 +1128,7 @@ function plannedToolRunner(input: PlanInput, allActions: readonly Action[], name
     const recorded: RecordedCall[] = []
     const batchResults: RecordedToolResult[] = []
     const batch = () => ({ cutOff: recorded.some(({ cutOff }) => cutOff), coached: recorded.every(({ coached }) => coached), toolResults: batchResults })
-    if (canRunBatchInParallel(work, named)) {
+    if (canRunBatchInParallel(work, catalog)) {
       const admitted: PlannedCall[] = []
       for (const call of work) admitted.push(await admit(call))
       const previousResults = steps.map(({ result }) => result)
@@ -1114,7 +1152,15 @@ function plannedToolRunner(input: PlanInput, allActions: readonly Action[], name
   }
 }
 
-function oneHopDirectReply(batchSteps: readonly PlannedStep[], workCount: number, allSteps: readonly PlannedStep[], cutOff: boolean, hasReply: boolean): string | undefined {
+function oneHopDirectReply(
+  batchSteps: readonly PlannedStep[], workCount: number, allSteps: readonly PlannedStep[],
+  cutOff: boolean, hasReply: boolean, single?: OwedRead,
+): string | undefined {
+  const [first] = batchSteps
+  if (single && first) {
+    return first.action === single.action && first.result.verifiedUserFacing && first.result.userFacingText
+      ? first.result.userFacingText : single.notRead
+  }
   const allTerminal = batchSteps.length > 0
     && batchSteps.length === workCount
     && batchSteps.every((step) => step.result.success && step.result.turnComplete === true)
@@ -1132,30 +1178,142 @@ function recordedExchangeOf(content: ChatMessage["content"], work: readonly Tool
   }
 }
 
+function plannerMetrics({ runtime, signal, system }: PlanInput, tools: readonly ToolDefinition[]) {
+  const planStartedAt = Date.now()
+  const estimatedSystemTokens = Math.ceil(system.length / 4)
+  const estimatedToolsTokens = tools.length === 0 ? 0 : Math.ceil(JSON.stringify(tools).length / 4)
+  const stats = {
+    modelCalls: 0,
+    reaskCalls: 0,
+    estimatedInputTokensTotal: 0,
+    reportedPromptTokens: 0,
+    reportedCompletionTokens: 0,
+  }
+  const ask = async (
+    params: GenerateTextParams,
+    purpose: "plan" | "reask",
+    model: ReturnType<typeof selectPlannerModel> = ModelType.TEXT_LARGE,
+  ) => {
+    const inputTokens = estimatedSystemTokens + estimatedToolsTokens + estimateChatMessagesTokens(params.messages ?? [])
+    const said = await sentAtMostTwice((bind) => runtime.useModel(model, bind(params)), signal, () => {
+      stats.modelCalls += 1
+      if (purpose === "reask") stats.reaskCalls += 1
+      stats.estimatedInputTokensTotal += inputTokens
+    })
+    const answer = answerOf(said)
+    stats.reportedPromptTokens += answer.promptTokens
+    stats.reportedCompletionTokens += answer.completionTokens
+    return answer
+  }
+  const snapshot = (calls: readonly ToolCall[], cutOff: boolean): PlanTelemetry => ({
+    ...stats,
+    plannerDurationMs: Math.max(0, Date.now() - planStartedAt),
+    estimatedSystemTokens,
+    estimatedToolsTokens,
+    toolCount: tools.length,
+    toolCalls: calls.length,
+    toolSearchCalls: calls.filter((call) => call.name === TOOL_SEARCH_NAME).length,
+    runActionCalls: calls.filter((call) => call.name === RUN_ACTION_NAME).length,
+    liveContextCalls: calls.filter((call) => call.name === GET_LIVE_CONTEXT_NAME).length,
+    cutOff,
+  })
+  return { ask, snapshot }
+}
+
+function matchesRead(read: OwedRead, call: ToolCall, catalog: ActionCatalog): boolean {
+  const params = paramsOf(call)
+  if (params === undefined) return false
+  const target = unwrapCallTarget(call, params, catalog)
+  return target.callName === read.action && target.params !== undefined && read.reads(recordedParams(target.action, target.params))
+}
+
 function readSatisfied(
-  { action, reads, requiresSuccess }: ReadFirst & { readonly action: string },
+  read: OwedRead,
   steps: readonly PlannedStep[],
   called: readonly ToolCall[],
-  named: ReadonlyMap<string, Action>,
+  catalog: ActionCatalog,
 ): boolean {
-  if (requiresSuccess) return steps.some((step) => step.action === action && step.result.success && reads(step.params))
-  return called.some((call) => {
-    const params = paramsOf(call)
-    if (params === undefined) return false
-    const unwrapped = unwrapCallTarget(call, params, named)
-    return unwrapped.callName === action && reads(recordedParams(unwrapped.action, unwrapped.params))
+  if (read.requiresSuccess) return steps.some((step) => step.action === read.action && step.result.success && read.reads(step.params))
+  return called.some((call) => matchesRead(read, call, catalog))
+}
+
+function workForTurn(
+  calls: readonly ToolCall[], single: OwedRead | undefined,
+  catalog: ActionCatalog, cueByCall: WeakMap<ToolCall, string>,
+) {
+  const work = calls.filter(({ name }) => !messageServiceActions.has(name))
+  if (single && work.length > 1 && !work.every((call) => matchesRead(single, call, catalog))) {
+    return { refused: single.notRead }
+  }
+  const batch = cueOf(single ? work.slice(0, 1) : work)
+  batch.calls.forEach((call, index) => {
+    const cue = batch.cues[index]
+    if (cue !== undefined) cueByCall.set(call, cue)
   })
+  return batch
+}
+
+function stepRequiresProvisional(
+  canStreamUnheld: boolean | undefined,
+  holdPreview: boolean,
+  restartFirst: boolean,
+  hasOwedReads: boolean,
+  hasCodeProviders: boolean,
+  steps: readonly PlannedStep[],
+  named: ReadonlyMap<string, Action>,
+  agentId: string,
+): boolean {
+  if (canStreamUnheld !== true || holdPreview || restartFirst || hasOwedReads || hasCodeProviders) return true
+  if (failedOpen(steps.flatMap(({ outcomes }) => outcomes)).length > 0) return true
+  if (steps.some((step) => step.confirmation !== undefined)) return true
+  if (steps.some((step) => {
+    const action = named.get(step.action)
+    return action !== undefined && turnReplyChecks.has(action)
+  })) return true
+  return mayNeedEventOrPhoneCheck(steps.map(({ result }) => result), agentId)
+}
+
+function createStepStreamSink(
+  input: PlanInput,
+  toolsCount: number,
+  holdPreview: boolean,
+  restartFirst: boolean,
+  stepProvisional: boolean,
+  state: { written: string; streamed: string; restarted: boolean; emittedUnheld: boolean },
+): StreamChunkCallback | undefined {
+  if (input.onStreamChunk === undefined && input.onReplyChunk === undefined) return undefined
+  let streamUnheld: boolean | undefined
+  return (chunk: string, messageId?: string, accumulated?: string) => {
+    if (holdPreview) return
+    state.written = accumulated ?? state.written + chunk
+    const visible = streamable(state.written)
+    const shown = visible.slice(0, shownUpTo(visible, input.hostNotes, state.streamed.length))
+    if (shown.length <= state.streamed.length) return
+    const fresh = shown.slice(state.streamed.length)
+    state.streamed = shown
+    if (restartFirst && !state.restarted) {
+      state.restarted = true
+      input.onReplyRestart?.(state.streamed)
+      return
+    }
+    streamUnheld ??= !stepProvisional && (toolsCount === 0 || declaredOf(state.written).declared === "DeclaredAnswer")
+    if (streamUnheld) state.emittedUnheld = true
+    return input.onReplyChunk !== undefined
+      ? input.onReplyChunk(fresh, !streamUnheld, messageId, state.streamed)
+      : input.onStreamChunk?.(fresh, messageId, state.streamed)
+  }
 }
 
 export async function planTurn(input: PlanInput, actions: readonly Action[]): Promise<PlannedTurn> {
   const { runtime, message, signal } = input
   signal.throwIfAborted()
   const tools = plannerTools(runtime, message, actions, input.codeProviders)
+  const { ask, snapshot } = plannerMetrics(input, tools)
   const restoreOffered = tools.some(({ name }) => name === restoreContext.name)
   const conversation: ChatMessage[] = [...input.messages]
   const steps: PlannedStep[] = []
   const transcript: RecordedExchange[] = []
-  const named = new Map(actions.map((action) => [action.name, action]))
+  const catalog = { runtime, named: new Map(actions.map((action) => [action.name, action])) }
   const offeredNames = new Set(tools.map(({ name }) => actionNameKey(name)))
   const cacheOptions = agentCache(runtime, "planner", input.cacheRoomId)
   let taken = 0
@@ -1171,57 +1329,54 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
   let askedAfterWork = false
   let askingPromise: string | undefined
   const cueByCall = new WeakMap<ToolCall, string>()
-  const runTools = plannedToolRunner(input, actions, named, steps, conversation, cueByCall)
-  let canAcknowledge = input.onPlanningAcknowledgment !== undefined && !asksForQuietActions(message.content.text ?? "")
   const owedReads = actions.flatMap((action) => (turnReadsFirst.get(action)?.(runtime, message) ?? []).map((read) => ({ ...read, action: action.name })))
+  const single = owedReads.find(read => read.singleProposal)
+  let canAcknowledge = !single && input.onPlanningAcknowledgment !== undefined && !asksForQuietActions(message.content.text ?? "")
+  const runTools = plannedToolRunner(input, actions, catalog, steps, conversation, cueByCall, owedReads.find(read => read.insteadOfView !== undefined))
   const called: ToolCall[] = []
   let heldAsked = false
+  const readOwed = (words: string) => owedReads.find((read) =>
+    (read.unverifiedClaim === undefined || read.unverifiedClaim(words)) && !readSatisfied(read, steps, called, catalog))
   const held = (words: string, toolsLeft: boolean) => {
-    const owed = owedReads.find((read) => !readSatisfied(read, steps, called, named))
+    const owed = readOwed(words)
     const kind = heldAnswer(owed !== undefined, claimsWork(words), nothingRan(steps.flatMap(({ outcomes }) => outcomes.map(({ outcome }) => outcome))), asksWhatIs(typeof message.content.text === "string" ? message.content.text : ""))
-    return { move: heldMove(kind, heldAsked, toolsLeft), note: owed?.note ?? workUndoneNote, fixed: owed?.notRead ?? workUndone }
+    const move = heldMove(kind, heldAsked, toolsLeft)
+    if (move === "AskToAct") {
+      heldAsked = true
+      if (owed?.unverifiedClaim === undefined) conversation.push({ role: "assistant", content: words })
+      conversation.push({ role: "user", content: owed?.note ?? workUndoneNote })
+    }
+    return { move, fixed: owed?.notRead ?? workUndone }
   }
   plan: while (true) {
     signal.throwIfAborted()
     const restartFirst = displayed
-    let restarted = false
-    let written = ""
-    streamed = ""
-    const onStreamChunk = input.onStreamChunk
-    let said: unknown
+    const stepStream = { written: "", streamed: "", restarted: false, emittedUnheld: false }
+    const holdPreview = single !== undefined || owedReads.some((read) => read.unverifiedClaim !== undefined && !readSatisfied(read, steps, called, catalog))
+    const hasUnsatisfiedOwedReads = owedReads.some((read) => !readSatisfied(read, steps, called, catalog))
+    const stepProvisional = stepRequiresProvisional(
+      input.canStreamUnheld, holdPreview, restartFirst, hasUnsatisfiedOwedReads, (input.codeProviders?.size ?? 0) > 0,
+      steps, catalog.named, runtime.agentId,
+    )
+    const stepStreamSink = createStepStreamSink(input, tools.length, holdPreview, restartFirst, stepProvisional, stepStream)
+    let given: ReturnType<typeof answerOf>
     try {
-      said = await sentAtMostTwice((bind) => runtime.useModel(ModelType.TEXT_LARGE, bind({
+      given = await ask({
         system: input.system, messages: conversation, reasoning: "off", temperature: plannerTemperature, signal,
         providerOptions: cacheOptions,
         ...(tools.length === 0 ? {} : { tools, toolChoice: "auto" as const }),
-        ...(onStreamChunk === undefined ? {} : {
-          stream: true,
-          onStreamChunk: (chunk: string, messageId?: string, accumulated?: string) => {
-            written = accumulated ?? written + chunk
-            const visible = streamable(written)
-            const shown = visible.slice(0, shownUpTo(visible, input.hostNotes, streamed.length))
-            if (shown.length <= streamed.length) return
-            const fresh = shown.slice(streamed.length)
-            streamed = shown
-            if (restartFirst && !restarted) {
-              restarted = true
-              input.onReplyRestart?.(streamed)
-              return
-            }
-            return onStreamChunk(fresh, messageId, streamed)
-          },
-        }),
-      })), signal)
+        ...(stepStreamSink === undefined ? {} : { stream: true, onStreamChunk: stepStreamSink }),
+      }, "plan", selectPlannerModel(runtime, input.decision, steps.length, owedReads.length))
     } catch (error: unknown) {
       if (signal.aborted || !stoppedAtOutputLimit(error)) throw error
       prose = cutOffReply
       stoppedShort = true
       break plan
     }
-    const given = answerOf(said)
     signal.throwIfAborted()
     taken += 1
-    if (restartFirst && !restarted) input.onReplyRestart?.("")
+    streamed = stepStream.streamed
+    if (restartFirst && !stepStream.restarted) input.onReplyRestart?.("")
     displayed = streamed.length > 0
     const { declared: givenTag, text: givenWords } = declaredOf(writtenCallFree(given.text).prose)
     const results = conversation.slice(input.messages.length).flatMap(({ role, content }) => role === "tool" ? textsOf(content) : [])
@@ -1254,7 +1409,7 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
     const restores = answered.toolCalls.filter(({ name }) => name === restoreContext.name)
     const [restore] = restores
     if (restore !== undefined && !admitsPlannerWork(restores.length)) {
-      if (displayed) input.onReplyRestart?.("")
+      if (displayed && !stepStream.emittedUnheld) input.onReplyRestart?.("")
       displayed = false
       streamed = ""
       if (!restoreOffered || taken >= maxPlanSteps) break plan
@@ -1280,7 +1435,7 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
     const dispositions = answered.toolCalls.filter(({ name }) => messageServiceActions.has(name))
     const terminal = terminalAnswerOf(dispositions.length, terminalCorrectionSent, taken < maxPlanSteps)
     if (terminal !== "AdmitTerminalAnswer") {
-      if (displayed) input.onReplyRestart?.("")
+      if (displayed && !stepStream.emittedUnheld) input.onReplyRestart?.("")
       displayed = false
       streamed = ""
       if (terminal === "RefuseTerminalAnswer") break plan
@@ -1288,13 +1443,13 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
       conversation.push({ role: "user", content: "Note from the agent host: Your last response gave more than one terminal decision. None of its tools ran. Give one answer or a set of actions without a competing terminal decision." })
       continue plan
     }
-    const reply = dispositions.find(({ name }) => name === "REPLY")
-    const rawWork = taken >= maxPlanSteps ? [] : answered.toolCalls.filter(({ name }) => !messageServiceActions.has(name))
-    const { calls: work, cues: writtenCues } = cueOf(rawWork)
-    work.forEach((call, index) => {
-      const cue = writtenCues[index]
-      if (cue !== undefined) cueByCall.set(call, cue)
-    })
+    const selected = workForTurn(taken >= maxPlanSteps ? [] : answered.toolCalls, single, catalog, cueByCall)
+    if ("refused" in selected) {
+      prose = selected.refused
+      break plan
+    }
+    const { calls: work, cues: writtenCues } = selected
+    const reply = holdPreview && work.length > 0 ? undefined : dispositions.find(({ name }) => name === "REPLY")
     const unwritten = writtenCallFree(answered.text)
     if (writtenMarkupOf(unwritten.markup, answered.toolCalls.length, markupAsked, maxPlanSteps - taken) === "AskForTheCall") {
       markupAsked = true
@@ -1304,12 +1459,13 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
     }
     const { declared, text: words } = declaredOf(unwritten.prose)
     const toolsNext = taken < maxPlanSteps - 1 && tools.some(({ name }) => name !== restoreContext.name)
-    const draft = draftOf(words, work.length, offeredNames, toolsNext && steps.length === 0 && !markupAsked, declared, input.hostNotes)
+    const parsed = draftOf(words, work.length, offeredNames, toolsNext && steps.length === 0 && !markupAsked, declared, input.hostNotes)
+    const draft = parsed === "MaybeAnswer" && readOwed(words)?.unverifiedClaim !== undefined ? "Answer" : parsed
     if (work.length === 0 && declared === "DeclaredPromise" && draft === "MaybeAnswer" && asksSomething(words)) askingPromise = words
     let cutOff = false
     let completedInOneHop = false
     if (work.length > 0) {
-      if (displayed) {
+      if (displayed && !stepStream.emittedUnheld) {
         input.onReplyRestart?.("")
         displayed = false
       }
@@ -1340,7 +1496,7 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
       })
       cutOff = ran.cutOff
       transcript.push(recordedExchangeOf(batch.content, work, ran.toolResults))
-      const directReply = oneHopDirectReply(steps.slice(earlierSteps), work.length, steps, cutOff, reply !== undefined)
+      const directReply = oneHopDirectReply(steps.slice(earlierSteps), work.length, steps, cutOff, reply !== undefined, single)
       if (directReply !== undefined) { prose = directReply; completedInOneHop = true }
       if (!completedInOneHop && typeof batch.content === "string" && reply === undefined && plansOn(cutOff, taken, work.length, false)) conversation.push({ role: "user", content: deliveredCueNote(batch.content, ran.coached) })
     }
@@ -1349,11 +1505,7 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
     if (reply !== undefined && !holdsHostText(toldText ?? "", input.hostNotes)) {
       const replied = toldText ?? (draft === "Answer" ? words : undefined)
       const check = replied === undefined ? undefined : held(replied, toolsNext)
-      if (check?.move === "AskToAct") {
-        heldAsked = true
-        conversation.push({ role: "assistant", content: replied ?? "" }, { role: "user", content: check.note })
-        continue plan
-      }
+      if (check?.move === "AskToAct") continue plan
       prose = replied === undefined ? undefined : check?.move === "AnswerHeldBack" ? check.fixed : withoutOfferedCalls(replied, offeredNames)
       break plan
     }
@@ -1363,11 +1515,7 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
     switch (nextMove(draft, 0, maxPlanSteps - taken, askedAgainAt(steps.length > 0, askedBeforeWork, askedAfterWork))) {
       case "Deliver": {
         const check = held(words, toolsNext)
-        if (check.move === "AskToAct") {
-          heldAsked = true
-          conversation.push({ role: "assistant", content: words }, { role: "user", content: check.note })
-          continue plan
-        }
+        if (check.move === "AskToAct") continue plan
         prose = check.move === "AnswerHeldBack" ? check.fixed : withoutOfferedCalls(words, offeredNames)
         break plan
       }
@@ -1389,8 +1537,7 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
         break plan
     }
   }
-  const { reply, notices, firstReports, firstEchoes, reask, compose } = plannedReply(input, conversation, tools, offeredNames, steps, prose)
-  return { reply, notices, cutOff: stoppedShort, steps, transcript, streamed, firstReports, firstEchoes, reask, compose }
+  return { ...plannedReply(input, conversation, tools, offeredNames, steps, prose, ask), cutOff: stoppedShort, steps, transcript, streamed, currentTelemetry: () => snapshot(called, stoppedShort) }
 }
 
 function plannedReply(
@@ -1400,6 +1547,7 @@ function plannedReply(
   offeredNames: ReadonlySet<string>,
   steps: readonly PlannedStep[],
   prose: string | undefined,
+  ask: ReturnType<typeof plannerMetrics>["ask"],
 ): Pick<PlannedTurn, "reply" | "notices" | "firstReports" | "firstEchoes" | "reask" | "compose"> {
   const { runtime, signal } = input
   const cacheOptions = agentCache(runtime, "planner", input.cacheRoomId)
@@ -1418,12 +1566,12 @@ function plannedReply(
   const firstEchoes = echoesHostText(firstProse ?? "", failedToTheModel, ownerSaid)
   const reask = async (points: readonly Point[], notes: readonly string[]): Promise<Reasked> => {
     try {
-      const said = await sentAtMostTwice((bind) => runtime.useModel(ModelType.TEXT_LARGE, bind({
+      const reaskMessages: ChatMessage[] = [...conversation, ...(reply.trim() ? [{ role: "assistant" as const, content: reply }] : []), { role: "user" as const, content: [answerAgain, ...points.map(({ note }, at) => `(${at + 1}) ${note}`), ...notes].join("\n") }]
+      const answered = await ask({
         system: input.system, reasoning: "off", temperature: plannerTemperature, signal, providerOptions: cacheOptions,
-        messages: [...conversation, ...(reply.trim() ? [{ role: "assistant" as const, content: reply }] : []), { role: "user" as const, content: [answerAgain, ...points.map(({ note }, at) => `(${at + 1}) ${note}`), ...notes].join("\n") }],
+        messages: reaskMessages,
         ...(tools.length === 0 ? {} : { tools, toolChoice: "auto" as const }), ...(points.length === 0 ? {} : { responseSchema: settleSchema(points) }),
-      })), signal)
-      const answered = answerOf(said)
+      }, "reask")
       const json = settledJson(answered.text)
       if (json === "Malformed") return { revised: undefined, stoodBy: false, echoes: false, reports: new Map() }
       const forced = json === undefined ? undefined : settledArguments(json)
