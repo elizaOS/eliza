@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { clearCanvas, drawCanvasLayer, type CanvasFrame } from "../src/index.vibe"
+
+describe("canvas padded layer id", () => {
+  it.effect("draws and clears the canvas layer its padding names", effect () => {
+    const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+    const calls: string[] = []
+    const port = {
+      getLayers: async () => ({ layers: [{ id: "fg" }] }),
+      drawBatch: async () => { calls.push("drawBatch") },
+      clear: async (input: { layerId?: string }) => { calls.push(`clear:${input.layerId}`) },
+    }
+    try drawCanvasLayer({ frame, canvasId: "drawing", layerId: " fg ", commands: [{ type: "clear", args: { layerId: " fg " } }] }, port as never)
+    try clearCanvas({ frame, canvasId: "drawing", layerId: " fg " }, port as never)
+    try Effect.try(() => assert.deepStrictEqual(calls, ["drawBatch", "clear:fg"]))
+  })
+})
