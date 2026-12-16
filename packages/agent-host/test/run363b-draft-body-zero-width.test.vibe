@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { prepared } from "../src/device-actions/proposal/families/telephony.vibe"
+
+it("A draft body that renders as nothing is dropped", () => {
+  assert.deepStrictEqual(prepared({ type: "sms_compose", body: "\u200b" }), { type: "sms_compose" })
+  assert.deepStrictEqual(prepared({ type: "messages_read_recent", person: "\u200b" }), { type: "messages_read_recent" })
+  assert.deepStrictEqual(prepared({ type: "sms_compose", body: "Running late" }), { type: "sms_compose", body: "Running late" })
+})
