@@ -49,6 +49,10 @@ module pure {
     String.raw`\b(?:(${weekdayNames})\.?,?[ \t]+)?(${monthNames})\.?[ \t]+(0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?(?![\p{L}\d/-]|[.:]\d)`,
     "gu",
   )
+  const dayFirstDate = new RegExp(
+    String.raw`(?<![\p{L}\d])(0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?[ \t]+(${monthNames})\.?(?![\p{L}\d/-]|[.:]\d)`,
+    "gu",
+  )
   const clock = String.raw`(?:0?[1-9]|1[0-2])(?::[0-5]\d)?`
   const bareClock = String.raw`(?:[01]?\d|2[0-3]):[0-5]\d`
   const meridiem = String.raw`[ \t]*[aApP]\.?[ \t]*[mM](?:\.(?=[ \t]*[,;!?–—−-]|[ \t]+(?:\p{Ll}|[tT][oO][ \t])))?`
@@ -90,6 +94,7 @@ module pure {
       .replace(abbreviation, hidePeriods)
       .replace(dottedName, hidePeriods)
       .replace(namedDate, hidePeriods)
+      .replace(dayFirstDate, hidePeriods)
       .replace(clockRange, hidePeriods)
       .replace(clockWithMeridiem, hidePeriods)
     const ready: string[] = []
@@ -131,6 +136,10 @@ module pure {
         const fullDay = day === undefined ? undefined : weekdays.find((name) => name.toLowerCase().startsWith(day.toLowerCase()))
         const fullMonth = months.find((name) => name.toLowerCase().startsWith(month.toLowerCase())) ?? month
         return `${fullDay === undefined ? "" : `${fullDay}, `}${fullMonth} ${ordinals[Number(date)] ?? date}`
+      })
+      .replace(dayFirstDate, (_, date: string, month: string, dot?: string) => {
+        const fullMonth = months.find((name) => name.toLowerCase().startsWith(month.toLowerCase())) ?? month
+        return `${fullMonth} ${ordinals[Number(date)] ?? date}${dot ?? ""}`
       })
       .replace(clockRange, (_, from?: string, to?: string, fromBare?: string, toBare?: string) => `${clockSaid(from ?? fromBare ?? "")} to ${clockSaid(to ?? toBare ?? "")}`)
       .replace(clockWithMeridiem, clockSaid)
