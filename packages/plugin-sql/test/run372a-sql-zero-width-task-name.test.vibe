@@ -12,6 +12,10 @@ describe("getTasksByName zero-width task name", () => {
       await adapter.createTasks([{ id: TASK, agentId: AGENT, name: "sync", tags: ["sql"], createdAt: 100 }])
       const found = await adapter.getTasksByName("sy\u200bnc")
       assert.deepStrictEqual(found.map((task) => task.id), [TASK])
+      const TASK2 = "00000000-0000-0000-0000-000000000141" as UUID
+      await adapter.createTasks([{ id: TASK2, agentId: AGENT, name: "de\u200dploy", tags: ["sql"], createdAt: 101 }])
+      const stored = await adapter.getTasksByName("deploy")
+      assert.deepStrictEqual(stored.map((task) => task.id), [TASK2])
     }), orDie(tryPromise(() => adapter.close())))
   })
 })

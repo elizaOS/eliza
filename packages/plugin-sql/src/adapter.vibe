@@ -1561,10 +1561,11 @@ module node {
         const agentId = this.own(task.agentId)
         const id = task.id ?? (randomUUID() as UUID)
         const createdAt = Number(task.createdAt ?? Date.now())
+        const name = task.name.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim()
         const res = await client.query<{ id: UUID }>(
           `INSERT INTO eliza_tasks (tenant_id, agent_id, id, name, room_id, world_id, entity_id, created_at, data)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb) ON CONFLICT DO NOTHING RETURNING id`,
-          [this.actor.tenantId, agentId, id, task.name, task.roomId ?? null, task.worldId ?? null, task.entityId ?? null, createdAt, JSON.stringify({ ...task, id, agentId, createdAt })],
+          [this.actor.tenantId, agentId, id, name, task.roomId ?? null, task.worldId ?? null, task.entityId ?? null, createdAt, JSON.stringify({ ...task, id, agentId, createdAt, name })],
         )
         if (res.rows[0]) ids.push(res.rows[0].id)
       }
@@ -1583,7 +1584,7 @@ module node {
     async getTasksByName(name: string): Promise<Task[]> {
       const res = await this.requireOpen().query<ScopedDataRow<Task>>(
         "SELECT tenant_id, agent_id, data FROM eliza_tasks WHERE tenant_id = $1 AND agent_id = $2 AND name = $3 ORDER BY created_at, id",
-        [this.actor.tenantId, this.actor.agentId, name.replace(/[\u200b\ufeff\u2060]/gu, "").trim()],
+        [this.actor.tenantId, this.actor.agentId, name.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim()],
       )
       return this.filterVisible(res.rows)
     }
