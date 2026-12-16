@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { isEnvDisabled, isTruthyEnvValue } from "../src/utils/env.vibe"
+
+it("An environment flag reads past characters that render as nothing", () => {
+  assert.isTrue(isTruthyEnvValue("tr\u2066ue"))
+  assert.isTrue(isTruthyEnvValue("o\u2069n"))
+  assert.isTrue(isEnvDisabled("fal\u206ase"))
+  assert.isTrue(isEnvDisabled("of\ufe0ff"))
+  assert.isFalse(isTruthyEnvValue("false"))
+  assert.isFalse(isEnvDisabled("true"))
+})
