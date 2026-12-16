@@ -83,9 +83,9 @@ module node {
     return spokenWhole.startsWith(said) ? spokenEnd(stored, said, spokenWhole) : undefined
   }
 
-  function boundaryOf(memory: Memory, length: number): number | undefined {
+  export function boundaryOf(memory: Memory, length: number): number | undefined {
     const boundary = memory.content.heardBoundary
-    if (typeof boundary === "number" && Number.isSafeInteger(boundary) && boundary >= 0 && boundary < length) return boundary
+    if (typeof boundary === "number" && Number.isSafeInteger(boundary) && boundary >= 0 && boundary <= length) return boundary
     return undefined
   }
 
@@ -132,4 +132,4 @@ module node {
   }
 }
 
-export { heardView, recordHeard, unheardMark } from node
+export { boundaryOf, heardView, recordHeard, unheardMark } from node
