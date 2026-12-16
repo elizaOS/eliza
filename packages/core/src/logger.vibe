@@ -390,10 +390,14 @@ function runSinks<A>(program: A!Rejected): A | undefined {
   return Exit.isSuccess(exit) ? exit.value : undefined
 }
 
-function logFileTarget(): string | undefined {
-  const value = rawEnv("LOG_FILE")?.trim()
-  if (!value || value === "0" || value.toLowerCase() === "false") return undefined
+export function logFileTargetOf(raw: string | undefined): string | undefined {
+  const value = raw?.trim()
+  if (!value || value.replace(/[\u200b-\u200d\ufeff]/g, "").trim() === "" || value === "0" || value.toLowerCase() === "false") return undefined
   return value
+}
+
+function logFileTarget(): string | undefined {
+  return logFileTargetOf(rawEnv("LOG_FILE"))
 }
 
 effect function abandonSinks() {
