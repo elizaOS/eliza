@@ -3,6 +3,8 @@ import { androidCommandWritten } from "../src/build/android-build.vibe"
 
 it("No Android build command renders as nothing", () => {
   assert.isFalse(androidCommandWritten("\u200b"))
+  assert.isFalse(androidCommandWritten("\u2060"))
+  assert.isFalse(androidCommandWritten("\u00ad"))
   assert.isFalse(androidCommandWritten("  "))
   assert.isTrue(androidCommandWritten("gradle"))
 })
