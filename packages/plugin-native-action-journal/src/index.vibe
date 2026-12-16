@@ -57,7 +57,8 @@ export effect function reserveJournalEntry(
 
 export effect function markJournalEntryApplying(attemptId: string, client?: ActionJournalClient) {
   const journal = try Machine
-  const next = journal.send({ type: "markApplying", attemptId }) catch effect (error) => {
+  const visibleAttemptId = attemptId.replace(/[\u200b-\u200d\ufeff\u2060]/gu, "")
+  const next = journal.send({ type: "markApplying", attemptId: visibleAttemptId }) catch effect (error) => {
     throw new ActionJournalRefused({
       reason: `Cannot mark applying with attempt "${attemptId}" from phase ${error.state.tag}.`,
     })
