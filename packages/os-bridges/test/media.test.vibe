@@ -311,3 +311,17 @@ it.live("Page my photos with a cursor, trash two, reject an overstated batch, de
     },
   ))
 })
+
+it.live("Confirm no batch row carrying an item other than the one it names (spec/os/android/media/trash.md, \"Story: Trash or restore the exact items I selected\")", () => effect {
+  const device = phone(2)
+  const listed = try promise(() => photosClient(photos(device), "DevicePhotos").list({ limit: 2 }))
+  const [one, two] = listed.items
+  const other = photosClient({ ...photos(device), changeMany: async () => ({ status: "complete", outcomes: [{ id: one.id, status: "trashed", item: two }] }) }, "DevicePhotos")
+  const refused = try refusal(() => other.changeMany("trash", [one]))
+  const honest = photosClient({ ...photos(device), changeMany: async () => ({ status: "complete", outcomes: [{ id: one.id, status: "trashed", item: one }] }) }, "DevicePhotos")
+  const confirmed = try promise(() => honest.changeMany("trash", [one]))
+  try Effect.try(() => assert.deepStrictEqual(
+    { refused: refused === "malformed changeMany", confirmed: confirmed.outcomes.map((row) => [row.id, row.status, row.item?.id]) },
+    { refused: true, confirmed: [[one.id, "trashed", one.id]] },
+  ))
+})
