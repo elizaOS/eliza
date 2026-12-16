@@ -234,12 +234,10 @@ export function goalUpsertReturnId(value: string | undefined): string | undefine
 
 export function goalUpsertReturnRow(row: GoalViewRow): GoalViewRow | undefined {
   const title = goalUpsertReturnText(row.title)
-  const goalStatus = goalUpsertReturnText(row.goalStatus)
-  const goalReview = goalUpsertReturnText(row.goalReview)
   if (goalUpsertReturnId(row.ownerId) !== row.ownerId || goalUpsertReturnId(row.goalId) !== row.goalId || title === undefined) return undefined
-  if (goalStatus === undefined || goalUpsertReturnId(goalStatus) !== goalStatus || /\p{M}/u.test(goalStatus)) return undefined
-  if (goalReview === undefined || goalUpsertReturnId(goalReview) !== goalReview || /\p{M}/u.test(goalReview)) return undefined
-  return { ...row, title, goalStatus: goalStatus as GoalViewRow["goalStatus"], goalReview: goalReview as GoalViewRow["goalReview"] }
+  if (goalUpsertReturnId(row.goalStatus) !== row.goalStatus || /\p{M}/u.test(row.goalStatus)) return undefined
+  if (goalUpsertReturnId(row.goalReview) !== row.goalReview || /\p{M}/u.test(row.goalReview)) return undefined
+  return { ...row, title }
 }
 
 export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirectory!! {
