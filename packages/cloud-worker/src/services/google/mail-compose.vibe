@@ -23,9 +23,62 @@ module node {
   }
 
   /** @throws {never} */
+  function isCompleteJpegBytes(bytes: Uint8Array): boolean {
+    return bytes.length >= 5
+      && bytes[0] === 0xff
+      && bytes[1] === 0xd8
+      && bytes[2] === 0xff
+      && bytes[bytes.length - 2] === 0xff
+      && bytes[bytes.length - 1] === 0xd9
+  }
+
+  function isCompletePngBytes(bytes: Uint8Array): boolean {
+    if (bytes.length < 45 || bytes[0] !== 0x89 || bytes[1] !== 0x50 || bytes[2] !== 0x4e || bytes[3] !== 0x47 || bytes[4] !== 0x0d || bytes[5] !== 0x0a || bytes[6] !== 0x1a || bytes[7] !== 0x0a) return false
+    let at = 8
+    let sawImageData = false
+    let first = true
+    while (at + 12 <= bytes.length) {
+      const size = bytes[at] * 0x1000000 + bytes[at + 1] * 0x10000 + bytes[at + 2] * 0x100 + bytes[at + 3]
+      const typeAt = at + 4
+      if (at + 12 + size > bytes.length) return false
+      const isIhdr = bytes[typeAt] === 0x49 && bytes[typeAt + 1] === 0x48 && bytes[typeAt + 2] === 0x44 && bytes[typeAt + 3] === 0x52
+      const isIdat = bytes[typeAt] === 0x49 && bytes[typeAt + 1] === 0x44 && bytes[typeAt + 2] === 0x41 && bytes[typeAt + 3] === 0x54
+      const isIend = bytes[typeAt] === 0x49 && bytes[typeAt + 1] === 0x45 && bytes[typeAt + 2] === 0x4e && bytes[typeAt + 3] === 0x44
+      if (first && (!isIhdr || size !== 13)) return false
+      if (isIdat) sawImageData = true
+      at += 12 + size
+      first = false
+      if (isIend) return size === 0 && sawImageData && at === bytes.length
+    }
+    return false
+  }
+
+  function isCompleteGifBytes(bytes: Uint8Array): boolean {
+    return bytes.length >= 14
+      && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38
+      && ((bytes[4] === 0x37 && bytes[5] === 0x61) || (bytes[4] === 0x39 && bytes[5] === 0x61))
+      && bytes[bytes.length - 1] === 0x3b
+  }
+
+  function isCompleteWebpBytes(bytes: Uint8Array): boolean {
+    if (bytes.length < 20 || bytes[0] !== 0x52 || bytes[1] !== 0x49 || bytes[2] !== 0x46 || bytes[3] !== 0x46 || bytes[8] !== 0x57 || bytes[9] !== 0x45 || bytes[10] !== 0x42 || bytes[11] !== 0x50) return false
+    const riffSize = bytes[4] + bytes[5] * 0x100 + bytes[6] * 0x10000 + bytes[7] * 0x1000000
+    const chunkSize = bytes[16] + bytes[17] * 0x100 + bytes[18] * 0x10000 + bytes[19] * 0x1000000
+    return riffSize + 8 === bytes.length
+      && bytes[12] === 0x56 && bytes[13] === 0x50 && bytes[14] === 0x38
+      && (bytes[15] === 0x20 || bytes[15] === 0x4c || bytes[15] === 0x58)
+      && 20 + chunkSize <= bytes.length
+  }
+
+  function isCompletePdfBytes(bytes: Uint8Array): boolean {
+    if (bytes.length < 10 || bytes[0] !== 0x25 || bytes[1] !== 0x50 || bytes[2] !== 0x44 || bytes[3] !== 0x46 || bytes[4] !== 0x2d) return false
+    let end = bytes.length
+    while (end > 0 && (bytes[end - 1] === 0x09 || bytes[end - 1] === 0x0a || bytes[end - 1] === 0x0d || bytes[end - 1] === 0x20)) end -= 1
+    return end >= 10 && bytes[end - 5] === 0x25 && bytes[end - 4] === 0x25 && bytes[end - 3] === 0x45 && bytes[end - 2] === 0x4f && bytes[end - 1] === 0x46
+  }
+
   export function inspectBase64(data: string): { canonical: boolean; size: number; sha256: string; content: string | undefined } {
     const bytes = Buffer.from(data, "base64")
-    const starts = (signature: ReadonlyArray<number>, at = 0) => signature.every((byte, index) => bytes[at + index] === byte)
     const text = (() => {
       try {
         return !new TextDecoder("utf-8", { fatal: true }).decode(bytes).includes("\0")
@@ -33,10 +86,10 @@ module node {
         return false
       }
     })()
-    const content = starts([0x25, 0x50, 0x44, 0x46, 0x2d]) ? "application/pdf"
-      : starts([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) ? "image/png"
-      : starts([0xff, 0xd8, 0xff]) ? "image/jpeg"
-      : starts([0x52, 0x49, 0x46, 0x46]) && starts([0x57, 0x45, 0x42, 0x50], 8) ? "image/webp"
+    const content = isCompletePdfBytes(bytes) ? "application/pdf"
+      : isCompletePngBytes(bytes) ? "image/png"
+      : isCompleteJpegBytes(bytes) ? "image/jpeg"
+      : isCompleteWebpBytes(bytes) ? "image/webp"
       : text ? "text/plain"
       : undefined
     return { canonical: bytes.toString("base64") === data, size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex"), content }
