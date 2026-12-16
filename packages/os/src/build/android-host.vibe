@@ -275,6 +275,10 @@ effect function agentService(roots: Roots, profile: AndroidHostProfile) {
   return { service: admitted.service, files: (["host", "character", "policy"] as const).map((key) => ({ name: AGENT_ASSETS[key], bytes: bytes[key] })) }
 }
 
+export function hostSegmentWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 effect function claimOutput(consumer: string, output: string, appId: string, files: ReadonlyMap<string, GeneratedFile>) {
   const fileSystem = try FileSystem.FileSystem
   const path = try Path.Path
@@ -300,7 +304,7 @@ effect function claimOutput(consumer: string, output: string, appId: string, fil
     throw new HostOwnershipRefused({ output, reason: "The output holds files this generator does not own" })
   }
   for (const relative of new Set([...previous, ...files.keys()])) {
-    if (relative.split("/").some((segment) => segment === "" || segment === "." || segment === "..")) throw new HostOwnershipRefused({ output, reason: `${relative} is not a plain relative path` })
+    if (relative.split("/").some((segment) => !hostSegmentWritten(segment) || segment === "." || segment === "..")) throw new HostOwnershipRefused({ output, reason: `${relative} is not a plain relative path` })
     const target = path.join(output, relative)
     for (let cursor = target; cursor !== output; cursor = path.dirname(cursor)) {
       if ((fileSystem.lstat(cursor) catch () => undefined)?.type === "SymbolicLink") throw new HostOwnershipRefused({ output, reason: `${relative} passes through a symbolic link` })
