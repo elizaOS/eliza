@@ -115,8 +115,8 @@ export interface LanePlan {
 }
 
 export function extractScopePaths(text: string): readonly string[] {
-  const matches = text.match(/\b(?:src|packages|spec|test|apps)\/[A-Za-z0-9_./-]+\b/gu) ?? []
-  return [...new Set(matches)].sort()
+  const matches = text.match(/\b(?:src|packages|spec|test|apps)[\\/][A-Za-z0-9_./\\-]+\b/giu) ?? []
+  return [...new Set(matches.map((path) => path.replace(/\\/g, "/").replace(/^[^/]+/u, (root) => root.toLowerCase())))].sort()
 }
 
 export function scopeSetsOverlap(left: readonly string[], right: readonly string[]): boolean {
