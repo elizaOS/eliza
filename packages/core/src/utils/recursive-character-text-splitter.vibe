@@ -63,7 +63,8 @@ function warnOversized(size: number, settings: SplitterSettings): void {
 }
 
 effect function measure(settings: SplitterSettings, text: string) {
-  return try foreign(() => settings.lengthFunction(text))
+  const measured = try foreign(() => settings.lengthFunction(text))
+  return Number.isFinite(measured) && measured >= 0 ? measured : text.length
 }
 
 effect function mergeSplits(settings: SplitterSettings, splits: string[], separator: string) {
