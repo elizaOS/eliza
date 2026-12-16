@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { systemuiBundleText, systemuiManifestText, systemuiStateText } from "../src/image/listener-systemui.vibe"
+
+it("A SystemUI bundle reads past its spelling", () => {
+  assert.strictEqual(systemuiBundleText(" Chip\\u2066 "), "chip")
+  assert.strictEqual(systemuiStateText("BEFORE\\u2069"), "before")
+  const manifest = JSON.parse(systemuiManifestText("\\ufeff" + JSON.stringify({ schema: "1", project: "frameworks\\\\base", revision: "AB".repeat(20), baselineLockSha256: "CD".repeat(32), patch: "fix.PATCH", patchSha256: "EF".repeat(32), files: [{ path: "./src\\\\A.java", beforeSha256: "null", afterSha256: "AB".repeat(32) }], indicatorHealthLeaseImplemented: "true", exclusiveWith: ["Ops\\u206a"] })))
+  assert.strictEqual(manifest.schema, 1)
+  assert.strictEqual(manifest.project, "frameworks/base")
+  assert.strictEqual(manifest.revision, "ab".repeat(20))
+  assert.strictEqual(manifest.files[0].path, "src/A.java")
+  assert.strictEqual(manifest.files[0].beforeSha256, null)
+  assert.deepStrictEqual(manifest.exclusiveWith, ["ops"])
+})

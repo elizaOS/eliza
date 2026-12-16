@@ -27,6 +27,40 @@ const Manifest = Schema.Struct({
   exclusiveWith: Schema.optionalKey(Schema.Array(Schema.Literals(["ops", "chip", "assist", "power"]))),
 })
 const decodeManifest = Schema.decodeUnknownEffect(Schema.fromJsonString(Manifest))
+
+export function systemuiText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
+export function systemuiBundleText(bundle: string): SystemuiBundle {
+  return systemuiText(bundle).toLowerCase() as SystemuiBundle
+}
+
+export function systemuiStateText(state: string): State {
+  return systemuiText(state).toLowerCase() as State
+}
+
+export function systemuiManifestText(text: string): string {
+  try {
+    const raw = JSON.parse(text.replace(/^[\s\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]+/gu, "")) as Record<string, unknown>
+    const digest = (value: unknown) => typeof value === "string" ? systemuiText(value).toLowerCase() : value
+    const pathText = (value: unknown) => typeof value === "string" ? systemuiText(value).replace(/\\/g, "/").replace(/^\.\//, "") : value
+    return JSON.stringify({
+      ...raw,
+      schema: Number(raw.schema),
+      project: pathText(raw.project),
+      revision: digest(raw.revision),
+      baselineLockSha256: digest(raw.baselineLockSha256),
+      patch: typeof raw.patch === "string" ? systemuiText(raw.patch).replace(/\.PATCH$/i, ".patch") : raw.patch,
+      patchSha256: digest(raw.patchSha256),
+      files: Array.isArray(raw.files) ? raw.files.map((file) => file && typeof file === "object" ? { ...(file as object), path: pathText((file as Record<string, unknown>).path), beforeSha256: (file as Record<string, unknown>).beforeSha256 === "null" ? null : digest((file as Record<string, unknown>).beforeSha256), afterSha256: digest((file as Record<string, unknown>).afterSha256) } : file) : raw.files,
+      ...(raw.indicatorHealthLeaseImplemented === undefined ? {} : { indicatorHealthLeaseImplemented: raw.indicatorHealthLeaseImplemented === true || systemuiText(String(raw.indicatorHealthLeaseImplemented)).toLowerCase() === "true" }),
+      ...(raw.exclusiveWith === undefined ? {} : { exclusiveWith: Array.isArray(raw.exclusiveWith) ? raw.exclusiveWith.map((bundle) => systemuiBundleText(String(bundle))) : raw.exclusiveWith }),
+    })
+  } catch {
+    return text
+  }
+}
 const sourceBudget = 16 * 1024 * 1024
 
 error ListenerSourceRefused { reason: string }
@@ -49,14 +83,15 @@ effect function bytes(file: string) {
   return try tryPromise({ try: () => readArtifact(file, sourceBudget), catch: (cause) => new ListenerSourceRefused({ reason: String(cause) }) })
 }
 
-effect function envelope(bundle: SystemuiBundle) {
+effect function envelope(rawBundle: SystemuiBundle) {
+  const bundle = systemuiBundleText(rawBundle)
   if (bundle !== "ops" && bundle !== "chip" && bundle !== "assist" && bundle !== "power") throw new ListenerSourceRefused({ reason: "Unknown SystemUI bundle" })
   const path = try Path.Path
   const root = try senseRoot()
   const directory = bundle === "ops" ? root : path.join(root, bundle)
   const manifestFile = path.join(directory, "manifest.json")
   const observed = try bytes(manifestFile)
-  const manifest = try decodeManifest(new TextDecoder().decode(observed.bytes))
+  const manifest = try decodeManifest(systemuiManifestText(new TextDecoder().decode(observed.bytes)))
   const patchFile = path.join(directory, manifest.patch)
   const baseline = try bytes(path.resolve(root, "../../sources/pixel10a-stallion.json"))
   const patch = try bytes(patchFile)
@@ -81,7 +116,9 @@ interface BundleEvidence {
 
 type SystemuiReceipt = Effect.Success<ReturnType<typeof verify>>
 
-effect function verify(source: string, state: State, bundle: SystemuiBundle, envelope: BundleEvidence) {
+effect function verify(source: string, rawState: State, rawBundle: SystemuiBundle, envelope: BundleEvidence) {
+  const state = systemuiStateText(rawState)
+  const bundle = systemuiBundleText(rawBundle)
   const path = try Path.Path
   const files = try FileSystem.FileSystem
   if (state !== "before" && state !== "after") throw new ListenerSourceRefused({ reason: "Expected before or after state" })
@@ -133,7 +170,8 @@ export effect function prepareListenerSystemui(source: string, output: string, b
   return receipt
 }
 
-export effect function prepareListenerSystemuiSet(source: string, output: string, bundles: readonly SystemuiBundle[]) {
+export effect function prepareListenerSystemuiSet(source: string, output: string, rawBundles: readonly SystemuiBundle[]) {
+  const bundles = rawBundles.map((bundle) => systemuiBundleText(bundle))
   if (bundles.length === 0 || new Set(bundles).size !== bundles.length) {
     throw new ListenerSourceRefused({ reason: "Choose one or more distinct reviewed SystemUI bundles" })
   }
