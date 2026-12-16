@@ -2463,6 +2463,40 @@ it.effect('FILE glob and ls translate wildcards inside brace alternations withou
   )
 })
 
+it.effect('FILE glob reads a character class as the set of characters it names (spec/codingTools/index.md, "Story: Read and edit my authorized project files")', effect () => {
+  const workspace = try tryPromise(() => makeTempWorkspace("eliza-file-glob-class-"))
+  const env = try tryPromise(() => createTestRuntime({ CODING_TOOLS_WORKSPACE_ROOTS: workspace }))
+  const message = makeMessage("room-file-glob-class", workspaceOwner, "msg-file-glob-class", "file glob check")
+  try Effect.ensuring(
+    effect {
+      const alpha = joinFs(workspace, "src/alpha.ts")
+      const beta = joinFs(workspace, "src/beta.js")
+      const delta = joinFs(workspace, "src/delta.ts")
+      const gamma = joinFs(workspace, "src/gamma.css")
+      try tryPromise(() => writeDiskFile(alpha, "export const a = 1\n"))
+      try tryPromise(() => writeDiskFile(beta, "export const b = 2\n"))
+      try tryPromise(() => writeDiskFile(delta, "export const d = 4\n"))
+      try tryPromise(() => writeDiskFile(gamma, "a { color: red }\n"))
+
+      const eitherExt = try tryPromise(() => fileAction.handler(env.runtime, message, undefined, { action: "glob", pattern: "src/*.[tj]s" }))
+      const ranged = try tryPromise(() => fileAction.handler(env.runtime, message, undefined, { action: "glob", pattern: "src/[a-c]*.ts" }))
+      const negated = try tryPromise(() => fileAction.handler(env.runtime, message, undefined, { action: "glob", pattern: "src/[!a]*.ts" }))
+      try check(() => {
+        assert.strictEqual(eitherExt.success, true)
+        assert.deepStrictEqual(new Set((eitherExt.data?.files as string[]) ?? []), new Set([alpha, beta, delta]))
+        assert.strictEqual(ranged.success, true)
+        assert.deepStrictEqual((ranged.data?.files as string[]) ?? [], [alpha])
+        assert.strictEqual(negated.success, true)
+        assert.deepStrictEqual((negated.data?.files as string[]) ?? [], [delta])
+      })
+    },
+    Effect.ignore(effect {
+      try tryPromise(() => env.stopAll())
+      try tryPromise(() => removeDir(workspace))
+    }),
+  )
+})
+
 it.effect('A device binary file read as utf8 is refused as binary instead of shown mangled (spec/codingTools/fileSession.md, "A device file follows the same read-before-overwrite rule, by content")', effect () => {
   const env = try tryPromise(() => createTestRuntime({}))
   const msg = makeMessage("room-device-binary")
