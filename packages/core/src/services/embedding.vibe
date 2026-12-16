@@ -257,10 +257,14 @@ effect function handleEmbeddingRequest(embedding: Embedding, payload: EmbeddingG
   )
 }
 
+export function embeddingTextWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 effect function generateEmbedding(embedding: Embedding, item: EmbeddingQueueItem) {
   const { runtime } = embedding
   const { memory } = item
-  if (!memory.content.text?.trim()) {
+  if (memory.content.text === undefined || !embeddingTextWritten(memory.content.text)) {
     runtime.logger.warn({ src: SRC, agentId: runtime.agentId, memoryId: memory.id }, "Memory has no text content")
     return
   }
