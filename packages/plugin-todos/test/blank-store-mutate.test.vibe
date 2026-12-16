@@ -46,3 +46,12 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(todoStoreMutateText("\u180B"), undefined)
   assert.strictEqual(todoStoreMutateText("\u034F"), undefined)
 })
+
+it("a joiner after any Indic virama survives", () => {
+  assert.strictEqual(todoStoreMutateText("\u1000\u1039\u200D"), "\u1000\u1039\u200D")
+  assert.strictEqual(todoStoreMutateText("\u0F40\u0F84\u200D"), "\u0F40\u0F84\u200D")
+  assert.strictEqual(todoStoreMutateText("\u{11013}\u{11046}\u200D"), "\u{11013}\u{11046}\u200D")
+  assert.strictEqual(todoStoreMutateText("\u{11191}\u{111C0}\u200D"), "\u{11191}\u{111C0}\u200D")
+  assert.strictEqual(todoStoreMutateText("\u1000\u1039\u200C"), "\u1000\u1039\u200C")
+  assert.strictEqual(todoStoreMutateText("Ana \u0301\u200D"), "Ana")
+})
