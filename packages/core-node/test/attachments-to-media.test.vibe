@@ -53,3 +53,16 @@ describe("toMedia attachment normalization", () => {
     assert.strictEqual(valid.contentType, "image")
   })
 })
+
+describe("connector attachment file names", () => {
+  it("keeps ordinary names, including accented and spaced names", () => {
+    assert.strictEqual(toMedia({ url: "https://example.com/a", fileName: "café notes.txt" }).filename, "café notes.txt")
+    assert.strictEqual(toMedia({ url: "https://example.com/a", fileName: "  photo.png  " }).filename, "photo.png")
+  })
+
+  it("drops display-spoofing, path and over-long names instead of storing them", () => {
+    for (const fileName of ["evil\u202egnp.exe", "evil\u2066gnp.exe\u2069", "evil\u0378.txt", "evil\ud800.txt", "../escape.txt", "a\\b.txt", "a".repeat(256)]) {
+      assert.strictEqual(toMedia({ url: "https://example.com/a", fileName }).filename, undefined, JSON.stringify(fileName))
+    }
+  })
+})
