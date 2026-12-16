@@ -2437,7 +2437,7 @@
         "b2673c3e8989"
       ],
       "Story: Report device facts honestly / A fact is reported only as Android answered it, and unknown is never off": [
-        "027b55e3d30b",
+        "c82d3359f219",
         "944abb4e7665"
       ],
       "Story: Report device facts honestly / Only the requested network's own validated or portal observation settles an approved Wi-Fi join": [
@@ -2445,7 +2445,7 @@
         "6dff4ab3d8d5"
       ],
       "Story: Report device facts honestly / A location fix needs a grant at the time of the read, and a cached fix is never older than asked": [
-        "f1528192b23c",
+        "aa465904a30b",
         "2052a63fbfd1"
       ],
       "Story: Report device facts honestly / A problem entry shows only the fields its source allows": [
@@ -20575,7 +20575,7 @@
         "bd27c96c4d53"
       ],
       "Story: Use a fresh device location and stop updates when I close the view / A watch reports under the identifier it acquired until that watch is cleared": [
-        "e3b0c44298fc",
+        "71594ee985e7",
         "290e1ebcb579",
         "906c815fc044"
       ],
