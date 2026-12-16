@@ -7,6 +7,10 @@ import { OWNED_CONTEXT_SOURCE_SCOPE } from "./context-object.vibe"
 
 const REVIEW_SOURCE_ID = /^[a-zA-Z][a-zA-Z0-9]*$/
 
+export function providerTextWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 effect function providerReviewSources(context: ContextObject) {
   const loaded = context.metadata?.loadedContextProviders
   const providers = context.events.filter(
@@ -32,7 +36,7 @@ effect function providerReviewSources(context: ContextObject) {
     if (
       !review
       || typeof review.notice !== "string"
-      || !review.notice.trim()
+      || !providerTextWritten(review.notice)
       || !Array.isArray(review.sources)
       || !review.sources.length
       || typeof provider.text !== "string"
@@ -46,7 +50,7 @@ effect function providerReviewSources(context: ContextObject) {
         || !REVIEW_SOURCE_ID.test(source.id)
         || ids.has(source.id)
         || typeof source.text !== "string"
-        || !source.text
+        || !providerTextWritten(source.text)
         || !source.metadata
         || !(
           provider.text.includes(`[${source.id}]`)
