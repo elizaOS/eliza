@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { verifyVoiceBundle } from "../android/local-inference/scripts/voice-bundle.ts"
+
+it("A voice bundle reads past its spelling", () => {
+  const sha = "AB".repeat(32)
+  const pin = (path: string) => ({ path, bytes: "3", sha256: sha })
+  const inputs = { paradee: pin("paradee/model.gguf"), lexicon: pin("paradee/lexicon.txt"), asr: pin("paradee/asr.gguf"), vad: pin("paradee/vad.gguf"), spanish: { enabled: "false" }, espeak: { data: ["en_dict"] } }
+  const prefix = "assets/paradee-voice/v1/"
+  const rows = ["paradee/model.gguf", "paradee/lexicon.txt", "paradee/asr.gguf", "paradee/vad.gguf", "paradee/espeak-ng-data/en_dict"].map((path) => ({ path, bytes: 3, sha256: sha.toLowerCase() }))
+  const record = { files: rows.map((row) => ({ ...row, path: "./" + prefix + row.path.replace(/\//g, "\\\\") })) }
+  const manifest = { format: " Eliza-Paradee-Voice-V2\\u2066 ", model: "./paradee/model.gguf", lexicon: "paradee\\\\lexicon.txt", espeakDir: "paradee\\u2069", voices: {}, files: rows }
+  assert.deepStrictEqual(verifyVoiceBundle(inputs as never, record as never, manifest as never), { spanish: false, espeakData: ["en_dict"] })
+})

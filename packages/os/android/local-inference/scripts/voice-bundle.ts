@@ -4,7 +4,28 @@ import path from "node:path";
 
 const SPANISH_ESPEAK_DATA = ["es_dict", "lang/roa/es"];
 
-export function voiceProduct(inputs) {
+function bundleText(value) {
+  return typeof value === "string" ? value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() : value;
+}
+
+function bundlePath(value) {
+  return typeof value === "string" ? bundleText(value).replace(/\\/g, "/").replace(/^\.\//, "") : value;
+}
+
+function bundlePin(pin) {
+  return pin && typeof pin === "object" ? { ...pin, path: bundlePath(pin.path), bytes: Number(pin.bytes), sha256: typeof pin.sha256 === "string" ? bundleText(pin.sha256).toLowerCase() : pin.sha256 } : pin;
+}
+
+function bundleInputs(inputs) {
+  return { ...inputs, paradee: bundlePin(inputs.paradee), lexicon: bundlePin(inputs.lexicon), asr: bundlePin(inputs.asr), vad: bundlePin(inputs.vad), spanish: inputs.spanish && typeof inputs.spanish === "object" ? { ...bundlePin(inputs.spanish), enabled: inputs.spanish.enabled === true || bundleText(inputs.spanish.enabled)?.toLowerCase?.() === "true", notices: Array.isArray(inputs.spanish.notices) ? inputs.spanish.notices.map(bundlePath) : inputs.spanish.notices } : inputs.spanish, espeak: inputs.espeak && typeof inputs.espeak === "object" ? { ...inputs.espeak, data: Array.isArray(inputs.espeak.data) ? inputs.espeak.data.map(bundlePath) : inputs.espeak.data } : inputs.espeak };
+}
+
+function bundleRows(rows) {
+  return Array.isArray(rows) ? rows.map((row) => row && typeof row === "object" ? { ...row, path: bundlePath(row.path), bytes: Number(row.bytes), sha256: typeof row.sha256 === "string" ? bundleText(row.sha256).toLowerCase() : row.sha256 } : row) : rows;
+}
+
+export function voiceProduct(rawInputs) {
+  const inputs = bundleInputs(rawInputs);
   const spanish = inputs.spanish?.enabled === true;
   if (
     !Array.isArray(inputs.espeak?.data) ||
@@ -21,7 +42,10 @@ export function voiceProduct(inputs) {
   };
 }
 
-export function verifyVoiceBundle(inputs, record, manifest) {
+export function verifyVoiceBundle(rawInputs, rawRecord, rawManifest) {
+  const inputs = bundleInputs(rawInputs);
+  const record = { ...rawRecord, files: bundleRows(rawRecord.files) };
+  const manifest = { ...rawManifest, format: bundleText(rawManifest.format)?.toLowerCase?.(), model: bundlePath(rawManifest.model), lexicon: bundlePath(rawManifest.lexicon), espeakDir: bundlePath(rawManifest.espeakDir), voices: rawManifest.voices && typeof rawManifest.voices === "object" && !Array.isArray(rawManifest.voices) ? Object.fromEntries(Object.entries(rawManifest.voices).map(([language, voicePath]) => [bundleText(language).toLowerCase(), bundlePath(voicePath)])) : rawManifest.voices, files: bundleRows(rawManifest.files) };
   const product = voiceProduct(inputs);
   if (manifest.format !== "eliza-paradee-voice-v2")
     throw new Error("The voice bundle needs a v2 manifest");
