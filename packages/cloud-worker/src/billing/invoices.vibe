@@ -52,11 +52,16 @@ const portalConfigurationVersion = "subscription-v1"
 
 const invoiceIdPattern = /^in_[A-Za-z0-9_]{1,250}$/
 
+export function invoiceTextWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
+const Written = Schema.String.check(Schema.isMinLength(1), Schema.makeFilter(invoiceTextWritten))
 const ProviderLine = Schema.Struct({
-  id: Schema.String,
+  id: Written,
   description: Schema.optionalKey(Schema.NullOr(Schema.String)),
   amount: Schema.Int,
-  currency: Schema.String,
+  currency: Written,
   quantity: Schema.optionalKey(Schema.NullOr(Schema.Int)),
   period: Schema.Struct({ start: Schema.Int, end: Schema.Int })
 })
@@ -64,13 +69,13 @@ const ProviderLine = Schema.Struct({
 const ProviderLines = Schema.Struct({ data: Schema.Array(ProviderLine), has_more: Schema.Boolean })
 
 const ProviderInvoice = Schema.Struct({
-  id: Schema.String,
+  id: Written,
   customer: Schema.NullOr(Schema.String),
   number: Schema.optionalKey(Schema.NullOr(Schema.String)),
   status: Schema.NullOr(Schema.Literals(["draft", "open", "paid", "uncollectible", "void"])),
   amount_due: Schema.Int,
   amount_paid: Schema.Int,
-  currency: Schema.String,
+  currency: Written,
   hosted_invoice_url: Schema.optionalKey(Schema.NullOr(Schema.String)),
   invoice_pdf: Schema.optionalKey(Schema.NullOr(Schema.String)),
   created: Schema.Int,
