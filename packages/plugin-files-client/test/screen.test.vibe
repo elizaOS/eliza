@@ -4,6 +4,7 @@ import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { filesClient, type ElizaFilesPlugin, type FileOutcomeRow } from "@elizaos/os-bridges"
 import { decodeFilesOperation, type FilesAgentOperation } from "../src/contract.vibe"
 import { fittedSize, imageAdmitted, pageSetAdmitted } from "../src/documents/images.vibe"
+import { filterMatches, inCategory } from "../src/storage/model.vibe"
 import {
   type FilesAnswers, type FilesCategoryGroups, type FilesTrashing,
   FileHandles, FilesBrowsing, FilesChange, FilesDestination, FilesItems, FilesPreview, FilesRecent, FilesScreenHost, FilesSearch, FilesTrash, FilesTrashFacts,
@@ -744,4 +745,14 @@ it.effect('Refuse an image before it can exhaust the device (spec/files/images.m
     fittedSize(4096, 2048),
     fittedSize(640, 480),
   ], [true, false, false, false, true, false, false, false, { width: 2048, height: 1024 }, { width: 640, height: 480 }])
+})
+
+it.effect('Files categories read a media type past its case and parameters (spec/files/screen/search.md, "Story: Filter what I see")', effect () => {
+  const entry = { path: "Download/memo.txt", name: "memo.txt", directory: false, mimeType: " Text/Plain ; charset=utf-8", size: 10, modified: day }
+  try Effect.try(() => {
+    assert.isTrue(inCategory("documents", entry))
+    assert.isTrue(filterMatches({ kind: "document" }, entry))
+    assert.isTrue(inCategory("images", { ...entry, mimeType: "IMAGE/PNG" }))
+    assert.isFalse(inCategory("documents", { ...entry, mimeType: "text/html; charset=utf-8" }))
+  })
 })
