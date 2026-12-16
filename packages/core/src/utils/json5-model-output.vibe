@@ -22,14 +22,34 @@ function isContainer(value: unknown, allowArray: boolean): value is JsonContaine
   return value !== null && typeof value === "object" && (allowArray || !Array.isArray(value))
 }
 
+// A compact fence body can itself contain a triple backtick, inside a
+// string value ({"sample":"```"}) or a comment. The first triple
+// backtick after the opener is then body content, not the closing
+// fence: closing there truncates the source mid-string and the parse
+// fails, so a compact fence the formal fence path reads fine (its
+// span scan is line based) returns null here. Try each later triple
+// backtick as the close and keep the first source that parses as a
+// container. A truncated source cannot parse (it ends inside a
+// string or comment), and a source that already parses cannot be
+// extended past a triple backtick into a different value, so the
+// first parseable close is the fence's real end. When no close
+// parses, the first-close candidate is returned unchanged.
 effect function backtickFenceCandidate(text: string, allowArray: boolean) {
   const start = text.indexOf("```")
   if (start < 0) return null
   const bodyStart = start + 3
-  const close = text.indexOf("```", bodyStart)
+  let close = text.indexOf("```", bodyStart)
   if (close < 0) return null
-  const source = text.slice(bodyStart, close).replace(backtickJsonLabel, "").trim()
-  const value = try parseCandidate(source, allowArray)
+  const firstClose = close
+  const firstSource = text.slice(bodyStart, close).replace(backtickJsonLabel, "").trim()
+  let source = firstSource
+  let value = try parseCandidate(source, allowArray)
+  while (value === null) {
+    close = text.indexOf("```", close + 3)
+    if (close < 0) return { source: firstSource, value, start, end: firstClose + 3 }
+    source = text.slice(bodyStart, close).replace(backtickJsonLabel, "").trim()
+    value = try parseCandidate(source, allowArray)
+  }
   return { source, value, start, end: close + 3 }
 }
 

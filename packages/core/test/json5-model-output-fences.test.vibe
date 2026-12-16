@@ -214,3 +214,48 @@ it.effect("Read whole model responses with formal and compact fences (spec/core/
     unlabeled: '{"ok": true}',
   })
 })
+
+it.effect("parseJSONObjectFromText reads a compact fence whose body contains triple backticks (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
+  const tildeJson = ["~~~json", '{"title": "Tilde"}', "~~~"].join("\n")
+  const innerAfterTilde = tildeJson + '\nResult: ```json {"d":"```"} ```'
+  const badThenFormal = '```json {bad} ```\n```json\n{"b":2}\n```'
+  const tsLiteral = '```ts\n```json {"a":1}```\n```'
+
+  assert.deepStrictEqual({
+    sample: parseJSONObjectFromText('```json {"sample":"```"} ```'),
+    description: parseJSONObjectFromText('```json {"title":"Code","description":"Use ```ts in tests"} ```'),
+    prose: parseJSONObjectFromText('Result: ```json {"d":"a ``` b"} ``` done'),
+    json5Quoted: parseJSONObjectFromText("```json5 {title: 'a ``` b'}```"),
+    array: extractAndParseJSONObjectFromTextOrThrow('```json ["```", 2] ```'),
+    blockComment: parseJSONObjectFromText('```json {"a":1} /* ``` */ ```'),
+    key: parseJSONObjectFromText('```json {"```":1} ```'),
+    nested: parseJSONObjectFromText('```json {"outer":{"inner":"x ``` y"},"n":2} ```'),
+    attached: parseJSONObjectFromText('```json{"d":"```"}```'),
+    innerAfterTilde: parseJSONObjectFromText(innerAfterTilde),
+    siblings: parseJSONObjectFromText('```json {"a":1} ``` ```json {"b":2} ```'),
+    badThenFormal: parseJSONObjectFromText(badThenFormal),
+    tsLiteral: parseJSONObjectFromText(tsLiteral),
+    unclosedInner: parseJSONObjectFromText('```json {"a":"```"}'),
+    jsonlInner: parseJSONObjectFromText('```jsonl {"a":"```"} ```'),
+    scalarBody: parseJSONObjectFromText('```json "```" ```'),
+    lineComment: parseJSONObjectFromText('```json {"a":1} // ```\n```'),
+  }, {
+    sample: { sample: "```" },
+    description: { title: "Code", description: "Use ```ts in tests" },
+    prose: { d: "a ``` b" },
+    json5Quoted: { title: "a ``` b" },
+    array: ["```", 2],
+    blockComment: { a: 1 },
+    key: { "```": 1 },
+    nested: { outer: { inner: "x ``` y" }, n: 2 },
+    attached: { d: "```" },
+    innerAfterTilde: { d: "```" },
+    siblings: { a: 1 },
+    badThenFormal: { b: 2 },
+    tsLiteral: null,
+    unclosedInner: null,
+    jsonlInner: null,
+    scalarBody: null,
+    lineComment: { a: 1 },
+  })
+})
