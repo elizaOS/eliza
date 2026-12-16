@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { stageIdWritten } from "../src/services/trajectory-semantic-stage.vibe"
+
+it("No trajectory stage id renders as nothing", () => {
+  assert.isFalse(stageIdWritten("\u200b"))
+  assert.isFalse(stageIdWritten("\u2060"))
+  assert.isFalse(stageIdWritten("\u00ad"))
+  assert.isFalse(stageIdWritten("\u0600"))
+  assert.isFalse(stageIdWritten("\u0007"))
+  assert.isFalse(stageIdWritten("\u0301"))
+  assert.isFalse(stageIdWritten("  "))
+  assert.isTrue(stageIdWritten("stage-1"))
+})
