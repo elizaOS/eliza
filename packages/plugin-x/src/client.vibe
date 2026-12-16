@@ -161,7 +161,7 @@ export function parseTweetV2ToV1(tweetV2: RawTweetV2, includes?: RawIncludesV2):
         id: matchedPoll.id,
         options: (matchedPoll.options ?? []).map((o) => ({
           ...(o.position !== undefined ? { position: o.position } : {}),
-          label: o.label,
+          label: o.label.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\u{e0100}-\u{e01ef}]/gu, ""),
           ...(o.votes !== undefined ? { votes: o.votes } : {}),
         })),
         ...(matchedPoll.duration_minutes !== undefined
