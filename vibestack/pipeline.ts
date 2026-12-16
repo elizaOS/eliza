@@ -1,4 +1,8 @@
 import { InstallationChanged } from "./installed.ts";
+export function prototypeDetailWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+}
+
 // The spec pipeline and command line, which spec.ts runs. Parsing, review, generation, simulation and proof each have one implementation.
 import { channel } from "node:diagnostics_channel";
 import type { ChildProcess } from "node:child_process";
@@ -137,7 +141,7 @@ export function nextStep(
       traces: "compare the failing step with the rule and correct the implementation or its specification",
       explore: "replay the failing interaction, fix the page or the incorrect property and preserve the failing case",
       prototype: first.where !== PROTOTYPE_NOTES ? `run \`${traceCmd}\`, repair each named story, Quint, shell and journey link, and keep the prototype and implementation in sync`
-        : first.detail === "" ? `repair ${first.where} as {"v":1,"notes":[…]}, or remove it if it holds no notes still to apply` : "apply each note to the prototype and the spec, then remove it from the file",
+        : !prototypeDetailWritten(first.detail) ? `repair ${first.where} as {"v":1,"notes":[…]}, or remove it if it holds no notes still to apply` : "apply each note to the prototype and the spec, then remove it from the file",
       review: "reconcile the named review item",
       skipped: "resolve the missing prerequisite",
     };

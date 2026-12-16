@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { prototypeDetailWritten } from "../../pipeline.ts"
+
+it("No prototype detail renders as nothing", () => {
+  assert.isFalse(prototypeDetailWritten("\u200b"))
+  assert.isFalse(prototypeDetailWritten("  "))
+  assert.isTrue(prototypeDetailWritten("tighten copy"))
+})
