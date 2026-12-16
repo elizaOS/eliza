@@ -7,10 +7,12 @@ package ai.eliza.plugins.location
 
 import android.Manifest
 import android.content.Context
+import android.content.ContextWrapper
 import android.location.Criteria
 import android.location.Location
 import android.location.LocationManager
 import android.os.Build
+import android.os.Looper
 import android.os.SystemClock
 import androidx.test.core.app.ActivityScenario
 import androidx.lifecycle.Lifecycle
@@ -93,6 +95,50 @@ class LocationFixReaderInstrumentedTest {
             }, { code, message -> fail("$code: $message") })
         }
         assertTrue("Cached read must settle", cachedResult.await(1, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun navigationAndTimeoutContinueDuringProviderLookup() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val settled = CountDownLatch(1)
+        val outcome = AtomicReference<String>()
+        val lookupThread = AtomicReference<Thread>()
+        val delayed = object : ContextWrapper(context) {
+            override fun getSystemService(name: String): Any? {
+                if (name == Context.LOCATION_SERVICE) {
+                    lookupThread.set(Thread.currentThread())
+                    entered.countDown()
+                    if (Looper.myLooper() != Looper.getMainLooper()) {
+                        check(release.await(5, TimeUnit.SECONDS))
+                    }
+                }
+                return super.getSystemService(name)
+            }
+        }
+        try {
+            instrumentation.runOnMainSync {
+                handles += LocationFixReader(delayed).getCurrentPosition("high", 500, 0, { _, _ ->
+                    outcome.set("fix")
+                    settled.countDown()
+                }, { code, _ ->
+                    outcome.set(code)
+                    settled.countDown()
+                })
+            }
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            assertNotSame("Location lookup ran on the UI thread", Looper.getMainLooper().thread, lookupThread.get())
+            requireNotNull(scenario).moveToState(Lifecycle.State.STARTED)
+            assertEquals(Lifecycle.State.STARTED, scenario?.state)
+            assertTrue(settled.await(2, TimeUnit.SECONDS))
+            assertEquals("TIMEOUT", outcome.get())
+        } finally {
+            release.countDown()
+        }
+        requireNotNull(scenario).moveToState(Lifecycle.State.RESUMED)
+        inject(39.0)
+        instrumentation.waitForIdleSync()
+        assertEquals("TIMEOUT", outcome.get())
     }
 
     @Test
