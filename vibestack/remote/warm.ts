@@ -109,22 +109,34 @@ export function specDirs(worktree: string): string[] {
   return [...found];
 }
 
-const isFormat = (value: unknown): value is EntryFormat => ENTRY_FORMATS.some((format) => format === value);
+function ledgerText(value: unknown): string {
+  return typeof value === "string" ? value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() : "";
+}
+
+const isFormat = (value: unknown): value is EntryFormat => ENTRY_FORMATS.some((format) => format === ledgerText(value).toLowerCase());
+
+function ledgerFormat(value: unknown): EntryFormat {
+  return ledgerText(value).toLowerCase() as EntryFormat;
+}
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
-function parseLedger(value: unknown): Ledger {
+export function parseLedger(value: unknown): Ledger {
   if (!isObject(value)) return emptyLedger;
   const { box, imported, published, fresh, reads } = value;
-  const isPublished = (ref: unknown) => isObject(ref) && typeof ref.sha256 === "string" && typeof ref.bytes === "number"
-    && typeof ref.entries === "number" && typeof ref.at === "string" && isFormat(ref.format);
-  if (typeof box !== "string" || !isObject(imported) || !Object.values(imported).every((at) => typeof at === "string")) return emptyLedger;
-  if (!Array.isArray(published) || !published.every(isPublished) || !Array.isArray(fresh) || !fresh.every((item) => typeof item === "string")) return emptyLedger;
-  if (!isObject(reads) || !Object.values(reads).every(isFormat)) return emptyLedger;
-  return { box, imported: imported as Record<string, string>, published: published as Published[], fresh: fresh as string[], reads: reads as Record<string, EntryFormat> };
+  const plainPublished = Array.isArray(published) ? published.map((ref) => isObject(ref) ? { ...ref, sha256: ledgerText(ref.sha256).toLowerCase(), bytes: Number(ref.bytes), entries: Number(ref.entries), at: ledgerText(ref.at), format: ledgerFormat(ref.format) } : ref) : published;
+  const isPublished = (ref: unknown) => isObject(ref) && typeof ref.sha256 === "string" && ref.sha256 !== "" && typeof ref.bytes === "number" && Number.isFinite(ref.bytes) && ref.bytes >= 0
+    && typeof ref.entries === "number" && Number.isFinite(ref.entries) && ref.entries >= 0 && typeof ref.at === "string" && ref.at !== "" && isFormat(ref.format);
+  const importedEntries = isObject(imported) ? Object.entries(imported).map(([sha, at]): [string, unknown] => [ledgerText(sha).toLowerCase(), typeof at === "string" ? ledgerText(at) : at]) : [];
+  const readEntries = isObject(reads) ? Object.entries(reads).map(([slug, format]): [string, unknown] => [ledgerText(slug), format]) : [];
+  const collides = (entries: readonly (readonly [string, unknown])[]) => new Set(entries.map(([key]) => key)).size !== entries.length;
+  if (typeof box !== "string" || ledgerText(box) === "" || !isObject(imported) || collides(importedEntries) || !importedEntries.every(([sha, at]) => sha !== "" && typeof at === "string" && at !== "")) return emptyLedger;
+  if (!Array.isArray(plainPublished) || !plainPublished.every(isPublished) || !Array.isArray(fresh) || !fresh.every((item) => typeof item === "string" && ledgerText(item) !== "")) return emptyLedger;
+  if (!isObject(reads) || collides(readEntries) || !readEntries.every(([slug, format]) => slug !== "" && isFormat(format))) return emptyLedger;
+  return { box: ledgerText(box), imported: Object.fromEntries(importedEntries), published: plainPublished as Published[], fresh: fresh.map((item) => ledgerText(item)), reads: Object.fromEntries(readEntries.map(([slug, format]) => [slug, ledgerFormat(format)])) };
 }
 
 function readLedger(file: string): Ledger {
-  try { return parseLedger(JSON.parse(fs.readFileSync(file, "utf8"))); } catch { return emptyLedger; }
+  try { return parseLedger(JSON.parse(fs.readFileSync(file, "utf8").replace(/^[\s\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]+/gu, ""))); } catch { return emptyLedger; }
 }
 
 /** Rewrites the ledger under its lock, unless `change` hands back the ledger it was given: every worktree of the box harvests into it. */
