@@ -41,13 +41,18 @@ function buildSyncedReference(
   revision: string | undefined,
   expiresAt: string | undefined,
 ): ContentReference {
-  return {
-    kind: base.kind,
-    ref: base.ref,
-    ...(revision !== undefined ? { revision } : {}),
-    ...(base.resumability !== undefined ? { resumability: base.resumability } : {}),
-    ...(expiresAt !== undefined ? { expiresAt } : {}),
+  const synced: ContentReference = { ...base }
+  if (revision !== undefined) {
+    synced.revision = revision
+  } else {
+    delete synced.revision
   }
+  if (expiresAt !== undefined) {
+    synced.expiresAt = expiresAt
+  } else {
+    delete synced.expiresAt
+  }
+  return synced
 }
 
 function compareText(a: string, b: string): number {
