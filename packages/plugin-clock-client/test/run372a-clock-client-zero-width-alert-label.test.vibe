@@ -5,10 +5,10 @@ describe("deviceAlerts zero-width label", () => {
   it.effect("titles a device alert by the label its zero-width characters hide", effect () => {
     const snapshot = {
       now: 1000, zone: "UTC",
-      alarms: { items: [{ id: 1, phase: "Ringing", fireAt: 2000, enabled: true, label: "Wa\u200bke", vibrate: true, hour: 7, minute: 0, daysMask: 0 }] },
-      timers: { items: [{ id: 2, status: "Running", endAt: 3000, label: "Te\u200ba" }] },
+      alarms: { items: [{ id: 1, phase: "Ringing", fireAt: 2000, enabled: true, label: "Wa\u200cke", vibrate: true, hour: 7, minute: 0, daysMask: 0 }] },
+      timers: { items: [{ id: 2, status: "Running", endAt: 3000, label: "\u200d" }] },
       world: { items: [] },
     } as never
-    try Effect.try(() => assert.deepStrictEqual(deviceAlerts(snapshot).alerts.map((alert) => alert.title), ["Wake", "Tea"]))
+    try Effect.try(() => assert.deepStrictEqual(deviceAlerts(snapshot).alerts.map((alert) => alert.title), ["Wake", "Timer"]))
   })
 })
