@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { telephonyTextWritten } from "../src/bridges/definitions/phone.ts"
+
+it("No telephony name renders as nothing", () => {
+  assert.isFalse(telephonyTextWritten("\u200b"))
+  assert.isFalse(telephonyTextWritten("\u2060"))
+  assert.isFalse(telephonyTextWritten("\u00ad"))
+  assert.isFalse(telephonyTextWritten("  "))
+  assert.isTrue(telephonyTextWritten("Carrier"))
+})
