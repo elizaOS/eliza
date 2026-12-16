@@ -759,7 +759,7 @@ module node {
         params.unique ? ["table_name = ?", "agent_id = ?", "is_unique = 1"] : ["table_name = ?", "agent_id = ?"],
         [params.tableName, this.agentId],
         [
-          ["room_id = ?", params.roomId],
+          ["room_id = ?", params.roomId?.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}]/gu, "")],
           ["world_id = ?", params.worldId],
           ["created_at >= ?", params.start],
           ["created_at <= ?", params.end],
@@ -768,7 +768,7 @@ module node {
       const asc = params.orderDirection === "asc"
       const sort = asc ? "ASC" : "DESC"
       const rows = this.openDb().prepare(`SELECT data FROM eliza_memories ${where} ORDER BY created_at ${sort}, id ${sort}`).all(...args)
-      const allowedRooms = params.entityId !== undefined ? new Set(await this.getRoomsForParticipants([params.entityId])) : undefined
+      const allowedRooms = params.entityId !== undefined ? new Set(await this.getRoomsForParticipants([params.entityId.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}]/gu, "")])) : undefined
       const queryLower = params.textContains?.trim().toLowerCase()
       const cursor = params.cursor
       const filtered = rows
@@ -781,8 +781,8 @@ module node {
             if (!passes) return false
           }
           if (allowedRooms && !allowedRooms.has(mem.roomId)) return false
-          if (params.authorEntityIds && !params.authorEntityIds.map((id) => id.replace(/[\u200b-\u200d\ufeff\u2060]/gu, "")).includes(mem.entityId)) return false
-          if (params.excludeRoomIds?.map((id) => id.replace(/[\u200b-\u200d\ufeff\u2060]/gu, "")).includes(mem.roomId)) return false
+          if (params.authorEntityIds && !params.authorEntityIds.map((id) => id.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}]/gu, "")).includes(mem.entityId)) return false
+          if (params.excludeRoomIds?.map((id) => id.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}]/gu, "")).includes(mem.roomId)) return false
           if (queryLower && !(mem.content.text?.toLowerCase().includes(queryLower))) return false
           return objectMatches(mem.metadata as Record<string, unknown> | undefined, params.metadata)
         })
@@ -792,7 +792,7 @@ module node {
 
     async getMemoriesByRoomIds(params: Parameters<Core.IDatabaseAdapter["getMemoriesByRoomIds"]>[0]): Promise<Core.Memory[]> {
       if (params.roomIds.length === 0) return []
-      const roomSet = new Set(params.roomIds)
+      const roomSet = new Set(params.roomIds.map((id) => id.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}]/gu, "")))
       const rows = await this.getMemories({
         tableName: params.tableName,
         textContains: params.textContains,
@@ -815,13 +815,13 @@ module node {
         params.unique ? ["table_name = ?", "agent_id = ?", "embedding IS NOT NULL", "is_unique = 1"] : ["table_name = ?", "agent_id = ?", "embedding IS NOT NULL"],
         [params.tableName, this.agentId],
         [
-          ["room_id = ?", params.roomId],
+          ["room_id = ?", params.roomId?.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}]/gu, "")],
           ["world_id = ?", params.worldId],
-          ["entity_id = ?", params.entityId],
+          ["entity_id = ?", params.entityId?.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}]/gu, "")],
         ],
       )
       const rows = this.openDb().prepare(`SELECT data, embedding FROM eliza_memories ${where}`).all(...args)
-      const skipRooms = new Set(params.excludeRoomIds ?? [])
+      const skipRooms = new Set((params.excludeRoomIds ?? []).map((id) => id.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}]/gu, "")))
       const minSim = params.match_threshold ?? Number.NEGATIVE_INFINITY
       const ranked: Core.Memory[] = []
       for (const row of rows) {

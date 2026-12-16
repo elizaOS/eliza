@@ -18,6 +18,8 @@ describe("getMemories zero-width author and room filter ids", () => {
           await adapter.createMemories([{ tableName: "messages", memory: { id: MEM, agentId: AGENT, entityId: AGENT, roomId: AGENT, content: { text: "Ada Lovelace notes" }, createdAt: 10 } as never }])
           const byAuthor = await adapter.getMemories({ tableName: "messages", authorEntityIds: ["00000000-\u200b0000-0000-0000-000000000001"] } as never)
           const excluded = await adapter.getMemories({ tableName: "messages", excludeRoomIds: ["00000000-\u200b0000-0000-0000-000000000001"] } as never)
+          const byRoom = await adapter.getMemories({ tableName: "messages", roomId: "00000000-\u200c0000-0000-0000-000000000001" } as never)
+          const byRooms = await adapter.getMemoriesByRoomIds({ tableName: "messages", roomIds: ["00000000-\u200c0000-0000-0000-000000000001"] } as never)
           await adapter.close()
           return { ids: byAuthor.map((row) => row.id), excluded: excluded.length }
         })
