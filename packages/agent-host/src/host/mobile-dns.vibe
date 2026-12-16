@@ -19,23 +19,54 @@ module node {
     return isIP(hostname) !== 0 ? "AddressLiteral" : hostname === "localhost" ? "LoopbackName" : "ExternalName"
   }
 
-  function explicitLookup(resolver: dns.Resolver): typeof dns.lookup {
+  export interface FamilyResolver {
+    resolve4(hostname: string, callback: (error: NodeJS.ErrnoException | null, addresses: string[]) => void): void
+    resolve6(hostname: string, callback: (error: NodeJS.ErrnoException | null, addresses: string[]) => void): void
+  }
+
+  export function explicitLookup(resolver: FamilyResolver): typeof dns.lookup {
     return ((hostname: string, options: unknown, callback?: unknown) => {
       const answer = (typeof options === "function" ? options : callback) as Answer
-      const all = typeof options === "object" && options !== null && "all" in options && options.all === true
+      const asked = typeof options === "object" && options !== null ? options as { all?: unknown; family?: unknown } : {}
+      const all = asked.all === true
+      const family = asked.family === 4 || asked.family === 6 ? asked.family : 0
       if (lookupRoute("OtherMobile", nameOf(hostname)) === "NoLookup") {
-        const address = hostname === "localhost" ? "127.0.0.1" : hostname
-        const family = isIP(address)
-        answer(null, all ? [{ address, family }] : address, family)
+        const address = hostname === "localhost" ? (family === 6 ? "::1" : "127.0.0.1") : hostname
+        const literalFamily = isIP(address)
+        answer(null, all ? [{ address, family: literalFamily }] : address, literalFamily)
         return
       }
-      resolver.resolve4(hostname, (error, addresses) => {
-        if (error || addresses.length === 0) {
-          answer(error ?? Object.assign(new Error(`No A record for ${hostname}`), { code: "ENOTFOUND" }), undefined, undefined)
-          return
-        }
-        answer(null, all ? addresses.map((address) => ({ address, family: 4 })) : addresses[0], 4)
-      })
+      const wanted = family === 0 ? [4, 6] : [family]
+      const found: { address: string; family: number }[] = []
+      let failures = 0
+      let settled = false
+      let firstError: NodeJS.ErrnoException | null = null
+      for (const wantedFamily of wanted) {
+        const resolve = wantedFamily === 4 ? resolver.resolve4.bind(resolver) : resolver.resolve6.bind(resolver)
+        resolve(hostname, (error, addresses) => {
+          if (settled) return
+          if (error || addresses.length === 0) {
+            failures += 1
+            firstError ??= error
+          } else {
+            found.push(...addresses.map((address) => ({ address, family: wantedFamily })))
+          }
+          if (!all && found.length > 0) {
+            const chosen = found[0]
+            settled = true
+            if (chosen !== undefined) answer(null, chosen.address, chosen.family)
+            return
+          }
+          if (found.length + failures < wanted.length && !(found.length > 0 && failures + 1 >= wanted.length)) return
+          if (failures >= wanted.length && found.length === 0) {
+            settled = true
+            answer(firstError ?? Object.assign(new Error(`No address record for ${hostname}`), { code: "ENOTFOUND" }), undefined, undefined)
+          } else if (all) {
+            settled = true
+            answer(null, found, undefined)
+          }
+        })
+      }
     }) as typeof dns.lookup
   }
 
@@ -67,7 +98,8 @@ module node {
     return undefined
   }
 }
-import { configureResolvers } from node
+import { configureResolvers, explicitLookup, type FamilyResolver } from node
+export { explicitLookup, type FamilyResolver }
 
 error MobileDnsRefused { servers: string }
 
