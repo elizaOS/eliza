@@ -139,7 +139,9 @@ function httpDateMs(value: string, nowMs: number): number | undefined {
     const hours = Number(index === 2 ? matched[4] : matched[5])
     const minutes = Number(index === 2 ? matched[5] : matched[6])
     const seconds = Number(index === 2 ? matched[6] : matched[7])
-    if (month < 0 || day < 1 || hours > 23 || minutes > 59 || seconds > 59) return undefined
+    // RFC 9110 permits second 60 only as a leap second, 23:59:60.
+    const leapSecond = hours === 23 && minutes === 59 && seconds === 60
+    if (month < 0 || day < 1 || hours > 23 || minutes > 59 || (seconds > 59 && !leapSecond)) return undefined
     let year = Number(rawYear)
     if (rawYear.length === 2) {
       const horizon = new Date(nowMs)
@@ -147,8 +149,10 @@ function httpDateMs(value: string, nowMs: number): number | undefined {
       year += Math.floor(horizon.getUTCFullYear() / 100) * 100
       if (Date.UTC(year, month, day, hours, minutes, seconds) > horizon.getTime()) year -= 100
     }
+    // Date.UTC rolls 23:59:60 to 00:00:00 the next day; validate the named
+    // calendar date and weekday at 23:59:59 so the roll cannot mask either.
     const epochMs = Date.UTC(year, month, day, hours, minutes, seconds)
-    const parsed = new Date(epochMs)
+    const parsed = new Date(leapSecond ? epochMs - 1000 : epochMs)
     const valid = parsed.getUTCFullYear() === year && parsed.getUTCMonth() === month && parsed.getUTCDate() === day
       && DAY_NAMES[parsed.getUTCDay()] === weekday.slice(0, 3)
     return valid && Number.isSafeInteger(epochMs) ? epochMs : undefined
