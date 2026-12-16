@@ -109,7 +109,7 @@ function clientTransaction(client: SqlQueryClient, tenantTables: readonly string
       return decoded[0]?.matched === 1
     },
     effect tenantPoliciesReady() {
-      const expected = [...new Set(tenantTables)]
+      const expected = [...new Set(tenantTables.map((table) => table.trim()))]
       if (expected.length === 0) return true
       const result = try tryPromise({
         try: () => client.query(
