@@ -1,0 +1,29 @@
+import { assert, describe, it } from "@effect/vitest"
+import { SignalAccountInvalid, signalAccountClient } from "../src/index.vibe"
+
+describe("signalAccountClient negative disappearing timer", () => {
+  it.effect("sets no Signal disappearing timer below zero", effect () => {
+    const calls: string[] = []
+    const transport = {
+      request: (_method: string, path: string) => {
+        calls.push(path)
+        return Effect.succeed({ status: 200, body: { ok: true } })
+      },
+    }
+    const client = signalAccountClient(transport as never)
+    const refused = client.setDisappearing("chat-1", -5 as never) catch (error) =>
+      error instanceof SignalAccountInvalid ? "refused" : "unexpected"
+    const fractional = client.setDisappearing("chat-1", 1.5 as never) catch (error) =>
+      error instanceof SignalAccountInvalid ? "refused" : "unexpected"
+    const notANumber = client.setDisappearing("chat-1", Number.NaN as never) catch (error) =>
+      error instanceof SignalAccountInvalid ? "refused" : "unexpected"
+    try client.setDisappearing("chat-1", 0 as never)
+    try client.setDisappearing("chat-1", 60 as never)
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.strictEqual(fractional, "refused")
+      assert.strictEqual(notANumber, "refused")
+      assert.deepStrictEqual(calls, ["/chats/chat-1/disappearing", "/chats/chat-1/disappearing"])
+    })
+  })
+})
