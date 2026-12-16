@@ -38,9 +38,13 @@ module node {
     readonly directory?: string
   }
 
+  export function bundleNameWritten(value: string): boolean {
+    return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+  }
+  const WrittenName = Schema.Trimmed.check(Schema.isMinLength(1), Schema.makeFilter(bundleNameWritten))
   const PackageSource = Schema.Struct({
-    name: Schema.Trimmed.check(Schema.isMinLength(1)),
-    version: Schema.Trimmed.check(Schema.isMinLength(1)),
+    name: WrittenName,
+    version: WrittenName,
   })
   const decodePackage = Schema.decodeUnknownOption(Schema.fromJsonString(PackageSource))
   const decodeSmoke = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
@@ -49,7 +53,7 @@ module node {
   })))
   const Sha256 = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
   const decodeWorker = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
-    executable: Schema.Trimmed.check(Schema.isMinLength(1)), sha256: Sha256,
+    executable: WrittenName, sha256: Sha256,
   })))
   const assets = ["pglite.wasm", "initdb.wasm", "pglite.data"]
   const vectorExtension = "vector.tar.gz"
@@ -428,7 +432,7 @@ module node {
 import { buildFrom, type BuildAgentBundle } from node
 import { variantLoadList, type DeviceVariant } from "../../gen/agent__plugins__bundle.ts"
 import { groupLists, type BundleManifest } from "./manifest.schema.vibe"
-export { readBundleManifest, type BuildAgentBundle } from node
+export { bundleNameWritten, readBundleManifest, type BuildAgentBundle } from node
 export { ProfileGroups, type BundleManifest } from "./manifest.schema.vibe"
 export type { DeviceVariant } from "../../gen/agent__plugins__bundle.ts"
 export {
