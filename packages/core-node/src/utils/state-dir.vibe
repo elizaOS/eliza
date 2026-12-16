@@ -33,6 +33,7 @@ function isSafeNamespace(value: string): boolean {
   const stem = (value.split(".")[0] ?? "").replace(/ +$/, "")
   return (
     value.length > 0
+    && new TextEncoder().encode(value).length <= 255
     && !/[. ]$/.test(value)
     && !/[<>:"/\\|?*\p{Cc}]/u.test(value)
     && !WINDOWS_RESERVED_NAMESPACE.test(stem)
