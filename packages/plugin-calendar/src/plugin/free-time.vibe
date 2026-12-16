@@ -58,7 +58,7 @@ function ownerDeclined(event: CalendarEvent): boolean {
 
 function markedFree(event: CalendarEvent): boolean {
   const transparency = event.metadata.transparency
-  return typeof transparency === "string" && ["transparent", "free"].includes(transparency.trim().toLowerCase())
+  return typeof transparency === "string" && ["transparent", "free"].includes(transparency.replace(/[\u200B-\u200D\uFEFF]/g, "").trim().toLowerCase())
 }
 
 export function blockingSpans(events: readonly CalendarEvent[], timeZone: string): TimeWindow[] | undefined {
