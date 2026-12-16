@@ -156,6 +156,28 @@ describe("webSearchEdgePlugin and edge evidence", () => {
     )
   })
 
+  it('honours numResults and refuses a count that cannot hold (spec/webSearch/edge.md, "Story: Bound edge provider selection and public article fetches")', async () => {
+    const rawPayload = JSON.stringify({
+      results: [
+        { url: "https://example.com/one", title: "One", excerpts: ["first"] },
+        { url: "https://example.com/two", title: "Two", excerpts: ["second"] },
+        { url: "https://example.com/three", title: "Three", excerpts: ["third"] },
+      ],
+    })
+    const fetchMock = vi.fn(async () => mcpResponse(rawPayload))
+    setGlobalFetch(fetchMock as typeof fetch)
+    const capped = await runWebSearchEdge("bounded results", { numResults: 1 })
+    expect(capped.success).toBe(true)
+    expect(capped.data?.sourceUrls).toHaveLength(1)
+    expect((capped.promptData as { results: unknown[] }).results).toHaveLength(1)
+    for (const numResults of [0, -2, 1.5, Number.NaN]) {
+      const refused = await runWebSearchEdge("bounded results", { numResults })
+      expect(refused.success).toBe(false)
+      expect(refused.text).toContain("numResults")
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
   it('extracts structured and prose URLs, rejects credentials/private hosts, and bounds hostile JSON (spec/webSearch/edge.md, "Story: Bound edge provider selection and public article fetches")', () => {
     expect(
       webSearchSourceUrls(
