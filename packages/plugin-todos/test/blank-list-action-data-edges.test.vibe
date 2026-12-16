@@ -51,3 +51,8 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(todoListDataText("\u180B"), undefined)
   assert.strictEqual(todoListDataText("\u034F"), undefined)
 })
+
+it("keycap after text survives and alternating blank-mark tails strip", () => {
+  assert.strictEqual(todoListDataText("x1\uFE0F\u20E3"), "x1\uFE0F\u20E3")
+  assert.strictEqual(todoListDataText("Ship" + "\u200b\u0301".repeat(4000)), "Ship")
+})
