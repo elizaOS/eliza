@@ -1,0 +1,21 @@
+import { assert, describe, it } from "@effect/vitest"
+import { discoverGateways, listDiscoveredGateways } from "../src/index.vibe"
+
+describe("gateway duplicate discovery", () => {
+  it.effect("lists each discovered gateway once however often it is advertised", effect () => {
+    const gateway = (stableId: string) => ({
+      stableId, name: stableId, host: "gw.local", port: 18789, tlsEnabled: false, isLocal: true,
+    })
+    const reply = { status: "ok", gateways: [gateway("a"), gateway("a"), gateway("b")] }
+    const port = {
+      startDiscovery: async () => reply,
+      getDiscoveredGateways: async () => reply,
+    }
+    const discovered = try discoverGateways({ timeout: 500 }, port as never)
+    const listed = try listDiscoveredGateways(port as never)
+    try Effect.try(() => {
+      assert.deepStrictEqual(discovered.gateways.map((entry) => entry.stableId), ["a", "b"])
+      assert.deepStrictEqual(listed.gateways.map((entry) => entry.stableId), ["a", "b"])
+    })
+  })
+})
