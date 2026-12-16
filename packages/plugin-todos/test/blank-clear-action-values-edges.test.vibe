@@ -67,3 +67,10 @@ it("a keycap without VS16 followed by a dangling mark is not duplicated", () => 
   assert.strictEqual(todoClearValuesText("*\u20E3\u0301"), "*\u20E3")
   assert.strictEqual(todoClearValuesText("x1\u20E3\u0301"), "x1\u20E3")
 })
+
+it("a keycap followed by a second U+20E3 is not duplicated", () => {
+  assert.strictEqual(todoClearValuesText("1\u20E3\u20E3"), "1\u20E3")
+  assert.strictEqual(todoClearValuesText("#\u20E3\u20E3"), "#\u20E3")
+  assert.strictEqual(todoClearValuesText("x1\u20E3\u20E3"), "x1\u20E3")
+  assert.strictEqual(todoClearValuesText("1\u20E3\u0301\u20E3"), "1\u20E3")
+})
