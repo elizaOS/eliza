@@ -90,10 +90,14 @@ export function noticeOwnerFence<T>(operations: NoticeFenceOperations<T>): Notic
   }
 }
 
+export function noticeAccountWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 effect function publishFence<T>(operations: NoticeFenceOperations<T>, account: Account, generation: number, current: () => NoticeFence, transition: Promise<Exit.Exit<T, Cause.UnknownError>>, valid: () => boolean, retry: () => void): void!! {
   const done = try promise(() => transition)
   if (Exit.isFailure(done)) return retry()
-  if (generation !== current().generation || account.userId === "") return
+  if (generation !== current().generation || !noticeAccountWritten(account.userId)) return
   if (!valid()) return retry()
   const restored = try exit(tryPromise(() => operations.restore(done.value, account, valid)))
   if (Exit.isFailure(restored) || !valid()) retry()

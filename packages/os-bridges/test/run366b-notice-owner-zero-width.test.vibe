@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { noticeAccountWritten } from "../src/bridges/notices.vibe"
+
+it("No notice owner account renders as nothing", () => {
+  assert.isFalse(noticeAccountWritten("\u200b"))
+  assert.isTrue(noticeAccountWritten("user-1"))
+})
