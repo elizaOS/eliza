@@ -21,20 +21,30 @@ export const workerRoutes: ReadonlyArray<Route> = workerAreas.flatMap((each) => 
 
 export const computeRoutes = [...inference.routes, ...speech.routes, tileRoute]
 
+function routeMethodText(method: string): string {
+  return method.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toUpperCase()
+}
+
+function routePathText(pathname: string): string {
+  const spelled = pathname.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().split(/[?#]/)[0] ?? ""
+  const plain = (spelled.startsWith("/") ? spelled : "/" + spelled).replace(/\/{2,}/g, "/")
+  return plain.length > 1 ? plain.replace(/\/+$/, "") : plain
+}
+
 export function ownsComputePath(method: string, path: string): boolean {
-  return matchRoute(computeRoutes, method, path).kind !== "none"
+  return matchRoute(computeRoutes, routeMethodText(method), routePathText(path)).kind !== "none"
 }
 
 export const relayRoutes: ReadonlyArray<Route> = relaySpeechRoutes
 
 export function matchRelay(method: string, pathname: string) {
-  return matchRoute(relayRoutes, method, pathname).kind
+  return matchRoute(relayRoutes, routeMethodText(method), routePathText(pathname)).kind
 }
 
 const workerSweeps: ReadonlyArray<Sweep> = workerAreas.flatMap((each) => each.sweeps)
 
 export function answerOf(method: string, pathname: string, workerOnly: boolean, graceGoogle: boolean): WorkerAnswer {
-  return workerAnswer(matchRoute(workerRoutes, method, pathname).kind !== "none", workerOnly, graceGoogle)
+  return workerAnswer(matchRoute(workerRoutes, routeMethodText(method), routePathText(pathname)).kind !== "none", workerOnly, graceGoogle)
 }
 
 export function dueSweeps(scheduledAt: number): ReadonlyArray<Sweep> {
