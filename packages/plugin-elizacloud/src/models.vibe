@@ -170,10 +170,17 @@ function collectToolCallDeltas(slots: Map<number, StreamedToolCall>, raw: readon
   for (const entry of raw ?? []) {
     if (typeof entry !== "object" || entry === null) continue
     const delta = entry as { index?: unknown; id?: unknown; function?: { name?: unknown; arguments?: unknown } }
-    const index = typeof delta.index === "number" && Number.isSafeInteger(delta.index) && delta.index >= 0 ? delta.index : slots.size
+    const lastIndex = slots.size === 0 ? 0 : Math.max(...slots.keys())
+    const lastSlot = slots.get(lastIndex)
+    const startsNewCall = typeof delta.id === "string" && delta.id !== "" && lastSlot !== undefined && lastSlot.id !== "" && delta.id !== lastSlot.id
+    const index = typeof delta.index === "number" && Number.isSafeInteger(delta.index) && delta.index >= 0
+      ? delta.index
+      : startsNewCall ? lastIndex + 1 : lastIndex
     const slot = slots.get(index) ?? { id: "", name: "", argumentsText: "" }
     if (typeof delta.id === "string" && delta.id !== "") slot.id = delta.id
-    if (typeof delta.function?.name === "string" && delta.function.name !== "") slot.name = delta.function.name
+    if (typeof delta.function?.name === "string" && delta.function.name !== "") {
+      slot.name = delta.function.name.startsWith(slot.name) ? delta.function.name : slot.name + delta.function.name
+    }
     if (typeof delta.function?.arguments === "string") slot.argumentsText += delta.function.arguments
     slots.set(index, slot)
   }
@@ -202,7 +209,7 @@ effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, param
   const [firstStop, ...restStop] = params.stopSequences ?? []
   const format = typeof params.responseFormat === "string" ? params.responseFormat : params.responseFormat?.type
   const tools = cloudTools(params)
-  const toolChoice = cloudToolChoice(params)
+  const toolChoice = tools === undefined ? undefined : cloudToolChoice(params)
   const request: ChatRequest = {
     model: params.model !== undefined && params.model.trim() !== "" ? params.model.trim() : modelId,
     messages: [firstMessage, ...restMessages],
@@ -235,7 +242,7 @@ effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, param
     },
     catch: (cause) => new CloudModelFailed({ stage: "stream", status: 0, detail: cause instanceof Error ? cause.message : "Cloud chat stream interrupted." }),
   })
-  if ((params.tools !== undefined && params.tools.length > 0) || params.toolChoice !== undefined) {
+  if (params.tools !== undefined) {
     return { text: collected, toolCalls: streamedToolCalls(toolSlots) }
   }
   return collected

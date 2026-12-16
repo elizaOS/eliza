@@ -140,11 +140,11 @@ module node {
           if (Array.isArray(parsed.tools) && parsed.tools.length > 0) {
             const toolChunk = JSON.stringify({
               id: "cmpl-1", object: "chat.completion.chunk", created: 1700000000, model,
-              choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "NOTES_LIST", arguments: "{\"limit\":" } }] }, finish_reason: null }],
+              choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "NOTES_", arguments: "{\"limit\":" } }] }, finish_reason: null }],
             })
             const toolTail = JSON.stringify({
               id: "cmpl-1", object: "chat.completion.chunk", created: 1700000000, model,
-              choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: "5}" } }] }, finish_reason: "tool_calls" }],
+              choices: [{ index: 0, delta: { tool_calls: [{ function: { name: "LIST", arguments: "5}" } }] }, finish_reason: "tool_calls" }],
             })
             res.end(`data: ${toolChunk}\n\ndata: ${toolTail}\n\ndata: [DONE]\n\n`)
             return
@@ -430,6 +430,14 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
         tools: [{ name: "NOTES_LIST", parameters: { type: "object" } }],
         toolChoice: { type: "tool", name: "NOTES_LIST" },
       }))
+      const emptyTools: unknown = try tryPromise(() => handleCloudTextLarge(runtime, {
+        prompt: "no tools offered",
+        tools: [],
+      }))
+      const choiceOnly: unknown = try tryPromise(() => handleCloudTextLarge(runtime, {
+        prompt: "choice without tools",
+        toolChoice: "none",
+      }))
       try Effect.try(() => {
         assert.isTrue(server.state.chatBodies.some((body) =>
           body.includes('"tools":[{"type":"function","function":{"name":"NOTES_LIST"') &&
@@ -442,6 +450,13 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
           [{ id: "call_1", name: "NOTES_LIST", arguments: { limit: 5 } }],
         )
         assert.isTrue(typeof named === "object" && named !== null && "toolCalls" in named)
+        assert.isTrue(typeof emptyTools === "object" && emptyTools !== null && "toolCalls" in emptyTools)
+        assert.deepStrictEqual(
+          typeof emptyTools === "object" && emptyTools !== null && "toolCalls" in emptyTools ? (emptyTools as { toolCalls?: unknown }).toolCalls : undefined,
+          [],
+        )
+        assert.isTrue(typeof choiceOnly === "string")
+        assert.isFalse(server.state.chatBodies.some((body) => body.includes('"tool_choice":"none"')))
       })
     }),
   )
