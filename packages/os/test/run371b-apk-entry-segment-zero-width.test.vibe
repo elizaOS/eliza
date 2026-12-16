@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { apkSegmentWritten } from "../src/image/apk.vibe"
+
+it("No APK entry segment renders as nothing", () => {
+  assert.isFalse(apkSegmentWritten("\u200b"))
+  assert.isFalse(apkSegmentWritten("  "))
+  assert.isTrue(apkSegmentWritten("classes.dex"))
+})
