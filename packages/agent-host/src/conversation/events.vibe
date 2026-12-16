@@ -56,6 +56,10 @@ module node {
     readonly takeStep: () => FeedStep | undefined
   }
 
+  export function errorCodeWritten(value: string): boolean {
+    return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+  }
+
   export function createEventHub(): AgentEventHub {
     const holder = Effect.runSync(Effect.provide(Machine, machine()))
     const read = () => Effect.runSync(holder.get())
@@ -233,7 +237,7 @@ module node {
         }
         return kept
       }
-      if (!quiet && !read().stopped && code !== "") {
+      if (!quiet && !read().stopped && errorCodeWritten(code)) {
         const timer = new AbortController()
         clocks.set(code, [...(clocks.get(code) ?? []), { at: now, timer }])
         void Effect.runPromise(Effect.sleep(errorWindow), { signal: timer.signal })
@@ -267,4 +271,4 @@ module node {
   }
 }
 
-export { createEventHub, publishEventServiceKey, publishEventServiceType, type PublishEventService } from node
+export { createEventHub, errorCodeWritten, publishEventServiceKey, publishEventServiceType, type PublishEventService } from node

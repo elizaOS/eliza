@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { errorCodeWritten } from "../src/conversation/events.vibe"
+
+it("No error code renders as nothing", () => {
+  assert.isFalse(errorCodeWritten("\u200b"))
+  assert.isFalse(errorCodeWritten("  "))
+  assert.isTrue(errorCodeWritten("E_CONN"))
+})
