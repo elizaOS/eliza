@@ -478,9 +478,16 @@ module node {
       }), "create")
     }
 
-    async getLogInventory(input: Parameters<IDatabaseAdapter["getLogInventory"]>[0]): ReturnType<IDatabaseAdapter["getLogInventory"]> {
-      return (await this.getLogs({})).filter((row) => !input.excludeTypes?.includes(row.type))
-        .map(({ id, roomId, createdAt }) => ({ id, roomId, createdAt }))
+    // spec/agent/storage/database.md, "A sweep deletes only log rows past the age bound or beyond the newest rows of their room"
+    async getLogInventory({ excludeTypes }: Parameters<IDatabaseAdapter["getLogInventory"]>[0]): ReturnType<IDatabaseAdapter["getLogInventory"]> {
+      const filter = excludeTypes?.length ? "AND (data->>'type' IS NULL OR data->>'type' <> ALL($1::text[]))" : ""
+      const { rows } = await this.dispatch(() => this.db.query<{ key: UUID; room_id: UUID | null; created_at: number | bigint }>(
+        `SELECT key, room_id, created_at FROM device_records
+          WHERE collection = 'logs' ${filter}
+          ORDER BY created_at DESC, key DESC`,
+        filter ? [excludeTypes] : [],
+      ))
+      return rows.map(({ key, room_id, created_at }) => ({ id: key, roomId: room_id ?? undefined, createdAt: new Date(Number(created_at)) }))
     }
 
     async deleteLogs(keys: UUID[]): Promise<void> { await this.remove("logs", keys) }
