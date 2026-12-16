@@ -1,6 +1,6 @@
 // spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"; spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"
 import { assert, it } from "@effect/vitest"
-import { mcpSchemaKeywordId, mcpSchemaKeywordText, mcpSchemaKeywordValue, mcpSchemaKeywordSibling, classifyKeyword } from "../src/schema.vibe"
+import { mcpSchemaKeywordId, mcpSchemaKeywordText, mcpSchemaKeywordValue, mcpSchemaKeywordSibling, classifyKeyword, projectMcpSchema } from "../src/schema.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(mcpSchemaKeywordText("\u200b"), undefined)
@@ -56,4 +56,10 @@ it("sibling schema keywords are read by their cleaned spelling", () => {
   assert.deepStrictEqual(mcpSchemaKeywordSibling({ properties: { a: {} }, "properties\u200b": { b: {} } }, "properties"), { a: {} })
   assert.strictEqual(mcpSchemaKeywordSibling({ "prop\u200berties": {} }, "properties"), undefined)
   assert.strictEqual(mcpSchemaKeywordSibling({ type: "object" }, "properties"), undefined)
+})
+
+it("a required name with blank-rendering edges matches its property", () => {
+  const clean = projectMcpSchema({ type: "object", required: ["a"], properties: { a: { type: "string" } } })
+  assert.deepStrictEqual(projectMcpSchema({ type: "object", required: ["a\u200b"], properties: { a: { type: "string" } } }), clean)
+  assert.deepStrictEqual(projectMcpSchema({ type: "object", required: ["\u2800a"], properties: { "a\u200b": { type: "string" } } }), clean)
 })
