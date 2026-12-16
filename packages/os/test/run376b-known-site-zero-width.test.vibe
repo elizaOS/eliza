@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { knownSiteText } from "../browser/protection/domain-lookalike.mjs"
+
+it("A known site reads past characters that render as nothing", () => {
+  assert.strictEqual(knownSiteText("pay\u2066pal.com.."), "paypal.com")
+  assert.strictEqual(knownSiteText("paypal.com"), "paypal.com")
+  assert.strictEqual(knownSiteText("\u2069"), "")
+})
