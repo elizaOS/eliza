@@ -6,6 +6,8 @@ describe("buildCodexCliSpec blank-rendering home", () => {
     try Effect.try(() => {
       const blank = buildCodexCliSpec({ cwd: "/tmp/work", binPath: "/usr/local/bin/codex", codexHome: "\u200b" })
       assert.strictEqual(blank.env.CODEX_HOME, undefined)
+      const soft = buildCodexCliSpec({ cwd: "/tmp/work", binPath: "/usr/local/bin/codex", codexHome: "\u00ad\u034f" })
+      assert.strictEqual(soft.env.CODEX_HOME, undefined)
       const real = buildCodexCliSpec({ cwd: "/tmp/work", binPath: "/usr/local/bin/codex", codexHome: "/tmp/codex" })
       assert.strictEqual(real.env.CODEX_HOME, "/tmp/codex")
     })
