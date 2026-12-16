@@ -234,12 +234,10 @@ export function goalDirectoryReturnId(value: string | undefined): string | undef
 
 export function goalDirectoryReturnRow(row: GoalViewRow): GoalViewRow | undefined {
   const title = goalDirectoryReturnText(row.title)
-  const goalStatus = goalDirectoryReturnText(row.goalStatus)
-  const goalReview = goalDirectoryReturnText(row.goalReview)
   if (goalDirectoryReturnId(row.ownerId) !== row.ownerId || goalDirectoryReturnId(row.goalId) !== row.goalId || title === undefined) return undefined
-  if (goalStatus === undefined || goalDirectoryReturnId(goalStatus) !== goalStatus || /\p{M}/u.test(goalStatus)) return undefined
-  if (goalReview === undefined || goalDirectoryReturnId(goalReview) !== goalReview || /\p{M}/u.test(goalReview)) return undefined
-  return { ...row, title, goalStatus: goalStatus as GoalViewRow["goalStatus"], goalReview: goalReview as GoalViewRow["goalReview"] }
+  if (goalDirectoryReturnId(row.goalStatus) !== row.goalStatus || /\p{M}/u.test(row.goalStatus)) return undefined
+  if (goalDirectoryReturnId(row.goalReview) !== row.goalReview || /\p{M}/u.test(row.goalReview)) return undefined
+  return { ...row, title }
 }
 
 export function goalDirectoryReturnRows(ownerId: string, rows: readonly GoalViewRow[]): GoalViewRow[] {
@@ -310,11 +308,12 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
       return goalDirectoryReturnEntries(ownerId, goalId, try readEntries(ownerId, goalId))
     },
     insertMissing: (row) => serialize(effect {
-      if (row.ownerId === "" || row.goalId === "") return false
-      const existing = try readRows(row.ownerId)
+      const visibleRow = goalDirectoryReturnRow(row)
+      if (visibleRow === undefined) return false
+      const existing = try readRows(visibleRow.ownerId)
       const known = [...new Set(existing.map((goal) => goal.goalId))]
-      if (!mayImportGoal(row, row.ownerId, known)) return false
-      try writeRows(row.ownerId, [...existing, row])
+      if (!mayImportGoal(visibleRow, visibleRow.ownerId, known)) return false
+      try writeRows(visibleRow.ownerId, [...existing, visibleRow])
       return true
     }),
     upsertGoal: (row) => serialize(effect {
@@ -325,10 +324,12 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
       return row
     }),
     recordCheckin: (entry) => serialize(effect {
-      if (entry.reviewOwner === "" || entry.reviewGoal === "") return false
-      const existing = try readEntries(entry.reviewOwner, entry.reviewGoal)
-      const next = [...existing, entry].sort((left, right) => left.recordedAt - right.recordedAt)
-      try writeEntries(entry.reviewOwner, entry.reviewGoal, next)
+      const reviewText = goalDirectoryReturnText(entry.reviewText)
+      if (goalDirectoryReturnId(entry.reviewOwner) !== entry.reviewOwner || goalDirectoryReturnId(entry.reviewGoal) !== entry.reviewGoal || reviewText === undefined) return false
+      const visibleEntry = { ...entry, reviewText }
+      const existing = try readEntries(visibleEntry.reviewOwner, visibleEntry.reviewGoal)
+      const next = [...existing, visibleEntry].sort((left, right) => left.recordedAt - right.recordedAt)
+      try writeEntries(visibleEntry.reviewOwner, visibleEntry.reviewGoal, next)
       return true
     }),
   }

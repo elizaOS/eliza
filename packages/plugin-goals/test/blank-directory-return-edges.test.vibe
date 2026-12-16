@@ -84,3 +84,7 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(goalDirectoryReturnText("a\uFE0F\u0301\u034F"), "a\uFE0F")
   assert.strictEqual(goalDirectoryReturnText("e\u0301\uFE0F"), "e\u0301\uFE0F")
 })
+
+it("exact enum spellings are not cleaned before validation", () => {
+  assert.deepStrictEqual(goalDirectoryReturnRows("owner-1", [{ ownerId: "owner-1", goalId: "goal-9", title: "Ship it", goalStatus: "\u200bGoalActive", goalReview: "ReviewIdle" }] as never), [])
+})
