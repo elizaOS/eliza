@@ -44,6 +44,10 @@ module node {
     return Effect.map(record.machine.get(), (state): ProposalOffer => ({ kind: "kept", record, digest: state.digest }))
   }
 
+  export function ownerTextWritten(value: string): boolean {
+    return value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2800\ufeff]/gu, "").trim().length > 0
+  }
+
   export function offerProposal(
     turn: OfferTurn, checked: CheckedOperation, { readBack, agenda, grounding, family }: OfferTerms, current?: DeviceTurn,
   ): Effect.Effect<ProposalOffer, DeviceStoreUnavailable> {
@@ -68,7 +72,7 @@ module node {
       const digest = hashStableJson({ id, subjectUserId: turn.by.actorId, payload, expiresAt: new Date(expiresAt).toISOString() })
       const channel = turn.message.content.channelType
       const privateOwner = current !== undefined && turn === current && agenda === undefined && turn.message.content.source === "device" &&
-        (channel === undefined || channel === "DM" || channel === "VOICE_DM") && current.ownerText.trim() !== "" &&
+        (channel === undefined || channel === "DM" || channel === "VOICE_DM") && ownerTextWritten(current.ownerText) &&
         (checked.opType === "NotesFolderCreate" || checked.opType === "SystemAppearance" ||
           checked.opType === "SystemVolume" || checked.opType === "SystemTextSize")
       const offered = yield* Effect.result(offerRequest(adapter, {
@@ -91,4 +95,4 @@ module node {
   }
 }
 
-export { carriesMessage, offerProposal, proposalId, type OfferTerms, type OfferTurn, type ProposalOffer } from node
+export { carriesMessage, offerProposal, ownerTextWritten, proposalId, type OfferTerms, type OfferTurn, type ProposalOffer } from node
