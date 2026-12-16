@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { surfaceFormWritten } from "../src/security/pii-context-pack.vibe"
+
+it("No PII surface form renders as nothing", () => {
+  assert.isFalse(surfaceFormWritten("\u2066"))
+  assert.isFalse(surfaceFormWritten("\u2069"))
+  assert.isFalse(surfaceFormWritten("\u206a"))
+  assert.isFalse(surfaceFormWritten("\ufe0f"))
+  assert.isFalse(surfaceFormWritten("  "))
+  assert.isTrue(surfaceFormWritten("Ada Lovelace"))
+})
