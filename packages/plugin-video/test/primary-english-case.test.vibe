@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { pinVideoCaption } from "../src/index.vibe"
+
+describe("pinVideoCaption primary English case", () => {
+  it.effect("reads the primary English caption track its language case names", effect () => {
+    const pinned = pinVideoCaption({
+      id: "abc",
+      title: "Fixture",
+      subtitles: {
+        "en-GB": [{ ext: "srt", url: "https://example.test/en-gb.srt" }],
+        EN: [{ ext: "srt", url: "https://example.test/en.srt" }],
+      },
+      automatic_captions: { fr: [{ ext: "json3", url: "https://example.test/fr.json3" }] },
+    })
+    try Effect.try(() => assert.deepStrictEqual(pinned, { sourceUrl: "https://example.test/en.srt", formatKind: "Srt" }))
+  })
+})
