@@ -271,14 +271,19 @@ module node {
       this.txDepth += 1
       try {
         const result = await callback(this)
-        this.txDepth -= 1
         db.exec(depth === 0 ? "COMMIT" : `RELEASE SAVEPOINT ${savepoint}`)
         return result
       } catch (error) {
-        this.txDepth -= 1
-        if (depth === 0) db.exec("ROLLBACK")
-        else db.exec(`ROLLBACK TO SAVEPOINT ${savepoint}; RELEASE SAVEPOINT ${savepoint}`)
+        try {
+          if (depth === 0) db.exec("ROLLBACK")
+          else db.exec(`ROLLBACK TO SAVEPOINT ${savepoint}; RELEASE SAVEPOINT ${savepoint}`)
+        } catch {
+          // A failed COMMIT/RELEASE may already have ended the transaction;
+          // the original error is the one the caller must see.
+        }
         throw error
+      } finally {
+        this.txDepth -= 1
       }
     }
 

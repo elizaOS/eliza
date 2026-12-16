@@ -164,3 +164,30 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
     })
   }
 })
+
+it.effect(`A failed COMMIT leaves the adapter able to run the next transaction (spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions")`, effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const databasePath = try tempDbPath("commit-failure.sqlite")
+      const adapter = try openSqliteAdapter({ path: databasePath, agentId: AGENT_A })
+      try ensuring(tryPromise(async () => {
+        let commitFailed = false
+        try {
+          await adapter.transaction(async (tx) => {
+            const db = await tx.getConnection()
+            db.exec("CREATE TABLE commit_parent (id INTEGER PRIMARY KEY)")
+            db.exec("CREATE TABLE commit_child (parent_id INTEGER REFERENCES commit_parent (id) DEFERRABLE INITIALLY DEFERRED)")
+            db.exec("INSERT INTO commit_child (parent_id) VALUES (999)")
+          })
+        } catch {
+          commitFailed = true
+        }
+        assert.isTrue(commitFailed)
+        await adapter.transaction(async (tx) => {
+          await tx.setCaches([{ key: "after-commit-failure", value: "recovered" }])
+        })
+        assert.strictEqual((await adapter.getCaches<string>(["after-commit-failure"])).get("after-commit-failure"), "recovered")
+      }), orDie(tryPromise(() => adapter.close())))
+    })
+  }
+})
