@@ -1,0 +1,24 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"
+import { assert, it } from "@effect/vitest"
+import { encodeDecisionImages } from "../src/validation.vibe"
+
+const ONE_PIXEL_PNG_BASE64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+
+it.effect("an image whose mediaType case or parameters vary is admitted under its canonical type", () => effect {
+  const upper = try encodeDecisionImages(
+    [{ mediaType: "Image/PNG" as never, data: ONE_PIXEL_PNG_BASE64 }],
+    "test-provider",
+    4,
+    1024 * 1024,
+  )
+  assert.strictEqual(upper[0]?.mediaType, "image/png")
+
+  const parameterized = try encodeDecisionImages(
+    [{ mediaType: "image/png; charset=binary" as never, data: ONE_PIXEL_PNG_BASE64 }],
+    "test-provider",
+    4,
+    1024 * 1024,
+  )
+  assert.strictEqual(parameterized[0]?.mediaType, "image/png")
+})
