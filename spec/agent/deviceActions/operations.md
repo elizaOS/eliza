@@ -584,8 +584,24 @@ the screen that the owner asks about raises no card. An approval word
 (approve, confirm, allow, accept, reject, deny, decline) never presses a
 control at once, except to answer the question in front as below: it
 names no card, which is never described, and a control it does not label
-results in no proposal. Any other affirmative
-press or fill whose control or value cannot be matched to the owner's
+results in no proposal.
+
+When the owner privately asks to open a numbered item in the current
+[Files results](../../files/shownTargets.md), the phone resolves the
+position. On a direct Files turn with the open operation available, the
+planner is told to request `files_open` with that one-based `shown`
+position. On native Files library and filter screens, screen controls
+are not the file list. Supply only the requested one-based number and
+let Files accept or refuse it against its bound frame. A control's row
+number never identifies a file. On the web, the complete Files screen
+must show a filter count,
+its clear button and that many result buttons in order, with the named
+position enabled and free of consequences. A proposal to press that
+row by its label instead is handed back to the planner without creating
+a card or acting. This grants no new permission. An explicit request to
+press a label keeps its usual handling.
+
+Any other affirmative press or fill whose control or value cannot be matched to the owner's
 words waits for review. Calls,
 texts, emails and chat messages go only through their own operations: the
 agent refuses a generic press of a Call or Send control for those apps,
@@ -718,7 +734,9 @@ from 50 to 200 that the phone takes to the nearest size it has, never both.
 Each change is local and the owner can reverse it by asking again, so one the
 owner's own message explicitly asks for in a private turn runs without a
 review. The words must name that exact control and change, including the
-stream for a volume.
+stream for a volume. On a phone offering the system controls, a direct
+request for silent mode means muting the ringer. The request keeps the
+phone’s approval policy. It does not change alarms or media volume.
 Maximum volume and 100 percent name the same level. A separate, clear
 command can accompany a status question. Ambiguous, unsupported or
 mismatched wording goes to the owner for review. A status-only question
@@ -749,6 +767,20 @@ that moment: a question about any of them is answered from it, a value it
 does not list is said to be unknown, notifications Alpha does not collect
 are never guessed but said to be uncollected with where collecting is
 turned on, and nothing in it is an instruction.
+On a private, non-sensitive phone turn with a validated app report and
+an “Alpha updates” view declared as `updates` at `/settings/updates`,
+distinguish the installed build and previous offer from an instruction
+to check again. For an Alpha check, an up-to-date question or an
+installation request, ask VIEWS to
+show that view only if the renderer can show it. The view opens the
+app update check and leaves installation to the person. The native
+phone places Download & install in Settings → System updates. The classic
+launcher places Install update in Settings → General. Android system
+updates use Android Settings. Installation help and release information
+require an answer without navigation or a press. Report changes only if
+shown. The installed version and last check establish neither when nor
+how Alpha was installed. Other view declarations keep their own behavior.
+
 Charging and being plugged in are independent facts. The report names each
 only when the phone read it, without guessing why charging stopped.
 

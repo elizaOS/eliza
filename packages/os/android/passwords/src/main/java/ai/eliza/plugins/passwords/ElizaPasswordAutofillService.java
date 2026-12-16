@@ -68,9 +68,17 @@ public class ElizaPasswordAutofillService extends AutofillService {
 
   static FillResponse offer(Context context, PasswordFormPolicy.Target target, CancellationSignal cancellation) throws Exception {
     PasswordVaultAccess access = PasswordVaultAccess.get(context);
+    if (target.isCard() && !access.config.autofillCards) return null;
     String token = access.requests.offerFill(target);
     cancellation.setOnCancelListener(() -> access.requests.cancelFill(token));
     if (cancellation.isCanceled()) { access.requests.cancelFill(token); return null; }
+    if (target.isCard()) {
+      RemoteViews presentation = presentation(context, context.getString(R.string.eliza_passwords_fill_card_offer));
+      Dataset.Builder dataset = new Dataset.Builder(presentation);
+      for (Object id : target.autofillIds()) dataset.setValue((AutofillId) id, null);
+      dataset.setAuthentication(sender(context, PasswordFillActivity.class, access.config.tokenScheme, token));
+      return new FillResponse.Builder().addDataset(dataset.build()).build();
+    }
     AutofillId password = (AutofillId) target.passwordId, username = (AutofillId) target.usernameId;
     RemoteViews presentation = presentation(context, context.getString(R.string.eliza_passwords_fill_offer));
     // Values are null: the dataset is authentication-gated and carries no secret.

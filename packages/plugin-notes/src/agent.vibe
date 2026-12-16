@@ -1,7 +1,7 @@
 // spec/notes/records.md, "Story: Keep my notes as one collection the agent edits only as I asked"; spec/notes/records.md, "A Notes write runs when the model calls a write action, and a read action never writes"; spec/notes/records.md, "A Notes change answers with a receipt of the note and the revision it committed, and a refusal says what it waits on"; spec/notes/records.md, "A read tells a note's times in the owner's zone when the turn knows it"; spec/notes/records.md, "Story: Keep the notes I saved before this version"; spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked"; spec/notes/records.md, "A checklist the owner asks for is a new note holding the owner's items"; spec/notes/records.md, "A read by a title no saved note has reads nothing and offers the one note whose title holds it"; spec/notes/trash.md, "Story: Recover a deleted note"; spec/notes/trash.md, "Story: Let deleted notes expire after three days when I choose that"; spec/notes/trash.md, "The proof of erase comes from the service's own verifier, else the host's verifier found when the cleanup is acknowledged, and only a literal true is proof"; spec/notes/organize.md, "A folder is named by a bounded name that is unique in the device's list"; spec/notes/read.md, "Story: Ask about or change a phone note in my own words"; spec/notes/records.md, "The owner's notes are offered to the owner in the general, memory and Notes contexts"
 import { readTurnContext, type LocalRoute, type RouteInput } from "@elizaos/agent"
-import { type AgentModule, type AgentPlugin, type ModuleFactory, registerDeviceProposalFamily } from "@elizaos/agent-host"
-import { defineProvider, type Action, type ActionResult, type EffectReceipt, type IAgentRuntime, type Memory, type Provider, type ProviderResult, type ViewCapability, type ViewDeclaration } from "@elizaos/core"
+import { type AgentModule, type AgentPlugin, type ModuleFactory, registerDeviceProposalFamily, turnReadsFirst } from "@elizaos/agent-host"
+import { defineProvider, unwrapUserMessageText, type Action, type ActionResult, type EffectReceipt, type IAgentRuntime, type Memory, type Provider, type ProviderResult, type ViewCapability, type ViewDeclaration } from "@elizaos/core"
 import { displayZoneSource, emptyCollectionObserved, localTimesShown, unmatchedOffered, notesCapability, receiptOperation, receiptOutcome, refusalKind, savedNotesProvider, titledRead, titledReadAnswered, type NotesCapability, type NotesRefusal, type NotesWrite } from "../gen/notes__records.effect.vibe"
 import { listIn, resolveIndex, sharedTitleIds, type ModelPick, type NoteTarget, type NotesQuery } from "./collection.vibe"
 import { notesDeviceFamily } from "./device-proposals.vibe"
@@ -704,7 +704,31 @@ export function notesView(notes: NotesCollection): ViewDeclaration {
   }
 }
 
-export function notesPlugin(notes: NotesCollection): AgentPlugin {
+function asksForSavedNotes(message: Memory): boolean {
+  const { source, task, channelType, inReplyTo, attachments } = message.content
+  if (source !== "device" || task !== undefined || inReplyTo !== undefined || (attachments?.length ?? 0) > 0 ||
+    (channelType !== undefined && channelType !== "DM" && channelType !== "VOICE_DM")) return false
+  const context = readTurnContext(message)
+  if (context.observation?.sensitive || context.reviewedEmail || context.browserPage || context.useSelectedVoiceNoteTranscript) return false
+  const words = unwrapUserMessageText(message).trim().toLowerCase().replace(/\s+/gu, " ").replace(/[.!?]+$/u, "")
+    .replace(/^(?:(?:can|could|would) you )?(?:please )?/u, "")
+  return /^(?:(?:what|which) (?:saved )?notes (?:do i have(?: saved)?|have i saved)|list (?:all (?:of )?)?my (?:saved )?notes)(?: (?:right )?now)?$/u.test(words)
+}
+
+export function notesPlugin(notes: NotesCollection, ownerId?: Memory["entityId"]): AgentPlugin {
+  const actions = [...readAction(notes), ...writeActions(notes)]
+  const list = actions.find((action) => action.name === "NOTES_LIST")
+  if (list !== undefined && ownerId !== undefined) turnReadsFirst.set(list, (_runtime, message) => {
+    if (message.entityId !== ownerId || !asksForSavedNotes(message)) return []
+    return [{
+      requiresSuccess: true,
+      unverifiedClaim: () => true,
+      reads: (params) => text(params, "content") === undefined && text(params, "noteId") === undefined &&
+        params.latestBy === undefined && params.dateRange === undefined,
+      note: "The owner asked which notes are saved now. Call NOTES_LIST without filters. Use only this turn's list, even if empty. Do not change any notes or open a view.",
+      notRead: "I couldn't verify your current list of notes.",
+    }]
+  })
   return {
     name: notesModuleName,
     description: "The owner's durable Notes: saved notes, Trash, folders and recording cleanup, changed only on the owner's words.",
@@ -714,7 +738,7 @@ export function notesPlugin(notes: NotesCollection): AgentPlugin {
       await runPromise(registerDeviceProposalFamily(runtime, notesDeviceFamily(runtime)))
     },
     services: [notesServiceClass(notes)],
-    actions: [...readAction(notes), ...writeActions(notes)],
+    actions,
     providers: providers(notes),
     routes: notesRoutes(notes),
     views: [notesView(notes)],
@@ -731,7 +755,7 @@ export function notesModuleWith(options: NotesOptions = {}): ModuleFactory<never
         publish: (snapshot: NotesSnapshot, mutation: string) => publishEvent(notesStateUpdatedEvent, { revision: snapshot.revision, mutation }),
       }),
     }))
-    return { name: notesModuleName, plugin: notesPlugin(notes) } satisfies AgentModule
+    return { name: notesModuleName, plugin: notesPlugin(notes, context.ownerEntityId) } satisfies AgentModule
   }
 }
 

@@ -105,7 +105,7 @@ async function createEntity(key: string): Promise<Entity> {
       if (gate === undefined) return HttpClientResponse.fromWeb(request, new Response("missing", { status: 404 }));
       const plan = yield* Deferred.await(gate);
       if (request.url.endsWith("detector.manifest.json")) {
-        return HttpClientResponse.fromWeb(request, new Response(manifestJson("nym-pii-multilingual-small", "nym-pii-multilingual-small-q8_0-emb-f16-body.gguf", piiDetectorWeights, plan.evalsPassed), { status: 200 }));
+        return HttpClientResponse.fromWeb(request, new Response(manifestJson("nym-pii-multilingual-small", "nym-pii-multilingual-small-q4_0-emb-q8_0-body.gguf", piiDetectorWeights, plan.evalsPassed), { status: 200 }));
       }
       const body = plan.digestMatches ? piiDetectorWeights : "tampered pii detector weights";
       return HttpClientResponse.fromWeb(request, new Response(body, { status: 200 }));
@@ -126,6 +126,7 @@ async function createEntity(key: string): Promise<Entity> {
     warmPii: () => Effect.void,
     unloadPii: () => Effect.void,
     scanPii: () => Effect.succeed({ routed: true, spans: [] }),
+    scanPiiBatch: (request) => Effect.succeed({ results: request.texts.map(() => ({ routed: true, spans: [] })) }),
     speechReady: () => Effect.succeed({ synthesis: true, transcription: true }),
     synthesize: () => Effect.succeed({ sampleRate: 16000, samples: new Float32Array(0) }),
     transcribe: () => Effect.succeed(""),

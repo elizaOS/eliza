@@ -8,6 +8,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicLong;
 import javax.crypto.*;
 import org.json.*;
 
@@ -39,6 +40,7 @@ public class PasswordVaultStore {
       if (deviceContext == null) return;
       if (!deviceUnlockedNow(deviceContext)) throw new DeviceLocked();
     }
+    void enforceDeviceUnlocked() throws DeviceLocked { checkDevice(); }
     int authenticators() { return biometric ? KeyProperties.AUTH_BIOMETRIC_STRONG | KeyProperties.AUTH_DEVICE_CREDENTIAL : KeyProperties.AUTH_DEVICE_CREDENTIAL; }
   }
   public static boolean deviceUnlockedNow(android.content.Context context) {
@@ -53,6 +55,8 @@ public class PasswordVaultStore {
   private final boolean authenticationRequired;
   private final KeyPolicy policy;
   private final byte[] aad;
+  private final AtomicLong version = new AtomicLong(0);
+  public long mutationVersion() { return version.get(); }
   public PasswordVaultStore(File directory, String alias, byte[] aad, boolean authenticationRequired) throws IOException {
     this(directory, alias, aad, authenticationRequired ? KeyPolicy.LEGACY : null);
   }
@@ -171,6 +175,7 @@ public class PasswordVaultStore {
     if (keys.containsAlias(alias)) keys.deleteEntry(alias);
     if (devicePolicyFile != null) deleteAtomic(devicePolicyFile);
     deleteAtomic(file);
+    version.incrementAndGet();
   }
 
   /**
@@ -188,6 +193,7 @@ public class PasswordVaultStore {
     }
     deleteAtomic(file);
     if (devicePolicyFile != null) deleteAtomic(devicePolicyFile);
+    version.incrementAndGet();
   }
   private static void deleteAtomic(AtomicFile target) throws IOException {
     target.delete();
@@ -222,6 +228,7 @@ public class PasswordVaultStore {
     try { out = file.startWrite(); out.write(frame); file.finishWrite(out); }
     catch (Exception failure) { if (out != null) file.failWrite(out); throw failure; }
     File target = file.getBaseFile(); target.setReadable(false, false); target.setReadable(true, true); target.setWritable(false, false); target.setWritable(true, true);
+    version.incrementAndGet();
   }
   /**
    * Copy an authenticated native snapshot into a distinct device-unlocked vault. Preserve the
@@ -421,6 +428,11 @@ public class PasswordVaultStore {
       .put("createdAt", previous == null ? now : previous.optLong("createdAt", previous.optLong("updatedAt", now)))
       .put("label", name).put("bindings", new JSONArray(new ArrayList<>(normalized)))
       .put("revision", previous == null ? 1 : previous.optLong("revision", 0) + 1);
+    if (previous != null) {
+      for (String extraKey : new String[]{"notes", "recoveryCodes", "apiKeys", "extraSecrets"}) {
+        if (previous.has(extraKey)) value.put(extraKey, previous.get(extraKey));
+      }
+    }
     if (found >= 0) records.put(found, value); else records.put(value);
     return id;
   }

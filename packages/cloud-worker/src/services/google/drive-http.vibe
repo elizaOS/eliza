@@ -146,7 +146,7 @@ type RedirectPolicy = "reject" | DriveTransfer
 
 effect function sendOnce(request: HttpClientRequest.HttpClientRequest, policy: RedirectPolicy) {
   const executed = effect {
-    return Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: policy === "reject" ? "error" : "manual" }) catch effect () => {
+    return Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: "manual" }) catch effect () => {
       throw refused("ProviderUnavailable")
     }
   }
