@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { addGraphEntity, makeMemoryGraphStoreLayer } from "../src/index.vibe"
+
+describe("addGraphEntity padded entity name", () => {
+  it.effect("records a graph entity under the name its padding names", effect () => {
+    provide makeMemoryGraphStoreLayer() {
+      const graph = try addGraphEntity("owner", "ada", " Ada Lovelace ")
+      try Effect.try(() => assert.strictEqual(graph.entities[0]?.entityName, "Ada Lovelace"))
+    }
+  })
+})
