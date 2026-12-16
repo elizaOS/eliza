@@ -247,7 +247,7 @@ function readSetting(runtime: IAgentRuntime, key: string): string {
 }
 
 function visionMode(runtime: IAgentRuntime): VisionMode {
-  const mode = readSetting(runtime, "VISION_MODE")
+  const mode = readSetting(runtime, "VISION_MODE").replace(/[\u200b\ufeff\u2060]/gu, "")
   if (mode === "camera") return "CameraOnly"
   if (mode === "screen") return "ScreenOnly"
   if (mode === "both") return "CameraAndScreen"
