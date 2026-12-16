@@ -60,7 +60,7 @@ const BLOCKED_FLAGS_BY_COMMAND: Readonly<Record<string, ReadonlySet<string>>> = 
       ["python3", "-c --command"],
       ["npx", "-c --call --shell"],
       ["uvx", "-c --call --shell"],
-      ["deno", "-A --allow-all"],
+      ["deno", "-A --allow-all --allow-run --allow-ffi"],
     ] as const
   ).map(([cmd, flagList]) => [cmd, new Set<string>(flagList.split(" "))]),
 )
