@@ -44,7 +44,9 @@ export const WATCHED_EFFECTS = Object.freeze([
 // decides it: the last two or three host labels match. This errs toward
 // "same site" for hosts under a two-label suffix such as co.uk.
 const normalizeHost = (host) =>
-  typeof host === "string" ? host.toLowerCase().replace(/\.+$/, "") : "";
+  typeof host === "string"
+    ? host.toLowerCase().split(".").filter(Boolean).join(".")
+    : "";
 const isIpLiteral = (host) =>
   /^\d+(?:\.\d+){3}$/.test(host) || host.startsWith("[") || host.includes(":");
 const tail = (host, count) => host.split(".").slice(-count).join(".");
