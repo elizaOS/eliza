@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { parsePersonalWorkspaceCapabilityHandoff } from "../src/capability-catalog.vibe"
+
+it("A capability handoff reads past its spelling", () => {
+  const parsed = parsePersonalWorkspaceCapabilityHandoff({ version: "1", kind: "Capability-Handoff", currentTier: " Shared ", requiredTier: "PERSONAL\\u2066", availability: "needs-workspace", nextAction: "upgrade\\u2069 workspace", requiresConfirmation: "true", capabilityId: "cloud_apps\\u206a", label: "Cloud apps", reason: "Needs a workspace", cta: { label: "Open", href: " /cloud/agents/personal:agent-1/ " } }, "personal:agent-1\\ufe0f")
+  assert.strictEqual(parsed?.capabilityId, "cloud-apps")
+  assert.strictEqual(parsed?.kind, "capability_handoff")
+})

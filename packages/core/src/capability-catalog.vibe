@@ -126,19 +126,23 @@ function handoffRecord(value: unknown): Record<string, unknown> | null {
 
 function boundedHandoffText(value: unknown, maximum: number): string | null {
   if (typeof value !== "string") return null
-  const trimmed = value.trim()
+  const trimmed = value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
   return trimmed && trimmed.length <= maximum ? trimmed : null
 }
 
+function handoffText(value: unknown): string {
+  return typeof value === "string" ? value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase().replace(/[\s-]+/g, "_") : ""
+}
+
 export function capabilityHandoffTargetAgentId(href: string): string | null {
-  const match = /^\/cloud\/agents\/([^/?#]+)$/.exec(href)
+  const match = /^\/?cloud\/agents\/([^/?#]+)\/?$/.exec(href.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim())
   if (!match) return null
   try {
     const decoded = decodeURIComponent(match[1])
     if (
       decoded.length === 0
       || decoded.length > 256
-      || !/^(?:personal:)?[A-Za-z0-9_-]+$/.test(decoded)
+      || !/^(?:personal:)?[A-Za-z0-9_-]+$/i.test(decoded.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim())
     ) {
       return null
     }
@@ -162,16 +166,16 @@ export function parsePersonalWorkspaceCapabilityHandoff(
   try {
     const handoff = handoffRecord(value)
     if (!handoff) return null
+    const capabilityId = handoffText(handoff.capabilityId).replace(/_/g, "-")
     if (
-      handoff.version !== 1
-      || handoff.kind !== "capability_handoff"
-      || handoff.currentTier !== "shared"
-      || handoff.requiredTier !== "personal"
-      || handoff.availability !== "needs_workspace"
-      || handoff.nextAction !== "upgrade_workspace"
-      || handoff.requiresConfirmation !== true
-      || typeof handoff.capabilityId !== "string"
-      || !PERSONAL_WORKSPACE_CAPABILITY_IDS.has(handoff.capabilityId)
+      !(handoff.version === 1 || handoffText(handoff.version) === "1")
+      || handoffText(handoff.kind) !== "capability_handoff"
+      || handoffText(handoff.currentTier) !== "shared"
+      || handoffText(handoff.requiredTier) !== "personal"
+      || handoffText(handoff.availability) !== "needs_workspace"
+      || handoffText(handoff.nextAction) !== "upgrade_workspace"
+      || !(handoff.requiresConfirmation === true || handoffText(handoff.requiresConfirmation) === "true")
+      || !PERSONAL_WORKSPACE_CAPABILITY_IDS.has(capabilityId as AgentCapabilityId)
     ) {
       return null
     }
@@ -182,7 +186,7 @@ export function parsePersonalWorkspaceCapabilityHandoff(
     const href = boundedHandoffText(cta?.href, 512)
     if (!label || !reason || !cta || !ctaLabel || !href) return null
     const agentId = capabilityHandoffTargetAgentId(href)
-    if (!agentId || (expectedAgentId && agentId !== expectedAgentId)) return null
+    if (!agentId || (expectedAgentId && agentId.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase() !== expectedAgentId.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase())) return null
     let originalIntent: string | null = null
     let clientMessageId: string | null = null
     if (Object.hasOwn(handoff, "continuation")) {
@@ -200,7 +204,7 @@ export function parsePersonalWorkspaceCapabilityHandoff(
     return {
       version: 1,
       kind: "capability_handoff",
-      capabilityId: handoff.capabilityId as AgentCapabilityId,
+      capabilityId: capabilityId as AgentCapabilityId,
       label,
       availability: "needs_workspace",
       reason,
