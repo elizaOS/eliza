@@ -6,6 +6,7 @@ import { cacheDeadline, workerFetch } from "../worker-platform.vibe"
 export interface InferenceCache {
   readonly prefix: string
   readonly grantsPrefix: string
+  readonly scopeId?: string
   command(args: ReadonlyArray<string | number>): Promise<unknown>
 }
 
@@ -62,9 +63,11 @@ export function inferenceCache(env: InferenceCacheBindings, deployment: string, 
   const local = endpoint.hostname === "127.0.0.1" || endpoint.hostname === "[::1]"
   if (endpoint.protocol !== "https:" && !(local && endpoint.protocol === "http:")) return undefined
   const prefix = `inference:{${sha256Hex(deployment)}}:`
+  const grantsPrefix = `${prefix}grants:${sha256Hex(policy)}:`
   return {
     prefix,
-    grantsPrefix: `${prefix}grants:${sha256Hex(policy)}:`,
+    grantsPrefix,
+    scopeId: `${endpoint.origin}:${grantsPrefix}`,
     async command(args) {
       const response = await workerFetch(endpoint, {
         method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
