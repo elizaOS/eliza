@@ -1,0 +1,49 @@
+// spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"; spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"
+import { assert, it } from "@effect/vitest"
+import { mcpSerializedSchemaId, mcpSerializedSchemaText, mcpSerializedSchema } from "../src/schema.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpSerializedSchemaText("\u200b"), undefined)
+  assert.strictEqual(mcpSerializedSchemaText("\u2800"), undefined)
+  assert.strictEqual(mcpSerializedSchemaText("\uFFFC"), undefined)
+  assert.strictEqual(mcpSerializedSchemaText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpSerializedSchemaText("\u11A7"), undefined)
+  assert.strictEqual(mcpSerializedSchemaText("\u11FF"), undefined)
+  assert.strictEqual(mcpSerializedSchemaText("\u0301"), undefined)
+  assert.strictEqual(mcpSerializedSchemaText("\uFFFF"), undefined)
+  assert.strictEqual(mcpSerializedSchemaText("\uD800"), undefined)
+  assert.strictEqual(mcpSerializedSchemaText("\uE000"), undefined)
+  assert.strictEqual(mcpSerializedSchemaText("\u0378"), undefined)
+  assert.strictEqual(mcpSerializedSchemaText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpSerializedSchemaText("report\u200b"), "report")
+  assert.strictEqual(mcpSerializedSchemaText("Ana \u0301"), "Ana")
+  assert.strictEqual(mcpSerializedSchemaText("status"), "status")
+  assert.strictEqual(mcpSerializedSchemaText("class"), "class")
+  assert.strictEqual(mcpSerializedSchemaText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(mcpSerializedSchemaText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpSerializedSchemaText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("echo no blank-rendering schema description or title in the serialized MCP parameter schema", () => {
+  assert.strictEqual(mcpSerializedSchemaText("query"), "query")
+  assert.strictEqual(mcpSerializedSchemaText("\u200b"), undefined)
+  assert.strictEqual(mcpSerializedSchemaId("query"), "query")
+  assert.strictEqual(mcpSerializedSchema({ type: "string", description: "\u200bquery\u200b", title: "\u2800", properties: { q: { description: "\u200b", title: "\u200bQ\u200b" } } }), JSON.stringify({ type: "string", description: "query", properties: { q: { title: "Q" } } }))
+  const circular: Record<string, unknown> = { type: "object" }
+  circular.self = circular
+  assert.strictEqual(mcpSerializedSchema(circular), undefined)
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(mcpSerializedSchemaText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(mcpSerializedSchemaText("hello \u{E0100}"), "hello")
+  assert.strictEqual(mcpSerializedSchemaText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(mcpSerializedSchemaText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(mcpSerializedSchemaText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(mcpSerializedSchemaText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(mcpSerializedSchemaText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(mcpSerializedSchemaText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpSerializedSchemaText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(mcpSerializedSchemaText("\u180B"), undefined)
+  assert.strictEqual(mcpSerializedSchemaText("\u034F"), undefined)
+})
