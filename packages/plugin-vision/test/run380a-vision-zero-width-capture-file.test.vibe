@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { resolveCaptureCommand } from "../src/index.vibe"
+
+describe("resolveCaptureCommand zero-width capture file", () => {
+  it.effect("captures to the file its path zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.deepStrictEqual(
+        resolveCaptureCommand("darwin", "ScreenSource", "", "/tmp/ca\u200bpture.png\u2066\u2069\u206a\ufe0f").args,
+        ["-x", "-t", "png", "/tmp/capture.png"],
+      )
+      assert.deepStrictEqual(
+        resolveCaptureCommand("linux", "CameraSource", "0", "/tmp/ca\u200bpture.png").args.slice(-1),
+        ["/tmp/capture.png"],
+      )
+    })
+  })
+})
