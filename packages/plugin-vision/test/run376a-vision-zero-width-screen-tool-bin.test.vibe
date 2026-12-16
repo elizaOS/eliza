@@ -1,0 +1,21 @@
+import { assert, describe, it } from "@effect/vitest"
+import { resolveCaptureCommand } from "../src/index.vibe"
+
+describe("resolveCaptureCommand zero-width screen tool bin", () => {
+  it.effect("captures with the screen tool its binary name zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(
+        resolveCaptureCommand("linux", "ScreenSource", "", "/tmp/a.png", {
+          linuxScreenTool: { bin: "/usr/bin/gr\u200bim\u2066\u2069\u206a\ufe0f", args: (file) => [file] },
+        }).bin,
+        "/usr/bin/grim",
+      )
+      assert.strictEqual(
+        resolveCaptureCommand("win32", "ScreenSource", "", "C:\\a.png", {
+          windowsScreenTool: { bin: "ff\u200bmpeg.exe", args: (file) => [file] },
+        }).bin,
+        "ffmpeg.exe",
+      )
+    })
+  })
+})
