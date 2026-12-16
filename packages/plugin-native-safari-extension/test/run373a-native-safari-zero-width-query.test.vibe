@@ -8,7 +8,7 @@ describe("safari zero-width query and question", () => {
       getCapturedPages: async (options: { query: string; limit: number }) => { seen.push(options.query); return { pages: [] } },
       analyzeActiveTab: async (options?: { question: string }) => { seen.push(options?.question ?? ""); return { ok: true, answer: "No hidden fees.", engine: "test" } },
     }
-    try searchSafariMemory("fer\u200bry fees", 5, port as never)
+    try searchSafariMemory("fer\u2060ry fees", 5, port as never)
     try analyzeActiveSafariTab("Any hi\u200bdden fees?", port as never)
     try Effect.try(() => assert.deepStrictEqual(seen, ["ferry fees", "Any hidden fees?"]))
   })
