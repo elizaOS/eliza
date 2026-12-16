@@ -17,6 +17,7 @@ interface ObservedRequest {
   readonly assetId: string;
   readonly recipient: string;
   readonly amount: string;
+  readonly service: string;
   readonly asker: Asker;
 }
 
@@ -137,7 +138,7 @@ async function dispatchEvent(key: string, event: Event): Promise<"accepted" | "r
 
   switch (event.type) {
     case "ask": {
-      if (event.chainId === "" || event.assetId === "" || event.symbol === "" || event.recipient === "" || event.amount === "") {
+      if (event.chainId === "" || event.assetId === "" || event.symbol === "" || event.recipient === "" || event.amount === "" || event.service === "") {
         return "refused";
       }
       if (event.sender.tag === "ExactAccount" && event.sender.address === "") {
@@ -161,6 +162,7 @@ async function dispatchEvent(key: string, event: Event): Promise<"accepted" | "r
           token: event.assetId === "native" ? "" : event.assetId,
           recipient,
           amount: event.amount,
+          service: event.service,
         }, event.asker).pipe(
           Effect.as("accepted" as const),
           Effect.catch(() => Effect.succeed("refused" as const)),
@@ -189,7 +191,7 @@ async function observeState(key: string): Promise<ObservedDesk> {
   const deskFile = join(entity.dir, "wallet", "state", "requests");
   const raw = await readFile(deskFile, "utf8").catch(() => undefined);
   if (raw === undefined) return { issued: 0, waiting: [] };
-  const body = raw.startsWith("wallet-requests-v3\n") ? raw.slice("wallet-requests-v3\n".length) : raw;
+  const body = raw.startsWith("wallet-requests-v4\n") ? raw.slice("wallet-requests-v4\n".length) : raw.startsWith("wallet-requests-v3\n") ? raw.slice("wallet-requests-v3\n".length) : raw;
   const parsed = JSON.parse(body) as Desk;
   return {
     issued: parsed.issued,
@@ -200,6 +202,7 @@ async function observeState(key: string): Promise<ObservedDesk> {
       assetId: row.assetId,
       recipient: unmapRecipient(row.recipient),
       amount: row.amount,
+      service: row.service,
       asker: row.asker,
     })),
   };
@@ -235,6 +238,7 @@ export const options: Options<ObservedDesk> = {
       assetId: row.assetId,
       recipient: row.recipient,
       amount: row.amount,
+      service: row.service,
       asker: row.asker,
     })),
   }),

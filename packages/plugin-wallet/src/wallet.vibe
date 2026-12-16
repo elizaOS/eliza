@@ -128,6 +128,11 @@ const closedReview = "This decision no longer matches an open review for the aut
 const walletOff = "The wallet is off."
 const defaultService = "default"
 
+function canonicalService(service: string | undefined): string {
+  const trimmed = (service ?? "").trim()
+  return trimmed === "" ? defaultService : trimmed.toLowerCase()
+}
+
 function startOfUtcDay(now: number): number {
   return Math.floor(now / dayMs) * dayMs
 }
@@ -156,7 +161,7 @@ function rowOf(request: TransferRequest, state: Custody): WalletRequestRow {
   return {
     id: request.id, family: familyNames[request.family], account: requestAccount(request.sender, accountOf(state, request.family)),
     asset: request.assetId, symbol: request.symbol,
-    recipient: request.recipient, amount: request.amount, asker: request.asker === "OwnerAsks" ? "owner" : "agent",
+    recipient: request.recipient, amount: request.amount, service: request.service, asker: request.asker === "OwnerAsks" ? "owner" : "agent",
   }
 }
 
@@ -203,7 +208,8 @@ effect function allowed<A, E>(sent: A!E, reason: string): A!WalletRefused {
 }
 
 const requestsKey = "requests"
-const requestsVersion = "wallet-requests-v3\n"
+const requestsVersion = "wallet-requests-v4\n"
+const servicesVersion = "wallet-requests-v3\n"
 const sendersVersion = "wallet-requests-v2\n"
 const LegacyDeskRow = Schema.Record(Schema.String, Schema.Unknown)
 schema LegacyDeskEnvelope {
@@ -218,14 +224,32 @@ const readableDesk = Layer.effect(KeyValueStore.KeyValueStore, effect {
   effect function get(key: string) {
     const raw = try store.get(key)
     if (key !== requestsKey || raw === undefined) return raw
-    if (raw.startsWith(requestsVersion)) return raw.slice(requestsVersion.length)
+    if (raw.startsWith(requestsVersion)) {
+      const body = raw.slice(requestsVersion.length)
+      const parsed = Effect.try((): unknown => JSON.parse(body)) catch () => undefined
+      const envelope = Option.getOrUndefined(decodeRequestEnvelope(parsed))
+      if (envelope === undefined) return body
+      const waiting = envelope.waiting.map((row) => ({ ...row, service: canonicalService(typeof row.service === "string" ? row.service : undefined) }))
+      return JSON.stringify({ ...envelope, waiting })
+    }
+    const keptServices = raw.startsWith(servicesVersion)
     const keptSenders = raw.startsWith(sendersVersion)
-    const parsed = Effect.try((): unknown => JSON.parse(keptSenders ? raw.slice(sendersVersion.length) : raw)) catch () => undefined
+    const parsed = Effect.try((): unknown => JSON.parse(keptServices ? raw.slice(servicesVersion.length) : keptSenders ? raw.slice(sendersVersion.length) : raw)) catch () => undefined
     const envelope = Option.getOrUndefined(decodeRequestEnvelope(parsed))
-    if (envelope === undefined || envelope.waiting.some((row) => "chain" in row || ("sender" in row) !== keptSenders)) {
+    if (envelope === undefined) {
       throw new KeyValueStore.KeyValueStoreError({ method: "get", key, message: "The wallet request desk has an unrecognized format." })
     }
-    const waiting = envelope.waiting.map((row) => ({ sender: { tag: "PrimaryAccount" }, ...row, chain: { tag: "LegacyChain" } }))
+    if (keptServices) {
+      if (envelope.waiting.some((row) => "service" in row || !("sender" in row) || !("chain" in row))) {
+        throw new KeyValueStore.KeyValueStoreError({ method: "get", key, message: "The wallet request desk has an unrecognized format." })
+      }
+      const waiting = envelope.waiting.map((row) => ({ ...row, service: defaultService }))
+      return JSON.stringify({ ...envelope, waiting })
+    }
+    if (envelope.waiting.some((row) => "chain" in row || "service" in row || ("sender" in row) !== keptSenders)) {
+      throw new KeyValueStore.KeyValueStoreError({ method: "get", key, message: "The wallet request desk has an unrecognized format." })
+    }
+    const waiting = envelope.waiting.map((row) => ({ sender: { tag: "PrimaryAccount" }, ...row, chain: { tag: "LegacyChain" }, service: defaultService }))
     return JSON.stringify({ ...envelope, waiting })
   }
   return KeyValueStore.makeStringOnly({
@@ -248,7 +272,6 @@ effect function walletCustody(host: WalletHost) {
   const { custody, desk } = try machinesAt(`${directory}/state`)
   const turn = (try Semaphore.make(1)).withPermits(1)
   const reviews = new Map<number, OpenReview>()
-  const requestServices = new Map<number, string>()
   const operationReviews = new Map<string, OpenOperationReview>()
   const read = { at: 0, holdings: undefined as WalletHoldings | undefined }
 
@@ -373,7 +396,7 @@ effect function walletCustody(host: WalletHost) {
     }, sync(() => { keys.solanaSeed.fill(0) }))
   }
 
-  return { host, journal, keystore, custody, desk, turn, reviews, requestServices, operationReviews, read, present, serving, statusOf, status, create, switchTo, planOf, reader, signer, openedKeys, heldAccount }
+  return { host, journal, keystore, custody, desk, turn, reviews, operationReviews, read, present, serving, statusOf, status, create, switchTo, planOf, reader, signer, openedKeys, heldAccount }
 }
 
 type WalletCustody = Effect.Success<ReturnType<typeof walletCustody>>
@@ -804,7 +827,7 @@ function walletOperations(
 }
 
 function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, priced }: ReturnType<typeof walletTerms>) {
-  const { host, journal, desk, turn, reviews, requestServices, read, present, serving, planOf, reader, signer, heldAccount, keystore } = base
+  const { host, journal, desk, turn, reviews, read, present, serving, planOf, reader, signer, heldAccount, keystore } = base
   const { ensureSpendFits, spendRoom, admitAutonomousTrade } = walletSpend(base)
 
   effect function quote(input: WalletTransferInput) {
@@ -825,13 +848,13 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
     const { address } = try heldAccount(state, net.family, input.account)
     const chain = try reader(net, address)
     const terms = try ensuring(termsOf(net, chain, input.token, input.recipient, input.amount), sync(() => chain.close()))
+    const service = canonicalService(input.service)
     const after = try allowed(desk.send({
       type: "ask", family: net.family, chainId: net.chainId, assetId: assetId(terms.facts.asset), symbol: terms.facts.symbol,
-      sender: { tag: "ExactAccount", address }, recipient: terms.transfer.recipient, amount: terms.amount, asker,
+      sender: { tag: "ExactAccount", address }, recipient: terms.transfer.recipient, amount: terms.amount, service, asker,
     }), "The desk is full: decide the requests that wait first.")
     const kept = after.waiting.find((request) => request.id === after.issued)
     if (kept === undefined) throw new WalletRefused({ reason: "The wallet request could not be recorded." })
-    if (input.service !== undefined && input.service.trim() !== "") requestServices.set(kept.id, input.service.trim())
     return { request: rowOf(kept, state), accepted: after }
   }
 
@@ -875,7 +898,7 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
         throw new WalletRefused({ reason: "That request was already decided." })
       }
       const chain = try signer(net, requestAccount(request.sender, accountOf(state, net.family)))
-      const service = requestServices.get(id) ?? defaultService
+      const service = request.service
       return try ensuring(effect {
         if (!chain.supportsSigning) throw new WalletRefused({ reason: "This network has no supported fee policy for sending." })
         const terms = try termsOf(net, chain, request.assetId, request.recipient, request.amount)
@@ -967,7 +990,6 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
       if (input.decision === "decline") {
         try waiting(id)
         reviews.delete(id)
-        requestServices.delete(id)
         try leave(id)
         return { status: "declined" } satisfies WalletDecided
       }
@@ -975,7 +997,6 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
         throw new WalletRefused({ reason: closedReview })
       }
       reviews.delete(id)
-      requestServices.delete(id)
       const chain = try signer(open.net, open.run.intent.account)
       read.holdings = undefined
       const leaveOnceReserved = ignore(effect { if (try reserved(open.run.intent.intentId)) try leave(id) })
