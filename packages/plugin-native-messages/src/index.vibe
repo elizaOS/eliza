@@ -29,7 +29,7 @@ function smsPartsSummary(result: SmsSendResult): MessageParts {
   const notDispatched = result.status === "cancelled" || result.status === "denied"
   const expectedParts = notDispatched ? Math.max(1, result.parts.length) : result.parts.length
   const appliedParts = result.parts.filter((part) => part.sent === "success").length
-  const rejectedParts = notDispatched ? expectedParts : result.parts.filter((part) => part.sent === "failed").length
+  const rejectedParts = notDispatched ? expectedParts - appliedParts : result.parts.filter((part) => part.sent === "failed").length
   const providerAccepted = result.status === "submitted" || result.status === "sent" || result.status === "delivered"
   return { expectedParts, appliedParts, rejectedParts, providerAccepted }
 }
