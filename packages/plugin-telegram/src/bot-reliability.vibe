@@ -143,9 +143,12 @@ export function extractTelegramRetryAfterSeconds(error: unknown): number | undef
   if (response?.error_code === 429 && typeof retryAfter === "number" && Number.isFinite(retryAfter) && retryAfter >= 0) {
     return Math.ceil(retryAfter)
   }
+  if (response !== undefined && response.error_code !== 429) return undefined
   const message = error instanceof Error ? error.message : typeof response?.description === "string" ? response.description : ""
   const found = /retry after\s+(\d+)/i.exec(message)
-  return found === null ? undefined : Number.parseInt(found[1], 10)
+  if (found === null) return undefined
+  const seconds = Number(found[1])
+  return Number.isSafeInteger(seconds) ? seconds : undefined
 }
 
 export type OutboundAcquireResult = "acquired" | "rate_limited" | "draining"
