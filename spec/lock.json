@@ -4002,13 +4002,13 @@
         "ed2ee90f8614"
       ],
       "Story: Track an orchestrated coding task from creation through verified completion / A task transitions only along valid lifecycle edges and respects coordinator authority": [
-        "a487170cd1e5",
-        "2c5bf1f568ba"
+        "d5028f92e51c",
+        "302cda0cd667"
       ],
       "Story: Track an orchestrated coding task from creation through verified completion / Verification and crash retries are strictly bounded and archive or reopen preserve generation monotonicity": [
         "c7618974c31a",
         "029c0ddad8f5",
-        "23e178a993ab"
+        "9a9a168eb10a"
       ],
       "Story: Track an orchestrated coding task from creation through verified completion / The TASKS action is offered in coding and connector contexts to the owner alone": [
         "e3b0c44298fc",
