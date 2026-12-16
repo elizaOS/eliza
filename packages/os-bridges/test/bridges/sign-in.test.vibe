@@ -1,8 +1,8 @@
 // spec/os/signIn/flow.md, "Story: Sign in with a code, Google or a second factor"; spec/os/signIn/flow.md, "Story: Cancel or resend exactly the request I mean"; spec/os/signIn/flow.md, "Story: Re-authenticate the signed-in account"; spec/os/signIn/readiness.md, "Story: Show only the methods the cloud is ready for"; spec/os/signIn/readiness.md, "Story: Read the service's own terms"
 import { assert, it } from "@effect/vitest"
-import { MalformedReply } from "../../src/bridges/bridge.vibe"
+import { MalformedReply, rejectionCode } from "../../src/bridges/bridge.vibe"
 import { CloudRefused, cloudClient, type CloudPath } from "../../src/bridges/cloud.vibe"
-import { SignInRefused, signInClient, signInCode } from "../../src/bridges/sign-in.vibe"
+import { SignInRefused, signInClient, signInCode, signInPlugin } from "../../src/bridges/sign-in.vibe"
 import type { CredentialId, EnvironmentName, SignInAttempt, SignInRequest, SignInVerdict } from "../../src/bridges/definitions/sign-in.ts"
 
 module android {
@@ -103,7 +103,8 @@ module android {
         settle(phone, { verdict: "ended", problem: "cancelled" })
         return { cancelled: true }
       },
-      signOut: async () => {
+      signOut: async (options) => {
+        if (options.expectedCredentialId !== undefined && options.expectedCredentialId !== account().credentialId) throw rejection("wrong-account")
         phone.signedIn = false
         return { account: account() }
       },
@@ -146,7 +147,7 @@ it.live('The native bridges report and start the one-time mail sign-in separatel
   assert.deepStrictEqual(phone.calls, [path, path, "upgradeMailLease"])
 })
 
-it.live("Sign in with a code, Google or a second factor (spec/os/signIn/flow.md, \"Story: Sign in with a code, Google or a second factor\"; spec/os/signIn/flow.md, \"One renderer request is open at a time, it is open exactly while the slot waits for an answer, and only it is settled\"; spec/os/signIn/flow.md, \"A wrong or unanswered code keeps the step, and a locked or rate-limited one ends the attempt as too many attempts\"; spec/os/signIn/flow.md, \"Story: Cancel or resend exactly the request I mean\")", () => effect {
+it.live("Sign in with a code, Google or a second factor (spec/os/signIn/flow.md, \"Story: Sign in with a code, Google or a second factor\"; spec/os/signIn/flow.md, \"One renderer request is open at a time, it is open exactly while the slot waits for an answer, and only it is settled\"; spec/os/signIn/flow.md, \"A wrong or unanswered code keeps the step, and a locked or rate-limited one ends the attempt as too many attempts\"; spec/os/signIn/flow.md, \"Story: Cancel or resend exactly the request I mean\"; spec/os/signIn/credential.md, \"Story: Sign out or reset cleanly\")", () => effect {
   const phone = device()
   const client = signInClient(androidSignIn(phone))
   const environment = PRODUCTION
@@ -183,6 +184,24 @@ it.live("Sign in with a code, Google or a second factor (spec/os/signIn/flow.md,
   announce(phone, "signInSettled", { request: 7, attempt: 3, verdict: "signed-in-as", credentialId: "key-1", google: "held" })
   try sleep("10 millis")
   assert.strictEqual(settled.length, 6)
+
+  const { account: current } = try promise(() => client.status({ environment }))
+  assert.ok(current.kind === "signedIn")
+  const stale = { environment, expectedCredentialId: "retired" as CredentialId }
+  const refused = try failure(() => client.signOut(stale))
+  assert.instanceOf(refused, SignInRefused)
+  assert.strictEqual(refused.code, "WrongAccount")
+  const raw = signInPlugin()
+  for (const expectedCredentialId of [undefined, "" as CredentialId, "  " as CredentialId]) {
+    const malformed = { environment, expectedCredentialId }
+    const invalid = try failure(() => client.signOut(malformed))
+    assert.instanceOf(invalid, SignInRefused)
+    assert.strictEqual(invalid.code, "InvalidInput")
+    assert.strictEqual(rejectionCode(try failure(() => raw.signOut(malformed))), "invalid-input")
+  }
+  assert.deepStrictEqual((try promise(() => client.status({ environment }))).account, current)
+  const reviewed = { environment, expectedCredentialId: current.credentialId }
+  assert.deepStrictEqual(try promise(() => client.signOut(reviewed)), { kind: "signedOut" })
 })
 
 it.live('Report Google consent separately from a successful sign-in (spec/os/signIn/flow.md, "A Google refusal never fails the sign-in, and a scoped picker sign-in always says what became of Google")', () => effect {
@@ -207,6 +226,7 @@ it.live('Report Google consent separately from a successful sign-in (spec/os/sig
 it.live("Re-authenticate the signed-in account (spec/os/signIn/flow.md, \"Story: Re-authenticate the signed-in account\")", () => effect {
   const phone = device()
   const client = signInClient(androidSignIn(phone))
+  phone.signedIn = true
   const confirmed = try promise(() => client.reauthenticate({ method: "google", environment: PRODUCTION }))
   assert.deepStrictEqual(confirmed, { ...first, verdict: { kind: "AccountConfirmed" } })
   assert.deepStrictEqual(phone.calls, ["reauthenticate google"])
