@@ -38,6 +38,7 @@ export effect function reserveJournalEntry(
   record: Readonly<Record<string, unknown>> = {},
 ) {
   const journal = try Machine
+  held = { ...held, operationHash: held.operationHash.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufe00-\ufe0f\ufeff]/gu, ""), recordDigest: held.recordDigest.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufe00-\ufe0f\ufeff]/gu, "") }
   const next = journal.send({ type: "reserve", held }) catch effect (error) => {
     throw new ActionJournalRefused({
       reason: `Cannot reserve proposal "${held.proposalId}" in scope "${held.ownerScope}" from phase ${error.state.tag}.`,

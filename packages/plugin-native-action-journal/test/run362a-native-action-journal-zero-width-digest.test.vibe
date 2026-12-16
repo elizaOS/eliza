@@ -1,0 +1,20 @@
+import { assert, describe, it } from "@effect/vitest"
+import { nativeActionJournalMachine, reserveJournalEntry } from "../src/index.vibe"
+
+describe("reserveJournalEntry zero-width digest", () => {
+  it.effect("reserves a journal entry under the digests their padding names", effect () => {
+    const reserved: unknown[] = []
+    const client = { reserve: async (input: unknown) => { reserved.push(input); return { created: true } } }
+    const held = {
+      ownerScope: "owner-1", proposalId: "prop-42", operationId: "op-42",
+      operationHash: "sha256:op\u206142", recordDigest: "sha256:rec\u200e42",
+    }
+    provide nativeActionJournalMachine() {
+      try reserveJournalEntry(held, client as never)
+      try Effect.try(() => assert.deepStrictEqual(reserved, [{
+        scope: "owner-1", proposalId: "prop-42", operationId: "op-42",
+        operationHash: "sha256:op42", record: {},
+      }]))
+    }
+  })
+})
