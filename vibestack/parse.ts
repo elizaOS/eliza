@@ -76,11 +76,11 @@ export function badSpecName(name: string): string | undefined {
 
 /** The relative path gives a unique module name; a nested index names its directory. */
 export function specName(file: string, specDir = "spec"): string {
-  const normalized = file.replaceAll(path.sep, "/");
+  const normalized = file.replaceAll("\\", "/").replace(/^(?:\.\/)+/, "").replace(/\/{2,}/g, "/");
   const stripped = normalized.startsWith("std/") ? normalized.slice(4)
     : normalized.startsWith(`${specDir}/`) ? normalized.slice(specDir.length + 1)
     : normalized.replace(/^spec\//, "");
-  const parts = stripped.replace(/\.md$/, "").split("/");
+  const parts = stripped.replace(/\/+$/, "").replace(/\.md$/i, "").split("/");
   for (const part of parts) {
     const bad = badSpecName(part);
     if (bad) throw new Error(`${file}: ${bad}`);
