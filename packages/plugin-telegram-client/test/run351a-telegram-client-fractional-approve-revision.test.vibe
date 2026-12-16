@@ -1,0 +1,27 @@
+import { assert, describe, it } from "@effect/vitest"
+import { TelegramAccountRefused, telegramAccountClient } from "../src/client.vibe"
+
+describe("telegramAccountClient fractional approve revision", () => {
+  it.effect("approves no Telegram proposal at a fraction of a revision", effect () => {
+    const calls: string[] = []
+    const transport = {
+      effect request(_method: string, path: string) {
+        calls.push(path)
+        return { status: 200, body: {} }
+      },
+    }
+    const client = telegramAccountClient(transport as never)
+    const refused = client.approve(7, 1.5) catch (error) =>
+      error instanceof TelegramAccountRefused ? error.code : "unexpected"
+    const badApproveId = client.approve(1.5, 1) catch (error) =>
+      error instanceof TelegramAccountRefused ? error.code : "unexpected"
+    const badDeclineId = client.decline(1.5) catch (error) =>
+      error instanceof TelegramAccountRefused ? error.code : "unexpected"
+    try Effect.try(() => {
+      assert.strictEqual(refused, "TELEGRAM_INVALID_REVISION")
+      assert.strictEqual(badApproveId, "TELEGRAM_INVALID_ID")
+      assert.strictEqual(badDeclineId, "TELEGRAM_INVALID_ID")
+      assert.deepStrictEqual(calls, [])
+    })
+  })
+})
