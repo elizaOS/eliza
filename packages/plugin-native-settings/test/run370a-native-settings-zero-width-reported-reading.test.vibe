@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { applyVolume } from "../src/index.vibe"
+
+describe("applyVolume zero-width reported reading", () => {
+  it.effect("confirms a setting by the reported reading its zero-width characters hide", effect () => {
+    const device = {
+      getDeviceSettings: async () => ({
+        brightness: 0.5, brightnessMode: "manual", canWriteSettings: true,
+        volumes: [{ stream: "music", current: 7, max: 15 }],
+      }),
+      setVolume: async () => ({ reading: { kind: "report\u200bed", level: 10 } }),
+      openSoundSettings: async () => ({ outcome: "Opened" }),
+    }
+    const outcome = try applyVolume("music" as never, 10, device as never)
+    try Effect.try(() => assert.strictEqual(outcome, "SettingApplied"))
+  })
+})

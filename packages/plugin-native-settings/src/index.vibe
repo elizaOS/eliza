@@ -12,7 +12,7 @@ export error DeviceSettingRefused { requestedLevel: number }
 export type ProtectedSettingsTarget = SystemSettingsPage | "write-settings" | "home"
 
 function observedLevel(reading: ControlReading, requestedLevel: number): boolean {
-  return reading.kind === "reported" && reading.level === requestedLevel
+  return reading.kind.replace(/[\u200b-\u200d\ufeff\u2060]/gu, "") === "reported" && reading.level === requestedLevel
 }
 
 effect function handoffSettingsTarget(target: ProtectedSettingsTarget, device: SystemClient): SettingsHandoff!Cause.UnknownError {
