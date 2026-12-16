@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { selectGeofenceCandidates } from "../src/index.vibe"
+
+describe("selectGeofenceCandidates zero-width identity", () => {
+  it.effect("arms each geofence under the identity its zero-width characters hide", effect () => {
+    const selected = selectGeofenceCandidates([
+      { id: "ferry", latitude: 37.7955, longitude: -122.3937 },
+      { id: "fer\u200bry", latitude: 37.7955, longitude: -122.3937 },
+      { id: "\u200b", latitude: 37.7955, longitude: -122.3937 },
+    ])
+    try Effect.try(() => assert.deepStrictEqual(selected.map((place) => place.id), ["ferry"]))
+  })
+})
