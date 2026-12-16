@@ -38,6 +38,8 @@ effect function expiryOf(flags: OperatorFlags): (number | undefined)!OperatorUsa
 
 effect function mint(tx: Tx, flags: OperatorFlags, now: number) {
   const sponsored = flags.has("sponsored-inference")
+  const count = try wholeFlag(flags, "count")
+  if (count === undefined || count < 1 || count > 10000) throw new OperatorUsageInvalid({ problem: "--count must be a whole number from 1 to 10000" })
   const request = {
     family: try flags.required("family"),
     planKey: try planOf(flags),
@@ -45,7 +47,7 @@ effect function mint(tx: Tx, flags: OperatorFlags, now: number) {
     requiresNoPaidPlan: sponsored || flags.has("requires-no-paid-plan"),
     maxRedemptions: (try wholeFlag(flags, "max-redemptions")) ?? 1,
     expiresAt: try expiryOf(flags),
-    count: Number(try flags.required("count"))
+    count
   }
   if (sponsored && !sponsoredTermsFit(request.planKey, request.term, request.maxRedemptions, request.requiresNoPaidPlan))
     throw new OperatorUsageInvalid({ problem: "--sponsored-inference requires --plan pro_monthly --lifetime and one redemption per code" })

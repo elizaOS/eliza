@@ -1,0 +1,25 @@
+import { assert, it } from "@effect/vitest"
+import { Deployment } from "@elizaos/cloud"
+import { commands } from "../src/operator/grants.vibe"
+
+it.effect("No grant codes mint by a count that is not whole", () => effect {
+  const flagsFor = (count: string) => ({
+    values: (name: string) => name === "count" ? [count] : [],
+    has: () => false,
+    effect required(name: string) { return name === "plan" ? "pro_monthly" : "family-1" },
+  })
+  let inserts = 0
+  const tx = { effect query() { inserts += 1; return [{ revision: 1 }] } }
+  const deployment = { settings: { digestKeyEnv: "DIGEST_KEY" }, effect secret() { return "test-digest-secret" } }
+  provide Layer.succeed(Deployment, deployment as never) {
+    for (const count of ["2.5", "0", "-1", "10001"]) {
+      const refused = try Effect.flip(commands[0].run(tx as never, flagsFor(count) as never, 0, undefined as never, undefined))
+      try Effect.try(() => assert.include(String((refused as { problem?: string }).problem), "--count"))
+    }
+    const minted = try commands[0].run(tx as never, flagsFor("2") as never, 0, undefined as never, undefined)
+    try Effect.try(() => {
+      assert.strictEqual(minted.length, 2)
+      assert.strictEqual(inserts, 2)
+    })
+  }
+})
