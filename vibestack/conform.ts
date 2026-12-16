@@ -889,7 +889,7 @@ const WORKER_SCRIPT = path.join(import.meta.dirname, `conform-worker${path.extna
 const VIBE_SKIP_DIRS = new Set([".git", "node_modules", "dist", "build", ".spec-cache", ".cache", ".turbo", ".alchemy", ".studio"]);
 
 export function verdictTextWritten(value: string): boolean {
-  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+  return value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim().length > 0;
 }
 
 function problemText(text: string): string {
