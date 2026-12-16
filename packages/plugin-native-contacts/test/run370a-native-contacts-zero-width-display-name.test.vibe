@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { createNativeContact } from "../src/index.vibe"
+
+describe("createNativeContact zero-width display name", () => {
+  it.effect("creates a contact under the display name its zero-width characters hide", effect () => {
+    const saved: unknown[] = []
+    const device = {
+      status: async () => ({ available: true, readable: true, writable: true }),
+      createContact: async (draft: unknown) => { saved.push(draft); return { status: "saved", id: "202" } },
+    }
+    const draft = { displayName: "Grace\u200b Hopper", phoneNumbers: [], emailAddresses: [] }
+    try createNativeContact(device as never, draft as never)
+    try Effect.try(() => assert.deepStrictEqual(saved, [{ displayName: "Grace Hopper", phoneNumbers: [], emailAddresses: [] }]))
+    let refused = false
+    try { try createNativeContact(device as never, { displayName: "\u2060\u00ad", phoneNumbers: [], emailAddresses: [] } as never) } catch { refused = true }
+    try Effect.try(() => assert.isTrue(refused && saved.length === 1))
+  })
+})
