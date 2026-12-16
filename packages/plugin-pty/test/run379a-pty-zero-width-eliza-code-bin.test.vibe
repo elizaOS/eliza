@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { resolveElizaCodeBin } from "../src/eliza-code-spec.vibe"
+
+describe("resolveElizaCodeBin zero-width override", () => {
+  it.effect("resolves the eliza-code CLI its override zero-width characters hide", effect () => {
+    const resolved = resolveElizaCodeBin({
+      env: { ELIZA_CODE_BIN: "/opt/eliza\u200b/index.js\u2066\u2069\u206a\ufe0f" },
+      exists: (path) => path === "/opt/eliza/index.js",
+    })
+    try Effect.try(() => assert.strictEqual(resolved, "/opt/eliza/index.js"))
+  })
+})
