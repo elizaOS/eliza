@@ -73,7 +73,8 @@ export function measured(p: Point, shape: RouteShape, step: number): Measured {
 }
 
 export function pointIn(text: string): Point | undefined {
-  const found = /^\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*,\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*$/.exec(text)
+  const found = /^\s*~?([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*,\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))~?\s*$/.exec(text)
+  if (found !== null && (text.match(/~/g) ?? []).length % 2 === 1) return undefined
   if (found === null) return undefined
   const lat = Number(found[1])
   const lng = Number(found[2])
