@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { AlbumList } from "../src/bridges/media.schema.vibe"
+
+it("No album lists a member twice", () => {
+  const album = { id: "a1", name: "Trip", revision: "r1", count: 2, memberIds: ["m1", "m1"] }
+  assert.strictEqual(Schema.decodeUnknownOption(AlbumList)({ items: [album] })._tag, "None")
+  assert.strictEqual(Schema.decodeUnknownOption(AlbumList)({ items: [{ ...album, memberIds: ["m1", "m2"] }] })._tag, "Some")
+})
