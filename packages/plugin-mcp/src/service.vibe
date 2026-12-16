@@ -66,13 +66,14 @@ export function mcpServerConfigKeyText(value: string | undefined): string | unde
   }
   // A variation selector after a visible base is part of the grapheme
   // ("❤️"), not blank edge filler; a lone selector still reads as unset.
-  const selector = new RegExp(`([\\uFE00-\\uFE0F\\u{E0100}-\\u{E01EF}])(?:\\s|\\p{M}|${MCP_SERVER_CONFIG_KEY_BLANK_RENDERING.source})*$`, "u").exec(trimmed)
+  const blankTail = `[\\s\\p{M}${MCP_SERVER_CONFIG_KEY_BLANK_RENDERING.source.slice(1, -1)}]`
+  const selector = new RegExp(`([\\uFE00-\\uFE0F\\u{E0100}-\\u{E01EF}])${blankTail}*$`, "u").exec(trimmed)
   const selectorBase = selector === null ? undefined : [...trimmed.slice(0, selector.index)].at(-1)
   if (selector !== null && selectorBase !== undefined && !/\s/u.test(selectorBase) && !new RegExp(`^(?:${MCP_SERVER_CONFIG_KEY_BLANK_RENDERING.source})$`, "u").test(selectorBase) && cleaned !== "" && !cleaned.endsWith(selector[1])) cleaned += selector[1]
   // Keycap sequences ("1️⃣") and tag-sequence flags (black flag plus tag
   // characters) are visible graphemes too: their extenders are blank-class
   // or marks, so restore them after the trailing strip like the selector.
-  const grapheme = new RegExp(`([#*0-9]\\uFE0F?\\u20E3|\\u{1F3F4}[\\u{E0020}-\\u{E007F}]+)(?:\\s|\\p{M}|${MCP_SERVER_CONFIG_KEY_BLANK_RENDERING.source})*$`, "u").exec(trimmed)
+  const grapheme = new RegExp(`([#*0-9]\\uFE0F?\\u20E3|\\u{1F3F4}[\\u{E0020}-\\u{E007F}]+)${blankTail}*$`, "u").exec(trimmed)
   if (grapheme !== null && cleaned !== "" && !cleaned.endsWith(grapheme[1])) {
     const base = grapheme[1].startsWith("\u{1F3F4}") ? "\u{1F3F4}" : grapheme[1][0]
     if (cleaned.endsWith(base)) cleaned += grapheme[1].slice(base.length)
@@ -83,7 +84,7 @@ export function mcpServerConfigKeyText(value: string | undefined): string | unde
   // directly after an Indic virama select the rendered form, so restore
   // them like the selector when they directly follow a visible base; a
   // lone or whitespace-dangling extender still reads as unset/stripped.
-  const extender = new RegExp(`([\\u180B-\\u180D\\u180F\\u034F]|\\p{M}[\\u200C\\u200D])(?:\\s|\\p{M}|${MCP_SERVER_CONFIG_KEY_BLANK_RENDERING.source})*$`, "u").exec(trimmed)
+  const extender = new RegExp(`([\\u180B-\\u180D\\u180F\\u034F]|\\p{M}[\\u200C\\u200D])${blankTail}*$`, "u").exec(trimmed)
   const extenderBase = extender === null ? undefined : [...trimmed.slice(0, extender.index)].at(-1)
   if (extender !== null && extenderBase !== undefined && !/\s/u.test(extenderBase) && !new RegExp(`^(?:${MCP_SERVER_CONFIG_KEY_BLANK_RENDERING.source})$`, "u").test(extenderBase) && cleaned !== "" && !cleaned.endsWith(extender[1])) {
     const extenderFirst = [...extender[1]][0]

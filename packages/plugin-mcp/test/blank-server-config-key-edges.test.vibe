@@ -52,3 +52,9 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(mcpServerConfigKeyText("\u180B"), undefined)
   assert.strictEqual(mcpServerConfigKeyText("\u034F"), undefined)
 })
+
+it("a crafted config key does not stall the blank-edge strip", () => {
+  const crafted = "transport\uFE0F" + "\u034F".repeat(30) + "x"
+  assert.strictEqual(mcpServerConfigKeyText(crafted), crafted)
+  assert.strictEqual(mcpServerConfigKeyValue({ [crafted]: "StdioTransport" }, "transport"), undefined)
+})
