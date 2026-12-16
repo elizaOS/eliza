@@ -128,7 +128,7 @@ export function recordImage(provider: string, repoKey: string, image: ImageFacts
 
 /** A name no earlier save of the repository has: the repository's key and the time, in what boat accepts (lowercase letters, digits and dashes) and within its length. */
 export function imageName(repoKey: string, now: number): string {
-  const stamp = Math.floor(now / 1000).toString(36);
+  const stamp = Math.floor(now).toString(36);
   return `vs-${repoKey.toLowerCase().replace(/[^a-z0-9-]+/g, "-").slice(0, NAME_LENGTH - stamp.length - 4)}-${stamp}`;
 }
 
