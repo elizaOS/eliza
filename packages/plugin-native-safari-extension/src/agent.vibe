@@ -7,6 +7,7 @@ import {
   SafariActionRefused,
   SafariExtension,
   analyzeActiveSafariTab,
+  evaluateSafariDomainAccess,
   proposeManagedSafariAction,
   readSafariStatus,
   safariExtensionMachine,
@@ -45,11 +46,16 @@ export function createSafariMemoryProvider(port: SafariExtensionPlugin = SafariE
     get: () => runPromise(Effect.orElseSucceed(effect {
       const status = try readSafariStatus(port)
       const recent = try searchSafariMemory("", 5, port)
+      const activeTabBlocked = status.activeTabUrl !== null &&
+        evaluateSafariDomainAccess(status.activeTabUrl, status).blocked
+      const visibleStatus = activeTabBlocked
+        ? { ...status, activeTabUrl: null, activeTabTitle: null }
+        : status
       const lines = [
         "# Safari Memory Graph",
         `Engine: ${status.engine}. Captured Safari pages: ${status.capturedCount}. Passive capture: ${status.passiveCaptureEnabled ? "on" : "off"}.`,
-        ...(status.activeTabUrl !== null
-          ? [`Active Safari tab: ${status.activeTabTitle ?? status.activeTabUrl} (${status.activeTabUrl})`]
+        ...(visibleStatus.activeTabUrl !== null
+          ? [`Active Safari tab: ${visibleStatus.activeTabTitle ?? visibleStatus.activeTabUrl} (${visibleStatus.activeTabUrl})`]
           : []),
         ...recent.pages.map((page) => `- [${page.kind}] ${page.title} (${page.domain}${page.amountText !== null ? `, ${page.amountText}` : ""}): ${page.summary}`),
       ]
@@ -58,10 +64,10 @@ export function createSafariMemoryProvider(port: SafariExtensionPlugin = SafariE
         values: {
           safariMemoryAvailable: true,
           safariCapturedCount: status.capturedCount,
-          safariActiveTabUrl: status.activeTabUrl ?? "",
+          safariActiveTabUrl: visibleStatus.activeTabUrl ?? "",
         },
         data: {
-          safariStatus: status,
+          safariStatus: visibleStatus,
           recentSafariPages: [...recent.pages],
         },
       } satisfies ProviderResult
