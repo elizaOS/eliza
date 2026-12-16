@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { assetId } from "../src/chain.vibe"
+
+describe("assetId zero-width token address", () => {
+  it.effect("names a token asset by the address its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(assetId({ kind: "token", address: "0xA\u200bBC\u2066\u2069\u206a\ufe0f" }), "0xABC")
+      assert.strictEqual(assetId({ kind: "native" }), "native")
+    })
+  })
+})
