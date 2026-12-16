@@ -29,11 +29,12 @@ module node {
     if (!opts.cwd?.trim()) {
       throw new Error("claude interactive session requires a cwd.")
     }
-    if (!opts.binPath?.trim()) {
+    const binPath = opts.binPath?.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim()
+    if (!binPath) {
       throw new Error("claude interactive session requires a resolved binPath (the claude launcher).")
     }
     return {
-      command: opts.binPath,
+      command: binPath,
       args: [],
       cwd: path.resolve(opts.cwd),
       env: { ...(opts.extraEnv ?? {}) },
@@ -48,13 +49,14 @@ module node {
     if (!opts.cwd?.trim()) {
       throw new Error("codex interactive session requires a cwd.")
     }
-    if (!opts.binPath?.trim()) {
+    const binPath = opts.binPath?.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim()
+    if (!binPath) {
       throw new Error("codex interactive session requires a resolved binPath (the codex launcher).")
     }
     const cwd = path.resolve(opts.cwd)
     const codexHome = opts.codexHome?.trim()
     return {
-      command: opts.binPath,
+      command: binPath,
       args: [],
       cwd,
       env: {
