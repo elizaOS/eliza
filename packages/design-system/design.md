@@ -71,8 +71,8 @@ this prose into tokens. To change the design, describe it, and have the change w
 | `breakpoint.md` | 48rem |
 | `breakpoint.lg` | 64rem |
 | `breakpoint.xl` | 80rem |
-| `duration.fast` | 100ms |
-| `duration.base` | 150ms |
-| `duration.slow` | 300ms |
-| `ease.standard` | cubic-bezier(0.4, 0, 0.2, 1) |
+| `motion.duration.fast` | 100ms |
+| `motion.duration.base` | 150ms |
+| `motion.duration.slow` | 300ms |
+| `motion.ease.standard` | cubic-bezier(0.4, 0, 0.2, 1) |
 <!-- tokens:end -->
