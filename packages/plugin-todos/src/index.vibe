@@ -152,19 +152,21 @@ export function nearMissTodos(list: Todos, target: string): readonly Todo[] {
 }
 
 export function makeMemoryTodoStore(seed: Readonly<Record<string, Todos>> = {}): TodoStore.Shape {
-  const states = new Map<string, Todos>(Object.entries(seed))
-  const get = (ownerId: string): Todos => states.get(ownerId) ?? initial
+  const states = new Map<string, Todos>([...Object.entries(seed)].sort(([left], [right]) => Number(todoViewOwnerKey(left) === left) - Number(todoViewOwnerKey(right) === right)).map(([ownerId, state]) => [todoViewOwnerKey(ownerId), state]))
+  const get = (ownerId: string): Todos => states.get(todoViewOwnerKey(ownerId)) ?? initial
   return {
     effect list(ownerId: string) {
       return toViewRows(ownerId, get(ownerId))
     },
     effect find(ownerId: string, todoId: number) {
-      return findOwnerTodo(toViewRows(ownerId, get(ownerId)), ownerId, todoId)
+      return findOwnerTodo(toViewRows(ownerId, get(ownerId)), todoViewOwnerKey(ownerId), todoId)
     },
     effect loadState(ownerId: string) {
       return get(ownerId)
     },
     effect mutate(ownerId: string, event: Event) {
+      ownerId = todoViewOwnerKey(ownerId)
+      if (ownerId === "") throw new TodoMutationRejected({ ownerId, reason: "Todo owner id is blank." })
       const current = get(ownerId)
       const next = apply(current, event) catch effect () => {
         throw new TodoMutationRejected({ ownerId, reason: `Todo mutation refused: ${event.type}` })
@@ -183,7 +185,7 @@ export type TodoCacheAdapter = Pick<IDatabaseAdapter, "getCaches" | "setCaches">
 
 export function makeDatabaseTodoStore(adapter: TodoCacheAdapter, keyPrefix = "eliza:todos:"): TodoStore.Shape {
   const load = effect (ownerId: string): Todos!TodoStoreUnavailable => {
-    const key = `${keyPrefix}${ownerId}`
+    const key = `${keyPrefix}${todoViewOwnerKey(ownerId)}`
     const map = try tryPromise({
       try: () => adapter.getCaches<unknown>([key]),
       catch: () => new TodoStoreUnavailable({ reason: "Failed to read todos from database cache" }),
@@ -200,12 +202,14 @@ export function makeDatabaseTodoStore(adapter: TodoCacheAdapter, keyPrefix = "el
       return toViewRows(ownerId, try load(ownerId))
     },
     effect find(ownerId: string, todoId: number) {
-      return findOwnerTodo(toViewRows(ownerId, try load(ownerId)), ownerId, todoId)
+      return findOwnerTodo(toViewRows(ownerId, try load(ownerId)), todoViewOwnerKey(ownerId), todoId)
     },
     effect loadState(ownerId: string) {
       return try load(ownerId)
     },
     effect mutate(ownerId: string, event: Event) {
+      ownerId = todoViewOwnerKey(ownerId)
+      if (ownerId === "") throw new TodoMutationRejected({ ownerId, reason: "Todo owner id is blank." })
       const current = try load(ownerId)
       const next = apply(current, event) catch effect () => {
         throw new TodoMutationRejected({ ownerId, reason: `Todo mutation refused: ${event.type}` })
@@ -240,31 +244,43 @@ export effect function findTodo(ownerId: string, todoId: number) {
 }
 
 export effect function createTodoItem(ownerId: string, key: string, content: string, affirmed = false) {
+  ownerId = todoViewOwnerKey(ownerId)
+  if (ownerId === "") throw new TodoMutationRejected({ ownerId, reason: "Todo owner id is blank." })
   const store = try TodoStore
   return try store.mutate(ownerId, { type: "createTodo", key, content: content.trim(), affirmed })
 }
 
 export effect function setTodoItemStatus(ownerId: string, key: string, target: string, todoId: number, status: TodoStatus, at = Date.now()) {
+  ownerId = todoViewOwnerKey(ownerId)
+  if (ownerId === "") throw new TodoMutationRejected({ ownerId, reason: "Todo owner id is blank." })
   const store = try TodoStore
   return try store.mutate(ownerId, { type: "setTodoStatus", key, content: target, todoId, status, at })
 }
 
 export effect function renameTodoItem(ownerId: string, key: string, target: string, todoId: number, renamed: string) {
+  ownerId = todoViewOwnerKey(ownerId)
+  if (ownerId === "") throw new TodoMutationRejected({ ownerId, reason: "Todo owner id is blank." })
   const store = try TodoStore
   return try store.mutate(ownerId, { type: "renameTodo", key, content: target, todoId, renamed: renamed.trim() })
 }
 
 export effect function deleteTodoItem(ownerId: string, key: string, target: string, todoId: number) {
+  ownerId = todoViewOwnerKey(ownerId)
+  if (ownerId === "") throw new TodoMutationRejected({ ownerId, reason: "Todo owner id is blank." })
   const store = try TodoStore
   return try store.mutate(ownerId, { type: "deleteTodo", key, content: target, todoId })
 }
 
 export effect function previewClearTodos(ownerId: string, key: string) {
+  ownerId = todoViewOwnerKey(ownerId)
+  if (ownerId === "") throw new TodoMutationRejected({ ownerId, reason: "Todo owner id is blank." })
   const store = try TodoStore
   return try store.mutate(ownerId, { type: "previewClear", key })
 }
 
 export effect function confirmClearTodos(ownerId: string, key: string, affirmed: boolean) {
+  ownerId = todoViewOwnerKey(ownerId)
+  if (ownerId === "") throw new TodoMutationRejected({ ownerId, reason: "Todo owner id is blank." })
   const store = try TodoStore
   return try store.mutate(ownerId, { type: "confirmClear", key, affirmed })
 }

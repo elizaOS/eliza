@@ -50,3 +50,10 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(todoViewOwnerText("\u180B"), undefined)
   assert.strictEqual(todoViewOwnerText("\u034F"), undefined)
 })
+
+it("an owner key is the same bucket for reads and writes", () => {
+  assert.strictEqual(todoViewOwnerKey("\u200bowner-1"), "owner-1")
+  assert.strictEqual(todoViewOwnerKey("owner-1 "), "owner-1")
+  assert.strictEqual(todoViewOwnerKey("\u2800owner-2"), "owner-2")
+  assert.strictEqual(todoViewOwnerKey("\u200b"), "")
+})
