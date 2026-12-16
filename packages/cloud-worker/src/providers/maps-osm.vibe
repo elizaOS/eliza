@@ -38,9 +38,9 @@ const graphHopperSigns: Readonly<Record<number, Maneuver>> = {
 error BodyTooLarge
 error Unreachable { cause: string }
 
-function boundedText(value: unknown, max: number): string | undefined {
+export function boundedText(value: unknown, max: number): string | undefined {
   if (typeof value !== "string") return undefined
-  const text = value.trim()
+  const text = value.replace(/[\u200b-\u200d\ufeff]/g, "").trim()
   return text.length > 0 && text.length <= max && !/[^\x20-\uffff]/.test(text) ? text : undefined
 }
 
