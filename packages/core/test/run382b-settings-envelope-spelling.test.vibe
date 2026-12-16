@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { envelopeKind, envelopeText } from "../src/settings.vibe"
+import { decryptStringValueOrThrow, encryptStringValueOrThrow, envelopeKind, envelopeText } from "../src/settings.vibe"
 
 it("A settings envelope reads past its spelling", () => {
   const iv = "ab".repeat(12)
@@ -9,4 +9,10 @@ it("A settings envelope reads past its spelling", () => {
   assert.strictEqual(envelopeKind(` ${"ab".repeat(16)} : ${"cd".repeat(16)} `), "LegacyCbc")
   assert.strictEqual(envelopeKind("plain\\u206atext"), "Plaintext")
   assert.strictEqual(envelopeText(" V2: AB\\ufe0f : CD "), "v2:AB:CD")
+  const encrypted = encryptStringValueOrThrow("s3cret-value", "salt-1")
+  const parts = encrypted.split(":")
+  const respelled = ` V2: ${parts[1]}\\u2066 : ${parts[2]} : ${parts[3]?.toUpperCase()}\\u2069 `
+  assert.strictEqual(decryptStringValueOrThrow(respelled, "salt-1"), "s3cret-value")
+  const tamperedTag = (parts[3]?.endsWith("0") ? parts[3].slice(0, -1) + "1" : parts[3]?.slice(0, -1) + "0")
+  assert.throws(() => decryptStringValueOrThrow(`v2:${parts[1]}:${parts[2]}:${tamperedTag}`, "salt-1"))
 })
