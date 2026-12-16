@@ -1,0 +1,69 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { parseListSettingValue } from "../src/index.vibe"
+
+describe('Shared list-setting reader (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  it("reads the plain comma form and keeps order, spaces and accents", () => {
+    assert.deepStrictEqual(parseListSettingValue("alpha,beta"), ["alpha", "beta"])
+    assert.deepStrictEqual(parseListSettingValue("  beta ,  alpha  "), ["beta", "alpha"])
+    assert.deepStrictEqual(parseListSettingValue("my model,café-model"), ["my model", "café-model"])
+    assert.deepStrictEqual(
+      parseListSettingValue("https://a.example/v1?x=1&y=2"),
+      ["https://a.example/v1?x=1&y=2"],
+    )
+  })
+
+  it("reads JSON, quoted and bracketed spellings of the same list", () => {
+    for (const value of [
+      '["alpha","beta"]',
+      '["alpha","beta",]',
+      "'alpha','beta'",
+      '"alpha" , "beta"',
+      "[alpha,beta]",
+      "［\"alpha\",\"beta\"]",
+    ]) {
+      assert.deepStrictEqual(parseListSettingValue(value), ["alpha", "beta"], value)
+    }
+    assert.deepStrictEqual(parseListSettingValue('["a,b","c"]'), ["a,b", "c"])
+  })
+
+  it("splits on the other separators a copied list arrives with", () => {
+    for (const value of [
+      "alpha;beta",
+      "alpha\nbeta",
+      "alpha\tbeta",
+      "alpha，beta",
+      "alpha、beta",
+      "alpha；beta",
+    ]) {
+      assert.deepStrictEqual(parseListSettingValue(value), ["alpha", "beta"], JSON.stringify(value))
+    }
+  })
+
+  it("folds compatibility spellings and reads past invisible characters", () => {
+    assert.deepStrictEqual(parseListSettingValue("ａｌｐｈａ,ｂｅｔａ"), ["alpha", "beta"])
+    assert.deepStrictEqual(parseListSettingValue("al\u200bpha,\u200bbeta"), ["alpha", "beta"])
+    assert.deepStrictEqual(
+      parseListSettingValue("１２３４５６７８９０１２３４５６７８,234567890123456789"),
+      ["123456789012345678", "234567890123456789"],
+    )
+  })
+
+  it("drops blank, blank-rendering, empty and duplicate entries", () => {
+    assert.deepStrictEqual(parseListSettingValue("alpha,\u200b,beta"), ["alpha", "beta"])
+    assert.deepStrictEqual(parseListSettingValue("alpha,,beta,"), ["alpha", "beta"])
+    assert.deepStrictEqual(parseListSettingValue("alpha,alpha,beta"), ["alpha", "beta"])
+    for (const value of [undefined, null, "", "   ", "\u200b", "[]", {}]) {
+      assert.deepStrictEqual(parseListSettingValue(value), [], JSON.stringify(value))
+    }
+  })
+
+  it("reads array and number inputs without losing long ids", () => {
+    assert.deepStrictEqual(parseListSettingValue(["alpha", " beta ", "alpha"]), ["alpha", "beta"])
+    assert.deepStrictEqual(parseListSettingValue([123, "x", null, {}]), ["123", "x"])
+    assert.deepStrictEqual(
+      parseListSettingValue("[123456789012345678,234567890123456789]"),
+      ["123456789012345678", "234567890123456789"],
+    )
+  })
+})

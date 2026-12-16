@@ -2,6 +2,7 @@
 import {
   ElizaError,
   logger,
+  parseListSettingValue,
   processEnv,
   readSecretSetting,
   thrown,
@@ -299,8 +300,8 @@ export function supportsExtendedEffort(modelName: string): boolean {
 export function isTemperatureLockedModel(runtime: IAgentRuntime, modelName: string): boolean {
   const raw = getRawSetting(runtime, "ANTHROPIC_TEMPERATURE_LOCKED_MODELS")
   if (!raw) return false
-  const target = modelName.trim().toLowerCase()
-  return target !== "" && raw.split(",").some((entry) => entry.trim().toLowerCase() === target)
+  const target = parseListSettingValue([modelName])[0]?.toLowerCase() ?? ""
+  return target !== "" && parseListSettingValue(raw).some((entry) => entry.toLowerCase() === target)
 }
 
 const modelsWith128kOutput = new Set([

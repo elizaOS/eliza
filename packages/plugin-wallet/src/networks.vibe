@@ -1,4 +1,5 @@
 // spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"; spec/wallet/index.md, "An approval and fresh quote belong to the same operation"; spec/wallet/index.md, "The payment must fit each budget before it spends"
+import { parseListSettingValue } from "@elizaos/core"
 import type { WalletFamilyName } from "@elizaos/plugin-wallet-client"
 import { validAtomicAmount, type WalletFamily } from "../gen/wallet.effect.vibe"
 
@@ -51,7 +52,7 @@ export function familyOf(name: string): WalletFamily | undefined {
 }
 
 function listed(text: string): string[] {
-  return text.split(",").map((entry) => entry.trim()).filter((entry) => entry !== "")
+  return parseListSettingValue(text)
 }
 
 export function allowedRecipients(setting: Setting): readonly string[] {
