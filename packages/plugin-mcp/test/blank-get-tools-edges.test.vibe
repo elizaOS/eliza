@@ -33,7 +33,9 @@ it("return no MCP getTools tools with blank-rendering edges", () => {
     { serverId: "srv-1", name: "fetch", description: "\u2800" },
     { serverId: "\u200bsrv-1", name: "hidden", description: "Hidden" },
   ] as never)
-  assert.deepStrictEqual(tools.map((tool) => tool.name), ["search"])
+  assert.deepStrictEqual(tools.map((tool) => tool.name), ["search", "fetch"])
+  assert.deepStrictEqual(tools.map((tool) => tool.description), ["Search docs", "Call fetch on srv-1."])
+  assert.deepStrictEqual(mcpGetToolsTools([{ serverId: "srv-1", name: "ping", description: "" }] as never).map((tool) => tool.description), ["Call ping on srv-1."])
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
@@ -68,4 +70,15 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(mcpGetToolsText("a\u200B\u0301\u034F"), "a")
   assert.strictEqual(mcpGetToolsText("a\uFE0F\u0301\u034F"), "a\uFE0F")
   assert.strictEqual(mcpGetToolsText("e\u0301\uFE0F"), "e\u0301\uFE0F")
+})
+
+it("a keycap with selectors or a second enclosing mark is not mutated", () => {
+  assert.strictEqual(mcpGetToolsText("1\uFE0F\uFE0F\u20E3"), "1\uFE0F\uFE0F\u20E3")
+  assert.strictEqual(mcpGetToolsText("#\uFE0F\uFE0F\u20E3"), "#\uFE0F\uFE0F\u20E3")
+  assert.strictEqual(mcpGetToolsText("1\uFE0E\u20E3"), "1\uFE0E\u20E3")
+  assert.strictEqual(mcpGetToolsText("1\u{E0100}\u20E3"), "1\u{E0100}\u20E3")
+  assert.strictEqual(mcpGetToolsText("1\u034F\u20E3"), "1\u034F\u20E3")
+  assert.strictEqual(mcpGetToolsText("1\u20E3\u20DD"), "1\u20E3\u20DD")
+  assert.strictEqual(mcpGetToolsText("x1\u20E3\u20DD"), "x1\u20E3\u20DD")
+  assert.strictEqual(mcpGetToolsText("1\u20E3\u20E3"), "1\u20E3")
 })
