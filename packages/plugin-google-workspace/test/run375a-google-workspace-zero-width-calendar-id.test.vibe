@@ -1,0 +1,47 @@
+import { assert, describe, it } from "@effect/vitest"
+import { HttpClient } from "effect/http"
+import { calendarCreateEvent, WorkspaceCredentials } from "../src/index.vibe"
+
+describe("calendarCreateEvent zero-width calendar id", () => {
+  it.effect("writes the calendar event in the calendar its zero-width characters hide", effect () => {
+    const sent: string[] = []
+    const endpoints = {
+      oauthAuthorizeUrl: "https://example.test/auth",
+      oauthTokenUrl: "https://example.test/token",
+      oauthRevokeUrl: "https://example.test/revoke",
+      gmailBaseUrl: "https://example.test",
+      calendarBaseUrl: "https://example.test",
+      driveBaseUrl: "https://example.test",
+      driveUploadBaseUrl: "https://example.test",
+      meetBaseUrl: "https://example.test",
+      peopleBaseUrl: "https://example.test",
+    }
+    const http = {
+      execute: (request: unknown) => {
+        sent.push(JSON.stringify(request))
+        return succeed({ status: 200, json: succeed({}), text: succeed("") })
+      },
+    }
+    const credentials = {
+      account: () => succeed({
+        account: {
+          accountOwner: "owner-1", accountId: "work", connected: true,
+          credentialEpoch: 1, scopes: ["CalendarWrite"],
+        },
+        token: "fake-test-value",
+      }),
+    }
+    provide Layer.merge(
+      Layer.succeed(HttpClient.HttpClient, http as never),
+      Layer.succeed(WorkspaceCredentials, credentials as never),
+    ) {
+      try calendarCreateEvent(
+        { ownerId: "owner-1", accountId: "work", seenEpoch: 1 },
+        "cal\u200b-1",
+        { summary: "Standup", startIso: "2026-12-20T05:00:00Z", endIso: "2026-12-20T06:00:00Z" },
+        endpoints as never,
+      )
+    }
+    try Effect.try(() => assert.isTrue(sent[0]?.includes("calendars/cal-1/events") && !sent[0]?.includes("%E2%80%8B")))
+  })
+})
