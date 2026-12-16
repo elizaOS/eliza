@@ -80,10 +80,14 @@ function hasOnlyKeys(
   return Object.keys(record).every((key) => allowed.has(key))
 }
 
+export function stageIdWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 effect function requiredStageId(value: unknown, field: string): string!ElizaError {
   if (
     typeof value !== "string"
-    || !value.trim()
+    || !stageIdWritten(value)
     || value !== value.trim()
     || value.length > TRAJECTORY_SEMANTIC_STAGE_MAX_ID_CHARS
   ) {
