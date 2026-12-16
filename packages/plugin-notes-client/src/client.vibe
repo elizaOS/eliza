@@ -388,5 +388,5 @@ export async function noteScheduleDraft(note: StickyNote, kind: NoteScheduleKind
   }
   const origin = await recordNoteOriginFor(note)
   if (origin === undefined) return { status: "invalid", message: "This note cannot be linked." }
-  return { status: "ready", draft: { kind, title: note.title, notes, origin } }
+  return { status: "ready", draft: { kind, title: note.title.replace(/[\u200b\ufeff\u2060]/gu, "").trim(), notes, origin } }
 }
