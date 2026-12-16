@@ -20,6 +20,16 @@ function libraryPermits(access: LibraryAccess, kind?: MediaKind): boolean {
   return access.images !== "denied" || access.videos !== "denied"
 }
 
+function validPhotoEdit(edit: PhotoEdit): boolean {
+  if (!Number.isFinite(edit.rotation) || edit.filter.trim() === "") return false
+  if (edit.cropRect === undefined) return true
+  const rect = edit.cropRect
+  return Number.isFinite(rect.x) && rect.x >= 0
+    && Number.isFinite(rect.y) && rect.y >= 0
+    && Number.isFinite(rect.width) && rect.width > 0
+    && Number.isFinite(rect.height) && rect.height > 0
+}
+
 effect function requireMediaFence(
   reviewed: MediaFence,
   observed: MediaFence,
@@ -72,7 +82,7 @@ export effect function saveReviewedEdit(
 ): EditReceipt!(MediaSelectionRefused | Cause.UnknownError) {
   const operation: MediaOperation = input.replaceOriginal === true ? "ReplaceOriginal" : "SaveEditCopy"
   const access = try tryPromise(() => device.libraryAccess())
-  try requireMediaFence(input.reviewed, input.observed, operation, libraryPermits(access), input.ownerReviewed === true)
+  try requireMediaFence(input.reviewed, input.observed, operation, libraryPermits(access) && validPhotoEdit(input.edit), input.ownerReviewed === true)
   return try tryPromise(() => device.saveEdit({ ...input.edit, replace: input.replaceOriginal === true }))
 }
 
