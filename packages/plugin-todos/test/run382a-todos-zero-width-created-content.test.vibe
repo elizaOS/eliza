@@ -1,12 +1,16 @@
 import { assert, describe, it } from "@effect/vitest"
-import { createTodoItem, listTodos, makeMemoryTodoStoreLayer } from "../src/index.vibe"
+import { createTodoItem, listTodos, makeMemoryTodoStoreLayer, renameTodoItem } from "../src/index.vibe"
 
 describe("createTodoItem zero-width content", () => {
   it.effect("stores a to-do by the content its zero-width characters hide", effect () => {
     provide makeMemoryTodoStoreLayer() {
       try createTodoItem("owner-a", "k1", "Buy mi\u200blk\u2066\u2069\u206a\ufe0f")
       const rows = try listTodos("owner-a", { tag: "EveryTodo" })
-      try Effect.try(() => assert.deepStrictEqual(rows.map((row) => row.value.content), ["Buy milk"]))
+      try Effect.try(() => assert.deepStrictEqual(rows.map((row) => row.value.content), ["Buy milk\ufe0f"]))
+      const todoId = rows[0]?.value.todoId ?? 0
+      try renameTodoItem("owner-a", "k2", "Buy mi\u200blk\ufe0f", todoId, "Buy oat\u2066 milk \u{1f468}\u200d\u{1f469}\u200d\u{1f467}")
+      const renamed = try listTodos("owner-a", { tag: "EveryTodo" })
+      try Effect.try(() => assert.deepStrictEqual(renamed.map((row) => row.value.content), ["Buy oat milk \u{1f468}\u200d\u{1f469}\u200d\u{1f467}"]))
     }
   })
 })
