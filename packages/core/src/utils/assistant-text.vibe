@@ -126,7 +126,8 @@ function isResponseHandlerPayload(
   const shouldRespond = value.shouldRespond
   return (
     typeof value.replyText === "string"
-    && (shouldRespond === "RESPOND"
+    && (shouldRespond === true
+      || shouldRespond === "RESPOND"
       || shouldRespond === "IGNORE"
       || shouldRespond === "STOP"
       || Array.isArray(value.contexts)

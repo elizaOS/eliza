@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { extractAssistantReplyText } from "../src/utils/assistant-text.vibe"
+
+it("An assistant reply reads past a boolean shouldRespond", () => {
+  assert.strictEqual(extractAssistantReplyText(JSON.stringify({ replyText: "hi", shouldRespond: true })), "hi")
+  assert.strictEqual(extractAssistantReplyText(JSON.stringify({ replyText: "hi", shouldRespond: false })), null)
+})
