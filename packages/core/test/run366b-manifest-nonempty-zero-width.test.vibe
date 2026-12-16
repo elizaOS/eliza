@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { manifestTextWritten } from "../src/types/content-manifest.vibe"
+
+it("No content manifest field renders as nothing", () => {
+  assert.isFalse(manifestTextWritten("\u200b"))
+  assert.isTrue(manifestTextWritten("rev-1"))
+})
