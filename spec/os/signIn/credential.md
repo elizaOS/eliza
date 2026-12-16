@@ -403,6 +403,29 @@ pure def stepAnEndedKeyNamesNoSuccessor(before: DeviceCredential, via: str, afte
     after.duties.select(d => d.successor != "").length() == before.duties.select(d => d.successor != "").length()
 ```
 
+### Android removes only the credential and generation reviewed for sign-out
+
+When Android Settings names the credential it reviewed, the device checks
+the id when it queues the request and again under the lock that removes
+the key. A key exchange or renewal in progress at either check, or a
+change of generation in between, invalidates the request even if the
+same account returns. Entering a code or opening a picker alone does
+not reserve a credential generation. A refusal leaves the current key,
+session, lease and revoke duties alone. A missing id selects the original
+sign-out. A supplied id must be a nonblank string.
+
+```quint
+pure def reviewedKeyMatches(credentialId: str, attempt: int, s: DeviceCredential): bool =
+  credentialId != "" and credentialId == credentialIdOf(s) and s.generation == attempt and s.attempt == NoAttempt
+pure def lawAReviewedKeyCannotBeRemovedTwice(s: DeviceCredential, credentialId: str): bool =
+  reviewedKeyMatches(credentialId, s.generation, s) implies
+    (not(reviewedKeyMatches(credentialId, s.generation, signOut(s).state))
+      and not(reviewedKeyMatches(credentialId, s.generation, beginSignIn(s))))
+pure def lawAReplacementNeverMatchesTheReview(s: DeviceCredential, credentialId: str, attempt: int): bool =
+  (s.generation != attempt or credentialIdOf(s) != credentialId or s.attempt != NoAttempt)
+    implies not(reviewedKeyMatches(credentialId, attempt, s))
+```
+
 ### A duty is asked up to three times in this process and once at each later start, until the cloud answers or the key lapses
 
 A sign-out asks at once and twice more; a reset asks once, and its local
@@ -536,7 +559,9 @@ A reader of an expired access token asks the shell to send
 `POST /api/v1/auth/refresh` (`RefreshAccountSession`) or joins the refresh
 in flight: the cloud takes a spent refresh token as theft and ends every
 session of the person. A refresh never reaches past the session's hour. No
-answer keeps the session for the next reader; a refusal discards it.
+answer keeps the session for the next reader. A refusal discards it.
+A new grant or sign-out retires the previous refresh. Its late answer
+cannot replace the new tokens or give them to readers of the old session.
 
 ```quint
 type RefreshAnswer = Refreshed({ accessExpiresAt: Millis }) | RefreshUnanswered | RefreshRefused

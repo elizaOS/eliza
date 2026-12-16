@@ -21358,6 +21358,11 @@
         "5bf90d12e087",
         "918c3420debc"
       ],
+      "Story: Sign out or reset cleanly / Android removes only the credential and generation reviewed for sign-out": [
+        "2c09e9592e85",
+        "10d893fe86d8",
+        "50ab388bc329"
+      ],
       "Story: Sign out or reset cleanly / A duty is asked up to three times in this process and once at each later start, until the cloud answers or the key lapses": [
         "a9ad1b524228",
         "826a31cc5844",
@@ -21382,7 +21387,7 @@
         "c8c3d421ea76"
       ],
       "Story: Confirm it is me before a billing change / A reader starts a refresh only when none is in flight, and later readers wait for it": [
-        "d9eb4d599e48",
+        "92e6902e082f",
         "7195817149f7",
         "a7b25f880b44"
       ]
@@ -22907,6 +22912,11 @@
         "db9ddc19c6bb",
         "4590b4c30504",
         "666693841c73"
+      ],
+      "Story: Keep revealed and copied passwords with their current owner / A native card editor saves only for its original unlock and owner": [
+        "bda36da6e490",
+        "8f2439e8a41c",
+        "e30aec52da66"
       ],
       "Story: Keep revealed and copied passwords with their current owner / A copied password is cleared from the clipboard only while it is still the app's own clip": [
         "3907adaf8da5",
@@ -26872,7 +26882,7 @@
         "cdac4fb25ddb"
       ],
       "Story: Connect my Slack account in each of my workspaces / The Slack actions read a connected workspace for the owner": [
-        "07163d21539d",
+        "cb0def61e291",
         "784beb3b06bc",
         "caffe35bcb4e"
       ],
