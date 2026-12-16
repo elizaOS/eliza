@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { ReturnToApp, returnActionKind } from "../src/pages/ReturnToApp.tsx"
+
+it("A return action reads past its spelling", () => {
+  assert.strictEqual(returnActionKind(" Open "), "open")
+  assert.strictEqual(returnActionKind("op\\u2066en"), "open")
+  assert.strictEqual(returnActionKind("none\\u2069"), "none")
+  assert.isTrue(ReturnToApp({ deploymentName: "Example", displayName: "App", action: { kind: "Open\\u206a", purpose: "SignIn", intentHref: "intent://example.test" } as never }) !== undefined)
+  assert.isTrue(ReturnToApp({ deploymentName: "Example", displayName: "App", action: { kind: "later\\ufe0f" } as never }) !== undefined)
+})
