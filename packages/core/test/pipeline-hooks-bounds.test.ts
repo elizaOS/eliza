@@ -1,3 +1,5 @@
+// spec/core/hooks.md, "Each phase dispatch captures the current handler identities"
+// spec/core/security.md, "Outbound text carrying the content envelope is blocked"
 import { describe, expect, it } from "vitest"
 import { RuntimePipelineHooks } from "../src/runtime/pipeline-hooks.vibe"
 import { ENVELOPE_LEAK_NOTICE } from "../src/security/outbound-envelope-guard.vibe"
@@ -56,8 +58,8 @@ function makeMockRuntime(overrides: Partial<{
   return { runtime, deletedCacheKeys, reported, events }
 }
 
-describe("RuntimePipelineHooks fail-closed bounds", () => {
-  it("isolates hooksForPhase cache and stored entries from external mutation and rejects invalid hook registrations", async () => {
+describe('RuntimePipelineHooks fail-closed bounds (spec/core/hooks.md, "Each phase dispatch captures the current handler identities")', () => {
+  it('returns the same frozen cached phase array on hits, isolates stored entries, and rejects invalid registrations or unknown phases (spec/core/hooks.md, "Each phase dispatch captures the current handler identities")', async () => {
     const { runtime } = makeMockRuntime()
     const hooks = new RuntimePipelineHooks(runtime)
     const calls: string[] = []
@@ -74,20 +76,22 @@ describe("RuntimePipelineHooks fail-closed bounds", () => {
     }
     hooks.upsertPipelineHook(rawEntry)
 
-    // Mutating the caller's entry object after upsert must not tamper with stored handler/phase
     ;(rawEntry as { handler: () => void }).handler = () => {
       calls.push("tampered-via-entry")
     }
     ;(rawEntry as { phase: string }).phase = "post_model"
 
-    // Mutating the array returned by hooksForPhase must not poison the phase cache
     const snapshot = hooks.hooksForPhase("incoming_before_compose")
+    const hit = hooks.hooksForPhase("incoming_before_compose")
+    expect(hit).toBe(snapshot)
     expect(snapshot).toHaveLength(1)
-    snapshot.length = 0
+    expect(Object.isFrozen(snapshot)).toBe(true)
+    expect(() => {
+      snapshot.length = 0
+    }).toThrow(TypeError)
     expect(hooks.hooksForPhase("incoming_before_compose")).toHaveLength(1)
 
-    // Stored entries returned by hooksForPhase must be frozen against tampering
-    const entryFromSnapshot = hooks.hooksForPhase("incoming_before_compose")[0]
+    const entryFromSnapshot = snapshot[0]
     expect(Object.isFrozen(entryFromSnapshot)).toBe(true)
 
     const message = { id: MSG_ID, roomId: ROOM_ID, content: { text: "hello" } } as unknown as Memory
@@ -100,7 +104,13 @@ describe("RuntimePipelineHooks fail-closed bounds", () => {
     })
     expect(calls).toEqual(["original"])
 
-    // Invalid hook registrations must fail closed instead of poisoning sort order or silently dropping
+    hooks.unregisterPipelineHook("guard-incoming")
+    const afterUnregister = hooks.hooksForPhase("incoming_before_compose")
+    expect(afterUnregister).not.toBe(snapshot)
+    expect(afterUnregister).toHaveLength(0)
+    expect(Object.isFrozen(afterUnregister)).toBe(true)
+    expect(snapshot).toHaveLength(1)
+
     expect(() =>
       hooks.registerPipelineHook({
         id: "   ",
@@ -138,10 +148,10 @@ describe("RuntimePipelineHooks fail-closed bounds", () => {
         handler: null as never,
       }),
     ).toThrow()
-    expect(hooks.hooksForPhase("not_a_real_phase" as never)).toEqual([])
+    expect(() => hooks.hooksForPhase("not_a_real_phase" as never)).toThrow(/Unknown pipeline hook phase/i)
   })
 
-  it("isolates throwing logger/reportError sinks so failing hooks cannot abort later hooks or bypass outgoing_before_deliver guards", async () => {
+  it('isolates throwing logger/reportError sinks so failing hooks cannot abort later hooks or bypass outgoing_before_deliver guards (spec/core/hooks.md, "Each phase dispatch captures the current handler identities")', async () => {
     const { runtime } = makeMockRuntime({
       throwLogger: true,
       throwReportError: true,
@@ -184,7 +194,7 @@ describe("RuntimePipelineHooks fail-closed bounds", () => {
     expect(ctx.content.text).toBe("token=[REDACTED] + h2")
   })
 
-  it("guards outgoing_before_deliver attachments against external-content envelope leaks and survives non-stringifiable text", async () => {
+  it('guards outgoing_before_deliver attachments against external-content envelope leaks and drops non-string text values fail-closed (spec/core/security.md, "Outbound text carrying the content envelope is blocked")', async () => {
     const { runtime, reported } = makeMockRuntime()
     const hooks = new RuntimePipelineHooks(runtime)
 
@@ -212,26 +222,28 @@ describe("RuntimePipelineHooks fail-closed bounds", () => {
     expect(ctx.content.attachments).toEqual([cleanAttachment])
     expect(reported.some((r) => r.source === "outbound-envelope-guard")).toBe(true)
 
-    // Symbol or null-prototype content.text must not crash outgoing_before_deliver
-    const symCtx: PipelineHookContext = {
-      phase: "outgoing_before_deliver",
-      source: "simple",
-      roomId: ROOM_ID,
-      content: { text: Symbol("opaque") as unknown as string },
+    const customToStringObj = {
+      toString() {
+        return "SHOULD_NOT_BE_COERCED"
+      },
     }
-    await hooks.applyPipelineHooks("outgoing_before_deliver", symCtx)
-    expect(symCtx.content.text).toBe("")
-
-    const nullProtoCtx: PipelineHookContext = {
-      phase: "outgoing_before_deliver",
-      source: "simple",
-      roomId: ROOM_ID,
-      content: { text: Object.create(null) as unknown as string },
+    for (const nonString of [
+      Symbol("opaque"),
+      Object.create(null),
+      { nested: true },
+      customToStringObj,
+      42,
+    ]) {
+      const nonStringCtx: PipelineHookContext = {
+        phase: "outgoing_before_deliver",
+        source: "simple",
+        roomId: ROOM_ID,
+        content: { text: nonString as unknown as string },
+      }
+      await hooks.applyPipelineHooks("outgoing_before_deliver", nonStringCtx)
+      expect(nonStringCtx.content.text).toBe("")
     }
-    await hooks.applyPipelineHooks("outgoing_before_deliver", nullProtoCtx)
-    expect(nullProtoCtx.content.text).toBe("")
 
-    // Envelope leak in text still blocked even if reportError throws
     const { runtime: throwingRt } = makeMockRuntime({ throwReportError: true })
     const throwingHooks = new RuntimePipelineHooks(throwingRt)
     const leakTextCtx: PipelineHookContext = {
@@ -244,7 +256,7 @@ describe("RuntimePipelineHooks fail-closed bounds", () => {
     expect(leakTextCtx.content.text).toBe(ENVELOPE_LEAK_NOTICE)
   })
 
-  it("ignores prototype-inherited skip flags and handles missing content/metadata safely in applyPipelineHooks", async () => {
+  it('ignores prototype-inherited skip flags and handles missing content/metadata safely in applyPipelineHooks (spec/core/hooks.md, "Each phase dispatch captures the current handler identities")', async () => {
     const { runtime, deletedCacheKeys } = makeMockRuntime()
     const hooks = new RuntimePipelineHooks(runtime)
     const seen: string[] = []
@@ -257,7 +269,6 @@ describe("RuntimePipelineHooks fail-closed bounds", () => {
       },
     })
 
-    // Inherited skipIncomingMessageHooks must NOT bypass incoming security hooks
     const inheritedMetadata = Object.create({ skipIncomingMessageHooks: true })
     await hooks.applyPipelineHooks("incoming_before_compose", {
       phase: "incoming_before_compose",
@@ -273,7 +284,6 @@ describe("RuntimePipelineHooks fail-closed bounds", () => {
     expect(seen).toEqual(["ran"])
     expect(deletedCacheKeys).toEqual([MSG_ID, `${MSG_ID}_action_results`])
 
-    // Own skipIncomingMessageHooks: true still skips as documented
     await hooks.applyPipelineHooks("incoming_before_compose", {
       phase: "incoming_before_compose",
       roomId: ROOM_ID,
@@ -287,7 +297,6 @@ describe("RuntimePipelineHooks fail-closed bounds", () => {
     })
     expect(seen).toEqual(["ran"])
 
-    // Missing message.content must not throw TypeError in skipFlagMetadata
     await hooks.applyPipelineHooks("incoming_before_compose", {
       phase: "incoming_before_compose",
       roomId: ROOM_ID,
@@ -297,13 +306,12 @@ describe("RuntimePipelineHooks fail-closed bounds", () => {
     })
     expect(seen).toEqual(["ran", "ran"])
 
-    // Null ctx must reject cleanly with phase mismatch error rather than raw TypeError on ctx.phase
     await expect(
       hooks.applyPipelineHooks("pre_model", null as unknown as PipelineHookContext),
     ).rejects.toThrow(/phase mismatch/i)
   })
 
-  it("validates phase and ctx.phase in invokePipelineHooks fail-closed", async () => {
+  it('validates phase and ctx.phase in invokePipelineHooks fail-closed (spec/core/hooks.md, "Each phase dispatch captures the current handler identities")', async () => {
     const { runtime } = makeMockRuntime()
     const hooks = new RuntimePipelineHooks(runtime)
     const ran: string[] = []

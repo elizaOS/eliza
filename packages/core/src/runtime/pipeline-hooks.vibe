@@ -147,6 +147,16 @@ effect function normalizeResolvedPipelineHook(entry: ResolvedPipelineHook) {
   })
 }
 
+effect function validateKnownPipelinePhase(phase: PipelineHookPhase): void!(ElizaError) {
+  if (!isKnownPipelinePhase(phase)) {
+    throw new ElizaError(`Unknown pipeline hook phase: ${safeDiagnosticText(phase)}`, {
+      code: "INVALID_PIPELINE_HOOK",
+    })
+  }
+}
+
+const validateKnownPipelinePhaseSync = thrown(validateKnownPipelinePhase)
+
 const validatePipelineHookSpecSync = thrown(validatePipelineHookSpec)
 
 const normalizeResolvedPipelineHookSync = thrown(normalizeResolvedPipelineHook)
@@ -187,13 +197,7 @@ function safeDiagnosticText(value: unknown): string {
 }
 
 function safeOutboundText(value: unknown): string {
-  if (typeof value === "string") return value
-  if (value === undefined || value === null || typeof value === "symbol") return ""
-  try {
-    return String(value)
-  } catch {
-    return ""
-  }
+  return typeof value === "string" ? value : ""
 }
 
 function safeOutboundReporter(runtime: IAgentRuntime): Pick<IAgentRuntime, "reportError"> {
@@ -204,7 +208,7 @@ function safeOutboundReporter(runtime: IAgentRuntime): Pick<IAgentRuntime, "repo
           runtime.reportError(source, error, context)
         }
       } catch {
-        // Keep outbound envelope blocking/filtering intact if reportError throws
+        return
       }
     },
   }
@@ -498,17 +502,17 @@ export class RuntimePipelineHooks {
   >()
 
   hooksForPhase(phase: PipelineHookPhase): ResolvedPipelineHook[] {
-    if (!isKnownPipelinePhase(phase)) {
-      return []
-    }
+    validateKnownPipelinePhaseSync(phase)
     let hooks = this.pipelineHooksByPhase.get(phase)
     if (!hooks) {
-      hooks = sortPipelineHooksByPosition(
-        this.pipelineHookEntries.filter((e) => e.phase === phase),
-      )
+      hooks = Object.freeze(
+        sortPipelineHooksByPosition(
+          this.pipelineHookEntries.filter((e) => e.phase === phase),
+        ),
+      ) as ResolvedPipelineHook[]
       this.pipelineHooksByPhase.set(phase, hooks)
     }
-    return [...hooks]
+    return hooks
   }
 
   upsertPipelineHook(entry: ResolvedPipelineHook): void {
@@ -530,7 +534,7 @@ export class RuntimePipelineHooks {
     pipelineHookTelemetry = true,
   ): Promise<void> {
     return runDetached(
-      asLegacy(
+      toError(
         Error,
         invokeValidatedHooks(
           this.runtime,
