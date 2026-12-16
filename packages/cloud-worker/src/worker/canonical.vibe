@@ -251,9 +251,13 @@ export function keepWorking(lifetime?: WorkerLifetime) {
   }
 }
 
+export function forwardedAddressWritten(value: string | undefined): boolean {
+  return value !== undefined && value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 function clientAddress(request: HttpServerRequest.HttpServerRequest): Option.Option<string> {
   const forwarded = request.headers["cf-connecting-ip"]
-  return forwarded === undefined || forwarded === "" ? request.remoteAddress : Option.some(forwarded)
+  return !forwardedAddressWritten(forwarded) ? request.remoteAddress : Option.some(forwarded)
 }
 
 type TableMode = "compute" | "cachedDeployment" | "database" | "methodNotAllowed"

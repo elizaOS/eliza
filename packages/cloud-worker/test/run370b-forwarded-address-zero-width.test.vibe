@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { forwardedAddressWritten } from "../src/worker/canonical.vibe"
+
+it("No forwarded address renders as nothing", () => {
+  assert.isFalse(forwardedAddressWritten("\u200b"))
+  assert.isFalse(forwardedAddressWritten("  "))
+  assert.isTrue(forwardedAddressWritten("203.0.113.7"))
+})
