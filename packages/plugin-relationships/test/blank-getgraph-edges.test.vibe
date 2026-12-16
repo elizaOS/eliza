@@ -1,0 +1,76 @@
+// spec/relationships/index.md, "Story: Resolve people and manage the graph inside my agent"; spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person"; spec/relationships/index.md, "The two endpoints of a relationship must belong to the requested tenant"; spec/relationships/index.md, "Merging duplicates retargets the edges of that tenant and preserves other tenants"; spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges"; spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them"
+import { assert, it } from "@effect/vitest"
+import { graphReadReturnId, graphReadReturnText, graphReadReturnGraph } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(graphReadReturnText("\u200b"), undefined)
+  assert.strictEqual(graphReadReturnText("\u2800"), undefined)
+  assert.strictEqual(graphReadReturnText("\uFFFC"), undefined)
+  assert.strictEqual(graphReadReturnText("\u{16FE4}"), undefined)
+  assert.strictEqual(graphReadReturnText("\u11A7"), undefined)
+  assert.strictEqual(graphReadReturnText("\u11FF"), undefined)
+  assert.strictEqual(graphReadReturnText("\u0301"), undefined)
+  assert.strictEqual(graphReadReturnText("\uFFFF"), undefined)
+  assert.strictEqual(graphReadReturnText("\uD800"), undefined)
+  assert.strictEqual(graphReadReturnText("\uE000"), undefined)
+  assert.strictEqual(graphReadReturnText("\u0378"), undefined)
+  assert.strictEqual(graphReadReturnText("e\u0301"), "e\u0301")
+  assert.strictEqual(graphReadReturnText("report\u200b"), "report")
+  assert.strictEqual(graphReadReturnText("Ana \u0301"), "Ana")
+  assert.strictEqual(graphReadReturnText("status"), "status")
+  assert.strictEqual(graphReadReturnText("class"), "class")
+  assert.strictEqual(graphReadReturnText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(graphReadReturnText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(graphReadReturnText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("return no getGraph graph with blank-rendering edges", () => {
+  assert.strictEqual(graphReadReturnText("Ana"), "Ana")
+  assert.strictEqual(graphReadReturnText("\u200b"), undefined)
+  assert.strictEqual(graphReadReturnId("ana-1"), "ana-1")
+  const graph = graphReadReturnGraph({
+    revision: 3,
+    entities: [
+      { space: "tenant-1", entityId: "ana-1", entityName: "\u200bAna\u2800" },
+      { space: "tenant-1", entityId: "bo-1", entityName: "Bo" },
+      { space: "\u200btenant-1", entityId: "cy-1", entityName: "Cy" },
+    ],
+    edges: [
+      { edgeSpace: "tenant-1", fromId: "ana-1", toId: "bo-1", relation: "\u200bknows" },
+      { edgeSpace: "tenant-1", fromId: "ana-1", toId: "cy-1", relation: "knows" },
+      { edgeSpace: "tenant-1", fromId: "ana-1", toId: "bo-1", relation: "\u2800" },
+    ],
+    identities: [
+      { tenant: "tenant-1", entity: "ana-1", identitySource: "email", identityValue: "ana@example.com" },
+      { tenant: "tenant-1", entity: "ana-1", identitySource: "email", identityValue: "\u200bana@example.com" },
+    ],
+  } as never)
+  assert.deepStrictEqual(graph.entities.map((entity) => entity.entityName), ["Ana", "Bo"])
+  assert.deepStrictEqual(graph.edges.map((edge) => edge.relation), ["knows"])
+  assert.strictEqual(graph.identities.length, 1)
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(graphReadReturnText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(graphReadReturnText("hello \u{E0100}"), "hello")
+  assert.strictEqual(graphReadReturnText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(graphReadReturnText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(graphReadReturnText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(graphReadReturnText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(graphReadReturnText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(graphReadReturnText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(graphReadReturnText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(graphReadReturnText("\u2764\uFE0F\uFE0F"), "\u2764\uFE0F\uFE0F")
+  assert.strictEqual(graphReadReturnText("x\u034F\u034F"), "x\u034F\u034F")
+  assert.strictEqual(graphReadReturnText("1\uFE0F\u20E3\uFE0F"), "1\uFE0F\u20E3\uFE0F")
+  assert.strictEqual(graphReadReturnText("x1\uFE0F\u20E3"), "x1\uFE0F\u20E3")
+  assert.strictEqual(graphReadReturnText("hello 1\uFE0F\u20E3"), "hello 1\uFE0F\u20E3")
+  assert.strictEqual(graphReadReturnText("Ship" + "\u200b\u0301".repeat(4000)), "Ship")
+  assert.strictEqual(graphReadReturnText("\u180B"), undefined)
+  assert.strictEqual(graphReadReturnText("\u034F"), undefined)
+  assert.strictEqual(graphReadReturnText("Buy milk \u0301\uFE0F"), "Buy milk")
+  assert.strictEqual(graphReadReturnText("\u2764 \u0301\uFE0F"), "\u2764")
+  assert.strictEqual(graphReadReturnText("a\u200B\u0301\u034F"), "a")
+  assert.strictEqual(graphReadReturnText("a\uFE0F\u0301\u034F"), "a\uFE0F")
+  assert.strictEqual(graphReadReturnText("e\u0301\uFE0F"), "e\u0301\uFE0F")
+})
