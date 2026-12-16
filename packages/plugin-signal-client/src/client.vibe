@@ -276,9 +276,18 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
     send: (chat, text, key, attachmentIds) => call(SignalChangeWire, "POST", "/send", { chat, text, ...(key === undefined ? {} : { key }), ...(attachmentIds === undefined ? {} : { attachmentIds }) }),
     reply: (chat, replyTo, text, key, attachmentIds) => call(SignalChangeWire, "POST", "/reply", { chat, replyTo, text, ...(key === undefined ? {} : { key }), ...(attachmentIds === undefined ? {} : { attachmentIds }) }),
     forward: (fromChat, toChat, message) => call(SignalChangeWire, "POST", "/forward", { fromChat, toChat, message }),
-    react: (chat, message, emoji) => call(SignalChangeWire, "POST", "/react", { chat, message, emoji }),
-    edit: (chat, message, text) => call(SignalChangeWire, "POST", "/edit", { chat, message, text }),
-    remove: (chat, message, forEveryone) => call(SignalChangeWire, "POST", "/delete", { chat, message, forEveryone }),
+    effect react(chat, message, emoji) {
+      if (!Number.isSafeInteger(message) || message < 0) throw new SignalAccountInvalid({ path: "/react" })
+      return try call(SignalChangeWire, "POST", "/react", { chat, message, emoji })
+    },
+    effect edit(chat, message, text) {
+      if (!Number.isSafeInteger(message) || message < 0) throw new SignalAccountInvalid({ path: "/edit" })
+      return try call(SignalChangeWire, "POST", "/edit", { chat, message, text })
+    },
+    effect remove(chat, message, forEveryone) {
+      if (!Number.isSafeInteger(message) || message < 0) throw new SignalAccountInvalid({ path: "/delete" })
+      return try call(SignalChangeWire, "POST", "/delete", { chat, message, forEveryone })
+    },
     markRead: (chat, upTo) => call(SignalReadWire, "POST", "/read", { chat, upTo }),
     effect sendTyping(chat, typing) { try call(Schema.Struct({ ok: Schema.Boolean }), "POST", "/typing", { chat, typing }) },
     uploadAttachment: (input) => call(SignalAttachmentDataWire, "POST", "/attachments", input),
