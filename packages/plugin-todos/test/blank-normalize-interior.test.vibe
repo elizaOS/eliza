@@ -1,0 +1,51 @@
+// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
+import { assert, it } from "@effect/vitest"
+import { todoNormalizeId, todoNormalizeText, todoNormalizeBlankValue, normalizeTodoText } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(todoNormalizeText("\u200b"), undefined)
+  assert.strictEqual(todoNormalizeText("\u2800"), undefined)
+  assert.strictEqual(todoNormalizeText("\uFFFC"), undefined)
+  assert.strictEqual(todoNormalizeText("\u{16FE4}"), undefined)
+  assert.strictEqual(todoNormalizeText("\u11A7"), undefined)
+  assert.strictEqual(todoNormalizeText("\u11FF"), undefined)
+  assert.strictEqual(todoNormalizeText("\u0301"), undefined)
+  assert.strictEqual(todoNormalizeText("\uFFFF"), undefined)
+  assert.strictEqual(todoNormalizeText("\uD800"), undefined)
+  assert.strictEqual(todoNormalizeText("\uE000"), undefined)
+  assert.strictEqual(todoNormalizeText("\u0378"), undefined)
+  assert.strictEqual(todoNormalizeText("e\u0301"), "e\u0301")
+  assert.strictEqual(todoNormalizeText("report\u200b"), "report")
+  assert.strictEqual(todoNormalizeText("Ana \u0301"), "Ana")
+  assert.strictEqual(todoNormalizeText("status"), "status")
+  assert.strictEqual(todoNormalizeText("class"), "class")
+  assert.strictEqual(todoNormalizeText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(todoNormalizeText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoNormalizeText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("match no to-do text across an interior blank-rendering character", () => {
+  assert.strictEqual(todoNormalizeText("buy milk"), "buy milk")
+  assert.strictEqual(todoNormalizeText("\u200b"), undefined)
+  assert.strictEqual(todoNormalizeId("buy"), "buy")
+  assert.strictEqual(normalizeTodoText("Buy\u200bMilk"), "buy milk")
+  assert.strictEqual(normalizeTodoText("buy\u2800milk"), "buy milk")
+  assert.strictEqual(normalizeTodoText("\u200b"), "")
+  assert.strictEqual(normalizeTodoText("buy milk"), "buy milk")
+  assert.strictEqual(normalizeTodoText("cafe\u0301"), "cafe\u0301")
+  assert.strictEqual(todoNormalizeBlankValue("a\u200bb"), "a b")
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(todoNormalizeText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(todoNormalizeText("hello \u{E0100}"), "hello")
+  assert.strictEqual(todoNormalizeText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(todoNormalizeText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(todoNormalizeText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(todoNormalizeText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(todoNormalizeText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(todoNormalizeText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoNormalizeText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(todoNormalizeText("\u180B"), undefined)
+  assert.strictEqual(todoNormalizeText("\u034F"), undefined)
+})
