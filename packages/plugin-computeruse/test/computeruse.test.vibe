@@ -947,6 +947,8 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
         assert.ok(parseDarwinDisplays(JSON.stringify({ SPDisplaysDataType: [{ spdisplays_ndrvs: [{ _name: "Built-in", _spdisplays_resolution: "2880 x 1800 Retina", spdisplays_main: "spdisplays_yes" }] }] })).length === 1)
         assert.ok(parseDarwinWindowOutput("Code\tindex.vibe\twin-1\t42").length === 1)
         assert.ok(parsePsOutput("PID COMM\n42 node").length === 1)
+        assert.strictEqual(parsePsOutput("1234 Web Content")[0]?.name, "Web Content")
+        assert.strictEqual(parsePsOutput("2345 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome")[0]?.name, "Google Chrome")
         assert.ok(parseHyprlandClients(JSON.stringify([{ title: "Term", at: [0, 0], size: [800, 600] }])).length === 1)
         assert.ok(parseSwayTree(JSON.stringify({ name: "root", type: "root", rect: { x: 0, y: 0, width: 100, height: 100 }, nodes: [] })).length === 1)
         assert.strictEqual(computerUseAgentAction.name, "COMPUTER_USE_AGENT")
