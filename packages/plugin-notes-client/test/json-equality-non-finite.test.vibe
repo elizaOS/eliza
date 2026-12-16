@@ -1,0 +1,11 @@
+// spec/notes/client.md, "A save owns the captured draft and adopts only the server's exact target"
+import { assert, it } from "@effect/vitest"
+import { canonicalJson, sameJson } from "../src/json-equality.vibe"
+
+it("a non-finite number is not the same note JSON as null", () => {
+  assert.isFalse(sameJson(Number.NaN, null))
+  assert.isFalse(sameJson({ value: Number.POSITIVE_INFINITY }, { value: null }))
+  assert.isFalse(sameJson(Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY))
+  assert.isTrue(sameJson(Number.NaN, Number.NaN))
+  assert.strictEqual(canonicalJson({ value: 1 }), '{"value":1}')
+})
