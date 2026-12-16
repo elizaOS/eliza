@@ -37,6 +37,7 @@ module node {
         process.on("exit", listener)
       },
       prepareSinkPaths(target: string, inWorkingDirectory: boolean): readonly string[] | undefined {
+        if (!inWorkingDirectory && target.trim() === "") return undefined
         try {
           const output = inWorkingDirectory ? pathMod.join(process.cwd(), "output.log") : target
           const directory = pathMod.dirname(output)
