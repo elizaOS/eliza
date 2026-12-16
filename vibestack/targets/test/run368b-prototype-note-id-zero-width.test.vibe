@@ -3,6 +3,9 @@ import { noteIdWritten } from "../../studio/src/prototypes.ts"
 
 it("No prototype note id renders as nothing", () => {
   assert.isFalse(noteIdWritten("\u200b"))
+  assert.isFalse(noteIdWritten("\u2060"))
+  assert.isFalse(noteIdWritten("\u00ad"))
+  assert.isFalse(noteIdWritten("\u0600"))
   assert.isFalse(noteIdWritten("  "))
   assert.isTrue(noteIdWritten("note-1"))
 })
