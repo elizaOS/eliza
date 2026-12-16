@@ -181,6 +181,10 @@ function filterAvailableContexts(
 
 const PROTECTED_SCOPE_FIELDS: ReadonlySet<string> = new Set(scopeProtectedKeys)
 
+export function intentWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 effect function applyResponseHandlerPatch(
   evaluatorName: string,
   messageHandler: MessageHandlerResult,
@@ -195,7 +199,7 @@ effect function applyResponseHandlerPatch(
     && (!Array.isArray(scope.intents)
       || scope.intents.length === 0
       || scope.intents.some(
-        (intent) => typeof intent !== "string" || !intent.trim(),
+        (intent) => typeof intent !== "string" || !intentWritten(intent),
       )
       || !Array.isArray(scope.invalidateFields)
       || scope.invalidateFields.some(
