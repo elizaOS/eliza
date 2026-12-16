@@ -140,7 +140,7 @@ export const knowledgeAction: Action = defineAction(knowledgeActionInstance, {
         data: { docId: updated.docId, pinned: updated.lifecycle.pinned, revision: updated.lifecycle.revision },
         resourceId: updated.docId,
         resourceVersion: String(updated.lifecycle.revision),
-        filed: [knowledgeActionInstance.receipt("knowledge.pin", updated.accepted)] as const,
+        filed: updated.accepted === undefined ? [] as const : [knowledgeActionInstance.receipt("knowledge.pin", updated.accepted)] as const,
       }
     },
     ShareKnowledge: async (input, { runtime, message }) => {
