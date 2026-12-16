@@ -52,7 +52,7 @@ module node {
       throw new Error("codex interactive session requires a resolved binPath (the codex launcher).")
     }
     const cwd = path.resolve(opts.cwd)
-    const codexHome = opts.codexHome?.trim()
+    const codexHome = opts.codexHome?.replace(/[\u200b\ufeff\u2060]/gu, "").trim()
     return {
       command: opts.binPath,
       args: [],

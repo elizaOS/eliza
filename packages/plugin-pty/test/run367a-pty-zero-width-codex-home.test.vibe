@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { buildCodexCliSpec } from "../src/vendor-cli-spec.vibe"
+
+describe("buildCodexCliSpec zero-width codex home", () => {
+  it.effect("spawns Codex under the home its zero-width characters hide", effect () => {
+    const spec = buildCodexCliSpec({ cwd: "/tmp/work", binPath: "/usr/local/bin/codex", codexHome: "/tmp/co\u200bdex" })
+    const blank = buildCodexCliSpec({ cwd: "/tmp/work", binPath: "/usr/local/bin/codex", codexHome: "\u200b" })
+    try Effect.try(() => {
+      assert.strictEqual(spec.env.CODEX_HOME, "/tmp/codex")
+      assert.strictEqual(blank.env.CODEX_HOME, undefined)
+    })
+  })
+})
