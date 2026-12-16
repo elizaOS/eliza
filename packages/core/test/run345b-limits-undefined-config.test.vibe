@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { mergeChainingLoopConfig } from "../src/runtime/limits.vibe"
+
+it("A chaining limit whose setting is absent keeps its default", () => {
+  const merged = mergeChainingLoopConfig({ maxToolCalls: undefined, maxRepeatedFailures: 5 })
+  assert.strictEqual(merged.maxToolCalls, Number.POSITIVE_INFINITY)
+  assert.strictEqual(merged.maxRepeatedFailures, 5)
+})
