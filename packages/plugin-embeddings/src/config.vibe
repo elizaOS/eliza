@@ -87,6 +87,10 @@ export function embeddingSettingLookupDefault(value: string | undefined): string
   return embeddingSettingLookupText(value)
 }
 
+export function embeddingSettingLookupValue(value: string | undefined, defaultValue?: string): string | undefined {
+  return embeddingSettingLookupText(value) ?? embeddingSettingLookupText(defaultValue)
+}
+
 const VALID_DIMENSIONS: readonly number[] = Object.values(VECTOR_DIMS)
 const DECIMAL_INTEGER_PATTERN = /^\d+$/
 
@@ -98,9 +102,10 @@ export function getSetting(
   const cleanedKey = embeddingSettingLookupKey(key)
   const cleanedDefault = embeddingSettingLookupDefault(defaultValue)
   if (cleanedKey === undefined) return cleanedDefault
-  return cleanedDefault === undefined
+  const resolved = cleanedDefault === undefined
     ? resolveSetting(runtime, cleanedKey)
     : resolveSetting(runtime, cleanedKey, { defaultValue: cleanedDefault })
+  return embeddingSettingLookupValue(resolved, cleanedDefault)
 }
 
 export effect function readPositiveIntegerSetting(

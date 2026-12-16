@@ -1,6 +1,6 @@
 // spec/embeddings/index.md, "An endpoint attempt uses the configured representation and count"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
 import { assert, it } from "@effect/vitest"
-import { embeddingSettingLookupId, embeddingSettingLookupText, embeddingSettingLookupKey, embeddingSettingLookupDefault } from "../src/config.vibe"
+import { embeddingSettingLookupId, embeddingSettingLookupText, embeddingSettingLookupKey, embeddingSettingLookupDefault, embeddingSettingLookupValue } from "../src/config.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(embeddingSettingLookupText("\u200b"), undefined)
@@ -48,4 +48,13 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(embeddingSettingLookupText("Buy milk \uFE0F\u0301"), "Buy milk")
   assert.strictEqual(embeddingSettingLookupText("\u180B"), undefined)
   assert.strictEqual(embeddingSettingLookupText("\u034F"), undefined)
+})
+
+it("a blank-rendering stored setting value reads as unset", () => {
+  assert.strictEqual(embeddingSettingLookupValue("\u200b"), undefined)
+  assert.strictEqual(embeddingSettingLookupValue("\u2800", "1536"), "1536")
+  assert.strictEqual(embeddingSettingLookupValue("\u200b1536\u200b"), "1536")
+  assert.strictEqual(embeddingSettingLookupValue("15\u200b36"), "15\u200b36")
+  assert.strictEqual(embeddingSettingLookupValue(undefined, "\u2800"), undefined)
+  assert.strictEqual(embeddingSettingLookupValue("text-embedding-3-small"), "text-embedding-3-small")
 })
