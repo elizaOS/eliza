@@ -1,8 +1,15 @@
 import { assert, it } from "@effect/vitest"
-import { sensitivePatternWritten } from "../src/security/log-redaction.vibe"
+import { compileSensitiveTextPattern, sensitivePatternWritten } from "../src/security/log-redaction.vibe"
 
 it("No sensitive pattern renders as nothing", () => {
   assert.isFalse(sensitivePatternWritten("\u200b"))
+  assert.isFalse(sensitivePatternWritten("\u2060"))
+  assert.isFalse(sensitivePatternWritten("\u00ad"))
+  assert.isFalse(sensitivePatternWritten("\u0600"))
+  assert.isFalse(sensitivePatternWritten("\u0007"))
+  assert.isFalse(sensitivePatternWritten("\u0301"))
   assert.isFalse(sensitivePatternWritten("  "))
   assert.isTrue(sensitivePatternWritten("secret"))
+  assert.strictEqual(compileSensitiveTextPattern("\u2060"), null)
+  assert.strictEqual(compileSensitiveTextPattern("/\u200b/g"), null)
 })
