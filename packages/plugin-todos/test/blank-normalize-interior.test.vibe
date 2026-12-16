@@ -32,7 +32,7 @@ it("match no to-do text across an interior blank-rendering character", () => {
   assert.strictEqual(normalizeTodoText("buy\u2800milk"), "buy milk")
   assert.strictEqual(normalizeTodoText("\u200b"), "")
   assert.strictEqual(normalizeTodoText("buy milk"), "buy milk")
-  assert.strictEqual(normalizeTodoText("cafe\u0301"), "cafe\u0301")
+  assert.strictEqual(normalizeTodoText("cafe\u0301"), "caf\u00e9")
   assert.strictEqual(todoNormalizeBlankValue("a\u200bb"), "a b")
 })
 
