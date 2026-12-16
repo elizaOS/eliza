@@ -1062,13 +1062,19 @@ module node {
     }
 
     async getLogInventory(params: { excludeTypes?: readonly string[] }) {
-      const skip = new Set(params.excludeTypes ?? [])
-      const logs = await this.getLogs({})
-      const summary: Array<{ id?: Core.UUID; roomId?: Core.UUID; createdAt: Date }> = []
-      for (const entry of logs) {
-        if (!skip.has(entry.type)) summary.push({ id: entry.id, roomId: entry.roomId, createdAt: entry.createdAt })
-      }
-      return summary
+      const excluded = params.excludeTypes ?? []
+      const where = excluded.length > 0
+        ? `WHERE json_extract(data, '$.type') IS NULL OR json_extract(data, '$.type') NOT IN (${qMarks(excluded.length)})`
+        : ""
+      const rows = this.openDb().prepare(
+        `SELECT json_extract(data, '$.id') AS id, json_extract(data, '$.roomId') AS roomId, json_extract(data, '$.createdAt') AS createdAt
+         FROM eliza_logs ${where} ORDER BY eliza_logs.created_at DESC, eliza_logs.id DESC`,
+      ).all(...excluded)
+      return rows.map((row) => ({
+        id: row.id ?? undefined,
+        roomId: row.roomId ?? undefined,
+        createdAt: new Date(row.createdAt),
+      }))
     }
 
     async updateLogs(logs: Array<{ id: Core.UUID; updates: Partial<Core.Log> }>): Promise<void> {
