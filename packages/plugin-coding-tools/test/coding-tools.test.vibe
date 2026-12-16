@@ -44,6 +44,7 @@ import {
   shellHistoryProvider,
   shellVerificationReceipt,
   splitShellArgs,
+  expandHome,
   truncateHead,
   truncateTail,
   type CommandHistoryEntry,
@@ -1952,6 +1953,12 @@ it.effect("Shell argument tokenization keeps PowerShell backslashes and honors P
   assert.deepStrictEqual(splitShellArgs('echo "" x'), ["echo", "", "x"])
   assert.deepStrictEqual(splitShellArgs("''"), [""])
   assert.deepStrictEqual(splitShellArgs("echo a''b"), ["echo", "ab"])
+})
+
+it.effect("Home expansion reads the braced HOME variable (spec/codingTools/index.md, \"Sandbox path policy blocks sensitive locations, pseudo-descriptors, and escapes outside configured roots\")", effect () => {
+  assert.equal(expandHome("${HOME}"), expandHome("$HOME"))
+  assert.equal(expandHome("${HOME}/.ssh"), expandHome("$HOME/.ssh"))
+  assert.equal(expandHome("${HOMELESS}/x"), "${HOMELESS}/x")
 })
 
 it.effect('The forbidden-command list matches tokens through quoting, operators, subshells and wrappers, and power commands need confirmation (spec/codingTools/shellSession.md, "Background stdin reaches a command interpreter only through the command policy")', effect () => {
