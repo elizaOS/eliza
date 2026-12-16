@@ -169,7 +169,7 @@ export effect function place(value: unknown, expectedProvider?: string): Place!M
   }
   const { categories, ...fields } = wire
   const labels = categoriesOf(categories ?? [])
-  return { ...fields, ...(labels.length > 0 ? { categories: labels } : {}) }
+  return { ...fields, name: fields.name.replace(/[\u200B-\u200D\uFEFF]/g, "").trim(), ...(labels.length > 0 ? { categories: labels } : {}) }
 }
 
 export effect function transitDetails(value: unknown): TransitDetails!MapsFailure {
