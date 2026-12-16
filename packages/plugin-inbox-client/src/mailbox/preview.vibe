@@ -36,6 +36,9 @@ const NAMED_ENTITIES: Readonly<Record<string, string>> = {
   "&quot;": '"',
   "&apos;": "'",
   "&nbsp;": "\u00a0",
+  "&semi;": ";",
+  "&lpar;": "(",
+  "&rpar;": ")",
 }
 
 function decodeHtmlEntity(reference: string): string {
