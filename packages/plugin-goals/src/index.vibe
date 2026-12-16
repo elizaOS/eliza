@@ -151,20 +151,28 @@ export function goalImportValuesText(value: string | undefined): string | undefi
   // characters) are visible graphemes too: restore them after the
   // trailing strip like the selector, by suffix overlap so a selector
   // already restored is not appended twice.
+  let graphemeEnd = -1
   if (base !== undefined && cleaned !== "") {
     let grapheme: string | undefined
+    let preserved = ""
     if (/^[#*0-9]$/u.test(base)) {
       let i = suffixStart
-      if (chars[i] === "\uFE0F") i += 1
+      // Skip the whole mark run before the enclosing keycap mark, not
+      // just one U+FE0F: a second selector, VS15, a supplementary
+      // selector or a grapheme joiner before U+20E3 is still part of
+      // the visible keycap grapheme, and stopping after one selector
+      // dropped the U+20E3 and returned a plain digit.
+      while (i < chars.length && isMark(chars[i]) && chars[i] !== "\u20E3") i += 1
       if (chars[i] === "\u20E3") {
         i += 1
         while (i < chars.length && isSelector(chars[i])) i += 1
         grapheme = base + chars.slice(suffixStart, i).join("")
+        graphemeEnd = i
       }
     } else if (base === "\u{1F3F4}") {
       let i = suffixStart
       while (i < chars.length && /^[\u{E0020}-\u{E007F}]$/u.test(chars[i])) i += 1
-      if (i > suffixStart) grapheme = base + chars.slice(suffixStart, i).join("")
+      if (i > suffixStart) { grapheme = base + chars.slice(suffixStart, i).join(""); graphemeEnd = i }
     }
     if (grapheme !== undefined) {
       // A keycap without VS16 is already in cleaned with any dangling
@@ -179,6 +187,31 @@ export function goalImportValuesText(value: string | undefined): string | undefi
       let markEnd = cleanedChars.length
       while (markEnd > 0 && isMark(cleanedChars[markEnd - 1])) markEnd -= 1
       cleaned = cleanedChars.slice(0, markEnd).join("")
+      // Further trailing enclosing marks after the grapheme are visible
+      // too ("1\u20E3\u20DD" keeps both marks, like "a\u20DD\u0301"
+      // keeps its marks), so preserve them and the marks that follow
+      // them instead of letting the trailing-mark drop above eat them.
+      // A repeated U+20E3 with no other enclosing mark before it is
+      // still deduplicated, dangling marks before the first enclosing
+      // mark still strip, and anything after a blank or space is
+      // dangling and stops the preservation.
+      let keptEnclosing = false
+      for (let i = graphemeEnd; i < chars.length; i += 1) {
+        const char = chars[i]
+        if (isSpace(char) || (blankOnly.test(char) && !isMark(char))) break
+        if (/^\p{Me}$/u.test(char)) {
+          if (char === "\u20E3" && !keptEnclosing) continue
+          preserved += char
+          keptEnclosing = true
+          continue
+        }
+        if (keptEnclosing && isMark(char)) { preserved += char; continue }
+        if (isSelector(char) || /^[\u180B-\u180D\u180F\u034F]$/u.test(char)) {
+          let next = i
+          while (next < chars.length && (isSelector(chars[next]) || /^[\u180B-\u180D\u180F\u034F]$/u.test(chars[next]))) next += 1
+          if (next < chars.length && /^\p{Me}$/u.test(chars[next]) && chars[next] !== "\u20E3") preserved += char
+        }
+      }
     }
     if (grapheme !== undefined && !cleaned.endsWith(grapheme)) {
       let overlap = 0
@@ -187,6 +220,7 @@ export function goalImportValuesText(value: string | undefined): string | undefi
       }
       cleaned += grapheme.slice(overlap)
     }
+    if (grapheme !== undefined) cleaned += preserved
   }
   // Other trailing grapheme extenders are visible too: Mongolian free
   // variation selectors, the combining grapheme joiner, and a ZWJ/ZWNJ
@@ -210,7 +244,7 @@ export function goalImportValuesText(value: string | undefined): string | undefi
       break
     }
   }
-  if (extenderIndex >= 0 && anchored(extenderIndex)) {
+  if (extenderIndex >= 0 && extenderIndex >= graphemeEnd && anchored(extenderIndex)) {
     const extender = chars.slice(extenderIndex, extenderEnd).join("")
     if (!cleaned.endsWith(extender)) {
       const first = chars[extenderIndex]
