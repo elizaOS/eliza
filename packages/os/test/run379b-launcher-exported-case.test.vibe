@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { provisioningComponents } from "../aosp/launcher-provisioning.mjs"
+
+const xmltree = [
+  "  E: activity (line=1)",
+  '    A: android:name(0x01010003)=".MainActivity" (Raw: ".MainActivity")',
+  '    A: android:exported(0x01010010)=(type 0x12)0XFFFFFFFF',
+  "    E: intent-filter (line=2)",
+  '      E: action (line=3)',
+  '        A: android:name(0x01010003)="android.intent.action.MAIN" (Raw: "android.intent.action.MAIN")',
+  '      E: category (line=4)',
+  '        A: android:name(0x01010003)="android.intent.category.HOME" (Raw: "android.intent.category.HOME")',
+  '      E: category (line=5)',
+  '        A: android:name(0x01010003)="android.intent.category.DEFAULT" (Raw: "android.intent.category.DEFAULT")',
+].join("\n")
+
+it("A launcher component exported in uppercase hex provisions", () => {
+  assert.strictEqual(provisioningComponents(xmltree, "com.example.launcher", { assistant: false }).home, "com.example.launcher.MainActivity")
+})

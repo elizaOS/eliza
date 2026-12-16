@@ -130,7 +130,8 @@ export function provisioningComponents(
       throw new Error(
         `The APK must declare exactly one ${what}; found ${rows.length}`,
       );
-    if (!["true", "0xffffffff"].includes(rows[0].exported))
+    const flag = (value) => String(value ?? "").replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase();
+    if (!["true", "0xffffffff"].includes(flag(rows[0].exported)))
       throw new Error(`The ${what} must be explicitly exported`);
     const name = qualify(rows[0].name);
     if (!component.test(name ?? ""))
@@ -139,7 +140,7 @@ export function provisioningComponents(
   };
   if (
     !assistant &&
-    assist.some((row) => !["false", "0x0"].includes(row.enabled))
+    assist.some((row) => !["false", "0x0"].includes(String(row.enabled ?? "").replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase()))
   )
     throw new Error(
       "A product without the assistant role must not ship an enabled ACTION_ASSIST activity",
