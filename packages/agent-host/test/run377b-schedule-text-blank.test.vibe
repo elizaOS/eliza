@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { scheduleTextWritten } from "../src/schedule/store.vibe"
+
+it("No schedule text renders as nothing", () => {
+  assert.isFalse(scheduleTextWritten("\u2066"))
+  assert.isFalse(scheduleTextWritten("\u2069"))
+  assert.isFalse(scheduleTextWritten("\u206a"))
+  assert.isFalse(scheduleTextWritten("\ufe0f"))
+  assert.isFalse(scheduleTextWritten("  "))
+  assert.isTrue(scheduleTextWritten("Morning recap"))
+})
