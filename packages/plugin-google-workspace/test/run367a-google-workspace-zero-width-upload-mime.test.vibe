@@ -1,0 +1,47 @@
+import { assert, describe, it } from "@effect/vitest"
+import { HttpClient } from "effect/http"
+import { driveUploadFile, WorkspaceCredentials } from "../src/index.vibe"
+
+describe("driveUploadFile zero-width mime type", () => {
+  it.effect("uploads a Drive file under the mime type its zero-width characters hide", effect () => {
+    const sent: string[] = []
+    const endpoints = {
+      oauthAuthorizeUrl: "https://example.test/auth",
+      oauthTokenUrl: "https://example.test/token",
+      oauthRevokeUrl: "https://example.test/revoke",
+      gmailBaseUrl: "https://example.test",
+      calendarBaseUrl: "https://example.test",
+      driveBaseUrl: "https://example.test",
+      driveUploadBaseUrl: "https://example.test",
+      meetBaseUrl: "https://example.test",
+      peopleBaseUrl: "https://example.test",
+    }
+    const http = {
+      execute: (request: unknown) => {
+        sent.push(JSON.stringify(request))
+        return succeed({ status: 200, json: succeed({}), text: succeed("") })
+      },
+    }
+    const credentials = {
+      account: () => succeed({
+        account: {
+          accountOwner: "owner-1", accountId: "work", connected: true,
+          credentialEpoch: 1, scopes: ["DriveWrite"],
+        },
+        token: "token-1",
+      }),
+    }
+    provide Layer.merge(
+      Layer.succeed(HttpClient.HttpClient, http as never),
+      Layer.succeed(WorkspaceCredentials, credentials as never),
+    ) {
+      try driveUploadFile(
+        { ownerId: "owner-1", accountId: "work", seenEpoch: 1 },
+        { name: "report.pdf", mimeType: "application/p\u200bdf", content: "bytes" },
+        { name: "report2.pdf", mimeType: "application/p\u200cdf", content: "bytes" },
+        endpoints as never,
+      )
+    }
+    try Effect.try(() => assert.isTrue(sent[0]?.includes("application/pdf") && !sent[0]?.includes("\u200b")))
+  })
+})
