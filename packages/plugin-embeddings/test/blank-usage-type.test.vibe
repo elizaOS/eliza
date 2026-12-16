@@ -47,3 +47,9 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(embeddingUsageTypeText("\u180B"), undefined)
   assert.strictEqual(embeddingUsageTypeText("\u034F"), undefined)
 })
+
+it("a model type with an interior blank-rendering character does not emit", () => {
+  assert.strictEqual(embeddingUsageTypeValue("TEXT\u200b_EMBEDDING"), undefined)
+  assert.strictEqual(embeddingUsageTypeValue("TEXT_\u2800EMBEDDING"), undefined)
+  assert.strictEqual(embeddingUsageTypeValue("\u200bTEXT_EMBEDDING\u200b"), "TEXT_EMBEDDING")
+})

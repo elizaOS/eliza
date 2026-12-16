@@ -65,7 +65,9 @@ export function embeddingUsageTypeId(value: string | undefined): string | undefi
 }
 
 export function embeddingUsageTypeValue(type: unknown): string | undefined {
-  return typeof type === "string" ? embeddingUsageTypeText(type) : undefined
+  if (typeof type !== "string") return undefined
+  const cleaned = embeddingUsageTypeText(type)
+  return cleaned !== undefined && embeddingUsageTypeId(cleaned) === cleaned ? cleaned : undefined
 }
 
 export interface EmbeddingUsage {
