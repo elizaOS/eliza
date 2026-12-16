@@ -1,0 +1,53 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"; spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
+import { assert, it } from "@effect/vitest"
+import { mcpActionNameId, mcpActionNameText, mcpActionNamePart, actionName } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpActionNameText("\u200b"), undefined)
+  assert.strictEqual(mcpActionNameText("\u2800"), undefined)
+  assert.strictEqual(mcpActionNameText("\uFFFC"), undefined)
+  assert.strictEqual(mcpActionNameText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpActionNameText("\u11A7"), undefined)
+  assert.strictEqual(mcpActionNameText("\u11FF"), undefined)
+  assert.strictEqual(mcpActionNameText("\u0301"), undefined)
+  assert.strictEqual(mcpActionNameText("\uFFFF"), undefined)
+  assert.strictEqual(mcpActionNameText("\uD800"), undefined)
+  assert.strictEqual(mcpActionNameText("\uE000"), undefined)
+  assert.strictEqual(mcpActionNameText("\u0378"), undefined)
+  assert.strictEqual(mcpActionNameText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpActionNameText("report\u200b"), "report")
+  assert.strictEqual(mcpActionNameText("Ana \u0301"), "Ana")
+  assert.strictEqual(mcpActionNameText("status"), "status")
+  assert.strictEqual(mcpActionNameText("class"), "class")
+  assert.strictEqual(mcpActionNameText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(mcpActionNameText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpActionNameText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("name no MCP tool action by a server or tool with blank-rendering edges", () => {
+  assert.strictEqual(mcpActionNameText("srv"), "srv")
+  assert.strictEqual(mcpActionNameText("\u200b"), undefined)
+  assert.strictEqual(mcpActionNameId("srv"), "srv")
+  assert.strictEqual(mcpActionNamePart("\u200bsrv\u200b"), "srv")
+  assert.strictEqual(mcpActionNamePart("\u2800"), "")
+  assert.strictEqual(actionName("srv", "search", new Set()), "MCP_SRV_SEARCH")
+  assert.strictEqual(actionName("\u200bsrv", "search\u2800", new Set()), "MCP_SRV_SEARCH")
+  const taken = new Set<string>()
+  assert.strictEqual(actionName("srv", "search", taken), "MCP_SRV_SEARCH")
+  assert.strictEqual(actionName("\u200bsrv\u200b", "\u2800search", taken), "MCP_SRV_SEARCH_2")
+  assert.strictEqual(actionName("\u200b", "search", new Set()), "MCP__SEARCH")
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(mcpActionNameText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(mcpActionNameText("hello \u{E0100}"), "hello")
+  assert.strictEqual(mcpActionNameText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(mcpActionNameText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(mcpActionNameText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(mcpActionNameText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(mcpActionNameText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(mcpActionNameText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpActionNameText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(mcpActionNameText("\u180B"), undefined)
+  assert.strictEqual(mcpActionNameText("\u034F"), undefined)
+})
