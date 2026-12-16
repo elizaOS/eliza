@@ -57,10 +57,14 @@ function stripUntrustedAutonomyMarker(message: Memory): void {
   }
 }
 
+export function messageSourceText(source: string | undefined): string {
+  return (source ?? "").replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase()
+}
+
 function resolveExternalSource(
   source: string | undefined,
 ): ExternalContentSource {
-  const normalized = (source ?? "").trim().toLowerCase()
+  const normalized = messageSourceText(source)
   if (normalized.includes("discord")) return "api"
   if (normalized.includes("telegram")) return "api"
   if (normalized.includes("webhook")) return "webhook"
@@ -72,7 +76,7 @@ function resolveExternalSource(
 
 function shouldTreatSourceAsUntrusted(source: string | undefined): boolean {
   if (!source) return true
-  const normalized = source.trim().toLowerCase()
+  const normalized = messageSourceText(source)
   if (normalized === "autonomy" || normalized === "internal") return false
   if (normalized === "messageservice" || normalized === "test") return false
   return (
@@ -104,7 +108,7 @@ function isBoundConnectorPayload(
   const payload = payloadText.trim()
   if (!payload) return false
   if (rendered === payload) return true
-  if ((source ?? "").trim().toLowerCase() !== "discord") return false
+  if (messageSourceText(source) !== "discord") return false
 
   const header =
     /^\[Discord [^\r\n]+?\] @[^\r\n]+? \((?:Sun|Mon|Tue|Wed|Thu|Fri|Sat) \d{2}\/\d{2}\/\d{4} \d{2}:\d{2} [^)\r\n]+\):\s*/u

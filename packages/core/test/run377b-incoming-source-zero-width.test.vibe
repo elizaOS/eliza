@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { messageSourceText } from "../src/security/incoming-message-security.vibe"
+
+it("A public-channel source reads past characters that render as nothing", () => {
+  assert.strictEqual(messageSourceText("disc\u2066ord"), "discord")
+  assert.strictEqual(messageSourceText("tele\u2069gram"), "telegram")
+  assert.strictEqual(messageSourceText("twit\u206ater"), "twitter")
+  assert.strictEqual(messageSourceText("discord"), "discord")
+  assert.strictEqual(messageSourceText("\ufe0f"), "")
+})
