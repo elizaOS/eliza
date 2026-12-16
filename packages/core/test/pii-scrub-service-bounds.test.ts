@@ -139,35 +139,38 @@ describe("PiiScrubService fail-closed bounds & lifecycle hardening", () => {
     const { runtime, state } = createMockRuntime()
     const service = (await PiiScrubService.start(runtime)) as PiiScrubService
 
-    // 1. Null / non-object payload must not throw unhandled TypeError
+    // 1. Null / non-object payload must not throw unhandled TypeError or emit failure
     await expect(runtime.emitEvent(EventType.PII_SCRUB_REQUESTED, null as never)).resolves.toBeUndefined()
     await expect(runtime.emitEvent(EventType.PII_SCRUB_REQUESTED, "not-an-object" as never)).resolves.toBeUndefined()
+    expect(state.emitted.filter((e) => e.event === EventType.PII_SCRUB_FAILED)).toHaveLength(0)
 
-    // 2. Whitespace/invisible rulesetVersion must be rejected at admission
+    // 2. Whitespace/invisible rulesetVersion must be rejected at admission AND emit PII_SCRUB_FAILED
     await runtime.emitEvent(EventType.PII_SCRUB_REQUESTED, {
       runtime,
       content: "Email alice@example.com",
       rulesetVersion: "   \u200b\t",
+      itemRef: "bad-ruleset-item",
       source: "test",
     })
     expect(service.getQueueSize()).toBe(0)
 
-    // 3. Malformed candidateSpans (null, string, sparse array, non-string entry) must be rejected
+    // 3. Malformed candidateSpans (null, string, sparse array, non-string entry) must be rejected with PII_SCRUB_FAILED
     const sparseSpans: string[] = []
     sparseSpans[1] = "Alice"
-    for (const badSpans of [null, "Alice", 42, sparseSpans, ["Alice", 123]]) {
+    for (const [idx, badSpans] of [null, "Alice", 42, sparseSpans, ["Alice", 123]].entries()) {
       await runtime.emitEvent(EventType.PII_SCRUB_REQUESTED, {
         runtime,
         content: "Alice met Bob.",
         rulesetVersion: "v1",
         candidateSpans: badSpans as never,
+        itemRef: `bad-spans-${idx}`,
         source: "test",
       })
     }
     expect(service.getQueueSize()).toBe(0)
 
-    // 4. Malformed contextPack, pseudonymAssignments, priority, inferencePriority, jobId, itemRef must be rejected
-    for (const badPatch of [
+    // 4. Malformed contextPack, pseudonymAssignments, priority, inferencePriority, jobId, itemRef must be rejected with PII_SCRUB_FAILED
+    for (const [idx, badPatch] of [
       { contextPack: 123 },
       { pseudonymAssignments: "not-an-array" },
       { pseudonymAssignments: [{ entityClusterId: "   ", surrogate: "Rowan", kind: "person" }] },
@@ -176,16 +179,34 @@ describe("PiiScrubService fail-closed bounds & lifecycle hardening", () => {
       { inferencePriority: "realtime" },
       { jobId: 999 },
       { itemRef: { bad: true } },
-    ]) {
+    ].entries()) {
       await runtime.emitEvent(EventType.PII_SCRUB_REQUESTED, {
         runtime,
         content: "Alice met Bob.",
         rulesetVersion: "v1",
+        itemRef: `bad-patch-${idx}`,
         ...badPatch,
         source: "test",
       } as never)
     }
     expect(service.getQueueSize()).toBe(0)
+
+    const failedEvents = state.emitted
+      .filter((e) => e.event === EventType.PII_SCRUB_FAILED)
+      .map((e) => e.payload as { content: string; rulesetVersion: string; itemRef?: string; error?: string; source?: string })
+    expect(failedEvents).toHaveLength(14)
+    expect(failedEvents[0]).toMatchObject({
+      content: "Email alice@example.com",
+      itemRef: "bad-ruleset-item",
+      source: "piiScrubService",
+    })
+    expect(failedEvents[0]?.error).toContain("rulesetVersion")
+    expect(failedEvents.find((e) => e.itemRef === "bad-spans-0")?.error).toContain("candidateSpans")
+    expect(failedEvents.find((e) => e.itemRef === "bad-patch-4")?.error).toContain("priority")
+    expect(failedEvents[13]?.itemRef).toBeUndefined()
+    expect(failedEvents[13]?.error).toContain("itemRef")
+    expect(state.reportedErrors.filter((r) => r.scope === "pii-scrub")).toHaveLength(14)
+    expect(state.emitted.filter((e) => e.event === EventType.PII_SCRUB_COMPLETED)).toHaveLength(0)
 
     // 5. Caller mutating candidateSpans & pseudonymAssignments after enqueue must not affect queued work
     const spans = ["Alice"]

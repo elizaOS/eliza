@@ -39,6 +39,13 @@ interface PiiScrubQueueItem {
   itemRef?: string
 }
 
+interface PiiScrubFailureContext {
+  content: string
+  rulesetVersion: string
+  jobId?: string
+  itemRef?: string
+}
+
 const SRC = "plugin:basic-capabilities:service:pii-scrub"
 const SCRUB_DRAIN_TASK = "PII_SCRUB_DRAIN"
 const INVISIBLE_OR_CONTROL = /[\p{White_Space}\p{Cc}\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u3164\uffa0]/gu
@@ -169,6 +176,26 @@ effect function startDrain(scrub: Scrub, queue: BatchQueue<PiiScrubQueueItem>) {
   return try outcome
 }
 
+effect function rejectInvalidRequest(
+  scrub: Scrub,
+  payload: Record<string, unknown>,
+  content: string,
+  reason: string,
+) {
+  const itemRef = typeof payload.itemRef === "string" ? payload.itemRef : undefined
+  const jobId = typeof payload.jobId === "string" ? payload.jobId : undefined
+  const rulesetVersion = typeof payload.rulesetVersion === "string" ? payload.rulesetVersion : ""
+  scrub.runtime.logger.warn(
+    { src: SRC, agentId: scrub.runtime.agentId, itemRef, jobId },
+    `${reason}, rejecting`,
+  )
+  try emitFailure(
+    scrub,
+    { content, rulesetVersion, jobId, itemRef },
+    new ElizaError(reason, { code: "PII_SCRUB_INVALID_REQUEST" }),
+  )
+}
+
 effect function handleScrubRequest(scrub: Scrub, payload: PiiScrubRequestPayload) {
   const { runtime } = scrub
   if (scrub.stopping || !scrub.batchQueue) return
@@ -182,57 +209,39 @@ effect function handleScrubRequest(scrub: Scrub, payload: PiiScrubRequestPayload
     return
   }
   if (!hasVisibleText(payload.rulesetVersion)) {
-    runtime.logger.warn(
-      { src: SRC, agentId: runtime.agentId },
-      "Scrub request missing or invalid rulesetVersion, skipping (cannot key done-marker)",
-    )
+    try rejectInvalidRequest(scrub, payload, content, "Scrub request missing or invalid rulesetVersion (cannot key done-marker)")
     return
   }
   const candidateSpans = snapshotCandidateSpans(payload.candidateSpans)
   if (candidateSpans === null) {
-    runtime.logger.warn(
-      { src: SRC, agentId: runtime.agentId, itemRef: typeof payload.itemRef === "string" ? payload.itemRef : undefined },
-      "Scrub request has invalid candidateSpans, skipping",
-    )
+    try rejectInvalidRequest(scrub, payload, content, "Scrub request has invalid candidateSpans")
     return
   }
   if (payload.contextPack !== undefined && typeof payload.contextPack !== "string") {
-    runtime.logger.warn(
-      { src: SRC, agentId: runtime.agentId, itemRef: typeof payload.itemRef === "string" ? payload.itemRef : undefined },
-      "Scrub request has invalid contextPack, skipping",
-    )
+    try rejectInvalidRequest(scrub, payload, content, "Scrub request has invalid contextPack")
     return
   }
   const pseudonymAssignments = snapshotPseudonymAssignments(payload.pseudonymAssignments)
   if (pseudonymAssignments === null) {
-    runtime.logger.warn(
-      { src: SRC, agentId: runtime.agentId, itemRef: typeof payload.itemRef === "string" ? payload.itemRef : undefined },
-      "Scrub request has invalid pseudonymAssignments, skipping",
-    )
+    try rejectInvalidRequest(scrub, payload, content, "Scrub request has invalid pseudonymAssignments")
     return
   }
   const priority = parseQueuePriority(payload.priority)
   if (priority === null) {
-    runtime.logger.warn(
-      { src: SRC, agentId: runtime.agentId, itemRef: typeof payload.itemRef === "string" ? payload.itemRef : undefined },
-      "Scrub request has invalid priority, skipping",
-    )
+    try rejectInvalidRequest(scrub, payload, content, "Scrub request has invalid priority")
     return
   }
   const inferencePriority = parseInferencePriority(payload.inferencePriority)
   if (inferencePriority === null) {
-    runtime.logger.warn(
-      { src: SRC, agentId: runtime.agentId, itemRef: typeof payload.itemRef === "string" ? payload.itemRef : undefined },
-      "Scrub request has invalid inferencePriority, skipping",
-    )
+    try rejectInvalidRequest(scrub, payload, content, "Scrub request has invalid inferencePriority")
     return
   }
   if (payload.jobId !== undefined && typeof payload.jobId !== "string") {
-    runtime.logger.warn({ src: SRC, agentId: runtime.agentId }, "Scrub request has invalid jobId, skipping")
+    try rejectInvalidRequest(scrub, payload, content, "Scrub request has invalid jobId")
     return
   }
   if (payload.itemRef !== undefined && typeof payload.itemRef !== "string") {
-    runtime.logger.warn({ src: SRC, agentId: runtime.agentId }, "Scrub request has invalid itemRef, skipping")
+    try rejectInvalidRequest(scrub, payload, content, "Scrub request has invalid itemRef")
     return
   }
   if (try isScrubDone(runtime, content, payload.rulesetVersion)) {
@@ -381,7 +390,7 @@ function entityResolverFromRuntime(runtime: IAgentRuntime): PiiContextSources["r
   return entityResolverFromStore(store)
 }
 
-effect function emitFailure(scrub: Scrub, item: PiiScrubQueueItem, error: Error) {
+effect function emitFailure(scrub: Scrub, item: PiiScrubFailureContext, error: Error) {
   const { runtime } = scrub
   foreignSync(() =>
     runtime.reportError("pii-scrub", error, {
