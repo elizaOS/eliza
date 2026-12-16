@@ -15,16 +15,21 @@ export function toWellFormedUnicode(text: string): string {
 }
 
 // One table for characters that render as nothing (or only reorder what
-// follows) and have no legitimate joining role: bidi marks, embeddings,
-// overrides and isolates, zero-width space, the word joiner and invisible
-// operators, deprecated format characters, the byte-order mark,
-// interlinear annotation anchors, the Mongolian vowel separator, and tag
-// characters (which can smuggle invisible ASCII). ZWNJ/ZWJ
-// (U+200C/U+200D) are deliberately absent: they join letters and emoji in
-// legitimate text. Every surface that screens or strips display-spoofing
-// text shares this table instead of hand-rolling a partial range.
-const INVISIBLE_FORMAT_CHARS = /[\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}]/u
-const INVISIBLE_FORMAT_CHARS_GLOBAL = /[\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}]/gu
+// follows) and have no legitimate joining role: the soft hyphen, the
+// combining grapheme joiner, bidi marks, embeddings, overrides and
+// isolates, zero-width space, the word joiner and invisible operators,
+// deprecated format characters, the byte-order mark, interlinear
+// annotation anchors, the Mongolian vowel separator, and tag characters
+// (which can smuggle invisible ASCII). ZWNJ/ZWJ (U+200C/U+200D) are
+// deliberately absent: they join letters and emoji in legitimate text.
+// Variation selectors are absent too: U+FE0F is the emoji presentation
+// selector and U+E0100-U+E01EF select CJK glyph variants, so stripping
+// or rejecting them here would break ordinary emoji and names; a
+// surface that only detects, never rewrites, screens them locally.
+// Every surface that screens or strips display-spoofing text shares
+// this table instead of hand-rolling a partial range.
+const INVISIBLE_FORMAT_CHARS = /[\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}]/u
+const INVISIBLE_FORMAT_CHARS_GLOBAL = /[\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}]/gu
 
 export function hasInvisibleFormatChars(text: string): boolean {
   return INVISIBLE_FORMAT_CHARS.test(text)
