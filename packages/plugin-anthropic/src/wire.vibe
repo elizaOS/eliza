@@ -184,7 +184,8 @@ function normalizeBreakpointCacheControl(
     return { type: "ephemeral", ttl: "1h" }
   }
   if (breakpoint.ttl === "short" || breakpoint.ttl === "5m") {
-    return { ...fallback }
+    // An explicit short breakpoint must not inherit a long (1h) fallback.
+    return { type: "ephemeral" }
   }
   return fallback
 }
