@@ -13,5 +13,7 @@ describe("startTalkMode zero-width session key", () => {
     }
     try startTalkMode(session, { config: { mode: "hands-free", sessionKey: "sess\u200bion-1\u2066\u2069\u206a\ufe0f" } } as never, port as never)
     try Effect.try(() => assert.deepStrictEqual(started, [{ config: { mode: "hands-free", sessionKey: "session-1" } }]))
+    try startTalkMode(session, { config: { mode: "hands-free", sessionKey: "\u200b\u2066 " } } as never, port as never)
+    try Effect.try(() => assert.deepStrictEqual(started[1], { config: { mode: "hands-free", sessionKey: undefined } }))
   })
 })
