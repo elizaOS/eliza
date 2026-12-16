@@ -216,6 +216,7 @@ module node {
       contentType &&
       !contentType.startsWith("text/") &&
       !contentType.includes("application/json") &&
+      !(contentType.split(";")[0] ?? "").trim().endsWith("+json") &&
       !contentType.includes("text/event-stream")
     ) {
       await response.body?.cancel()
