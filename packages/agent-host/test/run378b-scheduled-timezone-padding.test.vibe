@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { knownTimeZone, timeZoneText } from "../src/schedule/scheduled-tasks.vibe"
+
+it("A cron time zone reads past its padding", () => {
+  assert.isTrue(knownTimeZone(" America/New_York "))
+  assert.isTrue(knownTimeZone("America/\u2066New_York"))
+  assert.isTrue(knownTimeZone("America\u2069/New_York"))
+  assert.strictEqual(timeZoneText(" Asia\u206a/Jakarta "), "Asia/Jakarta")
+  assert.strictEqual(timeZoneText("\ufe0fUTC"), "UTC")
+  assert.isFalse(knownTimeZone("Nowhere/Special"))
+})

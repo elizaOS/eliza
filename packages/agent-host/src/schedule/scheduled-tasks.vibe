@@ -24,16 +24,22 @@ module node {
   }
 
   /** @throws {never} */
+  export function timeZoneText(zone: string): string {
+    return zone.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+  }
+
   export function knownTimeZone(zone: string): boolean {
     try {
-      new Intl.DateTimeFormat("en-US", { timeZone: zone })
+      new Intl.DateTimeFormat("en-US", { timeZone: timeZoneText(zone) })
       return true
     } catch {
       return false
     }
   }
 }
-import { knownTimeZone, newTaskId } from node
+import { knownTimeZone, newTaskId, timeZoneText } from node
+
+export { knownTimeZone, timeZoneText }
 
 export interface ScheduledTaskView extends ScheduledTaskRow {
   readonly revision: number
@@ -96,7 +102,7 @@ function usable(trigger: TaskTrigger): string | undefined {
 }
 
 function cronAfter(trigger: Extract<TaskTrigger, { kind: "cron" }>, after: number): Due {
-  const at = computeNextCronRunAtMs(trigger.expression, after, trigger.tz)
+  const at = computeNextCronRunAtMs(trigger.expression, after, timeZoneText(trigger.tz))
   return at === null ? noMore : { tag: "DueAt", at }
 }
 
