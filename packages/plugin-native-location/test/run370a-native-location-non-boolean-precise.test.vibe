@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { readCurrentDeviceLocation } from "../src/index.vibe"
+
+describe("readCurrentDeviceLocation non-boolean precise flag", () => {
+  it.effect("reports no precise location fix on a precise flag that is not a boolean", effect () => {
+    const nowMs = try Clock.currentTimeMillis
+    const client = {
+      checkPermissions: async () => ({ location: "granted", accuracy: "precise" }),
+      getCurrentPosition: async () => ({
+        kind: "fix", source: "fresh", precise: "false",
+        coords: { latitude: 1, longitude: 2, accuracy: 8, timestamp: nowMs },
+      }),
+    }
+    const reading = try readCurrentDeviceLocation(client as never)
+    try Effect.try(() => assert.strictEqual(reading.kind === "fix" ? reading.precise : "not-a-fix", false))
+  })
+})
