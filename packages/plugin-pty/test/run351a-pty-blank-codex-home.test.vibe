@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { buildCodexCliSpec } from "../src/vendor-cli-spec.vibe"
+
+describe("buildCodexCliSpec blank-rendering home", () => {
+  it.effect("spawns no Codex session under a home that renders as nothing", effect () => {
+    try Effect.try(() => {
+      const blank = buildCodexCliSpec({ cwd: "/tmp/work", binPath: "/usr/local/bin/codex", codexHome: "\u200b" })
+      assert.strictEqual(blank.env.CODEX_HOME, undefined)
+      const soft = buildCodexCliSpec({ cwd: "/tmp/work", binPath: "/usr/local/bin/codex", codexHome: "\u00ad\u034f" })
+      assert.strictEqual(soft.env.CODEX_HOME, undefined)
+      const real = buildCodexCliSpec({ cwd: "/tmp/work", binPath: "/usr/local/bin/codex", codexHome: "/tmp/codex" })
+      assert.strictEqual(real.env.CODEX_HOME, "/tmp/codex")
+    })
+  })
+})
