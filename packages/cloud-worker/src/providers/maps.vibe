@@ -34,6 +34,10 @@ export interface MapsProvider {
   prepareTiles?(): (void!!)!!MapsContext
 }
 
+export function copyrightWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim() !== ""
+}
+
 export const providerKindOf: Readonly<Record<MapsSettings["provider"], ProviderKind>> = { google: "GoogleMaps", osm: "OsmMaps", none: "NoMaps" }
 export const specModeOf: Readonly<Record<TravelMode, SpecMode>> = { drive: "Drive", walk: "Walk", bicycle: "Bicycle", transit: "Transit" }
 
@@ -514,7 +518,7 @@ function googleMapsProvider(settings: GoogleSettings): MapsProvider {
       const { got } = try withSession(meter, "/tile/v1/viewport", params, 0)
       const reply = try decoded(got, ViewportReply)
       const maxZoom = Math.max(-1, ...(reply.maxZoomRects ?? []).map((rect) => rect.maxZoom))
-      if (reply.copyright.trim() === "" || reply.copyright.length > 500) throw new Refused({ code: "ProviderInvalidResponse" })
+      if (!copyrightWritten(reply.copyright) || reply.copyright.length > 500) throw new Refused({ code: "ProviderInvalidResponse" })
       return { providerId: "google", copyright: reply.copyright, ...(Number.isInteger(maxZoom) && maxZoom >= 0 && maxZoom <= 22 ? { maxZoom } : {}) } satisfies MapsViewportResponse
     }),
   }
