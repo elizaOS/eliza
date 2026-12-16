@@ -69,10 +69,14 @@ function invalidRetrievalInput(message: string, context: Record<string, unknown>
   })
 }
 
+export function capabilityIdWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 effect function validateCatalog(catalog: readonly CapabilityCatalogEntry[]): void!ElizaError {
   const seen = new Set<string>()
   for (const entry of catalog) {
-    if (entry.capabilityId.trim().length === 0) {
+    if (!capabilityIdWritten(entry.capabilityId)) {
       throw invalidRetrievalInput("Capability catalog entry has an empty capabilityId.", {})
     }
     if (seen.has(entry.capabilityId)) {
