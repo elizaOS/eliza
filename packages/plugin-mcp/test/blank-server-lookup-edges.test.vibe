@@ -1,0 +1,49 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
+import { assert, it } from "@effect/vitest"
+import { mcpServerLookupId, mcpServerLookupText, mcpServerLookupKey } from "../src/service.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpServerLookupText("\u200b"), undefined)
+  assert.strictEqual(mcpServerLookupText("\u2800"), undefined)
+  assert.strictEqual(mcpServerLookupText("\uFFFC"), undefined)
+  assert.strictEqual(mcpServerLookupText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpServerLookupText("\u11A7"), undefined)
+  assert.strictEqual(mcpServerLookupText("\u11FF"), undefined)
+  assert.strictEqual(mcpServerLookupText("\u0301"), undefined)
+  assert.strictEqual(mcpServerLookupText("\uFFFF"), undefined)
+  assert.strictEqual(mcpServerLookupText("\uD800"), undefined)
+  assert.strictEqual(mcpServerLookupText("\uE000"), undefined)
+  assert.strictEqual(mcpServerLookupText("\u0378"), undefined)
+  assert.strictEqual(mcpServerLookupText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpServerLookupText("report\u200b"), "report")
+  assert.strictEqual(mcpServerLookupText("Ana \u0301"), "Ana")
+  assert.strictEqual(mcpServerLookupText("status"), "status")
+  assert.strictEqual(mcpServerLookupText("class"), "class")
+  assert.strictEqual(mcpServerLookupText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(mcpServerLookupText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpServerLookupText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("miss no MCP server by a server id with blank-rendering edges", () => {
+  assert.strictEqual(mcpServerLookupText("server-1"), "server-1")
+  assert.strictEqual(mcpServerLookupText("\u200b"), undefined)
+  assert.strictEqual(mcpServerLookupId("server-1"), "server-1")
+  assert.strictEqual(mcpServerLookupKey("\u200bserver-1\u200b"), "server-1")
+  assert.strictEqual(mcpServerLookupKey("\u2800"), undefined)
+  assert.strictEqual(mcpServerLookupKey("server\u200b-1"), undefined)
+  assert.strictEqual(mcpServerLookupKey("server-1"), "server-1")
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(mcpServerLookupText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(mcpServerLookupText("hello \u{E0100}"), "hello")
+  assert.strictEqual(mcpServerLookupText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(mcpServerLookupText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(mcpServerLookupText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(mcpServerLookupText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(mcpServerLookupText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(mcpServerLookupText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpServerLookupText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(mcpServerLookupText("\u180B"), undefined)
+  assert.strictEqual(mcpServerLookupText("\u034F"), undefined)
+})
