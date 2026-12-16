@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { visibleLabel } from "../src/build/android-host-profile.vibe"
+
+it("Nothing is labelled by text that renders as nothing", () => {
+  assert.isFalse(visibleLabel("\u200b"))
+  assert.isTrue(visibleLabel("Pixel"))
+})
