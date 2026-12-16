@@ -1,0 +1,27 @@
+// spec/embeddings/index.md, "An endpoint attempt uses the configured representation and count"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
+import { assert, it } from "@effect/vitest"
+import { embeddingFallbackModelId, embeddingFallbackModelText } from "../src/config.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(embeddingFallbackModelText("\u200b"), undefined)
+  assert.strictEqual(embeddingFallbackModelText("\u2800"), undefined)
+  assert.strictEqual(embeddingFallbackModelText("\uFFFC"), undefined)
+  assert.strictEqual(embeddingFallbackModelText("\u{16FE4}"), undefined)
+  assert.strictEqual(embeddingFallbackModelText("\u11A7"), undefined)
+  assert.strictEqual(embeddingFallbackModelText("\u11FF"), undefined)
+  assert.strictEqual(embeddingFallbackModelText("\u0301"), undefined)
+  assert.strictEqual(embeddingFallbackModelText("\uFFFF"), undefined)
+  assert.strictEqual(embeddingFallbackModelText("\uD800"), undefined)
+  assert.strictEqual(embeddingFallbackModelText("\uE000"), undefined)
+  assert.strictEqual(embeddingFallbackModelText("\u0378"), undefined)
+  assert.strictEqual(embeddingFallbackModelText("e\u0301"), "e\u0301")
+  assert.strictEqual(embeddingFallbackModelText("report\u200b"), "report")
+  assert.strictEqual(embeddingFallbackModelText("Ana \u0301"), "Ana")
+})
+
+it("fall back on no blank-rendering fallback model", () => {
+  assert.strictEqual(embeddingFallbackModelId("text-embedding-3-small"), "text-embedding-3-small")
+  assert.strictEqual(embeddingFallbackModelId("\u200b"), undefined)
+  assert.strictEqual(embeddingFallbackModelId("text\u200b-embedding"), undefined)
+  assert.strictEqual(embeddingFallbackModelId("model \u0301"), undefined)
+})
