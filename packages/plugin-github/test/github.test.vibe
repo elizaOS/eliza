@@ -193,7 +193,7 @@ describe(`List pull requests and triage notifications under the selected account
     }))
     const runtime = try ownerRuntime()
     const owner = turn("00000000-0000-4000-8000-000000000030", "list pull requests")
-    const named = ["git@github.com:octo/projects.git", "ssh://git@github.com/octo/projects.git", "https://www.github.com/octo/projects", "git@github.com.evil.example:octo/projects", "https://github.com.evil.example/octo/projects"]
+    const named = ["git@github.com:octo/projects.git", "ssh://git@github.com/octo/projects.git", "https://www.github.com/octo/projects", "ssh://git@github.com:22/octo/projects.git", "ssh://git@ssh.github.com:443/octo/projects.git", "git@ssh.github.com:octo/projects.git", "git@github.com.evil.example:octo/projects", "https://github.com.evil.example/octo/projects", "ssh://git@ssh.github.com.evil.example:443/octo/projects.git", "git@ssh.github.com.evil.example:octo/projects"]
     const results: { repo: string; success: boolean | undefined }[] = []
     for (const repo of named) {
       const result = try run(runtime, owner, { parameters: { action: "pr_list", repo } }, api.layer)
@@ -204,10 +204,18 @@ describe(`List pull requests and triage notifications under the selected account
         { repo: "git@github.com:octo/projects.git", success: true },
         { repo: "ssh://git@github.com/octo/projects.git", success: true },
         { repo: "https://www.github.com/octo/projects", success: true },
+        { repo: "ssh://git@github.com:22/octo/projects.git", success: true },
+        { repo: "ssh://git@ssh.github.com:443/octo/projects.git", success: true },
+        { repo: "git@ssh.github.com:octo/projects.git", success: true },
         { repo: "git@github.com.evil.example:octo/projects", success: false },
         { repo: "https://github.com.evil.example/octo/projects", success: false },
+        { repo: "ssh://git@ssh.github.com.evil.example:443/octo/projects.git", success: false },
+        { repo: "git@ssh.github.com.evil.example:octo/projects", success: false },
       ],
       pulls: [
+        "https://api.github.com/repos/octo/projects/pulls?state=open&per_page=100&page=1",
+        "https://api.github.com/repos/octo/projects/pulls?state=open&per_page=100&page=1",
+        "https://api.github.com/repos/octo/projects/pulls?state=open&per_page=100&page=1",
         "https://api.github.com/repos/octo/projects/pulls?state=open&per_page=100&page=1",
         "https://api.github.com/repos/octo/projects/pulls?state=open&per_page=100&page=1",
         "https://api.github.com/repos/octo/projects/pulls?state=open&per_page=100&page=1",
