@@ -3,6 +3,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { actionToTool, AgentRuntime, ServiceType, setConnectorAdminWhitelist, stringToUuid, type Memory, type State } from "@elizaos/core"
 import { Schemas } from "../gen/discord.effect.vibe"
 import * as From from "../src/senders.auth.vibe"
+import { safeResolveChildPath } from "../src/native.vibe"
 import {
   addCommand,
   applyDiscordStalenessGuard,
@@ -1245,6 +1246,15 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       const asciiSummary = discordMessageAction.summarize?.({ success: true, text: "a".repeat(300) } as never, { action: "send", channelId: "1" } as never)
       assert.strictEqual(asciiSummary?.length, 160)
       assert.strictEqual(asciiSummary, `DISCORD_MESSAGE(send ch=1): ${"a".repeat(132)}`)
+    })
+  })
+
+  it.effect("Resolves a child under a root base dir and still refuses escapes (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+    try Effect.try(() => {
+      assert.isDefined(safeResolveChildPath("/", "a.png"))
+      assert.isDefined(safeResolveChildPath("/tmp/avatars", "a.png"))
+      assert.strictEqual(safeResolveChildPath("/tmp/avatars", "../a.png"), undefined)
+      assert.strictEqual(safeResolveChildPath("/tmp/avatars", "a/b.png"), undefined)
     })
   })
 })

@@ -3,7 +3,7 @@ module node {
   import { createHash, randomBytes } from "node:crypto"
   import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
   import { homedir } from "node:os"
-  import { basename, dirname, join, resolve } from "node:path"
+  import { basename, dirname, join, resolve, sep } from "node:path"
 
   export function nextDiscordNonce(): string {
     return randomBytes(12).toString("hex")
@@ -29,7 +29,8 @@ module node {
     }
     const baseResolved = resolve(baseDir)
     const target = resolve(baseResolved, cleanName)
-    if (!target.startsWith(`${baseResolved}/`) && target !== baseResolved) {
+    const prefix = baseResolved.endsWith(sep) ? baseResolved : `${baseResolved}${sep}`
+    if (!target.startsWith(prefix) && target !== baseResolved) {
       return undefined
     }
     return target
