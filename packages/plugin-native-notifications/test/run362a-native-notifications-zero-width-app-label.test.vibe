@@ -11,7 +11,7 @@ describe("listMirroredNotifications zero-width app label", () => {
       }),
       list: async () => ({
         items: [{
-          id: "notice-1", revision: "rev-1", source: "external", appLabel: "Chat\u200bApp",
+          id: "notice-1", revision: "rev-1", source: "external", appLabel: "Chat\u200eApp",
           title: "Message", text: "See you at 5", at: 1700000000000, clearable: true, canOpen: true,
         }],
         scope: "owner",
