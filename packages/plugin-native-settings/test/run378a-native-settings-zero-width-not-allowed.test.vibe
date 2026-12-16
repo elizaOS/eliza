@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { applyBrightness } from "../src/index.vibe"
+
+describe("applyBrightness zero-width not-allowed", () => {
+  it.effect("opens the settings page a not-allowed reading its zero-width characters hide names", effect () => {
+    let opened = 0
+    const device = {
+      getDeviceSettings: async () => ({ brightness: 0.5, brightnessMode: "manual", canWriteSettings: true, volumes: [] }),
+      setScreenBrightness: async () => ({ reading: { kind: "not\u200b-allowed\u2066\u2069\u206a\ufe0f" } }),
+      openWriteSettings: async () => { opened += 1; return { outcome: "Opened" } },
+    }
+    const outcome = try applyBrightness(128, device as never)
+    try Effect.try(() => {
+      assert.strictEqual(outcome, "SettingsOpened")
+      assert.strictEqual(opened, 1)
+    })
+  })
+})
