@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { findStoppedUserTurn } from "../src/client/stopped-turn.vibe"
+
+it("No stopped user turn is found by a blank client message id", () => {
+  const messages = [{ role: "user", clientMessageId: "" }, { role: "user", clientMessageId: "m1" }]
+  assert.strictEqual(findStoppedUserTurn(messages, "   " as never), undefined)
+  assert.strictEqual(findStoppedUserTurn(messages, "m1" as never)?.clientMessageId, "m1")
+})
