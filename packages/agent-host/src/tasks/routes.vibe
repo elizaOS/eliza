@@ -60,7 +60,7 @@ const modelStorage = { ok: "StorageOk", unavailable: "StorageUnavailable", defer
 const goalRefPattern = /^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,255}$/
 const cursorPattern = /^(?:-1|0|[1-9][0-9]*)$/
 export function isJsonContentType(value: string): boolean {
-  return /^\s*application\/json(?:\s*;.*|\s*)$/i.test(value)
+  return /^\s*application\/json(?:\s*;\s*[!#$%&'*+\-.^_`|~0-9A-Za-z]+=(?:[!#$%&'*+\-.^_`|~0-9A-Za-z]+|"(?:[^"\\]|\\.)*"))*\s*$/i.test(value)
 }
 const bodyFields = new Set(["goalRef", "reason", "expectedRevision"])
 const bodyLimit = 2048

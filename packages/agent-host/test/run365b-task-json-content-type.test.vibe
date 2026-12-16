@@ -5,4 +5,7 @@ it("A task body media type reads past its spacing", () => {
   assert.isTrue(isJsonContentType(" application/json "))
   assert.isTrue(isJsonContentType("application/json; charset=utf-8"))
   assert.isFalse(isJsonContentType("application/json garbage"))
+  assert.isFalse(isJsonContentType("application/json; charset"))
+  assert.isFalse(isJsonContentType("application/json; ;"))
+  assert.isTrue(isJsonContentType("application/json; charset=\"utf-8\""))
 })
