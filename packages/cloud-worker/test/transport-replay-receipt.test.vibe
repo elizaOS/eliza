@@ -1,0 +1,24 @@
+// spec/cloud/identity/requestAuth.md, "A device key is limited to 120 requests a minute before it is looked up, except on a route with its own per-credential limit"
+import { assert, describe, it } from "@effect/vitest"
+import { inferenceReplayReceipt } from "../src/http/transport.vibe"
+
+describe("inferenceReplayReceipt", () => {
+  it.effect("names no replay receipt from a blank, short, or oversized client key", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(inferenceReplayReceipt({ "idempotency-key": "" }, "srv-12345678"), undefined)
+      assert.strictEqual(inferenceReplayReceipt({ "idempotency-key": "   " }, "srv-12345678"), undefined)
+      assert.strictEqual(inferenceReplayReceipt({ "idempotency-key": "x" }, "srv-12345678"), undefined)
+      assert.strictEqual(inferenceReplayReceipt({ "idempotency-key": "k".repeat(5000) }, "srv-12345678"), undefined)
+      assert.strictEqual(inferenceReplayReceipt({ "x-request-id": "!!" }, "srv-12345678"), undefined)
+      assert.deepStrictEqual(
+        inferenceReplayReceipt({ "idempotency-key": "chat-request-1" }, "srv-12345678"),
+        { service: "inference", requestId: "chat-request-1" },
+      )
+      assert.deepStrictEqual(
+        inferenceReplayReceipt({ "x-request-id": "client-request-1" }, "client-request-1"),
+        { service: "inference", requestId: "client-request-1" },
+      )
+      assert.strictEqual(inferenceReplayReceipt({}, "srv-12345678"), undefined)
+    })
+  })
+})
