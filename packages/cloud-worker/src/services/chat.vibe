@@ -14,6 +14,10 @@ import { billedFromUsage, callCostFor, chooseFor, choosePricedModel, type Model 
 import { completionSettlement, faultBody, meteredChatStream, ProviderFaulted, providerRefusal } from "./chat-stream.vibe"
 
 const requestIdPattern = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i
+
+export function chatRequestIdText(id: string): string {
+  return id.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8\u0000-\u001f\u007f-\u009f]/gu, "").trim().replace(/^\{/, "").replace(/\}$/, "").trim().toLowerCase()
+}
 const headers = { "cache-control": "no-store" }
 
 function providerBody({ max_tokens: _maxTokens, max_completion_tokens, ...body }: ChatRequest, model: string, max: number | undefined) {
@@ -35,7 +39,8 @@ effect function priceUsage(model: Model, usage: unknown): (number | undefined)!!
 effect function chat(context: RouteContext): HttpServerResponse.HttpServerResponse!{ readonly _tag: string }!CloudContext {
   const caller = signed(context.caller)
   if (caller === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
-  const id = context.request.headers["idempotency-key"]
+  const spelledId = context.request.headers["idempotency-key"]
+  const id = spelledId === undefined ? undefined : chatRequestIdText(spelledId)
   if (id !== undefined && !requestIdPattern.test(id)) throw refused("InvalidRequest")
   const settings = (try Deployment).settings.inference
   if (settings === undefined) throw refused("CapabilityUnavailable")
