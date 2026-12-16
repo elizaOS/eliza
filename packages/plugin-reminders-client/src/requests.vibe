@@ -4,8 +4,9 @@ import { ReminderItemAnswer, ReminderListAnswer, RemindersRefusal, RemindersSnap
 
 export const remindersRoutePrefix = "/api/reminders"
 
-const itemPath = (id: string, verb = "") => `${remindersRoutePrefix}/items/${encodeURIComponent(id)}${verb === "" ? "" : `/${verb}`}`
-const listPath = (id: string) => `${remindersRoutePrefix}/lists/${encodeURIComponent(id)}`
+const segment = (id: string) => encodeURIComponent(id).replaceAll(".", "%2E")
+const itemPath = (id: string, verb = "") => `${remindersRoutePrefix}/items/${segment(id)}${verb === "" ? "" : `/${verb}`}`
+const listPath = (id: string) => `${remindersRoutePrefix}/lists/${segment(id)}`
 
 export type ReminderItemFields = Partial<Omit<ReminderItem, "agentTaskId" | "revision" | "createdAtMs" | "updatedAtMs" | "history">>
 export type ReminderListFields = Partial<Pick<ReminderList, "id" | "name" | "color" | "icon">>
