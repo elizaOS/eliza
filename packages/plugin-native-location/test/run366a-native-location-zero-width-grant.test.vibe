@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { clearLocationWatch, locationWatchMachine, registerLocationWatch } from "../src/index.vibe"
+
+describe("registerLocationWatch zero-width grant", () => {
+  it.effect("registers a location watch under the grant its zero-width characters hide", effect () => {
+    provide locationWatchMachine() {
+      const registered = try registerLocationWatch("watch-1", "Precise\u200bLocation" as never)
+      const cleared = try clearLocationWatch("watch-1")
+      try Effect.try(() => {
+        assert.strictEqual(registered.watchId, "watch-1")
+        assert.strictEqual(cleared.watching, false)
+      })
+    }
+  })
+})

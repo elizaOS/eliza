@@ -66,7 +66,7 @@ export effect function currentLocationWatch() {
 
 export effect function registerLocationWatch(watchId: string, grant: LocationGrant) {
   const watch = try Machine
-  return watch.send({ type: "registerWatch", watchId, grant }) catch effect () => {
+  return watch.send({ type: "registerWatch", watchId, grant: grant.replace(/[\u200b-\u200d\ufeff\u2060]/gu, "") as LocationGrant }) catch effect () => {
     throw new LocationWatchRefused({ reason: `Cannot register location watch "${watchId}" with grant ${grant}.` })
   }
 }
