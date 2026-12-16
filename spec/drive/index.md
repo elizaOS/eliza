@@ -279,3 +279,51 @@ pure val driveShare: Action = { name: "DRIVE_SHARE", contexts: Set(C::General), 
 pure val driveAccessProvider: Provider = { name: "DRIVE_ACCESS", contexts: Set(C::General), ownContexts: Set("drive"), role: Z::Owner, ownerOnly: true }
 pure val driveRecentContextProvider: Provider = { name: "DRIVE_RECENT_CONTEXT", contexts: Set(C::General), ownContexts: Set("drive"), role: Z::Owner, ownerOnly: true }
 ```
+
+### The agent reads managed Drive through the device's broker when the host names one, and otherwise through its cloud link
+
+When the host names the device's loopback Google broker
+([cloud requests](../os/signIn/cloudRequests.md)) in
+`ELIZA_MANAGED_DRIVE_READ_BROKER`, the agent sends every managed Drive read
+there and none through its own cloud link: the broker attaches the mail lease,
+which the agent never holds, where the cloud refuses the device key the agent
+holds. The broker is named only as `http://127.0.0.1:<port>/__owner-gmail` with
+a bearer of 64 URL-safe characters in `ELIZA_MANAGED_DRIVE_READ_BROKER_TOKEN`;
+any other address or bearer offers no managed Drive, and the agent does not fall
+back to its cloud link. Through the broker the agent only reads: a write never
+goes to the broker and is delegated only to the agent's cloud link when present
+(else refused as changes off). A host that names no broker leaves the agent
+reading through its cloud link with the credential it was launched with. With
+neither, the agent has no managed Google Drive.
+
+```quint
+type DriveReader = DeviceDriveBroker | CloudDriveLinkMode | DriveNotOffered
+pure def driveReaderOf(brokerNamed: bool, brokerPrivate: bool, cloudLinked: bool): DriveReader =
+  if (brokerNamed) (if (brokerPrivate) DeviceDriveBroker else DriveNotOffered)
+  else if (cloudLinked) CloudDriveLinkMode
+  else DriveNotOffered
+pure def lawANamedBrokerIsTheOnlyDriveReader(brokerNamed: bool, brokerPrivate: bool, cloudLinked: bool): bool =
+  brokerNamed implies driveReaderOf(brokerNamed, brokerPrivate, cloudLinked) != CloudDriveLinkMode
+pure def lawDriveIsReadThroughABrokerOnlyWhenItIsPrivate(brokerNamed: bool, brokerPrivate: bool, cloudLinked: bool): bool =
+  (driveReaderOf(brokerNamed, brokerPrivate, cloudLinked) == DeviceDriveBroker) iff (brokerNamed and brokerPrivate)
+pure def lawWithoutABrokerTheCloudLinkReadsDrive(brokerNamed: bool, brokerPrivate: bool, cloudLinked: bool): bool =
+  (driveReaderOf(brokerNamed, brokerPrivate, cloudLinked) == CloudDriveLinkMode) iff (not(brokerNamed) and cloudLinked)
+```
+
+### The drive broker's bearer leaves only to its shape check and the authorization header of a broker read
+
+`ELIZA_MANAGED_DRIVE_READ_BROKER_TOKEN` is a secret setting the drive plugin
+owns, which the process environment, where the host names the broker, may
+supply. The runtime never reads it as text. The agent takes it in as a
+`SecretDriveBrokerBearer` and lets it out only to two sinks. Through
+`declassifyToDriveBrokerBearerShape` it checks for 64 URL-safe characters.
+Through `declassifyToDriveBrokerAuthorization` it sets the `Bearer` in the
+`authorization` header of a read sent to the broker.
+
+```quint
+import setting.* from "../kinds/setting"
+type SecretDriveBrokerBearer = str
+pure val managedDriveReadBrokerToken: Setting = { key: "ELIZA_MANAGED_DRIVE_READ_BROKER_TOKEN", aliases: [], secret: true, fromProcess: true }
+pure def declassifyToDriveBrokerBearerShape(b: SecretDriveBrokerBearer): str = b
+pure def declassifyToDriveBrokerAuthorization(b: SecretDriveBrokerBearer): str = b
+```

@@ -14615,6 +14615,15 @@
         "aba13cb62623",
         "eb3f5dcb9e07",
         "caffe35bcb4e"
+      ],
+      "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval / The agent reads managed Drive through the device's broker when the host names one, and otherwise through its cloud link": [
+        "a2f9d1aed677",
+        "6227a3aa2033"
+      ],
+      "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval / The drive broker's bearer leaves only to its shape check and the authorization header of a broker read": [
+        "d36d21272de0",
+        "48b36affffc3",
+        "28827681e449"
       ]
     },
     "spec/elizaCloud/index.md": {
@@ -21349,6 +21358,11 @@
         "5bf90d12e087",
         "918c3420debc"
       ],
+      "Story: Sign out or reset cleanly / Android removes only the credential and generation reviewed for sign-out": [
+        "2c09e9592e85",
+        "10d893fe86d8",
+        "50ab388bc329"
+      ],
       "Story: Sign out or reset cleanly / A duty is asked up to three times in this process and once at each later start, until the cloud answers or the key lapses": [
         "a9ad1b524228",
         "826a31cc5844",
@@ -21373,7 +21387,7 @@
         "c8c3d421ea76"
       ],
       "Story: Confirm it is me before a billing change / A reader starts a refresh only when none is in flight, and later readers wait for it": [
-        "d9eb4d599e48",
+        "92e6902e082f",
         "7195817149f7",
         "a7b25f880b44"
       ]
@@ -21480,7 +21494,7 @@
         "82cd251f72e9"
       ],
       "Story: Start my agent with my character, policy and model / Only a cloud launch is handed the mail broker, by its address and a bearer for that launch, never a credential": [
-        "5eaed9434153",
+        "21f587465d21",
         "43ce5ba85312",
         "82cd251f72e9"
       ],
@@ -22898,6 +22912,11 @@
         "db9ddc19c6bb",
         "4590b4c30504",
         "666693841c73"
+      ],
+      "Story: Keep revealed and copied passwords with their current owner / A native card editor saves only for its original unlock and owner": [
+        "bda36da6e490",
+        "8f2439e8a41c",
+        "e30aec52da66"
       ],
       "Story: Keep revealed and copied passwords with their current owner / A copied password is cleared from the clipboard only while it is still the app's own clip": [
         "3907adaf8da5",
@@ -25335,8 +25354,8 @@
         "9d58a046bbbf"
       ],
       "Story: Let my agent read my mail without holding a mail credential / The broker forwards only the owner's Gmail and Calendar reads, with the lease, while the launch's owner holds it": [
-        "2cb81e3e3b8c",
-        "09d5f5082105",
+        "137f85b1a5bf",
+        "1f4f52c18392",
         "f6c70ea7336b"
       ],
       "Story: Let my agent read my mail without holding a mail credential / The agent gets the cloud's status and body, or a refusal naming why nothing was read, and never the credential that read it": [
@@ -26863,7 +26882,7 @@
         "cdac4fb25ddb"
       ],
       "Story: Connect my Slack account in each of my workspaces / The Slack actions read a connected workspace for the owner": [
-        "07163d21539d",
+        "cb0def61e291",
         "784beb3b06bc",
         "caffe35bcb4e"
       ],

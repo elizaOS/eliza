@@ -184,7 +184,21 @@ it.effect('Build and register only the plugins my host selected: a parent pnpm w
 })
 
 const nativeTools = androidTools()
+function nativeModules(name: string) {
+  const modules = [{ name, source: { root: "upstream", path: `packages/os/android/${name}` } }]
+  if (name === "agent-service") modules.push({ name: "eliza-runtime-files", source: { root: "upstream", path: "packages/os/android/runtime-files" } })
+  return modules
+}
+
 const nativeSuites: readonly { name: string; tests: Readonly<Record<string, readonly string[]>> }[] = [
+  {
+    name: "agent-service", tests: {
+      "ai.eliza.os.agent.inference.InferenceHostTest": [
+        "transcribeDoesNotWaitForConcurrentEmbeddingPassAndFailuresDropOnlyOwnContext",
+        "piiPassRunsBesideSpeechAndFailureDropsOnlyPiiContext",
+      ],
+    },
+  },
   {
     name: "browser-surface", tests: {
       "ai.eliza.plugins.browsersurface.ElizaBridgeActivityTest": [
@@ -238,12 +252,12 @@ const nativeSuites: readonly { name: string; tests: Readonly<Record<string, read
   },
 ]
 
-it.effect.skipIf(nativeTools.kind === "missing")(`Reject retired call updates and contact lookups and offer only live controls, reminders, message actions and photo receipts in a consumer host with page recovery, dock sizing and visible page input (spec/os/browser/surface/dock.md, "Story: Open a website in the owned browser beside my app"; spec/os/browser/surface/lifecycle.md, "Story: Let the page take input only where and when I can see it"; spec/os/android/bridge.md, "Story: Keep my app's page alive and honest through its Activity's life"; spec/os/android/phone.md, "Story: Show my calls truthfully"; spec/os/android/phone.md, "Story: Control a call only with what it can do"; spec/os/android/contacts.md, "Story: See who is calling from my contacts"; spec/os/android/deepLinks.md, "Story: Receive an alert for the current reminder occurrence"; spec/os/android/reminderAlarms.md, "Story: Finish or put off a reminder without losing track of it"; spec/os/android/messages.md, "Story: Keep every message I receive"; spec/os/android/media/albums.md, "Story: Keep album members I can no longer see"; spec/os/android/media/catalog.md, "Story: Stop reads when my photo access changes"; spec/os/android/media/editCopy.md, "Story: Recover the same copy after an interruption"; spec/os/android/media/photoReplace.md, "Story: Get my photo back after an interrupted write")`, effect () => {
+it.effect.skipIf(nativeTools.kind === "missing")(`Reject retired call updates and contact lookups and offer only live controls, reminders, message actions and photo receipts in a consumer host with page recovery, dock sizing, visible page input and independent inference contexts (spec/os/agentService/inference.md, "One pass runs at a time on its own context, nothing is freed under it, and a failed pass drops the context it used"; spec/os/browser/surface/dock.md, "Story: Open a website in the owned browser beside my app"; spec/os/browser/surface/lifecycle.md, "Story: Let the page take input only where and when I can see it"; spec/os/android/bridge.md, "Story: Keep my app's page alive and honest through its Activity's life"; spec/os/android/phone.md, "Story: Show my calls truthfully"; spec/os/android/phone.md, "Story: Control a call only with what it can do"; spec/os/android/contacts.md, "Story: See who is calling from my contacts"; spec/os/android/deepLinks.md, "Story: Receive an alert for the current reminder occurrence"; spec/os/android/reminderAlarms.md, "Story: Finish or put off a reminder without losing track of it"; spec/os/android/messages.md, "Story: Keep every message I receive"; spec/os/android/media/albums.md, "Story: Keep album members I can no longer see"; spec/os/android/media/catalog.md, "Story: Stop reads when my photo access changes"; spec/os/android/media/editCopy.md, "Story: Recover the same copy after an interruption"; spec/os/android/media/photoReplace.md, "Story: Get my photo back after an interrupted write")`, effect () => {
   provide NodeServices.layer {
     const files = try FileSystem.FileSystem
     const path = try Path.Path
     const consumer = try scratch("native")
-    const modules = nativeSuites.map(({ name }) => ({ name, source: { root: "upstream", path: `packages/os/android/${name}` } }))
+    const modules = nativeSuites.flatMap(({ name }) => nativeModules(name))
     const dependencies = try Effect.try(() => capacitorDependencies())
     assert.strictEqual(try generateFor(consumer, dependencies, { ...PROFILE, modules: [CAPACITOR, ...modules] }), "generated")
     const project = path.join(consumer, "android")
@@ -345,7 +359,7 @@ effect function instrument(name: string, namespace: string, tests: readonly stri
     const path = try Path.Path
     const consumer = try scratch("emulator")
     const dependencies = try Effect.try(() => capacitorDependencies())
-    const modules = [CAPACITOR, { name, source: { root: "upstream", path: `packages/os/android/${name}` } }]
+    const modules = [CAPACITOR, ...nativeModules(name)]
     assert.strictEqual(try generateFor(consumer, dependencies, { ...PROFILE, modules }), "generated")
     if (nativeTools.kind === "present") {
       const project = path.join(consumer, "android")
@@ -361,6 +375,28 @@ effect function instrument(name: string, namespace: string, tests: readonly stri
     }
   }
 }
+
+it.effect.skipIf(!emulator || nativeTools.kind === "missing")('Read the location switch while a battery report waits (spec/os/android/system.md, "A fact is reported only as Android answered it, and unknown is never off")', effect () => {
+  try instrument("system", "ai.eliza.plugins.system", [
+    "SystemDeviceReaderInstrumentedTest#readConnectivityAndLocationWhileThePowerReportWaits",
+    "SystemFlashlightInstrumentedTest#readRolesAndSwitchesThroughCapacitorWhileAndroidVolumeIsPending",
+  ])
+}, 1_200_000)
+
+it.effect.skipIf(!emulator || nativeTools.kind === "missing")('Leave a view during a location read and stop receiving updates (spec/nativeLocation/index.md, "Story: Use a fresh device location and stop updates when I close the view"; spec/os/android/system.md, "A location fix needs a grant at the time of the read, and a cached fix is never older than asked")', effect () => {
+  try instrument("location", "ai.eliza.plugins.location", [
+    "LocationFixReaderInstrumentedTest#navigationAndTimeoutContinueDuringProviderLookup",
+    "LocationFixReaderInstrumentedTest#currentFixAndCacheReadBackExactFrameworkCoordinates",
+    "LocationFixReaderInstrumentedTest#timeoutSettlesOnceAndRemovesTheListener",
+    "LocationFixReaderInstrumentedTest#watchDeliversUpdatesAndCancellationStopsDelivery",
+    "LocationFixReaderInstrumentedTest#invalidDurationsRejectBeforeRegistering",
+    "LocationFixReaderInstrumentedTest#capacitorRegistersAWatchAndClearsItWhileAnotherFixIsPending",
+  ])
+}, 1_200_000)
+
+it.effect.skipIf(!emulator || nativeTools.kind === "missing")('Retire idle and partial requests when the inference host stops, then reconnect to the new host (spec/os/agentService/inference.md, "Story: Embed, speak and transcribe on my phone through my app alone")', effect () => {
+  try instrument("agent-service", "ai.eliza.os.agent", ["InferenceSocketTest#stopRetiresIdleAndPartialRequestsBeforeRebinding"])
+}, 1_200_000)
 
 it.effect.skipIf(!emulator || nativeTools.kind === "missing")('Isolate the reviewed PDF, reject retired URIs and navigate real rendered pages (spec/os/android/media/isolatedPdf.md, "The viewer starts only for the exact handoff URI"; spec/os/android/media/isolatedPdf.md, "Only the reply to the current page ticket can replace the displayed pixels")', effect () => {
   try instrument("media", "ai.eliza.plugins.media", [
