@@ -155,7 +155,7 @@ function categoriesOf(labels: readonly unknown[]): string[] {
   for (const item of labels) {
     if (kept.length >= placeCategoryLimit) break
     if (typeof item !== "string") continue
-    const label = item.trim()
+    const label = item.replace(/[\u200B-\u200D\uFEFF]/g, "").trim()
     if (boundedText(label, 80) && !kept.includes(label)) kept.push(label)
   }
   return kept
