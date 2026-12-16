@@ -51,3 +51,13 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(goalRouteInputKeyText("\u180B"), undefined)
   assert.strictEqual(goalRouteInputKeyText("\u034F"), undefined)
 })
+
+it("a __proto__ body key stays an own excess property", () => {
+  const exact = goalRouteBodyValue(JSON.parse('{"goalId":"g1","title":"T","__proto__":{"polluted":"yes"}}')) as Record<string, unknown>
+  assert.deepStrictEqual(Object.keys(exact).sort(), ["__proto__", "goalId", "title"])
+  assert.strictEqual(Object.hasOwn(exact, "__proto__"), true)
+  assert.strictEqual(({} as Record<string, unknown>).polluted, undefined)
+  const edged = goalRouteBodyValue({ goalId: "g1", title: "T", ["__proto__\u200b"]: { polluted: "yes" } }) as Record<string, unknown>
+  assert.deepStrictEqual(Object.keys(edged).sort(), ["__proto__", "goalId", "title"])
+  assert.strictEqual(Object.hasOwn(edged, "__proto__"), true)
+})

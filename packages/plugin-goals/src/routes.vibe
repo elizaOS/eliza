@@ -117,16 +117,16 @@ export function goalRouteInputValue(input: ReadonlyMap<string, string>, name: st
 
 export function goalRouteBodyValue(body: unknown): unknown {
   if (typeof body !== "object" || body === null || Array.isArray(body)) return body
-  const out: Record<string, unknown> = {}
+  const entries = new Map<string, unknown>()
   for (const [key, value] of Object.entries(body)) {
-    if (goalRouteInputKeyName(key) === key) out[key] = value
+    if (goalRouteInputKeyName(key) === key) entries.set(key, value)
   }
   for (const [key, value] of Object.entries(body)) {
     const name = goalRouteInputKeyName(key)
-    if (name !== undefined && !Object.hasOwn(out, name)) out[name] = value
-    else if (name === undefined && !Object.hasOwn(out, key)) out[key] = value
+    if (name !== undefined && !entries.has(name)) entries.set(name, value)
+    else if (name === undefined && !entries.has(key)) entries.set(key, value)
   }
-  return out
+  return Object.fromEntries(entries)
 }
 
 const filterAliases: Readonly<Record<string, GoalViewFilter>> = {
