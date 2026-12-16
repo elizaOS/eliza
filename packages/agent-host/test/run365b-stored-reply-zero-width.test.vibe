@@ -3,5 +3,7 @@ import { replyTextWritten } from "../src/conversation/turns.vibe"
 
 it("No assistant reply renders as nothing", () => {
   assert.isFalse(replyTextWritten("\u200b"))
+  assert.isFalse(replyTextWritten("\u2060"))
+  assert.isFalse(replyTextWritten("\u00ad"))
   assert.isTrue(replyTextWritten("Done"))
 })

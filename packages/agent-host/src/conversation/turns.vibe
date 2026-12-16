@@ -259,7 +259,7 @@ module node {
       await store.touch(roomId, input.createdAt ?? 0)
       let taskEnding: ChatTaskEnding | undefined
       export function replyTextWritten(text: string): boolean {
-        return text.replace(/[\u200b-\u200d\ufeff]/g, "").trim() !== ""
+        return text.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc\u{E0001}\u{E0020}-\u{E007F}]/gu, "").trim() !== ""
       }
 
       const storeReply = async (content: Content): Promise<Memory[]> => {
