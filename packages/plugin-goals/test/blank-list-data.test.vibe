@@ -1,0 +1,46 @@
+// spec/goals/index.md, "Story: Review my goals and check-in history"; spec/goals/index.md, "Only the owner's goals are returned in the selected status group"; spec/goals/index.md, "A goal's history is scoped to the exact owner and goal identifier"; spec/goals/index.md, "GOAL_VIEWS lists the owner's goals, reads check-in history, and imports eligible records"; spec/goals/index.md, "The owner's goal overview is offered in the goals and general contexts"
+import { assert, it } from "@effect/vitest"
+import { goalListDataId, goalListDataText, goalListDataGoals } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(goalListDataText("\u200b"), undefined)
+  assert.strictEqual(goalListDataText("\u2800"), undefined)
+  assert.strictEqual(goalListDataText("\uFFFC"), undefined)
+  assert.strictEqual(goalListDataText("\u{16FE4}"), undefined)
+  assert.strictEqual(goalListDataText("\u11A7"), undefined)
+  assert.strictEqual(goalListDataText("\u11FF"), undefined)
+  assert.strictEqual(goalListDataText("\u0301"), undefined)
+  assert.strictEqual(goalListDataText("\uFFFF"), undefined)
+  assert.strictEqual(goalListDataText("\uD800"), undefined)
+  assert.strictEqual(goalListDataText("\uE000"), undefined)
+  assert.strictEqual(goalListDataText("\u0378"), undefined)
+  assert.strictEqual(goalListDataText("e\u0301"), "e\u0301")
+  assert.strictEqual(goalListDataText("report\u200b"), "report")
+  assert.strictEqual(goalListDataText("Ana \u0301"), "Ana")
+  assert.strictEqual(goalListDataText("status"), "status")
+  assert.strictEqual(goalListDataText("class"), "class")
+  assert.strictEqual(goalListDataText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(goalListDataText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(goalListDataText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("return no goal list data with blank-rendering title edges", () => {
+  assert.strictEqual(goalListDataText("Run daily"), "Run daily")
+  assert.strictEqual(goalListDataText("\u200b"), undefined)
+  assert.strictEqual(goalListDataId("goal-1"), "goal-1")
+  assert.strictEqual(JSON.stringify(goalListDataGoals([{ ownerId: "owner-1", goalId: "goal-1", title: "\u200bRun daily\u200b", goalStatus: "GoalActive", goalReview: "ReviewIdle" }])), JSON.stringify([{ ownerId: "owner-1", goalId: "goal-1", title: "Run daily", goalStatus: "GoalActive", goalReview: "ReviewIdle" }]))
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(goalListDataText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(goalListDataText("hello \u{E0100}"), "hello")
+  assert.strictEqual(goalListDataText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(goalListDataText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(goalListDataText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(goalListDataText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(goalListDataText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(goalListDataText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(goalListDataText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(goalListDataText("\u180B"), undefined)
+  assert.strictEqual(goalListDataText("\u034F"), undefined)
+})
