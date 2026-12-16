@@ -250,7 +250,22 @@ describe("Health connectors, interval summaries, and screen-time classification 
       androidLauncher: classifyScreenSignal({ platform: "android", appId: "com.android.launcher" }),
       unconfirmed: classifyScreenSignal({ platform: "ios", appId: "com.example.notes" }),
       foreground: classifyScreenSignal({ platform: "ios", appId: "com.example.notes", foreground: true }),
+      waylock: classifyScreenSignal({ platform: "linux", processName: "waylock", foreground: true }),
+      waylockUppercase: classifyScreenSignal({ platform: "linux", processName: "WAYLOCK", foreground: true }),
+      waylockAppId: classifyScreenSignal({ platform: "linux", appId: "waylock", foreground: true }),
+      waylockNoFlag: classifyScreenSignal({ platform: "linux", processName: "waylock" }),
+      waylockScreenOff: classifyScreenSignal({ platform: "linux", processName: "waylock", screenOn: false, foreground: true }),
+      waylockDeviceLockedFlag: classifyScreenSignal({ platform: "linux", processName: "waylock", deviceLocked: true, foreground: true }),
+      swayidleForeground: classifyScreenSignal({ platform: "linux", processName: "swayidle", foreground: true }),
+      swayForeground: classifyScreenSignal({ platform: "linux", processName: "sway", foreground: true }),
+      waylockerForeground: classifyScreenSignal({ platform: "linux", processName: "waylocker", foreground: true }),
     }
+    const waylockBreakdown = screenBreakdown(ownerId, { fromMs: 0, untilMs: 20_000 }, [
+      { subjectId: ownerId, sourceId: "linux", fromMs: 1000, untilMs: 4000, platform: "linux", processName: "waylock", foreground: true },
+      { subjectId: ownerId, sourceId: "linux", fromMs: 4000, untilMs: 6000, platform: "linux", processName: "notes", foreground: true },
+      { subjectId: ownerId, sourceId: "linux", fromMs: 6000, untilMs: 9000, platform: "linux", processName: "waylock", screenOn: false, foreground: true },
+      { subjectId: ownerId, sourceId: "linux", fromMs: 9000, untilMs: 10_000, platform: "linux", appId: "com.example.notes", foreground: true },
+    ])
     const breakdown = screenBreakdown(ownerId, window, [
       { subjectId: ownerId, sourceId: "ios", fromMs: 1000, untilMs: 4000, appId: "com.example.notes", foreground: true },
       { subjectId: ownerId, sourceId: "macos", fromMs: 3000, untilMs: 5000, appId: "com.example.editor", foreground: true },
@@ -276,6 +291,24 @@ describe("Health connectors, interval summaries, and screen-time classification 
       assert.strictEqual(screenSignalIsActive("ScreenBlank"), false)
       assert.strictEqual(screenSignalIsActive("InactivityPlaceholder"), false)
       assert.strictEqual(screenSignalIsActive("UnconfirmedUse"), false)
+      assert.strictEqual(classified.waylock, "DeviceLocked")
+      assert.strictEqual(classified.waylockUppercase, "DeviceLocked")
+      assert.strictEqual(classified.waylockAppId, "DeviceLocked")
+      assert.strictEqual(classified.waylockNoFlag, "DeviceLocked")
+      assert.strictEqual(classified.waylockScreenOff, "DeviceLocked")
+      assert.strictEqual(classified.waylockDeviceLockedFlag, "DeviceLocked")
+      assert.strictEqual(classified.swayidleForeground, "ForegroundUse")
+      assert.strictEqual(classified.swayForeground, "ForegroundUse")
+      assert.strictEqual(classified.waylockerForeground, "ForegroundUse")
+      assert.deepStrictEqual(waylockBreakdown.signalCounts, {
+        ForegroundUse: 2,
+        DeviceLocked: 2,
+        ScreenBlank: 0,
+        InactivityPlaceholder: 0,
+        UnconfirmedUse: 0,
+      })
+      assert.strictEqual(waylockBreakdown.excludedCount, 2)
+      assert.strictEqual(waylockBreakdown.activeMs, 3000)
       assert.strictEqual(breakdown.activeMs, 4000)
       assert.strictEqual(breakdown.excludedCount, 4)
       assert.deepStrictEqual(breakdown.signalCounts, {
