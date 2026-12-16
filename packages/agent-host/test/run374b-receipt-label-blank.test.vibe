@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { labelWritten } from "../src/device-actions/proposal/receipts.vibe"
+
+it("No device outcome label renders as nothing", () => {
+  assert.isFalse(labelWritten("\u200b"))
+  assert.isFalse(labelWritten("  "))
+  assert.isTrue(labelWritten("Send message"))
+})
