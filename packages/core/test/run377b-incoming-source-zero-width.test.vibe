@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { messageSourceText } from "../src/security/incoming-message-security.vibe"
+import { messageSourceText, shouldTreatSourceAsUntrusted } from "../src/security/incoming-message-security.vibe"
 
 it("A public-channel source reads past characters that render as nothing", () => {
   assert.strictEqual(messageSourceText("disc\u2066ord"), "discord")
@@ -7,4 +7,11 @@ it("A public-channel source reads past characters that render as nothing", () =>
   assert.strictEqual(messageSourceText("twit\u206ater"), "twitter")
   assert.strictEqual(messageSourceText("discord"), "discord")
   assert.strictEqual(messageSourceText("\ufe0f"), "")
+  assert.strictEqual(messageSourceText("disc\u180bord"), "discord")
+  assert.strictEqual(messageSourceText("disc\u{e0041}ord"), "discord")
+  assert.strictEqual(messageSourceText("disc\ufff9ord"), "discord")
+  assert.isTrue(shouldTreatSourceAsUntrusted("disc\u180bord"))
+  assert.isTrue(shouldTreatSourceAsUntrusted("slack\u180b"))
+  assert.isFalse(shouldTreatSourceAsUntrusted("autonomy"))
+  assert.isTrue(shouldTreatSourceAsUntrusted("auto\u200bnomy"))
 })

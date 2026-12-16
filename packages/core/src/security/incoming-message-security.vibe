@@ -58,7 +58,7 @@ function stripUntrustedAutonomyMarker(message: Memory): void {
 }
 
 export function messageSourceText(source: string | undefined): string {
-  return (source ?? "").replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase()
+  return (source ?? "").replace(/[\u00ad\u034f\u061c\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufffb\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase()
 }
 
 function resolveExternalSource(
@@ -74,11 +74,13 @@ function resolveExternalSource(
   return "unknown"
 }
 
-function shouldTreatSourceAsUntrusted(source: string | undefined): boolean {
+export function shouldTreatSourceAsUntrusted(source: string | undefined): boolean {
   if (!source) return true
+  const written = source.trim().toLowerCase()
   const normalized = messageSourceText(source)
-  if (normalized === "autonomy" || normalized === "internal") return false
-  if (normalized === "messageservice" || normalized === "test") return false
+  if (normalized === "autonomy" || normalized === "internal" || normalized === "messageservice" || normalized === "test") {
+    return written !== normalized
+  }
   return (
     PUBLIC_CHANNEL_SOURCES.has(normalized)
     || normalized.includes("discord")
