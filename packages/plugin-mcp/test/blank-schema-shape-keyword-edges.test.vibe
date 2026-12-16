@@ -1,0 +1,52 @@
+// spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"; spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"
+import { assert, it } from "@effect/vitest"
+import { mcpSchemaShapeId, mcpSchemaShapeText, mcpSchemaShapeValue, mcpSchemaShapeFacets, mcpToolParameters } from "../src/schema.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpSchemaShapeText("\u200b"), undefined)
+  assert.strictEqual(mcpSchemaShapeText("\u2800"), undefined)
+  assert.strictEqual(mcpSchemaShapeText("\uFFFC"), undefined)
+  assert.strictEqual(mcpSchemaShapeText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpSchemaShapeText("\u11A7"), undefined)
+  assert.strictEqual(mcpSchemaShapeText("\u11FF"), undefined)
+  assert.strictEqual(mcpSchemaShapeText("\u0301"), undefined)
+  assert.strictEqual(mcpSchemaShapeText("\uFFFF"), undefined)
+  assert.strictEqual(mcpSchemaShapeText("\uD800"), undefined)
+  assert.strictEqual(mcpSchemaShapeText("\uE000"), undefined)
+  assert.strictEqual(mcpSchemaShapeText("\u0378"), undefined)
+  assert.strictEqual(mcpSchemaShapeText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpSchemaShapeText("report\u200b"), "report")
+  assert.strictEqual(mcpSchemaShapeText("Ana \u0301"), "Ana")
+  assert.strictEqual(mcpSchemaShapeText("status"), "status")
+  assert.strictEqual(mcpSchemaShapeText("class"), "class")
+  assert.strictEqual(mcpSchemaShapeText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(mcpSchemaShapeText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpSchemaShapeText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("project no MCP parameter shape by a schema keyword with blank-rendering edges", () => {
+  assert.strictEqual(mcpSchemaShapeText("properties"), "properties")
+  assert.strictEqual(mcpSchemaShapeText("\u200b"), undefined)
+  assert.strictEqual(mcpSchemaShapeId("properties"), "properties")
+  assert.deepStrictEqual(mcpSchemaShapeValue({ "properties\u200b": { a: {} } }, "properties"), { a: {} })
+  assert.deepStrictEqual(mcpSchemaShapeValue({ properties: { a: {} }, "properties\u200b": { b: {} } }, "properties"), { a: {} })
+  assert.strictEqual(mcpSchemaShapeValue({ "prop\u200berties": {} }, "properties"), undefined)
+  assert.deepStrictEqual(mcpSchemaShapeFacets({ "properties\u200b": {}, "required\u2800": [], "items\u200b": {} }), ["NestedProperties", "RequiredNames", "ArrayItems"])
+  const parameters = mcpToolParameters({ "properties\u200b": { q: { type: "string" } }, "required\u200b": ["q"] })
+  assert.strictEqual(parameters[0]?.name, "q")
+  assert.strictEqual(parameters[0]?.required, true)
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(mcpSchemaShapeText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(mcpSchemaShapeText("hello \u{E0100}"), "hello")
+  assert.strictEqual(mcpSchemaShapeText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(mcpSchemaShapeText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(mcpSchemaShapeText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(mcpSchemaShapeText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(mcpSchemaShapeText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(mcpSchemaShapeText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpSchemaShapeText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(mcpSchemaShapeText("\u180B"), undefined)
+  assert.strictEqual(mcpSchemaShapeText("\u034F"), undefined)
+})
