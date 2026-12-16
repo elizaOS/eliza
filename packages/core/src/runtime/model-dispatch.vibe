@@ -663,11 +663,15 @@ const MODEL_SETTING_FIELDS = [
   ["PRESENCE_PENALTY", "presencePenalty"],
 ] as const
 
+export function writtenModelSetting(value: unknown): number | null {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null
+  if (typeof value !== "string") return null
+  const text = value.trim()
+  return /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(text) ? Number(text) : null
+}
+
 function numericSetting(core: DispatchCore, key: string): number | null {
-  const value = core.runtime.getSetting(key)
-  if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return null
-  const numValue = Number(value)
-  return Number.isFinite(numValue) ? numValue : null
+  return writtenModelSetting(core.runtime.getSetting(key))
 }
 
 export function getModelSettings(core: DispatchCore, modelType?: string): Record<string, number> | null {
