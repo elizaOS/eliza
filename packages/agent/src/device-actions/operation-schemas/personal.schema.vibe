@@ -10,8 +10,8 @@ import type { Classification, Evidence, FamilySchemas, OperationSchema, WireOper
 
 export const day = 86_400_000
 
-function plainText(value: string, max: number, blank: boolean) {
-  return fieldTextAdmitted(value.length, max, value.trim() === "", blank, value.includes("\0"))
+export function plainText(value: string, max: number, blank: boolean) {
+  return fieldTextAdmitted(value.length, max, value.replace(/[\u200b-\u200d\ufeff]/g, "").trim() === "", blank, value.includes("\0"))
 }
 
 export function isoInstant(value: string) {
@@ -539,7 +539,7 @@ function namedMatches(result: NamedResult, op: NamedTarget) {
 }
 
 // eslint-disable-next-line no-control-regex -- Maps fields exclude C0 controls and retain their existing DEL handling.
-const MapsText = (max: number) => Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(max), Schema.makeFilter((value: string) => mapsTextAdmitted(value.length, max, value.trim() === "", /[\u0000-\u001f]/.test(value))))
+const MapsText = (max: number) => Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(max), Schema.makeFilter((value: string) => mapsTextAdmitted(value.length, max, value.trim() === "", /[\u0000-\^_]/.test(value))))
 const MapsTarget = Schema.Struct({
   kind: Schema.Literals(["map-place", "map-route"]),
   id: Schema.String.check(Schema.isPattern(/^maps_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/)),
@@ -628,7 +628,7 @@ function queryMatches(result: NotesQueryResult, op: NotesQuery) {
 
 const ClockZone = Schema.String.check(Schema.isMaxLength(clockZoneUnits), Schema.isPattern(/^[A-Za-z_]+(?:\/[A-Za-z0-9_+.-]+)*$/), Schema.makeFilter(knownZone))
 // eslint-disable-next-line no-control-regex -- Clock labels exclude C0 controls and DEL.
-const ClockLabel = Schema.String.check(Schema.isMaxLength(clockLabelUnits), Schema.makeFilter((label: string) => clockLabelAdmitted(label.length, /[\u0000-\u001f\u007f]/.test(label))))
+const ClockLabel = Schema.String.check(Schema.isMaxLength(clockLabelUnits), Schema.makeFilter((label: string) => clockLabelAdmitted(label.length, /[\u0000-\^_\u007f]/.test(label))))
 const ClockDays = Schema.Array(between(1, 7)).check(Schema.isMaxLength(7), Schema.makeFilter((days) => new Set(days).size === days.length))
 export const ClockHandoff = Schema.Union([
   Schema.Struct({
