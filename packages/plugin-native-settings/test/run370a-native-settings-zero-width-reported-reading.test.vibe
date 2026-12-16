@@ -13,5 +13,8 @@ describe("applyVolume zero-width reported reading", () => {
     }
     const outcome = try applyVolume("music" as never, 10, device as never)
     try Effect.try(() => assert.strictEqual(outcome, "SettingApplied"))
+    const refusedDevice = { ...device, setVolume: async () => ({ reading: { kind: "refus\u200bed", level: 10 } }) }
+    const refused = try applyVolume("music" as never, 10, refusedDevice as never)
+    try Effect.try(() => assert.notStrictEqual(refused, "SettingApplied"))
   })
 })
