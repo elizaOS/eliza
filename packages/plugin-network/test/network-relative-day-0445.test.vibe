@@ -1,0 +1,16 @@
+// spec/network/index.md, "A stated weekday or day of the month is read on the member's own calendar"; spec/network/index.md, "Availability uses the member's own evidence and calendar window"
+import { assert, it } from "@effect/vitest"
+import { isoEpochDay, statedNetworkWindow } from "../src/dates.vibe"
+
+const day = (epochDay: number) => epochDay < 0 ? null : new Date(epochDay * 86_400_000).toISOString().slice(0, 10)
+const stated = (text: string, today: string) => {
+  const window = statedNetworkWindow(text, isoEpochDay(today))
+  return [day(window.begins), day(window.ends)]
+}
+
+it("a stated window can start or end today or tomorrow (spec/network/index.md, \"Availability uses the member's own evidence and calendar window\")", () => {
+  assert.deepStrictEqual(stated("I'm in Lisbon until tomorrow", "2026-10-14"), [null, "2026-10-15"])
+  assert.deepStrictEqual(stated("I'm away from tomorrow until Friday", "2026-10-14"), ["2026-10-15", "2026-10-16"])
+  assert.deepStrictEqual(stated("I'm away from today until tomorrow", "2026-10-14"), ["2026-10-14", "2026-10-15"])
+  assert.deepStrictEqual(stated("I'm away from tomorrow until tomorrow", "2026-10-14"), ["2026-10-15", "2026-10-15"])
+})
