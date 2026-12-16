@@ -8,4 +8,7 @@ it("Cloud start options read past their spelling", () => {
   assert.strictEqual(plain.seed, undefined)
   assert.strictEqual(plain.port, 8080)
   assert.strictEqual(plain.host, "127.0.0.1")
+  assert.throws(() => startOptionsText({ profile: {}, port: "eighty" as never }))
+  assert.throws(() => startOptionsText({ profile: {}, port: 70000 }))
+  assert.strictEqual(startOptionsText({ profile: {}, seed: " seed\\u2066 " }).seed, "seed\\u2066")
 })

@@ -94,15 +94,17 @@ export interface RunningCloud {
 }
 
 export function startText(value: string | undefined): string {
-  return (value ?? "").replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+  return (value ?? "").replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim()
 }
 
 export function startOptionsText(options: StartOptions): { environment: string; store: string; seed: string | undefined; port: number; host: string } {
+  const port = Number(options.port ?? 0)
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`Invalid cloud start port: ${String(options.port)}`)
   return {
     environment: startText(options.environment).toLowerCase(),
     store: startText(options.store),
-    seed: startText(options.seed) || undefined,
-    port: Number(options.port ?? 0),
+    seed: options.seed === undefined || startText(options.seed) === "" ? undefined : options.seed.trim(),
+    port,
     host: startText(options.host) || "127.0.0.1",
   }
 }
