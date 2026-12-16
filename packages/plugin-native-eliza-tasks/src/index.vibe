@@ -90,6 +90,9 @@ export effect function scheduleTaskWake(
     throw new InvalidWakeDelay({ delaySeconds })
   }
   const reply = try nativeReply("ElizaTasks", "scheduleNext", ScheduleResult, () => port.scheduleNext(options))
+  if (reply.scheduled && reply.identifier !== "ai.eliza.tasks.refresh") {
+    throw new TaskScheduleRefused({ reason: "Platform scheduled a background wake for another task." })
+  }
   const alsoProcessing = options?.alsoProcessing === true && reply.processingScheduled !== false
   const schedule = scheduler.send({
     type: "scheduleNext",
