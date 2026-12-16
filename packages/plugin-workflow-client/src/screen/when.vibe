@@ -22,6 +22,11 @@ module words {
       if (minutes <= 0 || 60 % minutes !== 0) return undefined
       return minutes === 1 ? "Every minute" : `Every ${String(minutes)} minutes`
     }
+    if (/^\d+$/.test(minute) && /^\d+$/.test(hour) && /^\d+$/.test(date) && weekday === "*" && Number(minute) <= 59 && Number(hour) <= 23 && Number(date) >= 1 && Number(date) <= 31) {
+      const day = Number(date)
+      const suffix = day >= 11 && day <= 13 ? "th" : day % 10 === 1 ? "st" : day % 10 === 2 ? "nd" : day % 10 === 3 ? "rd" : "th"
+      return `On the ${String(day)}${suffix} of every month at ${clockWords(Number(hour), Number(minute))}`
+    }
     if (minute === "0" && hour === "*" && date === "*" && weekday === "*") return "Every hour"
     if (!/^\d+$/.test(minute) || !/^\d+$/.test(hour) || date !== "*" || Number(minute) > 59 || Number(hour) > 23) return undefined
     const time = clockWords(Number(hour), Number(minute))
