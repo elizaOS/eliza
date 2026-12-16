@@ -83,12 +83,16 @@ module node {
     }
   }
 
+  export function labelWritten(value: string): boolean {
+    return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+  }
+
   function labelOf(operation: DeviceOperation): string | undefined {
-    if ("title" in operation && typeof operation.title === "string") return operation.title
-    if ("label" in operation && typeof operation.label === "string") return operation.label
-    if ("name" in operation && typeof operation.name === "string") return operation.name
-    if ("target" in operation && typeof operation.target === "string") return operation.target
-    if ("fields" in operation && typeof operation.fields === "object" && operation.fields !== null && "title" in operation.fields && typeof operation.fields.title === "string") {
+    if ("title" in operation && typeof operation.title === "string" && labelWritten(operation.title)) return operation.title
+    if ("label" in operation && typeof operation.label === "string" && labelWritten(operation.label)) return operation.label
+    if ("name" in operation && typeof operation.name === "string" && labelWritten(operation.name)) return operation.name
+    if ("target" in operation && typeof operation.target === "string" && labelWritten(operation.target)) return operation.target
+    if ("fields" in operation && typeof operation.fields === "object" && operation.fields !== null && "title" in operation.fields && typeof operation.fields.title === "string" && labelWritten(operation.fields.title)) {
       return operation.fields.title
     }
     return undefined
@@ -195,4 +199,4 @@ module node {
   }
 }
 
-export { deviceOutcomesNote, earlierRequests, outcomesGuidance, outcomesUnchecked, proposalEffectReceipts, textSendCheck } from node
+export { deviceOutcomesNote, earlierRequests, labelWritten, outcomesGuidance, outcomesUnchecked, proposalEffectReceipts, textSendCheck } from node
