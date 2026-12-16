@@ -1,0 +1,23 @@
+// spec/core/numbers.md, "Canonical integers reject signs, leading zeroes, padding, fractions and unsafe values"
+import { assert, it } from "@effect/vitest"
+import { parseClampedInteger } from "../src/utils/number-parsing.vibe"
+
+it.effect("parseClampedInteger returns an integer inside fractional bounds (spec/core/numbers.md)", () =>
+  effect {
+    const actual = try Effect.try(() => ({
+      belowFractionalMin: parseClampedInteger("0", { min: 0.5, max: 10 }),
+      aboveFractionalMax: parseClampedInteger("10", { min: 0, max: 5.5 }),
+      inside: parseClampedInteger("3", { min: 0.5, max: 5.5 }),
+      noIntegerBetween: parseClampedInteger("0", { min: 0.2, max: 0.8, fallback: 7 }),
+      integerBounds: parseClampedInteger("10", { min: 0, max: 5 }),
+      unbounded: parseClampedInteger("-3"),
+    }))
+    assert.deepStrictEqual(actual, {
+      belowFractionalMin: 1,
+      aboveFractionalMax: 5,
+      inside: 3,
+      noIntegerBetween: 7,
+      integerBounds: 5,
+      unbounded: -3,
+    })
+  })

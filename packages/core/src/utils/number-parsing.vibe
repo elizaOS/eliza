@@ -169,7 +169,8 @@ export function parseClampedInteger(
   const parsed = Number(raw)
   if (!Number.isSafeInteger(parsed)) return normalizeFallback(options.fallback)
 
-  const min = options.min ?? -Infinity
-  const max = options.max ?? Infinity
+  const min = Math.ceil(options.min ?? -Infinity)
+  const max = Math.floor(options.max ?? Infinity)
+  if (min > max) return normalizeFallback(options.fallback)
   return Math.max(min, Math.min(max, parsed))
 }
