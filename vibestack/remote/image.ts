@@ -104,7 +104,7 @@ export function imageOf(machine: MachineConfig, provider: string, repoKey: strin
   if (!isRecord(saved) || typeof saved.name !== "string" || !saved.name) return null;
   return {
     name: saved.name, savedAt: text(saved.savedAt), setup: text(saved.setup), provision: text(saved.provision), node: text(saved.node),
-    specResults: typeof saved.specResults === "number" ? saved.specResults : 0, depot: text(saved.depot),
+    specResults: Number.isSafeInteger(saved.specResults) && (saved.specResults as number) >= 0 ? saved.specResults as number : 0, depot: text(saved.depot),
   };
 }
 
