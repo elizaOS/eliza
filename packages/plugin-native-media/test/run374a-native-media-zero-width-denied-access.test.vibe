@@ -5,7 +5,7 @@ describe("trashReviewedMedia zero-width denied access", () => {
   it.effect("uses no reviewed media under an access denial its zero-width characters hide", effect () => {
     let trashes = 0
     const device = {
-      libraryAccess: async () => ({ scope: "den\u200bied", images: "full", videos: "full" }),
+      libraryAccess: async () => ({ scope: "den\u2066\ufe0fied", images: "full", videos: "full" }),
       setTrashed: async () => { trashes += 1; return { id: "photo42", status: "trashed" } },
     }
     const fence = { itemId: "photo42", userScope: "owner", volumeId: "primary", providerRevision: 3, accessEpoch: 7 }

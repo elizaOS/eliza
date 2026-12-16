@@ -14,7 +14,7 @@ function validFenceIntegers(fence: MediaFence): boolean {
 }
 
 function libraryPermits(access: LibraryAccess, kind?: MediaKind): boolean {
-  const denied = (value: string) => value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "") === "denied"
+  const denied = (value: string) => value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\u{e0100}-\u{e01ef}]/gu, "") === "denied"
   if (denied(access.scope)) return false
   if (kind === "image") return !denied(access.images)
   if (kind === "video") return !denied(access.videos)
