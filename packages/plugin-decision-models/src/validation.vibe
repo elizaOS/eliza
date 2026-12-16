@@ -52,9 +52,9 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 function hasNonEmptyInstructions(value: unknown): boolean {
   if (value === undefined || value === null) return false
   if (typeof value === "string") return value.trim().length > 0
-  if (Array.isArray(value)) return value.length > 0
-  if (typeof value === "object") return Object.keys(value).length > 0
-  return true
+  if (Array.isArray(value)) return value.some((entry) => hasNonEmptyInstructions(entry))
+  if (typeof value === "object") return Object.values(value).some((entry) => hasNonEmptyInstructions(entry))
+  return false
 }
 
 function decodedBase64Length(base64: string): number {
