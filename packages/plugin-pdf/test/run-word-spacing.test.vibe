@@ -1,0 +1,51 @@
+// spec/pdf/index.md, "Story: Read text and metadata from a PDF"
+import { assert, describe, it } from "@effect/vitest"
+import { AgentRuntime } from "@elizaos/core"
+import { PdfService } from "../src/index.vibe"
+
+module node {
+  /** @throws {never} */
+  export function buildPdfWithContent(commands: string, infoEntries: string): Uint8Array {
+    const objects = [
+      "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+      "2 0 obj\n<< /Type /Pages /Kids [5 0 R] /Count 1 >>\nendobj\n",
+      "3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+      `4 0 obj\n<< ${infoEntries} >>\nendobj\n`,
+      "5 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 6 0 R >>\nendobj\n",
+      `6 0 obj\n<< /Length ${Buffer.byteLength(commands, "utf8")} >>\nstream\n${commands}\nendstream\nendobj\n`,
+    ]
+    const header = "%PDF-1.4\n"
+    let offset = Buffer.byteLength(header, "utf8")
+    const offsets: number[] = [0]
+    for (const obj of objects) {
+      offsets.push(offset)
+      offset += Buffer.byteLength(obj, "utf8")
+    }
+    const xrefLines = [`xref\n0 ${offsets.length}\n`, "0000000000 65535 f \n"]
+    for (let i = 1; i < offsets.length; i++) {
+      xrefLines.push(`${String(offsets[i]).padStart(10, "0")} 00000 n \n`)
+    }
+    const trailer = `trailer\n<< /Size ${offsets.length} /Root 1 0 R /Info 4 0 R >>\nstartxref\n${offset}\n%%EOF\n`
+    return Uint8Array.from(Buffer.from(header + objects.join("") + xrefLines.join("") + trailer, "utf8"))
+  }
+}
+import { buildPdfWithContent } from node
+
+describe("PDF native text runs", () => {
+  it("separates words shown by separate text operations on one line", async () => {
+    const pdf = buildPdfWithContent(
+      ["BT", "/F1 12 Tf", "72 720 Td", "(Hello) Tj", "60 0 Td", "(World) Tj", "ET"].join("\n"),
+      "/Title (Spacing)",
+    )
+    const runtime = new AgentRuntime({ enableAutonomy: false })
+    const service = await PdfService.start(runtime)
+    try {
+      const extracted = await service.extractText(pdf)
+      assert.ok(extracted.pages[0]?.nativeText.includes("Hello World"))
+      assert.ok(!extracted.pages[0]?.nativeText.includes("HelloWorld"))
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+})
