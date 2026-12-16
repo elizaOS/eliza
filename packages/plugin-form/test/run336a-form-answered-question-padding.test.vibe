@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { evaluateFormVisibility, resolveFormDefinition } from "../src/definition.vibe"
+
+describe("evaluateFormVisibility answered padding", () => {
+  it.effect("shows the field an answered question names past its padding", effect () => {
+    const resolved = try resolveFormDefinition({
+      formId: "onboarding",
+      controls: [{ name: "name", required: true }, { name: "country", required: true, dependsOn: ["name"] }],
+    })
+    const step = evaluateFormVisibility(resolved, [{ question: " name ", answerText: "Ada", certainty: "ConfirmedAnswer" }])
+    try Effect.try(() => assert.deepStrictEqual(step, { visible: ["name", "country"], required: ["name", "country"] }))
+  })
+})
