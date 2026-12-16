@@ -1,0 +1,24 @@
+import { assert, describe, it } from "@effect/vitest"
+import { applyBrightness } from "../src/index.vibe"
+
+describe("applyBrightness capitalised reading kind", () => {
+  it.effect("confirms a setting by the reading kind its capitalisation names", effect () => {
+    let opened = 0
+    const applied = {
+      getDeviceSettings: async () => ({ brightness: 0.5, brightnessMode: "manual", canWriteSettings: true, volumes: [] }),
+      setScreenBrightness: async () => ({ reading: { kind: " Reported ", level: 128 } }),
+      openWriteSettings: async () => { opened += 1; return { outcome: "Opened" } },
+    }
+    const refused = {
+      ...applied,
+      setScreenBrightness: async () => ({ reading: { kind: "Not-Allowed" } }),
+    }
+    const confirmed = try applyBrightness(128, applied as never)
+    const handedOff = try applyBrightness(128, refused as never)
+    try Effect.try(() => {
+      assert.strictEqual(confirmed, "SettingApplied")
+      assert.strictEqual(handedOff, "SettingsOpened")
+      assert.strictEqual(opened, 1)
+    })
+  })
+})
