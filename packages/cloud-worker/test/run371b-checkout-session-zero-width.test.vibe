@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { sessionIdWritten } from "../src/billing/checkout.vibe"
+
+it("No checkout session id renders as nothing", () => {
+  assert.isFalse(sessionIdWritten("\u200b"))
+  assert.isFalse(sessionIdWritten("  "))
+  assert.isTrue(sessionIdWritten("cs_123"))
+})

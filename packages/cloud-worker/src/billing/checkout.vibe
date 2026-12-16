@@ -102,12 +102,16 @@ const checkoutRows: MachineRows<Checkout, CheckoutSent, CheckoutStepped, Rejecte
   table: "checkouts", initial, decodeState, apply: applyAt, next: (stepped) => stepped.state
 }
 
+export function sessionIdWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 function columnsOf(state: Checkout, now: number): Columns {
   return {
     status: wireStatus[state.phase],
     plan_key: paidWire(state.planKey) ?? "",
     presentation: wirePresentation[state.presentation],
-    provider_session_id: state.sessionId === "" ? null : state.sessionId,
+    provider_session_id: sessionIdWritten(state.sessionId) ? state.sessionId : null,
     session_expires_at: state.sessionExpiresAt,
     readback_attempt: state.readBacks,
     next_readback_at: state.nextReadBackAt,
