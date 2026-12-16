@@ -1,0 +1,23 @@
+import { assert, describe, it } from "@effect/vitest"
+import { openNativePhoneDialer, placeNativePhoneCall } from "../src/index.vibe"
+
+describe("phone international prefix number", () => {
+  it.effect("dials and calls the number its international prefix names", effect () => {
+    const dialled: string[] = []
+    const status = {
+      voiceCapable: true,
+      roles: { dialer: { available: true, held: true, eligible: true } },
+      defaultDialer: "com.android.dialer",
+      permissions: { phoneState: "granted", callLog: "granted" },
+    }
+    const device = {
+      status: async () => status,
+      dial: async (number: string) => { dialled.push(number); return {} },
+      placeCall: async (number: string) => { dialled.push(number); return {} },
+    }
+    try openNativePhoneDialer("0015550100", device as never)
+    try placeNativePhoneCall("tel:0015550100", device as never)
+    try openNativePhoneDialer("5550100", device as never)
+    try Effect.try(() => assert.deepStrictEqual(dialled, ["+15550100", "+15550100", "5550100"]))
+  })
+})
