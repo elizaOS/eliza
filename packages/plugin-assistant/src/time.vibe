@@ -84,7 +84,7 @@ module node {
     try {
       return new Intl.DateTimeFormat("en-US", { timeZone: zone, ...options }).format(new Date(instant))
     } catch {
-      return new Date(instant).toISOString()
+      return Number.isFinite(instant) ? new Date(instant).toISOString() : ""
     }
   }
 
@@ -125,7 +125,7 @@ module node {
     try {
       return new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(instant))
     } catch {
-      return new Date(instant).toISOString().slice(0, 10)
+      return Number.isFinite(instant) ? new Date(instant).toISOString().slice(0, 10) : ""
     }
   }
 
