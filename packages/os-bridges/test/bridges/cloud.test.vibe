@@ -1,0 +1,45 @@
+// spec/os/signIn/cloudRequests.md, "A reply body up to 8 MiB returns inline, up to 64 MiB through a one-use cache grant, and a larger one is refused"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../../src/bridges/bridge.vibe"
+import { cloudClient, type CloudPath } from "../../src/bridges/cloud.vibe"
+
+module android {
+  import type { ElizaCloudPlugin } from "../../src/bridges/definitions/cloud.ts"
+
+  /** @throws {never} */
+  export function androidCloud(reply: unknown, chunk: unknown = { data: "", done: true }): ElizaCloudPlugin {
+    return {
+      request: async () => reply,
+      readGrant: async () => chunk,
+      cancel: async () => ({ cancelled: false }),
+      openExternal: async () => ({ opened: true }),
+    }
+  }
+}
+import { androidCloud } from android
+
+const path = "/api/v1/eliza/google/calendar/feed" as CloudPath
+
+effect function failure(call: () => Promise<unknown>) {
+  const { cause } = try flip(tryPromise(() => call()))
+  return cause
+}
+
+it.live('A cloud reply body that is not canonical base64 is a malformed reply, inline or through a grant (spec/os/signIn/cloudRequests.md, "A reply body up to 8 MiB returns inline, up to 64 MiB through a one-use cache grant, and a larger one is refused")', () => effect {
+  const read = (body: string) => cloudClient(androidCloud({ status: 200, body })).request({ method: "GET", path })
+  const granted = cloudClient(androidCloud(
+    { status: 200, grant: { id: "grant-1", size: 2, sha256: "0".repeat(64) } },
+    { data: "AB=", done: true },
+  )).request({ method: "GET", path })
+  const malformed = try promise(() => Promise.all(["A", "AB=", "ABC==", "ABCD=", "aGk"].map((body) => failure(() => read(body)))))
+  const chunkMalformed = try failure(() => granted)
+  const whole = try promise(() => read("aGVsbG8="))
+  const empty = try promise(() => read(""))
+  try Effect.try(() => {
+    assert.deepStrictEqual(
+      [...malformed, chunkMalformed].map((cause) => cause instanceof MalformedReply),
+      [true, true, true, true, true, true],
+    )
+    assert.deepStrictEqual([whole.status, [...whole.body], empty.status, empty.body.length], [200, [104, 101, 108, 108, 111], 200, 0])
+  })
+})
