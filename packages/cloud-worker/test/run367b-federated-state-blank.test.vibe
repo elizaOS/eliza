@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { appStateWritten } from "../src/identity/federated.vibe"
+
+it("No federated state renders as nothing", () => {
+  assert.isFalse(appStateWritten("\u200b"))
+  assert.isFalse(appStateWritten("  "))
+  assert.isTrue(appStateWritten("state-1"))
+})
