@@ -1,0 +1,21 @@
+import { assert, describe, it } from "@effect/vitest"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { savedPlaces } from "../src/client/saved-places.vibe"
+
+describe("savedPlaces blank-rendering label", () => {
+  it.effect("names no saved place by a label that renders as nothing", effect () => {
+    provide KeyValueStore.layerMemory {
+      const places = try savedPlaces("maps/saved-blank-label")
+      const refused = places.save({ label: "\u200b", coordinate: { latitude: 37.7749, longitude: -122.4194 } }) catch (error) => error.code
+      const joiner = places.save({ label: "\u2060", coordinate: { latitude: 37.7749, longitude: -122.4194 } }) catch (error) => error.code
+      const control = places.save({ label: "Ho\u0001me", coordinate: { latitude: 37.7749, longitude: -122.4194 } }) catch (error) => error.code
+      const home = try places.save({ label: "Home", coordinate: { latitude: 37.7749, longitude: -122.4194 } })
+      try Effect.try(() => {
+        assert.strictEqual(refused, "invalid-response")
+        assert.strictEqual(joiner, "invalid-response")
+        assert.strictEqual(control, "invalid-response")
+        assert.strictEqual(home.label, "Home")
+      })
+    }
+  })
+})
