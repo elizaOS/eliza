@@ -33,11 +33,15 @@ const disconnectBody = Schema.fromJsonString(Schema.Struct({
   grantId: Schema.optionalKey(Schema.NullOr(grantName))
 }))
 
+export function emptyDisconnectBody(raw: string): boolean {
+  return raw.replace(/[\u200b-\u200d\ufeff]/g, "").trim() === ""
+}
+
 effect function disconnect(context: RouteContext) {
   const caller = owner(context.caller)
   if (caller === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
   const raw = context.request.text catch effect () => { throw refused("InvalidRequest") }
-  const { side, connectionId, grantId } = Schema.decodeUnknownEffect(disconnectBody, { onExcessProperty: "error" })(raw.trim() === "" ? "{}" : raw) catch effect () => { throw refused("InvalidRequest") }
+  const { side, connectionId, grantId } = Schema.decodeUnknownEffect(disconnectBody, { onExcessProperty: "error" })(emptyDisconnectBody(raw) ? "{}" : raw) catch effect () => { throw refused("InvalidRequest") }
   if (connectionId != null && grantId != null && connectionId !== grantId) throw refused("InvalidRequest")
   try disconnectGrant(caller, connectionId ?? grantId ?? undefined, side ?? null)
   return json({ ok: true })

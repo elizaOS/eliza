@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { emptyDisconnectBody } from "../src/http/routes/google.vibe"
+
+it("A blank-rendering disconnect body reads as no body", () => {
+  assert.isTrue(emptyDisconnectBody("\u200b"))
+  assert.isFalse(emptyDisconnectBody("{}"))
+})
