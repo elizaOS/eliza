@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { lockPidOf } from "../../cache.ts"
+
+it("Cache lock holders read only as their pid file names", () => {
+  assert.isNaN(lockPidOf("123abc"))
+  assert.strictEqual(lockPidOf("123\n"), 123)
+})

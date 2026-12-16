@@ -1056,6 +1056,11 @@ function pruneOrphanedIsoIndices(installationsDir: string) {
   }
 }
 
+export function lockPidOf(raw: string): number {
+  const text = raw.trim();
+  return /^\d+$/.test(text) ? Number(text) : Number.NaN;
+}
+
 function prunePrograms(programsDir: string, keepViews: ReadonlySet<string>, cacheDir: string) {
   let release: (() => void) | number | undefined;
   try {
@@ -1083,7 +1088,7 @@ function prunePrograms(programsDir: string, keepViews: ReadonlySet<string>, cach
         const stat = fs.lstatSync(full, { throwIfNoEntry: false });
         if (!stat || stat.mtimeMs >= recentGrace) continue;
         try {
-          const pid = Number.parseInt(fs.readFileSync(full, "utf8"), 10);
+          const pid = lockPidOf(fs.readFileSync(full, "utf8"));
           if (!isPidAlive(pid)) fs.rmSync(full, { force: true });
         } catch {
           fs.rmSync(full, { force: true });
