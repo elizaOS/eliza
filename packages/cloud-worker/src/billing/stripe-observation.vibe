@@ -11,11 +11,15 @@ export type StripeCatalog = {
   CLOUD_ENVIRONMENT: "staging" | "production"
 }
 
+export function stripeBasePath(pathname: string): string {
+  return pathname.replace(/\/+$/, "")
+}
+
 export function stripeClient(secret: string, apiUrl?: string) {
   const base = apiUrl === undefined ? undefined : new URL(apiUrl)
   const client = Stripe.createFetchHttpClient(base === undefined ? undefined : (path, options) => {
     const url = new URL(typeof path === "string" ? path : path instanceof URL ? path.href : path.url)
-    return workerFetch(`${base.origin}${base.pathname.replace(/\/$/, "")}${url.pathname}${url.search}`, { ...options, redirect: "manual" })
+    return workerFetch(`${base.origin}${stripeBasePath(base.pathname)}${url.pathname}${url.search}`, { ...options, redirect: "manual" })
   })
   return new Stripe(secret, { httpClient: client, maxNetworkRetries: 1, timeout: 6000 })
 }
