@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { TrajectoryLoggerService } from "../src/index.vibe"
+
+describe("TrajectoryLoggerService zero-width llm label", () => {
+  it.effect("labels a model call by the step type its zero-width characters hide", effect () => {
+    const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+    const runId = service.startTrajectory("agent-1", { trajectoryId: "turn-1", source: "chat" })
+    const stepId = service.startStep(runId, { timestamp: 1000 })
+    service.logLlmCall({ stepId, runId, stepType: "plan\u200bning\u2066\u2069\u206a\ufe0f", model: "m", provider: "p" } as never)
+    const records = service.getTrajectory(runId)?.records ?? []
+    try Effect.try(() => assert.strictEqual(records.at(-1)?.label, "planning"))
+  })
+})
