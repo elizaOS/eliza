@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { foregroundReviewOperationAvailable, readForegroundReviewOperation } from "../src/index.vibe"
+
+describe("foregroundReviewOperationAvailable padded capability", () => {
+  it("offers a foreground review capability under the name its padding names", () => {
+    const parsed = readForegroundReviewOperation({ type: "notes_search", query: { kind: "content", text: "groceries" } })
+    assert.isDefined(parsed)
+    assert.isTrue(parsed !== undefined && foregroundReviewOperationAvailable(parsed, [" notes.search.v1 "]))
+    assert.isFalse(parsed !== undefined && foregroundReviewOperationAvailable(parsed, []))
+  })
+})
