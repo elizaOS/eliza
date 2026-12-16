@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { archiveNameWritten } from "../src/image/compose-product.vibe"
+
+it("No boot archive segment renders as nothing", () => {
+  assert.isFalse(archiveNameWritten("\u200b"))
+  assert.isFalse(archiveNameWritten("  "))
+  assert.isTrue(archiveNameWritten("desc.txt"))
+})
