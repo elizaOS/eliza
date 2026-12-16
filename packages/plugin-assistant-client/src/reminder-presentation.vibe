@@ -39,16 +39,17 @@ export effect function reminderPresentationAuthority(): ReminderPresentationAuth
     state: () => machine.get(),
     step,
     issue: (identity, body, chatText, title) => effect {
+      const cleanTitle = title.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "")
       const bodyPresent = body.trim() !== ""
-      const titlePresent = title.trim() !== ""
+      const titlePresent = cleanTitle.trim() !== ""
       const startsWithBody = chatText.startsWith(body)
       const current = try machine.get()
       if (!canIssue(current, identity, bodyPresent, titlePresent, startsWithBody)) {
         throw new ReminderPresentationInvalid({ reason: "REMINDER_PRESENTATION_INVALID" })
       }
-      const next = try step({ type: "issue", identity, body, chatText, title, bodyPresent, titlePresent, startsWithBody })
+      const next = try step({ type: "issue", identity, body, chatText, title: cleanTitle, bodyPresent, titlePresent, startsWithBody })
       if (next === undefined) throw new ReminderPresentationInvalid({ reason: "REMINDER_PRESENTATION_INVALID" })
-      return Object.freeze({ identity, body, chatText, title })
+      return Object.freeze({ identity, body, chatText, title: cleanTitle })
     },
     isTrusted: (identity) => map(machine.get(), (state) => presentationTrusted(state, identity)),
     matches: (identity, chatText) => map(machine.get(), (state) => presentationMatches(state, identity, chatText)),
