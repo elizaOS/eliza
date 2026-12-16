@@ -5,7 +5,7 @@ describe("parseGoalContract blank-rendering segment text", () => {
   it.effect("accepts no goal segment whose text renders as nothing", effect () => {
     try Effect.try(() => {
       assert.strictEqual(parseGoalContract("\u200b", {
-        segments: [{ text: "\u200b", role: "requirement", kind: "read", condition: "Price visible" }],
+        segments: [{ text: "\u200c", role: "requirement", kind: "read", condition: "Price visible" }],
       }), undefined)
       assert.isDefined(parseGoalContract("Read the price", {
         segments: [{ text: "Read the price", role: "requirement", kind: "read", condition: "Price visible" }],
