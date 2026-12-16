@@ -675,9 +675,13 @@ effect function serve(ports: RelayPorts, sessionId: string, socket: Socket.Socke
   try ensuring(Effect.ignore(session), settleAll(shell, ports, sessionId))
 }
 
+export function relayAskAdmitted(sessionId: string, upgrade: string | undefined): boolean {
+  return sessionId.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0 && (upgrade ?? "").trim().toLowerCase() === "websocket"
+}
+
 effect function relay(ports: RelayPorts, context: RouteContext): HttpServerResponse.HttpServerResponse!Refused!CloudContext {
   const sessionId = context.query.get("sessionId") ?? ""
-  if (sessionId === "" || (context.request.headers.upgrade ?? "").toLowerCase() !== "websocket") throw refused("InvalidRequest")
+  if (!relayAskAdmitted(sessionId, context.request.headers.upgrade)) throw refused("InvalidRequest")
   const phases = phaseLogOf(context, "speech-relay")
   try timedPhase(phases, "speech_socket_claim", ports.session.openSocket(sessionId))
   const socket = context.request.upgrade catch effect () => {
