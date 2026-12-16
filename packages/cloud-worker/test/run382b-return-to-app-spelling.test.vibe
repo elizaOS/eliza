@@ -7,4 +7,8 @@ it("A return action reads past its spelling", () => {
   assert.strictEqual(returnActionKind("none\\u2069"), "none")
   assert.isTrue(ReturnToApp({ deploymentName: "Example", displayName: "App", action: { kind: "Open\\u206a", purpose: "SignIn", intentHref: "intent://example.test" } as never }) !== undefined)
   assert.isTrue(ReturnToApp({ deploymentName: "Example", displayName: "App", action: { kind: "later\\ufe0f" } as never }) !== undefined)
+  const opened = JSON.stringify(ReturnToApp({ deploymentName: "Example", displayName: "App", action: { kind: "Open\\u206a", purpose: "SignIn", intentHref: "intent://example.test" } as never }))
+  assert.isTrue(opened.includes("intent://example.test") && opened.includes("SignIn") && opened.includes("\"open\""))
+  const connected = JSON.stringify(ReturnToApp({ deploymentName: "Example", displayName: "App", action: { kind: "later\\ufe0f" } as never }))
+  assert.isTrue(connected.includes("Connected") && !connected.includes("intent://"))
 })
