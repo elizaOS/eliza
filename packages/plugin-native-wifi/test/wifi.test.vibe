@@ -67,6 +67,9 @@ it.effect('Join reports approval pending on saved-network or panel handoff, veri
 
   const explicitPanel = try openNativeWifiPanel("HomeWifi", joinedBridge.client)
 
+  const overlongBridge = createFakeWifiBridge()
+  const overlong = try joinNativeWifi({ ssid: "A".repeat(33) }, overlongBridge.client)
+
   const declinedBridge = createFakeWifiBridge({ joinStatus: "declined" })
   const declined = try joinNativeWifi({ ssid: "HomeWifi" }, declinedBridge.client)
 
@@ -80,6 +83,8 @@ it.effect('Join reports approval pending on saved-network or panel handoff, veri
     panelOnlyPanelCalls: panelOnlyBridge.calls.openInternetPanel,
     explicitPanel: explicitPanel.report,
     declined: declined.report,
+    overlong: overlong.report,
+    overlongApproveCalls: overlongBridge.calls.addNetworkWithApproval,
   }, {
     joined: "WifiJoined",
     portal: "WifiNeedsPortal",
@@ -90,6 +95,8 @@ it.effect('Join reports approval pending on saved-network or panel handoff, veri
     panelOnlyPanelCalls: 1,
     explicitPanel: "WifiApprovalPending",
     declined: "WifiNotJoined",
+    overlong: "WifiNotJoined",
+    overlongApproveCalls: 0,
   })
 })
 
