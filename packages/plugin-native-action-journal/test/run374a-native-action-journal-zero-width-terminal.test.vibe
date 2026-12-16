@@ -17,7 +17,7 @@ describe("finishJournalEntry zero-width terminal", () => {
       try reserveJournalEntry(held, client as never)
       try markJournalEntryApplying("attempt-1", client as never)
       const next = try finishJournalEntry({
-        reserved: held, terminal: "JournalSuccee\u200bded",
+        reserved: held, terminal: "Journal\u200bSuccee\u206a\ufe0fded",
         summaryDigest: "sha256:sum", resultDigest: "sha256:res",
       } as never, client as never)
       try Effect.try(() => {
