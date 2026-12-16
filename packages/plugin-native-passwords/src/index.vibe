@@ -60,11 +60,11 @@ export effect function listVaultMetadata(
   const listed = try tryPromise(() => device.list())
   const seen = new Set<string>()
   const entries = listed.filter((entry) => {
-    const id = entry.id.replace(/[\u200B-\u200D\uFEFF]/g, "")
+    const id = entry.id.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "")
     if (seen.has(id)) return false
     seen.add(id)
     return true
-  }).map((entry) => ({ ...entry, id: entry.id.replace(/[\u200B-\u200D\uFEFF]/g, "") }))
+  })
   return try guardPublicVaultPayload("ListVaultMetadata", "PublicVaultMetadata", entries)
 }
 
