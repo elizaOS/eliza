@@ -524,10 +524,9 @@ export function todoClearValuesId(value: string | undefined): string | undefined
 export function todoClearValuesVisible(todos: readonly Todo[]): Todo[] {
   return todos.flatMap((todo) => {
     const content = todoClearValuesText(todo.content)
-    const todoStatus = todoClearValuesText(todo.todoStatus)
-    if (content === undefined || todoStatus === undefined) return []
-    if (todoClearValuesId(todoStatus) !== todoStatus || /\p{M}/u.test(todoStatus)) return []
-    return [{ ...todo, content, todoStatus: todoStatus as TodoStatus }]
+    if (content === undefined) return []
+    if (todoClearValuesId(todo.todoStatus) !== todo.todoStatus || /\p{M}/u.test(todo.todoStatus)) return []
+    return [{ ...todo, content }]
   })
 }
 
