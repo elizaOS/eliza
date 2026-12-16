@@ -5,4 +5,7 @@ it("A sender request reads past characters that render as nothing", () => {
   assert.strictEqual(senderWords("please show\ufe0f the number"), "show the number")
   assert.strictEqual(senderWords("please show the number"), "show the number")
   assert.strictEqual(senderWords("\u2066"), "")
+  assert.strictEqual(senderWords("please show\u200d the\u2069 number"), "show the number")
+  assert.strictEqual(senderWords("please show\u206a the\u00ad number"), "show the number")
+  assert.strictEqual(senderWords("please show\u{e0100} the number"), "show the number")
 })
