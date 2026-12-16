@@ -54,8 +54,13 @@ function parseFirstObjectRegion<T extends object>(text: string): T | null {
 
   // A "{" inside a quoted prose fragment can resolve to a closed span that
   // swallows the real object (the span scan is not string-aware outside
-  // objects). Retry object-like starts nested inside a failed span.
+  // objects). Retry object-like starts nested inside a failed span. The
+  // contract is salvage: when no top-level span parses, the first
+  // well-formed object nested inside a failed span is the result, even
+  // when that span was a malformed outer object. Candidate span scans
+  // are bounded so brace-heavy text cannot force quadratic rescans.
   const tried = new Set(spans.map((span) => span.start))
+  let attempts = 0
   for (
     let start = text.indexOf("{");
     start >= 0;
@@ -64,6 +69,7 @@ function parseFirstObjectRegion<T extends object>(text: string): T | null {
     if (tried.has(start)) continue
     if (!spans.some((span) => start > span.start && start < span.end)) continue
     if (!/^\{\s*(?:"|\})/u.test(text.slice(start, start + 64))) continue
+    if (++attempts > 32) break
     const nested = extractJsonObjectSpans(text.slice(start))[0]
     if (!nested || nested.start !== 0) continue
     const parsed = parseObjectCandidateWithRepairs<T>(

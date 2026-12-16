@@ -73,6 +73,12 @@ it.effect("parseJsonObject salvages an object nested inside a span swallowed by 
   assert.deepStrictEqual(parseJsonObject('{"a":{"b":1}}'), { a: { b: 1 } })
   assert.deepStrictEqual(parseJsonObject('{"a":"{"}'), { a: "{" })
   assert.deepStrictEqual(parseJsonObject('Use "{" and "}"'), null)
+  // Salvage contract: when the outer object itself is unparseable, the
+  // first well-formed object nested inside its failed span is returned.
+  assert.deepStrictEqual(
+    parseJsonObject('{"a": oops, "b": {"c": 1}}'),
+    { c: 1 },
+  )
 })
 
 it.effect("parseJSONObjectFromText parses tilde-fenced JSON and json info strings with attributes (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
