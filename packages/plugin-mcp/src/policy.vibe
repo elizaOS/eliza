@@ -364,18 +364,18 @@ export function mcpAdmitConnectionName(key: string): string | undefined {
 }
 
 export function mcpAdmitConnectionConnection(connection: McpConnection): McpConnection | undefined {
-  const kind = mcpAdmitConnectionText(connection.kind)
-  if (kind === undefined || mcpAdmitConnectionId(kind) !== kind || /\p{M}/u.test(kind)) return undefined
+  const kind = connection.kind
+  if (mcpAdmitConnectionId(kind) !== kind || /\p{M}/u.test(kind)) return undefined
   if (connection.kind === "http") {
     if (kind !== "http" || mcpAdmitConnectionId(connection.url.hostname) !== connection.url.hostname) return undefined
     if (connection.url.protocol !== "https:" && connection.url.protocol !== "http:") return undefined
     return connection
   }
   if (kind !== "stdio" || mcpAdmitConnectionId(connection.command) !== connection.command) return undefined
-  if (connection.args.some((arg) => mcpAdmitConnectionText(arg) === undefined)) return undefined
+  if (connection.args.some((arg) => arg !== "" && mcpAdmitConnectionText(arg) === undefined)) return undefined
   const env: Record<string, string> = {}
   for (const [key, value] of Object.entries(connection.env)) {
-    if (mcpAdmitConnectionName(key) !== key || mcpAdmitConnectionText(value) === undefined) continue
+    if (mcpAdmitConnectionName(key) !== key || (value !== "" && mcpAdmitConnectionText(value) === undefined)) continue
     env[key] = value
   }
   return { ...connection, env }
