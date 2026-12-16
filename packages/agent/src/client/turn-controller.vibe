@@ -17,16 +17,21 @@ import { newClientMessageId, type ClientMessageId } from "./stopped-turn.vibe"
 
 export type TaskPresentation = Omit<Extract<Presentation, { tag: "Presented" }>, "tag">
 
-export schema ConversationRecord { readonly id: Schema.NonEmptyString; readonly roomId: Schema.NonEmptyString }
+export function turnIdWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
+const WrittenId = Schema.String.check(Schema.makeFilter(turnIdWritten))
+export schema ConversationRecord { readonly id: WrittenId; readonly roomId: WrittenId }
 schema Created { readonly conversation: ConversationRecord }
 schema BufferedReply {
   readonly text: string
   readonly agentName: string
-  readonly messageId: Schema.NonEmptyString
-  readonly userMessageId: Schema.NonEmptyString
+  readonly messageId: WrittenId
+  readonly userMessageId: WrittenId
   readonly actionResults: readonly ActionResultFrame[]
   readonly taskChoices?: readonly Schema.Unknown[]
-  readonly failureKind?: Schema.NonEmptyString
+  readonly failureKind?: WrittenId
   readonly cloudCode?: CloudFundsCode
   readonly planAction?: PlanAction
   readonly retryAfterMs?: ProviderWait
