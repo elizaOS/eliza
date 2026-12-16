@@ -73,6 +73,16 @@ describe("expandInclude", () => {
     expect(expandInclude(wt, ["package.json", "vendor/lib/*"], { submodules: true })).toEqual(["package.json", "vendor/lib/index.ts"]);
   });
 
+  it("skips and reports an included ignored file over the size cap instead of force-adding it", async () => {
+    const big = repo("big-output", { ".gitignore": "out.bin\nsmall.txt\n" });
+    fs.writeFileSync(path.join(big, "out.bin"), "12345");
+    fs.writeFileSync(path.join(big, "small.txt"), "12");
+    const result = await snapshot({ worktree: big, indexFile: path.join(root, "big-index") }, { include: ["out.bin", "small.txt"], maxFileBytes: 4 });
+    expect(result.skipped).toEqual(["out.bin"]);
+    expect(git(big, "ls-tree", "-r", "--name-only", result.tree).split("\n")).toContain("small.txt");
+    expect(git(big, "ls-tree", "-r", "--name-only", result.tree).split("\n")).not.toContain("out.bin");
+  });
+
   it("feeds a snapshot that git add -f accepts", async () => {
     const result = await snapshot({ worktree: wt, indexFile: path.join(root, "index") }, { include: ["**/.env"], maxFileBytes: 1 << 20 });
     expect(git(wt, "ls-tree", "-r", "--name-only", result.tree).split("\n").filter((file) => file.endsWith(".env"))).toEqual([
