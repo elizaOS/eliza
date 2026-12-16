@@ -1,0 +1,29 @@
+// spec/assistant/timezone.md, "Whether a name is a zone is the host's zone database to say, and the empty name never is"
+import { assert, it } from "@effect/vitest"
+import { resolveZone } from "../src/timezone.vibe"
+
+it.effect("resolveZone admits IANA zones whose first segment carries a digit (spec/assistant/timezone.md)", () =>
+  effect {
+    const actual = try Effect.try(() => ({
+      eastern: resolveZone("EST5EDT"),
+      central: resolveZone("CST6CDT"),
+      mountain: resolveZone("MST7MDT"),
+      pacific: resolveZone("PST8PDT"),
+      gmt0: resolveZone("GMT0"),
+      named: resolveZone("America/New_York"),
+      alias: resolveZone("pacific"),
+      unknown: resolveZone("EST9XYZ"),
+      empty: resolveZone(""),
+    }))
+    assert.deepStrictEqual(actual, {
+      eastern: "EST5EDT",
+      central: "CST6CDT",
+      mountain: "MST7MDT",
+      pacific: "PST8PDT",
+      gmt0: "UTC",
+      named: "America/New_York",
+      alias: "America/Los_Angeles",
+      unknown: undefined,
+      empty: undefined,
+    })
+  })
