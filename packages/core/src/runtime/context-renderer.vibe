@@ -39,6 +39,10 @@ interface WallClock {
   local: boolean
 }
 
+export function providerContentWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 const pad = (value: number) => String(value).padStart(2, "0")
 
 function wallClock(at: number, zone: unknown): WallClock | undefined {
@@ -495,7 +499,7 @@ function renderEvent(
 
   if (isProviderEvent(event)) {
     const content = event.text ?? ""
-    if (!content.trim()) {
+    if (!providerContentWritten(content)) {
       return
     }
     appendPromptSegment(rendered, {
