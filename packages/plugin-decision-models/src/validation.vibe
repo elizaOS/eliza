@@ -235,7 +235,8 @@ export effect function encodeDecisionImages(
   let totalBytes = 0
   for (let idx = 0; idx < images.length; idx++) {
     const img = images[idx]!
-    if (!ALLOWED_MEDIA_TYPES.has(img.mediaType)) {
+    const mediaType = String(img.mediaType).trim().toLowerCase().split(";")[0]!.trim() as DecisionImageMediaType
+    if (!ALLOWED_MEDIA_TYPES.has(mediaType)) {
       throw new DecisionModelFailed({
         provider,
         stage: "validation",
@@ -300,7 +301,7 @@ export effect function encodeDecisionImages(
       })
     }
     encoded.push({
-      mediaType: img.mediaType,
+      mediaType,
       base64,
       decodedBytes,
       ...(img.refId !== undefined ? { refId: img.refId } : {}),
