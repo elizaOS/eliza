@@ -1,0 +1,29 @@
+import { assert, describe, it } from "@effect/vitest"
+import { finishJournalEntry, markJournalEntryApplying, nativeActionJournalMachine, reserveJournalEntry } from "../src/index.vibe"
+
+describe("finishJournalEntry zero-width terminal", () => {
+  it.effect("finishes a journal entry under the terminal status its zero-width characters hide", effect () => {
+    const statuses: unknown[] = []
+    const client = {
+      reserve: async () => ({ created: true }),
+      markApplying: async () => ({ marked: true }),
+      finish: async (input: { status: unknown }) => { statuses.push(input.status); return { finished: true } },
+    }
+    const held = {
+      ownerScope: "owner-1", proposalId: "prop-42", operationId: "op-42",
+      operationHash: "sha256:op42", recordDigest: "sha256:rec42",
+    }
+    provide nativeActionJournalMachine() {
+      try reserveJournalEntry(held, client as never)
+      try markJournalEntryApplying("attempt-1", client as never)
+      const next = try finishJournalEntry({
+        reserved: held, terminal: "JournalSuccee\u200bded",
+        summaryDigest: "sha256:sum", resultDigest: "sha256:res",
+      } as never, client as never)
+      try Effect.try(() => {
+        assert.strictEqual(next.tag, "Terminal")
+        assert.deepStrictEqual(statuses, ["succeeded"])
+      })
+    }
+  })
+})
