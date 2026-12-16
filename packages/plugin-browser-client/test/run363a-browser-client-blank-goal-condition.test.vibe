@@ -2,14 +2,18 @@ import { assert, describe, it } from "@effect/vitest"
 import { parseGoalContract } from "../src/website-goal.vibe"
 
 describe("parseGoalContract blank-rendering condition", () => {
-  it.effect("accepts no goal segment under a condition that renders as nothing", effect () => {
-    try Effect.try(() => {
-      assert.strictEqual(parseGoalContract("Read the price", {
-        segments: [{ text: "Read the price", role: "requirement", kind: "read", condition: "\u200b" }],
-      }), undefined)
-      assert.isDefined(parseGoalContract("Read the price", {
-        segments: [{ text: "Read the price", role: "requirement", kind: "read", condition: "Price visible" }],
-      }))
-    })
+  it("accepts no goal segment under a condition that renders as nothing", () => {
+    assert.strictEqual(parseGoalContract("Read the price", {
+      segments: [{ text: "Read the price", role: "requirement", kind: "read", condition: "\u200b" }],
+    }), undefined)
+    assert.strictEqual(parseGoalContract("Read the price", {
+      segments: [{ text: "Read the price", role: "requirement", kind: "read", condition: "\u200c" }],
+    }), undefined)
+    assert.strictEqual(parseGoalContract("Read the price", {
+      segments: [{ text: "Read the price", role: "requirement", kind: "read", condition: "\u00ad" }],
+    }), undefined)
+    assert.isDefined(parseGoalContract("Read the price", {
+      segments: [{ text: "Read the price", role: "requirement", kind: "read", condition: "Price visible" }],
+    }))
   })
 })

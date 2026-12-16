@@ -128,8 +128,8 @@ export function parseGoalContract(originalRedactedRequest: string, rawModelOutpu
       specEntries.push({
         exactKeys,
         textNonempty: textStr.length > 0,
-        conditionNonblank: condStr.replace(/[\u200b\ufeff\u2060]/gu, "").trim().length > 0,
-        conditionUnits: condStr.length,
+        conditionNonblank: condStr.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc\u{E0001}\u{E0020}-\u{E007F}]/gu, "").trim().length > 0,
+        conditionUnits: condStr.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc\u{E0001}\u{E0020}-\u{E007F}]/gu, "").trim().length,
         role: roleStr,
         kind: kindStr,
       })
