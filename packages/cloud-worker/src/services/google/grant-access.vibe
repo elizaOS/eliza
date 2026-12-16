@@ -189,7 +189,7 @@ effect function legacyConnection(row: Row) {
       const opened = try verifiedTokens(row)
       const verified = opened !== undefined && legacy?.expiresAt === expiry && legacy?.tokens === sealed
       const status = legacy?.status === "Error" ? "Errored" : legacy?.status
-      const refreshable = verified && Boolean(opened?.refreshToken)
+      const refreshable = verified && opened !== undefined && grantTokenWritten(opened.refreshToken)
       const active = verified && status === "Active" && row.status === status
       const heldLease = Number(row.refreshing_until)
       if (active && refreshable && Number.isSafeInteger(heldLease) && heldLease > 0 && heldLease === legacy?.refreshingUntil) lease = heldLease
@@ -346,7 +346,7 @@ effect function grantStatus(row: Row, time: number) {
   let verified = true
   if (!legacy && state.status === "Active" && expiry !== undefined) {
     const opened = try verifiedTokens(row)
-    verified = opened !== undefined && opened.expiresAt === expiry && (opened.refreshToken !== "") === hasRefreshToken
+    verified = opened !== undefined && opened.expiresAt === expiry && grantTokenWritten(opened.refreshToken) === hasRefreshToken
   }
   const reason = verified ? statusReason(true, state) : reasonOf(true, "Expired", "AccessLost")
   const known = state.scopes.map(scopeName)

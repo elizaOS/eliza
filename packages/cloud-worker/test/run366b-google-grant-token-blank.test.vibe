@@ -5,5 +5,6 @@ it("No Google grant token renders as nothing", () => {
   assert.isFalse(grantTokenWritten("\u200b"))
   assert.isFalse(grantTokenWritten("\u2060"))
   assert.isFalse(grantTokenWritten("\u00ad"))
+  assert.isFalse(grantTokenWritten("\u2060"))
   assert.isTrue(grantTokenWritten("ya29.token"))
 })
