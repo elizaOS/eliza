@@ -92,6 +92,10 @@ function decodeSegment(text: string): string | undefined {
   }
 }
 
+export function routeParamWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 function matchSegments(expected: ReadonlyArray<string>, actual: ReadonlyArray<string>): Readonly<Record<string, string>> | undefined {
   if (expected.length !== actual.length) return undefined
   const params: Record<string, string> = {}
@@ -99,7 +103,7 @@ function matchSegments(expected: ReadonlyArray<string>, actual: ReadonlyArray<st
     const segment = expected[index] ?? ""
     const given = actual[index] ?? ""
     if (segment.startsWith(":")) {
-      if (given === "") return undefined
+      if (!routeParamWritten(given)) return undefined
       const decoded = decodeSegment(given)
       if (decoded === undefined) return undefined
       params[segment.slice(1)] = decoded

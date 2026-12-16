@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { routeParamWritten } from "../src/http/routes.vibe"
+
+it("No route parameter renders as nothing", () => {
+  assert.isFalse(routeParamWritten("\u200b"))
+  assert.isFalse(routeParamWritten("  "))
+  assert.isTrue(routeParamWritten("user-1"))
+})
