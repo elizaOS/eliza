@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { triggerText, triggerTimingKind, triggerTimingValid } from "../src/schedule/triggers.vibe"
+
+it("A trigger timing reads past its spelling", () => {
+  assert.strictEqual(triggerTimingKind(" Cron "), "cron")
+  assert.strictEqual(triggerTimingKind("eve\\u2066nt"), "event")
+  assert.strictEqual(triggerTimingKind("once\\u2069"), "once")
+  assert.strictEqual(triggerText(" RunSuccess\\u206a "), "RunSuccess")
+  assert.strictEqual(triggerText("message\\ufe0f"), "message")
+  assert.isTrue(triggerTimingValid(" Cron\\u2066 "))
+  assert.isTrue(triggerTimingValid("daily") === false)
+  assert.isTrue(triggerTimingValid("") === false)
+})
