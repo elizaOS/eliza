@@ -1,6 +1,6 @@
 // spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
 import { assert, it } from "@effect/vitest"
-import { todoEffectReturnId, todoEffectReturnText, todoEffectReturnFilter, todoEffectReturnRow, todoEffectReturnRows } from "../src/index.vibe"
+import { todoEffectReturnFind, todoEffectReturnId, todoEffectReturnText, todoEffectReturnFilter, todoEffectReturnRow, todoEffectReturnRows } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(todoEffectReturnText("\u200b"), undefined)
@@ -81,4 +81,15 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(todoEffectReturnText("a\u200B\u0301\u034F"), "a")
   assert.strictEqual(todoEffectReturnText("a\uFE0F\u0301\u034F"), "a\uFE0F")
   assert.strictEqual(todoEffectReturnText("e\u0301\uFE0F"), "e\u0301\uFE0F")
+})
+
+it("duplicate persisted rows surface before blank filtering in find", () => {
+  const visible = { listOwner: "owner-1", value: { todoId: 1, content: "Ship it", todoStatus: "TodoPending" } }
+  const blank = { listOwner: "owner-1", value: { todoId: 1, content: "\u200b", todoStatus: "TodoPending" } }
+  const edgedStatus = { listOwner: "owner-1", value: { todoId: 1, content: "Ship it", todoStatus: "\u200bTodoPending" } }
+  assert.strictEqual(todoEffectReturnFind("owner-1", 1, [visible, blank] as never).duplicate, true)
+  assert.strictEqual(todoEffectReturnFind("owner-1", 1, [visible, edgedStatus] as never).duplicate, true)
+  assert.strictEqual(todoEffectReturnFind("owner-1", 1, [blank] as never).duplicate, false)
+  assert.strictEqual(todoEffectReturnFind("owner-1", 1, [blank] as never).row, undefined)
+  assert.strictEqual(todoEffectReturnFind("owner-1", 1, [visible] as never).row?.value.content, "Ship it")
 })

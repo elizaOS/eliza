@@ -358,12 +358,17 @@ export effect function listTodos(ownerId: string, filter: TodoListFilter) {
   return todoEffectReturnRows(ownerId, filter, listOwnerTodos(try store.list(ownerId), ownerId, filter))
 }
 
+export function todoEffectReturnFind(ownerId: string, todoId: number, rows: readonly TodoViewRow[]): { readonly duplicate: boolean; readonly row: TodoViewRow | undefined } {
+  if (rows.length > 1) return { duplicate: true, row: undefined }
+  return { duplicate: false, row: todoEffectReturnRow(ownerId, todoId, rows[0]) }
+}
+
 export effect function findTodo(ownerId: string, todoId: number) {
   if (todoEffectReturnId(ownerId) !== ownerId || !Number.isSafeInteger(todoId) || todoId < 1) return undefined
   const store = try TodoStore
-  const rows = todoEffectReturnRows(ownerId, { tag: "EveryTodo" }, findOwnerTodo(try store.find(ownerId, todoId), ownerId, todoId))
-  if (rows.length > 1) throw new MultipleTodoRows({ ownerId, todoId })
-  return todoEffectReturnRow(ownerId, todoId, rows[0])
+  const found = todoEffectReturnFind(ownerId, todoId, findOwnerTodo(try store.find(ownerId, todoId), ownerId, todoId))
+  if (found.duplicate) throw new MultipleTodoRows({ ownerId, todoId })
+  return found.row
 }
 
 export effect function createTodoItem(ownerId: string, key: string, content: string, affirmed = false) {
