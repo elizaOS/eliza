@@ -69,6 +69,10 @@ export function readEmbeddedAgentFile(file) {
  * service (EmbeddedAgentConfig.java), so a development agent and the device agent
  * run with the same routes, character, policy and settings.
  */
+export function embeddedTextWritten(value) {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+}
+
 export function parseEmbeddedAgentData({ host, character, policy }) {
   if (host?.schema !== 1 || policy?.schema !== 1)
     fail("Unknown embedded agent schema");
@@ -129,7 +133,7 @@ export function parseEmbeddedAgentData({ host, character, policy }) {
       fail(`The embedded agent environment may not set ${key}`);
   }
   const name = string(character, "name");
-  if (!name || name.length > 50 || name !== name.trim() || !string(character, "system").trim())
+  if (!name || name.length > 50 || name !== name.trim() || !embeddedTextWritten(string(character, "system")))
     fail("Invalid embedded agent character");
   const allowed = record(policy.actions?.allowed)
     ? Object.keys(policy.actions.allowed).sort()
@@ -143,7 +147,7 @@ export function parseEmbeddedAgentData({ host, character, policy }) {
     if (Object.hasOwn(refused, action))
       fail(`Action ${action} is both allowed and refused`);
   const plugins = policy.plugins?.load;
-  if (!Array.isArray(plugins) || plugins.some((name) => typeof name !== "string" || !name.trim())
+  if (!Array.isArray(plugins) || plugins.some((name) => typeof name !== "string" || !embeddedTextWritten(name))
       || new Set(plugins).size !== plugins.length)
     fail("The embedded agent policy loads unique plugins by name");
   return { service: host.service, notification, routes };

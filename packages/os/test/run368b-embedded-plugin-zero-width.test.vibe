@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { embeddedTextWritten } from "../android/embedded-agent-config.mjs"
+
+it("No embedded agent plugin renders as nothing", () => {
+  assert.isFalse(embeddedTextWritten("\u200b"))
+  assert.isFalse(embeddedTextWritten("  "))
+  assert.isTrue(embeddedTextWritten("mail"))
+})
