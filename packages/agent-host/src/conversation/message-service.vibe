@@ -973,11 +973,12 @@ async function respond(
           options?.initialAcknowledgment === undefined ? undefined : deliveredCueNote(options.initialAcknowledgment),
           ...bargeInNotes,
         ]
+        const turnClockNote = pathEActive || group ? clock.compactLine : clock.line
         const currentTurnNotes = hostNotesOf([
           ...sharedNotes,
           ownerNotes?.context,
           spokenNote(runtime, message),
-          clock.line,
+          turnClockNote,
           ...(ownerNotes?.trailing ?? []),
         ])
         const workspaceNote = staticProviders.length > 0 && composedState.text?.trim() ? wrapExternalContent(composedState.text, { source: "unknown" }) : undefined
@@ -1009,7 +1010,7 @@ async function respond(
         if ((pathEActive || group) && recap === undefined && message.id !== undefined) {
           wireTextPersist = persistWireText(
             runtime, message, memoryById.get(String(message.id)) ?? message, currentBody,
-            sharedNotes, ownerNotes?.persisted, clock.compactLine, unreadGroupSources,
+            sharedNotes, ownerNotes?.persisted, turnClockNote, unreadGroupSources,
           )
         }
         const messages: ChatMessage[] = [...(recap === undefined ? history : []), latest.message]

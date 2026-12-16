@@ -293,16 +293,14 @@ module node {
       }
       let endAudienceTurn = () => {}
       try {
-        const [touchResult, audienceResult, deviceResult] = await Promise.allSettled([
+        const [touchResult, audienceResult] = await Promise.allSettled([
           store.touch(roomId, input.createdAt ?? 0),
           ownerTurnAudience(runtime, input, signal),
-          options.device?.({ ...input, id: userMessageId }, signal) ?? Promise.resolve(undefined),
         ])
         if (audienceResult.status === "fulfilled") endAudienceTurn = audienceResult.value
-        if (deviceResult.status === "fulfilled") session = deviceResult.value
         if (touchResult.status === "rejected") throw touchResult.reason
         if (audienceResult.status === "rejected") throw audienceResult.reason
-        if (deviceResult.status === "rejected") throw deviceResult.reason
+        session = await options.device?.({ ...input, id: userMessageId }, signal)
         const processing: AgentTurnProcessingOptions = {
           roomHandlerLease: lease, abortSignal: signal,
           ...(options.onStreamChunk === undefined ? {} : {
