@@ -18,8 +18,11 @@ describe("observeTalkTranscript blank-rendering source", () => {
     try scoped(effect {
       try observeTalkTranscript(() => session, (event) => { seen.push(event.source) }, port as never)
       handler?.({ transcript: "hello", isFinal: true, source: "\u200b" } as never)
+      handler?.({ transcript: "again", isFinal: true, source: "\u200e" } as never)
+      handler?.({ transcript: "more", isFinal: true, source: "\u00ad" } as never)
+      handler?.({ transcript: "last", isFinal: true, source: "\ufe0f" } as never)
       handler?.({ transcript: "again", isFinal: true, source: "mic" } as never)
     })
-    try Effect.try(() => assert.deepStrictEqual(seen, [undefined, "mic"]))
+    try Effect.try(() => assert.deepStrictEqual(seen, [undefined, undefined, undefined, undefined, "mic"]))
   })
 })

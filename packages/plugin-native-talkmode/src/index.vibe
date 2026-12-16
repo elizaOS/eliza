@@ -198,7 +198,7 @@ export effect function observeTalkTranscript(session: () => TalkSession, forward
       if (Option.isNone(parsed)) return
       const report = parsed.value
       if (report.transcript.trim() === "") return
-      forward(report.source !== undefined && report.source.replace(/[\s\u200b-\u200d\ufeff\u2060]/gu, "") === "" ? { ...report, source: undefined } : { ...report })
+      forward(report.source !== undefined && report.source.replace(/[\s\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc]/gu, "") === "" ? { ...report, source: undefined } : { ...report })
     })), (listener) => effect {
       retired = true
       tryPromise(() => listener.remove()) catch () => undefined
