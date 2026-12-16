@@ -52,3 +52,8 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(mcpStructuredResultText("\u180B"), undefined)
   assert.strictEqual(mcpStructuredResultText("\u034F"), undefined)
 })
+
+it("keycap after text survives and alternating blank-mark tails strip", () => {
+  assert.strictEqual(mcpStructuredResultText("x1\uFE0F\u20E3"), "x1\uFE0F\u20E3")
+  assert.strictEqual(mcpStructuredResultText("Ship" + "\u200b\u0301".repeat(4000)), "Ship")
+})
