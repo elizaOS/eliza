@@ -1,0 +1,22 @@
+import { assert, describe, it } from "@effect/vitest"
+import { readTaskStatus } from "../src/index.vibe"
+
+describe("readTaskStatus unsupported platform", () => {
+  it.effect("reports no scheduled wake on a platform that supports none", effect () => {
+    const unsupported = { getStatus: async () => ({
+      supported: false, platform: "web", refreshScheduled: true, processingScheduled: true,
+      lastWakeFiredAtMs: null, lastWakeKind: null, reason: "unsupported",
+    }) }
+    const supported = { getStatus: async () => ({
+      supported: true, platform: "ios", refreshScheduled: true, processingScheduled: false,
+      lastWakeFiredAtMs: null, lastWakeKind: null, reason: null,
+    }) }
+    const read = try readTaskStatus(unsupported as never)
+    const kept = try readTaskStatus(supported as never)
+    try Effect.try(() => {
+      assert.strictEqual(read.refreshScheduled, false)
+      assert.strictEqual(read.processingScheduled, false)
+      assert.strictEqual(kept.refreshScheduled, true)
+    })
+  })
+})
