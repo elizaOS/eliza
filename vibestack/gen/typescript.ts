@@ -145,7 +145,7 @@ export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, loc
   // As the spec declares the type, whose fields keep the names of their types, a secret's too: an inferred type may not.
   const whole = (t: Json, supportLegacyMapKeys = false) => {
     const exactly = parsers(true, supportLegacyMapKeys);
-    const d = types.named(t);
+    const d = t.kind === "const" ? undefined : types.named(t);
     const expr = exactly.parse("x", d ? { kind: "const", name: d.name } : t);
     return { lines: exactly.lines().map((l) => `  ${l}`), expr, readsLegacyMapKeys: exactly.readsLegacyMapKeys() };
   };
@@ -287,6 +287,7 @@ export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, loc
   // A secret's brand, what generated code reads one as, and a check's brand are types of the machine runtime beside the module.
   const runtime = ["Checked", "Plain", "Secret"].filter((n) => out.some((line) => new RegExp(`\\b${n}<`).test(line)));
   if (runtime.length) out.splice(header.length, 0, `import type { ${runtime.join(", ")} } from "./_machine.ts";`);
+  if (!print.proof && !typedefs.length && !vals.length && !funs.length && !opaques.length && !header.some((line) => line.startsWith("import "))) out.push("export {};");
   return [...out, ``].join("\n");
 }
 
@@ -321,7 +322,8 @@ function emitHelpers(print: Printer, helper: (which: string) => string, out: str
     `//@ pure`,
     `export function ${helper(`lookup${i}`)}(m: ${map}, k: ${key}, otherwise: ${of}): ${of} {`,
     `  const key = ${stored};`,
-    `  return ${print.proof ? "key in m" : "Object.hasOwn(m, key)"} ? m[key] : otherwise;`,
+    // In Node's code the cast states what Object.hasOwn established, for projects that index strictly (noUncheckedIndexedAccess).
+    `  return ${print.proof ? "key in m ? m[key]" : `Object.hasOwn(m, key) ? (m[key] as ${of})`} : otherwise;`,
     `}`,
   ));
   print.nthOrs.forEach((elem, i) => out.push(
@@ -329,7 +331,7 @@ function emitHelpers(print: Printer, helper: (which: string) => string, out: str
     `/** The element at index \`i\`, or \`otherwise\` if outside the list.${pureTag} */`,
     `//@ pure`,
     `export function ${helper(`nthOr${i}`)}(xs: ${elem}[], i: number, otherwise: ${elem}): ${elem} {`,
-    `  return 0 <= i && i < xs.length ? xs[i] : otherwise;`,
+    `  return 0 <= i && i < xs.length ? ${print.proof ? "xs[i]" : `(xs[i] as ${elem})`} : otherwise;`,
     `}`,
   ));
   print.removeAts.forEach((elem, i) => out.push(
@@ -428,7 +430,7 @@ function emitHelpers(print: Printer, helper: (which: string) => string, out: str
     `/** An element of a list, which must hold it. */`,
     `export function ${helper("nth")}<T>(xs: T[], i: number): T {`,
     `  if (!(0 <= i && i < xs.length)) throw new RangeError(\`a list of \${xs.length} has no element \${i}\`);`,
-    `  return xs[i];`,
+    `  return xs[i] as T;`,
     `}`,
   );
   if (print.helpers.has("get")) out.push(
@@ -436,7 +438,7 @@ function emitHelpers(print: Printer, helper: (which: string) => string, out: str
     `/** What a map holds for a key, which it must hold. */`,
     `export function ${helper("get")}<K extends string | number, T>(m: Record<K, T>, key: K): T {`,
     `  if (!Object.hasOwn(m, key)) throw new RangeError(\`a map holds nothing for \${key}\`);`,
-    `  return m[key];`,
+    `  return m[key] as T;`,
     `}`,
   );
   if (print.helpers.has("quotient")) out.push(

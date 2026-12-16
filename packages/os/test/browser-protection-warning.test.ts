@@ -271,7 +271,7 @@ it('Require explicit confirmation before opening a blocked site temporarily (spe
     const messages: unknown[] = [];
     await page.exposeFunction("sendWarningCommand", (message: unknown) => {
       messages.push(message);
-      return { ok: true };
+      return { ok: messages.length > 1 };
     });
     await page.addInitScript(({ publishedAt }) => {
       const sendMessage: unknown = Reflect.get(globalThis, "sendWarningCommand");
@@ -293,18 +293,37 @@ it('Require explicit confirmation before opening a blocked site temporarily (spe
       }
     });
     await page.goto(`${origin}/warning.html#https://0.cert.test/`);
-    await expect.poll(() => page.getByRole("status").textContent()).toContain("2026-10-13");
-    await page.locator("main details:first-of-type summary").click();
-    const ask = page.locator("#ask");
-    const confirm = page.locator("#confirm");
+    const stale = page.locator(`[data-story='spec/os/browser/protection.md, "Story: Check a site against the lists this device has loaded"'][data-quint="publishedListIsStale"]`);
+    await expect.poll(() => page.getByRole("status").and(stale).textContent()).toContain("2026-10-13");
+    const exception = page.locator(`[data-story='spec/os/browser/protection.md, "Story: Block known-bad sites without blocking unknown ones"'][data-quint="decideException"]`);
+    const disclosure = page.getByRole("group").and(exception);
+    await disclosure.locator("summary").click();
+    const ask = disclosure.getByRole("button", { name: "Open anyway…", exact: true }).and(exception);
+    const confirm = disclosure.getByRole("button", { name: "Open this page temporarily", exact: true }).and(exception);
     await ask.click();
     await confirm.waitFor({ state: "visible", timeout: 2000 });
-    await page.locator("#cancel").click();
+    await disclosure.getByRole("button", { name: "Cancel", exact: true }).click();
     expect(await confirm.isVisible()).toBe(false);
+    expect(await ask.evaluate((button) => button === document.activeElement)).toBe(true);
     expect(messages).toEqual([]);
     await ask.click();
     await confirm.click();
     await expect.poll(() => messages).toEqual([{ type: "open-temporarily" }]);
+    const failure = page.getByRole("alert").and(exception);
+    await expect.poll(() => failure.textContent()).toContain("This page could not be opened");
+    expect(await page.getByRole("status").and(stale).textContent()).toContain("2026-10-13");
+    expect(await page.getByRole("button", { name: "Go back", exact: true }).evaluate((button) => button === document.activeElement)).toBe(true);
+    expect(await confirm.isEnabled()).toBe(true);
+    await confirm.click();
+    await expect.poll(() => messages).toEqual([{ type: "open-temporarily" }, { type: "open-temporarily" }]);
+    await expect.poll(() => confirm.isEnabled()).toBe(true);
+    expect(await failure.isVisible()).toBe(false);
+    expect(await page.getByRole("status").and(stale).textContent()).toContain("2026-10-13");
+    await page.goto(`${origin}/warning.html?invalid#bad-address`);
+    await disclosure.locator("summary").click();
+    expect(await ask.isDisabled()).toBe(true);
+    expect(await confirm.isVisible()).toBe(false);
+    expect(messages).toEqual([{ type: "open-temporarily" }, { type: "open-temporarily" }]);
   } finally {
     await browser.close();
   }

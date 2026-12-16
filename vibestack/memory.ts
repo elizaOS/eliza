@@ -19,7 +19,6 @@ export const PRIOR_BYTES = 2.5 * GB;
 const SAMPLE_MS = 1000;
 const MAX_PEAK_ENTRIES = 512;
 const ADMIT_LOCK_WAIT_MS = 20;
-const ADMIT_LOCK_MAX_WAIT_MS = 2_000;
 const ADMIT_LOCK_STALE_MS = 30_000;
 
 /** A cgroup level that limits memory: its directory and the smaller of its memory.max and memory.high. */
@@ -499,8 +498,31 @@ function sampleAll(dir: string) {
  * Resolves at once where nothing limits memory, or when `signal` aborts.
  */
 export async function lease(key: string, signal?: AbortSignal): Promise<Lease> {
+  const request = requestMemory(key);
+  try {
+    while (!signal?.aborted) {
+      const held = request.tryAcquire();
+      if (held) return held;
+      await request.retry(signal);
+    }
+    return GRANTED;
+  } finally {
+    request.park();
+  }
+}
+
+interface MemoryRequest {
+  tryAcquire(): Lease | undefined;
+  park(): void;
+  retry(signal?: AbortSignal): Promise<void>;
+}
+
+const UNLIMITED: MemoryRequest = { tryAcquire: () => GRANTED, park() {}, async retry() {} };
+
+/** One place in memory admission order, advertised only while the program can start. */
+export function requestMemory(key: string): MemoryRequest {
   const where = domain();
-  if (!where) return GRANTED;
+  if (!where) return UNLIMITED;
   const learned = readPeaks(where.peaks)[key];
   const file = path.join(where.leases, `${process.pid}-${Math.random().toString(36).slice(2, 10)}.json`);
   const since = Date.now();
@@ -510,33 +532,43 @@ export async function lease(key: string, signal?: AbortSignal): Promise<Lease> {
     estimate: estimateFor(learned, Math.min(...where.levels.map((level) => level.limit))),
     cgroup: where.levels[0]!.dir, chain, since, waiting: true, seen: since,
   };
-  let waiting = 0;
-  for (;;) {
-    if (signal?.aborted) break;
-    const admitted = await withAdmitLock(where.leases, signal, () => {
-      if (signal?.aborted) return false;
-      const now = Date.now();
-      const leases = liveLeases(where);
-      waiting = leases.filter((other) => other.waiting).length;
-      const levels = where.levels.map(levelNow);
-      const estimate = estimateFor(learned, Math.min(...levels.map((level) => level.limit)));
-      record = { ...record, estimate };
-      if (admitsNow({ estimate, chain, since, file }, leases, levels, now)) {
-        const { waiting: _, seen: __, ...admitted } = record;
-        record = admitted;
-      } else {
-        record = { ...record, seen: now };
+  let advertised = false;
+  let retryMs = ADMIT_LOCK_WAIT_MS;
+  return {
+    tryAcquire() {
+      const unlock = tryAdmitLock(where.leases);
+      if (!unlock) {
+        retryMs = ADMIT_LOCK_WAIT_MS + Math.floor(Math.random() * 15);
+        return undefined;
       }
-      writeWhole(file, JSON.stringify(record));
-      return !record.waiting;
-    });
-    if (admitted || signal?.aborted) break;
-    await sleepAbortable(pollDelay(waiting), signal);
-  }
-  if (signal?.aborted) {
-    fs.rmSync(file, { force: true });
-    return GRANTED;
-  }
+      try {
+        const now = Date.now();
+        const leases = liveLeases(where);
+        const levels = where.levels.map(levelNow);
+        const estimate = estimateFor(learned, Math.min(...levels.map((level) => level.limit)));
+        if (!admitsNow({ estimate, chain, since, file }, leases, levels, now)) {
+          record = { ...record, estimate, seen: now };
+          writeWhole(file, JSON.stringify(record));
+          advertised = true;
+          retryMs = pollDelay(leases.filter((other) => other.waiting).length);
+          return undefined;
+        }
+        const { waiting: _, seen: __, ...admitted } = record;
+        const granted = { ...admitted, estimate };
+        writeWhole(file, JSON.stringify(granted));
+        advertised = false;
+        return holdLease(where, file, granted);
+      } finally { unlock(); }
+    },
+    park() {
+      if (advertised) fs.rmSync(file, { force: true });
+      advertised = false;
+    },
+    retry: (signal) => sleepAbortable(retryMs, signal),
+  };
+}
+
+function holdLease(where: Domain, file: string, record: LeaseRecord): Lease {
   const holding: Holding = { file, record, peak: 0, written: Date.now() };
   let released = false;
   return {
@@ -555,7 +587,7 @@ export async function lease(key: string, signal?: AbortSignal): Promise<Lease> {
       if (!holdings.size && sampler) { clearInterval(sampler); sampler = undefined; }
       fs.rmSync(file, { force: true });
       if (!holding.peak) return;
-      try { writePeakLocked(where.peaks, key, holding.peak); } catch { /* a peak not learned is learned next time */ }
+      try { writePeakLocked(where.peaks, record.key, holding.peak); } catch { /* a peak not learned is learned next time */ }
     },
   };
 }
@@ -588,25 +620,13 @@ function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-/**
- * Runs `fn` holding the admission lock, so no two programs are admitted against the same room; `undefined` when the
- * lock could not be had for a while, and the asker asks again later. A lock held past ADMIT_LOCK_STALE_MS, far longer
- * than an admission takes, is a holder's that stopped, whose process id may have been reused: it is taken over.
- */
-async function withAdmitLock<T>(dir: string, signal: AbortSignal | undefined, fn: () => T): Promise<T | undefined> {
+function tryAdmitLock(dir: string): (() => void) | undefined {
   fs.mkdirSync(dir, { recursive: true });
   const lockFile = path.join(dir, ".admit.lock");
-  const deadline = Date.now() + ADMIT_LOCK_MAX_WAIT_MS;
-  while (!signal?.aborted && Date.now() < deadline) {
-    const held = fs.statSync(lockFile, { throwIfNoEntry: false });
-    if (held && Date.now() - held.mtimeMs > ADMIT_LOCK_STALE_MS) fs.rmSync(lockFile, { force: true });
-    const taken = tryLock(lockFile);
-    if (typeof taken === "function") {
-      try { return fn(); } finally { taken(); }
-    }
-    await sleepAbortable(ADMIT_LOCK_WAIT_MS + Math.floor(Math.random() * 15), signal);
-  }
-  return undefined;
+  const held = fs.statSync(lockFile, { throwIfNoEntry: false });
+  if (held && Date.now() - held.mtimeMs > ADMIT_LOCK_STALE_MS) fs.rmSync(lockFile, { force: true });
+  const taken = tryLock(lockFile);
+  return typeof taken === "function" ? taken : undefined;
 }
 
 function sleepBrief(ms: number) {

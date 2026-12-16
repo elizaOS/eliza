@@ -106,7 +106,8 @@ const settingOf = (run: RunRequest | null, name: "timeoutMinutes" | "stallMinute
 const oomNote = (run: RunRequest, cause: "limit" | "slice", limit: number) =>
   oomAdvice({ command: `\`${run.argv.join(" ")}\``, cause, limitBytes: limit, requestedBytes: run.needs.memoryBytes, boxBytes: capacity(), key: settingOf(run, "memoryGb") });
 
-function stopLine(reason: StopReason | Exclude<StopWhy, "moved">, run: RunRequest | null): string {
+/** The line a stopped run prints, for each reason the box stops one. */
+export function stopLine(reason: StopReason | Exclude<StopWhy, "moved">, run: RunRequest | null): string {
   const lifetime = run?.needs.lifetime ?? STARTING;
   const stallMs = lifetime.kind === "result" ? lifetime.stallMs : Infinity;
   switch (reason) {

@@ -266,6 +266,7 @@ it.effect.skipIf(skipped !== null)(`Enable the launcher's disabled phone and mes
   }
 }, 240_000)
 
+// spec/os/image/provisioning.md, "Story: Give my launcher notification, Do Not Disturb and power-save access on first boot"
 it.effect.skipIf(skipped !== null)(`Give the launcher notification, Do Not Disturb and power-save access at first boot only through a protected listener it declares and the permission it requests${suffix} (spec/os/image/provisioning.md, "Story: Give my launcher notification, Do Not Disturb and power-save access on first boot"; spec/os/image/provisioning.md, "Launcher access names only a notification listener the APK declares once, exported and protected for the system, and Do Not Disturb access only for a launcher that requests it")`, effect () => {
   provide NodeServices.layer {
     const k = try kit("image-provisioning-access")

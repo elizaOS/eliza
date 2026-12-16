@@ -251,7 +251,7 @@ it.live("Read a bounded range and open Android's editor without taking it for a 
   ))
 })
 
-it.live("Change only the event I reviewed, under the current ticket, and block after a lost answer until an explicit read (spec/os/android/calendar.md, \"Story: Change exactly the event I reviewed\"; spec/os/android/calendar.md, \"Only the current inspection ticket supplies the native confirmation\"; spec/os/android/calendar.md, \"An edit compares the reviewed revision and changes the row in one provider batch\")", () => effect {
+it.live("Change only the event I reviewed, under the current ticket, and block after a lost answer until an explicit read (spec/os/android/calendar.md, \"Story: Change exactly the event I reviewed\"; spec/os/android/calendar.md, \"Only the current inspection ticket supplies the native confirmation\"; spec/os/android/calendar.md, \"An edit compares the reviewed revision and changes the row in one provider batch\"; spec/os/android/bridge.md, \"An Uncertain write blocks another write until an explicit read that began after it settled\")", () => effect {
   const phone = device()
   phone.granted = true
   const calendar = calendarClient({ plugin: androidCalendar(phone) })

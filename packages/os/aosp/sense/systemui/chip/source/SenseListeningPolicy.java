@@ -1,3 +1,4 @@
+// spec/os/voice/indicatorLease.md, "Story: Acknowledge only what SystemUI itself measures"
 package com.android.systemui.privacy;
 
 /** Platform-derived facts only. No transcript, PCM, listener self-report or app-supplied UID. */

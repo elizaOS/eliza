@@ -8,7 +8,7 @@ import { boxFor, GATE, git, isAck, jobKey, laptopFor, link, owned, read, registe
 registerCleanup();
 
 describe("run links: detach and followers", () => {
-  it("runs none of the user's commands for a client that never acknowledged the run", async () => {
+  it.concurrent("runs none of the user's commands for a client that never acknowledged the run", async () => {
     const { home, request, worktree } = boxFor("touch ran", ["touch setup-ran"]);
     const first = await startRun(home, "gate-1", request, false);
     await until(() => first.find("synced"), "synced");
@@ -18,7 +18,7 @@ describe("run links: detach and followers", () => {
     expect(fs.existsSync(path.join(worktree, "ran"))).toBe(false);
   }, 300_000);
 
-  it("detaches a check when its client gets SIGTERM, exiting 75 with the run's id; the same command run again, after a commit of the same files, gets every line once and the command's own exit code though its files cannot be fetched, and the next run brings them", async () => {
+  it.concurrent("detaches a check when its client gets SIGTERM, exiting 75 with the run's id; the same command run again, after a commit of the same files, gets every line once and the command's own exit code though its files cannot be fetched, and the next run brings them", async () => {
     const { home, dir, client, boxWorktree } = laptopFor({});
     const script = `for i in 1 2 3; do echo $i; done; ${GATE}; for i in 4 5 6; do echo $i; done; mkdir -p gen; echo made > gen/out.txt; exit 7`;
 
@@ -53,7 +53,7 @@ describe("run links: detach and followers", () => {
     expect(read(dir, "gen/out.txt")).toBe("made\n");
   }, 300_000);
 
-  it("runs a detached check anew, on this worktree's files, once another command has moved the box's copy to other files, which leaves it running, whether the check still ran or had finished, and never lands that move here as the check's output", async () => {
+  it.concurrent("runs a detached check anew, on this worktree's files, once another command has moved the box's copy to other files, which leaves it running, whether the check still ran or had finished, and never lands that move here as the check's output", async () => {
     const { home, dir, client, boxWorktree } = laptopFor({ "src.txt": "baseline\n" });
     const work = "an hour of uncommitted work\n";
     const check = `echo checking; ${GATE}; echo "checked: $(cat src.txt)"`;
@@ -113,7 +113,7 @@ describe("run links: detach and followers", () => {
     expect([read(dir, "src.txt"), git(dir, "stash", "list")]).toEqual([work, ""]);
   }, 900_000);
 
-  it("lets a check its client follows go on when another command moves the box's copy to other files, says so, and brings back none of what it then wrote but what it generated, with the next run", async () => {
+  it.concurrent("lets a check its client follows go on when another command moves the box's copy to other files, says so, and brings back none of what it then wrote but what it generated, with the next run", async () => {
     const { dir, client, boxWorktree } = laptopFor({ "src.txt": "baseline\n" });
     const work = "uncommitted work\n";
     write(dir, "src.txt", work);
@@ -135,7 +135,7 @@ describe("run links: detach and followers", () => {
     expect([read(dir, "src.txt"), read(dir, "gen/out.txt")]).toEqual([work, "made\n"]);
   }, 600_000);
 
-  it("shows a command that joins a run only the newest of what the run wrote before it came, and `vsr attach` all of it, both to the run's end with its exit code", async () => {
+  it.concurrent("shows a command that joins a run only the newest of what the run wrote before it came, and `vsr attach` all of it, both to the run's end with its exit code", async () => {
     const { client, vsr, boxWorktree } = laptopFor({});
     const script = `seq 1 50; sleep 4; seq 51 1000; ${GATE}; echo end; exit 5`;
     const lines = (from: number) => Array.from({ length: 1001 - from }, (_, i) => `${from + i}\n`).join("");
@@ -156,7 +156,7 @@ describe("run links: detach and followers", () => {
     expect(whole.said.err).not.toContain("showing the last");
   }, 600_000);
 
-  it("lets several clients follow one check, a second start that came before the first one's start frame among them, each from its own place in its output: a client's newer link retires only its own older one, only the starter feeds and ends the command's input, a cancel by one of several only takes that one off, and the check is forgotten when the last of those that may come back for it has its exit by its id, while the same command run again after a client took the exit runs anew", async () => {
+  it.concurrent("lets several clients follow one check, a second start that came before the first one's start frame among them, each from its own place in its output: a client's newer link retires only its own older one, only the starter feeds and ends the command's input, a cancel by one of several only takes that one off, and the check is forgotten when the last of those that may come back for it has its exit by its id, while the same command run again after a client took the exit runs anew", async () => {
     const { home, request } = boxFor("cat; echo closed; exit 4");
     const job = { ...request, job: jobKey("c1") };
     const stdin = (data: string): ToBox => ({ t: "stdin", data: Buffer.from(data).toString("base64") });
@@ -234,7 +234,7 @@ describe("run links: detach and followers", () => {
     await until(() => (runsLeft(home).length === 0 ? true : undefined), "both jobs to be forgotten");
   }, 300_000);
 
-  it("drops a job that waits for its client's files once no client has been there for the lease, and tells the client that comes back for it why", async () => {
+  it.concurrent("drops a job that waits for its client's files once no client has been there for the lease, and tells the client that comes back for it why", async () => {
     const { dir, home, request } = boxFor("touch ran");
     write(dir, "a.txt", "not on the box\n");
     git(dir, "commit", "-qam", "not pushed");

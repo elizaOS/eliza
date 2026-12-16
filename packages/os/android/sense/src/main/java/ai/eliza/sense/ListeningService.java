@@ -1,3 +1,4 @@
+// spec/os/voice/listener.md, "A latched loss closes the microphone when the service converges"
 package ai.eliza.sense;
 
 import android.Manifest;

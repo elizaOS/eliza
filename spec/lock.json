@@ -77,7 +77,7 @@
       ],
       "Story: Offer only the actions a product allows / An empty, malformed or stale allowlist stops boot": [
         "c6a512d191c9",
-        "861bdcd164d9"
+        "bbd588c315e4"
       ]
     },
     "spec/agent/host/launch.md": {
@@ -90,22 +90,22 @@
       "Story: Start the agent from one launch document / The launch document is accepted whole or refused whole": [
         "1c475dcfa514",
         "c988046f9d66",
-        "52bfca1502bd"
+        "9a070c524360"
       ],
       "Story: Start the agent from one launch document / The launch names every action the agent may run, so an action it does not name is refused for every caller": [
         "af36bce1d05e",
         "8b8dcc30d2cb",
-        "8d3f212e5872"
+        "9b55a32efeff"
       ],
       "Story: Start the agent from one launch document / Text goes to the owner's cloud account, the owner's own key, or nowhere": [
         "3b506b4ca427",
         "52a342f63ef6",
-        "b8902f0fe33c"
+        "88609c849d50"
       ],
       "Story: Start the agent from one launch document / Plugin settings never set a reserved key, and log retention bounds are positive": [
         "a43932f40dd2",
         "6da564220560",
-        "31178a1583da"
+        "19f3054c7fbe"
       ],
       "Story: Start the agent from one launch document / Local embeddings boot only when the device serves them: no operator endpoint or chosen hosted service takes precedence, and the local inference plugin is listed": [
         "4843061b7750",
@@ -114,7 +114,7 @@
       "Story: Start the agent from one launch document / A refused document is a configuration error, and a cloud or own-key launch without a credential is a credential error": [
         "0512ac1ba2ef",
         "5db4e3173092",
-        "47255a84b38c"
+        "e4be47d4fabd"
       ],
       "Story: Start the agent from one launch document / A phone agent without a usable system resolver resolves external names through the native host's resolvers": [
         "f11fe904ff49",
@@ -130,7 +130,7 @@
       "Story: Keep the credential out of every file and reply / Only the epoch and the credential version of a frame may be shown, never the token, the credential or the storage key": [
         "d1d09a69e07f",
         "e2dd507ec5cb",
-        "117dd9dd0110"
+        "9e06deca7217"
       ],
       "Story: Keep the credential out of every file and reply / A scheduled Messages read uses a private launch exchange and rechecks its live grant": [
         "eacdcf12e7d1",
@@ -142,7 +142,7 @@
       "Story: Tell the supervisor why the process ended / Each boot failure has one exit code, and every code outside the table is a crash": [
         "22de2846d5ab",
         "efd86a4fc692",
-        "117dd9dd0110"
+        "9e06deca7217"
       ]
     },
     "spec/agent/access/routes.md": {
@@ -222,7 +222,7 @@
       "Story: Admit only the supervising host / A wallet key export carries one fresh native approval for this launch and address": [
         "6db45a6e6d37",
         "6ab438504642",
-        "1aca314b6cd9"
+        "8d2a8e7f4d4c"
       ],
       "Story: Admit only the supervising host / Each stage of a wallet key import carries its own native approval": [
         "e665b53cb44f",
@@ -236,7 +236,7 @@
       "Story: Admit only the supervising host / The Root caller is the local owner of this agent": [
         "48a32d778dbd",
         "728924ba06b7",
-        "1aca314b6cd9"
+        "8d2a8e7f4d4c"
       ]
     },
     "spec/agent/host/resources.md": {
@@ -544,7 +544,7 @@
         "0cca279ea69b"
       ],
       "Story: Dispatch a complete admitted request / Eligible text failures advance only to registrations with remaining budget": [
-        "50837bd57223",
+        "820b0fa71e63",
         "84ed3d6a9732",
         "26b85e79bb45"
       ],
@@ -1066,17 +1066,17 @@
       "Story: Answer with the backend the host chose / The binding is set once from an admitted launch and never changes while the process runs": [
         "8d80e7a9af29",
         "7512a4c90366",
-        "52e84152ce9b"
+        "1046d50467ec"
       ],
       "Story: Answer with the backend the host chose / No text handler is ever served by a model on the device": [
         "409447af148c",
         "b1897c19ccfc",
-        "117dd9dd0110"
+        "9e06deca7217"
       ],
       "Story: Answer with the backend the host chose / A model call starts only for a handler the backend serves, with the credential the binding holds": [
         "b630f7f09ecc",
         "898d32dbafcf",
-        "85b09dc144b3"
+        "67b22c248848"
       ],
       "Story: Answer with the backend the host chose / Only a network failure, an outage or a provider issue is retried, and a rate limit ends the call for its turn to re-send once": [
         "c44e9d4835e7",
@@ -1121,7 +1121,7 @@
       "Story: Keep the account state honest / Each refusal is one account state, and the last failure records its kind and time without text": [
         "01e3397d4484",
         "054050e12138",
-        "e0c28697e864"
+        "6c4cb1f8f31f"
       ],
       "Story: Keep the account state honest / A cloud refusal that names spent credits or a spent allowance carries Cloud's own code, and no other refusal carries one": [
         "d8f6fe3772b3",
@@ -1134,37 +1134,37 @@
       "Story: Keep the account state honest / No call starts before a rate limit's retry time, and a provider issue does not lift a limit still in force": [
         "a683cfa45d7b",
         "687324635b84",
-        "789204f2ac65"
+        "64f12f0ef1bb"
       ],
       "Story: Keep the account state honest / A rate limit holds the account for the provider's whole retry time, and for at most 4 s on a Cerebras own-key endpoint": [
         "831a03215f49",
         "1aa34f8dae41",
-        "f85673a36091"
+        "c6c241739fe1"
       ],
       "Story: Keep the account state honest / An answer clears the account state, except a limit not yet over": [
         "a7c5a1574ca1",
         "f2fb2b68c368",
-        "4182e2e906b8"
+        "ed59189acd88"
       ],
       "Story: Keep the account state honest / A pushed credential replaces the key only at a higher version of the launch account, and needs no restart": [
         "6c56090d390f",
         "484c9e874d82",
-        "4182e2e906b8"
+        "ed59189acd88"
       ],
       "Story: Keep the account state honest / A refusal of a replaced credential never marks the new one invalid": [
         "0b86de7b0420",
         "7fe6bedca87c",
-        "71b10e1b87bb"
+        "d6f0efad285d"
       ],
       "Story: Keep the account state honest / Warm answers from the binding state and never reaches the cloud": [
         "244a43357284",
         "4915c5851149",
-        "4182e2e906b8"
+        "ed59189acd88"
       ],
       "Story: Keep the account state honest / A planner warm-up is sent only while the account is not blocked, and neither its answer nor its refusal changes the account state": [
         "c6aac71ca030",
         "ec510f965b39",
-        "ef25e6691417"
+        "e3b68efbeea6"
       ],
       "## Story: Hold only the key the host admitted for this backend": [
         "9e12db58ff44"
@@ -1172,7 +1172,7 @@
       "Story: Hold only the key the host admitted for this backend / A key is held only in the slot of the backend it was given for, and only as a bearer credential that slot accepts": [
         "65a6f124c380",
         "3f2f3302ae3c",
-        "117dd9dd0110"
+        "9e06deca7217"
       ],
       "## Story: Give plugins the owner's cloud link": [
         "e56d8fd9f550"
@@ -1180,7 +1180,7 @@
       "Story: Give plugins the owner's cloud link / Plugins reach the cloud only through the cloud service of a cloud backend, and a managed Google change needs the owner's consent": [
         "63494ff7617a",
         "9a46c41635ae",
-        "19f69998c58a"
+        "6dd2a1229928"
       ]
     },
     "spec/core/streamUnits.md": {
@@ -1222,27 +1222,27 @@
       "Story: Send one message and get one reply even when the request repeats / A room runs one turn at a time, and only an admitted or recovered message changes anything": [
         "f585e8a3d9dd",
         "d0084ef981ad",
-        "153ad8e11d6e"
+        "06a345f38055"
       ],
       "Story: Send one message and get one reply even when the request repeats / Every turn ends once, storing its reply with its kind, or answering that no reply exists": [
         "50577f4d3a86",
         "52550df207f7",
-        "37e3588f1c4d"
+        "37e8d03187c6"
       ],
       "Story: Send one message and get one reply even when the request repeats / A failed reply names the owner's fix, and only a live rate limit carries its wait": [
         "d8bd6301c611",
         "70957865fa49",
-        "013adfd8c9e4"
+        "90fe51bf6167"
       ],
       "Story: Send one message and get one reply even when the request repeats / A reply that spent credits on a refusal naming Cloud's own code carries that code, and every other reply carries none": [
         "e9da14264b99",
         "1c6bd92073de",
-        "2bdf58a38495"
+        "e08ed9834354"
       ],
       "Story: Send one message and get one reply even when the request repeats / A rate-limited reply stores who set the limit, and every other reply stores none": [
         "59c2693eb955",
         "018490962e6f",
-        "95210288d032"
+        "d6063f7d25a0"
       ],
       "Story: Send one message and get one reply even when the request repeats / A re-send the binding refuses for the limit its turn met keeps who set that limit": [
         "a4b340b162ea",
@@ -1252,7 +1252,7 @@
       "Story: Send one message and get one reply even when the request repeats / A turn that failed before any reply, for no cause the binding named, is stored as a provider issue": [
         "f5dd1f6a343f",
         "536721fbde31",
-        "a6f03fd22fd2"
+        "39529cc15b77"
       ],
       "Story: Send one message and get one reply even when the request repeats / An interrupted reply keeps proof of an applied effect": [
         "b48ab685a6f5",
@@ -1261,12 +1261,12 @@
       "Story: Send one message and get one reply even when the request repeats / An aborted reply records what ended its turn, and never in its text": [
         "69a7ec336c46",
         "45559878e154",
-        "013adfd8c9e4"
+        "90fe51bf6167"
       ],
       "Story: Send one message and get one reply even when the request repeats / After a restart a repeat replays the stored reply, and a turn the restart cut is never run again": [
         "c9c5d01c1340",
         "346435f6414d",
-        "c7395705cba6"
+        "09c217dbe2d9"
       ],
       "## Story: Stop a reply and know whether it stopped": [
         "151bae6d1316"
@@ -1274,20 +1274,20 @@
       "Story: Stop a reply and know whether it stopped / A Stop is confirmed only when its turn ends within five seconds, and is otherwise uncertain": [
         "682989f801ad",
         "f9fc8b44dafe",
-        "013adfd8c9e4"
+        "90fe51bf6167"
       ],
       "## Story: Remember what of a spoken reply was heard": [
         "0022b9684a38"
       ],
       "Story: Remember what of a spoken reply was heard / A heard report only moves the heard boundary of an agent reply back, and never changes the reply": [
         "62bf6958ee4d",
-        "c81d0de74bbc",
-        "d00c84067f50"
+        "659a19cc364d",
+        "65fd6c195d87"
       ],
       "Story: Remember what of a spoken reply was heard / The heard part and the unheard remainder together are the whole reply": [
         "4e5281f6d6ec",
         "2fb8bd0d786e",
-        "f5e4dd4cc97e"
+        "b51c18355658"
       ],
       "## Story: Read my own private data in my own conversation": [
         "e4e6d019757d"
@@ -1295,7 +1295,7 @@
       "Story: Read my own private data in my own conversation / Only a turn the conversation's turn runner builds for the owner carries owner-only audience evidence, renewed only while that turn runs": [
         "ca39d90e892e",
         "9dec944be699",
-        "1aca314b6cd9"
+        "8d2a8e7f4d4c"
       ]
     },
     "spec/agent/client/turns.md": {
@@ -1312,7 +1312,7 @@
       "Story: Stop a reply without sending the next message against an uncertain room / Stop is posted once for the posted turn, and only a receipt for its room and reason confirms it": [
         "98d378cce788",
         "9a846857a58c",
-        "dd58382079ed"
+        "126c6d00372e"
       ],
       "Story: Stop a reply without sending the next message against an uncertain room / An uncertain Stop refuses the next send once and unbinds only the stopped conversation": [
         "787f9ed9b598",
@@ -1322,7 +1322,7 @@
       "Story: Stop a reply without sending the next message against an uncertain room / Binding another conversation or resetting starts a new generation with no open or stopped turn": [
         "d2d73fc9141c",
         "675281ce938f",
-        "0e961a434d4a"
+        "173a78f670dd"
       ],
       "Story: Stop a reply without sending the next message against an uncertain room / A stopped turn's user row is found by its clientMessageId alone, and only its own answer releases it": [
         "27385d4f74c2",
@@ -1619,6 +1619,10 @@
       "## Story: Ask the agent to do something and hear what happened": [
         "8e3caec206dd"
       ],
+      "Story: Ask the agent to do something and hear what happened / Only a private device turn of the launch owner may use coding tools": [
+        "befb3c44b9b1",
+        "f25b32d8d3e8"
+      ],
       "Story: Ask the agent to do something and hear what happened / A turn offers the model only registered actions the launch allows, and plans at most eight steps": [
         "d0c46ca82b1c",
         "096f47483ecb"
@@ -1655,7 +1659,7 @@
         "b974ebd9fc76"
       ],
       "Story: Ask the agent to do something and hear what happened / Every call of a turn is one the model chose, and a call this message serves in another place is refused before it runs and is no step of the turn": [
-        "2aa247c9d13f",
+        "32f3d9878e13",
         "cf1322b27eb0"
       ],
       "Story: Ask the agent to do something and hear what happened / The model reads what was said in the conversation, in a window taken once for the whole turn": [
@@ -1667,8 +1671,8 @@
         "af4e7472c483"
       ],
       "Story: Ask the agent to do something and hear what happened / An earlier reply reaches the model with the host's record of the tools its turn ran and how each ended": [
-        "0687efeb2304",
-        "ef03a029f46b",
+        "88f84dd84325",
+        "7e3c56f98911",
         "bad42a29b7ca"
       ],
       "Story: Ask the agent to do something and hear what happened / A planner can restore the turn's deferred history once and runs no sibling action from that response": [
@@ -1688,7 +1692,7 @@
         "0bbe494aa5d7"
       ],
       "Story: Ask the agent to do something and hear what happened / An identical call runs at most once per model response, and a settled effect is never repeated in the turn": [
-        "ab5961ffb995",
+        "464d274e5fd4",
         "33e58ae3a60e"
       ],
       "Story: Ask the agent to do something and hear what happened / Calls of one response run together only when each one only reads, and otherwise one at a time in the model's order": [
@@ -1808,7 +1812,7 @@
         "6bed7e7c6ef8"
       ],
       "Story: Hear only what my phone read or did / A question about the phone's texts or calls answered without reading them in this turn is asked to read them, and a sentence that they were not read is the last resort": [
-        "e97687eaf9c9",
+        "a0778a5c7a6d",
         "a64960219c8c"
       ],
       "Story: Hear only what my phone read or did / A request to press one control the screen lists, answered with no press of it, is asked for that press, and a sentence that it was not pressed is the last resort": [
@@ -1887,7 +1891,7 @@
       "Story: See a reply as it is written / Every stream that is not dropped ends with exactly one done or error frame, after which nothing is written": [
         "e35e57ba6eb9",
         "3ee97383ac3e",
-        "a02d8f4e4df4"
+        "d27c178236f4"
       ],
       "Story: See a reply as it is written / A client that leaves aborts the turn it streams, and nothing more is written to it": [
         "5a364ffb9656",
@@ -1968,8 +1972,13 @@
         "d784a1d9b35e"
       ],
       "Story: Offer the agent only what my device advertised / A workflow step negotiates what its device declared at registration": [
-        "d0c779d606d5",
+        "b7babc976144",
         "84a2bbde80af",
+        "a6d4d3f74075"
+      ],
+      "Story: Offer the agent only what my device advertised / Only confirmed missing controls offered now can be added while idle": [
+        "3e4f7506b71d",
+        "c4fe8ed2b2d8",
         "a6d4d3f74075"
       ],
       "Story: Offer the agent only what my device advertised / An operation runs only on a request that negotiated what it needs": [
@@ -2148,8 +2157,8 @@
         "6aa84ab0fdc3"
       ],
       "Story: Enroll my device and revoke it / The device context is served only for a live enrollment": [
-        "377076f4b181",
-        "759bfd943d36",
+        "053e8f0568de",
+        "d827bcb8be60",
         "828ce0db9bfe"
       ],
       "## Story: Approve a device request once and learn exactly what happened": [
@@ -2517,11 +2526,11 @@
         "2b35dc531eb1"
       ],
       "Story: Propose only operations the device can check / A screen press or fill acts on the one control its label names, at once only when that control is not consequential or answers the question in front as the owner's words chose, and never on a review card": [
-        "8b06cf925eec",
+        "27b246ee76bd",
         "221df7a41775"
       ],
       "Story: Propose only operations the device can check / A system control changes one volume, the appearance or the text size as the owner asked, and reports only what the phone read back": [
-        "dc63a1d24ad5",
+        "14ca189e4c68",
         "b8db4db8fabd",
         "d4c42f15d223"
       ],
@@ -2578,7 +2587,7 @@
       "Story: Draft a reply I can edit and send myself / Only an admitted thread with a person to answer reaches the model, and only once": [
         "b87afbaa5f4c",
         "42400b2ca652",
-        "23efae70f4f5"
+        "be7b6f740b19"
       ],
       "Story: Draft a reply I can edit and send myself / Message text reaches the model only as escaped data inside one thread block": [
         "eb1113eb3aa7",
@@ -2588,7 +2597,7 @@
       "Story: Draft a reply I can edit and send myself / The answer is one draft of at most 320 units, or none, and nothing is sent": [
         "e0d68beeca44",
         "dcaa59ea00dd",
-        "b88aae169237"
+        "b65178ecb966"
       ]
     },
     "spec/agent/deviceActions/surfaces.md": {
@@ -2649,7 +2658,7 @@
         "5cee8547a144"
       ],
       "Story: Call or text the person I named, as I named them / A proposed contact name is one the owner wrote as whole words, outside the text to send": [
-        "5729e4b6063a",
+        "89a26901a001",
         "e51c630fbf84",
         "2c3aa267684c"
       ],
@@ -2698,18 +2707,18 @@
         "73c130cbe0d8"
       ],
       "Story: Draft my text to the person I addressed, and read the sender only as I asked / A latest-sender read names the whole address only when the owner asked for the whole number, on a phone that names it": [
-        "8edd38a8a25f",
+        "bc1e32614108",
         "b1471f3d5647"
       ],
       "Story: Draft my text to the person I addressed, and read the sender only as I asked / A keypad, a Messages draft or a who-texted-me read runs without its card only as the owner asked": [
-        "ddb1009451c4",
+        "8265ee6864e2",
         "bbd91a4a8f06"
       ],
       "## Story: Tell me about the texts on my phone": [
         "c7723e0ad8e8"
       ],
       "Story: Tell me about the texts on my phone / A read of the owner's recent texts covers only the window, the person and the unread texts the owner asked about": [
-        "cb49863dc1f1",
+        "16e0d2223e42",
         "e94b715d19b8",
         "fc7099ba1a32"
       ],
@@ -2777,29 +2786,29 @@
         "8b54c47406b0"
       ],
       "Story: Boot from a launch and serve only when ready / Boot moves through its phases in order, each only from the one before": [
-        "da5c3692d6d4",
+        "00b93b9315ef",
         "54f7fab97c71",
-        "a2e663980189"
+        "13edd99031aa"
       ],
       "Story: Boot from a launch and serve only when ready / A refused launch fails before the store opens, as a configuration or credential error": [
         "cb0d36a372ff",
         "704874c6c9f7",
-        "f26a873ca3b5"
+        "e7ce2c6bd74e"
       ],
       "Story: Boot from a launch and serve only when ready / Runtime initialization is core's, and admission is open exactly while the transport is bound or binding and no stop began": [
         "94bd743e48a1",
         "d633953b51a1",
-        "f26a873ca3b5"
+        "e7ce2c6bd74e"
       ],
       "Story: Boot from a launch and serve only when ready / A cloud launch becomes ready with no plugin loaded": [
         "2262cd5573f6",
         "e28a7223cf61",
-        "f26a873ca3b5"
+        "e7ce2c6bd74e"
       ],
       "Story: Boot from a launch and serve only when ready / What boot acquired is held in boot order: store, runtime, plugins, transport": [
         "84717e7ca090",
         "5d6bf83b53b9",
-        "f26a873ca3b5"
+        "e7ce2c6bd74e"
       ],
       "## Story: Tell the host whether the agent can answer": [
         "42022d594d69"
@@ -2807,12 +2816,12 @@
       "Story: Tell the host whether the agent can answer / Health is 200 only when boot is done and no stop began, and it echoes this launch's epoch": [
         "0f6b8c82a76f",
         "f0f0d96f42e5",
-        "f26a873ca3b5"
+        "e7ce2c6bd74e"
       ],
       "Story: Tell the host whether the agent can answer / Status says running only when health says ready, and the agent can respond only with a text backend and an unblocked account": [
         "5e4146726216",
         "6a60229f1cde",
-        "f4b5e906ee2e"
+        "6c452d59104d"
       ],
       "## Story: Stop on a signal and exit with an honest code": [
         "956cc9aee411"
@@ -2820,22 +2829,22 @@
       "Story: Stop on a signal and exit with an honest code / The first signal stops the runtime at once, and a repeated signal joins that stop": [
         "616fd8dba2ad",
         "940bfbba9cad",
-        "ea19dd290e48"
+        "0d5273d0ae91"
       ],
       "Story: Stop on a signal and exit with an honest code / Stop releases everything boot acquired, newest first, and the store last as core's adapter close": [
         "bf0eca4819a2",
         "04d625f6b380",
-        "3ee36b02924c"
+        "f0467d2f999c"
       ],
       "Story: Stop on a signal and exit with an honest code / The exit code is the boot failure's code, else 0 after a clean release and 1 after a failed one": [
         "6a7839eb8255",
         "3f15f6515292",
-        "c27da385d299"
+        "1e14c82bda88"
       ],
       "Story: Stop on a signal and exit with an honest code / A requested stop ends in an exit": [
         "37afe1503b59",
         "9001596ed35b",
-        "f26a873ca3b5"
+        "e7ce2c6bd74e"
       ]
     },
     "spec/agent/index.md": {
@@ -2978,12 +2987,12 @@
       "Story: Ship one agent bundle whose contents and actions are known / A build is refused unless every input that emitted bytes comes from a named package inside the source root, at least one did, and the entry imports nothing but Node built-ins": [
         "45b8ba1d5042",
         "fc836a4e0a82",
-        "3524a4219b23"
+        "c6bdb10e706c"
       ],
       "Story: Ship one agent bundle whose contents and actions are known / An excluded package never ships": [
-        "2f4291678975",
-        "957b6b7337b3",
-        "7dc6c2f71937"
+        "d08f920d0d88",
+        "f6aefb1b88b0",
+        "a09f36c3cd97"
       ],
       "Story: Ship one agent bundle whose contents and actions are known / No bundle carries a model weight file or a Node addon": [
         "52894f0ae3a0",
@@ -2992,17 +3001,17 @@
       "Story: Ship one agent bundle whose contents and actions are known / A bundle without the local inference plugin carries only its required files and manifest, all at its root": [
         "95b09763ecbc",
         "2e67b659868b",
-        "650dfe950220"
+        "d0d4de74e56d"
       ],
       "Story: Ship one agent bundle whose contents and actions are known / A built bundle carries its entry file, the PGlite assets, the migrated snapshot and, with local inference, the vector extension": [
         "0e881aca1a1c",
         "fe5dd7a14e91",
-        "e7545ecba2cb"
+        "afeceb71a550"
       ],
       "Story: Ship one agent bundle whose contents and actions are known / A bundle is built only when every listed plugin and the product plugin ship as packages and the load smoke loaded them": [
         "e8b40352602a",
         "34e4653f93aa",
-        "644221e608a4"
+        "abd21f7bf00b"
       ],
       "Story: Ship one agent bundle whose contents and actions are known / A build pins the workflow worker's digest exactly when it carries the workflow plugin": [
         "954cbd3e9575",
@@ -3011,17 +3020,17 @@
       "Story: Ship one agent bundle whose contents and actions are known / A bundle is built only when its load smoke registered each action once under a non-empty name, each promoted action under a listed top-level umbrella": [
         "76d76b4534ee",
         "155e6ed304c2",
-        "3fb56a76cfc3"
+        "106cd85c7048"
       ],
       "Story: Ship one agent bundle whose contents and actions are known / A bundle is built only when its snapshot is migrated to the bundle's positive schema version": [
         "bd1631c54a9e",
         "b90572d3624c",
-        "a5442cab512a"
+        "cd21dd0c353e"
       ],
       "Story: Ship one agent bundle whose contents and actions are known / A readable manifest matches its bundle bytes and schema, and every built bundle has a readable manifest": [
         "470dad1be71a",
         "dd1ef747c83f",
-        "902325b7e706"
+        "21269800139e"
       ],
       "## Story: Declare which bundled plugins each device variant may load": [
         "eecdc83d6f88"
@@ -3057,7 +3066,7 @@
       "Story: Load only the plugins my product lists / A load list names only plugins the bundle carries or the agent's own modules": [
         "7b9fc67ced80",
         "079142673761",
-        "2cb6cca31c6a"
+        "116f77c1bce8"
       ],
       "Story: Load only the plugins my product lists / CALCULATE works out one arithmetic expression for any member and changes nothing": [
         "4bc9dd3ceefb",
@@ -3072,17 +3081,17 @@
       "Story: Load only the plugins my product lists / Storage, the cloud link and the privacy service are reserved and cannot be listed": [
         "d8eafb1f7c64",
         "ea44a3ef70a2",
-        "877911c490a3"
+        "27cfeb5daec4"
       ],
       "Story: Load only the plugins my product lists / Storage loads first, then the cloud link, the privacy service, the listed plugins in order and the product plugin last": [
         "22b02f99d88c",
         "3286f3c5a56c",
-        "6a66c84aa027"
+        "9ad6c375586f"
       ],
       "Story: Load only the plugins my product lists / A refused plan loads nothing more": [
         "e3b0c44298fc",
         "b9da8809418b",
-        "6a66c84aa027"
+        "9ad6c375586f"
       ],
       "## Story: Register my product's own actions and routes": [
         "595ee5fc790b"
@@ -3090,17 +3099,17 @@
       "Story: Register my product's own actions and routes / The product plugin must be in the bundle": [
         "e3b0c44298fc",
         "5bc3a79c4e64",
-        "6a66c84aa027"
+        "9ad6c375586f"
       ],
       "Story: Register my product's own actions and routes / A product route never claims a route prefix an agent module owns": [
         "dbf2dcf09259",
         "7633f0f32c0e",
-        "ee5eb7476320"
+        "29665f02f811"
       ],
       "Story: Register my product's own actions and routes / The agent is ready only when every allowed action is registered": [
         "22f9d97ab5bf",
         "26cc9749b504",
-        "ee5eb7476320"
+        "29665f02f811"
       ],
       "## Story: Run my workflows only in the pinned worker": [
         "a0be171ed9e4"
@@ -3108,17 +3117,17 @@
       "Story: Run my workflows only in the pinned worker / The worker is installed only after its executable digest matches the launch": [
         "4a5eceeb4203",
         "50873445f847",
-        "9b54161d9a42"
+        "f7dfe4e8c2fc"
       ],
       "Story: Run my workflows only in the pinned worker / The worker never receives the credential, the launch token or the storage key": [
         "17f2c3cc7e1c",
         "4ac034e26962",
-        "6a66c84aa027"
+        "9ad6c375586f"
       ],
       "Story: Run my workflows only in the pinned worker / Host runtime services register with storage before every listed plugin, never under an agent service's name, and a pinned worker is the workflow-worker service": [
         "a772ea4f3a2e",
         "351e7cb23341",
-        "ee5eb7476320"
+        "29665f02f811"
       ],
       "## Story: Swap a listed plugin's code while the agent runs": [
         "25a7d9b5bacd"
@@ -3126,22 +3135,22 @@
       "Story: Swap a listed plugin's code while the agent runs / Only a loaded plugin that is not reserved is swapped, one at a time, while the agent is ready": [
         "a35994a20167",
         "c70ca0fbf7dd",
-        "6a66c84aa027"
+        "9ad6c375586f"
       ],
       "Story: Swap a listed plugin's code while the agent runs / A swap that claims another owner's route or action, or leaves the allowlist stale, restores the plugin it replaced": [
         "c8c13ac6f847",
         "bbf1a02614bb",
-        "2e824184dbec"
+        "0a962b6e3571"
       ],
       "Story: Swap a listed plugin's code while the agent runs / Between swaps a ready agent serves its whole allowlist": [
         "e3b0c44298fc",
         "07d0e73909c5",
-        "96057741f303"
+        "3bfe565d1523"
       ],
       "Story: Swap a listed plugin's code while the agent runs / A change the host reaches restarts the agent; any other swaps exactly the plugins that reach it": [
         "d02328f47d0d",
         "e67f8cf1551d",
-        "b0f6cf00c258"
+        "6fed264b5683"
       ]
     },
     "spec/core/occurrenceWindow.md": {
@@ -3671,7 +3680,7 @@
         "61f50ad10676"
       ],
       "Story: Leave out what an action does not need / An optional field of an action's input is absent or holds a value": [
-        "817ba103a1d4",
+        "46300849ecdc",
         "2488e59a61bd"
       ]
     },
@@ -3711,7 +3720,7 @@
         "68642be36a3d"
       ],
       "Story: Switch to the view the agent named / The agent prepares a navigation only for the renderer bound to its turn and one view its name resolves to": [
-        "8931a0160643",
+        "c6ed5d38405b",
         "c8a6dd2dc4b9",
         "378578951055"
       ],
@@ -3834,32 +3843,32 @@
       "Story: Send my words once I finish speaking / A session owns one microphone capture, and a half-duplex session reopens it only after the turn": [
         "238256c10e4e",
         "296d458c40f0",
-        "9ebb81985137"
+        "2ed3d4a33067"
       ],
       "Story: Send my words once I finish speaking / A capture that failed to close is kept until it confirms its release, and no capture opens over it": [
         "85f3abf1fa95",
         "8bc009f7346b",
-        "ee77d8d8bd38"
+        "f8abf2f7d7c0"
       ],
       "Story: Send my words once I finish speaking / A session's timings and Stop report are the profile it started with: a short gap no longer than the long gap, a long gap of at most 10,000 ms, a hold of at most 5,000 ms, and 300, 1,200 and 700 ms with a heard report on Stop by default": [
         "699d1175b74b",
         "b66d1f9f1ca1",
-        "9cd4e99138dd"
+        "0db41f51eaea"
       ],
       "Story: Send my words once I finish speaking / New speech advances the utterance epoch, so an answer asked for an older utterance changes nothing": [
         "5c74ea768fd0",
         "e24e0e8185b7",
-        "3558655934b8"
+        "2a9c9823f305"
       ],
       "Story: Send my words once I finish speaking / Only a complete end-of-turn score submits before the 1,200 ms long gap, which always submits": [
         "266a0ea90b84",
         "f25378b57b57",
-        "7a6ea99afc81"
+        "2f9f5e21b018"
       ],
       "Story: Send my words once I finish speaking / A turn is sent once, and a half-duplex turn only after the capture confirmed its close": [
         "fe4c33f03cfc",
         "4ac32412510a",
-        "ee77d8d8bd38"
+        "f8abf2f7d7c0"
       ],
       "## Story: Send only what I meant": [
         "9485fffca51a"
@@ -3867,7 +3876,7 @@
       "Story: Send only what I meant / Filler, sound annotations and the assistant's own echo are never a turn": [
         "a5dfd241734d",
         "0f57a9901ad3",
-        "8826b1167dc3"
+        "6e5f7dbb8b81"
       ],
       "Story: Send only what I meant / Without a scorer, how an utterance ends says how likely it is finished": [
         "e998d0fb9da5",
@@ -3876,22 +3885,22 @@
       "Story: Send only what I meant / The turn signal lets the agent speak only for an accepted, addressed turn that is not its own voice, and keeps the floor with the person while the utterance is likely unfinished": [
         "7d12fd60f256",
         "1714624cae50",
-        "ee77d8d8bd38"
+        "f8abf2f7d7c0"
       ],
       "Story: Send only what I meant / Dictation never submits by itself": [
         "8ddafac4fdbb",
         "03e4773327ec",
-        "ee77d8d8bd38"
+        "f8abf2f7d7c0"
       ],
       "Story: Send only what I meant / A barge-in is confirmed only by an accepted transcript or a 700 ms hold": [
         "f92ab1753cac",
         "d6ad3f6b2f30",
-        "d31b4daeb855"
+        "cd88ba5e6140"
       ],
       "Story: Send only what I meant / A turn taken back before its reply started is carried into the utterance in progress, and the next turn names the one it replaces": [
         "216cec13a4d9",
         "9b4f0fe989c9",
-        "a032d1728e93"
+        "aa512650f41c"
       ],
       "## Story: Report what of an interrupted reply I heard": [
         "805ee11899bb"
@@ -3899,12 +3908,12 @@
       "Story: Report what of an interrupted reply I heard / A reply plays segment by segment, and a cut or broken one reserves one report": [
         "dbe1b7098193",
         "0b34f551f629",
-        "d4bd112bd588"
+        "d5c596bacbc9"
       ],
       "Story: Report what of an interrupted reply I heard / A report is posted at most twice, the second 1,500 ms after a lost or missing answer, and its outcomes stay distinct": [
         "051d08e043a8",
         "9b7c7a6ac2ec",
-        "ee77d8d8bd38"
+        "f8abf2f7d7c0"
       ],
       "## Story: Show which phase the voice session is in": [
         "57c0be699460"
@@ -3912,7 +3921,7 @@
       "Story: Show which phase the voice session is in / The shown phase is computed from the session state, never kept apart": [
         "51f679d8eade",
         "24f2868cba20",
-        "ee77d8d8bd38"
+        "f8abf2f7d7c0"
       ]
     },
     "spec/agentOrchestrator/index.md": {
@@ -3923,7 +3932,7 @@
         "ca3ec0272ca8"
       ],
       "Story: Direct an authorized task to the intended subagent and evaluate its result / A named target receives the directive without affecting other subagents": [
-        "7ce594449e36",
+        "bd7cb2df2255",
         "679f5185c0b5"
       ],
       "Story: Direct an authorized task to the intended subagent and evaluate its result / An @-mention of a subagent addresses only the subagents it mentions": [
@@ -3940,8 +3949,8 @@
         "48ea2601ea9d"
       ],
       "Story: Direct an authorized task to the intended subagent and evaluate its result / The orchestrator's catalogs, live digests and the latest change set are offered in the coding contexts": [
-        "55fe9a33ac41",
-        "23da40600233",
+        "8070f4084ee1",
+        "ecad1815e852",
         "7f4089c2f351"
       ]
     },
@@ -3953,12 +3962,12 @@
         "572a2fd09ea8"
       ],
       "Story: Route coding tasks to authorized adapters, coordinate parallel lanes safely, and compact context within budget / Backend routing follows strict precedence while honoring operator allow-lists": [
-        "b74710798152",
+        "d41c71e09471",
         "43e7eaa38823"
       ],
       "Story: Route coding tasks to authorized adapters, coordinate parallel lanes safely, and compact context within budget / Multi-lane wave execution prevents scope collisions and enforces concurrency and budget caps": [
-        "17d5288865b4",
-        "e90d0a404411"
+        "a2900eed33b6",
+        "9c5bf28006cf"
       ],
       "Story: Route coding tasks to authorized adapters, coordinate parallel lanes safely, and compact context within budget / Output truncation and shift-handoff compaction keep context within token budgets": [
         "5bb17276ac6b",
@@ -3973,16 +3982,16 @@
         "80b26c6fa11a"
       ],
       "Story: Admit coding agent sessions within concurrency and disk limits / Active workers and queued admissions stay within configured bounds": [
-        "d4b0069a5971",
-        "64a6bbca59ad"
+        "5e5d5ea28e93",
+        "b723fecea6b9"
       ],
       "Story: Admit coding agent sessions within concurrency and disk limits / A turn completes only when the agent itself ends it": [
-        "6534e75d6009",
+        "4d99cc5e2a25",
         "d2346d2f8bd5"
       ],
       "Story: Admit coding agent sessions within concurrency and disk limits / Disk budget and subscription attendance fail closed": [
         "c572efe11908",
-        "bebfdd960159"
+        "4bc6833be04f"
       ]
     },
     "spec/agentOrchestrator/taskLifecycle.md": {
@@ -3993,12 +4002,12 @@
         "ed2ee90f8614"
       ],
       "Story: Track an orchestrated coding task from creation through verified completion / A task transitions only along valid lifecycle edges and respects coordinator authority": [
-        "23adc2099ccd",
+        "a487170cd1e5",
         "2c5bf1f568ba"
       ],
       "Story: Track an orchestrated coding task from creation through verified completion / Verification and crash retries are strictly bounded and archive or reopen preserve generation monotonicity": [
-        "b89b009cf792",
-        "b23cedc3ec10",
+        "c7618974c31a",
+        "029c0ddad8f5",
         "23e178a993ab"
       ],
       "Story: Track an orchestrated coding task from creation through verified completion / The TASKS action is offered in coding and connector contexts to the owner alone": [
@@ -4019,7 +4028,7 @@
         "645bef25bfe9"
       ],
       "Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly / Diff secrets, critical findings and oversized diffs block a commit, and refined criteria keep a floor": [
-        "c1bcdef06b88",
+        "b60ddccf2641",
         "31e02cb2c6f9"
       ],
       "Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly / Bounded verification and classification tasks route to fast low-latency evaluators": [
@@ -10527,11 +10536,11 @@
         "0b522cbc6841"
       ],
       "Story: Protect workspace files against stale edits, accidental overwrites, and secret leaks / Reading a file records its current revision and binds a resumable reference": [
-        "437d331410d2",
+        "3c920e730802",
         "e805f369b465"
       ],
       "Story: Protect workspace files against stale edits, accidental overwrites, and secret leaks / Editing or overwriting requires a fresh read, unambiguous match, and clean content": [
-        "4d744c861fa8",
+        "6c52bc60229e",
         "6b5934ed5696",
         "eeb3f620e627"
       ],
@@ -10550,12 +10559,12 @@
         "eeb3f620e627"
       ],
       "Story: Protect workspace files against stale edits, accidental overwrites, and secret leaks / READ, WRITE, EDIT and FILE work on workspace files for an admin": [
-        "fd7d6bfb43bf",
+        "4ab98d770f8e",
         "857b84f79131",
         "caffe35bcb4e"
       ],
       "Story: Protect workspace files against stale edits, accidental overwrites, and secret leaks / WEB_FETCH, PUBLIC_WEB_FETCH and CODING_WEB_SEARCH read the public web": [
-        "69ba46e02211",
+        "303188c00dd6",
         "cb94b4f21978",
         "caffe35bcb4e"
       ]
@@ -10565,14 +10574,14 @@
         "cb9903703328"
       ],
       "## Story: Read and edit my authorized project files": [
-        "09e0bd5c16da"
+        "18e44270d4ed"
       ],
       "Story: Read and edit my authorized project files / File actions use the canonical workspace and path identity supplied by the host": [
         "15a08144e716",
         "1521772fc1f0"
       ],
       "Story: Read and edit my authorized project files / A command uses the current authorized workspace and a bound approval when required": [
-        "ffa17b25aad1",
+        "e0de0ba5aaac",
         "bee3928259d4",
         "da21857d089c"
       ],
@@ -10588,8 +10597,8 @@
         "924ab47658be"
       ],
       "Story: Enforce sandbox confinement and bounded tool outputs / The coding tool catalog and the conversation's shell history are offered in the code, terminal and automation contexts": [
-        "1196bf04d0d6",
-        "07c62c222ea6",
+        "74760a3d5ffd",
+        "b8d1f4d02cdb",
         "7f4089c2f351"
       ]
     },
@@ -10601,7 +10610,7 @@
         "8335559027e6"
       ],
       "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts / Destructive commands require a bound, unexpired, single-use confirmation challenge": [
-        "457577de1348",
+        "ae71cce96672",
         "5803ce442521"
       ],
       "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts / Background shell sessions enforce concurrency caps and monotone incremental output polling": [
@@ -10614,12 +10623,12 @@
         "201b7f7a1863"
       ],
       "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts / Leased output artifacts allow bounded paging until lease expiration": [
-        "794e774b979f",
+        "657531e83be3",
         "20542ff2354d",
         "3a1ec8e21da0"
       ],
       "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts / SHELL runs commands and manages background jobs and history for an admin": [
-        "09e7f73577cd",
+        "b20aeb2b0a44",
         "9d39b3d9ae69",
         "caffe35bcb4e"
       ],
@@ -10637,7 +10646,7 @@
         "885c069f9794"
       ],
       "Story: Fetch and search the public web without leaking secrets or touching private networks / Public web requests require an active capability, HTTPS without credentials or private addresses, and bounded responses": [
-        "8f661f0c8807",
+        "72960479f3a2",
         "dba464227508"
       ]
     },
@@ -10819,17 +10828,17 @@
       "Story: See each saved change reach my running agent / The log keeps the newest 50 reports": [
         "27dcaea076d6",
         "540ba77c58da",
-        "6a66c84aa027"
+        "9ad6c375586f"
       ],
       "Story: See each saved change reach my running agent / Restarting leads to Serving or Down": [
         "dbfdf8029e91",
         "62cb84bf8cc5",
-        "df11028e1f3b"
+        "62faf3a19e81"
       ],
       "Story: See each saved change reach my running agent / Opening or reconnecting a tab shows the server's current link and recent reports": [
         "49c9392a422d",
         "2cf1cdbbbd66",
-        "af48b9a6be9f"
+        "486d1c654cba"
       ],
       "Story: See each saved change reach my running agent / The console excludes its listed file-writing agent tools from a launch": [
         "d1dfe0e0729c",
@@ -10947,13 +10956,13 @@
         "98f6733ca07d"
       ],
       "Story: Share injected managers across bundled core copies / A symbol slot is the single source of manager identity": [
-        "bc82669af1d1",
-        "90fd05d0cd6e"
+        "5290c2b2c3e8",
+        "66deb68538c4"
       ],
       "Story: Share injected managers across bundled core copies / An active operation retains the manager captured at entry": [
         "1e1f5b2a757e",
         "2472b9d77aa3",
-        "22ea4e0126d4"
+        "b24814bcef19"
       ]
     },
     "spec/core/anonymousIdentity.md": {
@@ -11181,7 +11190,7 @@
         "007127e6951f"
       ],
       "Story: Change roles against fresh authority / Trusted ownership and deliberate grants determine resolved roles": [
-        "45fa0aa8b56e",
+        "e7bd0a10ab3e",
         "ee378a2c268b",
         "236c467d1885"
       ]
@@ -11914,7 +11923,7 @@
         "6d834840823d"
       ],
       "Story: Admit content and outbound data / A secret never appears in a log line": [
-        "df55252901fd",
+        "dec6d1359626",
         "2294d24c6f03"
       ],
       "Story: Admit content and outbound data / Outbound text carrying the content envelope is blocked": [
@@ -13144,7 +13153,7 @@
         "e08b363134b9"
       ],
       "Story: Share exactly equivalent provider requests / Structural key equality includes every coalescing dimension": [
-        "79c968695709",
+        "839cf1936ec8",
         "f132e0a11e91",
         "37248d49c82b"
       ],
@@ -13942,7 +13951,7 @@
         "fd995fc0db64"
       ],
       "Story: Compose prompt state / A composition includes exactly the providers whose gate admits the caller": [
-        "f502a2203d10",
+        "16c0cd19ad92",
         "4c2e0462800f",
         "35071fc044a8"
       ],
@@ -14606,6 +14615,15 @@
         "aba13cb62623",
         "eb3f5dcb9e07",
         "caffe35bcb4e"
+      ],
+      "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval / The agent reads managed Drive through the device's broker when the host names one, and otherwise through its cloud link": [
+        "a2f9d1aed677",
+        "6227a3aa2033"
+      ],
+      "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval / The drive broker's bearer leaves only to its shape check and the authorization header of a broker read": [
+        "d36d21272de0",
+        "48b36affffc3",
+        "28827681e449"
       ]
     },
     "spec/elizaCloud/index.md": {
@@ -19059,7 +19077,7 @@
         "b1a59cd28f7a"
       ],
       "Story: Search near me with where my phone is now / A position reported with the message serves a nearby search only while it is recent": [
-        "58e3e73df986",
+        "c8920584fad4",
         "f55e53549302"
       ],
       "Story: Search near me with where my phone is now / A kind of place near a named place is searched around that place, never around the phone": [
@@ -19201,7 +19219,7 @@
         "467fd2cc1ad1"
       ],
       "Story: Share a place only once I agree, and hear where Maps works / Asked where Maps works, the reply states only what Cloud Maps reports": [
-        "e0712dc24c1c",
+        "187b85afbe4b",
         "fd257603bccd"
       ],
       "## Story: Hear Maps answer in its own words": [
@@ -20966,7 +20984,7 @@
         "04d2061a3049"
       ],
       "Story: Organize my notes only where I can see it / A proposed folder is one the device sent, or a new name the owner said": [
-        "6728e4bb6237",
+        "3bdb51dc0713",
         "f5cb97d5740c"
       ]
     },
@@ -21035,7 +21053,7 @@
         "fd8d292a9609"
       ],
       "Story: Keep my notes as one collection the agent edits only as I asked / The agent reads and changes Notes only for the owner, and changes the note the model picked": [
-        "4a2713be4a57",
+        "bdb3e9bf13c0",
         "3a2b1fd95e06"
       ],
       "Story: Keep my notes as one collection the agent edits only as I asked / A read by a title no saved note has reads nothing and offers the one note whose title holds it": [
@@ -21340,6 +21358,11 @@
         "5bf90d12e087",
         "918c3420debc"
       ],
+      "Story: Sign out or reset cleanly / Android removes only the credential and generation reviewed for sign-out": [
+        "2c09e9592e85",
+        "10d893fe86d8",
+        "50ab388bc329"
+      ],
       "Story: Sign out or reset cleanly / A duty is asked up to three times in this process and once at each later start, until the cloud answers or the key lapses": [
         "a9ad1b524228",
         "826a31cc5844",
@@ -21364,7 +21387,7 @@
         "c8c3d421ea76"
       ],
       "Story: Confirm it is me before a billing change / A reader starts a refresh only when none is in flight, and later readers wait for it": [
-        "d9eb4d599e48",
+        "92e6902e082f",
         "7195817149f7",
         "a7b25f880b44"
       ]
@@ -21433,52 +21456,52 @@
       "Story: Start my agent with my character, policy and model / Each data file is at most 256 KiB, and the host and policy files are schema 1": [
         "d907143092cf",
         "83ab25c0cdd2",
-        "4604bcfa23aa"
+        "b88789e98b73"
       ],
       "Story: Start my agent with my character, policy and model / The host file names a qualified service class, and status and failure notification words of 1 to 200 characters on two differently named channels": [
         "241ed54f4edb",
         "658cb92ee2dc",
-        "40ef84d2c0fa"
+        "d7a04cf94a8f"
       ],
       "Story: Start my agent with my character, policy and model / The renderer's route list is admitted whole by the route gate's own rule": [
         "c672994ffb2c",
         "27f3a6f460f7",
-        "67f8265e1c3d"
+        "aa21c76f792e"
       ],
       "Story: Start my agent with my character, policy and model / The character, policy and launch settings are admitted exactly as the agent admits them": [
         "38aa49814461",
         "f0f26c9f8022",
-        "56eb45ea5895"
+        "d1529cca4945"
       ],
       "Story: Start my agent with my character, policy and model / A refused file is a configuration error whoever is signed in, and a cloud launch without an active key is a credential error": [
         "24998461955f",
         "953e21159d13",
-        "64717dcd1e1b"
+        "e685dd35e6dd"
       ],
       "Story: Start my agent with my character, policy and model / The launch carries the active key's account and the staged worker, and never an agent id": [
         "db95a2bc0f6d",
         "42cb572774fb",
-        "cfb368355bfa"
+        "ba2cd592438b"
       ],
       "Story: Start my agent with my character, policy and model / A launch carries the Google consent the owner saved, else the host file's": [
         "caf7473a4000",
         "793b2a55016e",
-        "13ec1b7bd9c6"
+        "82cd251f72e9"
       ],
       "Story: Start my agent with my character, policy and model / Only a cloud launch is framed with the device key, and an own-key launch with the owner's provider key or none": [
         "4d82e1953651",
         "5bc432ff110a",
-        "13ec1b7bd9c6"
+        "82cd251f72e9"
       ],
       "Story: Start my agent with my character, policy and model / Only a cloud launch is handed the mail broker, by its address and a bearer for that launch, never a credential": [
-        "5eaed9434153",
+        "21f587465d21",
         "43ce5ba85312",
-        "13ec1b7bd9c6"
+        "82cd251f72e9"
       ],
       "Story: Start my agent with my character, policy and model / A ready launch is admitted unless its backend needs a fitting credential and the frame lacks one": [
         "ae5373739577",
         "0d7bfa06f253",
-        "13ec1b7bd9c6"
+        "82cd251f72e9"
       ]
     },
     "spec/os/agentService/health.md": {
@@ -21519,7 +21542,7 @@
       ],
       "Story: Embed, speak and transcribe on my phone through my app alone / Only the app's own process is served, for an operation the host offers, within its frame limit and its model storage": [
         "2db8f2cdb512",
-        "b596f0ee0795"
+        "9502c54aff60"
       ],
       "Story: Embed, speak and transcribe on my phone through my app alone / One pass runs at a time on its own context, nothing is freed under it, and a failed pass drops the context it used": [
         "f1c513a63112",
@@ -21544,37 +21567,37 @@
       "Story: Start the agent after checking its payload / A start begins a new launch only from Stopped or Failed, and a start asked during a stop runs after the exit": [
         "e21a054ac250",
         "ecd9f9838fcc",
-        "ff7552ef2cc2"
+        "4219018bdc99"
       ],
       "Story: Start the agent after checking its payload / A child is spawned only after the stale child is reaped, a key is held and every check passed": [
         "8baf046d0da1",
         "969eed0411c9",
-        "769b93c9af89"
+        "4f48bf86c2d6"
       ],
       "Story: Start the agent after checking its payload / The agent runs only once it answers ready for this launch, and a launch that never does is restarted after the health delay": [
         "75720008cf08",
         "974674c859f6",
-        "f76f88e18334"
+        "90599a808810"
       ],
       "Story: Start the agent after checking its payload / A failure no check names fails a checking launch as Runtime at once, and a spawned or running one after its child exits": [
         "cd18c9e7ad4f",
         "bf26de919020",
-        "7e630db5b93a"
+        "ce05940da3b8"
       ],
       "Story: Start the agent after checking its payload / A stop before the spawn spawns nothing, and a stop of a live child waits for its exit": [
         "8bcd68d212de",
         "c867638b11f2",
-        "75e06de5f519"
+        "811ac89f8d40"
       ],
       "Story: Start the agent after checking its payload / The service restarted by Android keeps the epoch, the key and the hold, and leaves its old child to be reaped": [
         "47e3afb59d49",
         "a95b2256cb5f",
-        "7e630db5b93a"
+        "ce05940da3b8"
       ],
       "Story: Start the agent after checking its payload / The status names a failure exactly when the service failed, and the notification is up in every state but Stopped": [
         "0cbc70110e09",
         "a3508d784efb",
-        "7e630db5b93a"
+        "ce05940da3b8"
       ],
       "## Story: See a failed agent even when I silence its status": [
         "1211af43c45a"
@@ -21582,7 +21605,7 @@
       "Story: See a failed agent even when I silence its status / A failed agent's notice is on the alerts channel with the failure words, and a starting, running or stopping agent's on the status channel": [
         "9d91bb72ef6c",
         "18ac217c0c1b",
-        "743b73c83d2a"
+        "7b37fa8bbd60"
       ],
       "## Story: Restart a crashed or unhealthy agent until it stays up": [
         "01fd71dcc2af"
@@ -21590,17 +21613,17 @@
       "Story: Restart a crashed or unhealthy agent until it stays up / Any exit after readiness is a crash, and every crash is restarted after the health delay": [
         "9c6c9e2d2a79",
         "2526d059956c",
-        "23694cc9a60f"
+        "a3360002c3c8"
       ],
       "Story: Restart a crashed or unhealthy agent until it stays up / An unhealthy verdict kills the child and counts as a crash": [
         "dbb861188ac3",
         "ef2aea100e0a",
-        "7e630db5b93a"
+        "ce05940da3b8"
       ],
       "Story: Restart a crashed or unhealthy agent until it stays up / Five minutes of running reset the restart delay": [
         "c3022fa34e0a",
         "10420017323e",
-        "7e630db5b93a"
+        "ce05940da3b8"
       ],
       "## Story: Start the agent when I sign in and stop it when I sign out": [
         "49bdb1edf991"
@@ -21608,17 +21631,17 @@
       "Story: Start the agent when I sign in and stop it when I sign out / Sign-out or an expired key fails the agent as Credential, and a key that arrives then starts it": [
         "18bfb9daa85e",
         "ebddd97b8c2c",
-        "6cae7365947e"
+        "95b9c7e4cfbb"
       ],
       "Story: Start the agent when I sign in and stop it when I sign out / Another account's key restarts the agent on that account's directory": [
         "149f1896cd19",
         "39e2cdb59efe",
-        "7e630db5b93a"
+        "ce05940da3b8"
       ],
       "Story: Start the agent when I sign in and stop it when I sign out / A replaced mail broker restarts a starting or running agent, and leaves a stopping agent's exit to decide what follows": [
         "d4b359d9e10b",
         "0f8fd2ceea4f",
-        "7e630db5b93a"
+        "ce05940da3b8"
       ],
       "## Story: Hand a new device key of the same account to the running agent": [
         "f3e2020ac530"
@@ -21626,7 +21649,7 @@
       "Story: Hand a new device key of the same account to the running agent / A newer key of the same account is pushed to a running agent and never changes the phase": [
         "ca5000948043",
         "1cb3eb0ef75b",
-        "7e630db5b93a"
+        "ce05940da3b8"
       ],
       "## Story: Recover my agent's records after a storage failure": [
         "5f27f0e07784"
@@ -21634,7 +21657,7 @@
       "Story: Recover my agent's records after a storage failure / Only the exact review token of this failure moves the data aside, and then the agent may start": [
         "f21f44151931",
         "d36ffe705740",
-        "7e630db5b93a"
+        "ce05940da3b8"
       ],
       "## Story: Hold the agent for an app update": [
         "b18155a084a5"
@@ -21642,7 +21665,7 @@
       "Story: Hold the agent for an app update / A hold is taken only with no child, blocks every start and is released only for its target or an ended attempt": [
         "2954654df470",
         "14612832341a",
-        "7e630db5b93a"
+        "ce05940da3b8"
       ]
     },
     "spec/os/android/deletionWindow.md": {
@@ -22889,6 +22912,11 @@
         "db9ddc19c6bb",
         "4590b4c30504",
         "666693841c73"
+      ],
+      "Story: Keep revealed and copied passwords with their current owner / A native card editor saves only for its original unlock and owner": [
+        "bda36da6e490",
+        "8f2439e8a41c",
+        "e30aec52da66"
       ],
       "Story: Keep revealed and copied passwords with their current owner / A copied password is cleared from the clipboard only while it is still the app's own clip": [
         "3907adaf8da5",
@@ -25326,8 +25354,8 @@
         "9d58a046bbbf"
       ],
       "Story: Let my agent read my mail without holding a mail credential / The broker forwards only the owner's Gmail and Calendar reads, with the lease, while the launch's owner holds it": [
-        "2cb81e3e3b8c",
-        "09d5f5082105",
+        "137f85b1a5bf",
+        "1f4f52c18392",
         "f6c70ea7336b"
       ],
       "Story: Let my agent read my mail without holding a mail credential / The agent gets the cloud's status and body, or a refusal naming why nothing was read, and never the credential that read it": [
@@ -26064,7 +26092,7 @@
         "183385398129"
       ],
       "Story: Gate interactive and vendor PTY access / Launcher Cloud authority owns or disables the Cloud tuple": [
-        "d11867aa6cbd",
+        "771bb8e1d4c3",
         "71e405292db6"
       ],
       "Story: Gate interactive and vendor PTY access / A session's credential leaves only into the environment of the child it spawns": [
@@ -26854,7 +26882,7 @@
         "cdac4fb25ddb"
       ],
       "Story: Connect my Slack account in each of my workspaces / The Slack actions read a connected workspace for the owner": [
-        "d279a1220170",
+        "cb0def61e291",
         "784beb3b06bc",
         "caffe35bcb4e"
       ],

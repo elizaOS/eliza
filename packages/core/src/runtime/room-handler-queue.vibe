@@ -706,6 +706,7 @@ module edge {
     }
 
     /** @throws {never} */
+    // spec/core/multiRoomLeases.md, "Story: Own a room set through the callback and every admitted write"
     async withLeases<T>(
       roomIds: Iterable<string>,
       fn: (leases: ReadonlyMap<string, RoomHandlerLease>) => Promise<T>,

@@ -18,6 +18,7 @@
     ]
   },
   "include": [
+    "consumer-contracts.ts",
     "src",
     "test",
     "gen/*.ts",

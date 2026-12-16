@@ -125,6 +125,9 @@ it.effect("Signal client decodes routes and drives chat list and conversation sc
   try list.send({ type: "mutateChat", kind: "PinChat", chat: "aci:alice", flag: true })
   try list.send({ type: "mutateChat", kind: "MarkChatRead", chat: "aci:alice", flag: true })
   const listView = try list.view()
+  // spec/signal/outside.md, "Story: Read from outside"
+  const replayed = try list.send({ type: "listed", ticket: listView.state.list.ticket, answer: { tag: "ListErr", failure: "Revoked" } })
+  const afterReplay = try list.view()
 
   const thread = try signalConversationScreen(client)
   try thread.send({ type: "sessionChanged", signedIn: true })
@@ -160,6 +163,8 @@ it.effect("Signal client decodes routes and drives chat list and conversation sc
 
   try Effect.try(() => {
     assert.strictEqual(opened, true)
+    assert.strictEqual(replayed, false)
+    assert.deepStrictEqual(afterReplay.chats, listView.chats)
     assert.strictEqual(listView.chats.length, 1)
     assert.strictEqual(listView.chats[0]?.pinned, true)
     assert.strictEqual(listView.chats[0]?.unread, 0)

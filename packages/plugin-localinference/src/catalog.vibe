@@ -32,7 +32,7 @@ const eliza1Bundle = "https://huggingface.co/elizaos/eliza-1/resolve/main/bundle
 const bgeRevision = "d32f8c040ea3b516330eeb75b72bcc2d3a780ab7"
 const bgeFile = "bge-small-en-v1.5-f16.gguf"
 const piiRouterFile = "bert-tiny-pii-router-q8_0.gguf"
-const piiDetectorFile = "nym-pii-multilingual-small-q8_0-emb-f16-body.gguf"
+const piiDetectorFile = "nym-pii-multilingual-small-q4_0-emb-q8_0-body.gguf"
 
 export type Catalog = Readonly<Record<CatalogId, CatalogModel>>
 
@@ -79,7 +79,7 @@ export const curatedModels: Catalog = {
       files: [{
         path: piiDetectorFile,
         url: `https://huggingface.co/elizaos/pii-models-gguf/resolve/main/${piiDetectorFile}`,
-        sha256: "047dca00892e3aff00ccc500095ab6c95d1f42f94da8a40300862bf4abd7ccf9",
+        sha256: "0ad9bebd9d0eb10c7125595fc50df1c2aac7ddac56d2d524b01fdab63eab608c",
       }],
     },
   },

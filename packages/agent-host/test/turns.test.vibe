@@ -502,10 +502,12 @@ module node {
     const notAboutTexts = await turn("What's a good message for a birthday card?", said("Happy birthday, and many more!"))
     const sentByMe = await turn("Who did I send messages to yesterday?", said("You texted Shaw and Maya."), said("Shaw and Maya."))
     const slackbot = await turn("Summarize the latest message from Slackbot in one sentence without quoting it", said("Slack is unavailable."))
+    const byId = await turn("Read the latest message from <@USLACKBOT>", said("No Slackbot conversation was found."))
     const owedRead = "no read of them ran in this turn"
     const told = (seen: { readonly notes: readonly string[] }) => seen.notes.some((note) => note.includes(owedRead))
     return {
       slackbot: { reply: slackbot.reply, operations: slackbot.operations, calls: slackbot.calls, told: told(slackbot) },
+      byId: { reply: byId.reply, operations: byId.operations, calls: byId.calls, told: told(byId) },
       missed: { reply: missed.reply, operations: missed.operations, told: told(missed) },
       summarized: { reply: summarized.reply, operations: summarized.operations, calls: summarized.calls, told: told(summarized) },
       fromMemory: { reply: fromMemory.reply, operations: fromMemory.operations, calls: fromMemory.calls },
@@ -894,7 +896,7 @@ it.live(`Two brief changes in one response run one after the other and each repo
     changed: "Your briefs leave out goals and routines.",
     changes: { hidden: ["goals", "routines"], said: ["Your briefs leave out goals.", "Your briefs leave out goals and routines."], together: 1 },
     read: "Here is your brief.", readsTogether: 2,
-    mixed: "Briefed and hid reminders.", mixedTogether: 2, mixedHidden: ["goals", "routines", "reminders"], mixedCount: 3,
+    mixed: "Briefed and hid reminders.", mixedTogether: 1, mixedHidden: ["goals", "routines", "reminders"], mixedCount: 3,
   }))
 })
 
@@ -2533,6 +2535,7 @@ it.live(`A question about today's texts after an earlier read of unread ones is 
   const observed = try deviceJourney({ allowed: ["REPLY", "IGNORE", "NONE", "PROPOSE_DEVICE_ACTION"], persistMemory: true }, "texts read fresh", textsReadFresh)
   try Effect.try(() => assert.deepStrictEqual(observed, {
     slackbot: { reply: "Slack is unavailable.", operations: [], calls: 1, told: false },
+    byId: { reply: "No Slackbot conversation was found.", operations: [], calls: 1, told: false },
     missed: { reply: "Checking your unread texts.", operations: [{ type: "messages_read_recent", window: "all", unreadOnly: true }], told: false },
     summarized: { reply: "Checking today's texts.", operations: [{ type: "messages_read_recent", window: "today" }], calls: 3, told: true },
     fromMemory: { reply: "I haven't read your texts for this yet. Ask me again and I'll check them.", operations: [], calls: 2 },

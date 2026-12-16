@@ -1,3 +1,4 @@
+// spec/core/protocols.md, "Story: Select localized examples from the owner's locale and recent message"
 // spec/core/registries.md, "A runtime's localized examples provider is its last registration"
 import type { ActionExample } from "../types/components.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"

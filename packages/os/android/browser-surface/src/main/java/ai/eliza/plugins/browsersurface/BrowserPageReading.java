@@ -1,3 +1,5 @@
+// spec/os/browser/tabHost/reading.md, "Story: Read only the page I am looking at"
+// spec/os/browser/tabHost/reading.md, "Only a nonblank excerpt of at most 5,000 units from the current lease reaches the person"
 package ai.eliza.plugins.browsersurface;
 
 import java.net.URI;
@@ -92,19 +94,23 @@ public final class BrowserPageReading {
       const labels=['autocomplete','id','name','aria-label','placeholder'].map(attr=>normalize(n.getAttribute(attr)||'')).join(' ');
       if((n.getAttribute('type')||'').toLowerCase()==='password'||field.test(labels))return deny();
      }
-     if(n.childNodes.length+pending.length>12000)return deny();
-     for(let i=n.childNodes.length-1;i>=0;i--)pending.push(n.childNodes[i]);
+     for(const children of [n.childNodes,n.shadowRoot?.childNodes]){
+      if(!children)continue;
+      if(inspected+pending.length+children.length>12000)return deny();
+      for(let i=children.length-1;i>=0;i--)pending.push(children[i]);
+     }
     }
     let root=document.querySelector('article,main,[role="main"]')||document.body;
     if(!root)return null;
     // Credential prose, unlabelled codes and the size budget apply to the
     // article only; nav, header, footer and links are page chrome.
     const chrome=['NAV','HEADER','FOOTER','A'];
+    const excluded=e=>{const tag=e.tagName.toUpperCase();return skipped.includes(tag)||chrome.includes(tag)||e.getAttribute('role')==='navigation';};
     pending.push(root);let characters=0,scanText='';
     while(pending.length){
      const n=pending.pop();
      if(n.nodeType===1){
-      if(skipped.includes(n.tagName.toUpperCase())||chrome.includes(n.tagName.toUpperCase())||n.getAttribute('role')==='navigation')continue;
+      if(excluded(n))continue;
       for(const attr of ['type','autocomplete','id','name','class','aria-label','title','placeholder']){
        const value=n.getAttribute(attr)||'';characters+=value.length;
        if(value.length>1024||characters>65536||flagged(normalize(value)))return deny();
@@ -122,8 +128,8 @@ public final class BrowserPageReading {
     if(flagged(scanText))return deny();
     if(/(?:^|\\D)\\d{6,8}(?:\\D|$)/.test(scanText))return deny();
 
-    const blocked='script,style,noscript,template,form,input,textarea,select,option,button,iframe,frame,object,embed,nav,header,footer,[contenteditable]:not([contenteditable="false"]),[hidden],[aria-hidden="true"],[role="navigation"],[role="textbox"],[role="button"]';
-    const visible=e=>{const s=getComputedStyle(e);return !e.matches(blocked)&&s.display!=='none'&&s.visibility==='visible'&&Number(s.opacity)!==0&&s.contentVisibility!=='hidden'&&s.clip==='auto'&&s.clipPath==='none'&&Array.from(e.getClientRects()).some(r=>r.width>1&&r.height>1);};
+    const blocked='form,input,textarea,select,option,button,iframe,frame,object,embed,[contenteditable]:not([contenteditable="false"]),[hidden],[aria-hidden="true"],[role="textbox"],[role="button"]';
+    const visible=e=>{const s=getComputedStyle(e);return !excluded(e)&&!e.matches(blocked)&&s.display!=='none'&&s.visibility==='visible'&&Number(s.opacity)!==0&&s.contentVisibility!=='hidden'&&s.clip==='auto'&&s.clipPath==='none'&&Array.from(e.getClientRects()).some(r=>r.width>1&&r.height>1);};
     let a=root,depth=0;while(a){if(++depth>128||!visible(a))return null;a=a.parentElement;}
     const stack=[root];let text='',count=0,truncated=false;
     while(stack.length){if(++count>12000){truncated=true;break;}const n=stack.pop();

@@ -1,9 +1,11 @@
+// spec/os/appUpdate/admission.md, "Story: Install an app update only when every authority allows it"
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import test from "node:test";
 import { composeTrustSource } from "./compose-source.mjs";
+
+const { test } = process.env.VITEST ? await import("vitest") : await import("node:test");
 
 test("isolates hosts and source revisions, preserves source, and rejects tampered cache", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ota-compose-"));

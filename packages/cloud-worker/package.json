@@ -61,6 +61,7 @@
     "@types/react-dom": "catalog:",
     "alchemy": "catalog:",
     "esbuild": "catalog:",
+    "happy-dom": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
     "tailwindcss": "catalog:",

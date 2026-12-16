@@ -276,7 +276,7 @@ it.effect(`Plan an owned browser or WebView provider build only from reviewed GN
   }
 })
 
-it.effect.skipIf(hostPlatform() === "linux")(`Refuse to compile Chromium for Android off a Linux build host, before anything is written (spec/os/browser/chromium.md, "Story: Replace the image's WebView provider only with the pinned one")`, effect () => {
+it.effect(`Refuse to compile Chromium on an unsupported host or over an existing build, without writing output (spec/os/browser/chromium.md, "Story: Replace the image's WebView provider only with the pinned one")`, effect () => {
   provide NodeServices.layer {
     const files = try FileSystem.FileSystem
     const path = try Path.Path
@@ -286,9 +286,17 @@ it.effect.skipIf(hostPlatform() === "linux")(`Refuse to compile Chromium for And
     const argsFile = path.join(work, "args.gn")
     try files.writeFileString(argsFile, WEBVIEW_ARGS)
     const options = { source, extension: path.join(work, "extension"), out: path.join(work, "out"), certificate: CERTIFICATE, build: path.join(source, "out", "webview"), argsFile, target: "system_webview_apk" }
-    assert.strictEqual(try refusal(buildChromium(options)), "ChromiumInputInvalid: Android Chromium compilation requires a Linux build host")
-    assert.isFalse(try files.exists(path.join(work, "out")))
-    assert.isFalse(try files.exists(path.join(source, "out")))
+    if (hostPlatform() === "linux") {
+      try files.makeDirectory(options.build, { recursive: true })
+      const existing = path.join(options.build, "args.gn")
+      try files.writeFileString(existing, "previous build")
+      assert.strictEqual(try refusal(buildChromium(options)), "ChromiumInputInvalid: Chromium build directory must be new")
+      assert.strictEqual(try files.readFileString(existing), "previous build")
+    } else {
+      assert.strictEqual(try refusal(buildChromium(options)), "ChromiumInputInvalid: Android Chromium compilation requires a Linux build host")
+      assert.isFalse(try files.exists(path.join(source, "out")))
+    }
+    assert.isFalse(try files.exists(options.out))
   }
 })
 

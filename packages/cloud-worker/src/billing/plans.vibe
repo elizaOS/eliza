@@ -1,3 +1,4 @@
+// spec/cloud/billing/plans.md, "Story: Move between plans in one order"
 // spec/cloud/billing/plans.md, "Story: Offer the paid plans as the provider sells them"; spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile"
 import { availablePlanOffers, requestsPerMinute, isPaid, type PlanKey, type RateClass } from "../../gen/cloud__billing__plans.effect.vibe"
 import { catalogProblem, type CatalogObservation, type ProviderPrice as ObservedPrice } from "../../gen/cloud__deployment.effect.vibe"

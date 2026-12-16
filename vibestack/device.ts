@@ -37,6 +37,35 @@ export function accepts(host: string, port: number): Promise<boolean> {
   });
 }
 
+/** Parsed response from `/__vibestack/app-dir` (plain root path or JSON metadata). */
+export interface AppDirInfo {
+  readonly root: string;
+  readonly name?: string;
+  readonly lang?: string;
+}
+
+/** Parse a `/__vibestack/app-dir` body, accepting either a plain-text root path or JSON `{ root, name?, lang? }`. */
+export function parseAppDirResponse(raw: string): AppDirInfo | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      if (typeof parsed.root === "string" && parsed.root.trim()) {
+        return {
+          root: parsed.root.trim(),
+          ...(typeof parsed.name === "string" && parsed.name.trim() ? { name: parsed.name.trim() } : {}),
+          ...(typeof parsed.lang === "string" && parsed.lang.trim() ? { lang: parsed.lang.trim() } : {}),
+        };
+      }
+      return undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return { root: trimmed };
+}
+
 /** The folder the development server at `baseUrl` serves, when it is an app's that `answerAppDir` answers for. */
 export function appDirAt(baseUrl: string): Promise<string | undefined> {
   const url = new URL(APP_DIR_PATH, baseUrl);
@@ -117,8 +146,11 @@ export {
   detectNativeMode,
   isLoopbackHost,
   planCapacitorDev,
+  planCapacitorRelease,
   planTauriDev,
+  planTauriRelease,
   planUniffiDev,
+  planUniffiRelease,
   runNativeDevice,
   type CapacitorDevOptions,
   type NativeCommandExecutor,

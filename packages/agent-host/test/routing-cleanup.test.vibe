@@ -1,0 +1,806 @@
+// spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"; spec/agent/conversation/planning.md, "An earlier reply reaches the model with the host's record of the tools its turn ran and how each ended"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime, ChannelType, stringToUuid, type Action, type Memory, type RegisteredEvaluator, type UUID } from "@elizaos/core"
+import { configurePlannerProfile, isSafeParallelReadCall, readTurnContext, type AgentTurnProcessingOptions, type TurnTelemetry } from "../src/index.vibe"
+import { executeToolSearch, maxSearchPayloadChars } from "../src/conversation/planner-profile.vibe"
+import { runTurnEvaluators } from "../src/conversation/turn-evaluators.vibe"
+import { compactToolSearchContent, maxToolSearchRecordBytes, recordedTurn, scrubToolRecord, toolRecordHolds, toolRecordOf } from "../src/conversation/tool-record.vibe"
+import { agendaOffer, mayAskForCalendarAgenda } from "../src/device-actions/agenda.vibe"
+import { deviceActionsModuleName } from "../src/device-actions/proposal/module.vibe"
+import { registerDeviceProposalFamily, type DeviceProposalFamily, type Grounding } from "../src/device-actions/proposal/registry.vibe"
+import type { AgentPlugin } from "../src/host/module.vibe"
+import { builtinModuleFactories } from "../src/plugins/profile.vibe"
+import { rateLimited, text, toolCalls, unavailable } from "./support/cloud-fake.ts"
+import { deviceClient, openConversation } from "./support/device.ts"
+import { answerOf, call, cloudFake, deviceKey, host, startInProcess } from "./support/kernel.vibe"
+
+const sampleAction = (
+  name: string,
+  description: string,
+  options: { readonly similes?: readonly string[]; readonly tags?: readonly string[]; readonly parameters?: Action["parameters"] } = {},
+): Action => ({
+  name,
+  description,
+  ...(options.similes === undefined ? {} : { similes: [...options.similes] }),
+  ...(options.tags === undefined ? {} : { tags: [...options.tags] }),
+  ...(options.parameters === undefined ? {} : { parameters: options.parameters }),
+  validate: async () => true,
+  handler: async () => ({ success: true, text: `${name} ok` }),
+})
+
+it.live(`executeToolSearch filters stopwords, avoids short-prefix collisions, strips schema boilerplate, expands common synonyms, and enforces availableNow`, effect () => {
+  const cloud = try cloudFake(deviceKey)
+  const actions: readonly Action[] = [
+    sampleAction("OWNER_TODOS", "Manage owner to-do list items.", {
+      parameters: [{ name: "action", required: true, description: "Operation.", schema: { type: "string", enum: ["list", "create"] } }],
+    }),
+    sampleAction("CONTACTS_SEARCH", "Search people in the owner's phone address book.", {
+      similes: ["FIND_CONTACT", "LOOKUP_PERSON"],
+      tags: ["capability:read"],
+      parameters: [{ name: "query", required: true, description: "Contact name or number.", schema: { type: "string", minLength: 1 } }],
+    }),
+    sampleAction("INBOX_READ", "Read messages in the owner's email inbox.", {
+      tags: ["capability:read"],
+      parameters: [{ name: "query", required: false, description: "Mailbox filter.", schema: { type: "string" } }],
+    }),
+    sampleAction("DRIVE_LIST_FILES", "List files stored in Google Drive.", {
+      tags: ["capability:read"],
+      parameters: [{ name: "folderId", required: false, description: "Drive folder.", schema: { type: "string" } }],
+    }),
+    sampleAction("PHOTOS_SEARCH", "Search photos and images in the library.", {
+      tags: ["capability:read"],
+      parameters: [{ name: "query", required: true, description: "Photo search terms.", schema: { type: "string" } }],
+    }),
+  ]
+
+  const viewScopedFamily: DeviceProposalFamily = {
+    name: "files",
+    app: "Photos",
+    types: ["gallery_item_open", "gallery_library_search"] as never,
+    forms: [
+      {
+        types: ["gallery_item_open"] as never,
+        schema: {
+          type: "object",
+          additionalProperties: false,
+          required: ["type", "photoId"],
+          properties: {
+            type: { type: "string", enum: ["gallery_item_open"] },
+            photoId: { type: "string", description: "Visible photo identifier." },
+          },
+        },
+        guidance: ["Open the currently selected photo in Photos view."],
+        offered: () => true,
+        now: {
+          available: (turn) => readTurnContext(turn.message).observation?.view === "photos",
+          unavailable: "only available while Photos is open",
+        },
+      },
+      {
+        types: ["gallery_library_search"] as never,
+        schema: {
+          type: "object",
+          additionalProperties: false,
+          required: ["type", "query"],
+          properties: {
+            type: { type: "string", enum: ["gallery_library_search"] },
+            query: { type: "string", description: "Search photos in the phone library." },
+          },
+        },
+        guidance: ["Search saved photos in the phone photo library."],
+        offered: () => true,
+        now: {
+          available: () => true,
+          unavailable: "always available",
+        },
+      },
+    ],
+    guidance: () => ["Photos live on the phone."],
+    ground: (proposed) => Effect.succeed<Grounding>({ kind: "Grounded", operation: proposed.operation }),
+    proposedText: () => ({ forOwner: "Review photo request." }),
+    settledText: () => ({ forOwner: "Photo opened." }),
+  }
+
+  const probePlugin: AgentPlugin = {
+    name: "routing-cleanup-probe",
+    description: "Probe plugin for tool_search fixes.",
+    actions: [...actions],
+    init: async (_config, runtime) => {
+      await Effect.runPromise(registerDeviceProposalFamily(runtime, viewScopedFamily))
+      configurePlannerProfile(runtime, { coreTools: ["PROPOSE_DEVICE_ACTION"] })
+    },
+  }
+
+  const agent = try startInProcess({
+    launch: {
+      backend: { kind: "cloud", origin: cloud.origin, largeModel: "cerebras/qwen-3.8-27b" },
+      callerRole: "owner",
+      hostContextRevision: 1,
+      load: [deviceActionsModuleName, probePlugin.name],
+      allowed: ["REPLY", "IGNORE", "NONE", "PROPOSE_DEVICE_ACTION", ...actions.map((a) => a.name)],
+    },
+    frame: { credential: { version: 1, value: deviceKey } },
+    modules: builtinModuleFactories,
+    bundled: new Map([[probePlugin.name, probePlugin]]),
+  })
+
+  const runtime = agent.agent.runtime
+  const ownerId = try Effect.try(() => stringToUuid("cleanup-owner") as UUID)
+  const roomId = try Effect.try(() => stringToUuid("cleanup-room") as UUID)
+  const baseMessage: Memory = {
+    id: try Effect.try(() => stringToUuid("cleanup-msg-1") as UUID),
+    entityId: ownerId,
+    roomId,
+    agentId: runtime.agentId,
+    content: { text: "Search tools", source: "device" },
+  }
+
+  const parseHits = (result: { readonly text?: string }) =>
+    Effect.try(() => JSON.parse(result.text ?? "{}") as { readonly count: number; readonly results: readonly { readonly kind: string; readonly name?: string; readonly type?: string }[] })
+
+  const oversized = sampleAction("DRIVE_EXPORT", "Export files.", {
+    parameters: [{ name: "folder", required: true, description: "Folder ".repeat(900), schema: { type: "string" } }],
+  })
+  const largeHit = executeToolSearch(runtime, baseMessage, [oversized], { query: "export", kind: "actions" })
+  const largeQuery = executeToolSearch(runtime, baseMessage, [], { query: "missing " + "\u0001".repeat(2_900), kind: "actions" })
+  try Effect.try(() => {
+    assert.isAtMost(String(largeHit.text).length, 2_800)
+    assert.isAtMost(String(largeQuery.text).length, 2_800)
+    const result = JSON.parse(String(largeHit.text)) as { count: number; results: { name: string; truncated?: boolean; parameters?: unknown }[] }
+    assert.strictEqual(result.count, 1)
+    assert.strictEqual(result.results[0]?.name, "DRIVE_EXPORT")
+    assert.isTrue(result.results[0]?.truncated)
+    assert.isUndefined(result.results[0]?.parameters)
+    assert.strictEqual((JSON.parse(String(largeQuery.text)) as { count: number }).count, 0)
+  })
+
+  const tomorrowHits = try parseHits(executeToolSearch(runtime, baseMessage, actions, { query: "talk to my brother tomorrow", kind: "actions" }, ["OWNER"], false))
+  const inboxHits = try parseHits(executeToolSearch(runtime, baseMessage, actions, { query: "what is in my inbox", kind: "actions" }, ["OWNER"], false))
+  const constructorHits = try parseHits(executeToolSearch(runtime, baseMessage, actions, { query: "constructor inbox", kind: "actions" }, ["OWNER"], false))
+  const picsHits = try parseHits(executeToolSearch(runtime, baseMessage, actions, { query: "show me my pics", kind: "actions" }, ["OWNER"], false))
+  const schemaNoiseHits = try parseHits(executeToolSearch(runtime, baseMessage, actions, { query: "type string object required additionalProperties", kind: "actions" }, ["OWNER"], false))
+
+  const socket = agent.transport.kind === "socket" ? agent.transport.path : ""
+  const client = try Effect.try(() => deviceClient(socket, agent.frame.token, runtime.agentId, "photos.library.v1"))
+  let homeStatus = 0
+  let photosStatus = 0
+  let opsOnHome: readonly string[] = []
+  let opsOnPhotos: readonly string[] = []
+
+  try host("enroll device and test availableNow filtering across views", async () => {
+    const enrolled = await client.call("POST", "/api/client-devices/register", {
+      capabilities: ["photos.library.v1"],
+      workflowProtocol: 1,
+    })
+    assert.strictEqual(enrolled.status, 200)
+    const conv = await openConversation(client)
+
+    cloud.script(
+      toolCalls("", { name: "tool_search", arguments: { query: "gallery", kind: "device_ops", limit: 5 } }),
+      text("[answer] Found gallery library search."),
+    )
+    const homeTurn = await client.call("POST", `/api/conversations/${conv.id}/messages`, {
+      text: "show me my pics",
+      metadata: { observation: { view: "home", revision: 1, sensitive: false } },
+    })
+    homeStatus = homeTurn.status
+
+    cloud.script(
+      toolCalls("", { name: "tool_search", arguments: { query: "gallery", kind: "device_ops", limit: 5 } }),
+      text("[answer] Found gallery open and library search."),
+    )
+    const photosTurn = await client.call("POST", `/api/conversations/${conv.id}/messages`, {
+      text: "show me my pics",
+      metadata: { observation: { view: "photos", revision: 2, sensitive: false } },
+    })
+    photosStatus = photosTurn.status
+  })
+
+  const chatCalls = cloud.calls.filter(({ path }) => path.endsWith("/chat/completions")).map(({ body }) => body as {
+    readonly messages: readonly { readonly role: string; readonly name?: string; readonly content?: string }[]
+  })
+  const homeToolJson = chatCalls[1]?.messages.findLast((m) => m.role === "tool")?.content ?? "{}"
+  const photosToolJson = chatCalls[3]?.messages.findLast((m) => m.role === "tool")?.content ?? "{}"
+  const extractOpTypes = (raw: string) =>
+    Effect.try(() => {
+      const parsed = JSON.parse(raw) as {
+        readonly text?: string
+        readonly data?: { readonly results?: readonly { readonly type?: string }[] }
+        readonly results?: readonly { readonly type?: string }[]
+      }
+      const fromText = typeof parsed.text === "string"
+        ? (JSON.parse(parsed.text) as { readonly results?: readonly { readonly type?: string }[] }).results
+        : undefined
+      const list = fromText ?? parsed.data?.results ?? parsed.results ?? []
+      return list.map((r) => r.type ?? "")
+    })
+  opsOnHome = try extractOpTypes(homeToolJson)
+  opsOnPhotos = try extractOpTypes(photosToolJson)
+
+  try Effect.try(() => assert.deepStrictEqual({
+    tomorrowHasTodos: tomorrowHits.results.some((r) => r.name === "OWNER_TODOS"),
+    tomorrowFindsContacts: tomorrowHits.results.some((r) => r.name === "CONTACTS_SEARCH"),
+    inboxTopHit: inboxHits.results[0]?.name,
+    constructorTopHit: constructorHits.results[0]?.name,
+    inboxExcludesDrive: !inboxHits.results.some((r) => r.name === "DRIVE_LIST_FILES"),
+    picsTopHit: picsHits.results[0]?.name,
+    schemaNoiseCount: schemaNoiseHits.count,
+    homeStatus,
+    photosStatus,
+    opsOnHome,
+    opsOnPhotos,
+  }, {
+    tomorrowHasTodos: false,
+    tomorrowFindsContacts: true,
+    inboxTopHit: "INBOX_READ",
+    constructorTopHit: "INBOX_READ",
+    inboxExcludesDrive: true,
+    picsTopHit: "PHOTOS_SEARCH",
+    schemaNoiseCount: 0,
+    homeStatus: 200,
+    photosStatus: 200,
+    opsOnHome: ["gallery_library_search"],
+    opsOnPhotos: ["gallery_item_open", "gallery_library_search"],
+  }))
+}, 60_000)
+
+it.effect(`compacts multi-KB tool_search schema dumps in persisted toolRecord while keeping small hits verbatim and scrubbable`, effect () => {
+  const bigParameters = {
+    type: "object",
+    additionalProperties: false,
+    properties: Object.fromEntries(Array.from({ length: 12 }, (_, i) => [
+      `field_${i}`,
+      { type: "string", description: `Detailed parameter specification number ${i} for deferred action invocation.` },
+    ])),
+  }
+  const multiKbPayload = JSON.stringify({
+    query: "drive document secret-token-xyz",
+    kind: "all",
+    count: 4,
+    results: [
+      { kind: "action", name: "DRIVE_SEARCH_FILES", deferred: true, description: "Search Google Drive files.", parameters: bigParameters },
+      { kind: "action", name: "DRIVE_READ_FILE", deferred: true, description: "Read a Google Drive file.", parameters: bigParameters },
+      { kind: "device_op", action: "PROPOSE_DEVICE_ACTION", type: "browser_open", family: "browser", guidance: "Open a URL.", schema: bigParameters },
+      { kind: "app_guide", id: "guide.drive", title: "Google Drive", heading: "Google Drive", content: "Long guide body ".repeat(40) },
+    ],
+  })
+  const smallPayload = JSON.stringify({
+    query: "weather",
+    kind: "actions",
+    count: 1,
+    results: [{ kind: "action", name: "WEATHER_LOOKUP", deferred: true, description: "Read forecast.", parameters: { type: "object", properties: {} } }],
+  })
+
+  try Effect.try(() => {
+    assert.isAbove(multiKbPayload.length, maxToolSearchRecordBytes * 2)
+    assert.isBelow(smallPayload.length, maxToolSearchRecordBytes)
+  })
+
+  const record = toolRecordOf([], [
+    {
+      content: null,
+      toolCalls: [
+        { id: "call_big", name: "tool_search", arguments: JSON.stringify({ query: "drive document secret-token-xyz", kind: "all" }) },
+        { id: "call_small", name: "tool_search", arguments: JSON.stringify({ query: "weather", kind: "actions" }) },
+      ],
+      toolResults: [
+        { toolCallId: "call_big", name: "tool_search", content: multiKbPayload },
+        { toolCallId: "call_small", name: "tool_search", content: smallPayload },
+      ],
+    },
+  ])
+
+  const storedBig = record?.transcript?.[0]?.toolResults[0]?.content ?? ""
+  const storedSmall = record?.transcript?.[0]?.toolResults[1]?.content ?? ""
+  const parsedBig = try Effect.try(() => JSON.parse(storedBig) as {
+    readonly compacted: boolean
+    readonly count: number
+    readonly results: readonly { readonly kind: string; readonly name?: string; readonly type?: string; readonly id?: string; readonly parameters?: unknown; readonly schema?: unknown; readonly content?: unknown }[]
+  })
+
+  const replayedLegacy = recordedTurn({
+    steps: [],
+    more: 0,
+    transcript: [{
+      content: null,
+      toolCalls: [{ id: "call_legacy", name: "tool_search", arguments: { query: "drive" } }],
+      toolResults: [{ toolCallId: "call_legacy", name: "tool_search", content: multiKbPayload }],
+    }],
+  }, false, "reply-legacy")
+  const legacyContent = String(replayedLegacy[1]?.content ?? "")
+  const scrubbed = scrubToolRecord(record, "secret-token-xyz", "[redacted]")
+
+  const wrappedEnvelope = JSON.stringify({
+    success: true,
+    text: multiKbPayload,
+    effects: [],
+    data: {
+      readOnlyOperation: true,
+      query: "drive document secret-token-xyz",
+      kind: "all",
+      count: 4,
+      results: [
+        { kind: "action", name: "DRIVE_SEARCH_FILES", deferred: true, description: "Search Google Drive files.", parameters: bigParameters },
+        { kind: "action", name: "DRIVE_READ_FILE", deferred: true, description: "Read a Google Drive file.", parameters: bigParameters },
+        { kind: "device_op", action: "PROPOSE_DEVICE_ACTION", type: "browser_open", family: "browser", guidance: "Open a URL.", schema: bigParameters },
+        { kind: "app_guide", id: "guide.drive", title: "Google Drive", heading: "Google Drive", content: "Long guide body ".repeat(40) },
+      ],
+    },
+  })
+  const compactEnvelope = compactToolSearchContent(wrappedEnvelope)
+  const parsedEnvelope = try Effect.try(() => JSON.parse(compactEnvelope) as {
+    readonly success: boolean
+    readonly data: { readonly compacted: boolean; readonly results: readonly { readonly name?: string; readonly type?: string; readonly id?: string }[] }
+  })
+
+  try Effect.try(() => {
+    assert.isDefined(record)
+    assert.isBelow(storedBig.length, 512)
+    assert.strictEqual(storedSmall, smallPayload)
+    assert.strictEqual(parsedBig.compacted, true)
+    assert.strictEqual(parsedBig.count, 4)
+    assert.deepStrictEqual(parsedBig.results.map((r) => r.name ?? r.type ?? r.id), ["DRIVE_SEARCH_FILES", "DRIVE_READ_FILE", "browser_open", "guide.drive"])
+    assert.isTrue(parsedBig.results.every((r) => r.parameters === undefined && r.schema === undefined && r.content === undefined))
+    assert.isBelow(compactEnvelope.length, 1024)
+    assert.strictEqual(parsedEnvelope.success, true)
+    assert.strictEqual(parsedEnvelope.data.compacted, true)
+    assert.deepStrictEqual(parsedEnvelope.data.results.map((r) => r.name ?? r.type ?? r.id), ["DRIVE_SEARCH_FILES", "DRIVE_READ_FILE", "browser_open", "guide.drive"])
+    assert.strictEqual(legacyContent, compactToolSearchContent(multiKbPayload))
+    assert.isBelow(legacyContent.length, 512)
+    assert.isTrue(toolRecordHolds(record, "secret-token-xyz"))
+    assert.isDefined(scrubbed)
+    assert.isFalse(toolRecordHolds(scrubbed, "secret-token-xyz"))
+  })
+})
+
+it(`treats OWNER_TODOS list as parallel read-only without allowing mutations or effect-tagged actions`, () => {
+  const ownerTodos = sampleAction("OWNER_TODOS", "Manage owner todos.")
+  const ownerTodosMutating = sampleAction("OWNER_TODOS", "Manage owner todos.", { tags: ["capability:write"] })
+  const taggedRead = sampleAction("CUSTOM_LOOKUP", "Read custom data.", { tags: ["capability:read"] })
+  const untaggedWrite = sampleAction("CUSTOM_DELETE", "Delete custom data.")
+
+  assert.strictEqual(isSafeParallelReadCall(ownerTodos, { action: "list" }), true)
+  assert.strictEqual(isSafeParallelReadCall(ownerTodos, { action: "LIST" }), true)
+  assert.strictEqual(isSafeParallelReadCall(ownerTodos, { action: "create" }), false)
+  assert.strictEqual(isSafeParallelReadCall(ownerTodos, { action: "delete" }), false)
+  assert.strictEqual(isSafeParallelReadCall(ownerTodos, {}), false)
+  assert.strictEqual(isSafeParallelReadCall(ownerTodosMutating, { action: "list" }), false)
+  assert.strictEqual(isSafeParallelReadCall(taggedRead, {}), true)
+  assert.strictEqual(isSafeParallelReadCall(untaggedWrite, {}), false)
+  assert.strictEqual(isSafeParallelReadCall(undefined, {}, "tool_search"), true)
+  assert.strictEqual(isSafeParallelReadCall(undefined, {}, "get_live_context"), true)
+})
+
+it.live(`emits accurate per-turn token, round, and latency telemetry without failing delivery if the observer throws`, effect () => {
+  const cloud = try cloudFake(deviceKey)
+  const weatherAction = sampleAction("DEFERRED_FORECAST", "Read weather forecast for a city.", {
+    tags: ["capability:read"],
+    parameters: [{ name: "city", required: true, description: "City name.", schema: { type: "string", minLength: 1 } }],
+  })
+  const telemetryPlugin: AgentPlugin = {
+    name: "telemetry-probe",
+    description: "Probe plugin for per-turn telemetry.",
+    actions: [weatherAction],
+    init: async (_config, runtime) => {
+      configurePlannerProfile(runtime, { coreTools: ["REPLY"] })
+    },
+  }
+
+  const agent = try startInProcess({
+    launch: {
+      backend: { kind: "cloud", origin: cloud.origin, largeModel: "cerebras/qwen-3.8-27b" },
+      callerRole: "owner",
+      load: [telemetryPlugin.name],
+      allowed: ["REPLY", "IGNORE", "NONE", "DEFERRED_FORECAST"],
+    },
+    frame: { credential: { version: 1, value: deviceKey } },
+    modules: builtinModuleFactories,
+    bundled: new Map([[telemetryPlugin.name, telemetryPlugin]]),
+  })
+
+  const runtime = agent.agent.runtime
+  const ownerId = try Effect.try(() => stringToUuid("telemetry-owner") as UUID)
+  const roomId = try Effect.try(() => stringToUuid("telemetry-room") as UUID)
+  const worldId = try Effect.try(() => stringToUuid("telemetry-world") as UUID)
+
+  try host("seed telemetry room", async () => {
+    await runtime.ensureWorldExists({
+      id: worldId,
+      agentId: runtime.agentId,
+      name: "Telemetry World",
+      metadata: { ownership: { ownerId }, roles: { [ownerId]: "OWNER" } },
+    })
+    await runtime.ensureConnection({ entityId: ownerId, roomId, worldId, name: "Owner", userName: "owner", source: "device", type: ChannelType.DM, channelId: "tel-ch" })
+  })
+
+  const captured: TurnTelemetry[] = []
+  try Effect.sync(() => cloud.script(
+    unavailable(1),
+    toolCalls("", { name: "tool_search", arguments: { query: "weather forecast", kind: "actions" } }),
+    rateLimited(Date.now() + 300),
+    toolCalls("", { name: "run_action", arguments: { action: "DEFERRED_FORECAST", args: { city: "Seattle" } } }),
+    text("[answer] Rain in Seattle."),
+  ))
+
+  const turn1 = try host("turn with telemetry observer", async () => {
+    const msg: Memory = {
+      id: stringToUuid("telemetry-msg-1") as UUID,
+      entityId: ownerId,
+      roomId,
+      worldId,
+      agentId: runtime.agentId,
+      createdAt: Date.now(),
+      content: { text: "What is the weather in Seattle?", source: "device", channelType: ChannelType.DM },
+    }
+    await runtime.createMemory(msg, "messages")
+    const opts: AgentTurnProcessingOptions = { onTurnTelemetry: (t) => { captured.push(t) } }
+    return runtime.messageService!.handleMessage(runtime, msg, async () => [], opts)
+  })
+
+  try Effect.sync(() => cloud.script(text("[answer] Still raining.")))
+  const turn2 = try host("turn with throwing telemetry observer", async () => {
+    const msg: Memory = {
+      id: stringToUuid("telemetry-msg-2") as UUID,
+      entityId: ownerId,
+      roomId,
+      worldId,
+      agentId: runtime.agentId,
+      createdAt: Date.now() + 1000,
+      content: { text: "Still raining?", source: "device", channelType: ChannelType.DM },
+    }
+    await runtime.createMemory(msg, "messages")
+    const opts: AgentTurnProcessingOptions = {
+      onTurnTelemetry: () => { assert.fail("observer boom") },
+    }
+    return runtime.messageService!.handleMessage(runtime, msg, async () => [], opts)
+  })
+
+  const sample = captured[0]
+  try Effect.try(() => {
+    assert.isDefined(sample)
+    assert.deepStrictEqual({
+      turn1Responded: turn1.didRespond,
+      turn2Responded: turn2.didRespond,
+      modelCalls: sample!.modelCalls,
+      reaskCalls: sample!.reaskCalls,
+      toolCalls: sample!.toolCalls,
+      toolSearchCalls: sample!.toolSearchCalls,
+      runActionCalls: sample!.runActionCalls,
+      liveContextCalls: sample!.liveContextCalls,
+      pathEActive: sample!.pathEActive,
+      cutOff: sample!.cutOff,
+      positiveSystemTokens: sample!.estimatedSystemTokens > 0,
+      positiveToolsTokens: sample!.estimatedToolsTokens > 0,
+      positiveInputTokens: sample!.estimatedInputTokensTotal > 0,
+      nonNegativeDurations: sample!.durationMs >= 0 && sample!.plannerDurationMs >= 0,
+      toolCountPositive: sample!.toolCount > 0,
+    }, {
+      turn1Responded: true,
+      turn2Responded: true,
+      modelCalls: 5,
+      reaskCalls: 0,
+      toolCalls: 2,
+      toolSearchCalls: 1,
+      runActionCalls: 1,
+      liveContextCalls: 0,
+      pathEActive: true,
+      cutOff: false,
+      positiveSystemTokens: true,
+      positiveToolsTokens: true,
+      positiveInputTokens: true,
+      nonNegativeDurations: true,
+      toolCountPositive: true,
+    })
+  })
+}, 60_000)
+
+it.live(`P1-8: turns.vibe wires onTurnTelemetry into structured debug logs on conversation turns (spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history")`, effect () => {
+  const cloud = try cloudFake(deviceKey)
+  const probePlugin: AgentPlugin = {
+    name: "turns-telemetry-wire-probe",
+    description: "Probe plugin for turns.vibe onTurnTelemetry wiring.",
+    actions: [sampleAction("CORE_PING", "Return pong.")],
+    init: async (_config, runtime) => {
+      configurePlannerProfile(runtime, { coreTools: ["CORE_PING"] })
+    },
+  }
+  const agent = try startInProcess({
+    launch: {
+      backend: { kind: "cloud", origin: cloud.origin, largeModel: "cerebras/qwen-3.8-27b" },
+      callerRole: "owner",
+      load: [probePlugin.name],
+      allowed: ["REPLY", "IGNORE", "NONE", "CORE_PING"],
+    },
+    frame: { credential: { version: 1, value: deviceKey } },
+    modules: builtinModuleFactories,
+    bundled: new Map([[probePlugin.name, probePlugin]]),
+  })
+
+  const created = answerOf(try call(agent, { method: "POST", path: "/api/conversations", body: { title: "Telemetry Wire" } }))
+  const convId = (created.body as { readonly conversation: { readonly id: string } }).conversation.id
+
+  const debugLogs: { readonly payload: Record<string, unknown>; readonly message: string }[] = []
+  const origDebug = agent.agent.runtime.logger.debug.bind(agent.agent.runtime.logger)
+  agent.agent.runtime.logger.debug = ((obj: unknown, msg?: string) => {
+    if (typeof obj === "object" && obj !== null && typeof msg === "string") {
+      debugLogs.push({ payload: obj as Record<string, unknown>, message: msg })
+    }
+    return (origDebug as (...args: unknown[]) => unknown)(obj, msg)
+  }) as typeof agent.agent.runtime.logger.debug
+
+  try Effect.sync(() => cloud.script(text("[answer] Telemetry wired.")))
+  const replied = answerOf(try call(agent, {
+    method: "POST",
+    path: `/api/conversations/${convId}/messages`,
+    body: { text: "Check telemetry." },
+  }))
+  const telemetryLog = debugLogs.find(({ message }) => message === "Turn telemetry")
+
+  try Effect.try(() => assert.deepStrictEqual({
+    status: replied.status,
+    turnsWiredTelemetryLog: telemetryLog !== undefined
+      && telemetryLog.payload.src === "agent"
+      && typeof telemetryLog.payload.roomId === "string"
+      && typeof telemetryLog.payload.messageId === "string"
+      && typeof telemetryLog.payload.modelCalls === "number"
+      && typeof telemetryLog.payload.durationMs === "number"
+      && typeof telemetryLog.payload.estimatedHistoryTokens === "number"
+      && typeof telemetryLog.payload.historyCompacted === "boolean",
+  }, {
+    status: 200,
+    turnsWiredTelemetryLog: true,
+  }))
+}, 120_000)
+
+it.effect(`P1-7 and P1-8: turn-evaluators unify system prompt across 1-vs-N batches and agenda pre-gate skips TEXT_SMALL on unrelated turns (spec/agent/conversation/planning.md, "Story: Let my plugins learn from a finished turn"; spec/agent/deviceActions/index.md, "An offer goes only to the enrolled device, for a capability it declared")`, effect () => {
+  const seenCalls: { readonly system?: string; readonly providerOptions?: unknown; readonly prompt?: string }[] = []
+  const processed: string[] = []
+  const makeEvaluator = (name: string): RegisteredEvaluator => ({
+    name,
+    description: `Evaluator ${name}`,
+    schema: { type: "object", properties: { kept: { type: "boolean" } }, required: ["kept"], additionalProperties: false },
+    shouldRun: async () => true,
+    prompt: () => `Check ${name}\nThe owner's message: "hello"`,
+    processors: [{
+      name: `proc-${name}`,
+      process: async ({ output }) => {
+        processed.push(`${name}:${JSON.stringify(output)}`)
+        return undefined
+      },
+    }],
+  })
+  const evalAgentId = try Effect.try(() => stringToUuid("eval-agent") as UUID)
+  const message: Memory = {
+    id: try Effect.try(() => stringToUuid("eval-msg") as UUID),
+    entityId: try Effect.try(() => stringToUuid("eval-owner") as UUID),
+    roomId: try Effect.try(() => stringToUuid("eval-room") as UUID),
+    agentId: evalAgentId,
+    content: { text: "hello" },
+  }
+  const state = { values: {}, data: {}, text: "" }
+  const makeRuntime = (evaluators: readonly RegisteredEvaluator[]) => ({
+    agentId: evalAgentId,
+    evaluators,
+    useModel: async (_type: string, params: { readonly system?: string; readonly prompt?: string; readonly providerOptions?: unknown }) => {
+      seenCalls.push({ system: params.system, providerOptions: params.providerOptions, prompt: params.prompt })
+      return evaluators.length === 1
+        ? JSON.stringify({ kept: true })
+        : JSON.stringify(Object.fromEntries(evaluators.map(({ name }) => [name, { kept: true }])))
+    },
+  }) as unknown as AgentRuntime
+
+  const singleRt = makeRuntime([makeEvaluator("EVAL_ONE")])
+  const multiRt = makeRuntime([makeEvaluator("EVAL_A"), makeEvaluator("EVAL_B")])
+  try host("run single evaluator", () => runTurnEvaluators(singleRt, message, state, [], new AbortController().signal))
+  try host("run merged evaluators", () => runTurnEvaluators(multiRt, message, state, [], new AbortController().signal))
+
+  let agendaModelCalls = 0
+  const agendaRt = {
+    useModel: async () => {
+      agendaModelCalls += 1
+      return JSON.stringify({ kind: "reply" })
+    },
+  } as unknown as AgentRuntime
+  const offer = try Effect.try(() => agendaOffer(agendaRt))
+  const unrelatedResult = try host("agenda pre-gate skips unrelated prompt", () => offer({
+    message: {
+      ...message,
+      content: {
+        text: "set a 5 minute timer",
+        metadata: {
+          clientDevice: { calendarAgendaSource: { sourceId: "cal-1", sourceRevision: "a".repeat(64) } },
+          observation: {
+            view: "calendar",
+            revision: 1,
+            sensitive: false,
+            timeZone: "Etc/UTC",
+            calendarDay: { date: "2026-11-18", timeZone: "Etc/UTC" },
+          },
+        },
+      },
+    },
+    signal: new AbortController().signal,
+  } as never))
+
+  try Effect.try(() => assert.deepStrictEqual({
+    callCount: seenCalls.length,
+    sameSystemAcross1AndN: typeof seenCalls[0]?.system === "string" && seenCalls[0].system.length > 0 && seenCalls[0].system === seenCalls[1]?.system,
+    sameCacheOptions: JSON.stringify(seenCalls[0]?.providerOptions) === JSON.stringify(seenCalls[1]?.providerOptions),
+    processed,
+    agendaUnrelatedResult: unrelatedResult,
+    agendaUnrelatedModelCalls: agendaModelCalls,
+    agendaGatePositives: [
+      "Please read the agenda for the day I have open.",
+      "Can I see this day's agenda?",
+      "Read my agenda for today.",
+      "What's on my schedule today?",
+      "What do I have today?",
+      "Am I free at 3pm?",
+    ].map(mayAskForCalendarAgenda),
+    agendaGateNegatives: [
+      "Set a 5 minute timer.",
+      "Call Mom",
+      "What's the weather?",
+      "Turn on Bluetooth",
+      "Go back home",
+    ].map(mayAskForCalendarAgenda),
+  }, {
+    callCount: 2,
+    sameSystemAcross1AndN: true,
+    sameCacheOptions: true,
+    processed: ['EVAL_ONE:{"kept":true}', 'EVAL_A:{"kept":true}', 'EVAL_B:{"kept":true}'],
+    agendaUnrelatedResult: undefined,
+    agendaUnrelatedModelCalls: 0,
+    agendaGatePositives: [true, true, true, true, true, true],
+    agendaGateNegatives: [false, false, false, false, false],
+  }))
+})
+
+it.effect(`executeToolSearch enforces maxSearchPayloadChars when a single action, device_op, or app_guide entry exceeds the budget`, effect () => {
+  const runtime = try Effect.try(() => new AgentRuntime({ character: { name: "Alpha", bio: [] } }))
+  const oversizedParameters: NonNullable<Action["parameters"]> = Array.from({ length: 30 }, (_, index) => ({
+    name: `export_field_${index}`,
+    required: index < 4,
+    description: `Detailed export schema description number ${index} with extended validation guidance for archived records.`,
+    schema: {
+      type: "string",
+      description: `Schema field ${index} supporting structured formatting, filters, and nested serialization options.`,
+    },
+  }))
+  const hugeSchemaAction = sampleAction(
+    "BIG_DEFERRED_EXPORT",
+    "Export archived owner records with customizable columns.",
+    { parameters: oversizedParameters },
+  )
+  const hugeDescriptionAction = sampleAction(
+    "HUGE_DESCRIPTION_ACTION",
+    `Detailed description prefix. ${"Long explanation about deferred workflow behavior. ".repeat(90)}`,
+    { parameters: oversizedParameters },
+  )
+  const oversizedGuideBody = `Alpha guide header for troubleshooting notifications. ${"Step-by-step instructions for configuring delivery preferences and alert quiet hours. ".repeat(80)}`
+  const oversizedDeviceFamily: DeviceProposalFamily = {
+    name: "files",
+    app: "Photos",
+    types: ["gallery_item_open"] as never,
+    forms: [{
+      types: ["gallery_item_open"] as never,
+      schema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["type", "photoId"],
+        properties: Object.fromEntries([
+          ["type", { type: "string", enum: ["gallery_item_open"] }],
+          ["photoId", { type: "string", description: "Visible photo identifier." }],
+          ...Array.from({ length: 30 }, (_, index) => [
+            `meta_${index}`,
+            { type: "string", description: `Extended photo metadata descriptor ${index} for preview inspection and sharing.` },
+          ]),
+        ]),
+      },
+      guidance: ["Open the selected photo item with verified metadata."],
+      offered: () => true,
+      now: { available: () => true, unavailable: "always available" },
+    }],
+    guidance: () => ["Photos live on the phone."],
+    ground: (proposed) => Effect.succeed<Grounding>({ kind: "Grounded", operation: proposed.operation }),
+    proposedText: () => ({ forOwner: "Review photo request." }),
+    settledText: () => ({ forOwner: "Photo opened." }),
+  }
+  try registerDeviceProposalFamily(runtime, oversizedDeviceFamily)
+  configurePlannerProfile(runtime, {
+    coreTools: ["PROPOSE_DEVICE_ACTION"],
+    appGuideSections: [{
+      id: "guide.oversized",
+      title: "Oversized Notification Guide",
+      heading: "Notification Delivery",
+      keywords: ["notifications", "troubleshooting", "quiet"],
+      content: oversizedGuideBody,
+    }],
+  })
+  const message: Memory = {
+    id: try Effect.try(() => stringToUuid("oversized-search-msg") as UUID),
+    entityId: try Effect.try(() => stringToUuid("oversized-owner") as UUID),
+    roomId: try Effect.try(() => stringToUuid("oversized-room") as UUID),
+    agentId: runtime.agentId,
+    content: { text: "search oversized", source: "device" },
+  }
+
+  const bigActionRes = executeToolSearch(runtime, message, [hugeSchemaAction], { query: "export archived records", kind: "actions" }, ["OWNER"], false)
+  const bigDescRes = executeToolSearch(runtime, message, [hugeDescriptionAction], { query: "deferred workflow explanation", kind: "actions" }, ["OWNER"], false)
+  const bigGuideRes = executeToolSearch(runtime, message, [], { query: "troubleshooting notifications quiet hours", kind: "app_guide" }, ["OWNER"], false)
+  const bigDeviceRes = executeToolSearch(runtime, message, [], { query: "gallery photo metadata", kind: "device_ops" }, ["OWNER"], false)
+
+  const parsedAction = try Effect.try(() => JSON.parse(bigActionRes.text ?? "{}") as {
+    readonly count: number
+    readonly results: readonly { readonly kind?: string; readonly name?: string; readonly deferred?: boolean; readonly description?: string; readonly truncated?: boolean }[]
+  })
+  const parsedDesc = try Effect.try(() => JSON.parse(bigDescRes.text ?? "{}") as {
+    readonly count: number
+    readonly results: readonly { readonly kind?: string; readonly name?: string; readonly deferred?: boolean; readonly description?: string; readonly truncated?: boolean }[]
+  })
+  const parsedGuide = try Effect.try(() => JSON.parse(bigGuideRes.text ?? "{}") as {
+    readonly count: number
+    readonly results: readonly { readonly kind?: string; readonly id?: string; readonly title?: string; readonly content?: string; readonly truncated?: boolean }[]
+  })
+  const parsedDevice = try Effect.try(() => JSON.parse(bigDeviceRes.text ?? "{}") as {
+    readonly count: number
+    readonly results: readonly { readonly kind?: string; readonly type?: string; readonly family?: string; readonly guidance?: string; readonly truncated?: boolean }[]
+  })
+
+  try Effect.try(() => {
+    assert.isAbove(oversizedGuideBody.length, maxSearchPayloadChars)
+    assert.isAtMost((bigActionRes.text ?? "").length, maxSearchPayloadChars)
+    assert.isAtMost((bigDescRes.text ?? "").length, maxSearchPayloadChars)
+    assert.isAtMost((bigGuideRes.text ?? "").length, maxSearchPayloadChars)
+    assert.isAtMost((bigDeviceRes.text ?? "").length, maxSearchPayloadChars)
+    assert.deepStrictEqual({
+      actionCount: parsedAction.count,
+      actionKind: parsedAction.results[0]?.kind,
+      actionName: parsedAction.results[0]?.name,
+      actionDeferred: parsedAction.results[0]?.deferred,
+      actionDescription: parsedAction.results[0]?.description,
+      actionTruncated: parsedAction.results[0]?.truncated,
+      descCount: parsedDesc.count,
+      descKind: parsedDesc.results[0]?.kind,
+      descName: parsedDesc.results[0]?.name,
+      descHasPrefix: (parsedDesc.results[0]?.description ?? "").startsWith("Detailed description prefix."),
+      descTruncated: parsedDesc.results[0]?.truncated,
+      guideCount: parsedGuide.count,
+      guideKind: parsedGuide.results[0]?.kind,
+      guideId: parsedGuide.results[0]?.id,
+      guideTitle: parsedGuide.results[0]?.title,
+      guideHasPrefix: (parsedGuide.results[0]?.content ?? "").startsWith("Alpha guide header"),
+      guideTruncated: parsedGuide.results[0]?.truncated,
+      deviceCount: parsedDevice.count,
+      deviceKind: parsedDevice.results[0]?.kind,
+      deviceType: parsedDevice.results[0]?.type,
+      deviceFamily: parsedDevice.results[0]?.family,
+      deviceGuidance: parsedDevice.results[0]?.guidance,
+      deviceTruncated: parsedDevice.results[0]?.truncated,
+    }, {
+      actionCount: 1,
+      actionKind: "action",
+      actionName: "BIG_DEFERRED_EXPORT",
+      actionDeferred: true,
+      actionDescription: "Export archived owner records with customizable columns.",
+      actionTruncated: true,
+      descCount: 1,
+      descKind: "action",
+      descName: "HUGE_DESCRIPTION_ACTION",
+      descHasPrefix: true,
+      descTruncated: true,
+      guideCount: 1,
+      guideKind: "app_guide",
+      guideId: "guide.oversized",
+      guideTitle: "Oversized Notification Guide",
+      guideHasPrefix: true,
+      guideTruncated: true,
+      deviceCount: 1,
+      deviceKind: "device_op",
+      deviceType: "gallery_item_open",
+      deviceFamily: "files",
+      deviceGuidance: "Open the selected photo item with verified metadata.",
+      deviceTruncated: true,
+    })
+  })
+})

@@ -97,6 +97,7 @@ effect function start(id: number, version: number, owner: number): Event!!RunsNe
   const scope = try host.owner()
   const workflow = workflowClient(host.request)
   const store = try KeyValueStore.KeyValueStore
+  // spec/core/review.md, "Story: Confirm what was shown"
   if (state.owner !== owner || exact?.version !== version || exact.workflow.removed || !(try rows.sameOwner(scope, owner))) return failed
   const target = exact.workflow
   const key = retainedKey(host.keyPrefix, scope, target.id)

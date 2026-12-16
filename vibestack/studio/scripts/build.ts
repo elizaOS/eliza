@@ -108,6 +108,8 @@ const buildPageTask = async () => {
 const buildServerTask = async () => {
   await esbuild({
     entryPoints: [mainEntry],
+    nodePaths: [path.resolve(packagesDir, "..", "node_modules")],
+    define: { VIBESTACK_STUDIO_BUNDLE: "true" },
     bundle: true,
     minify: true,
     keepNames: true,
@@ -121,6 +123,7 @@ const buildServerTask = async () => {
         "#!/usr/bin/env node",
         'import { createRequire as __studioCreateRequire } from "node:module";',
         "const require = __studioCreateRequire(import.meta.url);",
+        "const __filename = import.meta.filename, __dirname = import.meta.dirname;",
       ].join("\n"),
     },
     logLevel: "warning",

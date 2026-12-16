@@ -1,3 +1,4 @@
+// spec/os/voice/indicatorLease.md, "Story: Never listen without a visible indicator"
 package ai.eliza.sense;
 
 /**

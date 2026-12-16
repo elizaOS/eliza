@@ -1,3 +1,4 @@
+// spec/os/android/media/isolatedPdf.md, "The viewer starts only for the exact handoff URI"; spec/os/android/media/isolatedPdf.md, "Only the reply to the current page ticket can replace the displayed pixels"
 package ai.eliza.plugins.media;
 
 import android.app.Activity;

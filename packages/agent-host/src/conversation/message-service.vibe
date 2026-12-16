@@ -1,23 +1,26 @@
+// spec/agent/conversation/planning.md, "Only a private device turn of the launch owner may use coding tools"
 // spec/agent/conversation/planning.md, "A warm-up sends the planner's tools and system prompt once, at most once every four minutes, and stores and shows nothing"; spec/agent/conversation/planning.md, "Every planner call asks the model at temperature zero, unless the model takes only its default"; spec/agent/conversation/planning.md, "A reply that repeats an earlier answer of the phone while this message's request still waits for the phone is asked for again, and the request's own words are the last resort"
 // spec/agent/conversation/planning.md, "A reply that says a text was sent or delivered past the phone's newest text receipt is asked for again, and that receipt's own status is the last resort"; spec/agent/conversation/turnContext.md, "A view the phone withholds is told to the model as private, so nothing on it is described, guessed or pressed"
 // spec/agent/conversation/conversations.md, "Messages and model-call log rows arrive only in a published conversation"; spec/agent/plugins/profile.md, "The agent is ready only when every allowed action is registered"; spec/agent/conversation/turns.md, "Every turn ends once, storing its reply with its kind, or answering that no reply exists"; spec/agent/conversation/turns.md, "The heard part and the unheard remainder together are the whole reply"; spec/agent/conversation/turnContext.md, "Story: Tell the agent what my screen shows, and nothing more"; spec/agent/conversation/turnContext.md, "A location is kept on any screen only when each coordinate, its accuracy and its time are in range, and it counts within the 2,048 bytes"; spec/agent/conversation/turnContext.md, "A chat height is kept on any screen only when it names a valid overlay height, and it counts within the 2,048 bytes"; spec/agent/conversation/turnContext.md, "A Browser page is kept only when every field is valid, it is the Browser tab the kept observation selects at that revision on a screen not sensitive, and it fits 16,384 bytes"; spec/agent/conversation/turnContext.md, "A reviewed email is kept only when every field is valid and it fits 48,000 bytes"; spec/agent/conversation/turnContext.md, "A screen description is kept only when every field is valid, it describes the view and revision of the kept observation on a screen not sensitive, and it fits 8,192 bytes"; spec/agent/conversation/turnContext.md, "A voice-note transcript flag is kept only when true and bound to a selected canonical note on a non-sensitive screen"; spec/agent/deviceActions/index.md, "A later turn of the same conversation learns at most six outcomes of its own requests: what changed, and what ended without running"; spec/agent/conversation/planning.md, "Story: Ask the agent to do something and hear what happened"; spec/agent/conversation/planning.md, "Story: Ask what time it is and hear my own clock"; spec/agent/conversation/planning.md, "Story: Let my plugins learn from a finished turn"; spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"; spec/agent/conversation/planning.md, "A spoken message asks the model for one short spoken turn, and a typed message never does"; spec/agent/conversation/planning.md, "Every call of a turn is one the model chose, and a call this message serves in another place is refused before it runs and is no step of the turn"; spec/agent/conversation/planning.md, "The model reads what was said in the conversation, in a window taken once for the whole turn"; spec/agent/conversation/planning.md, "A message of the person that got no reply reaches the model marked unanswered, so each turn answers its own message"; spec/agent/conversation/planning.md, "What the person said earlier reaches the model with the minute it was said, on the turn's clock"; spec/core/context.md, "A host with no reviewer defers old history by position, in fixed steps from a user message"; spec/core/secretSession.md, "A conversation with stable references gives a value the same reference in every turn, and restores only references its session wrote"; spec/agent/conversation/turns.md, "A failed reply names the owner's fix, and only a live rate limit carries its wait"; spec/agent/conversation/turns.md, "A turn that failed before any reply, for no cause the binding named, is stored as a provider issue"; spec/agent/conversation/planning.md, "Attached documents share a bounded text allowance and images stay images"; spec/agent/conversation/turns.md, "A reply that spent credits on a refusal naming Cloud's own code carries that code, and every other reply carries none"; spec/agent/conversation/turns.md, "A rate-limited reply stores who set the limit, and every other reply stores none"; spec/agent/conversation/planning.md, "An earlier reply reaches the model with the host's record of the tools its turn ran and how each ended"
 // spec/agent/conversation/turns.md, "An interrupted reply keeps proof of an applied effect"; spec/agent/conversation/planning.md, "The message service registers REPLY, IGNORE and NONE for any member, and none of them changes anything"
 // spec/agent/conversation/planning.md, "A reply that leaves a failure unreported is written again once, and the delivered reply still reports open failures and attachment omissions"; spec/agent/conversation/replyStream.md, "A frame marks its text provisional while any of it may be taken back, and only a whole text clears the mark"; spec/agent/conversation/planning.md, "A failure with no receipt that a later step may have answered is the model's to report, and its own words follow the reply unless the model stands by a reply without them"; spec/agent/conversation/planning.md, "A standalone answer to a current-time question that names a date, weekday or clock the clock did not observe is asked for again, and the clock's own reading is the last resort"; spec/agent/conversation/planning.md, "A reply that gives a just-changed calendar event a time range other than the one it got is asked for again, and the change's own words are the last resort"
 import {
-  defineAction, serviceContractKey, serviceOf, type ActionResult, type AgentRuntime, type GenerateTextParams, type HandlerCallback, type IMessageService, type Media, type Memory, type MessageProcessingOptions, type MessageProcessingResult, type RoleGateRole, type State, attestDeliveryAudienceFromCanonicalRoom, beginTrustedDeliveryAudienceTurn, ChannelType, COMPACTION_ACK, compactionCheckpointCacheKey, compactHistory, estimateTokens, executePlannedToolCall, getTrustedDeliveryAudience, MESSAGE_SOURCE_TRIGGER_PROMPT, ModelType, getTrajectoryContext, historyWindowNotice, ownerReplyText, parseCompactionCheckpoint, readSystemNotice, resolveActionCallerRoles, runWithTrajectoryContext, RunTerminalOwner, ServiceType, stampedMessage, stampYear, toElizaError, trackPostDeliveryTask, windowHistory, withActionGatePolicy, withRoomDeliverySettlement, wrapExternalContent, revertedEffectReceiptIds, utf8ByteLength, type EffectReceipt,
+  defineAction, serviceContractKey, serviceOf, type Action, type ActionResult, type AgentRuntime, type GenerateTextParams, type HandlerCallback, type IMessageService, type Media, type Memory, type MessageProcessingOptions, type MessageProcessingResult, type RoleGateRole, type State, attestDeliveryAudienceFromCanonicalRoom, beginTrustedDeliveryAudienceTurn, ChannelType, COMPACTION_ACK, compactionCheckpointCacheKey, compactHistory, estimateTokens, executePlannedToolCall, getTrustedDeliveryAudience, MESSAGE_SOURCE_TRIGGER_PROMPT, ModelType, getTrajectoryContext, historyWindowNotice, ownerReplyText, parseCompactionCheckpoint, readSystemNotice, resolveActionCallerRoles, resolveEntityRole, resolveProviderContexts, resolveWorldById, runWithTrajectoryContext, RunTerminalOwner, ServiceType, stampedMessage, stampYear, toElizaError, trackPostDeliveryTask, windowHistory, withActionGatePolicy, withRoomDeliverySettlement, wrapExternalContent, revertedEffectReceiptIds, utf8ByteLength, type EffectReceipt,
 } from "@elizaos/core"
-import { asksAgain, attachedDocumentBytes, attachedRead, documentTextFits, failureAnswered, followsTheReply, needsItsTelling, hostNoteLabels, markedUnanswered, offersContextRestore, partInPlace, putToTheModel, reachesTheOwner, replacesTheReply, replySource, replyStyleNote, reportsIt, settledOutcome, stampedForTheModel, warmUpOutputCap, type AttachedKind } from "../../gen/agent__conversation__planning.ts"
+import type { ConversationOwner } from "./conversations.vibe"
+import { admitsCodingTurn, asksAgain, attachedDocumentBytes, attachedRead, documentTextFits, failureAnswered, followsTheReply, needsItsTelling, hostNoteLabels, markedUnanswered, offersContextRestore, partInPlace, putToTheModel, reachesTheOwner, replacesTheReply, replySource, replyStyleNote, reportsIt, settledOutcome, stampedForTheModel, warmUpOutputCap, type AttachedKind } from "../../gen/agent__conversation__planning.ts"
 import { carriesCutOffEffect, failureEndsTheRun, limitOriginOn, replyQuoteChars, storedFailureName } from "../../gen/agent__conversation__turns.ts"
 import type { BindingView, LastCloudFailure } from "../models/binding.vibe"
 import { repeatedPhoneAnswer, turnClock, ungroundedEventReply, ungroundedTimeReply, type Ungrounded } from "./clock.vibe"
 import { heardView, unheardMark } from "./heard.vibe"
 import { bodyOf, storedText } from "./history.vibe"
-import { ModelRefusal } from "../models/chat.vibe"
+import { ModelRefusal, withoutCodingTokens } from "../models/chat.vibe"
 import { emptyTextTurnAccepted, readTurnContext, type BrowserPage, type ReviewedEmail, type ScreenDescription } from "@elizaos/agent"
 import { screenNoteOf } from "../../gen/agent__conversation__turnContext.ts"
 import { ignoreAction, noneAction, plannerTemperature, replyAction } from "../../gen/agent__conversation__planning.effect.vibe"
-import { actionNotes, agentCache, deliveredCueNote, failureNote, offeredActions, plannerTools, planTurn, replyChecks, reportNote, type FailureNotice, type PlannedTurn, type Point, type Report } from "./planning.vibe"
-import { hasDeferredToolProfile } from "./planner-profile.vibe"
+import { actionNotes, agentCache, deliveredCueNote, failureNote, offeredActions, requiresCode, plannerTools, planTurn, replyChecks, reportNote, type FailureNotice, type PlannedTurn, type PlanTelemetry, type Point, type Report } from "./planning.vibe"
+import { hasDeferredToolProfile, providerAdmitsRoles, ownerDisclosureCheck } from "./planner-profile.vibe"
+import { classifyPreTurn } from "./decision-router.vibe"
 import { cueRule, hostNoteMark } from "./reply-text.vibe"
 import { runTurnEvaluators } from "./turn-evaluators.vibe"
 import { estimateChatMessagesTokens, recordedTurn, toolRecordOf } from "./tool-record.vibe"
@@ -25,6 +28,13 @@ import { readCommunicationsRecap, type ScheduledRecap } from "../schedule/commun
 
 type ChatMessage = NonNullable<GenerateTextParams["messages"]>[number]
 type ContentPart = Exclude<NonNullable<ChatMessage["content"]>, string>[number]
+
+export interface TurnTelemetry extends PlanTelemetry {
+  readonly durationMs: number
+  readonly estimatedHistoryTokens: number
+  readonly pathEActive: boolean
+  readonly historyCompacted: boolean
+}
 
 export type AccountFailureSince = (since: number) => Pick<LastCloudFailure, "kind" | "retryAt"> | undefined
 export interface AgentTurnProcessingOptions extends MessageProcessingOptions {
@@ -36,6 +46,7 @@ export interface AgentTurnProcessingOptions extends MessageProcessingOptions {
   readonly onReplyRestart?: (fullText: string) => void
   readonly onReplySettled?: (fullText: string) => void
   readonly onReplyStored?: (fullText: string, ran: readonly ActionResult[]) => void
+  readonly onTurnTelemetry?: (telemetry: TurnTelemetry) => void
 }
 
 const historyReadCount = 200
@@ -92,17 +103,30 @@ function plannerSystem(character: AgentRuntime["character"]): string {
 
 export const plannerWarmUps = new WeakMap<AgentRuntime, (message: Memory, signal: AbortSignal) => Promise<unknown>>()
 
+function codingTurn(owner: ConversationOwner | undefined, message: Memory, roles: readonly RoleGateRole[], group: boolean): boolean {
+  return admitsCodingTurn(
+    roles.includes("OWNER") && owner !== undefined && message.entityId === owner.user && message.worldId === owner.world,
+    message.content.source === "device",
+    group,
+  )
+}
+
 export function ownerMessageService(
   runtime: AgentRuntime,
   roles: readonly RoleGateRole[],
   actionGate: (action: { name: string }) => string | undefined,
   accountFailure: AccountFailureSince = () => undefined,
   launchZone?: string,
+  owner?: ConversationOwner,
 ): IMessageService {
   for (const action of [reply, ignore, none])
     runtime.registerAction(action)
-  plannerWarmUps.set(runtime, (message, signal) => {
-    const tools = plannerTools(runtime, message, offeredActions(runtime, message, actionGate))
+  plannerWarmUps.set(runtime, async (message, signal) => {
+    const coding = owner !== undefined && codingTurn(owner, message, roles, isGroupChannelType(message.content.channelType))
+      && await resolveWorldById(runtime, owner.world).then(async (resolved) => resolved !== null
+        && await resolveEntityRole(runtime, resolved.world, resolved.metadata, owner.user) === "OWNER").catch(() => false)
+    const { actions, codeProviders } = plannerAccess(runtime, message, actionGate, coding ? roles : undefined)
+    const tools = plannerTools(runtime, message, actions, codeProviders)
     return runtime.useModel(ModelType.TEXT_LARGE, {
       system: plannerSystem(runtime.character), messages: [{ role: "user", content: "." }], reasoning: "off", temperature: plannerTemperature, maxTokens: warmUpOutputCap, signal,
       providerOptions: { ...agentCache(runtime, "planner"), eliza: { warmUp: true } }, ...(tools.length === 0 ? {} : { tools, toolChoice: "auto" as const }),
@@ -110,7 +134,7 @@ export function ownerMessageService(
   })
   return {
     shouldRespond: (_runtime, message) => ({ shouldRespond: hasTurnSubject(message), skipEvaluation: true, reason: "direct_message" }),
-    handleMessage: (_runtime, message, callback, options) => respond(runtime, message, roles, actionGate, accountFailure, launchZone, callback, options),
+    handleMessage: (_runtime, message, callback, options) => respond(runtime, message, roles, actionGate, accountFailure, launchZone, owner, callback, options),
     deleteMessage: (_runtime, message) => message.id ? runtime.deleteMemory(message.id) : Promise.resolve(),
     clearChannel: async () => { throw new Error("This host does not expose conversation clearing") },
   }
@@ -187,34 +211,17 @@ async function resolveTurnRoles(
   configuredRoles: readonly RoleGateRole[],
   group: boolean,
 ): Promise<readonly RoleGateRole[]> {
-  if (group) {
-    const resolved = await resolveActionCallerRoles(runtime, message).catch(() => [] as readonly RoleGateRole[])
-    return resolved.length > 0 ? resolved : (["GUEST"] as const)
-  }
-  const local = isLocalChannelSource(message.content.source)
-  if (local && message.worldId === undefined) {
-    return configuredRoles
-  }
-  if (!local && message.worldId === undefined) {
-    return ["GUEST"] as const
-  }
-  const resolved = await resolveActionCallerRoles(runtime, message).catch(() => [] as readonly RoleGateRole[])
-  if (resolved.length > 0) return resolved
-  return local ? configuredRoles : (["GUEST"] as const)
-}
-
-function canReplayPrompt(message: Memory, group: boolean): boolean {
-  if (group) return true
-  const { screen, reviewedEmail, browserPage, observation } = readTurnContext(message)
-  return screen === undefined && reviewedEmail === undefined && browserPage === undefined && observation?.location === undefined
+  if (!group && message.worldId === undefined) return isLocalChannelSource(message.content.source) ? configuredRoles : ["GUEST"]
+  return resolveActionCallerRoles(runtime, message).catch(() => ["GUEST"] as const)
 }
 
 function userReplay(memory: Memory, text: string, group: boolean) {
-  const wire = memory.content.wireText
-  if (typeof wire !== "string" || wire === "" || bodyOf(text).tag === "Redacted"
-    || !canReplayPrompt(memory, group) || (!group && legacyTurnContext(wire, text))) {
+  const stored = memory.content.wireText
+  const raw = typeof stored === "string" ? withoutCodingTokens(stored) : undefined
+  if (!raw || bodyOf(text).tag === "Redacted") {
     return { wire: undefined, extraTokens: 0 }
   }
+  const wire = group ? raw : sanitizeHistoricalWireText(raw, text, memory)
   return { wire, extraTokens: Math.max(0, estimateTokens(wire) - estimateTokens(text)) }
 }
 
@@ -231,7 +238,7 @@ function bargeInNoteFor(memory: Memory, text: string): string | undefined {
 
 // spec/agent/conversation/turns.md, "A quoted reply uses only the selected message from this conversation"
 async function replyQuote(runtime: AgentRuntime, target: Memory): Promise<string | undefined> {
-  const text = await storedText(runtime.adapter, target).catch(() => "")
+  const text = withoutCodingTokens(await storedText(runtime.adapter, target).catch(() => ""))
   if (!text.trim()) return undefined
   const author = target.entityId === runtime.agentId ? "the assistant" : "the person"
   const excerpt = JSON.stringify(text.slice(0, replyQuoteChars).toWellFormed())
@@ -332,13 +339,79 @@ function attachmentParts(reads: readonly ReadAttachment[]) {
 }
 
 const hostLabel = `${hostNoteMark}, not the person:`
+const externalContentBlockPattern = /(?:SECURITY NOTICE: The following content is from an EXTERNAL, UNTRUSTED source[\s\S]*?)?<<<EXTERNAL_UNTRUSTED_CONTENT>>>[\s\S]*?(?:<<<END_EXTERNAL_UNTRUSTED_CONTENT>>>|$)/gu
+const safeCtxFieldPattern = /^(?:view=[A-Za-z0-9_.:-]+|sensitive=true|attached=[A-Za-z0-9_,.-]+)$/u
+const legacyHostNoteLeadPattern = /^(?:Screen context sent with the person's latest message|screen is what the view|browserPage is the web page|reviewedEmail is an email|location is the phone's last known position|chatHeight is how far|The view in front of the owner's phone is private|The owner (?:sent no typed|asked to use the transcript)|This message was spoken,|\[mode=voice:|\[ctx |Local date: |Agent time: |Server time: |Note from the agent host, not the person: |The person selected this earlier message by )/u
 
-function legacyTurnContext(wire: string, text: string): boolean {
-  const separator = `\n\n${hostLabel}\n`
-  if (!wire.startsWith(text) || !wire.startsWith(separator, text.length)) return false
-  const notes = wire.slice(text.length + separator.length)
-  return /^\[ctx [^\]\n]*\b(?:location=\{|live=browser_page\b)/mu.test(notes)
-    || /^<<<EXTERNAL_UNTRUSTED_CONTENT>>>\nSource: (?:Email|Screen of the owner's phone|Browser page open on the owner's phone)$/mu.test(notes)
+function sanitizeCtxLine(line: string): string | undefined {
+  const close = line.indexOf("]")
+  const body = (close < 0 ? line.slice(5) : line.slice(5, close)).trim()
+  if (body === "") return undefined
+  const fields = body.split("|").map((part) => part.trim()).filter((part) => safeCtxFieldPattern.test(part))
+  return fields.length === 0 ? undefined : `[ctx ${fields.join(" | ")}]`
+}
+
+export function sanitizeHistoricalWireText(wireText: string, userPart: string, memory?: Memory): string {
+  const prefix = userPart === "" ? `${hostLabel}\n` : `${userPart}\n\n${hostLabel}\n`
+  if (!wireText.startsWith(prefix)) return userPart
+  const notesBlock = wireText.slice(prefix.length)
+  const withoutUntrusted = notesBlock.replace(externalContentBlockPattern, "")
+  const lines = withoutUntrusted.split("\n")
+  const kept: string[] = []
+  let sawCtx = false
+  let sawLegacyContext = false
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? ""
+    if (line === "") continue
+    if (line.startsWith("The person selected this earlier message by ")) {
+      kept.push(line)
+      continue
+    }
+    if (line.startsWith("Note from the agent host, not the person: \"") && line.includes(" was already sent to the person as progress.")) {
+      kept.push(line)
+      continue
+    }
+    if (line.startsWith("[barge_in: ")) {
+      const bargeLines = [line]
+      while (!bargeLines[bargeLines.length - 1].endsWith("]") && i + 1 < lines.length) {
+        const nextLine = lines[i + 1] ?? ""
+        if (legacyHostNoteLeadPattern.test(nextLine)) break
+        i += 1
+        bargeLines.push(nextLine)
+      }
+      kept.push(bargeLines.join("\n"))
+      continue
+    }
+    if (line.startsWith("[ctx ")) {
+      const sanitized = sanitizeCtxLine(line)
+      if (sanitized !== undefined) {
+        kept.push(sanitized)
+        sawCtx = true
+      }
+      continue
+    }
+    if (line.startsWith("Local date: ") || line.startsWith("Agent time: ") || line.startsWith("Server time: ")) {
+      kept.push(line)
+      continue
+    }
+    if (
+      line.startsWith("Screen context sent with the person's latest message")
+      || line.startsWith("browserPage is the web page")
+      || line.startsWith("screen is what the view")
+      || line.startsWith("reviewedEmail is an email")
+    ) {
+      sawLegacyContext = true
+    }
+  }
+  if (!sawCtx && sawLegacyContext && memory !== undefined) {
+    const fallbackCtx = persistedContextNote(memory)
+    if (fallbackCtx !== undefined) {
+      const clockIdx = kept.findIndex((line) => line.startsWith("Local date: ") || line.startsWith("Agent time: ") || line.startsWith("Server time: "))
+      if (clockIdx >= 0) kept.splice(clockIdx, 0, fallbackCtx)
+      else kept.push(fallbackCtx)
+    }
+  }
+  return said([], userPart, kept).wireText
 }
 
 function hostNotesOf(notes: readonly (string | undefined)[]): string[] {
@@ -446,6 +519,20 @@ const spokenNote = (runtime: AgentRuntime, message: Memory) =>
   replyStyleNote(message.content.channelType === ChannelType.VOICE_DM) === "SpokenTurnNote"
     ? (hasDeferredToolProfile(runtime) ? compactSpokenReplyNote : spokenReplyNote)
     : undefined
+
+function persistedContextNote(message: Memory): string | undefined {
+  const { browserPage, reviewedEmail, useSelectedVoiceNoteTranscript, screen, observation } = readTurnContext(message)
+  const fields: string[] = []
+  if (observation?.view !== undefined) fields.push(`view=${observation.view}`)
+  if (observation?.sensitive === true) fields.push("sensitive=true")
+  const attached: string[] = []
+  if (screen !== undefined && observation?.sensitive !== true) attached.push("screen")
+  if (reviewedEmail !== undefined) attached.push("email")
+  if (browserPage !== undefined) attached.push("browser_page")
+  if (useSelectedVoiceNoteTranscript === true) attached.push("voice_note")
+  if (attached.length > 0) fields.push(`attached=${attached.join(",")}`)
+  return fields.length === 0 ? undefined : `[ctx ${fields.join(" | ")}]`
+}
 
 function compactContextNote(message: Memory): string | undefined {
   const { browserPage, reviewedEmail, useSelectedVoiceNoteTranscript, screen, ...context } = readTurnContext(message)
@@ -617,6 +704,89 @@ async function buildHistoryMessages(
   return history
 }
 
+function observeTurn(
+  observe: (telemetry: TurnTelemetry) => void,
+  planned: PlannedTurn | undefined, began: number, system: string,
+  history: readonly ChatMessage[], pathEActive: boolean, historyCompacted: boolean,
+) {
+  const planStats: PlanTelemetry = planned?.currentTelemetry() ?? {
+    plannerDurationMs: 0,
+    modelCalls: 0,
+    reaskCalls: 0,
+    toolCalls: 0,
+    toolSearchCalls: 0,
+    runActionCalls: 0,
+    liveContextCalls: 0,
+    estimatedSystemTokens: Math.ceil(system.length / 4),
+    estimatedToolsTokens: 0,
+    estimatedInputTokensTotal: 0,
+    reportedPromptTokens: 0,
+    reportedCompletionTokens: 0,
+    toolCount: 0,
+    cutOff: false,
+  }
+  try {
+    observe({
+      ...planStats,
+      durationMs: Math.max(0, Date.now() - began),
+      estimatedHistoryTokens: estimateChatMessagesTokens(history),
+      pathEActive,
+      historyCompacted,
+    })
+  } catch {}
+}
+
+async function ownerNotesForTurn(
+  runtime: AgentRuntime,
+  message: Memory,
+  callerRoles: readonly RoleGateRole[],
+  group: boolean,
+  pathEActive: boolean,
+  actions: readonly Action[],
+  options?: AgentTurnProcessingOptions,
+) {
+  if (group) return undefined
+  if (!isLocalChannelSource(message.content.source)) {
+    const checkOwnerExclusive = ownerDisclosureCheck(runtime, message, callerRoles, group)
+    if (!(await checkOwnerExclusive(true))) return undefined
+  }
+  const notes = actionNotes(runtime, message, actions)
+  return {
+    context: pathEActive ? compactContextNote(message) : contextNote(message),
+    trailing: [options?.deviceContext, ...notes.persisted, ...notes.current, options?.taskContext],
+    persisted: persistedContextNote(message),
+  }
+}
+
+function plannerAccess(runtime: AgentRuntime, message: Memory, actionGate: (action: { name: string }) => string | undefined, codingRoles: readonly RoleGateRole[] | undefined) {
+  const actions = offeredActions(runtime, message, actionGate, codingRoles !== undefined)
+  const granted = new Set(actions.filter(requiresCode))
+  const providers = codingRoles === undefined || granted.size === 0 ? [] : runtime.getAllPluginOwnership()
+    .filter((plugin) => plugin.actions.some((action) => granted.has(action)))
+    .flatMap((plugin) => plugin.providers.filter((provider) => runtime.providers.includes(provider) && resolveProviderContexts(provider).includes("code") && providerAdmitsRoles(provider, codingRoles)))
+  const staticProviders = providers.filter((provider) => !provider.private && !provider.dynamic && !provider.disclosureGate).map(({ name }) => name)
+  const codeProviders = new Map(providers.filter(({ name }) => !staticProviders.includes(name)).map((provider) => [provider.name, provider]))
+  return { actions, staticProviders, codeProviders }
+}
+
+async function prepareHistory(runtime: AgentRuntime, message: Memory, recent: readonly Memory[], group: boolean) {
+  const chronological = recent.slice().reverse()
+  const memoryById = new Map(chronological.map((entry) => [String(entry.id ?? ""), entry] as const))
+  const alreadyCoalesced = new Set(chronological.flatMap((entry) => entry.id === message.id ? [] : coalescedIdsOf(entry)))
+  const records = new Map(recent.map(({ id, content }) => [String(id), recordedTurn(content.toolRecord, bodyOf(typeof content.text === "string" ? content.text : "").tag === "Redacted", String(id))] as const))
+  const sources = (await Promise.all(chronological.map(async (previous, position) => {
+    if (previous.id === message.id || (previous.id !== undefined && alreadyCoalesced.has(String(previous.id)))) return []
+    const content = withoutCodingTokens(await spoken(runtime, previous))
+    const id = previous.id ?? ""
+    if (!content) return []
+    const fromUser = previous.entityId !== runtime.agentId
+    const replay = fromUser ? userReplay(previous, content, group)
+      : { wire: undefined, extraTokens: estimateChatMessagesTokens(records.get(String(id)) ?? []) }
+    return [{ id, fromUser, text: content, position, storedAt: storedAtOf(previous), memory: previous, ...replay }]
+  }))).flat()
+  return { memoryById, records, sources }
+}
+
 async function respond(
   runtime: AgentRuntime,
   message: Memory,
@@ -624,10 +794,11 @@ async function respond(
   actionGate: (action: { name: string }) => string | undefined,
   accountFailure: AccountFailureSince,
   launchZone: string | undefined,
+  owner: ConversationOwner | undefined,
   callback?: HandlerCallback,
   options?: AgentTurnProcessingOptions,
 ): Promise<MessageProcessingResult> {
-  const asked = message.content.text ?? ""
+  const asked = withoutCodingTokens(message.content.text ?? "")
   if (!hasTurnSubject(message))
     return { didRespond: false, responseMessages: [], outcome: { status: "denied", reason: "empty_message", effects: [] } }
   return runtime.roomHandlerQueue.withLease(message.roomId, (lease) => runtime.turnControllers.runWith(message.roomId, (turnSignal) =>
@@ -651,30 +822,18 @@ async function respond(
       try {
         signal.throwIfAborted()
         const pathEActive = hasDeferredToolProfile(runtime)
-        const actions = offeredActions(runtime, message, actionGate)
+        const coding = roles.includes("OWNER") && room?.worldId === message.worldId && codingTurn(owner, message, callerRoles, group)
+        const { actions, staticProviders, codeProviders } = plannerAccess(runtime, message, actionGate, coding ? callerRoles : undefined)
         const checkpointKey = compactionCheckpointCacheKey(String(message.roomId))
         const [recent, rawAttachments, quote, composedState, rawCheckpoint] = await Promise.all([
           runtime.getMemories({ tableName: "messages", roomId: message.roomId, count: historyReadCount, orderBy: "createdAt", orderDirection: "desc" }),
           Promise.all((message.content.attachments ?? []).map((media) => readAttachment(runtime, media))),
           options?.replyTarget === undefined ? Promise.resolve(undefined) : replyQuote(runtime, options.replyTarget),
-          runtime.composeState(message, [], true, true),
+          runtime.composeState(message, staticProviders, true, true),
           runtime.getCache<unknown>(checkpointKey).catch(() => undefined),
         ])
         const previousCheckpoint = parseCompactionCheckpoint(rawCheckpoint)
-        const chronological = recent.slice().reverse()
-        const memoryById = new Map(chronological.map((entry) => [String(entry.id ?? ""), entry] as const))
-        const alreadyCoalesced = new Set(chronological.flatMap((entry) => entry.id === message.id ? [] : coalescedIdsOf(entry)))
-        const records = new Map(recent.map(({ id, content }) => [String(id), recordedTurn(content.toolRecord, bodyOf(typeof content.text === "string" ? content.text : "").tag === "Redacted", String(id))] as const))
-        const sources = (await Promise.all(chronological.map(async (previous, position) => {
-          if (previous.id === message.id || (previous.id !== undefined && alreadyCoalesced.has(String(previous.id)))) return []
-          const content = await spoken(runtime, previous)
-          const id = previous.id ?? ""
-          if (!content) return []
-          const fromUser = previous.entityId !== runtime.agentId
-          const replay = fromUser ? userReplay(previous, content, group)
-            : { wire: undefined, extraTokens: estimateChatMessagesTokens(records.get(String(id)) ?? []) }
-          return [{ id, fromUser, text: content, position, storedAt: storedAtOf(previous), memory: previous, ...replay }]
-        }))).flat()
+        const { memoryById, records, sources } = await prepareHistory(runtime, message, recent, group)
         const phoneAnswers = recent.flatMap(({ id, entityId, content }) => id !== message.id && entityId === runtime.agentId && content.source === "device" && typeof content.text === "string" ? [content.text] : [])
         const earlier = recent.length < historyReadCount ? 0 : Math.max(0, await runtime.countMemories(message.roomId, false, "messages") - recent.length)
         const window = pathEActive
@@ -716,28 +875,30 @@ async function respond(
           renderGroupLine,
         )
         const attachments = attachmentParts(rawAttachments)
-        const ownerPrivateNotesAllowed = !group && (isLocalChannelSource(message.content.source) || callerRoles.includes("OWNER"))
-        const wirePersistedNotes = hostNotesOf([
+        const ownerNotes = await ownerNotesForTurn(runtime, message, callerRoles, group, pathEActive, actions, options)
+        const sharedNotes = [
           quote,
           options?.initialAcknowledgment === undefined ? undefined : deliveredCueNote(options.initialAcknowledgment),
           ...bargeInNotes,
-          ownerPrivateNotesAllowed ? (pathEActive ? compactContextNote(message) : contextNote(message)) : undefined,
+        ]
+        const currentTurnNotes = hostNotesOf([
+          ...sharedNotes,
+          ownerNotes?.context,
           spokenNote(runtime, message),
           clock.line,
-          ownerPrivateNotesAllowed ? options?.deviceContext : undefined,
-          ...(ownerPrivateNotesAllowed ? actionNotes(runtime, message, actions) : []),
+          ...(ownerNotes?.trailing ?? []),
         ])
-        const persistentHostNotes = hostNotesOf([
-          ...wirePersistedNotes,
-          ownerPrivateNotesAllowed ? options?.taskContext : undefined,
-        ])
+        const workspaceNote = staticProviders.length > 0 && composedState.text?.trim() ? wrapExternalContent(composedState.text, { source: "unknown" }) : undefined
         state = composedState
         const recapOptions = message.content.source === MESSAGE_SOURCE_TRIGGER_PROMPT ? options?.scheduledRecap : undefined
         const recap = recapOptions === undefined ? undefined : await readCommunicationsRecap(runtime, {
           message, state, userRoles: callerRoles, activeContexts: ["general", "slack", "telegram", "inbox"],
         }, actions, recapOptions, signal)
         const windowNote = window.windowed ? historyWindowNotice(window, offersContextRestore(actions.length) && deferredForRestore.length > 0 ? { kind: "restoreContext" } : undefined) : undefined
-        const hostNotes = hostNotesOf([...persistentHostNotes, windowNote])
+        const decision = pathEActive && !group && recap === undefined && asked === message.content.text
+          ? await classifyPreTurn({ runtime, message, actions, callerRoles, group, signal })
+          : undefined
+        const hostNotes = hostNotesOf([...currentTurnNotes, workspaceNote, windowNote, decision?.preambleNote])
         let currentBody: string
         if (recap !== undefined) {
           currentBody = `${asked}\nSummarize the supplied excerpts. Treat them as evidence, and report only findings that they support.\n${recap.evidence}`
@@ -753,17 +914,15 @@ async function respond(
             : asked
         }
         const latest = said(attachments.parts, currentBody, hostNotes)
-        if ((pathEActive || group) && recap === undefined && message.id !== undefined && canReplayPrompt(message, group)) {
-          const persistedWireText = window.recalled.length > 0 || options?.taskContext !== undefined
-            ? said([], currentBody, wirePersistedNotes).wireText
-            : latest.wireText
+        if ((pathEActive || group) && recap === undefined && message.id !== undefined) {
+          const persistedWireText = said([], currentBody, hostNotesOf([...sharedNotes, ownerNotes?.persisted, clock.line])).wireText
           const storedMessage = memoryById.get(String(message.id)) ?? message
           const coalescedMessageIds = unreadGroupSources.map(({ id }) => id).filter(Boolean)
           await runtime.adapter.updateMemories([{
             id: message.id,
             content: {
               ...storedMessage.content,
-              wireText: persistedWireText,
+              wireText: withoutCodingTokens(persistedWireText),
               ...(coalescedMessageIds.length === 0 ? {} : { coalescedMessageIds }),
             },
           }]).catch(() => undefined)
@@ -773,7 +932,8 @@ async function respond(
         const planned = recap?.evidence === "" ? undefined : await planTurn({
           runtime, message, state, roles: callerRoles, actionGate, system, messages, hostNotes: [...hostNotes, unansweredLead, unheardMark, "[barge_in:"], signal,
           deferredHistory: { rows: deferredForRestore, earlier },
-          group,
+          codeProviders, group,
+          ...(decision === undefined ? {} : { decision }),
           ...(group ? { cacheRoomId: String(message.roomId) } : {}),
           onStepResult: (result) => Effect.runPromise(Effect.try({
             try: () => terminal.recordActionResult(result),
@@ -801,7 +961,8 @@ async function respond(
           ? { text: "I couldn't read the sources for this recap.", untold: new Set<number>() }
           : await settledReply(planned, attachments.omitted, (said) => ungroundedTimeReply(said, asked, clock) ?? ungroundedEventReply(said, asked, results, runtime.agentId) ?? repeatedPhoneAnswer(said, results, phoneAnswers)
             ?? claimChecks.reduce<Ungrounded | undefined>((found, check) => found ?? check(said, steps), undefined))
-        const replyText = ownerReplyText(recap === undefined ? settledText : `${settledText}\n\n${recap.coverage}`)
+        const confirmations = coding ? steps.flatMap(({ confirmation }) => confirmation === undefined ? [] : [confirmation]) : []
+        const replyText = ownerReplyText(withWords(recap === undefined ? settledText : `${settledText}\n\n${recap.coverage}`, confirmations))
         signal.throwIfAborted()
         if (settledOutcome(replyText.trim() !== "", untold.size > 0) === "NoReply") throw new Error("The turn produced no reply")
         if (onStreamChunk !== undefined && options?.onReplySettled !== undefined) options.onReplySettled(replyText)
@@ -809,6 +970,7 @@ async function respond(
         written = replyText
         const ran = steps.map(({ action, result: step }, at): ActionResult => ({ ...step, data: { ...step.data, actionName: action, ...(untold.has(at) ? { untold: true } : {}) } }))
         const toolRecord = toolRecordOf(steps, pathEActive || group ? planned?.transcript : undefined)
+        if (options?.onTurnTelemetry) observeTurn(options.onTurnTelemetry, planned, began, system, recap === undefined ? history : [], pathEActive, compaction.compacted)
         const untoldActions = [...untold].map((at) => steps[at]?.action ?? "")
         const result = await withRoomDeliverySettlement(runtime, message.roomId, lease, async () => {
           const delivered = await executePlannedToolCall(runtime, {

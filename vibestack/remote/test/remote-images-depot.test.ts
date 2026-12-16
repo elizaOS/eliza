@@ -392,7 +392,7 @@ describe("depot", () => {
     return { depot, worktree };
   }
 
-  it("shares what a command has computed while it still runs, so a run that is killed later loses none of it", async () => {
+  it.concurrent("shares what a command has computed while it still runs, so a run that is killed later loses none of it", async () => {
     const { depot, worktree } = aroundFixture();
     const entry = "action-0123456789abcdef01234567.json.zst";
     let exit: () => void = () => undefined;
@@ -406,7 +406,7 @@ describe("depot", () => {
     expect(said).toEqual(["[remote] warm: 0 spec results seeded, 1 new\n"]);
   });
 
-  it("says in one line what the pool and the shared store did for a run, what went wrong once however many rounds, of exchanges or of harvests, it went wrong in, and nothing when nothing happened", async () => {
+  it.concurrent("says in one line what the pool and the shared store did for a run, what went wrong once however many rounds, of exchanges or of harvests, it went wrong in, and nothing when nothing happened", async () => {
     const { depot, worktree } = aroundFixture();
     const rounds: string[] = [];
     const refusing = http.createServer((req, res) => { rounds.push(req.url ?? ""); res.writeHead(401).end(); });
@@ -472,7 +472,7 @@ describe("depot", () => {
     expect(await listed()).toEqual([0, [entry("a"), entry("b"), entry("c")]]);
   });
 
-  it("is done pulling from the shared store by its deadline though another run holds the exchange, and at once when the run is cancelled", async () => {
+  it.concurrent("is done pulling from the shared store by its deadline though another run holds the exchange, and at once when the run is cancelled", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "vsr-pull-"));
     dirs.push(root);
     const depot = { root: path.join(root, "depot"), store: "linked" } as const;

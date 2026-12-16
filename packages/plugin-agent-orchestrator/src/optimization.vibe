@@ -10,6 +10,7 @@ import {
   type ShiftHandoffDigest,
   type TruncatedOutput,
 } from "./types.vibe"
+import { randomHex } from "./security.vibe"
 import { ORDERED_ADAPTER_IDS } from "./adapters.vibe"
 
 const DEFAULT_MAX_OUTPUT_LINES = 200
@@ -28,11 +29,9 @@ export interface StoredOutputArtifact {
 }
 
 const artifactStore = new Map<string, StoredOutputArtifact>()
-let artifactCounter = 0
 
 export function storeOutputArtifact(content: string): StoredOutputArtifact {
-  artifactCounter += 1
-  const ref = `orch-art-${artifactCounter}`
+  const ref = `orch-art-${randomHex(16)}`
   const lines = content.length === 0 ? 0 : content.split("\n").length
   const totalBytes = new TextEncoder().encode(content).byteLength
   const record: StoredOutputArtifact = {
@@ -57,7 +56,7 @@ export function readOutputArtifactSlice(
 ): { readonly found: boolean; readonly text: string; readonly totalLines: number; readonly nextOffset: number } {
   const artifact = artifactStore.get(ref)
   if (!artifact) return { found: false, text: "", totalLines: 0, nextOffset: 0 }
-  const lines = artifact.content.split("\n")
+  const lines = artifact.totalLines === 0 ? [] : artifact.content.split("\n")
   const start = Math.max(0, Math.min(offsetLine, lines.length))
   const end = Math.min(lines.length, start + Math.max(1, limitLines))
   return {
@@ -84,7 +83,7 @@ export function truncateBounded(
   maxBytes = DEFAULT_MAX_OUTPUT_BYTES,
 ): TruncatedOutput {
   const clampedLines = Math.max(1, Math.min(maxLines, PI_HARD_MAX_LINES))
-  const clampedBytes = Math.max(256, Math.min(maxBytes, PI_HARD_MAX_BYTES))
+  const clampedBytes = Math.max(0, Math.min(Math.trunc(maxBytes), PI_HARD_MAX_BYTES))
   const encoder = new TextEncoder()
   const totalBytes = encoder.encode(raw).byteLength
   const allLines = raw.length === 0 ? [] : raw.split("\n")
@@ -118,14 +117,16 @@ export function truncateBounded(
     }
     shownBytes = encoder.encode(body).byteLength
   }
-  const startLine = mode === "head" ? 1 : Math.max(1, totalLines - slice.length + 1)
-  const endLine = mode === "head" ? slice.length : totalLines
-  const notice = `[Showing lines ${startLine}-${endLine} of ${totalLines} (${totalBytes} B). Ref: ${artifact.ref} offset=${mode === "head" ? endLine : 0}]`
+  const shownLines = body.length === 0 ? 0 : body.split("\n").length
+  const startLine = shownLines === 0 ? 0 : mode === "head" ? 1 : totalLines - shownLines + 1
+  const endLine = shownLines === 0 ? 0 : mode === "head" ? shownLines : totalLines
+  const partial = shownLines > 0 && mode === "head" && slice[shownLines - 1] !== body.slice(body.lastIndexOf("\n") + 1)
+  const notice = `[Showing lines ${startLine}-${endLine} of ${totalLines} (${totalBytes} B). Ref: ${artifact.ref} offset=${mode === "head" ? endLine - Number(partial) : 0}]`
   return {
     text: mode === "head" ? `${body}\n${notice}` : `${notice}\n${body}`,
     truncated: true,
     totalLines,
-    shownLines: slice.length,
+    shownLines,
     totalBytes,
     shownBytes,
     artifactRef: artifact.ref,
@@ -175,10 +176,10 @@ export function compactContextWindow(args: {
   readonly retainTailTurns?: number
   readonly taskGoal: string
 }): { readonly compacted: boolean; readonly text: string; readonly estimatedTokens: number; readonly droppedTurns: number } {
-  const joined = args.turns.join("\n---\n")
-  const currentTokens = estimateTextTokens(joined)
+  const separator = "\n---\n"
+  const currentTokens = estimateTokensFromChars(args.turns.reduce((total, turn, i) => total + turn.length + (i ? separator.length : 0), 0))
   if (!needsCompaction(currentTokens, args.windowTokens)) {
-    return { compacted: false, text: joined, estimatedTokens: currentTokens, droppedTurns: 0 }
+    return { compacted: false, text: args.turns.join(separator), estimatedTokens: currentTokens, droppedTurns: 0 }
   }
   const budgetTokens = usableTokenBudget(args.windowTokens)
   const keepCount = Math.max(1, Math.min(args.retainTailTurns ?? 3, args.turns.length))
@@ -187,9 +188,11 @@ export function compactContextWindow(args: {
   const olderSummary = dropped > 0
     ? `[Compacted ${dropped} prior turns for goal: ${args.taskGoal.slice(0, 160)}]`
     : ""
-  const maxBodyChars = Math.max(256, Math.floor(budgetTokens * 3.5) - olderSummary.length - 64)
-  const tailText = truncateTail(retained.join("\n---\n"), 120, maxBodyChars).text
-  const result = olderSummary ? `${olderSummary}\n${tailText}` : tailText
+  const capacity = Math.max(0, Math.floor(budgetTokens * 3.5))
+  const prefix = olderSummary && olderSummary.length + 1 < capacity ? `${olderSummary}\n` : ""
+  const tail = retained.join(separator)
+  const start = Math.max(0, tail.length - capacity + prefix.length)
+  const result = prefix + tail.slice(start + Number(/[\uDC00-\uDFFF]/u.test(tail[start] ?? "")))
   return {
     compacted: true,
     text: result,
@@ -206,9 +209,9 @@ export function buildCacheStableOrchestratorPrefix(options?: {
   const fastEval = options?.fastEvalEnabled ? "cerebras-fast|text-small" : "text-small"
   return [
     "# Agent Orchestrator Policy",
-    `adapters: ${adapters}`,
+    `adapters: ${adapters || "none"}`,
     `eval_lanes: ${fastEval}`,
-    "tools: read,write,edit,bash (Pi minimal profile) + TASKS delegation",
+    adapters ? "Use installed adapters only for explicit delegation." : "No coding adapter is available. Use the direct coding tools offered in this turn.",
     "rules:",
     "1. Prefer TASKS_SEND when a live session already owns the target workdir.",
     "2. Never relay raw transcripts or unverified claims; emit bounded structured digests.",
@@ -253,12 +256,12 @@ export function stripAnsi(text: string): string {
 }
 
 export function stripToolTranscript(text: string): string {
-  const stripped = text.replace(/\[tool output:[^\]]*\][\s\S]*?\[\/tool output\]/giu, "").trim()
+  const stripped = text.replace(/\[tool output:[^\]]*\][\s\S]*?(?:\[\/tool output\]|$)/giu, "").trim()
   return stripped
 }
 
 export function stripEnvelopeSummaryLines(text: string): string {
-  return text
+  return text.replace(/```completion-envelope\b[\s\S]*?(?:```|$)/giu, "")
     .split("\n")
     .filter((line) => !/^\s*(?:COMPLETION_ENVELOPE|STRUCTURED_PROOF|VERIFICATION_RECEIPT)\s*[:=]/iu.test(line))
     .join("\n")

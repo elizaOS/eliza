@@ -1,4 +1,5 @@
 // spec/cloud/services/speechRelay.md, "The wire is version 1 with 16 kHz mono PCM16 and bounded frames"; spec/os/voice/cloudSpeech.md, "Only a mint answer naming the deployment's own relay opens the socket, and a refused key is reported once and never retried"; spec/os/voice/cloudSpeech.md, "The device accepts relay frames only in protocol order, and any other frame ends the session"
+// spec/os/voice/cloudSpeech.md, "Each batch transcription or synthesis settles once, and a refusal keeps its retry time"
 package ai.eliza.voice;
 
 import java.net.URI;

@@ -1,3 +1,4 @@
+// spec/os/appUpdate/install.md, "A plan is staged only on its channel generation over the installed baseline with no quarantined artifact"; spec/os/appUpdate/install.md, "Recovery is attempted at most once and only under a granted hold"
 package ai.eliza.plugins.agent.updater;
 
 import java.io.*;

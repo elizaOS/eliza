@@ -1,4 +1,4 @@
-// spec/files/library.md, "Story: Keep my browser files and change each only as I last saw it"; spec/files/library.md, "Story: Let a workflow save and read my browser files without repeating or half-reading anything"; spec/files/localOcr.md, "Story: Read the selected image on device and stop the worker when I cancel"; spec/files/localOcr.md, "Completed OCR uses validated text and positions and stays scoped to its review"; spec/files/images.md, "Story: Refuse an image before it can exhaust the device"; spec/files/library.md, "A selection reads its file only while the file still has the revision it selected"; spec/files/reviewedOperations.md, "Trash owns a journal entry before moving the row"; spec/files/library.md, "A workflow attachment and its receipt commit together, and a replay returns the receipt without saving again"; spec/files/library.md, "A workflow reads its Files source whole and unchanged, or not at all"; spec/files/library.md, "An imported folder arrives whole under a name not yet used, or not at all"; spec/files/localOcr.md, "One exact worker reply advances the next local OCR action"; spec/files/localOcr.md, "Image admission is bounded before recognition and every decoded bitmap closes"
+// spec/files/library.md, "Story: Keep my browser files and change each only as I last saw it"; spec/files/library.md, "Story: Let a workflow save and read my browser files without repeating or half-reading anything"; spec/files/localOcr.md, "Story: Read the selected image on device and stop the worker when I cancel"; spec/files/images.md, "Story: Refuse an image before it can exhaust the device"; spec/files/reviewedOperations.md, "Trash owns a journal entry before moving the row"
 module browser {
   export function engineUrl(mode: "ok" | "failing" | "hanging"): string {
     const script = mode === "failing"
@@ -42,6 +42,7 @@ const bytes = (text: string) => new TextEncoder().encode(text) as Uint8Array<Arr
 const reason = <A, E extends { readonly reason: string }>(plan: A!E) => map(Effect.flip(plan), (error) => error.reason)
 const status = <A, E extends { readonly status: string }, R>(plan: A!E!R) => map(Effect.flip(plan), (error) => error.status)
 
+// spec/files/library.md, "A selection reads its file only while the file still has the revision it selected"
 it.effect('Keep my browser files and change each only as I last saw it (spec/files/library.md, "Story: Keep my browser files and change each only as I last saw it")', effect () => {
   const tab = indexedLibrary(`files-library-${Date.now()}`)
   try Effect.provide(effect {
@@ -217,6 +218,7 @@ it.effect('Reopen Trash after a lost write receipt (spec/files/reviewedOperation
   }
 })
 
+// spec/files/library.md, "A workflow attachment and its receipt commit together, and a replay returns the receipt without saving again"; spec/files/library.md, "A workflow reads its Files source whole and unchanged, or not at all"; spec/files/library.md, "An imported folder arrives whole under a name not yet used, or not at all"
 it.effect('Let a workflow save and read my browser files without repeating or half-reading anything (spec/files/library.md, "Story: Let a workflow save and read my browser files without repeating or half-reading anything")', effect () => {
   const tab = indexedLibrary(`files-workflow-${Date.now()}`)
   try Effect.provide(effect {
@@ -247,6 +249,7 @@ it.effect('Let a workflow save and read my browser files without repeating or ha
   }, libraryVolume()).pipe(Effect.provide(tab))
 })
 
+// spec/files/localOcr.md, "Completed OCR uses validated text and positions and stays scoped to its review"; spec/files/localOcr.md, "One exact worker reply advances the next local OCR action"; spec/files/localOcr.md, "Image admission is bounded before recognition and every decoded bitmap closes"
 it.effect('Read the selected image on device and stop the worker when I cancel (spec/files/localOcr.md, "Story: Read the selected image on device and stop the worker when I cancel")', effect () => {
   const image = try orDie(encoded(try orDie(rasterOf(undefined, 40, 20)), "image/png"))
   const config = { workerUrl: try Effect.try(() => engineUrl("ok")), assetsUrl: "/ocr/", language: "eng" }

@@ -470,7 +470,10 @@ pure def heardBoundary(h: Heard, whole: int): int = match h { | HeardUpTo(x) => 
 pure def boundaryOf(r: Reply): int = heardBoundary(r.heard, r.units.length())
 pure def reportedUnits(report: HeardReport): int = match report { | HeardText(x) => x.text.length() | NothingHeard => 0 }
 pure def prefixReport(units: List[int], report: HeardReport): bool = match report {
-  | HeardText(x) => trimUnits(x.text).length() > 0 and unitPrefix(units, x.text) | NothingHeard => true }
+  | HeardText(x) =>
+      x.text.length() <= units.length() and x.text.some(code => not(whitespace(code))) and
+      x.text.foldl(0, (at, code) => if (at >= 0 and units.nthOr(at, 0) == code) at + 1 else -1) == x.text.length()
+  | NothingHeard => true }
 pure def heardVerdict(s: Turns, room: int, reply: int, report: HeardReport): HeardVerdict = {
   val r = s.replies.select(x => x.id == reply).nthOr(0, noReply)
   val n = reportedUnits(report)

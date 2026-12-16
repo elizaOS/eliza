@@ -1057,7 +1057,7 @@ jobs:
 
   verify:
     name: verify
-    if: always()
+    if: ${{ !cancelled() || github.event_name != 'push' || github.ref_name != github.event.repository.default_branch }}
     needs:
       - changes
       - prepare-gen

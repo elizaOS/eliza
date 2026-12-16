@@ -158,35 +158,25 @@ export async function act(memory: Memory, tool: keyof typeof TOOLS, args: string
   if (tool === "dafny" && !inSteadyCheck()) return steady(() => act(memory, tool, args, dir, files, options));
   const { launcher, script, answered }: Tool = TOOLS[tool];
   let installed = launcher && installedProgram(memory.root, launcher);
+  if (installed && !verifyIsolatedProgram(installed)) {
+    installed = recoverIsolatedProgram(memory.root, launcher!, installed);
+    if (installed && !verifyIsolatedProgram(installed)) {
+      stableInstallation(false);
+      throw new InstallationChanged();
+    }
+  }
   if (launcher && !installed) throw new Error(`${launcher} is not installed; run pnpm install`);
   const exe = installed?.exe ?? dafnyLauncher();
-  const scriptOf = (program: typeof installed) => script && (tool === "lsc" ? program?.isolated?.script : (program?.isolated?.script ?? script));
-  const idOf = (program: NonNullable<typeof installed>) => {
-    const selected = scriptOf(program);
-    return program.id && program.id + (selected ? ` ${executableDigest(selected)}` : "");
-  };
-  let activeScript = scriptOf(installed);
-  let since = activeScript && stamp([activeScript]);
-  const id = installed ? idOf(installed) : await verifierIdentity();
+  const activeScript = script && (tool === "lsc" ? installed?.isolated?.script : (installed?.isolated?.script ?? script));
+  const since = activeScript && stamp([activeScript]);
+  const id = installed ? installed.id && installed.id + (activeScript ? ` ${executableDigest(activeScript, since)}` : "") : await verifierIdentity();
   const evaluates = (tool === "quint" || tool === "simulator") && args[0] === "run";
   const inputs = Object.keys(files).sort();
   const subject = [tool, args[0], ...inputs].join(" ");
   const key = { answers: String(ANSWERS), args: JSON.stringify(args), ...Object.fromEntries(inputs.map((f) => [`input ${f}`, files[f].key])) };
-  let at = await entry(memory.root, "action", subject, { program: id, ...key }, evaluates);
+  const at = await entry(memory.root, "action", subject, { program: id, ...key }, evaluates);
   const known = options?.again ? undefined : recall<Ran>(memory, at);
   if (known) return known;
-  if (installed && !verifyIsolatedProgram(installed)) {
-    installed = recoverIsolatedProgram(memory.root, launcher!, installed);
-    if (!installed) throw new Error(`${launcher} is not installed; run pnpm install`);
-    if (!verifyIsolatedProgram(installed)) {
-      stableInstallation(false);
-      throw new InstallationChanged();
-    }
-    activeScript = scriptOf(installed);
-    since = activeScript && stamp([activeScript]);
-    const recoveredId = idOf(installed);
-    if (recoveredId !== id) at = await entry(memory.root, "action", subject, { program: recoveredId, ...key }, evaluates);
-  }
   const temporary = typeof dir !== "string";
   const where = temporary ? fs.mkdtempSync(path.join(os.tmpdir(), dir.tempPrefix)) : path.resolve(memory.root, dir);
   try {

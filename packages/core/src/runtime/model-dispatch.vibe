@@ -1,3 +1,4 @@
+// spec/core/security.md, "A secret never appears in a log line"
 // spec/core/models.md, "Admission checks the complete request without changing its source bytes"; spec/core/models.md, "Eligible text failures advance only to registrations with remaining budget"; spec/core/models.md, "Cancellation follows turn identity and blocks fallback"; spec/core/registries.md, "Model registration preserves every handler and its provider identity"; spec/core/modelDiagnostics.md, "Promise identity governs membership independently of the final outcome"; spec/core/registries.md, "Each extension registry preserves its own normalization and replacement policy"; spec/core/models.md, "A model-call log row records the request parts its prompt omits and only the token counts the provider reported"; spec/core/secretSession.md, "A conversation with stable references gives a value the same reference in every turn, and restores only references its session wrote"; spec/core/secretSession.md, "Egress restores pseudonyms before placeholders, and recognition never reads a placeholder"; spec/core/models.md, "A model call takes no output cap from settings"; spec/core/secretSession.md, "A reserved example contact in a tool definition or response schema stays as written"
 import { formatError } from "../utils/errors.vibe"
 import { Machine, machine } from "../../gen/core__registries.effect.vibe"
@@ -31,17 +32,24 @@ import {
   substitutePseudonymsInValue,
 } from "../security/pii-pseudonymizer.vibe"
 import { PII_ENTITY_RECOGNIZER_SERVICE } from "../security/entity-recognizer.vibe"
+import { KNOWN_SECRET_REDACTOR_SERVICE } from "../security/known-secret-redactor.vibe"
 import { admitProcessing, type ProcessingPolicy } from "../security/processing-policy.vibe"
-import { type SecretSwapSession, substituteSecretsInValue, substituteSecretText } from "../security/secret-swap.vibe"
+import {
+  applyAsyncKnownSecretRedactorInValue,
+  type SecretSwapSession,
+  substituteSecretsInValue,
+  substituteSecretText,
+} from "../security/secret-swap.vibe"
 import { getModelAttemptLease, getStreamingContext, runInsideModelStreamChunkDelivery } from "../streaming-context.vibe"
 import { getTrajectoryContext } from "../trajectory-context.vibe"
 import {
   activateDeferredChildStep,
   ensureTaskTrajectory,
+  protectedTrajectoryCall,
   runInModelCallRecordingScope,
   type TrajectoryRuntimeLlmCallLogger,
 } from "../trajectory-utils.vibe"
-import type { StreamChunkCallback } from "../types/components.vibe"
+import type { ActionModelClass, StreamChunkCallback } from "../types/components.vibe"
 import { EventType } from "../types/events.vibe"
 import {
   type GenerateTextParams,
@@ -82,8 +90,8 @@ import { captureModelLookupCaller } from "../utils/model-lookup-caller.vibe"
 import { ResponseSkeletonStreamExtractor } from "../utils/streaming.vibe"
 import { isPlainObject } from "../utils/type-guards.vibe"
 import type { ModelLogTool } from "../types/database.vibe"
-import { executeChainWithFallback, isLocalHandler, maybeReroute, resolveChain } from "./action-model-routing.vibe"
-import { getActionRoutingContext, runWithActionRoutingContext } from "./action-routing-context.vibe"
+import { ACTION_MODEL_ROUTES, isLocalHandler } from "./action-model-routing.vibe"
+import { getActionRoutingContext } from "./action-routing-context.vibe"
 import { stringifyForModel } from "./json-output.vibe"
 import {
   buildModelInputBudget,
@@ -517,14 +525,17 @@ export function resolveModelRegistrations(
   core: DispatchCore,
   modelType: ModelTypeName | string,
   provider?: string,
+  modelClass?: ActionModelClass,
 ): ResolvedModelRegistration[] {
   const requestedModelKey = String(modelType)
   if (isCanonicalModelCapabilityDisabled(core.runtime, requestedModelKey)) {
     return []
   }
   const resolvedModels: ResolvedModelRegistration[] = []
-  for (const candidateKey of getModelFallbackChain(requestedModelKey)) {
-    const models = core.host.models().get(candidateKey)
+  const chain = modelClass ? ACTION_MODEL_ROUTES[modelClass] : getModelFallbackChain(requestedModelKey)
+  for (const candidateKey of chain) {
+    const registered = core.host.models().get(candidateKey)
+    const models = modelClass === "LOCAL" ? registered?.filter(isLocalHandler) : registered
     if (!models?.length) {
       continue
     }
@@ -635,9 +646,9 @@ export effect function rethrowModelFailoverError(
 
 export function getModel(core: DispatchCore, modelType: ModelTypeName | string): ModelCallHandler | undefined {
   const requestedModelKey = String(modelType)
-  const requestedProvider = isEmbeddingModel(requestedModelKey) && core.host.pinnedEmbeddingProvider() !== undefined
+  const requestedProvider = isEmbeddingModel(requestedModelKey)
     ? core.host.pinnedEmbeddingProvider()
-    : undefined
+    : isTextGenerationModelKey(requestedModelKey) ? resolveTextProviderOverride(core) : undefined
   return resolveModelRegistrations(core, requestedModelKey, requestedProvider)[0]?.handler
 }
 
@@ -654,9 +665,9 @@ const MODEL_SETTING_FIELDS = [
 
 function numericSetting(core: DispatchCore, key: string): number | null {
   const value = core.runtime.getSetting(key)
-  if (value === null || value === undefined) return null
+  if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return null
   const numValue = Number(value)
-  return Number.isNaN(numValue) ? null : numValue
+  return Number.isFinite(numValue) ? numValue : null
 }
 
 export function getModelSettings(core: DispatchCore, modelType?: string): Record<string, number> | null {
@@ -897,7 +908,8 @@ export function logModelCall(
     spanMeta.reasoningTokens = reasoningTokens
   }
   recordInferenceSpan(`model:${modelType}`, elapsedTime, spanMeta)
-  if (modelType !== ModelType.TEXT_EMBEDDING && modelType !== ModelType.PII_SCRUB) {
+  const scrub = modelType === ModelType.PII_SCRUB || modelKey === ModelType.PII_SCRUB
+  if (modelType !== ModelType.TEXT_EMBEDDING && !scrub) {
     setInferenceModelProvider(resolvedProvider)
   }
   const responseValue = Array.isArray(response) && response.every((x) => typeof x === "number")
@@ -913,13 +925,13 @@ export function logModelCall(
       body: {
         modelType,
         modelKey,
-        prompt: modelType === ModelType.PII_SCRUB ? undefined : (promptContent ?? undefined),
-        systemPrompt: modelType === ModelType.PII_SCRUB ? undefined : systemPrompt,
+        prompt: scrub || promptContent == null ? undefined : core.runtime.redactSecrets(promptContent),
+        systemPrompt: scrub || systemPrompt === undefined ? undefined : core.runtime.redactSecrets(systemPrompt),
         runId: core.runtime.getCurrentRunId(),
         timestamp: Date.now(),
         executionTime: elapsedTime,
         provider: resolvedProvider,
-        response: heardWhileSpeaking(modelType, modelParams) ? undefined : responseValue,
+        response: scrub || heardWhileSpeaking(modelType, modelParams) || responseValue === undefined ? undefined : core.runtime.redactSecrets(responseValue),
         ...modelCallRequestSizes(modelParams),
         usage: readTokenUsageFromResponse(response),
       },
@@ -975,80 +987,33 @@ effect function resolveDispatchRegistrations(
   const providerOverride = provider === undefined && isTextGenerationModelKey(requestedModelKey)
     ? resolveTextProviderOverride(core)
     : undefined
-  const resolvedModels = resolveModelRegistrations(
-    core,
-    requestedModelKey,
-    providerOverride ?? requestedProvider,
-  )
+  const pinned = providerOverride ?? requestedProvider
+  const action = getActionRoutingContext()
+  const modelClass = isTextGenerationModelKey(callerModelKey)
+      && (action?.modelClass === "LOCAL" || (provider === undefined && llmMode === "DEFAULT"))
+    ? action?.modelClass
+    : undefined
+  let resolvedModels = resolveModelRegistrations(core, requestedModelKey, pinned, modelClass)
+  const actionRouted = modelClass !== undefined && resolvedModels.length > 0
+  if (modelClass && !actionRouted) {
+    if (modelClass === "LOCAL") {
+      throw new ElizaError(
+        `No local model handler is registered for action ${action?.actionName}`,
+        { code: "ACTION_MODEL_CLASS_UNAVAILABLE" },
+      )
+    }
+    resolvedModels = resolveModelRegistrations(core, requestedModelKey, pinned)
+  }
   if (resolvedModels.length === 0) {
     try throwNoModelHandler(core, requestedModelKey, providerOverride)
   }
   return {
     callerModelKey,
     requestedModelKey,
-    requestedProvider,
+    requestedProvider: pinned,
+    actionRouted,
     resolvedModels,
   }
-}
-
-effect function routeActionModel(
-  core: DispatchCore,
-  modelType: keyof ModelParamsMap,
-  params: unknown,
-  provider: string | undefined,
-  providerStarted: (() => void) | undefined,
-) {
-  const actionRoutingCtx = getActionRoutingContext()
-  if (actionRoutingCtx?.modelClass === undefined || provider !== undefined) return undefined
-  const strategy = maybeReroute(actionRoutingCtx.modelClass, String(modelType))
-  if (!strategy) return undefined
-  const resolvedChain = resolveChain(strategy, (key) => core.host.models().get(key))
-  if (resolvedChain.length > 0) {
-    core.runtime.logger.debug(
-      {
-        src: "agent",
-        agentId: core.runtime.agentId,
-        action: actionRoutingCtx.actionName,
-        modelClass: actionRoutingCtx.modelClass,
-        requestedModelType: String(modelType),
-        chain: resolvedChain.map((r) => ({
-          modelType: r.modelType,
-          provider: r.provider,
-        })),
-      },
-      "Per-action model routing applied",
-    )
-    const nestedCtx = { ...actionRoutingCtx, modelClass: undefined }
-    const value: unknown = try asLegacy(
-      Error,
-      executeChainWithFallback(
-        resolvedChain,
-        strategy.confidenceThreshold,
-        (resolved) =>
-          Promise.resolve(runWithActionRoutingContext(nestedCtx, () =>
-            runDetached(dispatchModel(core, resolved.modelType as keyof ModelParamsMap, params, resolved.provider, providerStarted))
-          )),
-      ),
-    )
-    return { value }
-  }
-  if (strategy.requireChainMatch) {
-    throw new ElizaError(
-      `No ${actionRoutingCtx.modelClass} model handler is registered for action ${actionRoutingCtx.actionName}`,
-      { code: "ACTION_MODEL_CLASS_UNAVAILABLE" },
-    )
-  }
-  core.runtime.logger.debug(
-    {
-      src: "agent",
-      agentId: core.runtime.agentId,
-      action: actionRoutingCtx.actionName,
-      modelClass: actionRoutingCtx.modelClass,
-      requestedModelType: String(modelType),
-    },
-    "Per-action model routing requested but no handlers in chain — falling back to default",
-  )
-  return undefined
 }
 
 interface DispatchRun {
@@ -1062,6 +1027,7 @@ interface DispatchRun {
   readonly callerModelKey: string
   readonly requestedModelKey: string
   readonly requestedProvider: string | undefined
+  readonly actionRouted: boolean
   readonly resolvedModels: ResolvedModelRegistration[]
   readonly providerAttempts: ModelProviderAttempt[]
   readonly usageRequested: boolean
@@ -1153,8 +1119,6 @@ effect function dispatchModel(
   const lookupCaller = RUNTIME_DEBUG_LOG_ENABLED
     ? captureModelLookupCaller()
     : undefined
-  const routed = try routeActionModel(core, modelType, params, provider, providerStarted)
-  if (routed) return routed.value
   const registrations = try resolveDispatchRegistrations(core, modelType, provider)
   const run: DispatchRun = {
     core,
@@ -1270,7 +1234,7 @@ effect function prepareModelParams(run: DispatchRun, attempt: Attempt) {
   ) {
     modelParams = paramsClone
   } else {
-    const modelSettings = getModelSettings(core, run.requestedModelKey)
+    const modelSettings = getModelSettings(core, run.actionRouted ? resolvedModelKey : run.requestedModelKey)
     modelParams = modelSettings
       ? { ...modelSettings, ...(paramsClone as Record<string, JsonValue | object>) }
       : paramsClone
@@ -1304,7 +1268,7 @@ effect function prepareModelParams(run: DispatchRun, attempt: Attempt) {
 }
 
 effect function substituteSecretsFor(session: SecretSwapSession, value: unknown, promptOnly: boolean) {
-  if (!promptOnly) return try substituteSecretsInValue(session, value, { authoredFields: ["tools", "responseSchema"], conversationFields: ["messages", "prompt", "system", "promptSegments"] })
+  if (!promptOnly) return try substituteSecretsInValue(session, value, { authoredFields: ["tools", "responseSchema", "questions"], conversationFields: ["messages", "prompt", "system", "promptSegments", "state"] })
   if (!isPlainObject(value)) return value
   if (typeof value.prompt === "string") {
     value.prompt = try substituteSecretText(session, value.prompt)
@@ -1571,14 +1535,25 @@ effect function protectModelParams(
   let systemPrompt = attachEffectiveSystemPrompt(core, textModelKey, modelParams)
   if (prepared.substituteSecrets) {
     const trajectoryCtx = getTrajectoryContext()
+    if (!trajectoryCtx?.secretSwapSession && !core.host.initializationPending()) {
+      foreign(() => core.host._ensureServiceStarted(KNOWN_SECRET_REDACTOR_SERVICE)) catch () => undefined
+    }
     const session = trajectoryCtx?.secretSwapSession ?? core.host.createSecretSwapSession(trajectoryCtx?.roomId as string | undefined)
     stream.secret = session
     if (trajectoryCtx && !trajectoryCtx.secretSwapSession) {
       trajectoryCtx.secretSwapSession = session
     }
     modelParams = try substituteSecretsFor(session, modelParams, prepared.secretsInPromptOnly)
+    if (session.asyncKnownSecretRedactor) {
+      modelParams = try applyAsyncKnownSecretRedactorInValue(session, modelParams)
+      if (systemPrompt !== undefined) {
+        const currentSystemPrompt = systemPrompt
+        systemPrompt = try foreign(() => session.applyExternalKnownRedactorAsync(currentSystemPrompt))
+      }
+    }
     systemPrompt = systemPrompt === undefined ? undefined : try substituteSecretText(session, systemPrompt)
   }
+  const hasPreModelHooks = core.host.hooksForPhase("pre_model").length > 0
   let piiSubstitutedLeaves = new Set<string>()
   if (prepared.substitutePii) {
     const trajectoryCtx = getTrajectoryContext()
@@ -1590,7 +1565,7 @@ effect function protectModelParams(
     if (trajectoryCtx && !trajectoryCtx.piiSwapSession) {
       trajectoryCtx.piiSwapSession = session
     }
-    const leaves = try collectPiiPromptLeaves(modelParams, systemPrompt)
+    const leaves = try collectPiiPromptLeaves(modelParams, systemPrompt, { excludeAuthored: true })
     const routedSecrets = try learnPseudonymsFromLeaves(session, leaves, stream.secret)
     if (routedSecrets && stream.secret) {
       modelParams = try substituteSecretsFor(stream.secret, modelParams, prepared.secretsInPromptOnly)
@@ -1598,45 +1573,57 @@ effect function protectModelParams(
     }
     modelParams = try substitutePseudonymsInValue(session, modelParams)
     systemPrompt = systemPrompt === undefined ? undefined : session.substituteText(systemPrompt)
-    piiSubstitutedLeaves = new Set(try collectPiiPromptLeaves(modelParams, systemPrompt))
+    if (hasPreModelHooks) {
+      piiSubstitutedLeaves = new Set(try collectPiiPromptLeaves(modelParams, systemPrompt, { excludeAuthored: true }))
+    }
   }
-  const hookedParams = modelParams
-  try foreign(() =>
-    core.host.invokePipelineHooks(
-      "pre_model",
-      preModelPipelineHookContext({
-        requestedModelType: String(run.modelType),
-        resolvedModelKey: model.modelKey,
-        provider: model.provider,
-        roomId: getTrajectoryContext()?.roomId,
-        params: hookedParams,
-      }),
-      "Pre-model pipeline hook",
+  if (hasPreModelHooks) {
+    const hookedParams = modelParams
+    try foreign(() =>
+      core.host.invokePipelineHooks(
+        "pre_model",
+        preModelPipelineHookContext({
+          requestedModelType: String(run.modelType),
+          resolvedModelKey: model.modelKey,
+          provider: model.provider,
+          roomId: getTrajectoryContext()?.roomId,
+          params: hookedParams,
+        }),
+        "Pre-model pipeline hook",
+      )
     )
-  )
-  if (stream.secret) {
-    modelParams = try substituteSecretsFor(stream.secret, modelParams, prepared.secretsInPromptOnly)
-    const postHookSystemPrompt = resolveEffectiveSystemPrompt({ params: modelParams, fallback: systemPrompt })
-    systemPrompt = postHookSystemPrompt === undefined
-      ? undefined
-      : try substituteSecretText(stream.secret, postHookSystemPrompt)
-  }
-  if (stream.pii) {
-    const postHookLeaves = try collectPiiPromptLeaves(modelParams, systemPrompt)
-    const changedLeaves = postHookLeaves.filter((leaf) => !piiSubstitutedLeaves.has(leaf))
-    if (changedLeaves.length > 0) {
-      const routedSecrets = try learnPseudonymsFromLeaves(stream.pii, changedLeaves, stream.secret)
-      if (routedSecrets && stream.secret) {
-        modelParams = try substituteSecretsFor(stream.secret, modelParams, prepared.secretsInPromptOnly)
-        const recheckedSystemPrompt = resolveEffectiveSystemPrompt({ params: modelParams, fallback: systemPrompt })
-        systemPrompt = recheckedSystemPrompt === undefined
-          ? undefined
-          : try substituteSecretText(stream.secret, recheckedSystemPrompt)
+    if (stream.secret) {
+      modelParams = try substituteSecretsFor(stream.secret, modelParams, prepared.secretsInPromptOnly)
+      if (stream.secret.asyncKnownSecretRedactor) {
+        modelParams = try applyAsyncKnownSecretRedactorInValue(stream.secret, modelParams)
+      }
+      const postHookSystemPrompt = resolveEffectiveSystemPrompt({ params: modelParams, fallback: systemPrompt })
+      systemPrompt = postHookSystemPrompt === undefined
+        ? undefined
+        : try substituteSecretText(stream.secret, postHookSystemPrompt)
+      if (systemPrompt !== undefined && stream.secret.asyncKnownSecretRedactor) {
+        const secretSession = stream.secret
+        const currentSystemPrompt = systemPrompt
+        systemPrompt = try foreign(() => secretSession.applyExternalKnownRedactorAsync(currentSystemPrompt))
       }
     }
-    modelParams = try substitutePseudonymsInValue(stream.pii, modelParams)
-    const postHookSystemPrompt = resolveEffectiveSystemPrompt({ params: modelParams, fallback: systemPrompt })
-    systemPrompt = postHookSystemPrompt === undefined ? undefined : stream.pii.substituteText(postHookSystemPrompt)
+    if (stream.pii) {
+      const postHookLeaves = try collectPiiPromptLeaves(modelParams, systemPrompt, { excludeAuthored: true })
+      const changedLeaves = postHookLeaves.filter((leaf) => !piiSubstitutedLeaves.has(leaf))
+      if (changedLeaves.length > 0) {
+        const routedSecrets = try learnPseudonymsFromLeaves(stream.pii, changedLeaves, stream.secret)
+        if (routedSecrets && stream.secret) {
+          modelParams = try substituteSecretsFor(stream.secret, modelParams, prepared.secretsInPromptOnly)
+          const recheckedSystemPrompt = resolveEffectiveSystemPrompt({ params: modelParams, fallback: systemPrompt })
+          systemPrompt = recheckedSystemPrompt === undefined
+            ? undefined
+            : try substituteSecretText(stream.secret, recheckedSystemPrompt)
+        }
+      }
+      modelParams = try substitutePseudonymsInValue(stream.pii, modelParams)
+      const postHookSystemPrompt = resolveEffectiveSystemPrompt({ params: modelParams, fallback: systemPrompt })
+      systemPrompt = postHookSystemPrompt === undefined ? undefined : stream.pii.substituteText(postHookSystemPrompt)
+    }
   }
   const { tools: _tools, responseSchema: _responseSchema, ...conversation } = isPlainObject(modelParams) ? modelParams : {}
   const conversationText = stream.secret === null ? "" : try collectPiiPromptText(conversation, systemPrompt)
@@ -1645,20 +1632,18 @@ effect function protectModelParams(
     && conversationText.includes(entry.placeholder)) ?? []
   const kindsFollowMessages = stream.secret?.stable === true && isPlainObject(modelParams) && latestUserMessageIndex(modelParams) >= 0
   if (
-    (contactReferences.length > 0 || kindsFollowMessages)
+    contactReferences.length > 0
     && isTextGenerationModelKey(String(model.modelKey))
     && isPlainObject(modelParams)
   ) {
-    const kinds = contactReferences.length > 0
-      ? `Current contact reference kinds: ${contactReferences.map(({ placeholder, kind }) => `${placeholder}: ${kind}`).join(", ")}.`
-      : undefined
+    const kinds = `Current contact reference kinds: ${contactReferences.map(({ placeholder, kind }) => `${placeholder}: ${kind}`).join(", ")}.`
     const guidance = CONTACT_REFERENCE_GUIDANCE + (kindsFollowMessages
       ? " When a request carries contact references, their kinds are listed at the end of its latest user message."
-      : kinds === undefined ? "" : ` ${kinds}`)
+      : ` ${kinds}`)
     if (Array.isArray(modelParams.messages)) {
       modelParams.messages = dropDuplicateLeadingSystemMessage(modelParams.messages, systemPrompt)
     }
-    if (kindsFollowMessages && kinds !== undefined) appendToLatestUserMessage(modelParams, kinds)
+    if (kindsFollowMessages) appendToLatestUserMessage(modelParams, kinds)
     systemPrompt = `${systemPrompt ?? ""}\n\n${guidance}`
     modelParams.system = systemPrompt
   }
@@ -2399,7 +2384,7 @@ export effect function recordUseModelTrajectory(core: DispatchCore, args: UseMod
       const asNumber = (value: unknown): number | undefined =>
         typeof value === "number" && Number.isFinite(value) ? value : undefined
       const activeTrace = core.runtime.getActiveTrace(core.runtime.getCurrentRunId())
-      trajLogger.logLlmCall({
+      trajLogger.logLlmCall(protectedTrajectoryCall(core.runtime, {
         ...trajectoryCallHead(stepId, args, fields),
         response: args.response,
         toolCalls: Array.isArray(resultRecord.toolCalls)
@@ -2420,7 +2405,7 @@ export effect function recordUseModelTrajectory(core: DispatchCore, args: UseMod
         cacheCreationInputTokens: asNumber(usageRecord.cacheCreationInputTokens),
         reasoningTokens: asNumber(usageRecord.reasoningTokens),
         ...trajectoryCallTail(trajCtx, args, fields, activeTrace?.id),
-      })
+      }))
     })
   } catch (failure) => {
     core.runtime.logger.warn(
@@ -2476,7 +2461,7 @@ export effect function recordFailedModelTrajectory(core: DispatchCore, args: Fai
       const sanitizedMessage = failedCallMessage(core, args.error)
       const failureEvidence = modelOutputIncompleteEvidence(args.error)
       const activeTrace = core.runtime.getActiveTrace(core.runtime.getCurrentRunId())
-      trajLogger.logLlmCall({
+      trajLogger.logLlmCall(protectedTrajectoryCall(core.runtime, {
         ...trajectoryCallHead(stepId, args, fields),
         response: `[model call failed] ${sanitizedMessage}`,
         finishReason: failureEvidence?.finishReason ?? "error",
@@ -2503,7 +2488,7 @@ export effect function recordFailedModelTrajectory(core: DispatchCore, args: Fai
         actionType: "runtime.useModel",
         latencyMs: Math.max(0, Math.round(args.elapsedTime)),
         ...trajectoryCallTail(trajCtx, args, fields, activeTrace?.id),
-      })
+      }))
     })
   } catch (failure) => {
     core.runtime.reportError("TrajectoryFailedAttemptRecord", failure.cause, {

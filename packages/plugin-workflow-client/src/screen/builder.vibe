@@ -144,6 +144,7 @@ function clockTime(hour: number, minute: number): string {
 }
 
 function specification(state: Build.Builder, draft: Draft): PhoneWorkflowSpec {
+  // spec/workflow/screen/builder.md, "Story: Choose when a workflow runs"
   const { preset, days, hour, minute } = state.when
   const trigger: PhoneWorkflowTrigger = preset === "Manual" ? { kind: "manual" } : {
     kind: "time", localTime: clockTime(hour, minute), timeZone: draft.zone, days: preset === "Daily" ? [0, 1, 2, 3, 4, 5, 6] : [...days].sort(),
@@ -624,6 +625,7 @@ export effect function adoptGeneratedDraft(): void!!(Generate.Machine | Build.Ma
   if (generated === undefined || !Generate.canUseGenerated(source, writing.draft.edits) ||
     !Build.canUseGenerated(writing, source.drafted, source.baseline)) return
   try box.set({ ...draft, description: generated.description, steps: generated.steps })
+  // spec/workflow/screen/builder.md, "Story: Use a draft the agent wrote"
   try ignore(build.send({ type: "useGenerated", steps: source.drafted, baseline: source.baseline }))
   if (draft.name === "") try renameDraft(generated.name)
   try ignore(generate.send({ type: "useGenerated", edits: writing.draft.edits }))
@@ -634,10 +636,12 @@ export effect function followAdding(owner: number, adding: boolean): void!!(Draf
   const box = try DraftWords
   if ((try machine.get()).owner !== owner) {
     try box.set({ ...blank, owner })
+    // spec/workflow/screen/builder.md, "Story: Keep the builder to its owner and through a restart"
     try ignore(machine.send({ type: "ownerChanged", owner }))
     try ignore((try Generate.Machine).send({ type: "ownerChanged", owner }))
   }
   if (!adding) {
+    // spec/workflow/screen/generate.md, "Story: Close the prompt"
     try ignore(machine.send({ type: "closeBuilder" }))
     try ignore((try Generate.Machine).send({ type: "closeBuilder" }))
   }

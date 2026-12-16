@@ -1,5 +1,5 @@
 // spec/codingTools/index.md, "Story: Read and edit my authorized project files"; spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs"; spec/codingTools/fileSession.md, "WEB_FETCH, PUBLIC_WEB_FETCH and CODING_WEB_SEARCH read the public web"
-import { offeredOnlyWhere } from "@elizaos/agent-host"
+import { turnNotes } from "@elizaos/agent-host"
 import { serviceOf, type IAgentRuntime, type Plugin } from "@elizaos/core"
 import type { WorkspaceAccess } from "../gen/codingTools.effect.vibe"
 import {
@@ -13,7 +13,6 @@ import {
   worktreeAction,
 } from "./actions/shell-worktree.vibe"
 import {
-  codingWebSearchAvailable,
   createWebFetchAction,
   createWebFetchEdgeAction,
   guardedHttpsFetch,
@@ -69,6 +68,7 @@ import {
 import {
   DEFAULT_FORBIDDEN_COMMANDS,
   classifyDestructiveCommand,
+  confirmationNote,
   defaultBlockedPaths,
   destructiveCommandDigest,
   detectSecrets,
@@ -94,7 +94,7 @@ import {
   type ShellDialect,
   type ShellVerificationReceipt,
 } from "./lib/security.vibe"
-import { availableToolsProvider, shellHistoryProvider } from "./providers.vibe"
+import { availableToolsProvider, codingActions, shellHistoryProvider } from "./providers.vibe"
 import {
   BackgroundShellService,
   DEFAULT_SAFE_BINS,
@@ -324,7 +324,8 @@ function isFeatureFlagEnabled(feature: unknown): boolean {
   return typeof feature === "object" && feature !== null && (feature as { enabled?: unknown }).enabled !== false
 }
 
-offeredOnlyWhere(webSearchAction, codingWebSearchAvailable)
+turnNotes.set(shellAction, (runtime, message) => confirmationNote(runtime, message, "SHELL"))
+turnNotes.set(worktreeAction, (runtime, message) => confirmationNote(runtime, message, "WORKTREE"))
 
 export const codingToolsPlugin: Plugin = {
   name: "@elizaos/plugin-coding-tools",
@@ -339,16 +340,7 @@ export const codingToolsPlugin: Plugin = {
     RipgrepService,
   ],
   providers: [availableToolsProvider, shellHistoryProvider],
-  actions: [
-    readAction,
-    writeAction,
-    editAction,
-    fileAction,
-    shellAction,
-    worktreeAction,
-    webFetchAction,
-    webSearchAction,
-  ],
+  actions: codingActions,
   init: async (_config, _runtime: IAgentRuntime) => {},
   dispose: async (runtime: IAgentRuntime) => {
     const services = [

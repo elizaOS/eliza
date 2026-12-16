@@ -35,23 +35,30 @@ import {
   formatCompactEditDiff,
   formatNumberedLines,
   given,
+  lineCount,
+  outputPage,
   readPositiveIntSetting,
   refusedBy,
   settled,
   successActionResult,
   summarizeFileOperation,
   truncateHead,
+  truncateHeadWithFooter,
+  utf8ByteLength as utf8Length,
 } from "../lib/format.vibe"
 import {
   detectSecrets,
   fileMutationResult,
   isAbsolutePath,
+  isProtectedSegment,
   isUncPath,
+  maskFileSecrets,
   pathRelative,
   pathResolve,
   redactShellText,
   sha256Hex,
   verifiedFileVersion,
+  gatedCodingAction,
   type FileMutation,
 } from "../lib/security.vibe"
 import {
@@ -74,36 +81,39 @@ module node {
   import * as fs from "node:fs/promises"
   import * as path from "node:path"
 
-  export async function readUtf8CheckedNode(filePath: string): Promise<{ readonly text: string; readonly bytes: number }> {
+  export async function readUtf8CheckedNode(filePath: string): Promise<{ readonly text: string; readonly raw: Uint8Array }> {
     const raw = await fs.readFile(filePath)
     if (raw.includes(0)) throw new Error("binary file detected")
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(raw)
-    return { text, bytes: raw.byteLength }
+    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(raw)
+    return { text, raw }
   }
 
-  export async function writeAtomicUtf8Node(filePath: string, content: string): Promise<number> {
+  export async function writeAtomicUtf8Node(filePath: string, content: string, stillCurrent?: () => Promise<boolean>): Promise<number | undefined> {
     const dir = path.dirname(filePath)
     await fs.mkdir(dir, { recursive: true })
-    const existing = await fs.stat(filePath).catch((err: NodeJS.ErrnoException) => {
-      if (err.code === "ENOENT") return undefined
-      throw err
-    })
     const tmp = path.join(dir, `.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`)
     const bytes = Buffer.from(content, "utf8")
+    const temporary = await fs.open(tmp, "wx", stillCurrent ? 0o600 : 0o666)
+    let renamed = false
     try {
-      await fs.writeFile(tmp, bytes, existing ? { mode: existing.mode & 0o7777 } : {})
-      if (existing) {
-        await fs.chmod(tmp, existing.mode & 0o7777)
-        await fs.chown(tmp, existing.uid, existing.gid).catch((err: NodeJS.ErrnoException) => {
+      await temporary.writeFile(bytes)
+      if (stillCurrent) {
+        const existing = await fs.stat(filePath)
+        await temporary.chown(existing.uid, existing.gid).catch((err: NodeJS.ErrnoException) => {
           if (err.code !== "EPERM") throw err
         })
+        await temporary.chmod(existing.mode & 0o7777)
+        if (!(await stillCurrent())) return undefined
+        await fs.rename(tmp, filePath)
+        renamed = true
+      } else {
+        await fs.link(tmp, filePath)
       }
-      await fs.rename(tmp, filePath)
-    } catch (err) {
-      await fs.rm(tmp, { force: true })
-      throw err
+      return bytes.byteLength
+    } finally {
+      await temporary.close()
+      if (!renamed) await fs.rm(tmp, { force: true })
     }
-    return bytes.byteLength
   }
 
   export interface DirEntryNode {
@@ -121,8 +131,7 @@ module node {
       } else if (entry.isSymbolicLink()) {
         result.push({ name: entry.name, type: "symlink" })
       } else {
-        const st = await fs.stat(path.join(dir, entry.name)).catch(() => undefined)
-        result.push({ name: entry.name, type: "file", ...(st ? { size: st.size } : {}) })
+        result.push({ name: entry.name, type: "file" })
       }
     }
     return result
@@ -130,6 +139,7 @@ module node {
 
   export async function walkFilesForGlobNode(
     root: string,
+    admitDirectory: (dir: string) => Promise<boolean>,
     maxFiles = 5000,
   ): Promise<{ readonly files: string[]; readonly capped: boolean; readonly unreadableDirs: string[] }> {
     const excluded = new Set(["node_modules", ".git", "dist", ".turbo", ".next", ".spec-cache"])
@@ -143,6 +153,7 @@ module node {
         const full = path.join(current, entry.name)
         if (entry.isDirectory()) {
           if (capped) return
+          if (!await admitDirectory(full)) continue
           await walk(full).catch(() => { unreadableDirs.push(full) })
         } else if (entry.isFile() || entry.isSymbolicLink()) {
           if (files.length >= maxFiles) {
@@ -319,7 +330,7 @@ async function performSingleRead(params: {
     if (!params.expectedRevision) {
       return { ok: false, result: failureToActionResult({ reason: "missing_param", message: "reference requires expectedRevision" }) }
     }
-    const resolvedRef = resolveFileReadReference({ conversationId: params.conversationId, token: params.reference })
+    const resolvedRef = resolveFileReadReference({ runtime: params.runtime, conversationId: params.conversationId, token: params.reference })
     if (!resolvedRef) {
       return { ok: false, result: failureToActionResult({ reason: "invalid_param", message: "unknown or expired file reference" }) }
     }
@@ -358,7 +369,7 @@ async function performSingleRead(params: {
   }
 
   const maxSizeSetting = readPositiveIntSetting(params.runtime, "CODING_TOOLS_MAX_FILE_SIZE_BYTES")
-  let decoded: { readonly text: string; readonly bytes: number }
+  let decoded: Awaited<ReturnType<typeof readUtf8CheckedNode>>
   try {
     decoded = await readUtf8CheckedNode(resolved)
   } catch (err) {
@@ -369,11 +380,12 @@ async function performSingleRead(params: {
     return { ok: false, result: failureToActionResult({ reason: "stale_read", message: `file changed while it was being read; read ${resolved} again` }, { path: resolved }) }
   }
   const revision = statRevision
-  const reference = publishFileReadReference({ conversationId: params.conversationId, filePath: resolved, revision })
+  const reference = publishFileReadReference({ runtime: params.runtime, conversationId: params.conversationId, filePath: resolved, revision })
 
+  const visible = maskFileSecrets(decoded.text)
   if (params.unit === "byte") {
-    const rawBytes = new TextEncoder().encode(decoded.text)
-    const offset = Math.max(0, Math.floor(params.offset ?? 0))
+    const rawBytes = visible === decoded.text ? decoded.raw : new TextEncoder().encode(visible)
+    const offset = Math.min(params.offset ?? 0, rawBytes.byteLength)
     const requestedLimit = params.limit !== undefined
       ? Math.max(1, Math.floor(params.limit))
       : Math.min(Math.max(1, rawBytes.byteLength - offset), DEFAULT_OUTPUT_MAX_BYTES)
@@ -381,9 +393,13 @@ async function performSingleRead(params: {
       return { ok: false, result: failureToActionResult({ reason: "invalid_param", message: `requested bytes exceed CODING_TOOLS_MAX_FILE_SIZE_BYTES (${maxSizeSetting})` }) }
     }
     const clampedLimit = Math.min(requestedLimit, HARD_OUTPUT_MAX_BYTES)
-    const slice = rawBytes.subarray(offset, Math.min(rawBytes.byteLength, offset + clampedLimit))
-    const decodedSlice = new TextDecoder("utf-8", { fatal: false }).decode(slice)
-    const end = offset + slice.byteLength
+    let end = Math.min(rawBytes.byteLength, offset + clampedLimit)
+    while (end > offset && end < rawBytes.byteLength && (rawBytes[end] & 0xc0) === 0x80) end--
+    if (offset < rawBytes.byteLength && ((rawBytes[offset] & 0xc0) === 0x80 || end === offset)) {
+      return { ok: false, result: failureToActionResult({ reason: "invalid_param", message: "start at a UTF-8 character boundary and allow enough bytes for one character" }) }
+    }
+    const slice = rawBytes.subarray(offset, end)
+    const decodedSlice = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(slice)
     const hasMore = end < rawBytes.byteLength
     if (params.recordRead !== false && (slice.byteLength > 0 || rawBytes.byteLength === 0)) {
       await params.fileState.recordRead(params.conversationId, resolved, stat)
@@ -411,11 +427,17 @@ async function performSingleRead(params: {
     }
   }
 
-  const allLines = decoded.text.length === 0 ? [] : decoded.text.split("\n")
-  const offset = Math.max(0, Math.floor(params.offset ?? 0))
-  const requestedLimit = params.limit !== undefined ? Math.max(1, Math.floor(params.limit)) : allLines.length
-  const selectedLines = allLines.slice(offset, offset + requestedLimit)
-  const selected = selectedLines.join("\n")
+  const total = lineCount(visible)
+  const offset = Math.min(params.offset ?? 0, total)
+  const requested = Math.min(params.limit ?? total, total - offset)
+  let start = 0
+  for (let line = 0; line < offset && line < total - 1; line++) start = visible.indexOf("\n", start) + 1
+  let end = visible.length
+  if (offset + requested < total) {
+    end = start - 1
+    for (let line = 0; line < requested; line++) end = visible.indexOf("\n", end + 1)
+  }
+  const selected = requested === 0 ? "" : visible.slice(start, end)
   if (maxSizeSetting !== undefined && new TextEncoder().encode(selected).byteLength > maxSizeSetting) {
     return {
       ok: false,
@@ -424,20 +446,20 @@ async function performSingleRead(params: {
   }
 
   const bounded = truncateHead(selected, params.limit ?? DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
-  const shownLines = bounded.truncated ? bounded.shownLines : selectedLines.length
-  const firstLineBytes = utf8Length(allLines[offset] ?? "")
+  const shownLines = bounded.truncated ? bounded.shownLines : requested
+  const firstLineBytes = bounded.truncated && shownLines === 1 ? utf8Length(selected.split("\n", 1)[0]) : 0
   const partialLine = bounded.truncated && bounded.shownLines === 1 && bounded.shownBytes < firstLineBytes
   const endLine = offset + shownLines - (partialLine ? 1 : 0)
-  const hasMore = partialLine || endLine < allLines.length
-  if (params.recordRead !== false && (shownLines > 0 || allLines.length === 0)) {
+  const hasMore = partialLine || endLine < total
+  if (params.recordRead !== false && (shownLines > 0 || total === 0)) {
     await params.fileState.recordRead(params.conversationId, resolved, stat)
   }
   const body = params.lineNumbers && shownLines > 0 ? formatNumberedLines(bounded.text, offset + 1) : bounded.text
-  const lineByteStart = utf8Length(allLines.slice(0, offset).join("\n")) + (offset > 0 ? 1 : 0)
+  const lineByteStart = partialLine && offset > 0 ? utf8Length(visible.slice(0, start)) : 0
   const notice = partialLine
     ? `\n[Line ${offset + 1} was cut at byte ${bounded.shownBytes} of ${firstLineBytes} by the output limit. Ref: ${reference} rev=${revision} Continue with unit=byte offset=${lineByteStart + bounded.shownBytes}]`
     : hasMore
-      ? `\n[Showing lines ${offset + 1}-${endLine} of ${allLines.length}. Ref: ${reference} rev=${revision} offset=${endLine}]`
+      ? `\n[Showing lines ${offset + 1}-${endLine} of ${total}. Ref: ${reference} rev=${revision} offset=${endLine}]`
       : ""
 
   return {
@@ -452,7 +474,7 @@ async function performSingleRead(params: {
       reference,
       start: offset,
       end: endLine,
-      total: allLines.length,
+      total,
       unit: "line",
       hasMore,
       truncated: bounded.truncated || hasMore,
@@ -481,7 +503,7 @@ async function prepareWritableTarget(
   message: Memory,
   rawPath: string,
 ): Promise<
-  | { readonly ok: true; readonly conversationId: string; readonly fileState: FileStateService; readonly resolved: string; readonly exists: boolean }
+  | { readonly ok: true; readonly conversationId: string; readonly fileState: FileStateService; readonly resolved: string; readonly revision: string | undefined }
   | { readonly ok: false; readonly result: ActionResult }
 > {
   const core = requireFileCore(runtime, message)
@@ -504,23 +526,32 @@ async function prepareWritableTarget(
   if (gate.exists && !core.sandbox.mayEdit(validated.root, resolved, gate.currentRevision, gate.readRevision)) {
     return { ok: false, result: failureToActionResult({ reason: "stale_read", message: `re-read ${resolved} before editing it` }, { path: resolved }) }
   }
-  return { ok: true, conversationId: core.conversationId, fileState: core.fileState, resolved, exists: gate.exists }
+  return { ok: true, conversationId: core.conversationId, fileState: core.fileState, resolved, revision: gate.exists ? gate.currentRevision : undefined }
 }
+
+const writing = new Set<string>()
 
 async function commitAtomicFile(
   resolved: string,
   content: string,
+  revision: string | undefined,
 ): Promise<{ readonly ok: true; readonly bytes: number; readonly version: string } | { readonly ok: false; readonly result: ActionResult }> {
-  let bytes: number
+  const stale = () => failureToActionResult({ reason: "stale_read", message: `concurrent write to ${resolved}, read it again` }, { path: resolved })
+  if (writing.has(resolved)) return { ok: false, result: stale() }
+  writing.add(resolved)
   try {
-    bytes = await writeAtomicUtf8Node(resolved, content)
+    const stillCurrent = revision === undefined ? undefined : async () => fileRevision(await statPathNode(resolved)) === revision
+    const bytes = await writeAtomicUtf8Node(resolved, content, stillCurrent)
+    if (bytes === undefined) return { ok: false, result: stale() }
+    return { ok: true, bytes, version: await verifiedFileVersion({ path: resolved, content }) }
   } catch (err) {
     return {
       ok: false,
       result: failureToActionResult({ reason: "io_error", message: `write failed: ${err instanceof Error ? err.message : String(err)}` }, { path: resolved }),
     }
+  } finally {
+    writing.delete(resolved)
   }
-  return { ok: true, bytes, version: await verifiedFileVersion({ path: resolved, content }) }
 }
 
 async function resolveSearchRoot(
@@ -565,14 +596,6 @@ interface BatchBudget {
 }
 
 const BATCH_STOP_NOTICE_RESERVE_BYTES = 256
-
-function utf8Length(text: string): number {
-  return new TextEncoder().encode(text).byteLength
-}
-
-function lineCount(text: string): number {
-  return text.length === 0 ? 0 : text.split("\n").length
-}
 
 function spendBatchBudget(budget: BatchBudget, chunk: string, separated: boolean): boolean {
   const lines = lineCount(chunk) + (separated ? 1 : 0)
@@ -621,7 +644,7 @@ function fitBatchChunk(
       let cutAt = Math.min(bytes.length, Math.max(0, bytesLeft))
       while (cutAt > 0 && cutAt < bytes.length && (bytes[cutAt]! & 0xc0) === 0x80) cutAt -= 1
       if (cutAt === 0) return undefined
-      shown = new TextDecoder().decode(bytes.subarray(0, cutAt))
+      shown = new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes.subarray(0, cutAt))
       keptBytes = cutAt
     }
     end = val.start + keptBytes
@@ -650,14 +673,22 @@ async function readFiles(runtime: IAgentRuntime, message: Memory, read: ReadRequ
   const batchPaths = given(read.paths)
   const offset = given(read.offset)
   const limit = given(read.limit)
+  if ((offset !== undefined && offset < 0) || (limit !== undefined && limit < 1)) {
+    return failureToActionResult({ reason: "invalid_param", message: "offset must be nonnegative and limit must be positive" })
+  }
 
   if (batchPaths && batchPaths.length > 0) {
-    const limitPerFile = limit ?? Math.max(40, Math.floor(DEFAULT_OUTPUT_MAX_LINES / batchPaths.length))
-    const budget: BatchBudget = { lines: DEFAULT_OUTPUT_MAX_LINES, bytes: DEFAULT_OUTPUT_MAX_BYTES }
+    const limitPerFile = limit ?? Math.max(40, Math.floor((unit === "byte" ? DEFAULT_OUTPUT_MAX_BYTES : DEFAULT_OUTPUT_MAX_LINES) / batchPaths.length))
+    const budget: BatchBudget = { lines: DEFAULT_OUTPUT_MAX_LINES - 2, bytes: DEFAULT_OUTPUT_MAX_BYTES - BATCH_STOP_NOTICE_RESERVE_BYTES }
     const entries: ProviderDataRecord[] = []
     const chunks: string[] = []
     const notShown: string[] = []
     for (const itemPath of batchPaths) {
+      if (budget.lines < 3 || budget.bytes < 64) {
+        notShown.push(itemPath)
+        entries.push({ path: itemPath, shown: false })
+        continue
+      }
       const single = await performSingleRead({
         runtime,
         conversationId,
@@ -704,8 +735,9 @@ async function readFiles(runtime: IAgentRuntime, message: Memory, read: ReadRequ
       })
     }
     const cutShort = notShown.length > 0 || entries.some((entry) => entry.stoppedAt !== undefined)
+    const omitted = truncateHead(notShown.join(", "), 1, BATCH_STOP_NOTICE_RESERVE_BYTES - 128)
     const text = notShown.length > 0
-      ? `${chunks.join("\n\n")}\n\n[Not shown, and not recorded as read, because the batch output limit was reached: ${notShown.join(", ")}. Read them separately.]`
+      ? `${chunks.join("\n\n")}\n\n[Not shown, and not recorded as read: ${omitted.text}${omitted.truncated ? `… (${notShown.length} files)` : ""}. Read them separately.]`
       : chunks.join("\n\n")
     return successActionResult(
       text,
@@ -755,8 +787,8 @@ function fileContentRefusal(content: string, path: string): ActionResult | undef
 async function writeFile(runtime: IAgentRuntime, message: Memory, write: WriteRequest, callback: HandlerCallback | undefined): Promise<ActionResult | FileMutation> {
   const target = await prepareWritableTarget(runtime, message, write.file_path)
   if (!target.ok) return target.result
-  const { conversationId, fileState, resolved, exists } = target
-  if (exists && given(write.overwrite) !== true) {
+  const { conversationId, fileState, resolved, revision } = target
+  if (revision !== undefined && given(write.overwrite) !== true) {
     return failureToActionResult(
       { reason: "invalid_param", message: "existing file requires overwrite=true after reading, or use EDIT for localized changes" },
       { path: resolved },
@@ -766,7 +798,7 @@ async function writeFile(runtime: IAgentRuntime, message: Memory, write: WriteRe
   const refusal = fileContentRefusal(write.content, resolved)
   if (refusal) return refusal
 
-  const committed = await commitAtomicFile(resolved, write.content)
+  const committed = await commitAtomicFile(resolved, write.content, revision)
   if (!committed.ok) return committed.result
   const meta = await fileState.recordWrite(conversationId, resolved, "write")
   const text = `Wrote ${committed.bytes} bytes to ${resolved}`
@@ -798,6 +830,7 @@ async function editFile(runtime: IAgentRuntime, message: Memory, edit: EditReque
   const target = await prepareWritableTarget(runtime, message, edit.file_path)
   if (!target.ok) return target.result
   const { conversationId, fileState, resolved } = target
+  if (target.revision === undefined) return failureToActionResult({ reason: "io_error", message: `file not found: ${resolved}` })
 
   let working: string
   try {
@@ -861,13 +894,12 @@ async function editFile(runtime: IAgentRuntime, message: Memory, edit: EditReque
   const refusal = fileContentRefusal(working, resolved)
   if (refusal) return refusal
 
-  const committed = await commitAtomicFile(resolved, working)
+  const committed = await commitAtomicFile(resolved, working, target.revision)
   if (!committed.ok) return committed.result
   const meta = await fileState.recordWrite(conversationId, resolved, "edit")
   const boundedDiff = truncateHead(redactShellText(runtime, diffs.join("\n")), 40, 4096)
   const diffLinesPerSide = Math.floor(editDiffMaxLines / 2)
-  const diffLineCount = (text: string) => text.split("\n").length - (text.endsWith("\n") ? 1 : 0)
-  const diffOmittedLines = hunks.some((hunk) => diffLineCount(hunk.old_string) > diffLinesPerSide || diffLineCount(hunk.new_string) > diffLinesPerSide)
+  const diffOmittedLines = hunks.some((hunk) => lineCount(hunk.old_string, true) > diffLinesPerSide || lineCount(hunk.new_string, true) > diffLinesPerSide)
   const diffTruncated = showDiff && (boundedDiff.truncated || diffOmittedLines)
   const diffNotice = boundedDiff.truncated
     ? `\n[Diff truncated: showing ${boundedDiff.shownLines}/${boundedDiff.totalLines} diff lines. Read the file to verify the full edit.]`
@@ -950,7 +982,7 @@ async function grepFiles(runtime: IAgentRuntime, message: Memory, grep: FileRequ
   let shownLines = bounded.shownLines
   let outputArtifact: { readonly handle: string; readonly revision: string } | undefined
   if (truncated) {
-    const artifact = await persistShellOutputArtifact({ conversationId: root.conversationId, stdout: combined, stderr: "", kind: "grep" }).catch(() => undefined)
+    const artifact = await persistShellOutputArtifact({ runtime, conversationId: root.conversationId, stdout: combined, stderr: "", kind: "grep" }).catch(() => undefined)
     if (artifact === undefined) return failureToActionResult({ reason: "io_error", message: "Could not save the truncated grep results." })
     outputArtifact = { handle: artifact.handle, revision: artifact.contentRevision }
     const footer = (shown: number) => `[Truncated: ${shown}/${totalLines} lines shown. FILE action=read_search_output reference=${artifact.handle}.]`
@@ -970,23 +1002,16 @@ async function grepFiles(runtime: IAgentRuntime, message: Memory, grep: FileRequ
   return successActionResult(text, data, data)
 }
 
-async function readSearchOutput(message: Memory, read: FileRequest<"ReadSearchOutput">): Promise<ActionResult> {
+async function readSearchOutput(runtime: IAgentRuntime, message: Memory, read: FileRequest<"ReadSearchOutput">): Promise<ActionResult> {
   const conversationId = conversationIdOf(message)
   if (conversationId === undefined) return failureToActionResult({ reason: "missing_param", message: "no roomId" })
   const requested = given(read.offset)
-  if (requested !== undefined && requested < 0) return failureToActionResult({ reason: "invalid_param", message: "The search output offset cannot be negative." })
-  const received = await readShellOutputArtifactPage({ conversationId, handle: read.reference, stream: "stdout", kind: "grep", offset: requested })
+  const received = await readShellOutputArtifactPage({ runtime, conversationId, handle: read.reference, stream: "stdout", kind: "grep", offset: requested })
   if (!received.ok) return failureToActionResult({ reason: "invalid_param", message: received.message })
   const page = received.page
-  if (page.offset > page.totalChars) return failureToActionResult({ reason: "invalid_param", message: "The offset is past the end of the search output." })
-  if (!page.content.isWellFormed()) return failureToActionResult({ reason: "invalid_param", message: "Use the next offset provided by the previous page." })
-  const bounded = truncateHead(page.content)
-  const hasMore = page.hasMore || bounded.truncated
-  const footer = (offset: number) => `[More search output: offset=${offset}.]`
-  const shown = hasMore ? truncateHead(page.content, DEFAULT_OUTPUT_MAX_LINES - 1, DEFAULT_OUTPUT_MAX_BYTES - footer(page.totalChars).length - 1) : bounded
-  const nextOffset = page.offset + shown.text.length
+  const { text, nextOffset } = outputPage(page.content, page.offset, page.totalChars, (next) => `[More search output: offset=${next}.]`)
   const summary = { handle: page.handle, offset: page.offset, next_offset: nextOffset, total_chars: page.totalChars, has_more: nextOffset < page.totalChars, output_artifact_revision: page.contentRevision }
-  return successActionResult(summary.has_more ? `${shown.text}\n${footer(nextOffset)}` : shown.text, summary, summary)
+  return successActionResult(text, summary, summary)
 }
 
 async function globFiles(runtime: IAgentRuntime, message: Memory, glob: FileRequest<"Glob">): Promise<ActionResult> {
@@ -997,7 +1022,7 @@ async function globFiles(runtime: IAgentRuntime, message: Memory, glob: FileRequ
 
   const root = await resolveSearchRoot(runtime, message, given(glob.path))
   if (!root.ok) return root.result
-  const walked = await readDirSafely(() => walkFilesForGlobNode(root.resolved))
+  const walked = await readDirSafely(() => walkFilesForGlobNode(root.resolved, async (dir) => (await root.sandbox.validatePath(root.conversationId, dir)).ok))
   if (!walked.ok) return walked.result
 
   const matcher = globToRegExp(normalizeGlobPattern(pattern))
@@ -1020,17 +1045,15 @@ async function globFiles(runtime: IAgentRuntime, message: Memory, glob: FileRequ
   matched.sort((a, b) => b.mtimeMs - a.mtimeMs || a.path.localeCompare(b.path))
   const files = matched.map((m) => m.path)
   const raw = files.length === 0 ? "0 files" : `${files.length} files\n${files.join("\n")}`
-  const bounded = truncateHead(raw, DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
   const { capped, unreadableDirs } = walked.value
   const notices = [
-    ...(bounded.truncated ? [`[Showing ${bounded.shownLines}/${bounded.totalLines} lines]`] : []),
     ...(capped ? ["[Walk stopped after 5000 files, so matches beyond them are not listed; narrow path or pattern.]"] : []),
     ...(unreadableDirs.length > 0 ? [`[${unreadableDirs.length} directories could not be read and were not searched: ${unreadableDirs.join(", ")}]`] : []),
   ]
-  const text = notices.length > 0 ? `${bounded.text}\n${notices.join("\n")}` : bounded.text
+  const bounded = truncateHeadWithFooter([...notices, raw].join("\n"))
   const complete = !capped && unreadableDirs.length === 0
   return successActionResult(
-    text,
+    bounded.text,
     { files, truncated: bounded.truncated, walkCapped: capped, unreadableDirs, complete },
     { count: files.length, truncated: bounded.truncated, walkCapped: capped, unreadableDirCount: unreadableDirs.length },
   )
@@ -1042,13 +1065,18 @@ async function listFiles(runtime: IAgentRuntime, message: Memory, ls: FileReques
   const listed = await readDirSafely(() => readDirEntriesNode(root.resolved))
   if (!listed.ok) return listed.result
   const ignorePatterns = (given(ls.ignore) ?? []).map((p) => globToRegExp(p))
-  const admitted: typeof listed.value = []
-  for (const entry of listed.value) {
-    if (ignorePatterns.some((rx) => rx.test(entry.name))) continue
-    const check = await root.sandbox.validatePath(root.conversationId, pathResolve(root.resolved, entry.name))
-    if (check.ok) admitted.push(entry)
+  const filtered: typeof listed.value = []
+  for (let i = 0; i < listed.value.length; i += 8) {
+    const batch = await Promise.all(listed.value.slice(i, i + 8).map(async (entry) => {
+      if (ignorePatterns.some((rx) => rx.test(entry.name))) return undefined
+      const check = await root.sandbox.validatePath(root.conversationId, pathResolve(root.resolved, entry.name))
+      if (!check.ok) return undefined
+      if (entry.type !== "file") return entry
+      const stat = await statPathNode(check.resolved)
+      return stat.isFile ? { ...entry, size: stat.size } : undefined
+    }))
+    filtered.push(...batch.filter((entry) => entry !== undefined))
   }
-  const filtered = admitted
   const dirs = filtered.filter((e) => e.type === "dir").sort((a, b) => a.name.localeCompare(b.name))
   const files = filtered.filter((e) => e.type !== "dir").sort((a, b) => a.name.localeCompare(b.name))
   const sorted = [...dirs, ...files]
@@ -1094,7 +1122,7 @@ function normalizeDevicePath(input: string, folderCall = false): string | undefi
   const unified = input.replace(/\\/g, "/")
   const segments = unified.split("/").filter((segment) => segment !== "" && segment !== ".")
   const absolute = unified.startsWith("/") || /^[a-zA-Z]:/.test(segments[0] ?? "")
-  if (absolute || segments.includes("..") || input.includes("\0") || (!folderCall && segments.length === 0)) return undefined
+  if (absolute || segments.includes("..") || segments.some(isProtectedSegment) || input.includes("\0") || (!folderCall && segments.length === 0)) return undefined
   return segments.join("/")
 }
 
@@ -1110,10 +1138,16 @@ async function deviceReadContent(
 ): Promise<{ readonly ok: true; readonly content: string } | { readonly ok: false; readonly result: ActionResult }> {
   const snapshot = await deviceCall("read", () => bridge.read(targetPath, "base64"))
   if (!snapshot.ok) return snapshot
-  if (encoding === "base64") return { ok: true, content: snapshot.value }
   let bytes: Uint8Array
   try {
-    bytes = Uint8Array.from(atob(snapshot.value), (ch) => ch.charCodeAt(0))
+    const decoded = atob(snapshot.value)
+    if (encoding === "base64") {
+      if (purpose === "read" && detectSecrets(decoded).length > 0) {
+        return { ok: false, result: failureToActionResult({ reason: "invalid_param", message: "device file contains detected secrets; read as UTF-8 for masked text" }) }
+      }
+      return { ok: true, content: btoa(decoded) }
+    }
+    bytes = Uint8Array.from(decoded, (ch) => ch.charCodeAt(0))
   } catch {
     return { ok: false, result: failureToActionResult({ reason: "io_error", message: `device read failed: bridge returned invalid base64 for ${targetPath}` }, { path: targetPath, target: "device" }) }
   }
@@ -1175,21 +1209,21 @@ async function readDeviceFile(runtime: IAgentRuntime, message: Memory, read: Fil
   const encoding = deviceEncoding(read.encoding)
   const fetched = await deviceReadContent(bridge, targetPath, encoding)
   if (!fetched.ok) return fetched.result
-  const content = fetched.content
-  const revision = deviceRevision(content)
+  const content = encoding === "base64" ? fetched.content : maskFileSecrets(fetched.content)
+  const revision = deviceRevision(fetched.content)
   const quantum = encoding === "base64" ? 4 : 1
-  const requested = Math.max(0, Math.floor(given(read.offset) ?? 0))
+  const requested = given(read.offset) ?? 0
+  if (requested < 0) return failureToActionResult({ reason: "invalid_param", message: "offset must be nonnegative" })
   const start = Math.min(content.length, requested - (requested % quantum))
-  const window = Math.max(quantum, DEFAULT_OUTPUT_MAX_BYTES - (DEFAULT_OUTPUT_MAX_BYTES % quantum))
-  const end = Math.min(content.length, start + window)
+  if (start < content.length && content.charCodeAt(start) >= 0xdc00 && content.charCodeAt(start) <= 0xdfff) {
+    return failureToActionResult({ reason: "invalid_param", message: "use the next offset provided by the previous page" })
+  }
+  const { text, nextOffset: end } = outputPage(content.slice(start), start, content.length,
+    (next) => `[Showing chars ${start}..${next} of ${content.length} (rev=${revision}). Continue with offset=${next}.]`, quantum)
   if (end > start || content.length === 0) {
     fileState.recordDeviceRead(conversationId, targetPath, revision, content.length)
   }
   const truncated = start > 0 || end < content.length
-  const shown = content.slice(start, end)
-  const text = truncated
-    ? `${shown}\n[Showing chars ${start}..${end} of ${content.length} (rev=${revision}).${end < content.length ? ` Continue with offset=${end}.` : ""}]`
-    : shown
   const data: ProviderDataRecord = { path: targetPath, target: "device", encoding, revision, start, end, total: content.length, truncated, ...(end < content.length ? { nextOffset: end } : {}) }
   return successActionResult(text, data, data)
 }
@@ -1204,10 +1238,17 @@ async function writeDeviceFile(runtime: IAgentRuntime, message: Memory, write: F
   const targetPath = normalizeDevicePath(givenPath)
   if (targetPath === undefined) return devicePathRefusal(givenPath)
   const encoding = deviceEncoding(write.encoding)
-  const secrets = detectSecrets(content)
-  if (secrets.length > 0) {
-    return failureToActionResult({ reason: "invalid_param", message: `refusing to write detected secrets: ${secrets.map((s) => s.name).join(", ")}` })
+  let inspected = content
+  if (encoding === "base64") {
+    try {
+      inspected = atob(content)
+      if (btoa(inspected) !== content) return failureToActionResult({ reason: "invalid_param", message: "expected canonical base64 content" })
+    } catch {
+      return failureToActionResult({ reason: "invalid_param", message: "invalid base64 content" })
+    }
   }
+  const refusal = fileContentRefusal(inspected, targetPath)
+  if (refusal) return refusal
   const parts = devicePathParts(targetPath)
   const listed = await deviceCall("list", () => bridge.list(parts.dir))
   if (!listed.ok) return listed.result
@@ -1251,12 +1292,11 @@ async function listDeviceFiles(runtime: IAgentRuntime, message: Memory, ls: File
   const listed = await deviceCall("list", () => device.bridge.list(targetPath))
   if (!listed.ok) return listed.result
   const ignorePatterns = (given(ls.ignore) ?? []).map((p) => globToRegExp(p))
-  const entries = listed.value.filter((e) => !ignorePatterns.some((rx) => rx.test(e.name)))
+  const entries = listed.value.filter((e) => !isProtectedSegment(e.name) && !ignorePatterns.some((rx) => rx.test(e.name)))
   const raw = entries.map((e) => (e.type === "directory" ? `${e.name}/` : e.name)).sort().join("\n")
-  const bounded = truncateHead(raw || "(empty)", DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
-  const text = bounded.truncated ? `${bounded.text}\n[Showing ${bounded.shownLines}/${bounded.totalLines} entries]` : bounded.text
+  const bounded = truncateHeadWithFooter(raw || "(empty)")
   return successActionResult(
-    text,
+    bounded.text,
     { path: targetPath, entries, target: "device", truncated: bounded.truncated },
     { path: targetPath, count: entries.length, target: "device", truncated: bounded.truncated },
   )
@@ -1280,7 +1320,7 @@ const FILE_TOOL = {
   toolSchemaStrict: true,
 }
 
-export const readAction: Action = defineAction(readTool, {
+export const readAction: Action = gatedCodingAction(defineAction(readTool, {
   ...FILE_TOOL,
   description: "Read UTF-8 file(s) with bounded range/line-numbers and resumable revision handles. Supports batch paths[].",
   descriptionCompressed: "Read file(s): range, batch paths[], or ref.",
@@ -1304,9 +1344,9 @@ export const readAction: Action = defineAction(readTool, {
   handle: {
     ReadPaths: async (read, { runtime, message }) => settled(await readFiles(runtime, message, read)),
   },
-})
+}))
 
-export const writeAction: Action = defineAction(writeTool, {
+export const writeAction: Action = gatedCodingAction(defineAction(writeTool, {
   ...FILE_TOOL,
   description: "Create a UTF-8 file atomically (or replace an existing read file with overwrite=true). Prefer EDIT for existing files.",
   descriptionCompressed: "Create/overwrite UTF-8 file (overwrite=true for existing).",
@@ -1319,10 +1359,11 @@ export const writeAction: Action = defineAction(writeTool, {
   handle: {
     WriteContent: async (write, { runtime, message, callback }) => filedFile(await writeFile(runtime, message, write, callback), () => writeTool.debt("filesystem.write")),
   },
-})
+}))
 
-export const editAction: Action = defineAction(editTool, {
+export const editAction: Action = gatedCodingAction(defineAction(editTool, {
   ...FILE_TOOL,
+  allowEmptyText: ["new_string"],
   description: "Apply exact single or multi-hunk surgical replacements to a previously read file; rejects stale or ambiguous edits.",
   descriptionCompressed: "Surgical single or multi-hunk edits[] on read file.",
   describe: {
@@ -1337,10 +1378,11 @@ export const editAction: Action = defineAction(editTool, {
   handle: {
     ReplaceText: async (edit, { runtime, message, callback }) => filedFile(await editFile(runtime, message, edit, callback), () => editTool.debt("filesystem.edit")),
   },
-})
+}))
 
-export const fileAction: Action = defineAction(fileTool, {
+export const fileAction: Action = gatedCodingAction(defineAction(fileTool, {
   ...FILE_TOOL,
+  allowEmptyText: ["new_string"],
   similes: ["READ_FILE", "WRITE_FILE", "EDIT_FILE", "GREP", "GLOB", "LIST_DIR"],
   description: "Workspace file ops: grep, glob, ls, plus read/write/edit (or target=device). Prefer READ/WRITE/EDIT for direct edits.",
   descriptionCompressed: "Workspace or device file ops.",
@@ -1387,8 +1429,8 @@ export const fileAction: Action = defineAction(fileTool, {
     Edit: async (edit, { runtime, message, callback }) =>
       filedFile(onDevice(edit) ? unsupportedOnDevice("edit") : await editFile(runtime, message, edit, callback), () => fileTool.debt("filesystem.edit")),
     Grep: async (grep, { runtime, message }) => settled(onDevice(grep) ? unsupportedOnDevice("grep") : await grepFiles(runtime, message, grep)),
-    ReadSearchOutput: async (read, { message }) => settled(await readSearchOutput(message, read)),
+    ReadSearchOutput: async (read, { runtime, message }) => settled(await readSearchOutput(runtime, message, read)),
     Glob: async (glob, { runtime, message }) => settled(onDevice(glob) ? unsupportedOnDevice("glob") : await globFiles(runtime, message, glob)),
     Ls: async (ls, { runtime, message }) => settled(onDevice(ls) ? await listDeviceFiles(runtime, message, ls) : await listFiles(runtime, message, ls)),
   },
-})
+}))

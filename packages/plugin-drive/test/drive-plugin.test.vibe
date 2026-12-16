@@ -1,12 +1,64 @@
-// spec/drive/index.md, "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval"; spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action"; spec/drive/index.md, "DRIVE_READ, DRIVE_EDIT, DRIVE_ORGANIZE, DRIVE_SHARE and the Drive providers are offered to the owner alone in general and drive contexts"
+// spec/drive/index.md, "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval"
+module node {
+  import { Effect, Layer } from "effect"
+  import { HttpClient, HttpClientResponse } from "effect/http"
+
+  export interface DriveBrokerSent {
+    readonly method: string
+    readonly url: string
+    readonly authorization: string | undefined
+  }
+
+  /** @throws {never} */
+  export function driveBrokerHttp(answer: () => { readonly status: number; readonly body: string }) {
+    const sent: DriveBrokerSent[] = []
+    const client = HttpClient.make((request, url) => {
+      sent.push({ method: request.method, url: url.href, authorization: request.headers.authorization })
+      const reply = answer()
+      return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(reply.body, {
+        status: reply.status,
+        headers: { "content-type": "application/json" },
+      })))
+    })
+    return { sent, layer: Layer.succeed(HttpClient.HttpClient, client) }
+  }
+
+  /** @throws {never} */
+  export function withDriveBrokerEnv<A>(endpoint: string | undefined, token: string | undefined, run: () => A): A {
+    const prevUrl = process.env.ELIZA_MANAGED_DRIVE_READ_BROKER
+    const prevToken = process.env.ELIZA_MANAGED_DRIVE_READ_BROKER_TOKEN
+    if (endpoint === undefined) delete process.env.ELIZA_MANAGED_DRIVE_READ_BROKER
+    else process.env.ELIZA_MANAGED_DRIVE_READ_BROKER = endpoint
+    if (token === undefined) delete process.env.ELIZA_MANAGED_DRIVE_READ_BROKER_TOKEN
+    else process.env.ELIZA_MANAGED_DRIVE_READ_BROKER_TOKEN = token
+    try {
+      return run()
+    } finally {
+      if (prevUrl === undefined) delete process.env.ELIZA_MANAGED_DRIVE_READ_BROKER
+      else process.env.ELIZA_MANAGED_DRIVE_READ_BROKER = prevUrl
+      if (prevToken === undefined) delete process.env.ELIZA_MANAGED_DRIVE_READ_BROKER_TOKEN
+      else process.env.ELIZA_MANAGED_DRIVE_READ_BROKER_TOKEN = prevToken
+    }
+  }
+}
+
+import { driveBrokerHttp, withDriveBrokerEnv } from node
 import { assert, it } from "@effect/vitest"
 import { type CloudLinkReply, type CloudLinkRequest, type CloudLinkService } from "@elizaos/agent-host"
 import { AgentRuntime, Service, stringToUuid, type Action, type IAgentRuntime, type Memory, type State, type UUID } from "@elizaos/core"
+import { Schemas } from "../gen/drive.effect.vibe"
 import {
   DRIVE_MIME_TYPES,
   DRIVE_READ_CAPABILITY,
   DRIVE_WRITE_CAPABILITY,
+  DriveChangesDisabled,
+  DriveProtocolFailed,
+  DriveUnreachable,
+  agentDriveClient,
+  buildPromotedDriveReadActions,
+  classifyDriveError,
   driveAccessProvider,
+  driveBrokerTransport,
   driveContext,
   driveEditAction,
   driveOrganizeAction,
@@ -14,14 +66,11 @@ import {
   driveReadAction,
   driveRecentContextProvider,
   driveShareAction,
+  driveTransportOf,
+  managedDriveClient,
   runApprovedDriveAction,
   wrapUntrustedDriveData,
 } from "../src/index.vibe"
-
-const story = {
-  policy: 'spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action"',
-  surface: 'spec/drive/index.md, "DRIVE_READ, DRIVE_EDIT, DRIVE_ORGANIZE, DRIVE_SHARE and the Drive providers are offered to the owner alone in general and drive contexts"',
-}
 
 class FakeCloudLinkService extends Service implements CloudLinkService {
   static override serviceType = "cloud"
@@ -274,7 +323,7 @@ function createFakeDriveServer() {
   return { state, handler }
 }
 
-it.effect(`Drive plugin registers drive context, excludes confirmed from every LLM schema, frames DRIVE_RECENT_CONTEXT, and allows OpShow unlinked (${story.surface})`, effect () => {
+it.effect(`Drive plugin registers drive context, excludes confirmed from every LLM schema, frames DRIVE_RECENT_CONTEXT, and allows OpShow unlinked (spec/drive/index.md, "DRIVE_READ, DRIVE_EDIT, DRIVE_ORGANIZE, DRIVE_SHARE and the Drive providers are offered to the owner alone in general and drive contexts")`, effect () => {
   const server = createFakeDriveServer()
   const cloud = new FakeCloudLinkService(server.handler, true)
   const runtime = try createDriveRuntime("drive-surface-agent", cloud)
@@ -326,7 +375,7 @@ it.effect(`Drive plugin registers drive context, excludes confirmed from every L
   assert.isFalse(server.state.calls.some((c) => c.path.includes("/content") || c.path.includes("/docs/")))
 })
 
-it.effect(`Drive reads forward Range header, short-circuit 0-byte text files, enforce pre+post revocation, untrusted-data framing, and acknowledgeAbuse=false (${story.policy})`, effect () => {
+it.effect(`Drive reads forward Range header, short-circuit 0-byte text files, enforce pre+post revocation, untrusted-data framing, and acknowledgeAbuse=false (spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action")`, effect () => {
   const server = createFakeDriveServer()
   const cloud = new FakeCloudLinkService(server.handler, false)
   const runtime = try createDriveRuntime("drive-read-agent", cloud)
@@ -356,7 +405,7 @@ it.effect(`Drive reads forward Range header, short-circuit 0-byte text files, en
   assert.notInclude(revokedList?.text ?? "", "Q4 Plan")
 })
 
-it.effect(`Drive writes block pre-gate metadata leaks, reject unscoped or mismatched approval digests, refuse read-only before prompting, and pre-validate inputs (${story.policy})`, effect () => {
+it.effect(`Drive writes block pre-gate metadata leaks, reject unscoped or mismatched approval digests, refuse read-only before prompting, and pre-validate inputs (spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action")`, effect () => {
   const server = createFakeDriveServer()
   const cloud = new FakeCloudLinkService(server.handler, true)
   const runtime = try createDriveRuntime("drive-security-agent", cloud)
@@ -426,7 +475,7 @@ it.effect(`Drive writes block pre-gate metadata leaks, reject unscoped or mismat
   assert.isUndefined(readOnlyUnconfirmed?.data?.approvalRequired)
 })
 
-it.effect(`Drive reads Docs/Sheets with escaped apostrophe names/Slides, sanitizes names, and executes bound-approved writes (${story.policy})`, effect () => {
+it.effect(`Drive reads Docs/Sheets with escaped apostrophe names/Slides, sanitizes names, and executes bound-approved writes (spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action")`, effect () => {
   const server = createFakeDriveServer()
   const cloud = new FakeCloudLinkService(server.handler, true)
   const runtime = try createDriveRuntime("drive-full-agent", cloud)
@@ -485,4 +534,240 @@ it.effect(`Drive reads Docs/Sheets with escaped apostrophe names/Slides, sanitiz
 
   const resolved = try promise(() => approvedWrite(runtime, plainMsg, driveShareAction, { action: "resolve_access_proposal", fileId: "file_1", proposalId: "prop_1", accept: true, role: "commenter" }))
   assert.isTrue(resolved?.success)
+})
+
+it.effect(`Drive reads route through the device broker when named, never fall back on invalid broker inputs, delegate writes to cloudLink, and expose DRIVE_STORAGE_QUOTA similes (spec/drive/index.md, "The agent reads managed Drive through the device's broker when the host names one, and otherwise through its cloud link"; spec/drive/index.md, "The drive broker's bearer leaves only to its shape check and the authorization header of a broker read")`, effect () => {
+  const endpoint = "http://127.0.0.1:41234/__owner-gmail"
+  const bearer = "b".repeat(64)
+  const held = (value: string) => {
+    const decoded = Schema.decodeUnknownOption(Schemas.SecretDriveBrokerBearer)(value)
+    return decoded._tag === "Some" ? Redacted.make(decoded.value) : undefined
+  }
+  const heldBearer = held(bearer)!
+  let brokerReply: { readonly status: number; readonly body: string } = { status: 200, body: "[]" }
+  const server = createFakeDriveServer()
+  const cloud = new FakeCloudLinkService(server.handler, true)
+  const { sent, layer: http } = driveBrokerHttp(() => brokerReply)
+
+  const accountsPath = "/api/v1/eliza/google/accounts?side=owner"
+  effect function readerOf(endpointNamed: string, bearerNamed: string, link: CloudLinkService | undefined) {
+    const transport = driveTransportOf(endpointNamed, held(bearerNamed), http, link)
+    if (transport === undefined) return "not offered"
+    const before = [sent.length, server.state.calls.length]
+    try orDie(transport.request(accountsPath, { method: "GET" }))
+    return sent.length > (before[0] ?? 0) ? "broker" : server.state.calls.length > (before[1] ?? 0) ? "cloud link" : "not offered"
+  }
+
+  assert.strictEqual(try readerOf("", bearer, cloud), "cloud link", "without a broker the cloud link reads")
+  assert.strictEqual(try readerOf("", bearer, undefined), "not offered", "neither broker nor cloud link offers no read")
+  assert.strictEqual(try readerOf(endpoint, bearer, cloud), "broker", "a named private broker is the only reader")
+  assert.strictEqual(try readerOf(endpoint, bearer, undefined), "broker", "a named private broker reads even without a cloud link")
+  for (const [named, presented] of [
+    ["http://localhost:41234/__owner-gmail", bearer],
+    ["https://127.0.0.1:41234/__owner-gmail", bearer],
+    ["http://127.0.0.1:41234/other", bearer],
+    ["http://127.0.0.1/__owner-gmail", bearer],
+    [`${endpoint}?x=1`, bearer],
+    [`${endpoint}/`, bearer],
+    ["http://user@127.0.0.1:41234/__owner-gmail", bearer],
+    [endpoint, "short"],
+    [endpoint, ""],
+    [endpoint, `${"t".repeat(63)}!`],
+  ] as const) {
+    assert.strictEqual(try readerOf(named, presented, cloud), "not offered", `${named} with invalid broker/bearer fails closed`)
+  }
+  assert.deepEqual(server.state.calls.map((c) => c.path), [accountsPath])
+
+  sent.splice(0)
+  brokerReply = { status: 200, body: JSON.stringify(server.state.accounts) }
+  const brokerOnly = managedDriveClient(driveBrokerTransport(endpoint, heldBearer, http))
+  const accounts = try brokerOnly.driveAccounts("owner")
+  assert.equal(accounts.length, 1)
+  assert.deepEqual(sent.map((s) => [s.method, s.url, s.authorization]), [["GET", `${endpoint}${accountsPath}`, `Bearer ${bearer}`]])
+  assert.isFalse(sent.some((s) => s.url.includes(bearer)), "bearer never appears in URL")
+
+  const writeWithoutCloud = try Effect.result(driveBrokerTransport(endpoint, heldBearer, http).request("/api/v1/eliza/google/drive/files", { method: "POST", body: { name: "Doc" } }))
+  assert.isTrue(Result.isFailure(writeWithoutCloud) && writeWithoutCloud.failure instanceof DriveChangesDisabled)
+
+  const hybrid = driveTransportOf(endpoint, heldBearer, http, cloud)!
+  const beforeWriteBrokerHits = sent.length
+  const created = try hybrid.request("/api/v1/eliza/google/drive/files", { method: "POST", body: { name: "ViaCloud", mimeType: DRIVE_MIME_TYPES.folder } })
+  assert.isDefined(created)
+  assert.equal(sent.length, beforeWriteBrokerHits, "writes never go to the loopback broker")
+  assert.isTrue(server.state.calls.some((c) => c.method === "POST" && c.path === "/api/v1/eliza/google/drive/files"))
+
+  brokerReply = { status: 302, body: "" }
+  const redirectRes = try Effect.result(driveBrokerTransport(endpoint, heldBearer, http).request(accountsPath, { method: "GET" }))
+  assert.isTrue(Result.isFailure(redirectRes) && redirectRes.failure instanceof DriveUnreachable)
+
+  brokerReply = { status: 503, body: JSON.stringify({ reason: "cloud-unreachable" }) }
+  const offlineRes = try Effect.result(driveBrokerTransport(endpoint, heldBearer, http).request(accountsPath, { method: "GET" }))
+  assert.isTrue(Result.isFailure(offlineRes) && offlineRes.failure instanceof DriveUnreachable && classifyDriveError(offlineRes.failure) === "offline")
+
+  brokerReply = { status: 403, body: JSON.stringify({ reason: "mail-lease-upgrade-required" }) }
+  const leaseRes = try Effect.result(driveBrokerTransport(endpoint, heldBearer, http).request(accountsPath, { method: "GET" }))
+  assert.isTrue(Result.isFailure(leaseRes) && leaseRes.failure instanceof DriveProtocolFailed && classifyDriveError(leaseRes.failure) === "reauth-required")
+
+  brokerReply = { status: 403, body: JSON.stringify({ error: "access_denied", reason: "capability_missing" }) }
+  const cloudCapRes = try Effect.result(driveBrokerTransport(endpoint, heldBearer, http).request(accountsPath, { method: "GET" }))
+  assert.isTrue(Result.isFailure(cloudCapRes) && cloudCapRes.failure instanceof DriveProtocolFailed && classifyDriveError(cloudCapRes.failure) === "capability-missing")
+
+  const runtime = try createDriveRuntime("drive-broker-env-agent", cloud)
+  assert.isDefined(agentDriveClient(runtime))
+  assert.isUndefined(
+    withDriveBrokerEnv(endpoint, "too-short", () => agentDriveClient(runtime)),
+    "invalid env bearer fails closed instead of falling back to cloudLink",
+  )
+  assert.isDefined(withDriveBrokerEnv(endpoint, bearer, () => agentDriveClient(runtime)))
+
+  const quotaAction = buildPromotedDriveReadActions().find((action) => action.name === "DRIVE_STORAGE_QUOTA")
+  assert.isDefined(quotaAction)
+  assert.include(quotaAction?.similes ?? [], "GOOGLE_DRIVE_STORAGE")
+  assert.include(quotaAction?.similes ?? [], "DRIVE_STORAGE")
+})
+
+it.effect(`Drive read_file falls back to Drive export when Docs/Sheets/Slides APIs fail, preserves safety gates, and surfaces honest 403/404 read refusals (spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action")`, effect () => {
+  const base = createFakeDriveServer()
+  let docReply: CloudLinkReply = { kind: "refused", status: 403, body: { error: "access_denied" } }
+  let docExportReply: CloudLinkReply = {
+    kind: "answered",
+    status: 200,
+    body: {
+      fileId: "file_1",
+      sourceMimeType: DRIVE_MIME_TYPES.doc,
+      mimeType: DRIVE_MIME_TYPES.plainText,
+      size: 24,
+      dataBase64: btoa("\u00EF\u00BB\u00BFExported doc body"),
+      sha256: "c".repeat(64),
+    },
+  }
+  let sheetReply: CloudLinkReply = { kind: "refused", status: 503, body: { error: "provider_unavailable" } }
+  let slideReply: CloudLinkReply = { kind: "refused", status: 403, body: { error: "access_denied" } }
+  let permissionsReply: CloudLinkReply = { kind: "refused", status: 403, body: { error: "access_denied" } }
+  let proposalsReply: CloudLinkReply = { kind: "refused", status: 403, body: { error: "access_denied" } }
+
+  const handler = async (req: CloudLinkRequest): Promise<CloudLinkReply> => {
+    if (req.path.startsWith("/api/v1/eliza/google/drive/docs/file_1") && req.method === "GET") {
+      base.state.calls.push({ method: req.method, path: req.path })
+      return docReply
+    }
+    if (req.path.startsWith("/api/v1/eliza/google/drive/files/file_1/export") && req.method === "GET") {
+      base.state.calls.push({ method: req.method, path: req.path })
+      return docExportReply
+    }
+    if (req.path.startsWith("/api/v1/eliza/google/drive/sheets/file_2") && req.method === "GET") {
+      base.state.calls.push({ method: req.method, path: req.path })
+      return sheetReply
+    }
+    if (req.path.startsWith("/api/v1/eliza/google/drive/files/file_2/export") && req.method === "GET") {
+      base.state.calls.push({ method: req.method, path: req.path })
+      return {
+        kind: "answered",
+        status: 200,
+        body: {
+          fileId: "file_2",
+          sourceMimeType: DRIVE_MIME_TYPES.sheet,
+          mimeType: DRIVE_MIME_TYPES.csv,
+          size: 18,
+          dataBase64: btoa("Item,Cost\nPhone,10"),
+          sha256: "d".repeat(64),
+        },
+      }
+    }
+    if (req.path.startsWith("/api/v1/eliza/google/drive/slides/file_3") && req.method === "GET") {
+      base.state.calls.push({ method: req.method, path: req.path })
+      return slideReply
+    }
+    if (req.path.startsWith("/api/v1/eliza/google/drive/files/file_3/export") && req.method === "GET") {
+      base.state.calls.push({ method: req.method, path: req.path })
+      return {
+        kind: "answered",
+        status: 200,
+        body: {
+          fileId: "file_3",
+          sourceMimeType: DRIVE_MIME_TYPES.slide,
+          mimeType: DRIVE_MIME_TYPES.plainText,
+          size: 16,
+          dataBase64: btoa("Exported deck"),
+          sha256: "e".repeat(64),
+        },
+      }
+    }
+    if (req.path.startsWith("/api/v1/eliza/google/drive/files/file_1/permissions") && req.method === "GET") {
+      base.state.calls.push({ method: req.method, path: req.path })
+      return permissionsReply
+    }
+    if (req.path.startsWith("/api/v1/eliza/google/drive/files/file_1/access-proposals") && req.method === "GET") {
+      base.state.calls.push({ method: req.method, path: req.path })
+      return proposalsReply
+    }
+    if (req.path.startsWith("/api/v1/eliza/google/drive/files/missing_1?") && req.method === "GET") {
+      base.state.calls.push({ method: req.method, path: req.path })
+      return { kind: "refused", status: 404, body: { error: "not_found" } }
+    }
+    return base.handler(req)
+  }
+
+  const cloud = new FakeCloudLinkService(handler, false)
+  const runtime = try createDriveRuntime("drive-fallback-agent", cloud)
+  const msg = ownerMessage("drive-fallback-agent")
+
+  const docFallback = try promise(() => Promise.resolve(driveReadAction.handler(runtime, msg, {} as State, { parameters: { action: "read_file", fileId: "file_1" } })))
+  assert.isTrue(docFallback?.success)
+  assert.include(docFallback?.text ?? "", "<<<UNTRUSTED_DRIVE_DATA")
+  assert.include(docFallback?.text ?? "", "Exported doc body")
+  assert.notInclude(docFallback?.text ?? "", "\uFEFF")
+  assert.isTrue(base.state.calls.some((c) => c.path.includes("/files/file_1/export") && c.path.includes("mimeType=text%2Fplain")))
+
+  const sheetFallback = try promise(() => Promise.resolve(driveReadAction.handler(runtime, msg, {} as State, { parameters: { action: "read_file", fileId: "file_2" } })))
+  assert.isTrue(sheetFallback?.success)
+  assert.include(sheetFallback?.text ?? "", "Phone,10")
+  const exportCallsBeforeRange = base.state.calls.filter((c) => c.path.includes("/files/file_2/export")).length
+  const sheetRangeRefused = try promise(() => Promise.resolve(driveReadAction.handler(runtime, msg, {} as State, { parameters: { action: "read_file", fileId: "file_2", range: "Sheet1!A1:B2" } })))
+  assert.isFalse(sheetRangeRefused?.success)
+  assert.equal(sheetRangeRefused?.data?.failure, "service-unavailable")
+  assert.equal(base.state.calls.filter((c) => c.path.includes("/files/file_2/export")).length, exportCallsBeforeRange)
+
+  const slideFallback = try promise(() => Promise.resolve(driveReadAction.handler(runtime, msg, {} as State, { parameters: { action: "read_file", fileId: "file_3" } })))
+  assert.isTrue(slideFallback?.success)
+  assert.include(slideFallback?.text ?? "", "Exported deck")
+
+  for (const [reply, expectedKind] of [
+    [{ kind: "refused", status: 409, body: { error: "google_reauth_required" } } as CloudLinkReply, "reauth-required"],
+    [{ kind: "refused", status: 403, body: { error: "access_denied", reason: "google_account_changed" } } as CloudLinkReply, "account-changed"],
+    [{ kind: "refused", status: 429, body: { error: "rate_limited", reason: "provider_rate_limited" } } as CloudLinkReply, "rate-limited"],
+  ] as const) {
+    const before = base.state.calls.filter((c) => c.path.includes("/files/file_1/export")).length
+    docReply = reply
+    const refused = try promise(() => Promise.resolve(driveReadAction.handler(runtime, msg, {} as State, { parameters: { action: "read_file", fileId: "file_1" } })))
+    assert.isFalse(refused?.success)
+    assert.equal(refused?.data?.failure, expectedKind)
+    assert.equal(base.state.calls.filter((c) => c.path.includes("/files/file_1/export")).length, before)
+  }
+
+  docReply = { kind: "refused", status: 403, body: { error: "access_denied" } }
+  docExportReply = { kind: "refused", status: 403, body: { error: "access_denied" } }
+  const readDenied = try promise(() => Promise.resolve(driveReadAction.handler(runtime, msg, {} as State, { parameters: { action: "read_file", fileId: "file_1" } })))
+  assert.isFalse(readDenied?.success)
+  assert.equal(readDenied?.data?.failure, "rejected")
+  assert.equal(readDenied?.data?.reason, "file-permission-denied")
+  assert.isTrue(readDenied?.verifiedUserFacing)
+
+  const permsDenied = try promise(() => Promise.resolve(driveReadAction.handler(runtime, msg, {} as State, { parameters: { action: "list_permissions", fileId: "file_1" } })))
+  assert.isFalse(permsDenied?.success)
+  assert.equal(permsDenied?.data?.failure, "rejected")
+  assert.equal(permsDenied?.data?.reason, "insufficient-file-permissions")
+  assert.isTrue(permsDenied?.verifiedUserFacing)
+
+  const proposalsDenied = try promise(() => Promise.resolve(driveReadAction.handler(runtime, msg, {} as State, { parameters: { action: "list_access_proposals", fileId: "file_1" } })))
+  assert.isFalse(proposalsDenied?.success)
+  assert.equal(proposalsDenied?.data?.failure, "rejected")
+  assert.equal(proposalsDenied?.data?.reason, "insufficient-file-permissions")
+  assert.isTrue(proposalsDenied?.verifiedUserFacing)
+
+  const missing = try promise(() => Promise.resolve(driveReadAction.handler(runtime, msg, {} as State, { parameters: { action: "get_file_metadata", fileId: "missing_1" } })))
+  assert.isFalse(missing?.success)
+  assert.equal(missing?.data?.failure, "rejected")
+  assert.equal(missing?.data?.reason, "not-found")
+  assert.isTrue(missing?.verifiedUserFacing)
 })

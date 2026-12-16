@@ -12,9 +12,9 @@ import { HttpClient } from "effect/http"
 import { instances, modelOf } from "../gen/localInference__models.effect.vibe"
 import { curatedModels, type Catalog, type CatalogId } from "../src/catalog.vibe"
 import { embedText } from "../src/embeddings.vibe"
-import { EngineFailed, InferenceEngine, type InstalledModel, type PiiDetectedSpan, type PiiScanRequest } from "../src/engine.vibe"
+import { EngineFailed, InferenceEngine, type InstalledModel, type PiiBatchScanRequest, type PiiDetectedSpan, type PiiScanRequest } from "../src/engine.vibe"
 import { openLocalModels, type LocalModelsApi } from "../src/models.vibe"
-import { createLocalPiiRecognizer, isLocalPiiEnabled, LOCAL_PII_REDACTION_ENABLED_SETTING, PII_ROUTER_ENABLED_SETTING, setLocalPiiEnabled } from "../src/pii.vibe"
+import { createLocalPiiRecognizer, isLocalPiiEnabled, isLocalPiiLoaded, LOCAL_PII_REDACTION_ENABLED_SETTING, PII_ROUTER_ENABLED_SETTING, setLocalPiiEnabled } from "../src/pii.vibe"
 import { localInferencePlugin, localInferenceProvider } from "../src/plugin.vibe"
 import { endOfTurnPath, localInferenceRoutes } from "../src/routes.vibe"
 import { defaultTranscriptRedactor, openTranscriptPrivacy } from "../src/transcript-privacy.vibe"
@@ -45,7 +45,7 @@ const testCatalog: Catalog = {
   },
   model4: {
     ...curatedModels.model4,
-    source: { kind: "pinned", files: [{ path: "nym-pii-multilingual-small-q8_0-emb-f16-body.gguf", url: "https://hub.test/nym-pii-multilingual-small-q8_0-emb-f16-body.gguf", sha256: digestOf(piiDetectorWeights) }] },
+    source: { kind: "pinned", files: [{ path: "nym-pii-multilingual-small-q4_0-emb-q8_0-body.gguf", url: "https://hub.test/nym-pii-multilingual-small-q4_0-emb-q8_0-body.gguf", sha256: digestOf(piiDetectorWeights) }] },
   },
 }
 const manifest = (passed: boolean) => JSON.stringify({
@@ -63,6 +63,7 @@ effect function holdLoad(name: string) {
 function fakeEngine() {
   const calls: string[] = []
   const scanRequests: PiiScanRequest[] = []
+  const batchScanRequests: PiiBatchScanRequest[] = []
   const controls = {
     pooling: "ClsPooling" as "ClsPooling" | "MeanPooling",
     failLoad: false,
@@ -98,6 +99,24 @@ function fakeEngine() {
       if (controls.failScan) throw new EngineFailed({ capability: "pii", reason: "malformed spans" })
       return { routed: true, spans: controls.piiScanner(request) }
     },
+    effect scanPiiBatch(request: PiiBatchScanRequest) {
+      batchScanRequests.push(request)
+      calls.push(`scanPiiBatch ${request.detector.model.name}:${request.texts.length}`)
+      if (controls.failScan) throw new EngineFailed({ capability: "pii", reason: "malformed spans" })
+      return {
+        results: request.texts.map((text) => ({
+          routed: true,
+          spans: controls.piiScanner({
+            router: request.router,
+            detector: request.detector,
+            text,
+            routeThreshold: request.routeThreshold,
+            nerThreshold: request.nerThreshold,
+            mode: request.mode,
+          }),
+        })),
+      }
+    },
     effect speechReady() { return { synthesis: true, transcription: true } },
     effect synthesize(text: string) {
       calls.push(`speak ${text}`)
@@ -106,7 +125,7 @@ function fakeEngine() {
     effect transcribe(audio) { return ` heard ${audio.samples.length} samples at ${audio.sampleRate} ` },
     effect scoreEndOfTurn(transcript: string) { return { available: true, complete: transcript.endsWith("."), probability: 0.9 } },
   }
-  return { engine, calls, scanRequests, controls }
+  return { engine, calls, scanRequests, batchScanRequests, controls }
 }
 
 effect function settled(models: LocalModelsApi, id: CatalogId) {
@@ -539,7 +558,7 @@ it.live('Auto-assign staged local PII detector, redact personal details and cred
   provide NodeServices.layer, Layer.succeed(HttpClient.HttpClient, published.client), InferenceEngine = engine {
     const { fs, path, state, modelsDirectory } = try modelState("local-inference-pii-")
     try fs.makeDirectory(modelsDirectory, { recursive: true })
-    try fs.writeFileString(path.join(modelsDirectory, "nym-pii-multilingual-small-q8_0-emb-f16-body.gguf"), piiDetectorWeights)
+    try fs.writeFileString(path.join(modelsDirectory, "nym-pii-multilingual-small-q4_0-emb-q8_0-body.gguf"), piiDetectorWeights)
     try fs.writeFileString(path.join(modelsDirectory, "bert-tiny-pii-router-q8_0.gguf"), piiRouterWeights)
 
     const opened = try openLocalModels(state, testCatalog)
@@ -579,7 +598,7 @@ it.live('Auto-assign staged local PII detector, redact personal details and cred
         },
       ],
     }))
-    const loggedCalls: unknown[] = []
+    const loggedCalls: Parameters<typeof runtime.adapter.createLogs>[0] = []
     runtime.registerDatabaseAdapter({
       isReady: async () => true,
       initialize: async () => undefined,
@@ -594,7 +613,7 @@ it.live('Auto-assign staged local PII detector, redact personal details and cred
       createRoomParticipants: async (ids: string[]) => ids,
       getAllWorlds: async () => [],
       getWorlds: async () => [],
-      createLogs: async (logs: unknown[]) => {
+      createLogs: async (logs: typeof loggedCalls) => {
         loggedCalls.push(...logs)
       },
     } as never)
@@ -656,9 +675,12 @@ it.live('Auto-assign staged local PII detector, redact personal details and cred
     assert.strictEqual(scrubResult.verdicts.find((v) => v.span === "Nadia")?.kind, "pii")
     assert.strictEqual(scrubResult.verdicts.find((v) => v.span === "123-45-6789")?.kind, "pii")
     assert.strictEqual(scrubResult.verdicts.find((v) => v.span === "FooBar")?.kind, "safe")
-    const scrubLogs = loggedCalls.filter((entry) => (entry as { type?: string }).type === `useModel:${ModelType.PII_SCRUB}`)
-    for (const entry of scrubLogs) {
-      assert.isUndefined((entry as { body?: { prompt?: unknown } }).body?.prompt)
+    const scrubLogs = loggedCalls.filter((entry) => entry.type === `useModel:${ModelType.PII_SCRUB}`)
+    assert.isNotEmpty(scrubLogs)
+    for (const { body } of scrubLogs) {
+      assert.isObject(body)
+      assert.isUndefined("prompt" in body ? body.prompt : undefined)
+      assert.isUndefined("systemPrompt" in body ? body.systemPrompt : undefined)
     }
 
     const dynamicModels = try openLocalModels(state, testCatalog)
@@ -702,9 +724,10 @@ it.live('Auto-assign staged local PII detector, redact personal details and cred
   }
 })
 
+// spec/core/pseudonymSession.md, "Story: Keep substitutions reversible across repeated model calls"
 it.live('Toggle local PII redaction at runtime: start disabled without loading, enable to warm and redact, disable to unload and clear cache, and re-enable (spec/os/agentService/inference.md, "One pass runs at a time on its own context, nothing is freed under it, and a failed pass drops the context it used"; spec/localInference/models.md, "A slot is assigned only to an installed model whose role serves it, one slot per change")', () => effect {
   const published = hub()
-  const { engine, calls, scanRequests, controls } = fakeEngine()
+  const { engine, calls, scanRequests, batchScanRequests, controls } = fakeEngine()
   controls.piiScanner = (request) => {
     const start = request.text.indexOf("Nadia")
     return start >= 0 ? [{ kind: "GIVEN_NAME", value: "Nadia", start, end: start + 5, score: 0.96 }] : []
@@ -712,7 +735,7 @@ it.live('Toggle local PII redaction at runtime: start disabled without loading, 
   provide NodeServices.layer, Layer.succeed(HttpClient.HttpClient, published.client), InferenceEngine = engine {
     const { fs, path, state, modelsDirectory } = try modelState("local-inference-pii-toggle-")
     try fs.makeDirectory(modelsDirectory, { recursive: true })
-    try fs.writeFileString(path.join(modelsDirectory, "nym-pii-multilingual-small-q8_0-emb-f16-body.gguf"), piiDetectorWeights)
+    try fs.writeFileString(path.join(modelsDirectory, "nym-pii-multilingual-small-q4_0-emb-q8_0-body.gguf"), piiDetectorWeights)
 
     const launch = try Schema.decodeUnknownEffect(LaunchDocument)({
       schema: 1, character: { name: "Eliza", system: "You are Eliza." }, policy: { actions: { allowed: ["REPLY"] }, plugins: { load: [] } },
@@ -762,7 +785,9 @@ it.live('Toggle local PII redaction at runtime: start disabled without loading, 
     const recognizer = service.getRecognizer() as CachingEntityRecognizer
 
     assert.isFalse(service.isEnabled?.())
+    assert.isFalse(service.isLoaded?.())
     assert.isFalse(isLocalPiiEnabled(runtime))
+    assert.isFalse(isLocalPiiLoaded(runtime))
     assert.deepStrictEqual(calls.filter((entry) => entry.startsWith("warmPii")), [])
     assert.deepStrictEqual(try promise(() => recognizer.recognize("Patient Nadia")), [])
     assert.strictEqual(scanRequests.length, 0)
@@ -774,7 +799,27 @@ it.live('Toggle local PII redaction at runtime: start disabled without loading, 
 
     try promise(() => setLocalPiiEnabled(runtime, true))
     assert.isTrue(service.isEnabled?.())
+    assert.isTrue(service.isLoaded?.())
     assert.isTrue(isLocalPiiEnabled(runtime))
+    assert.isTrue(isLocalPiiLoaded(runtime))
+
+    const scansBeforeClean = scanRequests.length
+    assert.deepStrictEqual(try promise(() => recognizer.recognize("Please summarize the build errors.")), [])
+    assert.strictEqual(scanRequests.length, scansBeforeClean)
+
+    const batchesBeforeMulti = batchScanRequests.length
+    const batchOut = try promise(() =>
+      recognizer.recognizeBatch([
+        "Please check the logs.",
+        "Patient Nadia checked in.",
+        "Follow up with Nadia tomorrow.",
+      ]),
+    )
+    assert.strictEqual(batchScanRequests.length, batchesBeforeMulti + 1)
+    assert.strictEqual(batchScanRequests[batchScanRequests.length - 1]!.texts.length, 2)
+    assert.deepStrictEqual(batchOut[0], [])
+    assert.isTrue(batchOut[1]!.some((s) => s.value === "Nadia"))
+    assert.isTrue(batchOut[2]!.some((s) => s.value === "Nadia"))
     assert.deepStrictEqual(calls.filter((entry) => entry.startsWith("warmPii")), ["warmPii nym-pii-multilingual-small"])
     const replyEnabled = try promise(() =>
       withOwnerReplyScope("pii-toggle-room-1", (restore) =>
@@ -789,7 +834,9 @@ it.live('Toggle local PII redaction at runtime: start disabled without loading, 
     const scansBeforeDisable = scanRequests.length
     try promise(() => setLocalPiiEnabled(runtime, false))
     assert.isFalse(service.isEnabled?.())
+    assert.isFalse(service.isLoaded?.())
     assert.isFalse(isLocalPiiEnabled(runtime))
+    assert.isFalse(isLocalPiiLoaded(runtime))
     assert.strictEqual(recognizer.cacheSize, 0)
     assert.includeMembers(calls, ["unloadPii"])
     assert.deepStrictEqual(try promise(() => recognizer.recognize("Patient Nadia arrived.")), [])
@@ -828,12 +875,14 @@ it.live('Toggle local PII redaction at runtime: start disabled without loading, 
     controls.failLoad = true
     assert.isTrue(Exit.isFailure(try exit(Effect.tryPromise(() => setLocalPiiEnabled(runtime, true)))))
     assert.isFalse(isLocalPiiEnabled(runtime))
+    assert.isFalse(isLocalPiiLoaded(runtime))
     assert.strictEqual(String(try Effect.try(() => runtime.getSetting(LOCAL_PII_REDACTION_ENABLED_SETTING))), "false")
     controls.failLoad = false
     const remove = try call(plugin.routes, "POST", "/api/local-inference/assignments", { body: { slot: "PII_DETECTOR", modelId: null } })
     assert.strictEqual(remove?.status, 200)
     assert.isTrue(Exit.isFailure(try exit(Effect.tryPromise(() => setLocalPiiEnabled(runtime, true)))))
     assert.isFalse(isLocalPiiEnabled(runtime))
+    assert.isFalse(isLocalPiiLoaded(runtime))
     assert.strictEqual(String(try Effect.try(() => runtime.getSetting(LOCAL_PII_REDACTION_ENABLED_SETTING))), "false")
     const bare = try Effect.try(() => new AgentRuntime({ character: { name: "Eliza", bio: [] } }))
     assert.isTrue(Exit.isFailure(try exit(Effect.tryPromise(() => setLocalPiiEnabled(bare, true)))))

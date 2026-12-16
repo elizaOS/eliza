@@ -492,9 +492,11 @@ it.live("All 17 Signal actions execute, anti-injection holds, undo window holds/
   const verifiedAfterRotate = try account.verifySafetyNumber("aci:alice")
   const allowedSendAfterVerify = try account.send("aci:alice", "Allowed after verify", "k-rot-2", [])
 
+  // spec/signal/outside.md, "Story: Confirm what was shown"
   const staleStage = try agent.propose({ opKind: "SendText", chat: "aci:alice", targetMsg: 0, text: "Stale revision check" })
   const staleApprove = try agent.approve(staleStage.proposal.id, staleStage.proposal.revision + 1)
   const replayStage = try agent.propose({ opKind: "SendText", chat: "aci:alice", targetMsg: 0, text: "Replay check" })
+  // spec/signal/outside.md, "Story: Do something outside, once"
   const firstApprove = try agent.approve(replayStage.proposal.id, replayStage.proposal.revision)
   const replayApprove = try Effect.result(agent.approve(replayStage.proposal.id, replayStage.proposal.revision))
 
@@ -502,6 +504,7 @@ it.live("All 17 Signal actions execute, anti-injection holds, undo window holds/
   const crossChat = try Effect.result(agent.autoSend({ opKind: "SendText", sourceChat: "aci:alice", targetChat: "aci:bob", targetMsg: 0, text: "Exfiltrate" }))
   const criticalAuto = try Effect.result(agent.autoSend({ opKind: "LinkCompanion", sourceChat: "aci:alice", targetChat: "aci:alice", targetMsg: 0, text: "sgnl://linkdevice?uuid=x&pub_key=y" }))
   const held = try agent.autoSend({ opKind: "ReplyText", sourceChat: "aci:alice", targetChat: "aci:alice", targetMsg: 901, text: "Cancel me" })
+  // spec/signal/outside.md, "Story: Hold an action briefly for undo"
   const undone = try agent.undoAutoSend(held.id)
   try agent.updatePolicy({ mode: "AutoReplyAllowlist", autoChats: ["aci:alice"], allowAutoReact: false, undoWindowMs: 40 })
   const timedHold = try agent.autoSend({ opKind: "ReplyText", sourceChat: "aci:alice", targetChat: "aci:alice", targetMsg: 901, text: "Timed release reply" })

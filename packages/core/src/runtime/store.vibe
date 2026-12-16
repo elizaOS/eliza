@@ -753,6 +753,7 @@ effect function readMemoryPartition(
   }
 }
 
+// spec/core/sourceSweep.md, "Story: Include hidden source rows in collection and wipes"
 export effect function getAllMemories(): Memory[]!StoreFailure!RuntimeKernel {
   const { runtime } = try Host
   const allMemories: Memory[] = []
@@ -774,6 +775,7 @@ export effect function getAllMemories(): Memory[]!StoreFailure!RuntimeKernel {
   return allMemories
 }
 
+// spec/core/sourceSweep.md, "Only complete source collection permits a wipe"
 export effect function clearAllAgentMemories(): void!StoreFailure!RuntimeKernel {
   const { runtime } = try Host
   runtime.logger.info({ src: "agent", agentId: runtime.agentId }, "Clearing all memories")

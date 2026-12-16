@@ -10,6 +10,8 @@ Tracks per-conversation optimistic concurrency for a workspace file: initial and
 
 A file session tracks the current file revision, whether the conversation has read the file, the last read revision, whether the file exists, and whether an opaque read reference is bound to a revision. A file counts as read only when some of its content reached the model. A batch read shares one output limit across its files: each file's header names the range actually shown, a file cut short says the line or byte where it stopped with a reference to resume from there, and a file whose content did not fit at all is listed as not shown and is not recorded as read.
 
+Byte ranges count the original UTF-8 bytes, including any byte-order mark. Reads mask recognized credentials before selecting a page, preserving byte offsets and line breaks. A page ends on a character boundary. A starting offset inside a character or a limit too small for the first character is refused. Later reads and polls in the same turn can observe changed content.
+
 ```quint
 type FileSession = {
   currentRev: int,
@@ -46,7 +48,7 @@ pure def continueRead(s: FileSession, expectedRev: int): FileSession = s
 
 ### Editing or overwriting requires a fresh read, unambiguous match, and clean content
 
-Surgical edits require an existing file read at the current revision, no detected secrets, and either a single exact match or `replaceAll` with at least one match. Overwriting an existing file requires `overwrite = true`, a fresh read, and no detected secrets. Creating a new file requires that the file does not yet exist and contains no detected secrets. Every write or edit advances the file revision, updates the conversation's read revision, and invalidates previous read references.
+Surgical edits require an existing file read at the current revision, no detected secrets, and either a single exact match or `replace_all` with at least one match. An explicitly empty `new_string` deletes the matched text. Omitting it or supplying a non-string never deletes anything. The rest of the file keeps its original bytes. Overwriting an existing file requires `overwrite = true`, a fresh read, and no detected secrets. The tool checks the revision again before replacing the file. A new file is created exclusively and contains no detected secrets. Every write or edit advances the file revision, updates the conversation's read revision, and invalidates previous read references.
 
 ```quint
 pure def canEditFile(s: FileSession, hasSecret: bool, matchCount: int, replaceAll: bool): bool =
@@ -169,7 +171,7 @@ FILE reads, writes, edits, searches (`grep`), matches (`glob`, with optional
 workspace, or on the paired device where its `target` is `device`, which
 reads, writes and lists. A cut grep result keeps an immutable, redacted snapshot
 of the admitted results. `read_search_output` pages it by reference in the same
-conversation until its lease expires. Each page returns the UTF-16 offset for
+runtime and conversation until its lease expires. Each page returns the UTF-16 offset for
 the next page. A write or an edit files its effect once the file holds the new
 content. A device write is complete once the device accepted it and reading it
 back returns it, so FILE's write claims no more than that. The file session's
@@ -221,7 +223,8 @@ pure val fileTool: Action = { name: "FILE", contexts: Set(C::Code, C::Terminal, 
 
 WEB_FETCH reads one public HTTPS page, and CODING_WEB_SEARCH searches the
 public web. Both are offered to admins in the code, terminal, automation
-and web contexts. CODING_WEB_SEARCH is offered only when coding search is
+and web contexts. WEB_FETCH is offered only when public fetching is enabled.
+CODING_WEB_SEARCH is offered only when coding search is
 enabled and the runtime has no WEB_SEARCH action. An edge host offers
 PUBLIC_WEB_FETCH to guests and above in the web and general contexts to read
 one public HTTPS page. Each

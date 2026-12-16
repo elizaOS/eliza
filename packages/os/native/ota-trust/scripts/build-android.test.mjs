@@ -1,13 +1,17 @@
+// spec/os/appUpdate/admission.md, "Story: Install an app update only when every authority allows it"
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import test from "node:test";
 import { buildAndroidTrust } from "./build-android.mjs";
+
+const { test } = process.env.VITEST ? await import("vitest") : await import("node:test");
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ota build "));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const cleanup = () => fs.rmSync(root, { recursive: true, force: true });
+  if (t.onTestFinished) t.onTestFinished(cleanup);
+  else t.after(cleanup);
   for (const name of ["source", "sdk/ndk/29.0.13113456", "jdk/bin", "bin"])
     fs.mkdirSync(path.join(root, name), { recursive: true });
   fs.writeFileSync(

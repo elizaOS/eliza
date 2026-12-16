@@ -26,6 +26,7 @@ import type { Service, ServiceTypeName } from "../types/service.vibe"
 import type { State, StateValue } from "../types/state.vibe"
 import { resolveProviderContexts } from "../utils/context-catalog.vibe"
 import { getActiveRoutingContextsForTurn, shouldIncludeByContext } from "../utils/context-routing.vibe"
+import { sha256HexDigest } from "../utils/crypto-primitives.vibe"
 import { buildDeterministicSeed } from "../utils/deterministic.vibe"
 import { toWellFormedUnicode } from "../utils/unicode.vibe"
 import { resolveActionCallerRoles } from "./action-gate.vibe"
@@ -57,7 +58,7 @@ const STATE_CACHE_LIMIT = 512
 type TrajectoryLogger = Service & TrajectoryProviderAccessLogger
 
 export class ProviderStateComposer {
-  readonly publicProviderStateByMessage = new WeakMap<Memory, { text: unknown; state: State }>()
+  readonly publicProviderStateByMessage = new WeakMap<Memory, State>()
 
   readonly providerExecutionsInFlight = new Map<string, InFlightProviderExecution>()
 
@@ -99,6 +100,7 @@ interface ProviderTurn {
   cachedState: State
   selectedProviderNames: string[]
   providerSelectionKey: string
+  providerInputKey: string
   refreshSet: Set<string> | null
   providerSignal: AbortSignal | undefined
   providerBudgetMs: number | undefined
@@ -128,16 +130,15 @@ function isOwnerExclusive(provider: Provider): boolean {
   return provider.disclosureGate?.require === "owner_exclusive"
 }
 
-function restrictedRoleGate(provider: Provider): RoleGate | undefined {
-  const gate = provider.contextGate?.roleGate ?? provider.roleGate
-  if (gate === undefined) return undefined
-  const restricted = roleRank(gate.minRole ?? "NONE") > roleRank("GUEST")
-    || gate.roles?.length || gate.anyOf?.length || gate.allOf?.length || gate.noneOf?.length
-  return restricted ? gate : undefined
+function isRestrictedGate(gate: RoleGate | undefined): gate is RoleGate {
+  return gate !== undefined && Boolean(
+    roleRank(gate.minRole ?? "NONE") > roleRank("GUEST")
+    || gate.roles?.length || gate.anyOf?.length || gate.allOf?.length || gate.noneOf?.length,
+  )
 }
 
 function isRestrictedProvider(provider: Provider): boolean {
-  return isOwnerExclusive(provider) || restrictedRoleGate(provider) !== undefined
+  return isOwnerExclusive(provider) || isRestrictedGate(provider.roleGate) || isRestrictedGate(provider.contextGate?.roleGate)
 }
 
 effect function providerCallerRoles(runtime: IAgentRuntime, message: Memory): (readonly RoleGateRole[] | null)!! {
@@ -157,32 +158,23 @@ function trajectoryStepIdFor(message: Memory): string | undefined {
     : getTrajectoryContext()?.trajectoryStepId
 }
 
+function emptyState(): State {
+  return { values: {}, data: {}, text: "" }
+}
+
 function reusableState(
   composer: ProviderStateComposer,
   message: Memory,
   skipCache: boolean,
   audienceCacheKey: string,
+  providerInputKey: string,
 ): State {
-  const emptyObj = {
-    values: {},
-    data: {},
-    text: "",
-  } as State
-  const publicProviderCache = composer.publicProviderStateByMessage.get(message)
-  const cachedPublicState = publicProviderCache !== undefined
-      && publicProviderCache.text === message.content.text
-    ? publicProviderCache.state
-    : undefined
-  const cachedCandidate = skipCache || !message.id
-    ? emptyObj
-    : (composer.runtime.stateCache.get(message.id)
-      ?? cachedPublicState
-      ?? emptyObj)
-  return cachedCandidate === emptyObj
-      || (cachedCandidate.data.__trustedDeliveryAudienceCacheKey === audienceCacheKey
-        && (cachedCandidate.data as Record<string, unknown>).__roomId === message.roomId)
-    ? cachedCandidate
-    : emptyObj
+  if (skipCache || !message.id) return emptyState()
+  const cached = composer.runtime.stateCache.get(message.id) ?? composer.publicProviderStateByMessage.get(message)
+  return cached && cached.data.__trustedDeliveryAudienceCacheKey === audienceCacheKey
+      && cached.data.__providerInputKey === providerInputKey
+    ? cached
+    : emptyState()
 }
 
 effect function selectProviderNames(
@@ -288,12 +280,12 @@ effect function admitProviders(
         continue
       }
     }
-    const gate = restrictedRoleGate(provider)
-    if (gate !== undefined) {
+    const gates = [provider.roleGate, provider.contextGate?.roleGate].filter(isRestrictedGate)
+    if (gates.length > 0) {
       if (!ownerExclusive && callerRoles === undefined) callerRoles = try providerCallerRoles(runtime, message)
       const roles = ownerExclusive ? ["OWNER" as const] : callerRoles
-      if (roles == null || !satisfiesRoleGate(roles, gate)) continue
-      if (!ownerExclusive) roleGates.push(gate)
+      if (roles == null || !gates.every((gate) => satisfiesRoleGate(roles, gate))) continue
+      if (!ownerExclusive) roleGates.push(...gates)
     }
     if (ownerExclusive) containsOwnerExclusiveProvider = true
     providersToGet.push(provider)
@@ -430,11 +422,9 @@ effect function executeProvider(
   const message = turn.message
   const referenceBodyDeferred = isOwnerExclusive(provider)
     && turn.deferredReferenceProviders?.includes(provider.name) === true
-  const actorScope = restrictedRoleGate(provider) === undefined ? "" : message.entityId
   const inFlightKey = message.id && !turn.refreshSet?.has(provider.name)
-    ? `${message.id}\u0000${message.roomId}\u0000${turn.providerSelectionKey}\u0000${provider.name}\u0000${
-      isOwnerExclusive(provider) ? trustedDeliveryAudienceCacheKey(message) : "public"
-    }\u0000${actorScope}\u0000${referenceBodyDeferred ? "deferred" : "complete"}`
+    ? JSON.stringify([turn.providerInputKey, turn.providerSelectionKey, provider.name,
+      isOwnerExclusive(provider) ? trustedDeliveryAudienceCacheKey(message) : "public", referenceBodyDeferred])
     : null
   const shared = inFlightKey !== null ? composer.providerExecutionsInFlight.get(inFlightKey) : undefined
   const providerCoalesced = shared !== undefined
@@ -477,16 +467,16 @@ function cachedProviders(state: State): Record<string, CachedProviderResult> | u
 function mergeProviderResults(
   runtime: IAgentRuntime,
   cachedState: State,
+  reusedProviders: Provider[],
   providerData: ProviderExecutionRecord[],
 ): Record<string, CachedProviderResult> {
-  const currentProviderResults: Record<string, CachedProviderResult> = {
-    ...cachedProviders(cachedState),
-  }
-  for (const provider of runtime.providers) {
-    if (isRestrictedProvider(provider)) {
-      delete currentProviderResults[provider.name]
-    }
-  }
+  const cached = cachedProviders(cachedState)
+  const currentProviderResults: Record<string, CachedProviderResult> = Object.fromEntries(
+    reusedProviders.flatMap(({ name }) => {
+      const result = cached?.[name]
+      return result ? [[name, result]] : []
+    }),
+  )
   for (const freshResult of providerData) {
     if (freshResult.providerError) continue
 
@@ -531,7 +521,7 @@ function recordProviderAccesses(log: ProviderAccessLog, includeText: boolean): v
   const query = {
     message: toWellFormedUnicode(
       typeof log.message.content.text === "string"
-        ? log.message.content.text
+        ? log.runtime.redactSecrets(log.message.content.text)
         : "",
     ),
   }
@@ -668,29 +658,10 @@ effect function assertComposable(
 }
 
 function aggregateStateValues(
-  cachedState: State,
   providerOrderNames: string[],
   currentProviderResults: Record<string, CachedProviderResult>,
 ): Record<string, StateValue> {
-  const aggregatedStateValues: Record<string, StateValue> = {
-    ...cachedState.values,
-  }
-  for (const providerName of providerOrderNames) {
-    const providerResult = currentProviderResults[providerName]
-    if (providerResult?.values && typeof providerResult.values === "object") {
-      Object.assign(aggregatedStateValues, providerResult.values)
-    }
-  }
-  const providersToGetNames = new Set(providerOrderNames)
-  for (const providerName in currentProviderResults) {
-    if (!providersToGetNames.has(providerName)) {
-      const providerResult = currentProviderResults[providerName]
-      if (providerResult?.values && typeof providerResult.values === "object") {
-        Object.assign(aggregatedStateValues, providerResult.values)
-      }
-    }
-  }
-  return aggregatedStateValues
+  return Object.fromEntries(providerOrderNames.flatMap((name) => Object.entries(currentProviderResults[name]?.values ?? {})))
 }
 
 effect function composeState(
@@ -705,8 +676,9 @@ effect function composeState(
   const runtime = composer.runtime
   const trajectoryStepId = trajectoryStepIdFor(message)
   const audienceCacheKey = trustedDeliveryAudienceCacheKey(message)
-  const cachedState = reusableState(composer, message, skipCache, audienceCacheKey)
-  const providerNames = try selectProviderNames(composer, message, cachedState, includeList, onlyInclude)
+  const providerInputKey = message.id ? sha256HexDigest(JSON.stringify([message.id, message.roomId, message.entityId, message.content.text])) : ""
+  const candidate = reusableState(composer, message, skipCache, audienceCacheKey, providerInputKey)
+  const providerNames = try selectProviderNames(composer, message, candidate, includeList, onlyInclude)
   const admission = try admitProviders(
     runtime,
     message,
@@ -716,7 +688,7 @@ effect function composeState(
 
   const selectedProviderNames = providersToGet.map((provider) => provider.name)
   const providerSelectionKey = JSON.stringify([...selectedProviderNames].sort())
-  const selectionChanged = cachedState.data.__providerSelectionKey !== providerSelectionKey
+  const cachedState = candidate.data.__providerSelectionKey === providerSelectionKey ? candidate : emptyState()
 
   const refreshSet = refreshProviders !== null ? new Set(refreshProviders) : null
   const cachedProviderNames = refreshSet
@@ -725,8 +697,7 @@ effect function composeState(
   const providersToRun = refreshSet
     ? providersToGet.filter(
       (p) =>
-        selectionChanged
-        || isRestrictedProvider(p)
+        isRestrictedProvider(p)
         || refreshSet.has(p.name)
         || !cachedProviderNames?.has(p.name),
     )
@@ -747,6 +718,7 @@ effect function composeState(
     cachedState,
     selectedProviderNames,
     providerSelectionKey,
+    providerInputKey,
     refreshSet,
     providerSignal,
     providerBudgetMs: providerBudget(runtime.character.settings?.providersTotalTimeoutMs),
@@ -778,6 +750,7 @@ effect function composeState(
   const currentProviderResults = mergeProviderResults(
     runtime,
     cachedState,
+    reusedProviders,
     providerData,
   )
   const orderedTexts: string[] = []
@@ -794,7 +767,7 @@ effect function composeState(
   }
 
   const providersText = runtime.redactSecrets(orderedTexts.join("\n"))
-  const providerOrderNames = providersToGet.map((provider) => provider.name)
+  const providerOrderNames = selectedProviderNames
   const attributionState = {
     values: {},
     data: {
@@ -835,7 +808,7 @@ effect function composeState(
   const conversationSeed = buildDeterministicSeed(runtime.agentId, message.roomId, "conversation")
   const newState = {
     values: {
-      ...aggregateStateValues(cachedState, providerOrderNames, currentProviderResults),
+      ...aggregateStateValues(providerOrderNames, currentProviderResults),
       __conversationSeed: conversationSeed,
       providers: providersText,
     },
@@ -843,6 +816,7 @@ effect function composeState(
       ...cachedState.data,
       __roomId: message.roomId,
       __providerSelectionKey: providerSelectionKey,
+      __providerInputKey: providerInputKey,
       __conversationSeed: conversationSeed,
       __trustedDeliveryAudienceCacheKey: audienceCacheKey,
       providerOrder: providerOrderNames,
@@ -895,15 +869,10 @@ effect function publishState(
         return result ? [[provider.name, result]] : []
       }),
     ) as Record<string, CachedProviderResult>
-    const publicValues: Record<string, StateValue> = {
-      __conversationSeed: publication.conversationSeed,
-    }
+    const providerOrder = publicProviders.map((provider) => provider.name)
     const publicTexts: string[] = []
     for (const provider of publicProviders) {
       const result = publicProviderResults[provider.name]
-      if (result?.values && typeof result.values === "object") {
-        Object.assign(publicValues, result.values)
-      }
       if (typeof result?.text === "string" && result.text.trim() !== "") {
         publicTexts.push(result.text)
       }
@@ -911,20 +880,23 @@ effect function publishState(
     const publicText = runtime.redactSecrets(publicTexts.join("\n"))
 
     try throwIfProviderCompositionAborted(publication.providerSignal, composer.lifecycle.isStopping())
+    runtime.stateCache.delete(message.id)
     composer.publicProviderStateByMessage.set(message, {
-      text: message.content.text,
-      state: {
-        values: { ...publicValues, providers: publicText },
-        data: {
-          __roomId: message.roomId,
-          __providerSelectionKey: publication.providerSelectionKey,
-          __conversationSeed: publication.conversationSeed,
-          __trustedDeliveryAudienceCacheKey: publication.audienceCacheKey,
-          providerOrder: publicProviders.map((provider) => provider.name),
-          providers: publicProviderResults,
-        },
-        text: publicText,
+      values: {
+        ...aggregateStateValues(providerOrder, publicProviderResults),
+        __conversationSeed: publication.conversationSeed,
+        providers: publicText,
       },
+      data: {
+        __roomId: message.roomId,
+        __providerSelectionKey: publication.providerSelectionKey,
+        __providerInputKey: newState.data.__providerInputKey,
+        __conversationSeed: publication.conversationSeed,
+        __trustedDeliveryAudienceCacheKey: publication.audienceCacheKey,
+        providerOrder,
+        providers: publicProviderResults,
+      },
+      text: publicText,
     })
   }
 }

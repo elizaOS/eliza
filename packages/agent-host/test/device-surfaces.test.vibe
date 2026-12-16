@@ -7,11 +7,14 @@ import { deviceJourney } from "./support/device-agent.vibe"
 
 module node {
   import type { AgentRuntime } from "@elizaos/core"
+  import { configurePlannerProfile } from "../src/conversation/planner-profile.vibe"
   import type { DeviceOperation, ScreenControl, ScreenDescription } from "@elizaos/agent"
   import { held, text, toolCalls, type CloudFake, type CloudReply, type Completion } from "./support/cloud-fake.ts"
 
   const answer = (words: string): CloudReply => text(`[answer] ${words}`)
   import { deviceClient, type DeviceClient } from "./support/device.ts"
+  import { request, requestStream } from "./support/socket-client.ts"
+  import { workflowDeviceOffer } from "../src/device-actions/workflow-offer.vibe"
 
   export const proposeTool = "PROPOSE_DEVICE_ACTION"
   export const reviewText = "Review this request on your phone before it can run."
@@ -85,13 +88,16 @@ module node {
 
   /** @throws {never} */
   export async function groundSystemCommands(runtime: AgentRuntime, socket: string, token: string, cloud: CloudFake) {
+    const root = "/api/client-devices"
+    const prior = deviceClient(socket, token, runtime.agentId, "calendar.day-read.v1")
+    await prior.call("POST", root + "/register", { capabilities: ["calendar.day-read.v1"], workflowProtocol: 1 })
     const { client, path, proposals } = await openSurfaceSession(runtime, socket, token, ["system.controls.v1"])
     const probe = async (words: string, operation: DeviceOperation, said = "Nothing changed on your phone.", metadata: object = direct) => {
       const before = new Set((await proposals()).map(({ id }) => id))
       const firstPrompt = cloud.calls.length
       cloud.replaceScript(toolCalls("", propose(operation)), answer(said), answer(said))
       const response = (await client.call("POST", path, { text: words, metadata: {
-        ...metadata, phoneStatus: { battery: { percent: 65, plugged: true }, account: { signedIn: true, contact: "owner@example.net" } },
+        ...metadata, phoneStatus: { battery: { percent: 65, plugged: true }, volumes: [{ stream: "media", percent: 40 }], account: { signedIn: true, contact: "owner@example.net" } },
       } })).json as Turn
       const fresh = (await proposals()).filter(({ id }) => !before.has(id))
       const offered = fresh.map(({ payload }) => ({
@@ -128,9 +134,30 @@ module node {
       ["Could you turn the ringtone down?", { type: "system_volume", stream: "ring", change: "down" }],
       ["Set the media volume to 45 percent", { type: "system_volume", stream: "media", percent: 45 }],
     ] as const satisfies readonly (readonly [string, DeviceOperation])[]
+    const missing = (await probe(...settingsCommands[0])).offered
+    const context = await request(socket, { method: "GET", path: root + "/context", token,
+      headers: { ...client.headers(), "x-eliza-device-context": "registered-capabilities-v1" } })
+    if (!("status" in context) || context.status !== 200) throw new Error("No authenticated device context")
+    const upgrade = async (value: unknown, control: string) => {
+      if (typeof value !== "object" || value === null || !("registrationRevision" in value)) throw new Error("No registration revision")
+      return client.call("POST", root + "/upgrade", {
+        registrationRevision: value.registrationRevision, addedCapabilities: [control], ownerConfirmed: true,
+      }, control)
+    }
+    const changed = await upgrade(context.json, "system.controls.v1")
+    const beforeNewTurn = await proposals()
+    const workflow = workflowDeviceOffer(runtime, { deadlineMs: 1000, pollMs: 10 })
+    const enrolled = await workflow.enrollment()
+    if (!enrolled) throw new Error("The device lost its enrollment")
+    const step = { workflowId: "workflow-1", versionId: "version-1", runId: "run-1", stepId: "step-1", specDigest: "a".repeat(64) }
+    const blocked = await workflow.perform(step, enrolled, settingsCommands[0][1]).then(() => "applied", (error: unknown) =>
+      typeof error === "object" && error !== null && "code" in error ? error.code : "unknown")
     const directOperations = []
+    const ringHints = []
     for (const [words, operation] of settingsCommands) {
-      directOperations.push((await probe(words, operation)).offered)
+      const result = await probe(words, operation)
+      directOperations.push(result.offered)
+      if (result.prompts.includes("stream ring, change mute")) ringHints.push(words)
     }
     const maximum = []
     for (const metadata of [{ askBeforeActing: true }, {}, { askBeforeActing: false }, { askBeforeActing: "true" }]) {
@@ -140,6 +167,7 @@ module node {
         changing: /^Setting the media volume to maximum\.$/i.test(text) })
     }
     const statusQuestions = [
+      ["What's my volume at?", { type: "system_volume", stream: "media", change: "max" }, "Your media volume is at 40%.", "40%"],
       ["How much battery do I have left?", { type: "system_volume", stream: "ring", change: "mute" }, "Your battery is at 65%.", "battery 65%"],
       ["What account am I signed in with to Alpha?", { type: "system_appearance", theme: "dark" }, "You are signed in as owner@example.net.", "Alpha account signed in"],
       ["Is my phone plugged in?", { type: "system_volume", stream: "ring", change: "mute" }, "Your phone is plugged in.", "battery 65%, plugged in"],
@@ -165,7 +193,10 @@ module node {
     }
     return {
       maximum,
+      upgrade: { missing, status: changed.status, beforeNewTurn, blocked, protocol: enrolled.protocol,
+        busy: (await upgrade(changed.json, "notes.organize.v1")).status },
       statusReads,
+      ringHints,
       directOperations: directOperations.map((offered, index) =>
         offered.length === 1 && offered[0]?.mode === "direct" &&
         Object.entries(settingsCommands[index]?.[1] ?? {}).every(([key, value]) => offered[0]?.operation[key] === value)),
@@ -416,6 +447,74 @@ module node {
     const attemptId = claimed.proposal.execution?.attemptId ?? ""
     const settled = await client.call("POST", `/api/client-devices/proposals/${proposal.id}/receipt`, { digest: proposal.digest, attemptId, receipt })
     return (settled.json as { proposal: Proposal }).proposal.state
+  }
+
+  /** @throws {never} */
+  export async function missingSystemProposal(runtime: AgentRuntime, socket: string, token: string, cloud: CloudFake) {
+    const { client, path, proposals } = await openSurfaceSession(runtime, socket, token, ["system.controls.v1"])
+    const run = async (text: string, askBeforeActing: boolean, ...replies: readonly CloudReply[]) => {
+      const before = new Set((await proposals()).map(({ id }) => id))
+      const at = cloud.calls.length
+      cloud.replaceScript(...replies)
+      const metadata = { ...direct, askBeforeActing, observation: { view: "home", revision: 1, sensitive: false },
+        phoneStatus: { volumes: [{ stream: "media", percent: 40 }] } }
+      const response = (await client.call("POST", path, { text, metadata })).json as Turn
+      const offers = (await proposals()).filter(({ id }) => !before.has(id))
+      return {
+        text: response.text,
+        calls: cloud.calls.slice(at).filter(({ path }) => path.endsWith("/chat/completions")).length,
+        sent: offers.map(({ payload }) => payload.operation),
+        executed: offers.some(({ execution }) => execution !== undefined),
+      }
+    }
+    const maximum = { type: "system_volume", stream: "media", change: "max" }
+    const dark = { type: "system_appearance", theme: "dark" }
+    const claimed = answer("I've set the media volume to maximum.")
+    const declined = answer("I can't change the volume from here.")
+    const noChange = answer("Nothing changed.")
+    const command = "Set the volume to maximum"
+    const full = { type: "system_volume", stream: "media", percent: 100 }
+    const duplicate = await run(command, false, toolCalls("", propose(maximum), propose(full)), claimed)
+    const repeated = await run(command, true, toolCalls("", propose(maximum), propose(maximum)), claimed)
+    const mixed = await run(command, true, toolCalls("", propose(maximum), propose(dark)), claimed)
+    const appearanceReview = await run("Change the display to dark mode", true, toolCalls("", propose(dark)), claimed)
+    const size = { type: "system_text_size", change: "larger" }
+    const sizeReview = await run("Make the text size bigger", true, toolCalls("", propose(size)), claimed)
+    const prior = new Set((await proposals()).map(({ id }) => id))
+    cloud.replaceScript(claimed, toolCalls("", propose(maximum)), claimed)
+    const streamed = await requestStream(socket, {
+      method: "POST", path: path + "/stream", token, headers: client.headers(),
+      body: { text: command, metadata: { ...direct, askBeforeActing: true, observation: { view: "home", revision: 2, sensitive: false } } },
+    })
+    const whileReviewing = {
+      status: streamed.status, offers: (await proposals()).filter(({ id }) => !prior.has(id)).length,
+      leaked: streamed.text.includes("I've set the media volume"), asked: streamed.text.includes("Set the media volume to maximum?"),
+    }
+    const reviewed = await run(command, true, claimed, toolCalls("", propose(maximum)), claimed)
+    const immediate = await run(command, false, declined, toolCalls("", propose(maximum)), claimed)
+    const appearance = await run("Change the display to dark mode", false, declined, toolCalls("", propose(dark)), claimed)
+    const omitted = await run("Make the text size bigger", false, claimed, claimed, toolCalls("", propose(maximum)))
+    const untouched = []
+    for (const words of ["What's my volume at?", "Don't mute the alarm volume", "Set the ring volume to 201 percent",
+      "My friend said “mute the sound volume”", "Mute the ringer. Turn up the alarm volume.", "Lower the notification volume"]) {
+      const result = await run(words, false, noChange, toolCalls("", propose(maximum)))
+      untouched.push(result.calls === 1 && result.sent.length === 0)
+    }
+    const excluded = []
+    for (const metadata of [{ observation: { view: "home", revision: 3, sensitive: true } }, { pendingReviews: [] }]) {
+      const baseline = (await proposals()).length
+      const at = cloud.calls.length
+      cloud.replaceScript(noChange, toolCalls("", propose(maximum)))
+      await client.call("POST", path, { text: command, metadata: { ...direct,
+        observation: { view: "home", revision: 3, sensitive: false }, ...metadata } })
+      excluded.push(cloud.calls.slice(at).filter(({ path }) => path.endsWith("/chat/completions")).length === 1 &&
+        (await proposals()).length === baseline)
+    }
+    configurePlannerProfile(runtime, { coreTools: [proposeTool] })
+    const volume = { name: "run_action", arguments: { action: "system_volume", args: { stream: "media", change: "max" } } }
+    const deferred = await run(command, true, toolCalls("", volume, propose(full)), claimed)
+    const mismatched = await run(command, true, toolCalls("", volume, propose(dark)), claimed)
+    return { reviewed, immediate, appearance, omitted, untouched, duplicate, repeated, mixed, appearanceReview, sizeReview, whileReviewing, excluded, deferred, mismatched }
   }
 
   /** @throws {never} */
@@ -884,15 +983,38 @@ module node {
   }
 }
 
-import { answerQuestions, groundSystemCommands, navigationHomes, navigationWithoutViews, oneConversation, pressAsked, proposeScreenControls, proposeSurfaces, proposeTool, reviewText, unofferedDeviceTool } from node
+import { answerQuestions, groundSystemCommands, missingSystemProposal, navigationHomes, navigationWithoutViews, oneConversation, pressAsked, proposeScreenControls, proposeSurfaces, proposeTool, reviewText, unofferedDeviceTool } from node
 
 it.live(`Change a system setting only as the owner asked (spec/agent/deviceActions/operations.md, "A system control changes one volume, the appearance or the text size as the owner asked, and reports only what the phone read back")`, effect () => {
   const observed = try deviceJourney({ load: [deviceActionsModuleName], allowed: ["REPLY", "IGNORE", "NONE", proposeTool] }, "ground system settings", groundSystemCommands)
   try Effect.try(() => assert.deepStrictEqual(observed, {
     maximum: [true, false, false, false].map((asks) => ({ handoff: true, asks, changing: !asks })),
-    statusReads: Array.from({ length: 3 }, () => ({ offered: [], answered: true, coached: true, observedStatus: true })),
+    upgrade: { missing: [], status: 200, beforeNewTurn: [], blocked: "DEVICE_STEP_UNSUPPORTED", protocol: 1, busy: 409 },
+    statusReads: Array.from({ length: 4 }, () => ({ offered: [], answered: true, coached: true, observedStatus: true })),
+    ringHints: ["Mute the ring volume", "Set the phone to silent"],
     directOperations: Array<boolean>(22).fill(true),
     reviews: Array.from({ length: 8 }, () => ["review"]),
+  }))
+}, 120_000)
+
+it.live(`A phone setting reply cannot claim a change without a proposal (spec/agent/deviceActions/operations.md, "A system control changes one volume, the appearance or the text size as the owner asked, and reports only what the phone read back")`, effect () => {
+  const observed = try deviceJourney({ allowed: ["REPLY", "IGNORE", "NONE", proposeTool] }, "verify requested phone settings", missingSystemProposal)
+  const maximum = { type: "system_volume", stream: "media", change: "max" }
+  try Effect.try(() => assert.deepStrictEqual(observed, {
+    whileReviewing: { status: 200, offers: 1, leaked: false, asked: true },
+    excluded: [true, true],
+    duplicate: { text: "Setting the media volume to maximum.", calls: 1, sent: [maximum], executed: false },
+    repeated: { text: "Set the media volume to maximum?", calls: 1, sent: [maximum], executed: false },
+    deferred: { text: "Set the media volume to maximum?", calls: 1, sent: [maximum], executed: false },
+    mismatched: { text: "I couldn’t confirm that change.", calls: 1, sent: [], executed: false },
+    mixed: { text: "I couldn’t confirm that change.", calls: 1, sent: [], executed: false },
+    appearanceReview: { text: "Requested dark mode.", calls: 1, sent: [{ type: "system_appearance", theme: "dark" }], executed: false },
+    sizeReview: { text: "Requested larger text.", calls: 1, sent: [{ type: "system_text_size", change: "larger" }], executed: false },
+    reviewed: { text: "Set the media volume to maximum?", calls: 2, sent: [maximum], executed: false },
+    immediate: { text: "Setting the media volume to maximum.", calls: 2, sent: [maximum], executed: false },
+    appearance: { text: "Switching the display to dark mode.", calls: 2, sent: [{ type: "system_appearance", theme: "dark" }], executed: false },
+    omitted: { text: "I couldn’t confirm that change.", calls: 2, sent: [], executed: false },
+    untouched: [true, true, true, true, true, true],
   }))
 }, 120_000)
 

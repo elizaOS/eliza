@@ -1,3 +1,5 @@
+// spec/os/browser/pageCommands.md, "The current page is reported only when it is selected and at a secure web address"
+// spec/os/browser/pageCommands.md, "Story: Run a website task step only on the page it was planned for"
 /** Trusted renderer adapter for the embedded native page, not a website API. */
 import { blockerSelectors, pageCommand } from "./page-command.mjs";
 import { pageGuidance } from "./page-guidance.mjs";

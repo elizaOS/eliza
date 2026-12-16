@@ -126,8 +126,20 @@ export function harness(
   /** An action body: the given conditions and assignments, with every other variable left as it is. */
   const frame = (conditions: string[], set: Record<string, string>) =>
     `all { ${[...conditions, ...vars.map((v) => `${v}' = ${set[v] ?? v}`)].join(", ")} }`;
-  const guarded = (params: Param[], name: string, guard: string | undefined, stateOnly: boolean, set: Record<string, string>, conditions: string[] = []) => {
-    if (guard && stateOnly && params.length) return `all { ${guard}, ${braces(params, name, frame(conditions, set))} }`;
+  const heavyAfter = (after: readonly Param[]) => after.length >= 4 || after.some((p) => {
+    const kind = resolve(p.type).kind;
+    return kind === "set" || kind === "list";
+  });
+  const guarded = (params: Param[], name: string, guard: string | undefined, guardParams: readonly string[], set: Record<string, string>, conditions: string[] = []) => {
+    if (guard && params.length) {
+      const needed = new Set(guardParams);
+      const before = params.filter((p) => needed.has(p.name));
+      const after = params.filter((p) => !needed.has(p.name));
+      if (after.length && (!before.length || heavyAfter(after))) {
+        const check = `all { ${guard}, ${braces(after, name, frame(conditions, set))} }`;
+        return before.length ? braces(before, name, check) : check;
+      }
+    }
     return braces(params, name, frame(guard ? [guard, ...conditions] : conditions, set));
   };
   const call = (fn: string, params: string[], from = "state") => `M::${fn}(${[from, ...params].join(", ")})`;
@@ -153,7 +165,7 @@ export function harness(
       state: after, emitted: t.emits ? `${result}.out` : "List()", refined: refines ? refined(t, after) : "",
       prev: "state", moved: "true", last: JSON.stringify(t.name), fairEnabled: `fairOn(${after})`,
     };
-    if (!guide) return guarded(params, t.name, guard, !t.guardParams.length, changes);
+    if (!guide) return guarded(params, t.name, guard, t.guardParams, changes);
     const body = frame(guard ? [guard] : [], { ...changes, [WITNESS_INDEX]: String(guide.index + 1) });
     if (!params.length) return body;
     return `{ ${params.map((p, i) => `nondet ${p.name} = Set(${i >= t.params.length ? `${WITNESS_SENDER}(${guide.args[i]})` : guide.args[i]}).oneOf()`).join(" ")} ${body} }`;
@@ -186,7 +198,7 @@ export function harness(
       return `  action ${refusalEvaluation(v.name)} = { ${picks} ${frame([], set)} }`;
     }
     const name = allowOnly ? positiveGuardEvaluation(v.name) : `eval_${v.name}`;
-    return `  action ${name} = ${guarded(params, v.name, guard, !transition?.guardParams.length, set, allowOnly ? [result] : [])}`;
+    return `  action ${name} = ${guarded(params, v.name, guard, transition?.guardParams ?? [], set, allowOnly ? [result] : [])}`;
   };
   // An event of weight n is offered n times, so the simulator, which tries what it is offered in random order, picks it n times as often.
   const events = [...transitions.flatMap((t) => Array(weights.get(t.name) ?? 1).fill(t.name)), ...sampled.map((l) => l.name)];
