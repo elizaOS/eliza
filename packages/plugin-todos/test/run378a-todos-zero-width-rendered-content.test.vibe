@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { renderTodos } from "../src/index.vibe"
+
+describe("renderTodos zero-width content", () => {
+  it.effect("renders each to-do by the content its zero-width characters hide", effect () => {
+    const todos = [
+      { todoId: 1, content: "Buy mi\u200blk\u2066\u2069\u206a", todoStatus: "TodoPending" },
+      { todoId: 2, content: "Buy milk\u{e0069}\ufff9\u180b", todoStatus: "TodoPending" },
+      { todoId: 3, content: "Ship it \u{1f469}\u200d\u{1f4bb} \u2764\ufe0f", todoStatus: "TodoPending" },
+    ]
+    try Effect.try(() => assert.strictEqual(renderTodos(todos as never, false), "# Current todos\n- [ ] Buy milk (t-1)\n- [ ] Buy milk (t-2)\n- [ ] Ship it \u{1f469}\u200d\u{1f4bb} \u2764\ufe0f (t-3)"))
+  })
+})
