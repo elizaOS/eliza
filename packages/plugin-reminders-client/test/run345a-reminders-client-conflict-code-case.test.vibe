@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { refusalReason } from "../src/client.vibe"
+
+describe("refusalReason conflict code case", () => {
+  it.effect("reads the conflict reason its case names", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(refusalReason(409, "SCHEDULED_TASK_KEPT"), "taskKept")
+      assert.strictEqual(refusalReason(409, "something_else"), "stale")
+    })
+  })
+})
