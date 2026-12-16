@@ -291,7 +291,7 @@ export function resolveStage(options: ResolveStageOptions = {}): StageTarget {
   }
   if (env.GITHUB_EVENT_NAME === "pull_request") {
     const prRaw = env.PR_NUMBER ?? env.GITHUB_REF?.match(/^refs\/pull\/(\d+)\//)?.[1];
-    const pr = prRaw ? Number(prRaw) : NaN;
+    const pr = prRaw !== undefined && /^\d+$/.test(prRaw.trim()) ? Number(prRaw.trim()) : NaN;
     if (Number.isSafeInteger(pr) && pr > 0) {
       return { kind: "preview", stage: `pr-${pr}`, pr };
     }
