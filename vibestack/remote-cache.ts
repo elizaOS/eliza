@@ -64,8 +64,12 @@ class RequestError extends Error {
 }
 
 const json = (value: unknown, status = 200) => Response.json(value, { status, headers: { "Cache-Control": "no-store" } });
+export function cachePrefixText(configured?: string): string {
+  return (configured ?? "").replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, "").trim();
+}
+
 export function resolvePrefix(configured?: string): string {
-  const trimmed = configured?.trim();
+  const trimmed = cachePrefixText(configured);
   if (!trimmed) return DEFAULT_PREFIX;
   const normalized = trimmed.replace(/^\/+/, "");
   if (!normalized || /[?#\s\\]/.test(normalized) || normalized.split("/").includes("..")) {
