@@ -142,8 +142,12 @@ export function makeDatabaseGraphStoreLayer(adapter: GraphCacheAdapter, cacheKey
   return Layer.succeed(GraphStore, makeDatabaseGraphStore(adapter, cacheKey))
 }
 
+function tenantText(tenant: string): string {
+  return tenant.replace(/[\^@-\^_\u007f-\^_\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
 export effect function resolveIdentity(tenant: string, source: string, identity: string) {
-  const scopedTenant = tenant.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+  const scopedTenant = tenantText(tenant)
   if (scopedTenant === "" || source === "" || identity === "") return undefined
   const graph = try (try GraphStore).snapshot(scopedTenant)
   const matching = findIdentity(graph.identities, scopedTenant, source, identity)
@@ -151,33 +155,35 @@ export effect function resolveIdentity(tenant: string, source: string, identity:
 }
 
 export effect function readRelationships(tenant: string) {
-  if (tenant === "") return []
-  const graph = try (try GraphStore).snapshot(tenant)
-  return graphFor(graph.edges, graph.entities, tenant)
+  const scopedTenant = tenantText(tenant)
+  if (scopedTenant === "") return []
+  const graph = try (try GraphStore).snapshot(scopedTenant)
+  return graphFor(graph.edges, graph.entities, scopedTenant)
 }
 
 export effect function addGraphEntity(space: string, entityId: string, entityName: string) {
   const store = try GraphStore
-  return try store.mutate({ type: "addEntity", space, entityId, entityName })
+  return try store.mutate({ type: "addEntity", space: tenantText(space), entityId, entityName })
 }
 
 export effect function addGraphRelationship(edge: GraphEdge) {
   const store = try GraphStore
-  return try store.mutate({ type: "addRelationship", edge })
+  return try store.mutate({ type: "addRelationship", edge: { ...edge, edgeSpace: tenantText(edge.edgeSpace) } })
 }
 
 export effect function recordGraphIdentity(claim: GraphIdentity) {
   const store = try GraphStore
-  return try store.mutate({ type: "recordIdentity", claim })
+  return try store.mutate({ type: "recordIdentity", claim: { ...claim, tenant: tenantText(claim.tenant) } })
 }
 
 export effect function mergeEntities(tenant: string, targetId: string, sourceIds: readonly string[]) {
+  const scopedTenant = tenantText(tenant)
   const store = try GraphStore
-  const graph = try store.snapshot(tenant)
+  const graph = try store.snapshot(scopedTenant)
   const sources = [...new Set(sourceIds)]
-  if (!mayMergeEntities(graph.entities, tenant, targetId, sources)) throw new InvalidEntityMerge({ tenant, targetId })
-  const cleaned = cleanMergedEdges(graph.edges, tenant, targetId, sources)
-  return try store.merge(tenant, graph.revision, targetId, sources, cleaned)
+  if (!mayMergeEntities(graph.entities, scopedTenant, targetId, sources)) throw new InvalidEntityMerge({ tenant: scopedTenant, targetId })
+  const cleaned = cleanMergedEdges(graph.edges, scopedTenant, targetId, sources)
+  return try store.merge(scopedTenant, graph.revision, targetId, sources, cleaned)
 }
 
 const runtimeServices = new WeakMap<IAgentRuntime, RelationshipsService>()
@@ -255,7 +261,7 @@ function getService(runtime: IAgentRuntime): RelationshipsService | undefined {
 
 function tenantOf(runtime: IAgentRuntime): string {
   const configured = runtime.getSetting?.("ELIZA_TENANT_ID")
-  return typeof configured === "string" && configured.trim() !== "" ? configured.trim() : runtime.agentId
+  return typeof configured === "string" && tenantText(configured) !== "" ? tenantText(configured) : runtime.agentId
 }
 
 async function withTenantGraph<R>(

@@ -8,6 +8,15 @@ describe("resolveIdentity invisible tenant", () => {
       try recordGraphIdentity({ tenant: "owner", entity: "ada", identitySource: "email", identityValue: "ada@example.com" })
       const resolved = try resolveIdentity("own\u200ber\u2066\u2069\u206a\ufe0f", "email", "ada@example.com")
       try Effect.try(() => assert.strictEqual(resolved, "ada"))
+      const other = try resolveIdentity("other", "email", "ada@example.com")
+      const invisible = try resolveIdentity("\u200b\u2066", "email", "ada@example.com")
+      try recordGraphIdentity({ tenant: "own\u200ber", entity: "ada", identitySource: "phone", identityValue: "+1-555" })
+      const provisioned = try resolveIdentity("owner", "phone", "+1-555")
+      try Effect.try(() => {
+        assert.strictEqual(other, undefined)
+        assert.strictEqual(invisible, undefined)
+        assert.strictEqual(provisioned, "ada")
+      })
     }
   })
 })
