@@ -7,7 +7,7 @@ describe("reserveJournalEntry zero-width digest", () => {
     const client = { reserve: async (input: unknown) => { reserved.push(input); return { created: true } } }
     const held = {
       ownerScope: "owner-1", proposalId: "prop-42", operationId: "op-42",
-      operationHash: "sha256:op​42", recordDigest: "sha256:rec​42",
+      operationHash: "sha256:op\u206142", recordDigest: "sha256:rec\u200e42",
     }
     provide nativeActionJournalMachine() {
       try reserveJournalEntry(held, client as never)
