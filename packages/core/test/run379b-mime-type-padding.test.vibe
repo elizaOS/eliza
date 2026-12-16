@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { getContentTypeFromMimeType } from "../src/utils.vibe"
+
+it("A mime type reads past its padding", () => {
+  assert.strictEqual(getContentTypeFromMimeType(" image/png; charset=binary "), "image")
+  assert.strictEqual(getContentTypeFromMimeType("IMAGE\u2066 / PNG"), "image")
+  assert.strictEqual(getContentTypeFromMimeType("audio\u2069\\mpeg"), "audio")
+  assert.strictEqual(getContentTypeFromMimeType("text\u206a/plain"), "document")
+  assert.strictEqual(getContentTypeFromMimeType("video\ufe0f/mp4"), "video")
+  assert.strictEqual(getContentTypeFromMimeType("image\u0001/png"), "image")
+  assert.strictEqual(getContentTypeFromMimeType("ima\u0000ge/png"), "image")
+  assert.strictEqual(getContentTypeFromMimeType("image\u007f/png"), "image")
+})
