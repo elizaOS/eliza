@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { eventDayWritten } from "../src/services/google/calendar.vibe"
+
+it("No calendar event lands on a day that does not exist", () => {
+  assert.isFalse(eventDayWritten("2026-02-30"))
+  assert.isTrue(eventDayWritten("2026-03-02"))
+  assert.isTrue(eventDayWritten("2026-03-02T09:00:00Z"))
+})
