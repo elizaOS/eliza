@@ -906,6 +906,20 @@ describe("init --lang, target-aware .gitignore, doctor polyglot --install, devic
     })).rejects.toThrow(/Web server could not be started \(vibestack-missing-binary-xyz\)/);
   });
 
+  it("does not report a missing web server command as started when the port already accepts", async () => {
+    const dir = makeTempDir("vs-web-missing-bin-port-open-");
+    writeJson(path.join(dir, "vibestack.json"), {
+      defaults: { lang: "python" },
+      studio: { dev: "vibestack-missing-binary-xyz --port 8124" },
+    });
+    await expect(runWebDevice({
+      appDir: dir,
+      lanIps: [],
+      probeAppDir: () => Promise.resolve(undefined),
+      probeAccepts: () => Promise.resolve(true),
+    })).rejects.toThrow(/Web server could not be started \(vibestack-missing-binary-xyz\)/);
+  });
+
   it("plans and executes vibestack package --dry-run --json across polyglot targets and Dockerfiles", async () => {
     const hybridDir = makeTempDir("vs-pkg-hybrid-");
     writeJson(path.join(hybridDir, "vibestack.json"), {
