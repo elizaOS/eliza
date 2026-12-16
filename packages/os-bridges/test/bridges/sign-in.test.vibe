@@ -262,3 +262,21 @@ it.live("Show only the methods the cloud is ready for (spec/os/signIn/readiness.
   const broken = try failure(() => client.serviceDocument({ environment: "broken" as EnvironmentName }))
   assert.instanceOf(broken, MalformedReply)
 })
+
+
+it.live("Show no readiness for an environment other than the one asked for (spec/os/signIn/readiness.md, \"Story: Show only the methods the cloud is ready for\")", () => effect {
+  const phone = device()
+  const honest = androidSignIn(phone)
+  const other = signInClient({
+    ...honest,
+    status: async () => ({ environment: "staging", methodsKnown: true, email: true, sms: true, google: true, googleMode: "browser", account: { signedIn: false } }),
+  })
+  const statusOther = try failure(() => other.status({ environment: PRODUCTION }))
+  const readinessOther = try failure(() => other.readiness({ environment: PRODUCTION }))
+  const client = signInClient(honest)
+  const status = try promise(() => client.status({ environment: PRODUCTION }))
+  const readiness = try promise(() => client.readiness({ environment: PRODUCTION }))
+  assert.instanceOf(statusOther, MalformedReply)
+  assert.instanceOf(readinessOther, MalformedReply)
+  assert.deepStrictEqual([status.readiness.environment, readiness.environment], [PRODUCTION, PRODUCTION])
+})

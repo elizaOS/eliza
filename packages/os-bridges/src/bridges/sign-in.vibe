@@ -196,6 +196,8 @@ effect function reauthenticated(plugin: ElizaSignInPlugin, options: SignInOption
 
 effect function readinessAnswer(plugin: ElizaSignInPlugin, environment: EnvironmentName, retry: boolean | undefined) {
   const status = try answer("status", Status, () => plugin.status(retry === undefined ? { environment } : { environment, retry }))
+  if (status.environment !== environment)
+    throw new MalformedReply({ plugin: PLUGIN, method: "status", issue: "The reply does not name the environment that was asked for" })
   return { readiness: readinessOf(status), account: accountOf(status.account) }
 }
 
@@ -220,3 +222,4 @@ export function signInClient(plugin: ElizaSignInPlugin = nativeSignIn()): SignIn
       (await settled(nativeCall(PLUGIN, "addListener", () => plugin.addListener(eventName, (event) => runFork(listened(eventName, listener, event)))))) as PluginListenerHandle,
   }
 }
+
