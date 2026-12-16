@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { rewriteSolanaLibRs, trailingLineWritten } from "../../gen/solana.ts"
+
+it("No trailing solana line renders as nothing", () => {
+  assert.isFalse(trailingLineWritten("\u200b"))
+  assert.isFalse(trailingLineWritten("\u2060"))
+  assert.isFalse(trailingLineWritten("\u00ad"))
+  assert.isFalse(trailingLineWritten("  "))
+  assert.isTrue(trailingLineWritten("pub mod spec;"))
+  assert.strictEqual(rewriteSolanaLibRs("pub mod a;\n\u2060\n\u00ad", ["x"]), "pub mod a;\npub mod x_spec;\n")
+})
