@@ -108,7 +108,11 @@ export effect function snapshotCanvas(input: { frame: CanvasFrame; canvasId: str
   if (options?.maxWidth !== undefined && (!Number.isSafeInteger(options.maxWidth) || !validCanvasSize(options.maxWidth, frame.heightPx))) {
     throw new CanvasOperationRefused({ canvasId, operation: "ReadCanvasPixels" })
   }
-  return try nativeReply("ElizaCanvas", "snapshot", SnapshotReply, () => port.snapshot(options))
+  const reply = try nativeReply("ElizaCanvas", "snapshot", SnapshotReply, () => port.snapshot(options))
+  if (!Number.isSafeInteger(reply.width) || !Number.isSafeInteger(reply.height) || reply.width <= 0 || reply.height <= 0) {
+    throw new CanvasOperationRefused({ canvasId, operation: "ReadCanvasPixels" })
+  }
+  return reply
 }
 
 export effect function pushCanvasUi(input: { frame: CanvasFrame; canvasId: string; options: A2UIPushOptions }, port: CanvasPlugin = Canvas) {
