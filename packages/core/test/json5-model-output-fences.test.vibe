@@ -9,6 +9,62 @@ import {
   parseJSONObjectFromText,
 } from "../src/utils/json5-model-output.vibe"
 
+it.effect("parseJsonObject salvages model JSON annotated with comments (spec/core/execution.md, \"Story: Settle an action before publishing its callback\")", effect () => {
+  assert.deepStrictEqual(
+    {
+      lineInside: parseJsonObject('{\"a\":1, // count\n\"b\":2}'),
+      blockValue: parseJsonObject('{\"a\": /* count */ 1}'),
+      blockBrace: parseJsonObject('{\"a\":1 /* } */}'),
+      lineBrace: parseJsonObject('{\"a\":1 // }\n}'),
+      leadLine: parseJsonObject('{\n// lead\n\"a\":1}'),
+      arrayBlock: parseJsonObject('{\"a\":[1, /* two */ 2]}'),
+      nestedTail: parseJsonObject('{\"a\":{\"b\":2} /* tail */}'),
+      proseBrace: parseJsonObject('Use {x}: {\"a\":1 /* } */}'),
+      quotedComment: parseJsonObject('{\"a\":1 // say \"hi\"\n}'),
+      keyColon: parseJsonObject('{\"a\"/*k*/:1}'),
+      crlf: parseJsonObject('{\"a\":1 // c\r\n}'),
+      withBadEscape: parseJsonObject('{\"a\":\"x\\y\" /* note */}'),
+    },
+    {
+      lineInside: { a: 1, b: 2 },
+      blockValue: { a: 1 },
+      blockBrace: { a: 1 },
+      lineBrace: { a: 1 },
+      leadLine: { a: 1 },
+      arrayBlock: { a: [1, 2] },
+      nestedTail: { a: { b: 2 } },
+      proseBrace: { a: 1 },
+      quotedComment: { a: 1 },
+      keyColon: { a: 1 },
+      crlf: { a: 1 },
+      withBadEscape: { a: "x\\y" },
+    },
+  )
+
+  // Comment-shaped string content and valid JSON are untouched, and
+  // ambiguous comment shapes stay unsalvaged.
+  assert.deepStrictEqual(
+    {
+      url: parseJsonObject('{\"u\":\"https://x/y\"}'),
+      slashesInString: parseJsonObject('{\"a\":\"/* not comment */\"}'),
+      unterminated: parseJsonObject('{\"a\":1 /* oops }'),
+      loneSlash: parseJsonObject('{\"a\":1/2}'),
+      splitLiteral: parseJsonObject('{\"a\":tru/*x*/e}'),
+      splitNumber: parseJsonObject('{\"a\":1/*x*/2}'),
+      commentOnlyValue: parseJsonObject('{\"a\":/*x*/}'),
+    },
+    {
+      url: { u: "https://x/y" },
+      slashesInString: { a: "/* not comment */" },
+      unterminated: null,
+      loneSlash: null,
+      splitLiteral: null,
+      splitNumber: null,
+      commentOnlyValue: null,
+    },
+  )
+})
+
 it.effect("parseJSONObjectFromText skips earlier non-JSON fenced blocks to parse a later json/json5 block (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
   const response = [
     "```",
