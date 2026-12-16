@@ -42,7 +42,9 @@ const digest = (...parts: readonly string[]) => createHash("sha256").update(part
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 export const envNonNegOf = (raw: string | undefined, fallback: number): number => {
   const text = raw?.trim() ?? "";
-  return /^\d+(?:\.\d+)?$/.test(text) ? Number(text) : fallback;
+  if (!/^\d+(?:\.\d+)?$/.test(text)) return fallback;
+  const value = Number(text);
+  return Number.isFinite(value) ? value : fallback;
 };
 const envNonNeg = (name: string, fallback: number): number => envNonNegOf(process.env[name], fallback);
 const isStrings = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === "string");
