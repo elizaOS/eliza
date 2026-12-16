@@ -1,0 +1,48 @@
+// spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
+import { assert, it } from "@effect/vitest"
+import { embeddingRequestId, embeddingRequestText, embeddingRequestAllowed } from "../src/request.egress.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(embeddingRequestText("\u200b"), undefined)
+  assert.strictEqual(embeddingRequestText("\u2800"), undefined)
+  assert.strictEqual(embeddingRequestText("\uFFFC"), undefined)
+  assert.strictEqual(embeddingRequestText("\u{16FE4}"), undefined)
+  assert.strictEqual(embeddingRequestText("\u11A7"), undefined)
+  assert.strictEqual(embeddingRequestText("\u11FF"), undefined)
+  assert.strictEqual(embeddingRequestText("\u0301"), undefined)
+  assert.strictEqual(embeddingRequestText("\uFFFF"), undefined)
+  assert.strictEqual(embeddingRequestText("\uD800"), undefined)
+  assert.strictEqual(embeddingRequestText("\uE000"), undefined)
+  assert.strictEqual(embeddingRequestText("\u0378"), undefined)
+  assert.strictEqual(embeddingRequestText("e\u0301"), "e\u0301")
+  assert.strictEqual(embeddingRequestText("report\u200b"), "report")
+  assert.strictEqual(embeddingRequestText("Ana \u0301"), "Ana")
+  assert.strictEqual(embeddingRequestText("status"), "status")
+  assert.strictEqual(embeddingRequestText("class"), "class")
+  assert.strictEqual(embeddingRequestText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(embeddingRequestText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(embeddingRequestText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("send no embedding request to a blank-rendering url or model", () => {
+  assert.strictEqual(embeddingRequestText("text-embedding-3-small"), "text-embedding-3-small")
+  assert.strictEqual(embeddingRequestText("​"), undefined)
+  assert.strictEqual(embeddingRequestId("https://api.example.com/v1/embeddings"), "https://api.example.com/v1/embeddings")
+  assert.strictEqual(embeddingRequestAllowed("https://api.example.com/v1/embeddings", "text-embedding-3-small"), true)
+  assert.strictEqual(embeddingRequestAllowed("https://exa​mple.com/v1/embeddings", "text-embedding-3-small"), false)
+  assert.strictEqual(embeddingRequestAllowed("https://api.example.com/v1/embeddings", "​text-embedding-3-small​"), false)
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(embeddingRequestText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(embeddingRequestText("hello \u{E0100}"), "hello")
+  assert.strictEqual(embeddingRequestText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(embeddingRequestText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(embeddingRequestText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(embeddingRequestText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(embeddingRequestText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(embeddingRequestText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(embeddingRequestText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(embeddingRequestText("\u180B"), undefined)
+  assert.strictEqual(embeddingRequestText("\u034F"), undefined)
+})
