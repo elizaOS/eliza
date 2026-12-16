@@ -155,26 +155,41 @@ export function graphDatabaseLoadGraph(graph: RelationshipGraph): RelationshipGr
     const cleaned = graphDatabaseLoadText(value)
     return cleaned !== undefined && graphDatabaseLoadId(cleaned) === cleaned ? cleaned : undefined
   }
+  const seenEntities = new Set<string>()
   const entities = graph.entities.flatMap((entity) => {
     const space = cleanId(entity.space)
     const entityId = cleanId(entity.entityId)
     const entityName = graphDatabaseLoadText(entity.entityName)
-    return space === undefined || entityId === undefined || entityName === undefined ? [] : [{ ...entity, space, entityId, entityName }]
+    if (space === undefined || entityId === undefined || entityName === undefined) return []
+    const key = `${space}\u0000${entityId}`
+    if (seenEntities.has(key)) return []
+    seenEntities.add(key)
+    return [{ ...entity, space, entityId, entityName }]
   })
   const entityKeys = new Set(entities.map((entity) => `${entity.space}\u0000${entity.entityId}`))
+  const seenEdges = new Set<string>()
   const edges = graph.edges.flatMap((edge) => {
     const edgeSpace = cleanId(edge.edgeSpace)
     const fromId = cleanId(edge.fromId)
     const toId = cleanId(edge.toId)
     const relation = graphDatabaseLoadText(edge.relation)
-    return edgeSpace === undefined || fromId === undefined || toId === undefined || relation === undefined || !entityKeys.has(`${edgeSpace}\u0000${fromId}`) || !entityKeys.has(`${edgeSpace}\u0000${toId}`) ? [] : [{ ...edge, edgeSpace, fromId, toId, relation }]
+    if (edgeSpace === undefined || fromId === undefined || toId === undefined || relation === undefined || !entityKeys.has(`${edgeSpace}\u0000${fromId}`) || !entityKeys.has(`${edgeSpace}\u0000${toId}`)) return []
+    const key = `${edgeSpace}\u0000${fromId}\u0000${toId}\u0000${relation}`
+    if (seenEdges.has(key)) return []
+    seenEdges.add(key)
+    return [{ ...edge, edgeSpace, fromId, toId, relation }]
   })
+  const seenIdentities = new Set<string>()
   const identities = graph.identities.flatMap((claim) => {
     const tenant = cleanId(claim.tenant)
     const entity = cleanId(claim.entity)
     const identitySource = cleanId(claim.identitySource)
     const identityValue = cleanId(claim.identityValue)
-    return tenant === undefined || entity === undefined || identitySource === undefined || identityValue === undefined || !entityKeys.has(`${tenant}\u0000${entity}`) ? [] : [{ ...claim, tenant, entity, identitySource, identityValue }]
+    if (tenant === undefined || entity === undefined || identitySource === undefined || identityValue === undefined || !entityKeys.has(`${tenant}\u0000${entity}`)) return []
+    const key = `${tenant}\u0000${entity}\u0000${identitySource}\u0000${identityValue}`
+    if (seenIdentities.has(key)) return []
+    seenIdentities.add(key)
+    return [{ ...claim, tenant, entity, identitySource, identityValue }]
   })
   return { ...graph, entities, edges, identities }
 }

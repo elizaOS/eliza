@@ -49,3 +49,10 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(graphDatabaseLoadText("\u180B"), undefined)
   assert.strictEqual(graphDatabaseLoadText("\u034F"), undefined)
 })
+
+it("rows that duplicate after cleaning load once", () => {
+  const loaded = graphDatabaseLoadGraph({ revision: 1, entities: [{ space: "tenant-1", entityId: "ana-1", entityName: "Ana" }, { space: "\u200btenant-1", entityId: "ana-1\u2800", entityName: "Ana" }, { space: "tenant-1", entityId: "bob-1", entityName: "Bob" }], edges: [{ edgeSpace: "tenant-1", fromId: "ana-1", toId: "bob-1", relation: "knows" }, { edgeSpace: "\u200btenant-1", fromId: "ana-1\u200b", toId: "bob-1", relation: "\u2800knows" }], identities: [{ tenant: "tenant-1", entity: "ana-1", identitySource: "email", identityValue: "ana@example.com" }, { tenant: "tenant-1\u200b", entity: "ana-1", identitySource: "email", identityValue: "ana@example.com" }] })
+  assert.deepStrictEqual(loaded.entities.map((entity) => entity.entityId), ["ana-1", "bob-1"])
+  assert.strictEqual(loaded.edges.length, 1)
+  assert.strictEqual(loaded.identities.length, 1)
+})
