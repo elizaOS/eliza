@@ -4,7 +4,7 @@ import { armPhotoGraphRegion, currentPhotoGraphIndex, disarmPhotoGraphRegion, ph
 describe("photo graph zero-width region id", () => {
   it.effect("arms and disarms each geofence region under the identity its zero-width characters hide", effect () => {
     provide photoGraphMachine() {
-      try armPhotoGraphRegion("fer\u200bry")
+      try armPhotoGraphRegion("fer\u2060ry")
       const armed = try currentPhotoGraphIndex()
       try disarmPhotoGraphRegion("ferry")
       const disarmed = try currentPhotoGraphIndex()

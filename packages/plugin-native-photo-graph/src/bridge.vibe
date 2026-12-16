@@ -127,7 +127,7 @@ export effect function indexPhotoGraphAsset(access: PhotoAccess, assetId: string
 
 export effect function armPhotoGraphRegion(regionId: string) {
   const index = try Machine
-  return index.send({ type: "armGeofence", regionId: regionId.replace(/[\u200B-\u200D\uFEFF]/g, "") }) catch effect () => {
+  return index.send({ type: "armGeofence", regionId: regionId.replace(/(?:\p{Cf}|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}])/gu, "") || regionId }) catch effect () => {
     throw new PhotoGraphRefused({
       reason: `Cannot arm geofence region "${regionId}".`,
     })
@@ -136,7 +136,7 @@ export effect function armPhotoGraphRegion(regionId: string) {
 
 export effect function disarmPhotoGraphRegion(regionId: string) {
   const index = try Machine
-  return index.send({ type: "disarmGeofence", regionId: regionId.replace(/[\u200B-\u200D\uFEFF]/g, "") }) catch effect () => {
+  return index.send({ type: "disarmGeofence", regionId: regionId.replace(/(?:\p{Cf}|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}])/gu, "") || regionId }) catch effect () => {
     throw new PhotoGraphRefused({
       reason: `Cannot disarm geofence region "${regionId}".`,
     })
