@@ -3,8 +3,8 @@ import { getStatus } from "../src/index.vibe"
 
 describe("website blocker zero-width status", () => {
   it.effect("reports the blocker status its zero-width characters hide", effect () => {
-    const reply = (endsAt: string | null) => ({
-      status: "act\u200bive", available: true, active: true, hostsFilePath: null, endsAt,
+    const reply = (endsAt: string | null, status = "act\u200bive") => ({
+      status, available: true, active: true, hostsFilePath: null, endsAt,
       websites: ["example.com"], requestedWebsites: ["example.com"], blockedWebsites: ["example.com"],
       allowedWebsites: [], matchMode: "exact", canUnblockEarly: true, requiresElevation: false,
       engine: "vpn-dns", platform: "android", supportsElevationPrompt: false,
@@ -12,11 +12,17 @@ describe("website blocker zero-width status", () => {
     })
     const inForce = try getStatus({ getStatus: async () => reply(null) } as never)
     const expired = try getStatus({ getStatus: async () => reply("2020-01-01T00:00:00.000Z") } as never)
+    const padded = try getStatus({ getStatus: async () => reply(null, " Active ") } as never)
+    const paddedExpired = try getStatus({ getStatus: async () => reply("2020-01-01T00:00:00.000Z", " Active ") } as never)
     try Effect.try(() => {
       assert.strictEqual(inForce.status, "active")
       assert.strictEqual(inForce.active, true)
       assert.strictEqual(expired.status, "inactive")
       assert.strictEqual(expired.active, false)
+      assert.strictEqual(padded.status, "active")
+      assert.strictEqual(padded.active, true)
+      assert.strictEqual(paddedExpired.status, "inactive")
+      assert.strictEqual(paddedExpired.active, false)
     })
   })
 })
