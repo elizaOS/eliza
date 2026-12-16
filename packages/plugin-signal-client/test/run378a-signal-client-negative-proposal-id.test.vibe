@@ -17,11 +17,26 @@ describe("signalAccountClient negative proposal id", () => {
       error instanceof SignalAccountInvalid ? "refused" : "unexpected"
     const undone = client.undoAutoSend(1.5) catch (error) =>
       error instanceof SignalAccountInvalid ? "refused" : "unexpected"
+    const zeroApproved = client.approveProposal(0, 1) catch (error) =>
+      error instanceof SignalAccountInvalid ? "refused" : "unexpected"
+    const zeroDeclined = client.declineProposal(0) catch (error) =>
+      error instanceof SignalAccountInvalid ? "refused" : "unexpected"
+    const negativeRevision = client.approveProposal(5, -1) catch (error) =>
+      error instanceof SignalAccountInvalid ? "refused" : "unexpected"
+    const fractionalRevision = client.approveProposal(5, 1.5) catch (error) =>
+      error instanceof SignalAccountInvalid ? "refused" : "unexpected"
+    const callsBeforeValid = [...calls]
+    const valid = client.approveProposal(5, 1) catch () => "called"
     try Effect.try(() => {
       assert.strictEqual(declined, "refused")
       assert.strictEqual(approved, "refused")
       assert.strictEqual(undone, "refused")
-      assert.deepStrictEqual(calls, [])
+      assert.strictEqual(zeroApproved, "refused")
+      assert.strictEqual(zeroDeclined, "refused")
+      assert.strictEqual(negativeRevision, "refused")
+      assert.strictEqual(fractionalRevision, "refused")
+      assert.deepStrictEqual(callsBeforeValid, [])
+      assert.deepStrictEqual(calls, ["/proposals/approve"])
     })
   })
 })

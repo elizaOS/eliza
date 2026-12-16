@@ -297,15 +297,15 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
     effect front(chat) { try call(Schema.Struct({ chat: Schema.String }), "POST", "/front", { chat }) },
     proposals: () => call(SignalProposalsWire, "GET", "/proposals"),
     effect approveProposal(id, revision) {
-      if (!Number.isSafeInteger(id) || id < 0) throw new SignalAccountInvalid({ path: "/proposals/approve" })
+      if (!Number.isSafeInteger(id) || id < 1 || !Number.isSafeInteger(revision) || revision < 1) throw new SignalAccountInvalid({ path: "/proposals/approve" })
       return try call(SignalDecisionWire, "POST", "/proposals/approve", { id, revision })
     },
     effect declineProposal(id) {
-      if (!Number.isSafeInteger(id) || id < 0) throw new SignalAccountInvalid({ path: "/proposals/decline" })
+      if (!Number.isSafeInteger(id) || id < 1) throw new SignalAccountInvalid({ path: "/proposals/decline" })
       return try call(SignalDecisionWire, "POST", "/proposals/decline", { id })
     },
     effect undoAutoSend(id) {
-      if (!Number.isSafeInteger(id) || id < 0) throw new SignalAccountInvalid({ path: "/proposals/undo" })
+      if (!Number.isSafeInteger(id) || id < 1) throw new SignalAccountInvalid({ path: "/proposals/undo" })
       return try call(SignalDecisionWire, "POST", "/proposals/undo", { id })
     },
   }
