@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { replyTextWritten } from "../src/conversation/turns.vibe"
+
+it("No assistant reply renders as nothing", () => {
+  assert.isFalse(replyTextWritten("\u200b"))
+  assert.isTrue(replyTextWritten("Done"))
+})

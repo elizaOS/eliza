@@ -258,10 +258,14 @@ module node {
       raised.push({ type: EventType.MESSAGE_RECEIVED, message: { ...input, id: userMessageId } })
       await store.touch(roomId, input.createdAt ?? 0)
       let taskEnding: ChatTaskEnding | undefined
+      export function replyTextWritten(text: string): boolean {
+        return text.replace(/[\u200b-\u200d\ufeff]/g, "").trim() !== ""
+      }
+
       const storeReply = async (content: Content): Promise<Memory[]> => {
         const kind = storedFailure(content)
         const marked = Array.isArray(content.untoldActions) && content.untoldActions.length > 0
-        if (!content.text?.trim() && kind === undefined && !marked) return []
+        if (!replyTextWritten(content.text ?? "") && kind === undefined && !marked) return []
         if (kind === undefined && options.taskPresentation !== undefined) {
           taskEnding = await options.taskPresentation.end(signal)
           signal.throwIfAborted()
@@ -531,7 +535,7 @@ module node {
         if (result.taskEnding?.kind === "Refused") return failure(result.taskEnding.status, result.taskEnding.error)
         const repliedText = result.responseContent?.text
         const marked = Array.isArray(result.responseContent?.untoldActions) && result.responseContent.untoldActions.length > 0
-        if (!result.didRespond || typeof repliedText !== "string" || (repliedText === "" && !marked) || reply?.id === undefined) return failure(503, "ASSISTANT_RESPONSE_UNAVAILABLE")
+        if (!result.didRespond || typeof repliedText !== "string" || (!replyTextWritten(repliedText) && !marked) || reply?.id === undefined) return failure(503, "ASSISTANT_RESPONSE_UNAVAILABLE")
         const shown = taskPresentation === undefined ? undefined
           : replayTaskChoices(await taskPresentation.end(turnSignal), reply.content.taskPresentationReceipt)
         if (shown?.kind === "Refused") return failure(shown.status, shown.error)
@@ -654,7 +658,7 @@ module node {
   }
 }
 import { Machine, machine } from "../../gen/agent__conversation__turns.effect.vibe"
-export { conversationRoutes, processTurn, type TurnOptions, type TurnReply } from node
+export { conversationRoutes, processTurn, replyTextWritten, type TurnOptions, type TurnReply } from node
 
 export effect function openTurnLifecycle() {
   provide machine() {
