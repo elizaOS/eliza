@@ -15,12 +15,12 @@ const PROBE_MS = 2000;
 const MAX_APP_DIR_BYTES = 8 * 1024;
 
 /** This computer's IPv4 addresses on its networks, Wi-Fi first and virtual interfaces last. */
-export function lanAddresses(): string[] {
-  return Object.entries(os.networkInterfaces())
+export function lanAddresses(interfaces: NodeJS.Dict<os.NetworkInterfaceInfo[]> = os.networkInterfaces()): string[] {
+  return [...new Set(Object.entries(interfaces)
     .flatMap(([name, entries]) => (entries ?? []).map((entry) => ({ ...entry, wifi: name === WIFI_INTERFACE, virtual: VIRTUAL_INTERFACE.test(name) || entry.address.startsWith("169.254.") })))
     .filter((entry) => entry.family === "IPv4" && !entry.internal)
     .sort((a, b) => Number(a.virtual) - Number(b.virtual) || Number(b.wifi) - Number(a.wifi))
-    .map((entry) => entry.address);
+    .map((entry) => entry.address))];
 }
 
 /** Whether a server accepts a connection at `host` and `port`. */
@@ -35,6 +35,35 @@ export function accepts(host: string, port: number): Promise<boolean> {
     socket.once("error", () => { settle(false); });
     socket.once("timeout", () => { settle(false); });
   });
+}
+
+/** Parsed response from `/__vibestack/app-dir` (plain root path or JSON metadata). */
+export interface AppDirInfo {
+  readonly root: string;
+  readonly name?: string;
+  readonly lang?: string;
+}
+
+/** Parse a `/__vibestack/app-dir` body, accepting either a plain-text root path or JSON `{ root, name?, lang? }`. */
+export function parseAppDirResponse(raw: string): AppDirInfo | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      if (typeof parsed.root === "string" && parsed.root.trim()) {
+        return {
+          root: parsed.root.trim(),
+          ...(typeof parsed.name === "string" && parsed.name.trim() ? { name: parsed.name.trim() } : {}),
+          ...(typeof parsed.lang === "string" && parsed.lang.trim() ? { lang: parsed.lang.trim() } : {}),
+        };
+      }
+      return undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return { root: trimmed };
 }
 
 /** The folder the development server at `baseUrl` serves, when it is an app's that `answerAppDir` answers for. */
@@ -117,8 +146,11 @@ export {
   detectNativeMode,
   isLoopbackHost,
   planCapacitorDev,
+  planCapacitorRelease,
   planTauriDev,
+  planTauriRelease,
   planUniffiDev,
+  planUniffiRelease,
   runNativeDevice,
   type CapacitorDevOptions,
   type NativeCommandExecutor,
