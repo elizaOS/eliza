@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { managedDriveClient } from "../src/index.vibe"
+
+describe("managedDriveClient listFiles zero-width folderId", () => {
+  it.effect("lists under the folder its folderId zero-width characters hide", effect () => {
+    const calls: string[] = []
+    const transport = {
+      effect request(path: string) {
+        calls.push(path)
+        return { files: [], nextPageToken: null, incompleteSearch: false }
+      },
+    }
+    const client = managedDriveClient(transport as never)
+    try client.listFiles({ folderId: "folder\u200b_1", pageSize: 10 })
+    try Effect.try(() => assert.isTrue(calls[0]?.includes("parentId=folder_1") && !calls[0]?.includes("%E2%80%8B")))
+  })
+})

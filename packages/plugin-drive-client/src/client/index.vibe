@@ -350,7 +350,7 @@ function presentationOf(raw: Readonly<Record<string, unknown>>, fallbackId: stri
 }
 
 function buildFilesQuery(filter: DriveListFilter, pageSize: number, pageToken: string | undefined, scope?: DriveScopeContext): string {
-  const parentId = filter.parentId ?? filter.folderId
+  const parentId = (filter.parentId ?? filter.folderId)?.replace(/[\u200b\ufeff\u2060]/gu, "") || undefined
   const excludeFolders = filter.excludeFolders ?? filter.excludeFolder
   return query({
     ...scopeQuery(scope),
@@ -458,7 +458,7 @@ function driveAccountAndReadMethods(call: DriveCall) {
 
     effect listFiles(filter: DriveListFilter = {}, scope?: DriveScopeContext): DriveFileListPage!DriveFailure {
       const page = try validateDriveListPagination(filter.pageSize, filter.pageToken)
-      const parentId = filter.parentId ?? filter.folderId
+      const parentId = (filter.parentId ?? filter.folderId)?.replace(/[\u200b\ufeff\u2060]/gu, "") || undefined
       if (parentId !== undefined) try assertValidDriveId("parentId", parentId)
       if (filter.driveId !== undefined) try assertValidDriveId("driveId", filter.driveId)
       const raw = try decoded(DriveFileListWire, try call(`${driveBase}/files${buildFilesQuery(filter, page.pageSize, page.pageToken, scope)}`, { method: "GET" }))
