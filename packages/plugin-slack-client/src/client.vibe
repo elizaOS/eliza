@@ -76,8 +76,8 @@ export function slackAgent(connection: SlackAgentConnection, http: Layer.Layer<H
       return try exchange
     }
   }
-  const account = (accountId: string) => `/api/slack/accounts/${piece(accountId)}`
-  const conversation = (accountId: string, channel: string) => `${account(accountId)}/conversations/${piece(channel)}`
+  const account = (accountId: string) => `/api/slack/accounts/${piece(accountId.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, ""))}`
+  const conversation = (accountId: string, channel: string) => `${account(accountId)}/conversations/${piece(channel.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, ""))}`
   return {
     accounts: () => call("GET", "/api/slack/accounts", SlackAccountsWire),
     startSignIn: (request) => call("POST", "/api/slack/oauth/start", SlackSignInStartWire, request),
