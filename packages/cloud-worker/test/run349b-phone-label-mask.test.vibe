@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { labelOf } from "../src/identity/methods.vibe"
+
+it("A phone sign-in label too short to show an ending stays masked", () => {
+  assert.strictEqual(labelOf({ kind: "phone", subject: "12" }), "•••")
+  assert.strictEqual(labelOf({ kind: "phone", subject: "+15550130132" }), "•••0132")
+})
