@@ -1,0 +1,9 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { getElizaNamespace } from "../src/utils/state-dir.vibe"
+
+it("Falls back when the state namespace cannot fit one directory name", () => {
+  assert.strictEqual(getElizaNamespace({ ELIZA_NAMESPACE: "a".repeat(255) } as never), "a".repeat(255))
+  assert.strictEqual(getElizaNamespace({ ELIZA_NAMESPACE: "a".repeat(256) } as never), "eliza")
+  assert.strictEqual(getElizaNamespace({ ELIZA_NAMESPACE: "é".repeat(128) } as never), "eliza")
+})
