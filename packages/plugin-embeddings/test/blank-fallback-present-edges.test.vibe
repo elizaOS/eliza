@@ -1,0 +1,53 @@
+// spec/embeddings/index.md, "Story: Embed every input in the configured vector space"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
+import { assert, it } from "@effect/vitest"
+import { embeddingFallbackPresentId, embeddingFallbackPresentText, embeddingFallbackPresentValue } from "../src/embedding.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(embeddingFallbackPresentText("\u200b"), undefined)
+  assert.strictEqual(embeddingFallbackPresentText("\u2800"), undefined)
+  assert.strictEqual(embeddingFallbackPresentText("\uFFFC"), undefined)
+  assert.strictEqual(embeddingFallbackPresentText("\u{16FE4}"), undefined)
+  assert.strictEqual(embeddingFallbackPresentText("\u11A7"), undefined)
+  assert.strictEqual(embeddingFallbackPresentText("\u11FF"), undefined)
+  assert.strictEqual(embeddingFallbackPresentText("\u0301"), undefined)
+  assert.strictEqual(embeddingFallbackPresentText("\uFFFF"), undefined)
+  assert.strictEqual(embeddingFallbackPresentText("\uD800"), undefined)
+  assert.strictEqual(embeddingFallbackPresentText("\uE000"), undefined)
+  assert.strictEqual(embeddingFallbackPresentText("\u0378"), undefined)
+  assert.strictEqual(embeddingFallbackPresentText("e\u0301"), "e\u0301")
+  assert.strictEqual(embeddingFallbackPresentText("report\u200b"), "report")
+  assert.strictEqual(embeddingFallbackPresentText("Ana \u0301"), "Ana")
+  assert.strictEqual(embeddingFallbackPresentText("status"), "status")
+  assert.strictEqual(embeddingFallbackPresentText("class"), "class")
+  assert.strictEqual(embeddingFallbackPresentText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(embeddingFallbackPresentText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(embeddingFallbackPresentText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("count no embedding fallback as present by a blank-rendering fallback base URL", () => {
+  assert.strictEqual(embeddingFallbackPresentText("https://example.com"), "https://example.com")
+  assert.strictEqual(embeddingFallbackPresentText("\u200b"), undefined)
+  assert.strictEqual(embeddingFallbackPresentId("https://example.com"), "https://example.com")
+  assert.strictEqual(embeddingFallbackPresentValue("\u200b"), false)
+  assert.strictEqual(embeddingFallbackPresentValue("\u2800"), false)
+  assert.strictEqual(embeddingFallbackPresentValue(undefined), false)
+  assert.strictEqual(embeddingFallbackPresentValue("\u200bhttps://example.com\u200b"), true)
+  assert.strictEqual(embeddingFallbackPresentValue("https://example.com"), true)
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(embeddingFallbackPresentText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(embeddingFallbackPresentText("hello \u{E0100}"), "hello")
+  assert.strictEqual(embeddingFallbackPresentText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(embeddingFallbackPresentText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(embeddingFallbackPresentText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(embeddingFallbackPresentText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(embeddingFallbackPresentText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(embeddingFallbackPresentText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(embeddingFallbackPresentText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(embeddingFallbackPresentText("\u2764\uFE0F\uFE0F"), "\u2764\uFE0F\uFE0F")
+  assert.strictEqual(embeddingFallbackPresentText("x\u034F\u034F"), "x\u034F\u034F")
+  assert.strictEqual(embeddingFallbackPresentText("1\uFE0F\u20E3\uFE0F"), "1\uFE0F\u20E3\uFE0F")
+  assert.strictEqual(embeddingFallbackPresentText("\u180B"), undefined)
+  assert.strictEqual(embeddingFallbackPresentText("\u034F"), undefined)
+})
