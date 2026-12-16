@@ -59,7 +59,7 @@ export function packageParts(name: string): PackageName {
 }
 
 export function wakeWords(words: readonly string[]): WakeName[] {
-  return words.map((word) => /^[a-z][a-z0-9]{0,31}$/.test(word) ? { tag: "WakeWord", word } : { tag: "MalformedWakeName" })
+  return [...new Set(words)].map((word) => /^[a-z][a-z0-9]{0,31}$/.test(word) ? { tag: "WakeWord", word } : { tag: "MalformedWakeName" })
 }
 
 export effect function readListenerPermissions(dump: string, expectedPackage: string) {
