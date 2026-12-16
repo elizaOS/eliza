@@ -5,9 +5,11 @@ import { guideFonts } from "./guide-font.mjs";
 import { pageGuidance } from "./page-guidance.mjs";
 import { BridgeError } from "./protocol.mjs";
 
-const optionalText = (value, max) =>
+export const optionalGuidanceText = (value, max) =>
   value === undefined ||
-  (typeof value === "string" && value.trim() !== "" && value.length <= max);
+  (typeof value === "string" &&
+    value.replace(/[\u200b-\u200d\ufeff]/g, "").trim() !== "" &&
+    value.length <= max);
 const actionSentence = (value) =>
   typeof value === "string" &&
   value.trim() &&
@@ -18,7 +20,7 @@ const actionSentence = (value) =>
 /** Label words and offer answers are trusted host data, never model or page text. */
 function validLabel(g) {
   if (
-    !optionalText(g.detail, 300) ||
+    !optionalGuidanceText(g.detail, 300) ||
     (g.tone !== undefined &&
       !["instruction", "active", "offer", "success"].includes(g.tone))
   )
@@ -42,8 +44,8 @@ function validLabel(g) {
         !/^[A-Za-z0-9._:-]{1,64}$/.test(answer.id) ||
         !["card", "primary", "secondary"].includes(answer.kind) ||
         typeof answer.text !== "string" ||
-        !optionalText(answer.text, 200) ||
-        !optionalText(answer.tag, 60) ||
+        !optionalGuidanceText(answer.text, 200) ||
+        !optionalGuidanceText(answer.tag, 60) ||
         (answer.tag !== undefined && answer.kind !== "card"),
     )
   )
@@ -375,8 +377,7 @@ export function createTaskGuidance(
             typeof g.selector !== "string" ||
             !/^[0-9a-f-]{36}:0:\d+$/.test(g.selector) ||
             typeof g.text !== "string" ||
-            !g.text.trim() ||
-            g.text.length > 600 ||
+            !optionalGuidanceText(g.text, 600) ||
             !Number.isSafeInteger(g.expiresAt) ||
             g.expiresAt <= Date.now() ||
             g.expiresAt > Date.now() + 300000 ||
