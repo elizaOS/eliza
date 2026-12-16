@@ -65,8 +65,12 @@ export interface ModuleContext {
 
 export type ModuleFactory<R> = (context: ModuleContext) => AgentModule!ModuleRefused!R
 
+export function routeSegmentWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 export function routePrefix(path: string): string {
-  return `/${path.split("/").filter((segment) => segment !== "").slice(0, 2).join("/")}`
+  return `/${path.split("/").filter((segment) => routeSegmentWritten(segment)).slice(0, 2).join("/")}`
 }
 
 export function routePrefixes(plugin: AgentPlugin): string[] {
