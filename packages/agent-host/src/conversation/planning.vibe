@@ -21,7 +21,7 @@ import { originAfterResend } from "../../gen/agent__conversation__turns.ts"
 import { actionIntent, asksForQuietActions, readTurnContext, unauthoredTurnAllowsCall } from "@elizaos/agent"
 import { ModelRefusal } from "../models/chat.vibe"
 import { asksWhatIs, claimsWork } from "./claims.vibe"
-import type { Ungrounded } from "./clock.vibe"
+import { mayNeedEventOrPhoneCheck, type Ungrounded } from "./clock.vibe"
 import { codingContextTool, executeGetLiveContext, findDeviceOpType, GET_LIVE_CONTEXT_NAME, hasDeferredToolProfile, pathEMetaTools, plannerProfileOf, RUN_ACTION_NAME, TOOL_SEARCH_NAME, validateActionArguments, validateDeviceOperation } from "./planner-profile.vibe"
 import { executeToolSearchWithDecision, selectPlannerModel, type PreTurnDecisionResult } from "./decision-router.vibe"
 import { actionNameKey, asksSomething, composeReply, cueOf, declaredOf, draftOf, holdsHostText, hostObjects, shownUpTo, streamable, withCue, withoutOfferedCalls, withoutWrittenCalls, writtenCallFree, writtenCallOf } from "./reply-text.vibe"
@@ -316,8 +316,10 @@ export interface PlanInput {
   readonly codeProviders?: ReadonlyMap<string, Provider>
   readonly group?: boolean
   readonly decision?: PreTurnDecisionResult
+  readonly canStreamUnheld?: boolean
   readonly signal: AbortSignal
   readonly onStreamChunk?: StreamChunkCallback
+  readonly onReplyChunk?: (chunk: string, provisional: boolean, messageId?: string, accumulated?: string) => void | Promise<void>
   readonly onReplyRestart?: (fullText: string) => void
   readonly onPlanningAcknowledgment?: (text: string) => boolean | void | Promise<boolean | void>
   readonly onActivityStatus?: (activity: { actionName: string; label: string }) => void | Promise<void>
@@ -739,12 +741,13 @@ function settleReply(steps: readonly PlannedStep[]): SettledReply {
 
 export function plannerTools(runtime: AgentRuntime, message: Memory, actions: readonly Action[], codeProviders?: ReadonlyMap<string, Provider>): ToolDefinition[] {
   const profile = plannerProfileOf(runtime)
+  const useHostCues = profile.useHostCues === true
   const coreSet = profile.coreTools !== undefined && profile.coreTools.length > 0 ? new Set(profile.coreTools) : undefined
   const directActions = coreSet === undefined ? actions : actions.filter((action) => coreSet.has(action.name))
   const domainTools: ToolDefinition[] = directActions.length === 0 ? [] : buildPlannerToolsFromActions(directActions.toSorted(byName).map((action) => forTurn(runtime, message, action)))
-    .map((tool) => messageServiceActions.has(tool.name) ? tool : withCue(tool))
+    .map((tool) => useHostCues || messageServiceActions.has(tool.name) ? tool : withCue(tool))
   const metaTools: ToolDefinition[] = hasDeferredToolProfile(runtime)
-    ? pathEMetaTools(codeProviders).map((tool) => tool.name === RUN_ACTION_NAME ? withCue(tool) : tool)
+    ? pathEMetaTools(codeProviders).map((tool) => !useHostCues && tool.name === RUN_ACTION_NAME ? withCue(tool) : tool)
     : codeProviders?.size ? [codingContextTool(codeProviders)] : []
   const tools: ToolDefinition[] = [...domainTools, ...metaTools].toSorted(byName)
   if (offersContextRestore(tools.length)) {
@@ -1250,6 +1253,57 @@ function workForTurn(
   return batch
 }
 
+function stepRequiresProvisional(
+  canStreamUnheld: boolean | undefined,
+  holdPreview: boolean,
+  restartFirst: boolean,
+  hasOwedReads: boolean,
+  hasCodeProviders: boolean,
+  steps: readonly PlannedStep[],
+  named: ReadonlyMap<string, Action>,
+  agentId: string,
+): boolean {
+  if (canStreamUnheld !== true || holdPreview || restartFirst || hasOwedReads || hasCodeProviders) return true
+  if (failedOpen(steps.flatMap(({ outcomes }) => outcomes)).length > 0) return true
+  if (steps.some((step) => step.confirmation !== undefined)) return true
+  if (steps.some((step) => {
+    const action = named.get(step.action)
+    return action !== undefined && turnReplyChecks.has(action)
+  })) return true
+  return mayNeedEventOrPhoneCheck(steps.map(({ result }) => result), agentId)
+}
+
+function createStepStreamSink(
+  input: PlanInput,
+  toolsCount: number,
+  holdPreview: boolean,
+  restartFirst: boolean,
+  stepProvisional: boolean,
+  state: { written: string; streamed: string; restarted: boolean; emittedUnheld: boolean },
+): StreamChunkCallback | undefined {
+  if (input.onStreamChunk === undefined && input.onReplyChunk === undefined) return undefined
+  let streamUnheld: boolean | undefined
+  return (chunk: string, messageId?: string, accumulated?: string) => {
+    if (holdPreview) return
+    state.written = accumulated ?? state.written + chunk
+    const visible = streamable(state.written)
+    const shown = visible.slice(0, shownUpTo(visible, input.hostNotes, state.streamed.length))
+    if (shown.length <= state.streamed.length) return
+    const fresh = shown.slice(state.streamed.length)
+    state.streamed = shown
+    if (restartFirst && !state.restarted) {
+      state.restarted = true
+      input.onReplyRestart?.(state.streamed)
+      return
+    }
+    streamUnheld ??= !stepProvisional && (toolsCount === 0 || declaredOf(state.written).declared === "DeclaredAnswer")
+    if (streamUnheld) state.emittedUnheld = true
+    return input.onReplyChunk !== undefined
+      ? input.onReplyChunk(fresh, !streamUnheld, messageId, state.streamed)
+      : input.onStreamChunk?.(fresh, messageId, state.streamed)
+  }
+}
+
 export async function planTurn(input: PlanInput, actions: readonly Action[]): Promise<PlannedTurn> {
   const { runtime, message, signal } = input
   signal.throwIfAborted()
@@ -1297,35 +1351,21 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
   plan: while (true) {
     signal.throwIfAborted()
     const restartFirst = displayed
-    let restarted = false
-    let written = ""
-    streamed = ""
-    const onStreamChunk = input.onStreamChunk
+    const stepStream = { written: "", streamed: "", restarted: false, emittedUnheld: false }
     const holdPreview = single !== undefined || owedReads.some((read) => read.unverifiedClaim !== undefined && !readSatisfied(read, steps, called, catalog))
+    const hasUnsatisfiedOwedReads = owedReads.some((read) => !readSatisfied(read, steps, called, catalog))
+    const stepProvisional = stepRequiresProvisional(
+      input.canStreamUnheld, holdPreview, restartFirst, hasUnsatisfiedOwedReads, (input.codeProviders?.size ?? 0) > 0,
+      steps, catalog.named, runtime.agentId,
+    )
+    const stepStreamSink = createStepStreamSink(input, tools.length, holdPreview, restartFirst, stepProvisional, stepStream)
     let given: ReturnType<typeof answerOf>
     try {
       given = await ask({
         system: input.system, messages: conversation, reasoning: "off", temperature: plannerTemperature, signal,
         providerOptions: cacheOptions,
         ...(tools.length === 0 ? {} : { tools, toolChoice: "auto" as const }),
-        ...(onStreamChunk === undefined ? {} : {
-          stream: true,
-          onStreamChunk: (chunk: string, messageId?: string, accumulated?: string) => {
-            if (holdPreview) return
-            written = accumulated ?? written + chunk
-            const visible = streamable(written)
-            const shown = visible.slice(0, shownUpTo(visible, input.hostNotes, streamed.length))
-            if (shown.length <= streamed.length) return
-            const fresh = shown.slice(streamed.length)
-            streamed = shown
-            if (restartFirst && !restarted) {
-              restarted = true
-              input.onReplyRestart?.(streamed)
-              return
-            }
-            return onStreamChunk(fresh, messageId, streamed)
-          },
-        }),
+        ...(stepStreamSink === undefined ? {} : { stream: true, onStreamChunk: stepStreamSink }),
       }, "plan", selectPlannerModel(runtime, input.decision, steps.length, owedReads.length))
     } catch (error: unknown) {
       if (signal.aborted || !stoppedAtOutputLimit(error)) throw error
@@ -1335,7 +1375,8 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
     }
     signal.throwIfAborted()
     taken += 1
-    if (restartFirst && !restarted) input.onReplyRestart?.("")
+    streamed = stepStream.streamed
+    if (restartFirst && !stepStream.restarted) input.onReplyRestart?.("")
     displayed = streamed.length > 0
     const { declared: givenTag, text: givenWords } = declaredOf(writtenCallFree(given.text).prose)
     const results = conversation.slice(input.messages.length).flatMap(({ role, content }) => role === "tool" ? textsOf(content) : [])
@@ -1368,7 +1409,7 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
     const restores = answered.toolCalls.filter(({ name }) => name === restoreContext.name)
     const [restore] = restores
     if (restore !== undefined && !admitsPlannerWork(restores.length)) {
-      if (displayed) input.onReplyRestart?.("")
+      if (displayed && !stepStream.emittedUnheld) input.onReplyRestart?.("")
       displayed = false
       streamed = ""
       if (!restoreOffered || taken >= maxPlanSteps) break plan
@@ -1394,7 +1435,7 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
     const dispositions = answered.toolCalls.filter(({ name }) => messageServiceActions.has(name))
     const terminal = terminalAnswerOf(dispositions.length, terminalCorrectionSent, taken < maxPlanSteps)
     if (terminal !== "AdmitTerminalAnswer") {
-      if (displayed) input.onReplyRestart?.("")
+      if (displayed && !stepStream.emittedUnheld) input.onReplyRestart?.("")
       displayed = false
       streamed = ""
       if (terminal === "RefuseTerminalAnswer") break plan
@@ -1424,7 +1465,7 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
     let cutOff = false
     let completedInOneHop = false
     if (work.length > 0) {
-      if (displayed) {
+      if (displayed && !stepStream.emittedUnheld) {
         input.onReplyRestart?.("")
         displayed = false
       }

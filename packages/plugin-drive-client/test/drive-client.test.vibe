@@ -59,6 +59,8 @@ const readAccount: DriveAccount = {
   connected: true,
   reason: "connected",
   connectionId: "conn-1",
+  googleAccountId: "owner-subject",
+  linkedAt: "2026-12-10T12:00:00.000Z",
   grantedCapabilities: ["google.basic_identity", "google.gmail.triage", DRIVE_READ_CAPABILITY],
   label: "owner@example.com",
   email: "owner@example.com",
@@ -90,6 +92,15 @@ it.effect(`Drive incremental consent preserves held capabilities and scopes cach
 
   assert.isNotNull(driveCacheKey("sess-1", readAccount))
   assert.isNull(driveCacheKey("", readAccount))
+  assert.isNull(driveCacheKey("sess-1", { ...readAccount, linkedAt: "invalid" }))
+  assert.isNull(driveCacheKey("sess-1", { ...readAccount, googleAccountId: null }))
+  for (const changed of [
+    { ...readAccount, googleAccountId: "other" },
+    { ...readAccount, linkedAt: "2026-12-10T12:00:00.001Z" },
+  ]) {
+    assert.notEqual(driveCacheKey("sess-1", changed), driveCacheKey("sess-1", readAccount))
+    assert.isTrue(driveShouldDropCache({ sessionId: "sess-1", account: readAccount }, { sessionId: "sess-1", account: changed }))
+  }
   assert.isFalse(driveShouldDropCache({ sessionId: "sess-1", account: readAccount }, { sessionId: "sess-1", account: readAccount }))
   assert.isTrue(driveShouldDropCache({ sessionId: "sess-1", account: readAccount }, { sessionId: "sess-2", account: readAccount }))
   assert.isTrue(driveShouldDropCache({ sessionId: "sess-1", account: readAccount }, { sessionId: "sess-1", account: writeAccount }))

@@ -15,8 +15,11 @@ public final class NativeNotificationWire {
         // "notification". Updates/read acknowledgements never alert again.
         if (!"notification".equals(payload.optString("type"))) return null;
         if (payload.has("nativeProjectionError")) throw new IllegalArgumentException("Native notification projection unavailable");
-        return NativeNotificationInbox.checked(payload.has("nativeNotification")
-            ? payload.getJSONObject("nativeNotification") : payload.getJSONObject("notification"));
+        if (payload.has("nativeNotification")) return NativeNotificationInbox.checked(payload.getJSONObject("nativeNotification"));
+        JSONObject item = NativeNotificationInbox.checked(payload.getJSONObject("notification"));
+        if (item.optString("deepLink", "").startsWith("/signal/") && !"signal".equals(item.opt("source")))
+            item.remove("deepLink");
+        return item;
     }
     public record Withdrawal(String id, String nativeEpoch) {}
 

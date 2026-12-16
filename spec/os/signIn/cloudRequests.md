@@ -427,7 +427,7 @@ pure def lawAForeignAskIsNeverTreatedAsTheAgent(ask: BrokerAsk): bool =
   (ask.origin or not(ask.loopbackHost)) implies brokerAskVerdict(ask) == NotPrivate
 ```
 
-### The broker forwards only the owner's Gmail and Calendar reads, with the lease, while the launch's owner holds it
+### The broker forwards only the owner's Gmail, Calendar and Drive reads, with the lease, while the launch's owner holds it
 
 The broker forwards `GET /api/v1/eliza/google/accounts` with at most `side`,
 `GET /api/v1/eliza/google/gmail/search` with at most `side`, `grantId`,
@@ -440,9 +440,12 @@ with at most `side`, `grantId` and `expectedAccountId`,
 `expectedAccountId`, and the owner's read-only Drive routes under
 `GET /api/v1/eliza/google/drive/{about,drives,files,files/:fileId,files/:fileId/content,files/:fileId/export,files/:fileId/permissions,files/:fileId/access-proposals,files/:fileId/comments,docs/:fileId,sheets/:fileId,sheets/:fileId/values,slides/:fileId}`
 (for a file id matching `[A-Za-z0-9_-]{1,256}`, never `acknowledgeAbuse`, never
-raw `q`, and never any Drive mutation route); any other path or query field
-reads nothing. A read is
-bound to the account the launch was started for: the owner holds it while the
+raw `q`, and never any Drive mutation route). For a reviewed Drive read the
+broker forwards `grantId`, `expectedAccountId` and `expectedLinkedAt` unchanged
+so Cloud can reject a different account or a new link to the same account.
+Only Drive reads accept `expectedLinkedAt`. Any unlisted path or query field
+reads nothing. A read is bound to the account the launch was started for.
+The owner holds it while the
 device's active key belongs to that account, and it is sent only while the
 device's mail authority, the lease of that key, belongs to it too, and its
 reply is dropped if that authority changes before the reply arrives. The broker
@@ -486,21 +489,21 @@ pure def brokerFields(read: BrokerRead): Set[str] = match read {
   | CalendarList => Set("side", "grantId", "expectedAccountId")
   | CalendarFeed => Set("side", "grantId", "calendarId", "expectedAccountId", "timeMin", "timeMax", "timeZone")
   | CalendarEventRead => Set("side", "grantId", "calendarId", "expectedAccountId")
-  | DriveAbout => Set("side", "grantId", "expectedAccountId")
-  | DriveDrives => Set("side", "grantId", "expectedAccountId", "pageSize", "pageToken")
-  | DriveFiles => Set("side", "grantId", "expectedAccountId", "pageSize", "pageToken", "orderBy", "corpora", "driveId", "parentId",
+  | DriveAbout => Set("side", "grantId", "expectedAccountId", "expectedLinkedAt")
+  | DriveDrives => Set("side", "grantId", "expectedAccountId", "expectedLinkedAt", "pageSize", "pageToken")
+  | DriveFiles => Set("side", "grantId", "expectedAccountId", "expectedLinkedAt", "pageSize", "pageToken", "orderBy", "corpora", "driveId", "parentId",
       "nameContains", "fullTextContains", "mimeType", "excludeFolders", "trashed", "starred", "sharedWithMe",
       "modifiedAfter", "modifiedBefore", "ownerEmail", "writerEmail", "readerEmail")
-  | DriveFileRead => Set("side", "grantId", "expectedAccountId")
-  | DriveFileContent => Set("side", "grantId", "expectedAccountId", "rangeStart", "rangeEnd", "previewKind")
-  | DriveFileExport => Set("side", "grantId", "expectedAccountId", "mimeType", "sourceMimeType")
-  | DriveFilePermissions => Set("side", "grantId", "expectedAccountId", "pageSize", "pageToken")
-  | DriveFileAccessProposals => Set("side", "grantId", "expectedAccountId", "pageSize", "pageToken")
-  | DriveFileComments => Set("side", "grantId", "expectedAccountId", "pageSize", "pageToken", "includeDeleted")
-  | DriveDocRead => Set("side", "grantId", "expectedAccountId")
-  | DriveSheetRead => Set("side", "grantId", "expectedAccountId", "ranges", "includeGridData")
-  | DriveSheetValues => Set("side", "grantId", "expectedAccountId", "range", "valueRenderOption", "majorDimension")
-  | DriveSlideRead => Set("side", "grantId", "expectedAccountId")
+  | DriveFileRead => Set("side", "grantId", "expectedAccountId", "expectedLinkedAt")
+  | DriveFileContent => Set("side", "grantId", "expectedAccountId", "expectedLinkedAt", "rangeStart", "rangeEnd", "previewKind")
+  | DriveFileExport => Set("side", "grantId", "expectedAccountId", "expectedLinkedAt", "mimeType", "sourceMimeType")
+  | DriveFilePermissions => Set("side", "grantId", "expectedAccountId", "expectedLinkedAt", "pageSize", "pageToken")
+  | DriveFileAccessProposals => Set("side", "grantId", "expectedAccountId", "expectedLinkedAt", "pageSize", "pageToken")
+  | DriveFileComments => Set("side", "grantId", "expectedAccountId", "expectedLinkedAt", "pageSize", "pageToken", "includeDeleted")
+  | DriveDocRead => Set("side", "grantId", "expectedAccountId", "expectedLinkedAt")
+  | DriveSheetRead => Set("side", "grantId", "expectedAccountId", "expectedLinkedAt", "ranges", "includeGridData")
+  | DriveSheetValues => Set("side", "grantId", "expectedAccountId", "expectedLinkedAt", "range", "valueRenderOption", "majorDimension")
+  | DriveSlideRead => Set("side", "grantId", "expectedAccountId", "expectedLinkedAt")
   | NotBrokered => Set()
 }
 pure def brokered(call: BrokerCall): bool = call.read != NotBrokered and call.fields.every(f => brokerFields(call.read).contains(f))
@@ -522,7 +525,9 @@ pure val callValues: Set[BrokerCall] = Set({ read: AccountList, fields: List("si
   { read: CalendarFeed, fields: List("grantId", "query"), ownerHolds: true },
   { read: CalendarEventRead, fields: List("grantId", "calendarId", "expectedAccountId"), ownerHolds: true },
   { read: CalendarEventRead, fields: List("grantId", "timeMin"), ownerHolds: true },
+  { read: CalendarList, fields: List("side", "grantId", "expectedAccountId", "expectedLinkedAt"), ownerHolds: true },
   { read: DriveAbout, fields: List("side", "grantId"), ownerHolds: true },
+  { read: DriveFiles, fields: List("side", "grantId", "expectedAccountId", "expectedLinkedAt", "pageSize"), ownerHolds: true },
   { read: DriveFiles, fields: List("side", "grantId", "pageSize", "fullTextContains"), ownerHolds: true },
   { read: DriveFiles, fields: List("side", "grantId", "q"), ownerHolds: true },
   { read: DriveFileContent, fields: List("side", "grantId", "rangeStart", "rangeEnd", "previewKind"), ownerHolds: true },

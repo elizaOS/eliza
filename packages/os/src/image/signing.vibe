@@ -411,6 +411,7 @@ effect function execute(operation: Operation) {
 const retainedRelease = Schema.Struct({ targets: pinnedFile, record: pinnedFile, ota: pinnedFile })
 const decodeRetainedPair = Schema.decodeUnknownEffect(Schema.Struct({
   source: retainedRelease, target: retainedRelease, unsignedTarget: pinnedFile, channel: pathText, factory: Schema.optionalKey(pathText),
+  incrementalFec: Schema.optionalKey(Schema.Literal("device")),
   keysDir: pathText, releasetools: pathText, out: pathText,
 }), { onExcessProperty: "error" })
 
@@ -458,7 +459,9 @@ export effect function packageRetainedIncremental(raw: unknown) {
     const packed = path.join(scratch, "package")
     try files.makeDirectory(packed, { mode: 0o700 })
     const ota = path.join(packed, stem + ".zip")
-    try execute({ tool, args: ["-p", path.dirname(tools), "-k", releaseKey, "-i", path.resolve(pair.source.targets.file), path.resolve(pair.target.targets.file), ota], cwd: scratch })
+    try execute({ tool, args: ["-p", path.dirname(tools), "-k", releaseKey,
+      ...(pair.incrementalFec === "device" ? ["--enable_fec_computation"] : []),
+      "-i", path.resolve(pair.source.targets.file), path.resolve(pair.target.targets.file), ota], cwd: scratch })
     const record = try compatibilityRecord({ unsignedTargetFiles: pair.unsignedTarget.file, signedTargetFiles: pair.target.targets.file, ota,
       channel, inputs, certificates: target.certificates, incrementalFrom: pair.source.targets,
       ...(pair.factory === undefined ? {} : { factory: pair.factory }), ...(target.build.androidRelease == null ? {} : { androidRelease: target.build.androidRelease }),

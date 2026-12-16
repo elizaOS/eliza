@@ -42,8 +42,9 @@ effect function driveSetup(email: string, capabilities: ReadonlyArray<"google.dr
   const scopes = [...scopeFor("google.basic_identity"), ...capabilities.flatMap((cap) => scopeFor(cap))]
   const refreshToken = try Effect.try(() => seedGrant(google, { subject: "subject-drive", email: "drive@example.com", scopes }))
   const now = try Clock.currentTimeMillis
-  try cloud.inside(linkedGrant(cloud, owner, "drv", refreshToken, scopes, now - 1000))
-  return { google, drive, cloud, owner, headers: { authorization: `Bearer ${signed.accessToken}` } }
+  const relink = () => cloud.inside(linkedGrant(cloud, owner, "drv", refreshToken, scopes, now - 1000))
+  try relink()
+  return { google, drive, cloud, owner, relink, headers: { authorization: `Bearer ${signed.accessToken}` } }
 }
 
 describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
@@ -113,6 +114,59 @@ describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
       assert.strictEqual(revokedMidFetch.status, 409)
       assert.strictEqual((revokedMidFetch.body as { readonly error?: string }).error, "google_reauth_required")
     })
+  }))
+
+  it.live("Reconnecting the same subject and grant rejects queued Drive requests and sealed uploads before dispatch", () => scoped(effect {
+    const { cloud, drive, headers, relink } = try driveSetup("drive-relink@example.com")
+    const currentLink = effect () => {
+      const accounts = try cloud.call("/api/v1/eliza/google/accounts?side=owner", { headers })
+      const [account] = try Schema.decodeUnknownEffect(Schema.Tuple([Schema.Struct({
+        connectionId: Schema.String, identity: Schema.Struct({ id: Schema.String }), linkedAt: Schema.String
+      })]))(accounts.body)
+      return { grantId: account.connectionId, expectedAccountId: account.identity.id, expectedLinkedAt: account.linkedAt }
+    }
+    const reviewed = try currentLink()
+    const read = () => cloud.call(`${driveBase}/about?${new URLSearchParams(reviewed)}`, { headers })
+    const original = try read()
+    const started = try cloud.call(`${driveBase}/uploads/sessions`, {
+      method: "POST", headers, json: { ...reviewed, name: "video.mp4", mimeType: "video/mp4", totalBytes: 300_000 }
+    })
+    const { sessionToken } = try Schema.decodeUnknownEffect(Schema.Struct({ sessionToken: Schema.String }))(started.body)
+    try relink()
+    const current = try currentLink()
+    const dispatched = drive.requests.length
+    const staleRead = try read()
+    const staleWrite = try cloud.call(`${driveBase}/files`, {
+      method: "POST", headers, json: { ...reviewed, name: "Blocked", mimeType: "application/vnd.google-apps.folder" }
+    })
+    const incomplete = try cloud.call(`${driveBase}/about?expectedLinkedAt=${encodeURIComponent(current.expectedLinkedAt)}`, { headers })
+    const blank = try cloud.call(`${driveBase}/about?${new URLSearchParams({ ...current, expectedLinkedAt: "" })}`, { headers })
+    const duplicate = try cloud.call(`${driveBase}/about?${new URLSearchParams(current)}&expectedLinkedAt=stale`, { headers })
+    const misplaced = try cloud.call(`${driveBase}/files?${new URLSearchParams(reviewed)}`, {
+      method: "POST", headers, json: { name: "Blocked", mimeType: "application/vnd.google-apps.folder" }
+    })
+    const probe = try cloud.call(`${driveBase}/uploads/chunks`, { method: "POST", headers, json: { sessionToken, offset: 0, probe: true } })
+    const chunk = try cloud.call(`${driveBase}/uploads/chunks`, {
+      method: "POST", headers, json: { ...current, sessionToken, offset: 0, dataBase64: toBase64Filled(262_144, 1) }
+    })
+    try check(() => {
+      assert.strictEqual(original.status, 200)
+      assert.strictEqual(started.status, 200)
+      assert.strictEqual(current.grantId, reviewed.grantId)
+      assert.strictEqual(current.expectedAccountId, reviewed.expectedAccountId)
+      assert.notStrictEqual(current.expectedLinkedAt, reviewed.expectedLinkedAt)
+      for (const result of [staleRead, staleWrite, incomplete, blank]) {
+        assert.deepStrictEqual(errorOf(result), [403, "access_denied"])
+        assert.strictEqual((result.body as { readonly reason?: string }).reason, "google_account_changed")
+      }
+      assert.deepStrictEqual(errorOf(duplicate), [400, "invalid_request"])
+      assert.deepStrictEqual(errorOf(misplaced), [400, "invalid_request"])
+      assert.deepStrictEqual(errorOf(probe), [403, "access_denied"])
+      assert.deepStrictEqual(errorOf(chunk), [403, "access_denied"])
+      assert.strictEqual(drive.requests.length, dispatched)
+    })
+    const renewed = try cloud.call(`${driveBase}/about?${new URLSearchParams(current)}`, { headers })
+    try check(() => assert.strictEqual(renewed.status, 200))
   }))
 
   it.live("List, search, download with Range, abuse gate, export 10 MiB cap and LRO fallback obey strict bounds and escaping", () => scoped(effect {

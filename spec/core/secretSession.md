@@ -100,9 +100,9 @@ numbers values in order. Because a reference now outlives its session,
 restoration and the unresolved check accept only references the current
 session wrote into text: one that arrives in input the session did not
 write stays text. With stable references, a request with a user message
-carries the same contact-reference guidance in its system prompt every
-time and lists the kinds of the contact references its messages or system
-prompt show at the end of its latest user message. A reference that only a
+keeps its system prompt byte-identical and appends the contact-reference
+guidance together with the kinds of the contact references its messages or
+system prompt show at the end of its latest user message. A reference that only a
 tool's definition or a response schema carries is not listed: the model
 would read it as belonging to whoever the person named.
 

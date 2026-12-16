@@ -155,7 +155,7 @@ module node {
   }
 
   export interface TurnOptions {
-    readonly onStreamChunk?: (chunk: string) => void
+    readonly onStreamChunk?: (chunk: string, provisional?: boolean) => void
     readonly display?: TurnDisplay
     readonly metadata?: MemoryMetadata
     readonly input?: {
@@ -256,7 +256,6 @@ module node {
       })
       const userMessageId = await runtime.createMessageMemory(input)
       raised.push({ type: EventType.MESSAGE_RECEIVED, message: { ...input, id: userMessageId } })
-      await store.touch(roomId, input.createdAt ?? 0)
       let taskEnding: ChatTaskEnding | undefined
       const storeReply = async (content: Content): Promise<Memory[]> => {
         const kind = storedFailure(content)
@@ -294,10 +293,20 @@ module node {
       }
       let endAudienceTurn = () => {}
       try {
-        endAudienceTurn = await ownerTurnAudience(runtime, input, signal)
+        const [touchResult, audienceResult] = await Promise.allSettled([
+          store.touch(roomId, input.createdAt ?? 0),
+          ownerTurnAudience(runtime, input, signal),
+        ])
+        if (audienceResult.status === "fulfilled") endAudienceTurn = audienceResult.value
+        if (touchResult.status === "rejected") throw touchResult.reason
+        if (audienceResult.status === "rejected") throw audienceResult.reason
         session = await options.device?.({ ...input, id: userMessageId }, signal)
         const processing: AgentTurnProcessingOptions = {
-          roomHandlerLease: lease, abortSignal: signal, ...(options.onStreamChunk === undefined ? {} : { onStreamChunk: options.onStreamChunk }),
+          roomHandlerLease: lease, abortSignal: signal,
+          ...(options.onStreamChunk === undefined ? {} : {
+            onStreamChunk: (chunk: string) => options.onStreamChunk?.(chunk, true),
+            onReplyChunk: (chunk: string, provisional: boolean) => options.onStreamChunk?.(chunk, provisional),
+          }),
           ...(replyTarget === undefined ? {} : { replyTarget }),
           ...(session?.context === undefined ? {} : { deviceContext: session.context }),
           ...(options.scheduledRecap === undefined ? {} : { scheduledRecap: options.scheduledRecap }),
@@ -512,7 +521,7 @@ module node {
             id: randomUUID(), url: `data:${mimeType.toLowerCase()};base64,${data}`, title: name, filename: name, mimeType: mimeType.toLowerCase(),
           })) },
           deadline, ...(key === undefined ? {} : { key }), ...(attached === undefined ? {} : {
-            onStreamChunk: (chunk: string) => attached.writer.append(chunk, true),
+            onStreamChunk: (chunk: string, provisional?: boolean) => attached.writer.append(chunk, provisional ?? true),
             display: {
               restart: (fullText: string) => attached.writer.restart(fullText, true), settle: (fullText: string) => attached.writer.restart(fullText, false),
               acknowledge: (cue: string) => attached.writer.acknowledge(cue),

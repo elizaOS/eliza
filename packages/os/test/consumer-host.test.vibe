@@ -9,7 +9,7 @@ import { androidTools, capacitorDependencies } from "./support/android-tools.ts"
 import { scratch, writeTree } from "./support/scratch.vibe"
 
 module node {
-  import { execFileSync } from "node:child_process"
+  import { execFileSync, spawnSync } from "node:child_process"
   import { readdirSync } from "node:fs"
   import path from "node:path"
   import { orgJsonAdapterClasspath } from "./drivers/jvm-adapter.ts"
@@ -20,9 +20,17 @@ module node {
 
   function gradle(project: string, sdk: string, tasks: readonly string[], timeout: number): void {
     const wrapper = process.platform === "win32" ? "gradlew.bat" : "gradlew"
-    execFileSync(path.join(project, wrapper), ["--no-daemon", "--max-workers=2", ...tasks], {
-      cwd: project, env: { ...process.env, ANDROID_HOME: sdk }, timeout, stdio: "inherit",
+    const executable = path.join(project, wrapper)
+    const args = ["--no-daemon", "--max-workers=2", ...tasks]
+    const result = spawnSync(executable, args, {
+      cwd: project, env: { ...process.env, ANDROID_HOME: sdk }, timeout, encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
     })
+    if (result.error) throw result.error
+    if (result.status !== 0) {
+      const output = [result.stdout, result.stderr].filter(Boolean).join("\n").trim()
+      const tail = output ? `\n${output.split(/\r?\n/).slice(-80).join("\n")}` : ""
+      throw new Error(`Command failed (exit ${result.status ?? "null"}, signal ${result.signal ?? "null"}): ${executable} ${args.join(" ")}${tail}`)
+    }
   }
 
   export function runNativeSuites(project: string, sdk: string, suites: readonly { name: string; tests: object }[]): void {

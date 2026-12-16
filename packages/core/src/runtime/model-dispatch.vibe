@@ -1520,6 +1520,83 @@ function appendToLatestUserMessage(request: Record<string, unknown>, line: strin
   }
 }
 
+interface PreModelParamSnapshot {
+  readonly trackable: boolean
+  readonly tokens: readonly (string | number | boolean | null | undefined)[]
+}
+
+function capturePreModelParamSnapshot(value: unknown): PreModelParamSnapshot {
+  const tokens: (string | number | boolean | null | undefined)[] = []
+  const seen = new WeakSet<object>()
+  let trackable = true
+
+  const visit = (node: unknown): void => {
+    if (!trackable) return
+    if (node === null || node === undefined || typeof node === "string" || typeof node === "number" || typeof node === "boolean") {
+      tokens.push(typeof node, node)
+      return
+    }
+    if (typeof node === "function") {
+      tokens.push("fn")
+      return
+    }
+    if (typeof node !== "object") {
+      trackable = false
+      return
+    }
+    if (node instanceof AbortSignal) {
+      tokens.push("signal")
+      return
+    }
+    if (node instanceof Date) {
+      tokens.push("date", node.getTime())
+      return
+    }
+    if (node instanceof RegExp) {
+      tokens.push("regexp", node.source, node.flags)
+      return
+    }
+    if (seen.has(node)) {
+      trackable = false
+      return
+    }
+    seen.add(node)
+    if (Array.isArray(node)) {
+      tokens.push("arr", node.length)
+      for (let i = 0; i < node.length; i += 1) {
+        visit(node[i])
+        if (!trackable) return
+      }
+      tokens.push("/arr")
+      return
+    }
+    if (!isPlainObject(node)) {
+      trackable = false
+      return
+    }
+    const keys = Object.keys(node)
+    tokens.push("obj", keys.length)
+    for (let i = 0; i < keys.length; i += 1) {
+      const key = keys[i]
+      tokens.push("k", key)
+      visit(node[key])
+      if (!trackable) return
+    }
+    tokens.push("/obj")
+  }
+
+  visit(value)
+  return { trackable, tokens }
+}
+
+function preModelParamSnapshotsEqual(before: PreModelParamSnapshot, after: PreModelParamSnapshot): boolean {
+  if (!before.trackable || !after.trackable || before.tokens.length !== after.tokens.length) return false
+  for (let i = 0; i < before.tokens.length; i += 1) {
+    if (!Object.is(before.tokens[i], after.tokens[i])) return false
+  }
+  return true
+}
+
 effect function protectModelParams(
   run: DispatchRun,
   attempt: Attempt,
@@ -1579,6 +1656,10 @@ effect function protectModelParams(
   }
   if (hasPreModelHooks) {
     const hookedParams = modelParams
+    const beforeHookSnapshot = (stream.secret || stream.pii)
+      ? capturePreModelParamSnapshot(hookedParams)
+      : undefined
+    const beforeHookSystem = resolveEffectiveSystemPrompt({ params: hookedParams, fallback: systemPrompt })
     try foreign(() =>
       core.host.invokePipelineHooks(
         "pre_model",
@@ -1592,7 +1673,11 @@ effect function protectModelParams(
         "Pre-model pipeline hook",
       )
     )
-    if (stream.secret) {
+    const afterHookSystem = resolveEffectiveSystemPrompt({ params: modelParams, fallback: systemPrompt })
+    const hookUnchanged = beforeHookSnapshot !== undefined
+      && beforeHookSystem === afterHookSystem
+      && preModelParamSnapshotsEqual(beforeHookSnapshot, capturePreModelParamSnapshot(modelParams))
+    if (!hookUnchanged && stream.secret) {
       modelParams = try substituteSecretsFor(stream.secret, modelParams, prepared.secretsInPromptOnly)
       if (stream.secret.asyncKnownSecretRedactor) {
         modelParams = try applyAsyncKnownSecretRedactorInValue(stream.secret, modelParams)
@@ -1607,7 +1692,7 @@ effect function protectModelParams(
         systemPrompt = try foreign(() => secretSession.applyExternalKnownRedactorAsync(currentSystemPrompt))
       }
     }
-    if (stream.pii) {
+    if (!hookUnchanged && stream.pii) {
       const postHookLeaves = try collectPiiPromptLeaves(modelParams, systemPrompt, { excludeAuthored: true })
       const changedLeaves = postHookLeaves.filter((leaf) => !piiSubstitutedLeaves.has(leaf))
       if (changedLeaves.length > 0) {
@@ -1637,15 +1722,15 @@ effect function protectModelParams(
     && isPlainObject(modelParams)
   ) {
     const kinds = `Current contact reference kinds: ${contactReferences.map(({ placeholder, kind }) => `${placeholder}: ${kind}`).join(", ")}.`
-    const guidance = CONTACT_REFERENCE_GUIDANCE + (kindsFollowMessages
-      ? " When a request carries contact references, their kinds are listed at the end of its latest user message."
-      : ` ${kinds}`)
     if (Array.isArray(modelParams.messages)) {
       modelParams.messages = dropDuplicateLeadingSystemMessage(modelParams.messages, systemPrompt)
     }
-    if (kindsFollowMessages) appendToLatestUserMessage(modelParams, kinds)
-    systemPrompt = `${systemPrompt ?? ""}\n\n${guidance}`
-    modelParams.system = systemPrompt
+    if (kindsFollowMessages) {
+      appendToLatestUserMessage(modelParams, `${CONTACT_REFERENCE_GUIDANCE} ${kinds}`)
+    } else {
+      systemPrompt = `${systemPrompt ?? ""}\n\n${CONTACT_REFERENCE_GUIDANCE} ${kinds}`
+      modelParams.system = systemPrompt
+    }
   }
   return { modelParams, systemPrompt }
 }

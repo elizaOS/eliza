@@ -30,7 +30,10 @@ record, full OTA and signed target-files archive is identified by digest.
 The package uses the channel's OTA key and the original target's unsigned
 archive. It writes the incremental OTA and its compatibility record together.
 The installed source fingerprint, final target fingerprint and target AVB
-identity must match the original releases.
+identity must match the original releases. If the enrolled tool requires an
+explicit request for device-side forward error correction, the owner can set
+`incrementalFec` to `"device"`. Omission keeps the tool's default. A tool
+that refuses the request fails the operation without a fallback package.
 
 ### The key set comes only from the consumer manifest, as x509-pk8 or avb-rsa keys of RSA-4096 or ed25519 keys
 

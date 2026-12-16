@@ -247,8 +247,13 @@ public final class NativeNotificationInbox {
         if (ignored(item)) { remember(state, item, "ignored"); save(state); return; }
         remember(state, item, "dispatched"); save(state);
         boolean accepted;
-        try { authority.current(); accepted = present.post(new JSONObject(item.toString())); }
-        catch (Exception error) {
+        try {
+            JSONObject notice = new JSONObject(item.toString());
+            if (NativeNotificationRoute.view(notice.optString("deepLink", null), notice.getString("category"),
+                    notice.optString("groupKey", null), notice.optString("source", null)) == null) notice.remove("deepLink");
+            authority.current();
+            accepted = present.post(notice);
+        } catch (Exception error) {
             // error-policy:J1 the durable pre-effect marker survives a partial/ambiguous platform post.
             state.getJSONObject("seen").getJSONObject(id).put("phase", "unknown"); save(state); throw error;
         }

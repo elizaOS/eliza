@@ -108,17 +108,24 @@ expect(total([60])).toBe(54)</pre></details>
 <p>The first worker stopped. The test worker never started. No checks ran.</p>
 <details open><summary>Saved change <small>src/cart.ts</small></summary>
 <pre><del>− const sum = items.reduce(add)</del><ins>+ const sum = items.reduce(add, 0)</ins></pre></details>
-<p>The discount still needs work. Archive this task and reopen it to assign a new coordinator.</p>
-<nav><a href="#archived" data-proto-id="archive-task">Archive task</a><a href="#task">Back to project</a></nav>
+<p>The discount still needs work. Review the saved edit before starting over.</p>
+<nav><a href="#review-partial" data-proto-id="review-saved">Review saved edit</a><a href="#task">Back to project</a></nav>
+</section>
+<section id="review-partial" data-proto-id="review-partial" data-story='spec/agentOrchestrator/verification.md, "Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly"' data-quint="evaluateDiffReviewGate">
+<h1>Keep the empty cart fix</h1>
+<p>Review the change in Git. To keep it, commit just this edit before the next worker starts. Verification skips files with uncommitted changes at the start of a task.</p>
+<details open><summary>Review <small>src/cart.ts</small></summary>
+<pre><del>− const sum = items.reduce(add)</del><ins>+ const sum = items.reduce(add, 0)</ins></pre></details>
+<nav><a href="#archived" data-proto-id="archive-task">I committed the edit. Archive task</a><a href="#cancelled">Back to task</a></nav>
 </section>
 <section id="archived" data-proto-id="archived" data-story='spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion"' data-quint="archiveTask">
 <h1>Task archived</h1>
-<details open><summary>Fix the empty cart total</summary><p>The change to <code>src/cart.ts</code> remains in your workspace. The previous worker stopped before verification.</p></details>
+<details open><summary>Fix the empty cart total</summary><p>Your commit keeps the change to <code>src/cart.ts</code>. The next worker will check the discount and run all three tests.</p></details>
 <nav><a href="#reopened" data-proto-id="reopen-task">Reopen task</a><a href="#task">Back to project</a></nav>
 </section>
 <section id="reopened" data-proto-id="reopened" data-story='spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion"' data-quint="reopenTask">
 <h1>Ready to resume</h1>
-<p>The new coordinator will pick up the saved cart change, finish the discount rule and run the tests in this workspace.</p>
+<p>The new coordinator will start from your commit and verify the new changes in this workspace.</p>
 <nav><a href="#running" data-proto-id="new-coordinator" data-story='spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion"' data-quint="activateTask">Start new coordinator</a><a href="#archived">Archive again</a></nav>
 </section>
 <section id="running" data-proto-id="running" data-story='spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion"' data-quint="isInFlightTaskStatus">

@@ -125,8 +125,9 @@ effect function dispatch(routes: ReadonlyArray<Route>, options: TransportOptions
     const preparation = compute.readOnly && route.path === "/api/v1/voice/tts" && offered && request.headers["idempotency-key"] !== undefined && credential !== undefined
       ? try exit(provideService(prepareSynthesis({ request }), HttpServerRequest.MaxBodySize, ByteSize.bytes(limit))) : undefined
     if (preparation && Exit.isSuccess(preparation)) synthesis = preparation.value
+    const hasClientReplayKey = request.headers["idempotency-key"] !== undefined || request.headers["x-request-id"] !== undefined
     const receipt: InferenceRate["replay"] = !compute.readOnly ? undefined : synthesis ? { service: "speech", requestId: synthesis.requestId }
-      : route.area === "ChatCompletionRoutes" ? { service: "inference", requestId: request.headers["idempotency-key"] ?? requestId } : undefined
+      : route.area === "ChatCompletionRoutes" && hasClientReplayKey ? { service: "inference", requestId: request.headers["idempotency-key"] ?? requestId } : undefined
     const decision = try tryPromise({
       try: () => compute.admit(authorization, { rateClass: route.rateClass, ingress, credentialLimit: route.credentialLimit, complimentaryComputeRoute: complimentaryComputeRoute(route), replay: receipt }),
       catch: () => refused("ServiceUnavailable", "NoReason", now + lookupRetryMs)

@@ -573,7 +573,7 @@ async function runCreateLanes(
   const succeeded = spawned.filter((s) => s.ok)
   const failed = spawned.find((s) => !s.ok)
   const admitted = spawned.filter((s) => s.sessionId).length
-  if (doc && !admitted) tasks?.deleteTask(doc.task.id)
+  if (doc && !admitted && tasks && tasks.getTask(doc.task.id) === doc) tasks.deleteTask(doc.task.id)
   const verificationNote = review?.note
   if (review && completedLaneIds.size === plan.lanes.length) {
     for (const session of succeeded) {
@@ -664,13 +664,10 @@ async function handleSpawnAgent(
   }
   if (tasks && !doc) return failResult("spawn_agent", "TASK_STORE_FAILED", "Could not save the task. No session started.")
   const coordinator = doc?.task.completionCoordinatorSessionId
-  if (doc && coordinator) {
-    const status = acp.getSession(coordinator)?.status ?? doc.sessions.find((session) => session.sessionId === coordinator)?.status
-    if (status && status !== "completed" && isSessionTerminal(status)) {
-      return failResult("spawn_agent", "TASK_COORDINATOR_UNAVAILABLE", "The task coordinator can no longer submit changes. Inspect the workspace, archive and reopen the task, then start a new coordinator.", {
-        taskId: doc.task.id, sessionId: coordinator, acceptance: "rejected",
-      })
-    }
+  if (doc && coordinator && !acp.hasLiveCoordinator(coordinator)) {
+    return failResult("spawn_agent", "TASK_COORDINATOR_UNAVAILABLE", "The coordinator can no longer submit new work. Review interrupted edits and commit any you want to keep before retrying those files. Archive and reopen the task, then start a new coordinator.", {
+      taskId: doc.task.id, sessionId: coordinator, acceptance: "rejected",
+    })
   }
   const spawned = await runPromise(spawnForTask(acp, tasks, buildSpawnOptionsFromBag(bag, message, {
     agentType,
@@ -678,10 +675,10 @@ async function handleSpawnAgent(
     task: taskText,
     label,
     taskId: doc?.task.id,
-  }, doc, !coordinator), { signal }))
+  }, doc, !coordinator), { signal, expectedCoordinator: coordinator ?? null }))
   if ("failure" in spawned) {
     const { code, reason, sessionId, acceptance } = spawned.failure
-    if (!sessionId && doc && !existing) tasks?.deleteTask(doc.task.id)
+    if (!sessionId && doc && !existing && tasks && tasks.getTask(doc.task.id) === doc) tasks.deleteTask(doc.task.id)
     return sessionId
       ? failResult("spawn_agent", code, `Session ${sessionId}: ${reason}`, { sessionId, acceptance, taskId: doc?.task.id })
       : failResult("spawn_agent", code, reason)
@@ -1023,12 +1020,20 @@ async function handleControl(
         const explicit = strParam(bag, "sessionId")
         if (live && !resumeSessionId && (explicit ? explicit === live.id : implicitTargetReachable(live.roomId ?? "", message.roomId)) && isSessionPromptable(live.status)) resumeSessionId = live.id
       }
-      if (instruction && !resumeSessionId && tasks.canResumeTask(taskId)) {
-        for (const entry of doc.sessions) {
-          const live = acp.getSession(entry.sessionId)
-          if (live) tasks.syncSessionStatus(entry.sessionId, live.status)
+      if (tasks.canResumeTask(taskId)) {
+        if (instruction && !resumeSessionId) {
+          for (const entry of doc.sessions) {
+            const live = acp.getSession(entry.sessionId)
+            if (live) tasks.syncSessionStatus(entry.sessionId, live.status)
+          }
+          return failResult(op, "RESUME_SEND_FAILED", `Task ${taskId} was not resumed: no live session can take the instruction.`)
         }
-        return failResult(op, "RESUME_SEND_FAILED", `Task ${taskId} was not resumed: no live session can take the instruction.`)
+        const coordinator = doc.task.completionCoordinatorSessionId
+        if (!acp.canResumeWave(doc.task, instruction ? resumeSessionId : undefined)) {
+          return failResult(op, "TASK_COORDINATOR_UNAVAILABLE", coordinator
+            ? "The coordinator stopped. Review the workspace, archive and reopen the task, then start a new coordinator."
+            : "Start a coordinator for this task before resuming work.")
+        }
       }
     }
   }

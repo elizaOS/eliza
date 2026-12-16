@@ -1859,7 +1859,7 @@
         "8183c0024d81"
       ],
       "Story: See a reply as it is written / A frame marks its text provisional while any of it may be taken back, and only a whole text clears the mark": [
-        "a5585939b036",
+        "07eacac37f0d",
         "77be50598932",
         "d1f7cb588fe1"
       ],
@@ -2904,8 +2904,8 @@
         "ad88d9072b60"
       ],
       "Story: Hand my device only the notice data it can act on / A native record keeps a deep link only when the device can open it": [
-        "22168cad92fa",
-        "2e92f2a39b8f"
+        "91769b4f38da",
+        "b1d1bfab91ad"
       ]
     },
     "spec/agent/notifications.md": {
@@ -4002,13 +4002,13 @@
         "ed2ee90f8614"
       ],
       "Story: Track an orchestrated coding task from creation through verified completion / A task transitions only along valid lifecycle edges and respects coordinator authority": [
-        "a487170cd1e5",
-        "2c5bf1f568ba"
+        "d5028f92e51c",
+        "302cda0cd667"
       ],
       "Story: Track an orchestrated coding task from creation through verified completion / Verification and crash retries are strictly bounded and archive or reopen preserve generation monotonicity": [
         "c7618974c31a",
         "029c0ddad8f5",
-        "23e178a993ab"
+        "9a9a168eb10a"
       ],
       "Story: Track an orchestrated coding task from creation through verified completion / The TASKS action is offered in coding and connector contexts to the owner alone": [
         "e3b0c44298fc",
@@ -10035,8 +10035,8 @@
         "b3f9cf0fb85f"
       ],
       "Story: Authorize Drive access through the owner's Google connection / Every Drive route checks its auth class, usable grant, expected account and allowlisted Google origin": [
-        "f052ae006232",
-        "8ef49a9c2375",
+        "48dd8ee33a28",
+        "239f7f68404c",
         "59378816015b"
       ],
       "## Story: List, search, read, stream and export Drive files safely within bounds": [
@@ -10060,9 +10060,9 @@
         "417a8808e357"
       ],
       "Story: Upload files reliably via multipart or 256 KiB-aligned resumable chunks / Multipart uploads are bounded to 5 MiB, and resumable sessions advance monotonically by 256 KiB-aligned non-final chunks": [
-        "7cc38e0372d3",
-        "3410ab614354",
-        "ec15878ccedc"
+        "e52bb4223486",
+        "ff676f076c65",
+        "260d9102152f"
       ],
       "## Story: Edit Docs, Sheets and Slides safely with optimistic concurrency, bounds and SSRF protection": [
         "8417a732bf42"
@@ -13571,7 +13571,7 @@
         "dbc066ec4446"
       ],
       "Story: Restore known placeholders while keeping credentials out of replies / A conversation with stable references gives a value the same reference in every turn, and restores only references its session wrote": [
-        "e5fe1ed2a282",
+        "8ed3f6c79db6",
         "f8ec11382792"
       ],
       "Story: Restore known placeholders while keeping credentials out of replies / A reserved example contact in a tool definition or response schema stays as written": [
@@ -14589,9 +14589,9 @@
         "03cc9bc54dc7"
       ],
       "Story: Connect and read Google Drive incrementally without leaking across accounts / Drive requests read first, upgrades to write without losing held capabilities, and scopes caches to one session and connection": [
-        "2fe2811c5008",
-        "b0b294fb9e2a",
-        "6e40d4de9279"
+        "a1da4958ea09",
+        "8d93f2c54dd7",
+        "f27ed40d27ef"
       ],
       "Story: Connect and read Google Drive incrementally without leaking across accounts / Every managed Drive transport failure classifies into one actionable client failure kind": [
         "726eb30a4f65",
@@ -14601,8 +14601,8 @@
         "6b1bdd59e49c"
       ],
       "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval / Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action": [
-        "b54cbf0c155c",
-        "c6a46a89fc41"
+        "201d76b0f0fc",
+        "4c8fee4c44f8"
       ],
       "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval / DRIVE_READ, DRIVE_EDIT, DRIVE_ORGANIZE, DRIVE_SHARE and the Drive providers are offered to the owner alone in general and drive contexts": [
         "aba13cb62623",
@@ -24649,7 +24649,7 @@
         "12ba6b2bf684"
       ],
       "## Story: Sign a release only with keys I enrolled": [
-        "d18bab873d2a"
+        "097c57ba4d7f"
       ],
       "Story: Sign a release only with keys I enrolled / The key set comes only from the consumer manifest, as x509-pk8 or avb-rsa keys of RSA-4096 or ed25519 keys": [
         "1f86b486050d",
@@ -25346,9 +25346,9 @@
         "02c9c12eefed",
         "9d58a046bbbf"
       ],
-      "Story: Let my agent read my mail without holding a mail credential / The broker forwards only the owner's Gmail and Calendar reads, with the lease, while the launch's owner holds it": [
-        "137f85b1a5bf",
-        "1f4f52c18392",
+      "Story: Let my agent read my mail without holding a mail credential / The broker forwards only the owner's Gmail, Calendar and Drive reads, with the lease, while the launch's owner holds it": [
+        "e8e4d1d23d86",
+        "1f9f046515dc",
         "f6c70ea7336b"
       ],
       "Story: Let my agent read my mail without holding a mail credential / The agent gets the cloud's status and body, or a refusal naming why nothing was read, and never the credential that read it": [

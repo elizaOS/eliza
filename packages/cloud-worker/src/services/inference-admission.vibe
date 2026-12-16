@@ -193,21 +193,31 @@ return 1
 `
 const readGrantAndRates = `
 local request = cjson.decode(ARGV[1])
+local headroom = -1
+local function noteHeadroom(rem)
+  if headroom < 0 or rem < headroom then headroom = rem end
+end
 local function atLimit(key, cap)
-  return cap > 0 and tonumber(redis.call("GET", key) or 0) >= cap
+  if cap <= 0 then return false end
+  local held = tonumber(redis.call("GET", key) or 0)
+  if held >= cap then return true end
+  noteHeadroom(cap - held)
+  return false
 end
 local function countedOver(key, cap)
   if cap <= 0 then return false end
   local count = redis.call("INCR", key)
   if count == 1 then redis.call("PEXPIRE", key, request.windowMs) end
-  return count > cap
+  if count > cap then return true end
+  noteHeadroom(cap - count)
+  return false
 end
-if atLimit(KEYS[2], request.ingressLimit) then return {false, 1, false} end
+if atLimit(KEYS[2], request.ingressLimit) then return {false, 1, false, 0} end
 if request.countCredential then
-  if countedOver(KEYS[3], request.deviceLimit) then return {false, 2, false} end
-elseif atLimit(KEYS[3], request.deviceLimit) then return {false, 2, false} end
+  if countedOver(KEYS[3], request.deviceLimit) then return {false, 2, false, 0} end
+elseif atLimit(KEYS[3], request.deviceLimit) then return {false, 2, false, 0} end
 local raw = redis.call("GET", KEYS[1])
-local snapshot = {raw, 0, false}
+local snapshot = {raw, 0, false, headroom}
 if not raw or (not request.limits and not request.replay and not request.clef and not request.socket) then return snapshot end
 local ok, entry = pcall(cjson.decode, raw)
 local now = request.now
@@ -221,7 +231,8 @@ local credentialEnd = grant.caller.kind == "deviceKey" and grant.caller.expiresA
 if type(credentialEnd) ~= "number" or credentialEnd <= now then return snapshot end
 local org = grant.caller.organizationId
 local cap = request.limits and request.limits[grant.planKey]
-if (not request.computeRoute or grant.complimentaryCompute ~= true) and cap and atLimit(request.planPrefix .. org, cap) then return {raw, 3, false} end
+if (not request.computeRoute or grant.complimentaryCompute ~= true) and cap and atLimit(request.planPrefix .. org, cap) then return {raw, 3, false, 0} end
+snapshot[4] = headroom
 local views = {}
 if request.replay then
   local encoded = string.gsub(org, "[^%w_%-%.!~%*'()]", function(c) return string.format("%%%02X", string.byte(c)) end)
@@ -352,6 +363,7 @@ async function refreshGrant(input: Pick<ReadGrant, "cache" | "now" | "refresh">,
   try {
     const decision = await input.refresh()
     if (decision.kind === "allowed" || decision.refusal.code === "AuthenticationRequired" || decision.refusal.code === "AccessDenied") {
+      deleteIsolateGrant(input.cache, key)
       const until = decision.kind === "allowed" ? decision.grant.expiresAt : input.now + cacheMaxAgeMs
       await input.cache.command(["EVAL", publishGrant, 3, key, lease, pool, fence, JSON.stringify({ digest, checkedAt: input.now, decision }), observed === undefined ? cacheMaxAgeMs : until, observed === undefined ? "PX" : "PXAT"])
       return false
@@ -418,6 +430,69 @@ type ReadOnlyGrant = Omit<ReadGrant, "waitUntil"> & { readonly waitUntil: (start
 
 const revalidations = new Map<string, Promise<boolean>>()
 const fencedCheckPollMs = 100
+const isolateGrantTtlMs = 3_000
+const isolateGrantMaxEntries = 512
+const isolateGrantMaxLocalHits = 15
+
+interface IsolateGrantEntry {
+  readonly digest: string
+  readonly grant: InferenceGrant
+  readonly checkedAt: number
+  readonly observed: string
+  readonly fetchedAt: number
+  readonly windowEnd: number
+  readonly maxLocalHits: number
+  localHits: number
+}
+
+const scopedIsolateGrants = new Map<string, Map<string, IsolateGrantEntry>>()
+const unScopedIsolateGrants = new WeakMap<InferenceCache, Map<string, Map<string, IsolateGrantEntry>>>()
+
+function isolateGrantStore(cache: InferenceCache, key: string): { readonly map: Map<string, Map<string, IsolateGrantEntry>>; readonly slot: string } {
+  if (cache.scopeId !== undefined) return { map: scopedIsolateGrants, slot: `${cache.scopeId}:${key}` }
+  let map = unScopedIsolateGrants.get(cache)
+  if (map === undefined) {
+    map = new Map()
+    unScopedIsolateGrants.set(cache, map)
+  }
+  return { map, slot: key }
+}
+
+function getIsolateGrant(cache: InferenceCache, key: string, variant: string): IsolateGrantEntry | undefined {
+  const { map, slot } = isolateGrantStore(cache, key)
+  const bucket = map.get(slot)
+  if (bucket === undefined) return undefined
+  const hit = bucket.get(variant)
+  if (hit === undefined) return undefined
+  map.delete(slot)
+  map.set(slot, bucket)
+  return hit
+}
+
+function setIsolateGrant(cache: InferenceCache, key: string, variant: string, entry: IsolateGrantEntry): void {
+  const { map, slot } = isolateGrantStore(cache, key)
+  let bucket = map.get(slot)
+  if (bucket !== undefined) {
+    map.delete(slot)
+  } else {
+    if (map.size >= isolateGrantMaxEntries) {
+      const oldest = map.keys().next().value
+      if (oldest !== undefined) map.delete(oldest)
+    }
+    bucket = new Map()
+  }
+  if (bucket.size >= 8 && !bucket.has(variant)) {
+    const oldestVariant = bucket.keys().next().value
+    if (oldestVariant !== undefined) bucket.delete(oldestVariant)
+  }
+  bucket.set(variant, entry)
+  map.set(slot, bucket)
+}
+
+function deleteIsolateGrant(cache: InferenceCache, key: string): void {
+  const { map, slot } = isolateGrantStore(cache, key)
+  map.delete(slot)
+}
 
 effect function awaitFencedCheck(input: ReadOnlyGrant, key: string, digest: string, observed: string) {
   const until = (try Clock.currentTimeMillis) + refreshLeaseMs
@@ -456,12 +531,65 @@ async function observedDecision(input: ReadOnlyGrant, revalidated: boolean): Pro
   const deviceCap = countDevice ? counter.cap : 0
   const deviceKey = counter.key
   const planPrefix = prefix + "plan:" + rate + ":"
+  const isolateVariant = `${ingressKey}|${ingress?.limit ?? 0}|${deviceCap}|${rate ?? ""}|${input.rate?.complimentaryComputeRoute ? "1" : "0"}`
+  const isolateEligible = !revalidated
+    && !input.forceRefresh
+    && credential !== undefined
+    && input.rate?.replay === undefined
+    && input.rate?.clef === undefined
+    && input.rate?.socket === undefined
+    && !counter.own
+  if (input.forceRefresh) deleteIsolateGrant(input.cache, key)
+  if (isolateEligible) {
+    const hit = getIsolateGrant(input.cache, key, isolateVariant)
+    if (
+      hit !== undefined
+      && hit.digest === digest
+      && hit.grant.caller.kind === credential.kind
+      && hit.windowEnd === end
+      && hit.localHits < hit.maxLocalHits
+      && input.now >= hit.fetchedAt
+      && input.now - hit.fetchedAt < isolateGrantTtlMs
+      && (input.rate === undefined || hit.checkedAt <= input.now)
+    ) {
+      const checkNow = Math.max(input.now, Date.now())
+      const course = readOnlyCacheCourse(true, hit.checkedAt, hit.grant.expiresAt, checkNow)
+      const callerExpiry = hit.grant.caller.kind === "deviceKey" ? hit.grant.caller.expiresAt : hit.grant.caller.accessExpiresAt
+      if (course !== "WaitForRefresh" && cachedCredentialLive(callerExpiry, checkNow)) {
+        hit.localHits += 1
+        const hitCounters: string[] = []
+        if (ingress && ingress.limit > 0) hitCounters.push(ingressKey)
+        if (deviceCap > 0) hitCounters.push(deviceKey)
+        if (rate !== undefined && (!input.rate?.complimentaryComputeRoute || hit.grant.complimentaryCompute !== true)) {
+          hitCounters.push(planPrefix + hit.grant.caller.organizationId)
+        }
+        if (hitCounters.length > 0) {
+          input.waitUntil(async () => { await input.cache.command(["EVAL", countObservedRates, hitCounters.length, ...hitCounters, minute]) })
+        }
+        if (course !== "UseCurrent") {
+          const observed = hit.observed
+          input.waitUntil(async () => {
+            if (refreshing.has(key)) return
+            const hasCapacity = refreshing.size < maxConcurrentRefreshes
+            if (!hasCapacity && observed === "") return
+            if (hasCapacity) refreshing.add(key)
+            try { await refreshGrant(input, key, digest, observed, hasCapacity) } finally { if (hasCapacity) refreshing.delete(key) }
+          })
+        }
+        return { kind: "allowed", grant: { ...hit.grant, checkedAt: hit.checkedAt } }
+      }
+      deleteIsolateGrant(input.cache, key)
+    }
+  }
   let raw: unknown
   let limited = 0
+  let rawHeadroom: number
   let views: typeof observations.Type | undefined
   try {
-    if (input.rate === undefined) raw = await input.cache.command(["GET", key])
-    else {
+    if (input.rate === undefined) {
+      raw = await input.cache.command(["GET", key])
+      rawHeadroom = -1
+    } else {
       const request = {
         computeRoute: input.rate.complimentaryComputeRoute, ingressLimit: ingress?.limit ?? 0, deviceLimit: deviceCap, limits: rate === undefined ? undefined : rates[rate], planPrefix,
         countCredential: counter.own && !revalidated, windowMs: end - input.now,
@@ -472,9 +600,10 @@ async function observedDecision(input: ReadOnlyGrant, revalidated: boolean): Pro
       }
       const socket = input.cache.prefix + "speech:socket:" + (request.socket ?? "")
       const snapshot = await input.cache.command([counter.own && !revalidated ? "EVAL" : "EVAL_RO", readGrantAndRates, 4, key, ingressKey, deviceKey, socket, JSON.stringify(request)])
-      if (!Array.isArray(snapshot) || snapshot.length !== 3 || !Number.isInteger(snapshot[1]) || snapshot[1] < 0 || snapshot[1] > 3) return warming(input.now)
+      if (!Array.isArray(snapshot) || (snapshot.length !== 3 && snapshot.length !== 4) || !Number.isInteger(snapshot[1]) || snapshot[1] < 0 || snapshot[1] > 3) return warming(input.now)
       raw = snapshot[0]
       limited = snapshot[1]
+      rawHeadroom = snapshot.length === 4 && typeof snapshot[3] === "number" && Number.isInteger(snapshot[3]) ? snapshot[3] : 0
       if (snapshot[2] !== null && snapshot[2] !== false) {
         views = Option.getOrUndefined(decodeObservations(snapshot[2]))
         if (views === undefined) return warming(input.now)
@@ -495,7 +624,10 @@ async function observedDecision(input: ReadOnlyGrant, revalidated: boolean): Pro
   if (deviceCap > 0 && !counter.own && (limited === 0 || limited === 3) && !revalidated) counters.push(deviceKey)
   if (rate !== undefined && usable && (!input.rate?.complimentaryComputeRoute || grant.complimentaryCompute !== true) && limited === 0) counters.push(planPrefix + grant.caller.organizationId)
   if (counters.length > 0) input.waitUntil(async () => { await input.cache.command(["EVAL", countObservedRates, counters.length, ...counters, minute]) })
-  if (limited === 1 || limited === 2 || (limited === 3 && usable)) return denial(limitedUntil(end))
+  if (limited === 1 || limited === 2 || (limited === 3 && usable)) {
+    deleteIsolateGrant(input.cache, key)
+    return denial(limitedUntil(end))
+  }
   if (credential === undefined) return unknownCredential()
   const observed = typeof raw === "string" ? raw : ""
   const returning = !revalidated && observedForRequest && grant !== undefined && !credentialExpired && course === "WaitForRefresh" && observed !== ""
@@ -506,9 +638,26 @@ async function observedDecision(input: ReadOnlyGrant, revalidated: boolean): Pro
     if (hasCapacity) refreshing.add(key)
     try { await refreshGrant(input, key, digest, observed, hasCapacity) } finally { if (hasCapacity) refreshing.delete(key) }
   })
-  if (ownsDecision && credentialExpired) return denial(refused("AuthenticationRequired", "CredentialExpired").refusal)
+  if (ownsDecision && credentialExpired) {
+    deleteIsolateGrant(input.cache, key)
+    return denial(refused("AuthenticationRequired", "CredentialExpired").refusal)
+  }
   if (returning && await revalidate(input, key, digest, observed)) return observedDecision({ ...input, forceRefresh: false, now: Date.now() }, true)
-  if (entry === undefined || course === "WaitForRefresh") return warming(now)
+  if (entry === undefined || course === "WaitForRefresh") {
+    deleteIsolateGrant(input.cache, key)
+    return warming(now)
+  }
   const decision = entry.decision
-  return decision.kind === "denied" ? decision : { kind: "allowed", grant: { ...decision.grant, checkedAt }, ...views }
+  if (decision.kind === "denied") {
+    deleteIsolateGrant(input.cache, key)
+    return decision
+  }
+  const remainingHeadroom = rawHeadroom < 0 ? isolateGrantMaxLocalHits : Math.max(0, rawHeadroom - 1)
+  if (isolateEligible && limited === 0 && views === undefined && observed !== "" && remainingHeadroom > 0) {
+    setIsolateGrant(input.cache, key, isolateVariant, {
+      digest, grant: decision.grant, checkedAt, observed, fetchedAt: input.now, windowEnd: end,
+      maxLocalHits: Math.min(isolateGrantMaxLocalHits, remainingHeadroom), localHits: 0,
+    })
+  }
+  return { kind: "allowed", grant: { ...decision.grant, checkedAt }, ...views }
 }

@@ -8,6 +8,7 @@ export interface TurnClock {
   readonly zone: string
   readonly reading: string
   readonly line: string
+  readonly compactLine: string
 }
 
 const monthNames = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
@@ -49,7 +50,14 @@ export function turnClock(message: Memory, launchZone: string | undefined, owner
   const reading = source.ownersLocal
     ? `Local date: ${localDate} (${zone}). ${minuteReading}. Resolve today/tomorrow from this local date, not the UTC date. UTC instant: ${minuteInstant}.`
     : `${source.origin === "LaunchZone" ? "Agent" : "Server"} time: ${minuteReading} (${zone}), ISO (UTC): ${minuteInstant}; user timezone unknown.`
-  return { instant, zone, reading: fullReading(instant, zone), line: `${reading} ${comingDays(localDate, zone)}` }
+  const compactLine = source.ownersLocal
+    ? `Local date: ${localDate} (${zone}). ${minuteReading}.`
+    : `${source.origin === "LaunchZone" ? "Agent" : "Server"} time: ${minuteReading} (${zone}).`
+  return { instant, zone, reading: fullReading(instant, zone), line: `${reading} ${comingDays(localDate, zone)}`, compactLine }
+}
+
+export function isTimeQuestion(request: string): boolean {
+  return timeQuestion.test(request.trim())
 }
 
 function localClockOf(clock: TurnClock): LocalClock {
@@ -257,6 +265,10 @@ const checkingWords = "Your phone is checking that now."
 function waitsForThePhone(result: ActionResult): boolean {
   const data = record(result.data)
   return result.success === true && data?.directRequest === true && data.state === "pending"
+}
+
+export function mayNeedEventOrPhoneCheck(results: readonly ActionResult[], agentId: string): boolean {
+  return results.some((result) => waitsForThePhone(result) || changedEvent(result, agentId) !== undefined)
 }
 
 export function repeatedPhoneAnswer(reply: string, results: readonly ActionResult[], earlierAnswers: readonly string[]): Ungrounded | undefined {

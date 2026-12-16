@@ -1,4 +1,4 @@
-// spec/os/signIn/credential.md, "Story: Keep me signed in without a second copy of my key"; spec/os/signIn/credential.md, "Story: Sign out or reset cleanly"; spec/os/signIn/credential.md, "Story: Confirm it is me before a billing change"; spec/os/signIn/browserReturn.md, "Story: Complete a browser sign-in only for the client that started it"; spec/os/signIn/cloudRequests.md, "The broker forwards only the owner's Gmail and Calendar reads, with the lease, while the launch's owner holds it"
+// spec/os/signIn/credential.md, "Story: Keep me signed in without a second copy of my key"; spec/os/signIn/credential.md, "Story: Sign out or reset cleanly"; spec/os/signIn/credential.md, "Story: Confirm it is me before a billing change"; spec/os/signIn/browserReturn.md, "Story: Complete a browser sign-in only for the client that started it"; spec/os/signIn/cloudRequests.md, "The broker forwards only the owner's Gmail, Calendar and Drive reads, with the lease, while the launch's owner holds it"
 package ai.eliza.plugins.signin;
 
 import ai.eliza.os.agent.AgentCredentials;
@@ -560,7 +560,7 @@ public final class DeviceKeyJourney {
         seen.add(take("brokerCalendarFeedForOwner", GoogleBrokerJourney.read(ownerEndpoint, "/api/v1/eliza/google/calendar/feed?grantId=g1&calendarId=primary&expectedAccountId=sub1&timeMin=2026-12-09T00%3A00%3A00.000Z&timeMax=2026-12-10T00%3A00%3A00.000Z&timeZone=UTC")));
         seen.add(take("brokerCalendarEventForOwner", GoogleBrokerJourney.read(ownerEndpoint, "/api/v1/eliza/google/calendar/events/ev_1?grantId=g1&calendarId=primary")));
         seen.add(take("brokerDriveAboutForOwner", GoogleBrokerJourney.read(ownerEndpoint, "/api/v1/eliza/google/drive/about?side=owner&grantId=g1")));
-        seen.add(take("brokerDriveFilesForOwner", GoogleBrokerJourney.read(ownerEndpoint, "/api/v1/eliza/google/drive/files?side=owner&grantId=g1&pageSize=10")));
+        seen.add(take("brokerDriveFilesForOwner", GoogleBrokerJourney.read(ownerEndpoint, GoogleBrokerJourney.REVIEWED_DRIVE_FILES)));
         seen.add(take("brokerReadForAnotherOwner", GoogleBrokerJourney.read(broker.open(new AgentCredentials.Account("user-2", ACCOUNT.organizationId())), accounts)));
       }
       seen.add(take("brokerBearers", String.join(",", cloud.brokerBearers)));

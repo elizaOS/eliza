@@ -1044,35 +1044,64 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
   })
 })
 
-it.effect('Queued ACP workers preserve wave membership, verify independent file evidence and free admission slots on failure (spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits"; spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"; spec/agentOrchestrator/taskLifecycle.md, "Verification and crash retries are strictly bounded and archive or reopen preserve generation monotonicity")', effect () => {
+it.effect('Queued ACP workers preserve wave membership, verify independent file evidence and free admission slots on failure (spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits"; spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"; spec/agentOrchestrator/taskLifecycle.md, "A task transitions only along valid lifecycle edges and respects coordinator authority"; spec/agentOrchestrator/taskLifecycle.md, "Verification and crash retries are strictly bounded and archive or reopen preserve generation monotonicity")', effect () => {
   const { dir, outside, goal, validVerdict, judge, launched, live: resumed, durable, services } = try nativeTaskJourney()
   try Effect.ensuring(effect {
     const shared = initTempGitRepo(makeTempDir("waves-", realPath(dir)))
-    const saved = try Deferred.make<string>()
-    const stopWatching = durable.subscribeTaskChanges((id) => runSync(Deferred.succeed(saved, id)))
-    const preparing = try Effect.try(() => createTaskAction.handler(launched, makeMessage("prepare both"), undefined, {
-      parameters: { agents: goal, workdir: shared },
-    }))
-    const preparingId = try Deferred.await(saved)
-    stopWatching()
-    const withdrawn = try tryPromise(() => tasksAction.handler(launched, makeMessage("cancel"), undefined, {
-      parameters: { action: "cancel", taskId: preparingId },
-    }))
-    const unstarted = try tryPromise(() => preparing)
-    assert.deepStrictEqual([
-      withdrawn.success, withdrawn.effectReceipts?.map((r) => r.outcome), unstarted.error,
-      unstarted.promptData?.notLaunchedLaneIds, resumed.listSessions().length, resumed.getCapacity().queuedCount,
-    ], [true, ["applied"], "WAVE_CANCELLED", ["lane-1", "lane-2"], 0, 0])
+    for (const action of ["cancel", "archive"]) {
+      const saved = try Deferred.make<string>()
+      const stopWatching = durable.subscribeTaskChanges((id) => runSync(Deferred.succeed(saved, id)))
+      const preparing = try Effect.try(() => createTaskAction.handler(launched, makeMessage("prepare both"), undefined, {
+        parameters: { agents: goal, workdir: shared },
+      }))
+      const preparingId = try Deferred.await(saved)
+      stopWatching()
+      const withdrawn = try tryPromise(() => tasksAction.handler(launched, makeMessage(action), undefined, {
+        parameters: { action, taskId: preparingId },
+      }))
+      const unstarted = try tryPromise(() => preparing)
+      assert.deepStrictEqual([
+        withdrawn.success, withdrawn.effectReceipts?.map((r) => r.outcome), unstarted.error,
+        unstarted.promptData?.notLaunchedLaneIds, resumed.listSessions().length, resumed.getCapacity().queuedCount,
+        durable.getTask(preparingId)?.task.status,
+      ], [true, ["applied"], "WAVE_CANCELLED", ["lane-1", "lane-2"], 0, 0, action === "archive" ? "archived" : undefined])
+    }
     workspaceGit(shared, "config", "diff.noprefix", "true")
     writeTempFile(shared, "README.md", "owner change")
     writeTempFile(shared, "private.ts", "owner notes")
+    const pauseDuringLastTurn = (workdir: string) => {
+      const allowed: boolean[] = []
+      const stop = resumed.onAcpEvent((id) => {
+        const current = durable.getTaskForSession(id)
+        if (allowed.length || current?.sessions.length !== 2 || current.task.boundWorkdir !== workdir) return
+        const paused = runSync(durable.pauseTaskEffect(current.task.id))
+        allowed.push(resumed.canResumeWave(paused.task))
+      })
+      return () => { stop(); return allowed }
+    }
+    const beforeReport = pauseDuringLastTurn(shared)
     const wave = try tryPromise(() => createTaskAction.handler(launched, makeMessage("complete both"), undefined, {
       parameters: { agents: "lane-two | lane-one draft", workdir: shared, maxParallel: 1 },
     }))
     const waveId = String(wave.promptData?.taskId)
-    const [coordinator, contributor] = durable.getTask(waveId)!.sessions
-    assert.deepStrictEqual([wave.promptData?.taskStatus, coordinator?.status, contributor?.status], ["active", "completed", "ready"])
+    const pending = durable.getTask(waveId)!
+    const [coordinator, contributor] = pending.sessions
+    assert.deepStrictEqual([beforeReport(), wave.promptData?.taskStatus, coordinator?.status, contributor?.status,
+      pending.task.lifecycle.autoVerifyAttempts, pending.decisions.length], [[true], "interrupted", "completed", "ready", 0, 0])
+    const afterReport = try tryPromise(() => tasksAction.handler(launched, makeMessage("resume"), undefined, {
+      parameters: { action: "control", controlAction: "resume", taskId: waveId },
+    }))
+    const continued = durable.getTask(waveId)!.task
+    assert.deepStrictEqual([afterReport.success, continued.status, continued.lifecycle.generation,
+      continued.completionCoordinatorSessionId], [true, "active", pending.task.lifecycle.generation, coordinator?.sessionId])
     judge.evaluate = async () => "invalid-verdict-fixture"
+    const pauseWave = try tryPromise(() => tasksAction.handler(launched, makeMessage("pause"), undefined, {
+      parameters: { action: "control", controlAction: "pause", taskId: waveId },
+    }))
+    const resumeWave = try tryPromise(() => tasksAction.handler(launched, makeMessage("resume"), undefined, {
+      parameters: { action: "control", controlAction: "resume", taskId: waveId },
+    }))
+    assert.deepStrictEqual([pauseWave.success, resumeWave.success, durable.getTask(waveId)?.task.status], [true, true, "active"])
     const correction = { action: "send", sessionId: contributor!.sessionId, input: "lane-one" }
     const overlap = try tryPromise(() => tasksAction.handler(launched, makeMessage("overlap"), undefined, {
       parameters: { ...correction, input: "lane-two" },
@@ -1102,6 +1131,21 @@ it.effect('Queued ACP workers preserve wave membership, verify independent file 
         ["blocked", "blocked", 0, undefined, 0], issue)
       assert.ok(invalid.promptData?.verificationNote && invalid.promptData.verificationNote === frozen.summary)
     }
+    const declinedDir = initTempGitRepo(makeTempDir("paused-invalid-", realPath(dir)))
+    const declined = pauseDuringLastTurn(declinedDir)
+    const unfinished = try tryPromise(() => createTaskAction.handler(launched, makeMessage("check both"), undefined, {
+      parameters: { agents: "lane-one missing | lane-two", workdir: declinedDir, maxParallel: 1 },
+    }))
+    const declinedId = String(unfinished.promptData?.taskId)
+    assert.deepStrictEqual([declined(), unfinished.promptData?.taskStatus], [[false], "interrupted"])
+    const refused = try tryPromise(() => tasksAction.handler(launched, makeMessage("resume"), undefined, {
+      parameters: { action: "control", controlAction: "resume", taskId: declinedId, instruction: "lane-reopen" },
+    }))
+    assert.deepStrictEqual([refused.error, durable.getTask(declinedId)?.task.status,
+      workspaceGit(declinedDir, "ls-files", "--others", "--", "reopened.ts")], ["TASK_COORDINATOR_UNAVAILABLE", "interrupted", ""])
+    try tryPromise(() => tasksAction.handler(launched, makeMessage("archive"), undefined, {
+      parameters: { action: "archive", taskId: declinedId },
+    }))
     const retiredDir = initTempGitRepo(makeTempDir("retired-", realPath(dir)))
     const blocked = try tryPromise(() => createTaskAction.handler(launched, makeMessage("draft first"), undefined, {
       parameters: { agents: "lane-one draft | lane-two", workdir: retiredDir, maxParallel: 1 },
@@ -1112,11 +1156,32 @@ it.effect('Queued ACP workers preserve wave membership, verify independent file 
       retired.task.metadata.acceptanceEvidence, retired.decisions.length, resumed.getCapacity().activeWorkers],
       ["blocked", "blocked", 0, undefined, 0, 0])
     assert.ok(blocked.promptData?.verificationNote && blocked.promptData.verificationNote === retired.task.summary)
-    try tryPromise(() => tasksAction.handler(launched, makeMessage("archive"), undefined, { parameters: { action: "archive", taskId: retiredId } }))
-    try tryPromise(() => tasksAction.handler(launched, makeMessage("reopen"), undefined, { parameters: { action: "reopen", taskId: retiredId } }))
-    const replaced = try tryPromise(() => tasksAction.handler(launched, makeMessage("verify"), undefined, {
+    const unreviewable = try tryPromise(() => tasksAction.handler(launched, makeMessage("add worker"), undefined, {
       parameters: { action: "spawn_agent", taskId: retiredId, task: "lane-reopen" },
     }))
+    assert.deepStrictEqual([unreviewable.error, durable.getTask(retiredId)?.sessions.length, resumed.getCapacity().activeWorkers,
+      workspaceGit(retiredDir, "ls-files", "--others", "--", "reopened.ts")], ["TASK_COORDINATOR_UNAVAILABLE", 2, 0, ""])
+    workspaceGit(retiredDir, "add", "--", "one.ts")
+    workspaceGit(retiredDir, "commit", "-m", "Preserve reviewed partial change")
+    try tryPromise(() => tasksAction.handler(launched, makeMessage("archive"), undefined, { parameters: { action: "archive", taskId: retiredId } }))
+    try tryPromise(() => tasksAction.handler(launched, makeMessage("reopen"), undefined, { parameters: { action: "reopen", taskId: retiredId } }))
+    const emptyResume = try tryPromise(() => tasksAction.handler(launched, makeMessage("resume"), undefined, {
+      parameters: { action: "control", controlAction: "resume", taskId: retiredId },
+    }))
+    assert.deepStrictEqual([emptyResume.error, durable.getTask(retiredId)?.task.status, durable.getTask(retiredId)?.task.lifecycle.hasCoordinator],
+      ["TASK_COORDINATOR_UNAVAILABLE", "open", false])
+    const pauseEmpty = try tryPromise(() => tasksAction.handler(launched, makeMessage("pause"), undefined, {
+      parameters: { action: "control", controlAction: "pause", taskId: retiredId },
+    }))
+    const resumeEmpty = try tryPromise(() => tasksAction.handler(launched, makeMessage("resume"), undefined, {
+      parameters: { action: "control", controlAction: "resume", taskId: retiredId },
+    }))
+    assert.deepStrictEqual([pauseEmpty.success, resumeEmpty.success, durable.getTask(retiredId)?.task.status,
+      durable.getTask(retiredId)?.task.lifecycle.hasCoordinator], [true, true, "open", false])
+    const replaced = try tryPromise(() => tasksAction.handler(launched, makeMessage("verify"), undefined, {
+      parameters: { action: "spawn_agent", taskId: retiredId, task: "lane-one" },
+    }))
+    assert.strictEqual(workspaceGit(retiredDir, "diff", "--name-only"), "one.ts")
     const replacement = durable.getTask(retiredId)!.task
     assert.deepStrictEqual([replaced.promptData?.taskStatus, replacement.lifecycle.generation, replacement.completionCoordinatorSessionId],
       ["done", retired.task.lifecycle.generation + 1, replaced.promptData?.sessionId])
@@ -1126,14 +1191,24 @@ it.effect('Queued ACP workers preserve wave membership, verify independent file 
     const root = realPath(dir)
     services[ACP_SUBPROCESS_SERVICE_TYPE] = pool
     const stale = makeTempDir("pending-", root)
-    const worker = try pool.spawnSessionEffect({ workdir: root, task: "first" })
+    const heldDir = initTempGitRepo(makeTempDir("queued-contributor-", root))
+    const workerTask = try tryPromise(() => tasksAction.handler(launched, makeMessage("draft"), undefined, {
+      parameters: { action: "spawn_agent", task: "lane-one draft", workdir: heldDir },
+    }))
+    const worker = { sessionId: String(workerTask.promptData?.sessionId) }
+    const heldId = String(workerTask.promptData?.taskId)
     const another = try pool.spawnSessionEffect({ workdir: root, task: "second" })
+    const extra = try tryPromise(() => tasksAction.handler(launched, makeMessage("contribute"), undefined, {
+      parameters: { action: "spawn_agent", taskId: heldId, task: "lane-reopen" },
+    }))
+    assert.deepStrictEqual([extra.success, pool.getCapacity().queuedCount], [true, 1])
     const queued = try pool.spawnSessionEffect({ workdir: stale, task: "stale" })
     const following = try pool.spawnSessionEffect({ workdir: root, label: "following" })
     assert.deepStrictEqual([queued.queued, following.queued], [true, true])
     try Effect.try(() => replaceDirectoryWithLink(stale, outside))
     try tryPromise(() => pool.stopSession(worker.sessionId))
     assert.deepStrictEqual([pool.getCapacity().activeWorkers, pool.getCapacity().queuedCount], [2, 0])
+    assert.deepStrictEqual([durable.getTask(heldId)?.sessions.length, workspaceGit(heldDir, "ls-files", "--others", "--", "reopened.ts")], [1, ""])
     const promoted = pool.listSessions().filter(({ id }) => id !== worker.sessionId && id !== another.sessionId)
     assert.deepStrictEqual(promoted.map(({ label, workdir }) => [label, workdir]), [["following", root]])
   }, Effect.promise(() => pool.stop()))

@@ -352,19 +352,45 @@ device's views: a fixed one (`/chat`, `/automations`, `/clock`, `/notes`,
 `/calendar`, `/reminders`, `/tasks`, `/apps/tasks`), or a link to one
 conversation or one waiting send of the owner's own messaging accounts:
 `/slack/conversations/<team>/<conversation>`, with `/<thread ts>` for a
-thread, `/slack/drafts/<draft>`, `/telegram/chats/<peer>` and
-`/telegram/proposals/<proposal>`. Every part must be well formed: a Slack
-team, conversation and message time as Slack writes them, a Slack draft as
-`slack-draft-<uuid>`, a Telegram peer as `user:`, `chat:` or `channel:` and
-a positive number, a proposal as a positive number. Any other link, or one
-with a malformed part, is dropped, and the notice still crosses without it.
+thread, `/slack/drafts/<draft>`, `/telegram/chats/<peer>`,
+`/telegram/proposals/<proposal>`, `/signal/chats/<chat>` and
+`/signal/proposals/<proposal>`. Slack supplies a team, conversation and
+message time as Slack writes them, or a draft as `slack-draft-<uuid>`.
+Telegram supplies a peer as `user:`, `chat:` or `channel:` followed by a
+positive number, or a positive proposal number.
+
+Only a message from Signal with the matching group can carry a Signal
+link. A Signal chat is `aci:` or `group:` followed by 1 to 64 ASCII letters,
+digits, underscores or hyphens, `note:self`, or `+` followed by 7 to 15
+digits with a nonzero first digit. The group is `signal:<chat>` with the
+raw chat key. The link carries that key as one path component, encoding
+only the colon as `%3A` or the plus as `%2B`. A Signal proposal uses
+`signal:proposal` and a decimal ID from 1 through 9007199254740991 with
+no leading zeros. A tap can open a conversation or a review, never send
+or decide. This does not change [which chats notify](../../signal/notices.md).
+
+An unknown or malformed link, including extra path components, a query
+or a fragment, is dropped. So is a Signal source or group paired with
+another destination. In each case the notice still crosses without a link.
 
 ```quint
-type LinkText = FixedViewLink | SlackConversationLink | SlackThreadLink | SlackDraftLink | TelegramChatLink | TelegramProposalLink | MalformedLink | ForeignLink
+type LinkText = FixedViewLink | SlackConversationLink | SlackThreadLink | SlackDraftLink | TelegramChatLink | TelegramProposalLink | SignalChatLink | SignalProposalLink | MalformedLink | ForeignLink
+type LinkOrigin = OtherProducer | SignalChatGroup | SignalProposalGroup | InconsistentSignal
 pure def deviceOpens(link: LinkText): bool = link != MalformedLink and link != ForeignLink
-pure def keptLink(given: bool, link: LinkText): bool = given and deviceOpens(link)
-pure val linkValues = Set(FixedViewLink, SlackConversationLink, SlackThreadLink, SlackDraftLink, TelegramChatLink, TelegramProposalLink, MalformedLink, ForeignLink)
-pure def lawAMalformedOrForeignLinkIsDropped(given: bool, link: LinkText): bool =
-  (link == MalformedLink or link == ForeignLink) implies not(keptLink(given, link))
-pure def lawNoLinkIsMadeUp(link: LinkText): bool = not(keptLink(false, link))
+pure def keptLink(given: bool, link: LinkText, origin: LinkOrigin): bool =
+  given and deviceOpens(link) and
+    (if (link == SignalChatLink) origin == SignalChatGroup
+     else if (link == SignalProposalLink) origin == SignalProposalGroup
+     else origin == OtherProducer)
+pure val linkValues = Set(FixedViewLink, SlackConversationLink, SlackThreadLink, SlackDraftLink, TelegramChatLink, TelegramProposalLink, SignalChatLink, SignalProposalLink, MalformedLink, ForeignLink)
+pure def lawAMalformedOrForeignLinkIsDropped(given: bool, link: LinkText, origin: LinkOrigin): bool =
+  (link == MalformedLink or link == ForeignLink) implies not(keptLink(given, link, origin))
+pure def lawNoLinkIsMadeUp(link: LinkText, origin: LinkOrigin): bool = not(keptLink(false, link, origin))
+pure def lawSignalOpensOnlyItsOwnDestination(link: LinkText, origin: LinkOrigin): bool =
+  keptLink(true, link, origin) implies
+    (origin != InconsistentSignal and (origin == SignalChatGroup) == (link == SignalChatLink) and
+      (origin == SignalProposalGroup) == (link == SignalProposalLink))
+pure def lawMatchingSignalLinksAreKept(link: LinkText): bool =
+  (link == SignalChatLink implies keptLink(true, link, SignalChatGroup)) and
+  (link == SignalProposalLink implies keptLink(true, link, SignalProposalGroup))
 ```
