@@ -133,7 +133,7 @@ export const goalViewsAction: Action = defineAction(goalViewsActionInstance, {
       const row: GoalViewRow = {
         ownerId,
         goalId: input.goalId.trim(),
-        title: input.title.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\u{e0100}-\u{e01ef}]/gu, "").trim(),
+        title: input.title.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b\u200c\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\u{e0100}-\u{e01ef}]/gu, "").trim(),
         goalStatus: input.status.tag === "SomeGoalStatus" ? input.status.given : "GoalActive",
         goalReview: input.review.tag === "SomeGoalReview" ? input.review.given : "ReviewIdle",
       }

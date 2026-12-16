@@ -36,6 +36,11 @@ describe("goal import action zero-width title", () => {
     try Effect.try(() => {
       assert.strictEqual(result.success, true)
       assert.include(result.text ?? "", "\"Piano practice\"")
+      const joined = try tryPromise(() => goalViewsAction.handler(runtime, message, undefined, {
+        parameters: { action: "import_goal", goalId: "goal-family", title: "Family \u{1f468}\u200d\u{1f469} trip" },
+      }))
+      assert.strictEqual(joined.success, true)
+      assert.include(joined.text ?? "", "Family \u{1f468}\u200d\u{1f469} trip")
     })
   })
 })
