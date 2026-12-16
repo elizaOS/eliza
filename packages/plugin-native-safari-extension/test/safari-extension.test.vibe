@@ -558,6 +558,10 @@ it.effect('Eliza agent plugin exposes Safari memory search, active-tab analysis,
   const context = try tryPromise(() => provider!.get(runtime, message, state))
   const directSearch = try searchSafariMemory("sony", 5, port)
   const directAnalyze = try analyzeActiveSafariTab("Are there hidden fees?", port)
+  const blockedNow = createFakeSafariPort({ blockedDomains: ["amazon.com", "airbnb.com"] })
+  const blockedSearch = try searchSafariMemory("sony", 5, blockedNow.port)
+  const blockedProvider = createSafariExtensionPlugin(blockedNow.port).providers?.[0]
+  const blockedContext = try tryPromise(() => blockedProvider!.get(runtime, message, state))
 
   try equal({
     searchSuccess: searchRes?.success,
@@ -575,6 +579,10 @@ it.effect('Eliza agent plugin exposes Safari memory search, active-tab analysis,
     providerMentionsTab: context.text?.includes("Kyoto Machiya Townhouse"),
     directSearchCount: directSearch.pages.length,
     directAnalyzeOk: directAnalyze.ok,
+    blockedSearchCount: blockedSearch.pages.length,
+    blockedProviderMentionsTab: blockedContext.text?.includes("Kyoto Machiya Townhouse"),
+    blockedProviderTabUrl: blockedContext.values?.safariActiveTabUrl,
+    blockedProviderRecentCount: (blockedContext.data?.recentSafariPages as unknown[] | undefined)?.length,
   }, {
     searchSuccess: true,
     searchCount: 1,
@@ -591,6 +599,10 @@ it.effect('Eliza agent plugin exposes Safari memory search, active-tab analysis,
     providerMentionsTab: true,
     directSearchCount: 1,
     directAnalyzeOk: true,
+    blockedSearchCount: 0,
+    blockedProviderMentionsTab: false,
+    blockedProviderTabUrl: "",
+    blockedProviderRecentCount: 0,
   })
 })
 
