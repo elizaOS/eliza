@@ -65,9 +65,15 @@ effect function begin(session: Session, before: DeepLinks, after: DeepLinks) {
   }
 }
 
+const maxReceiptGap = 10_000
+
 effect function deliver(session: Session, link: FollowedLink) {
-  session.urls.set(link.receipt, link.url)
   let before = try session.links.get()
+  if (link.receipt - before.captured > maxReceiptGap) {
+    try logError("A followed link receipt is too far ahead of the captures this session has seen", { receipt: link.receipt, captured: before.captured })
+    return
+  }
+  session.urls.set(link.receipt, link.url)
   while (before.captured < link.receipt) before = try orDie(session.links.send({ type: "capture" }))
   const after = try orDie(session.links.send({ type: "deliver", id: link.receipt }))
   try begin(session, before, after)
