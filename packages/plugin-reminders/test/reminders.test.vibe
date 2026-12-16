@@ -486,6 +486,35 @@ it.effect("Ask in chat and keep it in the app: chat reminders join the list, a r
   }))
 })
 
+it.effect("Moving a chat reminder to a daily repeat in chat leaves no one-off alert behind when the list is opened (spec/reminders/lists.md, \"A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder\"; spec/assistant/reminders.md, \"A stated time moves a waiting reminder to that time, and a time already passed changes nothing\")", () => effect {
+  const scheduled = scheduler()
+  scheduled.tasks.set("chat-1", {
+    taskId: "chat-1", kind: "personal-assistant.reminder", ownerVisible: true, promptInstructions: "Water plants",
+    trigger: { kind: "once", atIso: "2026-12-01T14:00:00.000Z" }, metadata: { title: "Water plants", body: "" },
+    status: "Scheduled", firedAt: undefined, lastDecisionLog: undefined, revision: 1,
+  })
+  const phone = phoneOver(scratch(), scheduled.port)
+  const said = try tryPromise(async () => {
+    const read = async () => bodySnapshot(await phone.call("GET", "/api/reminders")).items
+    const imported = (await read()).find((item) => item.id === "rem-task-chat-1")
+    const chat = scheduled.tasks.get("chat-1") as Row
+    scheduled.tasks.set("chat-1", { ...chat, trigger: { kind: "cron", expression: "0 10 * * *", tz: zone }, revision: chat.revision + 1 })
+    const afterMove = (await read()).find((item) => item.id === "rem-task-chat-1")
+    const tasksAfterMove = [...scheduled.tasks.values()].map((task) => ({ id: task.taskId, status: task.status, trigger: task.trigger }))
+    const reopened = (await read()).find((item) => item.id === "rem-task-chat-1")
+    const shape = (item: ReminderItem | undefined) => item === undefined ? undefined
+      : { due: item.dueDate, minute: item.dueMinute, alert: item.alertMinutes, recurrence: item.recurrence, task: item.agentTaskId }
+    return { imported: shape(imported), afterMove: shape(afterMove), reopened: shape(reopened), tasksAfterMove, tasks: scheduled.tasks.size }
+  })
+  try Effect.try(() => assert.deepStrictEqual(said, {
+    imported: { due: "2026-12-01", minute: 9 * 60, alert: 0, recurrence: "none", task: "chat-1" },
+    afterMove: { due: null, minute: null, alert: null, recurrence: "none", task: null },
+    reopened: { due: null, minute: null, alert: null, recurrence: "none", task: null },
+    tasksAfterMove: [{ id: "chat-1", status: "Scheduled", trigger: { kind: "cron", expression: "0 10 * * *", tz: zone } }],
+    tasks: 1,
+  }))
+})
+
 const setupActionPhone = () => {
   const dir = scratch()
   const scheduled = scheduler()
