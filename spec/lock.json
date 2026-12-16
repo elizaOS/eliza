@@ -2904,8 +2904,8 @@
         "ad88d9072b60"
       ],
       "Story: Hand my device only the notice data it can act on / A native record keeps a deep link only when the device can open it": [
-        "22168cad92fa",
-        "2e92f2a39b8f"
+        "91769b4f38da",
+        "b1d1bfab91ad"
       ]
     },
     "spec/agent/notifications.md": {

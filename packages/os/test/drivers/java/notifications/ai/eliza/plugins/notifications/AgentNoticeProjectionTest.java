@@ -379,13 +379,57 @@ public final class AgentNoticeProjectionTest {
     check(shade.withdrawn.size() == 3 && shade.shown().contains(draft.getString("id")) && failures.isEmpty(),
         "a notice from another epoch or a retired watcher cannot withdraw the current presentation");
 
+    for (String link : List.of(
+        "/signal/chats/aci%3Aalice", "/signal/chats/group%3Aab_C-2", "/signal/chats/note%3Aself",
+        "/signal/chats/%2B15551234567", "/signal/proposals/7", "/signal/proposals/9007199254740991")) {
+      check(("app:/" + link).equals(NativeNotificationRoute.uri("app", link, direct.getString("id"), EPOCH, NEXT_EPOCH)),
+          "a Signal tap forwards one canonical path without the agent chat's identifiers");
+    }
+    for (String invalid : List.of(
+        "/signal/chats/aci:alice", "/signal/chats/aci%3aalice", "/signal/chats/aci%253Aalice",
+        "/signal/chats/aci%3A%61lice", "/signal/chats/aci%3Aalice%2Fsend", "/signal/chats/aci%3Aalice/approve",
+        "/signal/chats/aci%3Aalice?send=yes", "/signal/chats/aci%3Aalice#message", "/signal/chats/aci%3Aalice%",
+        "/signal/chats/group%3A", "/signal/chats/note%3Aother", "/signal/chats/%2B01234567",
+        "/signal/chats/+15551234567", "/signal/chats/%2b15551234567", "/signal/chats/%2B123456",
+        "/signal/chats/aci%3Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "/signal/chats/%2B1234567890123456", "/signal/chat/aci%3Aalice", "https://signal/chats/aci%3Aalice",
+        "/signal/proposals/0", "/signal/proposals/01", "/signal/proposals/-1", "/signal/proposals/1.5",
+        "/signal/proposals/9007199254740992", "/signal/proposals/7?approve=true", "/signal/proposals/7#review",
+        "/signal/proposals/7/approve")) {
+      check(NativeNotificationRoute.uri("app", invalid, direct.getString("id"), null, null) == null,
+          "a malformed Signal link opens no view");
+    }
+    JSONObject signal = agent.notify("Signal", "/signal/chats/aci%3Aalice", "signal:aci:alice");
+    JSONObject review = agent.notify("Review", "/signal/proposals/7", "signal:proposal");
+    JSONObject wrongChat = agent.notify("Mixed", "/signal/chats/aci%3Aalice", "signal:aci:bob");
+    JSONObject wrongGroup = agent.notify("Mixed", "/signal/proposals/7", "signal:aci:carol");
+    JSONObject wrongView = agent.notify("Mixed", "/chat", "signal:aci:dave");
+    JSONObject wrongCategory = agent.notify("Mixed", "/signal/chats/group%3Ateam", "signal:group:team").put("category", "workflow");
+    for (JSONObject notice : List.of(signal, review, wrongChat, wrongGroup, wrongView, wrongCategory)) agent.arrive(notice);
+    JSONObject oldChat = agent.notify("Signal", "/signal/chats/%2B15551234567", "signal:+15551234567").put("source", "signal");
+    JSONObject other = agent.notify("Mixed", "/signal/chats/group%3Aother", "signal:group:other").put("source", "slack");
+    JSONObject unknown = agent.notify("Unknown", "/signal/chats/aci%3Aunknown", "signal:aci:unknown");
+    for (JSONObject legacy : List.of(oldChat, other, unknown)) agent.publish("notification", new JSONObject().put("notification", legacy));
+    settle(work);
+    check(shade.posted.subList(7, 16).equals(List.of(signal.getString("id") + " signal/chats/aci%3Aalice",
+        review.getString("id") + " signal/proposals/7", wrongChat.getString("id") + " null",
+        wrongGroup.getString("id") + " null", wrongView.getString("id") + " null", wrongCategory.getString("id") + " null",
+        oldChat.getString("id") + " signal/chats/%2B15551234567", other.getString("id") + " null",
+        unknown.getString("id") + " null")),
+        "the host sees a Signal destination only for a message with its exact chat or proposal group");
+    agent.read(signal);
+    agent.remove(review);
+    settle(work);
+    check(!shade.shown().contains(signal.getString("id")) && !shade.shown().contains(review.getString("id")),
+        "reading the chat and removing the proposal retire their own notices");
+
     CountDownLatch busy = new CountDownLatch(1);
     work.execute(() -> { try { busy.await(); } catch (InterruptedException stopped) { Thread.currentThread().interrupt(); } });
     agent.arrive(agent.notify("Dana", "/telegram/chats/user:9", "telegram:user:9"));
     try {
       projection.retire().toCompletableFuture().get(5, TimeUnit.SECONDS);
     } finally { busy.countDown(); }
-    check(work.awaitTermination(5, TimeUnit.SECONDS) && agent.watchers.isEmpty() && shade.posted.size() == 7 && failures.isEmpty()
+    check(work.awaitTermination(5, TimeUnit.SECONDS) && agent.watchers.isEmpty() && shade.posted.size() == 16 && failures.isEmpty()
         && shade.shown().isEmpty(), "retirement drops queued work, clears the shade and stops the watch");
     try {
       retirementRace(retirements, BlockedWork.Page);
