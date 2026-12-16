@@ -29,7 +29,7 @@ it("return no to-do target mutation values with blank-rendering edges", () => {
   assert.strictEqual(todoTargetValuesText("\u200b"), undefined)
   assert.strictEqual(todoTargetValuesId("owner-1"), "owner-1")
   const todos = todoTargetValuesVisible([
-    { todoId: 1, content: "\u200bShip it\u2800", todoStatus: "\u200bTodoCompleted" },
+    { todoId: 1, content: "\u200bShip it\u2800", todoStatus: "TodoCompleted" },
     { todoId: 2, content: "\u2800", todoStatus: "TodoPending" },
     { todoId: 3, content: "Later", todoStatus: "Todo\u200bPending" },
   ] as never)
@@ -82,4 +82,8 @@ it("a keycap with selectors or a second enclosing mark is not mutated", () => {
   assert.strictEqual(todoTargetValuesText("1\u20E3\u20DD"), "1\u20E3\u20DD")
   assert.strictEqual(todoTargetValuesText("x1\u20E3\u20DD"), "x1\u20E3\u20DD")
   assert.strictEqual(todoTargetValuesText("1\u20E3\u20E3"), "1\u20E3")
+})
+
+it("exact enum spellings are not cleaned before validation", () => {
+  assert.deepStrictEqual(todoTargetValuesVisible([{ todoId: 9, content: "Ship it", todoStatus: "\u200bTodoCompleted" }] as never), [])
 })

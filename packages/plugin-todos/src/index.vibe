@@ -526,10 +526,9 @@ export function todoTargetValuesId(value: string | undefined): string | undefine
 export function todoTargetValuesVisible(todos: readonly Todo[]): Todo[] {
   return todos.flatMap((todo) => {
     const content = todoTargetValuesText(todo.content)
-    const todoStatus = todoTargetValuesText(todo.todoStatus)
-    if (content === undefined || todoStatus === undefined) return []
-    if (todoTargetValuesId(todoStatus) !== todoStatus || /\p{M}/u.test(todoStatus)) return []
-    return [{ ...todo, content, todoStatus: todoStatus as TodoStatus }]
+    if (content === undefined) return []
+    if (todoTargetValuesId(todo.todoStatus) !== todo.todoStatus || /\p{M}/u.test(todo.todoStatus)) return []
+    return [{ ...todo, content }]
   })
 }
 
