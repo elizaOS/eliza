@@ -376,6 +376,12 @@ effect function instrument(name: string, namespace: string, tests: readonly stri
   }
 }
 
+it.effect.skipIf(!emulator || nativeTools.kind === "missing")('Read the location switch while a battery report waits (spec/os/android/system.md, "A fact is reported only as Android answered it, and unknown is never off")', effect () => {
+  try instrument("system", "ai.eliza.plugins.system", [
+    "SystemDeviceReaderInstrumentedTest#readConnectivityAndLocationWhileThePowerReportWaits",
+  ])
+}, 1_200_000)
+
 it.effect.skipIf(!emulator || nativeTools.kind === "missing")('Leave a view during a location read and stop receiving updates (spec/nativeLocation/index.md, "Story: Use a fresh device location and stop updates when I close the view"; spec/os/android/system.md, "A location fix needs a grant at the time of the read, and a cached fix is never older than asked")', effect () => {
   try instrument("location", "ai.eliza.plugins.location", [
     "LocationFixReaderInstrumentedTest#navigationAndTimeoutContinueDuringProviderLookup",
@@ -383,6 +389,7 @@ it.effect.skipIf(!emulator || nativeTools.kind === "missing")('Leave a view duri
     "LocationFixReaderInstrumentedTest#timeoutSettlesOnceAndRemovesTheListener",
     "LocationFixReaderInstrumentedTest#watchDeliversUpdatesAndCancellationStopsDelivery",
     "LocationFixReaderInstrumentedTest#invalidDurationsRejectBeforeRegistering",
+    "LocationFixReaderInstrumentedTest#capacitorRegistersAWatchAndClearsItWhileAnotherFixIsPending",
   ])
 }, 1_200_000)
 

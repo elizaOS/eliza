@@ -13,6 +13,9 @@ import android.os.PowerManager;
 import android.provider.Settings;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * System switch, network and power facts an ordinary app may read without a permission it does
@@ -22,6 +25,57 @@ import java.util.Map;
  */
 public final class SystemFacts {
     private SystemFacts() {}
+
+    public interface Reply {
+        void complete(Map<String, Object> facts);
+    }
+
+    private enum Reading {
+        REPORT, WIFI, LOCATION;
+
+        final AtomicBoolean busy = new AtomicBoolean();
+        final Executor worker = Executors.newSingleThreadExecutor();
+
+        Map<String, Object> readFrom(Context app) {
+            if (this == REPORT) return read(app);
+            Map<String, Object> facts = new LinkedHashMap<>();
+            if (this == LOCATION) fact(facts, "locationEnabled", () -> locationEnabled(app));
+            else fact(facts, "wifiActive", () -> transport(app.getSystemService(ConnectivityManager.class), NetworkCapabilities.TRANSPORT_WIFI));
+            return facts;
+        }
+    }
+
+    public static void request(Context app, Object field, Reply reply) {
+        Reading source;
+        if (field == null) source = Reading.REPORT;
+        else if ("wifiActive".equals(field)) source = Reading.WIFI;
+        else if ("locationEnabled".equals(field)) source = Reading.LOCATION;
+        else {
+            reply.complete(null);
+            return;
+        }
+        if (!source.busy.compareAndSet(false, true)) {
+            reply.complete(null);
+            return;
+        }
+        source.worker.execute(() -> {
+            Map<String, Object> facts;
+            try {
+                facts = source.readFrom(app);
+            } catch (RuntimeException unavailable) {
+                facts = null;
+            } finally {
+                source.busy.set(false);
+            }
+            reply.complete(facts);
+        });
+    }
+
+    private static Boolean locationEnabled(Context context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null;
+        android.location.LocationManager location = context.getSystemService(android.location.LocationManager.class);
+        return location == null ? null : location.isLocationEnabled();
+    }
 
     /** Settings.Global.WIFI_ON: 1 and 2 (kept on in airplane mode) are on, 0 and 3 off; else unknown. */
     public static Boolean wifiSwitch(int value) {
@@ -83,13 +137,7 @@ public final class SystemFacts {
             return adapter == null ? null : adapterSwitch(adapter.getState());
         });
         fact(out, "airplaneMode", () -> binarySwitch(Settings.Global.getInt(resolver, Settings.Global.AIRPLANE_MODE_ON)));
-        fact(out, "locationEnabled", () -> {
-            // LocationManager.isLocationEnabled() is API 28; on older hosts calling it throws
-            // NoSuchMethodError, an Error that fact() would not catch, so the fact stays unknown.
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null;
-            android.location.LocationManager location = context.getSystemService(android.location.LocationManager.class);
-            return location == null ? null : location.isLocationEnabled();
-        });
+        fact(out, "locationEnabled", () -> locationEnabled(context));
         fact(out, "mobileDataEnabled", () -> {
             if (!context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_TELEPHONY)) return null;
             android.telephony.TelephonyManager telephony = context.getSystemService(android.telephony.TelephonyManager.class);
@@ -143,6 +191,7 @@ public final class SystemFacts {
     }
 
     private static Boolean transport(ConnectivityManager connectivity, int transport) {
+        if (connectivity == null) return null;
         NetworkCapabilities network = connectivity.getNetworkCapabilities(connectivity.getActiveNetwork());
         return network != null && network.hasTransport(transport);
     }

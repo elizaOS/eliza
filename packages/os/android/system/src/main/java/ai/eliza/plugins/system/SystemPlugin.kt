@@ -180,9 +180,14 @@ open class SystemPlugin : Plugin() {
     /** System switch, transport and power facts; a key Android did not answer is absent (unknown). */
     @PluginMethod
     fun getSystemFacts(call: PluginCall) {
-        val facts = JSObject()
-        for ((key, value) in SystemFacts.read(context)) facts.put(key, value)
-        call.resolve(facts)
+        SystemFacts.request(context.applicationContext, call.data.opt("field")) { values ->
+            if (values == null) call.reject("System information is unavailable", "UNAVAILABLE")
+            else {
+                val facts = JSObject()
+                for ((key, value) in values) facts.put(key, value)
+                call.resolve(facts)
+            }
+        }
     }
 
     /**

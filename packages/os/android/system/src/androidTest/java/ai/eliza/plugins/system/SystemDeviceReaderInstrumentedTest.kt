@@ -5,11 +5,18 @@
 package ai.eliza.plugins.system
 
 import android.app.role.RoleManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioManager
 import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -20,6 +27,40 @@ class SystemDeviceReaderInstrumentedTest {
 
     private val context: Context
         get() = InstrumentationRegistry.getInstrumentation().targetContext
+
+    @Test
+    fun readConnectivityAndLocationWhileThePowerReportWaits() {
+        val reading = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val delayed = object : ContextWrapper(context) {
+            override fun registerReceiver(receiver: BroadcastReceiver?, filter: IntentFilter): Intent? {
+                if (filter.hasAction(Intent.ACTION_BATTERY_CHANGED)) {
+                    reading.countDown()
+                    check(release.await(8, TimeUnit.SECONDS))
+                }
+                return super.registerReceiver(receiver, filter)
+            }
+        }
+        fun request(field: String?): CompletableFuture<Map<String, Any>?> {
+            val reply = CompletableFuture<Map<String, Any>?>()
+            SystemFacts.request(delayed, field) { reply.complete(it) }
+            return reply
+        }
+        val report = request(null)
+        try {
+            assertTrue(reading.await(3, TimeUnit.SECONDS))
+            for (field in listOf("wifiActive", "locationEnabled")) {
+                val facts = requireNotNull(request(field).get(2, TimeUnit.SECONDS))
+                assertEquals(setOf(field), facts.keys)
+                assertTrue(facts[field] is Boolean)
+            }
+            assertEquals(null, request(null).get(1, TimeUnit.SECONDS))
+            assertTrue(!report.isDone)
+        } finally {
+            release.countDown()
+        }
+        assertTrue(requireNotNull(report.get(3, TimeUnit.SECONDS))["batteryPercent"] is Int)
+    }
 
     @Test
     fun readStatus_returnsRealPackageNameAndRoles() {

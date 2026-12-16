@@ -133,7 +133,9 @@ module android {
         level.current = Math.min(level.max, Math.max(0, volume))
         return { stream, current: phone.unreadable.includes(stream) ? -1 : level.current, max: level.max }
       },
-      getSystemFacts: async () => ({ wifiEnabled: false, bluetoothEnabled: "yes", airplaneMode: false, batteryPercent: 140, interruptionFilter: "priority" }),
+      getSystemFacts: async (options?: { field: string }) => options
+        ? { [options.field]: options.field === "wifiActive" }
+        : { wifiEnabled: false, bluetoothEnabled: "yes", airplaneMode: false, batteryPercent: 140, interruptionFilter: "priority" },
       openAppInfo: async (target: { packageName: string; user?: string }) => {
         phone.calls.push(`openAppInfo:${target.packageName}`)
         if (target.user !== undefined) throw rejection("Work profile is gone", "profile-unavailable")
@@ -257,6 +259,8 @@ it.live("Report device facts honestly (spec/os/android/system.md, \"Story: Repor
   const location = locationClient(located.plugin, located.name)
 
   const facts = try promise(() => system.getSystemFacts())
+  const wifi = try promise(() => system.getSystemFacts({ field: "wifiActive" }))
+  const locationSwitch = try promise(() => system.getSystemFacts({ field: "locationEnabled" }))
   const switches = try promise(() => system.switchStates())
   const unbuilt = try refusal(() => system.getLaunchInfo())
 
@@ -276,6 +280,8 @@ it.live("Report device facts honestly (spec/os/android/system.md, \"Story: Repor
   try Effect.try(() => assert.deepStrictEqual(
     {
       facts,
+      wifi,
+      locationSwitch,
       switches: [switches.wifiEnabled, switches.bluetoothEnabled, switches.airplaneMode, switches.locationEnabled],
       unbuilt,
       fresh: fresh.kind === "fix" ? [fresh.source, fresh.precise] : fresh.kind,
@@ -287,6 +293,8 @@ it.live("Report device facts honestly (spec/os/android/system.md, \"Story: Repor
     },
     {
       facts: { wifiEnabled: false, airplaneMode: false, interruptionFilter: "priority" },
+      wifi: { wifiActive: true },
+      locationSwitch: { locationEnabled: false },
       switches: ["off", "unknown", "off", "unknown"],
       unbuilt: "BridgeUnavailable",
       fresh: ["fresh", false],
