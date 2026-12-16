@@ -669,9 +669,13 @@ module node {
     } finally { await db.close() }
   }
 
+  export function storageOwnerWritten(value: string): boolean {
+    return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc\u{E0001}\u{E0020}-\u{E007F}]/gu, "").trim().length > 0
+  }
+
   export async function openDeviceStorage(options: DeviceStorageOptions): Promise<{ agentId: UUID; adapter: IDatabaseAdapter }> {
     if (!Number.isSafeInteger(options.embeddingDimensions) || options.embeddingDimensions < 0 ||
-      (options.account !== null && (!options.account.userId.trim() || !options.account.organizationId.trim()))) {
+      (options.account !== null && (!storageOwnerWritten(options.account.userId) || !storageOwnerWritten(options.account.organizationId)))) {
       throw new Error("Invalid device storage owner or embedding dimension")
     }
     const state = await claimDeviceState(options.stateDirectory, options.persistMemory)
@@ -699,5 +703,5 @@ module node {
     }
   }
 }
-export { createDeviceStorageSnapshot, openDeviceStorage, type DeviceStorageOptions } from node
+export { createDeviceStorageSnapshot, openDeviceStorage, storageOwnerWritten, type DeviceStorageOptions } from node
 export type { DeviceStorageSnapshot } from "./schema.vibe"
