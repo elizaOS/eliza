@@ -21,7 +21,7 @@ export effect function identifyEmbeddingVector(
   vector: number[],
   spaceId: string | null,
 ): number[]!ElizaError {
-  if (spaceId !== null && (!spaceId.trim() || spaceId !== spaceId.trim())) {
+  if (spaceId !== null && (!spaceId.trim() || /\s/u.test(spaceId))) {
     throw new ElizaError(
       "Embedding representation requires a canonical identifier",
       {
