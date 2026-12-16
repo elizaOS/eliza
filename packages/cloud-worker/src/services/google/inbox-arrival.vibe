@@ -19,6 +19,11 @@ const providerId = /^[A-Za-z0-9_-]{1,255}$/
 export const historyId = /^[1-9][0-9]{0,19}$/
 export const historyBefore = (earlier: string, later: string) => earlier.length < later.length || (earlier.length === later.length && earlier < later)
 
+export function pageTokenWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
+
 export effect function inboxWatchInput(query: URLSearchParams, caller: InboxWatchCaller) {
   const grants = query.getAll("grantId")
   const cursors = query.getAll("cursor")
@@ -66,7 +71,7 @@ export effect function observeInboxWatch<E, R>(watch: InboxWatch | undefined, no
       additions.every(({ message }) => providerId.test(message.id))
     const token = page.nextPageToken
     const continuation = token === undefined ? "EndOfHistory"
-      : token.length > 0 && token.length <= 2048 && !visited.has(token) ? "FreshPageToken" : "InvalidPageToken"
+      : pageTokenWritten(token) && token.length <= 2048 && !visited.has(token) ? "FreshPageToken" : "InvalidPageToken"
     const outcome = inboxPageOutcome(pageCount, validPage, additions.length > 0, continuation)
     if (outcome === "ArrivalFound" || outcome === "NoArrival") return { watch, arrived: outcome === "ArrivalFound" }
     if (outcome === "RefusePage" || token === undefined) throw new InboxHistoryInvalid()

@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { pageTokenWritten } from "../src/services/google/inbox-arrival.vibe"
+
+it("No inbox page token renders as nothing", () => {
+  assert.isFalse(pageTokenWritten("\u200b"))
+  assert.isFalse(pageTokenWritten("  "))
+  assert.isTrue(pageTokenWritten("tok-1"))
+})
