@@ -67,7 +67,8 @@ export effect function openVaultEditor(
 ): PasswordEditorResult!(VaultOperationRefused | Cause.UnknownError) {
   const status = try tryPromise(() => device.status())
   try requireVaultAuthority(vaultAuthorityFromStatus(status, options), "OpenVaultEditor")
-  const result = try tryPromise(() => device.openEditor(options.input))
+  const input = options.input?.entryId === undefined ? options.input : { ...options.input, entryId: options.input.entryId.replace(/(?:\p{Cf}|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}])/gu, "") || options.input.entryId }
+  const result = try tryPromise(() => device.openEditor(input))
   return try guardPublicVaultPayload("OpenVaultEditor", "VaultReceipt", result)
 }
 
