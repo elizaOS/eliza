@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { connectionNameWritten } from "../src/connection.vibe"
+
+it("No connection name renders as nothing", () => {
+  assert.isFalse(connectionNameWritten("\u200b"))
+  assert.isFalse(connectionNameWritten("  "))
+  assert.isTrue(connectionNameWritten("Ada"))
+})
