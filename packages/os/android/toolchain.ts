@@ -7,8 +7,12 @@ import process from "node:process";
 const JAVA_MAJOR = 21;
 const JVM_ROOT = "/usr/lib/jvm";
 
+export function candidateWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+}
+
 function firstExisting(paths: readonly (string | undefined)[]): string | null {
-  return paths.find((candidate): candidate is string => candidate !== undefined && candidate !== "" && fs.existsSync(candidate)) ?? null;
+  return paths.find((candidate): candidate is string => candidate !== undefined && candidateWritten(candidate) && fs.existsSync(candidate)) ?? null;
 }
 
 export function resolveAndroidSdkRoot(env: NodeJS.ProcessEnv = process.env): string | null {
