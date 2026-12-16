@@ -11,6 +11,7 @@ const expression = new RegExp(String.raw`^(?:(\d{4}-\d{2}-\d{2})\b|(next\s+week(
 
 type Reading =
   | { readonly kind: "fixed"; readonly day: number }
+  | { readonly kind: "relative"; readonly offset: number }
   | { readonly kind: "weekday"; readonly weekday: number; readonly nextWeek: boolean }
   | { readonly kind: "dayOfMonth"; readonly dayOfMonth: number; readonly month: NetworkDayMonth }
 
@@ -29,6 +30,8 @@ function monthOf(named: string | undefined): NetworkDayMonth {
 }
 
 function readExpression(words: string): Reading | undefined {
+  const relative = /^(today|tomorrow)\b/u.exec(words)
+  if (relative !== null) return { kind: "relative", offset: relative[1] === "tomorrow" ? 1 : 0 }
   const found = expression.exec(words)
   if (found === null) return undefined
   const [, iso, weekBefore, next, named, weekAfter, the, dayOfMonth, ordinal, namedMonth] = found
@@ -41,6 +44,7 @@ function readExpression(words: string): Reading | undefined {
 function dayOf(reading: Reading, today: number): number {
   switch (reading.kind) {
     case "fixed": return reading.day
+    case "relative": return today + reading.offset
     case "weekday": return reading.weekday < 0 ? absentDay : statedNetworkWeekday(today, reading.weekday, reading.nextWeek)
     case "dayOfMonth": return statedNetworkDayOfMonth(today, reading.dayOfMonth, reading.month)
   }
@@ -59,6 +63,6 @@ export function statedNetworkWindow(text: string, today: number): AvailabilityWi
   if (starts?.kind === "weekday" && !starts.nextWeek && /\bnext\s+week\b/u.test(words)) starts = { ...starts, nextWeek: true }
   const begins = starts === undefined ? absentDay : dayOf(starts, today)
   let until = ends === undefined ? absentDay : dayOf(ends, today)
-  if (ends !== undefined && ends.kind !== "fixed" && begins >= 0 && until >= 0 && until <= begins) until = dayOf(ends, begins)
+  if (ends !== undefined && (ends.kind === "weekday" || ends.kind === "dayOfMonth") && begins >= 0 && until >= 0 && until <= begins) until = dayOf(ends, begins)
   return { begins, ends: until }
 }
