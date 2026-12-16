@@ -708,11 +708,12 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
   it.effect("Enforces guild management gates, Admin rejection, templates, slash commands, and pairing rate limits (spec/discord/guildManagement.md, \"Structural guild writes fail closed and Administrator permission is never granted\")", () => effect {
     resetPairRateLimitStateForTesting()
     const createdChannels: string[] = []
+    const createdChannelTypes: string[] = []
     const backend: ManageableGuildBackend = {
       id: "900000000000000001",
       name: "Test Guild",
       createCategory: async (name) => ({ id: "cat-1", name }),
-      createChannel: async (input) => { createdChannels.push(input.name); return { id: "ch-1", name: input.name } },
+      createChannel: async (input) => { createdChannels.push(input.name); createdChannelTypes.push(input.type); return { id: "ch-1", name: input.name } },
       editChannel: async (id, patch) => ({ id, name: patch.name ?? "edited" }),
       deleteChannel: async () => undefined,
       createRole: async (input) => ({ id: "role-1", name: input.name }),
@@ -760,6 +761,30 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       gates: resolveGuildManagementGates({ channels: true }),
       operation: "create_channel",
       name: "ops-alerts",
+      auditReason: "Requested by server owner",
+    }))
+    const voiceCreate = try promise(() => executeGuildManagement(backend, {
+      accountId: "default",
+      guildId: backend.id,
+      requesterId: "admin-1",
+      grant,
+      providerAllows: true,
+      gates: resolveGuildManagementGates({ channels: true }),
+      operation: "create_channel",
+      name: "voice-lounge",
+      channelType: "Voice",
+      auditReason: "Requested by server owner",
+    }))
+    const unknownTypeCreate = try promise(() => executeGuildManagement(backend, {
+      accountId: "default",
+      guildId: backend.id,
+      requesterId: "admin-1",
+      grant,
+      providerAllows: true,
+      gates: resolveGuildManagementGates({ channels: true }),
+      operation: "create_channel",
+      name: "announcements",
+      channelType: "announcment",
       auditReason: "Requested by server owner",
     }))
     const tplValid = BUILT_IN_GUILD_TEMPLATES.every((t) => validateGuildTemplate(t).valid)
@@ -935,7 +960,11 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.isFalse(adminRejected.ok)
       assert.isTrue(permCheck.rejectedAdmin)
       assert.isTrue(allowedCreate.ok)
-      assert.deepStrictEqual(createdChannels, ["ops-alerts"])
+      assert.isTrue(voiceCreate.ok)
+      assert.isFalse(unknownTypeCreate.ok)
+      assert.strictEqual(unknownTypeCreate.error, "DISCORD_UNKNOWN_CHANNEL_TYPE")
+      assert.deepStrictEqual(createdChannels, ["ops-alerts", "voice-lounge"])
+      assert.deepStrictEqual(createdChannelTypes, ["text", "voice"])
       assert.isTrue(tplValid)
       assert.strictEqual(dest.serverId, backend.id)
       assert.strictEqual(operationToManagementKind("create_role"), "DiscordManageRoles")
