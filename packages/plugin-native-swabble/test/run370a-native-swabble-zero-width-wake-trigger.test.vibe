@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { startWakeListening, type WakeLease } from "../src/index.vibe"
+
+describe("startWakeListening zero-width wake trigger", () => {
+  it.effect("listens for a wake trigger under the phrase its zero-width characters hide", effect () => {
+    const lease: WakeLease = { leaseId: "listener-1", enabled: true, microphoneGranted: true, ownerEnabled: true }
+    const started: string[][] = []
+    const port = {
+      checkPermissions: async () => ({ microphone: "granted", speechRecognition: "granted" }),
+      start: async (options: { config: { triggers: string[] } }) => {
+        started.push(options.config.triggers)
+        return { started: true }
+      },
+    }
+    try startWakeListening(lease, { config: { triggers: ["hey\u200b eliza"] } } as never, port as never)
+    try Effect.try(() => assert.deepStrictEqual(started, [["hey eliza"]]))
+  })
+})
