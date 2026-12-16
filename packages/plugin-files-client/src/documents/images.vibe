@@ -83,7 +83,7 @@ export function imageRefused(reason: ImageRefusal): ImageRefused {
 }
 
 export function imageAdmitted(image: { readonly type: string; readonly size: number }): boolean {
-  return admitsImageBytes(scanImageTypes.includes(image.type), image.size)
+  return admitsImageBytes(scanImageTypes.includes(image.type.replace(/[\u200b\ufeff\u2060]/gu, "")), image.size)
 }
 
 export function pageSetAdmitted(pages: readonly { readonly type: string; readonly size: number }[]): boolean {
