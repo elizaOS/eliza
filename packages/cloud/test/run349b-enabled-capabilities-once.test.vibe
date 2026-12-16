@@ -1,0 +1,6 @@
+import { assert, it } from "@effect/vitest"
+import { enabledCapabilities } from "../src/profile/profile.vibe"
+
+it("Each enabled capability lists once however often it is named", () => {
+  assert.deepStrictEqual(enabledCapabilities({ capabilities: ["maps", "maps", "billing"] } as never), ["maps", "billing"])
+})
