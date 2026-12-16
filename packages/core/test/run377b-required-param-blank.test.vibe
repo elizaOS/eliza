@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { valueIsPresent } from "../src/actions/resolve-action-args.vibe"
+
+it("No required parameter renders as nothing", () => {
+  assert.isFalse(valueIsPresent("\u2066"))
+  assert.isFalse(valueIsPresent("\u2069"))
+  assert.isFalse(valueIsPresent("\u206a"))
+  assert.isFalse(valueIsPresent("\ufe0f"))
+  assert.isFalse(valueIsPresent("  "))
+  assert.isTrue(valueIsPresent("Ada"))
+  assert.isTrue(valueIsPresent(0))
+})
