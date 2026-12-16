@@ -1,0 +1,21 @@
+import { assert, describe, it } from "@effect/vitest"
+import { managedDriveClient } from "../src/index.vibe"
+
+describe("managedDriveClient delete and emptyTrash zero-width driveId", () => {
+  it.effect("deletes and empties trash in the drive its driveId zero-width characters hide", effect () => {
+    const calls: string[] = []
+    const transport = {
+      effect request(path: string) {
+        calls.push(path)
+        return { ok: true }
+      },
+    }
+    const client = managedDriveClient(transport as never)
+    client.deleteFilePermanently("file_1", { ownerConfirmed: true, driveId: "drive\u200b_1\u2066" }) catch () => undefined
+    client.emptyTrash({ ownerConfirmed: true, driveId: "drive\u2069_1\u206a\ufe0f" }) catch () => undefined
+    try Effect.try(() => {
+      assert.isTrue(calls[0]?.includes("driveId=drive_1") && !calls[0]?.includes("%E2%80%8B"))
+      assert.isTrue(calls[1]?.includes("driveId=drive_1"))
+    })
+  })
+})
