@@ -100,9 +100,24 @@ export function slackAgent(connection: SlackAgentConnection, http: Layer.Layer<H
     commands: (accountId) => Effect.map(call("GET", `${account(accountId)}/commands`, SlackCommandsWire), (listed) => listed.commands),
     runCommand: (accountId, request) => call("POST", `${account(accountId)}/commands`, SlackCommandResultWire, request),
     drafts: () => Effect.map(call("GET", "/api/slack/drafts", SlackDraftsWire), (listed) => listed.drafts),
-    revise: (draftId, text) => call("POST", `/api/slack/drafts/${piece(draftId)}/revise`, SlackDraftWire, { text }),
-    approve: (draftId, revision) => call("POST", `/api/slack/drafts/${piece(draftId)}/approve`, SlackDraftWire, { revision }),
-    decline: (draftId) => call("POST", `/api/slack/drafts/${piece(draftId)}/decline`, SlackDraftWire),
+    effect revise(draftId, text) {
+      if (draftId.replace(/[\s\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc]/gu, "") === "") {
+        throw new SlackAgentFailed({ status: 0, code: "SLACK_INVALID_DRAFT", message: "The draft could not be read." })
+      }
+      return try call("POST", `/api/slack/drafts/${piece(draftId)}/revise`, SlackDraftWire, { text })
+    },
+    effect approve(draftId, revision) {
+      if (draftId.replace(/[\s\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc]/gu, "") === "") {
+        throw new SlackAgentFailed({ status: 0, code: "SLACK_INVALID_DRAFT", message: "The draft could not be read." })
+      }
+      return try call("POST", `/api/slack/drafts/${piece(draftId)}/approve`, SlackDraftWire, { revision })
+    },
+    effect decline(draftId) {
+      if (draftId.replace(/[\s\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc]/gu, "") === "") {
+        throw new SlackAgentFailed({ status: 0, code: "SLACK_INVALID_DRAFT", message: "The draft could not be read." })
+      }
+      return try call("POST", `/api/slack/drafts/${piece(draftId)}/decline`, SlackDraftWire)
+    },
     front: (accountId, channel) => Effect.asVoid(call("POST", "/api/slack/front", Done, { ...(accountId === undefined ? {} : { accountId }), ...(channel === undefined ? {} : { channel }) })),
     activity: (after, shown) => call("GET", `/api/slack/activity${query({ after: String(after), account: shown?.accountId, channel: shown?.channel })}`, SlackActivityPageWire),
   }
