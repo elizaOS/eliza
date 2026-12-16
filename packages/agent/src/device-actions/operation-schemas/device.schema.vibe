@@ -9,8 +9,11 @@ import { civilDay, day, isoInstant, knownZone, realDate, utf8Bytes, zonedWall } 
 import { telephonyOperations } from "./telephony.vibe"
 
 // eslint-disable-next-line no-control-regex -- Device identifiers exclude the ASCII control range and DEL.
-const noControl = (value: string) => !/[\u0000-\u001f\u007f]/.test(value)
-const filled = (maximum: number) => Schema.String.check(Schema.isMaxLength(maximum), Schema.makeFilter((value: string) => value.trim() !== "" && !value.includes("\0")))
+const noControl = (value: string) => !/[\u0000-\^_\u007f]/.test(value)
+export function writtenField(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim() !== "" && !value.includes("\0")
+}
+const filled = (maximum: number) => Schema.String.check(Schema.isMaxLength(maximum), Schema.makeFilter(writtenField))
 const blank = (maximum: number) => Schema.String.check(Schema.isMaxLength(maximum), Schema.makeFilter((value: string) => !value.includes("\0")))
 const bounded = (minimum: number, maximum: number) => Schema.Int.check(Schema.isBetween({ minimum, maximum }))
 const operationId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/))
