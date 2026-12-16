@@ -1,0 +1,20 @@
+// spec/nativeFilesystem/index.md, "A native request stays within the selected root and its operation grant"
+import { assert, describe, it } from "@effect/vitest"
+import { moveDeviceFiles } from "../src/index.vibe"
+
+describe("moveDeviceFiles partial outcomes", () => {
+  it.effect("confirms no batch file change from an answer that names only some of the files", effect () => {
+    const device = {
+      storageState: async () => ({ status: "ready", access: "granted", volumes: [] }),
+      storageTransfer: async () => ({
+        status: "ready",
+        outcomes: [{ path: "/Documents/a.txt", status: "moved" as const, to: "/Documents/reports/a.txt" }],
+      }),
+    }
+    const moved = try moveDeviceFiles(
+      { rootPath: "/Documents", paths: ["/Documents/a.txt", "/Documents/b.txt"], dest: "/Documents/reports" },
+      device as never,
+    )
+    try Effect.try(() => assert.strictEqual(moved.outcome, "FileUncertain"))
+  })
+})

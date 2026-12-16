@@ -54,11 +54,12 @@ function filesStatusToEffect(status: FilesStatus): FileEffect {
   }
 }
 
-function outcomeRowsToEffect(status: FilesStatus, outcomes: readonly FileOutcomeRow[] | undefined): FileEffect {
+function outcomeRowsToEffect(status: FilesStatus, outcomes: readonly FileOutcomeRow[] | undefined, expectedRows: number): FileEffect {
   if (status !== "ready") return filesStatusToEffect(status)
-  if (outcomes === undefined || outcomes.length === 0) return "FileApplied"
+  if (outcomes === undefined) return "FileApplied"
   if (outcomes.some((row) => row.status === "missing")) return "FileMissing"
   if (outcomes.some((row) => row.status === "invalid")) return "FileDenied"
+  if (outcomes.length !== expectedRows) return "FileUncertain"
   if (outcomes.some((row) => row.status === "failed" || row.status === "changed" || row.status === "unchanged")) return "FileUncertain"
   return "FileApplied"
 }
@@ -105,7 +106,7 @@ effect function runDeviceRowOperation(
     return { outcome: deviceFileOutcome(fence, op, "FileDenied"), rows: emptyRows }
   }
   const reply = tryPromise(invoke) catch () => undefined
-  const observed: FileEffect = reply === undefined ? "FileUnavailable" : outcomeRowsToEffect(reply.status, reply.outcomes)
+  const observed: FileEffect = reply === undefined ? "FileUnavailable" : outcomeRowsToEffect(reply.status, reply.outcomes, input.paths.length)
   return {
     outcome: deviceFileOutcome(fence, op, observed),
     rows: reply?.outcomes ?? emptyRows,
