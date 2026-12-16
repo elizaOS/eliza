@@ -944,6 +944,7 @@ it.effect('The owner\'s stated zone runs their clock, a trip overrides it only d
     try followOwnerClock("z3")
     const onTrip = zones()
     const invalidTravel = try recordTravel(seen.now - 1, seen.now + 86_400_000, "constructor")
+    try equal([try recordTravel(Number.NaN, seen.now + 86_400_000, "Europe/Berlin"), try recordTravel(seen.now - 1, Number.POSITIVE_INFINITY, "Europe/Berlin")], [false, false])
     const travelling = try ownerClockAt(seen.now)
     const back = try ownerClockAt(seen.now + 2 * 86_400_000)
     try equal([stated.zone, ignored.changed, invalidTravel, travelling, back, try ownerCalendarZone()], ["America/Los_Angeles", false, false, "Europe/Berlin", "America/Los_Angeles", "America/Los_Angeles"])
