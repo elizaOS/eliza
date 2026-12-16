@@ -124,10 +124,10 @@ function stripOptionalServerDeps(cargoToml: string): string {
 }
 
 export function trailingLineWritten(value: string): boolean {
-  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+  return value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim().length > 0;
 }
 
-function rewriteSolanaLibRs(libRs: string, specModNames: readonly string[]): string {
+export function rewriteSolanaLibRs(libRs: string, specModNames: readonly string[]): string {
   const rawLines = libRs.split("\n");
   const kept: string[] = [];
   for (let i = 0; i < rawLines.length; i++) {
