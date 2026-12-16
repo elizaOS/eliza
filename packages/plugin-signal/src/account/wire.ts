@@ -384,7 +384,7 @@ function decodeAttachmentPointer(bytes: Uint8Array): DecodedSignalAttachment | u
     ...(id === undefined ? {} : { id }),
     ...(contentType === undefined ? {} : { contentType }),
     ...(size === undefined ? {} : { size }),
-    ...(fileName === undefined ? {} : { fileName }),
+    ...(sanitizeSignalAttachmentFileName(fileName) === undefined ? {} : { fileName: sanitizeSignalAttachmentFileName(fileName) }),
     ...(width === undefined ? {} : { width }),
     ...(height === undefined ? {} : { height }),
     ...(caption === undefined ? {} : { caption }),
@@ -647,6 +647,15 @@ export function computeSafetyNumber60(
   const digits60 = `${halves[0]} ${halves[1]}`
   const fingerprint = createHash("sha256").update(digits60, "utf8").digest("hex").slice(0, 32)
   return { digits60, fingerprint }
+}
+
+const unsafeAttachmentFileNameChars = /[\p{Cc}\p{Cn}\p{Cs}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u
+
+export function sanitizeSignalAttachmentFileName(fileName: string | undefined): string | undefined {
+  if (fileName === undefined) return undefined
+  const trimmed = fileName.trim()
+  if (trimmed === "" || trimmed.length > 255 || trimmed === "." || trimmed === ".." || trimmed.includes("/") || trimmed.includes("\\") || unsafeAttachmentFileNameChars.test(trimmed)) return undefined
+  return trimmed
 }
 
 export function decodeValidatedBase64(raw: string, maxBytes: number): Buffer {

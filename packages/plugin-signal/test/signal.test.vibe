@@ -21,6 +21,7 @@ import {
   openSignalAccount,
   openSignalAgent,
   parseSignalLinkUri,
+  sanitizeSignalAttachmentFileName,
   sealLocalStore,
   signalAccountRoutes,
   signalActions,
@@ -590,6 +591,10 @@ it.live("P1 routes cover profile, privacy, PIN, forward, pin-message, block, cle
 
   const badParam = try tryPromise(() => call("POST", "/api/signal/account/chats/{id}/pin", { parameters: [["id", "bad id!"]], body: { pinned: true } }))
   const badAttParam = try tryPromise(() => call("GET", "/api/signal/account/attachments/{id}", { parameters: [["id", "../etc/passwd"]] }))
+  const badAttName = try tryPromise(() => call("POST", "/api/signal/account/attachments", { body: { mime: "text/plain", base64: toBase64("hello"), fileName: "evil\u202egnp.exe" } }))
+  const badAttNameCn = try tryPromise(() => call("POST", "/api/signal/account/attachments", { body: { mime: "text/plain", base64: toBase64("hello"), fileName: "report\u0378secret.pdf" } }))
+  const badAttNamePath = try tryPromise(() => call("POST", "/api/signal/account/attachments", { body: { mime: "text/plain", base64: toBase64("hello"), fileName: "../escape.txt" } }))
+  const goodAttName = try tryPromise(() => call("POST", "/api/signal/account/attachments", { body: { mime: "text/plain", base64: toBase64("hello"), fileName: "café notes.txt" } }))
   const badJoinLink = try tryPromise(() => call("POST", "/api/signal/account/groups/join", { body: { inviteLink: "https://evil.example/#abc12345" } }))
   const profRes = try tryPromise(() => call("PATCH", "/api/signal/account/profile", { body: { displayName: "Alice S", about: "Building", aboutEmoji: "✨", username: "alice.01" } }))
   const privRes = try tryPromise(() => call("PATCH", "/api/signal/account/privacy", { body: { readReceipts: false, typingIndicators: false, phoneNumberSharing: "nobody" } }))
@@ -623,6 +628,11 @@ it.live("P1 routes cover profile, privacy, PIN, forward, pin-message, block, cle
     assert.strictEqual(cancelRes.status, 200)
     assert.strictEqual(badParam.status, 400)
     assert.strictEqual(badAttParam.status, 400)
+    assert.strictEqual(badAttName.status, 400)
+    assert.strictEqual(badAttNameCn.status, 400)
+    assert.strictEqual(badAttNamePath.status, 400)
+    assert.strictEqual(goodAttName.status, 200)
+    assert.strictEqual((goodAttName.body as { fileName?: string }).fileName, "café notes.txt")
     assert.strictEqual(badJoinLink.status, 400)
     assert.strictEqual(profRes.status, 200)
     assert.strictEqual((profRes.body as { username?: string }).username, "alice.01")
@@ -770,5 +780,33 @@ it.effect("Wire protobuf round-trips, AttachmentPointer decode, real X25519 DH, 
     assert.strictEqual(signalBridgeAdmits(true, verifyBearerConstantTime("Bearer secret-token-123456", "secret-token-123456")), true)
     assert.strictEqual(signalBridgeAdmits(false, true), false)
     assert.strictEqual(verifyBearerConstantTime("Bearer wrong-token-123456", "secret-token-123456"), false)
+  })
+})
+
+it.effect("Signal attachment file names refuse display-spoofing characters and keep ordinary names (spec/signal/conversation.md, \"Story: Read and write a Signal conversation safely\")", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(sanitizeSignalAttachmentFileName("photo.png"), "photo.png")
+    assert.strictEqual(sanitizeSignalAttachmentFileName("café notes.txt"), "café notes.txt")
+    assert.strictEqual(sanitizeSignalAttachmentFileName("  report 2026.pdf  "), "report 2026.pdf")
+    assert.strictEqual(sanitizeSignalAttachmentFileName(undefined), undefined)
+    assert.strictEqual(sanitizeSignalAttachmentFileName(""), undefined)
+    assert.strictEqual(sanitizeSignalAttachmentFileName("   "), undefined)
+    assert.strictEqual(sanitizeSignalAttachmentFileName("."), undefined)
+    assert.strictEqual(sanitizeSignalAttachmentFileName(".."), undefined)
+    assert.strictEqual(sanitizeSignalAttachmentFileName("../escape.txt"), undefined)
+    assert.strictEqual(sanitizeSignalAttachmentFileName("dir\\file.txt"), undefined)
+    assert.strictEqual(sanitizeSignalAttachmentFileName("evil\u202egnp.exe"), undefined)
+    assert.strictEqual(sanitizeSignalAttachmentFileName("evil\u2066gnp.exe"), undefined)
+    assert.strictEqual(sanitizeSignalAttachmentFileName("a\u061cb.txt"), undefined)
+    assert.strictEqual(sanitizeSignalAttachmentFileName("a\u200eb.txt"), undefined)
+    assert.strictEqual(sanitizeSignalAttachmentFileName("a\u200fb.txt"), undefined)
+    assert.strictEqual(sanitizeSignalAttachmentFileName("a\u0000b.txt"), undefined)
+    assert.strictEqual(sanitizeSignalAttachmentFileName("a\u0085b.txt"), undefined)
+    assert.strictEqual(sanitizeSignalAttachmentFileName("a\u007fb.txt"), undefined)
+    assert.strictEqual(sanitizeSignalAttachmentFileName("report\u0378secret.pdf"), undefined)
+    assert.strictEqual(sanitizeSignalAttachmentFileName("report\u0b80secret.pdf"), undefined)
+    assert.strictEqual(sanitizeSignalAttachmentFileName("a\ud800b.txt"), undefined)
+    assert.strictEqual(sanitizeSignalAttachmentFileName(`${"a".repeat(251)}.txt`), `${"a".repeat(251)}.txt`)
+    assert.strictEqual(sanitizeSignalAttachmentFileName(`${"a".repeat(252)}.txt`), undefined)
   })
 })
