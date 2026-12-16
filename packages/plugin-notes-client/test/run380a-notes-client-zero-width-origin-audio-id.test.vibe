@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { noteOriginOf, resolveNoteLink } from "../src/client.vibe"
+
+const revision = "a".repeat(64)
+
+describe("note origin zero-width audio identifier", () => {
+  it.effect("resolves a note origin by the audio identifier its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(noteOriginOf({ version: 1, noteId: "note-1", audioId: "audio\u200b-1\u2066\u2069\u206a\ufe0f", revision })?.audioId, "audio-1")
+      const resolved = resolveNoteLink(
+        { version: 1, noteId: "note-1", audioId: "audio\u200b-1", revision },
+        [{ id: "note-1", title: "Errands", audio: { audioId: "audio-1" } }],
+      )
+      assert.strictEqual(resolved.status, "found")
+    })
+  })
+})
