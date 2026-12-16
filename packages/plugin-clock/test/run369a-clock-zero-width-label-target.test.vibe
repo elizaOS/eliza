@@ -1,0 +1,43 @@
+import { assert, describe, it } from "@effect/vitest"
+import { clockActions } from "../src/agent.vibe"
+
+describe("clock zero-width label target", () => {
+  it.effect("matches an alarm or timer by the label its zero-width characters hide", effect () => {
+    const alarmIntents: Array<{ id?: number }> = []
+    const timerIntents: Array<{ id?: number }> = []
+    const snapshot = {
+      now: 1700000000000, zone: "UTC",
+      alarms: { issued: 2, items: [
+        { id: 1, hour: 7, minute: 30, daysMask: 0, label: "Wake", enabled: true, phase: "Idle", snoozeMinutes: 10, missed: false },
+        { id: 2, hour: 8, minute: 0, daysMask: 0, label: "Gym", enabled: true, phase: "Idle", snoozeMinutes: 10, missed: false },
+      ] },
+      timers: { issued: 2, items: [
+        { id: 1, durationMs: 600000, remainingMs: 600000, label: "Tea", status: "Running" },
+        { id: 2, durationMs: 600000, remainingMs: 600000, label: "Eggs", status: "Running" },
+      ] },
+      world: { cities: [] },
+    }
+    const keeper = {
+      moment: () => ({ now: snapshot.now, zone: "UTC" }),
+      snapshot: effect () => snapshot,
+      alarm: effect (intent: { id?: number }) => { alarmIntents.push(intent); return snapshot },
+      timer: effect (intent: { id?: number }) => { timerIntents.push(intent); return snapshot },
+      world: effect () => snapshot,
+      wake: () => {},
+      close: () => {},
+    }
+    const actions = clockActions(keeper as never)
+    const toggled = try tryPromise(() => actions[0]!.handler({} as never, { content: { text: "" } } as never, undefined, {
+      parameters: { action: "toggle", label: "Wa\u200bke" },
+    } as never)) as { success?: boolean }
+    const paused = try tryPromise(() => actions[1]!.handler({} as never, { content: { text: "" } } as never, undefined, {
+      parameters: { action: "pause", label: "Te\u200ba" },
+    } as never)) as { success?: boolean }
+    try Effect.try(() => {
+      assert.strictEqual(toggled.success, true)
+      assert.strictEqual(paused.success, true)
+      assert.deepStrictEqual(alarmIntents.map((intent) => intent.id), [1])
+      assert.deepStrictEqual(timerIntents.map((intent) => intent.id), [1])
+    })
+  })
+})
