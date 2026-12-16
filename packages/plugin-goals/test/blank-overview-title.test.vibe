@@ -1,0 +1,28 @@
+// spec/goals/index.md, "Story: Review my goals and check-in history"; spec/goals/index.md, "Only the owner's goals are returned in the selected status group"; spec/goals/index.md, "A goal's history is scoped to the exact owner and goal identifier"; spec/goals/index.md, "GOAL_VIEWS lists the owner's goals, reads check-in history, and imports eligible records"; spec/goals/index.md, "The owner's goal overview is offered in the goals and general contexts"
+import { assert, it } from "@effect/vitest"
+import { goalOverviewId, goalOverviewText } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(goalOverviewText("\u200b"), undefined)
+  assert.strictEqual(goalOverviewText("\u2800"), undefined)
+  assert.strictEqual(goalOverviewText("\uFFFC"), undefined)
+  assert.strictEqual(goalOverviewText("\u{16FE4}"), undefined)
+  assert.strictEqual(goalOverviewText("\u11A7"), undefined)
+  assert.strictEqual(goalOverviewText("\u11FF"), undefined)
+  assert.strictEqual(goalOverviewText("\u0301"), undefined)
+  assert.strictEqual(goalOverviewText("\uFFFF"), undefined)
+  assert.strictEqual(goalOverviewText("\uD800"), undefined)
+  assert.strictEqual(goalOverviewText("\uE000"), undefined)
+  assert.strictEqual(goalOverviewText("\u0378"), undefined)
+  assert.strictEqual(goalOverviewText("e\u0301"), "e\u0301")
+  assert.strictEqual(goalOverviewText("report\u200b"), "report")
+  assert.strictEqual(goalOverviewText("Ana \u0301"), "Ana")
+})
+
+it("list no goal with a blank-rendering title in the overview", () => {
+  assert.strictEqual(goalOverviewText("Run daily"), "Run daily")
+  assert.strictEqual(goalOverviewText("\u200bRun daily"), "Run daily")
+  assert.strictEqual(goalOverviewText("\u200b"), undefined)
+  assert.strictEqual(goalOverviewId("goal-1"), "goal-1")
+  assert.strictEqual(goalOverviewId("goal\u200b-1"), undefined)
+})
