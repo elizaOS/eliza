@@ -14,9 +14,11 @@ describe("createWorkflowDispatchService blank-rendering key", () => {
     }
     const dispatch = createWorkflowDispatchService(() => service as never)
     try tryPromise(() => dispatch.execute("workflow-1", {}, { idempotencyKey: "\u200b" }))
+    try tryPromise(() => dispatch.execute("workflow-1", {}, { idempotencyKey: "\u00ad\ufe0f" }))
     try Effect.try(() => {
-      assert.strictEqual(submitted.length, 1)
+      assert.strictEqual(submitted.length, 2)
       assert.notStrictEqual(submitted[0], "dispatch:\u200b")
+      assert.notStrictEqual(submitted[1], "dispatch:\u00ad\ufe0f")
     })
   })
 })
