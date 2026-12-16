@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { modelListed } from "../src/models/own-key-provider.vibe"
+
+it("An own-key model reads past its listing spelling", () => {
+  assert.strictEqual(modelListed([" small-model ", "large-model"], "small-model"), true)
+  assert.strictEqual(modelListed(["small-model"], " small\u2066-model "), true)
+  assert.strictEqual(modelListed(["small\u2069-model"], "small-model"), true)
+  assert.strictEqual(modelListed(["small\u206a-model"], "small-model"), true)
+  assert.strictEqual(modelListed(["other-model"], "small-model"), false)
+})
