@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { providerFieldWritten } from "../src/types/provider-integrations.vibe"
+
+it("No provider integration field renders as nothing", () => {
+  assert.isFalse(providerFieldWritten("\u200b"))
+  assert.isFalse(providerFieldWritten("  "))
+  assert.isTrue(providerFieldWritten("provider-1"))
+})
