@@ -45,7 +45,11 @@ export interface BoundModels {
 
 error BindRefused
 
-const Nonblank = Schema.String.check(Schema.isPattern(/\S/))
+export function bindingTextWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
+const Nonblank = Schema.String.check(Schema.isPattern(/\S/), Schema.makeFilter(bindingTextWritten))
 const Push = Schema.Struct({
   version: Schema.Int.check(Schema.isGreaterThan(0)),
   credential: Schema.RedactedFromValue(Nonblank),

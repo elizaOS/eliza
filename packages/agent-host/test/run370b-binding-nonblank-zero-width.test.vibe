@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { bindingTextWritten } from "../src/models/binding.vibe"
+
+it("No binding credential renders as nothing", () => {
+  assert.isFalse(bindingTextWritten("\u200b"))
+  assert.isFalse(bindingTextWritten("  "))
+  assert.isTrue(bindingTextWritten("user-1"))
+})
