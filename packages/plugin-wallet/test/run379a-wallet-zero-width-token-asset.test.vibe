@@ -6,6 +6,8 @@ describe("assetId zero-width token address", () => {
     try Effect.try(() => {
       assert.strictEqual(assetId({ kind: "token", address: "0xA\u200bBC\u2066\u2069\u206a\ufe0f" }), "0xABC")
       assert.strictEqual(assetId({ kind: "native" }), "native")
+      assert.throws(() => assetId({ kind: "token", address: "\u200b\u2066" }))
+      assert.throws(() => assetId({ kind: "token", address: "   " }))
     })
   })
 })
