@@ -1,5 +1,5 @@
 // spec/agent/notificationSummaries.md, "One canonical privacy screen blocks sensitive, locked, invalid, opted-out and disabled notifications"; spec/agent/notificationSummaries.md, "Conversations stay out of promotional bundles"
-import { detectSuspiciousPatterns } from "@elizaos/core"
+import { detectSuspiciousPatterns, stripInvisibleFormatChars } from "@elizaos/core"
 import {
   resolveBundle,
   screenSensitivity,
@@ -174,7 +174,6 @@ const newsPattern = /\b(?:breaking|headline|newsletter|digest|briefing|report|ar
 const socialPattern = /\b(?:liked\s+your|commented\s+on|mentioned\s+you|followed\s+you|reposted|tagged\s+you|reacted\s+to)\b/i
 const recommendationsPattern = /\b(?:recommended|picked\s+for\s+you|for\s+you|trending|suggested|you\s+might\s+like|new\s+episode)\b/i
 
-const hiddenFormatCharsPattern = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]+/g
 const slopPrefixPattern = /^(?:summary|notification|alert|message|here(?:'s| is)(?: a| the)? summary)\s*[:\-\u2013\u2014]\s*/i
 const boundaryMarkerPattern = /<<<|>>>|EXTERNAL_UNTRUSTED_CONTENT|END_EXTERNAL_UNTRUSTED_CONTENT|SECURITY\s+NOTICE|UNTRUSTED\s+DATA/i
 const codeFencePattern = /^```(?:json)?\s*([\s\S]*?)\s*```$/i
@@ -238,10 +237,12 @@ function replaceAsciiControlChars(text: string): string {
   return out
 }
 
+function stripHiddenChars(text: string, replacement: string): string {
+  return stripInvisibleFormatChars(text, replacement).replace(/[\u200c\u200d]/g, replacement)
+}
+
 function normalizeScreenField(field: string, replaceHiddenWithSpace: boolean): string {
-  const hiddenHandled = replaceHiddenWithSpace
-    ? field.replace(hiddenFormatCharsPattern, " ")
-    : field.replace(hiddenFormatCharsPattern, "")
+  const hiddenHandled = stripHiddenChars(field, replaceHiddenWithSpace ? " " : "")
   return replaceAsciiControlChars(hiddenHandled).replace(/\s+/g, " ").trim()
 }
 
@@ -317,7 +318,7 @@ function trimToMaxLength(text: string, limit: number): string {
 }
 
 function sanitizeNotificationSummary(raw: string): string {
-  const collapsed = replaceAsciiControlChars(raw).replace(hiddenFormatCharsPattern, " ").replace(/\s+/g, " ").trim()
+  const collapsed = stripHiddenChars(replaceAsciiControlChars(raw), " ").replace(/\s+/g, " ").trim()
   const unquoted = stripQuotes(collapsed).replace(slopPrefixPattern, "").trim()
   return trimToMaxLength(stripQuotes(unquoted), maxSummaryLength)
 }
