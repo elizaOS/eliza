@@ -1,0 +1,6 @@
+import { assert, it } from "@effect/vitest"
+import { declaredCapabilityNames } from "../src/device-actions/workflow-offer.vibe"
+
+it("Declared capabilities read past their spelling", () => {
+  assert.deepStrictEqual(declaredCapabilityNames([" ScreenPress ", "Screen\\u2066Press", "Photos\\u2069ViewV1", "Clock\\u206aV1", "Screen\\ufe0fControlV1"]), ["ScreenPress", "PhotosViewV1", "ClockV1", "ScreenControlV1"])
+})
