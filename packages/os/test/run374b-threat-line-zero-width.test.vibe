@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { threatLineWritten } from "../browser/protection/policy.mjs"
+
+it("No threat feed line renders as nothing", () => {
+  assert.isFalse(threatLineWritten("\u200b"))
+  assert.isFalse(threatLineWritten("  "))
+  assert.isTrue(threatLineWritten("evil.example"))
+})
