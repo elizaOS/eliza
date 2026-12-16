@@ -86,7 +86,7 @@ export interface SealRequest {
 /** What a sealed box holds, or how many jobs keep it from being saved now. */
 export type Sealed = { readonly facts: BoxFacts; readonly busy: 0 } | { readonly facts: null; readonly busy: number };
 
-export const isSealed = (value: unknown): value is Sealed => isRecord(value) && typeof value.busy === "number"
+export const isSealed = (value: unknown): value is Sealed => isRecord(value) && Number.isSafeInteger(value.busy) && (value.busy as number) >= 0
   && (value.busy === 0 ? isBoxFacts(value.facts) : value.facts === null);
 
 /** `box.ts seal <box> <repoKey> <worktreeKey> <node> <home>`. */
