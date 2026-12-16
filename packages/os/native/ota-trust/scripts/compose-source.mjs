@@ -23,6 +23,10 @@ function inventory(directory, prefix = "") {
  * The caller admits its reviewed source pin before calling. Every input byte is
  * content-addressed and rechecked on cache reuse; no mutable hard links are used.
  */
+export function policyFieldWritten(value) {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+}
+
 export function composeTrustSource({
   sharedSource,
   hostPolicy,
@@ -46,7 +50,7 @@ export function composeTrustSource({
     ([key, value]) =>
       key !== "schema" &&
       key !== "runtimeExcludedAgentDirectories" &&
-      (typeof value !== "string" || !value.trim()),
+      (typeof value !== "string" || !policyFieldWritten(value)),
   )) throw new Error("Invalid OTA host build policy");
   const encoded = Buffer.from(JSON.stringify(hostPolicy)).toString("base64url");
   const expected = inventory(sharedSource);
