@@ -348,6 +348,27 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
       try Effect.try(() => assert.strictEqual(Exit.isFailure(earlyExpire), true))
     }
 
+    try formService.startSessionEffect(
+      { ownerId, sessionId: "s-override" },
+      { formId: "survey", visible: ["q1"], required: ["q1"], deadline: 2_000 },
+    )
+    const widened = try formService.recordAnswerEffect(
+      { ownerId, sessionId: "s-override" },
+      { question: "q1", answerText: "yes", confirmed: true, visible: ["q1", "q2"] },
+    )
+    try Effect.try(() => {
+      assert.deepStrictEqual(widened.session.visibleFields, ["q1", "q2"])
+      assert.deepStrictEqual(widened.session.requiredFields, ["q1"])
+    })
+    const relaxed = try formService.recordAnswerEffect(
+      { ownerId, sessionId: "s-override" },
+      { question: "q1", answerText: "yes", confirmed: true, required: [] },
+    )
+    try Effect.try(() => {
+      assert.deepStrictEqual(relaxed.session.visibleFields, ["q1", "q2"])
+      assert.deepStrictEqual(relaxed.session.requiredFields, [])
+    })
+
     try Effect.try(() => {
       assert.strictEqual(formPlugin.name, "@elizaos/plugin-form")
       assert.strictEqual(formPlugin.services?.length, 1)
