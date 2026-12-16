@@ -22,6 +22,37 @@ module words {
       if (minutes <= 0 || 60 % minutes !== 0) return undefined
       return minutes === 1 ? "Every minute" : `Every ${String(minutes)} minutes`
     }
+    const minuteList23Days2 = /^(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+)$/.exec(minute)
+    const dayList2 = /^(\d),(\d)$/.exec(weekday)
+    if (minuteList23Days2 && dayList2 && /^\d+$/.test(hour) && Number(hour) <= 23 && date === "*") {
+      const first = Number(minuteList23Days2[1])
+      const second = Number(minuteList23Days2[2])
+      const third = Number(minuteList23Days2[3])
+      const fourth = Number(minuteList23Days2[4])
+      const fifth = Number(minuteList23Days2[5])
+      const sixth = Number(minuteList23Days2[6])
+      const seventh = Number(minuteList23Days2[7])
+      const eighth = Number(minuteList23Days2[8])
+      const ninth = Number(minuteList23Days2[9])
+      const tenth = Number(minuteList23Days2[10])
+      const eleventh = Number(minuteList23Days2[11])
+      const twelfth = Number(minuteList23Days2[12])
+      const thirteenth = Number(minuteList23Days2[13])
+      const fourteenth = Number(minuteList23Days2[14])
+      const fifteenth = Number(minuteList23Days2[15])
+      const sixteenth = Number(minuteList23Days2[16])
+      const seventeenth = Number(minuteList23Days2[17])
+      const eighteenth = Number(minuteList23Days2[18])
+      const nineteenth = Number(minuteList23Days2[19])
+      const twentieth = Number(minuteList23Days2[20])
+      const twentyFirst = Number(minuteList23Days2[21])
+      const twentySecond = Number(minuteList23Days2[22])
+      const twentyThird = Number(minuteList23Days2[23])
+      const dayFirst = Number(dayList2[1])
+      const daySecond = Number(dayList2[2])
+      if (first > 59 || second > 59 || third > 59 || fourth > 59 || fifth > 59 || sixth > 59 || seventh > 59 || eighth > 59 || ninth > 59 || tenth > 59 || eleventh > 59 || twelfth > 59 || thirteenth > 59 || fourteenth > 59 || fifteenth > 59 || sixteenth > 59 || seventeenth > 59 || eighteenth > 59 || nineteenth > 59 || twentieth > 59 || twentyFirst > 59 || twentySecond > 59 || twentyThird > 59 || first >= second || second >= third || third >= fourth || fourth >= fifth || fifth >= sixth || sixth >= seventh || seventh >= eighth || eighth >= ninth || ninth >= tenth || tenth >= eleventh || eleventh >= twelfth || twelfth >= thirteenth || thirteenth >= fourteenth || fourteenth >= fifteenth || fifteenth >= sixteenth || sixteenth >= seventeenth || seventeenth >= eighteenth || eighteenth >= nineteenth || nineteenth >= twentieth || twentieth >= twentyFirst || twentyFirst >= twentySecond || twentySecond >= twentyThird || dayFirst > 6 || daySecond > 6 || dayFirst >= daySecond) return undefined
+      return `Every ${dayNames[dayFirst] ?? ""} and ${dayNames[daySecond] ?? ""} at ${clockWords(Number(hour), first)}, ${clockWords(Number(hour), second)}, ${clockWords(Number(hour), third)}, ${clockWords(Number(hour), fourth)}, ${clockWords(Number(hour), fifth)}, ${clockWords(Number(hour), sixth)}, ${clockWords(Number(hour), seventh)}, ${clockWords(Number(hour), eighth)}, ${clockWords(Number(hour), ninth)}, ${clockWords(Number(hour), tenth)}, ${clockWords(Number(hour), eleventh)}, ${clockWords(Number(hour), twelfth)}, ${clockWords(Number(hour), thirteenth)}, ${clockWords(Number(hour), fourteenth)}, ${clockWords(Number(hour), fifteenth)}, ${clockWords(Number(hour), sixteenth)}, ${clockWords(Number(hour), seventeenth)}, ${clockWords(Number(hour), eighteenth)}, ${clockWords(Number(hour), nineteenth)}, ${clockWords(Number(hour), twentieth)}, ${clockWords(Number(hour), twentyFirst)}, ${clockWords(Number(hour), twentySecond)} and ${clockWords(Number(hour), twentyThird)}`
+    }
     if (minute === "0" && hour === "*" && date === "*" && weekday === "*") return "Every hour"
     if (!/^\d+$/.test(minute) || !/^\d+$/.test(hour) || date !== "*" || Number(minute) > 59 || Number(hour) > 23) return undefined
     const time = clockWords(Number(hour), Number(minute))
