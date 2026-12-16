@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { messagesGrantWritten } from "../src/schedule/reviewed-messages.vibe"
+
+it("No reviewed Messages grant id renders as nothing", () => {
+  assert.isFalse(messagesGrantWritten("\u200b"))
+  assert.isFalse(messagesGrantWritten("  "))
+  assert.isTrue(messagesGrantWritten("grant-1"))
+})

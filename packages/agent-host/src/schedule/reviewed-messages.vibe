@@ -30,9 +30,13 @@ module node {
     readonly timeZone: string
   }
 
+  export function messagesGrantWritten(value: string): boolean {
+    return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+  }
+  const WrittenId = Schema.String.check(Schema.isMinLength(1), Schema.makeFilter(messagesGrantWritten))
   const Grant = Schema.Struct({
-    grantId: Schema.NonEmptyString, triggerId: Schema.NonEmptyString, revision: Schema.Int, conversationId: Schema.NonEmptyString,
-    ownerId: Schema.NonEmptyString, deviceId: Schema.NonEmptyString, enrollmentId: Schema.NonEmptyString, ownerGeneration: Schema.Int,
+    grantId: WrittenId, triggerId: WrittenId, revision: Schema.Int, conversationId: WrittenId,
+    ownerId: WrittenId, deviceId: WrittenId, enrollmentId: WrittenId, ownerGeneration: Schema.Int,
     reviewedAt: Schema.Int, expiresAt: Schema.Int,
   })
   const decodeGrant = Schema.decodeUnknownSync(Grant)
@@ -138,7 +142,7 @@ module node {
 }
 
 import { commitMessagesReview, prepareMessagesReview, readMessagesGrant, reviewedOccurrence, type MessagesReaderOwner, type MessagesReviewScope, type MessagesReviewWrite, type ScheduledMessagesRead } from node
-export { scheduledMessagesReviewDigest } from node
+export { messagesGrantWritten, scheduledMessagesReviewDigest } from node
 
 const NativeScope = {
   id: Schema.String, ownerId: Schema.String, organizationId: Schema.String, deviceId: Schema.String,
