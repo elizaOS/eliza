@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { projectNameText } from "../src/project.ts"
+
+it("No project name renders as nothing", () => {
+  assert.strictEqual(projectNameText("\u2066"), undefined)
+  assert.strictEqual(projectNameText("\ufe0f"), undefined)
+  assert.strictEqual(projectNameText("my\u206aproject"), "myproject")
+  assert.strictEqual(projectNameText("my-project"), "my-project")
+})
