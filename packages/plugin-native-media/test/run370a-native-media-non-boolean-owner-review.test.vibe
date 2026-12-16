@@ -1,0 +1,22 @@
+import { assert, describe, it } from "@effect/vitest"
+import { MediaSelectionRefused, permanentlyDeleteReviewedMedia } from "../src/index.vibe"
+
+describe("permanentlyDeleteReviewedMedia non-boolean owner review", () => {
+  it.effect("permanently deletes no reviewed media on an owner review that is not a boolean", effect () => {
+    let deletes = 0
+    const device = {
+      libraryAccess: async () => ({ scope: "full", images: "full", videos: "full" }),
+      deletePermittedTrash: async () => { deletes += 1; return { status: "complete", outcomes: [] } },
+    }
+    const fence = { itemId: "photo42", userScope: "owner", volumeId: "primary", providerRevision: 3, accessEpoch: 7 }
+    const refused = permanentlyDeleteReviewedMedia({
+      reviewed: fence, observed: { ...fence },
+      item: { id: "photo42", revision: "rev-3" }, ownerReviewed: "false",
+    } as never, device as never) catch (error) =>
+      error instanceof MediaSelectionRefused ? "refused" : "unexpected"
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.strictEqual(deletes, 0)
+    })
+  })
+})
