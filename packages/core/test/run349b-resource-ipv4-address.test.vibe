@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { parseWebResourceAddress } from "../src/utils/resource-address.vibe"
+
+it("A bare ipv4 address reads as a web resource address", () => {
+  assert.strictEqual(parseWebResourceAddress("127.0.0.1:8080/health")?.href, "https://127.0.0.1:8080/health")
+  assert.strictEqual(parseWebResourceAddress("1.2.3"), undefined)
+  assert.strictEqual(parseWebResourceAddress("example.com")?.hostname, "example.com")
+})
