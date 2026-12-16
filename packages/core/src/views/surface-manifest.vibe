@@ -31,16 +31,24 @@ const DEFAULT_PAGE_LAYOUT_MANIFEST: PageLayoutManifest = Object.freeze({
   gutter: "standard",
 })
 
+export function surfaceText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim().toLowerCase().replace(/_/g, "-")
+}
+
+function surfaceField(value: string | undefined, fallback: string): string {
+  return surfaceText(value ?? "") || fallback
+}
+
 export function resolveSurfaceManifest(
   decl: SurfaceManifestBearer | null | undefined,
 ): ResolvedSurfaceManifest {
   const surface = decl?.surface
 
   const capabilities: ReadonlySet<SurfaceCapability> = new Set(
-    surface?.capabilities,
+    (surface?.capabilities ?? []).map((capability) => surfaceText(capability)).filter(Boolean) as SurfaceCapability[],
   )
 
-  const declaredBackground = surface?.background ?? "opaque"
+  const declaredBackground = surfaceField(surface?.background, "opaque")
 
   const background: AppShellBackgroundPolicy = declaredBackground === "shared" && capabilities.has("wallpaper")
     ? "shared"
@@ -48,11 +56,11 @@ export function resolveSurfaceManifest(
 
   return {
     background,
-    header: surface?.header ?? "normal",
-    isolation: surface?.isolation ?? "in-process",
-    lifecycle: surface?.lifecycle ?? "ephemeral",
+    header: surfaceField(surface?.header, "normal") as ResolvedSurfaceManifest["header"],
+    isolation: surfaceField(surface?.isolation, "in-process") as ResolvedSurfaceManifest["isolation"],
+    lifecycle: surfaceField(surface?.lifecycle, "ephemeral") as ResolvedSurfaceManifest["lifecycle"],
     layout: surface?.layout
-      ? { topology: "framed", ...surface.layout }
+      ? { topology: "framed", ...surface.layout, kind: surfaceField(surface.layout.kind, "content"), topology: surfaceField(surface.layout.topology, "framed"), width: surfaceField(surface.layout.width, "standard"), scroll: surfaceField(surface.layout.scroll, "view"), ...(surface.layout.gutter === undefined ? {} : { gutter: surfaceField(surface.layout.gutter, "standard") }) } as ResolvedSurfaceManifest["layout"]
       : DEFAULT_PAGE_LAYOUT_MANIFEST,
     capabilities,
   }
@@ -68,7 +76,7 @@ export function surfaceGrants(
   manifest: ResolvedSurfaceManifest,
   capability: SurfaceCapability,
 ): boolean {
-  return manifest.capabilities.has(capability)
+  return manifest.capabilities.has(surfaceText(capability) as SurfaceCapability)
 }
 
 export const IMMERSIVE_WALLPAPER_SURFACE: SurfaceManifest = {
