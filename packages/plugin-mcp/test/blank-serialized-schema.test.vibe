@@ -1,6 +1,6 @@
 // spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"; spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"
 import { assert, it } from "@effect/vitest"
-import { mcpSerializedSchemaId, mcpSerializedSchemaText, mcpSerializedSchema } from "../src/schema.vibe"
+import { mcpSerializedSchemaId, mcpSerializedSchemaText, mcpSerializedSchema, mcpToolParameters } from "../src/schema.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(mcpSerializedSchemaText("\u200b"), undefined)
@@ -46,4 +46,12 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(mcpSerializedSchemaText("Buy milk \uFE0F\u0301"), "Buy milk")
   assert.strictEqual(mcpSerializedSchemaText("\u180B"), undefined)
   assert.strictEqual(mcpSerializedSchemaText("\u034F"), undefined)
+})
+
+it("the stated parameter description echo is cleaned like the serialized schema", () => {
+  assert.strictEqual(mcpToolParameters({ type: "object", properties: { q: { type: "string", description: "\u200b" } } })[0]?.description, "")
+  assert.strictEqual(mcpToolParameters({ type: "object", properties: { q: { type: "string", description: "\u200bquery\u200b" } } })[0]?.description, "query")
+  const constrained = mcpToolParameters({ type: "object", properties: { q: { type: "string", description: "\u200b", pattern: "^a+$" } } })[0]?.description ?? ""
+  assert.strictEqual(constrained.includes("\u200b"), false)
+  assert.strictEqual(constrained.startsWith("JSON schema: "), true)
 })

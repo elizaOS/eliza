@@ -253,7 +253,7 @@ export function projectMcpSchema(node: unknown): ToolProjection {
 }
 
 function parameterDescription(node: unknown): string {
-  const stated = isSchemaNode(node) && typeof node.description === "string" ? node.description : ""
+  const stated = isSchemaNode(node) && typeof node.description === "string" ? mcpSerializedSchemaText(node.description) ?? "" : ""
   const projection = projectMcpSchema(node)
   if (projection.instructionConstraints.length === 0) return stated
   const original = mcpSerializedSchema(node)
