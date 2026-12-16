@@ -129,7 +129,14 @@ export function subtasksOf(value: unknown): ReminderSubtask[] | undefined {
 
 function listNamed(snapshot: RemindersSnapshot, name: string | undefined): ReminderList | undefined {
   const wanted = name?.toLowerCase()
-  return wanted === undefined ? undefined : snapshot.lists.find((list) => list.id.toLowerCase() === wanted || list.name.toLowerCase() === wanted)
+  if (wanted === undefined) return undefined
+  // An exact id names one list even when another list carries that id as its
+  // name, and a name shared by two lists names neither: picking the first
+  // match would file, rename or delete a list the owner did not name.
+  const byId = snapshot.lists.filter((list) => list.id.toLowerCase() === wanted)
+  if (byId.length > 0) return byId.length === 1 ? byId[0] : undefined
+  const byName = snapshot.lists.filter((list) => list.name.toLowerCase() === wanted)
+  return byName.length === 1 ? byName[0] : undefined
 }
 
 function reminderNamed(snapshot: RemindersSnapshot, target: ReminderTarget): ReminderItem | undefined {
