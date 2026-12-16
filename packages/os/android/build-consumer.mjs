@@ -3,13 +3,17 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+export function segmentWritten(value) {
+  return value.replace(/(?:\p{Cc}|\p{Cf}|\p{Cs}|\p{Co}|\p{Cn}|\p{M}|\p{Default_Ignorable_Code_Point}|[\u11a7\u11ff\u{16fe4}]|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}])/gu, "").trim().length > 0;
+}
+
 const safeRelative = (value, { allowEmpty = false } = {}) =>
   typeof value === "string" &&
   ((allowEmpty && value === "") ||
     (value.length > 0 &&
       !path.isAbsolute(value) &&
       !value.includes("\\") &&
-      value.split("/").every((part) => part && part !== "." && part !== "..")));
+      value.split("/").every((part) => segmentWritten(part) && part !== "." && part !== "..")));
 // Only project properties with plain values and offline resolution: no init scripts,
 // no system properties and no verification switches.
 const gradleArgument = (value) =>
