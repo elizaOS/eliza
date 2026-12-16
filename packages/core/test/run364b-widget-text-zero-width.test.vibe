@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { writtenWidgetText } from "../src/messaging/interaction-dashboard-markers.vibe"
+
+it("No dashboard widget text renders as nothing", () => {
+  assert.isFalse(writtenWidgetText("\u200b"))
+  assert.isTrue(writtenWidgetText("Plan"))
+})
