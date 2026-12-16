@@ -1649,6 +1649,10 @@ describe('Slack security hardening for webhooks and inbound file downloads (spec
 
     guard.reset()
     assert.deepStrictEqual(guard.getState().seenKeys, [])
+    assert.deepStrictEqual(
+      verifySlackWebhookRequest({ signingSecret: ` ${secret}\n`, rawBody: body, timestampHeader: tsHeader, signatureHeader: validSig, eventId: "evPaddedSecret", nowSec }, guard),
+      { verified: true, replayKey: "evPaddedSecret" },
+    )
   })
 
   it.effect('enforces the Slack file-host HTTPS allowlist and rejects HTML login pages, redirects, and oversized downloads (spec/slack/security.md, "Inbound Slack file downloads require HTTPS on an allowlisted Slack file host and reject HTML login pages")', effect () => {
