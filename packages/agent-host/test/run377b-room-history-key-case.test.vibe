@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { AdapterRoomHistoryCache, roomHistoryKey } from "../src/conversation/room-history-cache.vibe"
+
+it("A room history reads past the letter case of its room id", () => {
+  assert.strictEqual(roomHistoryKey("00000000-0000-4000-8000-0000000000A1"), "00000000-0000-4000-8000-0000000000a1")
+  const cache = new AdapterRoomHistoryCache()
+  cache.put("00000000-0000-4000-8000-0000000000A1" as never, 2, [], 0)
+  assert.strictEqual(cache.get("00000000-0000-4000-8000-0000000000a1" as never, 2)?.totalCount, 0)
+})
