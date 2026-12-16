@@ -168,3 +168,16 @@ it.effect(`Read the latest completed run when a trajectory id is reused (spec/tr
     )
   })
 })
+
+it.effect(`Serve the trajectory inspector routes under a trailing slash (spec/trajectoryLogger/index.md, "Story: Inspect the phases of an agent turn")`, effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+  service.startTrajectory("agent-1", { trajectoryId: "turn-slash", source: "chat" })
+  try tryPromise(() => service.endTrajectory("turn-slash", "completed"))
+  try Effect.try(() => {
+    assert.strictEqual(handleTrajectoryInspectorRequest(service, { method: "GET", path: "/api/trajectories/" }).status, 200)
+    assert.strictEqual(handleTrajectoryInspectorRequest(service, { method: "GET", path: "/api/trajectories/current/" }).status, 200)
+    assert.strictEqual(handleTrajectoryInspectorRequest(service, { method: "GET", path: "/api/trajectories/turn-slash/" }).status, 200)
+    assert.strictEqual(handleTrajectoryInspectorRequest(service, { method: "DELETE", path: "/api/trajectories/" }).status, 200)
+    assert.strictEqual(handleTrajectoryInspectorRequest(service, { method: "GET", path: "/api/trajectories/missing/" }).status, 404)
+  })
+})
