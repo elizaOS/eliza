@@ -40,6 +40,11 @@ function parseObjectCandidateWithRepairs<T extends object>(
         extent,
       )
       ?? parseObjectCandidate<T>(repairJsonStringEscapes(text), extent)
+      ?? parseObjectCandidate<T>(repairJsonNumbers(text), extent)
+      ?? parseObjectCandidate<T>(
+        repairJsonNumbers(repairJsonStringEscapes(text)),
+        extent,
+      )
   )
 }
 
@@ -262,6 +267,149 @@ function looksLikeJsonDelimiterAfterString(
     return char === "," || char === "}" || char === "]"
   }
   return true
+}
+
+// Conservative repair for non-canonical numbers in model JSON output:
+// leading zeros (007), a leading plus (+1), a leading or trailing
+// decimal point (.5, 1.), digit separators (1_000), and 0x/0b/0o
+// integer literals. Each accepted form has exactly one numeric value,
+// so the rewrite invents nothing. Canonical JSON numbers are returned
+// byte-identical, and ambiguous tokens (1e, 1.5.2, 0x, 5_, 1a) are
+// left untouched. Only value positions are considered (after ":", "[",
+// or ","), so numeric object keys and prose digits are never rewritten,
+// and string contents are copied verbatim.
+const HEX_NUMBER_RE = /^([+-]?)0[xX]([0-9a-fA-F](?:_?[0-9a-fA-F])*)$/
+const BINARY_NUMBER_RE = /^([+-]?)0[bB]([01](?:_?[01])*)$/
+const OCTAL_NUMBER_RE = /^([+-]?)0[oO]([0-7](?:_?[0-7])*)$/
+const DECIMAL_NUMBER_RE =
+  /^([+-]?)(?:(\d(?:_?\d)*)(?:\.(\d(?:_?\d)*)?)?|\.(\d(?:_?\d)*))(?:[eE]([+-]?)(\d(?:_?\d)*))?$/
+const CANONICAL_JSON_NUMBER_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/
+
+function isDigitChar(char: string | undefined): boolean {
+  return char !== undefined && char >= "0" && char <= "9"
+}
+
+function isNumberRunChar(char: string | undefined): boolean {
+  return (
+    char !== undefined
+    && (
+      (char >= "0" && char <= "9")
+      || (char >= "a" && char <= "z")
+      || (char >= "A" && char <= "Z")
+      || char === "."
+      || char === "_"
+    )
+  )
+}
+
+function normalizeRadixNumber(
+  sign: string,
+  digits: string,
+  radix: number,
+): string | null {
+  const value = parseInt(digits.replaceAll("_", ""), radix)
+  if (!Number.isFinite(value)) return null
+  return `${sign === "-" ? "-" : ""}${String(value)}`
+}
+
+function normalizeDecimalNumber(token: string): string | null {
+  const match = DECIMAL_NUMBER_RE.exec(token)
+  if (!match) return null
+  const [, sign, intPart, fracPart, leadingDotFrac, expSign, expDigits] = match
+  const cleanInt = (intPart ?? "").replaceAll("_", "").replace(/^0+(?=\d)/, "")
+  const cleanFrac = (fracPart ?? leadingDotFrac ?? "").replaceAll("_", "")
+  let normalized = `${sign === "-" ? "-" : ""}${cleanInt === "" ? "0" : cleanInt}`
+  if (cleanFrac !== "") normalized += `.${cleanFrac}`
+  if (expDigits !== undefined) {
+    const cleanExp = expDigits.replaceAll("_", "").replace(/^0+(?=\d)/, "")
+    normalized += `e${expSign === "-" ? "-" : ""}${cleanExp}`
+  }
+  return normalized
+}
+
+function normalizeNumberToken(token: string): string | null {
+  if (CANONICAL_JSON_NUMBER_RE.test(token)) return token
+  const hex = HEX_NUMBER_RE.exec(token)
+  if (hex) return normalizeRadixNumber(hex[1] ?? "", hex[2] ?? "", 16)
+  const binary = BINARY_NUMBER_RE.exec(token)
+  if (binary) return normalizeRadixNumber(binary[1] ?? "", binary[2] ?? "", 2)
+  const octal = OCTAL_NUMBER_RE.exec(token)
+  if (octal) return normalizeRadixNumber(octal[1] ?? "", octal[2] ?? "", 8)
+  return normalizeDecimalNumber(token)
+}
+
+function repairJsonNumbers(raw: string): string {
+  let output = ""
+  let changed = false
+  let lastSignificant = ""
+  for (let index = 0; index < raw.length; index++) {
+    const char = raw[index] ?? ""
+    if (char === "\"") {
+      // Copy the whole string verbatim; numbers inside strings are data.
+      let end = index + 1
+      while (end < raw.length) {
+        if (raw[end] === "\\") {
+          end += 2
+          continue
+        }
+        if (raw[end] === "\"") {
+          end++
+          break
+        }
+        end++
+      }
+      output += raw.slice(index, end)
+      lastSignificant = "\""
+      index = end - 1
+      continue
+    }
+    const startsNumber =
+      isDigitChar(char)
+      || (char === "." && isDigitChar(raw[index + 1]))
+      || (
+        (char === "+" || char === "-")
+        && (
+          isDigitChar(raw[index + 1])
+          || (raw[index + 1] === "." && isDigitChar(raw[index + 2]))
+        )
+      )
+    const valueContext =
+      lastSignificant === ":"
+      || lastSignificant === "["
+      || lastSignificant === ","
+      || lastSignificant === ""
+    if (startsNumber && valueContext) {
+      let end = index
+      if (raw[end] === "+" || raw[end] === "-") end++
+      while (end < raw.length && isNumberRunChar(raw[end])) {
+        const runChar = raw[end]
+        end++
+        // A sign belongs to the token only directly after e/E.
+        if (
+          (runChar === "e" || runChar === "E")
+          && (raw[end] === "+" || raw[end] === "-")
+        ) {
+          end++
+        }
+      }
+      const token = raw.slice(index, end)
+      const normalized = normalizeNumberToken(token)
+      if (normalized !== null && normalized !== token) {
+        output += normalized
+        changed = true
+      } else {
+        output += token
+      }
+      lastSignificant = "0"
+      index = end - 1
+      continue
+    }
+    output += char
+    if (char !== " " && char !== "\n" && char !== "\r" && char !== "\t") {
+      lastSignificant = char
+    }
+  }
+  return changed ? output : raw
 }
 
 function isValidJsonEscape(raw: string, index: number): boolean {
