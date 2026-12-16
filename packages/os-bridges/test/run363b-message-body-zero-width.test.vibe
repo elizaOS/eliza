@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { reviewMms, reviewSms } from "../src/bridges/definitions/messages.ts"
+
+it("No message is sent whose body renders as nothing", () => {
+  const status = { sendMode: "direct", mmsSend: true, roles: { sms: { held: true } } } as never
+  assert.deepStrictEqual(reviewSms({ recipients: ["+1 (555) 010-0101"], body: "\u200b" }, status, "direct"), { problem: "empty-body" })
+  assert.deepStrictEqual(reviewMms({ recipients: ["+1 (555) 010-0101"], body: "\u200b", attachments: [] }, status), { problem: "empty-message" })
+})
