@@ -135,6 +135,12 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
     return (Schema.decodeUnknownEffect(schema)(reply.body) catch effect () => { throw new TelegramAccountInvalid({ path }) })
   }
   const status = (path: string, body: unknown = {}) => call(StatusWire, "POST", path, body)
+  effect function forwardMessages(input: ForwardMessagesInput): TelegramForwardResult!TelegramAccountFailure {
+    for (const message of input.messages) {
+      if (!Number.isSafeInteger(message) || message < 0) throw new TelegramAccountInvalid({ path: "/forward" })
+    }
+    return try call(ForwardResultWire, "POST", "/forward", input)
+  }
   return {
     status: () => call(StatusWire, "GET", "/status"),
     sendPhone: (phone) => status("/sign-in/phone", { phone }),
@@ -154,7 +160,7 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
     edit: (chat, message, text) => call(ChangeWire, "POST", "/edit", { chat, message, text }),
     remove: (chat, messages) => call(ChangeWire, "POST", "/delete", { chat, messages }),
     react: (chat, message, emoji) => call(ChangeWire, "POST", "/react", { chat, message, emoji }),
-    forward: (input) => call(ForwardResultWire, "POST", "/forward", input),
+    forward: forwardMessages,
     pin: (input) => call(PinResultWire, "POST", "/pin", input),
     botCallback: (input) => call(BotCallbackAnswerWire, "POST", "/bot-callback", input),
     botCommands: (chat) => call(BotCommandsWire, "GET", `/bot-commands${query({ chat })}`),
