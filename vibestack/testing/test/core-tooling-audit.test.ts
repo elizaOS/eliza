@@ -253,6 +253,19 @@ describe("eslint.ts security, bypass, and false-positive fixes", () => {
     expect(workspaceGlobs(root).include).toEqual(["packages/[a-z]*"]);
     expect(workspaceMemberDirs(root)).toEqual(["packages/alpha"]);
   });
+
+  it("parses an indentless block sequence in pnpm-workspace.yaml", () => {
+    const yaml = "packages:\n- 'libs/*'\n- '!libs/ignored'\nonlyBuiltDependencies:\n  - esbuild\n";
+    expect(parsePnpmWorkspacePackages(yaml)).toEqual(["libs/*", "!libs/ignored"]);
+    const root = makeTempDir("vibestack-indentless-");
+    writeTree(root, {
+      "pnpm-workspace.yaml": yaml,
+      "libs/alpha/package.json": JSON.stringify({ name: "@scope/alpha", type: "module" }),
+      "libs/ignored/package.json": JSON.stringify({ name: "@scope/ignored", type: "module" }),
+    });
+    expect(workspaceGlobs(root)).toEqual({ include: ["libs/*"], exclude: ["libs/ignored"] });
+    expect(workspaceMemberDirs(root)).toEqual(["libs/alpha"]);
+  });
 });
 
 describe("config.ts, chromium.ts, doctor.ts, upgrade.ts, and worktrees.ts fixes", () => {
