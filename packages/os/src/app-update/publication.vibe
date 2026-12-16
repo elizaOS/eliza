@@ -46,6 +46,16 @@ interface PlannedDescriptor {
 }
 
 const descriptorPath = /^targets\/(stable|beta)\/([a-f0-9]{64})\.(launcher|standalone)\.json$/
+
+export function descriptorFields(name: string): { channel: ChannelName; sha256: string; distribution: DistributionName } | undefined {
+  const spelled = name.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/{2,}/g, "/").toLowerCase()
+  const fields = descriptorPath.exec(spelled)
+  return fields === null ? undefined : { channel: fields[1] as ChannelName, sha256: fields[2]!, distribution: fields[3] as DistributionName }
+}
+
+function bindingText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().replace(/[:\s]/g, "").toLowerCase()
+}
 function digest(hex: string): { tag: "Sha256"; hex: string } {
   return { tag: "Sha256", hex }
 }
@@ -53,9 +63,9 @@ function digest(hex: string): { tag: "Sha256"; hex: string } {
 effect function plannedDescriptors(plan: PublicationBundle) {
   const result = new Map<DescriptorPath, PlannedDescriptor>()
   for (const { name, bytes } of plan.dependencies) {
-    const fields = descriptorPath.exec(name)
-    if (fields === null) continue
-    const [, channel, sha256, distribution] = fields
+    const fields = descriptorFields(name)
+    if (fields === undefined) continue
+    const { channel, sha256, distribution } = fields
     const observed = try Effect.try({ try: () => publicationDigest(bytes), catch: publicationFailure })
     if ((channel !== "stable" && channel !== "beta") || (distribution !== "launcher" && distribution !== "standalone") ||
         sha256 === undefined || observed !== sha256) throw publicationFailure("A descriptor does not bind its exact bytes")
@@ -84,7 +94,7 @@ effect function descriptorEvidence<E, R>(options: PublicationAuthorizerOptions<E
     if (!(try options.approveSource(input))) throw publicationFailure("Source was not approved for " + entry.path)
     evidence.approved.push(entry.model.sha256)
     const preflight = try options.preflight({ ...input, descriptor: try parseDescriptorJson(entry.bytes) })
-    if (preflight.descriptorSha256 !== entry.sha256 || preflight.channel !== entry.channel || preflight.distribution !== entry.distribution) {
+    if (bindingText(preflight.descriptorSha256) !== entry.sha256 || bindingText(preflight.channel) !== entry.channel || bindingText(preflight.distribution) !== entry.distribution) {
       throw publicationFailure("The preflight did not bind the planned descriptor " + entry.path)
     }
     evidence.preflighted.push(entry.model)

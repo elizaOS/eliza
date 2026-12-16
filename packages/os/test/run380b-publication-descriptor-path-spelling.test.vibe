@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { descriptorFields } from "../src/app-update/publication.vibe"
+
+it("A descriptor path reads past its spelling", () => {
+  const sha = "ab".repeat(32)
+  assert.deepStrictEqual(descriptorFields(`./targets/Stable/${sha.toUpperCase()}.Launcher.JSON`), { channel: "stable", sha256: sha, distribution: "launcher" })
+  assert.strictEqual(descriptorFields(`targets\\\\beta\\\\${sha}.standalone.json\\u2066`)?.channel, "beta")
+  assert.strictEqual(descriptorFields(`targets/beta/${sha}.standalone\\u2069.json`)?.distribution, "standalone")
+  assert.strictEqual(descriptorFields(`targets/beta/${sha}\\u206a.standalone.json`)?.sha256, sha)
+  assert.strictEqual(descriptorFields(`targets/beta/${sha}.standalone.json\\ufe0f`)?.channel, "beta")
+})
