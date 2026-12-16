@@ -26,14 +26,31 @@ describe("workerArtifactClosure zero-width main entry", () => {
     const dir = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))
     try promise(() => writeFiles(dir.path, {
       "package.json": JSON.stringify({ name: "fake-worker", type: "module" }),
-      "dist/src/worker/main.js": 'import "zw-dep"\n',
+      "dist/src/worker/main.js": 'import "zw-dep"\nimport "zw-dep2"\n',
       "node_modules/zw-dep/package.json": JSON.stringify({ name: "zw-dep", version: "1.0.0", main: "./ind\u200bex.js\u2066\u2069\u206a\ufe0f" }),
       "node_modules/zw-dep/index.js": "export const value = 1\n",
+      "node_modules/zw-dep2/package.json": JSON.stringify({ name: "zw-dep2", version: "1.0.0", main: "./a\u200db.js" }),
+      "node_modules/zw-dep2/a\u200db.js": "export const written = 1\n",
+      "node_modules/zw-dep2/ab.js": "export const other = 1\n",
     }))
     const closure = try workerArtifactClosure(dir.path)
     try Effect.try(() => {
-      assert.deepStrictEqual(closure.dependencies, { "zw-dep": "1.0.0" })
+      assert.deepStrictEqual(closure.dependencies, { "zw-dep": "1.0.0", "zw-dep2": "1.0.0" })
       assert.isTrue(closure.entries.some((entry) => entry.path === "node_modules/zw-dep/index.js"))
+      assert.isTrue(closure.entries.some((entry) => entry.path === "node_modules/zw-dep2/a\u200db.js"))
+      assert.isFalse(closure.entries.some((entry) => entry.path === "node_modules/zw-dep2/ab.js"))
     })
+  })
+
+  it.live("stages no entry through a traversal segment its zero-width characters manufacture", effect () => {
+    const dir = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))
+    try promise(() => writeFiles(dir.path, {
+      "package.json": JSON.stringify({ name: "fake-worker", type: "module" }),
+      "dist/src/worker/main.js": 'import "zw-dep"\n',
+      "node_modules/zw-dep/package.json": JSON.stringify({ name: "zw-dep", version: "1.0.0", main: "./.\u200b./secret.js" }),
+      "node_modules/secret.js": "export const secret = 1\n",
+    }))
+    const refused = try Effect.flip(workerArtifactClosure(dir.path))
+    try Effect.try(() => assert.isDefined(refused))
   })
 })
