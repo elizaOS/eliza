@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseTweetV2ToV1 } from "../src/client.vibe"
+
+describe("parseTweetV2ToV1 zero-width poll label", () => {
+  it.effect("labels a poll option by the text its zero-width characters hide", effect () => {
+    const tweet = parseTweetV2ToV1(
+      { id: "1", text: "ferry or bus?", author_id: "2", attachments: { poll_ids: ["poll-1"] } } as never,
+      {
+        users: [{ id: "2", username: "ada", name: "Ada Lovelace" }],
+        polls: [{ id: "poll-1", options: [{ position: 1, label: "Fer\u200bry\u2066\u2069\u206a\ufe0f", votes: 3 }, { position: 2, label: "Bus", votes: 1 }] }],
+      } as never,
+    )
+    try Effect.try(() => assert.deepStrictEqual(tweet.poll?.options.map((option) => option.label), ["Ferry", "Bus"]))
+  })
+})
