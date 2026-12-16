@@ -74,7 +74,7 @@ module node {
   ): string {
     const env = opts?.env ?? process.env
     const exists = opts?.exists ?? existsSync
-    const override = env[overrideKey]?.trim()
+    const override = env[overrideKey]?.replace(/[\u200b\ufeff\u2060]/gu, "").trim()
     if (override) {
       if (!exists(override)) {
         throw new Error(`${overrideKey} is set to "${override}" but no file exists there.`)
