@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseWebVtt } from "../src/zoom-import.vibe"
+
+describe("parseWebVtt named entity", () => {
+  it.effect("reads the cue character its named reference names", effect () => {
+    const cues = parseWebVtt([
+      "WEBVTT", "",
+      "00:00:01.000 --> 00:00:02.000",
+      "Ada said &quot;ferry&quot; isn&apos;t late",
+    ].join("\n"))
+    try Effect.try(() => assert.deepStrictEqual(cues.map((cue) => cue.text), ['Ada said "ferry" isn\'t late']))
+  })
+})
