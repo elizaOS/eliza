@@ -40,9 +40,13 @@ const PYTHON_DEFAULT_PORTS = [8000] as const;
 const API_DEFAULT_PORTS = [3000, 8080] as const;
 const DEFAULT_APP = "apps/app";
 
-function parseCommandPort(command: string | undefined): number | undefined {
+export function deviceText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim();
+}
+
+export function parseCommandPort(command: string | undefined): number | undefined {
   if (!command) return undefined;
-  const match = /(?:^|\s)(?:--port|-p)(?:\s+|=)(\d+)\b/.exec(command);
+  const match = /(?:^|\s)(?:--port|-p)(?:\s+|=)(\d+)\b/i.exec(deviceText(command));
   if (!match) return undefined;
   const port = Number(match[1]);
   return Number.isInteger(port) && port > 0 && port <= 65535 ? port : undefined;
@@ -77,9 +81,9 @@ async function servedAt(root: string, port: number, addresses: readonly string[]
   return undefined;
 }
 
-function portOfUrl(raw: string): number | undefined {
+export function portOfUrl(raw: string): number | undefined {
   try {
-    const parsed = new URL(raw);
+    const parsed = new URL(deviceText(raw));
     if (parsed.port) {
       const port = Number(parsed.port);
       return Number.isInteger(port) && port > 0 && port < 65536 ? port : undefined;
@@ -125,10 +129,11 @@ const VITE_CONFIG_FILES = ["vite.config.ts", "vite.config.mts", "vite.config.js"
 function dirHasVite(dir: string): boolean {
   if (VITE_CONFIG_FILES.some((f) => fs.existsSync(path.join(dir, f)))) return true;
   const scripts = packageScripts(dir);
-  if (scripts.cli !== undefined || scripts.dev?.includes("vite") === true) return true;
+  if (scripts.cli !== undefined || scripts.dev?.toLowerCase().includes("vite") === true) return true;
   try {
     const raw = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as Record<string, Record<string, string> | undefined>;
-    return ["vite", "vibelang-vite", "react"].some((dep) => raw.dependencies?.[dep] !== undefined || raw.devDependencies?.[dep] !== undefined);
+    const deps = [...Object.keys(raw.dependencies ?? {}), ...Object.keys(raw.devDependencies ?? {})].map((dep) => deviceText(dep).toLowerCase());
+    return ["vite", "vibelang-vite", "react"].some((dep) => deps.includes(dep));
   } catch {
     return false;
   }
@@ -150,11 +155,11 @@ export function candidatePortsFor(project: string, started?: string): number[] {
     const ownerConfigs = Object.values(config.spec.ownerConfigs);
     if (ownerConfigs.length > 0) {
       for (const owner of ownerConfigs) {
-        for (const t of owner.targets) langs.add(t);
+        for (const t of owner.targets) langs.add(deviceText(t).toLowerCase());
         ownerDirs.push(owner.dir ? path.join(root, owner.dir) : root);
       }
     } else if (fs.existsSync(path.join(root, "vibestack.json"))) {
-      langs.add(config.defaults.lang);
+      langs.add(deviceText(config.defaults.lang).toLowerCase());
     }
   } catch { /* ignore unreadable config */ }
 
