@@ -3,6 +3,11 @@ import { bindingTextWritten } from "../src/models/binding.vibe"
 
 it("No binding credential renders as nothing", () => {
   assert.isFalse(bindingTextWritten("\u200b"))
+  assert.isFalse(bindingTextWritten("\u2060"))
+  assert.isFalse(bindingTextWritten("\u00ad"))
+  assert.isFalse(bindingTextWritten("\u0600"))
+  assert.isFalse(bindingTextWritten("\u0007"))
+  assert.isFalse(bindingTextWritten("\u0301"))
   assert.isFalse(bindingTextWritten("  "))
   assert.isTrue(bindingTextWritten("user-1"))
 })
