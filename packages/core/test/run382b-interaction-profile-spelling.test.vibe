@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeConnectorInteractionCapabilityProfileOrThrow } from "../src/messaging/interaction-profiles.vibe"
+
+const limits = { buttons: { supported: false, maxPerRow: 0, maxPerMessage: 0, maxLabelBytes: 0, maxCallbackBytes: 0 }, lists: { supported: false, maxItems: 0, maxLabelBytes: 0, maxDescriptionBytes: 0 }, modals: { supported: false, maxFields: 0, maxTitleBytes: 0 }, forms: { supported: false, maxFields: 0, maxOptionsPerField: 0 }, links: { supported: false, maxUrlBytes: 0 }, edits: { supported: false, windowMs: null }, threads: { supported: false, maxTitleBytes: 0 }, text: { maxMessageBytes: 1000 }, attachments: { supported: "true", maxCount: 1, maxBytesEach: 100, mimeTypes: [" Image/PNG; charset=binary "] } }
+const block = (modes: string[]) => ({ modes, maxSessionTtlMs: 60000 })
+
+it("An interaction profile reads past its spelling", () => {
+  const profile = normalizeConnectorInteractionCapabilityProfileOrThrow({ profileVersion: "1", profileId: " ip-1\\u2066 ", connector: { source: " chat\\u2069 ", accountId: " acct-1 " }, target: { kind: " Room ", id: " room-1\\u206a " }, blocks: { choice: block(["Conversational"]), form: block([" conversational "]), followups: block(["CONVERSATIONAL"]), task: block(["conversational\\ufe0f"]), secret: block(["sensitive_request"]) }, limits, nonSecretFallbacks: [" Conversational "], sensitiveFallback: "Sensitive-Request" } as never)
+  assert.deepStrictEqual(profile.blocks.choice.modes, ["conversational"])
+  assert.deepStrictEqual(profile.blocks.secret.modes, ["sensitive-request"])
+  assert.deepStrictEqual(profile.limits.attachments.mimeTypes, ["image/png"])
+  assert.strictEqual(profile.profileId, "ip-1")
+  let refused = false
+  try { normalizeConnectorInteractionCapabilityProfileOrThrow({ ...profile, profileId: "\\u2066" } as never) } catch { refused = true }
+  assert.isTrue(refused)
+})

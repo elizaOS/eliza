@@ -126,8 +126,20 @@ effect function supportedLimit(supported: boolean, value: number, path: string):
   }
 }
 
+function profileText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
+function modeText(value: string): string {
+  return profileText(value).toLowerCase().replace(/_/g, "-")
+}
+
+function flagText(value: unknown): boolean {
+  return value === true || (typeof value === "string" && modeText(value) === "true")
+}
+
 effect function nonEmpty(value: string, path: string): string!ElizaError {
-  const normalized = value.trim()
+  const normalized = profileText(value)
   if (!normalized) {
     throw new ElizaError(`${path} must not be blank.`, {
       code: "INVALID_INTERACTION_CAPABILITY_PROFILE",
@@ -284,6 +296,14 @@ effect function validateProfileLimits(profile: ConnectorInteractionCapabilityPro
 export effect function normalizeConnectorInteractionCapabilityProfile(
   profile: ConnectorInteractionCapabilityProfile,
 ): ConnectorInteractionCapabilityProfile!ElizaError {
+  profile = {
+    ...profile,
+    profileVersion: Number(profile.profileVersion) as typeof INTERACTION_PROFILE_VERSION,
+    blocks: Object.fromEntries(INTERACTION_BLOCK_KINDS.map((kind) => [kind, { ...profile.blocks[kind], modes: (profile.blocks[kind]?.modes ?? []).map((mode) => modeText(mode)) }])) as ConnectorInteractionCapabilityProfile["blocks"],
+    nonSecretFallbacks: profile.nonSecretFallbacks.map((mode) => modeText(mode)) as ConnectorInteractionCapabilityProfile["nonSecretFallbacks"],
+    sensitiveFallback: modeText(profile.sensitiveFallback) as ConnectorInteractionCapabilityProfile["sensitiveFallback"],
+    limits: { ...profile.limits, buttons: { ...profile.limits.buttons, supported: flagText(profile.limits.buttons.supported) }, lists: { ...profile.limits.lists, supported: flagText(profile.limits.lists.supported) }, modals: { ...profile.limits.modals, supported: flagText(profile.limits.modals.supported) }, forms: { ...profile.limits.forms, supported: flagText(profile.limits.forms.supported) }, links: { ...profile.limits.links, supported: flagText(profile.limits.links.supported) }, edits: { ...profile.limits.edits, supported: flagText(profile.limits.edits.supported) }, threads: { ...profile.limits.threads, supported: flagText(profile.limits.threads.supported) }, attachments: { ...profile.limits.attachments, supported: flagText(profile.limits.attachments.supported), mimeTypes: profile.limits.attachments.mimeTypes.map((mime) => modeText(mime).split(";")[0].trim()).filter(Boolean) } },
+  }
   if (profile.profileVersion !== INTERACTION_PROFILE_VERSION) {
     throw new ElizaError("Unsupported interaction profile version.", {
       code: "INVALID_INTERACTION_CAPABILITY_PROFILE",
