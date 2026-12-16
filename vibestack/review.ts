@@ -22,6 +22,10 @@ export type ReviewSpec = Pick<Spec, "file" | "name" | "preamble" | "rules" | "st
 const importsOf = (spec: ReviewSpec): Import[] => (spec.kinds?.length ? [...spec.uses, ...spec.kinds] : spec.uses);
 
 /** One versioned ledger owns review and proof acceptance for the entire spec tree. A check reads it once and passes it on. */
+export function ruleCodeWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+}
+
 export function readReviewLock(root: string): ReviewLock {
   const specDir = loadConfig(root).spec.dir;
   const file = path.join(root, specDir, "lock.json");
@@ -378,7 +382,7 @@ export function pending(root: string, spec: ReviewSpec, specs: readonly ReviewSp
     const prosed = was && was[0] !== prose;
     const relied = was && was[2] !== dependencyFingerprint(deps);
     const modelled = was && (was[1] !== code || relied);
-    const status = !rule.code.trim() ? "not formalized" : !was ? "new"
+    const status = !ruleCodeWritten(rule.code) ? "not formalized" : !was ? "new"
       : prosed && modelled ? "prose and model both changed" : prosed ? "prose changed" : modelled ? "model changed" : undefined;
     let note: string | undefined;
     if (status && relied) {
