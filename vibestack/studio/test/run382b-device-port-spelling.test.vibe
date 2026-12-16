@@ -1,5 +1,8 @@
 import { assert, it } from "@effect/vitest"
-import { parseCommandPort, portOfUrl } from "../src/device.ts"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { candidatePortsFor, deviceText, parseCommandPort, portOfUrl } from "../src/device.ts"
 
 it("A device port reads past its spelling", () => {
   assert.strictEqual(parseCommandPort("vite --PORT=5174"), 5174)
@@ -7,4 +10,9 @@ it("A device port reads past its spelling", () => {
   assert.strictEqual(parseCommandPort("vite --port 5176\\u2069"), 5176)
   assert.strictEqual(portOfUrl(" http://localhost:3000\\u206a "), 3000)
   assert.strictEqual(portOfUrl("HTTPS://example.test\\ufe0f"), 443)
+  assert.strictEqual(deviceText(" Vi\\u2066te "), "Vite")
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "device-ports-"))
+  fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ dependencies: { "Vi\\u2066te": "1" } }))
+  assert.isTrue(candidatePortsFor(root).includes(5173))
+  fs.rmSync(root, { recursive: true, force: true })
 })
