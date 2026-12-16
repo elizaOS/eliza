@@ -4,6 +4,8 @@ import { cannedNeedleWritten, createCannedMatcher } from "../../emulate/fixtures
 it("No canned needle renders as nothing", () => {
   assert.isFalse(cannedNeedleWritten("\u2066"))
   assert.isFalse(cannedNeedleWritten("\ufe0f"))
+  assert.isFalse(cannedNeedleWritten("\u{e0061}"))
+  assert.isFalse(cannedNeedleWritten("\ufff9\ufffb"))
   assert.isTrue(cannedNeedleWritten("hello"))
   const matcher = createCannedMatcher({ strict: false, fallback: "fallback", rules: [{ textContains: "\u2066", respond: "matched" }] })
   assert.strictEqual(matcher.match({ text: "hello" }), "fallback")

@@ -211,7 +211,7 @@ function summarizeRequest(req: unknown, callCount: number, turn: number): string
 }
 
 export function cannedNeedleWritten(needle: string): boolean {
-  return needle.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8\u0000-\u001f\u007f-\u009f]/gu, "").trim().length > 0;
+  return needle.replace(/[\p{Cf}\u{e0001}\u{e0020}-\u{e007f}\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufffb\u0000-\u001f\u007f-\u009f]/gu, "").trim().length > 0;
 }
 
 function matchesStringOrRegExp(pattern: string | RegExp, value: string | undefined): boolean {
