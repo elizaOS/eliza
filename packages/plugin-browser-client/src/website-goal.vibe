@@ -349,7 +349,7 @@ export function validateBoardAnswerList(
     if (item.taskId.trim().length === 0) continue
     if (!Number.isSafeInteger(item.observedAt) || item.observedAt <= 0) continue
     if (cleanHttpsAddress(item.cleanUrl) === undefined) continue
-    if (item.message.trim().length === 0 || item.message.length > 400) continue
+    if (item.message.replace(/[\s\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\ufe00-\ufe0f\uffa0\ufffc\u{e0100}-\u{e01ef}]/gu, "") === "" || item.message.length > 400) continue
     valid.push(item)
   }
   return valid
