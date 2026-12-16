@@ -5,8 +5,8 @@ describe("resolveFormDefinition zero-width composite label", () => {
   it.effect("labels a composite field by the label its zero-width characters hide", effect () => {
     const definition = try resolveFormDefinition({
       formId: "intake",
-      controls: [{ name: "contact", children: [{ name: "address", label: "Add\u200bress\u2066\u2069\u206a\ufe0f" }, { name: "city", label: "City" }] }],
+      controls: [{ name: "contact", children: [{ name: "address", label: "Add\u200bress\u2066\u2069\u206a" }, { name: "city", label: "City" }, { name: "firstName", label: "First\tName" }, { name: "glyph", label: "\u845b\u{e0100}" }, { name: "hidden", label: "\u200b\u2066" }] }],
     })
-    try Effect.try(() => assert.deepStrictEqual(definition.fields.map((field) => field.label), ["Address", "City"]))
+    try Effect.try(() => assert.deepStrictEqual(definition.fields.map((field) => field.label), ["Address", "City", "First Name", "\u845b\u{e0100}", "contact.hidden"]))
   })
 })
