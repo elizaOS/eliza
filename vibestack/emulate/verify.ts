@@ -503,6 +503,10 @@ export interface CapturedExchange {
 }
 
 /** Validate a parsed JSON value conforms to {@link CapturedExchange} before parity verification. */
+export function captureTextWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+}
+
 export function validateCapturedExchange(raw: unknown, source = "capture"): CapturedExchange {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     throw new Error(`Invalid capture file (${source}): expected JSON object`);
@@ -516,10 +520,10 @@ export function validateCapturedExchange(raw: unknown, source = "capture"): Capt
     throw new Error(`Invalid capture file (${source}): missing request object`);
   }
   const reqRec = req as Record<string, unknown>;
-  if (typeof reqRec.method !== "string" || !reqRec.method.trim()) {
+  if (typeof reqRec.method !== "string" || !captureTextWritten(reqRec.method)) {
     throw new Error(`Invalid capture file (${source}): request.method must be a non-empty string`);
   }
-  if (typeof reqRec.url !== "string" || !reqRec.url.trim()) {
+  if (typeof reqRec.url !== "string" || !captureTextWritten(reqRec.url)) {
     throw new Error(`Invalid capture file (${source}): request.url must be a non-empty string`);
   }
   if (!isResponseShape(rec.shape)) {
