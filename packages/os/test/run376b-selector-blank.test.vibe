@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { commandSelectorWritten } from "../browser/src/native-wire.mjs"
+
+it("No browser selector renders as nothing", () => {
+  assert.isFalse(commandSelectorWritten("\u2066"))
+  assert.isFalse(commandSelectorWritten("\u2069"))
+  assert.isFalse(commandSelectorWritten("\u206a"))
+  assert.isFalse(commandSelectorWritten("\ufe0f"))
+  assert.isFalse(commandSelectorWritten("  "))
+  assert.isTrue(commandSelectorWritten("#send"))
+})
