@@ -281,8 +281,8 @@ export function watchSpecTree(root: string, onChange: () => void): SpecTreeWatch
 const readJson = <T>(file: string): T | undefined => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : undefined);
 
 export function projectNameText(value: string | undefined): string | undefined {
-  const name = (value ?? "").replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8\u0000-\u001f\u007f-\u009f]/gu, "").trim();
-  return name.length > 0 ? name : undefined;
+  const name = (value ?? "").trim();
+  return name.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8\u0000-\u001f\u007f-\u009f]/gu, "").trim().length > 0 ? name : undefined;
 }
 
 function parseTomlSectionName(file: string, section: string): string | undefined {

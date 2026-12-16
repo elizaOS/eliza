@@ -4,6 +4,7 @@ import { projectNameText } from "../src/project.ts"
 it("No project name renders as nothing", () => {
   assert.strictEqual(projectNameText("\u2066"), undefined)
   assert.strictEqual(projectNameText("\ufe0f"), undefined)
-  assert.strictEqual(projectNameText("my\u206aproject"), "myproject")
+  assert.strictEqual(projectNameText("my\u206aproject"), "my\u206aproject")
+  assert.strictEqual(projectNameText("my\u200dproject"), "my\u200dproject")
   assert.strictEqual(projectNameText("my-project"), "my-project")
 })
