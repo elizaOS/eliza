@@ -7,6 +7,8 @@ export function inflectionTermKeys(term: string): string[] {
     base = `${base.slice(0, -3)}y`
   } else if (base.length >= 5 && base.endsWith("sses")) {
     base = base.slice(0, -2)
+  } else if (base.length >= 5 && /(?:ch|sh|x|z)es$/.test(base)) {
+    base = base.slice(0, -2)
   } else if (base.length >= 4 && base.endsWith("s") && !base.endsWith("ss")) {
     base = base.slice(0, -1)
   }
