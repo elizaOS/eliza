@@ -31,7 +31,7 @@ it("count no embedding fallback as present by a blank-rendering fallback base UR
   assert.strictEqual(embeddingFallbackPresentValue("\u200b"), false)
   assert.strictEqual(embeddingFallbackPresentValue("\u2800"), false)
   assert.strictEqual(embeddingFallbackPresentValue(undefined), false)
-  assert.strictEqual(embeddingFallbackPresentValue("\u200bhttps://example.com\u200b"), true)
+  assert.strictEqual(embeddingFallbackPresentValue("\u200bhttps://example.com\u200b"), false)
   assert.strictEqual(embeddingFallbackPresentValue("https://example.com"), true)
 })
 
@@ -50,4 +50,14 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(embeddingFallbackPresentText("1\uFE0F\u20E3\uFE0F"), "1\uFE0F\u20E3\uFE0F")
   assert.strictEqual(embeddingFallbackPresentText("\u180B"), undefined)
   assert.strictEqual(embeddingFallbackPresentText("\u034F"), undefined)
+})
+
+it("keycap after text survives and alternating blank-mark tails strip", () => {
+  assert.strictEqual(embeddingFallbackPresentText("x1\uFE0F\u20E3"), "x1\uFE0F\u20E3")
+  assert.strictEqual(embeddingFallbackPresentText("Ship" + "\u200b\u0301".repeat(4000)), "Ship")
+})
+
+it("a blank-edged fallback url is not counted present", () => {
+  assert.strictEqual(embeddingFallbackPresentValue("https://exam\u200bple.com"), false)
+  assert.strictEqual(embeddingFallbackPresentValue("https://fallback.example"), true)
 })
