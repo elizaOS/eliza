@@ -1,0 +1,67 @@
+import { assert, describe, it } from "@effect/vitest"
+import type { Memory, UUID } from "@elizaos/core"
+import { createGoalsPlugin, goalViewsAction, runtimeGoalDirectoryFor } from "../src/index.vibe"
+
+const ownerId = "00000000-0000-4000-8000-0000000000aa" as UUID
+const roomId = "00000000-0000-4000-8000-0000000000cc" as UUID
+
+module node {
+  import { AgentRuntime, type UUID } from "@elizaos/core"
+
+  export function makeRuntime(adminOwnerId: UUID): AgentRuntime {
+    const entries = new Map<string, unknown>()
+    const rt = new AgentRuntime({
+      character: { name: "GoalsTestAgent", bio: ["Goals test agent"], settings: { ELIZA_ADMIN_ENTITY_ID: adminOwnerId } },
+    })
+    rt.deleteCache = async (key: string) => entries.delete(key)
+    rt.getCache = async <T>(key: string) => entries.get(key) as T | undefined
+    rt.setCache = async <T>(key: string, value: T) => { entries.set(key, value); return true }
+    return rt
+  }
+}
+import { makeRuntime } from node
+
+describe("goal history action invisible goal identifier", () => {
+  it.effect("reads check-in history through the action for the goal its invisible characters hide", effect () => {
+    const runtime = try Effect.try(() => makeRuntime(ownerId))
+    const plugin = createGoalsPlugin()
+    if (plugin.init !== undefined) try tryPromise(() => Promise.resolve(plugin.init!({}, runtime)))
+    const directory = try tryPromise(() => runtimeGoalDirectoryFor(runtime))
+    try directory.recordCheckin({ reviewOwner: ownerId, reviewGoal: "goal-piano", recordedAt: 5000, reviewText: "Practiced etude" })
+    const message: Memory = {
+      id: "00000000-0000-4000-8000-000000000099", entityId: ownerId, roomId,
+      content: { text: "show my goal history", source: "client_chat" },
+    }
+    const result = try tryPromise(() => goalViewsAction.handler(runtime, message, undefined, {
+      parameters: { action: "goal_history", goalId: "goal\u200b-piano\u2066\u2069\u206a\ufe0f" },
+    }))
+    try Effect.try(() => {
+      assert.strictEqual(result.success, true)
+      assert.include(result.text ?? "", "Practiced etude")
+    })
+    const imported = try tryPromise(() => goalViewsAction.handler(runtime, message, undefined, {
+      parameters: { action: "import_goal", goalId: "goal\u200b-guitar", title: "Guitar" },
+    }))
+    try directory.recordCheckin({ reviewOwner: ownerId, reviewGoal: "goal\u200b-guitar", recordedAt: 6000, reviewText: "Practiced chords" })
+    const guitar = try tryPromise(() => goalViewsAction.handler(runtime, message, undefined, {
+      parameters: { action: "goal_history", goalId: "goal\u200b-guitar" },
+    }))
+    const twin = try tryPromise(() => goalViewsAction.handler(runtime, message, undefined, {
+      parameters: { action: "import_goal", goalId: "goal-guitar", title: "Guitar again" },
+    }))
+    const invisible = try tryPromise(() => goalViewsAction.handler(runtime, message, undefined, {
+      parameters: { action: "goal_history", goalId: "\u200b\u2066" },
+    }))
+    const stranger: Memory = { ...message, entityId: "00000000-0000-4000-8000-0000000000bb" as UUID }
+    const denied = try tryPromise(() => goalViewsAction.handler(runtime, stranger, undefined, {
+      parameters: { action: "goal_history", goalId: "goal-piano" },
+    }))
+    try Effect.try(() => {
+      assert.include(imported.text ?? "", "[goal-guitar]")
+      assert.include(guitar.text ?? "", "Practiced chords")
+      assert.include(twin.text ?? "", "cannot be imported")
+      assert.notInclude(invisible.text ?? "", "Practiced")
+      assert.notInclude(denied.text ?? "", "Practiced etude")
+    })
+  })
+})

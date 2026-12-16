@@ -26,6 +26,7 @@ import {
   GoalDirectoryFailed,
   createMemoryGoalCache,
   importLegacyGoal,
+  normalizeGoalId,
   inMemoryGoalDirectory,
   inMemoryGoalDirectoryLayer,
   listGoalHistory,
@@ -44,6 +45,7 @@ export {
   createMemoryGoalCache,
   goalRoutes,
   importLegacyGoal,
+  normalizeGoalId,
   inMemoryGoalDirectory,
   inMemoryGoalDirectoryLayer,
   listGoalHistory,
@@ -113,7 +115,7 @@ export const goalViewsAction: Action = defineAction(goalViewsActionInstance, {
     GoalHistory: async (input, { runtime, message }) => {
       const ownerId = isOwnerMessage(runtime, message)
       if (ownerId === undefined) return ownerRefused
-      const goalId = input.goalId.trim()
+      const goalId = normalizeGoalId(input.goalId)
       if (goalId === "") return { refused: "Provide a goal identifier to view its check-in history." }
       const directory = await runtimeGoalDirectoryFor(runtime)
       const entries = await runPromise(Effect.orElseSucceed(effect {
@@ -132,7 +134,7 @@ export const goalViewsAction: Action = defineAction(goalViewsActionInstance, {
       if (ownerId === undefined) return ownerRefused
       const row: GoalViewRow = {
         ownerId,
-        goalId: input.goalId.trim(),
+        goalId: normalizeGoalId(input.goalId),
         title: input.title.trim(),
         goalStatus: input.status.tag === "SomeGoalStatus" ? input.status.given : "GoalActive",
         goalReview: input.review.tag === "SomeGoalReview" ? input.review.given : "ReviewIdle",
