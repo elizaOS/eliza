@@ -270,11 +270,15 @@ export effect function archiveDigest(zip: string, name: string, copy?: { readonl
   })
 }
 
+export function propertyLineWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 export effect function properties(zip: string, name: string) {
   const raw = new TextDecoder().decode(try archiveEntry(zip, name))
   const fields = new Map<string, string>()
   for (const line of raw.split(/\r?\n/)) {
-    if (line.trim() === "" || line.startsWith("#")) continue
+    if (!propertyLineWritten(line) || line.startsWith("#")) continue
     const row = /^([A-Za-z0-9_.-]+)=(.*)$/.exec(line)
     if (row === null || row[1] === undefined || row[2] === undefined || (fields.has(row[1]) && fields.get(row[1]) !== row[2])) {
       throw new SigningRefused({ reason: `Invalid or duplicate property in ${name}` })
@@ -288,7 +292,7 @@ export effect function packageRows(zip: string, name: string) {
   const content = new TextDecoder().decode(try archiveEntry(zip, name))
   const rows: Readonly<Record<string, string>>[] = []
   for (const line of content.split(/\r?\n/)) {
-    if (line.trim() === "" || line.startsWith("#")) continue
+    if (!propertyLineWritten(line) || line.startsWith("#")) continue
     const values = [...line.matchAll(/([A-Za-z_]+)="([^"\r\n]*)"/g)]
     const parsed = Object.fromEntries(values.map(([, field, value]) => [field, value]))
     if (values.length === 0 || new Set(values.map((row) => row[1])).size !== values.length || line.replace(/([A-Za-z_]+)="([^"\r\n]*)"/g, "").trim() !== "") {
