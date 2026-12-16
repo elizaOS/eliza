@@ -1189,5 +1189,7 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
       ANTHROPIC_TEMPERATURE_LOCKED_MODELS: "claude-opus-4-8, claude-sonnet-5",
     })
     assert.strictEqual(isTemperatureLockedModel(runtime, " claude-opus-4-8 "), true)
+    assert.strictEqual(isTemperatureLockedModel(runtime, "claude-opus-4.8"), true)
+    assert.strictEqual(isTemperatureLockedModel(runtime, "anthropic/claude-opus-4.8"), true)
   })
 })
