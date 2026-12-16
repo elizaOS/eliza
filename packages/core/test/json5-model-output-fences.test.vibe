@@ -233,6 +233,14 @@ it.effect("parseJsonObject repairs non-canonical numbers in model output (spec/c
       nestedForm: parseJsonObject('{"a":{"b":0xA}}'),
       proseWrapped: parseJsonObject('Result: {"a":.5} done'),
       withBadEscape: parseJsonObject('{"a":"x\\y","b":.5}'),
+      // Radix literals beyond Number.MAX_SAFE_INTEGER keep their exact
+      // digits through BigInt (0x20000000000001 is 9007199254740993);
+      // JSON.parse then rounds like the decimal path, and a huge
+      // literal overflows to Infinity like a canonical huge decimal.
+      largeHex: parseJsonObject('{"a":0x20000000000001}'),
+      largeHexNegative: parseJsonObject('{"a":-0x20000000000001}'),
+      largeBinary: parseJsonObject('{"a":0b1' + "0".repeat(60) + "}"),
+      hugeHex: parseJsonObject('{"a":0x' + "F".repeat(400) + "}"),
     },
     {
       leadingDot: { a: 0.5 },
@@ -250,6 +258,10 @@ it.effect("parseJsonObject repairs non-canonical numbers in model output (spec/c
       nestedForm: { a: { b: 10 } },
       proseWrapped: { a: 0.5 },
       withBadEscape: { a: "x\\y", b: 0.5 },
+      largeHex: { a: 9007199254740992 },
+      largeHexNegative: { a: -9007199254740992 },
+      largeBinary: { a: 1152921504606846976 },
+      hugeHex: { a: Infinity },
     },
   )
 

@@ -277,7 +277,9 @@ function looksLikeJsonDelimiterAfterString(
 // byte-identical, and ambiguous tokens (1e, 1.5.2, 0x, 5_, 1a) are
 // left untouched. Only value positions are considered (after ":", "[",
 // or ","), so numeric object keys and prose digits are never rewritten,
-// and string contents are copied verbatim.
+// and string contents are copied verbatim. Radix literals convert
+// through BigInt, so digits beyond Number.MAX_SAFE_INTEGER stay exact
+// like the decimal path instead of rounding through parseInt.
 const HEX_NUMBER_RE = /^([+-]?)0[xX]([0-9a-fA-F](?:_?[0-9a-fA-F])*)$/
 const BINARY_NUMBER_RE = /^([+-]?)0[bB]([01](?:_?[01])*)$/
 const OCTAL_NUMBER_RE = /^([+-]?)0[oO]([0-7](?:_?[0-7])*)$/
@@ -307,9 +309,15 @@ function normalizeRadixNumber(
   digits: string,
   radix: number,
 ): string | null {
-  const value = parseInt(digits.replaceAll("_", ""), radix)
-  if (!Number.isFinite(value)) return null
-  return `${sign === "-" ? "-" : ""}${String(value)}`
+  const clean = digits.replaceAll("_", "")
+  const prefix = radix === 16 ? "0x" : radix === 2 ? "0b" : "0o"
+  let value: bigint
+  try {
+    value = BigInt(`${prefix}${clean}`)
+  } catch {
+    return null
+  }
+  return `${sign === "-" ? "-" : ""}${value.toString()}`
 }
 
 function normalizeDecimalNumber(token: string): string | null {
