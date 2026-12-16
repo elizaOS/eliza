@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { noteOriginTitle } from "../src/client.vibe"
+
+describe("noteOriginTitle zero-width title", () => {
+  it.effect("titles a note origin by the title its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(noteOriginTitle({ title: "Err\u200bands" }), "Errands")
+      assert.strictEqual(noteOriginTitle({ title: "Err\u200cands" }), "Errands")
+      assert.strictEqual(noteOriginTitle({ title: "\u200d" }), "Voice note")
+      assert.strictEqual(noteOriginTitle({ title: "\u200e" }), "Voice note")
+      assert.strictEqual(noteOriginTitle({ title: " Ferry " }), "Ferry")
+      assert.strictEqual(noteOriginTitle({ title: "" }), "Voice note")
+    })
+  })
+})
