@@ -573,6 +573,49 @@ it.live("All 17 Signal actions execute, anti-injection holds, undo window holds/
   try Effect.try(() => tmp.cleanup())
 })
 
+it.live("Disappearing timer proposals refuse seconds outside Signal's discrete options instead of silently turning the timer off", effect () => {
+  const tmp = tempDir()
+  const fake = createSignalFake()
+  const account = try openSignalAccount({
+    api: fake.api,
+    sessionFile: tmp.file,
+    publish: () => undefined,
+    notices: { available: () => true, post: async () => undefined, withdraw: async () => undefined },
+  })
+  const agent = try openSignalAgent(account, () => undefined, { show: () => Promise.resolve(), withdraw: () => Promise.resolve() })
+  try account.registerStart("+15550100", "Sms")
+  const code = try Schema.decodeUnknownEffect(AccountSchemas.SecretVerifyCode)("123456")
+  try account.registerVerify(code)
+  const pin = try Schema.decodeUnknownEffect(AccountSchemas.SecretPin)("2468")
+  try account.registerProfilePin("Alice", pin, false)
+  try account.createChat("aci:alice", "Alice")
+  const actions = signalActions(account, agent, () => true)
+
+  // 3601 is not a Signal timer option: refused, no proposal staged.
+  const wBad = try tryPromise(() => invokeAction(actions, "SIGNAL_MANAGE_CHAT", { chat: "aci:alice", chatAction: "set_disappearing", seconds: 3601 }))
+  const pBad = (try agent.pending()).pending
+  // Missing seconds must not silently mean "off".
+  const wMissing = try tryPromise(() => invokeAction(actions, "SIGNAL_MANAGE_CHAT", { chat: "aci:alice", chatAction: "set_disappearing" }))
+  const pMissing = (try agent.pending()).pending
+  // A valid option still stages and, once approved, applies.
+  const wGood = try tryPromise(() => invokeAction(actions, "SIGNAL_MANAGE_CHAT", { chat: "aci:alice", chatAction: "set_disappearing", seconds: 3600 }))
+  const pGood = (try agent.pending()).pending
+  const dGood = pGood !== undefined ? try agent.approve(pGood.id, pGood.revision) : undefined
+  const chats = try account.chats({ filter: "all", query: "", cursor: "", limit: 10 })
+
+  try Effect.try(() => {
+    assert.strictEqual((wBad as ActionResult | undefined)?.success, false, String((wBad as ActionResult | undefined)?.text))
+    assert.strictEqual(pBad, undefined)
+    assert.strictEqual((wMissing as ActionResult | undefined)?.success, false, String((wMissing as ActionResult | undefined)?.text))
+    assert.strictEqual(pMissing, undefined)
+    assert.strictEqual((wGood as ActionResult | undefined)?.success, true, String((wGood as ActionResult | undefined)?.text))
+    assert.strictEqual(dGood?.told, "Delivered")
+    assert.strictEqual(chats.chats.find((c) => c.chat === "aci:alice")?.disappearingSeconds, 3600)
+  })
+  try account.close()
+  try Effect.try(() => tmp.cleanup())
+})
+
 it.live("P1 routes cover profile, privacy, PIN, forward, pin-message, block, clear, delete, invite-link, pagination, and path validation", effect () => {
   const tmp = tempDir()
   const fake = createSignalFake({ resendAfterSeconds: 0 })
