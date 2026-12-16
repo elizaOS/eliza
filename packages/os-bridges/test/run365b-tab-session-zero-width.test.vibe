@@ -1,7 +1,16 @@
 import { assert, it } from "@effect/vitest"
-import { tabSessionWritten } from "../src/bridges/tab-host.vibe"
+import { BrowserTabSession, tabSessionWritten } from "../src/bridges/tab-host.vibe"
 
-it("No browser tab session renders as nothing", () => {
+it("No browser tab session renders as nothing", async () => {
   assert.isFalse(tabSessionWritten("\u200b"))
+  assert.isFalse(tabSessionWritten("\u2060"))
+  assert.isFalse(tabSessionWritten("\u00ad"))
   assert.isTrue(tabSessionWritten("session-1"))
+  let refused = false
+  try {
+    await new BrowserTabSession({ session: "\u2060" }).ensure("tab-1", false, async () => ({}))
+  } catch {
+    refused = true
+  }
+  assert.isTrue(refused)
 })
