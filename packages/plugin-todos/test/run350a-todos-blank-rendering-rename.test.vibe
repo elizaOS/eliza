@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { TodoMutationRejected, createTodoItem, listTodos, makeMemoryTodoStoreLayer, renameTodoItem } from "../src/index.vibe"
+
+describe("renameTodoItem blank-rendering text", () => {
+  it.effect("renames no to-do to text that renders as nothing", effect () => {
+    provide makeMemoryTodoStoreLayer() {
+      try createTodoItem("owner-a", "k1", "Buy milk")
+      const refused = renameTodoItem("owner-a", "k2", "Buy milk", 0, "\u2800") catch (error) =>
+        error instanceof TodoMutationRejected ? "refused" : "unexpected"
+      const rows = try listTodos("owner-a", { tag: "EveryTodo" })
+      try Effect.try(() => {
+        assert.strictEqual(refused, "refused")
+        assert.strictEqual(rows[0]?.value.content, "Buy milk")
+      })
+    }
+  })
+})
