@@ -1,0 +1,14 @@
+// spec/calendar/actions.md, "Story: Ask when I am free and get openings from my real calendar"
+import { assert, it } from "@effect/vitest"
+import { openingText, spanText } from "../src/plugin/free-time.vibe"
+
+it("a span with no real instant reads as an unknown time instead of throwing (spec/calendar/actions.md, \"Story: Ask when I am free and get openings from my real calendar\")", () => {
+  assert.strictEqual(spanText({ begin: Number.NaN, finish: Number.NaN }, "UTC"), "an unknown time")
+  assert.strictEqual(spanText({ begin: 0, finish: Number.POSITIVE_INFINITY }, "UTC"), "an unknown time")
+  assert.strictEqual(openingText({ begin: Number.NaN, finish: 0 }, "UTC"), "an unknown time")
+})
+
+it("a real span still reads as its range (spec/calendar/actions.md, \"Story: Ask when I am free and get openings from my real calendar\")", () => {
+  const text = spanText({ begin: Date.parse("2026-12-17T09:00:00Z"), finish: Date.parse("2026-12-17T10:00:00Z") }, "UTC")
+  assert.include(text, "Dec 17")
+})
