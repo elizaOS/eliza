@@ -64,11 +64,16 @@ export interface DriveApprovalBinding {
   readonly range?: string
 }
 
+const flagIsTrue = (value: unknown): boolean =>
+  value === true || (typeof value === "string" && value.trim().toLowerCase() === "true")
+const flagIsFalse = (value: unknown): boolean =>
+  value === false || (typeof value === "string" && value.trim().toLowerCase() === "false")
+
 export function isOwnerAloneTurn(message: Memory, state: State | undefined): boolean {
   const metadata = asRecord(message.metadata)
-  if (metadata?.sharedAudience === true || metadata?.ownerAlone === false) return false
+  if (flagIsTrue(metadata?.sharedAudience) || flagIsFalse(metadata?.ownerAlone)) return false
   const stateData = asRecord(state?.data)
-  if (stateData?.sharedAudience === true || stateData?.ownerAlone === false) return false
+  if (flagIsTrue(stateData?.sharedAudience) || flagIsFalse(stateData?.ownerAlone)) return false
   return true
 }
 
