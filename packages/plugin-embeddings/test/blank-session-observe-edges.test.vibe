@@ -53,3 +53,17 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(embeddingSessionObserveText("\u180B"), undefined)
   assert.strictEqual(embeddingSessionObserveText("\u034F"), undefined)
 })
+
+it("a dangling mark does not anchor a selector or extender", () => {
+  assert.strictEqual(embeddingSessionObserveText("Buy milk \u0301\uFE0F"), "Buy milk")
+  assert.strictEqual(embeddingSessionObserveText("a\u200B\u0301\u034F"), "a")
+  assert.strictEqual(embeddingSessionObserveText("a\uFE0F\u0301\u034F"), "a\uFE0F")
+  assert.strictEqual(embeddingSessionObserveText("e\u0301\uFE0F"), "e\u0301\uFE0F")
+})
+
+it("blank-only phase and attempt read as unset", () => {
+  const state = embeddingSessionObserveState({ phase: "\u200b", attempt: "\u2800", inputCount: 2 } as never)
+  assert.strictEqual(state.phase, undefined)
+  assert.strictEqual(state.attempt, undefined)
+  assert.strictEqual((state as { inputCount?: number }).inputCount, 2)
+})
