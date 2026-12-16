@@ -113,10 +113,13 @@ effect function refreshDigest(request: Request) {
   return token && refreshPattern.test(token) ? try digestCredential(token) : null
 }
 
+export function deviceBearerToken(authorization: string | null): string | null {
+  return /^Bearer +(\S+)$/i.exec(authorization ?? "")?.[1] ?? null
+}
+
 export effect function deviceDigest(request: Request) {
-  const authorization = request.headers.get("authorization")
-  if (!authorization?.startsWith("Bearer ")) return null
-  const token = authorization.slice(7)
+  const token = deviceBearerToken(request.headers.get("authorization"))
+  if (token === null) return null
   return devicePattern.test(token) ? try digestCredential(token) : null
 }
 
