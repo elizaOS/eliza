@@ -83,11 +83,12 @@ export function within(path: string, folder: string): boolean {
 export function inCategory(category: FilesCategory, entry: Pick<StorageEntry, "path" | "directory" | "mimeType">): boolean {
   if (category === "downloads") return parentOf(entry.path) === DOWNLOAD_FOLDER
   if (entry.directory) return false
+  const mimeType = entry.mimeType.replace(/[\u200b\ufeff\u2060]/gu, "")
   switch (category) {
-    case "images": return entry.mimeType.startsWith("image/")
-    case "videos": return entry.mimeType.startsWith("video/")
-    case "audio": return entry.mimeType.startsWith("audio/")
-    case "documents": return DOCUMENT_MIME_TYPES.includes(entry.mimeType)
+    case "images": return mimeType.startsWith("image/")
+    case "videos": return mimeType.startsWith("video/")
+    case "audio": return mimeType.startsWith("audio/")
+    case "documents": return DOCUMENT_MIME_TYPES.includes(mimeType)
   }
 }
 
