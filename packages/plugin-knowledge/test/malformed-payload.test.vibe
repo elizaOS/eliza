@@ -1,0 +1,27 @@
+// spec/knowledge/index.md, "Story: Track each document through ingestion, indexing, pinning, sharing, and removal"
+import { assert, it } from "@effect/vitest"
+import { KnowledgeService } from "../src/index.vibe"
+
+it.effect("Refuses a malformed stored document payload instead of reading it as an empty document (spec/knowledge/index.md, \"Story: Track each document through ingestion, indexing, pinning, sharing, and removal\")", effect () => {
+  const cache = new Map<string, unknown>()
+  const service = new KnowledgeService(undefined, {
+    getCache: async <T,>(key: string) => cache.get(key) as T | undefined,
+    setCache: async <T,>(key: string, value: T) => { cache.set(key, value); return true },
+  })
+  const ingested = try service.ingestDocumentEffect({
+    docId: "doc-malformed-payload",
+    ownerId: "owner-1",
+    title: "Kept",
+    content: "Architecture notes about distributed consensus.",
+  })
+  try Effect.try(() => assert.strictEqual(ingested.doc.documentState, "ReadyDocument"))
+  const malformed = { content: 42, chunks: "not-chunks" }
+  cache.set("knowledge:payload:doc-malformed-payload", malformed)
+  const read = try exit(service.readDocumentEffect("owner-1", "doc-malformed-payload"))
+  const searched = try exit(service.searchDocumentsEffect("owner-1", "consensus"))
+  try Effect.try(() => {
+    assert.strictEqual(Exit.isFailure(read), true)
+    assert.strictEqual(Exit.isFailure(searched), true)
+    assert.deepStrictEqual(cache.get("knowledge:payload:doc-malformed-payload"), malformed)
+  })
+})

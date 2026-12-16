@@ -233,7 +233,8 @@ export class KnowledgeService extends Service {
     })
     if (raw === undefined) return { content: "", chunks: [] }
     const parsed = decodePayload(raw)
-    return Option.isSome(parsed) ? parsed.value : { content: "", chunks: [] }
+    if (Option.isNone(parsed)) throw new DocumentStoreUnavailable({ reason: `Stored payload for ${docId} is malformed.` })
+    return parsed.value
   }
 
   private effect writePayload(docId: string, content: string, chunks: readonly KnowledgeChunk[]): void!DocumentStoreUnavailable {
