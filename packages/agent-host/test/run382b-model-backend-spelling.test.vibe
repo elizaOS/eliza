@@ -7,4 +7,6 @@ it("A model backend reads past its spelling", () => {
   assert.strictEqual(modelBackendText("clo\\u2066ud"), "cloud")
   assert.strictEqual(modelBackendText("none\\u2069"), "none")
   assert.strictEqual(modelBackendText("cloud\\ufe0f"), "cloud")
+  assert.strictEqual(modelBackendText("own key"), "own-key")
+  assert.strictEqual(modelBackendText(" Own_Key "), "own-key")
 })
