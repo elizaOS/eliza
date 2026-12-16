@@ -1,0 +1,49 @@
+// spec/embeddings/index.md, "Vectors cover every index exactly once and share one width"
+import { assert, it } from "@effect/vitest"
+import { embeddingUsageTypeId, embeddingUsageTypeText, embeddingUsageTypeValue } from "../src/events.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(embeddingUsageTypeText("\u200b"), undefined)
+  assert.strictEqual(embeddingUsageTypeText("\u2800"), undefined)
+  assert.strictEqual(embeddingUsageTypeText("\uFFFC"), undefined)
+  assert.strictEqual(embeddingUsageTypeText("\u{16FE4}"), undefined)
+  assert.strictEqual(embeddingUsageTypeText("\u11A7"), undefined)
+  assert.strictEqual(embeddingUsageTypeText("\u11FF"), undefined)
+  assert.strictEqual(embeddingUsageTypeText("\u0301"), undefined)
+  assert.strictEqual(embeddingUsageTypeText("\uFFFF"), undefined)
+  assert.strictEqual(embeddingUsageTypeText("\uD800"), undefined)
+  assert.strictEqual(embeddingUsageTypeText("\uE000"), undefined)
+  assert.strictEqual(embeddingUsageTypeText("\u0378"), undefined)
+  assert.strictEqual(embeddingUsageTypeText("e\u0301"), "e\u0301")
+  assert.strictEqual(embeddingUsageTypeText("report\u200b"), "report")
+  assert.strictEqual(embeddingUsageTypeText("Ana \u0301"), "Ana")
+  assert.strictEqual(embeddingUsageTypeText("status"), "status")
+  assert.strictEqual(embeddingUsageTypeText("class"), "class")
+  assert.strictEqual(embeddingUsageTypeText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(embeddingUsageTypeText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(embeddingUsageTypeText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("emit no model usage event under a blank-rendering model type", () => {
+  assert.strictEqual(embeddingUsageTypeText("TEXT_EMBEDDING"), "TEXT_EMBEDDING")
+  assert.strictEqual(embeddingUsageTypeText("\u200b"), undefined)
+  assert.strictEqual(embeddingUsageTypeId("TEXT_EMBEDDING"), "TEXT_EMBEDDING")
+  assert.strictEqual(embeddingUsageTypeValue("\u200bTEXT_EMBEDDING\u200b"), "TEXT_EMBEDDING")
+  assert.strictEqual(embeddingUsageTypeValue("\u2800"), undefined)
+  assert.strictEqual(embeddingUsageTypeValue(undefined), undefined)
+  assert.strictEqual(embeddingUsageTypeValue(null), undefined)
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(embeddingUsageTypeText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(embeddingUsageTypeText("hello \u{E0100}"), "hello")
+  assert.strictEqual(embeddingUsageTypeText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(embeddingUsageTypeText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(embeddingUsageTypeText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(embeddingUsageTypeText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(embeddingUsageTypeText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(embeddingUsageTypeText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(embeddingUsageTypeText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(embeddingUsageTypeText("\u180B"), undefined)
+  assert.strictEqual(embeddingUsageTypeText("\u034F"), undefined)
+})
