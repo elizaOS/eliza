@@ -19,6 +19,7 @@ import { workflowOwner } from "../src/owner.auth.vibe"
 import { runtimeWorkflowHost } from "../src/runtime.vibe"
 import { EARLIER_RUN_STOPPED_TEXT } from "../src/service/prior.vibe"
 import { workflowRoutes } from "../src/routes.vibe"
+import { spokenName } from "../src/when.vibe"
 import type { ManagedGoogleReads } from "../src/service/google.vibe"
 
 module node {
@@ -371,6 +372,13 @@ it.effect(`Show Workflows while a workflow call runs, without changing which cal
   const runtime = stubRuntime({ contexts: try Effect.try(() => new ContextRegistry([workflowsContext])) })
   const label = try Effect.try(() => activityLabel(runtime, workflowAction))
   assert.deepStrictEqual([label, workflowAction.contexts], ["Using Workflows", ["general", "automation", "tasks", "agent_internal"]])
+})
+
+it.effect('Keep the vowel signs that spell a workflow name in its spoken form (spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name")', effect () => {
+  assert.deepStrictEqual(
+    [spokenName("\u0915\u093f"), spokenName("\u0915"), spokenName("\u0e01\u0e34"), spokenName("Morning Report!")],
+    ["\u0915\u093f", "\u0915", "\u0e01\u0e34", "morning report"],
+  )
 })
 
 it.live('Every workflow request reaches the drafting model, which refuses what the typed steps cannot do and drafts the rest (spec/workflow/authoring.md, "A draft uses the advertised operation catalog and only earlier step outputs")', effect () => {
