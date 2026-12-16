@@ -164,7 +164,11 @@ export function screenBreakdown(
   }
   const activeCandidates: HealthObservation[] = []
   let excludedCount = 0
+  const seenEvents = new Set<string>()
   for (const event of events) {
+    const eventKey = JSON.stringify([event.subjectId, event.sourceId, event.fromMs, event.untilMs, event.platform ?? "", event.appId ?? "", event.bundleId ?? "", event.processName ?? "", event.classification ?? "", String(event.screenOn), String(event.deviceLocked), String(event.foreground)])
+    if (seenEvents.has(eventKey)) continue
+    seenEvents.add(eventKey)
     if (event.subjectId !== ownerId) continue
     if (!Number.isSafeInteger(event.fromMs) || !Number.isSafeInteger(event.untilMs)) continue
     const span: HealthWindow = { fromMs: event.fromMs, untilMs: event.untilMs }

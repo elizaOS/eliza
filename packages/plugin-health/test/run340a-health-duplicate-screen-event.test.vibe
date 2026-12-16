@@ -1,0 +1,19 @@
+import { assert, describe, it } from "@effect/vitest"
+import { screenBreakdown } from "../src/index.vibe"
+
+describe("screenBreakdown duplicate events", () => {
+  it.effect("counts each recorded screen event once however often it is listed", effect () => {
+    const ownerId = "00000000-0000-4000-8000-0000000000aa"
+    const event = { subjectId: ownerId, sourceId: "ios", fromMs: 1000, untilMs: 4000, appId: "com.example.notes", foreground: true }
+    const breakdown = screenBreakdown(ownerId, { fromMs: 0, untilMs: 10_000 }, [event, { ...event }])
+    const split = screenBreakdown(ownerId, { fromMs: 0, untilMs: 10_000 }, [
+      { ...event, appId: "x", bundleId: "y|z" },
+      { ...event, appId: "x|y", bundleId: "z" },
+    ])
+    try Effect.try(() => {
+      assert.strictEqual(breakdown.signalCounts.ForegroundUse, 1)
+      assert.strictEqual(breakdown.activeMs, 3000)
+      assert.strictEqual(split.signalCounts.ForegroundUse, 2)
+    })
+  })
+})
