@@ -105,8 +105,8 @@ function cameraVerdict(turn: DeviceTurn, lens: CameraChoice): SurfaceVerdict {
   return captureLensVerdict(cameraWords(turn.ownerText, turn.assistantName), canNameCamera(turn), lens)
 }
 
-function normalWords(text: string): string {
-  return text.toLowerCase().replace(/\s+/g, " ").trim().replace(/[.!?]+$/, "")
+export function normalWords(text: string): string {
+  return text.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, "").toLowerCase().replace(/\s+/g, " ").trim().replace(/[.!?]+$/, "")
 }
 
 function noteSaidByOwner(ownerText: string, note: { readonly title: string; readonly body: string }): boolean {
