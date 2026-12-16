@@ -99,6 +99,7 @@ export const mobileSignalsMachine = machine
 
 export function classifyMobileSignal(signal: MobileSignalsSignal): MobileSignal {
   if (signal.source === "mobile_health") {
+    if (Object.keys(signal.metadata ?? {}).length > 0) return "HealthSignal"
     if (signal.screenTime.reportAvailable || signal.screenTime.coarseSummaryAvailable) {
       if (!signal.permissions.sleep && !signal.permissions.biometrics) {
         return "ScreenTimeSignal"
