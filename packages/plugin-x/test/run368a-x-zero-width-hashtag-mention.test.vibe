@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseTweetV2ToV1 } from "../src/client.vibe"
+
+describe("parseTweetV2ToV1 zero-width hashtag and mention", () => {
+  it.effect("reads a hashtag or mention word past its zero-width characters", effect () => {
+    const tweet = parseTweetV2ToV1({
+      id: "1", text: "ferry", author_id: "2",
+      entities: {
+        hashtags: [{ tag: "fer\u200bry" }],
+        mentions: [{ id: "3", username: "a\u200bda" }],
+      },
+    } as never)
+    try Effect.try(() => {
+      assert.deepStrictEqual(tweet.hashtags, ["ferry"])
+      assert.deepStrictEqual(tweet.mentions, [{ id: "3", username: "ada" }])
+    })
+  })
+})
