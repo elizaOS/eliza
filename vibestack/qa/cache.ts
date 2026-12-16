@@ -710,6 +710,10 @@ function readWorkspacePackageDirs(root: string, codeDirs: readonly string[]): st
   return [...dirs].sort();
 }
 
+export function packageNameWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+}
+
 function getWorkspaceMap(root: string, memo: QaFingerprintMemo): { map: Map<string, WorkspacePkgInfo>; sig: string } {
   if (memo.workspaceMap && memo.workspaceSig !== undefined) {
     return { map: memo.workspaceMap, sig: memo.workspaceSig };
@@ -725,7 +729,7 @@ function getWorkspaceMap(root: string, memo: QaFingerprintMemo): { map: Map<stri
     } catch {
       continue;
     }
-    if (typeof pkg.name !== "string" || !pkg.name.trim()) continue;
+    if (typeof pkg.name !== "string" || !packageNameWritten(pkg.name)) continue;
     const pkgName = pkg.name.trim();
     const pkgStamp = statStampMemo(path.join(absDir, "package.json"), memo)?.stamp ?? "";
     sigParts.push(`${pkgName}\0${relDir}\0${pkgStamp}`);
