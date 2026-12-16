@@ -1,0 +1,52 @@
+// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
+import { assert, it } from "@effect/vitest"
+import { todoViewOwnerId, todoViewOwnerText, todoViewOwnerKey, toViewRows } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(todoViewOwnerText("\u200b"), undefined)
+  assert.strictEqual(todoViewOwnerText("\u2800"), undefined)
+  assert.strictEqual(todoViewOwnerText("\uFFFC"), undefined)
+  assert.strictEqual(todoViewOwnerText("\u{16FE4}"), undefined)
+  assert.strictEqual(todoViewOwnerText("\u11A7"), undefined)
+  assert.strictEqual(todoViewOwnerText("\u11FF"), undefined)
+  assert.strictEqual(todoViewOwnerText("\u0301"), undefined)
+  assert.strictEqual(todoViewOwnerText("\uFFFF"), undefined)
+  assert.strictEqual(todoViewOwnerText("\uD800"), undefined)
+  assert.strictEqual(todoViewOwnerText("\uE000"), undefined)
+  assert.strictEqual(todoViewOwnerText("\u0378"), undefined)
+  assert.strictEqual(todoViewOwnerText("e\u0301"), "e\u0301")
+  assert.strictEqual(todoViewOwnerText("report\u200b"), "report")
+  assert.strictEqual(todoViewOwnerText("Ana \u0301"), "Ana")
+  assert.strictEqual(todoViewOwnerText("status"), "status")
+  assert.strictEqual(todoViewOwnerText("class"), "class")
+  assert.strictEqual(todoViewOwnerText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(todoViewOwnerText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoViewOwnerText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("echo no to-do view row by a list owner with blank-rendering edges", () => {
+  assert.strictEqual(todoViewOwnerText("owner-1"), "owner-1")
+  assert.strictEqual(todoViewOwnerText("\u200b"), undefined)
+  assert.strictEqual(todoViewOwnerId("owner-1"), "owner-1")
+  assert.strictEqual(todoViewOwnerKey("\u200bowner-1\u200b"), "owner-1")
+  assert.strictEqual(todoViewOwnerKey("\u2800"), "")
+  assert.strictEqual(todoViewOwnerKey("owner\u200b-1"), "owner\u200b-1")
+  const state = { todos: [{ todoId: 1, content: "Ship", todoStatus: "TodoPending" }], clearPreviewed: false, previewIds: [], lastOutcome: "Applied" }
+  const rows = toViewRows("\u200bowner-1", state as never)
+  assert.strictEqual(rows[0]?.listOwner, "owner-1")
+  assert.strictEqual(rows[0]?.value.content, "Ship")
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(todoViewOwnerText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(todoViewOwnerText("hello \u{E0100}"), "hello")
+  assert.strictEqual(todoViewOwnerText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(todoViewOwnerText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(todoViewOwnerText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(todoViewOwnerText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(todoViewOwnerText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(todoViewOwnerText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoViewOwnerText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(todoViewOwnerText("\u180B"), undefined)
+  assert.strictEqual(todoViewOwnerText("\u034F"), undefined)
+})
