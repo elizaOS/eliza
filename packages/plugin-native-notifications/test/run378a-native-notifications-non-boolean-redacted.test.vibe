@@ -1,0 +1,23 @@
+import { assert, describe, it } from "@effect/vitest"
+import { listMirroredNotifications } from "../src/index.vibe"
+
+describe("listMirroredNotifications non-boolean redacted", () => {
+  it.effect("shows no notice preview on a redacted flag that is not a boolean", effect () => {
+    const device = {
+      mirrorStatus: async () => ({
+        revision: "mirror-rev-1", enabled: true, accessGranted: true, connected: true,
+        paused: false, history: true, historyUnavailable: false, apps: [],
+      }),
+      list: async () => ({
+        items: [{
+          id: "notice-1", revision: "rev-1", source: "own", appLabel: "ChatApp",
+          title: "Message", text: "See you at 5", at: 1700000000000, clearable: true, canOpen: true,
+          redacted: "true",
+        }],
+        scope: "owner",
+      }),
+    }
+    const listed = try listMirroredNotifications({ unlocked: true, foreground: true, previewsEnabled: true } as never, device as never)
+    try Effect.try(() => assert.deepStrictEqual(listed.items.map((item) => item.title), [""]))
+  })
+})
