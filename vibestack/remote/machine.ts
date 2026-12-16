@@ -87,12 +87,27 @@ const slug = (value: string) => value.replace(/[^A-Za-z0-9._-]+/g, "-").replace(
 
 /** github.com/owner/name, without credentials or .git, for keys and seeding. */
 export function normalizeOrigin(url: string): { key: string; https: string | null } | null {
-  const ssh = url.match(/^(?:ssh:\/\/)?[^@/]+@([^:/]+)[:/](.+?)(?:\.git)?\/?$/);
-  const http = url.match(/^https?:\/\/(?:[^@/]+@)?([^/]+)\/(.+?)(?:\.git)?\/?$/);
-  const match = http ?? ssh;
-  if (!match) return null;
-  const [, host, repoPath] = match as unknown as [string, string, string];
-  return { key: `${host}/${repoPath}`, https: `https://${host}/${repoPath}` };
+  const spelled = url.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8\u0000-\u001f\u007f-\u009f]/gu, "").trim();
+  let host: string | undefined;
+  let repoPath: string | undefined;
+  if (/^(?:ssh|https?):\/\//i.test(spelled)) {
+    try {
+      const parsed = new URL(spelled);
+      host = parsed.hostname;
+      repoPath = parsed.pathname.replace(/^\/+/, "");
+    } catch {
+      return null;
+    }
+  } else {
+    const scp = spelled.match(/^[^@/]+@([^:/]+):(.+?)$/);
+    if (!scp) return null;
+    host = scp[1];
+    repoPath = scp[2];
+  }
+  const cleanPath = (repoPath ?? "").replace(/\/+$/, "").replace(/\.git$/i, "");
+  if (!host || !cleanPath) return null;
+  const cleanHost = host.toLowerCase();
+  return { key: `${cleanHost}/${cleanPath}`, https: `https://${cleanHost}/${cleanPath}` };
 }
 
 export function findWorktree(cwd: string): Worktree | null {

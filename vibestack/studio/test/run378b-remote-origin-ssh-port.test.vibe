@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeOrigin } from "../../remote/machine.ts"
+
+it("A repository origin reads past its ssh port", () => {
+  assert.deepStrictEqual(normalizeOrigin("ssh://git@github.com:2222/owner/name.git"), { key: "github.com/owner/name", https: "https://github.com/owner/name" })
+  assert.deepStrictEqual(normalizeOrigin("git@GitHub.com:owner/name.git/"), { key: "github.com/owner/name", https: "https://github.com/owner/name" })
+  assert.deepStrictEqual(normalizeOrigin("https://github.com/owner/name"), { key: "github.com/owner/name", https: "https://github.com/owner/name" })
+})
