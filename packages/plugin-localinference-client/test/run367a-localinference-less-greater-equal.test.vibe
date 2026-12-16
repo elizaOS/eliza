@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { spokenForm } from "../src/screen/speech-text.vibe"
+
+describe("spokenForm less-or-equal and greater-or-equal signs", () => {
+  it.effect("says a less-or-equal or greater-or-equal sign in words", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(spokenForm("x ≤ 5."), "x is less than or equal to 5.")
+      assert.strictEqual(spokenForm("y ≥ 2"), "y is greater than or equal to 2")
+    })
+  })
+})
