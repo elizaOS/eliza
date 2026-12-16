@@ -1859,7 +1859,7 @@
         "8183c0024d81"
       ],
       "Story: See a reply as it is written / A frame marks its text provisional while any of it may be taken back, and only a whole text clears the mark": [
-        "a5585939b036",
+        "07eacac37f0d",
         "77be50598932",
         "d1f7cb588fe1"
       ],
@@ -13578,7 +13578,7 @@
         "dbc066ec4446"
       ],
       "Story: Restore known placeholders while keeping credentials out of replies / A conversation with stable references gives a value the same reference in every turn, and restores only references its session wrote": [
-        "e5fe1ed2a282",
+        "8ed3f6c79db6",
         "f8ec11382792"
       ],
       "Story: Restore known placeholders while keeping credentials out of replies / A reserved example contact in a tool definition or response schema stays as written": [
