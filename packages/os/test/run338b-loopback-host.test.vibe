@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { isLoopbackHost } from "../src/release/manifest.vibe"
+
+it("Every loopback spelling reads as loopback", () => {
+  assert.strictEqual(isLoopbackHost("[::1]"), true)
+  assert.strictEqual(isLoopbackHost("localhost."), true)
+  assert.strictEqual(isLoopbackHost("127.0.0.2"), true)
+  assert.strictEqual(isLoopbackHost("127.255.255.255"), true)
+  assert.strictEqual(isLoopbackHost("127.999.999.999"), false)
+  assert.strictEqual(isLoopbackHost("127.256.0.1"), false)
+  assert.strictEqual(isLoopbackHost("127.1"), false)
+  assert.strictEqual(isLoopbackHost("[::ffff:127.0.0.1]"), false)
+  assert.strictEqual(isLoopbackHost("example.com"), false)
+})
