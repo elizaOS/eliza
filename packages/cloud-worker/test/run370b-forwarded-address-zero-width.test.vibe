@@ -3,6 +3,11 @@ import { forwardedAddressWritten } from "../src/worker/canonical.vibe"
 
 it("No forwarded address renders as nothing", () => {
   assert.isFalse(forwardedAddressWritten("\u200b"))
+  assert.isFalse(forwardedAddressWritten("\u2060"))
+  assert.isFalse(forwardedAddressWritten("\u00ad"))
+  assert.isFalse(forwardedAddressWritten("\u0600"))
+  assert.isFalse(forwardedAddressWritten("\u0007"))
+  assert.isFalse(forwardedAddressWritten("\u0301"))
   assert.isFalse(forwardedAddressWritten("  "))
   assert.isTrue(forwardedAddressWritten("203.0.113.7"))
 })
