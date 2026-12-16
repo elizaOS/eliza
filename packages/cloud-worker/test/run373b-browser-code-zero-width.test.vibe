@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { callbackCodeWritten } from "../src/services/google/managed-browser.vibe"
+
+it("No browser callback code renders as nothing", () => {
+  assert.isFalse(callbackCodeWritten("\u200b"))
+  assert.isFalse(callbackCodeWritten("  "))
+  assert.isTrue(callbackCodeWritten("code-1"))
+})
