@@ -12,7 +12,7 @@ describe("getStatus blank-rendering blocked name", () => {
           canUnblockEarly: true, requiresFamilyControls: false,
           requiresUsageAccess: true, requiresOverlay: true,
         },
-        blockedCount: 3, blockedPackageNames: ["com.example.social", "\u200b", "  "], endsAt: null,
+        blockedCount: 5, blockedPackageNames: ["com.example.social", "\u200b", "  ", "\u2061", "\u00ad"], endsAt: null,
         canRequest: false, canOpenSettings: false, settingsTarget: null,
       }),
     }

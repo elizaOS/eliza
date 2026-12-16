@@ -110,7 +110,7 @@ function deadlineInterval(endsAt: string | null): AppBlockInterval {
 export effect function getStatus(port: AppBlockerPlugin = AppBlocker) {
   const raw = try nativeReply("ElizaAppBlocker", "getStatus", BlockStatus, () => port.getStatus())
   const nowMs = try Clock.currentTimeMillis
-  const visibleBlockedNames = raw.blockedPackageNames.filter((name) => name.replace(/[\s\u200b-\u200d\ufeff\u2060]/gu, "") !== "")
+  const visibleBlockedNames = raw.blockedPackageNames.filter((name) => name.replace(/[\s\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc]/gu, "") !== "")
   if (raw.active && appBlockInForce(deadlineInterval(raw.endsAt), nowMs)) return { ...raw, blockedPackageNames: visibleBlockedNames, blockedCount: visibleBlockedNames.length }
   return { ...raw, active: false, blockedPackageNames: visibleBlockedNames, blockedCount: visibleBlockedNames.length, status: raw.status === "active" ? "inactive" : raw.status }
 }
