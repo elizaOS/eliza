@@ -1,0 +1,21 @@
+import { assert, describe, it } from "@effect/vitest"
+import { readReviewedMedia } from "../src/index.vibe"
+
+describe("readReviewedMedia zero-width item id", () => {
+  it.effect("reads reviewed media by the item identity its zero-width characters hide", effect () => {
+    const asked: unknown[] = []
+    const device = {
+      libraryAccess: async () => ({ scope: "full", images: "full", videos: "full" }),
+      readPermitted: async (input: unknown) => { asked.push(input); return { id: "photo42", kind: "image", revision: "rev-3" } },
+    }
+    const fence = { itemId: "photo42", userScope: "owner", volumeId: "primary", providerRevision: 3, accessEpoch: 7 }
+    const item = try readReviewedMedia(
+      { id: "pho\u200bto42\u2066\u2069\u206a\ufe0f", reviewed: fence, observed: { ...fence } } as never,
+      device as never,
+    )
+    try Effect.try(() => {
+      assert.strictEqual(item.id, "photo42")
+      assert.deepStrictEqual(asked, [{ id: "photo42" }])
+    })
+  })
+})
