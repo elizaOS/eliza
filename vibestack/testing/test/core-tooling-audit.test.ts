@@ -24,6 +24,7 @@ import { explored, isFreshDist } from "../../explore.ts";
 import { prove } from "../../machine.ts";
 import { findSecrets, redactPayload, redactStringSecrets, redactUrl } from "../../redact.ts";
 import remoteCache, { resolvePrefix } from "../../remote-cache.ts";
+import { decodeCachedValue, encodeCachedValue, traceDigest } from "../../trace-values.ts";
 import { upgradeProject, MANIFEST_PATH } from "../../upgrade.ts";
 import { filesUnder, pruneSidecars, servedAt, tokenize } from "../../util.ts";
 import { vibelangHmrGuard } from "../../vite.ts";
@@ -618,5 +619,23 @@ describe("vite.ts, conformance.ts, conform.ts, machine.ts, util.ts, remote-cache
       "dist/index.html": "<html></html>\n",
     });
     expect(isFreshDist(root)).toBe(false);
+  });
+
+  it("keeps NaN, Infinity, -0, and array undefined through the trace cache JSON round trip", () => {
+    const roundTrip = (value: unknown) => decodeCachedValue(JSON.parse(JSON.stringify(encodeCachedValue(value))));
+    const restored = roundTrip([NaN, Infinity, -Infinity, -0, undefined, null, 0]) as unknown[];
+    expect(restored[0]).toBeNaN();
+    expect(restored[1]).toBe(Infinity);
+    expect(restored[2]).toBe(-Infinity);
+    expect(Object.is(restored[3], -0)).toBe(true);
+    expect(restored[4]).toBeUndefined();
+    expect(restored[5]).toBeNull();
+    expect(Object.is(restored[6], 0)).toBe(true);
+    expect(traceDigest([NaN])).not.toBe(traceDigest([null]));
+    expect(traceDigest([undefined])).not.toBe(traceDigest([null]));
+    expect(traceDigest([-0])).not.toBe(traceDigest([0]));
+    // A plain object that merely looks like a tag stays a plain object.
+    expect(roundTrip({ $vsNum: "NaN" })).toEqual({ $vsNum: "NaN" });
+    expect(roundTrip({ $vsUndef: true })).toEqual({ $vsUndef: true });
   });
 });
