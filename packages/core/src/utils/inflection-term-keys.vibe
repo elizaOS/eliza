@@ -16,6 +16,9 @@ export function inflectionTermKeys(term: string): string[] {
     const stem = base.slice(0, -suffix.length)
     keys.add(stem)
     keys.add(`${stem}e`)
+    if (suffix === "ing" && /^(?:un|out|under|over|be|hog)?[dltv]y$/.test(stem)) {
+      keys.add(`${stem.slice(0, -1)}ie`)
+    }
     if (suffix === "ed" && stem.length >= 3 && stem.endsWith("i")) {
       keys.add(`${stem.slice(0, -1)}y`)
     }

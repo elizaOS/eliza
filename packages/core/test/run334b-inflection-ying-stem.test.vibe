@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { inflectionTermKeys } from "../src/utils/inflection-term-keys.vibe"
+
+it("A -ying verb keys its ie stem", () => {
+  assert.include(inflectionTermKeys("dying"), "die")
+  assert.include(inflectionTermKeys("lying"), "lie")
+  assert.include(inflectionTermKeys("tying"), "tie")
+  assert.include(inflectionTermKeys("untying"), "untie")
+  assert.include(inflectionTermKeys("outlying"), "outlie")
+  assert.isFalse(inflectionTermKeys("retrying").includes("retrie"))
+})
