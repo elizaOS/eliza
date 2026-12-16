@@ -32,9 +32,11 @@ module zones {
 
   /** @throws {never} */
   export function isTimeZone(zone: string): boolean {
+    const zoneName = zone.trim()
+    if (zoneName === "") return false
     try {
-      new Intl.DateTimeFormat("en-US", { timeZone: zone })
-      return zone.trim() !== ""
+      new Intl.DateTimeFormat("en-US", { timeZone: zoneName })
+      return true
     } catch {
       return false
     }

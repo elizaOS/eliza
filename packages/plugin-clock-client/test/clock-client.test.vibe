@@ -190,6 +190,7 @@ it.effect('City catalog, time zone helpers, and stopwatch laps behave accurately
       assert.strictEqual(byZone?.city, "London")
       assert.isTrue(results.some((entry) => entry.city === "Tokyo"))
       assert.isTrue(isTimeZone("America/New_York"))
+      assert.isTrue(isTimeZone(" America/New_York "))
       assert.isFalse(isTimeZone("Mars/Olympus_Mons"))
       assert.isTrue(isTimeZone(deviceZone()))
       assert.isAbove(dstNext, now)
