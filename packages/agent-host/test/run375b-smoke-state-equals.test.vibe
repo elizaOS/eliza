@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { smokeStateDirectory } from "../src/cli.vibe"
+
+it("A smoke state directory reads after an equals sign", () => {
+  assert.strictEqual(smokeStateDirectory(["smoke", "--state=/tmp/state"]), "/tmp/state")
+  assert.strictEqual(smokeStateDirectory(["smoke", "--state", "/tmp/state"]), "/tmp/state")
+  assert.strictEqual(smokeStateDirectory(["smoke", "--state="]), undefined)
+})
