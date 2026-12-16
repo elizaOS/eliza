@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { viewNameWritten } from "../src/events.vibe"
+
+it("No shell view name renders as nothing", () => {
+  assert.isFalse(viewNameWritten("\u200b"))
+  assert.isFalse(viewNameWritten("  "))
+  assert.isTrue(viewNameWritten("settings"))
+})
