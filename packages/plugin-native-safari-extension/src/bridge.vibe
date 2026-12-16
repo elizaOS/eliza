@@ -169,6 +169,13 @@ export effect function searchSafariMemory(query: string, limit = 30, port: Safar
 }
 
 export effect function analyzeActiveSafariTab(question?: string, port: SafariExtensionPlugin = SafariExtension) {
+  const status = try readSafariStatus(port)
+  if (status.activeTabUrl === null || evaluateSafariDomainAccess(status.activeTabUrl, status).blocked) {
+    throw new SafariActionRefused({
+      reason: "The active Safari tab is on a privacy-blocked domain and cannot be analyzed.",
+      domain: status.activeTabUrl === null ? "" : evaluateSafariDomainAccess(status.activeTabUrl, status).domain,
+    })
+  }
   const trimmed = question?.trim()
   return try nativeReply("ElizaSafariExtension", "analyzeActiveTab", SafariAnalyzeReplySchema, () => port.analyzeActiveTab(
     trimmed !== undefined && trimmed !== "" ? { question: trimmed } : undefined,
