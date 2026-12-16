@@ -51,7 +51,7 @@ export effect function applyVolume(stream: SystemVolumeStream, requestedLevel: n
   const settings = try tryPromise(() => device.getDeviceSettings())
   const selected = settings.volumes.find((entry) => entry.stream === stream)
   const limits: ControlLimit = { maxLevel: selected?.max ?? 0, canWrite: selected !== undefined }
-  if (!Number.isSafeInteger(requestedLevel) || !settingsLevelAllowed(limits, requestedLevel)) {
+  if (!Number.isSafeInteger(limits.maxLevel) || !Number.isSafeInteger(requestedLevel) || !settingsLevelAllowed(limits, requestedLevel)) {
     throw new DeviceSettingRefused({ requestedLevel })
   }
   const changed = try tryPromise(() => device.setVolume({ stream, volume: requestedLevel }))
