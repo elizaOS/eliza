@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { networkPlan } from "../src/networks.vibe"
+
+describe("networkPlan zero-width token entry", () => {
+  it.effect("plans with the token its zero-width characters hide", effect () => {
+    const setting = (key: string) => key === "WALLET_EVM_RPC_URL" ? "https://rpc.example.test"
+      : key === "WALLET_EVM_CHAIN_ID" ? "1"
+      : key === "WALLET_EVM_TOKENS" ? "0xA\u200bBC,0xDEF"
+      : ""
+    const plan = networkPlan(setting, "EvmWallet")
+    try Effect.try(() => {
+      assert.isTrue(plan?.tokens.includes("0xABC"))
+      assert.isTrue(plan?.tokens.includes("0xDEF"))
+      assert.isFalse(plan?.tokens.some((entry) => entry.includes("\u200b")))
+    })
+  })
+})
