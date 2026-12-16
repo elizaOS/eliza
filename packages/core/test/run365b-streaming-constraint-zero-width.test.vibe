@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { constraintTextWritten } from "../src/streaming-context.vibe"
+
+it("No turn action constraint identity renders as nothing", () => {
+  assert.isFalse(constraintTextWritten("\u200b"))
+  assert.isTrue(constraintTextWritten("send"))
+})

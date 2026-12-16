@@ -327,18 +327,22 @@ function inheritedAbortSignal(
   return own ? AbortSignal.any([parentSignal, own]) : parentSignal
 }
 
+export function constraintTextWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 effect function setTurnActionConstraint(
   constraint: TurnActionConstraint,
 ): void!(ElizaError | Foreign) {
   const context = getStreamingContext()
   if (
     !context
-    || !constraint.messageId
-    || !constraint.roomId
-    || !constraint.actorId
-    || !constraint.action
+    || !constraintTextWritten(constraint.messageId)
+    || !constraintTextWritten(constraint.roomId)
+    || !constraintTextWritten(constraint.actorId)
+    || !constraintTextWritten(constraint.action)
     || constraint.operations.length === 0
-    || constraint.operations.some((operation) => !operation.trim())
+    || constraint.operations.some((operation) => !constraintTextWritten(operation))
   ) {
     throw new ElizaError(
       "Turn action constraint requires an active context and complete identity",
