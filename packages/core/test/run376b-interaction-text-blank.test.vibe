@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { interactionTextWritten } from "../src/messaging/interaction-layout.vibe"
+
+it("No interaction text renders as nothing", () => {
+  assert.isFalse(interactionTextWritten("\u2066"))
+  assert.isFalse(interactionTextWritten("\u2069"))
+  assert.isFalse(interactionTextWritten("\u206a"))
+  assert.isFalse(interactionTextWritten("\ufe0f"))
+  assert.isFalse(interactionTextWritten("  "))
+  assert.isTrue(interactionTextWritten("Tap Send"))
+})

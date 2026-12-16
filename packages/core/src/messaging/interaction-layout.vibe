@@ -45,12 +45,16 @@ export interface LayoutOptions {
 
 export const FORM_FREE_TEXT_INVITE = "Reply with your answer."
 
+export function interactionTextWritten(value: string): boolean {
+  return value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8\u0000-\u001f\u007f-\u009f]/gu, "").trim().length > 0
+}
+
 function firstNonBlankText(
   ...values: Array<string | undefined>
 ): string | undefined {
   for (const value of values) {
     const trimmed = value?.trim()
-    if (trimmed) return trimmed
+    if (trimmed && interactionTextWritten(trimmed)) return trimmed
   }
   return undefined
 }
@@ -217,7 +221,7 @@ export function toPlainTextFallback(
       const suggestions = block.options
         .map((option) => {
           const label = option.label.trim()
-          if (!label) return ""
+          if (!interactionTextWritten(label)) return ""
           if (option.kind !== "navigate") return label
           const url = opts.resolveNavigateUrl?.(option.payload)
           return url ? `${label} (${url})` : label
@@ -234,11 +238,12 @@ export function toPlainTextFallback(
     case "form": {
       const prose = [block.title, block.description]
         .map((part) => part?.trim())
-        .filter((part): part is string => Boolean(part))
+        .filter((part): part is string => part !== undefined && interactionTextWritten(part))
       return [...prose, FORM_FREE_TEXT_INVITE].join("\n\n")
     }
     case "secret": {
-      const url = opts.resolveUrl?.(block) ?? block.url
+      const offered = opts.resolveUrl?.(block) ?? block.url
+      const url = offered !== undefined && interactionTextWritten(offered) ? offered : undefined
       const reason = firstNonBlankText(block.reason)
       return url
         ? [reason, url].filter(Boolean).join("\n")
