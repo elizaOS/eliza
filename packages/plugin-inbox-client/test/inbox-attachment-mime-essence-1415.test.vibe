@@ -1,0 +1,12 @@
+// spec/inbox/screen/message.md, "An attachment is reviewed before it is opened or saved, and one use is in flight at a time"
+import { assert, it } from "@effect/vitest"
+import { canPreviewAttachment } from "../src/screen/files.vibe"
+
+it.effect("an attachment whose media type carries parameters can be previewed (spec/inbox/screen/message.md, \"An attachment is reviewed before it is opened or saved, and one use is in flight at a time\")", () =>
+  effect {
+    assert.isTrue(canPreviewAttachment({ partId: "p1", name: "notes.txt", mimeType: "text/plain; charset=utf-8", size: 2048, supported: true }))
+    assert.isTrue(canPreviewAttachment({ partId: "p2", name: "photo.png", mimeType: "image/png; name=\"photo.png\"", size: 2048, supported: true }))
+    assert.isTrue(canPreviewAttachment({ partId: "p3", name: "doc.pdf", mimeType: " application/pdf ", size: 2048, supported: true }))
+    assert.isFalse(canPreviewAttachment({ partId: "p4", name: "page.html", mimeType: "text/html; charset=utf-8", size: 2048, supported: false }))
+    assert.isFalse(canPreviewAttachment({ partId: "p5", name: "big.txt", mimeType: "text/plain; charset=utf-8", size: 600 * 1024, supported: true }))
+  })
