@@ -1,0 +1,21 @@
+// spec/calendar/managedFeed.md, "An event's change time is the provider's edit time, never the refresh time"
+import { describe, expect, it } from "@effect/vitest"
+import { providerChangeTime, providerTimestamps } from "../src/feed/cache.vibe"
+
+describe("providerTimestamps", () => {
+  it("treats a provider edit time on a day that does not exist as unreadable", () => {
+    const metadata = { updated: "2026-02-30T10:00:00Z", created: "2026-01-01T09:00:00Z" }
+    expect(providerTimestamps(metadata)).toEqual({ editedAt: undefined, createdAt: "2026-01-01T09:00:00.000Z", valid: false })
+    expect(providerChangeTime(metadata)).toBeUndefined()
+  })
+
+  it("treats a non-leap-year February 29 and an April 31 as unreadable", () => {
+    expect(providerChangeTime({ updatedAt: "2025-02-29T10:00:00Z" })).toBeUndefined()
+    expect(providerChangeTime({ createdAt: "2026-04-31T10:00:00Z" })).toBeUndefined()
+  })
+
+  it("keeps a real leap day and an offset edit time as before", () => {
+    expect(providerChangeTime({ updated: "2024-02-29T10:00:00Z" })).toBe("2024-02-29T10:00:00.000Z")
+    expect(providerChangeTime({ updated: "2026-01-01T00:00:00+09:00" })).toBe("2025-12-31T15:00:00.000Z")
+  })
+})
