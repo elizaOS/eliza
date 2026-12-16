@@ -72,8 +72,8 @@ export function deterministicDiscordNonce(seed: string): string {
 }
 
 export function compareDiscordSnowflake(a: string, b: string): number {
-  const cleanA = a.trim()
-  const cleanB = b.trim()
+  const cleanA = a.trim().replace(/^0+(?=\d)/, "")
+  const cleanB = b.trim().replace(/^0+(?=\d)/, "")
   if (cleanA.length !== cleanB.length) return cleanA.length < cleanB.length ? -1 : 1
   if (cleanA < cleanB) return -1
   if (cleanA > cleanB) return 1
