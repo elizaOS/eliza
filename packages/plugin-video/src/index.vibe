@@ -216,8 +216,9 @@ export function pinVideoCaption(metadata: typeof videoMetadata.Type): PinnedCapt
   return selectVideoCaption(manual.srtUrl, manual.vttUrl, manual.untypedUrl, captionUrl(automatic, "json3"), captionUrl(automatic))
 }
 
-function supportedVideoPage(url: URL): boolean {
-  return ["www.youtube.com", "youtube.com", "m.youtube.com", "youtu.be", "www.vimeo.com", "vimeo.com"].includes(url.hostname)
+export function supportedVideoPage(url: URL): boolean {
+  const hostname = url.hostname.endsWith(".") ? url.hostname.slice(0, -1) : url.hostname
+  return ["www.youtube.com", "youtube.com", "m.youtube.com", "youtu.be", "www.vimeo.com", "vimeo.com"].includes(hostname)
 }
 
 function directAudio(raw: unknown): URL | undefined {
