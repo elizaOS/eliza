@@ -30,7 +30,8 @@ it("report no blank-rendering model type for a failed embedding usage event", ()
   assert.strictEqual(embeddingUsageErrorId("TEXT_EMBEDDING"), "TEXT_EMBEDDING")
   assert.strictEqual(embeddingUsageErrorModelType("​TEXT_EMBEDDING​"), "TEXT_EMBEDDING")
   assert.strictEqual(embeddingUsageErrorModelType("⠀"), "unknown")
-  assert.strictEqual(embeddingUsageErrorModelType(undefined), "undefined")
+  assert.strictEqual(embeddingUsageErrorModelType(undefined), "unknown")
+  assert.strictEqual(embeddingUsageErrorModelType(null), "unknown")
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {

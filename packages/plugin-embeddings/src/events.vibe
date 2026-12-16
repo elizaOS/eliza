@@ -64,7 +64,7 @@ export function embeddingUsageErrorId(value: string | undefined): string | undef
 }
 
 export function embeddingUsageErrorModelType(type: unknown): string {
-  return embeddingUsageErrorText(String(type)) ?? "unknown"
+  return typeof type === "string" ? embeddingUsageErrorText(type) ?? "unknown" : "unknown"
 }
 
 export interface EmbeddingUsage {
