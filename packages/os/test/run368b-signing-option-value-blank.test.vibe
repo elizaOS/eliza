@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { signingValueWritten } from "../src/image/signing.vibe"
+
+it("No signing option value renders as nothing", () => {
+  assert.isFalse(signingValueWritten("\u200b"))
+  assert.isFalse(signingValueWritten("  "))
+  assert.isTrue(signingValueWritten("release"))
+})

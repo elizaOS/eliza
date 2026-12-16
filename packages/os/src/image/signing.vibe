@@ -127,6 +127,10 @@ const runtimeMacFiles = {
   vendor: ["VENDOR", "SYSTEM/vendor"], odm: ["ODM", "VENDOR/odm", "SYSTEM/vendor/odm"],
 }
 
+export function signingValueWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 export effect function parseArgs(argv: readonly string[]) {
   const values = new Map<string, string>()
   let testKeys = false
@@ -134,7 +138,7 @@ export effect function parseArgs(argv: readonly string[]) {
     const arg = argv[cursor] ?? ""
     if (arg === "--test-keys" && !testKeys) { testKeys = true; continue }
     const value = argv[cursor + 1]
-    if (!keyOptions.has(arg) || values.has(arg) || value === undefined || value === "" || value.startsWith("--")) {
+    if (!keyOptions.has(arg) || values.has(arg) || value === undefined || !signingValueWritten(value) || value.startsWith("--")) {
       throw new SigningRefused({ reason: `Invalid or repeated generation option ${arg}` })
     }
     cursor++
