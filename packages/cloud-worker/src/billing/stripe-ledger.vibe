@@ -24,8 +24,12 @@ export type SubscriptionObservation = {
 
 export error InvalidAllowancePeriod { key: string }
 
+export function invoiceIdText(invoiceId: string): string {
+  return invoiceId.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
 export function renewalKey(environment: CloudEnvironment, invoiceId: string): string {
-  return `renewal/${environment}/${invoiceId}`
+  return `renewal/${environment}/${invoiceIdText(invoiceId)}`
 }
 
 effect function savePeriod(tx: Tx, org: string, key: string, period: Period, event: Event, now: number) {
@@ -38,18 +42,18 @@ effect function savePeriod(tx: Tx, org: string, key: string, period: Period, eve
 }
 
 export effect function existingRenewalPeriod(tx: Tx, organizationId: string, invoiceId: string, environment?: CloudEnvironment) {
-  const legacyKey = "invoice/" + invoiceId
+  const legacyKey = "invoice/" + invoiceIdText(invoiceId)
   const rows = try tx.query(
     `SELECT key,state FROM allowance_periods WHERE organization_id=$1
       AND (key=$2 OR key=$4 OR ($4::text IS NULL AND starts_with(key,'renewal/') AND split_part(key,'/',3)=$3 AND split_part(key,'/',4)=''))
       ORDER BY key FOR UPDATE`,
-    [organizationId, legacyKey, invoiceId, environment === undefined ? null : renewalKey(environment, invoiceId)]
+    [organizationId, legacyKey, invoiceIdText(invoiceId), environment === undefined ? null : renewalKey(environment, invoiceId)]
   )
   if (rows.length === 0) return undefined
   const key = toText(rows[0]?.key)
   if (key === undefined || rows.length !== 1) throw new InvalidAllowancePeriod({ key: legacyKey })
   const period = decodeAllowancePeriod(rows[0]?.state) catch effect () => { throw new InvalidAllowancePeriod({ key }) }
-  if (period.source.tag !== "RenewalInvoice" || period.source.invoiceId !== invoiceId) throw new InvalidAllowancePeriod({ key })
+  if (period.source.tag !== "RenewalInvoice" || period.source.invoiceId !== invoiceIdText(invoiceId)) throw new InvalidAllowancePeriod({ key })
   return { key, period }
 }
 
@@ -67,7 +71,7 @@ export effect function settleSubscriptionAllowance(tx: Tx, org: string, subscrip
   }
   if (!subscription.payment || subscription.plan === "free") return
   const payment = subscription.payment
-  const key = "invoice/" + payment.id
+  const key = "invoice/" + invoiceIdText(payment.id)
   const plan: PlanKey = subscription.plan === "plus_monthly" ? "PlusMonthly" : "ProMonthly"
   const existing = try existingRenewalPeriod(tx, org, payment.id, environment)
   if (existing === undefined) {

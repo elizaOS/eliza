@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { invoiceIdText, renewalKey } from "../src/billing/stripe-ledger.vibe"
+
+it("A renewal keys by the invoice id its zero-width characters hide", () => {
+  assert.strictEqual(invoiceIdText("in_\u2066123"), "in_123")
+  assert.strictEqual(invoiceIdText("in_123"), "in_123")
+  assert.strictEqual(renewalKey("production" as never, "in_\u2069123"), "renewal/production/in_123")
+})
