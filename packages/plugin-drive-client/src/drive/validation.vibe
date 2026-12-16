@@ -55,8 +55,9 @@ export function buildDriveQuery(filter: DriveListFilter): string {
   if (filter.sharedWithMe === true) {
     clauses.push("sharedWithMe = true")
   }
-  if (filter.mimeType !== undefined && filter.mimeType.trim() !== "") {
-    clauses.push(`mimeType = '${escapeDriveQueryLiteral(filter.mimeType.trim())}'`)
+  const mimeTerm = filter.mimeType?.replace(/[\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\ufe00-\ufe0f\uffa0\ufffc\u{e0100}-\u{e01ef}]/gu, "").trim()
+  if (mimeTerm) {
+    clauses.push(`mimeType = '${escapeDriveQueryLiteral(mimeTerm)}'`)
   }
   if (filter.excludeFolders === true || filter.excludeFolder === true) {
     clauses.push(`mimeType != '${DRIVE_MIME_TYPES.folder}'`)
