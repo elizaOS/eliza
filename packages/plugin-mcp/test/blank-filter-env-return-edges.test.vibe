@@ -28,7 +28,7 @@ it("return no MCP filtered env with blank-rendering edges", () => {
   assert.strictEqual(mcpFilterEnvReturnText("prod"), "prod")
   assert.strictEqual(mcpFilterEnvReturnText("\u200b"), undefined)
   assert.strictEqual(mcpFilterEnvReturnId("MODE"), "MODE")
-  assert.deepStrictEqual(filterMcpEnv({ MODE: "prod", EMPTY: "", "\u200bTOKEN": "secret", BLANK: "\u2800" }), { env: { MODE: "prod", EMPTY: "" }, blocked: ["BLANK"] })
+  assert.deepStrictEqual(filterMcpEnv({ MODE: "prod", EMPTY: "", "\u200bTOKEN": "secret", BLANK: "\u2800" }), { env: { MODE: "prod", EMPTY: "" }, blocked: ["​TOKEN", "BLANK"] })
   assert.deepStrictEqual(mcpFilterEnvReturnName("srv\uFE0F"), "srv\uFE0F")
 })
 
@@ -73,4 +73,10 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(mcpFilterEnvReturnText("a\u200B\u0301\u034F"), "a")
   assert.strictEqual(mcpFilterEnvReturnText("a\uFE0F\u0301\u034F"), "a\uFE0F")
   assert.strictEqual(mcpFilterEnvReturnText("e\u0301\uFE0F"), "e\u0301\uFE0F")
+})
+
+it("every refused env entry is named in blocked for audit", () => {
+  const filtered = filterMcpEnv({ "PATH ": "/tmp/hijack", "": "x", "\u200bTOKEN": "secret", MODE: "prod" })
+  assert.deepStrictEqual(filtered.env, { MODE: "prod" })
+  assert.deepStrictEqual(filtered.blocked, ["PATH ", "", "\u200bTOKEN"])
 })
