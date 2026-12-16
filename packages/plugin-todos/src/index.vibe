@@ -95,6 +95,8 @@ export function makeMemoryTodoStore(seed: Readonly<Record<string, Todos>> = {}):
       return get(ownerId)
     },
     effect mutate(ownerId: string, event: Event) {
+      const todoId = (event as { todoId?: unknown }).todoId
+      if (todoId !== undefined && (typeof todoId !== "number" || !Number.isSafeInteger(todoId) || todoId < 0)) throw new TodoMutationRejected({ ownerId, reason: "Todo identifier is not a whole number" })
       const current = get(ownerId)
       const next = apply(current, event) catch effect () => {
         throw new TodoMutationRejected({ ownerId, reason: `Todo mutation refused: ${event.type}` })
@@ -136,6 +138,8 @@ export function makeDatabaseTodoStore(adapter: TodoCacheAdapter, keyPrefix = "el
       return try load(ownerId)
     },
     effect mutate(ownerId: string, event: Event) {
+      const todoId = (event as { todoId?: unknown }).todoId
+      if (todoId !== undefined && (typeof todoId !== "number" || !Number.isSafeInteger(todoId) || todoId < 0)) throw new TodoMutationRejected({ ownerId, reason: "Todo identifier is not a whole number" })
       const current = try load(ownerId)
       const next = apply(current, event) catch effect () => {
         throw new TodoMutationRejected({ ownerId, reason: `Todo mutation refused: ${event.type}` })
@@ -173,16 +177,19 @@ export effect function createTodoItem(ownerId: string, key: string, content: str
 }
 
 export effect function setTodoItemStatus(ownerId: string, key: string, target: string, todoId: number, status: TodoStatus, at = Date.now()) {
+  if (!Number.isSafeInteger(todoId) || todoId < 0) throw new TodoMutationRejected({ ownerId, reason: "Todo identifier is not a whole number" })
   const store = try TodoStore
   return try store.mutate(ownerId, { type: "setTodoStatus", key, content: target, todoId, status, at })
 }
 
 export effect function renameTodoItem(ownerId: string, key: string, target: string, todoId: number, renamed: string) {
+  if (!Number.isSafeInteger(todoId) || todoId < 0) throw new TodoMutationRejected({ ownerId, reason: "Todo identifier is not a whole number" })
   const store = try TodoStore
   return try store.mutate(ownerId, { type: "renameTodo", key, content: target, todoId, renamed: renamed.trim() })
 }
 
 export effect function deleteTodoItem(ownerId: string, key: string, target: string, todoId: number) {
+  if (!Number.isSafeInteger(todoId) || todoId < 0) throw new TodoMutationRejected({ ownerId, reason: "Todo identifier is not a whole number" })
   const store = try TodoStore
   return try store.mutate(ownerId, { type: "deleteTodo", key, content: target, todoId })
 }
