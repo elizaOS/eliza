@@ -356,6 +356,29 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
         ] }],
         responseFormat: { type: "json_object" },
       }))
+      const structuredText = try tryPromise(() => handleCloudTextSmall(runtime, {
+        prompt: "settle this",
+        responseSchema: {
+          type: "object",
+          required: ["reply", "told"],
+          properties: {
+            reply: { type: "string" },
+            told: { type: "array", items: { type: "object", required: ["point", "sentence"], properties: { point: { type: "integer" }, sentence: { type: "string" } } } },
+          },
+        },
+      }))
+      const wrappedStrictText = try tryPromise(() => handleCloudTextSmall(runtime, {
+        prompt: "settle strictly",
+        responseSchema: {
+          name: "verdict",
+          strict: true,
+          schema: { type: "object", additionalProperties: false, required: ["ok"], properties: { ok: { type: "boolean" } } },
+        },
+      }))
+      const jsonAliasText = try tryPromise(() => handleCloudTextSmall(runtime, {
+        prompt: "reply as json",
+        responseFormat: "json",
+      }))
       const inlineVision = try tryPromise(() => handleCloudTextLarge(runtime, {
         messages: [{ role: "user", content: [
           { type: "text", text: "inspect this" },
@@ -391,6 +414,17 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
           body.includes('"image_url":{"url":"data:image/jpeg;base64,+/8="}') &&
           body.includes('"image_url":{"url":"data:image/png;base64,iVBORw=="}') &&
           body.includes('"response_format":{"type":"json_object"}')))
+        assert.isTrue(structuredText.length > 0)
+        assert.isTrue(server.state.chatBodies.some((body) =>
+          body.includes('"response_format":{"type":"json_schema","json_schema":{"name":"response","schema":{"type":"object","required":["reply","told"]') &&
+          body.includes('"strict":false}')))
+        assert.isTrue(wrappedStrictText.length > 0)
+        assert.isTrue(server.state.chatBodies.some((body) =>
+          body.includes('"json_schema":{"name":"verdict","schema":{"type":"object","additionalProperties":false') &&
+          body.includes('"strict":true}')))
+        assert.isTrue(jsonAliasText.length > 0)
+        assert.isTrue(server.state.chatBodies.some((body) =>
+          body.includes('"content":"reply as json"') && body.includes('"response_format":{"type":"json_object"}')))
         assert.strictEqual(inlineVision, "[gpt-4.1] inspect this [image_url] [image_url]")
         assert.isTrue(server.state.chatBodies.some((body) =>
           body.includes('"image_url":{"url":"data:image/png;base64,iVBORw0KGgo="}') &&
