@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { hostedPaymentUrl } from "../src/billing/upgrade-commands.vibe"
+
+it("No hosted invoice page names no invoice", () => {
+  assert.strictEqual(hostedPaymentUrl("https://invoice.stripe.com/i/"), undefined)
+  assert.strictEqual(hostedPaymentUrl("https://invoice.stripe.com/i/in_123"), "https://invoice.stripe.com/i/in_123")
+  assert.strictEqual(hostedPaymentUrl("https://example.com/i/in_123"), undefined)
+})
