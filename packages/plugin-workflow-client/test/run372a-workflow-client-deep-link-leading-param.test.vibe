@@ -12,6 +12,15 @@ describe("workflow run deep link leading query parameter", () => {
         parseWorkflowRunDeepLink("eliza://workflows/runs/run-1?workflowId=flow-1&versionId=v1"),
         { runId: "run-1", workflowId: "flow-1", versionId: "v1" },
       )
+      assert.deepStrictEqual(
+        parseWorkflowRunDeepLink("eliza://workflows/runs/run-1?source=push.notification&workflowId=flow-1&versionId=v1"),
+        { runId: "run-1", workflowId: "flow-1", versionId: "v1" },
+      )
+      assert.deepStrictEqual(
+        parseWorkflowRunDeepLink("eliza://workflows/runs/run-1?workflowId=flow-1&source=a%20b&versionId=v1"),
+        { runId: "run-1", workflowId: "flow-1", versionId: "v1" },
+      )
+      assert.isUndefined(parseWorkflowRunDeepLink("eliza://workflows/runs/run-1?workflowId=evil&workflowId=flow-1&versionId=v1"))
       assert.isUndefined(parseWorkflowRunDeepLink("eliza://workflows/runs/run-1?source=push&workflowId=flow-1"))
     })
   })
