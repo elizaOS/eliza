@@ -1,0 +1,16 @@
+// spec/pdf/index.md, "Story: Read text and metadata from a PDF"
+import { assert, it } from "@effect/vitest"
+import { PdfExtractionFailed, PdfReadSession } from "../src/index.vibe"
+
+it("refuses a PDF header that only starts inside the first 1024 bytes but ends past them (spec/pdf/index.md)", async () => {
+  const bytes = new Uint8Array(1026)
+  bytes.set([37, 80, 68, 70, 45], 1021)
+  const session = new PdfReadSession()
+  try {
+    const refused = await session.extract(undefined as never, bytes, {}, "NativeText").catch((err: unknown) => err)
+    assert.ok(refused instanceof PdfExtractionFailed)
+    assert.strictEqual(refused.reason, "The input is not a PDF.")
+  } finally {
+    await session.dispose()
+  }
+})
