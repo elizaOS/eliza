@@ -6,6 +6,10 @@ import { cargoHasUniffiFeature, detectNativeMode, findUniffiCrateDir } from "./d
 import { exec, onPath, parseCommandString } from "./run.ts";
 import { packageScripts } from "./util.ts";
 
+export function bosAppTextWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+}
+
 export interface PackageStep {
   readonly target: string;
   readonly owner: string;
@@ -485,14 +489,14 @@ async function verifyManifestStep(step: PackageStep): Promise<{ ok: boolean; out
     if (!app || typeof app !== "object") {
       return { ok: false, output: `${rel}: expected exported bosApp object`, artifacts: [] };
     }
-    if (typeof app.id !== "string" || !app.id.trim()) {
+    if (typeof app.id !== "string" || !bosAppTextWritten(app.id)) {
       return { ok: false, output: `${rel}: bosApp.id must be a non-empty string`, artifacts: [] };
     }
     if (!app.contract || typeof app.contract !== "object") {
       return { ok: false, output: `${rel}: bosApp.contract must be an object`, artifacts: [] };
     }
     const hasMounts = (Array.isArray(app.mounts) && app.mounts.length > 0)
-      || (typeof app.mountRoute === "string" && app.mountRoute.trim().length > 0);
+      || (typeof app.mountRoute === "string" && bosAppTextWritten(app.mountRoute));
     if (!hasMounts) {
       return { ok: false, output: `${rel}: bosApp must declare non-empty mounts or mountRoute`, artifacts: [] };
     }

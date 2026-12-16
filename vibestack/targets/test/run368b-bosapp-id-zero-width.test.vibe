@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { bosAppTextWritten } from "../../package.ts"
+
+it("No bosApp id renders as nothing", () => {
+  assert.isFalse(bosAppTextWritten("\u200b"))
+  assert.isFalse(bosAppTextWritten("  "))
+  assert.isTrue(bosAppTextWritten("mail-app"))
+})
