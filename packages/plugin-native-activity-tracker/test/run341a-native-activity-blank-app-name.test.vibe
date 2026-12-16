@@ -1,0 +1,21 @@
+import { assert, describe, it } from "@effect/vitest"
+import { activityCollectorMachine, parseCollectorLine, startActivityCollector, stopActivityCollector } from "../src/index.vibe"
+
+describe("parseCollectorLine blank app name", () => {
+  it.effect("publishes no collector line for an app that renders as nothing", effect () => {
+    provide activityCollectorMachine() {
+      const started = try startActivityCollector("MacCollector", true)
+      const blank = try parseCollectorLine('{"ts":1714000000000,"event":"activate","bundleId":"com.example.app","appName":"   "}', started.generation)
+      const braille = try parseCollectorLine('{"ts":1714000000000,"event":"activate","bundleId":"com.example.app","appName":"\u2800"}', started.generation)
+      const joiners = try parseCollectorLine('{"ts":1714000000000,"event":"activate","bundleId":"com.example.app","appName":"\u200c\u200d"}', started.generation)
+      const valid = try parseCollectorLine('{"ts":1714000000000,"event":"activate","bundleId":"com.apple.Safari","appName":"Safari"}', started.generation)
+      try stopActivityCollector()
+      try Effect.try(() => {
+        assert.strictEqual(Option.isNone(blank), true)
+        assert.strictEqual(Option.isNone(braille), true)
+        assert.strictEqual(Option.isNone(joiners), true)
+        assert.strictEqual(Option.isSome(valid), true)
+      })
+    }
+  })
+})
