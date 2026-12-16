@@ -883,7 +883,12 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
       if (scope === undefined) cacheOf(accountId).threadReplies.delete(channel)
       return try page(accountId, channel, "conversations.replies", { channel, ts: thread, cursor, limit: limit ?? pageSize }, scope)
     },
-    rawSince: (accountId, channel, oldest, limit) => accounts.withToken(accountId, (account) => Effect.map(readCall(account, "conversations.history", { channel, oldest, limit }, MessagesPage), (found) => found.messages)),
+    rawSince: effect (accountId, channel, oldest, limit) => try accounts.withToken(accountId, effect (account) => {
+      const pages = try everyPage((cursor) => Effect.map(
+        readCall(account, "conversations.history", { channel, oldest, limit, cursor }, MessagesPage),
+        (answer) => ({ items: answer.messages, next: answer.response_metadata?.next_cursor ?? undefined })))
+      return pages.items
+    }),
     ownerInThread: (accountId, channel, thread) => accounts.withToken(accountId, (account) => Effect.map(
       readCall(account, "conversations.replies", { channel, ts: thread, limit: 200 }, MessagesPage),
       (found) => found.messages.some((message) => message.user === account.userId))),
