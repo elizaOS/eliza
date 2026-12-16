@@ -307,7 +307,7 @@ export function createObservedAnswer(
     onceSupported: entry.status === "supported",
     quotes: entry.quotes.map((quote) => ({
       sourceIsCurrent: quote.sourceId === "current",
-      inRedactedBody: quote.text.trim().length > 0 && currentRedactedBody.includes(quote.text),
+      inRedactedBody: quote.text.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2800\u3164\ufeff]/gu, "").trim().length > 0 && currentRedactedBody.includes(quote.text),
       exactTextId: idOf(quote.text),
     })),
   }))
