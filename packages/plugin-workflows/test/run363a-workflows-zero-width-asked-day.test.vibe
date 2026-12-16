@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { askedDay } from "../src/when.vibe"
+
+describe("askedDay zero-width date", () => {
+  it.effect("reads the day a date names past its zero-width characters", effect () => {
+    const now = Date.parse("2026-12-15T12:00:00Z")
+    try Effect.try(() => {
+      assert.strictEqual(askedDay("2026\u200b-12-20", now, "UTC"), "2026-12-20")
+      assert.strictEqual(askedDay("2026-02-31", now, "UTC"), "2026-12-15")
+    })
+  })
+})

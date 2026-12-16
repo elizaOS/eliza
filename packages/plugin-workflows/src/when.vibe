@@ -36,9 +36,10 @@ export function localDay(at: number, timeZone: string): string | undefined {
 
 export function askedDay(named: string | undefined, now: number, timeZone: string): string {
   const today = localDay(now, timeZone) ?? new Date(now).toISOString().slice(0, 10)
-  if (named === undefined || !/^\d{4}-\d{2}-\d{2}$/.test(named)) return today
-  const at = Date.parse(`${named}T00:00:00Z`)
-  return Number.isFinite(at) && new Date(at).toISOString().slice(0, 10) === named ? named : today
+  const wanted = named?.replace(/[\u200b\ufeff\u2060]/gu, "")
+  if (wanted === undefined || !/^\d{4}-\d{2}-\d{2}$/.test(wanted)) return today
+  const at = Date.parse(`${wanted}T00:00:00Z`)
+  return Number.isFinite(at) && new Date(at).toISOString().slice(0, 10) === wanted ? wanted : today
 }
 
 export function clockWords(at: number, timeZone: string): string {
