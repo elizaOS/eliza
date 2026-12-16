@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { actionModeText } from "../src/device-actions/proposal/family.vibe"
+
+it("A direct action mode reads past its spelling", () => {
+  assert.strictEqual(actionModeText("direct_request_v1"), "direct-request-v1")
+  assert.strictEqual(actionModeText(" Direct-Files-Only-V1 "), "direct-files-only-v1")
+  assert.strictEqual(actionModeText("direct-\u2066request-v1"), "direct-request-v1")
+  assert.strictEqual(actionModeText("direct-\u2069files-v1"), "direct-files-v1")
+  assert.strictEqual(actionModeText(undefined), "")
+})
