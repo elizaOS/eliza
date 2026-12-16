@@ -123,6 +123,10 @@ function stripOptionalServerDeps(cargoToml: string): string {
     .join("\n");
 }
 
+export function trailingLineWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+}
+
 function rewriteSolanaLibRs(libRs: string, specModNames: readonly string[]): string {
   const rawLines = libRs.split("\n");
   const kept: string[] = [];
@@ -140,7 +144,7 @@ function rewriteSolanaLibRs(libRs: string, specModNames: readonly string[]): str
     kept.push(line);
   }
   const specLines = specModNames.map((m) => `pub mod ${rustModName(m).replace(/^r#/, "")}_spec;`);
-  while (kept.length && kept[kept.length - 1] === "") kept.pop();
+  while (kept.length && !trailingLineWritten(kept[kept.length - 1]!)) kept.pop();
   return [...kept, ...specLines, ""].join("\n");
 }
 
