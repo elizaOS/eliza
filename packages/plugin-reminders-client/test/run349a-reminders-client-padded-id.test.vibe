@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { reminderWriteRequest } from "../src/requests.vibe"
+
+describe("reminderWriteRequest padded id", () => {
+  it.effect("writes the reminder the padding of its id names", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(reminderWriteRequest({ kind: "completeItem", id: " rem-1 " }, "idem-1").url, "/api/reminders/items/rem-1/complete")
+      assert.strictEqual(reminderWriteRequest({ kind: "deleteList", id: " list-1 ", removal: "move-to-default" as never }, "idem-2").url, "/api/reminders/lists/list-1")
+    })
+  })
+})
