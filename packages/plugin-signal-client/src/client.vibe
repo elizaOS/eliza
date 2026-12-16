@@ -257,7 +257,10 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
     linkCompanion: (uri, confirm = true) => call(SignalStatusWire, "POST", "/devices/link-companion", { uri, confirm }),
     confirmCompanionLink: () => call(SignalStatusWire, "POST", "/devices/link-companion/confirm", {}),
     dismissCompanionLink: () => call(SignalStatusWire, "POST", "/devices/link-companion/dismiss", {}),
-    unlinkDevice: (deviceId, confirm = true) => call(SignalStatusWire, "POST", "/devices/unlink", { deviceId, confirm }),
+    effect unlinkDevice(deviceId, confirm = true) {
+      if (!Number.isSafeInteger(deviceId) || deviceId < 0) throw new SignalAccountInvalid({ path: "/devices/unlink" })
+      return try call(SignalStatusWire, "POST", "/devices/unlink", { deviceId, confirm })
+    },
     confirmUnlinkDevice: () => call(SignalStatusWire, "POST", "/devices/unlink/confirm", {}),
     dismissUnlinkDevice: () => call(SignalStatusWire, "POST", "/devices/unlink/dismiss", {}),
     chats: (asked) => call(SignalChatPageWire, "GET", `/chats${query({ filter: asked.filter, query: asked.query, cursor: asked.cursor, limit: asked.limit })}`),
