@@ -15,9 +15,16 @@ describe("readNativeContacts blank contact id", () => {
     }
     const malformedRefused = readNativeContacts(malformed as never, { query: "", limit: 10 }) catch (error) =>
       error instanceof NativeContactsUnavailable ? "refused" : "unexpected"
+    const invisible = {
+      status: async () => ({ available: true, readable: true, writable: false }),
+      list: async () => ({ contacts: [{ id: "\u200b" }], next: null }),
+    }
+    const invisibleRefused = readNativeContacts(invisible as never, { query: "", limit: 10 }) catch (error) =>
+      error instanceof NativeContactsUnavailable ? "refused" : "unexpected"
     try Effect.try(() => {
       assert.strictEqual(refused, "refused")
       assert.strictEqual(malformedRefused, "refused")
+      assert.strictEqual(invisibleRefused, "refused")
     })
   })
 })
