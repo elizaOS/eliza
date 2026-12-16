@@ -74,3 +74,14 @@ it("a keycap followed by a second U+20E3 is not duplicated", () => {
   assert.strictEqual(todoListValuesText("x1\u20E3\u20E3"), "x1\u20E3")
   assert.strictEqual(todoListValuesText("1\u20E3\u0301\u20E3"), "1\u20E3")
 })
+
+it("a keycap with selectors or a second enclosing mark is not mutated", () => {
+  assert.strictEqual(todoListValuesText("1\uFE0F\uFE0F\u20E3"), "1\uFE0F\uFE0F\u20E3")
+  assert.strictEqual(todoListValuesText("#\uFE0F\uFE0F\u20E3"), "#\uFE0F\uFE0F\u20E3")
+  assert.strictEqual(todoListValuesText("1\uFE0E\u20E3"), "1\uFE0E\u20E3")
+  assert.strictEqual(todoListValuesText("1\u{E0100}\u20E3"), "1\u{E0100}\u20E3")
+  assert.strictEqual(todoListValuesText("1\u034F\u20E3"), "1\u034F\u20E3")
+  assert.strictEqual(todoListValuesText("1\u20E3\u20DD"), "1\u20E3\u20DD")
+  assert.strictEqual(todoListValuesText("x1\u20E3\u20DD"), "x1\u20E3\u20DD")
+  assert.strictEqual(todoListValuesText("1\u20E3\u20E3"), "1\u20E3")
+})
