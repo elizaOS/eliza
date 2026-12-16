@@ -340,15 +340,24 @@ function characterValue(key: string, value: unknown): unknown {
   if ((key === "name" || key === "username") && typeof value === "string") return characterText(value)
   if (["plugins", "topics", "adjectives", "postExamples"].includes(key)) return characterList(value)
   if (key === "bio" && Array.isArray(value)) return characterList(value)
-  if ((key === "advancedPlanning" || key === "advancedMemory") && typeof value === "string") return characterKey(value) === "true"
+  if ((key === "advancedPlanning" || key === "advancedMemory") && typeof value === "string") {
+    const spelled = characterKey(value)
+    if (spelled !== "true" && spelled !== "false") throw new Error(`Character field ${key} must be true or false`)
+    return spelled === "true"
+  }
   if (key === "settings" && value && typeof value === "object" && !Array.isArray(value)) {
     const known = ["shouldRespondModel", "providersTotalTimeoutMs", "alwaysRespondChannels", "alwaysRespondSources", "defaultTemperature", "maxReplyTokens", "defaultFrequencyPenalty", "defaultPresencePenalty", "extra", "secrets"]
-    return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([name, entry]) => {
+    return characterEntries(Object.entries(value as Record<string, unknown>).map(([name, entry]): [string, unknown] => {
       const field = known.find((candidate) => characterKey(candidate) === characterKey(name)) ?? characterText(name)
-      return [field, typeof entry === "string" && ["providersTotalTimeoutMs", "defaultTemperature", "defaultFrequencyPenalty", "defaultPresencePenalty"].includes(field) ? Number(characterText(entry)) : entry]
+      if (typeof entry === "string" && ["providersTotalTimeoutMs", "defaultTemperature", "defaultFrequencyPenalty", "defaultPresencePenalty"].includes(field)) {
+        const spelled = characterText(entry)
+        if (spelled === "" || !Number.isFinite(Number(spelled))) throw new Error(`Character setting ${field} must be a finite number`)
+        return [field, Number(spelled)]
+      }
+      return [field, entry]
     }))
   }
-  if (key === "secrets" && value && typeof value === "object" && !Array.isArray(value)) return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([name, entry]) => [characterText(name), entry]))
+  if (key === "secrets" && value && typeof value === "object" && !Array.isArray(value)) return characterEntries(Object.entries(value as Record<string, unknown>).map(([name, entry]): [string, unknown] => [characterText(name), entry]))
   if (key === "messageExamples" && Array.isArray(value)) return value.map((group) => {
     const examples = Array.isArray(group) ? group : (group as { examples?: unknown[] })?.examples
     if (!Array.isArray(examples)) return group
@@ -362,17 +371,30 @@ function characterValue(key: string, value: unknown): unknown {
   return value
 }
 
+function characterEntries(entries: readonly (readonly [string, unknown])[]): Record<string, unknown> {
+  const seen = new Set<string>()
+  for (const [field] of entries) {
+    if (seen.has(field)) throw new Error(`Character field ${field} is spelled more than once`)
+    seen.add(field)
+  }
+  return Object.fromEntries(entries)
+}
+
 function normalizeCharacterInput(data: unknown): unknown {
   if (!data || typeof data !== "object" || Array.isArray(data)) return data
   const known = ["id", "name", "username", "system", "templates", "bio", "messageExamples", "postExamples", "topics", "adjectives", "documents", "knowledge", "plugins", "settings", "secrets", "style", "advancedPlanning", "advancedMemory"]
-  return Object.fromEntries(Object.entries(data as Record<string, unknown>).map(([name, value]) => {
+  return characterEntries(Object.entries(data as Record<string, unknown>).map(([name, value]): [string, unknown] => {
     const field = known.find((candidate) => characterKey(candidate) === characterKey(name)) ?? characterText(name)
     return [field, characterValue(field, value)]
   }))
 }
 
 export function validateCharacter(data: unknown): CharacterValidationResult {
-  const result = characterSchema.safeParse(normalizeCharacterInput(data))
+  let normalized: unknown
+  try { normalized = normalizeCharacterInput(data) } catch (error) {
+    return { success: false, error: { message: `Character validation failed: ${error instanceof Error ? error.message : "invalid character input"}` } }
+  }
+  const result = characterSchema.safeParse(normalized)
 
   if (result.success) {
     return {
