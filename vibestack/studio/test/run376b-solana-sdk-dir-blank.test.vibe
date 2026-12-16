@@ -4,6 +4,7 @@ import { sdkDirText } from "../../targets/solana.ts"
 it("No Solana SDK directory renders as nothing", () => {
   assert.strictEqual(sdkDirText("\u2066"), undefined)
   assert.strictEqual(sdkDirText("\ufe0f"), undefined)
-  assert.strictEqual(sdkDirText("sdk\u2069"), "sdk")
+  assert.strictEqual(sdkDirText("sdk\u2069"), "sdk\u2069")
+  assert.strictEqual(sdkDirText(" sdk "), "sdk")
   assert.strictEqual(sdkDirText("sdk"), "sdk")
 })
