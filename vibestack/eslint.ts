@@ -406,8 +406,12 @@ function normalizeRelPath(raw: string, label: string): RelPath {
   return raw as RelPath
 }
 
+export function rootWritten(value: string): boolean {
+  return value.replace(/(?:\p{Cc}|\p{Cf}|\p{Cs}|\p{Co}|\p{Cn}|\p{M}|\p{Default_Ignorable_Code_Point}|[\u11a7\u11ff\u{16fe4}]|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}])/gu, "").trim().length > 0;
+}
+
 function parseOptions(options: WorkspaceBarrelsOptions): { readonly root: string; readonly ratchet: NormalizedRatchet } {
-  if (!options || typeof options.root !== "string" || !options.root.trim()) {
+  if (!options || typeof options.root !== "string" || !rootWritten(options.root)) {
     throw new Error("withWorkspaceBarrels: options.root must be a non-empty workspace root path.")
   }
   const root = canonicalPath(options.root)
