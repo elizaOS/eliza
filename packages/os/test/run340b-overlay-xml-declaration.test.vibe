@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { listenerOverlay } from "../src/image/listener-admission.vibe"
+
+it("An overlay declared in ordinary XML reads", () => {
+  const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<resources><bool name="config_supportsMicToggle">true</bool></resources>'
+  assert.strictEqual(listenerOverlay(xml).microphoneToggle, true)
+  assert.strictEqual(listenerOverlay('<?xml version="1.0"\nencoding="UTF-8"?>\n<resources><bool name="config_supportsMicToggle">true</bool></resources>').microphoneToggle, true)
+  assert.strictEqual(listenerOverlay('<?xml version="1.0"  encoding="UTF-8" ?>\n<resources><bool name="config_supportsMicToggle">true</bool></resources>').microphoneToggle, true)
+})

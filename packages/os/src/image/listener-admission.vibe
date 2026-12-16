@@ -88,7 +88,7 @@ function uncommented(xml: string): string {
 
 export function listenerOverlay(xml: string): ListenerOverlay {
   const body = uncommented(xml)
-  const content = /^\s*(?:<\?xml version="1\.0"(?: encoding="utf-8")?\?>\s*)?<resources>\s*([\s\S]*?)<\/resources>\s*$/.exec(body)?.[1]
+  const content = /^\s*(?:<\?xml\s+version=(?:"1\.0"|'1\.0')(?:\s+encoding=(?:"utf-8"|'utf-8'))?(?:\s+standalone=(?:"(?:yes|no)"|'(?:yes|no)'))?\s*\?>\s*)?<resources>\s*([\s\S]*?)<\/resources>\s*$/i.exec(body)?.[1]
   const invalid: ListenerOverlay = { roles: [], microphoneToggle: false, powerAssistant: false, powerMenuChord: false, gesturesUntouched: false }
   if (content === undefined) return invalid
   const resource = /<(string|bool|integer)\s+name="([A-Za-z0-9_]+)"(?:\s+translatable="(?:true|false)")?\s*>([^<]*)<\/\1>/g
