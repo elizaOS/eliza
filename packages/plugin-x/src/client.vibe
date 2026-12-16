@@ -15,6 +15,7 @@ import {
   isTransientXReadError,
   validatePublicXEndpoint,
   xDmRefusal,
+  xHttpDmRefusal,
 } from "./security.vibe"
 import {
   NO_REQUEST_RETRY,
@@ -509,6 +510,7 @@ export class XApiClient {
         context: { status: res.status, path: pathWithQuery },
       })
       ;(err as { status?: number }).status = res.status
+      ;(err as { data?: unknown }).data = res.data
       throw err
     }
     this.onRequestSuccess?.()
@@ -1027,8 +1029,13 @@ export class XApiClient {
       return xDmRefusal(error)
     }
     const status = extractProviderStatusChain(error)
-    if (status === 404 || status === 403) return "XDmExplicitPermanentRefusal"
-    if (status !== undefined && status >= 400 && status < 500) return "XDmExplicitTransientRefusal"
+    if (status !== undefined && status >= 400 && status < 500) {
+      const data =
+        error !== null && typeof error === "object" && "data" in error
+          ? (error as { data?: unknown }).data
+          : undefined
+      return xHttpDmRefusal(status, data)
+    }
     const classified = classifyTwitterError(error)
     logger.debug({ src: "plugin:x", errorType: classified.type }, "Classified DM send failure")
     return "XDmOutcomeUnknown"
