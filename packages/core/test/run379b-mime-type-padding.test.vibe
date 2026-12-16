@@ -7,4 +7,7 @@ it("A mime type reads past its padding", () => {
   assert.strictEqual(getContentTypeFromMimeType("audio\u2069\\mpeg"), "audio")
   assert.strictEqual(getContentTypeFromMimeType("text\u206a/plain"), "document")
   assert.strictEqual(getContentTypeFromMimeType("video\ufe0f/mp4"), "video")
+  assert.strictEqual(getContentTypeFromMimeType("image\u0001/png"), "image")
+  assert.strictEqual(getContentTypeFromMimeType("ima\u0000ge/png"), "image")
+  assert.strictEqual(getContentTypeFromMimeType("image\u007f/png"), "image")
 })
