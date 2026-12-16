@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { deletionTargetWritten } from "../src/identity/deletion.vibe"
+
+it("No deletion target renders as nothing", () => {
+  assert.isFalse(deletionTargetWritten("\u200b"))
+  assert.isFalse(deletionTargetWritten("  "))
+  assert.isTrue(deletionTargetWritten("grant-1"))
+})

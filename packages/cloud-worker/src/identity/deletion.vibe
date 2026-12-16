@@ -198,6 +198,10 @@ export effect function existingDeletion(tx: Tx, userId: string, now: number) {
   return try deletionLine(tx, userId, state, now, "resumed")
 }
 
+export function deletionTargetWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 function targetDigest(deletion: Deletion, step: ProviderStep, target: string) {
   return requestDigest({ step, userId: deletion.userId, organizationId: deletion.organizationId, target })
 }
@@ -212,7 +216,7 @@ effect function receiptTarget(tx: Tx, deletion: Deletion, step: ProviderStep) {
   const wrong = new RowCorrupt({ table: "deletion_receipts", key, cause: "the provider call has no validated binding" })
   if (target === undefined || targetDigest(deletion, step, target) !== deletion.receipt.digest) throw wrong
   if (step === "CancelBilling" && target === deletion.organizationId) return undefined
-  if (step === "RevokeGoogle" && target !== "" && !target.startsWith("{")) return { kind: "google-layered", key: target } satisfies ProviderTarget
+  if (step === "RevokeGoogle" && deletionTargetWritten(target) && !target.startsWith("{")) return { kind: "google-layered", key: target } satisfies ProviderTarget
   const offered = Effect.try(() => JSON.parse(target) as unknown) catch () => undefined
   const parsed = Schema.decodeUnknownOption(ProviderTargetSchema, { onExcessProperty: "error" })(offered)
   if (Option.isNone(parsed) || (step === "CancelBilling") !== (parsed.value.kind === "stripe")) throw wrong
