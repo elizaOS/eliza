@@ -31,7 +31,7 @@ it("answer no place choice by a blank-rendering place id", () => {
   assert.strictEqual(mapsChoiceAnswerPlaceId("\u200bplace-1"), undefined)
   assert.strictEqual(mapsChoiceAnswerPlaceId("place-1\u200b"), undefined)
   assert.strictEqual(mapsChoiceAnswerPlaceId("\u200b"), undefined)
-  assert.strictEqual(mapsChoiceAnswerPlaceId(" place-1 "), undefined)
+  assert.strictEqual(mapsChoiceAnswerPlaceId(" place-1 "), "place-1")
   assert.strictEqual(mapsChoiceAnswerOperation("place"), true)
   assert.strictEqual(mapsChoiceAnswerOperation("\u200bplace" as never), false)
 })
@@ -77,4 +77,10 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(mapsChoiceAnswerText("a\u200B\u0301\u034F"), "a")
   assert.strictEqual(mapsChoiceAnswerText("a\uFE0F\u0301\u034F"), "a\uFE0F")
   assert.strictEqual(mapsChoiceAnswerText("e\u0301\uFE0F"), "e\u0301\uFE0F")
+})
+
+it("plain padding trims but blank-rendering edges still refuse the answer id", () => {
+  assert.strictEqual(mapsChoiceAnswerPlaceId("  place-1  "), "place-1")
+  assert.strictEqual(mapsChoiceAnswerPlaceId(" \u200bplace-1 "), undefined)
+  assert.strictEqual(mapsChoiceAnswerPlaceId(" \u200b "), undefined)
 })

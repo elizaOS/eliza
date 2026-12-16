@@ -249,7 +249,9 @@ export function mapsChoiceAnswerId(value: string | undefined): string | undefine
 }
 
 export function mapsChoiceAnswerPlaceId(value: unknown): string | undefined {
-  return typeof value === "string" && mapsChoiceAnswerIdCheck(value) ? value : undefined
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  return mapsChoiceAnswerIdCheck(trimmed) ? trimmed : undefined
 }
 
 export function mapsChoiceAnswerIdCheck(value: string): boolean {
