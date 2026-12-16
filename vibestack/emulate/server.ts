@@ -216,9 +216,8 @@ export function asString(value: unknown): string | undefined {
 /** Safe narrow to finite number (parsing numeric strings from query/form payloads). */
 export function asNumber(value: unknown): number | undefined {
   if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (typeof value === "string" && value.trim() !== "") {
-    const parsed = Number(value);
-    if (Number.isFinite(parsed)) return parsed;
+  if (typeof value === "string" && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(value.trim())) {
+    return Number(value.trim());
   }
   return undefined;
 }
