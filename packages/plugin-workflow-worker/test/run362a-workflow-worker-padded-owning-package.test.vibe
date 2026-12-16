@@ -36,4 +36,18 @@ describe("workerArtifactClosure padded owning package", () => {
       assert.isTrue(closure.entries.some((entry) => entry.path === "node_modules/padded-dep/index.js"))
     })
   })
+  it.live("stages no worker dependency under an empty owning package name", effect () => {
+    const dir = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))
+    try promise(() => writeFiles(dir.path, {
+      "package.json": JSON.stringify({ name: "fake-worker", type: "module" }),
+      "dist/src/worker/main.js": 'import "blank-dep"\n',
+      "node_modules/blank-dep/package.json": JSON.stringify({ name: "   ", version: "1.0.0", main: "./index.js" }),
+      "node_modules/blank-dep/index.js": "export const value = 1\n",
+    }))
+    const closure = try workerArtifactClosure(dir.path)
+    try Effect.try(() => {
+      assert.isFalse(Object.keys(closure.dependencies).includes(""))
+      assert.isFalse(closure.entries.some((entry) => entry.path.startsWith("node_modules//")))
+    })
+  })
 })
