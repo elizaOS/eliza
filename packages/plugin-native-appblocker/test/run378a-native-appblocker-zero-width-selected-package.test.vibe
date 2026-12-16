@@ -1,0 +1,30 @@
+import { assert, describe, it } from "@effect/vitest"
+import { applyAppBlock } from "../src/index.vibe"
+
+describe("applyAppBlock zero-width selected package", () => {
+  it.effect("blocks each selected app once under the package name its zero-width characters hide", effect () => {
+    const blocked: string[][] = []
+    const port = {
+      getStatus: async () => ({
+        available: true, active: false, status: "inactive", platform: "android",
+        engine: "usage-stats-overlay",
+        capabilities: {
+          canSelectApps: true, canBlockApps: true, canScheduleTimedBlocks: true,
+          canUnblockEarly: true, requiresFamilyControls: false,
+          requiresUsageAccess: true, requiresOverlay: true,
+        },
+        blockedCount: 0, blockedPackageNames: [], endsAt: null,
+        permissionStatus: "granted", canRequest: false, canOpenSettings: false, settingsTarget: null,
+      }),
+      blockApps: async (options: { packageNames?: string[] }) => {
+        blocked.push(options.packageNames ?? [])
+        return { success: true, endsAt: null, blockedCount: 1 }
+      },
+    }
+    try applyAppBlock(
+      { packageNames: ["com.example.so\u200bcial\u2066\u2069\u206a\ufe0f", "com.example.social"] } as never,
+      port as never,
+    )
+    try Effect.try(() => assert.deepStrictEqual(blocked, [["com.example.social"]]))
+  })
+})
