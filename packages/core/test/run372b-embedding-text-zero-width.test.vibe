@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { embeddingTextWritten } from "../src/services/embedding.vibe"
+
+it("No embedding text renders as nothing", () => {
+  assert.isFalse(embeddingTextWritten("\u200b"))
+  assert.isFalse(embeddingTextWritten("  "))
+  assert.isTrue(embeddingTextWritten("hello"))
+})
