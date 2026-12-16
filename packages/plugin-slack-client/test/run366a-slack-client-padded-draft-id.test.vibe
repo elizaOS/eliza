@@ -1,0 +1,35 @@
+import { assert, describe, it } from "@effect/vitest"
+import { slackAgent } from "../src/index.vibe"
+
+module node {
+  import { Effect, Layer } from "effect"
+  import { HttpClient, HttpClientResponse } from "effect/http"
+
+  export function mockHttp() {
+    const sent: string[] = []
+    const client = HttpClient.make((request, url) => {
+      sent.push(`${url.origin}${url.pathname}`)
+      return Effect.succeed(HttpClientResponse.fromWeb(
+        request,
+        new Response(JSON.stringify({
+          id: "draft-1", accountId: "acct-1", teamName: "Team", channel: "general",
+          destination: "#general", text: "hello", revision: 1, phase: "declined",
+        }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      ))
+    })
+    return { sent, layer: Layer.succeed(HttpClient.HttpClient, client) }
+  }
+}
+import { mockHttp } from node
+
+describe("slackAgent padded draft id", () => {
+  it.effect("declines the Slack draft its padding names", effect () => {
+    const api = mockHttp()
+    const client = slackAgent({ base: "http://agent.local" }, api.layer)
+    try client.decline(" draft-1 ")
+    try Effect.try(() => assert.deepStrictEqual(api.sent, ["http://agent.local/api/slack/drafts/draft-1/decline"]))
+  })
+})
