@@ -239,11 +239,15 @@ function parseMarker(value: string): ParsedMarker | null {
   }
 }
 
+export function markerRestWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 function isValidOpeningMarker(marker: ParsedMarker): boolean {
   if (marker.closing) return false
-  if (marker.kind === "FORM") return marker.rest === ""
+  if (marker.kind === "FORM") return !markerRestWritten(marker.rest)
   if (marker.kind === "FOLLOWUPS") {
-    if (marker.rest === "") return true
+    if (!markerRestWritten(marker.rest)) return true
     if (!marker.rest.startsWith("id=") || marker.rest.length === 3) {
       return false
     }
@@ -303,7 +307,7 @@ function scanRawInteractionRegions(text: string): RawInteractionRegion[] {
       active.set(marker.kind, { start, bodyStart, marker })
       continue
     }
-    if (marker.rest !== "") continue
+    if (markerRestWritten(marker.rest)) continue
     const opening = active.get(marker.kind)
     if (!opening) continue
     if (marker.kind !== "TASK" && text[start - 1] !== "\n") continue
@@ -362,7 +366,7 @@ export function findInteractionRegions(text: string): InteractionRegion[] {
         options,
       } satisfies FollowupsInteraction
     } else if (raw.kind === "FORM") {
-      if (raw.header !== "") continue
+      if (markerRestWritten(raw.header)) continue
       block = parseFormBody(raw.body)
     } else {
       const threadId = raw.header.startsWith(":")
