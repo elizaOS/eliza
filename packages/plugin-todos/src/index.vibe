@@ -173,16 +173,19 @@ export effect function createTodoItem(ownerId: string, key: string, content: str
 }
 
 export effect function setTodoItemStatus(ownerId: string, key: string, target: string, todoId: number, status: TodoStatus, at = Date.now()) {
+  if (!Number.isSafeInteger(todoId) || todoId < 0) throw new TodoMutationRejected({ ownerId, reason: "Todo identifier is not a whole number" })
   const store = try TodoStore
   return try store.mutate(ownerId, { type: "setTodoStatus", key, content: target, todoId, status, at })
 }
 
 export effect function renameTodoItem(ownerId: string, key: string, target: string, todoId: number, renamed: string) {
+  if (!Number.isSafeInteger(todoId) || todoId < 0) throw new TodoMutationRejected({ ownerId, reason: "Todo identifier is not a whole number" })
   const store = try TodoStore
   return try store.mutate(ownerId, { type: "renameTodo", key, content: target, todoId, renamed: renamed.trim() })
 }
 
 export effect function deleteTodoItem(ownerId: string, key: string, target: string, todoId: number) {
+  if (!Number.isSafeInteger(todoId) || todoId < 0) throw new TodoMutationRejected({ ownerId, reason: "Todo identifier is not a whole number" })
   const store = try TodoStore
   return try store.mutate(ownerId, { type: "deleteTodo", key, content: target, todoId })
 }
