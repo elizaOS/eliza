@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { requestMessageWritten } from "../src/device-actions/proposal-review.vibe"
+
+it("No request message id renders as nothing", () => {
+  assert.isFalse(requestMessageWritten("\u200b"))
+  assert.isFalse(requestMessageWritten("\u2060"))
+  assert.isFalse(requestMessageWritten("\u00ad"))
+  assert.isFalse(requestMessageWritten("  "))
+  assert.isTrue(requestMessageWritten("msg-1"))
+})
