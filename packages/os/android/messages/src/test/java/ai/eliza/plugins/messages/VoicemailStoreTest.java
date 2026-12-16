@@ -261,8 +261,8 @@ public final class VoicemailStoreTest {
   source("1", 0);
   voicemail(2, 2000, "source_data", "wanted");
   Map<String, Object> row = tables.get("voicemail").get(0);
-  JSONObject oldListing = VoicemailStore.list(context, 50, PHONE, "1", false, new CancellationSignal()).getJSONArray("voicemails").getJSONObject(0);
-  require(!oldListing.has("deletionWitness"), "a legacy listing keeps its original fields");
+  JSONObject compactListing = VoicemailStore.list(context, 50, PHONE, "1", false, new CancellationSignal()).getJSONArray("voicemails").getJSONObject(0);
+  require(!compactListing.has("deletionWitness"), "a compact listing omits deletionWitness");
   JSONObject listed = VoicemailStore.list(context, 50, PHONE, "1", false, true, new CancellationSignal()).getJSONArray("voicemails").getJSONObject(0);
   String witness = listed.getString("deletionWitness");
   require(VoicemailStore.validDeletionWitness(witness) && !listed.has("source_data"), "the listing gives only its opaque witness");

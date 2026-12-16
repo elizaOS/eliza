@@ -155,7 +155,7 @@ export effect function stepConnection(tx: Tx, key: string, at: number, event: Ev
   }))).state
 }
 
-schema LegacyConnection {
+schema DirectConnection {
   status: "Pending" | "Active" | "Expired" | "Revoked" | "Error"
   scopes: ReadonlyArray<string>
   tokens: string
@@ -170,25 +170,25 @@ effect function verifiedTokens(row: Row) {
   return opened !== undefined && opened.accessToken !== "" && opened.expiresAt === expires ? opened : undefined
 }
 
-effect function legacyConnection(row: Row) {
-  const legacy = Option.getOrUndefined(Schema.decodeUnknownOption(LegacyConnection)(row.state))
+effect function directConnection(row: Row) {
+  const direct = Option.getOrUndefined(Schema.decodeUnknownOption(DirectConnection)(row.state))
   const subject = toText(row.subject) ?? ""
   const sealed = toText(row.tokens) ?? ""
   if (subject === "" && sealed !== "") throw refused("GoogleReauthRequired")
   let restored = initial
   let lease = 0
   if (subject !== "") {
-    const scopes = knownScopes(legacy?.scopes ?? [])
+    const scopes = knownScopes(direct?.scopes ?? [])
     if (sealed === "") restored = { ...initial, subject, status: "Revoked" }
     else {
       const expiry = toInt(row.expires_at)
       const opened = try verifiedTokens(row)
-      const verified = opened !== undefined && legacy?.expiresAt === expiry && legacy?.tokens === sealed
-      const status = legacy?.status === "Error" ? "Errored" : legacy?.status
+      const verified = opened !== undefined && direct?.expiresAt === expiry && direct?.tokens === sealed
+      const status = direct?.status === "Error" ? "Errored" : direct?.status
       const refreshable = verified && Boolean(opened?.refreshToken)
       const active = verified && status === "Active" && row.status === status
       const heldLease = Number(row.refreshing_until)
-      if (active && refreshable && Number.isSafeInteger(heldLease) && heldLease > 0 && heldLease === legacy?.refreshingUntil) lease = heldLease
+      if (active && refreshable && Number.isSafeInteger(heldLease) && heldLease > 0 && heldLease === direct?.refreshingUntil) lease = heldLease
       restored = {
         ...receiveGrant(initial, subject, scopes, Number.isSafeInteger(expiry) && expiry > 0 ? expiry : 1, refreshable),
         status: active ? "Active" : status === "Errored" && row.status === status ? "Errored" : "Expired",
@@ -199,14 +199,14 @@ effect function legacyConnection(row: Row) {
   return { state: try decodeState(restored), lease }
 }
 
-effect function restoreLegacyConnection(tx: Tx, owner: Owner, connectionId: string) {
+effect function restoreDirectConnection(tx: Tx, owner: Owner, connectionId: string) {
   const row = (try tx.query(
     "SELECT state, organization_id, user_id, subject, status, tokens, expires_at, refreshing_until FROM google_connections WHERE key = $1 AND jsonb_typeof(state->'tokens') = 'string' FOR UPDATE",
     [connectionId]
   ))[0]
   if (row === undefined) return
   if (row.organization_id !== owner.organizationId || row.user_id !== owner.userId) throw refused("NotFound")
-  const { state, lease } = try legacyConnection(row)
+  const { state, lease } = try directConnection(row)
   try tx.query(
     `UPDATE google_connections SET state = $2::jsonb, revision = revision + 1, status = $3, refreshing_until = $4, tokens = NULLIF(tokens, ''),
        granted_scopes = CASE WHEN $3 = 'Revoked' THEN '[]'::jsonb ELSE granted_scopes END WHERE key = $1`,
@@ -219,7 +219,7 @@ export effect function storeGrant(tx: Tx, landing: GrantLanding) {
   const held = (try tx.query("SELECT linked_at FROM google_connections WHERE key = $1 FOR UPDATE", [landing.connectionId]))[0]
   const priorLink = toInt(held?.linked_at)
   const linkedAt = Number.isNaN(priorLink) ? landing.now : Math.max(landing.now, priorLink + 1)
-  try restoreLegacyConnection(tx, landing.owner, landing.connectionId)
+  try restoreDirectConnection(tx, landing.owner, landing.connectionId)
   const event: Event = {
     type: "receiveGrant",
     subject: landing.subject,
@@ -335,12 +335,12 @@ const recordedScopes = Schema.decodeUnknownOption(Schema.Array(Schema.String))
 const modeledScopeNames = new Set(Object.values(scopeNames))
 
 effect function grantStatus(row: Row, time: number) {
-  const legacy = row.legacy === true
-  const state = atTime(legacy ? (try legacyConnection(row)).state : (try decodeState(row.state)), time)
+  const direct = row.direct === true
+  const state = atTime(direct ? (try directConnection(row)).state : (try decodeState(row.state)), time)
   const hasRefreshToken = holdsRefreshToken(state)
   const expiry = state.tokens.tag === "SealedTokens" ? state.tokens.expiresAt : undefined
   let verified = true
-  if (!legacy && state.status === "Active" && expiry !== undefined) {
+  if (!direct && state.status === "Active" && expiry !== undefined) {
     const opened = try verifiedTokens(row)
     verified = opened !== undefined && opened.expiresAt === expiry && (opened.refreshToken !== "") === hasRefreshToken
   }
@@ -367,7 +367,7 @@ effect function googleConfigured(side: string | null) {
 effect function ownedGrantRows(tx: Tx, owner: Owner, grantId?: string) {
   return try tx.query(
     `SELECT key, organization_id, status, state, subject, email, granted_scopes, tokens, expires_at, linked_at, last_used_at,
-            jsonb_typeof(state->'tokens') = 'string' AS legacy, refreshing_until
+            jsonb_typeof(state->'tokens') = 'string' AS direct, refreshing_until
      FROM google_connections
      WHERE organization_id = $1 AND user_id = $2 AND status <> 'Pending' AND ($3::text IS NULL OR key = $3)
      ORDER BY linked_at DESC NULLS LAST, key`,
@@ -406,7 +406,7 @@ export effect function disconnectGrant(owner: Owner, grantId: string | undefined
     ))[0]
     if (locked === undefined) throw refused("NotFound")
     if (locked.status === "Revoked") return
-    try restoreLegacyConnection(tx, owner, selected)
+    try restoreDirectConnection(tx, owner, selected)
     const { state } = try loadRow(tx, connectionRows, selected)
     if (!canDisconnect(state)) return
     const opened = openTokens(toText(locked.tokens) ?? "") catch () => undefined
@@ -444,7 +444,7 @@ effect function claim(tx: Tx, owner: Owner, target: GrantTarget, holdsScope: Sco
     ? try pickOwnedGrant(tx, owner, target.grantId, target.side)
     : try pickGrant(tx, owner, target.grantId, target.side)
   if (connectionId === undefined) throw refused("GoogleReauthRequired")
-  try restoreLegacyConnection(tx, owner, connectionId)
+  try restoreDirectConnection(tx, owner, connectionId)
   const loaded = try loadRow(tx, connectionRows, connectionId)
   const row = (try tx.query("SELECT email, tokens, refreshing_until, linked_at FROM google_connections WHERE key = $1", [connectionId]))[0]
   let state = atTime(loaded.state, time)

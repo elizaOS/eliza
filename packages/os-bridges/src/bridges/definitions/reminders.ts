@@ -61,7 +61,7 @@ interface AndroidReminderRecordBase {
   completedAt?: number;
   cancelledAt?: number;
   snoozedAt?: number;
-  legacyAlarm?: boolean;
+  untaggedAlarm?: boolean;
   pendingDeletion?: string;
 }
 

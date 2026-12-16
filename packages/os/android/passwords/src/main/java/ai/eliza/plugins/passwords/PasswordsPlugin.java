@@ -88,7 +88,7 @@ public class PasswordsPlugin extends Plugin {
       if (reason != null) result.put("reason", reason);
     } else if (!secure) result.put("reason", "no-screen-lock");
     long remaining = access.remainingMillis();
-    result.put("locked", deviceCustody ? !ownerForeground || access.needsLegacyAuthorization() : remaining <= 0);
+    result.put("locked", deviceCustody ? !ownerForeground || access.needsKeyAuthorization() : remaining <= 0);
     result.put("unlockRemainingMs", deviceCustody ? JSObject.NULL : remaining);
     if (!deviceCustody) {
       result.put("unlockSeconds", access.config.unlockSeconds);
@@ -115,7 +115,7 @@ public class PasswordsPlugin extends Plugin {
     if (activity == null) { call.reject("Saved passwords are unavailable", "unavailable"); return; }
     activity.runOnUiThread(() -> PasswordUnlock.prompt(activity, new PasswordUnlock.Result() {
       @Override public void unlocked(long ticket) { unlockTicket = ticket; JSObject result = new JSObject(); result.put("unlocked", true); result.put("unlockRemainingMs", access.deviceUnlockedCustody() ? JSObject.NULL : access.remainingMillis()); call.resolve(result); }
-      @Override public void failed(String code) { call.reject("cancelled".equals(code) ? "Unlock was cancelled" : "no-screen-lock".equals(code) ? "Set a screen lock to use saved passwords" : "legacy-authorization-required".equals(code) ? "Your old saved passwords need their original Android authorization" : "legacy-key-unavailable".equals(code) ? "Your old saved passwords can no longer be read on this device" : "Unlock is unavailable", code); }
+      @Override public void failed(String code) { call.reject("cancelled".equals(code) ? "Unlock was cancelled" : "no-screen-lock".equals(code) ? "Set a screen lock to use saved passwords" : "key-authorization-required".equals(code) ? "Your saved passwords need their original Android authorization" : "stored-key-unavailable".equals(code) ? "Your saved passwords can no longer be read on this device" : "Unlock is unavailable", code); }
     }));
   }
 

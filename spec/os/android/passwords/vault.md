@@ -12,8 +12,6 @@ hold, when, and on which native evidence, and the decisions the native side
 makes when it delivers a revealed or copied password. The vault records,
 the unlock window, the reveal dialog and the native protected editor stay
 in the Java shell; system Autofill is [autofill custody](./autofill.md).
-Sources: `PasswordsPlugin`, `PasswordVaultAccess`, `PasswordClipboard` and
-`src/{client,definitions}.ts` of `plugins/plugin-native-passwords`.
 
 ## Story: Keep secrets typed only in an unlocked page
 
@@ -402,7 +400,7 @@ releases enforce it in the native shell. No timer ends a foreground grant.
 On leaving, pausing or retiring the owner, the next window gets its own
 access generation. Reveal, copy and fill still require a native user action. A device-unlocked
 vault reset also needs an explicit native confirmation and refuses readable
-records or a preserved legacy vault.
+records or a preserved authentication-bound vault.
 
 ```quint
 type DeviceVaultWindow = { foreground: bool, userUnlocked: bool, deviceUnlocked: bool, ownerAdmitted: bool, generation: int }
@@ -413,31 +411,31 @@ pure def deviceVaultOpen(window: DeviceVaultWindow): bool =
   window.foreground and window.userUnlocked and window.deviceUnlocked and window.ownerAdmitted
 pure def deviceVaultDeliver(window: DeviceVaultWindow, requestGeneration: int, userAction: bool): bool =
   deviceVaultOpen(window) and requestGeneration == window.generation and userAction
-pure def deviceVaultResetAllowed(window: DeviceVaultWindow, requestGeneration: int, confirmed: bool, damaged: bool, legacySelected: bool): bool =
-  deviceVaultDeliver(window, requestGeneration, confirmed) and damaged and not(legacySelected)
-pure def lawDeviceVaultResetProtectsReadableAndLegacyRecords(window: DeviceVaultWindow, requestGeneration: int, confirmed: bool, damaged: bool, legacySelected: bool): bool =
-  deviceVaultResetAllowed(window, requestGeneration, confirmed, damaged, legacySelected) implies (confirmed and damaged and not(legacySelected))
+pure def deviceVaultResetAllowed(window: DeviceVaultWindow, requestGeneration: int, confirmed: bool, damaged: bool, storedSelected: bool): bool =
+  deviceVaultDeliver(window, requestGeneration, confirmed) and damaged and not(storedSelected)
+pure def lawDeviceVaultResetProtectsReadableAndStoredRecords(window: DeviceVaultWindow, requestGeneration: int, confirmed: bool, damaged: bool, storedSelected: bool): bool =
+  deviceVaultResetAllowed(window, requestGeneration, confirmed, damaged, storedSelected) implies (confirmed and damaged and not(storedSelected))
 pure def lawDeviceVaultDeliveryNeedsCurrentOpenWindow(window: DeviceVaultWindow, requestGeneration: int, userAction: bool): bool =
   deviceVaultDeliver(window, requestGeneration, userAction) implies
     (deviceVaultOpen(window) and requestGeneration == window.generation and userAction)
 ```
 
-### An authentication-bound vault migrates only after its original key admits the saved records
+### An authentication-bound vault transfers only after its original key admits the saved records
 
-The first access to a previously saved vault keeps it behind its original
+The first access to an authentication-bound vault keeps it behind its original
 Keystore authorization. After that authorization, native code may copy the
 records into a distinct device-unlocked vault and verify the copy before
 selecting it. The original key and ciphertext survive selection. A failed
 or cancelled authorization, an unreadable source, or a different target
 leaves the original selected. An empty install can open directly. An
-unlock that cannot finish the migration rejects with the status reason:
-`legacy-key-unavailable` when the original key is gone, otherwise
-`legacy-authorization-required`.
+unlock that cannot finish the transfer rejects with the status reason:
+`stored-key-unavailable` when the original key is gone, otherwise
+`key-authorization-required`.
 
 ```quint
-type DeviceVaultLegacy = NoLegacyRecords | LegacySelected | DeviceCustodySelected
-pure def deviceVaultSelectionPermitted(legacy: DeviceVaultLegacy, originalKeyRead: bool, verifiedCopy: bool): bool =
-  legacy == NoLegacyRecords or legacy == DeviceCustodySelected or (originalKeyRead and verifiedCopy)
-pure def lawLegacySelectionNeedsOriginalKey(originalKeyRead: bool, verifiedCopy: bool): bool =
-  deviceVaultSelectionPermitted(LegacySelected, originalKeyRead, verifiedCopy) iff (originalKeyRead and verifiedCopy)
+type DeviceVaultStored = NoStoredRecords | StoredSelected | DeviceCustodySelected
+pure def deviceVaultSelectionPermitted(vaultState: DeviceVaultStored, originalKeyRead: bool, verifiedCopy: bool): bool =
+  vaultState == NoStoredRecords or vaultState == DeviceCustodySelected or (originalKeyRead and verifiedCopy)
+pure def lawStoredSelectionNeedsOriginalKey(originalKeyRead: bool, verifiedCopy: bool): bool =
+  deviceVaultSelectionPermitted(StoredSelected, originalKeyRead, verifiedCopy) iff (originalKeyRead and verifiedCopy)
 ```

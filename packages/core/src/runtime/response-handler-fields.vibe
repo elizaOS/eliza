@@ -362,7 +362,7 @@ function defaultValueForType(type: string): unknown {
 }
 
 module edge {
-  import { asLegacy, runDetached, runDetachedSync } from "../edge.vibe"
+  import { toError, runDetached, runDetachedSync } from "../edge.vibe"
   import type { JSONSchema } from "../types/model.vibe"
   import {
     admitResponseHandlerField,
@@ -411,7 +411,7 @@ module edge {
 
     /** @throws {Error} */
     register(evaluator: ResponseHandlerFieldEvaluator): void {
-      if (!runDetachedSync(asLegacy(Error, admitResponseHandlerField(this.evaluators, evaluator)))) return
+      if (!runDetachedSync(toError(Error, admitResponseHandlerField(this.evaluators, evaluator)))) return
       this.evaluators.set(evaluator.name, evaluator)
       this.invalidateCaches()
     }

@@ -54,7 +54,7 @@ import java.util.*;
  *
  * <p>A product subclasses this with its Capacitor name and supplies its installed identity
  * ({@link BrowserTabHostConfig}) and stores. Profile, preference and Keystore names are
- * compatibility identifiers: keep the names earlier builds wrote so their data stays readable.
+ * persistent storage identifiers: keep them stable so their data stays readable.
  *
  * <p>Requires Android 10, like the shared download list it saves through.
  */
@@ -256,7 +256,7 @@ public abstract class BrowserTabHostPlugin extends Plugin {
   // Chromium keeps loaded profile instances until process exit. Delete retired
   // shells before this process loads any child profile; one failure must not
   // prevent cleanup of other independently retired profiles.
-  // Only private and legacy per-tab profiles are ephemeral. The persistent
+  // Only private and configured ephemeral profiles are purged at start. The persistent
   // normal-tab profile is retained across restarts by product decision.
   for(String name:ProfileStore.getInstance().getAllProfileNames()) if(ephemeralProfile(name)) {
    try { ProfileStore.getInstance().deleteProfile(name);
@@ -644,7 +644,7 @@ public abstract class BrowserTabHostPlugin extends Plugin {
    // Approved MVP policy: passwords remain enabled; passkeys require separate provider qualification.
    t.passkeys=false;
    // A fresh WebView defaults to WebAuthn NONE; this app never enables it.
-   // Avoid the redundant compat settings conversion here: it can stall tab creation.
+   // Avoid the redundant WebSettingsCompat conversion here: it can stall tab creation.
    // https://developer.android.com/reference/androidx/webkit/WebSettingsCompat#WEB_AUTHENTICATION_SUPPORT_NONE
    t.readingWorld=new BrowserReadingWorld(t.web);
    t.capture=new BrowserBlobCapture(t.web,downloads.captureDirectory());
@@ -1336,14 +1336,14 @@ public abstract class BrowserTabHostPlugin extends Plugin {
    org.json.JSONObject state=new org.json.JSONObject();
    state.put("history",call.getArray("history",new JSArray()));state.put("tabs",call.getArray("tabs",new JSArray()));state.put("cur",call.getString("cur",""));
    JSObject visitTimes=call.getObject("visitTimes");if(visitTimes!=null)state.put("visitTimes",visitTimes);
-   if(call.getData().has("normalTabsV1")){
-    org.json.JSONObject membership=call.getData().getJSONObject("normalTabsV1");
+   if(call.getData().has("normalTabs")){
+    org.json.JSONObject membership=call.getData().getJSONObject("normalTabs");
     org.json.JSONArray members=membership.getJSONArray("members");
     for(int i=0;i<members.length();i++){
      Tab tab=tabs.get("tab"+members.getLong(i));
      if(tab!=null&&tab.priv)throw new IllegalArgumentException("Private Browser tab in saved membership");
     }
-    state.put("normalTabsV1",membership);
+    state.put("normalTabs",membership);
    }
    call.resolve(JSObject.fromJSONObject(sessionStore.write(state)));
   }catch(Exception unavailable){call.reject("Tabs and history could not be saved.");}

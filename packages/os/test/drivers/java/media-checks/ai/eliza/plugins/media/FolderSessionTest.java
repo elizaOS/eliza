@@ -150,7 +150,7 @@ public final class FolderSessionTest {
     check(
         FolderSession.cursorOffset("e3:250", "e3") == FolderSession.MALFORMED
             && FolderSession.cursorLast("e3:250:") == null,
-        "an older build's cursor is refused");
+        "a truncated cursor is refused");
     check(
         FolderSession.cursorOffset(FolderSession.cursor("a:b", 7, "d"), "a:b") == 7,
         "ids may contain colons");

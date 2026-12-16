@@ -25,7 +25,7 @@
       "required": false,
       "sensitive": true,
       "label": "Cerebras Api Key",
-      "help": "Compatibility API key for Cerebras-hosted OpenAI-compatible requests.",
+      "help": "API key for Cerebras-hosted OpenAI-compatible requests.",
       "advanced": false,
       "autoEnableProvider": true
     },

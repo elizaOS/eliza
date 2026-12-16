@@ -83,16 +83,16 @@ export type CalendarChangeReply =
 export type CalendarFetch = <T>(path: string, init?: RequestInit) => Promise<T>
 
 export interface CalendarApi {
-  getLifeOpsCalendarFeed(options?: CalendarFeedRequest, request?: Pick<RequestInit, "signal">): Promise<CalendarFeed>
-  getLifeOpsCalendars(options?: Pick<CalendarFeedRequest, "side" | "grantId">, request?: Pick<RequestInit, "signal">): Promise<{ readonly calendars: readonly CalendarSummary[] }>
-  getLifeOpsNextCalendarEventContext(options?: CalendarFeedRequest): Promise<CalendarNextEventContext>
-  createLifeOpsCalendarEvent(data: CalendarCreateRequest): Promise<CalendarChangeReply>
-  updateLifeOpsCalendarEvent(eventId: string, patch: CalendarUpdateRequest): Promise<CalendarChangeReply>
-  deleteLifeOpsCalendarEvent(eventId: string, options: CalendarDeleteRequest): Promise<CalendarChangeReply>
-  respondToLifeOpsCalendarEvent(eventId: string, answer: CalendarRespondRequest): Promise<CalendarChangeReply>
+  getCalendarFeed(options?: CalendarFeedRequest, request?: Pick<RequestInit, "signal">): Promise<CalendarFeed>
+  getCalendars(options?: Pick<CalendarFeedRequest, "side" | "grantId">, request?: Pick<RequestInit, "signal">): Promise<{ readonly calendars: readonly CalendarSummary[] }>
+  getNextCalendarEventContext(options?: CalendarFeedRequest): Promise<CalendarNextEventContext>
+  createCalendarEvent(data: CalendarCreateRequest): Promise<CalendarChangeReply>
+  updateCalendarEvent(eventId: string, patch: CalendarUpdateRequest): Promise<CalendarChangeReply>
+  deleteCalendarEvent(eventId: string, options: CalendarDeleteRequest): Promise<CalendarChangeReply>
+  respondToCalendarEvent(eventId: string, answer: CalendarRespondRequest): Promise<CalendarChangeReply>
 }
 
-const base = "/api/lifeops/calendar"
+const base = "/api/calendar"
 
 function query(values: Readonly<Record<string, string | undefined>>): string {
   const params = new URLSearchParams()
@@ -108,25 +108,25 @@ async function required(value: string | undefined, sentence: string): Promise<st
 
 export function createCalendarApi(fetch: CalendarFetch): CalendarApi {
   return {
-    getLifeOpsCalendarFeed: (options = {}, request) => fetch<CalendarFeed>(`${base}/feed${query({ ...options })}`, request?.signal ? { signal: request.signal } : undefined),
-    getLifeOpsCalendars: (options = {}, request) => fetch(`${base}/calendars${query({ ...options })}`, request?.signal ? { signal: request.signal } : undefined),
-    getLifeOpsNextCalendarEventContext: (options = {}) => fetch<CalendarNextEventContext>(`${base}/next-context${query({ ...options })}`),
-    createLifeOpsCalendarEvent: async (data) => {
+    getCalendarFeed: (options = {}, request) => fetch<CalendarFeed>(`${base}/feed${query({ ...options })}`, request?.signal ? { signal: request.signal } : undefined),
+    getCalendars: (options = {}, request) => fetch(`${base}/calendars${query({ ...options })}`, request?.signal ? { signal: request.signal } : undefined),
+    getNextCalendarEventContext: (options = {}) => fetch<CalendarNextEventContext>(`${base}/next-context${query({ ...options })}`),
+    createCalendarEvent: async (data) => {
       await required(data.idempotencyKey, "Calendar event creation requires a stable idempotencyKey.")
       return fetch<CalendarChangeReply>(`${base}/events`, { method: "POST", body: JSON.stringify(data) })
     },
-    updateLifeOpsCalendarEvent: async (eventId, patch) => {
+    updateCalendarEvent: async (eventId, patch) => {
       await required(patch.expectedProviderVersion, "Calendar event update requires expectedProviderVersion.")
       await required(patch.idempotencyKey, "Calendar event update requires a stable idempotencyKey.")
       return fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(eventId)}`, { method: "PATCH", body: JSON.stringify(patch) })
     },
-    deleteLifeOpsCalendarEvent: async (eventId, options) => {
+    deleteCalendarEvent: async (eventId, options) => {
       await required(options.expectedProviderVersion, "Calendar event deletion requires expectedProviderVersion.")
       await required(options.idempotencyKey, "Calendar event deletion requires a stable idempotencyKey.")
       const { notifyAttendees, ...rest } = options
       return fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(eventId)}${query({ ...rest, ...(notifyAttendees === undefined ? {} : { notifyAttendees: String(notifyAttendees) }) })}`, { method: "DELETE" })
     },
-    respondToLifeOpsCalendarEvent: async (eventId, answer) => {
+    respondToCalendarEvent: async (eventId, answer) => {
       await required(answer.expectedProviderVersion, "An invitation answer requires expectedProviderVersion.")
       await required(answer.idempotencyKey, "An invitation answer requires a stable idempotencyKey.")
       return fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(eventId)}/response`, { method: "POST", body: JSON.stringify(answer) })

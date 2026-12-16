@@ -3,7 +3,7 @@ import { formatError } from "../utils/errors.vibe"
 import { randomUuid } from "../utils/uuid.vibe"
 import { absentText, normalizedAccountRole } from "../../gen/core__accountValues.effect.vibe"
 import { compareMemoryIds, DatabaseAdapter } from "../database.vibe"
-import { asLegacy, Foreign, foreign, foreignSync, promised, runDetached, runDetachedSync, thrownValue } from "../edge.vibe"
+import { toError, Foreign, foreign, foreignSync, promised, runDetached, runDetachedSync, thrownValue } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
 import { serviceContractKey, serviceOf } from "../kinds/service.vibe"
 import { logger } from "../logger.vibe"
@@ -591,7 +591,7 @@ export class InMemoryConnectorAccountStorage implements ConnectorAccountStorage 
   }
 
   async upsertAccount(account: ConnectorAccount): Promise<ConnectorAccount> {
-    const normalized = runDetachedSync(asLegacy(Error, normalizeAccount(account, account.provider, account.id)))
+    const normalized = runDetachedSync(toError(Error, normalizeAccount(account, account.provider, account.id)))
     this.accounts.set(
       accountKey(normalized.provider, normalized.id),
       normalized,
@@ -1805,7 +1805,7 @@ effect function persistOAuthAccount(
   if (!resultAccount) {
     return undefined
   }
-  return asLegacy(Error, upsertManagedAccount(state, providerId, resultAccount, flow.accountId)) catch effect (failure) => {
+  return toError(Error, upsertManagedAccount(state, providerId, resultAccount, flow.accountId)) catch effect (failure) => {
     const accountWriteCause = thrownValue(failure)
     const failures: unknown[] = [accountWriteCause]
     const compensate = registered.compensateOAuthCompletion
@@ -1931,7 +1931,7 @@ effect function accountPolicyFailure(
 
 module edge {
   import { Semaphore, type Effect } from "effect"
-  import { asLegacy, runDetached, runDetachedSync } from "../edge.vibe"
+  import { toError, runDetached, runDetachedSync } from "../edge.vibe"
   import { ElizaError } from "../errors.vibe"
   import type { ConnectorAccountPolicy } from "../types/connector-account-policy.vibe"
   import type { Metadata } from "../types/primitives.vibe"
@@ -1973,7 +1973,7 @@ module edge {
 
   /** @throws {never} */
   function settled<A, E extends Error>(effect: Effect.Effect<A, E>): Promise<A> {
-    return runDetached(asLegacy(Error, effect, ElizaError))
+    return runDetached(toError(Error, effect, ElizaError))
   }
 
   export class ConnectorAccountManager extends Service {
@@ -2019,7 +2019,7 @@ module edge {
 
     /** @throws {Error} */
     registerProvider(provider: ConnectorAccountProvider): ConnectorAccountProviderRegistrationResult {
-      return runDetachedSync(asLegacy(Error, registerManagedProvider(this.#state, provider)))
+      return runDetachedSync(toError(Error, registerManagedProvider(this.#state, provider)))
     }
 
     /** @throws {never} */

@@ -26,11 +26,7 @@ digest with no row answers `401 authentication_required` reason
 the account and enters each check as the observation `deviceEpoch`, read
 under the account lock; the shell never lowers it. The optional device name
 (1 to 80 characters) and the scopes are stored with the grant and checked by
-the Effect Schema. Sources are develop
-`packages/cloud/shared/src/lib/services/mobile-app-auth.ts`,
-`packages/cloud/api/v1/app-auth/**` (`mobile/renew`), `api/v1/api-keys/current`,
-`db/repositories/mobile-app-auth-grants.ts` (`createRenewal`) and the Quint
-models `MobileAppCredential` and `MobileAppGrantCleanup`.
+the Effect Schema.
 
 ## Story: Sign a device in and keep its key
 
@@ -53,9 +49,9 @@ import sessions as Iss from "../identity/sessions"
 import federatedSignIn as G from "../identity/federatedSignIn"
 import deployment as D from "../deployment"
 type EndCause = NeverExchanged | NeverAcknowledged | SelfRevoked | Superseded | LeaseReused
-type GrantPhase = Unissued | CodeIssued | Exchanged | Active({ ackedAt: Millis, keyExpiresAt: Millis }) | LegacyActive({ keyExpiresAt: Millis }) | Expired | Ended({ endedBy: EndCause })
+type GrantPhase = Unissued | CodeIssued | Exchanged | Active({ ackedAt: Millis, keyExpiresAt: Millis }) | ImportedActive({ keyExpiresAt: Millis }) | Expired | Ended({ endedBy: EndCause })
 type GoogleLink = NoServerCode | WithServerCode
-type GrantOrigin = NotConnected | Connected | NativeGoogle({ serverCode: GoogleLink }) | LegacyGrant | Renewed({ fromKey: str })
+type GrantOrigin = NotConnected | Connected | NativeGoogle({ serverCode: GoogleLink }) | ImportedGrant | Renewed({ fromKey: str })
 type ClientBinding = { clientId: str, environment: D::Environment, signInReturn: N::ReturnUrl }
 type GrantClient = UnrecordedClient | BoundClient(ClientBinding)
 type Grant = { phase: GrantPhase, origin: GrantOrigin, client: GrantClient, codeExpiresAt: Millis, credentialTtl: Millis, credentialId: str, epoch: int, now: Millis }
@@ -90,7 +86,7 @@ pure val elapsedValues = Set(1, 300000, 2592000000)
 pure val weight_connect = 3
 pure def alwaysAGrantKeepsItsClientsLifetimes(g: Grant): bool =
   g.now >= 0 and ((g.phase == Unissued) iff (g.origin == NotConnected))
-  and (g.phase != Unissued implies (g.codeExpiresAt <= g.now + codeLifetime and (g.origin == LegacyGrant or ttlFits(g.credentialTtl))))
+  and (g.phase != Unissued implies (g.codeExpiresAt <= g.now + codeLifetime and (g.origin == ImportedGrant or ttlFits(g.credentialTtl))))
 ```
 
 ### The device's own Google account signs in with one call that connects and exchanges at once, or asks for the second factor
@@ -184,7 +180,7 @@ pure def alwaysACredentialExistsExactlyOnceExchanged(g: Grant): bool = hasCreden
 Only the first exchange, the native sign-in, or a renewal mints the key
 and seals it; a repeated exchange or repeated renewal answers from the copy
 and changes nothing; the acknowledgement, the grant lapsing, or cancelling
-a legacy successor erases it. So an acknowledged key is
+an unleased successor erases it. So an acknowledged key is
 never revealed again, and a credential keeps its id.
 
 ```quint
@@ -214,7 +210,7 @@ pure def ackOutcome(g: Grant, client: N::ClientCheck, proofMatches: bool, device
   else match p {
     | Exchanged => if (g.now >= g.codeExpiresAt) refusedFor(CredentialExpired) else if (revokedSince(g, deviceEpoch)) refusedFor(CredentialRevoked)
         else if (proofMatches) Granted else GrantRefused({ refusal: refuse(CredentialProofInvalid) })
-    | LegacyActive(a) => if (revokedSince(g, deviceEpoch)) refusedFor(CredentialRevoked) else if (g.now >= a.keyExpiresAt) refusedFor(CredentialExpired)
+    | ImportedActive(a) => if (revokedSince(g, deviceEpoch)) refusedFor(CredentialRevoked) else if (g.now >= a.keyExpiresAt) refusedFor(CredentialExpired)
         else if (not(hasRecordedClient(g))) refusedFor(CredentialUnknown)
         else if (proofMatches) Granted else GrantRefused({ refusal: refuse(CredentialProofInvalid) })
     | Active(a) => if (revokedSince(g, deviceEpoch)) refusedFor(CredentialRevoked) else if (g.now >= a.keyExpiresAt) refusedFor(CredentialExpired)
@@ -231,9 +227,9 @@ pure def ack(g: Grant, client: N::ClientCheck, proofMatches: bool, deviceEpoch: 
   if (g.phase == Exchanged) { state: { ...g, phase: Active({ ackedAt: g.now, keyExpiresAt: g.now + g.credentialTtl }) }, out: List(EraseSealedCopy, if (isRenewal(g)) SupersedePredecessor else ActivateLease) }
   else { state: g, out: List() }
 pure def isRenewal(g: Grant): bool = { val o = g.origin  match o { | Renewed(r) => true | _ => false } }
-pure def ackAnswer(g: Grant): AckAnswer = { val p = g.phase  { credentialId: g.credentialId, expiresAt: match p { | Active(a) => a.keyExpiresAt | LegacyActive(a) => a.keyExpiresAt | _ => 0 } } }
-pure def isActivePhase(g: Grant): bool = { val p = g.phase  match p { | Active(a) => true | LegacyActive(a) => true | _ => false } }
-pure def isLive(g: Grant): bool = { val p = g.phase  match p { | Active(a) => g.now < a.keyExpiresAt | LegacyActive(a) => g.now < a.keyExpiresAt | _ => false } }
+pure def ackAnswer(g: Grant): AckAnswer = { val p = g.phase  { credentialId: g.credentialId, expiresAt: match p { | Active(a) => a.keyExpiresAt | ImportedActive(a) => a.keyExpiresAt | _ => 0 } } }
+pure def isActivePhase(g: Grant): bool = { val p = g.phase  match p { | Active(a) => true | ImportedActive(a) => true | _ => false } }
+pure def isLive(g: Grant): bool = { val p = g.phase  match p { | Active(a) => g.now < a.keyExpiresAt | ImportedActive(a) => g.now < a.keyExpiresAt | _ => false } }
 pure val weight_ack = 3
 pure def alwaysAKeyWasAcknowledgedInTime(g: Grant): bool = {
   val p = g.phase
@@ -266,78 +262,78 @@ uses the stored snapshot; a supplied field is never ignored.
 
 ```quint
 pure def alwaysCurrentGrantsKeepTheirClient(g: Grant): bool = {
-  g.origin != LegacyGrant and g.phase != Unissued implies hasRecordedClient(g)
+  g.origin != ImportedGrant and g.phase != Unissued implies hasRecordedClient(g)
 }
-pure def alwaysOnlyAnImportedKeyHasALegacyLifetime(g: Grant): bool = {
+pure def alwaysOnlyAnImportedKeyHasAnImportedLifetime(g: Grant): bool = {
   val p = g.phase
-  match p { | LegacyActive(a) => g.origin == LegacyGrant | _ => true }
+  match p { | ImportedActive(a) => g.origin == ImportedGrant | _ => true }
 }
 pure def stepIssuedClientNeverChanges(before: Grant, after: Grant): bool = before.phase != Unissued implies after.client == before.client
 ```
 
-### An older active key keeps its recorded expiry, while a pending grant without its original binding must restart
+### An imported active key keeps its recorded expiry, while a pending grant without its original binding must restart
 
-The migration preserves the old timestamp-based revocation decision once,
-then uses a separate account device generation. It never interprets a
+Imported rows preserve their recorded timestamp-based revocation decision once,
+then use a separate account device generation. No check interprets a
 timestamp as a generation. A row that already recorded a complete binding
-keeps it. An older acknowledged key with no recoverable acknowledgement
-time keeps its exact recorded expiry as `LegacyActive`; it remains usable
+keeps it. An imported acknowledged key with no recorded acknowledgement
+time keeps its exact recorded expiry as `ImportedActive`; it remains usable
 until that expiry or revocation, but its missing binding cannot authorize an
-exchange or acknowledgement replay. No migration invents an old return or
+exchange or acknowledgement replay. An import never invents a return URL or
 acknowledgement time. A pending row without a complete original binding is
 retired, and its recoverable key copy is erased.
 
-Some older active rows recorded only their phase in JSON. Their actual row
-still records the final expiry. A migration-backed row that was already
+Some imported active rows recorded only their phase in JSON. Their row
+still records the final expiry. An imported row that was already
 active can keep basic credential authority even if its nullable credential
 id was never recorded. This recorded authority is separate from an
 enrollment grant: it cannot exchange or acknowledge without the full
-original evidence, and no migration invents an id or lifetime. Zero represents an unrecorded historical
+original evidence, and an import never invents an id or lifetime. Zero represents an unrecorded
 lifetime only on an imported grant; a pending grant still needs its
 recorded valid lifetime before it can finish enrollment.
-An older active key with a recovered exact binding can replay its
+An imported active key with a recovered exact binding can replay its
 acknowledgement after the current registry and proof are checked; the reply
 keeps its recorded expiry and does not create an acknowledgement time.
 
 ```quint
-type LegacyGrantPhase = OldCodeIssued | OldExchanged | OldActive | OldExpired | OldEnded
-type LegacyBindingFacts = { rowClientId: str, flat: GrantClient, nested: GrantClient }
+type ImportedGrantPhase = ImportedCodeIssued | ImportedExchanged | ImportedActiveRow | ImportedExpired | ImportedEnded
+type ImportedBindingFacts = { rowClientId: str, flat: GrantClient, nested: GrantClient }
 pure def bindingForRow(rowClientId: str, candidate: GrantClient): GrantClient = match candidate {
   | BoundClient(b) => if (b.clientId == rowClientId) BoundClient({ ...b }) else UnrecordedClient
   | UnrecordedClient => UnrecordedClient
 }
-pure def legacyBinding(recorded: LegacyBindingFacts): GrantClient = {
+pure def importedBinding(recorded: ImportedBindingFacts): GrantClient = {
   val flat = bindingForRow(recorded.rowClientId, recorded.flat)
   val nested = bindingForRow(recorded.rowClientId, recorded.nested)
   if (flat != UnrecordedClient and nested != UnrecordedClient and flat != nested) UnrecordedClient
   else if (nested != UnrecordedClient) nested else flat
 }
-pure def lawALegacyClientSnapshotIsNeverInvented(recorded: LegacyBindingFacts): bool = {
-  val chosen = legacyBinding(recorded)
+pure def lawAnImportedClientSnapshotIsNeverInvented(recorded: ImportedBindingFacts): bool = {
+  val chosen = importedBinding(recorded)
   (chosen == UnrecordedClient or chosen == recorded.flat or chosen == recorded.nested)
   and (match chosen { | BoundClient(b) => b.clientId == recorded.rowClientId | UnrecordedClient => true })
 }
-pure val recordedValues: Set[LegacyBindingFacts] = {
+pure val recordedValues: Set[ImportedBindingFacts] = {
   val client = BoundClient({ clientId: "app.one", environment: D::Staging, signInReturn: { origin: "https://www.staging.example.com", path: "/apps/conformance-1/sign-in" } })
   Set({ rowClientId: "app.one", flat: client, nested: UnrecordedClient }, { rowClientId: "app.one", flat: client, nested: client }, { rowClientId: "other.app", flat: client, nested: UnrecordedClient })
 }
-type LegacyGrantFacts = { phase: LegacyGrantPhase, client: GrantClient, codeExpiresAt: Millis, credentialTtl: Millis, credentialId: str, keyExpiresAt: Millis, epoch: int, now: Millis }
-pure def legacyGrant(f: LegacyGrantFacts): Grant = {
+type ImportedGrantFacts = { phase: ImportedGrantPhase, client: GrantClient, codeExpiresAt: Millis, credentialTtl: Millis, credentialId: str, keyExpiresAt: Millis, epoch: int, now: Millis }
+pure def importedGrant(f: ImportedGrantFacts): Grant = {
   val bound = f.client != UnrecordedClient and ttlFits(f.credentialTtl)
-  val phase = if (f.credentialId == "" and f.phase != OldCodeIssued) Ended({ endedBy: NeverExchanged })
-    else if (f.phase == OldActive) LegacyActive({ keyExpiresAt: f.keyExpiresAt })
-    else if (f.phase == OldCodeIssued) (if (bound) CodeIssued else Ended({ endedBy: NeverExchanged }))
-    else if (f.phase == OldExchanged) (if (bound) Exchanged else Ended({ endedBy: NeverAcknowledged }))
+  val phase = if (f.credentialId == "" and f.phase != ImportedCodeIssued) Ended({ endedBy: NeverExchanged })
+    else if (f.phase == ImportedActiveRow) ImportedActive({ keyExpiresAt: f.keyExpiresAt })
+    else if (f.phase == ImportedCodeIssued) (if (bound) CodeIssued else Ended({ endedBy: NeverExchanged }))
+    else if (f.phase == ImportedExchanged) (if (bound) Exchanged else Ended({ endedBy: NeverAcknowledged }))
     else if (f.credentialId == "") Ended({ endedBy: NeverExchanged })
-    else if (f.phase == OldExpired) Expired else Ended({ endedBy: SelfRevoked })
-  { phase: phase, origin: LegacyGrant, client: f.client, codeExpiresAt: f.codeExpiresAt, credentialTtl: f.credentialTtl,
+    else if (f.phase == ImportedExpired) Expired else Ended({ endedBy: SelfRevoked })
+  { phase: phase, origin: ImportedGrant, client: f.client, codeExpiresAt: f.codeExpiresAt, credentialTtl: f.credentialTtl,
     credentialId: f.credentialId, epoch: f.epoch, now: f.now }
 }
-pure val fValues: Set[LegacyGrantFacts] = Set({ phase: OldActive, client: UnrecordedClient, codeExpiresAt: 300000, credentialTtl: 86400000, credentialId: "k1", keyExpiresAt: 86400000, epoch: 1, now: 0 }, { phase: OldExchanged, client: UnrecordedClient, codeExpiresAt: 300000, credentialTtl: 86400000, credentialId: "k1", keyExpiresAt: 0, epoch: 1, now: 0 })
-pure def lawMigrationKeepsAnActiveKeysRecordedExpiry(f: LegacyGrantFacts): bool =
-  (f.phase == OldActive and f.credentialId != "") implies legacyGrant(f).phase == LegacyActive({ keyExpiresAt: f.keyExpiresAt })
-pure def lawMigrationRefusesAnUnboundPendingGrant(f: LegacyGrantFacts): bool =
-  ((f.phase == OldCodeIssued or f.phase == OldExchanged) and f.client == UnrecordedClient) implies not(isCodePending(legacyGrant(f)))
+pure val fValues: Set[ImportedGrantFacts] = Set({ phase: ImportedActiveRow, client: UnrecordedClient, codeExpiresAt: 300000, credentialTtl: 86400000, credentialId: "k1", keyExpiresAt: 86400000, epoch: 1, now: 0 }, { phase: ImportedExchanged, client: UnrecordedClient, codeExpiresAt: 300000, credentialTtl: 86400000, credentialId: "k1", keyExpiresAt: 0, epoch: 1, now: 0 })
+pure def lawImportKeepsAnActiveKeysRecordedExpiry(f: ImportedGrantFacts): bool =
+  (f.phase == ImportedActiveRow and f.credentialId != "") implies importedGrant(f).phase == ImportedActive({ keyExpiresAt: f.keyExpiresAt })
+pure def lawImportRefusesAnUnboundPendingGrant(f: ImportedGrantFacts): bool =
+  ((f.phase == ImportedCodeIssued or f.phase == ImportedExchanged) and f.client == UnrecordedClient) implies not(isCodePending(importedGrant(f)))
 pure def alwaysAPendingGrantHasItsRecordedInputs(g: Grant): bool = isCodePending(g) implies (ttlFits(g.credentialTtl) and hasRecordedClient(g))
 ```
 
@@ -355,7 +351,7 @@ pure val ackPerIp: R::RateLimit = R::perMinute("deviceKeyAckPerIp", 10)
 
 > As a person, I want signing out on a device to end its key at once, and
 > support to end every key of mine when I lose a device or delete my
-> account, so that a lost or old device stops working the moment it matters.
+> account, so that a lost or replaced device stops working the moment it matters.
 
 ### A key is accepted only while acknowledged, unexpired and of the person's current device epoch
 
@@ -369,11 +365,10 @@ The independent Worker enrollment records `FlatTokenStarted` on each new
 row. Its credential lifetime starts when the token is exchanged; its real
 acknowledgement activates that same recorded expiry without extending it.
 Both protocols use the same account device generation for basic authority.
-Only imported, previously active rows and explicitly marked Worker rows
+Only imported active rows and explicitly marked Worker rows
 use recorded authority. An imported row that claims to have exchanged a
-code but has no credential id is retired. An unmodified old server ignores
-that generation, so it must stop serving and writing before
-generation-based revocation is activated.
+code but has no credential id is retired. Every server must enforce
+that generation before generation-based revocation is activated.
 
 ```quint
 type KeyLifetime = { epoch: int, keyExpiresAt: Millis }
@@ -395,7 +390,7 @@ pure def keyRefusal(g: Grant, now: Millis, deviceEpoch: int): RefusalReason = {
   val p = g.phase
   match p {
     | Active(a) => lifetimeRefusal({ epoch: g.epoch, keyExpiresAt: a.keyExpiresAt }, now, deviceEpoch)
-    | LegacyActive(a) => lifetimeRefusal({ epoch: g.epoch, keyExpiresAt: a.keyExpiresAt }, now, deviceEpoch)
+    | ImportedActive(a) => lifetimeRefusal({ epoch: g.epoch, keyExpiresAt: a.keyExpiresAt }, now, deviceEpoch)
     | Expired => if (revokedSince(g, deviceEpoch)) CredentialRevoked else CredentialExpired
     | Ended(e) => if (endedByRevocation(e.endedBy)) CredentialRevoked else CredentialUnknown
     | _ => CredentialUnknown
@@ -427,15 +422,15 @@ pure def lawNoLaterEpochRevivesAKey(g: Grant, now: Millis, deviceEpoch: int, lat
 
 `DELETE /api/v1/api-keys/current`, admitted by the key itself, answers `204`;
 a repeat answers `401 credential_revoked`, which the device takes as done.
-It ends the key's device lease in the same transaction. For a pre-lease
+It ends the key's device lease in the same transaction. For an unleased
 renewal chain, signing out also ends the keys renewed from the presenting key.
-The shell finds those legacy renewals by their stored original sign-in time
+The shell finds those unleased renewals by their stored original sign-in time
 and predecessor, under the same account lock. It confines the chain to the
 same account, client and device epoch. Only an exact, live direct successor
 named in `X-Renewed-Credential-Id` preserves the chain. In that case the
 presenting key and pending alternatives to that successor end. A malformed name is
 `400 invalid_request`. A renewed key issued through a lease follows the lease
-instead of the legacy chain.
+instead of the unleased chain.
 
 ```quint
 pure def canSelfRevoke(g: Grant, deviceEpoch: int): bool = keyRefusal(g, g.now, deviceEpoch) == NoReason
@@ -446,8 +441,8 @@ pure def signOutEndsSuccessor(namedSuccessor: str, successorCredentialId: str, s
 pure val namedSuccessorValues = Set("", "k1", "k2")
 pure def lawOnlyTheNamedLiveSuccessorSurvivesSignOut(namedSuccessor: str, successorCredentialId: str, successorLive: bool): bool =
   not(signOutEndsSuccessor(namedSuccessor, successorCredentialId, successorLive)) implies (successorLive and namedSuccessor == successorCredentialId and namedSuccessor != "")
-pure def canCancelLegacySuccessor(g: Grant, legacy: bool): bool = legacy and isRenewal(g) and isCodePending(g)
-pure def cancelLegacySuccessor(g: Grant, legacy: bool): GrantStep =
+pure def canCancelUnleasedSuccessor(g: Grant, unleased: bool): bool = unleased and isRenewal(g) and isCodePending(g)
+pure def cancelUnleasedSuccessor(g: Grant, unleased: bool): GrantStep =
   if (g.phase == Exchanged) { state: { ...g, phase: Ended({ endedBy: NeverAcknowledged }) }, out: List(EraseSealedCopy) }
   else { state: { ...g, phase: Ended({ endedBy: NeverExchanged }) }, out: List() }
 ```
@@ -492,7 +487,7 @@ pure def canLapse(g: Grant): bool = isCodePending(g) and g.now >= g.codeExpiresA
 pure def lapse(g: Grant): GrantStep =
   if (g.phase == Exchanged) { state: { ...g, phase: Ended({ endedBy: NeverAcknowledged }) }, out: List(EraseSealedCopy, EndLease) }
   else { state: { ...g, phase: Ended({ endedBy: NeverExchanged }) }, out: List() }
-pure def canExpire(g: Grant): bool = { val p = g.phase  match p { | Active(a) => g.now >= a.keyExpiresAt | LegacyActive(a) => g.now >= a.keyExpiresAt | _ => false } }
+pure def canExpire(g: Grant): bool = { val p = g.phase  match p { | Active(a) => g.now >= a.keyExpiresAt | ImportedActive(a) => g.now >= a.keyExpiresAt | _ => false } }
 pure def expire(g: Grant): Grant = { ...g, phase: Expired }
 pure def isClosed(g: Grant): bool = { val p = g.phase  match p { | Expired => true | Ended(e) => true | _ => false } }
 pure def stepOnlySigningOutEndsALiveKey(before: Grant, via: str, after: Grant): bool =
@@ -548,7 +543,7 @@ passed, a request with the same lease answers with the same credential and
 secret. The shell checks the predecessor and its registered client under
 the account lock before looking for a successor with the same owner,
 client and epoch. It considers only keys issued by lease renewal. The
-canonical route answers from the sealed copy. Two requests at once receive
+renewal route answers from the sealed copy. Two requests at once receive
 one pending key. A request after the pending key's deadline mints a new
 key. The model holds one grant and checks that answering again changes
 nothing and mints no key. The renewal journey checks that the shell returns
@@ -566,7 +561,7 @@ pure def stepARepeatedRenewalMintsNothing(before: Grant, via: str, after: Grant,
 ### A renewed key's acknowledgement ends the key it replaces and moves its lease to it
 
 The acknowledgement of a renewed key emits `SupersedePredecessor`: in the
-same transaction the shell ends the old key as `Superseded` and moves the
+same transaction the shell ends the replaced key as `Superseded` and moves the
 lease to the new grant. The replaced key then answers `credential_revoked`.
 
 ```quint

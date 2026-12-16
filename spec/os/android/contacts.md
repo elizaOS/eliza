@@ -7,7 +7,7 @@ saves and removals from that view (a removal waits in the
 display-only names for the numbers the owner is looking at in Phone and
 Messages, and the caller's name on the call screen.
 It models the native `AddressBookPlugin`, `ContactsCatalog` and
-`ContactsEditor` of `plugins/plugin-native-contacts`, the renderer adapter
+`ContactsEditor` in `packages/os/android/contacts`, the renderer adapter
 around them, and the caller lookup of the phone plugin's `TelecomCallService`.
 This machine is the registered plugin: [bridge admission](./bridge.md) gives
 the device facts, the write outcome and the write gate, and

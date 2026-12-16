@@ -75,7 +75,7 @@ effect function generate(
     if (wait < 0) throw failure
     try foreignSync(() =>
       runtime.logger.warn(
-        { src: "lifeops:extractor-pipeline", purpose, delayMs: wait },
+        { src: "action-extractor:pipeline", purpose, delayMs: wait },
         "Extractor pipeline model call is rate limited; waiting before one re-send",
       )
     )
@@ -97,7 +97,7 @@ effect function extract<TParsed>(args: RunExtractorPipelineArgs<TParsed>, modelT
       : {}),
   }
 
-  const firstRaw = try generate(runtime, modelType, "lifeops-extractor-first-pass", () => ({ prompt, ...callOptions }))
+  const firstRaw = try generate(runtime, modelType, "action-extractor-first-pass", () => ({ prompt, ...callOptions }))
   const firstParsed = try foreignSync(() => parser(firstRaw))
   if (firstParsed !== null) {
     return { parsed: firstParsed, raw: firstRaw, repaired: false } satisfies ExtractorPipelineResult<TParsed>
@@ -107,7 +107,7 @@ effect function extract<TParsed>(args: RunExtractorPipelineArgs<TParsed>, modelT
     return { parsed: null, raw: firstRaw, repaired: false } satisfies ExtractorPipelineResult<TParsed>
   }
 
-  const repairRaw = try generate(runtime, modelType, "lifeops-extractor-repair-pass", () => ({
+  const repairRaw = try generate(runtime, modelType, "action-extractor-repair-pass", () => ({
     prompt: buildRepairPrompt(firstRaw),
     ...callOptions,
   }))
@@ -125,7 +125,7 @@ export effect function runExtractorPipeline<TParsed>(
     try foreignSync(() =>
       args.runtime.logger.warn(
         {
-          src: "lifeops:extractor-pipeline",
+          src: "action-extractor:pipeline",
           error: formatError(thrown),
         },
         "Extractor pipeline model call failed",

@@ -6,8 +6,8 @@ signed-in renderer takes it once. Only a wake from the admitted image
 listener, an assistant gesture that the platform-signed system UI launched
 with its identity shared, or a press from the consumer's
 permission-protected power activity can start voice; every other launch
-only opens the assistant. This follows `SenseInvocation.java` and
-`listenerStartsVoice` of `plugins/plugin-native-system` on develop.
+only opens the assistant. This models `SenseInvocation.java` and
+`listenerStartsVoice` in `packages/os/android/system`.
 
 Android supplies the caller's package, signer and keyguard state, and the
 monotonic clock; the shell turns them into the events below. The renderer

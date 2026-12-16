@@ -25,7 +25,7 @@ it says the reminder is important or urgent.
 
 Core's catalog gives the reminders action the general context every owner turn is
 planned in, beside its tasks and automation contexts, so the owner can set
-a reminder from any chat, as on the phone before VibeStack; its owner role
+a reminder from any chat; its owner role
 gate and the checks below are unchanged.
 
 A plan's due time is a duration, an instant with its offset, a wall time

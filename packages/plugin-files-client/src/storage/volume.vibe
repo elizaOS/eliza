@@ -8,7 +8,7 @@ export type RowStatus = "copied" | "moved" | "unchanged" | "trashed" | "restored
 export type RowOutcome = { readonly path: string; readonly status: RowStatus; readonly to?: string }
 export type VolumeRefusal = "cancelled" | "denied" | "unavailable" | "invalid" | "exists" | "missing" | "failed" | "changed" | "superseded" | "unsupported" | "confirmation-required"
 export type CategoryListing = Listing & { readonly count?: number; readonly folders?: readonly CategoryFolder[] }
-export type StorageAccess = { readonly access: "granted" | "denied" | "unsupported"; readonly legacy?: boolean; readonly volumes: readonly StorageVolume[] }
+export type StorageAccess = { readonly access: "granted" | "denied" | "unsupported"; readonly externalStoragePermissions?: boolean; readonly volumes: readonly StorageVolume[] }
 
 export error VolumeRefused { status: VolumeRefusal; message: string }
 
@@ -100,7 +100,7 @@ export function nativeVolume(plugin: ElizaFilesPlugin = filesClient()) {
   return Layer.succeed(FilesVolume, {
     effect state() {
       const result = try read(() => plugin.storageState())
-      return { access: result.access ?? "granted", ...(result.legacy === undefined ? {} : { legacy: result.legacy }), volumes: result.volumes ?? [] }
+      return { access: result.access ?? "granted", ...(result.externalStoragePermissions === undefined ? {} : { externalStoragePermissions: result.externalStoragePermissions }), volumes: result.volumes ?? [] }
     },
     effect requestAccess(settings) {
       const result = try tryPromise({ try: () => plugin.storageRequestAccess({ settings }), catch: () => new VolumeRefused({ status: "unavailable", message: "Files storage is not available" }) })

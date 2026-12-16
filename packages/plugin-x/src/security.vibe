@@ -38,7 +38,7 @@ export interface TwitterDmAccessDecision {
 
 export const DEFAULT_TWITTER_DM_POLICY: TwitterDmPolicy = "pairing"
 
-const LEGACY_ELIZA_CLOUD_ORIGINS = [
+const ADDITIONAL_ELIZA_CLOUD_ORIGINS = [
   "https://api.eliza.app",
   "https://api-staging.eliza.app",
   "https://cloud.eliza.app",
@@ -97,7 +97,7 @@ export function isEndpointOwnedByCloudBase(endpoint: string, cloudBase: string):
 
 export function resolveCloudApiKeyForXEndpoint(
   endpoint: string,
-  legacyCloudApiKey: string | undefined,
+  fallbackCloudApiKey: string | undefined,
   frozenCloudAuthority?: { readonly baseUrl?: string; readonly apiKey?: string },
 ): string | undefined {
   if (frozenCloudAuthority) {
@@ -106,10 +106,10 @@ export function resolveCloudApiKeyForXEndpoint(
     const key = frozenCloudAuthority.apiKey?.trim() ?? ""
     return xMayDelegateCloudKey(owned, key.length > 0) ? key : undefined
   }
-  const owned = LEGACY_ELIZA_CLOUD_ORIGINS.some((origin) =>
+  const owned = ADDITIONAL_ELIZA_CLOUD_ORIGINS.some((origin) =>
     isEndpointOwnedByCloudBase(endpoint, origin),
   )
-  const key = legacyCloudApiKey?.trim() ?? ""
+  const key = fallbackCloudApiKey?.trim() ?? ""
   return xMayDelegateCloudKey(owned, key.length > 0) ? key : undefined
 }
 

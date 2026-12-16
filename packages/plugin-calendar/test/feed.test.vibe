@@ -367,7 +367,7 @@ it.effect('Pull an exact clean mapping only after a successful provider read and
     assert.equal(first.feed.state, "complete")
     assert.deepEqual(first.feed.events.map((event) => [event.id, event.title]), [["local-1", "Standup moved"]])
     const deduplication = first.feed.events[0]?.metadata.deduplication as { sources: readonly unknown[]; identityVersion: string }
-    assert.deepEqual([deduplication.sources.length, deduplication.identityVersion], [2, "canonical-linked-calendar-v1"])
+    assert.deepEqual([deduplication.sources.length, deduplication.identityVersion], [2, "linked-calendar"])
 
     try feed.aggregate([work], window, ports)
     assert.equal(state.pulls, 1)

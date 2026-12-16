@@ -3,11 +3,8 @@
 What the `@elizaos/cloud` root speaks: the device side of the cloud. The agent,
 os and the apps around them call the cloud through one client created from
 the API origin and a credential getter. The client never stores or clears a
-credential: custody belongs to os (`spec/os/signIn/credential.md`). Sources
-are develop `packages/cloud/sdk/src/` (`subscription-entitlement.ts`,
-`cloud-account-billing.ts`, `account-billing-snapshot.ts`) and the Android
-`CloudConnectionPolicy.java` route allowlist, which the table below replaces;
-os `signIn/cloudRequests.md` imports that table instead of naming paths.
+credential: custody belongs to os (`spec/os/signIn/credential.md`).
+os `signIn/cloudRequests.md` imports the route table below instead of naming paths.
 
 This library has no state. JSON, fetch, header values and the entitlement
 signature stay in the shell (`src/client/`); the relay wire is

@@ -90,7 +90,7 @@ describe("Reach my account's cloud services without holding my key", () => {
       boundCannotUseLease: "SIGN_IN_REQUIRED",
       boundReachedOnlyReviewedKey: true,
       sameOwnerReEnrolledAtNewVersion: true,
-      legacyVaultBindingMatches: true,
+      derivedVaultBindingMatches: true,
       replyFromBeforeRenewal: "SIGN_IN_REQUIRED",
       sameOwnerRenewedAtNewVersion: true,
       readAfterRenewal: "200",

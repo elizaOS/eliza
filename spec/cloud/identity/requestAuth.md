@@ -14,10 +14,10 @@ the class says what credential it needs:
 | Step-up | a live session with a second factor within 5 minutes | unlink a method, change factors |
 | Session family | an issued token for the same family | sign out here |
 
-The [Grace Google mount](../deployment.md) answers its own paths before this
+The [Google mount](../deployment.md) answers its own paths before this
 table. Native connect requires a recorded device key. The same key can
 disconnect Google. Both operations require the key's current owner to match
-the original account. A Grace browser with a live session can initiate
+the original account. A web browser with a live session can initiate
 browser connect or disconnect, but cannot use native connect.
 
 The session-family route checks an issued access or refresh token in its
@@ -34,8 +34,7 @@ device lease's access token (`eliza_lease_` + 43 base64url, the same
 store and reads the account's status and both revocation epochs in the same
 store operation, and passes them here as the `Standing`. The token itself
 never enters the model. The device half, which decides what a refusal means
-on the device, is os `signIn/credential.md`. The source is develop
-`packages/cloud/shared/src/lib/auth/` and `packages/cloud/api/src/bootstrap-app.ts`.
+on the device, is os `signIn/credential.md`.
 
 ## Story: Admit a request only for a live credential of an active account
 
@@ -398,8 +397,8 @@ pure def lawServingACachedDecisionRequiresABoundedObservation(found: bool, check
 
 ### A read-only deployment returns inference before accounting and revalidates verified accounts after idle time
 
-A deployment that chooses read-only admission, such as a pinned Alpha
-Worker or the Grace Worker, checks the credential, its permissions, observed
+A deployment that chooses read-only admission, such as a read-only
+Worker or Google-mounted Worker, checks the credential, its permissions, observed
 rate counters and known replay state in a single read-only cache request.
 An eligible call dispatches without reserving funds. Concurrent requests can both
 dispatch, and a Worker that terminates before saving the outcome can lose its charge.

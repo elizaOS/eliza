@@ -8,10 +8,7 @@ read-back sweep. A checkout holds the organization's one command slot
 (`spec/cloud/billing/subscriptions.md`) from its start until it ends; the
 shell applies each `ClaimSlot` and `ReleaseSlot` effect to the subscription,
 and each `CheckoutPaid` as `checkoutPaid` and then `reconcile` of the
-subscription, in the same transaction as the step. Sources are develop
-`packages/cloud/shared/src/lib/services/subscription-checkout.ts`,
-`subscription-checkout-contract.ts` and the Quint models
-`SubscriptionCheckoutReadBack` and `checkout_retry_clock`; downstream readers
+subscription, in the same transaction as the step. Downstream readers
 are the products' plan payment screens.
 
 `POST /api/v1/subscriptions/checkout` takes `{planKey, idempotencyKey,

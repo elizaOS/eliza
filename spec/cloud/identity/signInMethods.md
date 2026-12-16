@@ -1,9 +1,7 @@
 # Sign-in methods
 
 A signed-in person reviews the methods that sign in to their account (email,
-phone, Google), links a phone or Google, and removes a method. Sources:
-develop's `/user/me/accounts*` routes in `packages/auth/src/server/api/routes/user.ts`
-and the old `spec/auth/accountMethods.md` and `platformUsers.md` (`LinkProof`).
+phone, Google), links a phone or Google, and removes a method.
 The device half, which shows the list and never repeats an ambiguous change,
 is the os account settings.
 

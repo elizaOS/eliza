@@ -4,11 +4,9 @@ What an Android host ships to run the agent: the Node 26 runtime per ABI,
 the agent bundle, the consumer's additions, the optional workflow worker,
 and the inventory that names every one of these files. The build stages
 the payload (`stageRuntimePayload`); the agent service checks it on the
-device before it starts the agent. The sources are develop's
-`stage-android-agent.ts`, `consumer-android-runtime.mjs`,
-`android-runtime-inventory.mjs` and `stage-android-native.py`, rewritten
-for Node: there is no loader, no C++ runtime library, no seccomp shim and
-no gateway. The agent bundle build (its manifest gives the bundle's
+device before it starts the agent. The agent runs directly on Node with
+no loader, no C++ runtime library, no seccomp wrapper and no gateway.
+The agent bundle build (its manifest gives the bundle's
 profile and the worker's digest) and the launch document belong to the
 agent; reading files, hashing, fetching and copying stay in the shell.
 For a fetched runtime, the stager checks the ZIP's locked SHA-256 and

@@ -287,7 +287,7 @@ interface ManagedSessionRecord {
   lastReceipt?: ComputerUseActionReceipt
 }
 
-export interface CanonicalInteractionSession {
+export interface InteractionSession {
   readonly contractVersion: string
   readonly sessionId: string
   readonly ownerId: string
@@ -297,7 +297,7 @@ export interface CanonicalInteractionSession {
   readonly open: boolean
 }
 
-export function toCanonicalInteractionSession(snapshot: ComputerUseSessionSnapshot): CanonicalInteractionSession {
+export function toInteractionSession(snapshot: ComputerUseSessionSnapshot): InteractionSession {
   return {
     contractVersion: snapshot.contractVersion,
     sessionId: snapshot.id,

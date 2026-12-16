@@ -1,0 +1,90 @@
+// spec/x/index.md, "Story: Read recent X direct messages without replaying old messages on first connection"; spec/x/threads.md, "Story: Publish long posts and quote tweets as ordered threads without exceeding X limits"
+import type { PluginAutoEnableContext } from "@elizaos/core"
+import type { XCapabilityEntry } from "./types.vibe"
+
+export function shouldEnableX(ctx: PluginAutoEnableContext): boolean {
+  const connectors = ctx.config?.connectors as Record<string, unknown> | undefined
+  if (!connectors) return false
+  for (const key of ["x", "twitter"] as const) {
+    const entry = connectors[key]
+    if (!entry || typeof entry !== "object") continue
+    if ((entry as Record<string, unknown>).enabled === false) continue
+    return true
+  }
+  return false
+}
+
+export const X_CAPABILITY_MATRIX: readonly XCapabilityEntry[] = [
+  {
+    area: "Auto-enable & connector sources",
+    target: "src/capabilities.vibe, src/index.vibe",
+    specRef: "spec/x/index.md",
+    status: "supported",
+  },
+  {
+    area: "DM cursor & decimal ID ordering",
+    target: "src/loops.vibe, src/limits-and-text.vibe",
+    specRef: "spec/x/index.md",
+    status: "supported",
+  },
+  {
+    area: "DM policy (open/pairing/allowlist/disabled) & write gates",
+    target: "src/security.vibe, src/service.vibe",
+    specRef: "spec/x/index.md",
+    status: "supported",
+  },
+  {
+    area: "DM no-replay journal & 10,000-grapheme splitting",
+    target: "src/loops.vibe, src/limits-and-text.vibe",
+    specRef: "spec/x/index.md",
+    status: "supported",
+  },
+  {
+    area: "Weighted tweet length, quote 256-char thread splitting, partial-post barrier",
+    target: "src/limits-and-text.vibe, src/loops.vibe",
+    specRef: "spec/x/threads.md",
+    status: "supported",
+  },
+  {
+    area: "Duplicate post detection (exact, word subsequence, >=90% Jaccard)",
+    target: "src/limits-and-text.vibe, src/loops.vibe",
+    specRef: "spec/x/threads.md",
+    status: "supported",
+  },
+  {
+    area: "Multi-account resolution, OAuth2 PKCE single-flight refresh, Broker & Cloud boundary",
+    target: "src/auth.vibe, src/security.vibe",
+    specRef: "spec/x/auth.md",
+    status: "supported",
+  },
+  {
+    area: "RequestQueue fail-closed retries, rate-limit classification, SSRF media guard",
+    target: "src/client.vibe, src/security.vibe",
+    specRef: "spec/x/auth.md",
+    status: "supported",
+  },
+  {
+    area: "X v2 tweets/search/timeline/relationships, note_tweet, media_keys, cursor cycle guard, max_results bounds, timestamp #18965",
+    target: "src/client.vibe, src/limits-and-text.vibe",
+    specRef: "spec/x/engagement.md",
+    status: "supported",
+  },
+  {
+    area: "PostService, MessageService, XDmAdapter, XService connectors",
+    target: "src/service.vibe",
+    specRef: "spec/x/engagement.md",
+    status: "supported",
+  },
+  {
+    area: "X action + 7 promoted virtual subactions (TEXT_SMALL/TEXT_LARGE, ASCII wire-strict)",
+    target: "src/actions.vibe",
+    specRef: "spec/x/engagement.md",
+    status: "supported",
+  },
+  {
+    area: "cacheStable TWITTER_IDENTITY + bounded X_CONTEXT providers & HTTP routes",
+    target: "src/providers.vibe, src/routes.vibe",
+    specRef: "spec/x/engagement.md",
+    status: "supported",
+  },
+]

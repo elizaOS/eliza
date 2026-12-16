@@ -27,7 +27,7 @@ public final class PasswordUnlock {
     final Result result;
     final CancellationSignal cancellation = new CancellationSignal();
     final PasswordSurfaces.Hold surface = PasswordSurfaces.open();
-    boolean finished, legacyApproved;
+    boolean finished, keyApproved;
     Pending(Activity activity, PasswordVaultAccess access, long ticket, Result result) {
       this.activity = activity; this.access = access; this.ticket = ticket; this.result = result;
       activity.getApplication().registerActivityLifecycleCallbacks(this);
@@ -36,7 +36,7 @@ public final class PasswordUnlock {
       if (finished) return;
       if (accepted && access.deviceUnlockedCustody() && !access.activityCurrent(activity)
           && !activity.isFinishing() && !activity.isDestroyed()) {
-        legacyApproved = true;
+        keyApproved = true;
         return;
       }
       finished = true;
@@ -50,7 +50,7 @@ public final class PasswordUnlock {
         }
         boolean current = accepted && !activity.isFinishing() && !activity.isDestroyed();
         boolean granted = current && (access.deviceUnlockedCustody()
-          ? access.finishLegacyAuthorization(activity, ticket) : access.complete(ticket, true));
+          ? access.finishKeyAuthorization(activity, ticket) : access.complete(ticket, true));
         if (granted) {
           result.unlocked(ticket);
         } else {
@@ -60,7 +60,7 @@ public final class PasswordUnlock {
         }
       } catch (Exception unavailable) {
         access.lock(ticket);
-        result.failed(access.legacyReason());
+        result.failed(access.keyReason());
       } finally { surface.close(); }
     }
     @Override public void onActivityDestroyed(Activity owner) { if (owner == activity) complete(false, "cancelled"); }
@@ -68,7 +68,7 @@ public final class PasswordUnlock {
     @Override public void onActivityCreated(Activity owner, Bundle state) {}
     @Override public void onActivityStarted(Activity owner) {}
     @Override public void onActivityResumed(Activity owner) {
-      if (owner == activity && legacyApproved) complete(true, "cancelled");
+      if (owner == activity && keyApproved) complete(true, "cancelled");
     }
     @Override public void onActivityPaused(Activity owner) {}
     @Override public void onActivitySaveInstanceState(Activity owner, Bundle state) {}
@@ -80,14 +80,14 @@ public final class PasswordUnlock {
     PasswordVaultAccess access;
     try { access = PasswordVaultAccess.get(activity); } catch (Exception unavailable) { result.failed("unavailable"); return; }
     if (!PasswordVaultAccess.admitted(activity)) { result.failed("not-admitted"); return; }
-    if (access.deviceUnlockedCustody() && !access.needsLegacyAuthorization()) {
+    if (access.deviceUnlockedCustody() && !access.needsKeyAuthorization()) {
       long ticket = access.openForeground(activity);
       if (ticket == 0) result.failed("unavailable"); else result.unlocked(ticket);
       return;
     }
     KeyguardManager keyguard = activity.getSystemService(KeyguardManager.class);
     if (keyguard == null || !keyguard.isDeviceSecure()) {
-      result.failed(access.deviceUnlockedCustody() ? access.legacyReason() : "no-screen-lock");
+      result.failed(access.deviceUnlockedCustody() ? access.keyReason() : "no-screen-lock");
       return;
     }
     long ticket = access.begin();

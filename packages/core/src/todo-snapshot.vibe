@@ -2,12 +2,12 @@
 import { Foreign, promised } from "./edge.vibe"
 import { sha256Hex } from "./runtime/trajectory-provider-attribution.vibe"
 
-export const SHARED_TODO_CUTOVER_VERSION = 2 as const
+export const SHARED_TODO_SNAPSHOT_VERSION = 2 as const
 export const SHARED_TODO_MUTATION_WIRE_VERSION = 1 as const
-export const MAX_SHARED_TODO_CUTOVER_COUNT = 1_000
-export const MAX_SHARED_TODO_CUTOVER_MUTATION_COUNT = 4_096
-export const MAX_SHARED_TODO_CUTOVER_BYTES = 4 * 1024 * 1024
-export const TODO_CUTOVER_PROVENANCE_KEY = "__elizaSharedTodoImport"
+export const MAX_SHARED_TODO_SNAPSHOT_COUNT = 1_000
+export const MAX_SHARED_TODO_SNAPSHOT_MUTATION_COUNT = 4_096
+export const MAX_SHARED_TODO_SNAPSHOT_BYTES = 4 * 1024 * 1024
+export const TODO_SNAPSHOT_PROVENANCE_KEY = "__elizaSharedTodoImport"
 
 export const SHARED_TODO_STATUSES = [
   "pending",
@@ -27,15 +27,15 @@ export const SHARED_TODO_MUTATION_OPERATIONS = [
   "clear",
 ] as const
 export type SharedTodoMutationOperation = (typeof SHARED_TODO_MUTATION_OPERATIONS)[number]
-export type TodoCutoverJsonValue =
+export type TodoSnapshotJsonValue =
   | null
   | boolean
   | number
   | string
-  | TodoCutoverJsonValue[]
-  | { [key: string]: TodoCutoverJsonValue }
+  | TodoSnapshotJsonValue[]
+  | { [key: string]: TodoSnapshotJsonValue }
 
-export interface SharedTodoCutoverRecord {
+export interface SharedTodoSnapshotRecord {
   sourceId: string
   roomId: string | null
   worldId: string | null
@@ -44,13 +44,13 @@ export interface SharedTodoCutoverRecord {
   status: SharedTodoStatus
   parentSourceId: string | null
   parentTrajectoryStepId: string | null
-  metadata: Record<string, TodoCutoverJsonValue>
+  metadata: Record<string, TodoSnapshotJsonValue>
   createdAt: string
   updatedAt: string
   completedAt: string | null
 }
 
-export interface SharedTodoMutationCutoverRecord {
+export interface SharedTodoMutationSnapshotRecord {
   version: typeof SHARED_TODO_MUTATION_WIRE_VERSION
   mutationId: string
   idempotencyKey: string
@@ -61,39 +61,39 @@ export interface SharedTodoMutationCutoverRecord {
   committedAt: string
 }
 
-export interface SharedTodoCutoverSnapshot {
-  version: typeof SHARED_TODO_CUTOVER_VERSION
+export interface SharedTodoSnapshot {
+  version: typeof SHARED_TODO_SNAPSHOT_VERSION
   sourceAgentId: string
-  todos: SharedTodoCutoverRecord[]
-  mutations: SharedTodoMutationCutoverRecord[]
+  todos: SharedTodoSnapshotRecord[]
+  mutations: SharedTodoMutationSnapshotRecord[]
   digest: string
 }
 
-export class TodoCutoverContractError extends Data.TaggedError("TodoCutoverContractError")<{ readonly code: string }> {
+export class TodoSnapshotContractError extends Data.TaggedError("TodoSnapshotContractError")<{ readonly code: string }> {
   constructor(code: string, message: string) {
     super({ code })
     this.message = message
-    this.name = "TodoCutoverContractError"
+    this.name = "TodoSnapshotContractError"
   }
 }
 
 module contract {
   import {
-    MAX_SHARED_TODO_CUTOVER_BYTES,
-    MAX_SHARED_TODO_CUTOVER_COUNT,
-    MAX_SHARED_TODO_CUTOVER_MUTATION_COUNT,
-    SHARED_TODO_CUTOVER_VERSION,
+    MAX_SHARED_TODO_SNAPSHOT_BYTES,
+    MAX_SHARED_TODO_SNAPSHOT_COUNT,
+    MAX_SHARED_TODO_SNAPSHOT_MUTATION_COUNT,
+    SHARED_TODO_SNAPSHOT_VERSION,
     SHARED_TODO_MUTATION_OPERATIONS,
     SHARED_TODO_MUTATION_WIRE_VERSION,
     SHARED_TODO_STATUSES,
-    TODO_CUTOVER_PROVENANCE_KEY,
-    TodoCutoverContractError,
-    type SharedTodoCutoverRecord,
-    type SharedTodoMutationCutoverRecord,
+    TODO_SNAPSHOT_PROVENANCE_KEY,
+    TodoSnapshotContractError,
+    type SharedTodoSnapshotRecord,
+    type SharedTodoMutationSnapshotRecord,
     type SharedTodoMutationOperation,
     type SharedTodoStatus,
-    type TodoCutoverJsonValue,
-  } from "./todo-cutover.vibe"
+    type TodoSnapshotJsonValue,
+  } from "./todo-snapshot.vibe"
   import { utf8ByteLength } from "./utils/unicode.vibe"
   import { validateUuid } from "./utils/uuid.vibe"
 
@@ -104,9 +104,9 @@ module contract {
   const MAX_METADATA_DEPTH = 32
   const ISO_TIMESTAMP_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/
 
-  /** @throws {TodoCutoverContractError} */
+  /** @throws {TodoSnapshotContractError} */
   function invalid(code: string, message: string): never {
-    throw new TodoCutoverContractError(code, message)
+    throw new TodoSnapshotContractError(code, message)
   }
 
   /** @throws {never} */
@@ -114,33 +114,33 @@ module contract {
     return value !== null && typeof value === "object" && !Array.isArray(value)
   }
 
-  /** @throws {TodoCutoverContractError} */
+  /** @throws {TodoSnapshotContractError} */
   function requiredString(value: unknown, field: string, maxLength: number): string {
     if (typeof value !== "string" || value.length === 0) {
-      return invalid("TODO_CUTOVER_INVALID_FIELD", `${field} must be a non-empty string`)
+      return invalid("TODO_SNAPSHOT_INVALID_FIELD", `${field} must be a non-empty string`)
     }
     if (value.length > maxLength) {
-      return invalid("TODO_CUTOVER_FIELD_TOO_LARGE", `${field} exceeds ${maxLength} characters`)
+      return invalid("TODO_SNAPSHOT_FIELD_TOO_LARGE", `${field} exceeds ${maxLength} characters`)
     }
     return value
   }
 
-  /** @throws {TodoCutoverContractError} */
+  /** @throws {TodoSnapshotContractError} */
   function nullableString(value: unknown, field: string): string | null {
     if (value === null) return null
     return requiredString(value, field, MAX_ID_LENGTH)
   }
 
-  /** @throws {TodoCutoverContractError} */
+  /** @throws {TodoSnapshotContractError} */
   function requiredUuid(value: unknown, field: string): string {
     const raw = requiredString(value, field, MAX_ID_LENGTH)
     if (!validateUuid(raw)) {
-      return invalid("TODO_CUTOVER_INVALID_UUID", `${field} must be a UUID`)
+      return invalid("TODO_SNAPSHOT_INVALID_UUID", `${field} must be a UUID`)
     }
     return raw.toLowerCase()
   }
 
-  /** @throws {TodoCutoverContractError} */
+  /** @throws {TodoSnapshotContractError} */
   function nullableUuid(value: unknown, field: string): string | null {
     if (value === null) return null
     return requiredUuid(value, field)
@@ -165,27 +165,27 @@ module contract {
     )
   }
 
-  /** @throws {TodoCutoverContractError} */
+  /** @throws {TodoSnapshotContractError} */
   function canonicalTimestamp(value: unknown, field: string): string {
     const raw = requiredString(value, field, 64)
     const timestamp = new Date(raw)
     if (!hasValidIsoCalendarFields(raw) || !Number.isFinite(timestamp.getTime())) {
-      return invalid("TODO_CUTOVER_INVALID_TIMESTAMP", `${field} must be an ISO timestamp`)
+      return invalid("TODO_SNAPSHOT_INVALID_TIMESTAMP", `${field} must be an ISO timestamp`)
     }
     return timestamp.toISOString()
   }
 
-  /** @throws {TodoCutoverContractError} */
-  function canonicalJsonValue(value: unknown, path: string, depth = 0): TodoCutoverJsonValue {
+  /** @throws {TodoSnapshotContractError} */
+  function canonicalJsonValue(value: unknown, path: string, depth = 0): TodoSnapshotJsonValue {
     if (depth > MAX_METADATA_DEPTH) {
-      return invalid("TODO_CUTOVER_METADATA_TOO_DEEP", `${path} exceeds ${MAX_METADATA_DEPTH} nested levels`)
+      return invalid("TODO_SNAPSHOT_METADATA_TOO_DEEP", `${path} exceeds ${MAX_METADATA_DEPTH} nested levels`)
     }
     if (value === null || typeof value === "boolean" || typeof value === "string") {
       return value
     }
     if (typeof value === "number") {
       if (!Number.isFinite(value)) {
-        return invalid("TODO_CUTOVER_INVALID_METADATA", `${path} contains a non-finite number`)
+        return invalid("TODO_SNAPSHOT_INVALID_METADATA", `${path} contains a non-finite number`)
       }
       return value
     }
@@ -193,7 +193,7 @@ module contract {
       return value.map((entry, index) => canonicalJsonValue(entry, `${path}[${index}]`, depth + 1))
     }
     if (!isRecord(value)) {
-      return invalid("TODO_CUTOVER_INVALID_METADATA", `${path} must contain JSON values only`)
+      return invalid("TODO_SNAPSHOT_INVALID_METADATA", `${path} must contain JSON values only`)
     }
     return Object.fromEntries(
       Object.keys(value)
@@ -202,19 +202,19 @@ module contract {
     )
   }
 
-  /** @throws {TodoCutoverContractError} */
-  function normalizeRecord(value: unknown, index: number): SharedTodoCutoverRecord {
+  /** @throws {TodoSnapshotContractError} */
+  function normalizeRecord(value: unknown, index: number): SharedTodoSnapshotRecord {
     if (!isRecord(value)) {
-      return invalid("TODO_CUTOVER_INVALID_RECORD", `todos[${index}] must be an object`)
+      return invalid("TODO_SNAPSHOT_INVALID_RECORD", `todos[${index}] must be an object`)
     }
     if (!SHARED_TODO_STATUSES.includes(value.status as SharedTodoStatus)) {
-      return invalid("TODO_CUTOVER_INVALID_STATUS", `todos[${index}].status is invalid`)
+      return invalid("TODO_SNAPSHOT_INVALID_STATUS", `todos[${index}].status is invalid`)
     }
     if (!isRecord(value.metadata)) {
-      return invalid("TODO_CUTOVER_INVALID_METADATA", `todos[${index}].metadata must be an object`)
+      return invalid("TODO_SNAPSHOT_INVALID_METADATA", `todos[${index}].metadata must be an object`)
     }
-    if (Object.hasOwn(value.metadata, TODO_CUTOVER_PROVENANCE_KEY)) {
-      return invalid("TODO_CUTOVER_RESERVED_METADATA", `todos[${index}].metadata uses a reserved cutover key`)
+    if (Object.hasOwn(value.metadata, TODO_SNAPSHOT_PROVENANCE_KEY)) {
+      return invalid("TODO_SNAPSHOT_RESERVED_METADATA", `todos[${index}].metadata uses a reserved snapshot key`)
     }
     const completedAt = value.completedAt === null
       ? null
@@ -228,20 +228,20 @@ module contract {
       status: value.status as SharedTodoStatus,
       parentSourceId: nullableUuid(value.parentSourceId, `todos[${index}].parentSourceId`),
       parentTrajectoryStepId: nullableString(value.parentTrajectoryStepId, `todos[${index}].parentTrajectoryStepId`),
-      metadata: canonicalJsonValue(value.metadata, `todos[${index}].metadata`) as Record<string, TodoCutoverJsonValue>,
+      metadata: canonicalJsonValue(value.metadata, `todos[${index}].metadata`) as Record<string, TodoSnapshotJsonValue>,
       createdAt: canonicalTimestamp(value.createdAt, `todos[${index}].createdAt`),
       updatedAt: canonicalTimestamp(value.updatedAt, `todos[${index}].updatedAt`),
       completedAt,
     }
   }
 
-  /** @throws {TodoCutoverContractError} */
-  function normalizeMutation(value: unknown, index: number): SharedTodoMutationCutoverRecord {
+  /** @throws {TodoSnapshotContractError} */
+  function normalizeMutation(value: unknown, index: number): SharedTodoMutationSnapshotRecord {
     if (!isRecord(value)) {
-      return invalid("TODO_CUTOVER_INVALID_MUTATION_RECORD", `mutations[${index}] must be an object`)
+      return invalid("TODO_SNAPSHOT_INVALID_MUTATION_RECORD", `mutations[${index}] must be an object`)
     }
     if (value.version !== SHARED_TODO_MUTATION_WIRE_VERSION) {
-      return invalid("TODO_CUTOVER_INVALID_MUTATION_VERSION", `mutations[${index}].version is invalid`)
+      return invalid("TODO_SNAPSHOT_INVALID_MUTATION_VERSION", `mutations[${index}].version is invalid`)
     }
     const idempotencyKey = requiredString(
       value.idempotencyKey,
@@ -249,20 +249,20 @@ module contract {
       MAX_IDEMPOTENCY_KEY_LENGTH,
     )
     if (idempotencyKey.trim().length === 0) {
-      return invalid("TODO_CUTOVER_INVALID_FIELD", `mutations[${index}].idempotencyKey must not be blank`)
+      return invalid("TODO_SNAPSHOT_INVALID_FIELD", `mutations[${index}].idempotencyKey must not be blank`)
     }
     const requestDigest = requiredString(value.requestDigest, `mutations[${index}].requestDigest`, 64)
     if (!/^[a-f0-9]{64}$/.test(requestDigest)) {
       return invalid(
-        "TODO_CUTOVER_INVALID_REQUEST_DIGEST",
+        "TODO_SNAPSHOT_INVALID_REQUEST_DIGEST",
         `mutations[${index}].requestDigest must be a lowercase SHA-256 digest`,
       )
     }
     if (!SHARED_TODO_MUTATION_OPERATIONS.includes(value.operation as SharedTodoMutationOperation)) {
-      return invalid("TODO_CUTOVER_INVALID_MUTATION_OPERATION", `mutations[${index}].operation is invalid`)
+      return invalid("TODO_SNAPSHOT_INVALID_MUTATION_OPERATION", `mutations[${index}].operation is invalid`)
     }
     if (typeof value.applied !== "boolean") {
-      return invalid("TODO_CUTOVER_INVALID_FIELD", `mutations[${index}].applied must be a boolean`)
+      return invalid("TODO_SNAPSHOT_INVALID_FIELD", `mutations[${index}].applied must be a boolean`)
     }
     return {
       version: SHARED_TODO_MUTATION_WIRE_VERSION,
@@ -276,22 +276,22 @@ module contract {
     }
   }
 
-  /** @throws {TodoCutoverContractError} */
-  function assertHierarchy(todos: readonly SharedTodoCutoverRecord[]): void {
+  /** @throws {TodoSnapshotContractError} */
+  function assertHierarchy(todos: readonly SharedTodoSnapshotRecord[]): void {
     const byId = new Map(todos.map((todo) => [todo.sourceId, todo]))
     if (byId.size !== todos.length) {
-      invalid("TODO_CUTOVER_DUPLICATE_ID", "Todo source ids must be unique")
+      invalid("TODO_SNAPSHOT_DUPLICATE_ID", "Todo source ids must be unique")
     }
     for (const todo of todos) {
       if (!todo.parentSourceId) continue
       if (!byId.has(todo.parentSourceId)) {
-        invalid("TODO_CUTOVER_INVALID_PARENT", `Todo ${todo.sourceId} references a parent outside the snapshot`)
+        invalid("TODO_SNAPSHOT_INVALID_PARENT", `Todo ${todo.sourceId} references a parent outside the snapshot`)
       }
       const visited = new Set([todo.sourceId])
-      let cursor: SharedTodoCutoverRecord | undefined = todo
+      let cursor: SharedTodoSnapshotRecord | undefined = todo
       while (cursor?.parentSourceId) {
         if (visited.has(cursor.parentSourceId)) {
-          invalid("TODO_CUTOVER_PARENT_CYCLE", "Todo snapshot contains a parent cycle")
+          invalid("TODO_SNAPSHOT_PARENT_CYCLE", "Todo snapshot contains a parent cycle")
         }
         visited.add(cursor.parentSourceId)
         cursor = byId.get(cursor.parentSourceId)
@@ -299,17 +299,17 @@ module contract {
     }
   }
 
-  /** @throws {TodoCutoverContractError} */
-  function assertUniqueMutations(mutations: readonly SharedTodoMutationCutoverRecord[]): void {
+  /** @throws {TodoSnapshotContractError} */
+  function assertUniqueMutations(mutations: readonly SharedTodoMutationSnapshotRecord[]): void {
     const mutationIds = new Set<string>()
     const idempotencyKeys = new Set<string>()
     for (const mutation of mutations) {
       if (mutationIds.has(mutation.mutationId)) {
-        invalid("TODO_CUTOVER_DUPLICATE_MUTATION_ID", "Todo mutation ids must be unique")
+        invalid("TODO_SNAPSHOT_DUPLICATE_MUTATION_ID", "Todo mutation ids must be unique")
       }
       mutationIds.add(mutation.mutationId)
       if (idempotencyKeys.has(mutation.idempotencyKey)) {
-        invalid("TODO_CUTOVER_DUPLICATE_IDEMPOTENCY_KEY", "Todo mutation idempotency keys must be unique")
+        invalid("TODO_SNAPSHOT_DUPLICATE_IDEMPOTENCY_KEY", "Todo mutation idempotency keys must be unique")
       }
       idempotencyKeys.add(mutation.idempotencyKey)
     }
@@ -322,20 +322,20 @@ module contract {
     return 0
   }
 
-  /** @throws {TodoCutoverContractError} */
+  /** @throws {TodoSnapshotContractError} */
   export function normalizeSnapshot(input: {
     sourceAgentId: string
     todos: readonly unknown[]
     mutations: readonly unknown[]
   }) {
     const sourceAgentId = requiredString(input.sourceAgentId, "sourceAgentId", MAX_ID_LENGTH)
-    if (input.todos.length > MAX_SHARED_TODO_CUTOVER_COUNT) {
-      invalid("TODO_CUTOVER_TOO_MANY_RECORDS", `Todo snapshot exceeds ${MAX_SHARED_TODO_CUTOVER_COUNT} records`)
+    if (input.todos.length > MAX_SHARED_TODO_SNAPSHOT_COUNT) {
+      invalid("TODO_SNAPSHOT_TOO_MANY_RECORDS", `Todo snapshot exceeds ${MAX_SHARED_TODO_SNAPSHOT_COUNT} records`)
     }
-    if (input.mutations.length > MAX_SHARED_TODO_CUTOVER_MUTATION_COUNT) {
+    if (input.mutations.length > MAX_SHARED_TODO_SNAPSHOT_MUTATION_COUNT) {
       invalid(
-        "TODO_CUTOVER_TOO_MANY_MUTATIONS",
-        `Todo snapshot exceeds ${MAX_SHARED_TODO_CUTOVER_MUTATION_COUNT} mutations`,
+        "TODO_SNAPSHOT_TOO_MANY_MUTATIONS",
+        `Todo snapshot exceeds ${MAX_SHARED_TODO_SNAPSHOT_MUTATION_COUNT} mutations`,
       )
     }
     const todos = input.todos
@@ -350,9 +350,9 @@ module contract {
           || compareCanonicalStrings(left.mutationId, right.mutationId),
       )
     assertUniqueMutations(mutations)
-    const payload = JSON.stringify({ version: SHARED_TODO_CUTOVER_VERSION, sourceAgentId, todos, mutations })
-    if (utf8ByteLength(payload) > MAX_SHARED_TODO_CUTOVER_BYTES) {
-      invalid("TODO_CUTOVER_PAYLOAD_TOO_LARGE", `Todo snapshot exceeds ${MAX_SHARED_TODO_CUTOVER_BYTES} bytes`)
+    const payload = JSON.stringify({ version: SHARED_TODO_SNAPSHOT_VERSION, sourceAgentId, todos, mutations })
+    if (utf8ByteLength(payload) > MAX_SHARED_TODO_SNAPSHOT_BYTES) {
+      invalid("TODO_SNAPSHOT_PAYLOAD_TOO_LARGE", `Todo snapshot exceeds ${MAX_SHARED_TODO_SNAPSHOT_BYTES} bytes`)
     }
     return { sourceAgentId, todos, mutations, payload }
   }
@@ -360,9 +360,9 @@ module contract {
 import { isRecord, normalizeSnapshot } from contract
 
 const contractFailure = (cause: unknown) =>
-  cause instanceof TodoCutoverContractError ? cause : new Foreign({ cause })
+  cause instanceof TodoSnapshotContractError ? cause : new Foreign({ cause })
 
-effect function createSharedTodoCutoverSnapshot(input: {
+effect function createSharedTodoSnapshot(input: {
   sourceAgentId: string
   todos: readonly unknown[]
   mutations: readonly unknown[]
@@ -371,8 +371,8 @@ effect function createSharedTodoCutoverSnapshot(input: {
     try: () => normalizeSnapshot(input),
     catch: contractFailure,
   })
-  const snapshot: SharedTodoCutoverSnapshot = {
-    version: SHARED_TODO_CUTOVER_VERSION,
+  const snapshot: SharedTodoSnapshot = {
+    version: SHARED_TODO_SNAPSHOT_VERSION,
     sourceAgentId,
     todos,
     mutations,
@@ -381,27 +381,27 @@ effect function createSharedTodoCutoverSnapshot(input: {
   return snapshot
 }
 
-export const createSharedTodoCutoverSnapshotPromise = promised(createSharedTodoCutoverSnapshot)
+export const createSharedTodoSnapshotPromise = promised(createSharedTodoSnapshot)
 
-effect function parseSharedTodoCutoverSnapshot(value: unknown) {
-  if (!isRecord(value) || value.version !== SHARED_TODO_CUTOVER_VERSION) {
-    throw new TodoCutoverContractError("TODO_CUTOVER_INVALID_VERSION", "Todo snapshot version is invalid")
+effect function parseSharedTodoSnapshot(value: unknown) {
+  if (!isRecord(value) || value.version !== SHARED_TODO_SNAPSHOT_VERSION) {
+    throw new TodoSnapshotContractError("TODO_SNAPSHOT_INVALID_VERSION", "Todo snapshot version is invalid")
   }
   if (!Array.isArray(value.todos)) {
-    throw new TodoCutoverContractError("TODO_CUTOVER_INVALID_RECORDS", "Todo snapshot must include a todos array")
+    throw new TodoSnapshotContractError("TODO_SNAPSHOT_INVALID_RECORDS", "Todo snapshot must include a todos array")
   }
   if (!Array.isArray(value.mutations)) {
-    throw new TodoCutoverContractError("TODO_CUTOVER_INVALID_MUTATIONS", "Todo snapshot must include a mutations array")
+    throw new TodoSnapshotContractError("TODO_SNAPSHOT_INVALID_MUTATIONS", "Todo snapshot must include a mutations array")
   }
-  const normalized = try createSharedTodoCutoverSnapshot({
+  const normalized = try createSharedTodoSnapshot({
     sourceAgentId: value.sourceAgentId as string,
     todos: value.todos,
     mutations: value.mutations,
   })
   if (typeof value.digest !== "string" || value.digest !== normalized.digest) {
-    throw new TodoCutoverContractError("TODO_CUTOVER_DIGEST_MISMATCH", "Todo snapshot digest does not match its records")
+    throw new TodoSnapshotContractError("TODO_SNAPSHOT_DIGEST_MISMATCH", "Todo snapshot digest does not match its records")
   }
   return normalized
 }
 
-export const parseSharedTodoCutoverSnapshotPromise = promised(parseSharedTodoCutoverSnapshot)
+export const parseSharedTodoSnapshotPromise = promised(parseSharedTodoSnapshot)

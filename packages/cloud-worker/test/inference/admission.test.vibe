@@ -351,16 +351,18 @@ describe("WP5 Inference: chat admission", () => {
     const lowLimitSecond = try admit(started + 750, { ingressSubject: "10.0.0.9", ingressLimit: 1 })
     const syncCommandsOnLowLimit = commandCalls - beforeLowLimit
     try drain()
+    const remaining = started + 3_500 - (try Clock.currentTimeMillis)
+    if (remaining > 0) try Effect.sleep(remaining)
     const beforeExpired = commandCalls
-    const afterTtl = try admit(started + 3_500)
+    const afterTtl = try admit(try Clock.currentTimeMillis)
     const syncCommandsAfterTtl = commandCalls - beforeExpired
     try drain()
     const beforeReplay = commandCalls
-    const withReplay = try admit(started + 3_600, { replay: { service: "inference", requestId: "req-replay-1" } })
+    const withReplay = try admit(try Clock.currentTimeMillis, { replay: { service: "inference", requestId: "req-replay-1" } })
     const syncCommandsOnReplay = commandCalls - beforeReplay
     try drain()
     const beforeForce = commandCalls
-    const forced = try admit(started + 3_700, { forceRefresh: true })
+    const forced = try admit(try Clock.currentTimeMillis, { forceRefresh: true })
     const syncCommandsOnForce = commandCalls - beforeForce
     try drain()
     try check(() => assert.deepStrictEqual({

@@ -326,7 +326,7 @@ final class NativeIntelligenceToolTests: XCTestCase {
     }
 
     func testSemanticVectorEngineDimensionMismatchCosineSafety() throws {
-        // Legacy 512-d Apple NLEmbedding vs new 384-d BGE-small vector.
+        // 512-d Apple NLEmbedding vs 384-d BGE-small vector.
         var raw512 = [Float](repeating: 0, count: 512)
         raw512[0] = 1.0
         var raw384A = [Float](repeating: 0, count: 384)
@@ -365,7 +365,7 @@ final class NativeIntelligenceToolTests: XCTestCase {
     private static let all20AlphaTools: [IntelligenceToolDefinition] = [
         IntelligenceToolDefinition(
             name: "VIEWS",
-            description: "Navigate AlphaPhone to Home or an admitted Alpha app view using Alpha's canonical navigation binding.",
+            description: "Navigate AlphaPhone to Home or an admitted Alpha app view using Alpha's navigation binding.",
             parameters: [
                 "type": "object",
                 "properties": [
@@ -735,7 +735,7 @@ final class NativeIntelligenceToolTests: XCTestCase {
         XCTAssertFalse(OnDeviceIntelligence.isModelIdentityQuery("Create a note about our business model"))
         XCTAssertFalse(OnDeviceIntelligence.isModelIdentityQuery("What model of Tesla did I screenshot?"))
 
-        // 4. Prior transcript scrubber drops poisoned non-model-identity turns, legacy GPT-5 / ElizaOS Core
+        // 4. Prior transcript scrubber drops poisoned non-model-identity turns, bogus GPT-5 / ElizaOS Core
         //    turns, and stale one-line navigation confirmation turns while keeping clean turns and
         //    preserving legitimate answers when user explicitly asked about the model.
         let mixedHistory: [IntelligenceChatMessage] = [

@@ -325,7 +325,7 @@ public enum SemanticVectorEngine {
     }
 
     /// Safe cosine similarity between two packed Float32 embedding blobs.
-    /// Returns `0` safely when dimensions differ (e.g. legacy 512-d `NLEmbedding` vs 384-d BGE-small)
+    /// Returns `0` safely when dimensions differ (e.g. 512-d `NLEmbedding` vs 384-d BGE-small)
     /// or when payloads are unaligned, zero-norm, or contain non-finite values.
     public static func cosineSimilarity(_ lhs: Data, _ rhs: Data) -> Float {
         guard lhs.count == rhs.count,

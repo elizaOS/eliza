@@ -194,12 +194,12 @@ export function createProtectionAdvisory(
       /* Missing is not a clean scan. */
     }
     const loaded = protection?.status === "current";
-    const legacyDate = Number.isFinite(protection?.publishedAt)
+    const fallbackDate = Number.isFinite(protection?.publishedAt)
       ? protection.publishedAt
       : protection?.updatedAt;
     const datedAt = loaded && Object.hasOwn(protection, "newestListDate")
       ? protection.newestListDate
-      : legacyDate;
+      : fallbackDate;
     const outdated = loaded &&
       (!Number.isFinite(datedAt) || publishedListIsStale(datedAt, Date.now()));
     const current = loaded && !outdated;

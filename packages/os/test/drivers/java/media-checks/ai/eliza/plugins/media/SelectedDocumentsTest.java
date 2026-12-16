@@ -191,7 +191,7 @@ public final class SelectedDocumentsTest {
     refs.put(ref('a'), doc);
     refs.put(ref('b'), doc);
     refs.put(ref('c'), photo);
-    refs.put("legacy-key", "content://other");
+    refs.put("other-key", "content://other");
     check(SourceReferences.referenced(refs, doc) && SourceReferences.referenced(refs, photo),
         "referenced documents keep their grant");
     check(!SourceReferences.referenced(refs, "content://other"), "only a1: references count");
@@ -206,7 +206,7 @@ public final class SelectedDocumentsTest {
     check(drop.equals(List.of(ref('b'))) && SourceReferences.orphaned(refs, drop).isEmpty(),
         "a document another item names keeps its grant");
     drop = SourceReferences.unreferenced(refs, Set.of(), old, now);
-    check(drop.size() == 3 && !drop.contains("legacy-key"), "other keys are left alone");
+    check(drop.size() == 3 && !drop.contains("other-key"), "other keys are left alone");
     check(SourceReferences.orphaned(refs, drop).equals(Set.of(doc, photo)), "both are released");
     check(SourceReferences.GRACE_MS == 3L * 24 * 60 * 60 * 1000, "three-day grace");
     Map<String, Object> recent = new HashMap<>(old);

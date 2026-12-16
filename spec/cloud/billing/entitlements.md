@@ -5,10 +5,7 @@ signed entitlement a device shows its plan from, and the billing snapshot
 (`GET /api/v1/billing/limits`, `schemaVersion: 3`). One policy decides all
 four: the services admit calls with it (`spec/cloud/services/inference.md`,
 `spec/cloud/services/maps.md`), and the device reads it through
-`spec/cloud/client.md`. Sources are develop
-`packages/cloud/shared/src/lib/services/organization-quota-policy.ts`
-(precedence), `subscription-entitlement-token.ts` (claims and expiry) and
-`account-limits-snapshot.ts` (one read); downstream, one product reads the
+`spec/cloud/client.md`. Downstream, one product reads the
 entitlement and the snapshot on its plan screen and another decides from
 the snapshot whether its account needs attention.
 

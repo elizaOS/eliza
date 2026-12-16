@@ -1,4 +1,4 @@
-// spec/notes/listFilter.md, "Story: Let the agent narrow my Notes list only after I review it"; spec/notes/listFilter.md, "A filter proposal is admitted only for the canonical list with the capability and a valid filter"; spec/notes/listFilter.md, "A reviewed filter applies only to the same list it was reviewed on"
+// spec/notes/listFilter.md, "Story: Let the agent narrow my Notes list only after I review it"; spec/notes/listFilter.md, "A filter proposal is admitted only for the Notes list with the capability and a valid filter"; spec/notes/listFilter.md, "A reviewed filter applies only to the same list it was reviewed on"
 import {
   filterAllowed,
   initial,
@@ -8,7 +8,7 @@ import {
   type NotesScope,
 } from "../gen/notes__listFilter.effect.vibe"
 import {
-  canonicalNotesListShown,
+  notesListShown,
   decodeNotesOrganizeOperation,
   notesOrganizeOffered,
   type NotesDeviceContext,
@@ -30,7 +30,7 @@ export interface NotesListFilterSession {
 
 function scopeOfContext(context: NotesDeviceContext): NotesScope {
   if (context.sensitive === true) return "PrivateView"
-  return canonicalNotesListShown(context) ? "CanonicalList" : "EditorOrTrash"
+  return notesListShown(context) ? "NotesList" : "EditorOrTrash"
 }
 
 export effect function notesListFilterSession(): NotesListFilterSession!! {

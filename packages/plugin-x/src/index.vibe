@@ -17,7 +17,7 @@ import type { XAccount, XPluginDefinition } from "./types.vibe"
 export const XPlugin: XPluginDefinition = {
   name: "@elizaos/plugin-x",
   description:
-    "X (formerly Twitter) connector with formal-verified posting, threads, mentions, timeline engagement, and direct messages.",
+    "X connector with verified posting, threads, mentions, timeline engagement, and direct messages.",
   connectorSources: [
     {
       source: "x",
@@ -87,7 +87,7 @@ export * from "./auth.vibe"
 export * from "./client.vibe"
 export * from "./limits-and-text.vibe"
 export * from "./loops.vibe"
-export * from "./parity.vibe"
+export * from "./capabilities.vibe"
 export * from "./providers.vibe"
 export * from "./routes.vibe"
 export * from "./security.vibe"

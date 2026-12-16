@@ -7,7 +7,7 @@ approvals: a native dialog that names every selected item, then Android's
 own MediaStore write request. The Photos flag and batch calls, the
 selected permanent deletion, the agent's reviewed change request and the
 editor's Replace control all share this one launcher
-(`PermittedMediaReview.java` in `plugins/plugin-native-media`). The
+(`PermittedMediaReview.java` in `packages/os/android/media`). The
 dialog, the activity launcher, the lifecycle observers and the provider
 calls stay in the shell; this spec owns the decisions. Tokens and the
 guarded row ladder come from [media rows](./rows.md). The agent's view

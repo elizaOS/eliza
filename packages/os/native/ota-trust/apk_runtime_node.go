@@ -92,7 +92,7 @@ func readNodeInventory(entry *zip.File, expected string) ([]nodeInventoryRow, er
 
 func verifyNodeRuntime(entries map[string]*zip.File, artifact releaseArtifact) error {
 	if entries[runtimeInventoryAsset] != nil {
-		return errors.New("legacy runtime inventory present in Node APK")
+		return errors.New("schema-2 runtime inventory present in Node APK")
 	}
 	rows, err := readNodeInventory(entries[nodeInventoryAsset], artifact.Runtime.Inventory)
 	if err != nil {

@@ -75,7 +75,7 @@ export {
   createHashOrThrow as createHash,
   decryptAes256Gcm,
   encryptAes256Gcm,
-} from "./utils/crypto-compat.vibe"
+} from "./utils/crypto.vibe"
 export {
   copyPromise as copy,
   ensureDirPromise as ensureDir,

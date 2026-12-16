@@ -1,7 +1,7 @@
 # Media fetch and content handles
 
 Filename, MIME, decoder, image-cache, outgoing-media and metadata
-contracts follow the [public surface](./baseline/core-public-surface.json).
+contracts live in `@elizaos/core` and `@elizaos/core-node`.
 Runtime authority applies only to canonical content-addressed local
 handles. Remote media uses screened DNS results pinned through transport
 and redirects.

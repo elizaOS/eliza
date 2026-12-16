@@ -1,4 +1,4 @@
-// spec/core/authorization.md, "Story: Read only the authorized records"; spec/core/authorization.md, "Memory and artifact scopes preserve their distinct compatibility decisions"
+// spec/core/authorization.md, "Story: Read only the authorized records"; spec/core/authorization.md, "Memory and artifact scopes enforce their distinct access rules"
 import { locationReadable } from "../../gen/core__authorization.effect.vibe"
 import type { Role } from "../../gen/core__roles.effect.vibe"
 import type { AccessContext } from "../types/access-context.vibe"

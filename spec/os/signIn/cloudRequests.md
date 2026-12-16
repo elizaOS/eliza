@@ -13,8 +13,7 @@ the last story here. Sockets, URL parsing, hashing, files and HTTP stay in the
 Java shell, which sends up to sixteen map tile reads at once and, beside
 them, up to ten of a page's other calls at once, and keeps up to sixteen
 connections to the cloud alive for reuse, so a burst of tiles keeps
-pace with the map and neither waits behind other calls nor holds them up; sources are develop's `CloudConnectionPolicy.java` and
-`NativeAppRequestPolicy.java`, which this replaces.
+pace with the map and neither waits behind other calls nor holds them up.
 
 ## Story: Reach my account's cloud services without holding my key
 
@@ -160,9 +159,9 @@ or cancels. The page sends a new request after the sign-in. A device without
 a live key or lease gets `SignInRequired`. If a refresh ends the lease, the
 native shell uses the current key and lease state to choose the refusal.
 Only `Mail` routes carry the lease. Native Google connect, disconnect and
-inbox arrival keep the device key. On the [Grace Google mount](../../cloud/deployment.md),
+inbox arrival keep the device key. On the [declared Google mount](../../cloud/deployment.md),
 native connect and disconnect with a device key require the same live
-owner at the time of the write. Grace handles browser connect initiation
+owner at the time of the write. The Google mount handles browser connect initiation
 through the browser session.
 
 ```quint
@@ -300,8 +299,7 @@ it still waits its turn as well. Cancelling that name keeps a waiting call
 from ever being sent, or disconnects the connection of a call already sent,
 and the call settles as `cancelled` even when an answer was already
 arriving, so a cancelled call never resolves. A cancel of a name that is unknown, or of a
-call that has settled, changes nothing. Source: develop's
-`PendingRequests.java`.
+call that has settled, changes nothing.
 
 ```quint
 type CallStatus = CallInFlight | CallCancelled | CallSettled
@@ -378,9 +376,7 @@ The agent names a read as a path and a query after that prefix. The broker
 sends each read as the read-only request bound to the owner and current
 credential identity that the mail rule above describes, so it carries the
 lease and never the key, and it hands the agent only the reply. Sockets,
-HTTP and the bearer stay in the Java shell; the source is the old line's
-`managed-google-agent-broker.ts`, whose sends, mailbox changes and calendar
-writes this does not keep.
+HTTP and the bearer stay in the Java shell.
 
 ### The agent reaches the broker only by a bodiless GET on the loopback host, without an origin, with the current launch's bearer
 

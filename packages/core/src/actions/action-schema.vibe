@@ -65,7 +65,7 @@ const SUPPORTED_SCHEMA_TYPES = new Set<string>([
   "null",
 ])
 
-type LegacyActionParameterSchema =
+type RawActionParameterSchema =
   & Omit<
     ActionParameterSchema,
     "enum" | "enumValues" | "required"
@@ -81,7 +81,7 @@ type LegacyActionParameterSchema =
 function readEnumValues(
   source: ActionParameter | ActionParameterSchema,
 ): Array<string | number | boolean | null> | undefined {
-  const schema: LegacyActionParameterSchema = "schema" in source ? source.schema : source
+  const schema: RawActionParameterSchema = "schema" in source ? source.schema : source
   const candidates = [
     schema.enumValues,
     schema.enum,
@@ -130,7 +130,7 @@ function readEnumValues(
 }
 
 function readRequiredPropertyNames(schema: ActionParameterSchema): Set<string> {
-  const required = (schema as LegacyActionParameterSchema).required
+  const required = (schema as RawActionParameterSchema).required
   if (!Array.isArray(required)) {
     return new Set()
   }
@@ -140,16 +140,16 @@ function readRequiredPropertyNames(schema: ActionParameterSchema): Set<string> {
 }
 
 function isSchemaRequired(schema: ActionParameterSchema): boolean {
-  return (schema as LegacyActionParameterSchema).required === true
+  return (schema as RawActionParameterSchema).required === true
 }
 
 function getSchemaDefault(schema: ActionParameterSchema): unknown {
   if ("default" in schema) {
     return schema.default
   }
-  const legacy = schema as LegacyActionParameterSchema
-  if ("defaultValue" in legacy) {
-    return legacy.defaultValue
+  const raw = schema as RawActionParameterSchema
+  if ("defaultValue" in raw) {
+    return raw.defaultValue
   }
   return undefined
 }

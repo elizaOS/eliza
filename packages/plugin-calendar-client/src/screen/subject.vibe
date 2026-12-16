@@ -3,7 +3,7 @@ import { type Calendar, dayGiven, selectedEvent, sourceGiven } from "../../gen/c
 import type { ShownRow } from "./rows.vibe"
 
 export type CalendarObject =
-  | { readonly kind: "canonical-calendar-event"; readonly id: string; readonly revision: string }
+  | { readonly kind: "calendar-event"; readonly id: string; readonly revision: string }
   | { readonly kind: "calendar-event" | "calendar-source"; readonly id: string; readonly revision: string; readonly accountId: string; readonly sourceRevision: string }
 
 export interface CalendarSubject {
@@ -19,7 +19,7 @@ const revision = /^(?:[A-Za-z0-9][A-Za-z0-9._:@=+-]{0,255}|(?:W\/)?"[!#-~]+")$/
 
 export function subjectAdmitted(event: CalendarObject): boolean {
   if (!identifier.test(event.id) || event.revision.length > 256 || !revision.test(event.revision)) return false
-  return event.kind === "canonical-calendar-event" || (token.test(event.accountId) && token.test(event.sourceRevision))
+  return !("accountId" in event) || (token.test(event.accountId) && token.test(event.sourceRevision))
 }
 
 export function subjectDay(day: number): string {
@@ -48,7 +48,7 @@ export function createInspections(): Inspections {
 
 function feedObject(row: ShownRow | undefined): CalendarObject | undefined {
   if (row === undefined || row.source !== "Google" || row.version === "") return undefined
-  const event: CalendarObject = { kind: "canonical-calendar-event", id: row.key, revision: row.version }
+  const event: CalendarObject = { kind: "calendar-event", id: row.key, revision: row.version }
   return subjectAdmitted(event) ? event : undefined
 }
 

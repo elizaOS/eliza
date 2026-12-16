@@ -44,8 +44,8 @@ import {
   iosFeatureCheck,
   looksLikeExplicitComputerUseRequest,
   normalizeAndroidAxNode,
-  parityCoverageByOs,
-  parityMatrixSummary,
+  capabilityCoverageByOs,
+  capabilityMatrixSummary,
   parseDarwinDisplays,
   parseDarwinWindowOutput,
   parseHyprlandClients,
@@ -63,11 +63,11 @@ import {
   serializeSceneForPrompt,
   setAndroidBridge,
   setIosBridge,
-  toCanonicalInteractionSession,
+  toInteractionSession,
   useComputer,
   useComputerAction,
   validateFilePath,
-  validateParityMatrix,
+  validateCapabilityMatrix,
   windowAction,
   type BrowserCdpTransport,
   type ComputerUseHostDriver,
@@ -269,7 +269,7 @@ describe('plugin-computeruse journeys (spec/computerUse/index.md, "Story: Contro
       try Effect.try(() => {
         assert.strictEqual(created.status, "idle")
         assert.strictEqual(created.generation, 1)
-        assert.strictEqual(toCanonicalInteractionSession(created).open, true)
+        assert.strictEqual(toInteractionSession(created).open, true)
       })
 
       const frame = try promise(() => service.captureSessionFrame(created.id))
@@ -481,7 +481,7 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
 
       const batchSteps: Array<Record<string, string | number[]>> = [
         { action: "click", coordinate: [50, 60] },
-        { action: "type", text: "vibestack" },
+        { action: "type", text: "eliza" },
         { action: "key", key: "Enter" },
       ]
       const batchParams = { action: "batch", stopOnError: true, steps: batchSteps }
@@ -500,7 +500,7 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
         assert.strictEqual(batchActionRes.promptData?.stepsExecuted, 3)
         assert.strictEqual(batchActionRes.promptData?.stepsRequested, 3)
         assert.strictEqual(useComputerAction.summarize?.(batchActionRes, { action: "batch" }), "COMPUTER_USE batch ok")
-        assert.deepStrictEqual(log, ["click:left:50,60", "type:vibestack", "key:Enter", "screenshot"])
+        assert.deepStrictEqual(log, ["click:left:50,60", "type:eliza", "key:Enter", "screenshot"])
       })
 
       const abortBatchRes = try promise(() =>
@@ -673,7 +673,7 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
     },
   )
 
-  it.effect("Security guards, real file/terminal ops, AppControl, MCP, routes, sandbox, mobile, providers, and parity matrix (spec/computerUse/index.md, \"Terminating an app names one exact process and never the agent itself\"; spec/computerUse/index.md, \"A window command acts on the matched window with the host's own tool, or fails\"; spec/agent/access/routes.md, \"A request matches a route by method, delivery, every segment and every query key\")", () =>
+  it.effect("Security guards, real file/terminal ops, AppControl, MCP, routes, sandbox, mobile, providers, and capability matrix (spec/computerUse/index.md, \"Terminating an app names one exact process and never the agent itself\"; spec/computerUse/index.md, \"A window command acts on the matched window with the host's own tool, or fails\"; spec/agent/access/routes.md, \"A request matches a route by method, delivery, every segment and every query key\")", () =>
     effect {
       const killSelf = try Effect.flip(killHostApp("node"))
       const killPattern = try Effect.flip(killHostApp(".*"))
@@ -759,7 +759,7 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
       const autoEnableOff = try promise(async () => computerUsePlugin.autoEnable?.shouldEnable?.({}, {}))
       const tmpFile = try Effect.orDie(Effect.try({ try: () => makeTempFilePath("cua-test", ".txt"), catch: (e) => e }))
       const wrote = try promise(() => service.executeFileAction({ action: "write", path: tmpFile, content: "hello world" }))
-      const edited = try promise(() => service.executeFileAction({ action: "edit", path: tmpFile, oldText: "world", newText: "vibestack" }))
+      const edited = try promise(() => service.executeFileAction({ action: "edit", path: tmpFile, oldText: "world", newText: "eliza" }))
       const readBack = try promise(() => service.executeFileAction({ action: "read", path: tmpFile }))
       const deleted = try promise(() => service.executeFileAction({ action: "delete", path: tmpFile }))
       const fileFixture = try promise(() => createFileJourneyFixture())
@@ -819,7 +819,7 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
         assert.strictEqual(autoEnableOff, false)
         assert.strictEqual(wrote.success, true)
         assert.strictEqual(edited.success, true)
-        assert.strictEqual(readBack.content, "hello vibestack")
+        assert.strictEqual(readBack.content, "hello eliza")
         assert.strictEqual(deleted.success, true)
         assert.strictEqual(symlinkWrote.success, true)
         assert.strictEqual(symlinkWrote.path, fileFixture.expectedCanonicalWritePath)
@@ -914,7 +914,7 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
       registerOcrProvider(createIosVisionOcrProvider(null, runtime), runtime)
       const axNode = normalizeAndroidAxNode({ id: "1", className: "EditText", text: "secret", bounds: [0, 0, 100, 40], clickable: true, editable: true, password: true })
 
-      const parity = validateParityMatrix((computerUsePlugin.actions ?? []).map((a) => a.name))
+      const capabilities = validateCapabilityMatrix((computerUsePlugin.actions ?? []).map((a) => a.name))
       try Effect.try(() => {
         assert.strictEqual((routeReply as { readonly status: number }).status, 200)
         assert.deepStrictEqual(
@@ -940,9 +940,9 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
         assert.strictEqual(findIosAppIntent("com.apple.shortcuts.run")?.bundleId, "com.apple.shortcuts")
         assert.strictEqual(selectOcrProvider(runtime), undefined)
         assert.strictEqual(axNode.label, "[REDACTED_SECURE_FIELD]")
-        assert.strictEqual(parity.valid, true)
-        assert.ok(parityMatrixSummary().have >= 20)
-        assert.ok(parityCoverageByOs().macos.covered >= 20)
+        assert.strictEqual(capabilities.valid, true)
+        assert.ok(capabilityMatrixSummary().have >= 20)
+        assert.ok(capabilityCoverageByOs().macos.covered >= 20)
         assert.ok(parseXrandrMonitors(" 0: +*DP-1 1920/500x1080/300+0+0 DP-1").length === 1)
         assert.ok(parseDarwinDisplays(JSON.stringify({ SPDisplaysDataType: [{ spdisplays_ndrvs: [{ _name: "Built-in", _spdisplays_resolution: "2880 x 1800 Retina", spdisplays_main: "spdisplays_yes" }] }] })).length === 1)
         assert.ok(parseDarwinWindowOutput("Code\tindex.vibe\twin-1\t42").length === 1)

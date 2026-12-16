@@ -1,6 +1,6 @@
 # Chat pre-handler registry
 
-The source is `packages/core/src/runtime/chat-pre-handler-registry.ts` at `72fed7e4069ecd35d61d886ab6eec5c02c137517`. A runtime stores one handler per exact ID. Replacement keeps its insertion slot. Drain captures descending priority order, checks cancellation before and after each awaited handler, and returns the first result object, including an object containing an empty response string.
+The source is `packages/core/src/runtime/chat-pre-handler-registry.vibe`. A runtime stores one handler per exact ID. Replacement keeps its insertion slot. Drain captures descending priority order, checks cancellation before and after each awaited handler, and returns the first result object, including an object containing an empty response string.
 
 ## Story: Resolve a turn before normal chat generation
 

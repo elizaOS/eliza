@@ -530,7 +530,7 @@ module node {
     }
   }
 
-  export async function seedLegacyEvent(bench: Bench) {
+  export async function seedDisabledEvent(bench: Bench) {
     const current = { triggerType: "event", eventKind: "MESSAGE_RECEIVED" }
     const created = await ask<Replies["trigger"]>(bench, "POST", "/api/triggers", prompt(current))
     const { id } = created.body.trigger
@@ -547,7 +547,7 @@ module node {
     return id
   }
 
-  export async function observeLegacyEvent(bench: Bench, id: string) {
+  export async function observeDisabledEvent(bench: Bench, id: string) {
     const path = `/api/triggers/${id}`
     const listed = (await ask<Replies["trigger"]>(bench, "GET", path)).body.trigger
     const refused = await ask<Replies["any"]>(bench, "PUT", path, { enabled: true, expectedRevision: 3 })
@@ -589,7 +589,7 @@ module node {
   }
 }
 
-import { communicationsRecapJourney, fakeClock, fixturePhoneMessages, missedAfterRestart, observeLegacyEvent, planMissed, realClock, seedLegacyEvent, triggerJourney, type Bench } from node
+import { communicationsRecapJourney, fakeClock, fixturePhoneMessages, missedAfterRestart, observeDisabledEvent, planMissed, realClock, seedDisabledEvent, triggerJourney, type Bench } from node
 
 effect function agent(
   state: Scratch, cloud: CloudFake, socket: string, callerRole: "owner" | "user" = "owner",
@@ -705,14 +705,14 @@ it.effect('A one-time occurrence that fell due while the agent was stopped is re
   }))
 }, 300_000)
 
-it.effect('An old unsupported event trigger is disabled at boot and can be edited to an event the agent raises (spec/agent/schedule/triggers.md, "Enabling is refused past 100 active triggers, for a passed one-time trigger, and for an unsupported event")', effect () => {
-  const state = try scratch("legacy-event-trigger")
+it.effect('An unsupported event trigger is disabled at boot and can be edited to an event the agent raises (spec/agent/schedule/triggers.md, "Enabling is refused past 100 active triggers, for a passed one-time trigger, and for an unsupported event")', effect () => {
+  const state = try scratch("disabled-event-trigger")
   const cloud = try cloudFake(deviceKey)
-  const first = try agent(state, cloud, "legacy-1.sock")
-  const id = try host("seed an older event trigger", () => seedLegacyEvent(first))
+  const first = try agent(state, cloud, "disabled-1.sock")
+  const id = try host("seed a disabled event trigger", () => seedDisabledEvent(first))
   try host("stop the first agent", () => first.running.stop())
-  const second = try agent(state, cloud, "legacy-2.sock")
-  const observed = try host("read and repair the disabled trigger", () => observeLegacyEvent(second, id))
+  const second = try agent(state, cloud, "disabled-2.sock")
+  const observed = try host("read and repair the disabled trigger", () => observeDisabledEvent(second, id))
   try Effect.try(() => assert.deepStrictEqual(observed, {
     listed: { enabled: false, revision: 3, instructions: "Remind me to drink water" },
     refused: { status: 400, error: "unsupported_event" },

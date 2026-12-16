@@ -6,9 +6,8 @@ voicemail or a contact) through its
 [deletion window](./deletionWindow.md), imported as `W`: it stages the row,
 decides between Undo and the provider write with `W::claimDeletion`, starts
 the provider call at most once and keeps the outcome. It models
-`DeferredDeletionJournal` and `DeferredDeletionCoordinator` of
-`plugins/plugin-native-action-journal/android` and its Quint model
-`DeletionOwnerAdmission.qnt`.
+`DeferredDeletionJournal` and `DeferredDeletionCoordinator` in
+`packages/os/android/action-journal`.
 
 The shell holds the journal in one slot whose save commits atomically or
 throws, and serializes every event under one lock. It authenticates the

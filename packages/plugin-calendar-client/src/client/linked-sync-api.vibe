@@ -44,7 +44,7 @@ export interface LinkedSyncApi {
   rebindLinkedCalendar(reviewed: LinkedCalendarMapping, expectedRevision: number, destination: LinkedCalendarDestination): Promise<LinkedCalendarControlView>
 }
 
-const base = "/api/lifeops/calendar"
+const base = "/api/calendar"
 const post = (body: unknown) => ({ method: "POST", body: JSON.stringify(body) })
 
 export function createLinkedSyncApi(fetch: CalendarFetch): LinkedSyncApi {

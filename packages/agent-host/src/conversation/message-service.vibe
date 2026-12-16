@@ -343,7 +343,7 @@ function attachmentParts(reads: readonly ReadAttachment[]) {
 const hostLabel = `${hostNoteMark}, not the person:`
 const externalContentBlockPattern = /(?:SECURITY NOTICE: The following content is from an EXTERNAL, UNTRUSTED source[\s\S]*?)?<<<EXTERNAL_UNTRUSTED_CONTENT>>>[\s\S]*?(?:<<<END_EXTERNAL_UNTRUSTED_CONTENT>>>|$)/gu
 const safeCtxFieldPattern = /^(?:view=[A-Za-z0-9_.:-]+|sensitive=true|attached=[A-Za-z0-9_,.-]+)$/u
-const legacyHostNoteLeadPattern = /^(?:Screen context sent with the person's latest message|screen is what the view|browserPage is the web page|reviewedEmail is an email|location is the phone's last known position|chatHeight is how far|The view in front of the owner's phone is private|The owner (?:sent no typed|asked to use the transcript)|This message was spoken,|\[mode=voice:|\[ctx |Local date: |Agent time: |Server time: |Note from the agent host, not the person: |The person selected this earlier message by )/u
+const proseHostNoteLeadPattern = /^(?:Screen context sent with the person's latest message|screen is what the view|browserPage is the web page|reviewedEmail is an email|location is the phone's last known position|chatHeight is how far|The view in front of the owner's phone is private|The owner (?:sent no typed|asked to use the transcript)|This message was spoken,|\[mode=voice:|\[ctx |Local date: |Agent time: |Server time: |Note from the agent host, not the person: |The person selected this earlier message by )/u
 
 function sanitizeCtxLine(line: string): string | undefined {
   const close = line.indexOf("]")
@@ -371,7 +371,7 @@ export function sanitizeHistoricalWireText(wireText: string, userPart: string, m
   const lines = withoutUntrusted.split("\n")
   const kept: string[] = []
   let sawCtx = false
-  let sawLegacyContext = false
+  let sawProseContext = false
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i] ?? ""
     if (line === "") continue
@@ -387,7 +387,7 @@ export function sanitizeHistoricalWireText(wireText: string, userPart: string, m
       const bargeLines = [line]
       while (!bargeLines[bargeLines.length - 1].endsWith("]") && i + 1 < lines.length) {
         const nextLine = lines[i + 1] ?? ""
-        if (legacyHostNoteLeadPattern.test(nextLine)) break
+        if (proseHostNoteLeadPattern.test(nextLine)) break
         i += 1
         bargeLines.push(nextLine)
       }
@@ -412,10 +412,10 @@ export function sanitizeHistoricalWireText(wireText: string, userPart: string, m
       || line.startsWith("screen is what the view")
       || line.startsWith("reviewedEmail is an email")
     ) {
-      sawLegacyContext = true
+      sawProseContext = true
     }
   }
-  if (!sawCtx && sawLegacyContext && memory !== undefined) {
+  if (!sawCtx && sawProseContext && memory !== undefined) {
     const fallbackCtx = persistedContextNote(memory)
     if (fallbackCtx !== undefined) {
       const clockIdx = kept.findIndex((line) => line.startsWith("Local date: ") || line.startsWith("Agent time: ") || line.startsWith("Server time: "))

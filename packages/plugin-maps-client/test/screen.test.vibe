@@ -116,7 +116,7 @@ interface Phone {
 function hostOf(phone: Phone, replies: Replies) {
   const cloud = cloudOver(phone.asked, (path, body) => replies(path, body) ?? served[path])
   const host = Layer.succeed(MapsScreenHost, {
-    cloud, savedKey: "maps/saved", earlierSavedKey: "maps/saved-earlier",
+    cloud, savedKey: "maps/saved", importedSavedKey: "maps/saved-imported",
     pageShown: () => succeed(true),
     pageVisible: Stream.never,
     mapsShown: () => SubscriptionRef.get(phone.shown),
@@ -196,35 +196,35 @@ effect function checked<A>(actual: A, expected: A): void!! {
 
 // spec/maps/screen/index.md, "Story: Move between the screen's modes"
 // spec/maps/screen/navigation.md, "Story: Navigate"
-it.live(`Search for a place, get directions and navigate, and let the agent read the place I approved (spec/maps/screen/index.md, "Story: Search for a place"; spec/maps/screen/index.md, "Story: Get directions"; spec/maps/screen/index.md, "Story: Navigate"; spec/maps/screen/index.md, "Story: Let the agent help with Maps"; spec/maps/screen/index.md, "Only the newest search's answer is shown: results, none, or a failure"; spec/maps/screen/index.md, "Typing searches once the owner pauses for 350 milliseconds, and Enter searches at once"; spec/maps/screen/places.md, "A phone updated from the earlier Maps client keeps its saved places"; spec/maps/screen/index.md, "A saved list that cannot be read is never written over, and a change is told only once it reads back")`, effect () => {
+it.live(`Search for a place, get directions and navigate, and let the agent read the place I approved (spec/maps/screen/index.md, "Story: Search for a place"; spec/maps/screen/index.md, "Story: Get directions"; spec/maps/screen/index.md, "Story: Navigate"; spec/maps/screen/index.md, "Story: Let the agent help with Maps"; spec/maps/screen/index.md, "Only the newest search's answer is shown: results, none, or a failure"; spec/maps/screen/index.md, "Typing searches once the owner pauses for 350 milliseconds, and Enter searches at once"; spec/maps/screen/places.md, "Imported saved places are normalized once per place under a name"; spec/maps/screen/index.md, "A saved list that cannot be read is never written over, and a change is told only once it reads back")`, effect () => {
   const phone = try phoneOf()
   const replies: Replies = (path, body) =>
     path === "/api/v1/maps/places/search" && typeof body === "object" && body !== null && "query" in body && body.query === "slow" ? { status: 200, body: {}, hangs: true } : undefined
   provide phoneLayer(phone, replies) {
-    const earlierKey = "maps/saved-earlier"
-    const earlier = try savedPlaces(earlierKey)
-    const home = try Effect.orDie(earlier.save({ label: "Home", coordinate: start }))
-    const library = try Effect.orDie(earlier.save({ label: "Library", coordinate: { latitude: 37.78, longitude: -122.40 } }))
-    const legacy = JSON.stringify({ version: 1, items: [home,
+    const importedKey = "maps/saved-imported"
+    const sourcePlaces = try savedPlaces(importedKey)
+    const home = try Effect.orDie(sourcePlaces.save({ label: "Home", coordinate: start }))
+    const library = try Effect.orDie(sourcePlaces.save({ label: "Library", coordinate: { latitude: 37.78, longitude: -122.40 } }))
+    const storedPayload = JSON.stringify({ version: 1, items: [home,
       { ...home, label: undefined }, { ...home, label: "Invalid coordinate", coordinate: null },
       { ...home, label: "Out of range", coordinate: { latitude: 91, longitude: 181 } }, library,
     ] })
     const kv = try KeyValueStore.KeyValueStore
-    try Effect.orDie(kv.set(earlierKey, legacy))
+    try Effect.orDie(kv.set(importedKey, storedPayload))
     provide mapsScreenRunning {
       const screen = try MapsScreen.Machine
       try until((s) => s.trip.away)
       try (try MapsHandoff).hand("ferry")
-      const adopted = try until((s) => s.saved.length === 2 && s.keepable)
+      const imported = try until((s) => s.saved.length === 2 && s.keepable)
       let keptHome: string | undefined
       try eventually(() => {
         keptHome = Effect.runSync(Effect.orDie(kv.get("maps/saved")))
         return keptHome !== undefined
       })
       const [reloaded] = try restoredSavedPlaces()
-      const oldBytes = try Effect.orDie(kv.get(earlierKey))
-      try checked([adopted.saved.map((s) => s.name), keptHome?.includes("\"Home\""), reloaded, oldBytes],
-        [["Home", "Library"], true, { type: "restoreSaved", saved: adopted.saved }, legacy])
+      const sourceBytes = try Effect.orDie(kv.get(importedKey))
+      try checked([imported.saved.map((s) => s.name), keptHome?.includes("\"Home\""), reloaded, sourceBytes],
+        [["Home", "Library"], true, { type: "restoreSaved", saved: imported.saved }, storedPayload])
 
       try SubscriptionRef.set(phone.shown, true)
       const found = try until((s) => s.link.provider !== 0 && s.search.status === "Loaded" && s.results === 1)
@@ -304,7 +304,7 @@ it.live(`Search for a place, get directions and navigate, and let the agent read
       }
       try checked([live.kind, liveRead, privateRoute], ["map-place", liveDestination, { kind: "refused", code: NOT_DISPATCHED }])
 
-      const startPlace = adopted.saved[0]?.place
+      const startPlace = imported.saved[0]?.place
       if (startPlace === undefined) return try Effect.die("The saved origin was not restored")
       try sent({ type: "startFrom", place: startPlace, lat: 37_774_900, lng: -122_419_400 })
       const explicit = try until((s) => s.trip.route !== routed.trip.route && s.trip.plan.status === "Loaded")

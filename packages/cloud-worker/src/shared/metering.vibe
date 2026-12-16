@@ -142,8 +142,8 @@ effect function storedHold(tx: Tx, owner: HoldOwner, key: string): PriorHold!Met
 }
 
 effect function priorHold(tx: Tx, owner: HoldOwner, key: HoldKey, rendered: string, now: number): (PriorHold | undefined)!MeteringFailure {
-  const canonical = try loadRow(tx, holdRows, rendered)
-  if (key.service === "MeteredMaps") return canonical.found ? try storedHold(tx, owner, rendered) : undefined
+  const primary = try loadRow(tx, holdRows, rendered)
+  if (key.service === "MeteredMaps") return primary.found ? try storedHold(tx, owner, rendered) : undefined
 
   const previous = renderHoldKey(owner, { ...key, caller: owner.userId })
   const retained = try tx.query(
@@ -153,11 +153,11 @@ effect function priorHold(tx: Tx, owner: HoldOwner, key: HoldKey, rendered: stri
      ORDER BY key LIMIT 2`,
     [owner.organizationId, serviceName(key.service), key.requestId, JSON.stringify(key.part), rendered, previous]
   )
-  if (retained.length + Number(canonical.found) > 1) {
+  if (retained.length + Number(primary.found) > 1) {
     try annotateLogs(logError("multiple metered holds match one organization request"), { organizationId: owner.organizationId, service: key.service })
     throw refused("ServiceUnavailable", "NoReason", now + 5000)
   }
-  const found = canonical.found ? rendered : toText(retained[0]?.key)
+  const found = primary.found ? rendered : toText(retained[0]?.key)
   return found === undefined ? undefined : try storedHold(tx, owner, found)
 }
 
@@ -722,7 +722,7 @@ effect function lockedSpeechUsage(tx: Tx, { userId, day }: SpeechDayKey, now: nu
   return used
 }
 
-export effect function lockLegacySpeechDay(tx: Tx, input: SpeechDayKey & { readonly now: number }) {
+export effect function lockDirectSpeechDay(tx: Tx, input: SpeechDayKey & { readonly now: number }) {
   const used = try lockedSpeechUsage(tx, input, input.now)
   const rows = try tx.query("SELECT id FROM metering_speech_days WHERE user_id = $1 AND usage_day = $2 AND phase <> 'released'", [input.userId, input.day])
   if (rows.length > 0) throw refused("ServiceUnavailable", "NoReason", input.now + 5000)

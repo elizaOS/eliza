@@ -37,7 +37,7 @@ export interface NoteFolder {
 export error NotesOrganizeRefused { reason: string }
 
 const kindOf = {
-  notes_filter: "FilterNotes", notes_list_filter: "FilterCanonicalList", notes_move: "MoveNote",
+  notes_filter: "FilterNotes", notes_list_filter: "FilterNotesList", notes_move: "MoveNote",
   notes_folder_create: "CreateFolder", notes_restore: "RestoreNote", notes_record: "RecordVoice",
 } as const satisfies Record<NotesOrganizeType, OrganizeKind>
 
@@ -55,10 +55,10 @@ export function notesOrganizeOffered(type: NotesOrganizeType, capabilities: read
   })
 }
 
-export function canonicalNotesListShown(context: NotesDeviceContext): boolean {
+export function notesListShown(context: NotesDeviceContext): boolean {
   const selection = context.selectedObject
   return context.sensitive !== true && context.view === "notes" && selection !== undefined && selection !== null
-    && selection.kind === "canonical-note-source" && selection.id === "notes"
+    && selection.kind === "saved-note-source" && selection.id === "notes"
     && !["accountId", "sourceRevision", "occurrenceId", "timingVersion"].some((key) => key in selection)
     && typeof selection.revision === "string" && /^(0|[1-9]\d*)$/.test(selection.revision) && Number.isSafeInteger(Number(selection.revision))
 }
@@ -68,7 +68,7 @@ function screenOf(view: string): OrganizeScreen {
 }
 
 export function notesOrganizeContextAllowed(context: NotesDeviceContext, type: NotesOrganizeType): boolean {
-  return organizeContextAllowed(kindOf[type], screenOf(context.view), context.sensitive === true, canonicalNotesListShown(context))
+  return organizeContextAllowed(kindOf[type], screenOf(context.view), context.sensitive === true, notesListShown(context))
 }
 
 export function notesOrganizeRunsDirectly(type: NotesOrganizeType, boundToOwnerMessage: boolean, workflowBound: boolean): boolean {

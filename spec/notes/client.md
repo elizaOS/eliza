@@ -1,4 +1,4 @@
-# Canonical Notes client
+# Notes client
 
 The agent owns the owner's durable Notes; the client reads and edits them. The editor preserves a draft's
 token, authored fields and revision. It uses the mutation reply's target
@@ -59,7 +59,7 @@ pure def sometimesQueuesReload(s: NoteView): bool = s.reload
 
 ### A save owns the captured draft and adopts only the server's exact target
 
-The editor opens from a current canonical revision and checks that base
+The editor opens from a current revision and checks that base
 before saving. A revision conflict goes to review without granting
 permission to overwrite. Save requires authored text or supported authored
 format. While saving, an explicit later save queues the latest edited
@@ -67,7 +67,7 @@ version. Success requires a mutation reply with explicit note and target
 identity and a nonstale snapshot. A replacement draft token is unaffected.
 If the original draft was edited during its save, the acknowledgement
 updates its target and base revision but preserves authored data. Clean
-same-token success adopts the returned canonical fields. The successful
+same-token success adopts the returned fields. The successful
 same-token save may start a newer queued edit. Failure keeps authored
 content and avoids retrying an uncertain mutation.
 

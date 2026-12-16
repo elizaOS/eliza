@@ -121,12 +121,12 @@ retried. Cache population has no effect on the input or output token IDs.
 ```quint
 pure def openAiTokenizerKey(resolvedEncoding: str, fallbackEncoding: str): str =
   if (resolvedEncoding == "") fallbackEncoding else resolvedEncoding
-pure def openAiFallbackEncoding(modernFamily: bool): str =
-  if (modernFamily) "o200k_base" else "cl100k_base"
+pure def openAiFallbackEncoding(o200kFamily: bool): str =
+  if (o200kFamily) "o200k_base" else "cl100k_base"
 pure def lawKnownTokenizerKeepsEncoding(resolvedEncoding: str, fallbackEncoding: str): bool =
   resolvedEncoding != "" implies openAiTokenizerKey(resolvedEncoding, fallbackEncoding) == resolvedEncoding
-pure def lawFallbackEncodingIsNonEmpty(modernFamily: bool): bool =
-  openAiFallbackEncoding(modernFamily) != ""
+pure def lawFallbackEncodingIsNonEmpty(o200kFamily: bool): bool =
+  openAiFallbackEncoding(o200kFamily) != ""
 ```
 
 ### A cooling route does not resend before the provider's reset

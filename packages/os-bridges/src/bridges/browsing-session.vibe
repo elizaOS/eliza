@@ -142,7 +142,7 @@ export function restoreBrowsing(saved: unknown, state: { readonly visits: readon
 
 // spec/os/browser/tabHost/storage.md, "A native save can carry the exact normal tab membership in the same record"
 export function restoreNativeBrowsing(saved: unknown, state: { readonly visits: readonly string[] }, pristine: boolean): NativeBrowsingRestore | undefined {
-  const raw = field(saved, "normalTabsV1")
+  const raw = field(saved, "normalTabs")
   if (raw === undefined) return restoreBrowsing(saved, state, pristine)
   const membership = Option.getOrUndefined(nativeTabMembership(raw))
   if (membership === undefined || new Set(membership.members).size !== membership.members.length) return undefined

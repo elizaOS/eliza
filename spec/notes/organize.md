@@ -4,7 +4,7 @@ The agent can propose to filter the device's Notes list, move a note to a
 folder, create a folder, restore a note from Recently deleted, and start or
 stop a voice note. Each proposal travels as a
 [device action](../agent/deviceActions/operations.md); the
-[list filter](./listFilter.md) owns the canonical list review. The device
+[list filter](./listFilter.md) owns the Notes list review. The device
 owns the folder list, and the agent names a folder only by the name the
 device sent.
 
@@ -18,8 +18,8 @@ device sent.
 
 A voice note can be started or stopped when the device advertised
 `notes.record.v1` alone, which needs no folders and no local Notes record,
-or when it advertised both `notes.organize.v1` and `notes.local-record.v1`
-as before. The canonical list filter needs `notes.list-filter.v1`. A new
+or when it advertised both `notes.organize.v1` and `notes.local-record.v1`.
+The Notes list filter needs `notes.list-filter.v1`. A new
 folder needs `notes.organize.v1` alone: the device keeps the folder list
 whether its notes are its own records or the agent's saved ones, and a
 saved note is moved into a listed folder by the agent's own Notes action.
@@ -28,20 +28,20 @@ Filtering, moving and restoring the device's own notes need both
 offers any of them.
 
 ```quint
-type OrganizeKind = FilterNotes | FilterCanonicalList | MoveNote | CreateFolder | RestoreNote | RecordVoice
+type OrganizeKind = FilterNotes | FilterNotesList | MoveNote | CreateFolder | RestoreNote | RecordVoice
 type Advertised = { recordCap: bool, organizeCap: bool, localRecordCap: bool, listFilterCap: bool }
 pure def recordingOffered(caps: Advertised): bool = caps.recordCap or (caps.organizeCap and caps.localRecordCap)
 pure def organizeOffered(kind: OrganizeKind, caps: Advertised): bool =
   if (kind == RecordVoice) recordingOffered(caps)
-  else if (kind == FilterCanonicalList) caps.listFilterCap
+  else if (kind == FilterNotesList) caps.listFilterCap
   else if (kind == CreateFolder) caps.organizeCap
   else caps.organizeCap and caps.localRecordCap
 pure val recordOnly: Advertised = { recordCap: true, organizeCap: false, localRecordCap: false, listFilterCap: false }
-pure val legacyPair: Advertised = { recordCap: false, organizeCap: true, localRecordCap: true, listFilterCap: false }
-pure val capsValues = Set(recordOnly, legacyPair, { ...legacyPair, localRecordCap: false }, { ...recordOnly, recordCap: false, listFilterCap: true })
+pure val standardPair: Advertised = { recordCap: false, organizeCap: true, localRecordCap: true, listFilterCap: false }
+pure val capsValues = Set(recordOnly, standardPair, { ...standardPair, localRecordCap: false }, { ...recordOnly, recordCap: false, listFilterCap: true })
 pure def lawRecordCapabilityAloneOffersOnlyRecording(kind: OrganizeKind): bool =
   organizeOffered(kind, recordOnly) iff kind == RecordVoice
-pure def lawLegacyPairStillOffersRecording(caps: Advertised): bool =
+pure def lawStandardPairStillOffersRecording(caps: Advertised): bool =
   caps.organizeCap and caps.localRecordCap implies organizeOffered(RecordVoice, caps)
 pure def lawOrganizeWithoutLocalRecordChangesNoDeviceNote(caps: Advertised): bool =
   not(caps.localRecordCap) implies not(organizeOffered(MoveNote, caps) or organizeOffered(RestoreNote, caps) or organizeOffered(FilterNotes, caps))
@@ -53,23 +53,23 @@ pure def lawAFolderNeedsOnlyTheOrganizeCapability(caps: Advertised): bool =
 
 A sensitive or locked screen admits nothing. Filtering, moving, creating a
 folder and restoring are admitted while Home or Notes is open. Recording is
-admitted only while Notes is open. The canonical list filter is admitted
-only on the canonical Notes list.
+admitted only while Notes is open. The Notes list filter is admitted
+only on the Notes list.
 
 ```quint
 type OrganizeScreen = HomeScreen | NotesScreen | OtherScreen
-pure def organizeContextAllowed(kind: OrganizeKind, screen: OrganizeScreen, sensitive: bool, canonicalList: bool): bool =
+pure def organizeContextAllowed(kind: OrganizeKind, screen: OrganizeScreen, sensitive: bool, notesList: bool): bool =
   not(sensitive) and (
-    if (kind == FilterCanonicalList) screen == NotesScreen and canonicalList
+    if (kind == FilterNotesList) screen == NotesScreen and notesList
     else if (kind == RecordVoice) screen == NotesScreen
     else screen == HomeScreen or screen == NotesScreen)
-pure def lawSensitiveScreenAdmitsNothing(kind: OrganizeKind, screen: OrganizeScreen, canonicalList: bool): bool =
-  not(organizeContextAllowed(kind, screen, true, canonicalList))
-pure def lawRecordingOnlyInNotes(screen: OrganizeScreen, canonicalList: bool): bool =
-  organizeContextAllowed(RecordVoice, screen, false, canonicalList) iff screen == NotesScreen
-pure def lawHomeAdmitsReviewedChanges(kind: OrganizeKind, canonicalList: bool): bool =
+pure def lawSensitiveScreenAdmitsNothing(kind: OrganizeKind, screen: OrganizeScreen, notesList: bool): bool =
+  not(organizeContextAllowed(kind, screen, true, notesList))
+pure def lawRecordingOnlyInNotes(screen: OrganizeScreen, notesList: bool): bool =
+  organizeContextAllowed(RecordVoice, screen, false, notesList) iff screen == NotesScreen
+pure def lawHomeAdmitsReviewedChanges(kind: OrganizeKind, notesList: bool): bool =
   (kind == MoveNote or kind == CreateFolder or kind == RestoreNote or kind == FilterNotes) implies
-    organizeContextAllowed(kind, HomeScreen, false, canonicalList)
+    organizeContextAllowed(kind, HomeScreen, false, notesList)
 ```
 
 ### Moving, creating a folder or restoring is reviewed first; filtering and recording may run directly

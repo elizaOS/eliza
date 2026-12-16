@@ -1,4 +1,4 @@
-// spec/core/storage.md, "Story: Preserve storage compatibility without hiding unsupported operations"
+// spec/core/storage.md, "Story: Enforce storage contracts without hiding unsupported operations"
 import { ElizaError } from "./errors.vibe"
 import {
   type CustomMetadata,

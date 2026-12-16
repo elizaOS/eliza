@@ -6,7 +6,7 @@ export type IntegrationBoundary =
   | "wallet"
   | "marketplace"
   | "mcp"
-  | "lifeops"
+  | "assistant"
   | "browser-bridge"
 export type IntegrationOutcome = "success" | "failure"
 export type IntegrationSeverity = "info" | "warn"
@@ -104,10 +104,10 @@ export const defaultIntegrationSeverityPolicy: IntegrationSeverityPolicy = (
 ) => {
   if (event.outcome === "success") return "info"
   if (
-    (event.boundary === "lifeops"
+    (event.boundary === "assistant"
       && (event.errorKind === "runtime_unavailable"
-        || event.errorKind === "lifeops_storage_unavailable"
-        || event.errorKind === "lifeops_auth_invalid"))
+        || event.errorKind === "assistant_storage_unavailable"
+        || event.errorKind === "assistant_auth_invalid"))
     || (event.boundary === "marketplace" && event.errorKind === "timeout")
   ) {
     return "info"

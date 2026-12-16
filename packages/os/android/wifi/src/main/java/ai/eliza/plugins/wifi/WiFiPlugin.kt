@@ -40,10 +40,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Exposes a small set of methods over the standard `WifiManager` /
  * `ConnectivityManager` APIs. The connect path branches on API level:
  *  - API 29+ (Android 10+): `WifiNetworkSuggestion` is the supported way to
- *    request a connection without holding a system-signature permission.
- *    Legacy `WifiConfiguration.addNetwork` is deprecated and returns -1.
- *  - API 23–28: legacy `WifiConfiguration` + `enableNetwork` is still
- *    permitted for system / privileged callers like Eliza.
+ *    request a connection without holding a system-signature permission
+ *    (`WifiConfiguration.addNetwork` returns -1).
+ *  - API 23–28: `WifiConfiguration` + `enableNetwork` is permitted for system /
+ *    privileged callers.
  *
  * `addNetworkWithApproval` (API 30+) is for ordinary apps: it opens the
  * system "Save this network?" dialog and reports whether the requested
@@ -247,7 +247,7 @@ open class WiFiPlugin : Plugin() {
             resolveNetworks(call, manager, limit, joinable)
             return
         }
-        // startScan is rate-limited on modern Android. When it starts, wait for
+        // startScan is rate-limited on Android 9+. When it starts, wait for
         // its results (or the timeout); when throttled, the cached results are
         // the best answer now.
         var settled = false
@@ -342,7 +342,7 @@ open class WiFiPlugin : Plugin() {
                 WiFiConnectionRequests.suggest(manager, ssid, password, hidden, security)
             } else {
                 @Suppress("DEPRECATION")
-                connectViaLegacyConfig(manager, ssid, password, hidden, security)
+                connectViaWifiConfiguration(manager, ssid, password, hidden, security)
             }
         } catch (error: IllegalArgumentException) {
             // error-policy:J3 Invalid SSIDs and passphrases reject before a connection is requested.
@@ -618,12 +618,11 @@ open class WiFiPlugin : Plugin() {
     }
 
     /**
-     * Legacy connect path for API 23–28. Uses the deprecated
-     * `WifiConfiguration` API which still works for system / privileged
-     * callers (Eliza ships as a privileged system app).
+     * Connect path for API 23–28 using `WifiConfiguration` for system /
+     * privileged callers.
      */
     @Suppress("DEPRECATION")
-    private fun connectViaLegacyConfig(
+    private fun connectViaWifiConfiguration(
         manager: WifiManager,
         ssid: String,
         password: String?,

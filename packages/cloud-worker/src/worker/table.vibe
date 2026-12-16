@@ -8,7 +8,7 @@ import { refusalBody, refusalResponse, refused } from "../http/refusal.vibe"
 import { respond } from "../http/transport.vibe"
 import { returnPageRoute } from "../native-clients/return-routes.vibe"
 import { readRegistry } from "../native-clients/registry.vibe"
-import { legacyRegistrations, registrationText, type NativeRegistryEnv } from "../native-registry.vibe"
+import { boundRegistrations, registrationText, type NativeRegistryEnv } from "../native-registry.vibe"
 import { PageTemplates } from "../pages/templates.vibe"
 import { renderedTemplate } from "../pages/rendered.vibe"
 import { ProviderSockets, realtimeOpenBudget } from "../providers/speech.vibe"
@@ -17,13 +17,13 @@ import { Deployment, capabilityEnabled, deploymentLayer, parseEnvironment, parse
 import { inferenceAdmissionDraining, inferenceCache, type InferenceCacheBindings, type InferenceCache } from "../services/inference-cache.vibe"
 import { inferenceCredential, readInferenceGrant, readOnlyInferenceGrant, loadInferenceGrant, loadInferenceGrantFor, type InferenceDecision } from "../services/inference-admission.vibe"
 import type { InferenceRuntime } from "../services/inference-runtime.vibe"
-import { flushSpeechDailyUse, migrateSpeechTickets, refreshSpeechDay } from "../services/speech-session.vibe"
+import { flushSpeechDailyUse, refreshSpeechDay, transferSpeechTickets } from "../services/speech-session.vibe"
 import { flushInferenceFunding, flushInferenceUsage, primeInferenceReplay, refreshInferenceFunding } from "../services/inference-metering.vibe"
 import { Store } from "../store/connection.vibe"
 import { observeIdentity } from "../store/identity.vibe"
 import { WorkerRequest, WorkerResponse, type WorkerLifetime } from "../worker-platform.vibe"
 import { clientStore, closeCloudDatabase, openCloudDatabase, type WorkerDatabase } from "../worker-store.vibe"
-import { legacyGmailResponse, type LegacyBindings } from "./legacy.vibe"
+import { directGmailResponse, type MountBindings } from "./direct.vibe"
 import { sweepDeviceOffers } from "../identity.vibe"
 import { publicInferenceCapacity, sweepPublicInferenceCapacity } from "../services/public-inference-capacity.vibe"
 import { computeRoutes, dueSweeps, relayRoutes, workerRoutes } from "./routes.vibe"
@@ -131,7 +131,7 @@ function registryText(registrations: ReadonlyArray<Registration>): string {
 }
 
 effect function registryAgrees(env: ProfileBindings) {
-  const bound = legacyRegistrations(env)
+  const bound = boundRegistrations(env)
   if (bound === undefined) return true
   if (bound === null) return false
   const stored = (try Store).transaction((tx) => readRegistry(tx)) catch () => undefined
@@ -175,18 +175,18 @@ export function inferenceCacheFor(env: ProfileBindings) {
   return cache
 }
 
-const migratedSpeech = new WeakSet<object>()
+const transferredSpeech = new WeakSet<object>()
 
 effect function runDatabaseWork<A, E>(env: ProfileBindings, ready: Prepared, work: A!E!(Store | Deployment)) {
   const { store } = try connected(env)
   provide platformLayer(ready, store) {
     try start(env, ready)
-    if (!migratedSpeech.has(env)) {
+    if (!transferredSpeech.has(env)) {
       const cache = inferenceCacheFor(env)
       if (cache !== undefined) {
         const draining = try inferenceAdmissionDraining(cache)
-        if (!draining) try migrateSpeechTickets(cache)
-        migratedSpeech.add(env)
+        if (!draining) try transferSpeechTickets(cache)
+        transferredSpeech.add(env)
       }
     }
     return try work
@@ -258,7 +258,7 @@ function clientAddress(request: HttpServerRequest.HttpServerRequest): Option.Opt
 
 type TableMode = "compute" | "cachedDeployment" | "database" | "methodNotAllowed"
 
-effect function served(source: Request, env: ProfileBindings & LegacyBindings, providerFetch: typeof fetch, lifetime?: WorkerLifetime, mode: TableMode = "database", afterReply?: Promise<void>): HttpServerResponse.HttpServerResponse!!(HttpServerRequest.HttpServerRequest | Scope.Scope) {
+effect function served(source: Request, env: ProfileBindings & MountBindings, providerFetch: typeof fetch, lifetime?: WorkerLifetime, mode: TableMode = "database", afterReply?: Promise<void>): HttpServerResponse.HttpServerResponse!!(HttpServerRequest.HttpServerRequest | Scope.Scope) {
   if (lifetime !== undefined) {
     const scope = try Scope.Scope
     const completed = try Deferred.make<void>()
@@ -285,8 +285,8 @@ effect function served(source: Request, env: ProfileBindings & LegacyBindings, p
       return try Effect.interruptible(provideService(respond(workerRoutes, { fallback: returnPageRoute,
         rateCache: mode === "cachedDeployment" ? inferenceCacheFor(env) : undefined,
         credentialIssued: mode === "cachedDeployment" ? (token) => warmCredential(env, token, lifetime, afterReply !== undefined) : undefined,
-        compatibility: (route) => tryPromise({
-        try: () => legacyGmailResponse(source, route.path, env, db, providerFetch),
+        responseShape: (route) => tryPromise({
+        try: () => directGmailResponse(source, route.path, env, db, providerFetch),
         catch: () => refused("ServiceUnavailable", "NoReason", now + 5000),
       }) }), HttpServerRequest.HttpServerRequest, seen))
     }
@@ -367,7 +367,7 @@ export function workerManagedGoogle(env: ProfileBindings): boolean {
   return ready !== undefined && capabilityEnabled(ready.profile.environments[ready.environment], "managedGoogle")
 }
 
-export function serveFromTable(request: Request, env: ProfileBindings & LegacyBindings, providerFetch: typeof fetch, lifetime?: WorkerLifetime, mode: TableMode = "database", afterReply?: Promise<void>): Promise<Response> {
+export function serveFromTable(request: Request, env: ProfileBindings & MountBindings, providerFetch: typeof fetch, lifetime?: WorkerLifetime, mode: TableMode = "database", afterReply?: Promise<void>): Promise<Response> {
   return HttpEffect.toWebHandler(served(request, env, providerFetch, lifetime, mode, afterReply))(request)
 }
 
@@ -385,7 +385,7 @@ export function sweepTable(env: ProfileBindings, scheduledAt: number, cached = f
       try start(env, ready)
       if (cache !== undefined) {
         const draining = inferenceAdmissionDraining(cache) catch () => true
-        migrateSpeechTickets(cache) catch effect () => { try logWarning("live speech tickets await migration") }
+        transferSpeechTickets(cache) catch effect () => { try logWarning("live speech tickets await transfer") }
         sweepPublicInferenceCapacity(env, scheduledAt) catch effect () => { try logWarning("expired public provider reservations await the next sweep") }
         flushInferenceUsage(cache) catch effect () => { try logWarning("inference usage awaits the next scheduled sweep") }
         flushSpeechDailyUse(cache, draining) catch effect () => { try logWarning("realtime speech use awaits the next scheduled sweep") }

@@ -22,7 +22,7 @@ module node {
     return withinTransaction(adapter, "enrollment", enrollmentIncarnationIn)
   }
 
-  export async function seedLegacyWorkflow(adapter: IDatabaseAdapter, enrolled: DeviceRequest, state: DeviceRequest, terms: RequestTerms) {
+  export async function seedStoredWorkflow(adapter: IDatabaseAdapter, enrolled: DeviceRequest, state: DeviceRequest, terms: RequestTerms) {
     const db = await adapter.getConnection()
     if (!(db instanceof PGlite)) throw new Error("The migration fixture needs the real device database")
     await db.query("INSERT INTO device_enrollment (singleton, revision, state) VALUES (true, 1, $1::jsonb)", [JSON.stringify(enrolled)])
@@ -43,7 +43,7 @@ module node {
   }
 }
 
-import { refuseRequestRetirement, seedLegacyWorkflow, storedIncarnation } from node
+import { refuseRequestRetirement, seedStoredWorkflow, storedIncarnation } from node
 
 const capability = "calendar.create.v1"
 const owner = deviceOwner("agent-1", "owner-1")
@@ -233,8 +233,8 @@ it.effect('A version 2 store gains the device request tables, and a closed store
   const beforeAuthority = try open(state.file("state"), true, migrations.slice(0, 3))
   const now = try Clock.currentTimeMillis
   const enrolled = try apply(step(initial, { type: "elapse", elapsed: now }, noOwner), register, owner)
-  const legacy = try apply(enrolled, offerOf("legacy-workflow", now), owner)
-  try host("persist the prior enrollment and workflow row", () => seedLegacyWorkflow(beforeAuthority.adapter, enrolled, legacy, workflowTerms))
+  const stored = try apply(enrolled, offerOf("stored-workflow", now), owner)
+  try host("persist the prior enrollment and workflow row", () => seedStoredWorkflow(beforeAuthority.adapter, enrolled, stored, workflowTerms))
   try closed(beforeAuthority.adapter)
   const upgraded = try open(state.file("state"), true)
   const migrated = try incarnationOf(upgraded.adapter)
@@ -242,8 +242,8 @@ it.effect('A version 2 store gains the device request tables, and a closed store
   assert.strictEqual(enrollmentId(try enrollment(upgraded.adapter)), enrollmentId(enrolled))
   try changeEnrollment(upgraded.adapter, { ...register, type: "replaceEnrollment" }, owner)
   assert.deepStrictEqual(try incarnationOf(upgraded.adapter), migrated)
-  assert.deepStrictEqual((try listRequests(upgraded.adapter, "open")).map(({ proposalId }) => proposalId), ["legacy-workflow"])
-  assert.deepStrictEqual((try openRequest(upgraded.adapter, "legacy-workflow"))?.terms, { ...workflowTerms, binding: "WorkflowBinding" })
+  assert.deepStrictEqual((try listRequests(upgraded.adapter, "open")).map(({ proposalId }) => proposalId), ["stored-workflow"])
+  assert.deepStrictEqual((try openRequest(upgraded.adapter, "stored-workflow"))?.terms, { ...workflowTerms, binding: "WorkflowBinding" })
   assert.deepStrictEqual(try viewProfile(upgraded.adapter), { tag: "NoProfile" })
   try closed(upgraded.adapter)
   const fault = try failure(enrollment(upgraded.adapter))

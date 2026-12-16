@@ -1,7 +1,7 @@
-lemma lawAnOlderAddressWriteDoesNotRecoverOldTitles_ensures(found: BookmarkRecord)
-  ensures (lawAnOlderAddressWriteDoesNotRecoverOldTitles(found) == true)
+lemma lawAnAddressOnlyWriteDoesNotRecoverStaleTitles_ensures(found: BookmarkRecord)
+  ensures (lawAnAddressOnlyWriteDoesNotRecoverStaleTitles(found) == true)
 {
-  if found.titles.OlderTitles? {
+  if found.titles.StoredTitles? {
     BookmarkFold([], found.urls);
     assert forall entry :: entry in storedBookmarkEntries(found) ==> entry.title.Untitled?;
   }

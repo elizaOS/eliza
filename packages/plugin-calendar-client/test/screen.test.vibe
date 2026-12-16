@@ -139,8 +139,8 @@ describe("The agent's change cards", () => {
     expect([badExpiry?.state, badExpiry !== undefined && changeRequestComplete(badExpiry, lunch)]).toEqual(["RequestFailed", false])
     expect(requests.fromWire(wire("no-revision", begin, ""), 0)).toBeUndefined()
     expect(decodeChangeRequest(JSON.stringify(matching))).toEqual(matching)
-    const legacy = decodeChangeRequest(JSON.stringify({ ...matching, targetStartAt: undefined }))
-    expect([legacy?.id, legacy?.state, legacy !== undefined && changeRequestComplete(legacy, lunch)]).toEqual(["req-1", "RequestPending", false])
+    const unanchored = decodeChangeRequest(JSON.stringify({ ...matching, targetStartAt: undefined }))
+    expect([unanchored?.id, unanchored?.state, unanchored !== undefined && changeRequestComplete(unanchored, lunch)]).toEqual(["req-1", "RequestPending", false])
     const restoredCreate = decodeChangeRequest(JSON.stringify(cards[0]))
     expect([restoredCreate?.id, restoredCreate?.fields, restoredCreate?.state, restoredCreate !== undefined && changeRequestComplete(restoredCreate, lunch)])
       .toEqual(["create", fields, "RequestPending", false])
@@ -467,7 +467,7 @@ describe("Calendar screen navigation, presentation, isolation and refresh", () =
       const googleId = googleRows[0]?.id ?? 0
       const opened = try screen.send({ type: "openEvent", id: googleId, place: false, video: false, local: false, web: true })
       const openSubject = calendarSubjectOf(opened.state, inspections, store.find)
-      expect([openSubject.event?.kind, openSubject.event?.id, subjectAdmitted(openSubject.event!)]).toEqual(["canonical-calendar-event", "standup", true])
+      expect([openSubject.event?.kind, openSubject.event?.id, subjectAdmitted(openSubject.event!)]).toEqual(["calendar-event", "standup", true])
       expect(sameSubject(openSubject, openSubject)).toBe(true)
       try screen.send({ type: "closeEvent" })
 

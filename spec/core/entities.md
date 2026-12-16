@@ -1,7 +1,7 @@
 # Entities, components and relationship mutations
 
 The complete entity, component, world, room, participant and relationship
-declarations are in the [public surface](./baseline/core-public-surface.json).
+declarations live in `@elizaos/core`.
 Database adapters own their storage and transaction semantics. Runtime
 mutation wrappers preserve adapter failures and invalidate their
 corresponding cached reads after successful completion.

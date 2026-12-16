@@ -127,7 +127,7 @@ export function fullTweetText(tweet: Pick<RawTweetV2, "text" | "note_tweet">): s
   return tweet.note_tweet?.text ?? tweet.text ?? ""
 }
 
-export function parseTweetV2ToV1(tweetV2: RawTweetV2, includes?: RawIncludesV2): Tweet {
+export function parseTweetPayload(tweetV2: RawTweetV2, includes?: RawIncludesV2): Tweet {
   const user = includes?.users?.find((u) => u.id === tweetV2.author_id)
   const mediaKeys = tweetV2.attachments?.media_keys ?? []
   const photos: Photo[] = []
@@ -250,7 +250,7 @@ function mapTweetPage(
   nextToken: unknown,
 ): QueryTweetsResponse {
   const list = Array.isArray(rawList) ? (rawList as RawTweetV2[]) : []
-  const tweets = list.map((t) => parseTweetV2ToV1(t, includes as RawIncludesV2 | undefined))
+  const tweets = list.map((t) => parseTweetPayload(t, includes as RawIncludesV2 | undefined))
   return {
     tweets: limit !== undefined ? tweets.slice(0, limit) : tweets,
     ...(typeof nextToken === "string" ? { next: nextToken } : {}),
@@ -573,7 +573,7 @@ export class XApiClient {
         )
         const data = json.data as RawTweetV2 | undefined
         if (!data || typeof data.id !== "string") return null
-        return parseTweetV2ToV1(data, json.includes as RawIncludesV2 | undefined)
+        return parseTweetPayload(data, json.includes as RawIncludesV2 | undefined)
       }
       const res = await this.runSdk((sdk) => sdk.v2.singleTweet(id, SDK_TWEET_OPTIONS))
       if (!res.data?.id) return null

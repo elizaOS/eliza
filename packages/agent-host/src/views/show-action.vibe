@@ -29,7 +29,7 @@ function offersEditor(message: Memory, clientId: string, noteNamed: boolean, loo
   const { voiceUi, observation } = readTurnContext(message)
   const kind = observation?.selectedObject?.kind ?? ""
   return savedNotePreparationAllowed(noteNamed, voiceUi?.uiClientId === clientId,
-    voiceUi?.uiNotesEditor === "saved-note-v1", !/^(?:note|legacy-app-notes-)/u.test(kind), observation?.sensitive === true, lookupConfirmed)
+    voiceUi?.uiNotesEditor === "saved-note-v1", !/^note/u.test(kind), observation?.sensitive === true, lookupConfirmed)
 }
 
 function viewNamed(declared: readonly DeclaredView[], target: string): DeclaredView | undefined {

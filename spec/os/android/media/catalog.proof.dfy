@@ -1,18 +1,18 @@
-lemma beginPage_ensures(s: CatalogPaging, modern: bool, volumeCount: int)
-  ensures (inv(s) ==> canBeginPage(s) ==> alwaysOnlyAPostedOrPublishedPageCarriesACursor(beginPage(s, modern, volumeCount)))
-  ensures (inv(s) ==> canBeginPage(s) ==> alwaysCatalogCountersAreConsistent(beginPage(s, modern, volumeCount)))
-  ensures (inv(s) ==> canBeginPage(s) ==> stepContinuationConsumesItsCursorBeforeProviderWork(s, "beginPage", beginPage(s, modern, volumeCount)))
-  ensures (inv(s) ==> canBeginPage(s) ==> stepContinuationResumesOnlyItsQueryAndSnapshot(s, "beginPage", beginPage(s, modern, volumeCount)))
-  ensures (inv(s) ==> canBeginPage(s) ==> stepEarlyRefusalLeavesTheCursorTable(s, "beginPage", beginPage(s, modern, volumeCount)))
-  ensures (inv(s) ==> canBeginPage(s) ==> stepNewCursorIsFreshAndHeld(s, "beginPage", beginPage(s, modern, volumeCount)))
-  ensures (inv(s) ==> canBeginPage(s) ==> stepRetirementAdvancesTheEpochAndClearsCursors(s, "beginPage", beginPage(s, modern, volumeCount)))
-  ensures (inv(s) ==> canBeginPage(s) ==> stepEpochNeverGoesBack(s, beginPage(s, modern, volumeCount)))
-  ensures (inv(s) ==> canBeginPage(s) ==> stepPageIsPostedOnlyOnItsAdmittingSnapshot(s, "beginPage", beginPage(s, modern, volumeCount)))
-  ensures (inv(s) ==> canBeginPage(s) ==> stepPublishedPageHoldsItsAdmittingEpoch(s, "beginPage", beginPage(s, modern, volumeCount)))
+lemma beginPage_ensures(s: CatalogPaging, android11OrLater: bool, volumeCount: int)
+  ensures (inv(s) ==> canBeginPage(s) ==> alwaysOnlyAPostedOrPublishedPageCarriesACursor(beginPage(s, android11OrLater, volumeCount)))
+  ensures (inv(s) ==> canBeginPage(s) ==> alwaysCatalogCountersAreConsistent(beginPage(s, android11OrLater, volumeCount)))
+  ensures (inv(s) ==> canBeginPage(s) ==> stepContinuationConsumesItsCursorBeforeProviderWork(s, "beginPage", beginPage(s, android11OrLater, volumeCount)))
+  ensures (inv(s) ==> canBeginPage(s) ==> stepContinuationResumesOnlyItsQueryAndSnapshot(s, "beginPage", beginPage(s, android11OrLater, volumeCount)))
+  ensures (inv(s) ==> canBeginPage(s) ==> stepEarlyRefusalLeavesTheCursorTable(s, "beginPage", beginPage(s, android11OrLater, volumeCount)))
+  ensures (inv(s) ==> canBeginPage(s) ==> stepNewCursorIsFreshAndHeld(s, "beginPage", beginPage(s, android11OrLater, volumeCount)))
+  ensures (inv(s) ==> canBeginPage(s) ==> stepRetirementAdvancesTheEpochAndClearsCursors(s, "beginPage", beginPage(s, android11OrLater, volumeCount)))
+  ensures (inv(s) ==> canBeginPage(s) ==> stepEpochNeverGoesBack(s, beginPage(s, android11OrLater, volumeCount)))
+  ensures (inv(s) ==> canBeginPage(s) ==> stepPageIsPostedOnlyOnItsAdmittingSnapshot(s, "beginPage", beginPage(s, android11OrLater, volumeCount)))
+  ensures (inv(s) ==> canBeginPage(s) ==> stepPublishedPageHoldsItsAdmittingEpoch(s, "beginPage", beginPage(s, android11OrLater, volumeCount)))
 {
   if inv(s) && canBeginPage(s) {
-    CatalogBeginPageShape(s, modern, volumeCount);
-    var after := beginPage(s, modern, volumeCount);
+    CatalogBeginPageShape(s, android11OrLater, volumeCount);
+    var after := beginPage(s, android11OrLater, volumeCount);
     var local_0 := s.read;
     if after.tokens != s.tokens {
       CatalogFilterKeepsTokens(s.tokens, (t: os__android__media__rows_OneShotToken) => (t.id != local_0.tokenId), s.lastCursorId);
@@ -48,10 +48,10 @@ lemma finishPage_ensures(s: CatalogPaging, providerRows: seq<os__android__paging
   }
 }
 
-lemma CatalogBeginPageShape(s: CatalogPaging, modern: bool, volumeCount: int)
-  ensures var local_0 := s.read; var after := beginPage(s, modern, volumeCount);
+lemma CatalogBeginPageShape(s: CatalogPaging, android11OrLater: bool, volumeCount: int)
+  ensures var local_0 := s.read; var after := beginPage(s, android11OrLater, volumeCount);
     after.tokens == s.tokens || after.tokens == ProofLib.Filter((t: os__android__media__rows_OneShotToken) => (t.id != local_0.tokenId), s.tokens)
-  ensures var local_0 := s.read; var after := beginPage(s, modern, volumeCount);
+  ensures var local_0 := s.read; var after := beginPage(s, android11OrLater, volumeCount);
     var binding := ProofLib.Filter((c: CatalogCursor) => (c.id == local_0.tokenId), s.cursors);
     local_0.tokenId != 0 && after.read.phase.ReadRunning? ==>
       os__android__media__rows_takeToken(s.tokens, local_0.tokenId, s.now).live && |binding| > 0 &&

@@ -6,10 +6,8 @@ agent through the agent service for the current launch, reads task storage,
 asks the WebView observer for one read of the screen, and answers. The
 installation journal (`appUpdate/install.md`) decides what the evidence
 means for its plan; this machine only produces evidence that names the
-installation it was collected for. Sources: the develop health service,
-runtime probe and WebView observer (`plugins/plugin-native-agent/android/.../health/*`),
-rewritten against the agent socket client: there is no gateway and no
-loopback port.
+installation it was collected for. Health probes talk directly to the
+agent socket client: there is no gateway and no loopback port.
 
 The shell maps the Android sending UID to `Supervisor` only when it
 resolves to exactly one package, the configured updater package, signed
