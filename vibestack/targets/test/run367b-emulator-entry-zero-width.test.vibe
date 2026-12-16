@@ -3,6 +3,8 @@ import { emulatorTextWritten } from "../../emulate/registry.ts"
 
 it("No emulator service renders as nothing", () => {
   assert.isFalse(emulatorTextWritten("\u200b"))
+  assert.isFalse(emulatorTextWritten("\u2060"))
+  assert.isFalse(emulatorTextWritten("\u00ad"))
   assert.isFalse(emulatorTextWritten("  "))
   assert.isTrue(emulatorTextWritten("maps"))
 })
