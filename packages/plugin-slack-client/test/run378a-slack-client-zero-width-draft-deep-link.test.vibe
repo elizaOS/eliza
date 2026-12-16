@@ -6,6 +6,10 @@ describe("slackDraftDeepLink zero-width draft id", () => {
     try Effect.try(() => {
       assert.strictEqual(slackDraftDeepLink("dra\u200bft-1\u2066\u2069\u206a\ufe0f"), "/slack/drafts/draft-1")
       assert.strictEqual(slackDraftDeepLink("draft-1"), "/slack/drafts/draft-1")
+      assert.strictEqual(slackDraftDeepLink("dra\u{e0066}ft-1"), "/slack/drafts/draft-1")
+      assert.strictEqual(slackDraftDeepLink("dra\u{e0001}ft-1"), "/slack/drafts/draft-1")
+      assert.strictEqual(slackDraftDeepLink("dra\ufff9ft-1"), "/slack/drafts/draft-1")
+      assert.strictEqual(slackDraftDeepLink("dra\u180bft-1"), "/slack/drafts/draft-1")
     })
   })
 })
