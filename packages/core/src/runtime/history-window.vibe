@@ -206,17 +206,21 @@ export interface CompactionCheckpoint {
   readonly highlights: readonly string[]
 }
 
+export function checkpointTextWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 export function parseCompactionCheckpoint(raw: unknown): CompactionCheckpoint | undefined {
   if (typeof raw !== "object" || raw === null) return undefined
   const record = raw as Record<string, unknown>
   if (
     record.version !== 1
-    || typeof record.boundaryId !== "string" || record.boundaryId === ""
+    || typeof record.boundaryId !== "string" || !checkpointTextWritten(record.boundaryId)
     || typeof record.compactedCount !== "number" || !Number.isSafeInteger(record.compactedCount) || record.compactedCount < 1
-    || typeof record.summary !== "string" || record.summary === ""
-    || !Array.isArray(record.standingInstructions) || !record.standingInstructions.every((item) => typeof item === "string")
-    || !Array.isArray(record.participants) || !record.participants.every((item) => typeof item === "string")
-    || !Array.isArray(record.highlights) || !record.highlights.every((item) => typeof item === "string")
+    || typeof record.summary !== "string" || !checkpointTextWritten(record.summary)
+    || !Array.isArray(record.standingInstructions) || !record.standingInstructions.every((item) => typeof item === "string" && checkpointTextWritten(item))
+    || !Array.isArray(record.participants) || !record.participants.every((item) => typeof item === "string" && checkpointTextWritten(item))
+    || !Array.isArray(record.highlights) || !record.highlights.every((item) => typeof item === "string" && checkpointTextWritten(item))
   ) return undefined
   return {
     version: 1,
