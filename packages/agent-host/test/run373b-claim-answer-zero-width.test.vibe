@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { claimWritten } from "../src/device-actions/proposal/action.vibe"
+
+it("No claim answer renders as nothing", () => {
+  assert.isFalse(claimWritten("\u200b"))
+  assert.isFalse(claimWritten("\u2060"))
+  assert.isFalse(claimWritten("\u00ad"))
+  assert.isFalse(claimWritten("  "))
+  assert.isTrue(claimWritten("sent it"))
+})
