@@ -9,7 +9,7 @@ import { importReminder, overdueReminders, reminderRecordsStore, ReminderRecords
 import { remindersAction, remindersProvider, remindersRoutes } from "../src/agent.vibe"
 import { remindersBook, type Book, type ReminderTasks } from "../src/follow.vibe"
 import { remindersStore } from "../src/store.vibe"
-import { createItem, createList, emptyReminders } from "../src/document.vibe"
+import { alertInstant, createItem, createList, emptyReminders, needsTask } from "../src/document.vibe"
 
 module node {
   import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
@@ -423,6 +423,9 @@ it.effect("Repeat a reminder, take back what I did, rename and snooze it: its on
       snoozed: { until: start + 3_600_000, task: { kind: "once", atIso: "2026-11-30T15:00:00.000Z" } },
       tasks: 2,
     }))
+    const snoozeOnly = snoozed === undefined ? undefined : { ...snoozed, dueDate: "2026-11-30", dueMinute: 9 * 60, alertMinutes: 0, agentTaskId: null }
+    assert.strictEqual(snoozeOnly === undefined ? undefined : alertInstant(snoozeOnly, zone), start + 3_600_000)
+    assert.strictEqual(snoozeOnly === undefined ? undefined : needsTask(snoozeOnly, start + 1_800_000, zone), true)
   }
 })
 
