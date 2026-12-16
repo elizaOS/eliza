@@ -141,7 +141,7 @@ describe('Read text and metadata from a PDF (spec/pdf/index.md, "Story: Read tex
       assert.ok(refused instanceof PdfExtractionFailed)
       assert.strictEqual(refused.reason, "The input is not a PDF.")
 
-      for (const range of [{ startPage: 0 }, { startPage: 4 }, { startPage: 3, endPage: 2 }]) {
+      for (const range of [{ startPage: 0 }, { startPage: 4 }, { startPage: 3, endPage: 2 }, { renderScale: 1000 }]) {
         const invalidRange = await service.extractText(pdf, range).catch((err: unknown) => err)
         assert.ok(invalidRange instanceof PdfExtractionFailed)
         assert.strictEqual(invalidRange.reason, "PDF extraction settings are invalid.")
