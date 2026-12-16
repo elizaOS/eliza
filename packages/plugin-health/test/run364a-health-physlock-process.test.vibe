@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { classifyScreenSignal } from "../src/signals.vibe"
+
+describe("classifyScreenSignal physlock process", () => {
+  it.effect("classifies the physlock console locker process as device locked", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(classifyScreenSignal({ processName: "physlock", foreground: true }), "DeviceLocked")
+      assert.strictEqual(classifyScreenSignal({ processName: "notes" }), "UnconfirmedUse")
+    })
+  })
+})
