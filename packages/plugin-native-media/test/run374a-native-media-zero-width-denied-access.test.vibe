@@ -1,0 +1,22 @@
+import { assert, describe, it } from "@effect/vitest"
+import { MediaSelectionRefused, trashReviewedMedia } from "../src/index.vibe"
+
+describe("trashReviewedMedia zero-width denied access", () => {
+  it.effect("uses no reviewed media under an access denial its zero-width characters hide", effect () => {
+    let trashes = 0
+    const device = {
+      libraryAccess: async () => ({ scope: "den\u2066\ufe0fied", images: "full", videos: "full" }),
+      setTrashed: async () => { trashes += 1; return { id: "photo42", status: "trashed" } },
+    }
+    const fence = { itemId: "photo42", userScope: "owner", volumeId: "primary", providerRevision: 3, accessEpoch: 7 }
+    const refused = trashReviewedMedia({
+      reviewed: fence, observed: { ...fence },
+      item: { id: "photo42", revision: "rev-3" },
+    } as never, device as never) catch (error) =>
+      error instanceof MediaSelectionRefused ? "refused" : "unexpected"
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.strictEqual(trashes, 0)
+    })
+  })
+})
