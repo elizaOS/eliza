@@ -1,0 +1,66 @@
+// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
+import { assert, it } from "@effect/vitest"
+import { todoNearMissOfferId, todoNearMissOfferText, todoNearMissOfferTodo } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(todoNearMissOfferText("\u200b"), undefined)
+  assert.strictEqual(todoNearMissOfferText("\u2800"), undefined)
+  assert.strictEqual(todoNearMissOfferText("\uFFFC"), undefined)
+  assert.strictEqual(todoNearMissOfferText("\u{16FE4}"), undefined)
+  assert.strictEqual(todoNearMissOfferText("\u11A7"), undefined)
+  assert.strictEqual(todoNearMissOfferText("\u11FF"), undefined)
+  assert.strictEqual(todoNearMissOfferText("\u0301"), undefined)
+  assert.strictEqual(todoNearMissOfferText("\uFFFF"), undefined)
+  assert.strictEqual(todoNearMissOfferText("\uD800"), undefined)
+  assert.strictEqual(todoNearMissOfferText("\uE000"), undefined)
+  assert.strictEqual(todoNearMissOfferText("\u0378"), undefined)
+  assert.strictEqual(todoNearMissOfferText("e\u0301"), "e\u0301")
+  assert.strictEqual(todoNearMissOfferText("report\u200b"), "report")
+  assert.strictEqual(todoNearMissOfferText("Ana \u0301"), "Ana")
+  assert.strictEqual(todoNearMissOfferText("status"), "status")
+  assert.strictEqual(todoNearMissOfferText("class"), "class")
+  assert.strictEqual(todoNearMissOfferText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(todoNearMissOfferText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoNearMissOfferText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("return no near-miss to-do offer with blank-rendering edges", () => {
+  assert.strictEqual(todoNearMissOfferText("Ship it"), "Ship it")
+  assert.strictEqual(todoNearMissOfferText("\u200b"), undefined)
+  assert.strictEqual(todoNearMissOfferId("Ship it"), "Ship it")
+  assert.deepStrictEqual(todoNearMissOfferTodo({ todoId: 1, content: "\u200bShip it\u2800", todoStatus: "TodoPending" } as never)?.content, "Ship it")
+  assert.strictEqual(todoNearMissOfferTodo({ todoId: 2, content: "\u2800", todoStatus: "TodoPending" } as never), undefined)
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(todoNearMissOfferText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(todoNearMissOfferText("hello \u{E0100}"), "hello")
+  assert.strictEqual(todoNearMissOfferText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(todoNearMissOfferText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(todoNearMissOfferText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(todoNearMissOfferText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(todoNearMissOfferText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(todoNearMissOfferText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoNearMissOfferText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(todoNearMissOfferText("\u2764\uFE0F\uFE0F"), "\u2764\uFE0F\uFE0F")
+  assert.strictEqual(todoNearMissOfferText("x\u034F\u034F"), "x\u034F\u034F")
+  assert.strictEqual(todoNearMissOfferText("1\uFE0F\u20E3\uFE0F"), "1\uFE0F\u20E3\uFE0F")
+  assert.strictEqual(todoNearMissOfferText("x1\uFE0F\u20E3"), "x1\uFE0F\u20E3")
+  assert.strictEqual(todoNearMissOfferText("hello 1\uFE0F\u20E3"), "hello 1\uFE0F\u20E3")
+  assert.strictEqual(todoNearMissOfferText("Ship" + "\u200b\u0301".repeat(4000)), "Ship")
+  assert.strictEqual(todoNearMissOfferText("\u180B"), undefined)
+  assert.strictEqual(todoNearMissOfferText("\u034F"), undefined)
+})
+
+it("a dangling mark does not anchor a selector or extender", () => {
+  assert.strictEqual(todoNearMissOfferText("Buy milk \u0301\uFE0F"), "Buy milk")
+  assert.strictEqual(todoNearMissOfferText("a\u200B\u0301\u034F"), "a")
+  assert.strictEqual(todoNearMissOfferText("a\uFE0F\u0301\u034F"), "a\uFE0F")
+  assert.strictEqual(todoNearMissOfferText("e\u0301\uFE0F"), "e\u0301\uFE0F")
+})
+
+it("an offered status is read by visible content", () => {
+  assert.strictEqual(todoNearMissOfferTodo({ todoId: 1, content: "Ship it", todoStatus: "\u200bTodoPending" } as never)?.todoStatus, "TodoPending")
+  assert.strictEqual(todoNearMissOfferTodo({ todoId: 2, content: "Ship it", todoStatus: "\u2800" } as never), undefined)
+  assert.strictEqual(todoNearMissOfferTodo({ todoId: 3, content: "Ship it", todoStatus: "Todo\u200bPending" } as never), undefined)
+})
