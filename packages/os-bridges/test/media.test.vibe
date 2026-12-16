@@ -28,11 +28,12 @@ module android {
     issued: number
     deletes: number
     malformed: boolean
+    albumReply: unknown
   }
 
   /** @throws {never} */
   export function phone(count: number): Phone {
-    return { rows: Array.from({ length: count }, (_, at) => ({ id: `m${at + 1}`, date: 1000 - at, revision: 1, trashed: false, favorite: false })), albums: [], prepared: new Map(), issued: 0, deletes: 0, malformed: false }
+    return { rows: Array.from({ length: count }, (_, at) => ({ id: `m${at + 1}`, date: 1000 - at, revision: 1, trashed: false, favorite: false })), albums: [], prepared: new Map(), issued: 0, deletes: 0, malformed: false, albumReply: undefined }
   }
 
   /** @throws {never} */
@@ -134,6 +135,7 @@ module android {
       },
       albums: async () => ({ items: device.albums.map(album) }),
       changeAlbum: async (change) => {
+        if (device.albumReply !== undefined) return device.albumReply
         if (change.operation === "create") {
           const created = { id: issue("album-"), name: change.name, revision: 1, memberIds: [] }
           device.albums.push(created)
@@ -309,5 +311,25 @@ it.live("Page my photos with a cursor, trash two, reject an overstated batch, de
       absent: "unavailable DevicePhotos.summary",
       unregistered: "unavailable DevicePhotos.albums",
     },
+  ))
+})
+
+it.live("Change an album only as listed: no album write is confirmed by a reply naming another album or the wrong ending (spec/os/android/media/albums.md, \"Story: Change an album only as listed\")", () => effect {
+  const device = phone(1)
+  const library = photosClient(photos(device), "DevicePhotos")
+  const created = try promise(() => library.changeAlbum({ operation: "create", name: "Trips" }))
+  const [listed] = try promise(() => library.albums())
+  device.albumReply = { status: "saved", id: "album-other", revision: "a2" }
+  const otherAlbum = try refusal(() => library.changeAlbum({ operation: "rename", id: listed.id, revision: listed.revision, name: "Hikes" }))
+  device.albumReply = { status: "deleted", id: listed.id, revision: "a2" }
+  const wrongEnding = try refusal(() => library.changeAlbum({ operation: "rename", id: listed.id, revision: listed.revision, name: "Hikes" }))
+  device.albumReply = { status: "deleted", id: "album-new", revision: "a1" }
+  const createdDeleted = try refusal(() => library.changeAlbum({ operation: "create", name: "Hikes" }))
+  device.albumReply = undefined
+  const renamed = try promise(() => library.changeAlbum({ operation: "rename", id: listed.id, revision: listed.revision, name: "Hikes" }))
+  const deleted = try promise(() => library.changeAlbum({ operation: "delete", id: listed.id, revision: renamed.revision }))
+  try Effect.try(() => assert.deepStrictEqual(
+    [created.status, otherAlbum, wrongEnding, createdDeleted, renamed.status, deleted.status],
+    ["saved", "malformed changeAlbum", "malformed changeAlbum", "malformed changeAlbum", "saved", "deleted"],
   ))
 })
