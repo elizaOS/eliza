@@ -89,7 +89,11 @@ const refusal = {
   NotApplicable: { status: 409, error: "not_applicable" },
 } as const satisfies Record<RefusalReason, { status: number; error: string }>
 
-const Text = Schema.String.check(Schema.isMinLength(1))
+export function taskTextWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
+const Text = Schema.String.check(Schema.isMinLength(1), Schema.makeFilter(taskTextWritten))
 const Instant = Schema.String.check(Schema.makeFilter((iso) => Number.isFinite(Date.parse(iso))))
 const Trigger = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("once"), atIso: Instant }),
