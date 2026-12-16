@@ -257,12 +257,16 @@ effect function assertWellFormedContextText(value: string, field: string): void!
   try Effect.try({ try: () => requireWellFormedContextText(value, field), catch: elizaErrorOrForeign })
 }
 
+export function surfaceFormWritten(value: string): boolean {
+  return value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8\u0000-\u001f\u007f-\u009f]/gu, "").trim().length > 0
+}
+
 effect function assertCandidate(candidate: PiiScrubCandidate, index: number): void!(ElizaError | Foreign) {
   try assertWellFormedContextText(
     candidate.surfaceForm,
     `candidates[${index}].surfaceForm`,
   )
-  if (candidate.surfaceForm.trim().length === 0) {
+  if (!surfaceFormWritten(candidate.surfaceForm)) {
     throw new ElizaError(
       "PII context candidate surface form must not be blank",
       {
