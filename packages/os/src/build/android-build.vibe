@@ -183,9 +183,13 @@ function safeRelative(value: unknown, allowEmpty = false): boolean {
   return !value.startsWith("/") && !value.includes("\\") && value.split("/").every((part) => part !== "" && part !== "." && part !== "..")
 }
 
+export function androidCommandWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 function isCommand(value: unknown): value is AndroidCommand {
   return typeof value === "object" && value !== null && "command" in value && "args" in value
-    && typeof value.command === "string" && value.command !== "" && Array.isArray(value.args) && value.args.every((arg) => typeof arg === "string")
+    && typeof value.command === "string" && androidCommandWritten(value.command) && Array.isArray(value.args) && value.args.every((arg) => typeof arg === "string")
 }
 
 function overlaps(one: string, other: string): boolean {
