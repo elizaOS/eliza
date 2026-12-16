@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { normalWords } from "../src/device-actions/proposal/families/surfaces.vibe"
+
+it("A note reads in the owner words past characters that render as nothing", () => {
+  assert.strictEqual(normalWords("Buy \u200bmilk."), "buy milk")
+  assert.strictEqual(normalWords("Buy milk."), "buy milk")
+  assert.strictEqual(normalWords("\u200b"), "")
+})
