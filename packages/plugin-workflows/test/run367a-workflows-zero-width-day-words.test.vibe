@@ -5,6 +5,7 @@ describe("dayWords zero-width date", () => {
   it.effect("says the day a date names past its zero-width characters", effect () => {
     try Effect.try(() => {
       assert.strictEqual(dayWords("2026\u200b-12-20"), "Sun, Dec 20")
+      assert.strictEqual(dayWords("2026\u200c-12-20"), "Sun, Dec 20")
       assert.strictEqual(dayWords("2026-02-30"), "2026-02-30")
     })
   })
