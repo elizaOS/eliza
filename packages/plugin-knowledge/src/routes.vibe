@@ -123,7 +123,7 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
         const result = await service.ingestDocument({
           docId: body.docId,
           ownerId: viewer,
-          title: body.title,
+          title: body.title.replace(/[\u200b\ufeff\u2060]/gu, "").trim(),
           content: body.content,
           scope,
           audience: body.audience,

@@ -1,0 +1,23 @@
+import { assert, describe, it } from "@effect/vitest"
+import { knowledgeRoutes, type KnowledgeRouteService } from "../src/index.vibe"
+
+describe("knowledge ingest zero-width document title", () => {
+  it.effect("ingests a document under the title its zero-width characters hide", effect () => {
+    const seen: string[] = []
+    const service = {
+      ingestDocument: async (input: { docId?: string; title: string }) => {
+        seen.push(input.title)
+        return { docId: input.docId ?? "doc-1", doc: { docId: input.docId }, lifecycle: { revision: 1 }, chunks: [], indexed: true }
+      },
+    } as unknown as KnowledgeRouteService
+    const route = knowledgeRoutes(async () => service).find((r) => r.method === "POST" && r.path.endsWith("/documents"))!
+    const reply = try tryPromise(() => route.handler({
+      principalId: "owner-1", parameters: new Map(), query: new Map(),
+      body: { docId: "doc-1", title: "Field\u200b notes", content: "hello" },
+    }))
+    try Effect.try(() => {
+      assert.strictEqual(reply.status, 201)
+      assert.deepStrictEqual(seen, ["Field notes"])
+    })
+  })
+})
