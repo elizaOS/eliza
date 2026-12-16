@@ -1,0 +1,54 @@
+// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
+import { assert, it } from "@effect/vitest"
+import { todoSeedOwnerId, todoSeedOwnerText, todoSeedOwnerKey, todoSeedStates } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(todoSeedOwnerText("\u200b"), undefined)
+  assert.strictEqual(todoSeedOwnerText("\u2800"), undefined)
+  assert.strictEqual(todoSeedOwnerText("\uFFFC"), undefined)
+  assert.strictEqual(todoSeedOwnerText("\u{16FE4}"), undefined)
+  assert.strictEqual(todoSeedOwnerText("\u11A7"), undefined)
+  assert.strictEqual(todoSeedOwnerText("\u11FF"), undefined)
+  assert.strictEqual(todoSeedOwnerText("\u0301"), undefined)
+  assert.strictEqual(todoSeedOwnerText("\uFFFF"), undefined)
+  assert.strictEqual(todoSeedOwnerText("\uD800"), undefined)
+  assert.strictEqual(todoSeedOwnerText("\uE000"), undefined)
+  assert.strictEqual(todoSeedOwnerText("\u0378"), undefined)
+  assert.strictEqual(todoSeedOwnerText("e\u0301"), "e\u0301")
+  assert.strictEqual(todoSeedOwnerText("report\u200b"), "report")
+  assert.strictEqual(todoSeedOwnerText("Ana \u0301"), "Ana")
+  assert.strictEqual(todoSeedOwnerText("status"), "status")
+  assert.strictEqual(todoSeedOwnerText("class"), "class")
+  assert.strictEqual(todoSeedOwnerText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(todoSeedOwnerText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoSeedOwnerText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("seed no to-dos under an owner key with blank-rendering edges", () => {
+  assert.strictEqual(todoSeedOwnerText("owner-1"), "owner-1")
+  assert.strictEqual(todoSeedOwnerText("\u200b"), undefined)
+  assert.strictEqual(todoSeedOwnerId("owner-1"), "owner-1")
+  assert.strictEqual(todoSeedOwnerKey("\u200bowner-1\u200b"), "owner-1")
+  assert.strictEqual(todoSeedOwnerKey("\u2800"), undefined)
+  assert.strictEqual(todoSeedOwnerKey("owner\u200b-1"), undefined)
+  const seeded = { todos: [], clearPreviewed: false, previewIds: [], lastOutcome: "Applied" }
+  const states = todoSeedStates({ "\u200bowner-1": seeded, "\u2800": seeded, "owner\u200b-2": seeded } as never)
+  assert.deepStrictEqual([...states.keys()], ["owner-1"])
+  const exact = { todos: [], clearPreviewed: true, previewIds: [], lastOutcome: "Applied" }
+  const both = todoSeedStates({ "owner-1": exact, "\u200bowner-1": seeded } as never)
+  assert.strictEqual(both.get("owner-1"), exact)
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(todoSeedOwnerText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(todoSeedOwnerText("hello \u{E0100}"), "hello")
+  assert.strictEqual(todoSeedOwnerText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(todoSeedOwnerText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(todoSeedOwnerText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(todoSeedOwnerText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(todoSeedOwnerText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(todoSeedOwnerText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoSeedOwnerText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(todoSeedOwnerText("\u180B"), undefined)
+  assert.strictEqual(todoSeedOwnerText("\u034F"), undefined)
+})
