@@ -12,6 +12,12 @@ describe("note origin zero-width audio identifier", () => {
         [{ id: "note-1", title: "Errands", audio: { audioId: "audio-1" } }],
       )
       assert.strictEqual(resolved.status, "found")
+      assert.strictEqual(noteOriginOf({ version: 1, noteId: "note-1", audioId: "\u200b\u2066", revision }), undefined)
+      const mismatched = resolveNoteLink(
+        { version: 1, noteId: "note-1", audioId: "audio-2", revision },
+        [{ id: "note-1", title: "Errands", audio: { audioId: "audio-1" } }],
+      )
+      assert.strictEqual(mismatched.status, "missing")
     })
   })
 })
