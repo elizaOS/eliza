@@ -11,4 +11,7 @@ it("A SystemUI bundle reads past its spelling", () => {
   assert.strictEqual(manifest.files[0].path, "src/A.java")
   assert.strictEqual(manifest.files[0].beforeSha256, null)
   assert.deepStrictEqual(manifest.exclusiveWith, ["ops"])
+  assert.strictEqual(manifest.patch, "fix.PATCH")
+  const respelled = JSON.parse(systemuiManifestText(JSON.stringify({ schema: 1, project: "frameworks/base", revision: "ab".repeat(20), baselineLockSha256: "cd".repeat(32), patch: "fix.patch", patchSha256: "ef".repeat(32), files: [{ path: "src/A.java", beforeSha256: " NULL ", afterSha256: "ab".repeat(32) }] })))
+  assert.strictEqual(respelled.files[0].beforeSha256, null)
 })

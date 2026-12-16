@@ -51,9 +51,9 @@ export function systemuiManifestText(text: string): string {
       project: pathText(raw.project),
       revision: digest(raw.revision),
       baselineLockSha256: digest(raw.baselineLockSha256),
-      patch: typeof raw.patch === "string" ? systemuiText(raw.patch).replace(/\.PATCH$/i, ".patch") : raw.patch,
+      patch: typeof raw.patch === "string" ? systemuiText(raw.patch) : raw.patch,
       patchSha256: digest(raw.patchSha256),
-      files: Array.isArray(raw.files) ? raw.files.map((file) => file && typeof file === "object" ? { ...(file as object), path: pathText((file as Record<string, unknown>).path), beforeSha256: (file as Record<string, unknown>).beforeSha256 === "null" ? null : digest((file as Record<string, unknown>).beforeSha256), afterSha256: digest((file as Record<string, unknown>).afterSha256) } : file) : raw.files,
+      files: Array.isArray(raw.files) ? raw.files.map((file) => file && typeof file === "object" ? { ...(file as object), path: pathText((file as Record<string, unknown>).path), beforeSha256: typeof (file as Record<string, unknown>).beforeSha256 === "string" && systemuiText((file as Record<string, unknown>).beforeSha256 as string).toLowerCase() === "null" ? null : digest((file as Record<string, unknown>).beforeSha256), afterSha256: digest((file as Record<string, unknown>).afterSha256) } : file) : raw.files,
       ...(raw.indicatorHealthLeaseImplemented === undefined ? {} : { indicatorHealthLeaseImplemented: raw.indicatorHealthLeaseImplemented === true || systemuiText(String(raw.indicatorHealthLeaseImplemented)).toLowerCase() === "true" }),
       ...(raw.exclusiveWith === undefined ? {} : { exclusiveWith: Array.isArray(raw.exclusiveWith) ? raw.exclusiveWith.map((bundle) => systemuiBundleText(String(bundle))) : raw.exclusiveWith }),
     })
