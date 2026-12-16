@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { segmentLineWritten } from "../src/database/document-source-segments.vibe"
+
+it("No document line renders as nothing", () => {
+  assert.isFalse(segmentLineWritten("\u200b"))
+  assert.isFalse(segmentLineWritten("  "))
+  assert.isTrue(segmentLineWritten("first line"))
+})
