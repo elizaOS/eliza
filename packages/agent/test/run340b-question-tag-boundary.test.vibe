@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { scoreEndOfTurnHeuristic } from "../src/voice/heuristics.vibe"
+
+it("A word ending in tag letters is no question tag", () => {
+  assert.strictEqual(scoreEndOfTurnHeuristic("That is incorrect"), scoreEndOfTurnHeuristic("That is plainly wrong"))
+  assert.notStrictEqual(scoreEndOfTurnHeuristic("That is right?"), scoreEndOfTurnHeuristic("That is plainly wrong"))
+  assert.strictEqual(scoreEndOfTurnHeuristic("we leave now\nright"), scoreEndOfTurnHeuristic("we leave now right"))
+  assert.strictEqual(scoreEndOfTurnHeuristic("we leave now\tright"), scoreEndOfTurnHeuristic("we leave now right"))
+  assert.strictEqual(scoreEndOfTurnHeuristic("we leave now 'right'"), scoreEndOfTurnHeuristic("we leave now right"))
+})
