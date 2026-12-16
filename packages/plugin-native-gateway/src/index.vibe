@@ -149,6 +149,10 @@ export effect function observeGatewayEvents(
   port: GatewayPlugin = Gateway,
 ) {
   const gateway = try Machine
+  const current = try gateway.get()
+  if (!mayRouteGatewayRpc(current, endpointId, generation)) {
+    throw new GatewaySessionRefused()
+  }
   return try acquireRelease(
     tryPromise(() => port.addListener("gatewayEvent", (raw) => {
       const decoded = Schema.decodeUnknownOption(GatewayEventSchema)(raw)
