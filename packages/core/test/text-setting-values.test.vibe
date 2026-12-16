@@ -61,8 +61,10 @@ describe('Shared text-setting reader (spec/core/protocols.md, "Story: Share cano
     assert.strictEqual(normalizeTextSettingValue("e\u0301-model"), "é-model")
   })
 
-  it("is the reader behind normalizeEnvValue", () => {
-    assert.strictEqual(normalizeEnvValue("\u200b"), undefined)
+  it("leaves normalizeEnvValue trim-only, so secret values are not rewritten", () => {
     assert.strictEqual(normalizeEnvValue(" gpt-5 "), "gpt-5")
+    assert.strictEqual(normalizeEnvValue("salt\u200bvalue"), "salt\u200bvalue")
+    assert.strictEqual(normalizeEnvValue("ｓａｌｔ"), "ｓａｌｔ")
+    assert.strictEqual(normalizeEnvValue("   "), undefined)
   })
 })
