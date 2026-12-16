@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { insideCloudCoverage } from "../src/client/cloud-provider.vibe"
+
+describe("insideCloudCoverage antimeridian region", () => {
+  it.effect("covers the places a region crossing the antimeridian holds", effect () => {
+    const coverage = { regions: [{ bounds: [170, -20, -170, 20] }] }
+    try Effect.try(() => {
+      assert.strictEqual(insideCloudCoverage(coverage as never, { latitude: 0, longitude: 179 } as never), true)
+      assert.strictEqual(insideCloudCoverage(coverage as never, { latitude: 0, longitude: -179 } as never), true)
+      assert.strictEqual(insideCloudCoverage(coverage as never, { latitude: 0, longitude: 0 } as never), false)
+      assert.strictEqual(insideCloudCoverage(coverage as never, { latitude: 30, longitude: 179 } as never), false)
+    })
+  })
+})
