@@ -292,12 +292,16 @@ const MAJORS: Record<string, number> = { tailwindcss: 4, alchemy: 2 };
 const YAML_ENTRY = /^\s*["']?([^"'\s:]+(?:\/[^"'\s:]+)?)["']?\s*:\s*(?:"([^"]*)"|'([^']*)'|([^"'\s]*))\s*$/;
 
 /** The versions pnpm-workspace.yaml's catalogs give each dependency: "" for the default (`catalog:` or `catalogs.default`), a name for each other of `catalogs:`. */
+export function workspaceLineWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+}
+
 function catalogs(workspace: string): Map<string, Map<string, string>> {
   const found = new Map<string, Map<string, string>>();
   let block: "catalog" | "catalogs" | undefined, current: Map<string, string> | undefined, depth = 0;
   for (const raw of workspace.split(/\r?\n/)) {
     const line = raw.replace(/\s+#.*$/, "");
-    if (!line.trim() || line.trimStart().startsWith("#")) continue;
+    if (!workspaceLineWritten(line) || line.trimStart().startsWith("#")) continue;
     const indent = line.length - line.trimStart().length;
     const entry = YAML_ENTRY.exec(line);
     const value = entry && (entry[2] ?? entry[3] ?? entry[4]);
@@ -318,7 +322,7 @@ function workspaceOverrides(workspace: string): [string, string][] {
   let inside = false;
   for (const raw of workspace.split(/\r?\n/)) {
     const line = raw.replace(/\s+#.*$/, "");
-    if (!line.trim() || line.trimStart().startsWith("#")) continue;
+    if (!workspaceLineWritten(line) || line.trimStart().startsWith("#")) continue;
     if (!/^\s/.test(line)) { inside = /^overrides:\s*$/.test(line); continue; }
     const entry = inside ? YAML_ENTRY.exec(line) : undefined;
     const value = entry && (entry[2] ?? entry[3] ?? entry[4]);
