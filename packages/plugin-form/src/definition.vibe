@@ -149,7 +149,7 @@ function findCycle(nodes: readonly string[], depsByNode: ReadonlyMap<string, rea
 }
 
 export effect function resolveFormDefinition(input: FormDefinitionInput): ResolvedFormDefinition!(InvalidFormDefinition | CyclicFormDependency) {
-  const formId = input.formId.trim()
+  const formId = input.formId.replace(/[\u200b\ufeff\u2060]/gu, "").trim()
   if (formId === "") throw new InvalidFormDefinition({ reason: "Form identifier must not be empty." })
   const ttlMs = input.ttlMs ?? 3_600_000
   if (!Number.isInteger(ttlMs) || ttlMs <= 0) {
