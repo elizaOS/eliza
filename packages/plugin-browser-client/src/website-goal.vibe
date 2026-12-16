@@ -128,7 +128,7 @@ export function parseGoalContract(originalRedactedRequest: string, rawModelOutpu
       specEntries.push({
         exactKeys,
         textNonempty: textStr.length > 0,
-        conditionNonblank: condStr.trim().length > 0,
+        conditionNonblank: condStr.replace(/[\u200b\ufeff\u2060]/gu, "").trim().length > 0,
         conditionUnits: condStr.length,
         role: roleStr,
         kind: kindStr,
