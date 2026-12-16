@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { getTrimmedSetting } from "../src/config.vibe"
+
+describe("getTrimmedSetting zero-width model", () => {
+  it.effect("uses the model its setting zero-width characters hide", effect () => {
+    const runtime = { getSetting: (key: string) => ({ OPENAI_SMALL_MODEL: "gpt\u200b-5.6-luna" }[key]) } as never
+    try Effect.try(() => {
+      assert.strictEqual(getTrimmedSetting(runtime, "OPENAI_SMALL_MODEL"), "gpt-5.6-luna")
+      assert.strictEqual(getTrimmedSetting(runtime, "OPENAI_LARGE_MODEL"), "")
+    })
+  })
+})
