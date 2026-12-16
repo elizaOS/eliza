@@ -260,6 +260,15 @@ module node {
     if (options.signal?.aborted) {
       throw new KeylessWebSearchUnavailableError({ provider, reason: "aborted" })
     }
+    if (
+      !Number.isFinite(options.timeoutMs) ||
+      options.timeoutMs <= 0 ||
+      options.timeoutMs > 4294967295 ||
+      !Number.isSafeInteger(options.maxResponseBytes) ||
+      options.maxResponseBytes <= 0
+    ) {
+      throw new Error("Bounded web search transport limits required")
+    }
     const timeoutSignal = AbortSignal.timeout(Math.max(1, options.timeoutMs))
     const combinedSignal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal
     const failure = (cause: unknown): KeylessWebSearchUnavailableError =>

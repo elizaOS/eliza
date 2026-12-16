@@ -365,6 +365,15 @@ describe("Keyless search and public article fetch transport", () => {
       searchKeylessWeb("oversized", { fetchImpl: async () => mcpResponse("x".repeat(2000)), maxResponseBytes: 100 }),
     ).rejects.toMatchObject({ reason: "response_too_large" })
 
+    const boundedFetch = vi.fn(async () => mcpResponse("unused"))
+    await expect(searchKeylessWeb("nan-timeout", { fetchImpl: boundedFetch, timeoutMs: Number.NaN })).rejects.toThrow(
+      "Bounded web search transport limits required",
+    )
+    await expect(
+      searchKeylessWeb("nan-cap", { fetchImpl: boundedFetch, maxResponseBytes: Number.NaN }),
+    ).rejects.toThrow("Bounded web search transport limits required")
+    expect(boundedFetch).not.toHaveBeenCalled()
+
     const unicode = await searchKeylessWeb("unicode", {
       fetchImpl: async () => mcpResponse(`${"x".repeat(19)}🤖${"y".repeat(20)}`),
       maxResultChars: 5,
