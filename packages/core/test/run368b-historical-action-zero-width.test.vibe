@@ -3,6 +3,9 @@ import { historicalTextWritten } from "../src/runtime/completion-context.vibe"
 
 it("No historical action or scope renders as nothing", () => {
   assert.isFalse(historicalTextWritten("\u200b"))
+  assert.isFalse(historicalTextWritten("\u2060"))
+  assert.isFalse(historicalTextWritten("\u00ad"))
+  assert.isFalse(historicalTextWritten("\u0600"))
   assert.isFalse(historicalTextWritten("  "))
   assert.isTrue(historicalTextWritten("mail.send"))
 })
