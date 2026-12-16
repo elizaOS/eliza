@@ -31,8 +31,13 @@ const workflowProtocolLimit = 5
 const deviceKeyPattern = /^[a-f0-9]{64}$/
 const offeredCapabilities: readonly string[] = allCapabilities.map(capabilityName)
 
+export function labelWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
+const Written = Schema.String.check(Schema.isMaxLength(128), Schema.makeFilter(labelWritten))
 const Registration = Schema.Struct({
-  label: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(128))),
+  label: Schema.optionalKey(Written),
   workflowProtocol: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   capabilities: Schema.optionalKey(Schema.Array(Schema.String)),
 })
