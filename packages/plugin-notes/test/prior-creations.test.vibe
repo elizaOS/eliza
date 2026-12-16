@@ -1,0 +1,27 @@
+// spec/notes/records.md, "The earlier document is imported once, exactly, and never over the collection"
+import { assert, describe, it } from "@effect/vitest"
+import { importPriorDocument } from "../src/prior.vibe"
+
+const saved = { id: "trip-plan", title: "Trip", body: "\npack the tent", color: "green", createdAt: "2026-10-01T08:00:00.000Z", updatedAt: "2026-10-02T08:00:00.000Z" }
+const gone = { id: "old-list", title: "Old list", body: "", color: "yellow", createdAt: "2026-09-01T08:00:00.000Z", updatedAt: "2026-09-01T08:00:00.000Z" }
+const earlier = {
+  schemaVersion: 3, revision: 7, persistedAt: "2026-10-02T08:00:00.000Z", notes: [saved],
+  trash: [{ note: gone, deletedAt: "2026-10-03T08:00:00.000Z" }],
+}
+
+const priorOf = (noteCreations: Record<string, string>) => ({
+  raw: JSON.stringify({ ...earlier, noteCreations }),
+  digest: "a".repeat(64),
+})
+
+describe("earlier notes creations", () => {
+  it.effect("imports creations that name a held or trashed note", effect () => {
+    const imported = try importPriorDocument(priorOf({ "workflow-step": "trip-plan", "earlier-step": "old-list" }), "2026-11-20T10:00:00.000Z")
+    assert.deepStrictEqual(imported.creations, { "workflow-step": "trip-plan", "earlier-step": "old-list" })
+  })
+
+  it.effect("refuses a creation that names a note the document does not hold", effect () => {
+    const refused = try Effect.flip(importPriorDocument(priorOf({ "workflow-step": "missing-note" }), "2026-11-20T10:00:00.000Z"))
+    assert.include(refused.reason, "creation for a note it does not hold")
+  })
+})
