@@ -51,3 +51,10 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(mcpProviderDataText("\u180B"), undefined)
   assert.strictEqual(mcpProviderDataText("\u034F"), undefined)
 })
+
+it("a trailing extender run survives whole", () => {
+  assert.strictEqual(mcpProviderDataText("\❤\️\️"), "\❤\️\️")
+  assert.strictEqual(mcpProviderDataText("x\͏\͏"), "x\͏\͏")
+  assert.strictEqual(mcpProviderDataText("x\᠋\᠌"), "x\᠋\᠌")
+  assert.strictEqual(mcpProviderDataText("1\️\⃣\️"), "1\️\⃣\️")
+})
