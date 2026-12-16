@@ -236,12 +236,10 @@ export function goalRouteImportCountId(value: string | undefined): string | unde
 
 export function goalRouteImportCountRow(row: GoalViewRow): GoalViewRow | undefined {
   const title = goalRouteImportCountText(row.title)
-  const goalStatus = goalRouteImportCountText(row.goalStatus)
-  const goalReview = goalRouteImportCountText(row.goalReview)
   if (goalRouteImportCountId(row.ownerId) !== row.ownerId || goalRouteImportCountId(row.goalId) !== row.goalId || title === undefined) return undefined
-  if (goalStatus === undefined || goalRouteImportCountId(goalStatus) !== goalStatus || /\p{M}/u.test(goalStatus)) return undefined
-  if (goalReview === undefined || goalRouteImportCountId(goalReview) !== goalReview || /\p{M}/u.test(goalReview)) return undefined
-  return { ...row, title, goalStatus: goalStatus as GoalViewRow["goalStatus"], goalReview: goalReview as GoalViewRow["goalReview"] }
+  if (goalRouteImportCountId(row.goalStatus) !== row.goalStatus || /\p{M}/u.test(row.goalStatus)) return undefined
+  if (goalRouteImportCountId(row.goalReview) !== row.goalReview || /\p{M}/u.test(row.goalReview)) return undefined
+  return { ...row, title }
 }
 
 export function goalRouteImportCountReply(row: GoalViewRow): { readonly imported: true; readonly goal: GoalViewRow; readonly count: number } | undefined {

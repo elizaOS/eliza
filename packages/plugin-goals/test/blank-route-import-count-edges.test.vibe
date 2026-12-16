@@ -76,3 +76,8 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(goalRouteImportCountText("a\uFE0F\u0301\u034F"), "a\uFE0F")
   assert.strictEqual(goalRouteImportCountText("e\u0301\uFE0F"), "e\u0301\uFE0F")
 })
+
+it("exact enum spellings are not cleaned before validation", () => {
+  assert.deepStrictEqual(goalRouteImportCountReply({ ownerId: "owner-1", goalId: "goal-1", title: "Ship it", goalStatus: "GoalActive", goalReview: "ReviewIdle" } as never), { imported: true, goal: { ownerId: "owner-1", goalId: "goal-1", title: "Ship it", goalStatus: "GoalActive", goalReview: "ReviewIdle" }, count: 1 })
+  assert.strictEqual(goalRouteImportCountReply({ ownerId: "owner-1", goalId: "goal-1", title: "Ship it", goalStatus: "\u200bGoalActive", goalReview: "ReviewIdle" } as never), undefined)
+})
