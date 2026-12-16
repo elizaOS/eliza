@@ -9,8 +9,14 @@ describe("place zero-width name", () => {
       categories: ["ferry"],
       attribution: "OpenStreetMap contributors", fetchedAt: 1700000000000,
     })
+    const refused = place({
+      providerId: "cloud", id: "place-2", name: "\u2060\u00ad",
+      coordinate: { latitude: 37.7955, longitude: -122.3937 },
+      attribution: "OpenStreetMap contributors", fetchedAt: 1700000000000,
+    }) catch () => "refused"
     try Effect.try(() => {
       assert.strictEqual(kept.name, "Ferry Building")
+      assert.strictEqual(refused, "refused")
       assert.deepStrictEqual(kept.categories, ["ferry"])
     })
   })
