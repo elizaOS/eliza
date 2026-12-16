@@ -54,8 +54,8 @@ const reviewWords = "(?:ask(?: me)? first|let me (?:approve|review|see)(?: it)? 
 const askFirst = new RegExp(`^${reviewWords}[:;,?.! ]+|[:;,?.! ]+(?:and |but )?${reviewWords}$`, "iu")
 const latestText = /^(?:(?:texted|messaged) me (?:last|most recently|just now)|(?:last|just) (?:texted|messaged) me)$/iu
 
-function senderWords(request: string): string {
-  return request.trim().replace(/\s+/gu, " ").replace(politeLead, "").replace(/[.!?]+$/u, "").replace(/,? please$/iu, "")
+export function senderWords(request: string): string {
+  return request.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8]/gu, "").trim().replace(/\s+/gu, " ").replace(politeLead, "").replace(/[.!?]+$/u, "").replace(/,? please$/iu, "")
 }
 
 // spec/agent/deviceActions/telephony.md, "A latest-sender read names the whole address only when the owner asked for the whole number, on a phone that names it"

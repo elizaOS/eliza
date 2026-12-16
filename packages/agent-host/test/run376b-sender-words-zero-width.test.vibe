@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { senderWords } from "../src/device-actions/proposal/reads-first.vibe"
+
+it("A sender request reads past characters that render as nothing", () => {
+  assert.strictEqual(senderWords("please show\ufe0f the number"), "show the number")
+  assert.strictEqual(senderWords("please show the number"), "show the number")
+  assert.strictEqual(senderWords("\u2066"), "")
+})
