@@ -209,9 +209,15 @@ effect function observe(method: FactorMethod, secrets: Held, code: string, state
   return try smsObserved(smsDigest, smsBinding, code)
 }
 
+export function sixDigitCode(code: string): string | undefined {
+  const digits = code.replace(/[\s-]/g, "")
+  return codePattern.test(digits) ? digits : undefined
+}
+
 effect function sixDigits(code: string): string!Refused {
-  if (!codePattern.test(code)) throw refused("InvalidRequest")
-  return code
+  const digits = sixDigitCode(code)
+  if (digits === undefined) throw refused("InvalidRequest")
+  return digits
 }
 
 effect function sessionOf(caller: Caller): SessionCaller!Refused {
