@@ -38,7 +38,7 @@ const argumentKeys = new Set(["arguments", "args", "parameters", "params", "inpu
 const bracketName = /^\[([a-z][a-z0-9_]*)/u
 
 export function actionNameKey(name: string): string {
-  return name.replace(/^functions\./u, "").toUpperCase().replace(/[^A-Z0-9]/gu, "")
+  return name.replace(/^functions\./iu, "").toUpperCase().replace(/[^A-Z0-9]/gu, "")
 }
 
 interface Named {
