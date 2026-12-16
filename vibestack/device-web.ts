@@ -452,6 +452,7 @@ async function defaultStartServer(
   let announcedUrl: string | undefined;
   let stderrBuf = "";
   let exited: { code: number | null; signal: NodeJS.Signals | null } | undefined;
+  let spawnError: Error | undefined;
 
   const onChunk = (chunk: Buffer) => {
     const text = chunk.toString("utf8");
@@ -464,10 +465,17 @@ async function defaultStartServer(
     onChunk(chunk);
   });
   child.once("exit", (code, signal) => { exited = { code, signal }; });
+  child.once("error", (error) => { spawnError = error; });
 
   const deadline = Date.now() + READY_TIMEOUT_MS;
   while (Date.now() < deadline) {
     if (announcedUrl) return { localUrl: announcedUrl, child };
+    if (spawnError) {
+      throw new NativeDeviceError(
+        "COMMAND_FAILED",
+        `Web server could not be started (${step.command}): ${spawnError.message}`,
+      );
+    }
     if (exited) {
       throw new NativeDeviceError(
         "COMMAND_FAILED",
