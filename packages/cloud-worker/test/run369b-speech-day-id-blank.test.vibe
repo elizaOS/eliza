@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { speechDayWritten } from "../src/services/speech-session.vibe"
+
+it("No speech day id renders as nothing", () => {
+  assert.isFalse(speechDayWritten("\u200b"))
+  assert.isFalse(speechDayWritten("  "))
+  assert.isTrue(speechDayWritten("day-1"))
+})

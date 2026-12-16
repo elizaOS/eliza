@@ -615,9 +615,14 @@ const observedDayKey = (cache: InferenceCache, user: string, day: number) => cac
 const pendingDailyUse = (cache: InferenceCache) => cache.prefix + 'speech:day:pending'
 const dueDailyUse = (cache: InferenceCache) => cache.prefix + 'speech:day:due'
 const closingSpeechDays = (cache: InferenceCache) => cache.prefix + 'speech:day:closing'
+export function speechDayWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
+const WrittenId = Schema.String.check(Schema.isMinLength(1), Schema.makeFilter(speechDayWritten))
 const decodeDailyUse = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({
-  id: Schema.NonEmptyString, userId: Schema.NonEmptyString, day: Schema.Int, activationNonce: Schema.NonEmptyString,
-  sequence: Schema.Int.check(Schema.isGreaterThan(0)), sessionId: Schema.NonEmptyString, window: Schema.Int.check(Schema.isGreaterThan(0)),
+  id: WrittenId, userId: WrittenId, day: Schema.Int, activationNonce: WrittenId,
+  sequence: Schema.Int.check(Schema.isGreaterThan(0)), sessionId: WrittenId, window: Schema.Int.check(Schema.isGreaterThan(0)),
   admittedAt: Schema.Int, complimentary: Schema.optionalKey(Schema.Boolean)
 })))
 const decodeFrozenDay = Schema.decodeUnknownEffect(Schema.Tuple([Schema.NonEmptyString, Schema.NonEmptyString, Schema.Int, Schema.NonEmptyString, Schema.Int, Schema.Int]))
@@ -640,7 +645,7 @@ export effect function refreshSpeechDay(cache: InferenceCache, userId: string, d
       try releaseSpeechDay({ id: owner.id, userId, day, activationNonce: null, fenceThrough: 0, usedMs: owner.seedMs })
       throw refused("ServiceUnavailable", "NoReason", now + 1000)
     }
-    if (typeof prepared !== "string" || prepared === "") throw refused("ServiceUnavailable")
+    if (typeof prepared !== "string" || !speechDayWritten(prepared)) throw refused("ServiceUnavailable")
     const opened = try activateSpeechDay({ id: owner.id, userId, day, activationNonce: prepared })
     opened.activationNonce
   }
