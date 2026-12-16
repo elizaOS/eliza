@@ -19,6 +19,26 @@ import { authenticateIn, deviceKeyPerMinute, inferenceCredential, type Caller } 
 import { defaultMaxBodyBytes, matchRoute, type CloudContext, type Route } from "./routes.vibe"
 
 const requestIdPattern = /^[A-Za-z0-9._:-]{8,128}$/
+
+// A replay receipt is keyed by the client's own key, so only a key shaped
+// like a request id may name one. A blank, short, or oversized
+// idempotency-key would otherwise make unrelated requests in the same
+// organization share one replay receipt, and an x-request-id the transport
+// itself rejects must not turn the server-generated id into a replay key.
+export function inferenceReplayReceipt(
+  headers: Readonly<Record<string, string | undefined>>,
+  requestId: string,
+): { readonly service: "inference"; readonly requestId: string } | undefined {
+  const idempotencyKey = headers["idempotency-key"]
+  if (idempotencyKey !== undefined && requestIdPattern.test(idempotencyKey)) {
+    return { service: "inference", requestId: idempotencyKey }
+  }
+  const given = headers["x-request-id"]
+  return given !== undefined && requestIdPattern.test(given)
+    ? { service: "inference", requestId }
+    : undefined
+}
+
 type Compatibility = (route: Route) => (HttpServerResponse.HttpServerResponse | undefined)!Refused
 
 interface TransportOptions {
@@ -125,9 +145,8 @@ effect function dispatch(routes: ReadonlyArray<Route>, options: TransportOptions
     const preparation = compute.readOnly && route.path === "/api/v1/voice/tts" && offered && request.headers["idempotency-key"] !== undefined && credential !== undefined
       ? try exit(provideService(prepareSynthesis({ request }), HttpServerRequest.MaxBodySize, ByteSize.bytes(limit))) : undefined
     if (preparation && Exit.isSuccess(preparation)) synthesis = preparation.value
-    const hasClientReplayKey = request.headers["idempotency-key"] !== undefined || request.headers["x-request-id"] !== undefined
     const receipt: InferenceRate["replay"] = !compute.readOnly ? undefined : synthesis ? { service: "speech", requestId: synthesis.requestId }
-      : route.area === "ChatCompletionRoutes" && hasClientReplayKey ? { service: "inference", requestId: request.headers["idempotency-key"] ?? requestId } : undefined
+      : route.area === "ChatCompletionRoutes" ? inferenceReplayReceipt(request.headers, requestId) : undefined
     const decision = try tryPromise({
       try: () => compute.admit(authorization, { rateClass: route.rateClass, ingress, credentialLimit: route.credentialLimit, complimentaryComputeRoute: complimentaryComputeRoute(route), replay: receipt }),
       catch: () => refused("ServiceUnavailable", "NoReason", now + lookupRetryMs)
