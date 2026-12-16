@@ -82,3 +82,8 @@ it("a keycap with selectors or a second enclosing mark is not mutated", () => {
   assert.strictEqual(goalRouteImportReplyText("x1\u20E3\u20DD"), "x1\u20E3\u20DD")
   assert.strictEqual(goalRouteImportReplyText("1\u20E3\u20E3"), "1\u20E3")
 })
+
+it("exact enum spellings are not cleaned before validation", () => {
+  assert.strictEqual(goalRouteImportReplyRow({ ownerId: "owner-1", goalId: "goal-1", title: "Ship it", goalStatus: "\u200bGoalActive", goalReview: "ReviewIdle" } as never), undefined)
+  assert.strictEqual(goalRouteImportReplyRow({ ownerId: "owner-1", goalId: "goal-1", title: "Ship it", goalStatus: "GoalActive", goalReview: "\u2800ReviewIdle" } as never), undefined)
+})

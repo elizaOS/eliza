@@ -236,12 +236,10 @@ export function goalRouteImportReplyId(value: string | undefined): string | unde
 
 export function goalRouteImportReplyRow(row: GoalViewRow): GoalViewRow | undefined {
   const title = goalRouteImportReplyText(row.title)
-  const goalStatus = goalRouteImportReplyText(row.goalStatus)
-  const goalReview = goalRouteImportReplyText(row.goalReview)
   if (goalRouteImportReplyId(row.ownerId) !== row.ownerId || goalRouteImportReplyId(row.goalId) !== row.goalId || title === undefined) return undefined
-  if (goalStatus === undefined || goalRouteImportReplyId(goalStatus) !== goalStatus || /\p{M}/u.test(goalStatus)) return undefined
-  if (goalReview === undefined || goalRouteImportReplyId(goalReview) !== goalReview || /\p{M}/u.test(goalReview)) return undefined
-  return { ...row, title, goalStatus: goalStatus as GoalViewRow["goalStatus"], goalReview: goalReview as GoalViewRow["goalReview"] }
+  if (goalRouteImportReplyId(row.goalStatus) !== row.goalStatus || /\p{M}/u.test(row.goalStatus)) return undefined
+  if (goalRouteImportReplyId(row.goalReview) !== row.goalReview || /\p{M}/u.test(row.goalReview)) return undefined
+  return { ...row, title }
 }
 
 export function goalRoutes(resolveContext: () => Promise<GoalRouteContext | undefined>): readonly GoalRoute[] {
