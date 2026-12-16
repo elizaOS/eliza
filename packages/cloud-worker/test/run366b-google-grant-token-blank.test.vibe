@@ -3,5 +3,7 @@ import { grantTokenWritten } from "../src/services/google/grant-access.vibe"
 
 it("No Google grant token renders as nothing", () => {
   assert.isFalse(grantTokenWritten("\u200b"))
+  assert.isFalse(grantTokenWritten("\u2060"))
+  assert.isFalse(grantTokenWritten("\u00ad"))
   assert.isTrue(grantTokenWritten("ya29.token"))
 })
