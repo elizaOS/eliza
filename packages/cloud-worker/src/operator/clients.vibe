@@ -25,9 +25,13 @@ interface RegistrationInput {
   readonly enabled: boolean
 }
 
+export function clientDisplayWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 const ClientEntry = Schema.Struct({
   clientId: Schema.String,
-  displayName: Schema.String,
+  displayName: Schema.String.check(Schema.isMinLength(1), Schema.makeFilter(clientDisplayWritten)),
   androidPackage: Schema.String,
   certFingerprints: Schema.Array(Schema.String),
   signInReturn: Schema.String,
