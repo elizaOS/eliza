@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { updateRequestWords } from "../src/device-actions/proposal/families/system.vibe"
+
+it("An update request reads past characters that render as nothing", () => {
+  assert.strictEqual(updateRequestWords("check\u2066 for updates"), "check for updates")
+  assert.strictEqual(updateRequestWords("check for updates"), "check for updates")
+  assert.strictEqual(updateRequestWords("\u2069"), "")
+  assert.strictEqual(updateRequestWords("check\u200d for\ufe0f updates"), "check for updates")
+  assert.strictEqual(updateRequestWords("check\u206a for\u00ad updates"), "check for updates")
+  assert.strictEqual(updateRequestWords("check\u{e0100} for updates"), "check for updates")
+})
