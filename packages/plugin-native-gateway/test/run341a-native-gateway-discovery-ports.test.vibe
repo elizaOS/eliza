@@ -1,0 +1,29 @@
+import { assert, describe, it } from "@effect/vitest"
+import { discoverGateways, listDiscoveredGateways } from "../src/index.vibe"
+
+describe("gateway discovery ports", () => {
+  it.effect("lists no discovered gateway at a port that cannot hold", effect () => {
+    const gateway = (stableId: string, port: number) => ({
+      stableId, name: stableId, host: "gw.local", port, tlsEnabled: false, isLocal: true,
+    })
+    const reply = {
+      status: "ok",
+      gateways: [
+        gateway("a", 18789), gateway("b", 0), gateway("c", 70000), gateway("d", 18789.5),
+        { ...gateway("e", 18789), gatewayPort: 0 },
+        { ...gateway("f", 18789), canvasPort: 70000 },
+        { ...gateway("g", 18789), gatewayPort: 18790, canvasPort: 18791 },
+      ],
+    }
+    const port = {
+      startDiscovery: async () => reply,
+      getDiscoveredGateways: async () => reply,
+    }
+    const discovered = try discoverGateways({ timeout: 500 }, port as never)
+    const listed = try listDiscoveredGateways(port as never)
+    try Effect.try(() => {
+      assert.deepStrictEqual(discovered.gateways.map((entry) => entry.stableId), ["a", "g"])
+      assert.deepStrictEqual(listed.gateways.map((entry) => entry.stableId), ["a", "g"])
+    })
+  })
+})
