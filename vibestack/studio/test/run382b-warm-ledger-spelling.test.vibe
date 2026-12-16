@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { parseLedger } from "../../remote/warm.ts"
+
+it("A spec ledger reads past its spelling", () => {
+  const sha = "AB".repeat(32)
+  const ledger = parseLedger({ box: " box-1\\u2066 ", imported: { [sha]: " 2026-01-01\\u2069 " }, published: [{ sha256: sha, bytes: "12", entries: "2", at: "2026-01-01", format: " Keyed\\u206a " }], fresh: [" slug/entry\\ufe0f "], reads: { " slug ": "PLAIN" } })
+  assert.strictEqual(ledger.box, "box-1")
+  assert.strictEqual(ledger.published[0]?.sha256, "ab".repeat(32))
+  assert.strictEqual(ledger.published[0]?.bytes, 12)
+  assert.strictEqual(ledger.published[0]?.format, "keyed")
+  assert.deepStrictEqual(ledger.fresh, ["slug/entry"])
+  assert.deepStrictEqual(ledger.reads, { slug: "plain" })
+})
