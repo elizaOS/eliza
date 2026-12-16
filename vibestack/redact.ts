@@ -229,6 +229,16 @@ export function isSecretKeyName(key: string): boolean {
   for (const word of words) {
     if (
       word === "secret" ||
+      word === "seed" ||
+      word === "seeds" ||
+      word === "seedphrase" ||
+      word === "seedphrases" ||
+      word === "mnemonic" ||
+      word === "mnemonics" ||
+      word === "mnemonicphrase" ||
+      word === "mnemonicphrases" ||
+      word === "passphrase" ||
+      word === "passphrases" ||
       word === "secrets" ||
       word === "password" ||
       word === "passwords" ||
