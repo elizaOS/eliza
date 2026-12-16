@@ -1,0 +1,47 @@
+// spec/embeddings/index.md, "A failed primary can use a configured fallback once"
+import { assert, it } from "@effect/vitest"
+import { embeddingProviderFailureId, embeddingProviderFailureText, embeddingProviderFailureReason } from "../src/errors.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(embeddingProviderFailureText("\u200b"), undefined)
+  assert.strictEqual(embeddingProviderFailureText("\u2800"), undefined)
+  assert.strictEqual(embeddingProviderFailureText("\uFFFC"), undefined)
+  assert.strictEqual(embeddingProviderFailureText("\u{16FE4}"), undefined)
+  assert.strictEqual(embeddingProviderFailureText("\u11A7"), undefined)
+  assert.strictEqual(embeddingProviderFailureText("\u11FF"), undefined)
+  assert.strictEqual(embeddingProviderFailureText("\u0301"), undefined)
+  assert.strictEqual(embeddingProviderFailureText("\uFFFF"), undefined)
+  assert.strictEqual(embeddingProviderFailureText("\uD800"), undefined)
+  assert.strictEqual(embeddingProviderFailureText("\uE000"), undefined)
+  assert.strictEqual(embeddingProviderFailureText("\u0378"), undefined)
+  assert.strictEqual(embeddingProviderFailureText("e\u0301"), "e\u0301")
+  assert.strictEqual(embeddingProviderFailureText("report\u200b"), "report")
+  assert.strictEqual(embeddingProviderFailureText("Ana \u0301"), "Ana")
+  assert.strictEqual(embeddingProviderFailureText("status"), "status")
+  assert.strictEqual(embeddingProviderFailureText("class"), "class")
+  assert.strictEqual(embeddingProviderFailureText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(embeddingProviderFailureText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(embeddingProviderFailureText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("report no blank-rendering reason from an embedding provider failure", () => {
+  assert.strictEqual(embeddingProviderFailureText("Endpoint unreachable"), "Endpoint unreachable")
+  assert.strictEqual(embeddingProviderFailureText("\u200b"), undefined)
+  assert.strictEqual(embeddingProviderFailureId("ABORT_ERR"), "ABORT_ERR")
+  assert.strictEqual(embeddingProviderFailureReason("\u200b"), "Embedding provider failed.")
+  assert.strictEqual(embeddingProviderFailureReason("\u200bEndpoint unreachable\u200b"), "Endpoint unreachable")
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(embeddingProviderFailureText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(embeddingProviderFailureText("hello \u{E0100}"), "hello")
+  assert.strictEqual(embeddingProviderFailureText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(embeddingProviderFailureText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(embeddingProviderFailureText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(embeddingProviderFailureText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(embeddingProviderFailureText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(embeddingProviderFailureText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(embeddingProviderFailureText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(embeddingProviderFailureText("\u180B"), undefined)
+  assert.strictEqual(embeddingProviderFailureText("\u034F"), undefined)
+})
