@@ -28,6 +28,7 @@ import {
   handleBatchTextEmbedding,
   handleTextEmbedding,
   plugin,
+  redactEndpointUrl,
   shouldEnable,
   validateEmbeddingDimension,
 } from "../src/index.vibe"
@@ -751,5 +752,30 @@ describe('Confidential inference, bounded fallback, HTTP diagnostics, and cancel
     } finally {
       await server.close()
     }
+  })
+})
+
+describe('Endpoint credentials stay out of logs and errors (spec/embeddings/index.md, "An endpoint\'s API key leaves only as the bearer of that endpoint\'s request")', () => {
+  it('redacts userinfo, query and fragment from an endpoint URL named in a log or error', () => {
+    assert.strictEqual(
+      redactEndpointUrl("https://user:TopSecret123@embed.example/v1/embeddings?api_key=QuerySecret9#frag"),
+      "https://embed.example/v1/embeddings",
+    )
+    assert.strictEqual(redactEndpointUrl("https://embed.example/v1"), "https://embed.example/v1")
+    assert.strictEqual(redactEndpointUrl("/v1?api_key=QuerySecret9"), "/v1")
+  })
+
+  it('keeps a credential-bearing base URL secret out of the failure message and url', async () => {
+    const { runtime } = makeRuntime({
+      EMBEDDING_BASE_URL: "http://user:TopSecret123@127.0.0.1:9/v1?api_key=QuerySecret9",
+      EMBEDDING_DIMENSIONS: "384",
+      EMBEDDING_FALLBACK_BASE_URL: "",
+    })
+    const err = await expectRejects(() => handleTextEmbedding(runtime, "hello"))
+    assert.ok(err instanceof Error)
+    assert.ok(!err.message.includes("TopSecret123"), err.message)
+    assert.ok(!err.message.includes("QuerySecret9"), err.message)
+    assert.strictEqual(modelProviderErrorDetail(err)?.url, "http://127.0.0.1:9/v1")
+    assert.ok(!String((err as { cause?: unknown }).cause ?? "").includes("TopSecret123"))
   })
 })

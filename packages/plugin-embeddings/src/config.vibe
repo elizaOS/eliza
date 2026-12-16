@@ -107,6 +107,39 @@ function nonEmptySetting(runtime: IAgentRuntime, key: string): string | undefine
   return value && value.length > 0 ? value : undefined
 }
 
+export function redactEndpointUrl(value: string): string {
+  try {
+    const url = new URL(value)
+    url.username = ""
+    url.password = ""
+    url.search = ""
+    url.hash = ""
+    return url.toString()
+  } catch {
+    return value.replace(/\/\/[^/@?#]*@/, "//").split(/[?#]/)[0] ?? value
+  }
+}
+
+export function scrubEndpointSecrets(text: string, endpointUrl: string): string {
+  let secrets: string[]
+  try {
+    const url = new URL(endpointUrl)
+    secrets = [url.password, ...url.searchParams.values()]
+  } catch {
+    return text
+  }
+  let scrubbed = text
+  for (const secret of secrets) {
+    if (secret === "") continue
+    let decoded = secret
+    try { decoded = decodeURIComponent(secret) } catch { /* keep raw form */ }
+    for (const form of new Set([secret, decoded])) {
+      if (form !== "") scrubbed = scrubbed.split(form).join("***")
+    }
+  }
+  return scrubbed
+}
+
 export function getEmbeddingBaseURL(runtime: IAgentRuntime): string | undefined {
   return nonEmptySetting(runtime, "EMBEDDING_BASE_URL")
 }
@@ -176,6 +209,6 @@ export function logResolvedConfig(runtime: IAgentRuntime): void {
   const model = getEmbeddingModel(runtime)
   const dimensions = getSetting(runtime, "EMBEDDING_DIMENSIONS")?.trim() || String(DEFAULT_EMBEDDING_DIMENSIONS)
   logger.info(
-    `[Embeddings] model=${model} dimensions=${dimensions} endpoint=${baseURL ?? "(unset)"} fallback=${fallbackBaseURL ?? "(unset)"}`,
+    `[Embeddings] model=${model} dimensions=${dimensions} endpoint=${baseURL === undefined ? "(unset)" : redactEndpointUrl(baseURL)} fallback=${fallbackBaseURL === undefined ? "(unset)" : redactEndpointUrl(fallbackBaseURL)}`,
   )
 }
