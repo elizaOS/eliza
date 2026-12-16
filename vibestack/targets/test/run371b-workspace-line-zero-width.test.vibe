@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { workspaceLineWritten } from "../../doctor.ts"
+
+it("No workspace line renders as nothing", () => {
+  assert.isFalse(workspaceLineWritten("\u200b"))
+  assert.isFalse(workspaceLineWritten("  "))
+  assert.isTrue(workspaceLineWritten("catalog:"))
+})
