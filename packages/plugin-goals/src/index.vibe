@@ -264,12 +264,10 @@ export function goalImportValuesId(value: string | undefined): string | undefine
 
 export function goalImportValuesRow(row: GoalViewRow): GoalViewRow | undefined {
   const title = goalImportValuesText(row.title)
-  const goalStatus = goalImportValuesText(row.goalStatus)
-  const goalReview = goalImportValuesText(row.goalReview)
   if (goalImportValuesId(row.ownerId) !== row.ownerId || goalImportValuesId(row.goalId) !== row.goalId || title === undefined) return undefined
-  if (goalStatus === undefined || goalImportValuesId(goalStatus) !== goalStatus || /\p{M}/u.test(goalStatus)) return undefined
-  if (goalReview === undefined || goalImportValuesId(goalReview) !== goalReview || /\p{M}/u.test(goalReview)) return undefined
-  return { ...row, title, goalStatus: goalStatus as GoalViewRow["goalStatus"], goalReview: goalReview as GoalViewRow["goalReview"] }
+  if (goalImportValuesId(row.goalStatus) !== row.goalStatus || /\p{M}/u.test(row.goalStatus)) return undefined
+  if (goalImportValuesId(row.goalReview) !== row.goalReview || /\p{M}/u.test(row.goalReview)) return undefined
+  return { ...row, title }
 }
 
 export const goalViewsAction: Action = defineAction(goalViewsActionInstance, {
