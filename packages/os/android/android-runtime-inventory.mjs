@@ -16,7 +16,13 @@ function regular(file) {
   return fs.readFileSync(file);
 }
 
+export function runtimeAbiText(abi) {
+  const spelled = String(abi ?? "").replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase().replace(/_/g, "-");
+  return spelled === "x86-64" ? "x86_64" : spelled;
+}
+
 export function isAndroidExecutableForAbi(bytes, abi) {
+  abi = runtimeAbiText(abi);
   if (!Object.hasOwn(machine, abi) || bytes.length < 64 || bytes.readUInt32BE(0) !== 0x7f454c46
     || bytes[4] !== 2 || bytes[5] !== 1 || bytes.readUInt16LE(16) !== 3
     || bytes.readUInt16LE(18) !== machine[abi]) return false;
@@ -36,6 +42,8 @@ export function isAndroidExecutableForAbi(bytes, abi) {
 }
 
 export function stageRuntimePayload({ runtime, nodeLock, bundle, bundleManifest, sourceCommit, targetAbi, output }) {
+  targetAbi = runtimeAbiText(targetAbi);
+  sourceCommit = String(sourceCommit ?? "").replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase();
   if (!Object.hasOwn(machine, targetAbi) || !/^[a-f0-9]{40}$/.test(sourceCommit))
     fail("Invalid runtime ABI or pinned source commit");
   const executable = regular(runtime.file);
