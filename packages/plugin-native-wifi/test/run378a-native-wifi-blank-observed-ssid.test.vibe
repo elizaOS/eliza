@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { joinNativeWifi } from "../src/index.vibe"
+
+describe("joinNativeWifi blank observed ssid", () => {
+  it.effect("confirms no join by an observed network that renders as nothing", effect () => {
+    const device = {
+      getCapabilities: async () => ({ sdk: 34, approvedJoin: true, internetPanel: true }),
+      addNetworkWithApproval: async () => ({ status: "connected" }),
+      getConnectivity: async () => ({ online: true, validated: true, captivePortal: false, ssid: "\u200b\u2066\u2069\u206a\ufe0f" }),
+      openInternetPanel: async () => "Opened",
+    }
+    const joined = try joinNativeWifi({ ssid: "HomeWifi" }, device as never)
+    try Effect.try(() => assert.strictEqual(joined.report, "WifiNotJoined"))
+  })
+})
