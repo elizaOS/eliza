@@ -345,6 +345,10 @@ export interface ScrubResultAssertionOptions {
   readonly pseudonymAssignments?: readonly PiiPseudonymAssignment[]
 }
 
+export function scrubTextWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 export effect function assertValidScrubResult(
   result: unknown,
   options: ScrubResultAssertionOptions,
@@ -354,7 +358,7 @@ export effect function assertValidScrubResult(
   }
   const r = result as Partial<PiiScrubResult>
 
-  if (typeof r.modelId !== "string" || r.modelId.trim().length === 0) {
+  if (typeof r.modelId !== "string" || !scrubTextWritten(r.modelId)) {
     throw new PiiScrubFabricationError("missing or empty modelId")
   }
   if (r.rulesetVersion !== options.rulesetVersion) {

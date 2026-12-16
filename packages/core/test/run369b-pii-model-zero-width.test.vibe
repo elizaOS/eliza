@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { scrubTextWritten } from "../src/security/pii-scrub-seam.vibe"
+
+it("No PII scrub model renders as nothing", () => {
+  assert.isFalse(scrubTextWritten("\u200b"))
+  assert.isFalse(scrubTextWritten("  "))
+  assert.isTrue(scrubTextWritten("scrubber-1"))
+})
