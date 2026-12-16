@@ -3,6 +3,8 @@ import { cargoTargetWritten } from "../../device-native.ts"
 
 it("No cargo target directory renders as nothing", () => {
   assert.isFalse(cargoTargetWritten("\u200b"))
+  assert.isFalse(cargoTargetWritten("\u2060"))
+  assert.isFalse(cargoTargetWritten("\u00ad"))
   assert.isFalse(cargoTargetWritten("  "))
   assert.isTrue(cargoTargetWritten("target"))
 })
