@@ -29,6 +29,14 @@ describe("Python story evidence", () => {
     )).toEqual(["test_conditional", "test_good"]);
   });
 
+  it("keeps the tests around an f-string whose nested string uses its own quote", () => {
+    expect(active(
+      "def test_label():",
+      '    assert f"{labels["#"]}" == "ready"',
+      "def test_next(): assert work()",
+    )).toEqual(["test_label", "test_next"]);
+  });
+
   it("respects imported aliases and module or class marks even after an active definition", () => {
     expect(active(
       "import pytest as pt",

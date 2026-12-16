@@ -10,8 +10,7 @@ interface PythonSource {
 
 export function scanPythonLines(lines: readonly string[]): PythonSource {
   const result: PythonSource = { code: [], comments: [], docstrings: [] };
-  let quote = "";
-  let docStart: number | undefined;
+  const stack: { quote: string; formatted: boolean; depth: number; doc?: number; prefix: string }[] = [];
   let allowsDoc = true;
   let offset = 0;
   let header = "";
@@ -19,13 +18,32 @@ export function scanPythonLines(lines: readonly string[]): PythonSource {
     let code = "";
     for (let i = 0; i < raw.length;) {
       const ch = raw[i]!;
-      if (quote) {
+      const frame = stack.at(-1);
+      if (frame && frame.depth) {
+        if (ch === "#") {
+          result.comments.push([offset + i, offset + raw.length]);
+          break;
+        }
+        if (ch === '"' || ch === "'") {
+          const quote = raw.startsWith(ch.repeat(3), i) ? ch.repeat(3) : ch;
+          stack.push({ quote, formatted: /^(?:f|rf|fr)$/i.test(frame.prefix), depth: 0, prefix: "" });
+          i += quote.length;
+          continue;
+        }
+        if (ch === "{") frame.depth++;
+        else if (ch === "}") frame.depth--;
+        frame.prefix = /[A-Za-z_]/.test(ch) ? frame.prefix + ch : "";
+        i++;
+        continue;
+      }
+      if (frame) {
         if (ch === "\\") { i += 2; continue; }
-        if (!raw.startsWith(quote, i)) { i++; continue; }
-        i += quote.length;
-        if (docStart !== undefined && /^\s*(?:#.*)?$/.test(raw.slice(i))) result.docstrings.push([docStart, offset + i]);
-        quote = "";
-        docStart = undefined;
+        if (frame.formatted && (raw.startsWith("{{", i) || raw.startsWith("}}", i))) { i += 2; continue; }
+        if (frame.formatted && ch === "{") { frame.depth = 1; frame.prefix = ""; i++; continue; }
+        if (!raw.startsWith(frame.quote, i)) { i++; continue; }
+        i += frame.quote.length;
+        stack.pop();
+        if (frame.doc !== undefined && !stack.length && /^\s*(?:#.*)?$/.test(raw.slice(i))) result.docstrings.push([frame.doc, offset + i]);
         continue;
       }
       if (ch === "#") {
@@ -33,8 +51,9 @@ export function scanPythonLines(lines: readonly string[]): PythonSource {
         break;
       }
       if (ch === '"' || ch === "'") {
-        quote = raw.startsWith(ch.repeat(3), i) ? ch.repeat(3) : ch;
-        if (allowsDoc && quote.length === 3 && /^\s*[ru]?$/i.test(code)) docStart = offset + i;
+        const quote = raw.startsWith(ch.repeat(3), i) ? ch.repeat(3) : ch;
+        const doc = allowsDoc && quote.length === 3 && /^\s*[ru]?$/i.test(code) ? offset + i : undefined;
+        stack.push({ quote, formatted: /^(?:f|rf|fr)$/i.test(code.match(/[A-Za-z]+$/)?.[0] ?? ""), depth: 0, doc, prefix: "" });
         allowsDoc = false;
         code += " ";
         i += quote.length;
