@@ -888,8 +888,12 @@ type DriverVerdict = { summary: string; problem?: never } | { problem: string; s
 const WORKER_SCRIPT = path.join(import.meta.dirname, `conform-worker${path.extname(import.meta.filename)}`);
 const VIBE_SKIP_DIRS = new Set([".git", "node_modules", "dist", "build", ".spec-cache", ".cache", ".turbo", ".alchemy", ".studio"]);
 
+export function verdictTextWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+}
+
 function problemText(text: string): string {
-  return text.trim() ? text : "the driver failed without an error message";
+  return verdictTextWritten(text) ? text : "the driver failed without an error message";
 }
 
 function readDriverVerdict(stdout: string): DriverVerdict | undefined {
@@ -899,7 +903,7 @@ function readDriverVerdict(stdout: string): DriverVerdict | undefined {
     if (!value || typeof value !== "object" || Object.keys(value).length !== 1) return;
     const fields = value as Record<string, unknown>;
     if (Object.hasOwn(fields, "problem") && typeof fields.problem === "string") return { problem: problemText(fields.problem) };
-    if (Object.hasOwn(fields, "summary") && typeof fields.summary === "string" && fields.summary.trim()) return { summary: fields.summary };
+    if (Object.hasOwn(fields, "summary") && typeof fields.summary === "string" && verdictTextWritten(fields.summary)) return { summary: fields.summary };
   } catch { /* no terminal verdict */ }
 }
 
