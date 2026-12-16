@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { hasTarget, targetLangText } from "../../targets/index.ts"
+
+it("A target language reads past its alias", () => {
+  assert.strictEqual(targetLangText("TypeScript" as never), "ts")
+  assert.strictEqual(hasTarget(" TS " as never), true)
+  assert.strictEqual(hasTarget("Rust" as never), true)
+  assert.strictEqual(hasTarget("py\u2066thon" as never), true)
+  assert.strictEqual(hasTarget("cobol" as never), false)
+  assert.strictEqual(targetLangText("constructor" as never), "constructor")
+  assert.strictEqual(targetLangText("toString" as never), "toString")
+  assert.strictEqual(hasTarget("constructor" as never), false)
+})
