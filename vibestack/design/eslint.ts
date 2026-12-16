@@ -94,8 +94,13 @@ export function designSystem<Plugin>({ tailwind, tokens, entryPoint }: { tailwin
   const shadow = `Use a shadow token: ${names(tokens.shadow, "shadow-")}.`
   const extraRadii = besides(radii)
   const extraShadows = besides(Object.keys(tokens.shadow))
+  // A declared color is never refused, as with the scales, radii, shadows and `font-serif` above:
+  // a project that names its own `white` or `red-500` token may use the classes it generates.
+  const declaredPalette = Object.keys(tokens.color.light)
+    .filter((name) => name === "white" || name === "black" || new RegExp(`^(?:${palette})-\\d{2,3}$`).test(name))
+  const palettePattern = `${variants}${declaredPalette.length ? `(?![a-z-]+-(?:${declaredPalette.join("|")})${opacity})` : ""}[a-z-]+-(?:(?:${palette})-\\d{2,3}|white|black)${opacity}`
   const restrict = [
-    { pattern: `${variants}[a-z-]+-(?:(?:${palette})-\\d{2,3}|white|black)${opacity}`, message: `"$0" is a palette color. ${colors}` },
+    { pattern: palettePattern, message: `"$0" is a palette color. ${colors}` },
     { pattern: `${variants}[a-z-]+-\\[(?:[^\\]]*(?:#[\\da-fA-F]{3,8}|${functional})[^\\]]*|(?:color:)?${named})\\]${opacity}`, message: `"$0" is an arbitrary color. ${colors}` },
     { pattern: `${variants}rounded(?:-[a-z]{1,2})?-\\[.+\\]!?$`, message: `"$0" is an arbitrary radius. ${radius}` },
     ...(extraRadii ? [{ pattern: `${variants}rounded(?:-[a-z]{1,2})?-(?:${extraRadii})!?$`, message: `"$0" is a radius the tokens do not define. ${radius}` }] : []),
