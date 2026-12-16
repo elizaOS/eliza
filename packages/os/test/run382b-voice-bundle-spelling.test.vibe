@@ -10,4 +10,6 @@ it("A voice bundle reads past its spelling", () => {
   const record = { files: rows.map((row) => ({ ...row, path: "./" + prefix + row.path.replace(/\//g, "\\\\") })) }
   const manifest = { format: " Eliza-Paradee-Voice-V2\\u2066 ", model: "./paradee/model.gguf", lexicon: "paradee\\\\lexicon.txt", espeakDir: "paradee\\u2069", voices: {}, files: rows }
   assert.deepStrictEqual(verifyVoiceBundle(inputs as never, record as never, manifest as never), { spanish: false, espeakData: ["en_dict"] })
+  assert.throws(() => verifyVoiceBundle(inputs as never, record as never, { ...manifest, voices: { en: "paradee/en.gguf", EN: "paradee/en2.gguf" } } as never), /duplicate/)
+  assert.throws(() => verifyVoiceBundle(inputs as never, record as never, { ...manifest, voices: { " ES\\u2066 ": "paradee/es.gguf" } } as never))
 })

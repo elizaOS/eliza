@@ -45,6 +45,9 @@ export function voiceProduct(rawInputs) {
 export function verifyVoiceBundle(rawInputs, rawRecord, rawManifest) {
   const inputs = bundleInputs(rawInputs);
   const record = { ...rawRecord, files: bundleRows(rawRecord.files) };
+  const voiceEntries = rawManifest.voices && typeof rawManifest.voices === "object" && !Array.isArray(rawManifest.voices) ? Object.entries(rawManifest.voices).map(([language, voicePath]) => [bundleText(language).toLowerCase(), bundlePath(voicePath)]) : undefined;
+  if (voiceEntries && new Set(voiceEntries.map(([language]) => language)).size !== voiceEntries.length)
+    throw new Error("Voice manifest languages duplicate after spelling normalization");
   const manifest = { ...rawManifest, format: bundleText(rawManifest.format)?.toLowerCase?.(), model: bundlePath(rawManifest.model), lexicon: bundlePath(rawManifest.lexicon), espeakDir: bundlePath(rawManifest.espeakDir), voices: rawManifest.voices && typeof rawManifest.voices === "object" && !Array.isArray(rawManifest.voices) ? Object.fromEntries(Object.entries(rawManifest.voices).map(([language, voicePath]) => [bundleText(language).toLowerCase(), bundlePath(voicePath)])) : rawManifest.voices, files: bundleRows(rawManifest.files) };
   const product = voiceProduct(inputs);
   if (manifest.format !== "eliza-paradee-voice-v2")
