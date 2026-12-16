@@ -3,6 +3,8 @@ import { selectorWritten } from "../browser/src/task-bindings.mjs"
 
 it("No target selector renders as nothing", () => {
   assert.isFalse(selectorWritten("\u200b"))
+  assert.isFalse(selectorWritten("\u2060"))
+  assert.isFalse(selectorWritten("\u00ad"))
   assert.isFalse(selectorWritten("  "))
   assert.isTrue(selectorWritten("#send"))
 })
