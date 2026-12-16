@@ -58,6 +58,11 @@ export const ANDROID_ARM64_KLEIDIAI_SYMBOLS = [
   "kai_run_matmul_clamp_f32_qsi8d32p1x8_qsi4c32p4x8_1x4x32_neon_dotprod",
 ] as const;
 
+export function kleidiDirWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+}
+
+
 /**
  * CMake `-D` flags that raise an Android arm64-v8a fork build from the bare
  * armv8-a baseline to the safe armv8.2-a+dotprod+fp16 floor, enable the QJL
@@ -85,7 +90,7 @@ export function androidArm64SimdCmakeFlags(
     `-DGGML_CPU_KLEIDIAI=${kleidiEnabled ? "ON" : "OFF"}`,
   ];
   const kleidiDir = env.ELIZA_ANDROID_KLEIDIAI_DIR?.trim();
-  if (kleidiEnabled && kleidiDir) {
+  if (kleidiEnabled && kleidiDir && kleidiDirWritten(kleidiDir)) {
     flags.push(`-DFETCHCONTENT_SOURCE_DIR_KLEIDIAI=${kleidiDir}`);
   }
   return flags;

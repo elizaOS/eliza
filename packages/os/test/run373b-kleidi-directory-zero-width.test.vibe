@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { kleidiDirWritten } from "../android/local-inference/scripts/build-helpers/arm64-simd.ts"
+
+it("No KleidiAI directory renders as nothing", () => {
+  assert.isFalse(kleidiDirWritten("\u200b"))
+  assert.isFalse(kleidiDirWritten("  "))
+  assert.isTrue(kleidiDirWritten("vendor/kleidiai"))
+})
