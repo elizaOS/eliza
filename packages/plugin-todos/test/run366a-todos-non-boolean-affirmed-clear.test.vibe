@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { confirmClearTodos, createTodoItem, makeMemoryTodoStoreLayer, previewClearTodos } from "../src/index.vibe"
+
+describe("confirmClearTodos non-boolean affirmation", () => {
+  it.effect("clears no to-dos on an affirmation that is not a boolean", effect () => {
+    provide makeMemoryTodoStoreLayer() {
+      try createTodoItem("owner-a", "k1", "Buy milk")
+      try previewClearTodos("owner-a", "k2")
+      const after = confirmClearTodos("owner-a", "k3", "false" as never) catch () => undefined
+      try Effect.try(() => assert.deepStrictEqual(after?.todos.map((todo) => todo.content), ["Buy milk"]))
+    }
+  })
+})
