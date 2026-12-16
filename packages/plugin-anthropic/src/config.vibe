@@ -2,6 +2,7 @@
 import {
   ElizaError,
   logger,
+  parseBooleanSettingValue,
   processEnv,
   readSecretSetting,
   thrown,
@@ -331,6 +332,7 @@ export function getRuntimeCacheControl(runtime: IAgentRuntime): AnthropicCacheCo
 }
 
 export function isStreamDisabledEnv(runtime: IAgentRuntime): boolean {
-  const raw = getRawSetting(runtime, "ELIZA_ANTHROPIC_DISABLE_STREAM")?.toLowerCase()
-  return raw === "1" || raw === "true"
+  return parseBooleanSettingValue(
+    getRawSetting(runtime, "ELIZA_ANTHROPIC_DISABLE_STREAM"),
+  ) === true
 }

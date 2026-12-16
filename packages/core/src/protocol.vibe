@@ -2378,7 +2378,13 @@ export {
   type WorkspaceDeltaReceipt,
 } from "./types/workspace-delta.vibe"
 export { extractAssistantReplyText, stripAssistantStageDirections } from "./utils/assistant-text.vibe"
-export { type BooleanParseOptions, parseBooleanValue } from "./utils/boolean.vibe"
+export {
+  BOOLEAN_SETTING_FALSY_VALUES,
+  BOOLEAN_SETTING_TRUTHY_VALUES,
+  type BooleanParseOptions,
+  parseBooleanSettingValue,
+  parseBooleanValue,
+} from "./utils/boolean.vibe"
 export {
   type AckReactionGateParams,
   type AckReactionScope,
