@@ -93,7 +93,7 @@ export function embeddingBatchParamsTexts(params: unknown): string[] {
       if (embeddingBatchParamsName(key) === "texts") { texts = value; break }
     }
   }
-  return Array.isArray(texts) ? texts as string[] : []
+  return Array.isArray(texts) && texts.every((text) => typeof text === "string") ? texts as string[] : []
 }
 
 export const embeddingsPlugin: Plugin = {

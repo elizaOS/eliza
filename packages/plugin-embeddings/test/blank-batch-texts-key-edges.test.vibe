@@ -51,3 +51,9 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(embeddingBatchParamsText("\u180B"), undefined)
   assert.strictEqual(embeddingBatchParamsText("\u034F"), undefined)
 })
+
+it("a batch with non-string entries reads as no batch", () => {
+  assert.deepStrictEqual(embeddingBatchParamsTexts({ "texts\u200b": [1, null] }), [])
+  assert.deepStrictEqual(embeddingBatchParamsTexts({ texts: ["a", 1] }), [])
+  assert.deepStrictEqual(embeddingBatchParamsTexts({ "texts\u200b": ["a", "b"] }), ["a", "b"])
+})
