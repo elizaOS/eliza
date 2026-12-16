@@ -69,6 +69,9 @@ const MODULE = /^[A-Z][A-Za-z0-9]*$/;
 const PACKAGE = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/;
 const SHA256 = /^[a-f0-9]{64}$/;
 const PERMISSION = /^android\.permission\.[A-Z][A-Z0-9_]{0,63}$/;
+const descriptorText = (value: string): string => value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim();
+const descriptorSha = (value: string): string => descriptorText(value).replace(/[:\s]/g, "").toLowerCase();
+const descriptorPermission = (value: unknown): unknown => typeof value === "string" ? descriptorText(value).replace(/^android\.permission\./i, "android.permission.").replace(/^(android\.permission\.)(.+)$/, (_m, head, tail) => head + tail.toUpperCase()) : value;
 export function validateDescriptor(value: unknown): LauncherDescriptor {
   if (!value || typeof value !== "object")
     throw new Error("Launcher descriptor must be an object");
@@ -82,8 +85,17 @@ export function validateDescriptor(value: unknown): LauncherDescriptor {
   ] as const) {
     if (typeof d[key] !== "string") throw new Error(`Missing string ${key}`);
   }
-  if (d.schemaVersion !== 1)
+  d.brand = descriptorText(d.brand).toLowerCase();
+  d.moduleName = descriptorText(d.moduleName);
+  d.packageName = descriptorText(d.packageName).toLowerCase();
+  d.apkSha256 = descriptorSha(d.apkSha256);
+  d.certificateSha256 = descriptorSha(d.certificateSha256);
+  if (Array.isArray(d.defaultPermissions)) d.defaultPermissions = d.defaultPermissions.map(descriptorPermission) as string[];
+  if (Array.isArray(d.privilegedPermissions)) d.privilegedPermissions = d.privilegedPermissions.map(descriptorPermission) as string[];
+  if (typeof d.partition === "string") d.partition = descriptorText(d.partition).toLowerCase() as LauncherDescriptor["partition"];
+  if (!(d.schemaVersion === 1 || descriptorText(String(d.schemaVersion)) === "1"))
     throw new Error("Unsupported launcher descriptor version");
+  d.schemaVersion = 1;
   if (!/^[a-z][a-z0-9_]*$/.test(d.brand))
     throw new Error("Invalid launcher brand");
   if (!MODULE.test(d.moduleName)) throw new Error("Invalid module name");
@@ -130,6 +142,11 @@ export function validateDescriptor(value: unknown): LauncherDescriptor {
     ]);
     const packages = new Set([d.packageName]);
     for (const c of d.companions) {
+      if (c && typeof c === "object") {
+        if (typeof c.moduleName === "string") c.moduleName = descriptorText(c.moduleName);
+        if (typeof c.packageName === "string") c.packageName = descriptorText(c.packageName).toLowerCase();
+        if (typeof c.apkSha256 === "string") c.apkSha256 = descriptorSha(c.apkSha256);
+      }
       if (
         !c ||
         typeof c !== "object" ||
