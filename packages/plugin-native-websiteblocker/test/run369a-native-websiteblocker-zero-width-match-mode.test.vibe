@@ -7,7 +7,7 @@ describe("blockWebsite zero-width match mode", () => {
       getStatus: async () => ({
         status: "active", available: true, active: true, hostsFilePath: null, endsAt: null,
         websites: ["example.com"], requestedWebsites: ["example.com"], blockedWebsites: ["example.com"],
-        allowedWebsites: [], matchMode: "sub\u200bdomain", canUnblockEarly: true, requiresElevation: false,
+        allowedWebsites: [], matchMode: "sub\u2060domain", canUnblockEarly: true, requiresElevation: false,
         engine: "vpn-dns", platform: "android", supportsElevationPrompt: false,
         elevationPromptMethod: "vpn-consent", permissionStatus: "granted",
       }),
