@@ -165,7 +165,7 @@ const countWindow = 100
 const countLife = 300_000
 const listPages = 50
 const emptyDirectory: UserDirectory = { byId: new Map(), byHandle: new Map() }
-const slackMemberId = /^[UW][A-Z0-9]{2,}$/
+export const slackMemberId = /^[UW][A-Z0-9]{2,}$/
 const unknownMember = new Set(["user_not_found", "user_not_visible"])
 export const slackMemberMention = /<@([UW][A-Z0-9]+)(?:\|([^<>]*))?>/g
 const systemSubtypes = new Set([
@@ -345,7 +345,8 @@ function buildMessageView(
   people: UserDirectory,
   channels: ReadonlyMap<string, SlackConversation>,
 ): SlackMessageView {
-  const user = message.user ?? message.bot_id ?? ""
+  const bot = message.bot_id ?? ""
+  const user = message.user ?? (slackMemberId.test(bot) ? `bot:${bot}` : bot)
   const resolveText = (value: string) => resolveSlackMentions(value, people, channels)
   const userImage = messageUserImage(message, people)
   const blocks = normalizeSlackBlocks(message.blocks, resolveText)
