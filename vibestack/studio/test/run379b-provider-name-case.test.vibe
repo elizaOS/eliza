@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { providerFor } from "../../remote/provider.ts"
+
+it("A remote provider reads past its name case", () => {
+  const machine = { defaultProvider: " Pool ", providers: { pool: { kind: "ssh", boxes: [] } } }
+  assert.strictEqual(providerFor(machine as never, null).name, "pool")
+  assert.strictEqual(providerFor(machine as never, { provider: "PO\u2066OL" } as never).name, "pool")
+  assert.strictEqual(providerFor(machine as never, { provider: "po\u2069ol" } as never).name, "pool")
+})
