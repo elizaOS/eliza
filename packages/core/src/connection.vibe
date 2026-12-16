@@ -13,6 +13,11 @@ import type { InvalidUuidSource } from "./utils/uuid.vibe"
 
 const WORLD_UPSERT_STALE_ATTEMPTS = 3
 
+export function connectionNameWritten(value: string): boolean {
+  return value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, "").trim().length > 0
+}
+
+
 function worldUnchangedByMerge(
   existing: World,
   merged: { name?: string; messageServerId?: UUID; metadata?: unknown },
@@ -177,8 +182,8 @@ effect function ensureConnections(
 
   for (const c of connections) {
     const worldId = try resolveWorldId(c.worldId, c.messageServerId, agentId)
-    const names = [c.name, c.userName].filter(Boolean) as string[]
-    const source = c.source || "default"
+    const names = [c.name, c.userName].filter((name): name is string => name !== undefined && connectionNameWritten(name))
+    const source = connectionNameWritten(c.source) ? c.source : "default"
     let ent = entityMap.get(c.entityId)
     if (!ent) {
       ent = { entityId: c.entityId, names: [], metadata: {}, agentId }
@@ -202,7 +207,7 @@ effect function ensureConnections(
     const batchedWorld = worldMap.get(worldId)
     const world: World = {
       id: worldId,
-      name: c.worldName || batchedWorld?.name || undefined,
+      name: c.worldName !== undefined && connectionNameWritten(c.worldName) ? c.worldName : batchedWorld?.name,
       agentId,
       messageServerId: c.messageServerId,
       metadata: {
@@ -228,7 +233,7 @@ effect function ensureConnections(
 
     const room: Room = {
       id: c.roomId,
-      name: c.roomName || undefined,
+      name: c.roomName !== undefined && connectionNameWritten(c.roomName) ? c.roomName : undefined,
       source,
       type: roomType,
       channelId: c.channelId,
