@@ -250,7 +250,23 @@ describe("Health connectors, interval summaries, and screen-time classification 
       androidLauncher: classifyScreenSignal({ platform: "android", appId: "com.android.launcher" }),
       unconfirmed: classifyScreenSignal({ platform: "ios", appId: "com.example.notes" }),
       foreground: classifyScreenSignal({ platform: "ios", appId: "com.example.notes", foreground: true }),
+      slimlock: classifyScreenSignal({ platform: "linux", processName: "slimlock", foreground: true }),
+      slimlockUpper: classifyScreenSignal({ platform: "linux", processName: "SLIMLOCK", foreground: true }),
+      slimlockAppId: classifyScreenSignal({ platform: "linux", appId: "slimlock" }),
+      cosmicGreeter: classifyScreenSignal({ platform: "linux", processName: "cosmic-greeter", foreground: true }),
+      cosmicGreeterUnderscore: classifyScreenSignal({ platform: "linux", processName: "cosmic_greeter", foreground: true }),
+      cosmicGreeterScreenOff: classifyScreenSignal({ platform: "linux", processName: "cosmic-greeter", screenOn: false, foreground: true }),
+      cosmicGreeterLockedFlag: classifyScreenSignal({ platform: "linux", processName: "cosmic-greeter", deviceLocked: true }),
+      slimDaemon: classifyScreenSignal({ platform: "linux", processName: "slim", foreground: true }),
+      greetdDaemon: classifyScreenSignal({ platform: "linux", processName: "greetd", foreground: true }),
+      lockerLookalike: classifyScreenSignal({ platform: "linux", processName: "slimlocks", foreground: true }),
     }
+    const lockerBreakdown = screenBreakdown(ownerId, window, [
+      { subjectId: ownerId, sourceId: "linux", fromMs: 1000, untilMs: 4000, processName: "slimlock", foreground: true },
+      { subjectId: ownerId, sourceId: "linux", fromMs: 4000, untilMs: 6000, appId: "com.example.notes", foreground: true },
+      { subjectId: ownerId, sourceId: "linux", fromMs: 6000, untilMs: 9000, processName: "cosmic-greeter", screenOn: false, foreground: true },
+      { subjectId: ownerId, sourceId: "linux", fromMs: 9000, untilMs: 10_000, appId: "com.example.notes", foreground: true },
+    ])
     const breakdown = screenBreakdown(ownerId, window, [
       { subjectId: ownerId, sourceId: "ios", fromMs: 1000, untilMs: 4000, appId: "com.example.notes", foreground: true },
       { subjectId: ownerId, sourceId: "macos", fromMs: 3000, untilMs: 5000, appId: "com.example.editor", foreground: true },
@@ -276,6 +292,25 @@ describe("Health connectors, interval summaries, and screen-time classification 
       assert.strictEqual(screenSignalIsActive("ScreenBlank"), false)
       assert.strictEqual(screenSignalIsActive("InactivityPlaceholder"), false)
       assert.strictEqual(screenSignalIsActive("UnconfirmedUse"), false)
+      assert.strictEqual(classified.slimlock, "DeviceLocked")
+      assert.strictEqual(classified.slimlockUpper, "DeviceLocked")
+      assert.strictEqual(classified.slimlockAppId, "DeviceLocked")
+      assert.strictEqual(classified.cosmicGreeter, "DeviceLocked")
+      assert.strictEqual(classified.cosmicGreeterUnderscore, "DeviceLocked")
+      assert.strictEqual(classified.cosmicGreeterScreenOff, "DeviceLocked")
+      assert.strictEqual(classified.cosmicGreeterLockedFlag, "DeviceLocked")
+      assert.strictEqual(classified.slimDaemon, "ForegroundUse")
+      assert.strictEqual(classified.greetdDaemon, "ForegroundUse")
+      assert.strictEqual(classified.lockerLookalike, "ForegroundUse")
+      assert.strictEqual(lockerBreakdown.activeMs, 3000)
+      assert.strictEqual(lockerBreakdown.excludedCount, 2)
+      assert.deepStrictEqual(lockerBreakdown.signalCounts, {
+        ForegroundUse: 2,
+        DeviceLocked: 2,
+        ScreenBlank: 0,
+        InactivityPlaceholder: 0,
+        UnconfirmedUse: 0,
+      })
       assert.strictEqual(breakdown.activeMs, 4000)
       assert.strictEqual(breakdown.excludedCount, 4)
       assert.deepStrictEqual(breakdown.signalCounts, {
