@@ -59,31 +59,37 @@ module node {
         detach = () => signal.removeEventListener("abort", hangUp)
         signal.addEventListener("abort", hangUp, { once: true })
         if (signal.aborted) hangUp()
+        let turn: Promise<void> = Promise.resolve()
+        const nextInTurn = async () => {
+          unread -= writing
+          writing = 0
+          while (live) {
+            if (queue.length === 0) await new Promise<void>((resolve) => { wake = resolve })
+            const next = queue.shift()
+            if (next === undefined) return { done: true, value: undefined }
+            if (next.ready !== undefined) {
+              const ready = next.ready
+              const durable = await new Promise<boolean>((resolve) => {
+                wake = () => { if (!live) resolve(false) }
+                void ready.then(resolve, () => resolve(false))
+              })
+              wake = () => {}
+              if (!durable || !live) {
+                unread -= next.bytes
+                continue
+              }
+            }
+            writing = next.bytes
+            return { done: false, value: next.event }
+          }
+          return { done: true, value: undefined }
+        }
         return {
           [Symbol.asyncIterator]: () => ({
-            next: async () => {
-              unread -= writing
-              writing = 0
-              while (live) {
-                if (queue.length === 0) await new Promise<void>((resolve) => { wake = resolve })
-                const next = queue.shift()
-                if (next === undefined) return { done: true, value: undefined }
-                if (next.ready !== undefined) {
-                  const ready = next.ready
-                  const durable = await new Promise<boolean>((resolve) => {
-                    wake = () => { if (!live) resolve(false) }
-                    void ready.then(resolve, () => resolve(false))
-                  })
-                  wake = () => {}
-                  if (!durable || !live) {
-                    unread -= next.bytes
-                    continue
-                  }
-                }
-                writing = next.bytes
-                return { done: false, value: next.event }
-              }
-              return { done: true, value: undefined }
+            next: () => {
+              const run = turn.then(nextInTurn)
+              turn = run.then(() => undefined, () => undefined)
+              return run
             },
             return: async () => {
               hangUp()

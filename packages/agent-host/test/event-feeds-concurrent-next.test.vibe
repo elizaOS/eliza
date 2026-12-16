@@ -1,0 +1,45 @@
+// spec/agent/conversation/events.md, "Story: Hear about my conversations while my screen is open"; spec/agent/access/transport.md, "A subscription is confirmed once, carries events in order, and at most two are open"
+import { assert, describe, it } from "@effect/vitest"
+import { feedsOver, type FeedHub, type FeedSink } from "../src/access/event-feeds.vibe"
+import type { AgentEvent } from "../src/access/events-port.vibe"
+
+const event = (seq: number): AgentEvent => ({ stream: "voice-transcript", runId: "run-1", seq, payload: { seq } })
+
+describe("event feed iterator", () => {
+  it("answers concurrent next calls in order instead of losing the earlier waiter", async () => {
+    let sink: FeedSink | undefined
+    const hub: FeedHub = {
+      subscribe: (_request, offered) => {
+        sink = offered
+        return { kind: "live", backlog: () => true, close: () => undefined }
+      },
+    }
+    const feed = feedsOver(hub).subscribe({ streams: ["voice-transcript"], clientId: undefined }, new AbortController().signal, () => undefined)
+    assert.notProperty(feed, "kind")
+    const iterator = (feed as AsyncIterable<AgentEvent>)[Symbol.asyncIterator]()
+    const first = iterator.next()
+    const second = iterator.next()
+    sink?.deliver(event(1))
+    sink?.deliver(event(2))
+    assert.deepStrictEqual((await first).value, event(1))
+    assert.deepStrictEqual((await second).value, event(2))
+    await iterator.return?.()
+  })
+
+  it("ends every pending next call when the feed ends", async () => {
+    let sink: FeedSink | undefined
+    const hub: FeedHub = {
+      subscribe: (_request, offered) => {
+        sink = offered
+        return { kind: "live", backlog: () => true, close: () => undefined }
+      },
+    }
+    const feed = feedsOver(hub).subscribe({ streams: ["voice-transcript"], clientId: undefined }, new AbortController().signal, () => undefined)
+    const iterator = (feed as AsyncIterable<AgentEvent>)[Symbol.asyncIterator]()
+    const first = iterator.next()
+    const second = iterator.next()
+    sink?.end()
+    assert.isTrue((await first).done)
+    assert.isTrue((await second).done)
+  })
+})
