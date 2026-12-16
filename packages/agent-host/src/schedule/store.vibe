@@ -83,7 +83,11 @@ module node {
   type Row = { revision: number; data: unknown }
   type TaskRow = Row & { task_id: string; idempotency_key: string | null; owner_visible: boolean }
 
-  const Text = Schema.String
+  export function scheduleTextWritten(value: string): boolean {
+    return value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8\u0000-\u001f\u007f-\u009f]/gu, "").trim().length > 0
+  }
+  const StoredText = Schema.String
+  const Text = Schema.String.check(Schema.makeFilter(scheduleTextWritten))
   const Details = Schema.Struct({
     displayName: Text, instructions: Text, triggerType: Schema.Literals(["once", "cron", "event"]), timezone: Text,
     scheduledAtIso: Schema.optionalKey(Text), cronExpression: Schema.optionalKey(Text), eventKind: Schema.optionalKey(Text),
@@ -108,6 +112,36 @@ module node {
   const decodeDetails = Schema.decodeUnknownSync(Details)
   const decodeRun = Schema.decodeUnknownSync(Run)
   const decodeTaskDetails = Schema.decodeUnknownSync(TaskDetails)
+  const StoredDetails = Schema.Struct({
+    displayName: StoredText, instructions: StoredText, triggerType: Schema.Literals(["once", "cron", "event"]), timezone: StoredText,
+    scheduledAtIso: Schema.optionalKey(StoredText), cronExpression: Schema.optionalKey(StoredText), eventKind: Schema.optionalKey(StoredText),
+    program: Schema.optionalKey(Schema.Literal("communications-recap-v1")),
+  })
+  const StoredRun = Schema.Struct({
+    startedAt: Schema.Number, finishedAt: Schema.Number,
+    status: Schemas.RunStatus,
+    source: Schemas.RunSource,
+    error: Schema.optionalKey(StoredText), missedOccurrenceAt: Schema.optionalKey(Schema.Number),
+  })
+  const StoredTaskDetails = Schema.Struct({
+    kind: StoredText, promptInstructions: StoredText,
+    trigger: Schema.Union([
+      Schema.Struct({ kind: Schema.Literal("once"), atIso: StoredText }),
+      Schema.Struct({ kind: Schema.Literal("cron"), expression: StoredText, tz: StoredText }),
+      Schema.Struct({ kind: Schema.Literal("manual") }),
+    ]),
+    metadata: Schema.Record(Schema.String, Schema.Unknown),
+    firedAt: Schema.optionalKey(Schema.Number), lastDecisionLog: Schema.optionalKey(StoredText),
+  })
+  const decodeStoredDetails = Schema.decodeUnknownSync(StoredDetails)
+  const decodeStoredRun = Schema.decodeUnknownSync(StoredRun)
+  const decodeStoredTaskDetails = Schema.decodeUnknownSync(StoredTaskDetails)
+  export function scheduleDetailsWritten(value: unknown): boolean {
+    try { decodeDetails(value); return true } catch { return false }
+  }
+  export function scheduleDetailsStored(value: unknown): TriggerDetails {
+    return decodeStoredDetails(value)
+  }
 
   const within = <A>(adapter: IDatabaseAdapter, work: (sql: Sql) => Promise<A>): Promise<A> => withinTransaction(adapter, "schedule store", work)
 
@@ -118,7 +152,7 @@ module node {
   function trigger(id: string, row: Row): StoredTrigger {
     const state = parseTrigger(field(row.data, "state"))
     if (state === undefined) throw new TypeError(`The stored trigger ${id} holds no trigger state`)
-    return { id, revision: row.revision, state, details: decodeDetails(field(row.data, "details")) }
+    return { id, revision: row.revision, state, details: decodeStoredDetails(field(row.data, "details")) }
   }
 
   function task(row: TaskRow): StoredTask {
@@ -126,7 +160,7 @@ module node {
     if (state === undefined) throw new TypeError(`The stored scheduled task ${row.task_id} holds no task state`)
     return {
       taskId: row.task_id, revision: row.revision, ownerVisible: row.owner_visible, state,
-      details: decodeTaskDetails(field(row.data, "details")),
+      details: decodeStoredTaskDetails(field(row.data, "details")),
       ...(row.idempotency_key === null ? {} : { idempotencyKey: row.idempotency_key }),
     }
   }
@@ -182,7 +216,7 @@ module node {
   export function triggerRuns(adapter: IDatabaseAdapter, id: string): Promise<TriggerRun[]> {
     return within(adapter, async (sql) => {
       const found = await sql.query<{ data: unknown }>("SELECT data FROM schedule_trigger_runs WHERE trigger_id = $1 ORDER BY seq", [id])
-      return found.rows.map((row) => decodeRun(row.data))
+      return found.rows.map((row) => decodeStoredRun(row.data))
     })
   }
 
@@ -261,7 +295,7 @@ import {
   appendRun, enabledTriggers, insertTask, readTask, readTrigger, savedTriggers, taskByKey, tasks, triggerRuns, writeTask, writeTrigger,
   type NewScheduledTask, type ScheduledTaskDetails, type StoredTask, type StoredTrigger, type TriggerDetails, type TriggerRun,
 } from node
-export { triggerIn } from node
+export { scheduleDetailsStored, scheduleDetailsWritten, scheduleTextWritten, triggerIn } from node
 export type {
   NewScheduledTask, ScheduledTaskDetails, StoredTask, StoredTaskTrigger, StoredTrigger, TriggerDetails, TriggerRun,
 } from node
