@@ -200,7 +200,7 @@ export effect function reconcileSubscription(tx: Tx, organizationId: string, obs
       latestInvoice: observed.latestInvoice, invoiceId: observed.payment?.id ?? "", periodStart: observed.startsAt,
       periodEnd: observed.endsAt, cancelAtPeriodEnd: observed.cancelAtPeriodEnd, now
     })
-  } else if (state.subscriptionId !== "" || toText(row?.provider_subscription_id) !== undefined) {
+  } else if (subscriptionIdWritten(state.subscriptionId) || toText(row?.provider_subscription_id) !== undefined) {
     throw invalid(organizationId, "provider subscription disappeared")
   }
   const out = steps.flatMap((stepped) => stepped.out)
@@ -209,6 +209,10 @@ export effect function reconcileSubscription(tx: Tx, organizationId: string, obs
   const ended = out.some((each) => each.tag === "CloseRenewalPeriods")
   try settleSubscriptionAllowance(tx, organizationId, state.status === "Active" ? observed : { ...observed, payment: undefined }, ended, now, environment)
   return state
+}
+
+export function subscriptionIdWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
 }
 
 export effect function observeSubscription(tx: Tx, organizationId: string) {

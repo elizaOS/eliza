@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { subscriptionIdWritten } from "../src/billing/subscriptions.vibe"
+
+it("No stored subscription id renders as nothing", () => {
+  assert.isFalse(subscriptionIdWritten("\u200b"))
+  assert.isFalse(subscriptionIdWritten("  "))
+  assert.isTrue(subscriptionIdWritten("sub_123"))
+})
