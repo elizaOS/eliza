@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { clockHandoffCapabilities } from "../src/clock.vibe"
+
+describe("assistant zero-width clock capability", () => {
+  it.effect("offers the clock handoff its zero-width characters hide", effect () => {
+    const offered = clockHandoffCapabilities({
+      offered: ["clock.han\u200bdoff.v1\u2066\u2069\u206a\ufe0f", "clock.handoff.v2"],
+      handler: true, repeatDays: true,
+    })
+    try Effect.try(() => assert.deepStrictEqual(offered, ["clock.handoff.v1", "clock.handoff.v2"]))
+  })
+})
