@@ -10,20 +10,31 @@ import type {
 
 // eslint-disable-next-line no-control-regex
 export function connectorText(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim()
 }
 
 // eslint-disable-next-line no-control-regex
 export function connectorName(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase()
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim().toLowerCase()
 }
 
+// Keys only: string values are payload and reach the reader byte-for-byte
+// (multi-line text, ZWNJ/ZWJ, variation selectors, padding), non-plain
+// values pass through untouched, and the exact spelling wins a key collision.
 export function connectorValue(value: unknown): unknown {
-  if (typeof value === "string") return connectorText(value)
   if (Array.isArray(value)) return value.map((item) => connectorValue(item))
   if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
     const plain: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[connectorText(key)] = connectorValue(item)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const normalised = connectorText(key)
+      if (!Object.hasOwn(plain, normalised) || key === normalised) {
+        Object.defineProperty(plain, normalised, {
+          value: connectorValue(item), enumerable: true, writable: true, configurable: true,
+        })
+      }
+    }
     return plain
   }
   return value
@@ -42,7 +53,7 @@ function labelFromMessageConnectorSource(rawSource: string): string {
   return label || "Message Connector"
 }
 
-const CONNECTOR_ACCOUNT_KEY_SEPARATOR = "\u0000"
+const CONNECTOR_ACCOUNT_KEY_SEPARATOR = "\^@"
 
 export function normalizeConnectorAccountId(
   accountId: unknown,
@@ -86,10 +97,10 @@ function cloneConnectorAccountRef(
         ...capability,
         targetKinds: capability.targetKinds ? connectorNames(capability.targetKinds) : undefined,
         scopes: capability.scopes ? connectorNames(capability.scopes) : undefined,
-        metadata: capability.metadata ? connectorValue(capability.metadata) as Record<string, unknown> : undefined,
+        metadata: capability.metadata ? { ...capability.metadata } : undefined,
       }))
       : undefined,
-    metadata: account.metadata ? connectorValue(account.metadata) as Record<string, unknown> : undefined,
+    metadata: account.metadata ? { ...account.metadata } : undefined,
   }
 }
 
@@ -167,7 +178,7 @@ function cloneConnector<C extends ConnectorCore, K extends object>(connector: C,
       : undefined,
     ...kindFields,
     contexts: connectorNames(connector.contexts),
-    metadata: connector.metadata ? connectorValue(connector.metadata) as Record<string, unknown> : undefined,
+    metadata: connector.metadata ? { ...connector.metadata } : undefined,
     contentShaping: connector.contentShaping
       ? cloneContentShaping(connector.contentShaping)
       : undefined,
@@ -205,8 +216,8 @@ function normalizeConnector<K extends object, H extends object>(
     ...kindFields,
     contexts: connectorNames(metadata.contexts),
     ...(metadata.accountRouting && connectorName(metadata.accountRouting) === "connector" && !accountId && { accountRouting: "connector" as const }),
-    ...(metadata.description && { description: connectorText(metadata.description) }),
-    ...(metadata.metadata && { metadata: connectorValue(metadata.metadata) as Record<string, unknown> }),
+    ...(metadata.description && { description: metadata.description }),
+    ...(metadata.metadata && { metadata: { ...metadata.metadata } }),
     ...handlers,
     ...(metadata.contentShaping && { contentShaping: cloneContentShaping(metadata.contentShaping) }),
   }

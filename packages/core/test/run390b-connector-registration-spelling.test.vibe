@@ -10,4 +10,9 @@ it("A connector reads past its spelling", () => {
   assert.strictEqual(connector.accountId, "acct-1")
   assert.deepStrictEqual(connector.capabilities, ["send_message"])
   assert.deepStrictEqual(connector.contexts, ["general"])
+  const when = new Date("2026-12-17T00:00:00Z")
+  const described = normalizeMessageConnector("telegram", { description: "family \u{1f468}\u200d\u{1f469} chat", metadata: { note: "a\u200db", when } } as never) as unknown as { description?: string; metadata?: Record<string, unknown> }
+  assert.strictEqual(described.description, "family \u{1f468}\u200d\u{1f469} chat")
+  assert.strictEqual(described.metadata?.note, "a\u200db")
+  assert.strictEqual(described.metadata?.when, when)
 })
