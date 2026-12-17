@@ -36,7 +36,8 @@ export effect function listDocuments(rawViewerId: string, indexedOnly: boolean) 
   const viewerId = knowledgeServiceIdentity(rawViewerId)
   if (viewerId === undefined) return []
   const rows = try (try KnowledgeStore).list(viewerId)
-  return knowledgeServiceDocuments(indexedOnly ? searchableDocuments(rows, viewerId) : visibleDocuments(rows, viewerId))
+  const visibleRows = knowledgeServiceDocuments(rows)
+  return indexedOnly ? searchableDocuments(visibleRows, viewerId) : visibleDocuments(visibleRows, viewerId)
 }
 
 export effect function readDocument(rawViewerId: string, rawDocId: string) {
@@ -45,7 +46,7 @@ export effect function readDocument(rawViewerId: string, rawDocId: string) {
   if (viewerId === undefined || docId === undefined) throw new DocumentMissingOrDenied({ docId: docId ?? rawDocId })
   const row = try (try KnowledgeStore).document(viewerId, docId)
   const visible = row === undefined ? undefined : knowledgeServiceDocument(row)
-  if (row === undefined || visible === undefined || row.docId !== docId || !documentReadable(row, viewerId)) {
+  if (row === undefined || visible === undefined || row.docId !== docId || !documentReadable(visible, viewerId)) {
     throw new DocumentMissingOrDenied({ docId })
   }
   return visible
@@ -374,6 +375,11 @@ export function knowledgeServiceDocuments(docs: readonly KnowledgeDocument[]): K
   })
 }
 
+export function knowledgeServiceReadable(doc: KnowledgeDocument, viewerId: string): boolean {
+  const visible = knowledgeServiceDocument(doc)
+  return visible !== undefined && documentReadable(visible, viewerId)
+}
+
 export function knowledgeServiceChunks(docId: string, chunks: readonly KnowledgeChunk[]): KnowledgeChunk[] {
   const seen = new Set<string>()
   return chunks.flatMap((chunk) => {
@@ -676,7 +682,8 @@ export class KnowledgeService extends Service {
       if (viewerId === undefined) return []
       const lifecycles = try this.allLifecycles()
       const docs = lifecycles.map((item) => item.doc)
-      return knowledgeServiceDocuments(indexedOnly ? searchableDocuments(docs, viewerId) : visibleDocuments(docs, viewerId))
+      const visibleDocs = knowledgeServiceDocuments(docs)
+      return indexedOnly ? searchableDocuments(visibleDocs, viewerId) : visibleDocuments(visibleDocs, viewerId)
     })
   }
 
@@ -691,7 +698,7 @@ export class KnowledgeService extends Service {
       if (viewerId === undefined || docId === undefined) return undefined
       const lifecycle = try this.readLifecycleRaw(docId)
       const doc = knowledgeServiceDocument(lifecycle.doc)
-      if (!lifecycle.created || doc === undefined || !documentReadable(lifecycle.doc, viewerId)) return undefined
+      if (!lifecycle.created || doc === undefined || !documentReadable(doc, viewerId)) return undefined
       const payload = try this.readPayload(docId)
       return {
         doc,
@@ -725,7 +732,7 @@ export class KnowledgeService extends Service {
       if (visibleViewer === undefined || query.trim() === "") return []
       const lifecycles = try this.allLifecycles()
       const byId = new Map<string, KnowledgeLifecycle>(lifecycles.map((item) => [item.doc.docId, item] as const))
-      const readyDocs = knowledgeServiceDocuments(searchableDocuments(lifecycles.map((item) => item.doc), visibleViewer))
+      const readyDocs = searchableDocuments(knowledgeServiceDocuments(lifecycles.map((item) => item.doc)), visibleViewer)
       if (readyDocs.length === 0) return []
       const candidateChunks: KnowledgeChunk[] = []
       for (const doc of readyDocs) {

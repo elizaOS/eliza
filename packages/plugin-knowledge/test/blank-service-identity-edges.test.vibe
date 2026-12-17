@@ -1,6 +1,6 @@
 // spec/knowledge/index.md, "Story: Find and manage the documents I am allowed to use"; spec/knowledge/index.md, "Story: Track each document through ingestion, indexing, pinning, sharing, and removal"; spec/knowledge/index.md, "Knowledge documents are managed by one knowledge service, controlled by KNOWLEDGE, and summarized by KNOWLEDGE_CONTEXT"
 import { assert, it } from "@effect/vitest"
-import { knowledgeServiceId, knowledgeServiceText, KnowledgeService, knowledgeServiceChunks, knowledgeServiceDocument, knowledgeServiceDocuments, knowledgeServiceIdentity, knowledgeServiceScope } from "../src/service.vibe"
+import { knowledgeServiceId, knowledgeServiceText, KnowledgeService, knowledgeServiceChunks, knowledgeServiceDocument, knowledgeServiceDocuments, knowledgeServiceIdentity, knowledgeServiceScope, knowledgeServiceReadable } from "../src/service.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(knowledgeServiceText("\u200b"), undefined)
@@ -82,3 +82,9 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(knowledgeServiceText("e\u0301\uFE0F"), "e\u0301\uFE0F")
 })
 KnowledgeService, knowledgeServiceChunks, knowledgeServiceDocument, knowledgeServiceDocuments, knowledgeServiceIdentity, knowledgeServiceScope
+;it("review follow-up: authorization reads the sanitized audience, not the stored spelling", () => {
+  const doc = { docId: "doc-1", ownerId: "owner-1", title: "Guide", documentScope: "SharedDocument", documentState: "IndexedDocument", audience: ["\u200bviewer-1"] }
+  assert.strictEqual(knowledgeServiceReadable(doc as never, "viewer-1"), false)
+  assert.strictEqual(knowledgeServiceReadable({ ...doc, audience: ["viewer-1"] } as never, "viewer-1"), true)
+  assert.strictEqual(knowledgeServiceReadable({ ...doc, documentScope: "PublicDocument", audience: [] } as never, "viewer-1"), true)
+})
