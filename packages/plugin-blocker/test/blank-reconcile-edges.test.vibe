@@ -90,3 +90,11 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(focusReconcileId("a\u200Bb"), undefined)
   assert.strictEqual(focusReconcileId("\uFE0F"), undefined)
 })
+;it("review follow-up: idle block reconciles for either kind, corrupt targets narrow deliberately", () => {
+  const idle = { ownerId: "", blockKind: "WebsiteBlock", phase: "BlockIdle", targets: [], generation: 1, expiry: 0 }
+  assert.deepStrictEqual(focusReconcileBlock(idle as never, "owner-1", "WebsiteBlock"), { ...idle, ownerId: "owner-1" })
+  assert.deepStrictEqual(focusReconcileBlock(idle as never, "owner-1", "ApplicationBlock"), { ...idle, ownerId: "owner-1", blockKind: "ApplicationBlock" })
+  assert.strictEqual(focusReconcileBlock({ ...idle, ownerId: "\u200bowner-1" } as never, "owner-1", "WebsiteBlock"), undefined)
+  const blocking = { ownerId: "owner-1", blockKind: "WebsiteBlock", phase: "Blocking", targets: ["example.com", "\u200bother.example"], generation: 2, expiry: 9999999999999 }
+  assert.deepStrictEqual(focusReconcileBlock(blocking as never, "owner-1", "WebsiteBlock")?.targets, ["example.com"])
+})

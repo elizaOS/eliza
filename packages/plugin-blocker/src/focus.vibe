@@ -358,6 +358,11 @@ export function focusReconcileTargets(targets: readonly string[]): string[] {
 }
 
 export function focusReconcileBlock(block: FocusBlock, ownerId: string, blockKind: BlockKind): FocusBlock | undefined {
+  // The idle shape (fresh or post-clear) carries no owner and the default
+  // kind; it reconciles to the requested kind with its generation kept.
+  if (block.phase === "BlockIdle" && block.ownerId === "" && block.targets.length === 0) {
+    return focusReconcileKind(blockKind) === undefined ? undefined : { ...block, ownerId, blockKind, targets: [] }
+  }
   if (focusReconcileOwner(block.ownerId) !== ownerId) return undefined
   if (focusReconcileKind(block.blockKind) !== blockKind) return undefined
   const phases = ["BlockIdle", "ApplyingBlock", "Blocking", "BlockFailed", "ClearingBlock"]
