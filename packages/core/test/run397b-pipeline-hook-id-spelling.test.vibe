@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { RuntimePipelineHooks, pipeHookText, pipeHookValue } from "../src/runtime/pipeline-hooks.vibe"
+
+it("A pipeline hook reads past its spelling", () => {
+  assert.strictEqual(pipeHookText(" hook\u2066-1 "), "hook-1")
+  const hooks = new RuntimePipelineHooks({} as never)
+  hooks.upsertPipelineHook({ id: "hook\u2069-1", phase: "pre\u206a_model", position: 0 } as never)
+  hooks.upsertPipelineHook({ id: "hook\ufe0f-1", phase: "pre_model", position: 1 } as never)
+  assert.strictEqual(hooks.hooksForPhase("pre\u2066_model" as never).length, 1)
+  assert.strictEqual(hooks.hooksForPhase("pre_model" as never)[0]?.id, "hook-1")
+  hooks.unregisterPipelineHook("hook\u2069-1")
+  assert.strictEqual(hooks.hooksForPhase("pre_model" as never).length, 0)
+  assert.deepStrictEqual(pipeHookValue({ id: "a\u2066", note: " keep\u200cme\u2069 " }), { id: "a", note: " keep\u200cme\u2069 " })
+})
