@@ -1,0 +1,23 @@
+import { assert, describe, it } from "@effect/vitest"
+import { getStatus } from "../src/index.vibe"
+
+describe("website blocker zero-width hosts path and reason", () => {
+  it.effect("reports the hosts file and reason their zero-width characters hide", effect () => {
+    const port = {
+      getStatus: async () => ({
+        status: "inactive", available: true, active: false,
+        hostsFilePath: "/etc/ho\u200bsts\u2066\u2069\u206a\ufe0f", endsAt: null,
+        websites: [], requestedWebsites: [], blockedWebsites: [], allowedWebsites: [],
+        matchMode: "subdomain", canUnblockEarly: true, requiresElevation: true,
+        engine: "hosts-file", platform: "linux",
+        supportsElevationPrompt: true, elevationPromptMethod: "pkexec",
+        settingsTarget: "systemSettings", reason: "Needs\u2066 elevation\u2069",
+      }),
+    }
+    const status = try getStatus(port as never)
+    try Effect.try(() => {
+      assert.strictEqual(status.hostsFilePath, "/etc/hosts")
+      assert.strictEqual(status.reason, "Needs elevation")
+    })
+  })
+})
