@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { telephonyText, telephonyValue } from "../../src/bridges/messages.vibe"
+
+it("A telephony status reads past its spelling", () => {
+  assert.strictEqual(telephonyText(" handed-\u2066off "), "handed-off")
+  assert.strictEqual(telephonyText("gran\u2069ted"), "granted")
+  assert.strictEqual(telephonyText("que\u206aued"), "queued")
+  assert.deepStrictEqual(telephonyValue({ status: "a\ufe0f", note: " keep\u200cme\u2069 " }), { status: "a", note: " keep\u200cme\u2069 " })
+})
