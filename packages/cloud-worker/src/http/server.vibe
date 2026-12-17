@@ -30,33 +30,48 @@ export function serverPath(value: string): string {
 }
 
 export function serverSweepMs(value: unknown): number {
-  const plain = typeof value === "string" ? serverText(value).replace(/_/g, "") : value
-  const ms = Number(plain)
-  return Number.isFinite(ms) && ms > 0 ? ms : 60_000
+  const plain = typeof value === "string" ? serverText(value) : value
+  const ms = typeof plain === "number" ? plain
+    : typeof plain === "string" && /^[0-9](?:_?[0-9])*(?:\.[0-9]+)?$/.test(plain) ? Number(plain.replace(/_/g, "")) : NaN
+  return Number.isFinite(ms) && ms > 0 ? Math.max(1000, Math.floor(ms)) : 60_000
 }
 
 export function serverRoutes(routes: ReadonlyArray<Route>): Route[] {
-  const seen = new Set<string>()
+  const seen = new Map<string, Route>()
   const plain: Route[] = []
   for (const route of routes) {
     const method = serverText(route.method).toUpperCase()
     const path = serverPath(route.path)
     const key = `${method} ${path}`
-    if (!method || seen.has(key)) continue
-    seen.add(key)
+    if (!method) continue
+    const existing = seen.get(key)
+    if (existing !== undefined) {
+      const fields = (r: Route) => new Map(Object.entries(r).filter(([k]) => k !== "method" && k !== "path"))
+      const a = fields(existing)
+      const b = fields(route)
+      if (a.size !== b.size || [...a].some(([k, v]) => b.get(k) !== v)) throw new Error(`duplicate route ${key}`)
+      continue
+    }
+    seen.set(key, route)
     plain.push({ ...route, method: method as typeof route.method, path })
   }
   return plain
 }
 
 export function serverSweeps(served: ReadonlyArray<Area>): Sweep[] {
-  const seen = new Set<string>()
+  const seen = new Map<string, Sweep>()
   const plain: Sweep[] = []
   for (const sweep of served.flatMap((each) => each.sweeps)) {
     const name = serverText(sweep.name).toLowerCase().replace(/[\s_-]+/g, " ")
-    if (!name || seen.has(name)) continue
-    seen.add(name)
-    plain.push({ ...sweep, name, everyMs: serverSweepMs(sweep.everyMs) })
+    if (!name) continue
+    const everyMs = serverSweepMs(sweep.everyMs)
+    const existing = seen.get(name)
+    if (existing !== undefined) {
+      if (existing.run !== sweep.run || serverSweepMs(existing.everyMs) !== everyMs) throw new Error(`duplicate sweep ${name}`)
+      continue
+    }
+    seen.set(name, sweep)
+    plain.push({ ...sweep, name, everyMs })
   }
   return plain
 }
