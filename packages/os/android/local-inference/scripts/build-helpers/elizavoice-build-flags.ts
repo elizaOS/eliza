@@ -19,7 +19,10 @@ export function buildFlagText(value) {
 }
 
 export function abiText(value) {
-  return buildFlagText(value).toLowerCase().replace(/_/g, "-");
+  const plain = buildFlagText(value).toLowerCase();
+  if (plain === "arm64_v8a" || plain === "arm64-v8a") return "arm64-v8a";
+  if (plain === "x86_64" || plain === "x86-64") return "x86_64";
+  return plain;
 }
 
 export function parseStageElizaVoiceArgs(argv) {
@@ -34,11 +37,15 @@ export function parseStageElizaVoiceArgs(argv) {
     const eq = raw.indexOf("=");
     const flag = (eq === -1 ? raw : raw.slice(0, eq)).toLowerCase().replace(/_/g, "-");
     const inline = eq === -1 ? undefined : raw.slice(eq + 1);
-    const value = () => inline ?? argv[++i];
+    const value = () => {
+      const plain = buildFlagText(inline ?? argv[++i] ?? "");
+      if (!plain) throw new Error(`missing value for ${flag}`);
+      return plain;
+    };
     if (flag === "--abi") out.abi = abiText(value());
-    else if (flag === "--out") out.out = path.resolve(buildFlagText(value()));
+    else if (flag === "--out") out.out = path.resolve(value());
     else if (flag === "--espeak-dir")
-      out.espeakDir = path.resolve(buildFlagText(value()));
+      out.espeakDir = path.resolve(value());
     else if (flag === "--ffi-exports-only") out.ffiExportsOnly = inline === undefined || buildFlagText(inline).toLowerCase() !== "false";
     else throw new Error(`unknown argument ${argv[i]}`);
   }
