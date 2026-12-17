@@ -7,4 +7,6 @@ it("A trajectory reads past its spelling", () => {
   assert.deepStrictEqual(cloned, { stage: "model", nested: { tool: "search" } })
   assert.strictEqual(encodeTrajectoryFieldValueOrThrow("rea\u2069dy"), "ready")
   assert.strictEqual(encodeTrajectoryFieldValueOrThrow({ ["ki\u206and"]: "tool\ufe0f" }), "{\"kind\":\"tool\"}")
+  assert.deepStrictEqual(cloneTrajectoryValue({ a: 1, ["a\u2066"]: 2 }), { a: 1, "a (2)": 2 })
+  assert.deepStrictEqual(cloneTrajectoryValue(new Map([["a", 1], ["a\u2069", 2]])), { a: 1, "a (2)": 2 })
 })
