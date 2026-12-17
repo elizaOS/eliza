@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { filterLauncherApps } from "../src/bridges/system.vibe"
+
+it("A blank-rendering launcher search lists every app", () => {
+  const apps = [{ label: "Mail", packageName: "com.example.mail" }, { label: "Maps", packageName: "com.example.maps" }] as never
+  assert.strictEqual(filterLauncherApps(apps, "\u200b").length, 2)
+  assert.strictEqual(filterLauncherApps(apps, "\u2060").length, 2)
+  assert.strictEqual(filterLauncherApps(apps, "\u00ad").length, 2)
+  assert.strictEqual(filterLauncherApps(apps, "mail").length, 1)
+  assert.strictEqual(filterLauncherApps([{ label: "Ma\u200bil", packageName: "com.example.mail" }] as never, "mail").length, 1)
+})

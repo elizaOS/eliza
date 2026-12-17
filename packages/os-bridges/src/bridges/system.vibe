@@ -221,7 +221,7 @@ export function appKey(app: LaunchTarget): string {
 const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true })
 
 function fold(value: string): string {
-  return value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase()
+  return value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufe00-\ufe0f\uufeff]/gu, "").normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase()
 }
 
 export function filterLauncherApps(apps: readonly InstalledApp[], query: string): InstalledApp[] {
