@@ -1,9 +1,10 @@
 import { assert, it } from "@effect/vitest"
-import { isComponentSource, modelTags, storyText } from "../../stories/analyze.ts"
+import { beside, isComponentSource, modelTags, storyText } from "../../stories/analyze.ts"
 
 it("A story model reads past its spelling", () => {
   assert.strictEqual(storyText(" Button\u2066 "), "Button")
   assert.deepStrictEqual(modelTags("// @model\u2069 spec/button.md\u206a\n// @model spec/button.md\ufe0f"), ["spec/button.md"])
   assert.strictEqual(isComponentSource("src/Button.tsx\u2066"), true)
   assert.strictEqual(isComponentSource("src/Button.test.tsx\u2069"), false)
+  assert.deepStrictEqual(beside("/tmp/x\u200d/Button.tsx", ["Button"]), ["/tmp/x\u200d/Button.meta.tsx", "/tmp/x\u200d/Button.meta.ts", "/tmp/x\u200d/Button.stories.tsx", "/tmp/x\u200d/Button.stories.ts"])
 })

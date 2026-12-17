@@ -16,18 +16,38 @@ export function storyText(value: string): string {
 }
 
 export function storySource(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
 }
 
-export function storyValue(value: unknown): unknown {
-  if (typeof value === "string") return storyText(value)
-  if (Array.isArray(value)) return value.map((item) => storyValue(item))
-  if (typeof value === "object" && value !== null) {
-    const plain: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[storyText(key)] = storyValue(item)
-    return plain
+const STORY_FIELDS = new Set([]);
+
+export function storyValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys only: every string value round-trips verbatim (whitespace, line
+  // breaks, ZWNJ/ZWJ included). Non-plain values pass through,
+  // cycles/shared references stay shared via the memo, colliding keys
+  // keep the first value, and __proto__ lands as an own property.
+  if (typeof value === "string") return field !== undefined && STORY_FIELDS.has(field) ? storyText(value) : value;
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return seen.get(value);
+    const items: unknown[] = [];
+    seen.set(value, items);
+    for (const item of value) items.push(storyValue(item, seen, field));
+    return items;
   }
-  return value
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return value;
+    if (seen.has(value)) return seen.get(value);
+    const plain: Record<string, unknown> = {};
+    seen.set(value, plain);
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const name = storyText(key);
+      if (Object.hasOwn(plain, name)) continue;
+      Object.defineProperty(plain, name, { value: storyValue(item, seen, name), enumerable: true, writable: true, configurable: true });
+    }
+    return plain;
+  }
+  return value;
 }
 
 export function storyName(value: unknown): string {
@@ -90,7 +110,6 @@ export interface Found {
 
 /** The package a directory belongs to: the nearest `package.json` above it. */
 export function packageOf(dir: string, observe?: (file: string) => void): { name: string; dir: string } {
-  dir = storyText(dir);
   const file = join(dir, "package.json");
   observe?.(file);
   if (existsSync(file)) return { name: storyName(JSON.parse(storySource(readFileSync(file, "utf8"))).name) || basename(dir), dir };
@@ -115,21 +134,22 @@ export function componentSpec(own: string, observe?: (file: string) => void): { 
  * library, in the spec's owner, else the root's (SPEC.md, "One spec tree").
  */
 export const modelFile = (abs: string, spec: string, observe?: (file: string) => void, ownDir?: string): string | undefined => {
-  abs = storyText(abs);
-  spec = storyText(spec);
-  ownDir = ownDir === undefined ? undefined : storyText(ownDir);
+  // Paths keep their original spelling for filesystem access; only the
+  // spec comparison/tag reading uses the normalised form, with the plain
+  // spelling as a fallback when the decorated path is not on disk.
   const own = ownDir ?? packageOf(dirname(abs)).dir;
   const { root, specDir } = componentSpec(own, observe);
+  const plainSpec = storyText(spec).replace(/^\.\//, "");
   spec = spec.replace(/^\.\//, "");
-  if (!spec.startsWith(specDir + "/") || !spec.endsWith(".md")) return undefined;
+  if (!plainSpec.startsWith(specDir + "/") || !plainSpec.endsWith(".md")) return undefined;
   let name: string;
-  try { name = specName(spec, specDir) + ".ts"; } catch { return undefined; }
+  try { name = specName(plainSpec, specDir) + ".ts"; } catch { return undefined; }
   if (root) {
-    const source = join(root, spec);
-    observe?.(source);
-    if (!statSync(source, { throwIfNoEntry: false })?.isFile() || isExcludedSpecPath(spec, loadConfig(root).spec)) return undefined;
+    const source = [join(root, spec), join(root, plainSpec)].find((file) => statSync(file, { throwIfNoEntry: false })?.isFile());
+    observe?.(join(root, plainSpec));
+    if (!source || isExcludedSpecPath(plainSpec, loadConfig(root).spec)) return undefined;
   }
-  const dir = root && owner(root, spec, observe);
+  const dir = root && owner(root, plainSpec, observe);
   const candidates = [join(own, "gen", name), ...(root && dir ? [join(root, dir, "gen", name)] : []), ...(root ? [join(root, "gen", name)] : [])];
   return candidates.find((file) => {
     observe?.(file);
@@ -146,9 +166,9 @@ const EXCLUDED_DIRS = ["**/node_modules/**", "**/dist/**", "**/generated/**", "*
 
 /** The component files the globs name, sorted: never tests, stories, metadata or anything installed. */
 export function sources(root: string, globs: string[]): string[] {
-  root = storyText(root);
-  globs = globs.map((glob) => storyText(glob));
-  return globSync(globs, { cwd: root, exclude: EXCLUDED_DIRS }).map((file) => storyText(file).replaceAll("\\", "/")).filter(isComponentSource).sort().map((file) => join(root, file));
+  // Glob results come from disk: keep their original spelling for the
+  // returned paths, normalising only inside the component comparison.
+  return globSync(globs, { cwd: root, exclude: EXCLUDED_DIRS }).map((file) => file.replaceAll("\\", "/")).filter(isComponentSource).sort().map((file) => join(root, file));
 }
 
 /** Plain order of text, the same on every machine. */
@@ -159,7 +179,6 @@ const sibling = (abs: string, name: string, kind: "meta" | "stories") => ["tsx",
 
 /** The files beside a component that change its stories, present or not: metadata, hand-written stories, its model. */
 export function beside(abs: string, names: string[], sourceText?: string): string[] {
-  abs = storyText(abs);
   names = names.map((name) => storyText(name));
   sourceText = sourceText === undefined ? undefined : storySource(sourceText);
   const content = sourceText ?? (existsSync(abs) ? readFileSync(abs, "utf8") : undefined);
