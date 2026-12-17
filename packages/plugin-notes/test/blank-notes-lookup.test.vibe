@@ -1,0 +1,21 @@
+// spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked"
+import { assert, it } from "@effect/vitest"
+import { lookupMatches, notesLookupText, sameTitle } from "../src/lookup.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(notesLookupText("\u200b"), undefined)
+  assert.strictEqual(notesLookupText("\u0301"), undefined)
+  assert.strictEqual(notesLookupText("\uFFFF"), undefined)
+  assert.strictEqual(notesLookupText("\uD800"), undefined)
+  assert.strictEqual(notesLookupText("\uE000"), undefined)
+  assert.strictEqual(notesLookupText("\u0378"), undefined)
+  assert.strictEqual(notesLookupText("e\u0301"), "e\u0301")
+  assert.strictEqual(notesLookupText("report\u200b"), "report")
+})
+it("no note is matched by a blank-rendering lookup title or query", () => {
+  const notes = [{ title: "\u200b", body: "hidden", color: "yellow" }, { title: "Shopping", body: "milk", color: "yellow" }] as never
+  assert.deepStrictEqual(lookupMatches(notes, "title", "\u200b"), [])
+  assert.deepStrictEqual(lookupMatches(notes, "query", "\u2800"), [])
+  assert.strictEqual(sameTitle("\u200b", "\u200b"), false)
+  assert.strictEqual(lookupMatches(notes, "title", " shopping\u200b ").length, 1)
+})
