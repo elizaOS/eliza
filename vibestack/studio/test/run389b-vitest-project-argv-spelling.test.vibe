@@ -7,4 +7,5 @@ it("A vitest project reads past its spelling", () => {
   assert.isTrue(wantsBrowserProject(["vitest", "--project=browser\ufe0f"]))
   assert.isTrue(wantsBrowserProject(["vitest\u2066", "--browser\u2069"]))
   assert.isFalse(wantsBrowserProject(["vitest", "-p", "!browser\u206a"]))
+  assert.strictEqual(vitestText("root\u200ddir"), "rootdir")
 })
