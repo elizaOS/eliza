@@ -1,0 +1,26 @@
+// spec/calendar/screen/index.md, "The assistant is given the open event only while it shows, and the day shown only on a plain, current day"
+import { describe, expect, it } from "@effect/vitest"
+import { sameSubject, type CalendarSubject } from "../src/screen/subject.vibe"
+
+describe("sameSubject", () => {
+  it("reads the same event however its fields are ordered", () => {
+    const shown: CalendarSubject = { day: 20454, event: { kind: "calendar-event", id: "evt-1", revision: "rev-1" } }
+    const inspected: CalendarSubject = { day: 20454, event: { revision: "rev-1", id: "evt-1", kind: "calendar-event" } }
+    expect(sameSubject(shown, inspected)).toBe(true)
+  })
+
+  it("reads the same account-bound event however its fields are ordered", () => {
+    const shown: CalendarSubject = { day: 20454, event: { kind: "calendar-event", id: "evt-1", revision: "rev-1", accountId: "acct-1", sourceRevision: "src-1" } }
+    const inspected: CalendarSubject = { day: 20454, event: { sourceRevision: "src-1", accountId: "acct-1", revision: "rev-1", id: "evt-1", kind: "calendar-event" } }
+    expect(sameSubject(shown, inspected)).toBe(true)
+  })
+
+  it("still tells different subjects apart", () => {
+    const shown: CalendarSubject = { day: 20454, event: { kind: "calendar-event", id: "evt-1", revision: "rev-1" } }
+    expect(sameSubject(shown, { day: 20455, event: shown.event })).toBe(false)
+    expect(sameSubject(shown, { day: 20454, event: { kind: "calendar-event", id: "evt-1", revision: "rev-2" } })).toBe(false)
+    expect(sameSubject(shown, { day: 20454, event: { kind: "calendar-event", id: "evt-1", revision: "rev-1", accountId: "acct-1", sourceRevision: "src-1" } })).toBe(false)
+    expect(sameSubject(shown, { day: 20454, event: undefined })).toBe(false)
+    expect(sameSubject({ day: 20454, event: undefined }, { day: 20454, event: undefined })).toBe(true)
+  })
+})
