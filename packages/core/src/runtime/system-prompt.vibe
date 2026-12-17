@@ -6,20 +6,35 @@ import type { ChatMessage } from "../types/model.vibe"
 
 // eslint-disable-next-line no-control-regex
 export function promptText(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim()
 }
 
 export function promptSource(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
 }
 
-export function promptValue(value: unknown): unknown {
-  if (typeof value === "string") return promptText(value)
-  if (Array.isArray(value)) return value.map((item) => promptValue(item))
+// Keys normalise with promptText; string content passes through
+// promptSource so internal newlines/tabs survive extraction.
+export function promptValue(value: unknown, seen: WeakSet<object> = new WeakSet()): unknown {
+  if (typeof value === "string") return promptSource(value)
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return null
+    seen.add(value)
+    try { return value.map((item) => promptValue(item, seen)) } finally { seen.delete(value) }
+  }
   if (typeof value === "object" && value !== null) {
-    const plain: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[promptText(key)] = promptValue(item)
-    return plain
+    if (seen.has(value)) return null
+    seen.add(value)
+    try {
+      const plain: Record<string, unknown> = {}
+      for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+        const normalized = promptText(key)
+        // Exact spelling wins over a decorated twin, in either order.
+        if (key !== normalized && Object.prototype.hasOwnProperty.call(plain, normalized)) continue
+        Object.defineProperty(plain, normalized, { value: promptValue(item, seen), enumerable: true, writable: true, configurable: true })
+      }
+      return plain
+    } finally { seen.delete(value) }
   }
   return value
 }
@@ -38,7 +53,7 @@ function trimmedStrings(value: unknown): string[] {
     return []
   }
   return value
-    .map((entry) => (typeof entry === "string" ? promptText(entry) : ""))
+    .map((entry) => (typeof entry === "string" ? promptSource(entry).trim() : ""))
     .filter(Boolean)
 }
 
