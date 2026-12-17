@@ -30,14 +30,18 @@ export function downgradeText(value: string): string {
 }
 
 export function downgradeId(value: string): string {
-  const plain = downgradeText(value).replace(/^\{|\}$/g, "")
-  return /^[0-9a-fA-F-]{36}$/.test(plain) ? plain.toLowerCase() : plain
+  const text = downgradeText(value)
+  const plain = text.startsWith("{") && text.endsWith("}") ? text.slice(1, -1) : text
+  return /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(plain) ? plain.toLowerCase() : plain
 }
 
 export function downgradeRevision(value: unknown): number | undefined {
-  const plain = typeof value === "string" ? downgradeText(value).replace(/_/g, "") : value
-  const revision = Number(plain)
-  return Number.isSafeInteger(revision) && revision >= 0 ? revision : undefined
+  if (typeof value === "number") return Number.isSafeInteger(value) && value >= 0 ? value : undefined
+  if (typeof value !== "string") return undefined
+  const plain = downgradeText(value)
+  if (!/^[0-9](?:_?[0-9])*$/.test(plain)) return undefined
+  const revision = Number(plain.replace(/_/g, ""))
+  return Number.isSafeInteger(revision) ? revision : undefined
 }
 
 const effectSeen = { tag: "EffectSeen" } as const
