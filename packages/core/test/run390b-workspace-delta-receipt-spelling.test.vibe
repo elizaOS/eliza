@@ -7,5 +7,8 @@ it("A workspace delta reads past its spelling", () => {
   assert.strictEqual(deltaText(" changed\u2066 "), "changed")
   const receipt = { version: 1, ["kind\u2069"]: "workspace_delta\u206a", scope: { kind: "git_worktree\ufe0f", root: "/repo\u2066", rootId: before.toUpperCase() + "\u2069", executionDomainId: after, coverage: "tracked_and_untracked_nonignored" }, outcome: "changed\u2066", beforeFingerprint: before, afterFingerprint: after, observedAt: "2026-12-17T00:00:00.000Z" }
   assert.strictEqual(normalizeWorkspaceDeltaReceiptOrThrow(receipt).outcome, "changed")
+  assert.strictEqual(normalizeWorkspaceDeltaReceiptOrThrow(receipt).scope.rootId, before)
+  assert.strictEqual(normalizeWorkspaceDeltaReceiptOrThrow({ ...receipt, beforeFingerprint: before.toUpperCase(), afterFingerprint: after.toUpperCase() }).beforeFingerprint, before)
+  assert.throws(() => normalizeWorkspaceDeltaReceiptOrThrow({ ...receipt, operation: { kind: "background_shell", handle: "a\nb", status: "exited" } }))
   assert.strictEqual(readWorkspaceDeltaReceiptOrThrow({ ["workspaceDeltaReceipt\u2069"]: receipt })?.scope.root, "/repo")
 })
