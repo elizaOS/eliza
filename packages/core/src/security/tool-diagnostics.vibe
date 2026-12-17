@@ -7,10 +7,60 @@ export const TOOL_DIAGNOSTIC_MASK = "[REDACTED]"
 
 export type ToolDiagnosticTextRedactor = (text: string) => string
 
+// eslint-disable-next-line no-control-regex
+export function toolDiagText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function toolDiagSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const toolDiagValueIdFields = new Set(["name", "key", "type", "kind", "mode"])
+const toolDiagValueSourceFields = new Set([])
+export function toolDiagValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (toolDiagValueIdFields.has(field)) return toolDiagText(value)
+    if (toolDiagValueSourceFields.has(field)) return toolDiagSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(toolDiagValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = toolDiagText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (toolDiagValueIdFields.has(field) || toolDiagValueSourceFields.has(field)) ? field : clean
+      const cleaned = toolDiagValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function toolDiagName(value: unknown): string {
+  return typeof value === "string" ? toolDiagText(value) : ""
+}
+
 module walk {
   import { ElizaError } from "../errors.vibe"
   import { isSensitiveKeyName } from "./redact.vibe"
-  import { TOOL_DIAGNOSTIC_MASK, type ToolDiagnosticTextRedactor } from "./tool-diagnostics.vibe"
+  import { TOOL_DIAGNOSTIC_MASK, toolDiagText, type ToolDiagnosticTextRedactor } from "./tool-diagnostics.vibe"
 
   const MAX_TOOL_DIAGNOSTIC_DEPTH = 8
   const MAX_COMPLETE_TOOL_DIAGNOSTIC_DEPTH = 512
@@ -86,10 +136,11 @@ module walk {
   }
 
   function isPrivateToolField(key: string): boolean {
+    const plain = toolDiagText(key)
     return (
-      key === "chatIdempotency"
-      || key === "replyRecoveryJson"
-      || isSensitiveKeyName(key)
+      plain === "chatIdempotency"
+      || plain === "replyRecoveryJson"
+      || isSensitiveKeyName(plain)
     )
   }
 
@@ -231,9 +282,11 @@ module walk {
     let changed = false
     const projected: Record<string, unknown> = {}
     for (const [key, entry] of Object.entries(value)) {
-      const next = project(key, entry)
-      if (next !== entry) changed = true
-      defineOwnValue(projected, key, next)
+      const plain = toolDiagText(key)
+      if (Object.prototype.hasOwnProperty.call(projected, plain)) { changed = true; continue }
+      const next = project(plain, entry)
+      if (next !== entry || plain !== key) changed = true
+      defineOwnValue(projected, plain, next)
     }
     return changed || Object.getPrototypeOf(value) !== Object.prototype ? projected : value
   }
@@ -297,14 +350,16 @@ module walk {
       let changed = false
       const projected: Record<string, unknown> = {}
       for (const [key, entry] of Object.entries(value)) {
-        if (isPrivateToolField(key)) {
-          defineOwnValue(projected, key, TOOL_DIAGNOSTIC_MASK)
+        const plain = toolDiagText(key)
+        if (Object.prototype.hasOwnProperty.call(projected, plain)) { changed = true; continue }
+        if (isPrivateToolField(plain)) {
+          defineOwnValue(projected, plain, TOOL_DIAGNOSTIC_MASK)
           changed = true
           continue
         }
         const next = projectData(entry, walk, depth + 1)
-        if (next !== entry) changed = true
-        defineOwnValue(projected, key, next)
+        if (next !== entry || plain !== key) changed = true
+        defineOwnValue(projected, plain, next)
       }
       return changed || Object.getPrototypeOf(value) !== Object.prototype ? projected : value
     })
