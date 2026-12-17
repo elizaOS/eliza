@@ -555,6 +555,18 @@ describe("Validation, fail-open, origin safety, and calibrated mock", () => {
     )
     assert.isTrue(Exit.isFailure(badScoreExit))
 
+    const circularState: Record<string, unknown> = { message: "hi" }
+    circularState.self = circularState
+    const circularExit = try Effect.exit(
+      validateDecisionParams({ state: circularState, questions: { q1: { type: "noul", instructions: "ok" } } } as DecisionParams, "test"),
+    )
+    assert.isTrue(Exit.isFailure(circularExit))
+
+    const bigIntExit = try Effect.exit(
+      validateDecisionParams({ state: { count: 1n }, questions: { q1: { type: "noul", instructions: "ok" } } } as unknown as DecisionParams, "test"),
+    )
+    assert.isTrue(Exit.isFailure(bigIntExit))
+
     const httpOriginExit = try Effect.exit(validateOriginUrl("http://evil.example.com", "test"))
     assert.isTrue(Exit.isFailure(httpOriginExit))
 
