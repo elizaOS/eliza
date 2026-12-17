@@ -775,13 +775,10 @@ export type DesktopInputButton = "left" | "middle" | "right"
 
 const DARWIN_KEY_CODES: Readonly<Record<string, number>> = {
   enter: 36, tab: 48, space: 49,
-  // delete is forward delete on every surface; backspace deletes
-  // backwards. The old table mapped delete to the backspace code
-  // here while Linux mapped it to forward Delete.
   backspace: 51, delete: 117, escape: 53,
   left: 123, right: 124, down: 125, up: 126,
   home: 115, end: 119, pageup: 116, pagedown: 121,
-  insert: 114, capslock: 57, numlock: 71,
+  capslock: 57, numlock: 71,
   command: 55, control: 59, alt: 58, shift: 56,
   f1: 122, f2: 120, f3: 99, f4: 118, f5: 96, f6: 97, f7: 98,
   f8: 100, f9: 101, f10: 109, f11: 103, f12: 111, f13: 105,
@@ -832,9 +829,6 @@ const WINDOWS_SENDKEYS: Readonly<Record<string, string>> = {
 export function buildWindowsSendKeys(keySpec: string): string {
   const spec = parseKeySpecValue(keySpec)
   if (spec === undefined) throw new Error(`invalid key specification: ${keySpec}`)
-  // SendKeys has no Windows-key or modifier-only spelling; refuse
-  // instead of typing the specification as literal text, which is
-  // what the raw pass-through did with ctrl+c and enter alike.
   if (spec.modifiers.includes("command")) {
     throw new Error("the command (Windows) key cannot be sent with SendKeys")
   }
@@ -952,9 +946,6 @@ export effect function performDesktopClickWithModifiers(
   modifiers: readonly string[],
 ): void!PermissionDeniedError {
   const { platform, env, rx, ry } = try resolvePointerAction(x, y)
-  // An unknown modifier is refused on every platform: macOS used to
-  // drop it silently, Linux handed it to xdotool, Windows ignored
-  // the modifiers and clicked plain.
   const parsed: KeyModifier[] = []
   for (const modifier of modifiers) {
     const name = parseKeyModifierValue(modifier)

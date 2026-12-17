@@ -165,7 +165,6 @@ export function parseKeySpecValue(value: unknown): KeySpec | undefined {
     tokens = text.split("+")
   } else {
     tokens = [text]
-    // Emacs / spoken spellings: ctrl-c, ctrl c, command shift p.
     for (;;) {
       const head = tokens[tokens.length - 1] ?? ""
       const m = /^([A-Za-z]+)[-\s]+(.+)$/u.exec(head.trim())
@@ -194,8 +193,6 @@ export function parseKeySpecValue(value: unknown): KeySpec | undefined {
   if (keys.length === 1) {
     key = keys[0] as string
   } else {
-    // A modifier pressed on its own: the last one named is the key,
-    // the rest stay modifiers (ctrl+shift presses shift with ctrl).
     const named = tokens
       .map((t) => parseKeyModifierValue(t))
       .filter((m): m is KeyModifier => m !== undefined)
@@ -205,7 +202,6 @@ export function parseKeySpecValue(value: unknown): KeySpec | undefined {
     modifiers.delete(last)
   }
   if (/^[A-Z]$/u.test(key)) {
-    // An upper-case letter is shift plus the letter on every surface.
     modifiers.add("shift")
     key = key.toLowerCase()
   }

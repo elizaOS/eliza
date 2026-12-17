@@ -21,6 +21,8 @@ import {
   androidFeatureCheck,
   blockGrid,
   buildDarwinKeyScript,
+  buildWindowsSendKeys,
+  buildXdotoolKeySpec,
   checkDangerousCommand,
   clipboardAction,
   coalesceDirtyBlocks,
@@ -56,6 +58,7 @@ import {
   renderPlainData,
   runComputerUseAgentLoop,
   sandboxOpToRpc,
+  safeXdotoolKey,
   sanitizeChildEnv,
   sceneProvider,
   selectOcrProvider,
@@ -555,6 +558,41 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
         assert.strictEqual(log.includes("key_up:shift"), true)
         assert.strictEqual(buildDarwinKeyScript("Enter"), "tell application \"System Events\" to key code 36")
         assert.strictEqual(buildDarwinKeyScript("cmd+shift+p"), "tell application \"System Events\" to keystroke \"p\" using {command down, shift down}")
+        assert.strictEqual(buildDarwinKeyScript("delete"), "tell application \"System Events\" to key code 117")
+        assert.strictEqual(buildDarwinKeyScript("backspace"), "tell application \"System Events\" to key code 51")
+        assert.strictEqual(buildDarwinKeyScript("ctrl+delete"), "tell application \"System Events\" to key code 117 using {control down}")
+        assert.throws(() => buildDarwinKeyScript("insert"))
+        assert.throws(() => buildDarwinKeyScript("notakey"))
+        assert.strictEqual(buildWindowsSendKeys("ctrl+c"), "^c")
+        assert.strictEqual(buildWindowsSendKeys("enter"), "{ENTER}")
+        assert.strictEqual(buildWindowsSendKeys("alt+f4"), "%{F4}")
+        assert.strictEqual(buildWindowsSendKeys("shift+tab"), "+{TAB}")
+        assert.strictEqual(buildWindowsSendKeys("ctrl+;"), "^;")
+        assert.strictEqual(buildWindowsSendKeys("control++"), "^{+}")
+        assert.strictEqual(buildWindowsSendKeys("space"), " ")
+        assert.strictEqual(buildWindowsSendKeys("insert"), "{INSERT}")
+        assert.strictEqual(buildWindowsSendKeys("A"), "+a")
+        assert.throws(() => buildWindowsSendKeys("command+c"))
+        assert.throws(() => buildWindowsSendKeys("shift"))
+        assert.throws(() => buildWindowsSendKeys("notakey"))
+        assert.throws(() => buildWindowsSendKeys("f17"))
+        assert.strictEqual(buildXdotoolKeySpec("ctrl+c"), "Control_L+c")
+        assert.strictEqual(buildXdotoolKeySpec("f5"), "F5")
+        assert.strictEqual(buildXdotoolKeySpec("page_down"), "Page_Down")
+        assert.strictEqual(buildXdotoolKeySpec("ctrl+;"), "Control_L+semicolon")
+        assert.strictEqual(buildXdotoolKeySpec("numpad5"), "KP_5")
+        assert.strictEqual(buildXdotoolKeySpec("delete"), "Delete")
+        assert.strictEqual(buildXdotoolKeySpec("insert"), "Insert")
+        assert.strictEqual(buildXdotoolKeySpec("command+l"), "Super_L+l")
+        assert.strictEqual(buildXdotoolKeySpec("A"), "Shift_L+a")
+        assert.throws(() => buildXdotoolKeySpec("notakey"))
+        assert.strictEqual(safeXdotoolKey("enter"), "Return")
+        assert.strictEqual(safeXdotoolKey("A"), "A")
+        assert.strictEqual(safeXdotoolKey(";"), "semicolon")
+        assert.strictEqual(safeXdotoolKey("shift"), "Shift_L")
+        assert.throws(() => safeXdotoolKey("notakey"))
+        assert.throws(() => safeXdotoolKey("ctrl+c"))
+        assert.throws(() => safeXdotoolKey("hyper"))
         assert.strictEqual(clipWrite.success, true)
         assert.strictEqual(clipRead.success, true)
         assert.strictEqual(clipRead.text, "copied-secret-free")

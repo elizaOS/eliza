@@ -274,12 +274,6 @@ export function validateText(text: unknown, maxLength = 16_384): string | undefi
 }
 
 export function validateKeypress(key: unknown): string | undefined {
-  // One shared key-spec reader: a spec every surface reads the same
-  // way, returned in canonical form (command+shift+p), or refused.
-  // The old character whitelist accepted ctrl+shift, a+b and notakey
-  // (typed as literal text on some surfaces) while refusing the
-  // punctuation keys ; / [ ] \ and every named spelling past a
-  // handful, so the same request did different things per OS.
   return normalizeKeySpecValue(key)
 }
 
@@ -316,7 +310,13 @@ const XDOTOOL_KEYSYMS: Readonly<Record<string, string>> = {
 
 export function safeXdotoolKey(key: string): string {
   const spec = parseKeySpecValue(key)
-  if (spec === undefined || spec.modifiers.length > 0) return key.trim()
+  if (spec === undefined) throw new Error(`invalid key specification: ${key}`)
+  if (spec.modifiers.length > 0) {
+    if (spec.modifiers.length === 1 && spec.modifiers[0] === "shift" && /^[a-z]$/u.test(spec.key)) {
+      return spec.key.toUpperCase()
+    }
+    throw new Error(`expected a single key, not a combination: ${key}`)
+  }
   const named = Object.hasOwn(XDOTOOL_KEYSYMS, spec.key)
     ? XDOTOOL_KEYSYMS[spec.key]
     : undefined
