@@ -6,11 +6,33 @@ import type { DeviceTurn } from "./proposal/family.vibe"
 export type OwnerTurnFields = Omit<DeviceTurn, "negotiation" | "capabilities" | "admit" | "signal" | "earlier" | "swapped" | "assistantName">
   & Partial<Pick<DeviceTurn, "earlier" | "swapped" | "assistantName">>
 
-export function negotiatedOwnerTurn(capabilities: readonly string[], fields: OwnerTurnFields): DeviceTurn {
+// eslint-disable-next-line no-control-regex
+export function turnText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function turnCapabilities(capabilities: readonly string[]): string[] {
+  const seen = new Set<string>()
+  const plain: string[] = []
+  for (const entry of capabilities) {
+    for (const name of turnText(entry).split(",")) {
+      const capability = turnText(name).toLowerCase()
+      if (!capability || seen.has(capability)) continue
+      seen.add(capability)
+      plain.push(capability)
+    }
+  }
+  return plain
+}
+
+export function negotiatedOwnerTurn(rawCapabilities: readonly string[], fields: OwnerTurnFields): DeviceTurn {
+  const capabilities = turnCapabilities(rawCapabilities)
   const negotiated = negotiation(true, capabilities.join(","))
   return {
-    assistantName: "Eliza", swapped: [], earlier: () => Effect.succeed([]),
+    earlier: () => Effect.succeed([]),
     ...fields,
+    assistantName: turnText(fields.assistantName ?? "") || "Eliza",
+    swapped: [...new Set((fields.swapped ?? []).map((entry) => turnText(entry)).filter(Boolean))],
     negotiation: negotiated, capabilities, signal: new AbortController().signal,
     admit: (operation) => validate(operation, negotiated, "NoBinding"),
   }

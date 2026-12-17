@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { negotiatedOwnerTurn, turnCapabilities, turnText } from "../src/device-actions/test-turn.vibe"
+
+it("An owner turn reads past its spelling", () => {
+  assert.strictEqual(turnText(" phone\u2066 "), "phone")
+  assert.deepStrictEqual(turnCapabilities([" Phone\u2069 ", "messages\u206a", "PHONE\ufe0f"]), ["phone", "messages"])
+  const turn = negotiatedOwnerTurn(["phone\u2066"], { assistantName: " Eliza\u2069 " } as never)
+  assert.deepStrictEqual([...turn.capabilities], ["phone"])
+  assert.strictEqual(turn.assistantName, "Eliza")
+})
