@@ -445,14 +445,17 @@ export class CodingWorkspaceService extends Service {
       catch: () => ws.branch,
     }) catch () => ws.branch
     const porcelain = try tryPromise({
-      try: () => execGit(["status", "--porcelain"], ws.path).then((r) => r.stdout),
+      try: () => execGit(["status", "--porcelain=v1", "-z"], ws.path).then((r) => r.stdout),
       catch: (cause) => new WorkspaceOperationError({ workspaceId, code: "GIT_STATUS_FAILED", reason: cause instanceof Error ? cause.message : "git status failed" }),
     })
-    const changedFiles = porcelain
-      .split("\n")
-      .map((line) => line.slice(3).trim())
-      .filter(Boolean)
-      .sort()
+    const records = porcelain.split("\0").filter(Boolean)
+    const changedFiles: string[] = []
+    for (let index = 0; index < records.length; index++) {
+      const record = records[index]!
+      changedFiles.push(record.slice(3))
+      if (record[0] === "R" || record[0] === "C" || record[1] === "R" || record[1] === "C") index++
+    }
+    changedFiles.sort()
     return { workspaceId, branch, clean: changedFiles.length === 0, changedFiles }
   }
 
