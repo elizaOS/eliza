@@ -62,6 +62,7 @@ module node {
     readonly dotDotClip: string
     readonly ffmpegCalls: () => Promise<number>
     readonly setFfmpegFail: (shouldFail: boolean) => Promise<void>
+    readonly setFfmpegHold: (shouldHold: boolean) => Promise<void>
     readonly listCacheEntries: () => Promise<readonly string[]>
   }
 
@@ -72,14 +73,17 @@ module node {
     const dotDotClip = join(dir, "..clip.mp4")
     const countFile = join(dir, "ffmpeg-count.txt")
     const failFlag = join(dir, "ffmpeg-fail.txt")
+    const holdFlag = join(dir, "ffmpeg-hold.txt")
     const { PATH: previousPath } = process.env
     const fakeFfmpeg = [
       "#!/usr/bin/env node",
       'const fs = require("node:fs");',
       `const countPath = ${JSON.stringify(countFile)};`,
       `const failPath = ${JSON.stringify(failFlag)};`,
+      `const holdPath = ${JSON.stringify(holdFlag)};`,
       'const current = fs.existsSync(countPath) ? Number(fs.readFileSync(countPath, "utf8")) : 0;',
       'fs.writeFileSync(countPath, String(current + 1));',
+      'while (fs.existsSync(holdPath) && fs.readFileSync(holdPath, "utf8") === "1") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);',
       'if (fs.existsSync(failPath) && fs.readFileSync(failPath, "utf8") === "1") process.exit(2);',
       'const out = process.argv[process.argv.length - 1];',
       'const inputIndex = process.argv.indexOf("-i");',
@@ -105,6 +109,9 @@ module node {
         },
         setFfmpegFail: async (shouldFail) => {
           await writeFile(failFlag, shouldFail ? "1" : "0")
+        },
+        setFfmpegHold: async (shouldHold) => {
+          await writeFile(holdFlag, shouldHold ? "1" : "0")
         },
         listCacheEntries: async () => {
           try {
@@ -277,6 +284,40 @@ describe('Transcribe a video and reuse only completed work (spec/video/index.md,
         const outsideRefused = await service.downloadVideo("/etc/hosts").catch((err: unknown) => err)
         assert.ok(outsideRefused instanceof VideoFailure)
       } finally {
+        await service.stop()
+        await runtime.stop()
+      }
+    })
+  })
+  it('cancels a caller waiting on a shared conversion without cancelling the conversion itself (spec/video/index.md, "A stable source and format own the metadata download or conversion result")', async () => {
+    await withFakeFfmpegAndLocalClip(async (env) => {
+      const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+      const service = await VideoService.start(runtime, { cacheDir: env.cacheDir, allowedLocalRoot: env.dir })
+      try {
+        await env.setFfmpegHold(true)
+        const first = service.convertMedia(env.localClip, "wav")
+        for (let attempt = 0; attempt < 200 && (await env.ffmpegCalls()) === 0; attempt += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 10))
+        }
+        assert.strictEqual(await env.ffmpegCalls(), 1)
+        const controller = new AbortController()
+        const secondOutcome = service.convertMedia(env.localClip, "wav", controller.signal).then(
+          () => "resolved",
+          (error: unknown) => error,
+        )
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        controller.abort()
+        const outcome = await Promise.race([
+          secondOutcome,
+          new Promise((resolve) => setTimeout(() => resolve("still-waiting"), 1_000)),
+        ])
+        await env.setFfmpegHold(false)
+        const firstBytes = await first
+        assert.ok(outcome instanceof Error && outcome.name === "AbortError", `expected the waiting caller to abort, got ${String(outcome)}`)
+        assert.strictEqual(new TextDecoder().decode(firstBytes), "RIFFfake-mp4-payload-bytes")
+        assert.strictEqual(await env.ffmpegCalls(), 1)
+      } finally {
+        await env.setFfmpegHold(false)
         await service.stop()
         await runtime.stop()
       }
