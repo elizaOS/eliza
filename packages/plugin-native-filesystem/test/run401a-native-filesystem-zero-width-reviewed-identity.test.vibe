@@ -1,0 +1,24 @@
+import { assert, describe, it } from "@effect/vitest"
+import { deleteDeviceFiles } from "../src/index.vibe"
+
+describe("device file zero-width reviewed identity", () => {
+  it.effect("confirms the batch change for the reviewed files their zero-width characters hide", effect () => {
+    const sent: unknown[] = []
+    const device = {
+      storageState: async () => ({ status: "ready", access: "granted", volumes: [] }),
+      storageTrash: async (input: unknown) => {
+        sent.push(input)
+        return { status: "ready", outcomes: [{ path: "/Documents/notes.txt", status: "trashed" }] }
+      },
+    }
+    try deleteDeviceFiles({
+      rootPath: "/Documents",
+      paths: ["/Documents/no\u200btes.txt"],
+      reviewed: ["/Documents/notes\u200b\u2066\u2069\u206a\ufe0f.txt"],
+    }, device as never)
+    try Effect.try(() => assert.deepStrictEqual(sent, [{
+      paths: ["/Documents/no\u200btes.txt"],
+      reviewed: ["/Documents/notes.txt"],
+    }]))
+  })
+})
