@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { nativeIntBounds, swiftIdent, swiftNameText, swiftNameValue, toNativeCamel, toNativePascal } from "../../targets/swift.ts"
+
+it("A Swift name reads past its spelling", () => {
+  assert.strictEqual(swiftNameText(" cl\u2066ass "), "class")
+  assert.strictEqual(swiftIdent("cl\u2069ass"), "`class`")
+  assert.strictEqual(toNativePascal("order\u206a_book\ufe0f"), "OrderBook")
+  assert.strictEqual(toNativeCamel("step_place\u2066_order"), "placeOrder")
+  assert.deepStrictEqual(nativeIntBounds("U\u20698"), [0n, 255n])
+  assert.deepStrictEqual(swiftNameValue({ name: "a\u2066", note: " keep\u200cme\u2069 " }), { name: "a", note: " keep\u200cme\u2069 " })
+})
