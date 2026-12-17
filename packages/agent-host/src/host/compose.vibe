@@ -37,6 +37,29 @@ export interface ComposeInput {
 
 export type ActionGate = (action: { readonly name: string }) => string | undefined
 
+// eslint-disable-next-line no-control-regex
+export function composeText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function composePluginName(value: string): string {
+  return composeText(value).toLowerCase()
+}
+
+export function composeActionName(value: string): string {
+  return composeText(value).toUpperCase().replace(/[\s-]+/g, "_")
+}
+
+export function composeDigest(value: string): string {
+  return composeText(value).replace(/^sha256:/i, "").toLowerCase()
+}
+
+function plainLookup<V>(values: ReadonlyMap<string, V>, name: string): V | undefined {
+  const wanted = composePluginName(name)
+  for (const [key, value] of values) if (composePluginName(key) === wanted) return value
+  return undefined
+}
+
 export interface PluginReload {
   readonly packageName: string
   readonly plugin: unknown
@@ -93,7 +116,8 @@ function adapterOwned(error: unknown): boolean {
 }
 
 function ownedActions(runtime: AgentRuntime, name: string): string[] {
-  return (runtime.getPluginOwnership(name)?.actions ?? []).map((action) => action.name)
+  const owned = runtime.getPluginOwnership(composePluginName(name)) ?? runtime.getPluginOwnership(name)
+  return Array.from(new Set((owned?.actions ?? []).map((action) => composeActionName(action.name)).filter(Boolean)))
 }
 
 effect function register(runtime: AgentRuntime, plugin: AgentPlugin) {
@@ -110,23 +134,24 @@ interface Sources {
   readonly context: ModuleContext
 }
 
-effect function planned(name: string, input: ComposeInput, sources: Sources) {
-  if (name === storagePlugin) return input.storage
-  if (name === cloudLinkPlugin) return input.cloudLink
-  if (name === privacyPlugin && input.privacy.kind === "on") return input.privacy.plugin
-  const factory = sources.modules.get(name)
+effect function planned(rawName: string, input: ComposeInput, sources: Sources) {
+  const name = composePluginName(rawName)
+  if (name === composePluginName(storagePlugin)) return input.storage
+  if (name === composePluginName(cloudLinkPlugin)) return input.cloudLink
+  if (name === composePluginName(privacyPlugin) && composeText(input.privacy.kind).toLowerCase() === "on") return input.privacy.plugin
+  const factory = plainLookup(sources.modules, name)
   if (factory !== undefined) {
     const made = try factory(sources.context)
-    if (made.name !== name) throw new ModuleRefused({ module: name, reason: "Returned a different module name" })
+    if (composePluginName(made.name) !== name) throw new ModuleRefused({ module: name, reason: "Returned a different module name" })
     return made.plugin
   }
-  const bundled = sources.bundled.get(name)
+  const bundled = plainLookup(sources.bundled, name)
   if (bundled === undefined) throw new ModuleRefused({ module: name, reason: "The bundle does not contain this module" })
   return bundled
 }
 
 function workerLaunch(worker: WorkerPin): WorkerLaunch {
-  return worker.kind === "pinned" ? { tag: "WorkerNamed", digest: worker.expected } : { tag: "NoWorkerNamed" }
+  return composeText(worker.kind).toLowerCase() === "pinned" && worker.kind === "pinned" ? { tag: "WorkerNamed", digest: composeDigest(worker.expected) } : { tag: "NoWorkerNamed" }
 }
 
 effect function loadPlan(runtime: AgentRuntime, input: ComposeInput) {
@@ -138,9 +163,9 @@ effect function loadPlan(runtime: AgentRuntime, input: ComposeInput) {
   const plan = try openPluginPlan()
   plan.send({
     type: "choosePlan",
-    bundled: [...sources.bundled.keys()],
+    bundled: Array.from(new Set([...sources.bundled.keys()].map(composePluginName).filter(Boolean))),
     policy: input.policy,
-    privacyOn: input.privacy.kind === "on",
+    privacyOn: composeText(input.privacy.kind).toLowerCase() === "on",
     workerLaunch: workerLaunch(input.worker),
   }) catch effect (rejected) => {
     throw new PlanNotAdmitted({ phase: rejected.state.phase })
@@ -174,7 +199,7 @@ effect function loadPlan(runtime: AgentRuntime, input: ComposeInput) {
     state = try settled(plan, name)
   }
   if (state.worker.tag === "Unverified") {
-    try orDie(plan.send({ type: "verifyWorker", digest: input.worker.kind === "pinned" ? input.worker.measured : "" }))
+    try orDie(plan.send({ type: "verifyWorker", digest: input.worker.kind === "pinned" ? composeDigest(input.worker.measured) : "" }))
     try settled(plan, "workflow worker")
   }
   try orDie(plan.send({ type: "finishPlan" }))
@@ -183,9 +208,9 @@ effect function loadPlan(runtime: AgentRuntime, input: ComposeInput) {
   const routesOf = (owners: ReadonlyMap<string, readonly LocalRoute[]>) => [...owners.values()].flat()
   const routeListAccepted = try Effect.try({ try: () => pluginRouteListAccepted(routesOf(routesByPlugin)), catch: () => refusedRoutes })
   if (!routeListAccepted) throw refusedRoutes
-  const allowed: ReadonlySet<string> = new Set(state.allowed)
+  const allowed: ReadonlySet<string> = new Set(state.allowed.map(composeActionName).filter(Boolean))
   runtime.messageService = input.messageService(runtime, (action) =>
-    allowed.has(action.name) ? undefined : `Action ${action.name} is not available in this product`)
+    allowed.has(composeActionName(action.name)) ? undefined : `Action ${composeActionName(action.name)} is not available in this product`)
   const restore = effect (previous: AgentPlugin) => {
     const restored = try exit(tryPromise(() => runtime.reloadPlugin(previous)))
     if (Exit.isSuccess(restored)) return true
@@ -204,12 +229,12 @@ effect function loadPlan(runtime: AgentRuntime, input: ComposeInput) {
     swap: effect (reload: PluginReload): SwapResult!! => {
       const next = reload.plugin
       if (!isAgentPlugin(next)) return { kind: "notLoaded", cause: "NotAPlugin" }
-      if (next.name !== reload.packageName) return { kind: "notLoaded", cause: "Renamed" }
-      const previous = registered.get(next.name)
+      if (composePluginName(next.name) !== composePluginName(reload.packageName)) return { kind: "notLoaded", cause: "Renamed" }
+      const previous = plainLookup(registered, next.name)
       if (previous === undefined) return { kind: "restart", cause: "AdapterChanged" }
       const began = try exit(plan.send({ type: "beginSwap", name: next.name, priorActions: ownedActions(runtime, next.name) }))
       if (Exit.isFailure(began)) return { kind: "restart", cause: "AdapterChanged" }
-      const declared = [...new Set((next.actions ?? []).map((action) => action.name))]
+      const declared = Array.from(new Set((next.actions ?? []).map((action) => composeActionName(action.name)).filter(Boolean)))
       const routes = routePrefixes(next)
       const candidate = new Map(routesByPlugin)
       candidate.set(next.name, next.routes ?? [])

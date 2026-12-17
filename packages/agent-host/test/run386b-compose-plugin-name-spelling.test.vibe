@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { composeActionName, composeDigest, composePluginName, composeText } from "../src/host/compose.vibe"
+
+it("Compose reads past its spelling", () => {
+  assert.strictEqual(composeText(" @scope/plugin\u2066 "), "@scope/plugin")
+  assert.strictEqual(composePluginName(" @Scope/Plugin\u2069 "), "@scope/plugin")
+  assert.strictEqual(composeActionName(" send-message\u206a "), "SEND_MESSAGE")
+  assert.strictEqual(composeDigest(" SHA256:ABCDEF\ufe0f "), "abcdef")
+})
