@@ -202,10 +202,16 @@ export function openAiConfigSettingValue(value: string | undefined): string | un
   return value === undefined ? undefined : openAiConfigText(value)
 }
 
+export function openAiConfigSecretKey(key: unknown): string | undefined {
+  const raw = typeof key === "string" ? key : key === undefined || key === null ? undefined : Redacted.value(key as Redacted.Redacted<SecretOpenAiKey>)
+  return typeof raw === "string" && openAiConfigId(raw) === raw ? raw : undefined
+}
+
 export function openAiConfigCredential(credential: OpenAiCredential | undefined): OpenAiCredential | undefined {
   if (credential === undefined) return undefined
   if (openAiConfigId(credential.slot) !== credential.slot) return undefined
   if (openAiConfigId(credential.origin) !== credential.origin) return undefined
+  if (openAiConfigSecretKey(credential.key) === undefined) return undefined
   return credential
 }
 
@@ -230,7 +236,7 @@ function credential(runtime: IAgentRuntime, setting: OpenAiKeySetting, endpoint:
 }
 
 function hasKey(runtime: Pick<IAgentRuntime, "getSecret">, setting: OpenAiKeySetting): boolean {
-  return runtime.getSecret(setting, Schemas.SecretOpenAiKey) !== undefined
+  return openAiConfigSecretKey(runtime.getSecret(setting, Schemas.SecretOpenAiKey)) !== undefined
 }
 
 export function credentialSlot(credential: OpenAiCredential | undefined): string | undefined {
