@@ -38,20 +38,27 @@ effect function serializedText(value: unknown): string!ElizaError {
 
 // eslint-disable-next-line no-control-regex
 export function budgetText(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase()
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim().toLowerCase()
 }
 
 // eslint-disable-next-line no-control-regex
 export function budgetKey(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim()
 }
 
+// Plain-object keys only: non-plain values (Date, class instances, typed
+// arrays) and string values pass through untouched, exact spelling wins a
+// key collision.
 export function budgetValue(value: unknown): unknown {
-  if (typeof value === "string") return budgetKey(value)
   if (Array.isArray(value)) return value.map((item) => budgetValue(item))
   if (typeof value === "object" && value !== null) {
-    const plain: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[budgetKey(key)] = budgetValue(item)
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    const plain: Record<string, unknown> = Object.create(null)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const normalized = budgetKey(key)
+      if (!Object.hasOwn(plain, normalized) || key === normalized) plain[normalized] = budgetValue(item)
+    }
     return plain
   }
   return value
@@ -161,9 +168,15 @@ export const buildModelInputBudgetOrThrow = thrown(buildModelInputBudget)
 export function withModelInputBudgetProviderOptions<
   T extends Record<string, unknown>,
 >(providerOptions: T, budget: ModelInputBudget): T {
-  const plainOptions = budgetValue(providerOptions) as Record<string, unknown>
-  const eliza = typeof plainOptions.eliza === "object" && plainOptions.eliza !== null
-    ? (plainOptions.eliza as Record<string, unknown>)
+  // Only the top-level eliza key is located by spelling; every other
+  // provider option (and eliza's own nested values) passes through as-is.
+  const plainOptions: Record<string, unknown> = { ...providerOptions }
+  const elizaKey = Object.keys(plainOptions).find((key) => key === "eliza")
+    ?? Object.keys(plainOptions).find((key) => budgetKey(key) === "eliza")
+  const rawEliza = elizaKey === undefined ? undefined : plainOptions[elizaKey]
+  if (elizaKey !== undefined && elizaKey !== "eliza") delete plainOptions[elizaKey]
+  const eliza = typeof rawEliza === "object" && rawEliza !== null && !Array.isArray(rawEliza)
+    ? (rawEliza as Record<string, unknown>)
     : {}
   return {
     ...plainOptions,

@@ -7,6 +7,10 @@ it("A model input budget reads past its spelling", () => {
   assert.strictEqual(readEstimationMode("heuristic\u206a"), "heuristic")
   const budget = buildModelInputBudgetOrThrow({ estimationMode: "utf8-upper-bound\ufe0f" as never, prompt: "hello" })
   assert.strictEqual(budget.estimationMode, "utf8-upper-bound")
-  const options = withModelInputBudgetProviderOptions({ ["eliza\u2066"]: { ["trace\u2069"]: "on" } }, budget)
-  assert.deepStrictEqual(Object.keys(options), ["eliza"])
+  const when = new Date("2026-12-17T00:00:00Z")
+  const options = withModelInputBudgetProviderOptions({ ["eliza\u2066"]: { trace: " on " }, when, label: " keep " }, budget) as Record<string, unknown>
+  assert.deepStrictEqual(Object.keys(options).sort(), ["eliza", "label", "when"])
+  assert.strictEqual(options.when, when)
+  assert.strictEqual(options.label, " keep ")
+  assert.strictEqual((options.eliza as Record<string, unknown>).trace, " on ")
 })
