@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { resolveCloudBaseUrl } from "../src/models.vibe"
+
+describe("cloud zero-width base url", () => {
+  it.effect("calls Cloud at the base url its zero-width characters hide", effect () => {
+    const runtime = {
+      getSetting: (key: string) => key === "ELIZAOS_CLOUD_BASE_URL"
+        ? "https://api\u200b.elizaos.cloud\u2066\u2069\u206a\ufe0f" : undefined,
+    }
+    const blank = { getSetting: () => "\u200b\u2066" }
+    try Effect.try(() => {
+      assert.strictEqual(resolveCloudBaseUrl(runtime as never), "https://api.elizaos.cloud")
+      assert.strictEqual(resolveCloudBaseUrl(blank as never), "https://api.elizaos.cloud")
+    })
+  })
+})
