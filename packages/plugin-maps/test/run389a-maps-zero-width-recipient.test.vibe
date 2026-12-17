@@ -1,0 +1,25 @@
+import { assert, describe, it } from "@effect/vitest"
+import { mapsService } from "../src/service.vibe"
+
+describe("mapsService offer zero-width recipient", () => {
+  it.effect("names the Maps data recipients their zero-width characters hide", effect () => {
+    const link = {
+      async request() {
+        return { kind: "answered", status: 200, body: {
+          available: true, providerId: "google", attribution: "Google",
+          regions: [{ name: "Europe" }],
+          capabilities: { modes: ["drive"], alternatives: true, traffic: "live" },
+          disclosure: { recipients: [
+            { role: "gate\u200bway\u2066", name: "Maps\u2069 Cloud", operator: "Eliza\u206a\ufe0f" },
+            { role: "search", name: "Search\u200bCo", operator: "Op\u2066" },
+          ] },
+        } }
+      },
+    }
+    const offered = try mapsService(link as never).offer()
+    try Effect.try(() => assert.deepStrictEqual(offered?.recipients, [
+      { role: "gateway", name: "Maps Cloud", operator: "Eliza" },
+      { role: "search", name: "SearchCo", operator: "Op" },
+    ]))
+  })
+})
