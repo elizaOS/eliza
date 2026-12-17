@@ -92,3 +92,10 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(videoMetaId("a\u200Bb"), undefined)
   assert.strictEqual(videoMetaId("\uFE0F"), undefined)
 })
+
+it("extractor nulls read as absent optional metadata", () => {
+  assert.strictEqual(videoMetaDuration(null), true)
+  assert.strictEqual(videoMetaDuration("42"), true)
+  assert.strictEqual(videoMetaDuration("\u200b"), false)
+  assert.strictEqual(videoMetaInfo({ id: "vid-1", title: "Title", description: null, channel: null, thumbnail: null, duration: null, upload_date: null, uploaded: null, subtitles: null, automatic_captions: null }), true)
+})

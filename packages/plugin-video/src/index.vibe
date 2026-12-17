@@ -264,8 +264,12 @@ export function videoMetaExactId(value: unknown): string | undefined {
 }
 
 export function videoMetaDuration(duration: unknown): boolean {
-  return duration === undefined
-    || (typeof duration === "number" && Number.isFinite(duration) && duration >= 0)
+  // Extractor nulls and numeric-string durations (live/upcoming videos)
+  // read as absent/known, not as a failed metadata read.
+  if (duration === undefined || duration === null) return true
+  const given = typeof duration === "number" ? duration
+    : typeof duration === "string" && videoMetaValue(duration) !== undefined ? Number(duration.trim()) : Number.NaN
+  return Number.isFinite(given) && given >= 0
 }
 export function videoMetaUploadDate(date: unknown): string | undefined {
   const given = videoMetaValue(date)
@@ -276,14 +280,14 @@ export function videoMetaUploadDate(date: unknown): string | undefined {
     ? `${given.slice(0, 4)}-${given.slice(4, 6)}-${given.slice(6)}` : undefined
 }
 export function videoMetaUploaded(uploaded: unknown): boolean {
-  if (uploaded === undefined) return true
+  if (uploaded === undefined || uploaded === null) return true
   const given = videoMetaValue(uploaded)
   if (given === undefined || !/^\d{4}-\d{2}-\d{2}$/.test(given)) return false
   const at = Date.parse(`${given}T00:00:00Z`)
   return Number.isFinite(at) && new Date(at).toISOString().slice(0, 10) === given
 }
 export function videoMetaTracks(tracks: unknown): boolean {
-  if (tracks === undefined) return true
+  if (tracks === undefined || tracks === null) return true
   if (typeof tracks !== "object" || tracks === null || Array.isArray(tracks)) return false
   return Object.entries(tracks as Record<string, unknown>).every(([language, offered]) =>
     videoMetaValue(language) !== undefined && !/\s/u.test(language)
@@ -299,12 +303,12 @@ export function videoMetaInfo(info: {
   readonly upload_date?: unknown; readonly uploaded?: unknown
   readonly subtitles?: unknown; readonly automatic_captions?: unknown
 }): boolean {
-  const optionalText = (value: unknown) => value === undefined
+  const optionalText = (value: unknown) => value === undefined || value === null
     || (typeof value === "string" && (value.trim() === "" || videoMetaValue(value) !== undefined))
   return videoMetaExactId(info.id) !== undefined && videoMetaValue(info.title) !== undefined
     && optionalText(info.description) && optionalText(info.channel) && optionalText(info.thumbnail)
     && videoMetaDuration(info.duration)
-    && (info.upload_date === undefined || videoMetaUploadDate(info.upload_date) !== undefined)
+    && (info.upload_date === undefined || info.upload_date === null || videoMetaUploadDate(info.upload_date) !== undefined)
     && videoMetaUploaded(info.uploaded)
     && videoMetaTracks(info.subtitles) && videoMetaTracks(info.automatic_captions)
 }
