@@ -15,7 +15,322 @@ function unparsable(cause: unknown): UnparsableModelJson {
 }
 
 function parseJson5(source: string) {
-  return Effect.try({ try: (): unknown => JSON5.parse(source.trim()), catch: unparsable })
+  return Effect.try({ try: (): unknown => parseJson5WithRepairs(source.trim()), catch: unparsable })
+}
+
+// Models sometimes drop the comma between two entries ({"a":1 "b":2},
+// {a:1 b:2}, [1 2]). JSON5 rejects those payloads outright, so
+// parseJSONObjectFromText returned null for responses whose only
+// defect is a missing comma. The runtime parser already repairs
+// missing commas for parseJsonObject; this gives the JSON5 path the
+// same treatment, adapted to JSON5 tokens: single-quoted strings,
+// comments, unquoted keys, and JSON5 numbers (hex, leading + or .,
+// Infinity, NaN). Repairs run only after the raw parse fails, so any
+// source JSON5 already accepts keeps its exact value: strings and
+// comments are preserved verbatim, merged tokens such as 1-2, 1true,
+// or {a:1b:2} stay unrepaired, and a token after a key with no colon
+// ({"a" 1}) is a missing colon, not a missing comma, and is left
+// alone.
+function parseJson5WithRepairs(source: string): unknown {
+  try {
+    return JSON5.parse(source)
+  } catch (error) {
+    for (const candidate of repairedJson5Sources(source)) {
+      try {
+        return JSON5.parse(candidate)
+      } catch {
+        // fall through to the next repair candidate
+      }
+    }
+    throw error
+  }
+}
+
+function repairedJson5Sources(source: string): string[] {
+  const candidates: string[] = []
+  const missingCommas = repairJson5MissingCommas(source)
+  if (missingCommas !== source) candidates.push(missingCommas)
+  return candidates
+}
+
+type Json5FrameState = "key" | "colon" | "value" | "afterValue"
+type Json5Frame = { object: boolean; state: Json5FrameState }
+type Json5ValueKind = "number" | "literal" | "other"
+type Json5TokenClass = "string" | "ident" | "literal" | "number" | "open"
+
+const JSON5_LITERALS = ["true", "false", "null", "Infinity", "NaN"]
+
+function isJson5IdentStartChar(char: string): boolean {
+  return char !== "" && (/^[A-Za-z_$]$/.test(char) || char.charCodeAt(0) >= 0x80)
+}
+
+function isJson5IdentChar(char: string): boolean {
+  return char !== "" && (/^[0-9A-Za-z_$]$/.test(char) || char.charCodeAt(0) >= 0x80)
+}
+
+function isJson5DigitChar(char: string | undefined): boolean {
+  return char !== undefined && char >= "0" && char <= "9"
+}
+
+function scanJson5StringEnd(raw: string, start: number): number {
+  const quote = raw[start]
+  let escaped = false
+  for (let index = start + 1; index < raw.length; index++) {
+    const char = raw[index]
+    if (escaped) {
+      escaped = false
+      if (char === "\r" && raw[index + 1] === "\n") index++
+    } else if (char === "\\") {
+      escaped = true
+    } else if (char === quote) {
+      return index
+    } else if (char === "\n" || char === "\r" || char === "\u2028" || char === "\u2029") {
+      return -1
+    }
+  }
+  return -1
+}
+
+// End index (exclusive) of the JSON5 number starting at `start`, or -1
+// when the token is malformed (1e, 0x, a bare sign or dot).
+function scanJson5NumberEnd(raw: string, start: number): number {
+  let index = start
+  if (raw[index] === "+" || raw[index] === "-") index++
+  if (raw.startsWith("Infinity", index)) return index + 8
+  if (raw.startsWith("NaN", index)) return index + 3
+  if (raw[index] === "0" && (raw[index + 1] === "x" || raw[index + 1] === "X")) {
+    let end = index + 2
+    while (end < raw.length && /^[0-9A-Fa-f]$/.test(raw[end] ?? "")) end++
+    return end > index + 2 ? end : -1
+  }
+  let digits = 0
+  while (index < raw.length && isJson5DigitChar(raw[index])) {
+    index++
+    digits++
+  }
+  if (raw[index] === ".") {
+    index++
+    while (index < raw.length && isJson5DigitChar(raw[index])) {
+      index++
+      digits++
+    }
+  }
+  if (digits === 0) return -1
+  if (raw[index] === "e" || raw[index] === "E") {
+    let end = index + 1
+    if (raw[end] === "+" || raw[end] === "-") end++
+    let exponentDigits = 0
+    while (end < raw.length && isJson5DigitChar(raw[end])) {
+      end++
+      exponentDigits++
+    }
+    if (exponentDigits === 0) return -1
+    index = end
+  }
+  return index
+}
+
+function startsJson5Number(raw: string, index: number): boolean {
+  const char = raw[index]
+  if (isJson5DigitChar(char)) return true
+  if (char === ".") return isJson5DigitChar(raw[index + 1])
+  if (char === "+" || char === "-") {
+    const next = raw[index + 1]
+    return isJson5DigitChar(next)
+      || (next === "." && isJson5DigitChar(raw[index + 2]))
+      || raw.startsWith("Infinity", index + 1)
+      || raw.startsWith("NaN", index + 1)
+  }
+  return false
+}
+
+// A comma belongs between a completed value and a following token
+// that can only start the next entry: a key (string or identifier) in
+// an object, or a value in an array. Number, literal, or identifier
+// adjacency requires intervening whitespace or a comment, so merged
+// tokens stay unrepaired; string and bracket boundaries are
+// unambiguous and need no separator.
+function shouldInsertJson5Comma(
+  frame: Json5Frame | undefined,
+  tokenClass: Json5TokenClass,
+  lastValueKind: Json5ValueKind | null,
+  sawSeparator: boolean,
+): boolean {
+  let eligible = false
+  if (frame === undefined) {
+    eligible = lastValueKind !== null
+  } else if (frame.state === "afterValue") {
+    eligible = frame.object
+      ? tokenClass === "string" || tokenClass === "ident"
+      : true
+  }
+  if (!eligible) return false
+  if (
+    (tokenClass === "number" || tokenClass === "literal" || tokenClass === "ident")
+    && (lastValueKind === "number" || lastValueKind === "literal")
+    && !sawSeparator
+  ) {
+    return false
+  }
+  return true
+}
+
+function repairJson5MissingCommas(raw: string): string {
+  let output = ""
+  const stack: Json5Frame[] = []
+  let lastValueKind: Json5ValueKind | null = null
+  let sawSeparator = false
+  let index = 0
+
+  while (index < raw.length) {
+    const char = raw[index] ?? ""
+
+    if (/\s/.test(char)) {
+      output += char
+      sawSeparator = true
+      index++
+      continue
+    }
+
+    if (char === "/" && raw[index + 1] === "/") {
+      const newline = raw.indexOf("\n", index)
+      const end = newline === -1 ? raw.length : newline
+      output += raw.slice(index, end)
+      sawSeparator = true
+      index = end
+      continue
+    }
+    if (char === "/" && raw[index + 1] === "*") {
+      const close = raw.indexOf("*/", index + 2)
+      if (close === -1) return raw
+      output += raw.slice(index, close + 2)
+      sawSeparator = true
+      index = close + 2
+      continue
+    }
+
+    if (char === "\"" || char === "'") {
+      const end = scanJson5StringEnd(raw, index)
+      if (end === -1) return raw
+      const frame = stack[stack.length - 1]
+      if (shouldInsertJson5Comma(frame, "string", lastValueKind, sawSeparator)) {
+        output += ","
+        if (frame !== undefined) frame.state = frame.object ? "key" : "value"
+      }
+      output += raw.slice(index, end + 1)
+      if (frame !== undefined && frame.object && frame.state === "key") {
+        frame.state = "colon"
+        lastValueKind = null
+        sawSeparator = false
+      } else {
+        if (frame !== undefined && frame.state === "value") frame.state = "afterValue"
+        lastValueKind = "other"
+        sawSeparator = false
+      }
+      index = end + 1
+      continue
+    }
+
+    if (char === "{" || char === "[") {
+      const frame = stack[stack.length - 1]
+      if (shouldInsertJson5Comma(frame, "open", lastValueKind, sawSeparator)) {
+        output += ","
+        if (frame !== undefined) frame.state = frame.object ? "key" : "value"
+      }
+      output += char
+      stack.push({ object: char === "{", state: char === "{" ? "key" : "value" })
+      lastValueKind = null
+      sawSeparator = false
+      index++
+      continue
+    }
+    if (char === "}" || char === "]") {
+      const frame = stack[stack.length - 1]
+      if (frame === undefined || frame.object !== (char === "}")) return raw
+      stack.pop()
+      output += char
+      const parent = stack[stack.length - 1]
+      if (parent !== undefined && parent.state === "value") parent.state = "afterValue"
+      lastValueKind = "other"
+      sawSeparator = false
+      index++
+      continue
+    }
+    if (char === ",") {
+      output += char
+      const frame = stack[stack.length - 1]
+      if (frame !== undefined) frame.state = frame.object ? "key" : "value"
+      lastValueKind = null
+      sawSeparator = false
+      index++
+      continue
+    }
+    if (char === ":") {
+      output += char
+      const frame = stack[stack.length - 1]
+      if (frame !== undefined && frame.object && frame.state === "colon") frame.state = "value"
+      lastValueKind = null
+      sawSeparator = false
+      index++
+      continue
+    }
+
+    if (startsJson5Number(raw, index)) {
+      const end = scanJson5NumberEnd(raw, index)
+      if (end === -1) return raw
+      const frame = stack[stack.length - 1]
+      if (shouldInsertJson5Comma(frame, "number", lastValueKind, sawSeparator)) {
+        output += ","
+        if (frame !== undefined) frame.state = frame.object ? "key" : "value"
+      }
+      output += raw.slice(index, end)
+      if (frame !== undefined && frame.state === "value") frame.state = "afterValue"
+      lastValueKind = "number"
+      sawSeparator = false
+      index = end
+      continue
+    }
+
+    if (isJson5IdentStartChar(char)) {
+      let end = index + 1
+      while (end < raw.length && isJson5IdentChar(raw[end] ?? "")) {
+        end++
+      }
+      const ident = raw.slice(index, end)
+      const frame = stack[stack.length - 1]
+      if (frame !== undefined && frame.object && (frame.state === "key" || frame.state === "afterValue")) {
+        if (shouldInsertJson5Comma(frame, "ident", lastValueKind, sawSeparator)) {
+          output += ","
+        }
+        output += ident
+        frame.state = "colon"
+        lastValueKind = null
+        sawSeparator = false
+      } else if (JSON5_LITERALS.includes(ident)) {
+        if (shouldInsertJson5Comma(frame, "literal", lastValueKind, sawSeparator)) {
+          output += ","
+          if (frame !== undefined) frame.state = frame.object ? "key" : "value"
+        }
+        output += ident
+        if (frame !== undefined && frame.state === "value") frame.state = "afterValue"
+        lastValueKind = "literal"
+        sawSeparator = false
+      } else {
+        output += ident
+        lastValueKind = null
+        sawSeparator = false
+      }
+      index = end
+      continue
+    }
+
+    output += char
+    lastValueKind = null
+    sawSeparator = false
+    index++
+  }
+
+  return output
 }
 
 function isContainer(value: unknown, allowArray: boolean): value is JsonContainer {
