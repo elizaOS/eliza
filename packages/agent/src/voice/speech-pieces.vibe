@@ -16,7 +16,7 @@ export interface CloudSpeechOptions {
 }
 
 const firstPhraseMinUnits = 20
-const stop = /([.!?;:,]+)["')\]]?(?=\s|$)/g
+const stop = /([.!?;:,…]+)["')\]]?(?=\s|$)/g
 const abbreviation = /\b(?:Mr|Mrs|Ms|Dr|Jr|Sr|St|vs|etc|approx|Prof|Rev|Gen|Sgt|Lt|Col|Maj|Capt|Corp|Pvt|Ave|Blvd|dept|est|govt|assn|e\.g|i\.e)\.$/i
 
 function wordCount(text: string): number {
@@ -33,7 +33,7 @@ function naturalCut(text: string, limit: number, first: boolean): number {
     if (end > limit) break
     if (end < least) continue
     if (marks.endsWith(".") && abbreviation.test(text.slice(0, match.index + marks.length))) continue
-    if (/[.!?]$/.test(marks)) {
+    if (/[.!?…]$/.test(marks)) {
       if (first) return end
       sentence = end
     } else phrase = end
