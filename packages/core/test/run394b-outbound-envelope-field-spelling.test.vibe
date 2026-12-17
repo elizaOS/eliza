@@ -4,7 +4,9 @@ import { envelopeText, guardOutboundEnvelopeAttachments, guardOutboundEnvelopeTe
 it("An outbound envelope reads past its spelling", () => {
   assert.strictEqual(envelopeText(" send\u2066 "), "send")
   const runtime = { reportError: () => undefined }
-  assert.strictEqual(guardOutboundEnvelopeText(runtime as never, "hello\u2069", "send\u206a"), "hello")
+  assert.strictEqual(guardOutboundEnvelopeText(runtime as never, "hello\u2069 \u{1f468}\u200d\u{1f469}\ufe0f", "send\u206a"), "hello\u2069 \u{1f468}\u200d\u{1f469}\ufe0f")
   const kept = guardOutboundEnvelopeAttachments(runtime as never, [{ ["tit\ufe0fle"]: "plain\u2066" }] as never, "send\u2069")
   assert.strictEqual((kept[0] as never as { title: string }).title, "plain")
+  const untouched = guardOutboundEnvelopeAttachments(runtime as never, [{ title: "ok", note: " keep\nme\u200d " }] as never, "send")
+  assert.strictEqual((untouched[0] as never as { note: string }).note, " keep\nme\u200d ")
 })

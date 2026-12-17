@@ -11,15 +11,36 @@ export function envelopeText(value: string): string {
 }
 
 export function envelopeSource(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
 }
 
-export function envelopeValue(value: unknown): unknown {
-  if (typeof value === "string") return envelopeText(value)
-  if (Array.isArray(value)) return value.map((item) => envelopeValue(item))
+const ENVELOPE_FIELDS = new Set(["text", "title", "description", "filename", "source", "notProcessed"])
+
+export function envelopeValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys read however they are spelled; only the inspected attachment
+  // fields above lose deceptive invisibles (ZWNJ/ZWJ and variation
+  // selectors preserved), every other string round-trips verbatim.
+  // Non-plain values pass through, cycles stay shared via the memo,
+  // colliding keys keep the first value, __proto__ is an own property.
+  if (typeof value === "string") return field !== undefined && ENVELOPE_FIELDS.has(field) ? envelopeSource(value) : value
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(envelopeValue(item, seen, field))
+    return items
+  }
   if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (seen.has(value)) return seen.get(value)
     const plain: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[envelopeText(key)] = envelopeValue(item)
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const name = envelopeText(key)
+      if (Object.hasOwn(plain, name)) continue
+      Object.defineProperty(plain, name, { value: envelopeValue(item, seen, name), enumerable: true, writable: true, configurable: true })
+    }
     return plain
   }
   return value
@@ -58,12 +79,14 @@ export function guardOutboundEnvelopeText(
   text: string,
   seam: string,
 ): string {
-  text = envelopeSource(text)
   seam = envelopeText(seam)
-  if (!text || !containsExternalEnvelopeMaterial(text)) {
+  // The stripped copy is what gets checked for leaks; clean outbound text
+  // is returned exactly as written, emoji joiners and selectors included.
+  const checked = envelopeSource(text)
+  if (!text || !containsExternalEnvelopeMaterial(checked)) {
     return text
   }
-  reportOutboundEnvelopeBlock(runtime, text, seam)
+  reportOutboundEnvelopeBlock(runtime, checked, seam)
   return ENVELOPE_LEAK_NOTICE
 }
 
