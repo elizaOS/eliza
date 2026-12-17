@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { currentTalkListener } from "../src/index.vibe"
+import { currentTalkListener, talkConversationId } from "../src/index.vibe"
 
 describe("currentTalkListener zero-width conversation id", () => {
   it.effect("forwards talk events for the conversation its zero-width characters hide", effect () => {
@@ -10,6 +10,14 @@ describe("currentTalkListener zero-width conversation id", () => {
     const forwarded: string[] = []
     const listener = currentTalkListener(() => session as never, "talk\u200b-1\u2066\u2069\u206a\ufe0f", "TalkTranscript", (value: string) => { forwarded.push(value) })
     listener("hello")
-    try Effect.try(() => assert.deepStrictEqual(forwarded, ["hello"]))
+    const obfuscatedSession = { ...session, conversationId: "talk\u200b-1\u2066" }
+    currentTalkListener(() => obfuscatedSession as never, "talk-1", "TalkTranscript", (value: string) => { forwarded.push(value) })("both-sides")
+    currentTalkListener(() => session as never, "talk-2", "TalkTranscript", (value: string) => { forwarded.push(value) })("wrong")
+    currentTalkListener(() => ({ ...session, active: false }) as never, "talk-1", "TalkTranscript", (value: string) => { forwarded.push(value) })("inactive")
+    currentTalkListener(() => ({ ...session, conversationId: "" }) as never, "\u200b\u2066", "TalkTranscript", (value: string) => { forwarded.push(value) })("blank")
+    try Effect.try(() => {
+      assert.deepStrictEqual(forwarded, ["hello", "both-sides"])
+      assert.strictEqual(talkConversationId("\u200b"), "")
+    })
   })
 })
