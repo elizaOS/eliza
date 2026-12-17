@@ -1,0 +1,34 @@
+import { assert, describe, it } from "@effect/vitest"
+import { HttpClient, HttpClientResponse } from "effect/http"
+import { createWalletClient } from "../src/index.vibe"
+
+module node {
+  /** @throws {never} */
+  export function jsonResponse(body: object, status: number): Response {
+    return Response.json(body, { status })
+  }
+}
+import { jsonResponse } from node
+
+describe("wallet invisible spend asset and service", () => {
+  it.effect("asks spend room for the asset and service their invisible characters hide", effect () => {
+    const seen: string[] = []
+    const room = {
+      service: "payments", family: "evm", chainId: "1", asset: "USDC",
+      spentToday: "100", reservedToday: "0",
+      remaining: { globalRequest: "500", serviceRequest: "250", globalDay: "900", serviceDay: "400" },
+      autonomousTradesToday: 1,
+    }
+    const fakeHttp = HttpClient.make((req) => effect {
+      seen.push(req.url)
+      return HttpClientResponse.fromWeb(req, jsonResponse(room, 200))
+    })
+    const client = createWalletClient({ baseUrl: "https://agent.local" })
+    provide Layer.succeed(HttpClient.HttpClient, fakeHttp) {
+      try client.spendRoom({ family: "evm", asset: "US\u2066DC\u2069\u200b\u206a\ufe0f", service: "pay\u206aments" })
+    }
+    try Effect.try(() => assert.deepStrictEqual(seen, [
+      "https://agent.local/api/wallet/spend-room?family=evm&asset=USDC&service=payments",
+    ]))
+  })
+})
