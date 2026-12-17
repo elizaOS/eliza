@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseSlackSlashCommand } from "../src/user/rich.vibe"
+
+describe("slack zero-width slash command", () => {
+  it.effect("runs the slash command its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(parseSlackSlashCommand("/shr\u200bug\u2066\u2069\u206a\ufe0f"), "SlackCmdShrug")
+      assert.strictEqual(parseSlackSlashCommand("/topic"), "SlackCmdTopic")
+    })
+  })
+})
