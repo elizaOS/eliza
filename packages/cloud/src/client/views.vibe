@@ -120,10 +120,19 @@ const planChangeReviewSchema = Schema.Struct({
   })
 })
 
-const paymentContinuationSchema = Schema.Struct({ url: Schema.String })
+const hostLabel = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
+function hostCanExist(hostname: string): boolean {
+  return hostname.startsWith("[") || (hostname.length <= 253 && hostname.split(".").every((label) => hostLabel.test(label)))
+}
+const httpsUrl = Schema.String.check(Schema.makeFilter((value: string) => {
+  if (/[\s\\\u0000-\u001f\u007f]/.test(value) || !URL.canParse(value)) return false
+  const url = new URL(value)
+  return url.protocol === "https:" && url.username === "" && url.password === "" && url.port !== "0" && hostCanExist(url.hostname)
+}))
+const paymentContinuationSchema = Schema.Struct({ url: httpsUrl })
 
 const checkoutStartSchema = Schema.Union([
-  Schema.Struct({ status: Schema.Literal("open"), commandId: id, checkoutUrl: Schema.String, sessionId: id, expiresAt: millis }),
+  Schema.Struct({ status: Schema.Literal("open"), commandId: id, checkoutUrl: httpsUrl, sessionId: id, expiresAt: millis }),
   Schema.Struct({
     status: Schema.Literal("open"),
     commandId: id,
