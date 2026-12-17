@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { AlbumList } from "../src/bridges/media.schema.vibe"
+
+it("No album counts members it does not list, or lists members it does not count", () => {
+  const album = { id: "a1", name: "Trip", revision: "r1", count: 2, memberIds: ["m1"] }
+  assert.strictEqual(Schema.decodeUnknownOption(AlbumList)({ items: [album] })._tag, "None")
+  assert.strictEqual(Schema.decodeUnknownOption(AlbumList)({ items: [{ ...album, count: 1, memberIds: ["m1", "m2"] }] })._tag, "None")
+  assert.strictEqual(Schema.decodeUnknownOption(AlbumList)({ items: [{ ...album, memberIds: ["m1", "m2"] }] })._tag, "Some")
+  assert.strictEqual(Schema.decodeUnknownOption(AlbumList)({ items: [{ ...album, count: 0, memberIds: [] }] })._tag, "Some")
+})
