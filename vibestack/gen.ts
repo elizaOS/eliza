@@ -27,31 +27,36 @@ export function genNameText(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
 }
 
-export function genNameValue(value: unknown, depth = 0, seen: WeakSet<object> = new WeakSet()): unknown {
-  if (typeof value === "string") return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+const GEN_NAME_FIELDS = new Set(["name", "kind", "source", "imports", "fieldName", "module", "base", "op", "opcode", "tag", "guard", "fn", "variant", "role"]);
+
+export function genNameValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys read however they are spelled; only the identifier fields above
+  // are canonicalised as values, every other string round-trips verbatim
+  // (whitespace, line breaks, ZWNJ/ZWJ included). Non-plain values pass
+  // through, cycles/shared references stay shared via the memo, colliding
+  // keys keep the first value, and __proto__ lands as an own property.
+  if (typeof value === "string") return field !== undefined && GEN_NAME_FIELDS.has(field) ? genNameText(value) : value;
   if (Array.isArray(value)) {
-    if (depth >= 32 || seen.has(value)) return value
-    seen.add(value)
-    const items = value.map((item) => genNameValue(item, depth + 1, seen))
-    seen.delete(value)
-    return items
+    if (seen.has(value)) return seen.get(value);
+    const items: unknown[] = [];
+    seen.set(value, items);
+    for (const item of value) items.push(genNameValue(item, seen, field));
+    return items;
   }
   if (typeof value === "object" && value !== null) {
-    const proto = Object.getPrototypeOf(value)
-    if (proto !== Object.prototype && proto !== null) return value
-    if (depth >= 32 || seen.has(value)) return value
-    seen.add(value)
-    const plain: Record<string, unknown> = {}
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return value;
+    if (seen.has(value)) return seen.get(value);
+    const plain: Record<string, unknown> = {};
+    seen.set(value, plain);
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      const clean = genNameText(key)
-      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
-      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: genNameValue(item, depth + 1, seen), writable: true, enumerable: true, configurable: true })
-      else plain[clean] = genNameValue(item, depth + 1, seen)
+      const name = genNameText(key);
+      if (Object.hasOwn(plain, name)) continue;
+      Object.defineProperty(plain, name, { value: genNameValue(item, seen, name), enumerable: true, writable: true, configurable: true });
     }
-    seen.delete(value)
-    return plain
+    return plain;
   }
-  return value
+  return value;
 }
 
 export function genNameName(value: unknown): string {
@@ -215,7 +220,7 @@ function orderedConstants(code: Json[]): Json[] {
 }
 
 export function generate(ir: Json, name: string, source: string, origin: (def: string) => Origin | undefined, deps: Map<string, Model>): Model {
-  ir = genNameValue(ir); name = genNameText(name); source = genNameText(source); deps = new Map([...deps.entries()].map(([key, model]) => [genNameText(key), model]));
+  ir = genNameValue(ir); name = genNameText(name); source = genNameText(source); deps = new Map([...deps.entries()].map(([key, model]) => [genNameText(key), genNameValue(model) as Model]));
   // Quint assigns IDs as it parses the source, then reorders declarations for typechecking.
   // Emit by numeric source ID so a simulator-only declaration cannot reshuffle the ordinary model.
   const module = ir.modules.find((m: Json) => m.name === name) ?? fail(`module ${name} not found`);
