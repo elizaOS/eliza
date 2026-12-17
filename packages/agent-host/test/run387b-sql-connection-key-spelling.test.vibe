@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { sqlConnection, storeText } from "../src/storage/transaction.vibe"
+
+it("A store connection reads past its spelling", async () => {
+  assert.strictEqual(storeText(" tasks\u2066 "), "tasks")
+  const connection = { ["query\u2069"]: async (text: string) => ({ rows: [text] }) }
+  assert.deepStrictEqual(await sqlConnection(connection, "tasks\u206a").query("select 1"), { rows: ["select 1"] })
+  assert.throws(() => sqlConnection({}, " tasks\ufe0f "), /The tasks needs a SQL connection/)
+})
