@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { isVitestScript, vitestScriptText, vitestScriptValue } from "../../testing/check.ts"
+
+it("A vitest script reads past its spelling", () => {
+  assert.strictEqual(vitestScriptText(" vit\u2066est "), "vitest")
+  assert.strictEqual(isVitestScript("vit\u2069est run"), true)
+  assert.strictEqual(isVitestScript("pnpm exec vit\u206aest --run"), true)
+  assert.strictEqual(isVitestScript("vit\ufe0fest run --max\u2066Workers=2"), false)
+  assert.strictEqual(isVitestScript("jest run"), false)
+  assert.deepStrictEqual(vitestScriptValue({ name: "a\u2066", script: " keep\u200cme\u2069 ", note: " keep\u200cme\u2066 " }), { name: "a", script: " keep\u200cme ", note: " keep\u200cme\u2066 " })
+})
