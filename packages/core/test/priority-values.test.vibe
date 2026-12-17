@@ -21,6 +21,25 @@ it('priority spellings read as the level they name (spec/core/protocols.md, "Sto
   assert.strictEqual(normalizePriorityValue("P0"), "urgent")
 })
 
+it("an urgency suffix reads the same as a priority suffix", () => {
+  assert.strictEqual(parsePriorityValue("important urgency"), "high")
+  assert.strictEqual(parsePriorityValue("important priority"), "high")
+  assert.strictEqual(parsePriorityValue("top urgency"), "urgent")
+  assert.strictEqual(parsePriorityValue("highest urgency"), "urgent")
+  assert.strictEqual(parsePriorityValue("max urgency"), "urgent")
+  assert.strictEqual(parsePriorityValue("minor urgency"), "low")
+  assert.strictEqual(parsePriorityValue("moderate urgency"), "medium")
+  assert.strictEqual(parsePriorityValue("elevated urgency"), "high")
+  assert.strictEqual(parsePriorityValue("emergency urgency"), "urgent")
+  assert.strictEqual(parsePriorityValue("p0 urgency"), "urgent")
+  assert.strictEqual(parsePriorityValue("asap urgency"), "urgent")
+  assert.strictEqual(parsePriorityValue("HighUrgency"), "high")
+  assert.strictEqual(parsePriorityValue("important urgency", ["low", "medium", "high"]), "high")
+  assert.strictEqual(parsePriorityValue("top urgency", ["low", "medium", "high"]), "high")
+  assert.strictEqual(parsePriorityValue("flagged urgency"), undefined)
+  assert.strictEqual(parsePriorityValue("urgency"), undefined)
+})
+
 it("fullwidth and zero-width spellings canonicalise", () => {
   assert.strictEqual(normalizePriorityValue("ｈｉｇｈ"), "high")
   assert.strictEqual(normalizePriorityValue("hi\u200bgh"), "high")
