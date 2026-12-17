@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { expandCatalogAliases, normalizeCloudModelIdentifier } from "../src/index.vibe"
+
+describe("cloud zero-width model identifier", () => {
+  it.effect("finds the configured model its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(normalizeCloudModelIdentifier("gpt\u200b-4.1\u2066\u2069\u206a\ufe0f"), "gpt-4.1")
+      assert.deepStrictEqual(
+        expandCatalogAliases(["openai/gpt\u200b-4.1-mini\u2066\u2069"]),
+        ["openai/gpt-4.1-mini", "gpt-4.1-mini"],
+      )
+    })
+  })
+})
