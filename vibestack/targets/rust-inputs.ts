@@ -36,7 +36,7 @@ export function cargoText(value: string): string {
 }
 
 function mergeCargoValue(existing: unknown, cleaned: unknown, exact: boolean): unknown {
-  const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
+  const record = (value: unknown): value is Record<string, unknown> => isPlainRecord(value)
   if (record(existing) && record(cleaned)) {
     const merged: Record<string, unknown> = { ...existing }
     for (const [key, item] of Object.entries(cleaned)) {
@@ -47,10 +47,19 @@ function mergeCargoValue(existing: unknown, cleaned: unknown, exact: boolean): u
   return exact ? cleaned : existing
 }
 
+// Only plain tables are rebuilt; non-plain parser values (TOML datetimes
+// and friends) pass through with their type intact instead of flattening
+// via Object.entries.
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
+  const proto = Object.getPrototypeOf(value)
+  return proto === Object.prototype || proto === null
+}
+
 export function cargoValue(value: unknown): unknown {
   if (typeof value === "string") return cargoText(value)
   if (Array.isArray(value)) return value.map((item) => cargoValue(item))
-  if (typeof value === "object" && value !== null) {
+  if (isPlainRecord(value)) {
     const plain: Record<string, unknown> = {}
     const assign = (key: string, item: unknown) => {
       if (key === "__proto__") Object.defineProperty(plain, key, { value: item, enumerable: true, writable: true, configurable: true })
