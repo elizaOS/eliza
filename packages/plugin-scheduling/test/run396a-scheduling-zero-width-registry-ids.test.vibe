@@ -25,6 +25,11 @@ describe("scheduling zero-width registry ids", () => {
     try tryPromise(() => service.runTick(15_000))
     try Effect.try(() => {
       assert.deepStrictEqual(registered, [true, true, true])
+    // Colliding and empty-after-cleaning ids are refused, first wins.
+    assert.strictEqual(service.registerEscalationLadder({ id: "urgent", delaysMs: [1], maxSteps: 1 } as never), false)
+    assert.strictEqual(service.registerGate({ id: "all\u2066ow", evaluate: () => false } as never), false)
+    assert.strictEqual(service.registerTickHook({ id: "\u200b\u2066\ufe0f", onTick: () => undefined } as never), false)
+    assert.strictEqual(service.resolveEscalationDelayMs("urgent", 0), 60_000)
       assert.strictEqual(service.resolveEscalationDelayMs("urgent", 0), 60_000)
       assert.strictEqual(service.resolveEscalationDelayMs("urg\u2066ent\u2069", 1), 300_000)
       assert.strictEqual(gates, true)
