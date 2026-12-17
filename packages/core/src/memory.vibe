@@ -16,20 +16,31 @@ import type { Content, UUID } from "./types/primitives.vibe"
 
 // eslint-disable-next-line no-control-regex
 export function memoryText(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim()
 }
 
 // eslint-disable-next-line no-control-regex
 export function memoryName(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase()
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim().toLowerCase()
 }
 
+// Keys only: string values are payload and reach the reader byte-for-byte
+// (multi-line text, ZWNJ/ZWJ, variation selectors, padding), non-plain
+// values pass through untouched, and the exact spelling wins a key collision.
 export function memoryValue(value: unknown): unknown {
-  if (typeof value === "string") return memoryText(value)
   if (Array.isArray(value)) return value.map((item) => memoryValue(item))
   if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
     const plain: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[memoryText(key)] = memoryValue(item)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const normalised = memoryText(key)
+      if (!Object.hasOwn(plain, normalised) || key === normalised) {
+        Object.defineProperty(plain, normalised, {
+          value: memoryValue(item), enumerable: true, writable: true, configurable: true,
+        })
+      }
+    }
     return plain
   }
   return value
@@ -54,6 +65,12 @@ export function createMessageMemory(rawParams: {
   const now = Date.now()
   return {
     ...memoryFields,
+    // Identifier fields clean by spelling; content and other payload
+    // values above are preserved byte-for-byte.
+    ...(params.id ? { id: memoryText(params.id) as UUID } : {}),
+    entityId: memoryText(params.entityId) as UUID,
+    ...(params.agentId ? { agentId: memoryText(params.agentId) as UUID } : {}),
+    roomId: memoryText(params.roomId) as UUID,
     createdAt: now,
     metadata: {
       type: MemoryType.MESSAGE,
