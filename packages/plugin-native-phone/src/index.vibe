@@ -50,13 +50,24 @@ export effect function readNativePhoneStatus(
   return try authorizePhoneOperation(device, options, "PhoneStatus")
 }
 
+const keypadDigits: Record<string, string> = {
+  a: "2", b: "2", c: "2", d: "3", e: "3", f: "3", g: "4", h: "4", i: "4",
+  j: "5", k: "5", l: "5", m: "6", n: "6", o: "6", p: "7", q: "7", r: "7", s: "7",
+  t: "8", u: "8", v: "8", w: "9", x: "9", y: "9", z: "9",
+}
+
+function vanityNumber(number: string): string {
+  if (/(?:;ext=|ext\.?)\s*\d+$/i.test(number) || /\s+x\s*\d+$/i.test(number)) return number
+  return number.replace(/[A-Za-z]/g, (letter) => keypadDigits[letter.toLowerCase()] ?? letter)
+}
+
 export effect function openNativePhoneDialer(
   number: string,
   device: PhoneClient = phoneClient(),
   options: PhoneAuthorityOptions = {},
 ) {
   try authorizePhoneOperation(device, options, "OpenPhoneDialer")
-  return try tryPromise(() => device.dial(number))
+  return try tryPromise(() => device.dial(vanityNumber(number)))
 }
 
 export effect function placeNativePhoneCall(
@@ -65,7 +76,7 @@ export effect function placeNativePhoneCall(
   options: PhoneAuthorityOptions = {},
 ) {
   try authorizePhoneOperation(device, options, "PlaceNativeCall")
-  return try tryPromise(() => device.placeCall(number))
+  return try tryPromise(() => device.placeCall(vanityNumber(number)))
 }
 
 export effect function readNativeCallHistory(
