@@ -6,13 +6,16 @@ describe("activity zero-width collector line fields", () => {
     provide activityCollectorMachine() {
       const started = try startActivityCollector("MacCollector", true)
       const line = try parseCollectorLine(
-        "{\"ts\":1714000000000,\"event\":\"activate\",\"bund\u200b\u2066\u2069\u206a\ufe0fleId\":\"com.apple.Safari\",\"appName\":\"Safari\"}",
+        "{\"ts\":1714000000000,\"event\":\"activate\",\"bund\u200b\u2066\u2069\u206a\ufe0fleId\":\"com.apple.Safari\",\"appName\":\"Saf\u2066ari\",\"windowTitle\":\"Doc\u2069s\",\"bundleId\":\"com.example.Clean\"}",
         started.generation,
       )
       try stopActivityCollector()
       try Effect.try(() => {
         assert.strictEqual(Option.isSome(line), true)
         assert.strictEqual(Option.getOrUndefined(line)?.event, "activate")
+        assert.strictEqual(Option.getOrUndefined(line)?.bundleId, "com.example.Clean")
+        assert.strictEqual(Option.getOrUndefined(line)?.appName, "Safari")
+        assert.strictEqual(Option.getOrUndefined(line)?.windowTitle, "Docs")
       })
     }
   })
