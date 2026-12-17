@@ -529,3 +529,22 @@ describe(`GitHub device sign-in and account status provider (spec/github/deviceF
     }
   }))
 })
+
+describe(`List pull requests and triage notifications under the selected account (spec/github/index.md, "Story: List pull requests and triage notifications under the selected account")`, () => {
+  it.effect(`An author search past the 1000-result paging cap says how many pull requests it shows (spec/github/index.md, "Pull request listing requires an explicit repository or author, and me uses the selected account's login")`, () => effect {
+    const items = Array.from({ length: 100 }, (_, i) => ({ number: i + 1, title: `Pull ${i + 1}`, html_url: `https://github.com/octo/projects/pull/${i + 1}`, state: "open", repository_url: "https://api.github.com/repos/octo/projects" }))
+    const api = try Effect.try(() => githubApi({
+      "GET /user": { login: "octo" },
+      "GET /search/issues": { total_count: 1500, incomplete_results: false, items },
+    }))
+    const runtime = try ownerRuntime()
+    const result = try run(runtime, turn("00000000-0000-4000-8000-000000000030", "list my pull requests"), { parameters: { action: "PR_List", author: "octo" } }, api.layer)
+    try Effect.try(() => assert.deepStrictEqual({
+      success: result.success,
+      note: result.text?.includes("Showing 1000 of 1500 pull requests."),
+      truncated: result.data?.truncated,
+      totalCount: result.data?.totalCount,
+      searches: api.sent.filter(entry => entry.url.includes("/search/issues")).length,
+    }, { success: true, note: true, truncated: true, totalCount: 1500, searches: 10 }))
+  })
+})
