@@ -1,0 +1,23 @@
+import { assert, describe, it } from "@effect/vitest"
+import { searchSafariMemory } from "../src/bridge.vibe"
+
+describe("safari zero-width captured page", () => {
+  it.effect("recalls the captured page under the id and kind their zero-width characters hide", effect () => {
+    const port = {
+      getCapturedPages: async () => ({
+        pages: [{
+          id: "page-\u200b\u2066\u2069\u206a\ufe0f1", url: "https://example.com/ferry",
+          domain: "example.com", title: "A\u200b ferry", summary: "Daily sailings",
+          kind: "arti\u200b\u2066\u2069\u206a\ufe0fcle", amountText: null,
+          capturedAt: "2026-11-29T12:00:00Z",
+        }],
+      }),
+    }
+    const reply = try searchSafariMemory("ferry", 5, port as never)
+    try Effect.try(() => {
+      assert.strictEqual(reply.pages[0]?.id, "page-1")
+      assert.strictEqual(reply.pages[0]?.kind, "article")
+      assert.strictEqual(reply.pages[0]?.title, "A\u200b ferry")
+    })
+  })
+})
