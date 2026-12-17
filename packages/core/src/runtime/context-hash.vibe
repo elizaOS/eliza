@@ -27,9 +27,25 @@ module stable {
     segmentHash: string
   }
 
+  // eslint-disable-next-line no-control-regex
+  export function contextText(value: string): string {
+    return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+  }
+
+  export function contextValue(value: unknown): unknown {
+    if (typeof value === "string") return contextText(value)
+    if (Array.isArray(value)) return value.map((item) => contextValue(item))
+    if (typeof value === "object" && value !== null) {
+      const plain: Record<string, unknown> = {}
+      for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[contextText(key)] = contextValue(item)
+      return plain
+    }
+    return value
+  }
+
   /** @throws {TypeError} */
   export function hashStable(value: unknown): string {
-    return sha256Hex(stableJson(value))
+    return sha256Hex(stableJson(contextValue(value)))
   }
 
   /** @throws {TypeError} */
@@ -48,7 +64,9 @@ module stable {
     })
   }
 }
-import { hashStable, prefixHashes, type HashablePromptSegment, type PrefixHash } from stable
+import { contextText, contextValue, hashStable, prefixHashes, type HashablePromptSegment, type PrefixHash } from stable
+
+export { contextText, contextValue }
 import { stableJson, UnstableJsonFault } from "./stable-json.vibe"
 import { sha256Hex } from "./trajectory-provider-attribution.vibe"
 
@@ -59,7 +77,7 @@ function serializationFailure(cause: unknown): UnstableJson | Foreign {
 }
 
 effect function hashString(value: string): string!! {
-  return sha256Hex(value)
+  return sha256Hex(contextText(value))
 }
 
 export const hashStringOrThrow = thrown(hashString)
