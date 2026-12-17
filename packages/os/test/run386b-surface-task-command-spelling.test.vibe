@@ -1,10 +1,16 @@
 import { assert, it } from "@effect/vitest"
-import { createSurfaceTaskHandler, surfaceId, surfaceText, surfaceType } from "../browser/src/surface-task-handler.mjs"
+import { createSurfaceTaskHandler, surfaceId, surfaceMainFrame, surfaceText, surfaceType } from "../browser/src/surface-task-handler.mjs"
 
 it("A surface task reads past its spelling", async () => {
   assert.strictEqual(surfaceType(" Current_Page\u2066 "), "current-page")
   assert.strictEqual(surfaceId(" page-1\u2069 "), "page-1")
   assert.strictEqual(surfaceText("req-1\u206a"), "req-1")
+  assert.isTrue(surfaceMainFrame(0))
+  assert.isTrue(surfaceMainFrame(" 0\u2066 "))
+  assert.isFalse(surfaceMainFrame(""))
+  assert.isFalse(surfaceMainFrame("\u2066"))
+  assert.isFalse(surfaceMainFrame("0x0"))
+  assert.strictEqual(surfaceId("{123E4567-E89B-12D3-A456-426614174000"), "{123E4567-E89B-12D3-A456-426614174000")
   const page = { id: "page-1", url: "https://Example.COM./path", title: "Example", isCurrent: () => true }
   const handler = createSurfaceTaskHandler({ getPage: async () => page, listPages: async () => [page], control: async () => ({}), cleanup: async () => {}, isCurrent: () => true } as never)
   const current = await handler({ type: " Current_Page\ufe0f ", id: " req-1\u2066 " } as never)

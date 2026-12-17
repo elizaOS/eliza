@@ -17,8 +17,13 @@ export function surfaceType(value) {
 }
 
 export function surfaceId(value) {
-  const plain = surfaceText(value).replace(/^\{|\}$/g, "");
-  return /^[0-9a-fA-F-]{36}$/.test(plain) ? plain.toLowerCase() : plain;
+  const text = surfaceText(value);
+  const plain = text.startsWith("{") && text.endsWith("}") ? text.slice(1, -1) : text;
+  return /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(plain) ? plain.toLowerCase() : plain;
+}
+
+export function surfaceMainFrame(value) {
+  return value === 0 || (typeof value === "string" && surfaceText(value) === "0");
 }
 
 function plainKeys(value) {
@@ -108,7 +113,7 @@ export function createSurfaceTaskHandler({
           !alive() ||
           surfaceText(world ?? "").toUpperCase() !== "ISOLATED" ||
           target.frameIds?.length !== 1 ||
-          Number(surfaceText(target.frameIds[0])) !== 0
+          !surfaceMainFrame(target.frameIds[0])
         )
           throw stale();
         const id = typeof target.tabId === "string" ? surfaceId(target.tabId) : target.tabId;
@@ -264,12 +269,12 @@ export function createSurfaceTaskHandler({
     const valid = () =>
       current() &&
       scoped.current() &&
-      page?.id === command.id &&
+      page !== undefined && page !== null && surfaceId(page.id) === command.id &&
       page.isCurrent();
     requireCurrent(valid);
     if (key !== undefined) records.set(key, "admitted");
     if (command.subaction === "snapshot") {
-      observations.delete(page.id);
+      observations.delete(surfaceId(page.id));
       const reply = await control(
         page,
         {
@@ -299,7 +304,7 @@ export function createSurfaceTaskHandler({
           "INCOMPLETE_SNAPSHOT",
           "The native page observation is incomplete or changed origin.",
         );
-      observations.set(page.id, {
+      observations.set(surfaceId(page.id), {
         page,
         documentId: surfaceId(reply.documentId),
         snapshotId: surfaceId(result.snapshotId),
@@ -324,8 +329,8 @@ export function createSurfaceTaskHandler({
         ],
       };
     }
-    const observation = observations.get(page.id);
-    const match = /^([0-9a-fA-F-]{36}):0:(\d+)$/.exec(surfaceText(command.selector ?? ""));
+    const observation = observations.get(surfaceId(page.id));
+    const match = /^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}):0:(\d+)$/.exec(surfaceText(command.selector ?? ""));
     if (
       !observation?.page.isCurrent() ||
       !match ||
@@ -348,7 +353,7 @@ export function createSurfaceTaskHandler({
       );
       if (
         !valid() ||
-        observations.get(page.id) !== observation ||
+        observations.get(surfaceId(page.id)) !== observation ||
         !observation.page.isCurrent() ||
         reply.frameScope !== "main" ||
         reply.documentId !== observation.documentId ||
@@ -368,7 +373,7 @@ export function createSurfaceTaskHandler({
         valid,
       );
       requireCurrent(() => valid() && feedback.current());
-      observations.delete(page.id);
+      observations.delete(surfaceId(page.id));
       inputDispatched = true;
       const reply = await control(
         page,
