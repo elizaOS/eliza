@@ -1,0 +1,33 @@
+import { assert, describe, it } from "@effect/vitest"
+import { gatewayMachine, openManagedGatewaySession } from "../src/index.vibe"
+
+describe("gateway zero-width session key", () => {
+  it.effect("connects under the session key its zero-width characters hide", effect () => {
+    const presented: (string | undefined)[] = []
+    let activeUrl: string | null = null
+    let activeSession: string | null = null
+    const port = {
+      connect: async (options: { url: string; sessionKey?: string }) => {
+        presented.push(options.sessionKey)
+        activeUrl = options.url
+        activeSession = "sess-1"
+        return { connected: true, sessionId: activeSession }
+      },
+      disconnect: async () => { activeUrl = null; activeSession = null },
+      getConnectionInfo: async () => ({ url: activeUrl, sessionId: activeSession, protocol: 1, role: "owner" }),
+      send: async () => ({ ok: true }),
+      addListener: async () => ({ remove: async () => undefined }),
+      removeAllListeners: async () => undefined,
+    }
+    provide gatewayMachine() {
+      const session = try openManagedGatewaySession(
+        { url: "wss://gw.local", sessionKey: "main\u200b-session\u2066\u2069\u206a\ufe0f" }, port as never,
+      )
+      try Effect.try(() => {
+        assert.strictEqual(session.sessionId, "sess-1")
+        assert.deepStrictEqual(presented, ["main-session"])
+      })
+      try session.disconnect()
+    }
+  })
+})
