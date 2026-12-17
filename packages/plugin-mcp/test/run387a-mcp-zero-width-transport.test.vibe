@@ -6,10 +6,14 @@ describe("mcp zero-width transport", () => {
     const parsed = parseMcpServersSetting({
       local: { type: "std\u200bio\u2066\u2069\u206a\ufe0f", command: "node", args: ["server.js"] },
       remote: { transport: "Http\u200bTransport", url: "https://example.com/mcp" },
+      stream: { type: "streamable\u200b-http", url: "https://example.com/stream" },
+      broken: { type: "std\u200bio" },
     })
     try Effect.try(() => {
       assert.strictEqual(parsed.local?.transport, "StdioTransport")
       assert.strictEqual(parsed.remote?.transport, "HttpTransport")
+      assert.strictEqual(parsed.stream?.transport, "HttpTransport")
+      assert.strictEqual(parsed.broken, undefined)
     })
   })
 })
