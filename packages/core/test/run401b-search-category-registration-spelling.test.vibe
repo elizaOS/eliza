@@ -1,11 +1,12 @@
 import { assert, it } from "@effect/vitest"
-import { componentNameText, componentNameValue, hasNamed } from "../src/runtime/components.vibe"
+import { componentLabelText, componentNameText, hasNamed } from "../src/runtime/components.vibe"
 
 it("A search category reads past its spelling", () => {
   assert.strictEqual(componentNameText(" We\u2066b "), "Web")
   assert.strictEqual(componentNameText("we\u2069b").toLowerCase(), "web")
   assert.strictEqual(componentNameText("act\u206aion"), "action")
-  assert.deepStrictEqual(componentNameValue({ category: "a\ufe0f", note: " keep\u200cme\u2069 " }), { category: "a", note: " keep\u200cme\u2069 " })
+  assert.strictEqual(componentLabelText("a\u200cb \u2764\ufe0f"), "a\u200cb \u2764\ufe0f")
+  assert.strictEqual(componentLabelText("Web\u2066"), "Web")
   const runtime = { agentId: "a", logger: { debug: () => undefined } } as never
   const evaluators = [{ name: "eval\u2066x" }]
   assert.strictEqual(hasNamed(runtime, evaluators, "evalx", "Response-handler evaluator"), true)
