@@ -3,6 +3,7 @@ import { bindIncomingMessagePersistenceOrThrow, deepEqual, incomingMessagePersis
 
 it("A stored message reads past its spelling", () => {
   assert.strictEqual(storageText(" msg\u2066 "), "msg")
+  assert.strictEqual(storageText("a\u0007b\u0085c"), "abc")
   assert.strictEqual(deepEqual({ ["text\u2069"]: "hi" }, { text: "hi" }), true)
   assert.strictEqual(deepEqual({ text: "a\nb" }, { text: "ab" }), false)
   assert.strictEqual(deepEqual({ text: "line1\nline2\tcol" }, { text: "line1\nline2\tcol" }), true)
