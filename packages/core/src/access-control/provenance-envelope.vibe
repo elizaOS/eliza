@@ -23,6 +23,26 @@ import { asObjectRecordOrUndefined } from "../utils/type-guards.vibe"
 import { actorFromAccessContext, canReadScope } from "./filter.vibe"
 import { isMemoryScope, scopedEntityIdFromMetadata } from "./memory-scope.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function provenanceText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function provenanceValue(value: unknown): unknown {
+  if (typeof value === "string") return provenanceText(value)
+  if (Array.isArray(value)) return value.map((item) => provenanceValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[provenanceText(key)] = provenanceValue(item)
+    return plain
+  }
+  return value
+}
+
+export function provenanceName(value: unknown): string {
+  return typeof value === "string" ? provenanceText(value) : ""
+}
+
 export type CanonicalTrust = "self" | "sender-stamped" | "unverified"
 
 export interface CanonicalProvenance {
@@ -95,6 +115,8 @@ export function deriveCanonicalProvenance(
   memory: Memory,
   agentId: UUID,
 ): CanonicalProvenanceResult {
+  memory = provenanceValue(memory) as Memory
+  agentId = provenanceText(agentId) as UUID
   const metadata = asObjectRecordOrUndefined(memory.metadata)
   const content = asObjectRecordOrUndefined(memory.content)
 
@@ -251,6 +273,7 @@ export function deriveCanonicalProvenance(
 }
 
 export function canonicalDedupeKey(provenance: CanonicalProvenance): string {
+  provenance = provenanceValue(provenance) as CanonicalProvenance
   if (
     provenance.accountId.includes(":")
     || provenance.platformMessageId.includes(":")

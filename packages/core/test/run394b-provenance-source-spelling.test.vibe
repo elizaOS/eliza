@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { canonicalDedupeKey, deriveCanonicalProvenance, provenanceText } from "../src/access-control/provenance-envelope.vibe"
+
+it("Provenance reads past its spelling", () => {
+  assert.strictEqual(provenanceText(" discord\u2066 "), "discord")
+  const memory = { entityId: "sender\u2069", roomId: "room\u206a", createdAt: 1, content: { text: "hi\ufe0f" }, metadata: { provider: "discord\u2066", accountId: "acct\u2069", platformMessageId: "msg\u206a", scope: "room\ufe0f", chatType: "group\u2066", discord: { userId: "user\u2069" } } }
+  const derived = deriveCanonicalProvenance(memory as never, "agent\u206a" as never)
+  assert.strictEqual(derived.valid, true)
+  if (derived.valid) { assert.strictEqual(derived.provenance.source, "discord"); assert.strictEqual(derived.provenance.accountId, "acct"); assert.strictEqual(derived.provenance.scope, "room") }
+  assert.strictEqual(canonicalDedupeKey({ source: "discord\u2066", accountId: "acct\u2069", roomId: "room\u206a", platformMessageId: "msg\ufe0f" } as never), "discord:acct:room:msg")
+})
