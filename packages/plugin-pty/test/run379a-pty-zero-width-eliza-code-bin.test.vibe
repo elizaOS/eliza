@@ -7,6 +7,13 @@ describe("resolveElizaCodeBin zero-width override", () => {
       env: { ELIZA_CODE_BIN: "/opt/eliza\u200b/index.js\u2066\u2069\u206a\ufe0f" },
       exists: (path) => path === "/opt/eliza/index.js",
     })
-    try Effect.try(() => assert.strictEqual(resolved, "/opt/eliza/index.js"))
+    const spelled = resolveElizaCodeBin({
+      env: { ELIZA_CODE_BIN: "/opt/Eliza_A\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b\u180e\u200b\u202a\u2028\u2029\u2060\u2800\u3164\ufe00\ufeff\uffa0\ufff0\ufff9\u{e0001}\u{e0020}\u{e0100}\u00a0\u3000/index.js" },
+      exists: (path) => path === "/opt/Eliza_A/index.js",
+    })
+    try Effect.try(() => {
+      assert.strictEqual(resolved, "/opt/eliza/index.js")
+      assert.strictEqual(spelled, "/opt/Eliza_A/index.js")
+    })
   })
 })
