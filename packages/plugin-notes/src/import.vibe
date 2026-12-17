@@ -260,25 +260,31 @@ export function notesShapeKeys(record: Readonly<Record<string, unknown>>): boole
 }
 
 export function notesShapeInstant(value: unknown): boolean {
-  if (typeof value === "number") return Number.isFinite(value) && value >= 0
+  if (typeof value === "number") return Number.isFinite(value) && value >= 0 && value <= 8.64e15
   const given = notesShapeValue(value)
-  return given !== undefined && Number.isFinite(Date.parse(given))
+  if (given === undefined || given !== value) return false
+  const day = /^(\d{4}-\d{2}-\d{2})(?:[T ].*)?$/.exec(given)?.[1]
+  if (day === undefined) return false
+  const dayAt = Date.parse(`${day}T00:00:00Z`)
+  if (!Number.isFinite(dayAt) || new Date(dayAt).toISOString().slice(0, 10) !== day) return false
+  const at = Date.parse(given)
+  return Number.isFinite(at) && at >= 0 && at <= 8.64e15
 }
 export function notesShapeIds(ids: readonly unknown[]): boolean {
   const seen = new Set<string>()
   for (const id of ids) {
-    if (id === undefined) continue
     const exact = notesShapeExactId(id)
-    if (exact === undefined || seen.has(exact)) return false
+    if (exact === undefined || exact !== id || seen.has(exact)) return false
     seen.add(exact)
   }
   return true
 }
-export function notesShapeCreations(record: Readonly<Record<string, unknown>> | undefined): boolean {
+export function notesShapeCreations(record: Readonly<Record<string, unknown>> | undefined, ids?: readonly unknown[]): boolean {
   if (record === undefined) return true
   return notesShapeKeys(record)
-    && Object.entries(record).every(([key, value]) => notesShapeExactId(key) !== undefined
-      && notesShapeExactId(value) !== undefined)
+    && Object.entries(record).every(([key, value]) => notesShapeExactId(key) === key
+      && notesShapeExactId(value) !== undefined && notesShapeExactId(value) === value
+      && (ids === undefined || ids.includes(value)))
 }
 export function notesShapeDocument(shape: {
   readonly persistedAt: unknown
@@ -287,7 +293,7 @@ export function notesShapeDocument(shape: {
 }, ids: readonly unknown[]): boolean {
   return notesShapeInstant(shape.persistedAt)
     && (shape.trash ?? []).every((entry) => notesShapeInstant(entry.deletedAt))
-    && notesShapeCreations(shape.noteCreations)
+    && notesShapeCreations(shape.noteCreations, ids)
     && notesShapeIds(ids)
 }
 const NoteDocumentShape = Schema.Struct({
