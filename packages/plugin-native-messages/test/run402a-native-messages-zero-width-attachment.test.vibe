@@ -1,0 +1,28 @@
+import { assert, describe, it } from "@effect/vitest"
+import { sendNativeMms } from "../src/index.vibe"
+
+describe("native-messages zero-width attachment", () => {
+  it.effect("sends the MMS attachment its zero-width characters hide", effect () => {
+    const sent: unknown[] = []
+    const device = {
+      status: async () => ({
+        smsCapable: true,
+        permissions: { sms: "granted", sendSms: "granted", phoneState: "granted" },
+        roles: { sms: { held: true } },
+      }),
+      sendMms: async (review: unknown) => { sent.push(review); return { status: "sent" } },
+    }
+    try sendNativeMms({
+      review: {
+        recipients: ["+14155550101"], body: "Photo update", subscriptionId: 1,
+        attachments: [{ contentType: "image/\u200b\u2066\u2069\u206a\ufe0fjpeg", name: "pho\u200bto.jpg", bytes: new Uint8Array([1]) }],
+      },
+      operationId: "op-1", confirmedExactContent: true,
+    } as never, device as never)
+    try Effect.try(() => {
+      const review = sent[0] as { attachments: { contentType: string; name: string }[] }
+      assert.strictEqual(review.attachments[0]?.contentType, "image/jpeg")
+      assert.strictEqual(review.attachments[0]?.name, "photo.jpg")
+    })
+  })
+})
