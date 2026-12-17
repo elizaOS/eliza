@@ -1,10 +1,13 @@
 import { assert, it } from "@effect/vitest"
-import { solText, solValue, toSolidityCamel, toSolidityPascal } from "../../gen/solidity.ts"
+import { solText, toSolidityCamel, toSolidityPascal } from "../../gen/solidity.ts"
 
 it("A Solidity name reads past its spelling", () => {
   assert.strictEqual(solText(" Wid\u2066get "), "Widget")
   assert.strictEqual(toSolidityPascal("Wid\u2069get"), "Widget")
   assert.strictEqual(toSolidityCamel("step_do\u206aThing"), "doThing")
   assert.strictEqual(toSolidityCamel("con\ufe0ftract"), "contract_")
-  assert.deepStrictEqual(solValue({ name: "Wid\u2066get", note: " keep\u200cme\u2069 " }), { name: "Widget", note: " keep\u200cme\u2069 " })
+  // Homoglyphs are out of scope for the invisible-character class: a
+  // Cyrillic \u0430 splits the name into a mangled-but-valid identifier,
+  // never the keyword and never invalid Solidity.
+  assert.strictEqual(toSolidityCamel("contr\u0430ct"), "contrCt")
 })
