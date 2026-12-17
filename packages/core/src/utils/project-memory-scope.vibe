@@ -10,8 +10,16 @@ function projectMemoryScopeError(message: string, code: string, context: Record<
   return new ElizaError(message, { code, context, severity: "fatal" })
 }
 
+export function projectText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
+export function projectWorldText(value: string): string {
+  return projectText(value).replace(/^\{|\}$/g, "").toLowerCase()
+}
+
 function normalizeProjectId(projectId: string | undefined): string | undefined {
-  const trimmed = projectId?.trim()
+  const trimmed = typeof projectId === "string" ? projectText(projectId) : undefined
   return trimmed && trimmed.length > 0 ? trimmed : undefined
 }
 
@@ -52,7 +60,7 @@ export effect function scopeMemoryFilterToProject<T extends WorldScopedFilter>(f
   const projectId = normalizeProjectId(opts.projectId)
   if (!projectId) return filter
   const worldId = try projectWorldId(opts.agentId, projectId)
-  if (filter.worldId != null && filter.worldId !== worldId) {
+  if (filter.worldId != null && projectWorldText(filter.worldId) !== projectWorldText(worldId)) {
     throw projectMemoryScopeError(
       `scopeMemoryFilterToProject: filter.worldId (${filter.worldId}) conflicts with active project world (${worldId}); refusing cross-project read`,
       "PROJECT_MEMORY_SCOPE_FILTER_WORLD_CONFLICT",
@@ -71,7 +79,7 @@ export effect function scopeMemoryToProject<T extends WorldScopedMemory>(memory:
   const projectId = normalizeProjectId(opts.projectId)
   if (!projectId) return memory
   const worldId = try projectWorldId(opts.agentId, projectId)
-  if (memory.worldId != null && memory.worldId !== worldId) {
+  if (memory.worldId != null && projectWorldText(memory.worldId) !== projectWorldText(worldId)) {
     throw projectMemoryScopeError(
       `scopeMemoryToProject: memory.worldId (${memory.worldId}) conflicts with active project world (${worldId}); refusing to write cross-project memory`,
       "PROJECT_MEMORY_SCOPE_MEMORY_WORLD_CONFLICT",
@@ -87,7 +95,7 @@ export effect function assertMemoriesInProject<T extends WorldScopedMemory>(memo
   const worldId = try projectWorldId(opts.agentId, projectId)
   for (const memory of memories) {
     if (memory.worldId == null) continue
-    if (memory.worldId !== worldId) {
+    if (projectWorldText(memory.worldId) !== projectWorldText(worldId)) {
       throw projectMemoryScopeError(
         `assertMemoriesInProject: retrieved memory in world ${memory.worldId} does not belong to active project world ${worldId}; refusing cross-project leak`,
         "PROJECT_MEMORY_SCOPE_RETRIEVED_WORLD_CONFLICT",
