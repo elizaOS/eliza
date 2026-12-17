@@ -19,4 +19,13 @@ it("A semantic stage reads past its spelling", async () => {
   assert.deepStrictEqual(mirrored, [{ stepId: "step-1", stage: (seen[1] as unknown[])[1] }])
   assert.deepStrictEqual(seen[2], ["traj-1", "finished"])
   assert.deepStrictEqual(stageValue({ kind: "k\u2066", note: " keep\u200cme\u2069 " }), { kind: "k", note: " keep\u200cme\u2069 " })
+  // Colliding keys keep the first value; generic name/id are not identity
+  // fields here, so joiners/selectors in them survive; no depth cap.
+  assert.deepStrictEqual(stageValue({ kind: "model", ["ki\u2066nd"]: "other" }), { kind: "model" })
+  assert.deepStrictEqual(stageValue({ name: "a\u200db\ufe0f", id: "x\u200cy" }), { name: "a\u200db\ufe0f", id: "x\u200cy" })
+  let deep: Record<string, unknown> = { kind: "mod\u2069el" }
+  for (let i = 0; i < 40; i++) deep = { nested: deep }
+  let walked = stageValue(deep) as Record<string, unknown>
+  for (let i = 0; i < 40; i++) walked = walked.nested as Record<string, unknown>
+  assert.strictEqual(walked.kind, "model")
 })
