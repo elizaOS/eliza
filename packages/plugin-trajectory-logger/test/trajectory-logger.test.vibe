@@ -168,3 +168,28 @@ it.effect(`Read the latest completed run when a trajectory id is reused (spec/tr
     )
   })
 })
+
+it.effect(`Refuse to annotate or complete a step under a trajectory that does not own it (spec/trajectoryLogger/index.md, "Story: Inspect the phases of an agent turn")`, effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 4, maxCompleted: 4 })
+  const ownerId = service.startTrajectory("agent-1", { trajectoryId: "turn-owner", source: "chat" })
+  const otherId = service.startTrajectory("agent-1", { trajectoryId: "turn-other", source: "chat" })
+  const stepId = service.startStep(ownerId, { timestamp: 1000 })
+
+  service.annotateStep({ trajectoryId: otherId, stepId, evaluatorName: "reflection" })
+  service.completeStep(otherId, stepId, { actionName: "TODO", success: true }, 5)
+
+  try Effect.try(() => {
+    assert.strictEqual(service.getTrajectory(otherId)?.records.length, 0)
+    assert.strictEqual(service.getTrajectory(otherId)?.reward, 0)
+    assert.strictEqual(service.getTrajectory(ownerId)?.records.length, 0)
+    assert.strictEqual(service.getTrajectory(ownerId)?.reward, 0)
+    assert.strictEqual(service.getTrajectory(ownerId)?.steps[0]?.action, undefined)
+  })
+
+  service.completeStep(ownerId, stepId, { actionName: "TODO", success: true }, 5)
+  try Effect.try(() => {
+    assert.strictEqual(service.getTrajectory(ownerId)?.records.length, 1)
+    assert.strictEqual(service.getTrajectory(ownerId)?.reward, 5)
+    assert.strictEqual(service.getTrajectory(ownerId)?.steps[0]?.action?.actionName, "TODO")
+  })
+})
