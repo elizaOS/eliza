@@ -82,3 +82,10 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(clockAgentText("a\uFE0F\u0301\u034F"), "a\uFE0F")
   assert.strictEqual(clockAgentText("e\u0301\uFE0F"), "e\u0301\uFE0F")
 })
+;it("review follow-up: interior blank-rendering label reads as not given, grapheme labels pass", () => {
+  assert.strictEqual(clockAgentLabel({ tag: "SomeText", given: "Wa\u200Bke" } as never, "Alarm"), undefined)
+  assert.strictEqual(clockAgentGivenText({ tag: "SomeText", given: "a\u0301\u200D" } as never), undefined)
+  assert.strictEqual(clockAgentLabel({ tag: "SomeText", given: "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}" } as never, "Alarm"), "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}")
+  assert.strictEqual(clockAgentLabel({ tag: "SomeText", given: "\u0915\u094D\u200D" } as never, "Alarm"), "\u0915\u094D\u200D")
+  assert.strictEqual(clockAgentLabel({ tag: "SomeText", given: "Wake up" } as never, "Alarm"), "Wake up")
+})
