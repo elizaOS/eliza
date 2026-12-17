@@ -1,0 +1,20 @@
+import { assert, describe, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { workspace } from "../src/workspace.vibe"
+
+describe("files zero-width entry name", () => {
+  it.effect("lists each workspace entry under the name its zero-width characters hide", effect () => {
+    provide NodeServices.layer {
+      try scoped(effect {
+        const fs = try FileSystem.FileSystem
+        const path = try Path.Path
+        const root = try fs.makeTempDirectoryScoped({ prefix: "files-entry-" })
+        try fs.writeFileString(path.join(root, "Rep\u200bort.pdf\u2066\u2069\u206a\ufe0f"), "x")
+        const listed = try workspace(root).list("")
+        try Effect.try(() => assert.deepStrictEqual(
+          listed.map((entry) => [entry.name, entry.type]), [["Report.pdf", "file"]],
+        ))
+      })
+    }
+  })
+})
