@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { createInteractiveTaskOrThrow, sameTaskOwner, taskText, transitionInteractiveTaskOrThrow } from "../src/messaging/interactive-task.vibe"
+
+it("An interactive task reads past its spelling", () => {
+  assert.strictEqual(taskText(" actor\u2066 "), "actor")
+  const owner = { actorId: "actor\u2069", agentId: "agent\u206a", connector: { source: "discord\ufe0f", accountId: "acct\u2066" } }
+  assert.strictEqual(sameTaskOwner(owner, { actorId: "actor", agentId: "agent", connector: { source: "discord", accountId: "acct" } }), true)
+  const task = createInteractiveTaskOrThrow({ id: "task\u2069", owner, goalRef: "goal\u206a", now: 1, authorization: { decisionId: "dec\ufe0f", policyRevision: "pol\u2066", decidedAt: "2026-01-01T00:00:00.000Z", state: "active\u2069", revokedAt: null }, allowedCapabilities: ["click\u206a"], allowedOrigins: ["https://example.com\ufe0f"] } as never)
+  assert.strictEqual(task.id, "task")
+  assert.deepStrictEqual(task.allowedCapabilities, ["click"])
+  const paused = transitionInteractiveTaskOrThrow(task, { owner, expectedRevision: 0, now: 2 }, { type: "pause\u2066" } as never)
+  assert.strictEqual(paused.task.status, "paused")
+})
