@@ -15,6 +15,8 @@ it("time zones read every spelling of the same zone through one reader", () => {
     "\u2060Asia/Jakarta",
     "Asia\\Jakarta",
     "Asia Jakarta",
+    "Asia\tJakarta",
+    "Asia\nJakarta",
     "Asia/Jakarta.",
     "Asia/Jakarta time",
     "Asia/Jakar\u00adta",
@@ -24,6 +26,8 @@ it("time zones read every spelling of the same zone through one reader", () => {
   for (const spelling of [
     "America/New_York",
     "America/New York",
+    "America/New\tYork",
+    "America/New\nYork",
     "America/New-York",
     "america/new_york",
     " America/New_York ",
@@ -61,6 +65,7 @@ it("time zones keep ordinary values and refuse unknown or blank ones", () => {
 
   assert.strictEqual(normalizeTimeZoneValue("Mars/Olympus"), undefined)
   assert.strictEqual(normalizeTimeZoneValue("Not/AZone"), undefined)
+  assert.strictEqual(normalizeTimeZoneValue("Not\tAZone"), undefined)
   assert.strictEqual(normalizeTimeZoneValue("Jakarta"), undefined)
   assert.strictEqual(normalizeTimeZoneValue("constructor"), undefined)
   assert.strictEqual(normalizeTimeZoneValue("+24:00"), undefined)
