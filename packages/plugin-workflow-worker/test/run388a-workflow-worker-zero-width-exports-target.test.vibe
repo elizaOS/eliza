@@ -1,0 +1,42 @@
+import { assert, describe, it } from "@effect/vitest"
+import { workerArtifactClosure } from "../src/index.vibe"
+
+module node {
+  import { chmod, mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+
+  export async function scratchDir(): Promise<{ readonly path: string; remove(): Promise<void> }> {
+    const path = await mkdtemp(join(await realpath(tmpdir()), "workflow-worker-zwexports-"))
+    await chmod(path, 0o700)
+    return { path, remove: () => rm(path, { recursive: true, force: true }) }
+  }
+
+  export async function writeFiles(root: string, files: Readonly<Record<string, string>>): Promise<void> {
+    for (const [rel, text] of Object.entries(files)) {
+      await mkdir(join(root, rel, ".."), { recursive: true })
+      await writeFile(join(root, rel), text)
+    }
+  }
+}
+import { scratchDir, writeFiles } from node
+
+describe("workerArtifactClosure zero-width exports target", () => {
+  it.live("stages a worker dependency through the exports target its zero-width characters hide", effect () => {
+    const dir = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))
+    try promise(() => writeFiles(dir.path, {
+      "package.json": JSON.stringify({ name: "fake-worker", type: "module" }),
+      "dist/src/worker/main.js": 'import "zw-exports-dep"\n',
+      "node_modules/zw-exports-dep/package.json": JSON.stringify({
+        name: "zw-exports-dep", version: "1.0.0",
+        exports: { ".": "./dist/ind\u200bex.js\u2066\u2069\u206a\ufe0f" },
+      }),
+      "node_modules/zw-exports-dep/dist/index.js": "export const value = 1\n",
+    }))
+    const closure = try workerArtifactClosure(dir.path)
+    try Effect.try(() => {
+      assert.deepStrictEqual(closure.dependencies, { "zw-exports-dep": "1.0.0" })
+      assert.isTrue(closure.entries.some((entry) => entry.path === "node_modules/zw-exports-dep/dist/index.js"))
+    })
+  })
+})
