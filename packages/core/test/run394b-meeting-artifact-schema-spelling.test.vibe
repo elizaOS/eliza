@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { meetingArtifactToTranscriptSegments, meetingText, validateMeetingArtifact } from "../src/meeting-artifacts.vibe"
+import { meetingArtifactToTranscriptSegments, meetingText, meetingValue, validateMeetingArtifact } from "../src/meeting-artifacts.vibe"
 
 it("A meeting artifact reads past its spelling", () => {
   assert.strictEqual(meetingText(" eliza.meeting_artifact.v1\u2066 "), "eliza.meeting_artifact.v1")
@@ -9,4 +9,5 @@ it("A meeting artifact reads past its spelling", () => {
   assert.strictEqual(segments[0].id, "span")
   assert.strictEqual(segments[0].speakerLabel, "Ada")
   assert.strictEqual(segments[0].speakerEntityId, "ent")
+  assert.deepStrictEqual(meetingValue({ text: " line one\nline two\u200d ", words: [{ text: "hi\ufe0f" }], ["id\u2066"]: "a", id: "b" }), { text: " line one\nline two\u200d ", words: [{ text: "hi\ufe0f" }], id: "a" })
 })
