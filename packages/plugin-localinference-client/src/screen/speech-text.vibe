@@ -136,10 +136,11 @@ module pure {
       .replace(clockWithMeridiem, clockSaid)
       .replace(bareClockTime, clockSaid)
       .replace(/(?<![\p{L}\d:./-])(\d{1,2})[ \t]*[-–][ \t]*(\d{1,2})(?![\p{L}\d:/-]|\.\d)/gu, "$1 to $2")
-      .replace(/∅/gu, "the empty set")
+      .replace(/∅/gu, (_match: string, offset: number, whole: string) => `${/\s/.test(whole[offset - 1] ?? " ") ? "" : " "}the empty set${/[\s.,;:!?)]/.test(whole[offset + 1] ?? " ") ? "" : " "}`)
       .replace(/(?<=\d)[ \t]?%(?![\p{L}\d])/gu, " percent")
       .replace(/(?<=\p{L}):(?=[ \t]+\S)/gu, ",")
       .replace(/\s+/g, " ")
+      .trim()
   }
 }
 import { failureName, speakableText, spokenForm, takeCompleteSentences } from pure

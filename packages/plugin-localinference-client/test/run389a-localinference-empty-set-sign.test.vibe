@@ -6,6 +6,8 @@ describe("spokenForm empty-set sign", () => {
     try Effect.try(() => {
       assert.strictEqual(spokenForm("A = ∅."), "A = the empty set.")
       assert.strictEqual(spokenForm("∅ has no members"), "the empty set has no members")
+      assert.strictEqual(spokenForm("A=∅"), "A= the empty set")
+      assert.strictEqual(spokenForm("∅∅"), "the empty set the empty set")
     })
   })
 })
