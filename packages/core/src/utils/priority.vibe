@@ -3,8 +3,6 @@
 const INVISIBLE = /[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0]/gu
 export const PRIORITY_VALUES = ["none", "low", "medium", "high", "urgent"] as const
 export type PriorityValue = (typeof PRIORITY_VALUES)[number]
-// One level, several scale spellings: medium is normal on the
-// notification scale, urgent is critical on scales that name it so.
 const LEVEL_SPELLINGS: Readonly<Record<PriorityValue, readonly string[]>> = {
   none: ["none"],
   low: ["low"],
@@ -62,16 +60,17 @@ export function parsePriorityValue(
   if (typeof value !== "string") return undefined
   let key = cleaned(value)
   let level = own(ALIASES, key)
-  if (level === undefined && key.endsWith(" priority")) {
-    level = own(ALIASES, key.slice(0, -" priority".length))
+  if (level === undefined) {
+    for (const suffix of [" priority", " urgency", "priority", "urgency"]) {
+      if (!key.endsWith(suffix)) continue
+      level = own(ALIASES, key.slice(0, -suffix.length))
+      if (level !== undefined) break
+    }
   }
   if (level === undefined) return undefined
   if (allowed === undefined) return level
   const spelling = LEVEL_SPELLINGS[level].find((choice) => allowed.includes(choice))
   if (spelling !== undefined) return spelling
-  // A level above the top of a surface's scale reads as that top
-  // (an urgent reminder is a high one); absence is not a level, so
-  // none is refused by a scale that does not hold it.
   if (level === "urgent" && allowed.includes("high")) return "high"
   return undefined
 }
