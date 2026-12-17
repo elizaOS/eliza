@@ -9,5 +9,8 @@ describe("readNativeContacts zero-width returned cursor", () => {
     }
     const page = try readNativeContacts(device as never, { query: "grace", limit: 10 } as never)
     try Effect.try(() => assert.strictEqual(page.next, "v1.1.101.grace"))
+    const blank = { ...device, list: async () => ({ contacts: [], next: "\u200b\u2066\u2069 " }) }
+    const blankPage = try readNativeContacts(blank as never, { query: "grace", limit: 10 } as never)
+    try Effect.try(() => assert.strictEqual(blankPage.next, null))
   })
 })
