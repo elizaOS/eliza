@@ -325,6 +325,12 @@ export {
   toMultilineTextOrThrow as toMultilineText,
 } from "./utils/text-normalize.vibe"
 export { uuidFromStringOrThrow as uuidFromString, validateUuid } from "./utils/uuid.vibe"
+export {
+  CHANNEL_POLICY_VALUES,
+  normalizeChannelPolicyValue,
+  parseChannelPolicyValue,
+  type ChannelPolicyValue,
+} from "./utils/channel-policy.vibe"
 export { createCompletedActionNavigationState } from "./views/completed-action-navigation.vibe"
 export {
   collapseViewDeclarations,

@@ -8,6 +8,7 @@ import {
   EventType,
   logger,
   MemoryType,
+  parseChannelPolicyValue,
   requireConfirmedSendHandlerDelivery,
   Service,
   serviceKey,
@@ -1652,16 +1653,19 @@ export class IMessageService extends Service implements IIMessageService {
         ? DEFAULT_POLL_INTERVAL_MS
         : Math.max(0, parsedPoll)
     const heartbeatIntervalMs = resolveHeartbeatIntervalMs(getStringSetting("IMESSAGE_HEARTBEAT_INTERVAL_MS"))
-    const dmRaw = getStringSetting("IMESSAGE_DM_POLICY", "pairing").trim().toLowerCase()
     const dmPolicy: IMessageSettings["dmPolicy"] =
-      dmRaw === "open" || dmRaw === "pairing" || dmRaw === "allowlist" || dmRaw === "disabled"
-        ? dmRaw
-        : "disabled"
-    const groupRaw = getStringSetting("IMESSAGE_GROUP_POLICY", "allowlist").trim().toLowerCase()
+      (parseChannelPolicyValue(getStringSetting("IMESSAGE_DM_POLICY", "pairing"), [
+        "open",
+        "pairing",
+        "allowlist",
+        "disabled",
+      ]) as IMessageSettings["dmPolicy"] | undefined) ?? "disabled"
     const groupPolicy: IMessageSettings["groupPolicy"] =
-      groupRaw === "open" || groupRaw === "allowlist" || groupRaw === "disabled"
-        ? groupRaw
-        : "disabled"
+      (parseChannelPolicyValue(getStringSetting("IMESSAGE_GROUP_POLICY", "allowlist"), [
+        "open",
+        "allowlist",
+        "disabled",
+      ]) as IMessageSettings["groupPolicy"] | undefined) ?? "disabled"
     const allowFromRaw = getStringSetting("IMESSAGE_ALLOW_FROM")
     const allowFrom = allowFromRaw
       ? allowFromRaw.split(",").map((entry) => entry.trim()).filter(Boolean)
