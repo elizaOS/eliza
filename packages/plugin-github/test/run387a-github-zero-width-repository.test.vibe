@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Redacted } from "effect"
-import { githubActionOver } from "../src/index.vibe"
+import { githubActionOver, repoOf } from "../src/index.vibe"
 
 module node {
   import { Effect, Layer } from "effect"
@@ -41,6 +41,8 @@ describe("github zero-width repository", () => {
     try Effect.try(() => {
       assert.strictEqual(result.success, true)
       assert.deepStrictEqual(api.sent, ["GET /user", "GET /repos/octo/projects/pulls"])
+      assert.deepStrictEqual(repoOf("https://github\u200b.com/octo/projects.g\u200bit\u2066"), { owner: "octo", name: "projects" })
+      assert.strictEqual(repoOf("octo\u0007/projects"), undefined)
     })
   })
 })
