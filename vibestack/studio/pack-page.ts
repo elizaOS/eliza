@@ -12,7 +12,8 @@ function publicFiles(root: string): string[] {
 }
 
 export function pageFileText(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim().replace(/\\/g, "/").replace(/^\.\//, "");
+  const plain = value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim().replace(/\\/g, "/");
+  return plain.startsWith("/") ? plain : plain.split("/").filter((part) => part !== "" && part !== ".").join("/");
 }
 
 export function recordPageFiles(page: string, bundle: string[], publicDir: string): void {
