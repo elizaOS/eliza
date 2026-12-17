@@ -1,0 +1,22 @@
+import { assert, describe, it } from "@effect/vitest"
+import { createItem, createList, emptyReminders, updateItem, updateList } from "../src/document.vibe"
+
+describe("reminders zero-width list name and item title", () => {
+  it.effect("keeps each list and reminder under the name and title their zero-width characters hide", effect () => {
+    const now = 1700000000000
+    const listed = createList(emptyReminders(now), now, {
+      id: "list-1", name: "Gro\u200bceries\u2066\u2069\u206a\ufe0f",
+    })
+    const renamed = updateList(listed.next!, now, "list-1", { name: "Mar\u2066ket\u2069" })
+    const created = createItem(renamed.next!, now, {
+      id: "item-1", listId: "list-1", title: "Buy\u2066 milk\u2069",
+    })
+    const retitled = updateItem(created.next!, now, "item-1", { title: "Buy\u200b oat milk" })
+    try Effect.try(() => {
+      assert.strictEqual(listed.value.name, "Groceries")
+      assert.strictEqual(renamed.value?.name, "Market")
+      assert.strictEqual(created.value.title, "Buy milk")
+      assert.strictEqual(retitled.value?.title, "Buy oat milk")
+    })
+  })
+})
