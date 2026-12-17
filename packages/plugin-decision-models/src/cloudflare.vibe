@@ -268,7 +268,7 @@ export function decisionWorkerEnvelope(parsed: unknown): boolean {
     && (row.errors === undefined || (Array.isArray(row.errors) && row.errors.length === 0))
 }
 export function decisionWorkerTimeout(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined
+  return typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 300_000 ? value : undefined
 }
 export const CLOUDFLARE_DECISION_PROVIDER = "cloudflare-workers-ai"
 export const DEFAULT_CLOUDFLARE_AI_BASE_URL = "https://api.cloudflare.com/client/v4"
