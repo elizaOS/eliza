@@ -26,7 +26,7 @@ export function tokenizeNameOccurrences(text: string, name: string): string {
   const escaped = escapeRegExp(trimmed)
 
   const pattern = new RegExp(
-    `(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`,
+    `(?<![\\p{L}\\p{N}\\p{M}_])${escaped}(?![\\p{L}\\p{N}\\p{M}_])`,
     "gu",
   )
   return text.replace(pattern, "{{name}}")
