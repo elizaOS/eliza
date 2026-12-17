@@ -2,6 +2,30 @@
 // the harness spell it, how an untrusted value is tested and copied, and how a value in a simulated trace is read.
 import type { ComparisonShape } from "../conformance.ts";
 
+// eslint-disable-next-line no-control-regex
+export function irText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function irSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+}
+
+export function irValue(value: unknown): unknown {
+  if (typeof value === "string") return irText(value)
+  if (Array.isArray(value)) return value.map((item) => irValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[irText(key)] = irValue(item)
+    return plain
+  }
+  return value
+}
+
+export function irName(value: unknown): string {
+  return typeof value === "string" ? irText(value) : ""
+}
+
 export type Json = any;
 export const fail = (msg: string): never => { throw new Error(msg); };
 
@@ -40,12 +64,13 @@ const BOUNDS_TABLE: Record<NumericKind, NumericBounds> = {
 };
 
 export function numericBounds(kind: NumericKind): NumericBounds {
-  return BOUNDS_TABLE[kind];
+  return BOUNDS_TABLE[irText(kind) as NumericKind];
 }
 
 /** Parse Quint IR JSON without losing precision on integer literals beyond 2^53 - 1. */
 export function parseIrJson(text: string): Json {
-  if (!/\d{16}/.test(text)) return JSON.parse(text);
+  text = irSource(text);
+  if (!/\d{16}/.test(text)) return irValue(JSON.parse(text));
   const reviver = (key: string, value: unknown, context?: { source?: string }): unknown => {
     if (key === "value" && typeof value === "number" && !Number.isSafeInteger(value)) {
       const src = context?.source;
@@ -53,7 +78,7 @@ export function parseIrJson(text: string): Json {
     }
     return value;
   };
-  return JSON.parse(text, reviver as Parameters<typeof JSON.parse>[1]);
+  return irValue(JSON.parse(text, reviver as Parameters<typeof JSON.parse>[1]));
 }
 
 function wideRangeCheck(n: string, kind: NumericKind): string {
@@ -75,6 +100,7 @@ function wideRangeCheck(n: string, kind: NumericKind): string {
  * the first group holding the digits before the remaining full groups. Anything else, or a fraction, is undefined.
  */
 export const bigNumberInteger = (v: any): bigint | undefined => {
+  v = irValue(v);
   const digits = (x: any): string | undefined => (typeof x?.["#bigint"] === "string" && /^-?\d+$/.test(x["#bigint"]) ? x["#bigint"] : undefined);
   if (v === null || typeof v !== "object" || Object.keys(v).sort().join() !== "c,e,s" || !Array.isArray(v.c) || v.c.length === 0) return undefined;
   const sign = digits(v.s), exponent = digits(v.e), groups = v.c.map(digits);
@@ -435,6 +461,9 @@ function buildTypeSpellings(ops: SpellingOps) {
  * reads or makes; the prover's module, the harness and the checks spell it as what it holds.
  */
 export function typeWalks(typedefs: Json[], module: string, prefix = "", sealed = false) {
+  typedefs = irValue(typedefs) as Json[];
+  module = irText(module);
+  prefix = irText(prefix);
   const fieldsCache = new WeakMap<object, Json[]>();
   const fields = (t: Json): Json[] => {
     let known = fieldsCache.get(t);
