@@ -6,4 +6,11 @@ it("A processing denial reads past its spelling", () => {
   assert.strictEqual(isProcessingPolicyDenial({ ["code\u2069"]: "PROCESSING_POLICY_DENIED\u206a" }), true)
   assert.deepStrictEqual(processingValue({ ["kind\ufe0f"]: "model_attempt\u2066" }), { kind: "model_attempt" })
   assert.strictEqual(isProcessingPolicyDenial({ code: "OTHER\u2069" }), false)
+  const cyclic: Record<string, unknown> = { code: "OTHER\u2069" }
+  cyclic.cause = cyclic
+  assert.strictEqual(isProcessingPolicyDenial(cyclic), false)
+  const cyclicDenial: Record<string, unknown> = { code: "PROCESSING_POLICY_DENIED\u206a" }
+  cyclicDenial.errors = [cyclicDenial]
+  assert.strictEqual(isProcessingPolicyDenial(cyclicDenial), true)
+  assert.deepStrictEqual(processingValue({ ["note\u2069"]: " keep\nme " }), { note: " keep\nme " })
 })
