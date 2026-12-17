@@ -7,6 +7,8 @@ describe("getBooleanSetting enable spelling", () => {
     try Effect.try(() => {
       assert.strictEqual(getBooleanSetting(runtime as never, "FEATURE", false), true)
       assert.strictEqual(getBooleanSetting(runtime as never, "MISSING", false), false)
+      assert.strictEqual(getBooleanSetting({ getSetting: () => " Enabled " } as never, "FEATURE", false), true)
+      assert.strictEqual(getBooleanSetting({ getSetting: () => "on" } as never, "FEATURE", false), true)
     })
   })
 })
