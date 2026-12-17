@@ -16,6 +16,26 @@ import {
 } from "../../gen/core__taskEventReader.effect.vibe"
 import { own, type Owned } from "../owned.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function taskText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function taskValue(value: unknown): unknown {
+  if (typeof value === "string") return taskText(value)
+  if (Array.isArray(value)) return value.map((item) => taskValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[taskText(key)] = taskValue(item)
+    return plain
+  }
+  return value
+}
+
+export function taskName(value: unknown): string {
+  return typeof value === "string" ? taskText(value) : ""
+}
+
 export const TASK_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,255}$/
 
 const OPAQUE_REF_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,255}$/
@@ -112,6 +132,7 @@ function parseUrl(value: unknown): URL | undefined {
 }
 
 export effect function validateTaskEvent(value: unknown): void!ElizaError {
+  value = taskValue(value)
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw invalidEvent("Expected a task event")
   }
@@ -186,10 +207,11 @@ effect function mergeTaskEvents(
   const merged: TaskEvent[] = []
   const known = new Map<number, TaskEvent>()
   for (const values of [previous, incoming]) {
-    for (const value of values) {
+    for (const rawValue of values) {
+      const value = taskValue(rawValue)
       try validateTaskEvent(value)
       const valid = value as TaskEvent
-      if (valid.taskId !== taskId) {
+      if (valid.taskId !== taskText(taskId)) {
         throw invalidEvent("Task event belongs to a different task")
       }
       const duplicate = known.get(valid.sequence)
