@@ -1,0 +1,20 @@
+import { assert, describe, it } from "@effect/vitest"
+import { readTaskStatus } from "../src/index.vibe"
+
+describe("task status zero-width platform and reason", () => {
+  it.effect("reports the task platform and reason their zero-width characters hide", effect () => {
+    const port = {
+      getStatus: async () => ({
+        supported: true, platform: "i\u200bos\u2066\u2069\u206a\ufe0f",
+        refreshScheduled: true, processingScheduled: false,
+        lastWakeFiredAtMs: null, lastWakeKind: null,
+        reason: "Back\u200bground refresh unavailable",
+      }),
+    }
+    const status = try readTaskStatus(port as never)
+    try Effect.try(() => {
+      assert.strictEqual(status.platform, "ios")
+      assert.strictEqual(status.reason, "Background refresh unavailable")
+    })
+  })
+})
