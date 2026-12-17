@@ -7,8 +7,9 @@ export function projectText(value: string): string {
 }
 
 export function projectIdText(value: string): string {
-  const plain = projectText(value).replace(/^\{|\}$/g, "")
-  return /^[0-9a-fA-F-]{36}$/.test(plain) ? plain.toLowerCase() : plain
+  const text = projectText(value);
+  const plain = text.startsWith("{") && text.endsWith("}") ? text.slice(1, -1) : text;
+  return /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(plain) ? plain.toLowerCase() : plain;
 }
 const missingComponentsProjects = new Set<string>();
 
