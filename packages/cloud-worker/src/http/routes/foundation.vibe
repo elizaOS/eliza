@@ -5,6 +5,21 @@ import { sweepHolds } from "../../shared/metering.vibe"
 import { sweepWindows } from "../../shared/rate-limit.vibe"
 import { json, type Area } from "../routes.vibe"
 
+export function foundationText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
+export function foundationValue<T>(value: T): T {
+  if (typeof value === "string") return foundationText(value) as T
+  if (Array.isArray(value)) return value.map((entry) => foundationValue(entry)) as T
+  if (value !== null && typeof value === "object") {
+    const plain: Record<string, unknown> = {}
+    for (const [key, entry] of Object.entries(value)) plain[foundationText(key)] = foundationValue(entry)
+    return plain as T
+  }
+  return value
+}
+
 export const area: Area = {
   routes: [
     { method: "GET", path: "/api/health", auth: "Public", handler: () => effect { return json({ status: "ok" }) } },
@@ -14,7 +29,7 @@ export const area: Area = {
       auth: "Public",
       handler: () => effect {
         const deployment = try Deployment
-        return json(serviceDocument(deployment.profile, deployment.settings))
+        return json(serviceDocument(foundationValue(deployment.profile), foundationValue(deployment.settings)))
       }
     },
     {
@@ -22,7 +37,7 @@ export const area: Area = {
       path: "/api/v1/auth/methods",
       auth: "Public",
       handler: () => effect {
-        return json(signInMethods((try Deployment).settings))
+        return json(signInMethods(foundationValue((try Deployment).settings)))
       }
     },
     { method: "GET", path: "/api/v1/subscriptions/plans", auth: "Public", area: "SubscriptionRoutes", handler: () => effect { return json(try plansAnswer()) } }
