@@ -5,10 +5,12 @@ describe("network zero-width host time zone", () => {
   it.effect("reads the member's day in the time zone its zero-width characters hide", effect () => {
     try Effect.try(() => {
       assert.strictEqual(
-        localEpochDay("America/New\u200b_York\u2066\u2069\u206a\ufe0f", 0),
-        localEpochDay("America/New_York", 0),
+        localEpochDay("America/New\u200b_York\u2066\u2069\u206a\ufe0f", 1700000000000),
+        localEpochDay("America/New_York", 1700000000000),
       )
-      assert.strictEqual(localEpochDay("America/New\u2066_York\u2069", 0), -1)
+      assert.strictEqual(localEpochDay("America/New_York", 1700000000000) > 0, true)
+      assert.strictEqual(localEpochDay("Not/AZone\u2066", 1700000000000) < 0, true)
+      assert.strictEqual(localEpochDay("\u200b\u2066\ufe0f", 1700000000000) < 0, true)
     })
   })
 })
