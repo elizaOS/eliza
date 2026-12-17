@@ -58,13 +58,13 @@ export interface VisibilitySnapshot {
 const segmentPattern = /^[A-Za-z0-9_-]+$/
 
 function splitPathParts(raw: string): string[] {
-  return raw.split(".").map((part) => part.trim())
+  return raw.replace(/[\u200b\ufeff\u2060]/gu, "").split(".").map((part) => part.trim())
 }
 
 export effect function normalizeControlPath(segments: readonly string[]): string!InvalidFormDefinition {
   const expanded: string[] = []
   for (const segment of segments) {
-    const trimmed = segment.trim()
+    const trimmed = segment.replace(/[\u200b\ufeff\u2060]/gu, "").trim()
     if (trimmed === "") throw new InvalidFormDefinition({ reason: "Control path contains an empty segment." })
     for (const part of trimmed.split(".")) {
       const clean = part.trim()
