@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { ContextRegistry, contextText } from "../src/runtime/context-registry.vibe"
+
+it("A context id reads past its spelling", () => {
+  assert.strictEqual(contextText(" work\u2066 "), "work")
+  const registry = new ContextRegistry([{ id: "work\u2069", subcontexts: ["fo\u206acus"] }, { id: "focus\ufe0f", parent: "wo\u2066rk", aliases: ["fo\u2069cus-alias"] }] as never)
+  assert.strictEqual(registry.has("work\u206a" as never), true)
+  assert.strictEqual(registry.get("fo\ufe0fcus" as never)?.id, "focus")
+  assert.deepStrictEqual(registry.list().map((d) => d.id), ["work", "focus"])
+  const again = registry.tryRegister({ id: "wo\u2066rk" } as never)
+  assert.strictEqual(again, false)
+})
