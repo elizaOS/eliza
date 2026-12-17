@@ -1,9 +1,11 @@
 import { assert, it } from "@effect/vitest"
-import { completed, toolRunText, violated } from "../../action.ts"
+import { completed, readable, toolRunText, violated } from "../../action.ts"
 
 it("A tool run reads past its spelling", () => {
   assert.strictEqual(toolRunText(" trace\u2066 "), "trace")
   assert.strictEqual(violated({ status: 1, stderr: "error: Invariant\u2069 violated\u206a" }), true)
   assert.strictEqual(completed({ ok: true, status: 0, out: "", stderr: "", files: { ["trace.itf.json\ufe0f"]: "{}" } }), true)
   assert.strictEqual(completed({ ok: true, status: 0, out: "", stderr: "", files: { ["trace.json\u2066"]: "{}" } }), false)
+  assert.strictEqual(readable({ files: { "trace.json": "{\"x\":1}" } } as never), true)
+  assert.strictEqual(readable({ files: { "trace.json": "{\"x\":\u200b1}" } } as never), false)
 })

@@ -19,18 +19,38 @@ export function toolRunText(value: string): string {
 }
 
 export function toolRunSource(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
 }
 
-export function toolRunValue(value: unknown): unknown {
-  if (typeof value === "string") return toolRunText(value)
-  if (Array.isArray(value)) return value.map((item) => toolRunValue(item))
-  if (typeof value === "object" && value !== null) {
-    const plain: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[toolRunText(key)] = toolRunValue(item)
-    return plain
+const TOOL_RUN_FIELDS = new Set([]);
+
+export function toolRunValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys only: every string value round-trips verbatim (whitespace, line
+  // breaks, ZWNJ/ZWJ included). Non-plain values pass through,
+  // cycles/shared references stay shared via the memo, colliding keys
+  // keep the first value, and __proto__ lands as an own property.
+  if (typeof value === "string") return field !== undefined && TOOL_RUN_FIELDS.has(field) ? toolRunText(value) : value;
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return seen.get(value);
+    const items: unknown[] = [];
+    seen.set(value, items);
+    for (const item of value) items.push(toolRunValue(item, seen, field));
+    return items;
   }
-  return value
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return value;
+    if (seen.has(value)) return seen.get(value);
+    const plain: Record<string, unknown> = {};
+    seen.set(value, plain);
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const name = toolRunText(key);
+      if (Object.hasOwn(plain, name)) continue;
+      Object.defineProperty(plain, name, { value: toolRunValue(item, seen, name), enumerable: true, writable: true, configurable: true });
+    }
+    return plain;
+  }
+  return value;
 }
 
 export function toolRunName(value: unknown): string {
@@ -109,9 +129,11 @@ export const completed = (r: Ran) => (r.ok || violated(r)) && Object.keys(r.file
  * Whether every JSON file a run wrote parses. One that does not was damaged where it ran (a bit flipped in memory turned
  * `true` into `trua`), and a kept run is shared by every worktree and box, so it is never kept: the tool runs again.
  */
-const readable = (r: Ran) => Object.entries(r.files).every(([f, text]) => {
+export const readable = (r: Ran) => Object.entries(r.files).every(([f, text]) => {
   if (!toolRunText(f).endsWith(".json")) return true;
-  try { JSON.parse(toolRunSource(text)); return true; } catch { return false; }
+  // The gate judges the file as written: a downstream reader parses the
+  // raw bytes, so invisible characters between tokens fail here too.
+  try { JSON.parse(text); return true; } catch { return false; }
 });
 
 /** Whether a typecheck found no error and wrote the IR. */
