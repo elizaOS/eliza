@@ -1,9 +1,23 @@
 import { assert, it } from "@effect/vitest"
 import { deviceActionsModuleName, proposalClaim, proposalText } from "../src/device-actions/proposal/module.vibe"
+import { familyOf, familyTypeText, registerDeviceProposalFamily } from "../src/device-actions/proposal/registry.vibe"
 
 it("A device proposal claim reads past its spelling", () => {
   assert.strictEqual(proposalText(" telephony\u2066 "), "telephony")
   assert.strictEqual(proposalClaim("screen\u2069", "snapshot\u206a"), "screen also claims snapshot")
   assert.strictEqual(deviceActionsModuleName, "@elizaos/agent/device-actions")
   assert.strictEqual(proposalText("surfaces\ufe0f"), "surfaces")
+  assert.strictEqual(familyTypeText("screen\u2069_press"), "screen_press")
+})
+
+it.effect("A family claim reads past its spelling", effect () => {
+  const runtime = {} as never
+  const screen = { name: "screen", types: ["screen_press"], forms: [] }
+  try registerDeviceProposalFamily(runtime, screen as never)
+  let refused = false
+  try registerDeviceProposalFamily(runtime, { name: "other", types: ["screen\u2069_press"], forms: [] } as never) catch effect () => { refused = true }
+  try Effect.try(() => {
+    assert.isTrue(refused)
+    assert.strictEqual(familyOf(runtime, "screen\u206a_press" as never), screen as never)
+  })
 })
