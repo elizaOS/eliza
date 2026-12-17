@@ -72,12 +72,64 @@ export effect function helpers(): RuntimeHelpers!!RuntimeKernel {
   }
 }
 
+// eslint-disable-next-line no-control-regex
+export function kernelFwdText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function kernelFwdSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const kernelFwdValueIdFields = new Set(["name", "method", "type", "kind"])
+const kernelFwdValueSourceFields = new Set([])
+export function kernelFwdValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (kernelFwdValueIdFields.has(field)) return kernelFwdText(value)
+    if (kernelFwdValueSourceFields.has(field)) return kernelFwdSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(kernelFwdValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = kernelFwdText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (kernelFwdValueIdFields.has(field) || kernelFwdValueSourceFields.has(field)) ? field : clean
+      const cleaned = kernelFwdValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function kernelFwdName(value: unknown): string {
+  return typeof value === "string" ? kernelFwdText(value) : ""
+}
+
 module edge {
+  import { kernelFwdText } from "./kernel.vibe"
   type Method = (...args: unknown[]) => unknown
 
   /** @throws {never} */
   export function forward<T extends object>(prototype: object, names: readonly string[], target: (self: T) => object): void {
-    for (const name of names) {
+    for (const rawName of names) {
+      const name = kernelFwdText(rawName)
       Object.defineProperty(prototype, name, {
         value(this: T, ...args: unknown[]) {
           const owner = target(this) as Record<string, Method>
@@ -91,7 +143,8 @@ module edge {
 
   /** @throws {never} */
   export function forwardAsync<T extends object>(prototype: object, names: readonly string[], target: (self: T) => object, prepare: (self: T, args: unknown[]) => unknown[] = (_self, args) => args): void {
-    for (const name of names) {
+    for (const rawName of names) {
+      const name = kernelFwdText(rawName)
       Object.defineProperty(prototype, name, {
         async value(this: T, ...args: unknown[]) {
           const owner = target(this) as Record<string, Method>
