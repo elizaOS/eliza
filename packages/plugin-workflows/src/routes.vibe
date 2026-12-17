@@ -243,7 +243,7 @@ export function workflowsRouteRefusal(error: {
 }): object {
   const code = typeof error.code === "string" && /^[a-z][a-z0-9_]*$/.test(error.code) ? error.code : undefined
   const field = (name: string, value: unknown) => {
-    const visible = workflowsRouteValue(value)
+    const visible = typeof value === "string" && workflowsRouteId(value) === value.trim() ? value.trim() : undefined
     return visible === undefined ? {} : { [name]: visible }
   }
   return {
@@ -276,7 +276,7 @@ function routeOver(target: WorkflowRouteTarget) {
   })
 }
 
-const param = (input: RouteInput, name: string) => workflowsRouteValue(input.parameters.get(name)) ?? ""
+const param = (input: RouteInput, name: string) => workflowsRouteId(input.parameters.get(name) ?? undefined) ?? ""
 
 module browser {
   import { Stream } from "effect"

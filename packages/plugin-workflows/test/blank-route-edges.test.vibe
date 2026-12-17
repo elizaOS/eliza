@@ -88,3 +88,8 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(workflowsRouteId("a\u200Bb"), undefined)
   assert.strictEqual(workflowsRouteId("\uFE0F"), undefined)
 })
+;it("review follow-up: interior blank in a route or refusal identity finds and echoes nothing", () => {
+  assert.strictEqual(workflowsRouteId("a\u200bb"), undefined)
+  assert.strictEqual(workflowsRouteId(" wf-1 "), "wf-1")
+  assert.deepStrictEqual(workflowsRouteRefusal({ message: "not found", workflowId: "a\u200bb", mutationId: "m1" }), { error: "not found", mutationId: "m1" })
+})
