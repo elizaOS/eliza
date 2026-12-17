@@ -14,6 +14,8 @@ describe("scheduling zero-width anchor provider", () => {
       assert.strictEqual(registered, true)
       assert.strictEqual(resolved, 10_000)
       assert.strictEqual(hidden, 10_000)
+      assert.strictEqual(service.registerAnchorProvider({ id: "\u200b\u2066\ufe0f", resolveAnchorTimeMs: () => 1 }), false)
+      assert.strictEqual(service.registerAnchorProvider({ id: "morn\u2066ing", resolveAnchorTimeMs: () => 2 }), false)
     })
   })
 })
