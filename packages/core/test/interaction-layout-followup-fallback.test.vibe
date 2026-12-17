@@ -1,0 +1,39 @@
+import { assert, describe, it } from "@effect/vitest"
+import { toNeutralLayoutOrThrow } from "../src/messaging/interaction-layout.vibe"
+
+describe("followup layout fallback", () => {
+  it("flags fallback instead of turning an unresolved navigate into a reply", () => {
+    const layout = toNeutralLayoutOrThrow({
+      kind: "followups",
+      id: "fu-1",
+      options: [{ kind: "navigate", payload: "/settings", label: "Settings" }],
+    })
+    assert.deepStrictEqual(layout.rows, [])
+    assert.strictEqual(layout.needsFallback, true)
+  })
+
+  it("flags fallback when a followup payload exceeds the callback budget", () => {
+    const layout = toNeutralLayoutOrThrow({
+      kind: "followups",
+      id: "fu-1",
+      options: [{ kind: "reply", payload: "x".repeat(100), label: "Long" }],
+    })
+    assert.deepStrictEqual(layout.rows, [])
+    assert.strictEqual(layout.needsFallback, true)
+  })
+
+  it("keeps a resolved navigate as a url button without fallback", () => {
+    const layout = toNeutralLayoutOrThrow(
+      {
+        kind: "followups",
+        id: "fu-1",
+        options: [{ kind: "navigate", payload: "/settings", label: "Settings" }],
+      },
+      { resolveNavigateUrl: (payload) => `https://app.example${payload}` },
+    )
+    assert.deepStrictEqual(layout.rows, [
+      { buttons: [{ label: "Settings", url: "https://app.example/settings", style: "secondary" }] },
+    ])
+    assert.notStrictEqual(layout.needsFallback, true)
+  })
+})
