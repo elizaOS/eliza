@@ -86,7 +86,7 @@ const run = async () => {
   if (whole && process.argv[process.argv.indexOf("--model") + 1] !== "claude-sonnet-4.6") process.exit(9)
   const write = (record) => new Promise((resolve) => process.stdout.write(JSON.stringify(record) + "\n", resolve))
   if (whole) {
-    await write({ type: "result", subtype: "success", result: "whole reply", stop_reason: "end_turn" })
+    await write({ type: "result", subtype: "success", result: "whole reply", stop_reason: "end_turn", modelUsage: { "claude-sonnet-4.6": { inputTokens: 12, outputTokens: 5 } } })
     return
   }
   const event = (payload) => write({ type: "stream_event", event: payload })
@@ -395,6 +395,10 @@ describe('Anthropic model tiers, output caps, thinking/effort, and sampling (spe
     await withClaudeFixture(async () => {
       const runtime = makeRuntime("http://127.0.0.1:1/v1", { ANTHROPIC_AUTH_MODE: "cli", ANTHROPIC_SMALL_MODEL: "claude-sonnet-5-5" })
       assert.strictEqual(await handleTextSmall(runtime, { prompt: "whole completion", model: "claude-sonnet-4.6", maxTokens: 128_000 }), "whole reply")
+      const counted = await handleTextSmall(runtime, { prompt: "whole completion", model: "claude-sonnet-4.6", maxTokens: 128_000, [MODEL_USAGE_RESULT]: true })
+      assert.deepStrictEqual([counted.text, counted.usage, counted.finishReason], [
+        "whole reply", { promptTokens: 12, completionTokens: 5, totalTokens: 17 }, "end_turn",
+      ])
       const aboveCapacity = await handleTextSmall(runtime, {
         prompt: "whole completion", model: "claude-sonnet-4.6", maxTokens: 128_001,
       }).then(() => undefined, (error: unknown) => error)
