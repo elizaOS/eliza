@@ -11,14 +11,19 @@ function publicFiles(root: string): string[] {
   });
 }
 
+export function pageFileText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim().replace(/\\/g, "/").replace(/^\.\//, "");
+}
+
 export function recordPageFiles(page: string, bundle: string[], publicDir: string): void {
   const copied = publicDir && fs.existsSync(publicDir) ? publicFiles(publicDir) : [];
-  const files = [...new Set([...bundle, ...copied])].sort();
+  const files = [...new Set([...bundle, ...copied].map(pageFileText).filter(Boolean))].sort();
   writeWhole(manifest(page), JSON.stringify(files));
 }
 
 export function verifyPageFiles(page: string): string[] {
-  const files: unknown = JSON.parse(fs.readFileSync(manifest(page), "utf8"));
+  const parsed: unknown = JSON.parse(fs.readFileSync(manifest(page), "utf8").replace(/^[\s\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]+/gu, ""));
+  const files: unknown = Array.isArray(parsed) ? Array.from(new Set(parsed.map((file) => typeof file === "string" ? pageFileText(file) : file))) : parsed;
   const relativeFile = (file: unknown): file is string => typeof file === "string" && !path.win32.parse(file).root
     && !file.includes("\\") && file.split("/").every((part) => part && part !== "." && part !== "..");
   if (!Array.isArray(files) || !files.every(relativeFile) || !files.includes("index.html")) {

@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { pageFileText, verifyPageFiles } from "../pack-page.ts"
+
+it("A Studio page manifest reads past its spelling", () => {
+  assert.strictEqual(pageFileText(" ./assets\\app.js\u2066 "), "assets/app.js")
+  const page = fs.mkdtempSync(path.join(os.tmpdir(), "studio-page-"))
+  fs.mkdirSync(path.join(page, "assets"))
+  fs.writeFileSync(path.join(page, "index.html"), "ok")
+  fs.writeFileSync(path.join(page, "assets", "app.js"), "ok")
+  fs.writeFileSync(page + ".files.json", "\ufeff" + JSON.stringify(["./index.html\u2069", "assets\\app.js\u206a", "index.html\ufe0f"]))
+  assert.deepStrictEqual(verifyPageFiles(page), ["index.html", "assets/app.js"])
+})
