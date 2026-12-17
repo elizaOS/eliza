@@ -246,7 +246,7 @@ it.effect(`createPostgresClient wraps pg Pool, pg Client, and connection strings
   })
 })
 
-it.effect(`Component identity columns follow update and upsert (spec/core/storage.md, "One record, one identity")`, effect () => {
+it.effect(`Component identity columns follow update and upsert (spec/core/storage.md, "Composite component identity keeps worlds and source entities distinct")`, effect () => {
   const COMP_1 = "00000000-0000-0000-0000-000000000140" as UUID
   const WORLD_2 = "00000000-0000-0000-0000-000000000111" as UUID
   const ROOM_2 = "00000000-0000-0000-0000-000000000121" as UUID
