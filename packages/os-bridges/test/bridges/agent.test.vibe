@@ -203,3 +203,14 @@ it.live("Stream a reply in order, stop it once, and hear my screen's live events
     },
   ))
 })
+
+it.live("Confirm no scheduled-messages review confirmed by the opposite outcome (spec/os/agentService/channel.md, \"Story: Ask the agent only on the routes my app allows\")", () => effect {
+  const honest = androidAgent(device())
+  const recap = { triggerId: "recap", revision: 2, conversationId: "room", decision: "authorize" as const, grantExpiresAt: 1_800_000_000_000 }
+  const opposite = agentClient({ ...honest, reviewScheduledMessages: async () => ({ kind: "revoked" as const }) })
+  const oppositeRevoke = agentClient({ ...honest, reviewScheduledMessages: async () => ({ kind: "authorized" as const }) })
+  const refusedAuthorize = try refusal(() => opposite.reviewScheduledMessages(recap))
+  const refusedRevoke = try refusal(() => oppositeRevoke.reviewScheduledMessages({ ...recap, decision: "revoke" as const, grantExpiresAt: 0 }))
+  const kept = try promise(() => agentClient(honest).reviewScheduledMessages(recap))
+  try Effect.try(() => assert.deepStrictEqual([refusedAuthorize, refusedRevoke, kept], ["malformed reviewScheduledMessages", "malformed reviewScheduledMessages", { kind: "authorized" }]))
+})
