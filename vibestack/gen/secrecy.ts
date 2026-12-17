@@ -6,6 +6,42 @@
 import { fail, type Json, type Types } from "./types.ts";
 import type { Param, Roles } from "./classify.ts";
 
+// eslint-disable-next-line no-control-regex
+export function secrecyText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function secrecyValue(value: unknown, depth = 0, seen: WeakSet<object> = new WeakSet()): unknown {
+  if (typeof value === "string") return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+  if (Array.isArray(value)) {
+    if (depth >= 32 || seen.has(value)) return value
+    seen.add(value)
+    const items = value.map((item) => secrecyValue(item, depth + 1, seen))
+    seen.delete(value)
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32 || seen.has(value)) return value
+    seen.add(value)
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = secrecyText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: secrecyValue(item, depth + 1, seen), writable: true, enumerable: true, configurable: true })
+      else plain[clean] = secrecyValue(item, depth + 1, seen)
+    }
+    seen.delete(value)
+    return plain
+  }
+  return value
+}
+
+export function secrecyName(value: unknown): string {
+  return typeof value === "string" ? secrecyText(value) : ""
+}
+
 export const DECLASSIFY = /^declassify[A-Z]/;
 
 interface Flow {
@@ -20,6 +56,8 @@ interface Flow {
 
 /** Fails with every place a secret reaches that is not secret. */
 export function checkSecrets({ funs, vals, sig, inferred, where, variants }: Flow, roles: Roles, { isSecret, typedef, resolve, fields, payload, ownerOf, named }: Types) {
+  funs = secrecyValue(funs) as Json[]; vals = secrecyValue(vals) as Json[]; roles = secrecyValue(roles) as Roles; variants = new Set([...variants].map((entry) => secrecyText(entry)));
+  const rawSig = sig; sig = (d: Json) => secrecyValue(rawSig(secrecyValue(d) as Json)) as ReturnType<Flow["sig"]>;
   /** A type that is secret itself, directly or as an alias of one, or a list, set or map of such: what is read from it is secret. */
   const safeTypedef = (n: string): Json | undefined => { try { return typedef(n); } catch { return undefined; } };
   const safeIsSecret = (t: Json | undefined): boolean => {
@@ -237,6 +275,8 @@ const ELEMENT = /^(?:nth|head|get|std_(?:getOr|nthOr)_.*)$/;
  * that the inferred one names secret, or a list of secrets be inferred a list of what they hold.
  */
 export function sealedSig(d: Json, sig: Flow["sig"], { isSecret, resolve, fields, payload }: Types) {
+  d = secrecyValue(d) as Json;
+  const rawSig = sig; sig = (entry: Json) => secrecyValue(rawSig(secrecyValue(entry) as Json)) as ReturnType<Flow["sig"]>;
   const mentions = (t: Json | undefined, depth = 0): boolean => {
     if (!t || depth > 8) return false;
     if (isSecret(t)) return true;
@@ -260,6 +300,8 @@ export function sealedSig(d: Json, sig: Flow["sig"], { isSecret, resolve, fields
  * or set of them is spelled as one (`literals`), and a fold into a secret names its accumulator (`folds`).
  */
 export function sealing({ funs, vals, sig, inferred, variants }: Omit<Flow, "where">, types: Types) {
+  funs = secrecyValue(funs) as Json[]; vals = secrecyValue(vals) as Json[]; variants = new Set([...variants].map((entry) => secrecyText(entry)));
+  const rawSig = sig; sig = (d: Json) => secrecyValue(rawSig(secrecyValue(d) as Json)) as ReturnType<Flow["sig"]>;
   const { isSecret, typedef, resolve, fields, payload, ownerOf, named } = types;
   const reveal = new Set<number>(), conceal = new Set<number>(), revealEach = new Set<number>(), concealEach = new Map<number, Json>();
   const params = new Map<number, Json>(), literals = new Map<number, Json>(), folds = new Map<number, Json>();
