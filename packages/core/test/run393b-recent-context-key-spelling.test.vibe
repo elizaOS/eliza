@@ -6,4 +6,7 @@ it("Recent messages read past their spelling", () => {
   const state = { values: { ["recentMessages\u2069"]: "hello\u206a" }, data: { providers: { ["RECENT_MESSAGES\ufe0f"]: { data: { ["recentMessages\u2066"]: [{ content: { ["text\u2069"]: "world\u206a" } }] } } } } }
   assert.deepStrictEqual(recentConversationTextsFromState(state as never), ["hello", "world"])
   assert.deepStrictEqual(recentConversationTextsFromState(undefined), [])
+  assert.deepStrictEqual(recentConversationTextsFromState({ values: { recentMessages: "hello\nworld\u200c" } } as never), ["hello\nworld\u200c"])
+  const cyclic: Record<string, unknown> = { values: { recentMessages: "loop" } }; cyclic.self = cyclic
+  assert.deepStrictEqual(recentConversationTextsFromState(cyclic as never), ["loop"])
 })
