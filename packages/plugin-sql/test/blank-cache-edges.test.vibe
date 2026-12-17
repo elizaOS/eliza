@@ -29,10 +29,10 @@ it("store no SQL cache by a blank-rendering key or entry", () => {
   assert.strictEqual(sqlCacheKey("\u200b"), undefined)
   assert.strictEqual(sqlCacheKey(" cache-1 "), undefined)
   assert.deepStrictEqual(sqlCacheKeys(["a", "b"]), ["a", "b"])
-  assert.strictEqual(sqlCacheKeys(["a", "a"]), undefined)
+  assert.deepStrictEqual(sqlCacheKeys(["a", "a", "b"]), ["a", "b"])
   assert.strictEqual(sqlCacheKeys(["a", "\u200b"]), undefined)
   assert.strictEqual(sqlCacheEntries([{ key: "a" }, { key: "b" }]), true)
-  assert.strictEqual(sqlCacheEntries([{ key: "a" }, { key: "a" }]), false)
+  assert.strictEqual(sqlCacheEntries([{ key: "a" }, { key: "a" }]), true)
   assert.strictEqual(sqlCacheValue(" owner "), "owner")
 })
 

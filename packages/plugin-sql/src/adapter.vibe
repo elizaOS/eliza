@@ -286,7 +286,8 @@ module node {
     const kept: string[] = []
     for (const key of keys) {
       const exact = sqlCacheKey(key)
-      if (exact === undefined || seen.has(exact)) return undefined
+      if (exact === undefined) return undefined
+      if (seen.has(exact)) continue
       seen.add(exact)
       kept.push(exact)
     }
