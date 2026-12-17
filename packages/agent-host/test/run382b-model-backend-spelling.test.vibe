@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { modelBackendText } from "../src/models/plugin.vibe"
+import { modelBackendText, registerModels } from "../src/models/plugin.vibe"
 
 it("A model backend reads past its spelling", () => {
   assert.strictEqual(modelBackendText(" Cloud "), "cloud")
@@ -9,4 +9,14 @@ it("A model backend reads past its spelling", () => {
   assert.strictEqual(modelBackendText("cloud\\ufe0f"), "cloud")
   assert.strictEqual(modelBackendText("own key"), "own-key")
   assert.strictEqual(modelBackendText(" Own_Key "), "own-key")
+})
+
+it("registerModels dispatches on the backend spelling", () => {
+  const providers: string[] = []
+  const runtime = { registerModel: (_type: string, _handler: unknown, provider: string) => providers.push(provider) }
+  registerModels(runtime as never, { backend: " Cloud ", cloudBaseUrl: "https://cloud.example", smallModel: "small", largeModel: "large", imageModel: "image" } as never, {} as never)
+  registerModels(runtime as never, { backend: "own_key", ownKeyBaseUrl: "https://own.example", ownKeySmall: "small", ownKeyLarge: "large", ownKeySampling: { small: "takes-temperature" } } as never, {} as never)
+  registerModels(runtime as never, { backend: "none\u2069" } as never, {} as never)
+  assert.deepStrictEqual([...new Set(providers)], ["@elizaos/agent/cloud", "@elizaos/agent/own-key"])
+  assert.throws(() => registerModels(runtime as never, { backend: "bogus\u2066" } as never, {} as never), /Unknown model backend: bogus$/)
 })
