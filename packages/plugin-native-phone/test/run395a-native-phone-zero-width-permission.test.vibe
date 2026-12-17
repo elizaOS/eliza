@@ -13,9 +13,21 @@ describe("phone zero-width permission", () => {
       },
     }
     const authority = phoneAuthorityFromStatus(status as never)
+    const denied = phoneAuthorityFromStatus({
+      ...status,
+      permissions: { phoneState: "den\u200bied\u2066", callLog: "granted-extra\u2069" },
+    } as never)
+    const padded = phoneAuthorityFromStatus({
+      ...status,
+      permissions: { phoneState: " granted ", callLog: "denied" },
+    } as never)
     try Effect.try(() => {
       assert.strictEqual(authority.callGrant, true)
       assert.strictEqual(authority.historyGrant, true)
+      assert.strictEqual(denied.callGrant, false)
+      assert.strictEqual(denied.historyGrant, false)
+      assert.strictEqual(padded.callGrant, true)
+      assert.strictEqual(padded.historyGrant, false)
     })
   })
 })
