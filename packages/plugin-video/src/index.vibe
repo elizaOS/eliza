@@ -448,14 +448,11 @@ export function videoPinEntry(entry: { readonly url: unknown; readonly ext?: unk
     && !/\s/u.test(entry.url as string)
     && (entry.ext === undefined || entry.ext === "srt" || entry.ext === "vtt" || entry.ext === "json3")
 }
+export function videoPinUsable(offered: readonly { readonly url: string; readonly ext?: string }[]): readonly { readonly url: string; readonly ext?: string }[] {
+  return offered.filter((entry) => videoPinEntry(entry))
+}
 export function videoPinTrack(language: unknown, offered: readonly { readonly url: string; readonly ext?: string }[]): boolean {
-  if (videoPinLanguage(language) === undefined) return false
-  const seen = new Set<string>()
-  for (const entry of offered) {
-    if (!videoPinEntry(entry) || seen.has(entry.url)) return false
-    seen.add(entry.url)
-  }
-  return offered.length > 0
+  return videoPinLanguage(language) !== undefined && videoPinUsable(offered).length > 0
 }
 function captionUrl(offered: readonly { readonly url: string; readonly ext?: string }[], type?: string): string {
   return offered.find((entry) => entry.url !== "" && entry.ext === type)?.url ?? ""
@@ -466,10 +463,10 @@ function manualCaptionTrack(language: string, offered: readonly { readonly url: 
 }
 
 export function pinVideoCaption(metadata: typeof videoMetadata.Type): PinnedCaption {
-  const manual = selectManualCaptionTrack(Object.entries(metadata.subtitles ?? {}).filter(([language, offered]) => videoPinTrack(language, offered)).map(([language, offered]) => manualCaptionTrack(language, offered)))
+  const manual = selectManualCaptionTrack(Object.entries(metadata.subtitles ?? {}).filter(([language, offered]) => videoPinTrack(language, offered)).map(([language, offered]) => manualCaptionTrack(language, videoPinUsable(offered))))
   const automaticTracks = Object.entries(metadata.automatic_captions ?? {}).filter(([language, offered]) => videoPinTrack(language, offered))
   const automatic = [...automaticTracks.filter(([language]) => language.toLowerCase() === "en"), ...automaticTracks.filter(([language]) => language.toLowerCase() !== "en")]
-    .map(([, offered]) => offered)
+    .map(([, offered]) => videoPinUsable(offered))
     .find((offered) => captionUrl(offered, "json3") !== "" || captionUrl(offered) !== "") ?? []
   return selectVideoCaption(manual.srtUrl, manual.vttUrl, manual.untypedUrl, captionUrl(automatic, "json3"), captionUrl(automatic))
 }

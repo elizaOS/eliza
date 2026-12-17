@@ -1,6 +1,6 @@
 // spec/video/index.md, "Story: Read metadata and captions from a video"; spec/video/index.md, "Manual English captions outrank automatic English captions and audio"; spec/video/index.md, "Story: Transcribe a video and reuse only completed work"
 import { assert, it } from "@effect/vitest"
-import { videoPinId, videoPinText, videoPinEntry, videoPinLanguage, videoPinTrack, videoPinValue } from "../src/index.vibe"
+import { videoPinId, videoPinText, videoPinEntry, videoPinLanguage, videoPinTrack, videoPinUsable, videoPinValue } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(videoPinText("\u200b"), undefined)
@@ -33,7 +33,10 @@ it("pin no video caption by a blank-rendering language or track", () => {
   assert.strictEqual(videoPinEntry({ url: "https://example.com/c.vtt", ext: "vtt" }), true)
   assert.strictEqual(videoPinEntry({ url: "https://example.com/c.vtt", ext: "srv3" }), false)
   assert.strictEqual(videoPinTrack("en", [{ url: "https://example.com/c.vtt", ext: "vtt" }]), true)
-  assert.strictEqual(videoPinTrack("en", [{ url: "https://example.com/c.vtt", ext: "vtt" }, { url: "https://example.com/c.vtt", ext: "srt" }]), false)
+  assert.strictEqual(videoPinTrack("en", [{ url: "https://example.com/c.vtt", ext: "vtt" }, { url: "https://example.com/c.vtt", ext: "srt" }]), true)
+  assert.strictEqual(videoPinTrack("en", [{ url: "https://example.com/c.vtt", ext: "vtt" }, { url: "https://example.com/c.srv3", ext: "srv3" }]), true)
+  assert.strictEqual(videoPinTrack("en", [{ url: "https://example.com/c.srv3", ext: "srv3" }]), false)
+  assert.strictEqual(videoPinUsable([{ url: "https://example.com/c.vtt", ext: "vtt" }, { url: "https://example.com/c.srv3", ext: "srv3" }]).length, 1)
   assert.strictEqual(videoPinValue(" owner "), "owner")
 })
 
