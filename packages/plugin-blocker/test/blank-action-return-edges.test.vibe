@@ -77,4 +77,3 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(blockerActionText("a\uFE0F\u0301\u034F"), "a\uFE0F")
   assert.strictEqual(blockerActionText("e\u0301\uFE0F"), "e\u0301\uFE0F")
 })
-blockerActionBlock, blockerActionTargetList, blockerActionTargets
