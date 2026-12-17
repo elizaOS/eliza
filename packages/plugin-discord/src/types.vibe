@@ -1,5 +1,5 @@
 // spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"
-import type { IAgentRuntime, Memory, Service } from "@elizaos/core"
+import { normalizeDurationMsValue, type IAgentRuntime, type Memory, type Service } from "@elizaos/core"
 import type { SecretDiscordToken } from "../gen/discord.effect.vibe"
 
 export type DiscordJsonValue =
@@ -331,6 +331,12 @@ export function parseIntSetting(value: unknown, fallback: number, min: number, m
   if (!Number.isFinite(num)) return fallback
   const rounded = Math.trunc(num)
   return Math.max(min, Math.min(max, rounded))
+}
+
+export function parseDurationSetting(value: unknown, fallback: number, min: number, max: number): number {
+  const num = typeof value === "number" ? value : normalizeDurationMsValue(value)
+  if (num === undefined || !Number.isFinite(num)) return fallback
+  return Math.max(min, Math.min(max, Math.trunc(num)))
 }
 
 export function parseStringListSetting(value: unknown): string[] {

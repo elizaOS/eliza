@@ -16,6 +16,7 @@ import type { IDatabaseAdapter } from "../types/database.vibe"
 import type { Plugin, RemotePluginInstallOptions, RemotePluginInstanceHandle } from "../types/plugin.vibe"
 import type { UUID } from "../types/primitives.vibe"
 import type { RuntimeStopOptions } from "../types/runtime.vibe"
+import { normalizeDurationMsValue } from "../utils/duration.vibe"
 import { rawEnv } from "../utils/environment.vibe"
 import { timerDelay } from "../utils/retry.vibe"
 import { stringToUuid } from "../utils/string-to-uuid.vibe"
@@ -616,11 +617,7 @@ export effect function getCurrentRoomId(): (UUID | undefined)!!RuntimeKernel {
 }
 
 export effect function shutdownTimeoutMs(envName: string, fallbackMs: number): number!! {
-  const raw = rawEnv(envName)
-  const parsed = Number(raw)
-  if (raw?.trim() === "0") return 0
-  if (Number.isFinite(parsed) && parsed > 0) return parsed
-  return fallbackMs
+  return normalizeDurationMsValue(rawEnv(envName)) ?? fallbackMs
 }
 
 export effect function settleBeforeTimeout<E, R>(work: void!E!R, timeoutMs: number): boolean!E!R {

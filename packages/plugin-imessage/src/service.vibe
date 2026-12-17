@@ -8,6 +8,7 @@ import {
   EventType,
   logger,
   MemoryType,
+  normalizeDurationMsValue,
   requireConfirmedSendHandlerDelivery,
   Service,
   serviceKey,
@@ -184,8 +185,8 @@ export class ContextWindowTracker {
 
 export function resolveHeartbeatIntervalMs(raw: string | undefined): number {
   if (raw === undefined || raw.trim() === "") return DEFAULT_HEARTBEAT_INTERVAL_MS
-  const normalized = raw.trim()
-  if (!/^\d+$/.test(normalized)) {
+  const intervalMs = normalizeDurationMsValue(raw, { allowZero: false })
+  if (intervalMs === undefined) {
     return runSync(
       Effect.fail(
         new IMessageConfigurationError({
@@ -195,8 +196,7 @@ export function resolveHeartbeatIntervalMs(raw: string | undefined): number {
       ),
     )
   }
-  const intervalMs = Number(normalized)
-  if (!Number.isSafeInteger(intervalMs) || intervalMs <= 0 || intervalMs > MAX_HEARTBEAT_INTERVAL_MS) {
+  if (intervalMs > MAX_HEARTBEAT_INTERVAL_MS) {
     return runSync(
       Effect.fail(
         new IMessageConfigurationError({
@@ -1645,12 +1645,9 @@ export class IMessageService extends Service implements IIMessageService {
         ),
       )
     }
-    const pollRaw = getStringSetting("IMESSAGE_POLL_INTERVAL_MS")
-    const parsedPoll = Number(pollRaw)
     const pollIntervalMs =
-      pollRaw.trim() === "" || !Number.isFinite(parsedPoll)
-        ? DEFAULT_POLL_INTERVAL_MS
-        : Math.max(0, parsedPoll)
+      normalizeDurationMsValue(getStringSetting("IMESSAGE_POLL_INTERVAL_MS"))
+      ?? DEFAULT_POLL_INTERVAL_MS
     const heartbeatIntervalMs = resolveHeartbeatIntervalMs(getStringSetting("IMESSAGE_HEARTBEAT_INTERVAL_MS"))
     const dmRaw = getStringSetting("IMESSAGE_DM_POLICY", "pairing").trim().toLowerCase()
     const dmPolicy: IMessageSettings["dmPolicy"] =

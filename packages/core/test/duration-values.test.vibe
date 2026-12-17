@@ -1,0 +1,79 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeDurationMsValue } from "../src/utils/duration.vibe"
+
+it("durations read every spelling of the same duration through one reader", () => {
+  for (const spelling of [
+    "500",
+    "0500",
+    " 500 ",
+    "\t500\n",
+    "500ms",
+    "500 ms",
+    "500\tms",
+    "500\nms",
+    "0.5s",
+    ".5s",
+    "500.0",
+    "\uff15\uff10\uff10",
+    "\uff15s",
+    "5\u200b00",
+    "\ufeff500",
+    "500\u00a0ms",
+  ]) {
+    assert.strictEqual(normalizeDurationMsValue(spelling), 500, JSON.stringify(spelling))
+  }
+  assert.strictEqual(normalizeDurationMsValue("5s"), 5000)
+  assert.strictEqual(normalizeDurationMsValue("5S"), 5000)
+  assert.strictEqual(normalizeDurationMsValue("5sec"), 5000)
+  assert.strictEqual(normalizeDurationMsValue("5seconds"), 5000)
+  assert.strictEqual(normalizeDurationMsValue("1.5s"), 1500)
+  assert.strictEqual(normalizeDurationMsValue("1m"), 60000)
+  assert.strictEqual(normalizeDurationMsValue("1min"), 60000)
+  assert.strictEqual(normalizeDurationMsValue("2h"), 7200000)
+  assert.strictEqual(normalizeDurationMsValue("1d"), 86400000)
+  assert.strictEqual(normalizeDurationMsValue("120000"), 120000)
+  assert.strictEqual(normalizeDurationMsValue("2m"), 120000)
+})
+
+it("durations refuse spellings that name no duration", () => {
+  for (const spelling of [
+    "",
+    "   ",
+    "\u200b",
+    "\ufeff",
+    "abc",
+    "5x",
+    "5m30s",
+    "-500",
+    "+500",
+    "0x1f4",
+    "5e2",
+    "5_00",
+    "30_000",
+    "1,5s",
+    "5.",
+    "500.5",
+    "0.0005s",
+    "3\t0s",
+    "3\n0s",
+    "3 0s",
+    "99999999999999999999",
+  ]) {
+    assert.strictEqual(normalizeDurationMsValue(spelling), undefined, JSON.stringify(spelling))
+  }
+  for (const value of [undefined, null, 500, true, {}, []]) {
+    assert.strictEqual(normalizeDurationMsValue(value), undefined, String(value))
+  }
+})
+
+it("duration zero, default unit and rounding stay opt-in", () => {
+  assert.strictEqual(normalizeDurationMsValue("0"), 0)
+  assert.strictEqual(normalizeDurationMsValue("00"), 0)
+  assert.strictEqual(normalizeDurationMsValue("0s"), 0)
+  assert.strictEqual(normalizeDurationMsValue("0", { allowZero: false }), undefined)
+  assert.strictEqual(normalizeDurationMsValue("0.0s", { allowZero: false }), undefined)
+  assert.strictEqual(normalizeDurationMsValue("5", { defaultUnit: "s" }), 5000)
+  assert.strictEqual(normalizeDurationMsValue("500ms", { defaultUnit: "s" }), 500)
+  assert.strictEqual(normalizeDurationMsValue("500.5", { round: true }), 501)
+  assert.strictEqual(normalizeDurationMsValue("0.0005s", { round: true }), 1)
+})
