@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { containsExternalEnvelopeMarkers, externalText, extractWrappedExternalContent, wrapExternalContent } from "../src/security/external-content.vibe"
+
+it("External content reads past its spelling", () => {
+  assert.strictEqual(externalText(" email\u2066 "), "email")
+  const wrapped = wrapExternalContent("hello\u2069", { source: "email\u206a" as never, purpose: "incoming_message\ufe0f" as never, sender: "a@example.com\u2066" })
+  assert.strictEqual(wrapped.includes("Source: Email"), true)
+  assert.strictEqual(wrapped.includes("current sender's message"), true)
+  assert.strictEqual(containsExternalEnvelopeMarkers("<<<EXTERNAL_\u2066UNTRUSTED_CONTENT>>>"), true)
+  assert.strictEqual(extractWrappedExternalContent("<<<EXTERNAL_UNTRUSTED_CONTENT\u2069>>>\nSource: Email\n---\nhello\u206a\n<<<END_EXTERNAL_UNTRUSTED_CONTENT>>>"), "hello")
+  assert.strictEqual(containsExternalEnvelopeMarkers("ordinary\u2066"), false)
+})
