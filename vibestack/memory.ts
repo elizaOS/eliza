@@ -167,7 +167,12 @@ export function limitedLevels(selfCgroup: string, readFile: (file: string) => st
 
 /** Pure. The smaller of a cgroup's memory.max and memory.high, or none where both are "max" or missing. */
 export function limitOf(dir: string, readFile: (file: string) => string | undefined): number | undefined {
-  const limits = ["memory.max", "memory.high"].map((name) => Number(memoryText(readFile(path.join(memoryText(dir), name)) ?? ""))).filter(Number.isFinite);
+  const limits = ["memory.max", "memory.high"].map((name) => {
+    const raw = readFile(path.join(memoryText(dir), name));
+    const cleaned = raw === undefined ? "" : memoryText(raw);
+    // Missing, empty or "max" means no limit, never a hard zero limit.
+    return cleaned === "" || cleaned === "max" ? NaN : Number(cleaned);
+  }).filter(Number.isFinite);
   return limits.length ? Math.min(...limits) : undefined;
 }
 
