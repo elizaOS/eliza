@@ -8,4 +8,11 @@ it("A model failure reads past its spelling", () => {
   assert.strictEqual(isInsufficientCreditsError({ ["error\ufe0f"]: { type: "insufficient_quota\u2066" } }), true)
   assert.strictEqual(isModelProviderRetryBudgetExhaustedError({ code: "MODEL_PROVIDER_RETRY_BUDGET_EXHAUSTED\u2069" }), true)
   assert.strictEqual(describeModelCallError("timed\u206a out"), "timed out")
+  assert.strictEqual(failureText("rate\tlimit\nnow"), "rate limit now")
+  const circular = new Error("rate\tlimit") as Error & { cause?: unknown }
+  circular.cause = circular
+  assert.strictEqual(isRateLimitError(circular), true)
+  const cyclic: Record<string, unknown> = { code: "rate_limit\u2069" }
+  cyclic.self = cyclic
+  assert.strictEqual(describeModelCallError(cyclic).includes("rate_limit"), true)
 })
