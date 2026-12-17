@@ -1,6 +1,6 @@
 // spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder"; spec/reminders/lists.md, "Story: Import saved reminder lists into the agent"; spec/reminders/lists.md, "REMINDERS_MANAGE lists, finds, makes, changes and deletes my reminders and lists for me"; spec/reminders/lists.md, "The owner's reminders are offered to the owner in the general and Reminders contexts"
 import { assert, it } from "@effect/vitest"
-import { remindersTimingId, remindersTimingText, remindersTimingBody, remindersTimingUntil, remindersTimingValue } from "../src/agent.vibe"
+import { remindersTimingId, remindersTimingText, remindersTimingBody, remindersTimingMinutes, remindersTimingUntil, remindersTimingValue } from "../src/agent.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(remindersTimingText("\u200b"), undefined)
@@ -91,4 +91,13 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(remindersTimingId("\u0628\u200C\u0627"), "\u0628\u200C\u0627")
   assert.strictEqual(remindersTimingId("a\u200Bb"), undefined)
   assert.strictEqual(remindersTimingId("\uFE0F"), undefined)
+})
+
+it("fractional and string snooze minutes keep their old reading", () => {
+  assert.strictEqual(remindersTimingMinutes(1.9), 1)
+  assert.strictEqual(remindersTimingMinutes("30"), 30)
+  assert.strictEqual(remindersTimingMinutes("\u200b"), undefined)
+  assert.strictEqual(remindersTimingUntil({ minutes: 1.9 }, 0), 60_000)
+  assert.strictEqual(remindersTimingBody({ minutes: "30" }), true)
+  assert.strictEqual(remindersTimingBody({ untilMs: 1.5 }), false)
 })

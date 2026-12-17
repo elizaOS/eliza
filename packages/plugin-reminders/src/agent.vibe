@@ -276,19 +276,26 @@ export function remindersTimingCount(value: unknown): boolean {
   return value === undefined || value === null
     || (Number.isSafeInteger(value) && (value as number) >= 0)
 }
+export function remindersTimingMinutes(value: unknown): number | undefined {
+  // Fractional minutes truncated before, and a numeric string was read by
+  // the old count helper: keep both, clamping into the snooze window.
+  const given = typeof value === "number" ? value
+    : typeof value === "string" && remindersTimingValue(value) !== undefined ? Number(value.trim()) : Number.NaN
+  return Number.isFinite(given) ? Math.max(1, Math.min(10_080, Math.trunc(given))) : undefined
+}
 export function remindersTimingBody(body: Readonly<Record<string, unknown>>): boolean {
-  return ["expectedRevision", "alertMinutes", "snoozedUntilMs", "notifiedAtMs", "minutes", "untilMs"]
+  return ["expectedRevision", "alertMinutes", "snoozedUntilMs", "notifiedAtMs", "untilMs"]
     .every((key) => remindersTimingCount(body[key]))
     && (body.minutes === undefined || body.minutes === null
-      || (Number.isSafeInteger(body.minutes) && (body.minutes as number) >= 1))
+      || remindersTimingMinutes(body.minutes) !== undefined)
 }
 export function remindersTimingUntil(body: Readonly<Record<string, unknown>>, now: unknown): number | undefined {
   if (typeof now !== "number" || !Number.isFinite(now) || now < 0 || !remindersTimingBody(body)) return undefined
   const explicit = typeof body.untilMs === "number" ? body.untilMs
     : typeof body.snoozedUntilMs === "number" ? body.snoozedUntilMs : undefined
   if (explicit !== undefined) return explicit > now ? explicit : undefined
-  const minutes = typeof body.minutes === "number" ? body.minutes : 10
-  return now + Math.max(1, Math.min(10_080, Math.trunc(minutes))) * 60_000
+  const minutes = remindersTimingMinutes(body.minutes) ?? 10
+  return now + minutes * 60_000
 }
 const target = "Id from a prior list, or the reminder's title."
 
