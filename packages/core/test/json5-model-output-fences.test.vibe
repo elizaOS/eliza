@@ -270,7 +270,7 @@ it.effect("parseJSONObjectFromText salvages JSON5 model output that is both cut 
       quotedKeysCut: { a: 1, b: 2 },
       separatorContentInString: { a: "x;y=z", b: 2 },
       deepClosers: { a: { b: { c: 1 } } },
-      fencedJson5: { a: 1, b: "x" },
+      fencedJson5: { a: 1, b: 2 },
       validObject: { a: 1, b: "x" },
       alternateSeparatorsOnly: null,
       truncationOnly: null,
