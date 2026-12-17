@@ -19,15 +19,20 @@ describe("selectApps zero-width token data", () => {
       selectApps: async () => ({
         apps: [
           { packageName: "opaque-1", displayName: "App 1", tokenData: "tok\u200b-1\u2066\u2069\u206a\ufe0f" },
-          { packageName: "opaque-1", displayName: "App 1", tokenData: "tok-1" },
+          { packageName: "opaque-1", displayName: "App 1 renamed", tokenData: "tok-1" },
+          { packageName: "opaque-2", displayName: "App 2", tokenData: "" },
+          { packageName: "opaque-3", displayName: "App 3", tokenData: "\u200b\u2066" },
+          { packageName: "opaque-4", displayName: "App 4" },
         ],
         cancelled: false,
       }),
     }
     const selected = try selectApps(port as never)
     try Effect.try(() => {
-      assert.strictEqual(selected.apps.length, 1)
+      assert.strictEqual(selected.apps.length, 4)
       assert.strictEqual(selected.apps[0]?.tokenData, "tok-1")
+      assert.strictEqual(selected.apps[0]?.displayName, "App 1")
+      assert.deepStrictEqual(selected.apps.map((app) => app.displayName), ["App 1", "App 2", "App 3", "App 4"])
     })
   })
 })

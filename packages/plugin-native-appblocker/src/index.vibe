@@ -144,7 +144,7 @@ export effect function unblockApps(port: AppBlockerPlugin = AppBlocker) {
 
 function cleanedAppToken(token: string): string {
   // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
-  return token.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+  return token.replace(/[\^@-\^_\u007f-\^_\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
 }
 
 export effect function selectApps(port: AppBlockerPlugin = AppBlocker) {
@@ -163,11 +163,14 @@ export effect function selectApps(port: AppBlockerPlugin = AppBlocker) {
     ? [...new Set(result.apps.map((app) => cleanedAppToken(app.tokenData ?? "")).filter((token) => token !== ""))]
     : []
   if (!validAppSelection(engine, { installedIds, pickedTokens })) throw new AppBlockSelectionRefused()
-  const apps = [...new Map(result.apps.map((app) => {
+  const byToken = new Map<unknown, (typeof result.apps)[number]>()
+  for (const app of result.apps) {
     const tokenData = app.tokenData === undefined ? undefined : cleanedAppToken(app.tokenData)
     const cleaned = tokenData === undefined ? app : { ...app, tokenData }
-    return [tokenData ?? app, cleaned] as const
-  })).values()]
+    const key = tokenData === undefined || tokenData === "" ? app : tokenData
+    if (!byToken.has(key)) byToken.set(key, cleaned)
+  }
+  const apps = [...byToken.values()]
   return { ...result, apps }
 }
 
