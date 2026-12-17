@@ -3,7 +3,21 @@ import { Arbitrary, Cause, Effect, Equal, Schema } from "effect";
 import { Base64 } from "effect/encoding";
 import { profile, type TestProfile } from "./profile.ts";
 
-const mode: TestProfile = (import.meta as ImportMeta & { env?: { MODE?: string } }).env?.MODE === "nightly" ? "nightly" : "normal";
+export function propertyText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim().toLowerCase().replace(/[\s_-]+/g, "")
+}
+
+export function propertyMode(value: string | undefined): TestProfile {
+  return value !== undefined && propertyText(value) === "nightly" ? "nightly" : "normal"
+}
+
+export function propertyNumber(value: unknown): number | undefined {
+  const plain = typeof value === "string" ? value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim().replace(/_/g, "") : value
+  const number = Number(plain)
+  return Number.isFinite(number) ? number : undefined
+}
+
+const mode: TestProfile = propertyMode((import.meta as ImportMeta & { env?: { MODE?: string } }).env?.MODE);
 
 export const fuzz = profile(mode);
 
@@ -11,6 +25,8 @@ export type Source<A> = Schema.Schema<A> | Arbitrary.Arbitrary<A>;
 
 export const holds = <A>(source: Source<A>, property: (value: A) => boolean, options?: Arbitrary.CheckOptions) => {
   const used = { ...fuzz, ...options };
+  const seed = propertyNumber(used.seed); if (seed !== undefined) used.seed = seed;
+  const numRuns = propertyNumber(used.numRuns); if (numRuns !== undefined) used.numRuns = numRuns;
   return Arbitrary.checkEffect(
     Arbitrary.isArbitrary(source) ? source : Arbitrary.schema(source),
     (value) => {
@@ -68,7 +84,7 @@ export interface Contract<A, B> {
 
 const CONTRACT = "~vibestack/testing/Contract";
 export const contract = <A, B>(declared: Contract<A, B>) => ({ ...declared, [CONTRACT]: true }) as Contract<A, B>;
-export const isContract = (u: unknown): u is Contract<any, any> => typeof u === "object" && u !== null && CONTRACT in u;
+export const isContract = (u: unknown): u is Contract<any, any> => typeof u === "object" && u !== null && Object.keys(u).some((key) => propertyText(key) === propertyText(CONTRACT));
 
 /** The properties `c` declares, by name: generate.ts writes one `contractTest` for each. */
 export const declared = <A, B>(c: Contract<A, B>): Record<string, ((input: A) => boolean) | undefined> => ({
@@ -79,7 +95,8 @@ export const declared = <A, B>(c: Contract<A, B>): Record<string, ((input: A) =>
 });
 
 export function contractTest<A, B>(name: string, c: Contract<A, B>, property: string) {
-  it.effect(`${name} is ${property}`, () => holds(c.input, declared(c)[property] ?? (() => { throw new Error(`${name} declares no ${property} property`); })));
+  const plain = propertyText(property);
+  it.effect(`${name} is ${plain}`, () => holds(c.input, declared(c)[plain] ?? (() => { throw new Error(`${name} declares no ${plain} property`); })));
 }
 
 export function schemaTests<A, I>(name: string, schema: Schema.Codec<A, I>) {
