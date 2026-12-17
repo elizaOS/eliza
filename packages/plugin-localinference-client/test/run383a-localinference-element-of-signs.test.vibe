@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { spokenForm } from "../src/screen/speech-text.vibe"
+
+describe("spokenForm element-of signs", () => {
+  it.effect("says an element-of sign in words", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(spokenForm("x ∈ A."), "x is an element of A.")
+      assert.strictEqual(spokenForm("y ∉ A"), "y is not an element of A")
+      assert.strictEqual(spokenForm("A ∋ x"), "A contains as an element x")
+      assert.strictEqual(spokenForm("A ∌ y"), "A does not contain as an element y")
+    })
+  })
+})
