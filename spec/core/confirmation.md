@@ -1,6 +1,6 @@
 # Confirmation replies
 
-Source: `utils/confirmation.ts`. The tokenizer must retain the source's English, Spanish, French, German, Korean, Chinese and Japanese word-boundary behavior, including scripts without spaces.
+Source: `utils/confirmation.ts`. The tokenizer must retain the source's English, Spanish, French, German, Korean, Chinese, Japanese, Portuguese, Russian and Turkish word-boundary behavior, including scripts without spaces, and must read affirmative and refusal symbols as well as words.
 
 ## Story: Settle an explicit confirmation from the user's reply
 
@@ -10,7 +10,7 @@ Source: `utils/confirmation.ts`. The tokenizer must retain the source's English,
 
 ### A refusal overrides an initial affirmative and an unclear reply stays pending
 
-The input adapter identifies affirmative-prefix and refusal-token evidence from the actual message. Only a pending request can consume an answer. The caller remains responsible for binding the reply to its owner and pending operation.
+The input adapter identifies affirmative-prefix and refusal-token evidence from the actual message. Only a pending request can consume an answer. The caller remains responsible for binding the reply to its owner and pending operation. A symbol on its own is an affirmative answer, but a symbol beside words that do not affirm settles nothing. An acknowledging thanks, such as "ok thanks", "alright thanks" or "all right thanks", stays pending, as does a question, including a Chinese question particle (吗, 么 or 呢) with no question mark. "Correct", "allow" and "allowed" affirm only as the whole answer, apart from thanks or please, so "allow me to check first" and "correct me if I am wrong" settle nothing.
 
 An unclear reply changes nothing, so it is not an event. Weak fairness assumes
 that the user eventually supplies a clear reply; an unlimited succession of
