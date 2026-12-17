@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { findNoteFolder, notesFolderName } from "../src/organize.vibe"
+
+describe("findNoteFolder zero-width folder name", () => {
+  it.effect("finds the note folder its zero-width characters hide", effect () => {
+    const folders = [{ id: "folder-1", name: "Receipts" }, { id: "folder-2", name: "Travel" }]
+    try Effect.try(() => {
+      assert.strictEqual(notesFolderName("Rece\u200bipts\u2066\u2069\u206a\ufe0f"), "Receipts")
+      assert.strictEqual(findNoteFolder(folders, "Rece\u2066ipts\u2069")?.id, "folder-1")
+      assert.isUndefined(findNoteFolder(folders, "Missing"))
+    })
+  })
+})
