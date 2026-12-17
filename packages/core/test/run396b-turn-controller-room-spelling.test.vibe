@@ -5,7 +5,9 @@ it("A room turn reads past its spelling", async () => {
   assert.strictEqual(turnText(" room\u2066-1 "), "room-1")
   const registry = new TurnControllerRegistry()
   const events: string[] = []
-  registry.onEvent((event) => events.push(event.roomId))
+  const received: unknown[] = []
+  registry.onEvent((event) => { events.push(event.roomId); received.push(event) })
+  registry.onEvent((event) => received.push(event))
   let release = () => undefined as void
   const running = registry.runWith("room\u2069-1", () => new Promise<string>((resolve) => { release = () => resolve("done") }))
   assert.strictEqual(registry.hasActiveTurn("room\u206a-1"), true)
@@ -17,5 +19,8 @@ it("A room turn reads past its spelling", async () => {
   release()
   assert.strictEqual(await running, "done")
   assert.deepStrictEqual(events, ["room-1", "room-1", "room-1"])
+  // Both listeners receive the same emitted object, not a cloned copy.
+  assert.strictEqual(received[0], received[1])
+  assert.strictEqual(received[2], received[3])
   assert.deepStrictEqual(turnValue({ roomId: "r\u2066", reason: " keep\u200cme\u2069 " }), { roomId: "r", reason: " keep\u200cme\u2069 " })
 })
