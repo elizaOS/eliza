@@ -86,3 +86,9 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(meetingsProviderId("a\u200Bb"), undefined)
   assert.strictEqual(meetingsProviderId("\uFE0F"), undefined)
 })
+;it("review follow-up: interior blank in a session identity lists no meeting", () => {
+  assert.strictEqual(meetingsProviderSession({ id: "a\u200bb", platform: "zoom", nativeMeetingId: "123", meetingUrl: "https://zoom.us/j/123", status: "active" }), false)
+  assert.strictEqual(meetingsProviderSession({ id: "s1", platform: "zoom", nativeMeetingId: "12\u200b3", meetingUrl: "https://zoom.us/j/123", status: "active" }), false)
+  assert.strictEqual(meetingsProviderSession({ id: "s1", platform: "zoom", nativeMeetingId: "123", meetingUrl: "https://zoom.us/j/123", status: "active", transcriptId: "t\u200b1" }), false)
+  assert.strictEqual(meetingsProviderId("a\u200bb"), undefined)
+})

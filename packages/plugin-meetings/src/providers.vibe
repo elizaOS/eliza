@@ -247,12 +247,12 @@ export function meetingsProviderSession(session: {
   readonly status: unknown
   readonly transcriptId?: unknown
 }): boolean {
-  return meetingsProviderValue(session.id) !== undefined
+  return typeof session.id === "string" && meetingsProviderId(session.id) === session.id.trim()
     && meetingsProviderValue(session.platform) !== undefined
-    && meetingsProviderValue(session.nativeMeetingId) !== undefined
+    && typeof session.nativeMeetingId === "string" && meetingsProviderId(session.nativeMeetingId) === session.nativeMeetingId.trim()
     && meetingsProviderValue(session.meetingUrl) !== undefined
     && meetingsProviderValue(session.status) !== undefined
-    && (session.transcriptId === undefined || session.transcriptId === null || meetingsProviderValue(session.transcriptId) !== undefined)
+    && (session.transcriptId === undefined || session.transcriptId === null || (typeof session.transcriptId === "string" && meetingsProviderId(session.transcriptId) === session.transcriptId.trim()))
 }
 
 const MAX_ACTIVE_MEETINGS_IN_CONTEXT = 10
@@ -276,7 +276,7 @@ function summarizeSessionCompact(session: MeetingSession, now: number) {
     status: session.status,
     elapsed: formatDuration(now - since),
     participantsPresent: present,
-    transcriptId: meetingsProviderValue(session.transcriptId) ?? null,
+    transcriptId: typeof session.transcriptId === "string" ? meetingsProviderId(session.transcriptId) ?? null : null,
   }
 }
 
@@ -323,7 +323,7 @@ export const activeMeetingsProvider: Provider = defineProvider(activeMeetingsPro
       const label = MEETING_PLATFORM_LABELS[s.platform]
       const since = s.activeAt ?? s.requestedAt
       const present = s.participants.filter((p) => p.leftAtMs === undefined).length
-      return `- ${label} ${s.nativeMeetingId} (${redactMeetingUrl(s.meetingUrl)}) — session ${s.id}, status ${s.status}, ${formatDuration(now - since)} elapsed, ${present} participant(s), transcript ${meetingsProviderValue(s.transcriptId) ?? "pending"}`
+      return `- ${label} ${s.nativeMeetingId} (${redactMeetingUrl(s.meetingUrl)}) — session ${s.id}, status ${s.status}, ${formatDuration(now - since)} elapsed, ${present} participant(s), transcript ${(typeof s.transcriptId === "string" ? meetingsProviderId(s.transcriptId) : undefined) ?? "pending"}`
     })
     const omitted = active.length - visible.length
     if (omitted > 0) lines.push(`- (+${omitted} more active meeting(s) omitted; use MEETINGS status for full list)`)
