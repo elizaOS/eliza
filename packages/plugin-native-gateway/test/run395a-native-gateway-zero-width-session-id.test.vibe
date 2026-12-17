@@ -19,9 +19,24 @@ describe("gateway zero-width session id", () => {
         replyOk = reply.ok
       })
     }
+    let calls = 0
+    let refused = false
+    const swapped = {
+      connect: async () => ({ connected: true, sessionId: "sess-1" }),
+      getConnectionInfo: async () => ({ url: "wss://gw-a.local", sessionId: ++calls === 1 ? "sess-1" : "sess-2" }),
+      send: async () => ({ ok: true, payload: { echoed: "status" } }),
+      disconnect: async () => undefined,
+    }
+    provide gatewayMachine() {
+      try Effect.scoped(effect {
+        const session = try openManagedGatewaySession({ url: "wss://gw-a.local" }, swapped as never)
+        try session.send({ method: "status" }) catch () => { refused = true }
+      })
+    }
     try Effect.try(() => {
       assert.strictEqual(sessionId, "sess-1")
       assert.strictEqual(replyOk, true)
+      assert.strictEqual(refused, true)
     })
   })
 })
