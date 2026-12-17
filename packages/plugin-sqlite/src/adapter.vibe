@@ -455,7 +455,8 @@ module node {
       if (entityIds.length === 0) return []
       const { where, args } = buildFilterSql([`entity_id IN (${qMarks(entityIds.length)})`], entityIds, [
         ["world_id = ?", worldId],
-        ["source_entity_id = ?", sourceEntityId],
+        // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+        ["source_entity_id = ?", sourceEntityId?.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()],
       ])
       return this.openDb().prepare(`SELECT data FROM eliza_components ${where} ORDER BY created_at, id`).all(...args).map((r) => decodeJson<Core.Component>(r.data))
     }
@@ -467,7 +468,8 @@ module node {
       return keys.map((key) => {
         const { where, args } = buildFilterSql(["entity_id = ?", "type = ?"], [key.entityId, key.type], [
           ["world_id = ?", key.worldId],
-          ["source_entity_id = ?", key.sourceEntityId],
+          // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+          ["source_entity_id = ?", key.sourceEntityId?.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()],
         ])
         const row = db.prepare(`SELECT data FROM eliza_components ${where} LIMIT 1`).get(...args)
         return row ? decodeJson<Core.Component>(row.data) : null

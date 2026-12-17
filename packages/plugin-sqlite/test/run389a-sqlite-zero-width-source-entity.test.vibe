@@ -1,0 +1,30 @@
+import { assert, describe, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import type { UUID } from "@elizaos/core"
+import { openSqliteAdapter } from "../src/index.vibe"
+
+const AGENT = "00000000-0000-0000-0000-000000000001" as UUID
+const ROOM = "00000000-0000-0000-0000-000000000041" as UUID
+const COMP = "00000000-0000-0000-0000-000000000042" as UUID
+
+describe("getComponentsForEntities zero-width source entity", () => {
+  it.effect("reads components by the source entity its zero-width characters hide", effect () => {
+    provide NodeServices.layer {
+      try scoped(effect {
+        const fs = try FileSystem.FileSystem
+        const path = try Path.Path
+        const folder = try fs.makeTempDirectoryScoped()
+        const adapter = try openSqliteAdapter({ path: path.join(folder, "source.sqlite"), agentId: AGENT })
+        const found = try tryPromise(async () => {
+          await adapter.createRooms([{ id: ROOM, agentId: AGENT, worldId: AGENT, name: "General" } as never])
+          await adapter.createComponents([{ id: COMP, entityId: AGENT, agentId: AGENT, roomId: ROOM, worldId: AGENT, sourceEntityId: AGENT, type: "profile", createdAt: 1000, data: {} } as never])
+          const listed = await adapter.getComponentsForEntities([AGENT], undefined, "00000000-\u200b0000\u2066-0000\u2069-0000\u206a-000000000001\ufe0f" as never)
+          const keyed = await adapter.getComponentsByNaturalKeys([{ entityId: AGENT, type: "profile", sourceEntityId: "00000000-\u200b0000-0000-0000-000000000001" as never }])
+          await adapter.close()
+          return [listed.map((row) => row.id), keyed.map((row) => row?.id)]
+        })
+        try Effect.try(() => assert.deepStrictEqual(found, [[COMP], [COMP]]))
+      })
+    }
+  })
+})
