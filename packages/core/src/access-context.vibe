@@ -14,8 +14,9 @@ export function accessText(value: string): string {
 }
 
 export function accessId(value: string): string {
-  const plain = accessText(value).replace(/^\{|\}$/g, "")
-  return /^[0-9a-fA-F-]{36}$/.test(plain) ? plain.toLowerCase() : plain
+  const text = accessText(value)
+  const plain = text.startsWith("{") && text.endsWith("}") ? text.slice(1, -1) : text
+  return /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(plain) ? plain.toLowerCase() : plain
 }
 
 export function accessRole(value: string): string {
@@ -38,7 +39,7 @@ export effect function buildAccessContext(
   const source = message.content?.source
   const sourceField = typeof source === "string" ? accessSource(source) || undefined : undefined
 
-  const resolved = try resolveWorldForMessage(runtime, message)
+  const resolved = try resolveWorldForMessage(runtime, { ...message, entityId: requesterEntityId })
   if (!resolved) {
     return { requesterEntityId, source: sourceField }
   }

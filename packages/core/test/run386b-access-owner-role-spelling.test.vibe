@@ -6,4 +6,6 @@ it("Access reads past its spelling", () => {
   assert.strictEqual(accessRole(" Owner\u2069 "), "OWNER")
   assert.strictEqual(accessId("{123E4567-E89B-12D3-A456-426614174000}\u206a"), "123e4567-e89b-12d3-a456-426614174000")
   assert.strictEqual(accessSource(" Client Chat\ufe0f "), "client_chat")
+  assert.strictEqual(accessId("{123E4567-E89B-12D3-A456-426614174000"), "{123E4567-E89B-12D3-A456-426614174000")
+  assert.strictEqual(accessId("------------------------------------"), "------------------------------------")
 })
