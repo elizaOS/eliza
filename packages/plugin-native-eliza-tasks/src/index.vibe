@@ -148,7 +148,11 @@ export effect function readTaskStatus(port: ElizaTasksPlugin = ElizaTasks) {
 
 export effect function receiveTaskScheduleEvent(input: unknown) {
   const scheduler = try Machine
-  return scheduler.receive(input) catch effect (error) => {
+  const asked = typeof input === "object" && input !== null && "type" in input && typeof input.type === "string" ? input as Record<string, unknown> : undefined
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const cleanedType = asked === undefined ? undefined : (asked.type as string).replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+  const cleaned = asked === undefined || cleanedType === undefined || !["scheduleNext", "cancelWakes", "recordWake"].includes(cleanedType) ? input : { ...asked, type: cleanedType }
+  return scheduler.receive(cleaned) catch effect (error) => {
     if (error instanceof NotAnEvent) {
       throw new TaskScheduleRefused({ reason: "Malformed background task schedule event." })
     }
