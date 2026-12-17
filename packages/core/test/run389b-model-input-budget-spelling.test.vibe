@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { budgetText, buildModelInputBudgetOrThrow, readEstimationMode, withModelInputBudgetProviderOptions } from "../src/runtime/model-input-budget.vibe"
+
+it("A model input budget reads past its spelling", () => {
+  assert.strictEqual(budgetText(" UTF8-Upper-Bound\u2066 "), "utf8-upper-bound")
+  assert.strictEqual(readEstimationMode("utf8-upper-bound\u2069"), "utf8-upper-bound")
+  assert.strictEqual(readEstimationMode("heuristic\u206a"), "heuristic")
+  const budget = buildModelInputBudgetOrThrow({ estimationMode: "utf8-upper-bound\ufe0f" as never, prompt: "hello" })
+  assert.strictEqual(budget.estimationMode, "utf8-upper-bound")
+  const options = withModelInputBudgetProviderOptions({ ["eliza\u2066"]: { ["trace\u2069"]: "on" } }, budget)
+  assert.deepStrictEqual(Object.keys(options), ["eliza"])
+})
