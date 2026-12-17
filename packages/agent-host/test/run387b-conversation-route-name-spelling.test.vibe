@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { conversationId, conversationOwner, conversationText } from "../src/conversation/routes.vibe"
+
+it("A conversation owner reads past its spelling", () => {
+  assert.strictEqual(conversationText(" Eliza\u2066 "), "Eliza")
+  assert.strictEqual(conversationId(" {AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA}\u2069 "), "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+  assert.deepStrictEqual(conversationOwner({ user: "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA\u206a", world: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb\ufe0f" } as never), { user: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", world: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb" })
+})
