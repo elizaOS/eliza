@@ -1,0 +1,30 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"
+import { assert, it } from "@effect/vitest"
+import type { DecisionQuestion } from "@elizaos/core"
+import { parseSystemOneResult } from "../src/index.vibe"
+
+it.live("refuses answer probabilities that do not sum to one (spec/core/models.md, \"Admission checks the complete request without changing its source bytes\")", () => effect {
+  const questions: Readonly<Record<string, DecisionQuestion>> = {
+    route: { type: "choice", instructions: "pick", criteria: { reply: "r", ignore: "i", escalate: "e" } },
+    urgency: { type: "score", instructions: "rate", criteria: ["low", "high"] },
+  }
+  const answers = {
+    route: { type: "choice", choice: "reply", probabilities: { reply: 0.9, ignore: 0.05, escalate: 0.05 }, confidence: 0.9 },
+    urgency: { type: "score", score: 1, probabilities: { "0": 0.2, "1": 0.8 }, confidence: 0.8 },
+  }
+  const ok = try parseSystemOneResult({ model: "m", answers }, questions, "test", "fallback", 1)
+  assert.strictEqual(ok.answers.route?.type, "choice")
+
+  const rounded = { ...answers, route: { ...answers.route, probabilities: { reply: 0.33, ignore: 0.33, escalate: 0.33 } } }
+  const roundedOk = try parseSystemOneResult({ answers: rounded }, questions, "test", "fallback", 1)
+  assert.strictEqual(roundedOk.answers.urgency?.type, "score")
+
+  const doubled = { ...answers, route: { ...answers.route, probabilities: { reply: 1, ignore: 1, escalate: 0 } } }
+  assert.isTrue(Exit.isFailure(try Effect.exit(parseSystemOneResult({ answers: doubled }, questions, "test", "fallback", 1))))
+
+  const zeroed = { ...answers, urgency: { ...answers.urgency, probabilities: { "0": 0, "1": 0 } } }
+  assert.isTrue(Exit.isFailure(try Effect.exit(parseSystemOneResult({ answers: zeroed }, questions, "test", "fallback", 1))))
+
+  const empty = { ...answers, route: { ...answers.route, probabilities: {} } }
+  assert.isTrue(Exit.isFailure(try Effect.exit(parseSystemOneResult({ answers: empty }, questions, "test", "fallback", 1))))
+})
