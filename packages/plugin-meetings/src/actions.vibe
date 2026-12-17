@@ -35,6 +35,265 @@ import { meetingsServiceKey, type MeetingService } from "./service.vibe"
 import { formatBoundedTranscriptWindow, readTranscriptRow } from "./transcript-writer.vibe"
 import { redactMeetingUrl } from "./types.vibe"
 
+const MEETINGS_REPLY_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, lone surrogates, private-use or
+// unassigned code points, noncharacters) name nothing here: a value made only
+// of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; blank edges are stripped and a
+// visible value is otherwise returned unmutated. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible. A lone mark
+// dangling after whitespace at the trailing edge is stripped with it.
+export function meetingsReplyText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  const chars = [...trimmed]
+  const blankOnly = new RegExp(`^(?:${MEETINGS_REPLY_BLANK_RENDERING.source})$`, "u")
+  const isMark = (char: string) => /\p{M}/u.test(char)
+  const isSpace = (char: string) => /\s/u.test(char)
+  const isBlankTail = (char: string) => blankOnly.test(char) || isMark(char) || isSpace(char)
+  // Edge strip in one pass each way: leading blank/mark/space and trailing
+  // blank/space characters are filler, interior characters are untouched.
+  // Scanning code points directly keeps the strip linear even for a long
+  // selector or mark run that does not reach the end of the string, where
+  // overlapping restore regexes backtracked catastrophically.
+  let start = 0
+  let end = chars.length
+  while (start < end && isBlankTail(chars[start])) start += 1
+  while (end > start && (blankOnly.test(chars[end - 1]) || isSpace(chars[end - 1]))) end -= 1
+  // A trailing blank edge followed by dangling marks blocks the edge
+  // strip; cut the tail at its first blank or space in one pass. Marks
+  // before that blank belong to the preceding visible base and stay.
+  let tailStart = end
+  while (tailStart > start && isBlankTail(chars[tailStart - 1])) tailStart -= 1
+  let cut = end
+  for (let index = tailStart; index < end; index += 1) {
+    if (blankOnly.test(chars[index]) || isSpace(chars[index])) { cut = index; break }
+  }
+  let cleaned = chars.slice(start, cut).join("")
+  // Grapheme extenders stripped above are restored only when they sit in
+  // the trailing blank tail directly after a visible base, with nothing
+  // but non-blank marks in between: a dangling mark, blank or space in
+  // front of an extender does not anchor it, so the strip is idempotent.
+  let suffixStart = chars.length
+  while (suffixStart > 0 && isBlankTail(chars[suffixStart - 1])) suffixStart -= 1
+  const base = suffixStart > 0 ? chars[suffixStart - 1] : undefined
+  const anchored = (index: number) => {
+    if (base === undefined || cleaned === "") return false
+    for (let i = suffixStart; i < index; i += 1) {
+      if (!isMark(chars[i]) || blankOnly.test(chars[i])) return false
+    }
+    return true
+  }
+  // A variation selector after a visible base is part of the grapheme
+  // ("❤️"), not blank edge filler; a lone selector still reads as unset.
+  const isSelector = (char: string) => /^[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]$/u.test(char)
+  let selectorIndex = -1
+  for (let i = suffixStart; i < chars.length; i += 1) {
+    if (isSelector(chars[i])) { selectorIndex = i; break }
+  }
+  if (selectorIndex >= 0 && anchored(selectorIndex)) {
+    let selectorEnd = selectorIndex
+    while (selectorEnd < chars.length && isSelector(chars[selectorEnd])) selectorEnd += 1
+    const run = chars.slice(selectorIndex, selectorEnd).join("")
+    if (!cleaned.endsWith(run)) cleaned += run
+    // Enclosing marks after an anchored selector are part of the same
+    // grapheme, like the keycap branch preserves: keep them and their
+    // trailing marks, while a dangling mark with no enclosing mark
+    // before it still strips.
+    let keptEnclosing = false
+    for (let i = selectorEnd; i < chars.length; i += 1) {
+      const char = chars[i]
+      if (isSpace(char) || (blankOnly.test(char) && !isMark(char))) break
+      if (/^\p{Me}$/u.test(char)) { cleaned += char; keptEnclosing = true; continue }
+      if (isMark(char)) { if (keptEnclosing) cleaned += char; continue }
+      break
+    }
+  }
+  // Keycap sequences ("1️⃣") and tag-sequence flags (black flag plus tag
+  // characters) are visible graphemes too: restore them after the
+  // trailing strip like the selector, by suffix overlap so a selector
+  // already restored is not appended twice.
+  let graphemeEnd = -1
+  if (base !== undefined && cleaned !== "") {
+    let grapheme: string | undefined
+    let preserved = ""
+    if (/^[#*0-9]$/u.test(base)) {
+      let i = suffixStart
+      // Skip the whole mark run before the enclosing keycap mark, not
+      // just one U+FE0F: a second selector, VS15, a supplementary
+      // selector or a grapheme joiner before U+20E3 is still part of
+      // the visible keycap grapheme, and stopping after one selector
+      // dropped the U+20E3 and returned a plain digit.
+      while (i < chars.length && isMark(chars[i]) && chars[i] !== "\u20E3") i += 1
+      if (chars[i] === "\u20E3") {
+        i += 1
+        while (i < chars.length && isSelector(chars[i])) i += 1
+        grapheme = base + chars.slice(suffixStart, i).join("")
+        graphemeEnd = i
+      }
+    } else if (base === "\u{1F3F4}") {
+      let i = suffixStart
+      while (i < chars.length && /^[\u{E0020}-\u{E007F}]$/u.test(chars[i])) i += 1
+      if (i > suffixStart) { grapheme = base + chars.slice(suffixStart, i).join(""); graphemeEnd = i }
+    }
+    if (grapheme !== undefined) {
+      // A keycap without VS16 is already in cleaned with any dangling
+      // marks after it (the combining enclosing mark is not blank), so
+      // drop every trailing mark before the overlap test or the whole
+      // grapheme is appended a second time. Dropping only marks that
+      // differ from the grapheme's last character stops at a second
+      // U+20E3 and still duplicates ("1\u20E3\u20E3"); the base is
+      // never a mark, so dropping all trailing marks cannot eat it,
+      // and the overlap append below restores the grapheme itself.
+      const cleanedChars = [...cleaned]
+      let markEnd = cleanedChars.length
+      while (markEnd > 0 && isMark(cleanedChars[markEnd - 1])) markEnd -= 1
+      cleaned = cleanedChars.slice(0, markEnd).join("")
+      // Further trailing enclosing marks after the grapheme are visible
+      // too ("1\u20E3\u20DD" keeps both marks, like "a\u20DD\u0301"
+      // keeps its marks), so preserve them and the marks that follow
+      // them instead of letting the trailing-mark drop above eat them.
+      // A repeated U+20E3 with no other enclosing mark before it is
+      // still deduplicated, dangling marks before the first enclosing
+      // mark still strip, and anything after a blank or space is
+      // dangling and stops the preservation.
+      let keptEnclosing = false
+      for (let i = graphemeEnd; i < chars.length; i += 1) {
+        const char = chars[i]
+        if (isSpace(char) || (blankOnly.test(char) && !isMark(char))) break
+        if (/^\p{Me}$/u.test(char)) {
+          if (char === "\u20E3" && !keptEnclosing) continue
+          preserved += char
+          keptEnclosing = true
+          continue
+        }
+        if (keptEnclosing && isMark(char)) { preserved += char; continue }
+        if (isSelector(char) || /^[\u180B-\u180D\u180F\u034F]$/u.test(char)) {
+          // Resolve the whole selector/extender run once: rescanning it
+          // from each selector was quadratic on a long run before an
+          // enclosing mark. Keep the run only when a non-keycap
+          // enclosing mark follows it, then continue after the run.
+          let next = i
+          while (next < chars.length && (isSelector(chars[next]) || /^[\u180B-\u180D\u180F\u034F]$/u.test(chars[next]))) next += 1
+          if (next < chars.length && /^\p{Me}$/u.test(chars[next]) && chars[next] !== "\u20E3") {
+            preserved += chars.slice(i, next).join("")
+          }
+          i = next - 1
+        }
+      }
+    }
+    if (grapheme !== undefined && !cleaned.endsWith(grapheme)) {
+      let overlap = 0
+      for (let length = Math.min(cleaned.length, grapheme.length); length > 0; length -= 1) {
+        if (cleaned.endsWith(grapheme.slice(0, length))) { overlap = length; break }
+      }
+      cleaned += grapheme.slice(overlap)
+    }
+    if (grapheme !== undefined) cleaned += preserved
+  }
+  // Other trailing grapheme extenders are visible too: Mongolian free
+  // variation selectors, the combining grapheme joiner, and a ZWJ/ZWNJ
+  // directly after an Indic virama select the rendered form, so restore
+  // them like the selector when they directly follow a visible base; a
+  // lone or whitespace-dangling extender still reads as unset/stripped.
+  const isExtender = (char: string) => /^[\u180B-\u180D\u180F\u034F]$/u.test(char)
+  let extenderIndex = -1
+  let extenderEnd = -1
+  for (let i = suffixStart; i < chars.length; i += 1) {
+    if (isExtender(chars[i])) {
+      extenderIndex = i
+      extenderEnd = i
+      while (extenderEnd < chars.length && isExtender(chars[extenderEnd])) extenderEnd += 1
+      break
+    }
+    if (/^[\u094D\u09CD\u0A4D\u0ACD\u0BCD\u0C4D\u0CCD\u0D4D\u0DCA\u17D1\u17D3\u1B45\uA98B\uA9C0\uAAF6]$/u.test(chars[i]) && (chars[i + 1] === "\u200C" || chars[i + 1] === "\u200D")) {
+      extenderIndex = i
+      extenderEnd = i + 2
+      while (extenderEnd < chars.length && isExtender(chars[extenderEnd])) extenderEnd += 1
+      break
+    }
+  }
+  if (extenderIndex >= 0 && extenderIndex >= graphemeEnd && anchored(extenderIndex)) {
+    const extender = chars.slice(extenderIndex, extenderEnd).join("")
+    if (!cleaned.endsWith(extender)) {
+      const first = chars[extenderIndex]
+      cleaned += cleaned.endsWith(first) ? extender.slice(first.length) : extender
+    }
+  }
+  return cleaned.replace(MEETINGS_REPLY_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+export function meetingsReplyId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (meetingsReplyText(trimmed) !== trimmed) return undefined
+  // Blank-class characters anchored inside a visible grapheme (selector
+  // or extender after a base, keycap/tag sequence, ZWJ/ZWNJ between
+  // letters or after a virama) are part of the visible spelling and
+  // stay; an unanchored blank-rendering character disqualifies the id.
+  const chars = [...trimmed]
+  const blankOnly = new RegExp(`^(?:${MEETINGS_REPLY_BLANK_RENDERING.source})$`, "u")
+  const isSelectorOrExtender = (char: string) => /^[\uFE00-\uFE0F\u{E0100}-\u{E01EF}\u180B-\u180D\u180F\u034F]$/u.test(char)
+  const isVirama = (char: string) => /^[\u094D\u09CD\u0A4D\u0ACD\u0BCD\u0C4D\u0CCD\u0D4D\u0DCA\u17D1\u17D3\u1B45\uA98B\uA9C0\uAAF6]$/u.test(char)
+  const visibleAt = (index: number) => index >= 0 && index < chars.length && !blankOnly.test(chars[index]) && !/\s/u.test(chars[index])
+  for (let i = 0; i < chars.length; i += 1) {
+    const char = chars[i]
+    if (!blankOnly.test(char)) continue
+    if (isSelectorOrExtender(char) && (visibleAt(i - 1) || /^\p{M}$/u.test(chars[i - 1] ?? ""))) continue
+    if (char === "\u20E3") {
+      let j = i - 1
+      while (j >= 0 && /^\p{M}$/u.test(chars[j])) j -= 1
+      if (j >= 0 && /^[#*0-9]$/u.test(chars[j])) continue
+      return undefined
+    }
+    if (/^[\u{E0020}-\u{E007F}]$/u.test(char) && (chars[i - 1] === "\u{1F3F4}" || /^[\u{E0020}-\u{E007F}]$/u.test(chars[i - 1] ?? ""))) continue
+    if (char === "\u200C" || char === "\u200D") {
+      // A joiner after an anchored selector/mark/extender chain (rainbow
+      // flag, heart-on-fire) is inside the visible grapheme too: walk
+      // back over that chain to its visible base instead of requiring
+      // the immediately preceding character itself to be visible.
+      let j = i - 1
+      while (j >= 0 && (/^\p{M}$/u.test(chars[j]) || isSelectorOrExtender(chars[j]))) j -= 1
+      if ((visibleAt(j) && visibleAt(i + 1)) || (isVirama(chars[i - 1] ?? "") && visibleAt(i - 2))) continue
+      return undefined
+    }
+    return undefined
+  }
+  return trimmed
+}
+
+export function meetingsReplyValue(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  return trimmed !== "" && meetingsReplyText(trimmed) === trimmed ? trimmed : undefined
+}
+
+export function meetingsReplyExactId(value: unknown): string | undefined {
+  return typeof value === "string" && meetingsReplyId(value) === value.trim() ? value.trim() : undefined
+}
+
+export function meetingsReplyContext(ctx: unknown): Record<string, unknown> | undefined {
+  if (ctx === undefined || ctx === null) return undefined
+  if (typeof ctx !== "object") return {}
+  const record = ctx as Record<string, unknown>
+  const malformed = (record.role !== undefined && meetingsReplyValue(record.role) === undefined)
+    || (record.isOwner !== undefined && typeof record.isOwner !== "boolean")
+    || ["entityId", "userId", "id", "agentId"].some((key) =>
+      record[key] !== undefined && meetingsReplyExactId(record[key]) === undefined)
+  return malformed ? {} : record
+}
+export function meetingsReplyText(text: unknown): string {
+  return typeof text === "string" && meetingsReplyText2(text) ? text : ""
+}
+function meetingsReplyText2(text: string): boolean {
+  return text.trim() === "" || meetingsReplyValue(text) !== undefined
+}
+export function meetingsReplyTagged(value: { readonly tag: unknown; readonly given?: unknown }): string | undefined {
+  return value.tag === "SomeText" ? meetingsReplyValue(value.given) : undefined
+}
 export const SUPPORTED_MEETING_OPS = ["import_zoom", "join", "leave", "status", "transcript"] as const
 export type MeetingOp = (typeof SUPPORTED_MEETING_OPS)[number]
 
@@ -169,24 +428,24 @@ function normalizeMeetingOp(options: unknown, message?: Memory): MeetingOp {
 function accessContextFromOptions(options: unknown): AccessContext | undefined {
   if (!options || typeof options !== "object") return undefined
   const ctx = (options as { readonly accessContext?: unknown }).accessContext
-  return ctx && typeof ctx === "object" ? (ctx as AccessContext) : undefined
+  return meetingsReplyContext(ctx) as AccessContext | undefined
 }
 
 function accessContextFromState(state: State | undefined): AccessContext | undefined {
   if (!state || typeof state !== "object") return undefined
   const ctx = (state as { readonly accessContext?: unknown }).accessContext
-  return ctx && typeof ctx === "object" ? (ctx as AccessContext) : undefined
+  return meetingsReplyContext(ctx) as AccessContext | undefined
 }
 
 function accessContextFromMessage(message: Memory | undefined): AccessContext | undefined {
   const metadata = message?.metadata
   if (!metadata || typeof metadata !== "object") return undefined
   const ctx = (metadata as { readonly accessContext?: unknown }).accessContext
-  return ctx && typeof ctx === "object" ? (ctx as AccessContext) : undefined
+  return meetingsReplyContext(ctx) as AccessContext | undefined
 }
 
 function textOf(value: MaybeText): string | undefined {
-  return value.tag === "SomeText" && value.given.trim() ? value.given.trim() : undefined
+  return meetingsReplyTagged(value)
 }
 
 function intOf(value: MaybeInt): number | undefined {
