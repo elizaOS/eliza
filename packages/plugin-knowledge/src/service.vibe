@@ -359,8 +359,10 @@ export class KnowledgeService extends Service {
     return runPromise(this.failDocumentIndexEffect(docId))
   }
 
-  effect pinDocumentEffect(actorId: string, docId: string, pinned: boolean) {
+  effect pinDocumentEffect(actorId: string, rawDocId: string, pinned: boolean) {
     return try this.serial(effect {
+      // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+      const docId = rawDocId.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
       const machine = try this.machineFor(docId)
       const accepted = try machine.send({ type: "setPinned", actor: actorId, pinned })
       return { docId, doc: accepted.doc, lifecycle: accepted, accepted } satisfies KnowledgeStepResult<Extract<Event, { readonly type: "setPinned" }>>
@@ -371,8 +373,10 @@ export class KnowledgeService extends Service {
     return runPromise(this.pinDocumentEffect(actorId, docId, pinned))
   }
 
-  effect shareDocumentEffect(actorId: string, docId: string, scope: DocumentScope, audience: readonly string[]) {
+  effect shareDocumentEffect(actorId: string, rawDocId: string, scope: DocumentScope, audience: readonly string[]) {
     return try this.serial(effect {
+      // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+      const docId = rawDocId.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
       const machine = try this.machineFor(docId)
       const normalized = normalizeAudience(scope, audience)
       const accepted = try machine.send({ type: "updateAudience", actor: actorId, scope, audience: normalized })
@@ -384,8 +388,10 @@ export class KnowledgeService extends Service {
     return runPromise(this.shareDocumentEffect(actorId, docId, scope, audience))
   }
 
-  effect removeDocumentEffect(actorId: string, docId: string) {
+  effect removeDocumentEffect(actorId: string, rawDocId: string) {
     return try this.serial(effect {
+      // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+      const docId = rawDocId.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
       const machine = try this.machineFor(docId)
       const accepted = try machine.send({ type: "removeDocument", actor: actorId })
       try this.writePayload(docId, "", [])
