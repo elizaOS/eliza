@@ -24,6 +24,56 @@ interface TypecheckCache {
   watched: [string, string, boolean?][];
 }
 
+// eslint-disable-next-line no-control-regex
+export function tsOwnerText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function tsOwnerSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const tsOwnerValueIdFields = new Set(["name", "lang", "compiler", "type", "kind", "source"])
+const tsOwnerValueSourceFields = new Set([])
+export function tsOwnerValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (tsOwnerValueIdFields.has(field)) return tsOwnerText(value)
+    if (tsOwnerValueSourceFields.has(field)) return tsOwnerSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(tsOwnerValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = tsOwnerText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (tsOwnerValueIdFields.has(field) || tsOwnerValueSourceFields.has(field)) ? field : clean
+      const cleaned = tsOwnerValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function tsOwnerName(value: unknown): string {
+  return typeof value === "string" ? tsOwnerText(value) : ""
+}
+
 const TS_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".vibe", ".vibex"] as const;
 const TS_MANIFESTS = ["package.json"] as const;
 const TS_LOCKFILES = ["pnpm-lock.yaml", "package-lock.json", "yarn.lock"] as const;
@@ -49,9 +99,9 @@ function conformanceStub(name: string, source: string): string {
 
 function emitTsOwner(ctx: EmitContext): EmitResult {
   const files: EmittedFile[] = [];
-  const specsByName = new Map(ctx.specs.map((s) => [s.name, s]));
+  const specsByName = new Map(ctx.specs.map((s) => [tsOwnerText(s.name), s]));
   const modelsToEmit = ctx.needed
-    .map((name) => ({ name, spec: specsByName.get(name), model: ctx.models.get(name) }))
+    .map((name) => ({ name: tsOwnerText(name), spec: specsByName.get(tsOwnerText(name)), model: ctx.models.get(name) ?? ctx.models.get(tsOwnerText(name)) }))
     .filter((item): item is { name: string; spec: NonNullable<typeof item.spec>; model: NonNullable<typeof item.model> } =>
       Boolean(item.spec && item.model && !item.model.kind));
 
@@ -61,8 +111,8 @@ function emitTsOwner(ctx: EmitContext): EmitResult {
   files.push({ path: "_machine.ts", content: MACHINE_TEXT });
 
   let wroteConformanceRuntime = false;
-  const hasReact = ctx.owner.faces.react === "auto" ? packageHasReact(ctx.ownerDir) : ctx.owner.faces.react;
-  const isVibe = ctx.owner.lang === "vibelang";
+  const hasReact = typeof ctx.owner.faces.react === "string" && tsOwnerText(ctx.owner.faces.react) === "auto" ? packageHasReact(ctx.ownerDir) : ctx.owner.faces.react;
+  const isVibe = tsOwnerText(ctx.owner.lang) === "vibelang";
 
   for (const { name, spec, model } of modelsToEmit) {
     files.push({ path: `${name}.ts`, content: model.ts });
@@ -99,7 +149,7 @@ function emitTsOwner(ctx: EmitContext): EmitResult {
 async function typecheckTsOwner(req: TypecheckRequest): Promise<StageOutcome | undefined> {
   const { root, ownerDir, dirPrefix, owner, memory } = req;
   if (!fs.existsSync(path.join(ownerDir, "tsconfig.json"))) return undefined;
-  const compiler: "vibelang" | "tsc" = owner.stages.types === "tsc" ? "tsc" : "vibelang";
+  const compiler: "vibelang" | "tsc" = tsOwnerText(owner.stages.types) === "tsc" ? "tsc" : "vibelang";
   const contents = (files: string[]) => files.map((file): [string, string] => [path.relative(root, file), fileDigestIfExists(file)]);
   const matches = (saved: [string, string][]) => saved.every(([rel, expected]) => fileDigestIfExists(path.join(root, rel)) === expected);
   const stamps = (paths: readonly WatchedPath[]) => paths.map((entryItem): [string, string, boolean?] =>
