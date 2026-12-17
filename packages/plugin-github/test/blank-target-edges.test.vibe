@@ -93,3 +93,9 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(githubTargetId("a\u200Bb"), undefined)
   assert.strictEqual(githubTargetId("\uFE0F"), undefined)
 })
+
+it("URL objects and missing methods keep their GitHub scope", () => {
+  assert.strictEqual(githubTargetRequest({ url: new URL("https://api.github.com/user") }), true)
+  assert.strictEqual(githubTargetRequest({ url: new URL("https://example.com/user"), method: "GET" }), false)
+  assert.strictEqual(githubTargetRequest({ url: "https://api.github.com/repos/a/b/issues?state=open", method: "POST" }), true)
+})

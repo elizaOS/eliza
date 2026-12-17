@@ -259,7 +259,12 @@ export function githubTargetMethod(method: unknown): string | undefined {
     ? given : undefined
 }
 export function githubTargetRequest(request: { readonly url?: unknown; readonly method?: unknown }): boolean {
-  return githubTargetUrl(request.url) !== undefined
+  // Scope is host plus method by design: path/query/fragment stay the
+  // caller's, a missing method is allowed, and a URL object is read by
+  // its href. A rejected request is returned unauthenticated, never
+  // refused, so the token is protected without changing send behaviour.
+  const url = request.url instanceof URL ? request.url.href : request.url
+  return githubTargetUrl(url) !== undefined
     && (request.method === undefined || githubTargetMethod(request.method) !== undefined)
 }
 module node {
