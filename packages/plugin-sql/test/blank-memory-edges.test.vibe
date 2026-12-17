@@ -34,7 +34,7 @@ it("store no SQL memory by a blank-rendering record or query", () => {
   assert.strictEqual(sqlMemoryQuery({ tableName: "messages", orderDirection: "desc\u200b" }), false)
   assert.strictEqual(sqlMemoryQuery({ textContains: "\u200b" }), false)
   assert.strictEqual(sqlMemoryIds(["mem-1", "mem-2"])?.length, 2)
-  assert.strictEqual(sqlMemoryIds(["mem-1", "mem-1"]), undefined)
+  assert.deepStrictEqual(sqlMemoryIds(["mem-1", "mem-1"]), ["mem-1"])
   assert.strictEqual(sqlMemoryValue(" owner "), "owner")
 })
 
@@ -93,4 +93,10 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(sqlMemoryId("\u0628\u200C\u0627"), "\u0628\u200C\u0627")
   assert.strictEqual(sqlMemoryId("a\u200Bb"), undefined)
   assert.strictEqual(sqlMemoryId("\uFE0F"), undefined)
+})
+
+it("duplicate memory ids deduplicate instead of refusing read or delete", () => {
+  assert.deepStrictEqual(sqlMemoryIds(["mem-1", "mem-2", "mem-1"]), ["mem-1", "mem-2"])
+  assert.strictEqual(sqlMemoryIds(["mem-1", "\u200b"]), undefined)
+  assert.strictEqual(sqlMemoryQuery({ authorEntityIds: ["entity-1", "entity-1"] }), true)
 })

@@ -654,14 +654,18 @@ export function sqlMemoryExactId(value: unknown): string | undefined {
 }
 
 export function sqlMemoryIds(values: readonly unknown[]): string[] | undefined {
+  // Duplicate ids are realistic when callers merge id lists and are not
+  // blank or invalid: deduplicate in first-seen order so read and delete
+  // paths still proceed for the unique valid ids. Only a blank-rendering
+  // or malformed id refuses the list.
   const seen = new Set<string>()
+  const unique: string[] = []
   for (const value of values) {
-    const key = typeof value === "string" ? value.trim() : ""
-    if (key !== "" && seen.has(key)) return undefined
-    seen.add(key)
+    const id = sqlMemoryExactId(value)
+    if (id === undefined) return undefined
+    if (!seen.has(id)) { seen.add(id); unique.push(id) }
   }
-  return values.every((value) => sqlMemoryExactId(value) !== undefined)
-    ? values.map((value) => sqlMemoryExactId(value) ?? "") : undefined
+  return unique
 }
 
 export function sqlMemoryText(text: unknown): boolean {
