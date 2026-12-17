@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { relayItemId } from "../src/index.vibe"
+
+describe("network zero-width relay item id", () => {
+  it.effect("relays the item its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(
+        relayItemId({ tag: "SomeText", given: "item-\u200b7\u2066\u2069\u206a\ufe0f" } as never),
+        "item-7",
+      )
+      assert.strictEqual(relayItemId({ tag: "NoneText" } as never), "")
+    })
+  })
+})
