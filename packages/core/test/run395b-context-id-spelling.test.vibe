@@ -9,4 +9,7 @@ it("A context id reads past its spelling", () => {
   assert.deepStrictEqual(registry.list().map((d) => d.id), ["work", "focus"])
   const again = registry.tryRegister({ id: "wo\u2066rk" } as never)
   assert.strictEqual(again, false)
+  const spaced = new ContextRegistry([{ id: " work\u0007 " }] as never)
+  assert.strictEqual(spaced.has("work" as never), true)
+  assert.strictEqual(spaced.get(" work " as never)?.id, "work")
 })
