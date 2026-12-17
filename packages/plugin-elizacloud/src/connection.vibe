@@ -241,6 +241,14 @@ export function elizaCloudConnectionAccount(value: unknown): string | undefined 
   return elizaCloudConnectionValue(value)
 }
 
+export function elizaCloudConnectionBinding(value: unknown): string {
+  const visible = elizaCloudConnectionAccount(value)
+  if (visible === undefined) {
+    throw new CloudConnectionRejected({ reason: "Cloud connection account must be a visible identity." })
+  }
+  return visible
+}
+
 export function elizaCloudConnectionFingerprint(value: unknown): string | undefined {
   return elizaCloudConnectionValue(value)
 }
@@ -380,11 +388,12 @@ export class ElizaCloudService extends Service {
   }
 
   attach(accountId: string, originUrl: string): Promise<CloudView> {
+    const visibleAccount = elizaCloudConnectionBinding(accountId)
     const validated = validateCloudOrigin(originUrl)
     const nextEpoch = this.view.link.epoch + 1
     return this.runTransition({
       type: "attachCloud",
-      accountId: elizaCloudConnectionAccount(accountId) ?? "",
+      accountId: visibleAccount,
       originId: validated.origin,
       epoch: nextEpoch,
       originAllowed: validated.allowed,
@@ -392,10 +401,15 @@ export class ElizaCloudService extends Service {
   }
 
   observe(accountId: string, originId: string, epoch: number, observation: CloudObservation): Promise<CloudView> {
+    const visibleAccount = elizaCloudConnectionBinding(accountId)
+    const validated = validateCloudOrigin(originId)
+    if (!validated.allowed) {
+      throw new CloudConnectionRejected({ reason: "Cloud connection origin must be a visible allowed origin." })
+    }
     return this.runTransition({
       type: "observeCloud",
-      accountId: elizaCloudConnectionAccount(accountId) ?? "",
-      originId: validateCloudOrigin(originId).origin,
+      accountId: visibleAccount,
+      originId: validated.origin,
       epoch,
       observation,
     })
