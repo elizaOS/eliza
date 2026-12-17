@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { resolveClaudeCliBin } from "../src/vendor-cli-spec.vibe"
+
+describe("resolveClaudeCliBin zero-width PATH entry", () => {
+  it.effect("resolves the vendor CLI in the PATH entry its zero-width characters hide", effect () => {
+    const bin = resolveClaudeCliBin({
+      env: { PATH: "/usr\u200b/bin:/opt/bin" },
+      exists: (candidate) => candidate === "/usr/bin/claude",
+    })
+    try Effect.try(() => assert.strictEqual(bin, "/usr/bin/claude"))
+  })
+})
