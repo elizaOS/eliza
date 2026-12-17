@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { connectorRouteKey, connectorText, normalizeConnectorAccountId, normalizeMessageConnector } from "../src/runtime/connector-registration.vibe"
+
+it("A connector reads past its spelling", () => {
+  assert.strictEqual(connectorText(" telegram\u2066 "), "telegram")
+  assert.strictEqual(normalizeConnectorAccountId("\u2069"), undefined)
+  assert.strictEqual(connectorRouteKey("telegram\u206a", "acct-1\ufe0f"), connectorRouteKey("telegram", "acct-1"))
+  const connector = normalizeMessageConnector("telegram\u2066", { accountId: "acct-1\u2069", capabilities: ["send_message\u206a"], contexts: ["general\ufe0f", "general"] } as never)
+  assert.strictEqual(connector.source, "telegram")
+  assert.strictEqual(connector.accountId, "acct-1")
+  assert.deepStrictEqual(connector.capabilities, ["send_message"])
+  assert.deepStrictEqual(connector.contexts, ["general"])
+})

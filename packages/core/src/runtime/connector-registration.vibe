@@ -8,7 +8,33 @@ import type {
   PostConnectorMetadata,
 } from "../types/runtime.vibe"
 
-function labelFromMessageConnectorSource(source: string): string {
+// eslint-disable-next-line no-control-regex
+export function connectorText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function connectorName(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase()
+}
+
+export function connectorValue(value: unknown): unknown {
+  if (typeof value === "string") return connectorText(value)
+  if (Array.isArray(value)) return value.map((item) => connectorValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[connectorText(key)] = connectorValue(item)
+    return plain
+  }
+  return value
+}
+
+export function connectorNames(values: readonly string[] | undefined): string[] {
+  return [...new Set((values ?? []).map((value) => connectorText(value)).filter(Boolean))]
+}
+
+function labelFromMessageConnectorSource(rawSource: string): string {
+  const source = connectorText(rawSource)
   const label = source
     .replace(/[_-]+/g, " ")
     .trim()
@@ -21,16 +47,19 @@ const CONNECTOR_ACCOUNT_KEY_SEPARATOR = "\u0000"
 export function normalizeConnectorAccountId(
   accountId: unknown,
 ): string | undefined {
-  return (typeof accountId === "string" && accountId.trim()) || undefined
+  return (typeof accountId === "string" && connectorText(accountId)) || undefined
 }
 
-export function connectorRouteKey(source: string, accountId?: string): string {
+export function connectorRouteKey(rawSource: string, rawAccountId?: string): string {
+  const source = connectorText(rawSource)
+  const accountId = normalizeConnectorAccountId(rawAccountId)
   return accountId
     ? `${source}${CONNECTOR_ACCOUNT_KEY_SEPARATOR}${accountId}`
     : source
 }
 
-export function connectorKeySource(key: string): string {
+export function connectorKeySource(rawKey: string): string {
+  const key = rawKey.split(CONNECTOR_ACCOUNT_KEY_SEPARATOR).map((part) => connectorText(part)).join(CONNECTOR_ACCOUNT_KEY_SEPARATOR)
   const separator = key.indexOf(CONNECTOR_ACCOUNT_KEY_SEPARATOR)
   return separator === -1 ? key : key.slice(0, separator)
 }
@@ -50,21 +79,17 @@ function cloneConnectorAccountRef(
 ): ConnectorAccountRef {
   return {
     ...account,
-    source: account.source || source,
+    source: connectorText(account.source || source),
     accountId: normalizeConnectorAccountId(account.accountId),
     capabilities: account.capabilities
       ? account.capabilities.map((capability) => ({
         ...capability,
-        targetKinds: capability.targetKinds
-          ? [...capability.targetKinds]
-          : undefined,
-        scopes: capability.scopes ? [...capability.scopes] : undefined,
-        metadata: capability.metadata
-          ? { ...capability.metadata }
-          : undefined,
+        targetKinds: capability.targetKinds ? connectorNames(capability.targetKinds) : undefined,
+        scopes: capability.scopes ? connectorNames(capability.scopes) : undefined,
+        metadata: capability.metadata ? connectorValue(capability.metadata) as Record<string, unknown> : undefined,
       }))
       : undefined,
-    metadata: account.metadata ? { ...account.metadata } : undefined,
+    metadata: account.metadata ? connectorValue(account.metadata) as Record<string, unknown> : undefined,
   }
 }
 
@@ -81,7 +106,7 @@ function normalizeConnectorAccountRef(
   return cloneConnectorAccountRef(
     {
       ...account,
-      source: account?.source?.trim() || source,
+      source: (account?.source ? connectorText(account.source) : "") || connectorText(source),
       accountId: normalizedAccountId,
     },
     source,
@@ -135,12 +160,14 @@ function presentFields<T, K extends keyof T>(source: T, keys: readonly K[]): Par
 function cloneConnector<C extends ConnectorCore, K extends object>(connector: C, kindFields: K) {
   return {
     ...connector,
+    source: connectorText(connector.source),
+    accountId: normalizeConnectorAccountId(connector.accountId),
     account: connector.account
       ? cloneConnectorAccountRef(connector.account, connector.source)
       : undefined,
     ...kindFields,
-    contexts: [...connector.contexts],
-    metadata: connector.metadata ? { ...connector.metadata } : undefined,
+    contexts: connectorNames(connector.contexts),
+    metadata: connector.metadata ? connectorValue(connector.metadata) as Record<string, unknown> : undefined,
     contentShaping: connector.contentShaping
       ? cloneContentShaping(connector.contentShaping)
       : undefined,
@@ -161,23 +188,25 @@ export function clonePostConnector(connector: PostConnector): PostConnector {
 }
 
 function normalizeConnector<K extends object, H extends object>(
-  source: string,
-  metadata: Partial<ConnectorCore>,
+  rawSource: string,
+  rawMetadata: Partial<ConnectorCore>,
   kindFields: K,
   handlers: H,
 ) {
+  const source = connectorText(rawSource)
+  const metadata = connectorValue(rawMetadata) as Partial<ConnectorCore>
   const accountId = normalizeConnectorAccountId(metadata.accountId)
     ?? normalizeConnectorAccountId(metadata.account?.accountId)
   return {
     source,
     accountId,
     account: normalizeConnectorAccountRef(source, metadata.account, accountId),
-    label: metadata.label?.trim() || labelFromMessageConnectorSource(source),
+    label: (metadata.label ? connectorText(metadata.label) : "") || labelFromMessageConnectorSource(source),
     ...kindFields,
-    contexts: metadata.contexts ? [...metadata.contexts] : [],
-    ...(metadata.accountRouting === "connector" && !accountId && { accountRouting: metadata.accountRouting }),
-    ...(metadata.description && { description: metadata.description }),
-    ...(metadata.metadata && { metadata: { ...metadata.metadata } }),
+    contexts: connectorNames(metadata.contexts),
+    ...(metadata.accountRouting && connectorName(metadata.accountRouting) === "connector" && !accountId && { accountRouting: "connector" as const }),
+    ...(metadata.description && { description: connectorText(metadata.description) }),
+    ...(metadata.metadata && { metadata: connectorValue(metadata.metadata) as Record<string, unknown> }),
     ...handlers,
     ...(metadata.contentShaping && { contentShaping: cloneContentShaping(metadata.contentShaping) }),
   }
@@ -191,12 +220,8 @@ export function normalizeMessageConnector(
     source,
     metadata,
     {
-      capabilities: metadata.capabilities
-        ? [...metadata.capabilities]
-        : ["send_message"],
-      supportedTargetKinds: metadata.supportedTargetKinds
-        ? [...metadata.supportedTargetKinds]
-        : [],
+      capabilities: metadata.capabilities ? connectorNames(metadata.capabilities) : ["send_message"],
+      supportedTargetKinds: connectorNames(metadata.supportedTargetKinds),
     },
     presentFields(metadata, MESSAGE_CONNECTOR_HANDLERS),
   )
@@ -209,7 +234,7 @@ export function normalizePostConnector(
   return normalizeConnector(
     source,
     metadata,
-    { capabilities: metadata.capabilities ? [...metadata.capabilities] : ["post"] },
+    { capabilities: metadata.capabilities ? connectorNames(metadata.capabilities) : ["post"] },
     presentFields(metadata, POST_CONNECTOR_HANDLERS),
   )
 }
