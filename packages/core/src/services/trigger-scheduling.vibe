@@ -7,6 +7,26 @@ export const MIN_TRIGGER_INTERVAL_MS = 60_000
 export const MAX_TRIGGER_INTERVAL_MS = 31 * 24 * 60 * 60 * 1000
 export const DISABLED_TRIGGER_INTERVAL_MS = 365 * 24 * 60 * 60 * 1000
 
+// eslint-disable-next-line no-control-regex
+export function triggerText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function triggerValue(value: unknown): unknown {
+  if (typeof value === "string") return triggerText(value)
+  if (Array.isArray(value)) return value.map((item) => triggerValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[triggerText(key)] = triggerValue(item)
+    return plain
+  }
+  return value
+}
+
+export function triggerName(value: unknown): string {
+  return typeof value === "string" ? triggerText(value) : ""
+}
+
 const CRON_FIELDS = 5
 
 const CRON_SCAN_WINDOW_MS = 8 * 366 * 24 * 60 * 60 * 1000
@@ -77,7 +97,8 @@ const CRON_RANGES: readonly CronRange[] = [
   { min: 0, max: 6, sundayIsSeven: true, names: DAY_NAMES },
 ]
 
-function parseInteger(raw: string): number | null {
+function parseInteger(rawValue: string): number | null {
+  const raw = triggerText(rawValue)
   if (!/^-?\d+$/.test(raw)) return null
   const value = Number(raw)
   if (!Number.isFinite(value)) return null
@@ -85,7 +106,7 @@ function parseInteger(raw: string): number | null {
 }
 
 function resolveCronToken(raw: string, range: CronRange): number | null {
-  const token = raw.trim()
+  const token = triggerText(raw)
   if (/^[A-Za-z]{3}$/.test(token)) {
     const value = range.names?.[token.toLowerCase()]
     return value === undefined ? null : value
@@ -107,16 +128,16 @@ function parseCronPart(part: string, range: CronRange): Set<number> | null {
   const foldValue = (value: number): number => range.sundayIsSeven && value === range.max + 1 ? range.min : value
 
   for (const chunkRaw of chunks) {
-    const chunk = chunkRaw.trim()
+    const chunk = triggerText(chunkRaw)
     if (!chunk) return null
 
     const stepParts = chunk.split("/")
     if (stepParts.length > 2) return null
 
-    const step = stepParts.length === 2 ? parseInteger(stepParts[1].trim()) : 1
+    const step = stepParts.length === 2 ? parseInteger(triggerText(stepParts[1])) : 1
     if (step === null || step <= 0) return null
 
-    const base = stepParts[0].trim()
+    const base = triggerText(stepParts[0])
     if (base === "*") {
       for (let value = range.min; value <= range.max; value += step) {
         output.add(value)
@@ -159,9 +180,9 @@ export function normalizeTriggerIntervalMs(intervalMs: number): number {
 }
 
 export function parseCronExpression(expression: string): CronSchedule | null {
-  const trimmed = expression.trim()
+  const trimmed = triggerText(expression)
   if (!trimmed) return null
-  const parts = trimmed.split(/\s+/)
+  const parts = trimmed.split(/\s+/).map((part) => triggerText(part))
   if (parts.length !== CRON_FIELDS) return null
 
   const minute = parseCronPart(parts[0], CRON_RANGES[0])
@@ -180,8 +201,8 @@ export function parseCronExpression(expression: string): CronSchedule | null {
     dayOfMonth,
     month,
     dayOfWeek,
-    dayOfMonthRestricted: !parts[2].trim().startsWith("*"),
-    dayOfWeekRestricted: !parts[4].trim().startsWith("*"),
+    dayOfMonthRestricted: !triggerText(parts[2]).startsWith("*"),
+    dayOfWeekRestricted: !triggerText(parts[4]).startsWith("*"),
   }
 }
 
@@ -277,7 +298,7 @@ function cronMatches(
   timezone: string | undefined,
   formatter: Intl.DateTimeFormat | null,
 ): boolean {
-  if (!timezone || timezone === "UTC" || !formatter) {
+  if (!timezone || triggerText(timezone) === "UTC" || !formatter) {
     return cronMatchesUTC(schedule, candidateMs)
   }
   const candidateOffset = offsetMsFromFormatter(formatter, candidateMs)
@@ -324,8 +345,9 @@ export function computeNextCronRunAtMs(
 
   const cutoff = Math.min(start + CRON_SCAN_WINDOW_MS, MAX_REPRESENTABLE_MS)
 
-  const formatter = timezone && timezone !== "UTC" ? buildTzFormatter(timezone) : null
-  if (timezone && timezone !== "UTC" && !formatter) return null
+  const plainTimezone = timezone === undefined ? undefined : triggerText(timezone)
+  const formatter = plainTimezone && plainTimezone !== "UTC" ? buildTzFormatter(plainTimezone) : null
+  if (plainTimezone && plainTimezone !== "UTC" && !formatter) return null
   let checkedDay = Number.NaN
   let dayCanMatch = false
 
@@ -346,7 +368,7 @@ export function computeNextCronRunAtMs(
       candidate = day + CRON_DAY_MS - CRON_MINUTE_MS
       continue
     }
-    if (cronMatches(schedule, candidate, timezone, formatter)) {
+    if (cronMatches(schedule, candidate, plainTimezone, formatter)) {
       return candidate
     }
   }
@@ -362,12 +384,12 @@ effect function resolveScheduledAtIsoInTimeZone(
   scheduledAtIso: string,
   timezone: string,
 ): string!InvalidTimeZone {
-  const trimmed = scheduledAtIso.trim()
-  if (!OFFSETLESS_ISO_DATE_TIME.test(trimmed)) return scheduledAtIso
+  const trimmed = triggerText(scheduledAtIso)
+  if (!OFFSETLESS_ISO_DATE_TIME.test(trimmed)) return triggerText(scheduledAtIso)
   const wallMs = Date.parse(`${trimmed}Z`)
   if (!Number.isFinite(wallMs)) return scheduledAtIso
-  const formatter = buildTzFormatter(timezone)
-  if (!formatter) throw new InvalidTimeZone({ message: `Invalid time zone: ${timezone}` })
+  const formatter = buildTzFormatter(triggerText(timezone))
+  if (!formatter) throw new InvalidTimeZone({ message: `Invalid time zone: ${triggerText(timezone)}` })
 
   const fractionMs = wallMs % 1000
   const wallSecondMs = wallMs - fractionMs
@@ -384,7 +406,7 @@ effect function resolveScheduledAtIsoInTimeZone(
 export const resolveScheduledAtIsoInTimeZoneOrThrow = thrown(failingAs(RangeError, resolveScheduledAtIsoInTimeZone))
 
 export function parseScheduledAtIso(scheduledAtIso: string): number | null {
-  const timestamp = Date.parse(scheduledAtIso)
+  const timestamp = Date.parse(triggerText(scheduledAtIso))
   if (!Number.isFinite(timestamp)) return null
   return timestamp
 }
@@ -410,22 +432,23 @@ effect function resolveTriggerTiming(
   trigger: TriggerConfig,
   nowMs: number,
 ): (TriggerTiming | null)!UnsupportedTriggerType {
-  if (!trigger.enabled) return null
-  switch (trigger.triggerType) {
+  const plainTrigger = triggerValue(trigger) as TriggerConfig
+  if (!plainTrigger.enabled) return null
+  switch (plainTrigger.triggerType) {
     case "interval":
-      return timingEvery(nowMs, normalizeTriggerIntervalMs(trigger.intervalMs ?? 0))
+      return timingEvery(nowMs, normalizeTriggerIntervalMs(plainTrigger.intervalMs ?? 0))
     case "once": {
-      const scheduledAt = trigger.scheduledAtIso ? parseScheduledAtIso(trigger.scheduledAtIso) : null
+      const scheduledAt = plainTrigger.scheduledAtIso ? parseScheduledAtIso(plainTrigger.scheduledAtIso) : null
       return timingUntil(nowMs, scheduledAt === null ? null : Math.max(scheduledAt, nowMs))
     }
     case "cron":
-      return trigger.cronExpression
-        ? timingUntil(nowMs, computeNextCronRunAtMs(trigger.cronExpression, nowMs, trigger.timezone))
+      return plainTrigger.cronExpression
+        ? timingUntil(nowMs, computeNextCronRunAtMs(plainTrigger.cronExpression, nowMs, plainTrigger.timezone))
         : null
     case "event":
       return timingEvery(nowMs, DISABLED_TRIGGER_INTERVAL_MS)
     default: {
-      const exhaustiveCheck: never = trigger.triggerType
+      const exhaustiveCheck: never = plainTrigger.triggerType
       throw new UnsupportedTriggerType({ message: `Unsupported trigger type: ${exhaustiveCheck as string}` })
     }
   }
@@ -449,7 +472,7 @@ export function recordsMissedScheduledOccurrences(
   const value = typeof configured === "string"
     ? configured
     : (processEnv() as NodeJS.ProcessEnv | undefined)?.[MISSED_SCHEDULED_OCCURRENCES_SETTING]
-  return value === "record"
+  return typeof value === "string" && triggerText(value) === "record"
 }
 
 module node {
