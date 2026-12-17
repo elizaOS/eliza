@@ -1,0 +1,19 @@
+import { assert, describe, it } from "@effect/vitest"
+import { joinNativeWifi } from "../src/index.vibe"
+
+describe("joinNativeWifi non-boolean link flags", () => {
+  it.effect("confirms no join on a validated flag that is not a boolean", effect () => {
+    const device = (connectivity: unknown) => ({
+      getCapabilities: async () => ({ sdk: 34, approvedJoin: true, internetPanel: true }),
+      addNetworkWithApproval: async () => ({ status: "connected" }),
+      openInternetPanel: async () => "Opened",
+      getConnectivity: async () => connectivity,
+    })
+    const unvalidated = try joinNativeWifi({ ssid: "HomeWifi" }, device({ online: true, validated: "false", captivePortal: false, ssid: "HomeWifi" }) as never)
+    const noPortal = try joinNativeWifi({ ssid: "HomeWifi" }, device({ online: true, validated: true, captivePortal: "false", ssid: "HomeWifi" }) as never)
+    try Effect.try(() => {
+      assert.strictEqual(unvalidated.report, "WifiJoinUnverified")
+      assert.strictEqual(noPortal.report, "WifiJoined")
+    })
+  })
+})
