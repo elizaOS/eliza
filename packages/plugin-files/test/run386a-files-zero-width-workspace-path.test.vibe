@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { normalizeWorkspacePath } from "../src/index.vibe"
+
+describe("workspace zero-width path", () => {
+  it.effect("opens the workspace file its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(normalizeWorkspacePath("docs\u200b/notes.txt\u2066\u2069\u206a\ufe0f"), "docs/notes.txt")
+      assert.strictEqual(normalizeWorkspacePath("docs\\trip\u2066s\\plan.md"), "docs/trips/plan.md")
+    })
+  })
+})
