@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { classify, classifyText, refinedTarget } from "../../gen/classify.ts"
+
+it("A definition reads past its spelling", () => {
+  assert.strictEqual(classifyText(" alwaysOk\u2066 "), "alwaysOk")
+  const roles = classify([{ name: "withdraw\u2069", sig: { params: [{ name: "state", type: { kind: "state" } }, { name: "by\u206a", type: { kind: "str" } }], result: { kind: "state" } } }, { name: "canWithdraw\ufe0f", sig: { params: [{ name: "state", type: { kind: "state" } }], result: { kind: "bool" } } }, { name: "alwaysOk\u2066", sig: { params: [{ name: "state", type: { kind: "state" } }], result: { kind: "bool" } } }] as never, { kind: "state" } as never, ((d: { sig: unknown }) => d.sig) as never, { shape: (t: { kind: string }) => t.kind, resolve: (t: unknown) => t, fields: () => [], holdsSet: () => false } as never, [])
+  assert.deepStrictEqual(roles.transitions.map((t) => [t.name, t.guard]), [["withdraw", "canWithdraw"]])
+  assert.deepStrictEqual(roles.always, ["alwaysOk"])
+  assert.strictEqual(refinedTarget({ fn: "refinesBase", of: { alias: "Base", module: "base", stateType: {}, transitions: [{ name: "pay\u2066", params: [], guard: undefined, guardParams: [], emits: false }] } } as never, "pay\u2069")?.name, "pay\u2066")
+})
