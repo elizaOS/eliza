@@ -1,0 +1,35 @@
+import { assert, describe, it } from "@effect/vitest"
+import { SchedulingService } from "../src/index.vibe"
+
+describe("scheduling zero-width registry ids", () => {
+  it.effect("resolves the gate, ladder and hook their zero-width characters hide", effect () => {
+    const service = new SchedulingService()
+    let gateRuns = 0
+    let hookRuns = 0
+    const gate = {
+      id: "all\u200bow\u2066\u2069\u206a\uufe0f",
+      evaluate: () => { gateRuns += 1; return true },
+    }
+    const hook = {
+      id: "ti\u200bck\u2066\u2069\u206a\uufe0f",
+      onTick: () => { hookRuns += 1 },
+    }
+    const registered = [
+      service.registerGate(gate as never),
+      service.registerEscalationLadder({
+        id: "urg\u200bent\u2066\u2069\u206a\uufe0f", delaysMs: [60_000, 300_000], maxSteps: 2,
+      } as never),
+      service.registerTickHook(hook as never),
+    ]
+    const gates = try tryPromise(() => service.evaluateGates("dossier", 15_000))
+    try tryPromise(() => service.runTick(15_000))
+    try Effect.try(() => {
+      assert.deepStrictEqual(registered, [true, true, true])
+      assert.strictEqual(service.resolveEscalationDelayMs("urgent", 0), 60_000)
+      assert.strictEqual(service.resolveEscalationDelayMs("urg\u2066ent\u2069", 1), 300_000)
+      assert.strictEqual(gates, true)
+      assert.strictEqual(gateRuns, 1)
+      assert.strictEqual(hookRuns, 1)
+    })
+  })
+})
