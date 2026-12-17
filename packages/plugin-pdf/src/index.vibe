@@ -69,6 +69,39 @@ function readInfoText(info: Record<string, unknown>, key: string): string | unde
   return trimmed === "" ? undefined : trimmed
 }
 
+// PDF Info dates use the PDF date format (D:YYYYMMDDHHmmSSOHH'mm'), not
+// ISO 8601, so a raw CreationDate reaches callers as "D:20261216070602+07'00'"
+// while every other metadata field is normalized. Convert a well-formed PDF
+// date to ISO 8601 (UTC when it carries an offset or Z, naive local time
+// when it does not); leave non-PDF-format values as they were read, and omit
+// a PDF-format date whose components do not form a real date.
+function readInfoDate(info: Record<string, unknown>, key: string): string | undefined {
+  const raw = readInfoText(info, key)
+  if (raw === undefined || !raw.startsWith("D:")) return raw
+  const matched = /^D:(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?(?:([+-])(\d{2})'?(\d{2})?'?|(Z))?$/.exec(raw)
+  if (matched === null) return undefined
+  const [, year, month = "01", day = "01", hour = "00", minute = "00", second = "00", sign, offsetHour = "00", offsetMinute = "00", zulu] = matched
+  const parts = [year, month, day, hour, minute, second].map((part) => Number.parseInt(part, 10))
+  const instant = new Date(Date.UTC(2000, parts[1] - 1, parts[2], parts[3], parts[4], parts[5]))
+  instant.setUTCFullYear(parts[0])
+  const roundTrips =
+    instant.getUTCFullYear() === parts[0] &&
+    instant.getUTCMonth() === parts[1] - 1 &&
+    instant.getUTCDate() === parts[2] &&
+    instant.getUTCHours() === parts[3] &&
+    instant.getUTCMinutes() === parts[4] &&
+    instant.getUTCSeconds() === parts[5]
+  if (!roundTrips) return undefined
+  if (sign === undefined && zulu === undefined) {
+    return `${year}-${month}-${day}T${hour}:${minute}:${second}`
+  }
+  if (sign !== undefined) {
+    const offsetMs = (Number.parseInt(offsetHour, 10) * 60 + Number.parseInt(offsetMinute, 10)) * 60_000
+    instant.setTime(instant.getTime() + (sign === "+" ? -offsetMs : offsetMs))
+  }
+  return instant.toISOString()
+}
+
 function normalizeMetadata(raw: unknown): PdfDocumentMetadata {
   if (typeof raw !== "object" || raw === null || !("info" in raw)) return {}
   const infoValue = (raw as { readonly info?: unknown }).info
@@ -80,8 +113,8 @@ function normalizeMetadata(raw: unknown): PdfDocumentMetadata {
   const keywords = readInfoText(info, "Keywords")
   const creator = readInfoText(info, "Creator")
   const producer = readInfoText(info, "Producer")
-  const creationDate = readInfoText(info, "CreationDate")
-  const modificationDate = readInfoText(info, "ModDate")
+  const creationDate = readInfoDate(info, "CreationDate")
+  const modificationDate = readInfoDate(info, "ModDate")
   const pdfFormatVersion = readInfoText(info, "PDFFormatVersion")
   return {
     ...(title !== undefined ? { title } : {}),
