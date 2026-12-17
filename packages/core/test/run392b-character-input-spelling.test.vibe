@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { characterText, mergeCharacterDefaults, normalizeCharacterInput } from "../src/character.vibe"
+
+it("A character reads past its spelling", () => {
+  assert.strictEqual(characterText(" Eliza\u2066 "), "Eliza")
+  const normalized = normalizeCharacterInput({ name: "Eliza\u2069", username: "eliza\u206a", topics: ["music\ufe0f"], plugins: ["@elizaos/plugin\u2066-sql"], bio: "hi\u2069" })
+  assert.strictEqual(normalized.name, "Eliza")
+  assert.strictEqual(normalized.username, "eliza")
+  assert.deepStrictEqual(normalized.topics, ["music"])
+  assert.deepStrictEqual(normalized.plugins, ["@elizaos/plugin-sql"])
+  assert.strictEqual(mergeCharacterDefaults({ name: "\u2066" }).name, "Unnamed Character")
+})

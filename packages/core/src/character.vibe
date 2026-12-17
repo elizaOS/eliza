@@ -19,6 +19,26 @@ type CharacterDocumentItem =
 
 type MessageExamplesInput = MessageExampleGroup[] | MessageExample[][]
 
+// eslint-disable-next-line no-control-regex
+export function characterText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function characterValue(value: unknown): unknown {
+  if (typeof value === "string") return characterText(value)
+  if (Array.isArray(value)) return value.map((item) => characterValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[characterText(key)] = characterValue(item)
+    return plain
+  }
+  return value
+}
+
+export function characterName(value: unknown): string {
+  return typeof value === "string" ? characterText(value) : ""
+}
+
 export interface CharacterInput {
   id?: string
   name?: string
@@ -121,6 +141,7 @@ function normalizeDocumentItem(
 export function normalizeCharacterInput(
   input: CharacterInput,
 ): NormalizedCharacterInput {
+  input = characterValue(input) as CharacterInput
   const bioValue = input.bio
   const normalizedBio = bioValue === undefined
     ? []
@@ -207,7 +228,7 @@ export function validateCharacterConfig(character: Character): {
   isValid: boolean
   errors: string[]
 } {
-  const validationResult = validateCharacter(character)
+  const validationResult = validateCharacter(characterValue(character) as Character)
 
   if (validationResult.success) {
     return {
@@ -226,6 +247,6 @@ export function mergeCharacterDefaults(char: CharacterInput): Character {
   const normalized = normalizeCharacterInput(char)
   return {
     ...normalized,
-    name: normalized.name || "Unnamed Character",
+    name: characterText(normalized.name ?? "") || "Unnamed Character",
   } as Character
 }
