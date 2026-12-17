@@ -303,6 +303,8 @@ export function normalizeCaptionText(text: string): string {
         .replace(/&lt;/g, "<")
         .replace(/&gt;/g, ">")
         .replace(/&quot;/g, "\"")
+        .replace(/&lcub;/g, "{")
+        .replace(/&rcub;/g, "}")
         .replace(/&(?:apos|#39);/g, "'")
         .replace(/&amp;/g, "&")
         .trim()
