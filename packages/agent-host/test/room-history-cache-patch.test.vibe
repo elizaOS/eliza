@@ -1,0 +1,38 @@
+// spec/agent/conversation/planning.md, "The model reads what was said in the conversation, in a window taken once for the whole turn"
+import { assert, describe, it } from "@effect/vitest"
+import type { Memory, UUID } from "@elizaos/core"
+import { AdapterRoomHistoryCache } from "../src/conversation/room-history-cache.vibe"
+
+const roomA = "00000000-0000-4000-8000-0000000000a1" as UUID
+const roomB = "00000000-0000-4000-8000-0000000000b2" as UUID
+const memory = (id: string, roomId: UUID, createdAt: number): Memory => ({
+  id: id as UUID,
+  roomId,
+  entityId: roomA,
+  agentId: roomA,
+  content: { text: id },
+  createdAt,
+})
+
+describe("AdapterRoomHistoryCache patchUpdated", () => {
+  it.effect("keeps no moved memory in its old room and no re-dated memory in a stale window", effect () => {
+    const cache = new AdapterRoomHistoryCache()
+    cache.put(roomA, 2, [memory("m1", roomA, 3), memory("m2", roomA, 2)], 2)
+    cache.put(roomB, 2, [memory("m3", roomB, 3)], 1)
+    cache.patchUpdated([memory("m1", roomB, 3)])
+    try Effect.try(() => {
+      assert.strictEqual(cache.get(roomA, 2), undefined)
+      assert.strictEqual(cache.get(roomB, 2), undefined)
+    })
+
+    const redated = new AdapterRoomHistoryCache()
+    redated.put(roomA, 2, [memory("new", roomA, 10), memory("mid", roomA, 9)], 3)
+    redated.patchUpdated([memory("mid", roomA, 1)])
+    try Effect.try(() => assert.strictEqual(redated.get(roomA, 2), undefined))
+
+    const inPlace = new AdapterRoomHistoryCache()
+    inPlace.put(roomA, 2, [memory("m1", roomA, 3), memory("m2", roomA, 2)], 2)
+    inPlace.patchUpdated([{ ...memory("m1", roomA, 3), content: { text: "edited" } }])
+    try Effect.try(() => assert.strictEqual(inPlace.get(roomA, 2)?.recent[0]?.content.text, "edited"))
+  })
+})
