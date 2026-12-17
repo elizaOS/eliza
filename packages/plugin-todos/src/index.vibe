@@ -3,6 +3,7 @@ import {
   defineAction,
   defineProvider,
   isAffirmativeConfirmationReply,
+  parseWorkStatusValue,
   Service,
   type IAgentRuntime,
   type IDatabaseAdapter,
@@ -210,13 +211,19 @@ function parseTarget(target: string, state: Todos): { readonly content: string; 
   return { content: trimmed, todoId: 0 }
 }
 
+const todoStatusOf: Readonly<Record<string, TodoStatus>> = {
+  pending: "TodoPending",
+  in_progress: "TodoInProgress",
+  completed: "TodoCompleted",
+  cancelled: "TodoCancelled",
+}
+
 function statusFilterOf(raw: string): TodoListFilter {
-  const normalized = raw.trim().toLowerCase()
-  if (normalized === "pending") return { tag: "SelectedTodoStatus", wantedStatus: "TodoPending" }
-  if (normalized === "in_progress" || normalized === "in-progress") return { tag: "SelectedTodoStatus", wantedStatus: "TodoInProgress" }
-  if (normalized === "completed" || normalized === "done") return { tag: "SelectedTodoStatus", wantedStatus: "TodoCompleted" }
-  if (normalized === "cancelled" || normalized === "canceled") return { tag: "SelectedTodoStatus", wantedStatus: "TodoCancelled" }
-  return { tag: "EveryTodo" }
+  const status = parseWorkStatusValue(raw, Object.keys(todoStatusOf))
+  const wantedStatus = status === undefined ? undefined : todoStatusOf[status]
+  return wantedStatus === undefined
+    ? { tag: "EveryTodo" }
+    : { tag: "SelectedTodoStatus", wantedStatus }
 }
 
 const runtimeTodoServices = new WeakMap<IAgentRuntime, TodosService>()
