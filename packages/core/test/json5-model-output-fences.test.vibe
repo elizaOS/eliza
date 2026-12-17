@@ -102,6 +102,58 @@ it.effect("parseJSONObjectFromText parses tilde-fenced JSON and json info string
   })
 })
 
+it.effect("parseJSONObjectFromText reads a compact json fence whose info string carries attributes (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
+  const attributedThenFormal = '```json title=x {"a":1} ```\n```json\n{"b":2}\n```'
+
+  assert.deepStrictEqual({
+    doubleQuoted: parseJSONObjectFromText('```json title="response.json" {"ok":true} ```'),
+    bareValue: parseJSONObjectFromText('```json title=response.json {"ok":true} ```'),
+    quotedBraces: parseJSONObjectFromText("```json title='{\"meta\":true}' {\"ok\":true} ```"),
+    bareWord: parseJSONObjectFromText('```json linenums {"ok":true} ```'),
+    json5TrailingComma: parseJSONObjectFromText('```json5 title=x {title: "Garden",} ```'),
+    array: extractAndParseJSONObjectFromTextOrThrow('```json title=x ["a",2] ```'),
+    payloadOnOpener: parseJSONObjectFromText('```json title=x {"ok":true}\n```'),
+    prose: parseJSONObjectFromText('Here:\n```json title=x {"ok":true} ```\nDone'),
+    attrThenComment: parseJSONObjectFromText('```json title=x /* note */ {"ok":true} ```'),
+    highlightRange: parseJSONObjectFromText('```json {1,3} {"ok":true} ```'),
+    multipleAttrs: parseJSONObjectFromText('```json title="my file.json" linenums {"ok":true} ```'),
+    attachedValue: parseJSONObjectFromText('```json title=x{"ok":true}```'),
+    firstFenceWins: parseJSONObjectFromText(attributedThenFormal),
+    jsonl: parseJSONObjectFromText('```jsonl title=x {"ok":true} ```'),
+    ts: parseJSONObjectFromText('```ts title=x {"ok":true} ```'),
+    unlabeled: parseJSONObjectFromText('``` title=x {"ok":true} ```'),
+    garbagePayload: parseJSONObjectFromText('```json title=x notjson ```'),
+    trailingJunk: parseJSONObjectFromText('```json title=x {"ok":true} trailing ```'),
+    scalar: parseJSONObjectFromText('```json title=x 42 ```'),
+    unquotedBraceValue: parseJSONObjectFromText('```json title={"a":1} {"b":2} ```'),
+    payloadKeyTitle: parseJSONObjectFromText('```json {"title":"x"} ```'),
+    formalUnchanged: parseJSONObjectFromText('```json title=x\n{"ok":true}\n```'),
+  }, {
+    doubleQuoted: { ok: true },
+    bareValue: { ok: true },
+    quotedBraces: { ok: true },
+    bareWord: { ok: true },
+    json5TrailingComma: { title: "Garden" },
+    array: ["a", 2],
+    payloadOnOpener: { ok: true },
+    prose: { ok: true },
+    attrThenComment: { ok: true },
+    highlightRange: { ok: true },
+    multipleAttrs: { ok: true },
+    attachedValue: { ok: true },
+    firstFenceWins: { a: 1 },
+    jsonl: null,
+    ts: null,
+    unlabeled: null,
+    garbagePayload: null,
+    trailingJunk: null,
+    scalar: null,
+    unquotedBraceValue: null,
+    payloadKeyTitle: { title: "x" },
+    formalUnchanged: { ok: true },
+  })
+})
+
 it.effect("Read whole model responses with formal and compact fences (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
   const tildeJson = [
     "~~~json",
