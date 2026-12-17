@@ -19,7 +19,7 @@ export interface CodexCliSpecOptions {
 }
 
 module node {
-  import { existsSync } from "node:fs"
+  import { statSync } from "node:fs"
   import path from "node:path"
   import type { PtySpawnSpec } from "./types.vibe"
   import type { ClaudeCliSpecOptions, CodexCliSpecOptions } from "./vendor-cli-spec.vibe"
@@ -73,7 +73,13 @@ module node {
     installHint: string,
   ): string {
     const env = opts?.env ?? process.env
-    const exists = opts?.exists ?? existsSync
+    const exists = opts?.exists ?? ((candidate: string) => {
+      try {
+        return statSync(candidate).isFile()
+      } catch {
+        return false
+      }
+    })
     const override = env[overrideKey]?.trim()
     if (override) {
       if (!exists(override)) {
