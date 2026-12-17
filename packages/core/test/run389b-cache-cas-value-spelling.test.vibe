@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { cacheText, encodeCacheCasValueOrThrow } from "../src/database/cache-cas.vibe"
+
+it("A cache value reads past its spelling", () => {
+  assert.strictEqual(cacheText(" room\u2066 "), "room")
+  assert.strictEqual(encodeCacheCasValueOrThrow({ ["room\u2069"]: "open\u206a", state: "ready\ufe0f" }), encodeCacheCasValueOrThrow({ room: "open", state: "ready" }))
+  assert.strictEqual(encodeCacheCasValueOrThrow(["a\u2066"]), encodeCacheCasValueOrThrow(["a"]))
+})
