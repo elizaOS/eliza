@@ -111,7 +111,7 @@ effect function authorizeManageServerDestination(
   }
 
   invalidateRelatedEntityIds(runtime, requesterEntityId)
-  const requesterEntityIds = try getVerifiedRelatedEntityIds(runtime, requesterEntityId)
+  const requesterEntityIds = Array.from(new Set((try getVerifiedRelatedEntityIds(runtime, requesterEntityId)).map((entityId) => manageDestText(entityId))))
   const [requesterRoomLists, agentRoomIds] = try.all [
     forEach(
       requesterEntityIds,
@@ -132,17 +132,21 @@ effect function authorizeManageServerDestination(
       (roomId) => agentRooms.has(roomId) && destinationRoomIds.has(roomId),
     )
     if (sharedDestinationRoomIds.length === 0) continue
+    const rawMetadata = world.metadata as RolesWorldMetadata | undefined
+    const metadata = rawMetadata?.roles
+      ? { ...rawMetadata, roles: Object.fromEntries(Object.entries(rawMetadata.roles).map(([id, granted]) => [manageDestText(id), manageDestText(granted)])) as RolesWorldMetadata["roles"] }
+      : rawMetadata
     const role = try resolveEntityRole(
       runtime,
       world,
-      world.metadata as RolesWorldMetadata | undefined,
+      metadata,
       entityId,
     )
     if (!hasAtLeastRole(manageDestText(role) as typeof role, "ADMIN")) continue
     return {
       ...destination,
       requesterEntityId,
-      authorizedEntityId: entityId,
+      authorizedEntityId: manageDestText(entityId),
       role: manageDestText(role) === "OWNER" ? "OWNER" : "ADMIN",
       bindingRoomIds: sharedDestinationRoomIds,
     }
