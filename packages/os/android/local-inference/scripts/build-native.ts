@@ -83,7 +83,18 @@ function fail(message) {
   process.exit(1);
 }
 
-export function parseArgs(argv) {
+// eslint-disable-next-line no-control-regex
+export function nativeText(value) {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim();
+}
+
+// eslint-disable-next-line no-control-regex
+export function nativeName(value) {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase();
+}
+
+export function parseArgs(rawArgv) {
+  const argv = rawArgv.map((arg) => nativeText(arg));
   const args = {
     workspace: "",
     out: path.join(moduleDir, "native"),
@@ -100,13 +111,14 @@ export function parseArgs(argv) {
     }
     if (argv[i] === "--workspace") args.workspace = path.resolve(value);
     else if (argv[i] === "--out") args.out = path.resolve(value);
-    else if (argv[i] === "--abi") args.abis.push(value);
+    else if (argv[i] === "--abi") args.abis.push(nativeName(value));
     else if (argv[i] === "--model-cache") args.modelCache = path.resolve(value);
     else if (argv[i] === "--python") args.python = value;
     else fail(`unknown argument ${argv[i]}`);
     i++;
   }
   if (!args.workspace) fail("--workspace is required");
+  args.abis = [...new Set(args.abis)];
   if (args.abis.length === 0) args.abis = ABIS;
   for (const abi of args.abis)
     if (!ABIS.includes(abi)) fail(`unsupported --abi ${abi}`);
@@ -385,13 +397,15 @@ export async function buildModels(args, pins, bundle, withSpanish = false) {
 }
 
 /** stage-elizavoice-lib.ts arguments for one ABI. */
-export function stageLibArgs(args, abi, espeakDir) {
+export function stageLibArgs(args, rawAbi, rawEspeakDir) {
+  const abi = nativeName(rawAbi);
+  const espeakDir = nativeText(rawEspeakDir);
   return [
     path.join(moduleDir, "scripts/stage-elizavoice-lib.ts"),
     "--abi",
     abi,
     "--out",
-    path.join(args.out, "jniLibs", abi),
+    path.join(nativeText(args.out), "jniLibs", abi),
     "--espeak-dir",
     espeakDir,
     ...(args.ffiExportsOnly ? ["--ffi-exports-only"] : []),

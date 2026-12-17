@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { nativeText, parseArgs, stageLibArgs } from "../android/local-inference/scripts/build-native.ts"
+
+it("A native build reads past its spelling", () => {
+  assert.strictEqual(nativeText(" --workspace\u2066 "), "--workspace")
+  const args = parseArgs(["--workspace\u2069", "/tmp/work\u206a", "--abi", "arm64-v8a\ufe0f", "--abi", "arm64-v8a", "--ffi-exports-only\u2066"])
+  assert.deepStrictEqual(args.abis, ["arm64-v8a"])
+  assert.isTrue(args.ffiExportsOnly)
+  assert.include(stageLibArgs(args, "x86_64\u2069", "/tmp/espeak\u206a"), "x86_64")
+})
