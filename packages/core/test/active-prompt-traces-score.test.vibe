@@ -1,0 +1,126 @@
+// spec/core/traces.md, "Story: Retain enrich and retire active trace records"; spec/core/traces.md, "Recording preserves the insertion position of a replacement in its run"
+import { describe, expect, it } from "@effect/vitest"
+import { ActivePromptTraces } from "../src/runtime/active-prompt-traces.vibe"
+import type { ExecutionTrace, ScoreSignal } from "../src/prompt-optimization.vibe"
+
+function makeTrace(id: string, runId: string): ExecutionTrace {
+  return {
+    id,
+    runId,
+    createdAt: Date.now(),
+    traceVersion: 1,
+    type: "trace",
+    promptKey: "test.prompt",
+    modelSlot: "TEXT_LARGE" as ExecutionTrace["modelSlot"],
+    modelId: "test-model",
+    templateHash: "hash",
+    schemaFingerprint: "fp",
+    variant: "baseline",
+    parseSuccess: true,
+    schemaValid: true,
+    validationCodesMatched: true,
+    retriesUsed: 0,
+    tokenEstimate: 10,
+    latencyMs: 10,
+    scoreCard: {
+      signals: [],
+      compositeScore: 0,
+    },
+  }
+}
+
+describe("active-prompt-traces composite scoring and enrichment bounds", () => {
+  it("ignores non-finite signal values and invalid or negative weights without poisoning compositeScore", () => {
+    const traces = new ActivePromptTraces()
+    const trace = makeTrace("t-1", "run-1")
+    traces.record(trace)
+
+    traces.enrichTrace("run-1", { source: "fixture", kind: "quality", value: 0.8, weight: 2 })
+    expect(trace.scoreCard.compositeScore).toBe(0.8)
+
+    traces.enrichTrace("run-1", { source: "fixture", kind: "bad-inf", value: Number.POSITIVE_INFINITY, weight: 1 })
+    expect(trace.scoreCard.compositeScore).toBe(0.8)
+
+    traces.enrichTrace("run-1", { source: "fixture", kind: "bad-ninf", value: Number.NEGATIVE_INFINITY, weight: 1 })
+    expect(trace.scoreCard.compositeScore).toBe(0.8)
+
+    traces.enrichTrace("run-1", { source: "fixture", kind: "bad-nan-w", value: 0.1, weight: Number.NaN })
+    expect(trace.scoreCard.compositeScore).toBe(0.8)
+
+    traces.enrichTrace("run-1", { source: "fixture", kind: "bad-inf-w", value: 0.1, weight: Number.POSITIVE_INFINITY })
+    expect(trace.scoreCard.compositeScore).toBe(0.8)
+
+    traces.enrichTrace("run-1", { source: "fixture", kind: "bad-neg-w", value: 0.1, weight: -2 })
+    expect(trace.scoreCard.compositeScore).toBe(0.8)
+
+    traces.enrichTrace("run-1", { source: "fixture", kind: "bad-str-w", value: 0.1, weight: "2" as unknown as number })
+    expect(trace.scoreCard.compositeScore).toBe(0.8)
+
+    traces.enrichTrace("run-1", { source: "fixture", kind: "zero-w", value: 0.1, weight: 0 })
+    expect(trace.scoreCard.compositeScore).toBe(0.8)
+  })
+
+  it("keeps compositeScore finite when huge finite values or weights would overflow direct products", () => {
+    const traces = new ActivePromptTraces()
+    const hugeProduct = makeTrace("t-huge-prod", "run-overflow-1")
+    traces.record(hugeProduct)
+
+    traces.enrichTrace("run-overflow-1", { source: "fixture", kind: "big", value: 1e308, weight: 2 })
+    expect(Number.isFinite(hugeProduct.scoreCard.compositeScore)).toBe(true)
+    expect(hugeProduct.scoreCard.compositeScore).toBeCloseTo(1e308, -295)
+
+    const hugeWeights = makeTrace("t-huge-weight", "run-overflow-2")
+    traces.record(hugeWeights)
+    traces.enrichTrace("run-overflow-2", { source: "fixture", kind: "a", value: 0.25, weight: 1e308 })
+    traces.enrichTrace("run-overflow-2", { source: "fixture", kind: "b", value: 0.75, weight: 1e308 })
+    expect(Number.isFinite(hugeWeights.scoreCard.compositeScore)).toBe(true)
+    expect(hugeWeights.scoreCard.compositeScore).toBeCloseTo(0.5, 10)
+
+    const canceling = makeTrace("t-cancel", "run-overflow-3")
+    traces.record(canceling)
+    traces.enrichTrace("run-overflow-3", { source: "fixture", kind: "pos", value: 1e308, weight: 2 })
+    traces.enrichTrace("run-overflow-3", { source: "fixture", kind: "neg", value: -1e308, weight: 2 })
+    expect(Number.isFinite(canceling.scoreCard.compositeScore)).toBe(true)
+    expect(canceling.scoreCard.compositeScore).toBe(0)
+  })
+
+  it("reads trace.scoreCard once per enrichment and skips malformed scoreCards without breaking sibling traces", () => {
+    const traces = new ActivePromptTraces()
+    const malformed = makeTrace("t-malformed", "run-mixed")
+    malformed.scoreCard = null as unknown as ExecutionTrace["scoreCard"]
+    const healthy = makeTrace("t-healthy", "run-mixed")
+    const underlyingCard = healthy.scoreCard
+    let cardReads = 0
+    Object.defineProperty(healthy, "scoreCard", {
+      get: () => {
+        cardReads += 1
+        return underlyingCard
+      },
+      enumerable: true,
+      configurable: true,
+    })
+
+    traces.record(malformed)
+    traces.record(healthy)
+
+    const signal: ScoreSignal = { source: "dpe", kind: "parseSuccess", value: 1 }
+    traces.enrichTrace("run-mixed", signal)
+
+    expect(cardReads).toBe(1)
+    expect(underlyingCard.signals).toEqual([signal])
+    expect(underlyingCard.compositeScore).toBe(1)
+  })
+
+  it("ignores nullish or non-object signals in enrichTrace without throwing", () => {
+    const traces = new ActivePromptTraces()
+    const trace = makeTrace("t-null-sig", "run-null-sig")
+    traces.record(trace)
+
+    traces.enrichTrace("run-null-sig", null as unknown as ScoreSignal)
+    traces.enrichTrace("run-null-sig", undefined as unknown as ScoreSignal)
+    traces.enrichTrace("run-null-sig", "bad" as unknown as ScoreSignal)
+
+    expect(trace.scoreCard.signals).toEqual([])
+    expect(trace.scoreCard.compositeScore).toBe(0)
+  })
+})

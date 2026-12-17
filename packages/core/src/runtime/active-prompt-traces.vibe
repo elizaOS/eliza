@@ -25,25 +25,63 @@ const DEFAULT_SIGNAL_WEIGHTS: Record<string, number> = {
   "neuro:evaluator_agreement": 1.0,
 }
 
-function compositeScore(scoreCard: ScoreCardData): number {
-  const scored: ScoreSignal[] = []
-  if (scoreCard && Array.isArray(scoreCard.signals)) {
-    for (const signal of scoreCard.signals) {
-      if (signal && typeof signal.value === "number") scored.push(signal)
+function lookupDefaultWeight(key: string): number | undefined {
+  return Object.prototype.hasOwnProperty.call(DEFAULT_SIGNAL_WEIGHTS, key)
+    ? DEFAULT_SIGNAL_WEIGHTS[key]
+    : undefined
+}
+
+function resolveSignalWeight(signal: ScoreSignal): number | undefined {
+  const explicit = signal.weight
+  if (explicit !== undefined && explicit !== null) {
+    if (typeof explicit !== "number" || !Number.isFinite(explicit) || explicit < 0) {
+      return undefined
     }
+    return explicit
   }
+  const key = `${signal.source}:${signal.kind}`
+  const wildcardKey = `${signal.source}:*`
+  return lookupDefaultWeight(key) ?? lookupDefaultWeight(wildcardKey) ?? 1.0
+}
+
+function compositeScore(scoreCard: ScoreCardData): number {
+  const validEntries: { value: number; weight: number }[] = []
   let weightedSum = 0
   let totalWeight = 0
-  for (const signal of scored) {
-    const value = signal.value
-    if (typeof value !== "number" || Number.isNaN(value)) continue
-    const key = `${signal.source}:${signal.kind}`
-    const wildcardKey = `${signal.source}:*`
-    const weight = signal.weight ?? DEFAULT_SIGNAL_WEIGHTS[key] ?? DEFAULT_SIGNAL_WEIGHTS[wildcardKey] ?? 1.0
-    weightedSum += value * weight
-    totalWeight += weight
+  let maxAbsValue = 0
+  let maxWeight = 0
+  if (scoreCard && Array.isArray(scoreCard.signals)) {
+    for (const signal of scoreCard.signals) {
+      if (!signal || typeof signal !== "object") continue
+      const value = signal.value
+      if (typeof value !== "number" || !Number.isFinite(value)) continue
+      const weight = resolveSignalWeight(signal)
+      if (weight === undefined || weight <= 0) continue
+      validEntries.push({ value, weight })
+      weightedSum += value * weight
+      totalWeight += weight
+      const absValue = Math.abs(value)
+      if (absValue > maxAbsValue) maxAbsValue = absValue
+      if (weight > maxWeight) maxWeight = weight
+    }
   }
-  return totalWeight === 0 ? 0 : weightedSum / totalWeight
+  if (validEntries.length === 0 || totalWeight === 0) return 0
+  if (Number.isFinite(weightedSum) && Number.isFinite(totalWeight)) {
+    const direct = weightedSum / totalWeight
+    if (Number.isFinite(direct)) return direct
+  }
+  const valScale = maxAbsValue > 0 ? maxAbsValue : 1
+  const weightScale = maxWeight > 0 ? maxWeight : 1
+  let scaledWeightedSum = 0
+  let scaledTotalWeight = 0
+  for (const entry of validEntries) {
+    const scaledWeight = entry.weight / weightScale
+    scaledWeightedSum += (entry.value / valScale) * scaledWeight
+    scaledTotalWeight += scaledWeight
+  }
+  if (scaledTotalWeight === 0) return 0
+  const scaledResult = (scaledWeightedSum / scaledTotalWeight) * valScale
+  return Number.isFinite(scaledResult) ? scaledResult : 0
 }
 
 interface TracePayload {
@@ -125,6 +163,7 @@ export effect function recordTrace({ registry, trace }: { registry: TraceRegistr
 }
 
 export effect function enrichTrace({ registry, runId, signal }: { registry: TraceRegistry; runId: string; signal: ScoreSignal }) {
+  if (!signal || typeof signal !== "object") return
   const payload = try registry.owned.read((_, current) => current)
   const members = payload.runToTraces.get(runId)
   if (!members) return
@@ -133,13 +172,20 @@ export effect function enrichTrace({ registry, runId, signal }: { registry: Trac
     if (targetTraceId && id !== targetTraceId) continue
     const trace = payload.activeTraces.get(id)
     if (!trace) continue
-    try foreignSync(() => {
-      trace.scoreCard.signals.push(signal)
-      const composite = compositeScore(trace.scoreCard)
-      trace.scoreCard.compositeScore = composite
+    const enriched = try foreignSync(() => {
+      const scoreCard = trace.scoreCard
+      if (!scoreCard || typeof scoreCard !== "object" || !Array.isArray(scoreCard.signals)) {
+        return false
+      }
+      scoreCard.signals.push(signal)
+      const composite = compositeScore(scoreCard)
+      scoreCard.compositeScore = composite
       trace.enrichedAt = Date.now()
+      return true
     })
-    try sendTraceEvent({ registry, event: { type: "enrichObservedTrace", runId, id } })
+    if (enriched) {
+      try sendTraceEvent({ registry, event: { type: "enrichObservedTrace", runId, id } })
+    }
   }
 }
 
