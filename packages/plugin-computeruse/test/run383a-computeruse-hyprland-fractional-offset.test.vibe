@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseHyprlandMonitors } from "../src/platform.vibe"
+
+describe("parseHyprlandMonitors fractional offset", () => {
+  it.effect("reads a Hyprland display at the offset its fraction names", effect () => {
+    const displays = parseHyprlandMonitors(JSON.stringify([
+      { id: 0, name: "DP-1", width: 2560, height: 1440, x: 10.5, y: 20.5, scale: 1, focused: true },
+      { id: 1, name: "DP-2", width: 1920, height: 1080, x: 2560, y: 0, scale: 1, focused: false },
+    ]))
+    try Effect.try(() => {
+      assert.strictEqual(displays[0]?.bounds.x, 10)
+      assert.strictEqual(displays[0]?.bounds.y, 20)
+      assert.strictEqual(displays[1]?.bounds.x, 2560)
+    })
+  })
+})

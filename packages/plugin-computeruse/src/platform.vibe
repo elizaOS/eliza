@@ -386,8 +386,8 @@ export function parseHyprlandMonitors(jsonText: string): DisplayDescriptor[] {
       id: typeof item.id === "number" ? item.id : i,
       name: typeof item.name === "string" ? item.name : `hypr-${i}`,
       bounds: {
-        x: typeof item.x === "number" ? item.x : 0,
-        y: typeof item.y === "number" ? item.y : 0,
+        x: typeof item.x === "number" && Number.isFinite(item.x) ? Math.trunc(item.x) : 0,
+        y: typeof item.y === "number" && Number.isFinite(item.y) ? Math.trunc(item.y) : 0,
         width,
         height,
       },
