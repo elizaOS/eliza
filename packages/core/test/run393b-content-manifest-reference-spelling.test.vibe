@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { deriveCompactionContentManifestsOrThrow, manifestText } from "../src/runtime/content-access-manifest.vibe"
+import { deriveCompactionContentManifestsOrThrow, manifestText, manifestValue } from "../src/runtime/content-access-manifest.vibe"
 
 it("A content reference reads past its spelling", () => {
   assert.strictEqual(manifestText(" file\u2066 "), "file")
@@ -17,4 +17,9 @@ it("A content reference reads past its spelling", () => {
   for (let i = 0; i < 20; i++) shared = { a: shared, b: shared }
   const sharedManifests = deriveCompactionContentManifestsOrThrow({ archivedSteps: [], steps: [{ toolCall: { name: "read" }, result: { data: shared } }] } as never, { lastUsedAt: "2026-01-01T00:00:00.000Z" })
   assert.strictEqual(sharedManifests[0].contentRefs[0].reference.ref, "doc-3")
+  const table = new Map([["k", 1]])
+  const kept = manifestValue({ note: " keep\u200c me\n", table, at: new Date(0) }) as Record<string, unknown>
+  assert.strictEqual(kept.note, " keep\u200c me\n")
+  assert.strictEqual(kept.table, table)
+  assert.strictEqual((kept.at as Date).getTime(), 0)
 })
