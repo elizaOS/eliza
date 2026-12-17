@@ -1,16 +1,5 @@
 // spec/maps/screen/index.md, "Coordinates typed into Search drop a pin"
 
-// One reader for coordinates. Every surface used to read a coordinate
-// with its own table: the search pin took only "lat,lng" in plain
-// decimal degrees, so a geo URI, a hemisphere, a label, degrees with
-// minutes and seconds, or any other separator dropped no pin; the
-// card URI check admitted any "geo:" string led by a digit, in range
-// or not; the agent parameters took numbers only, so the same point
-// spelled as text was refused; and a saved place matched only on
-// exact float equality. This reader folds the spellings once; each
-// surface keeps its own policy (pin, card URI, parameters, identity)
-// on that one reading.
-
 export interface CoordinateValue {
   readonly latitude: number
   readonly longitude: number
@@ -67,13 +56,6 @@ function numberValue(raw: string): number {
   return Number(raw.replace(",", "."))
 }
 
-/**
- * Read one axis at the start of `text`: an optional label, an optional
- * hemisphere letter on either side, and degrees in decimal, degree and
- * decimal-minute, or degree-minute-second form. Returns undefined when
- * the text does not start with an axis, or when a sign and a hemisphere
- * disagree about which side of the equator or meridian it is on.
- */
 function readAxis(text: string, decimalComma = false): Axis | undefined {
   const NUMBER = decimalComma ? NUMBER_COMMA : NUMBER_POINT
   let rest = text
@@ -103,9 +85,6 @@ function readAxis(text: string, decimalComma = false): Axis | undefined {
   rest = rest.slice(degreesMatch[0].length)
   const marked = rest.startsWith("\u00b0")
   if (marked) rest = rest.slice(1).trimStart()
-  // Minutes and seconds: written with their marks, or bare after a
-  // degree mark. A bare second number with neither mark is the other
-  // axis, not minutes.
   const minutesMatch = (decimalComma ? /^(\d+(?:[.,]\d+)?)\s*'/ : /^(\d+(?:\.\d+)?)\s*'/).exec(rest)
     ?? (marked ? /^(\d+(?:[.,]\d+)?)(?=[\s,;\/|:_@&)\]}]|$)/.exec(rest) : null)
   if (minutesMatch !== null) {
@@ -161,7 +140,6 @@ function readPairOnce(text: string, decimalComma: boolean): CoordinateValue | un
   if (second === undefined) return undefined
   if (rest.slice(second.end).trim() !== "") return undefined
   if (first.role !== undefined && first.role === second.role) return undefined
-  // A named axis fixes the other; unnamed axes read latitude first.
   const firstIsLatitude = first.role !== undefined
     ? first.role === "latitude"
     : second.role !== "latitude"
@@ -171,9 +149,6 @@ function readPairOnce(text: string, decimalComma: boolean): CoordinateValue | un
 }
 
 function readPair(text: string): CoordinateValue | undefined {
-  // A comma is the pair separator first ("90,180" is a point, not the
-  // number 90.180); only when that reading fails is it a decimal comma
-  // ("37,7749; -122,4194").
   return readPairOnce(text, false) ?? readPairOnce(text, true)
 }
 
@@ -182,11 +157,10 @@ function readGeoUri(text: string): CoordinateValue | undefined {
   const [path = "", query] = body.split("?", 2)
   const base = (path.split(";", 1)[0] ?? "").trim()
   const parts = base.split(",")
-  // geo:lat,lng,altitude names the same point; the altitude is not
-  // part of the coordinate.
   const point = parts.length === 3 && /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test((parts[2] ?? "").trim())
     ? parts.slice(0, 2).join(",")
     : base
+  const pathPoint = point === "" ? undefined : readPair(point)
   const named = query === undefined
     ? undefined
     : /(?:^|&)q=([^&]*)/.exec(query)?.[1]
@@ -198,13 +172,14 @@ function readGeoUri(text: string): CoordinateValue | undefined {
       decoded = named
     }
     const labelled = readPair(fold(decoded.replace(/\([^)]*\)\s*$/, "")))
-    // The common geo:0,0?q=lat,lng(label) form names its point in the
-    // query; a query that names a place leaves the point in the path.
-    if (labelled !== undefined && (point.replace(/[\s+]/g, "") === "0,0" || point === "")) {
+    if (
+      labelled !== undefined
+      && (point === "" || (pathPoint?.latitude === 0 && pathPoint.longitude === 0))
+    ) {
       return labelled
     }
   }
-  return readPair(point)
+  return pathPoint
 }
 
 function readAxisValue(value: unknown, role: AxisRole): number | undefined {
@@ -232,7 +207,6 @@ function readObject(value: Record<string, unknown>): CoordinateValue | undefined
       if (!(key in value) || value[key] === undefined) continue
       const read = readAxisValue(value[key], role)
       if (read === undefined) return undefined
-      // Two spellings of one axis must name the same axis.
       if (found !== undefined && Math.round(found * 1e6) !== Math.round(read * 1e6)) {
         return undefined
       }
@@ -246,14 +220,6 @@ function readObject(value: Record<string, unknown>): CoordinateValue | undefined
     : bounded(latitude, longitude)
 }
 
-/**
- * Read a coordinate however it is spelled: a pair of numbers, an object
- * naming its axes, a geo URI, or text in decimal degrees, degrees and
- * decimal minutes, or degrees, minutes and seconds, with labels,
- * hemispheres, wrappers and the separators people actually type.
- * Unnamed axes read latitude first; a latitude outside its range is
- * refused rather than swapped into place.
- */
 export function parseCoordinateValue(value: unknown): CoordinateValue | undefined {
   if (typeof value === "string") {
     const text = fold(value)
@@ -266,7 +232,6 @@ export function parseCoordinateValue(value: unknown): CoordinateValue | undefine
   return undefined
 }
 
-/** The same point, at the microdegree precision the maps surfaces keep. */
 export function sameCoordinateValue(a: unknown, b: unknown): boolean {
   const left = parseCoordinateValue(a)
   const right = parseCoordinateValue(b)

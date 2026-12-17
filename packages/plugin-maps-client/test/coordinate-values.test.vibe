@@ -19,6 +19,18 @@ it("coordinates read as the point they name, however spelled", () => {
     parseCoordinateValue("geo:0,0?q=37.7749,-122.4194(Ferry%20Building)"),
     { latitude: 37.7749, longitude: -122.4194 },
   )
+  assert.deepStrictEqual(
+    parseCoordinateValue("geo:0.0,0.0?q=37.7749,-122.4194(Ferry%20Building)"),
+    { latitude: 37.7749, longitude: -122.4194 },
+  )
+  assert.deepStrictEqual(
+    parseCoordinateValue("geo:00,00?q=37.7749,-122.4194"),
+    { latitude: 37.7749, longitude: -122.4194 },
+  )
+  assert.deepStrictEqual(
+    parseCoordinateValue("geo:+0,+0?q=37.7749,-122.4194"),
+    { latitude: 37.7749, longitude: -122.4194 },
+  )
   assert.deepStrictEqual(parseCoordinateValue("37.7749 N, 122.4194 W"), {
     latitude: 37.7749,
     longitude: -122.4194,

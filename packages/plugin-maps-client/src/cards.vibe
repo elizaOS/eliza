@@ -12,8 +12,6 @@ module browser {
 import { allowedWebMapsUri } from browser
 
 function allowedMapsUri(uri: string): boolean {
-  // A geo URI is allowed for the point it names, read the same way as
-  // everywhere else, not for starting with a digit.
   return /^geo:/i.test(uri)
     ? parseCoordinateValue(uri) !== undefined
     : allowedWebMapsUri(uri)
