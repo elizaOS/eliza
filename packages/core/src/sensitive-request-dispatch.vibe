@@ -8,37 +8,6 @@ export function dispatchText(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
 }
 
-export function dispatchValue(value: unknown, depth = 0, seen: WeakSet<object> = new WeakSet()): unknown {
-  if (typeof value === "string") return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
-  if (Array.isArray(value)) {
-    if (depth >= 32 || seen.has(value)) return value
-    seen.add(value)
-    const items = value.map((item) => dispatchValue(item, depth + 1, seen))
-    seen.delete(value)
-    return items
-  }
-  if (typeof value === "object" && value !== null) {
-    const proto = Object.getPrototypeOf(value)
-    if (proto !== Object.prototype && proto !== null) return value
-    if (depth >= 32 || seen.has(value)) return value
-    seen.add(value)
-    const plain: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      const clean = dispatchText(key)
-      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
-      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: dispatchValue(item, depth + 1, seen), writable: true, enumerable: true, configurable: true })
-      else plain[clean] = dispatchValue(item, depth + 1, seen)
-    }
-    seen.delete(value)
-    return plain
-  }
-  return value
-}
-
-export function dispatchName(value: unknown): string {
-  return typeof value === "string" ? dispatchText(value) : ""
-}
-
 export const SENSITIVE_REQUEST_DISPATCH_REGISTRY_SERVICE = "SensitiveRequestDispatchRegistry"
 
 export type DeliveryTarget =
@@ -115,6 +84,9 @@ export interface SensitiveRequestDispatchRegistry {
 
 export function createSensitiveRequestDispatchRegistry(): SensitiveRequestDispatchRegistry {
   const adapters = new Map<DeliveryTarget, SensitiveRequestDeliveryAdapter[]>()
+  // Registered copies remember the adapter object they came from, so
+  // re-registering the same adapter is still a no-op.
+  const registeredFrom = new WeakMap<SensitiveRequestDeliveryAdapter, SensitiveRequestDeliveryAdapter>()
   const emptyAdapters: readonly SensitiveRequestDeliveryAdapter[] = []
   const listFor = (
     target: DeliveryTarget,
@@ -122,14 +94,16 @@ export function createSensitiveRequestDispatchRegistry(): SensitiveRequestDispat
 
   return {
     register(adapter) {
-      adapter = { ...adapter, target: dispatchText(adapter.target) as DeliveryTarget }
-      let arr = adapters.get(adapter.target)
+      const target = dispatchText(adapter.target) as DeliveryTarget
+      let arr = adapters.get(target)
       if (!arr) {
         arr = []
-        adapters.set(adapter.target, arr)
+        adapters.set(target, arr)
       }
-
-      if (!arr.includes(adapter)) arr.push(adapter)
+      if (arr.some((existing) => registeredFrom.get(existing) === adapter)) return
+      const copy = { ...adapter, target }
+      registeredFrom.set(copy, adapter)
+      arr.push(copy)
     },
     unregister(target) {
       adapters.delete(dispatchText(target) as DeliveryTarget)
