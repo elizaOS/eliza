@@ -90,3 +90,11 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(notesDocumentStoreId("a\u200Bb"), undefined)
   assert.strictEqual(notesDocumentStoreId("\uFE0F"), undefined)
 })
+;it("review follow-up: every real caller mutation name passes, blank or foreign names refuse", () => {
+  for (const mutation of ["note:created", "note:updated", "note:deleted", "note:restored", "notes:cleared", "note:moved", "trash:expired", "trash:erased", "trash:recording-cleanup"]) {
+    assert.strictEqual(notesDocumentStoreMutation(mutation), mutation)
+  }
+  assert.strictEqual(notesDocumentStoreMutation("Note:Created"), undefined)
+  assert.strictEqual(notesDocumentStoreMutation("note_created"), undefined)
+  assert.strictEqual(notesDocumentStoreMutation("created"), undefined)
+})
