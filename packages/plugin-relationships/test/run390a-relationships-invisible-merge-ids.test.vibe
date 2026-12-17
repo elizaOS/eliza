@@ -6,7 +6,7 @@ describe("mergeEntities invisible target and source identifiers", () => {
     provide makeMemoryGraphStoreLayer() {
       try addGraphEntity("owner", "ada", "Ada Lovelace")
       try addGraphEntity("owner", "ada-dup", "Ada L.")
-      const merged = try mergeEntities("owner", "a\u200bda\u2066\u2069\u206a\ufe0f", ["ada\u2066-dup\u2069"])
+      const merged = try mergeEntities("owner", "a\u200bda\u2066\u2069\u206a\ufe0f", ["ada\u2066-dup\u2069", "a\u200bda", "\u2066"])
       const edges = try readRelationships("owner")
       try Effect.try(() => {
         assert.isTrue(merged)
