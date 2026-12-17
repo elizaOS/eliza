@@ -1,0 +1,21 @@
+import { assert, describe, it } from "@effect/vitest"
+import { resolveCaptureCommand } from "../src/index.vibe"
+
+describe("resolveCaptureCommand zero-width camera", () => {
+  it.effect("captures from the camera its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.deepStrictEqual(
+        resolveCaptureCommand("linux", "CameraSource", "/dev/vid\u200beo0", "/tmp/a.png").args,
+        ["-nostdin", "-f", "v4l2", "-i", "/dev/video0", "-frames:v", "1", "/tmp/a.png"],
+      )
+      assert.deepStrictEqual(
+        resolveCaptureCommand("darwin", "CameraSource", "Face\u200cTime", "/tmp/a.png").args,
+        ["-nostdin", "-f", "avfoundation", "-i", "FaceTime", "-frames:v", "1", "/tmp/a.png"],
+      )
+      assert.deepStrictEqual(
+        resolveCaptureCommand("win32", "CameraSource", "video=Cam\u00ad", "/tmp/a.png").args,
+        ["-nostdin", "-f", "dshow", "-i", "video=Cam", "-frames:v", "1", "/tmp/a.png"],
+      )
+    })
+  })
+})
