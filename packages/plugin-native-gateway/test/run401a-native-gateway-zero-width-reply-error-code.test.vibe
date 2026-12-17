@@ -1,0 +1,32 @@
+import { assert, describe, it } from "@effect/vitest"
+import { gatewayMachine, openManagedGatewaySession } from "../src/index.vibe"
+
+describe("gateway zero-width reply error code", () => {
+  it.effect("reports the gateway reply error its zero-width characters hide", effect () => {
+    let activeUrl: string | null = null
+    let activeSession: string | null = null
+    const port = {
+      connect: async (options: { url: string }) => {
+        activeUrl = options.url
+        activeSession = "sess-1"
+        return { connected: true, sessionId: activeSession }
+      },
+      disconnect: async () => { activeUrl = null; activeSession = null },
+      getConnectionInfo: async () => ({ url: activeUrl, sessionId: activeSession }),
+      send: async () => ({
+        ok: false,
+        error: { code: "unauth\u200b\u2066\u2069\u206a\ufe0forized", message: "Sign\u200b in" },
+      }),
+    }
+    provide gatewayMachine() {
+      try Effect.scoped(effect {
+        const session = try openManagedGatewaySession({ url: "wss://gw-a.local" }, port as never)
+        const reply = try session.send({ method: "status" } as never)
+        try Effect.try(() => {
+          assert.strictEqual(reply.error?.code, "unauthorized")
+          assert.strictEqual(reply.error?.message, "Sign\u200b in")
+        })
+      })
+    }
+  })
+})
