@@ -604,3 +604,29 @@ it.live('projectMcpSchema partitions wire and instruction constraints and McpSer
     assert.strictEqual(afterStop[0]?.status, "disconnected")
   })
 }), 30_000)
+
+it.effect("An MCP tool parameter shape names each required property once (spec/mcp/index.md, \"A tool's parameters keep the nested shape of its input schema down to a fixed depth\")", effect () => {
+  const parameters = mcpToolParameters({
+    type: "object",
+    properties: {
+      files: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: { path: { type: "string" }, content: { type: "string" } },
+          required: ["path", "path", "content", "content", "missing"],
+        },
+      },
+    },
+    required: ["files"],
+  })
+  assert.deepStrictEqual(parameters[0]?.schema, {
+    type: "array",
+    items: {
+      type: "object",
+      properties: { path: { type: "string" }, content: { type: "string" } },
+      required: ["path", "content"],
+      additionalProperties: true,
+    },
+  })
+})
