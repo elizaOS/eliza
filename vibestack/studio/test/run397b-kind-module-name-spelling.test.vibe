@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { kindForModule, kindModText, kindModValue } from "../../kinds.ts"
+
+it("A kind module reads past its spelling", () => {
+  assert.strictEqual(kindModText(" mach\u2066ine "), "machine")
+  const kind = { spec: { file: "std/machine.qnt" } }
+  const kinds = new Map([["mach\u2069ine", kind]])
+  assert.strictEqual(kindForModule(kinds as never, "mach\u206aine"), kind as never)
+  assert.strictEqual(kindForModule(kinds as never, "oth\ufe0fer"), undefined)
+  assert.deepStrictEqual(kindModValue({ module: "a\u2066", note: " keep\u200cme\u2069 " }), { module: "a", note: " keep\u200cme\u2069 " })
+})
