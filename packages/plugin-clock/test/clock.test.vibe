@@ -175,6 +175,10 @@ journey(`Set an alarm by asking the agent, hear it ring on time, snooze it, dism
   assert.deepStrictEqual([updated.success, filed(updated)], [true, [["alarm.update", "clock.alarm", "2"]]])
   assert.deepStrictEqual((await run(agent.phone.snapshot())).alarms.items.map((entry) => [entry.id, entry.label, entry.hour, entry.minute]),
     [[1, "Wake", 7, 30], [2, "Office", 8, 15]])
+  const labelOnlyUpdate = await agent.act(clockAlarmActionName, { action: "update", label: "Office", hour: 9 })
+  assert.deepStrictEqual([labelOnlyUpdate.success, filed(labelOnlyUpdate)], [false, undefined])
+  assert.deepStrictEqual((await run(agent.phone.snapshot())).alarms.items.map((entry) => [entry.id, entry.label, entry.hour, entry.minute]),
+    [[1, "Wake", 7, 30], [2, "Office", 8, 15]])
   assert.strictEqual(await refusal(agent.phone.alarm({ type: "create", hour: 24, minute: 0, daysMask: 0, snoozeMinutes: 5, vibrate: true, label: "", sound: "Radar" })), 409)
   assert.strictEqual(await refusal(agent.phone.alarm({ type: "create", hour: 6, minute: 0, daysMask: 0, snoozeMinutes: 5, vibrate: true, label: "\u0007", sound: "Radar" })), 400)
 
@@ -200,6 +204,14 @@ journey(`Run timers side by side, pause and resume one, hear it finish, add a mi
   assert.deepInclude(tea.timers.items[0], { id: 1, status: "Running", endAt: morning + 5 * minute, label: "Tea" })
   const eggs = await agent.act(clockTimerActionName, { action: "start", durationSeconds: 600, label: "Eggs" })
   assert.isTrue(eggs.success, eggs.text)
+  await run(agent.phone.timer({ type: "create", durationMs: 8 * minute, autoStart: false, label: "Rice" }))
+  await run(agent.phone.timer({ type: "create", durationMs: 9 * minute, autoStart: false, label: "Eggs" }))
+  const pausedEggs = await agent.act(clockTimerActionName, { action: "pause", label: "Eggs" })
+  assert.deepStrictEqual([pausedEggs.success, filed(pausedEggs)], [true, [["timer.pause", "clock.timer", "2"]]])
+  const cancelledReady = await agent.act(clockTimerActionName, { action: "cancel", label: "Rice" })
+  assert.deepStrictEqual([cancelledReady.success, filed(cancelledReady)], [true, [["timer.cancel", "clock.timer", "3"]]])
+  assert.deepStrictEqual((await run(agent.phone.snapshot())).timers.items.map((timer) => [timer.label, timer.status]),
+    [["Tea", "Running"], ["Eggs", "Paused"], ["Eggs", "Ready"]])
 
   agent.at(morning + minute)
   const paused = await agent.act(clockTimerActionName, { action: "pause", label: "Tea" })
@@ -230,7 +242,7 @@ journey(`Run timers side by side, pause and resume one, hear it finish, add a mi
   const cancelled = await agent.act(clockTimerActionName, { action: "cancel", label: "Tea" })
   assert.isTrue(cancelled.success, cancelled.text)
   assert.deepStrictEqual(filed(cancelled), [["timer.cancel", "clock.timer", "1"]])
-  assert.deepStrictEqual((await run(agent.phone.snapshot())).timers.items.map((timer) => timer.label), ["Eggs"])
+  assert.deepStrictEqual((await run(agent.phone.snapshot())).timers.items.map((timer) => timer.label), ["Eggs", "Eggs"])
   assert.strictEqual(await refusal(agent.phone.timer({ type: "pause", id: 1 })), 409)
   await agent.stop()
 })
