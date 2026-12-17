@@ -112,6 +112,7 @@ const FRAME_HEAD = /^\{"n":(\d+),"t":"([a-z-]+)"/;
 
 /** Opens (or creates) the journal in `dir`; a torn last line from a crash is cut off. */
 export function openJournal(dir: string, limit = JOURNAL_BYTES): Journal {
+  const cap = Number.isFinite(limit) && limit > 0 ? limit : JOURNAL_BYTES;
   const file = path.join(dir, "journal");
   fs.mkdirSync(dir, { recursive: true });
   let slots = index(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "");
@@ -134,11 +135,11 @@ export function openJournal(dir: string, limit = JOURNAL_BYTES): Journal {
     const keep = new Set<Slot>();
     let kept = 0;
     for (const slot of outputs) {
-      if (kept + slot.bytes > limit / 8) break;
+      if (kept + slot.bytes > cap / 8) break;
       kept += slot.bytes;
       keep.add(slot);
     }
-    for (let i = outputs.length - 1; i >= 0 && !keep.has(outputs[i]!) && kept + outputs[i]!.bytes <= limit * 0.75; i--) {
+    for (let i = outputs.length - 1; i >= 0 && !keep.has(outputs[i]!) && kept + outputs[i]!.bytes <= cap * 0.75; i--) {
       kept += outputs[i]!.bytes;
       keep.add(outputs[i]!);
     }
@@ -202,7 +203,7 @@ export function openJournal(dir: string, limit = JOURNAL_BYTES): Journal {
       const output = frame.t === "out" || frame.t === "err";
       fs.writeSync(fd, line);
       slots.push({ n: last, offset: end(), bytes, output });
-      if (output && (outputBytes += bytes) > limit) trim();
+      if (output && (outputBytes += bytes) > cap) trim();
       return last;
     },
     *read(seen, tail) {
