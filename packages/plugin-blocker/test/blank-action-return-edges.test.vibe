@@ -77,3 +77,12 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(blockerActionText("a\uFE0F\u0301\u034F"), "a\uFE0F")
   assert.strictEqual(blockerActionText("e\u0301\uFE0F"), "e\u0301\uFE0F")
 })
+;it("review follow-up: anchored grapheme ids and targets pass, unanchored blanks refuse", () => {
+  assert.strictEqual(blockerActionId("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(blockerActionId("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(blockerActionId("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(blockerActionId("\u0628\u200C\u0627"), "\u0628\u200C\u0627")
+  assert.deepStrictEqual(blockerActionTargets(["\u2764\uFE0F", "example.com"]), ["\u2764\uFE0F", "example.com"])
+  assert.strictEqual(blockerActionId("a\u200Bb"), undefined)
+  assert.strictEqual(blockerActionId("\uFE0F"), undefined)
+})
