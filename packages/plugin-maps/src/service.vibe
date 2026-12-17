@@ -149,15 +149,16 @@ export function mapsService(link: MapsCloudLink) {
     if (!boundedText(text, 300)) throw new MapsFailure({ code: "unsupported", message: "Search text is too long or empty." })
     const aroundPoint = near !== undefined && rank === "distance"
     const cloudRanks = aroundPoint ? (try offer())?.distanceRank === true : false
+    const boundedLimit = limit === undefined || !Number.isFinite(limit) ? undefined : Math.max(1, Math.min(20, Math.round(limit)))
     const answer = try call({
       method: "POST", path: "/api/v1/maps/places/search",
       body: {
         query: text, ...(near === undefined ? {} : { near }), ...(asksForClosest(aroundPoint, cloudRanks) ? { rank: "distance" } : {}),
-        ...(limit === undefined ? {} : { limit: Math.max(1, Math.min(20, Math.round(limit))) }),
+        ...(boundedLimit === undefined ? {} : { limit: boundedLimit }),
       },
     }, Places, true)
     const places: Place[] = []
-    for (const item of answer.places) places.push(try mapError(place(item, answer.providerId), unusable))
+    for (const item of boundedLimit === undefined ? answer.places : answer.places.slice(0, boundedLimit)) places.push(try mapError(place(item, answer.providerId), unusable))
     return { providerId: answer.providerId, attribution: answer.attribution, places }
   }
 
