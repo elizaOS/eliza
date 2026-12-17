@@ -1249,6 +1249,10 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
 
   const scores = try scoreInboxMessages(runtime, [{ id: "m1", senderName: "Alice", channel: "gmail", snippet: "Urgent invoice" }])
   assert.equal(scores.get("m1")?.score, 92)
+  const blankScoreRuntime = try ownerRuntime("inbox-blank-score-agent", () => JSON.stringify({ scores: [{ id: "m2", score: "", category: "casual", flags: [] }, { id: "m3", score: "42", category: "planning", flags: ["ask"] }] }))
+  const blankScores = try scoreInboxMessages(blankScoreRuntime, [{ id: "m2", senderName: "Bob", channel: "gmail", snippet: "Hello" }, { id: "m3", senderName: "Cyd", channel: "gmail", snippet: "Plan" }])
+  assert.isNull(blankScores.get("m2"))
+  assert.equal(blankScores.get("m3")?.score, 42)
   const cyclic: unknown[] = []
   cyclic.push(cyclic)
   const cycleErr = Effect.as(parseFlagsEffect(cyclic), "ok") catch (err) => err.reason
