@@ -1646,7 +1646,7 @@ export class IMessageService extends Service implements IIMessageService {
       )
     }
     const pollIntervalMs =
-      normalizeDurationMsValue(getStringSetting("IMESSAGE_POLL_INTERVAL_MS"))
+      normalizeDurationMsValue(getStringSetting("IMESSAGE_POLL_INTERVAL_MS"), { round: true })
       ?? DEFAULT_POLL_INTERVAL_MS
     const heartbeatIntervalMs = resolveHeartbeatIntervalMs(getStringSetting("IMESSAGE_HEARTBEAT_INTERVAL_MS"))
     const dmRaw = getStringSetting("IMESSAGE_DM_POLICY", "pairing").trim().toLowerCase()

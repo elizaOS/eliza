@@ -334,7 +334,7 @@ export function parseIntSetting(value: unknown, fallback: number, min: number, m
 }
 
 export function parseDurationSetting(value: unknown, fallback: number, min: number, max: number): number {
-  const num = typeof value === "number" ? value : normalizeDurationMsValue(value)
+  const num = typeof value === "number" ? value : normalizeDurationMsValue(value, { round: true })
   if (num === undefined || !Number.isFinite(num)) return fallback
   return Math.max(min, Math.min(max, Math.trunc(num)))
 }

@@ -617,7 +617,7 @@ export effect function getCurrentRoomId(): (UUID | undefined)!!RuntimeKernel {
 }
 
 export effect function shutdownTimeoutMs(envName: string, fallbackMs: number): number!! {
-  return normalizeDurationMsValue(rawEnv(envName)) ?? fallbackMs
+  return normalizeDurationMsValue(rawEnv(envName), { round: true }) ?? fallbackMs
 }
 
 export effect function settleBeforeTimeout<E, R>(work: void!E!R, timeoutMs: number): boolean!E!R {
