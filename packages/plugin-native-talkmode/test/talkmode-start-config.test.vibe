@@ -1,0 +1,83 @@
+// spec/nativeTalkmode/index.md, "Story: Converse by voice without audio from a retired session playing or recording"
+import { assert, it } from "@effect/vitest"
+import type { PluginListenerHandle } from "@capacitor/core"
+import {
+  TalkSessionRefused,
+  startTalkMode,
+  type TalkModePlugin,
+  type TalkSession,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+function createFakeTalkMode() {
+  const calls: string[] = []
+  const port: TalkModePlugin = {
+    start: async () => {
+      calls.push("start")
+      return { started: true }
+    },
+    stop: async () => {},
+    isEnabled: async () => ({ enabled: calls.includes("start") }),
+    getState: async () => ({ state: "listening", statusText: "Listening" }),
+    updateConfig: async () => {},
+    speak: async () => ({ completed: true, interrupted: false, usedSystemTts: false }),
+    stopSpeaking: async () => ({}),
+    isSpeaking: async () => ({ speaking: false }),
+    checkPermissions: async () => ({ microphone: "granted", speechRecognition: "granted" }),
+    requestPermissions: async () => ({ microphone: "granted", speechRecognition: "granted" }),
+    startAudioFrames: async () => ({ started: true }),
+    stopAudioFrames: async () => {},
+    isCapturingAudioFrames: async () => ({ capturing: false }),
+    addListener: async (): Promise<PluginListenerHandle> => ({ remove: async () => {} }),
+    removeAllListeners: async () => {},
+  }
+  return { port, calls }
+}
+
+it.effect('Talk mode starts only at a sample rate and silence window that can hold (spec/nativeTalkmode/index.md, "Capture and playback callbacks belong to the current conversation")', effect () => {
+  const { port, calls } = createFakeTalkMode()
+  const session: TalkSession = {
+    conversationId: "talk-1",
+    ownerSession: true,
+    active: true,
+    captureLease: true,
+    outputFocus: true,
+    onCall: false,
+  }
+
+  const zeroSampleRate = startTalkMode(session, { config: { stt: { sampleRate: 0 } } }, port) catch (error) => error instanceof TalkSessionRefused ? error.eventKind : "unexpected"
+  const negativeSampleRate = startTalkMode(session, { config: { stt: { sampleRate: -16000 } } }, port) catch (error) => error instanceof TalkSessionRefused ? error.eventKind : "unexpected"
+  const fractionalSampleRate = startTalkMode(session, { config: { stt: { sampleRate: 16000.5 } } }, port) catch (error) => error instanceof TalkSessionRefused ? error.eventKind : "unexpected"
+  const nanSampleRate = startTalkMode(session, { config: { stt: { sampleRate: Number.NaN } } }, port) catch (error) => error instanceof TalkSessionRefused ? error.eventKind : "unexpected"
+  const negativeSilenceWindow = startTalkMode(session, { config: { silenceWindowMs: -1 } }, port) catch (error) => error instanceof TalkSessionRefused ? error.eventKind : "unexpected"
+  const nanSilenceWindow = startTalkMode(session, { config: { silenceWindowMs: Number.NaN } }, port) catch (error) => error instanceof TalkSessionRefused ? error.eventKind : "unexpected"
+  const infiniteSilenceWindow = startTalkMode(session, { config: { silenceWindowMs: Number.POSITIVE_INFINITY } }, port) catch (error) => error instanceof TalkSessionRefused ? error.eventKind : "unexpected"
+  const callsAfterRefusals = [...calls]
+
+  const started = try startTalkMode(session, { config: { mode: "hands-free", stt: { sampleRate: 16000 }, silenceWindowMs: 800 } }, port)
+
+  try equal({
+    zeroSampleRate,
+    negativeSampleRate,
+    fractionalSampleRate,
+    nanSampleRate,
+    negativeSilenceWindow,
+    nanSilenceWindow,
+    infiniteSilenceWindow,
+    callsAfterRefusals,
+    started: started.started,
+    calls,
+  }, {
+    zeroSampleRate: "TalkStateChange",
+    negativeSampleRate: "TalkStateChange",
+    fractionalSampleRate: "TalkStateChange",
+    nanSampleRate: "TalkStateChange",
+    negativeSilenceWindow: "TalkStateChange",
+    nanSilenceWindow: "TalkStateChange",
+    infiniteSilenceWindow: "TalkStateChange",
+    callsAfterRefusals: [],
+    started: true,
+    calls: ["start"],
+  })
+})
