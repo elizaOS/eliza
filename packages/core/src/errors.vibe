@@ -14,6 +14,36 @@ export interface ElizaErrorOptions {
 
 const ELIZA_ERROR_BRAND: unique symbol = Symbol.for("elizaos.core.ElizaError")
 
+// eslint-disable-next-line no-control-regex
+export function errorText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function errorSeverity(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase()
+}
+
+export function errorMessage(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
+export function errorValue(value: unknown): unknown {
+  if (typeof value === "string") return errorText(value)
+  if (Array.isArray(value)) return value.map((item) => errorValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[errorText(key)] = errorValue(item)
+    return plain
+  }
+  return value
+}
+
+export function readErrorSeverity(value: unknown): ElizaErrorSeverity | undefined {
+  const plain = typeof value === "string" ? errorSeverity(value) : ""
+  return plain === "ephemeral" || plain === "fatal" ? plain : undefined
+}
+
 export class ElizaError extends Data.Error<{
   readonly name: string
   readonly code: string
@@ -35,8 +65,8 @@ export class ElizaError extends Data.Error<{
   readonly _tag: string = "ElizaError"
 
   constructor(message: string, options: ElizaErrorOptions) {
-    super({ name: "ElizaError", code: options.code, retryAt: options.retryAt, context: options.context, severity: options.severity })
-    Object.defineProperty(this, "message", { value: message, writable: true, configurable: true })
+    super({ name: "ElizaError", code: errorText(options.code), retryAt: options.retryAt, context: options.context ? errorValue(options.context) as Record<string, unknown> : options.context, severity: readErrorSeverity(options.severity) })
+    Object.defineProperty(this, "message", { value: errorMessage(message), writable: true, configurable: true })
     if (options.cause !== undefined) {
       Object.defineProperty(this, "cause", { value: options.cause, writable: true, configurable: true })
     }
@@ -66,7 +96,7 @@ export function toElizaError(
 ): ElizaError {
   if (value instanceof ElizaError) return value
   return new ElizaError(formatError(value), {
-    code: fallbackCode,
+    code: errorText(fallbackCode),
     cause: value,
   })
 }

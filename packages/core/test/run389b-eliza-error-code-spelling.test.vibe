@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { ElizaError, errorText, readErrorSeverity, toElizaError } from "../src/errors.vibe"
+
+it("An error reads past its spelling", () => {
+  assert.strictEqual(errorText(" E_TIMEOUT\u2066 "), "E_TIMEOUT")
+  assert.strictEqual(readErrorSeverity(" Fatal\u2069 "), "fatal")
+  const error = new ElizaError(" Try again\u206a ", { code: "E_TIMEOUT\ufe0f", severity: "ephemeral\u2066" as never, context: { ["room\u2069"]: "room-1\u206a" } })
+  assert.strictEqual(error.code, "E_TIMEOUT")
+  assert.strictEqual(error.severity, "ephemeral")
+  assert.strictEqual(error.message, "Try again")
+  assert.deepStrictEqual(error.context, { room: "room-1" })
+  assert.strictEqual(toElizaError(new Error("boom"), "UNCLASSIFIED\u2066").code, "UNCLASSIFIED")
+})
