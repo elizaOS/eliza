@@ -334,7 +334,9 @@ export function meetingsRosterParticipant(participant: {
 }): boolean {
   const joined = participant.joinedAtMs
   const left = participant.leftAtMs
-  return meetingsRosterExactId(participant.id) !== undefined && meetingsRosterValue(participant.displayName) !== undefined
+  return meetingsRosterExactId(participant.id) !== undefined
+    && typeof participant.displayName === "string"
+    && (participant.displayName.trim() === "" || meetingsRosterValue(participant.displayName) !== undefined)
     && (participant.entityId === undefined || meetingsRosterExactId(participant.entityId) !== undefined)
     && (joined === undefined || (typeof joined === "number" && Number.isFinite(joined) && joined >= 0))
     && (left === undefined || (typeof left === "number" && Number.isFinite(left) && left >= 0
@@ -346,7 +348,8 @@ export function meetingsRosterLeave(participantId: unknown, atMs: unknown): bool
 }
 export function meetingsRosterSpeaker(speakerKey: unknown, displayName?: unknown): boolean {
   return meetingsRosterExactId(speakerKey) !== undefined
-    && (displayName === undefined || meetingsRosterValue(displayName) !== undefined)
+    && (displayName === undefined || (typeof displayName === "string"
+      && (displayName.trim() === "" || meetingsRosterValue(displayName) !== undefined)))
 }
 const TERMINAL_STATUSES: ReadonlySet<MeetingSessionStatus> = new Set(["ended", "failed"])
 const MAX_TERMINATED_SESSIONS = 200
@@ -835,8 +838,9 @@ export class MeetingService extends Service {
     return {
       pushSpeakerAudio: (speakerKey, samples) => { if (meetingsRosterSpeaker(speakerKey)) pipeline.pushSpeakerAudio(speakerKey, samples) },
       setSpeakerName: (speakerKey, displayName) => { if (meetingsRosterSpeaker(speakerKey, displayName)) pipeline.setSpeakerName(speakerKey, displayName) },
-      flushSpeaker: (speakerKey) => pipeline.flushSpeaker(speakerKey),
+      flushSpeaker: (speakerKey) => { if (meetingsRosterSpeaker(speakerKey)) pipeline.flushSpeaker(speakerKey) },
       participantJoined: (participant) => {
+        if (!meetingsRosterParticipant(participant)) return
         const enriched = this.trackParticipantJoined(session, participant)
         pipeline.participantJoined(enriched)
       },

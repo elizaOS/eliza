@@ -94,3 +94,10 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(meetingsRosterId("a\u200Bb"), undefined)
   assert.strictEqual(meetingsRosterId("\uFE0F"), undefined)
 })
+
+it("blank roster entries reach neither tracking nor the pipeline sink", () => {
+  assert.strictEqual(meetingsRosterParticipant({ id: "p-1", displayName: "" }), true)
+  assert.strictEqual(meetingsRosterParticipant({ id: "p-1", displayName: "\u200b" }), false)
+  assert.strictEqual(meetingsRosterSpeaker("speaker-1", ""), true)
+  assert.strictEqual(meetingsRosterSpeaker("\u200b"), false)
+})
