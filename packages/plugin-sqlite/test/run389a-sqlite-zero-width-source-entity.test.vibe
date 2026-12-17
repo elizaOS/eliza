@@ -19,11 +19,13 @@ describe("getComponentsForEntities zero-width source entity", () => {
           await adapter.createRooms([{ id: ROOM, agentId: AGENT, worldId: AGENT, name: "General" } as never])
           await adapter.createComponents([{ id: COMP, entityId: AGENT, agentId: AGENT, roomId: ROOM, worldId: AGENT, sourceEntityId: AGENT, type: "profile", createdAt: 1000, data: {} } as never])
           const listed = await adapter.getComponentsForEntities([AGENT], undefined, "00000000-\u200b0000\u2066-0000\u2069-0000\u206a-000000000001\ufe0f" as never)
-          const keyed = await adapter.getComponentsByNaturalKeys([{ entityId: AGENT, type: "profile", sourceEntityId: "00000000-\u200b0000-0000-0000-000000000001" as never }])
+          const keyed = await adapter.getComponentsByNaturalKeys([{ entityId: "00000000-\u200b0000-0000-0000-000000000001" as never, type: "profile", worldId: "00000000-0000\u2066-0000-0000-000000000001" as never, sourceEntityId: "00000000-\u200b0000-0000-0000-000000000001" as never }])
+          const blankSource = await adapter.getComponentsForEntities([AGENT], undefined, "\u200b\u2066" as never)
+          const decoratedEntity = await adapter.getComponentsForEntities(["00000000-0000-0000-0000-000000000001\ufe0f" as never], "00000000-\u20690000-0000-0000-000000000001" as never)
           await adapter.close()
-          return [listed.map((row) => row.id), keyed.map((row) => row?.id)]
+          return [listed.map((row) => row.id), keyed.map((row) => row?.id), blankSource.map((row) => row.id), decoratedEntity.map((row) => row.id)]
         })
-        try Effect.try(() => assert.deepStrictEqual(found, [[COMP], [COMP]]))
+        try Effect.try(() => assert.deepStrictEqual(found, [[COMP], [COMP], [], [COMP]]))
       })
     }
   })
