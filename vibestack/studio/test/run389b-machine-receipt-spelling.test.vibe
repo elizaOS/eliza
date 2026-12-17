@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { authenticated, fileDebt, fileReceipt, machineText, prove } from "../../machine.ts"
+
+it("A machine receipt reads past its spelling", () => {
+  assert.strictEqual(machineText(" order\u2066 "), "order")
+  const proof = prove("order\u2069", { paid: 1 }, { type: "pay\u206a" })
+  assert.deepStrictEqual(fileReceipt("order", "charge\ufe0f", proof as never), { spec: "order", effect: "charge", step: "pay", event: { type: "pay" } })
+  assert.deepStrictEqual(fileDebt("order\u2066", "audit\u2069"), { spec: "order", effect: "audit", step: null, event: null })
+  assert.strictEqual(authenticated("owner\u206a"), "owner")
+})

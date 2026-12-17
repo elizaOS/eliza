@@ -108,10 +108,15 @@ function cloneProven(state: object): object {
  * state unchanged does; then the proof is a copy of it, so that the earlier proof keeps its own event.
  * @throws {never}
  */
+// eslint-disable-next-line no-control-regex
+export function machineText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
 export function prove<S, Spec extends string, E extends Sent>(spec: Spec, state: S, event: E): Proven<S, Spec, E> {
   if (typeof state !== "object" || state === null) return state as Proven<S, Spec, E>;
   const proven: object = !proofs.has(state) ? state : cloneProven(state);
-  proofs.set(proven, { spec, event });
+  proofs.set(proven, { spec: machineText(spec), event: { ...event, type: machineText(event.type) } });
   return proven as Proven<S, Spec, E>;
 }
 
@@ -123,8 +128,9 @@ export function prove<S, Spec extends string, E extends Sent>(spec: Spec, state:
  */
 export function fileReceipt<Spec extends string, Effect extends string, E extends Sent>(spec: Spec, effect: Effect, proof: Accepted<NoInfer<Spec>, E>): Receipt<Spec, Effect, E["type"]> {
   const found = proofs.get(proof);
-  if (found?.spec !== spec) throw new TypeError(`a receipt for ${effect} of ${spec} needs what send or apply returned for the accepted event, unchanged`);
-  return { spec, effect, step: found.event.type, event: found.event } as Receipt<Spec, Effect, E["type"]>;
+  const plainSpec = machineText(spec), plainEffect = machineText(effect);
+  if (found?.spec !== plainSpec) throw new TypeError(`a receipt for ${plainEffect} of ${plainSpec} needs what send or apply returned for the accepted event, unchanged`);
+  return { spec: plainSpec, effect: plainEffect, step: machineText(found.event.type), event: found.event } as Receipt<Spec, Effect, E["type"]>;
 }
 
 /**
@@ -132,7 +138,7 @@ export function fileReceipt<Spec extends string, Effect extends string, E extend
  * @throws {never}
  */
 export function fileDebt<Spec extends string, Effect extends string>(spec: Spec, effect: Effect): Receipt<Spec, Effect, null> {
-  return { spec, effect, step: null, event: null } as Receipt<Spec, Effect, null>;
+  return { spec: machineText(spec), effect: machineText(effect), step: null, event: null } as Receipt<Spec, Effect, null>;
 }
 
 /**
@@ -141,5 +147,5 @@ export function fileDebt<Spec extends string, Effect extends string>(spec: Spec,
  * @throws {never}
  */
 export function authenticated<const By>(by: By): Sender<By> {
-  return by as Sender<By>;
+  return (typeof by === "string" ? machineText(by) : by) as Sender<By>;
 }
