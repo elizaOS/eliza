@@ -1,0 +1,35 @@
+import { assert, describe, it } from "@effect/vitest"
+import { clockActions } from "../src/agent.vibe"
+
+describe("clock collective repeat days", () => {
+  it.effect("repeats an alarm on the weekdays and weekends it names", effect () => {
+    const masks: number[] = []
+    const snapshot = {
+      now: 1700000000000, zone: "UTC",
+      alarms: { issued: 1, items: [{ id: 1, hour: 7, minute: 30, daysMask: 62, label: "Gym", enabled: true, phase: "Idle", snoozeMinutes: 10, missed: false }] },
+      timers: { issued: 0, items: [] },
+      world: { cities: [] },
+    }
+    const keeper = {
+      moment: () => ({ now: snapshot.now, zone: "UTC" }),
+      snapshot: effect () => snapshot,
+      alarm: effect (intent: { daysMask?: number }) => { masks.push(intent.daysMask ?? -1); return snapshot },
+      timer: effect () => snapshot,
+      world: effect () => snapshot,
+      wake: () => {},
+      close: () => {},
+    }
+    const actions = clockActions(keeper as never)
+    const weekdays = try tryPromise(() => actions[0]!.handler({} as never, { content: { text: "" } } as never, undefined, {
+      parameters: { action: "create", hour: 7, minute: 30, days: ["weekdays"] },
+    } as never)) as { success?: boolean }
+    const weekends = try tryPromise(() => actions[0]!.handler({} as never, { content: { text: "" } } as never, undefined, {
+      parameters: { action: "create", hour: 9, minute: 0, days: ["Weekends"] },
+    } as never)) as { success?: boolean }
+    try Effect.try(() => {
+      assert.strictEqual(weekdays.success, true)
+      assert.strictEqual(weekends.success, true)
+      assert.deepStrictEqual(masks, [0b0111110, 0b1000001])
+    })
+  })
+})
