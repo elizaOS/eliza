@@ -9,6 +9,8 @@ it('numeric spellings read as the day they name (spec/core/protocols.md, "Story:
   assert.strictEqual(normalizeCivilDateValue("2026.12.25"), "2026-12-25")
   assert.strictEqual(normalizeCivilDateValue("2026 - 12 - 25"), "2026-12-25")
   assert.strictEqual(normalizeCivilDateValue("12/25/2026"), "2026-12-25")
+  assert.strictEqual(normalizeCivilDateValue("12/05/2026"), "2026-12-05")
+  assert.strictEqual(normalizeCivilDateValue("05/12/2026"), "2026-05-12")
   assert.strictEqual(normalizeCivilDateValue("20261225"), "2026-12-25")
   assert.deepStrictEqual(parseCivilDateValue("2024-02-29"), { year: 2024, month: 2, day: 29 })
 })

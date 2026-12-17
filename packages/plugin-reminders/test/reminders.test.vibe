@@ -9,7 +9,7 @@ import { importReminder, overdueReminders, reminderRecordsStore, ReminderRecords
 import { remindersAction, remindersProvider, remindersRoutes } from "../src/agent.vibe"
 import { remindersBook, type Book, type ReminderTasks } from "../src/follow.vibe"
 import { remindersStore } from "../src/store.vibe"
-import { createItem, createList, emptyReminders } from "../src/document.vibe"
+import { createItem, createList, emptyReminders, parseCivilDate } from "../src/document.vibe"
 
 module node {
   import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
@@ -775,5 +775,12 @@ it.effect("Capping a reminder title, notes or list name does not split an astral
   try Effect.try(() => assert.deepStrictEqual(
     [item.title, item.notes, list.name],
     ["a".repeat(239), "b".repeat(1999), "c".repeat(79)],
+  ))
+})
+
+it.effect("A reminder civil date spelled compact, month-first or with a named month reads as the day it names, and a day-first spelling reads as no date (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\")", () => effect {
+  try Effect.try(() => assert.deepStrictEqual(
+    [parseCivilDate("2026-12-25"), parseCivilDate("12/25/2026"), parseCivilDate("20261225"), parseCivilDate("Dec 25, 2026"), parseCivilDate("25/12/2026")],
+    [{ year: 2026, month: 12, day: 25 }, { year: 2026, month: 12, day: 25 }, { year: 2026, month: 12, day: 25 }, { year: 2026, month: 12, day: 25 }, undefined],
   ))
 })
