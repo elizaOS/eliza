@@ -1198,6 +1198,9 @@ module node {
       if (this.embeddingDimension !== undefined && update.embedding.length !== this.embeddingDimension) {
         throw new ElizaError("Memory embedding dimension mismatch", { code: "SQL_EMBEDDING_DIMENSION" })
       }
+      if (!update.embedding.every(Number.isFinite)) {
+        throw new ElizaError("Memory embedding contains non-finite numbers", { code: "SQL_INVALID_EMBEDDING" })
+      }
       const client = this.requireOpen()
       const res = await client.query<ScopedDataRow<Memory>>(
         "SELECT tenant_id, agent_id, data FROM eliza_memories WHERE tenant_id = $1 AND agent_id = $2 AND id = $3",
