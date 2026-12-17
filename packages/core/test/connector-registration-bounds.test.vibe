@@ -1,0 +1,181 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"; spec/core/concurrentConnectors.md, "Shared descriptors expose distinct capabilities to independent calls"
+import { describe, expect, it } from "@effect/vitest"
+import {
+  cloneMessageConnector,
+  clonePostConnector,
+  connectorKeySource,
+  connectorRouteKey,
+  normalizeMessageConnector,
+  normalizePostConnector,
+} from "../src/runtime/connector-registration.vibe"
+import type {
+  MessageConnector,
+  MessageConnectorMetadata,
+  PostConnector,
+  PostConnectorMetadata,
+} from "../src/types/runtime.vibe"
+
+describe("connector-registration bounds and isolation", () => {
+  it("retains resolveInteractionProfile and rejects inherited or non-function connector handlers", () => {
+    const profileHook = () => ({}) as never
+    const inheritedReact = async () => {}
+    const proto = { reactHandler: inheritedReact }
+    const metadata = Object.assign(Object.create(proto), {
+      resolveInteractionProfile: profileHook,
+      deleteHandler: "not-a-function",
+    }) as unknown as MessageConnectorMetadata
+
+    const normalized = normalizeMessageConnector("discord", metadata)
+    expect(normalized.resolveInteractionProfile).toBe(profileHook)
+    expect(normalized.reactHandler).toBeUndefined()
+    expect(normalized.deleteHandler).toBeUndefined()
+
+    const postProto = { postHandler: async () => ({}) }
+    const postMeta = Object.assign(Object.create(postProto), {
+      fetchFeed: 42,
+    }) as unknown as PostConnectorMetadata
+    const postNormalized = normalizePostConnector("bluesky", postMeta)
+    expect(postNormalized.postHandler).toBeUndefined()
+    expect(postNormalized.fetchFeed).toBeUndefined()
+  })
+
+  it("normalizes accountId consistently across connectorRouteKey and clone helpers", () => {
+    expect(connectorRouteKey("discord", "   ")).toBe("discord")
+    expect(connectorRouteKey("discord", " acct-1 ")).toBe("discord\u0000acct-1")
+    expect(connectorKeySource(connectorRouteKey("discord", " acct-1 "))).toBe("discord")
+
+    const raw: MessageConnector = {
+      source: "discord",
+      accountId: " acct-1 ",
+      account: {
+        source: "   ",
+        accountId: " acct-1 ",
+      },
+      label: "Discord",
+      capabilities: ["send_message"],
+      supportedTargetKinds: ["room"],
+      contexts: ["chat"],
+    }
+    const cloned = cloneMessageConnector(raw)
+    expect(cloned.accountId).toBe("acct-1")
+    expect(cloned.account?.accountId).toBe("acct-1")
+    expect(cloned.account?.source).toBe("discord")
+
+    const rawPost: PostConnector = {
+      source: "x",
+      accountId: "   ",
+      account: {
+        source: "   ",
+        accountId: "   ",
+      },
+      label: "X",
+      capabilities: ["post"],
+      contexts: ["social"],
+    }
+    const clonedPost = clonePostConnector(rawPost)
+    expect(clonedPost.accountId).toBeUndefined()
+    expect(clonedPost.account?.accountId).toBeUndefined()
+    expect(clonedPost.account?.source).toBe("x")
+  })
+
+  it("isolates nested account purpose, metadata, and contentShaping constraints on clone and normalize", () => {
+    const purpose: ("support" | "alerts")[] = ["support"]
+    const nestedMeta: Record<string, unknown> = {
+      nested: { tags: ["a"] },
+    }
+    const constraints: Record<string, unknown> = {
+      maxLength: 500,
+      allowedMimeTypes: ["image/png"],
+    }
+    const normalized = normalizeMessageConnector("slack", {
+      account: {
+        source: "slack",
+        accountId: "bot-1",
+        purpose,
+        metadata: nestedMeta as never,
+      },
+      metadata: nestedMeta as never,
+      contentShaping: {
+        constraints: constraints as never,
+      },
+    })
+
+    purpose.push("alerts")
+    ;((nestedMeta.nested as Record<string, unknown>).tags as string[]).push("b")
+    ;(constraints.allowedMimeTypes as string[]).push("video/mp4")
+
+    expect(normalized.account?.purpose).toEqual(["support"])
+    expect((normalized.metadata?.nested as Record<string, unknown>).tags).toEqual(["a"])
+    expect((normalized.account?.metadata?.nested as Record<string, unknown>).tags).toEqual(["a"])
+    expect((normalized.contentShaping?.constraints as Record<string, unknown>).allowedMimeTypes).toEqual(["image/png"])
+
+    const cloned = cloneMessageConnector(normalized)
+    ;(cloned.account?.purpose as string[]).push("mutated")
+    ;((cloned.metadata?.nested as Record<string, unknown>).tags as string[]).push("mutated")
+    ;((cloned.contentShaping?.constraints as Record<string, unknown>).allowedMimeTypes as string[]).push("mutated")
+
+    expect(normalized.account?.purpose).toEqual(["support"])
+    expect((normalized.metadata?.nested as Record<string, unknown>).tags).toEqual(["a"])
+    expect((normalized.contentShaping?.constraints as Record<string, unknown>).allowedMimeTypes).toEqual(["image/png"])
+  })
+
+  it("handles nullish metadata and malformed runtime fields without throwing", () => {
+    const fromNull = normalizeMessageConnector(
+      "telegram",
+      null as unknown as MessageConnectorMetadata,
+    )
+    expect(fromNull.source).toBe("telegram")
+    expect(fromNull.label).toBe("Telegram")
+    expect(fromNull.capabilities).toEqual(["send_message"])
+    expect(fromNull.contexts).toEqual([])
+
+    const malformed = normalizeMessageConnector("my_custom", {
+      label: 123 as unknown as string,
+      contexts: "chat" as unknown as MessageConnector["contexts"],
+      capabilities: "send_message" as unknown as MessageConnector["capabilities"],
+      supportedTargetKinds: 42 as unknown as MessageConnector["supportedTargetKinds"],
+      account: {
+        source: 99 as unknown as string,
+        accountId: " acct-2 ",
+        capabilities: "bad" as unknown as never,
+      },
+      contentShaping: {
+        postProcess: "not-a-fn" as unknown as never,
+        constraints: "bad" as unknown as never,
+      },
+    })
+    expect(malformed.label).toBe("My Custom")
+    expect(malformed.contexts).toEqual([])
+    expect(malformed.capabilities).toEqual(["send_message"])
+    expect(malformed.supportedTargetKinds).toEqual([])
+    expect(malformed.account?.source).toBe("my_custom")
+    expect(malformed.account?.accountId).toBe("acct-2")
+    expect(malformed.account?.capabilities).toBeUndefined()
+    expect(malformed.contentShaping?.postProcess).toBeUndefined()
+    expect(malformed.contentShaping?.constraints).toBeUndefined()
+
+    const malformedPost = normalizePostConnector(
+      "rss_feed",
+      null as unknown as PostConnectorMetadata,
+    )
+    expect(malformedPost.source).toBe("rss_feed")
+    expect(malformedPost.capabilities).toEqual(["post"])
+
+    const cyclicMeta: Record<string, unknown> = { ok: true }
+    cyclicMeta.self = cyclicMeta
+    const { proxy: revokedMeta, revoke } = Proxy.revocable<Record<string, unknown>>({}, {})
+    revoke()
+    const cyclicNormalized = normalizeMessageConnector("discord", {
+      metadata: cyclicMeta as never,
+    })
+    expect(cyclicNormalized.metadata?.ok).toBe(true)
+    expect(cyclicNormalized.metadata?.self).toBeUndefined()
+
+    const revokedNormalized = normalizeMessageConnector(
+      "discord",
+      revokedMeta as unknown as MessageConnectorMetadata,
+    )
+    expect(revokedNormalized.source).toBe("discord")
+    expect(revokedNormalized.capabilities).toEqual(["send_message"])
+  })
+})
