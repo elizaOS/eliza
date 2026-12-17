@@ -239,8 +239,14 @@ function repairJson5MissingCommasWithGuillemetStrings(raw: string): string {
   const scanNumberEnd = (start: number): number => {
     let index = start
     if (raw[index] === "+" || raw[index] === "-") index++
-    if (raw.startsWith("Infinity", index)) return index + 8
-    if (raw.startsWith("NaN", index)) return index + 3
+    if (raw.startsWith("Infinity", index)) {
+      const end = index + 8
+      return isIdentChar(raw[end] ?? "") || raw[end] === "_" ? -1 : end
+    }
+    if (raw.startsWith("NaN", index)) {
+      const end = index + 3
+      return isIdentChar(raw[end] ?? "") || raw[end] === "_" ? -1 : end
+    }
     if (raw[index] === "0" && (raw[index + 1] === "x" || raw[index + 1] === "X")) {
       let end = index + 2
       while (end < raw.length && isHex(raw[end])) end++
