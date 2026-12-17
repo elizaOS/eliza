@@ -61,6 +61,22 @@ describe("connector-registration bounds and isolation", () => {
     expect(cloned.account?.accountId).toBe("acct-1")
     expect(cloned.account?.source).toBe("discord")
 
+    const disagreed: MessageConnector = {
+      source: "discord",
+      accountId: " acct-new ",
+      account: {
+        source: "discord",
+        accountId: " acct-old ",
+      },
+      label: "Discord",
+      capabilities: ["send_message"],
+      supportedTargetKinds: ["room"],
+      contexts: ["chat"],
+    }
+    const clonedDisagreed = cloneMessageConnector(disagreed)
+    expect(clonedDisagreed.accountId).toBe("acct-new")
+    expect(clonedDisagreed.account?.accountId).toBe("acct-new")
+
     const rawPost: PostConnector = {
       source: "x",
       accountId: "   ",
@@ -177,5 +193,30 @@ describe("connector-registration bounds and isolation", () => {
     )
     expect(revokedNormalized.source).toBe("discord")
     expect(revokedNormalized.capabilities).toEqual(["send_message"])
+  })
+
+  it("caps large flat primitive arrays, records, and shallow array copies within clone budget", () => {
+    const hugeFlatArray = Array.from({ length: 2500 }, (_, i) => i)
+    const hugeFlatRecord: Record<string, number> = {}
+    for (let i = 0; i < 2500; i += 1) {
+      hugeFlatRecord[`k${i}`] = i
+    }
+
+    const arrayNormalized = normalizeMessageConnector("discord", {
+      contexts: hugeFlatArray as unknown as MessageConnector["contexts"],
+      metadata: { items: hugeFlatArray } as never,
+    })
+    const clonedItems = arrayNormalized.metadata?.items as unknown[]
+    expect(Array.isArray(clonedItems)).toBe(true)
+    expect(clonedItems.length).toBeGreaterThan(0)
+    expect(clonedItems.length).toBeLessThanOrEqual(1024)
+    expect(arrayNormalized.contexts.length).toBeLessThanOrEqual(1024)
+
+    const recordNormalized = normalizeMessageConnector("discord", {
+      metadata: hugeFlatRecord as never,
+    })
+    const clonedKeys = Object.keys(recordNormalized.metadata ?? {})
+    expect(clonedKeys.length).toBeGreaterThan(0)
+    expect(clonedKeys.length).toBeLessThanOrEqual(1024)
   })
 })

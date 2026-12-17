@@ -48,8 +48,9 @@ function safeArrayCopy<T>(value: unknown, fallback: T[]): T[] {
   const arr = value as readonly T[]
   const lenRes = safeSync(() => arr.length)
   if (!lenRes.ok || typeof lenRes.value !== "number") return fallback
+  const limit = Math.min(lenRes.value, MAX_CLONE_NODES)
   const out: T[] = []
-  for (let i = 0; i < lenRes.value; i += 1) {
+  for (let i = 0; i < limit; i += 1) {
     const itemRes = safeSync(() => arr[i])
     if (itemRes.ok) out.push(itemRes.value)
   }
@@ -60,7 +61,9 @@ function copyOwnShallow(source: Record<string, unknown>): Record<string, unknown
   const out: Record<string, unknown> = {}
   const keysRes = safeSync(() => Object.keys(source))
   if (!keysRes.ok) return out
-  for (const key of keysRes.value) {
+  const limit = Math.min(keysRes.value.length, MAX_CLONE_NODES)
+  for (let i = 0; i < limit; i += 1) {
+    const key = keysRes.value[i]
     const valRes = safeSync(() => source[key])
     if (!valRes.ok) continue
     Object.defineProperty(out, key, {
@@ -79,11 +82,12 @@ function cloneDataValue(
   budget: { nodes: number },
   active: WeakSet<object>,
 ): unknown {
+  if (budget.nodes <= 0) return undefined
+  budget.nodes -= 1
   if (value === null || typeof value !== "object") return value
-  if (depth >= MAX_CLONE_DEPTH || budget.nodes <= 0) return undefined
+  if (depth >= MAX_CLONE_DEPTH) return undefined
   const activeCheck = safeSync(() => active.has(value))
   if (!activeCheck.ok || activeCheck.value) return undefined
-  budget.nodes -= 1
 
   if (isArraySafe(value)) {
     const lenRes = safeSync(() => value.length)
@@ -95,6 +99,8 @@ function cloneDataValue(
       const itemRes = safeSync(() => value[i])
       if (itemRes.ok) {
         out.push(cloneDataValue(itemRes.value, depth + 1, budget, active))
+      } else {
+        budget.nodes -= 1
       }
     }
     safeSync(() => active.delete(value))
@@ -111,7 +117,10 @@ function cloneDataValue(
   for (const key of keysRes.value) {
     if (budget.nodes <= 0) break
     const propRes = safeSync(() => value[key])
-    if (!propRes.ok) continue
+    if (!propRes.ok) {
+      budget.nodes -= 1
+      continue
+    }
     const cloned = cloneDataValue(propRes.value, depth + 1, budget, active)
     Object.defineProperty(out, key, {
       value: cloned,
@@ -330,7 +339,7 @@ function cloneConnector<C extends ConnectorCore, K extends object>(connector: C,
     ...connector,
     accountId,
     account: clonedAccount
-      ? { ...clonedAccount, accountId: clonedAccount.accountId ?? accountId }
+      ? { ...clonedAccount, accountId }
       : undefined,
     ...kindFields,
     contexts: safeArrayCopy(connector.contexts, []),
