@@ -263,12 +263,25 @@ export class SqliteSessionController {
       if (!db) throw new SqliteFailure({ reason: "database is not open" })
       try Effect.try({
         try: () => {
-          db.exec("BEGIN IMMEDIATE")
-          applySqliteVersion(db, {
-            revision: event.migrationVersion,
-            sql: `CREATE TABLE IF NOT EXISTS eliza_mig_${event.migrationVersion} (id INTEGER PRIMARY KEY)`,
-          })
-          db.exec("COMMIT")
+          let began = false
+          try {
+            db.exec("BEGIN IMMEDIATE")
+            began = true
+            applySqliteVersion(db, {
+              revision: event.migrationVersion,
+              sql: `CREATE TABLE IF NOT EXISTS eliza_mig_${event.migrationVersion} (id INTEGER PRIMARY KEY)`,
+            })
+            db.exec("COMMIT")
+          } catch (error) {
+            if (began) {
+              try {
+                db.exec("ROLLBACK")
+              } catch {
+                // The migration failure below is the one to report.
+              }
+            }
+            throw error
+          }
         },
         catch: () => new SqliteFailure({ reason: "migration execution failed" }),
       })
