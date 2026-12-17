@@ -92,10 +92,15 @@ function extractGoogleError(body: unknown): GoogleErrorDetail {
   return { status, reason, message }
 }
 
+export function retryAfterSecondsOf(header: string | undefined): number | undefined {
+  const trimmed = header?.trim() ?? ""
+  return /^\d+$/.test(trimmed) ? Number(trimmed) : undefined
+}
+
 function retryAfterMsOf(header: string | undefined, now: number, fallbackMs: number): number {
   if (header !== undefined) {
     const trimmed = header.trim()
-    const seconds = Number(trimmed)
+    const seconds = retryAfterSecondsOf(trimmed)
     if (Number.isFinite(seconds) && seconds > 0) return now + Math.min(seconds, 300) * millisPerSecond
     const dateMs = Date.parse(trimmed)
     if (Number.isFinite(dateMs) && dateMs > now) return Math.min(dateMs, now + 300 * millisPerSecond)
@@ -169,7 +174,7 @@ effect function executeWithRetry(buildRequest: () => HttpClientRequest.HttpClien
     let waitMs = delayMs
     if (retryHeader !== undefined) {
       const trimmed = retryHeader.trim()
-      const seconds = Number(trimmed)
+      const seconds = retryAfterSecondsOf(trimmed)
       if (Number.isFinite(seconds) && seconds === 0) {
         waitMs = 1
       } else if (Number.isFinite(seconds) && seconds > 0) {
