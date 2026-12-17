@@ -1,5 +1,7 @@
 // spec/calendar/availability.md, "Story: Share only the occupied time in my reviewed calendars"; spec/calendar/availability.md, "Story: Read the reviewed local source with its actual calendar rules"
 import { assert, it } from "@effect/vitest"
+import { lookupMatches } from "../src/plugin/lookup.vibe"
+import type { CalendarEvent } from "@elizaos/plugin-calendar-client"
 import { calendarAvailability, deviceAvailabilitySources, documentAvailability, expandDocumentCalendar, readDeviceAvailability, sameAvailabilityResult, validateCalendarAvailabilityResult, type AvailabilityDeviceCalendarPort as DeviceCalendarPort, type DeviceCalendarRow, type DeviceInstanceRow, occurrenceId, type CalendarRow, executeCalendarAvailability, type AvailabilityProvider, type AvailabilityReview } from "@elizaos/plugin-calendar-client"
 
 const zone = "America/Los_Angeles"
@@ -141,4 +143,16 @@ it.effect('Read the reviewed local source with its actual calendar rules (spec/c
     calendarRow({ id: `e${index}`, begin: at("2026-03-09T10:00:00.000Z"), end: at("2026-03-09T11:00:00.000Z"), allDay: false, repeat: "none" }))
   assert.deepStrictEqual(documentAvailability(crowded, week), { status: "too-many" })
   assert.strictEqual(expandDocumentCalendar([weekly], month, 0), undefined)
+})
+
+
+it.effect('A calendar lookup counts a repeated asked word once (spec/calendar/actions.md, "A lookup finds the events that hold the most asked words, preferring their titles")', effect () => {
+  const event = (id: string, title: string): CalendarEvent => ({
+    id, externalId: id, agentId: "agent", provider: "eliza", side: "owner", calendarId: "primary", title,
+    description: "", location: "", status: "confirmed", startAt: "2026-03-09T17:00:00.000Z", endAt: "2026-03-09T18:00:00.000Z",
+    isAllDay: false, timezone: "UTC", htmlLink: null, conferenceLink: null, organizer: null, attendees: [], metadata: {},
+    syncedAt: "2026-03-09T00:00:00.000Z", updatedAt: "2026-03-09T00:00:00.000Z",
+  })
+  const found = lookupMatches([event("lunch", "Team lunch"), event("dinner", "Team dinner")], "lunch lunch dinner")
+  assert.deepStrictEqual(found.map(({ id }) => id).sort(), ["dinner", "lunch"])
 })
