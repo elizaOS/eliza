@@ -9,5 +9,8 @@ it("A conformance driver reads past its key spelling", async () => {
   const driver = effectDriver(Layer.empty, { dispatch: (key: string, event: string) => Effect.sync(() => { seen.set(key, event); return event }), observe: (key: string) => Effect.sync(() => seen.get(key)), receive: (key: string, raw: unknown) => Effect.sync(() => { seen.set(key, String(raw)); return String(raw) }) } as never)
   await driver.dispatch(" app-1\u206a ", "sent" as never)
   assert.strictEqual(await driver.observe("app-1\ufe0f"), "sent")
+  assert.strictEqual(driverKeyText("{app-1"), "{app-1")
+  assert.strictEqual(driverKeyText("app-1}"), "app-1}")
+  assert.strictEqual(driverKeyText("123E4567E89B12D3A45642661417400"), "123E4567E89B12D3A45642661417400")
   await driver[Symbol.asyncDispose]()
 })
