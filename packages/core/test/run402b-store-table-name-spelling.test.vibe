@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { storeTableText, storeTableValue } from "../src/runtime/store.vibe"
+
+it("A store table reads past its spelling", () => {
+  assert.strictEqual(storeTableText(" mes\u2066sages "), "messages")
+  assert.strictEqual(storeTableText("docu\u2069ment_fragments"), "document_fragments")
+  assert.strictEqual(storeTableText("a\u206asc"), "asc")
+  assert.deepStrictEqual(storeTableValue({ tableName: "a\ufe0f", note: " keep\u200cme\u2069 " }), { tableName: "a", note: " keep\u200cme\u2069 " })
+})
