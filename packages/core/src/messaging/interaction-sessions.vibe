@@ -274,6 +274,56 @@ interface SessionRows {
   readonly lock: Semaphore.Semaphore
 }
 
+// eslint-disable-next-line no-control-regex
+export function interactionFieldText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function interactionFieldSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const interactionFieldValueIdFields = new Set(["name", "type", "kind", "mimeType", "source"])
+const interactionFieldValueSourceFields = new Set([])
+export function interactionFieldValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (interactionFieldValueIdFields.has(field)) return interactionFieldText(value)
+    if (interactionFieldValueSourceFields.has(field)) return interactionFieldSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(interactionFieldValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = interactionFieldText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (interactionFieldValueIdFields.has(field) || interactionFieldValueSourceFields.has(field)) ? field : clean
+      const cleaned = interactionFieldValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function interactionFieldName(value: unknown): string {
+  return typeof value === "string" ? interactionFieldText(value) : ""
+}
+
 function sessionError(
   code: string,
   message: string,
@@ -364,19 +414,20 @@ function schemaField(
   field: InteractionField,
   maxTextResponseBytes?: number,
 ): MessageInteractionResponseField {
-  const maxBytes = field.type === "text"
-      || field.type === "select"
-      || field.type === "date"
-      || field.type === "time"
-      || field.type === "datetime"
+  const fieldType = interactionFieldText(field.type)
+  const maxBytes = fieldType === "text"
+      || fieldType === "select"
+      || fieldType === "date"
+      || fieldType === "time"
+      || fieldType === "datetime"
     ? Math.min(
       field.maxBytes ?? Number.POSITIVE_INFINITY,
       maxTextResponseBytes ?? Number.POSITIVE_INFINITY,
     )
     : field.maxBytes
   return {
-    name: field.name,
-    type: field.type,
+    name: interactionFieldText(field.name),
+    type: interactionFieldText(field.type) as typeof field.type,
     required: field.required === true,
     ...(field.options
       ? { options: field.options.map((option) => option.value) }
@@ -409,7 +460,7 @@ effect function responseSchemaForInteraction(
         additionalFields: false,
       }
     case "form":
-      if (block.fields.some((field) => field.type === "secret")) {
+      if (block.fields.some((field) => interactionFieldText(field.type) === "secret")) {
         throw sessionError(
           "INTERACTION_SENSITIVE_FLOW_REQUIRED",
           "Secret fields cannot be persisted in message interaction sessions.",
@@ -479,7 +530,7 @@ effect function validateAttachment(
       `${field.name} exceeds its byte limit.`,
     )
   }
-  if (field.mimeTypes && !field.mimeTypes.includes(value.mimeType)) {
+  if (field.mimeTypes && !field.mimeTypes.map((mime) => interactionFieldText(mime)).includes(interactionFieldText(value.mimeType))) {
     throw sessionError(
       "INVALID_MESSAGE_INTERACTION_RESPONSE",
       `${field.name} has an unsupported MIME type.`,
@@ -497,9 +548,9 @@ effect function validateMessageInteractionResponse(
       "Interaction response must be an object.",
     )
   }
-  const allowed = new Map(schema.fields.map((field) => [field.name, field]))
+  const allowed = new Map(schema.fields.map((field) => [interactionFieldText(field.name), field]))
   for (const key of Object.keys(value)) {
-    if (!allowed.has(key)) {
+    if (!allowed.has(interactionFieldText(key))) {
       throw sessionError(
         "INVALID_MESSAGE_INTERACTION_RESPONSE",
         `Unexpected interaction response field: ${key}.`,
@@ -517,18 +568,18 @@ effect function validateMessageInteractionResponse(
       }
       continue
     }
-    if (field.type === "file" || field.type === "image") {
+    if (interactionFieldText(field.type) === "file" || interactionFieldText(field.type) === "image") {
       try validateAttachment(responseValue, field)
       continue
     }
-    if (field.type === "checkbox" || field.type === "acknowledgement") {
+    if (interactionFieldText(field.type) === "checkbox" || interactionFieldText(field.type) === "acknowledgement") {
       if (typeof responseValue !== "boolean") {
         throw sessionError(
           "INVALID_MESSAGE_INTERACTION_RESPONSE",
           `${field.name} must be boolean.`,
         )
       }
-    } else if (field.type === "number") {
+    } else if (interactionFieldText(field.type) === "number") {
       if (typeof responseValue !== "number" || !Number.isFinite(responseValue)) {
         throw sessionError(
           "INVALID_MESSAGE_INTERACTION_RESPONSE",
@@ -551,7 +602,7 @@ effect function validateMessageInteractionResponse(
         `${field.name} exceeds its UTF-8 byte limit.`,
       )
     }
-    if (field.options && !field.options.includes(String(responseValue))) {
+    if (field.options && !field.options.map((option) => interactionFieldText(option)).includes(interactionFieldText(String(responseValue)))) {
       throw sessionError(
         "INVALID_MESSAGE_INTERACTION_RESPONSE",
         `${field.name} is not an allowed option.`,

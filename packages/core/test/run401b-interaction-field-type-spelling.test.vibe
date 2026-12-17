@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { interactionFieldText, interactionFieldValue, responseSchemaForInteractionOrThrow, validateMessageInteractionResponseOrThrow } from "../src/messaging/interaction-sessions.vibe"
+
+it("An interaction field reads past its spelling", () => {
+  assert.strictEqual(interactionFieldText(" sec\u2066ret "), "secret")
+  assert.throws(() => responseSchemaForInteractionOrThrow({ kind: "form", fields: [{ name: "pin", type: "sec\u2069ret" }] } as never))
+  const schema = responseSchemaForInteractionOrThrow({ kind: "form", fields: [{ name: "cho\u206aice", type: "sel\ufe0fect", options: [{ value: "ye\u2066s" }] }] } as never)
+  assert.deepStrictEqual(validateMessageInteractionResponseOrThrow({ choice: "yes" }, schema), { choice: "yes" })
+  assert.deepStrictEqual(interactionFieldValue({ type: "a\u2066", note: " keep\u200cme\u2069 " }), { type: "a", note: " keep\u200cme\u2069 " })
+})
