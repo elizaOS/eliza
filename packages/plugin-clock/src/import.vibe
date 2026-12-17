@@ -112,7 +112,7 @@ export function clockImportText(value: string | undefined): string | undefined {
       const char = chars[i]
       if (isSpace(char) || (blankOnly.test(char) && !isMark(char))) break
       if (/^\p{Me}$/u.test(char)) { cleaned += char; keptEnclosing = true; continue }
-      if (keptEnclosing && isMark(char)) { cleaned += char; continue }
+      if (isMark(char)) { if (keptEnclosing) cleaned += char; continue }
       break
     }
   }
@@ -341,7 +341,9 @@ export effect function importClockSnapshot(text: string, at: Moment) {
     if (seenCities.has(key)) return []
     seenCities.add(key)
     const visible = clockImportCity(row)
-    return visible === undefined ? [] : [cityForZone(visible.timeZone, visible.city)?.id ?? []]
+    if (visible === undefined) return []
+    const id = cityForZone(visible.timeZone, visible.city)?.id
+    return id === undefined ? [] : [id]
   }))].slice(0, maxCities)
   return {
     alarms: decodeAlarms({ ...noAlarms, issued: alarms.length, items: alarms }) catch () => noAlarms,

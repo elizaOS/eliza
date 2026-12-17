@@ -1,6 +1,6 @@
 // spec/clock/alarms.md, "Alarms are bounded and keep valid wall times, repeat masks, snooze lengths, and ringing phases"; spec/clock/timers.md, "Timers are bounded and keep positive durations, non-negative remaining times, and coherent endpoints"; spec/clock/world.md, "World Clock keeps an ordered list of unique positive city ids up to twenty-four"
 import { assert, it } from "@effect/vitest"
-import { clockImportId, clockImportText, clockImportCity, clockImportLabel, clockImportPhase, clockImportSound, clockImportStatus } from "../src/import.vibe"
+import { clockImportId, clockImportText, clockImportCity, clockImportLabel, clockImportPhase, clockImportSound, clockImportStatus, importClockSnapshot } from "../src/import.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(clockImportText("\u200b"), undefined)
@@ -92,4 +92,10 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(clockImportId("\u0628\u200C\u0627"), "\u0628\u200C\u0627")
   assert.strictEqual(clockImportId("a\u200Bb"), undefined)
   assert.strictEqual(clockImportId("\uFE0F"), undefined)
+})
+;it("review follow-up: enclosing mark after selector and ordinary mark survives, unmatched city imports none", async () => {
+  assert.strictEqual(clockImportText("a\uFE0F\u0301\u20DD"), "a\uFE0F\u20DD")
+  assert.strictEqual(clockImportText("a\uFE0F\u20DD\u0301"), "a\uFE0F\u20DD\u0301")
+  const imported = await runPromise(importClockSnapshot(JSON.stringify({ world: [{ city: "Nowhere", timeZone: "Asia/Jakarta" }] }), { now: 0, zone: "Asia/Jakarta" } as never))
+  assert.deepStrictEqual(imported.world.cities, [])
 })
