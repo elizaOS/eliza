@@ -1,0 +1,78 @@
+import { assert, it } from "@effect/vitest"
+import {
+  normalizeEnumSettingValue,
+  parseEnumSettingValue,
+} from "../src/utils/env.vibe"
+
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const
+const LEVELS = ["trace", "debug", "info", "warn", "error", "silent"] as const
+
+it("enum settings read every spelling of the same word through one reader", () => {
+  for (const spelling of [
+    "xhigh",
+    "XHIGH",
+    " xhigh ",
+    "\txhigh\n",
+    "ｘｈｉｇｈ",
+    "xh\u200bigh",
+    "\ufeffxhigh",
+    "\u00a0xhigh\u00a0",
+    "Xhigh",
+    "xhigh\u200d",
+    "\u2060xhigh",
+    "x-high",
+    "x_high",
+    "x high",
+  ]) {
+    assert.strictEqual(
+      parseEnumSettingValue(spelling, EFFORTS, { "extra-high": "xhigh" }),
+      "xhigh",
+      JSON.stringify(spelling),
+    )
+  }
+  assert.strictEqual(
+    parseEnumSettingValue("extra-high", EFFORTS, { "extra-high": "xhigh" }),
+    "xhigh",
+  )
+  assert.strictEqual(
+    parseEnumSettingValue(" WARNING ", LEVELS, { warning: "warn", off: "silent" }),
+    "warn",
+  )
+  assert.strictEqual(
+    parseEnumSettingValue("ｏｆｆ", LEVELS, { warning: "warn", off: "silent" }),
+    "silent",
+  )
+  assert.strictEqual(
+    parseEnumSettingValue(" Production ", ["production", "test"], {
+      prod: "production",
+    }),
+    "production",
+  )
+  assert.strictEqual(
+    parseEnumSettingValue("prod", ["production", "test"], {
+      prod: "production",
+    }),
+    "production",
+  )
+})
+
+it("enum settings keep ordinary values and refuse unknown or blank ones", () => {
+  assert.strictEqual(parseEnumSettingValue("low", EFFORTS), "low")
+  assert.strictEqual(parseEnumSettingValue("max", EFFORTS), "max")
+  assert.strictEqual(parseEnumSettingValue("debug", LEVELS), "debug")
+  assert.strictEqual(parseEnumSettingValue("test", ["production", "test"]), "test")
+
+  assert.strictEqual(parseEnumSettingValue("ultra", EFFORTS), undefined)
+  assert.strictEqual(parseEnumSettingValue("highest", EFFORTS), undefined)
+  assert.strictEqual(parseEnumSettingValue("chatty", LEVELS), undefined)
+  assert.strictEqual(parseEnumSettingValue("", EFFORTS), undefined)
+  assert.strictEqual(parseEnumSettingValue("   ", EFFORTS), undefined)
+  assert.strictEqual(parseEnumSettingValue("\u200b\ufeff", EFFORTS), undefined)
+  assert.strictEqual(parseEnumSettingValue(undefined, EFFORTS), undefined)
+  assert.strictEqual(parseEnumSettingValue(null, EFFORTS), undefined)
+  assert.strictEqual(parseEnumSettingValue(42, EFFORTS), undefined)
+
+  assert.strictEqual(normalizeEnumSettingValue(" X-High "), "xhigh")
+  assert.strictEqual(normalizeEnumSettingValue("\u200b"), undefined)
+  assert.strictEqual(normalizeEnumSettingValue(undefined), undefined)
+})

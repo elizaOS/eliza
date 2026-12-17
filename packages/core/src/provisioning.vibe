@@ -7,7 +7,7 @@ import { ModelType } from "./types/model.vibe"
 import type { JsonValue, UUID } from "./types/primitives.vibe"
 import { ChannelType } from "./types/primitives.vibe"
 import type { IAgentRuntime } from "./types/runtime.vibe"
-import { isExactTrueEnvFlag } from "./utils/env.vibe"
+import { isExactTrueEnvFlag, parseEnumSettingValue } from "./utils/env.vibe"
 import { rawEnv } from "./utils/environment.vibe"
 
 const logger = createLogger({ namespace: "provisioning", level: "info" })
@@ -76,7 +76,10 @@ export effect function runPluginMigrations(runtime: IAgentRuntime) {
     return
   }
 
-  const isProduction = rawEnv("NODE_ENV") === "production"
+  const isProduction =
+    parseEnumSettingValue(rawEnv("NODE_ENV"), ["production"], {
+      prod: "production",
+    }) === "production"
   const forceDestructive = isExactTrueEnvFlag(rawEnv("ELIZA_ALLOW_DESTRUCTIVE_MIGRATIONS"))
 
   try foreign(() =>
