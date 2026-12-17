@@ -49,8 +49,9 @@ export interface Refinement {
 
 /** The abstract transition a concrete transition maps to, or undefined when it stutters. */
 export function refinedTarget(refines: Refinement, transitionName: string): Transition | undefined {
-  const target = refines.actionMap ? refines.actionMap.get(transitionName) : transitionName;
-  return target ? refines.of.transitions.find((u) => u.name === target) : undefined;
+  const wanted = transitionName.trim();
+  const target = (refines.actionMap ? refines.actionMap.get(wanted) ?? refines.actionMap.get(transitionName) : wanted)?.trim();
+  return target ? refines.of.transitions.find((u) => u.name.trim() === target) : undefined;
 }
 
 /** The parameter that names who sent an event (SPEC.md, "What goes in the Quint blocks"). */
