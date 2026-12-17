@@ -3,6 +3,9 @@ import { cacheText, encodeCacheCasValueOrThrow } from "../src/database/cache-cas
 
 it("A cache value reads past its spelling", () => {
   assert.strictEqual(cacheText(" room\u2066 "), "room")
-  assert.strictEqual(encodeCacheCasValueOrThrow({ ["room\u2069"]: "open\u206a", state: "ready\ufe0f" }), encodeCacheCasValueOrThrow({ room: "open", state: "ready" }))
-  assert.strictEqual(encodeCacheCasValueOrThrow(["a\u2066"]), encodeCacheCasValueOrThrow(["a"]))
+  assert.strictEqual(encodeCacheCasValueOrThrow({ ["room\u2069"]: "open", state: "ready" }), encodeCacheCasValueOrThrow({ room: "open", state: "ready" }))
+  assert.notStrictEqual(encodeCacheCasValueOrThrow(["a\nb"]), encodeCacheCasValueOrThrow(["ab"]))
+  assert.notStrictEqual(encodeCacheCasValueOrThrow({ room: " open " }), encodeCacheCasValueOrThrow({ room: "open" }))
+  assert.notStrictEqual(encodeCacheCasValueOrThrow(["a\u2066"]), encodeCacheCasValueOrThrow(["a"]))
+  assert.throws(() => encodeCacheCasValueOrThrow(["a\u0000b"]))
 })
