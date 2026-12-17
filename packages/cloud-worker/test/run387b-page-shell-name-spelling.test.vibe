@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { PageShell, pageShellText, pageShellTitle } from "../src/pages/PageShell.tsx"
+
+it("A page shell reads past its spelling", () => {
+  assert.strictEqual(pageShellText(" Connected\u2066 "), "Connected")
+  assert.strictEqual(pageShellTitle("\u2069", " Example Cloud\u206a "), "Example Cloud")
+  assert.strictEqual(pageShellTitle("", "\ufe0f"), "Eliza")
+  const page = JSON.stringify(PageShell({ title: " Connected\u2066 ", deploymentName: " Example\u2069 ", children: "done" }))
+  assert.include(page, "Connected")
+  assert.notInclude(page, "\u2066")
+})
