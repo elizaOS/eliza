@@ -1,6 +1,6 @@
 // spec/clock/index.md, "Story: Hear and prioritize ringing alerts"; spec/clock/alarms.md, "Story: Ring, snooze, dismiss, and recover alarms"; spec/clock/alarms.md, "The agent wakes when an alarm comes due, when a ring times out, and when a held deletion's Undo window ends"; spec/clock/alarms.md, "A ringing alarm that goes unanswered for ten minutes auto-silences and is marked missed"; spec/clock/timers.md, "Reopening after a restart finishes elapsed running timers and updates live remaining times"; spec/clock/alarms.md, "An alarm waiting to ring moves to its wall time in the agent's new time zone"
 import { assert, it } from "@effect/vitest"
-import { clockKeeperId, clockKeeperText, clockKeeperDirectory, clockKeeperImportSnapshot, clockKeeperLabel, clockKeeperSnapshot, clockKeeperZone } from "../src/keeper.vibe"
+import { clockKeeperId, clockKeeperText, clockKeeperDirectory, clockKeeperImportSnapshot, clockKeeperLabel, clockKeeperSnapshot, clockKeeperZone, openClockKeeper } from "../src/keeper.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(clockKeeperText("\u200b"), undefined)
@@ -84,3 +84,15 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(clockKeeperText("e\u0301\uFE0F"), "e\u0301\uFE0F")
 })
 clockKeeperDirectory, clockKeeperImportSnapshot, clockKeeperLabel, clockKeeperSnapshot, clockKeeperZone
+;it("review follow-up: keeper open refuses a blank-segment directory before touching the store", async () => {
+  let notices = 0
+  let refused = false
+  try {
+    await runPromise(openClockKeeper({
+      directory: "/tmp/\u200b/clock",
+      notices: { post: () => { notices += 1 }, withdraw: () => { notices += 1 } },
+    } as never))
+  } catch { refused = true }
+  assert.strictEqual(refused, true)
+  assert.strictEqual(notices, 0)
+})
