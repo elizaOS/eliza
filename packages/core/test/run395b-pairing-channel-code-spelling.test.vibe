@@ -3,13 +3,16 @@ import { PairingService, pairingText } from "../src/services/pairing.vibe"
 
 it("A pairing channel and code read past their spelling", async () => {
   assert.strictEqual(pairingText(" disc\u2066ord "), "discord")
-  const requests = [{ id: "req\u2069-1", channel: "discord", senderId: "user\u206a-1", code: "AB\ufe0f12", createdAt: new Date(), lastSeenAt: new Date(), agentId: "agent-1" }]
+  const requests = [{ id: "req\u2069-1", channel: "discord", senderId: "user\u206a-1", code: "AB\ufe0f12", createdAt: new Date(), lastSeenAt: new Date(), agentId: "agent-1", metadata: { ["note\u2066"]: " keep " } }]
   const entries: unknown[] = []
-  const runtime = { agentId: "agent-1", logger: { info: () => undefined, warn: () => undefined }, getPairingRequests: async () => [{ requests }], getPairingAllowlists: async () => [{ entries }], createPairingAllowlistEntry: async (entry: unknown) => { entries.push(entry) }, deletePairingRequest: async () => undefined }
+  const deleted: string[] = []
+  const runtime = { agentId: "agent-1", logger: { info: () => undefined, warn: () => undefined }, getPairingRequests: async () => [{ requests }], getPairingAllowlists: async () => [{ entries }], createPairingAllowlistEntry: async (entry: unknown) => { entries.push(entry) }, deletePairingRequest: async (id: string) => { deleted.push(id) } }
   const service = new PairingService(runtime as never)
   assert.strictEqual(service.claimPairingReply("disc\u2066ord" as never, "user-1"), true)
   assert.strictEqual(service.claimPairingReply("discord" as never, "user\u2069-1"), false)
   const approved = await service.approveCode({ channel: "disc\u206aord", code: "ab\ufe0f12" } as never)
   assert.strictEqual(approved?.senderId, "user-1")
   assert.strictEqual(await service.isAllowed("discord" as never, "user\u2066-1"), true)
+  assert.deepStrictEqual(deleted, ["req\u2069-1"])
+  assert.deepStrictEqual((entries[0] as { metadata: unknown }).metadata, { ["note\u2066"]: " keep " })
 })

@@ -38,36 +38,38 @@ export function pairingText(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
 }
 
-export function pairingValue(value: unknown, depth = 0, seen: WeakSet<object> = new WeakSet()): unknown {
-  if (typeof value === "string") return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+const PAIRING_FIELDS = new Set(["channel", "senderId", "code"])
+
+export function pairingValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys read however they are spelled; only the identifier fields above
+  // are canonicalised as values, every other string round-trips verbatim
+  // (whitespace, line breaks, ZWNJ/ZWJ included). Non-plain values pass
+  // through, cycles/shared references stay shared via the memo, colliding
+  // keys keep the first value, and __proto__ lands as an own property.
+  if (typeof value === "string") return field !== undefined && PAIRING_FIELDS.has(field) ? pairingText(value) : value
   if (Array.isArray(value)) {
-    if (depth >= 32 || seen.has(value)) return value
-    seen.add(value)
-    const items = value.map((item) => pairingValue(item, depth + 1, seen))
-    seen.delete(value)
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(pairingValue(item, seen, field))
     return items
   }
   if (typeof value === "object" && value !== null) {
     const proto = Object.getPrototypeOf(value)
     if (proto !== Object.prototype && proto !== null) return value
-    if (depth >= 32 || seen.has(value)) return value
-    seen.add(value)
+    if (seen.has(value)) return seen.get(value)
     const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      const clean = pairingText(key)
-      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
-      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: pairingValue(item, depth + 1, seen), writable: true, enumerable: true, configurable: true })
-      else plain[clean] = pairingValue(item, depth + 1, seen)
+      const name = pairingText(key)
+      if (Object.hasOwn(plain, name)) continue
+      Object.defineProperty(plain, name, { value: pairingValue(item, seen, name), enumerable: true, writable: true, configurable: true })
     }
-    seen.delete(value)
     return plain
   }
   return value
 }
 
-export function pairingName(value: unknown): string {
-  return typeof value === "string" ? pairingText(value) : ""
-}
 
 const MAX_PAIRING_REPLY_CLAIMS = 4096
 
@@ -154,7 +156,14 @@ function localPage<T extends { createdAt: Date; id: PairingRequest["id"] }>(
 effect function listPendingRequests(runtime: IAgentRuntime, pairing: Pairing, channel: PairingChannel) {
   channel = pairingText(channel) as PairingChannel
   const [result] = try foreign(() => runtime.getPairingRequests([{ channel, agentId: runtime.agentId }]))
-  const validRequests = try cleanupExpiredRequests(runtime, pairing, pairingValue(result.requests) as PairingRequest[])
+  // Comparison fields canonicalised in shallow copies; the stored `id`
+  // and `metadata` stay verbatim, so deletion keys on the exact stored id.
+  const validRequests = try cleanupExpiredRequests(runtime, pairing, result.requests.map((request) => ({
+    ...request,
+    channel: pairingText(request.channel) as PairingChannel,
+    senderId: pairingText(request.senderId),
+    code: pairingText(request.code),
+  })))
   return validRequests.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
 }
 
@@ -182,7 +191,6 @@ effect function listPendingRequestsPage(
 }
 
 effect function upsertRequestSerial(runtime: IAgentRuntime, pairing: Pairing, params: UpsertPairingRequestParams) {
-  params = pairingValue(params) as UpsertPairingRequestParams
   const channel = pairingText(params.channel) as PairingChannel
   const senderId = pairingText(params.senderId)
   const metadata = params.metadata
@@ -247,7 +255,11 @@ effect function approveCode(runtime: IAgentRuntime, pairing: Pairing, params: Ap
 effect function getAllowlist(runtime: IAgentRuntime, channel: PairingChannel) {
   channel = pairingText(channel) as PairingChannel
   const [result] = try foreign(() => runtime.getPairingAllowlists([{ channel, agentId: runtime.agentId }]))
-  return pairingValue(result.entries) as PairingAllowlistEntry[]
+  return result.entries.map((entry) => ({
+    ...entry,
+    channel: pairingText(entry.channel) as PairingChannel,
+    senderId: pairingText(entry.senderId),
+  }))
 }
 
 effect function getAllowlistPage(runtime: IAgentRuntime, channel: PairingChannel, options: PairingPageOptions) {
@@ -272,7 +284,6 @@ effect function addToAllowlist(
 ) {
   channel = pairingText(channel) as PairingChannel
   senderId = pairingText(senderId)
-  metadata = metadata === undefined ? undefined : pairingValue(metadata) as Record<string, string>
   const existingEntry = (try getAllowlist(runtime, channel)).find((e) => pairingText(e.senderId) === senderId)
   if (existingEntry) return existingEntry
   const entry: PairingAllowlistEntry = {
