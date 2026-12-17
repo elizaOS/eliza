@@ -9,4 +9,10 @@ it("An IndexedDB patch reads past its spelling", () => {
   assert.include(seen[0] ?? "", "connection.cc")
   assert.strictEqual(seen[1], "source")
   assert.strictEqual(indexedDbText("unused sorted intersection include\ufe0f"), "unused sorted intersection include")
+  const written: string[] = []
+  const connection = "const char* label = \"keep\u200bme\";\n#include \"base/stl\u2066_util.h\"\n        return !base::STLSetIntersection<std::vector<PartitionedLockId>>(\n                    lock_ids, existing_transaction.second->lock_ids())\n                    .empty();"
+  applyIndexedDBLockOrder((path: string, apply: (source: string) => string) => { try { written.push(apply(connection)) } catch { /* unittest anchor absent from this fixture */ } }, (source: string, oldText: string, newText: string) => { if (!source.includes(oldText)) throw new Error("anchor missing"); return source.replace(oldText, newText) })
+  assert.include(written[0] ?? "", "keep\u200bme")
+  assert.include(written[0] ?? "", "held_lock_ids")
+  assert.notInclude(written[0] ?? "", "stl_util")
 })
