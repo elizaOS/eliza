@@ -204,6 +204,19 @@ export effect function validateDecisionParams(params: DecisionParams, provider: 
       })
     }
   }
+  try Effect.try({
+    try: () => {
+      JSON.stringify(params.state)
+      JSON.stringify(params.questions)
+    },
+    catch: () => new DecisionModelFailed({
+      provider,
+      stage: "validation",
+      status: 400,
+      detail: "Decision state and questions must be JSON-serializable (no circular references or BigInt values).",
+      retryable: false,
+    }),
+  })
   if (params.timeoutMs !== undefined && (!Number.isFinite(params.timeoutMs) || params.timeoutMs <= 0)) {
     throw new DecisionModelFailed({
       provider,
