@@ -8,7 +8,22 @@ interface PythonSource {
   docstrings: [number, number][];
 }
 
-export function scanPythonLines(lines: readonly string[]): PythonSource {
+// eslint-disable-next-line no-control-regex
+export function pythonEvidenceSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f-\\u009f]/gu, "")
+}
+
+// eslint-disable-next-line no-control-regex
+export function pythonEvidenceText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function pythonEvidenceLines(lines: readonly string[]): string[] {
+  return lines.map((line) => pythonEvidenceSource(line))
+}
+
+export function scanPythonLines(rawLines: readonly string[]): PythonSource {
+  const lines = pythonEvidenceLines(rawLines);
   const result: PythonSource = { code: [], comments: [], docstrings: [] };
   let quote = "";
   let docStart: number | undefined;
@@ -100,7 +115,9 @@ function inlineBody(definition: string): string {
   return "";
 }
 
-export function scanPythonTestDefs(lines: readonly string[], code: readonly string[] = scanPythonLines(lines).code): PythonTestSpan[] {
+export function scanPythonTestDefs(rawLines: readonly string[], rawCode?: readonly string[]): PythonTestSpan[] {
+  const lines = pythonEvidenceLines(rawLines);
+  const code = rawCode ? pythonEvidenceLines(rawCode) : scanPythonLines(lines).code;
   const statements = pythonStatements(code);
   const spans: PythonTestSpan[] = [];
   const parents: { indent: number; name: string; inactive: boolean }[] = [];
@@ -182,7 +199,8 @@ export function scanPythonTestDefs(lines: readonly string[], code: readonly stri
   return spans;
 }
 
-export function pythonImports(code: readonly string[]) {
+export function pythonImports(rawCode: readonly string[]) {
+  const code = pythonEvidenceLines(rawCode);
   const imports: { line: number; module: string; binding: string; member?: string }[] = [];
   for (const { line, text } of pythonStatements(code)) {
     for (const piece of text.split(";")) {
@@ -194,8 +212,8 @@ export function pythonImports(code: readonly string[]) {
         if (!name) continue;
         const module = from === "gen" ? `gen.${name}` : from ?? name;
         imports.push({
-          line, module, binding: alias ?? (from ? name : name.split(".")[0]!),
-          ...(from && from !== "gen" && name !== "*" ? { member: name } : {}),
+          line, module: pythonEvidenceText(module), binding: pythonEvidenceText(alias ?? (from ? name : name.split(".")[0]!)),
+          ...(from && from !== "gen" && name !== "*" ? { member: pythonEvidenceText(name) } : {}),
         });
       }
     }
@@ -203,7 +221,9 @@ export function pythonImports(code: readonly string[]) {
   return imports;
 }
 
-export function pytestPlugins(lines: readonly string[], code: readonly string[]) {
+export function pytestPlugins(rawLines: readonly string[], rawCode: readonly string[]) {
+  const lines = pythonEvidenceLines(rawLines);
+  const code = pythonEvidenceLines(rawCode);
   const modules: string[] = [];
   let dynamic = false;
   if (code.some((s) => s.includes("pytest_plugins"))) {
@@ -217,16 +237,18 @@ export function pytestPlugins(lines: readonly string[], code: readonly string[])
       const expression = raw.slice(raw.indexOf("=") + 1);
       if (/["']\s*["']/.test(expression)) dynamic = true;
       const literal = expression.replace(/(["'])([\w.,\s]+)\1/g, (_, _quote, value: string) => {
-        modules.push(...value.split(",").map((name) => name.trim()).filter(Boolean));
+        modules.push(...value.split(",").map((name) => pythonEvidenceText(name)).filter(Boolean));
         return " ";
       });
       if (!/^[[\](),\s]*$/.test(literal)) dynamic = true;
     }
   }
-  return { modules, dynamic };
+  return { modules: [...new Set(modules)], dynamic };
 }
 
-export function pythonTestReach(code: readonly string[], ignored: ReadonlySet<string>) {
+export function pythonTestReach(rawCode: readonly string[], rawIgnored: ReadonlySet<string>) {
+  const code = pythonEvidenceLines(rawCode);
+  const ignored = new Set([...rawIgnored].map((name) => pythonEvidenceText(name)));
   const bindings = new Map<string, "gen" | "app">();
   for (const { module, binding } of pythonImports(code)) {
     const top = module.split(".")[0]!;
