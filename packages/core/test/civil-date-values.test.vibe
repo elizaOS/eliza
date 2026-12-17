@@ -1,0 +1,54 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { isCivilDateSpelling, normalizeCivilDateValue, parseCivilDateValue } from "../src/utils/civil-date.vibe"
+
+it('numeric spellings read as the day they name (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  assert.strictEqual(normalizeCivilDateValue("2026-12-25"), "2026-12-25")
+  assert.strictEqual(normalizeCivilDateValue(" 2026-12-5 "), "2026-12-05")
+  assert.strictEqual(normalizeCivilDateValue("2026/12/25"), "2026-12-25")
+  assert.strictEqual(normalizeCivilDateValue("2026.12.25"), "2026-12-25")
+  assert.strictEqual(normalizeCivilDateValue("2026 - 12 - 25"), "2026-12-25")
+  assert.strictEqual(normalizeCivilDateValue("12/25/2026"), "2026-12-25")
+  assert.strictEqual(normalizeCivilDateValue("20261225"), "2026-12-25")
+  assert.deepStrictEqual(parseCivilDateValue("2024-02-29"), { year: 2024, month: 2, day: 29 })
+})
+
+it('named months and matching weekdays read whole', () => {
+  assert.strictEqual(normalizeCivilDateValue("Dec 25, 2026"), "2026-12-25")
+  assert.strictEqual(normalizeCivilDateValue("25 December 2026"), "2026-12-25")
+  assert.strictEqual(normalizeCivilDateValue("25th Dec 2026"), "2026-12-25")
+  assert.strictEqual(normalizeCivilDateValue("2026 Dec 25"), "2026-12-25")
+  assert.strictEqual(normalizeCivilDateValue("Sept. 5, 2026"), "2026-09-05")
+  assert.strictEqual(normalizeCivilDateValue("Friday, Dec 25, 2026"), "2026-12-25")
+  assert.strictEqual(normalizeCivilDateValue("Saturday, Dec 25, 2026"), undefined)
+})
+
+it('fullwidth, zero-width and unicode-dash spellings canonicalise', () => {
+  assert.strictEqual(normalizeCivilDateValue("２０２６-１２-２５"), "2026-12-25")
+  assert.strictEqual(normalizeCivilDateValue("2026\u200b-12-25"), "2026-12-25")
+  assert.strictEqual(normalizeCivilDateValue("\ufeff2026-12-25"), "2026-12-25")
+  assert.strictEqual(normalizeCivilDateValue("2026\u201312\u201325"), "2026-12-25")
+  assert.strictEqual(normalizeCivilDateValue("0099-01-05"), "0099-01-05")
+})
+
+it('days the calendar does not hold stay refused', () => {
+  assert.strictEqual(normalizeCivilDateValue("2026-02-30"), undefined)
+  assert.strictEqual(normalizeCivilDateValue("2026-02-29"), undefined)
+  assert.strictEqual(normalizeCivilDateValue("1900-02-29"), undefined)
+  assert.strictEqual(normalizeCivilDateValue("2000-02-29"), "2000-02-29")
+  assert.strictEqual(normalizeCivilDateValue("2026-04-31"), undefined)
+  assert.strictEqual(normalizeCivilDateValue("2026-13-01"), undefined)
+  assert.strictEqual(normalizeCivilDateValue("25/12/2026"), undefined)
+  assert.strictEqual(normalizeCivilDateValue("0000-01-01"), undefined)
+  assert.strictEqual(normalizeCivilDateValue("constructor"), undefined)
+  assert.strictEqual(normalizeCivilDateValue(""), undefined)
+  assert.strictEqual(normalizeCivilDateValue(undefined), undefined)
+})
+
+it('date spellings are told apart from instants and other text', () => {
+  assert.strictEqual(isCivilDateSpelling("2026-02-30"), true)
+  assert.strictEqual(isCivilDateSpelling("Dec 25, 2026"), true)
+  assert.strictEqual(isCivilDateSpelling("2026-12-25T10:00:00Z"), false)
+  assert.strictEqual(isCivilDateSpelling("next friday"), false)
+  assert.strictEqual(isCivilDateSpelling(undefined), false)
+})

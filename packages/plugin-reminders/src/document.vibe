@@ -1,4 +1,5 @@
 // spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "The default list always exists and is never deleted, and deleting another list moves its reminders to the default list or deletes them with it"; spec/reminders/lists.md, "Completing a repeating reminder moves it to its next occurrence whose alert has not passed, and completing a one-off marks it completed"; spec/reminders/recurrence.md, "Story: Repeat reminders cleanly across months and leap years"
+import { parseCivilDateValue } from "@elizaos/core"
 import { completion, defaultListId, itemKept, listAfterDelete, mayDeleteList, type ListRemoval } from "../gen/reminders__lists.effect.vibe"
 import { nextOccurrence, validDate, type CivilDate, type Repeat } from "../gen/reminders__recurrence.effect.vibe"
 import type {
@@ -63,10 +64,15 @@ const capped = (text: string, limit: number): string => {
 }
 
 export function parseCivilDate(text: string): CivilDate | undefined {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text.trim())
-  if (match === null) return undefined
-  const date = { year: Number(match[1]), month: Number(match[2]), day: Number(match[3]) }
-  return validDate(date) ? date : undefined
+  const date = parseCivilDateValue(text)
+  return date !== undefined && validDate(date) ? date : undefined
+}
+
+function utcMs(year: number, month: number, day: number, hour = 0, minute = 0): number {
+  const at = new Date(0)
+  at.setUTCFullYear(year, month - 1, day)
+  at.setUTCHours(hour, minute, 0, 0)
+  return at.getTime()
 }
 
 function formatCivilDate(date: CivilDate): string {
@@ -79,13 +85,13 @@ export function civilDayNumber(text: string): number {
 }
 
 function dayOfWeek(date: CivilDate): number {
-  return new Date(Date.UTC(date.year, date.month - 1, date.day)).getUTCDay()
+  return new Date(utcMs(date.year, date.month, date.day)).getUTCDay()
 }
 
 export function addCivilDays(text: string, days: number): string {
   const date = parseCivilDate(text)
   if (date === undefined) return text
-  const shifted = new Date(Date.UTC(date.year, date.month - 1, date.day + days))
+  const shifted = new Date(utcMs(date.year, date.month, date.day + days))
   return formatCivilDate({ year: shifted.getUTCFullYear(), month: shifted.getUTCMonth() + 1, day: shifted.getUTCDate() })
 }
 
@@ -110,7 +116,7 @@ export function civilToEpochMs(dueDate: string, dueMinute: number | null, timeZo
   const date = parseCivilDate(dueDate)
   if (date === undefined) return null
   const minute = dueMinute === null ? unalertedMinute : clamp(dueMinute, 0, 1439)
-  const wall = Date.UTC(date.year, date.month - 1, date.day, Math.floor(minute / 60), minute % 60)
+  const wall = utcMs(date.year, date.month, date.day, Math.floor(minute / 60), minute % 60)
   const wallOffset = utcOffsetAt(wall, timeZone)
   if (wallOffset === undefined) return wall
   const first = wall - wallOffset

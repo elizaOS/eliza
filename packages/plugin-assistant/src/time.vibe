@@ -25,7 +25,10 @@ module node {
     const day = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(date)
     const clock = /^([01]\d|2[0-3]):([0-5]\d)$/u.exec(time)
     if (day === null || clock === null) return undefined
-    const wall = Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3]), Number(clock[1]), Number(clock[2]))
+    const wallAt = new Date(0)
+    wallAt.setUTCFullYear(Number(day[1]), Number(day[2]) - 1, Number(day[3]))
+    wallAt.setUTCHours(Number(clock[1]), Number(clock[2]), 0, 0)
+    const wall = wallAt.getTime()
     return matchesCalendarDay(wall, day[0]) ? wall : undefined
   }
 
