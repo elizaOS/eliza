@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { findViewActionHandoffOrThrow, handoffText, handoffValue } from "../src/views/view-action-handoff.vibe"
+
+it("A view handoff reads past its spelling", () => {
+  assert.strictEqual(handoffText(" show\u2066 "), "show")
+  const found = findViewActionHandoffOrThrow([{ ["success\u2069"]: true, actionName: "VIEWS\u206a", values: { ["mode\ufe0f"]: "show\u2066", viewId: "browser\u2069", viewPath: "/browser\u206a" } }])
+  assert.deepStrictEqual(found, { viewId: "browser", viewPath: "/browser" })
+  assert.deepStrictEqual(handoffValue({ ["mode\u2069"]: "open\ufe0f" }), { mode: "open" })
+  assert.strictEqual(findViewActionHandoffOrThrow([{ success: true, actionName: "OTHER\u2066", values: { mode: "show", viewId: "browser" } }]), null)
+})

@@ -20,11 +20,32 @@ export interface ViewActionHandoff {
     installationId: string
   }
 }
+// eslint-disable-next-line no-control-regex
+export function handoffText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function handoffValue(value: unknown): unknown {
+  if (typeof value === "string") return handoffText(value)
+  if (Array.isArray(value)) return value.map((item) => handoffValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[handoffText(key)] = handoffValue(item)
+    return plain
+  }
+  return value
+}
+
+export function handoffId(value: unknown): unknown {
+  return typeof value === "string" ? handoffText(value) : value
+}
+
 function readOwnValue(value: unknown, key: string): unknown {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return undefined
   }
-  return Object.getOwnPropertyDescriptor(value, key)?.value
+  const own = Object.getOwnPropertyNames(value).find((name) => handoffText(name) === handoffText(key))
+  return own === undefined ? undefined : Object.getOwnPropertyDescriptor(value, own)?.value
 }
 
 effect function findViewActionHandoff(
@@ -36,18 +57,18 @@ effect function findViewActionHandoff(
     if (readOwnValue(result, "success") !== true) {
       continue
     }
-    const actionName = asNonEmptyString(
+    const actionName = handoffText(asNonEmptyString(
       readOwnValue(result, "actionName"),
-    )?.toUpperCase()
+    ) ?? "").toUpperCase()
     const values = readOwnValue(result, "values")
-    const mode = asNonEmptyString(readOwnValue(values, "mode"))?.toLowerCase()
-    const subaction = asNonEmptyString(
+    const mode = handoffText(asNonEmptyString(readOwnValue(values, "mode")) ?? "").toLowerCase()
+    const subaction = handoffText(asNonEmptyString(
       readOwnValue(values, "subaction"),
-    )?.toLowerCase()
-    const targetId = asNonEmptyString(
+    ) ?? "").toLowerCase()
+    const targetId = handoffText(asNonEmptyString(
       readOwnValue(values, "targetId"),
-    )?.toLowerCase()
-    const viewId = asNonEmptyString(readOwnValue(values, "viewId"))
+    ) ?? "").toLowerCase()
+    const viewId = handoffText(asNonEmptyString(readOwnValue(values, "viewId")) ?? "") || undefined
     const isViewsHandoff = (actionName === "VIEWS" && (mode === "show" || mode === "open"))
       || (actionName === "VIEWS_SHOW" && mode === "show")
     const isAppBrowserHandoff = actionName === "APP" && mode === "launch" && viewId === "browser"
@@ -64,27 +85,27 @@ effect function findViewActionHandoff(
       (isViewsHandoff || isAppBrowserHandoff || isBrowserWorkspaceHandoff)
       && viewId
     ) {
-      const actionUrl = asNonEmptyString(readOwnValue(values, "url"))
-      const declaredViewPath = asNonEmptyString(readOwnValue(values, "viewPath"))
+      const actionUrl = handoffText(asNonEmptyString(readOwnValue(values, "url")) ?? "") || undefined
+      const declaredViewPath = handoffText(asNonEmptyString(readOwnValue(values, "viewPath")) ?? "") || undefined
 
       const viewPath = isBrowserWorkspaceHandoff && actionUrl
         ? `/browser?browse=${try foreignSync(() => encodeURIComponent(actionUrl))}`
         : declaredViewPath
-      const subview = asNonEmptyString(readOwnValue(values, "subview"))
+      const subview = handoffText(asNonEmptyString(readOwnValue(values, "subview")) ?? "") || undefined
       const completedActionHandoffId = normalizeCompletedActionHandoffId(
-        readOwnValue(values, "completedActionHandoffId"),
+        handoffId(readOwnValue(values, "completedActionHandoffId")),
       )
       let navigationBinding: ViewActionHandoff["navigationBinding"]
       if (readOwnValue(values, "navigationPrepared") === true) {
         const binding = readOwnValue(values, "navigationBinding")
         const requestId = normalizeCompletedActionHandoffId(
-          readOwnValue(binding, "requestId"),
+          handoffId(readOwnValue(binding, "requestId")),
         )
         const clientId = parseViewInteractionClientId(
-          readOwnValue(binding, "clientId"),
+          handoffId(readOwnValue(binding, "clientId")),
         )
         const installationId = parseViewInteractionClientId(
-          readOwnValue(binding, "installationId"),
+          handoffId(readOwnValue(binding, "installationId")),
         )
         if (
           !isViewsHandoff
@@ -92,8 +113,8 @@ effect function findViewActionHandoff(
           || requestId !== completedActionHandoffId
           || !clientId
           || !installationId
-          || readOwnValue(binding, "viewId") !== viewId
-          || readOwnValue(binding, "viewType") !== "gui"
+          || handoffId(readOwnValue(binding, "viewId")) !== viewId
+          || handoffId(readOwnValue(binding, "viewType")) !== "gui"
         ) {
           continue
         }
