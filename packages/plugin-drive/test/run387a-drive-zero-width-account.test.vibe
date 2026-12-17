@@ -1,0 +1,10 @@
+import { assert, describe, it } from "@effect/vitest"
+import { matchDriveAccount } from "../src/agent/cloud.vibe"
+
+describe("drive zero-width account", () => {
+  it.effect("opens the Drive account its zero-width characters hide", effect () => {
+    const grant = { connectionId: "conn-owner", email: "owner@example.com", label: "Work" }
+    const matched = matchDriveAccount([grant] as never, "owner\u200b@example.com\u2066\u2069\u206a\ufe0f")
+    try Effect.try(() => assert.strictEqual(matched?.connectionId, "conn-owner"))
+  })
+})
