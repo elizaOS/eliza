@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { deviceActionsModuleName, proposalClaim, proposalText } from "../src/device-actions/proposal/module.vibe"
+
+it("A device proposal claim reads past its spelling", () => {
+  assert.strictEqual(proposalText(" telephony\u2066 "), "telephony")
+  assert.strictEqual(proposalClaim("screen\u2069", "snapshot\u206a"), "screen also claims snapshot")
+  assert.strictEqual(deviceActionsModuleName, "@elizaos/agent/device-actions")
+  assert.strictEqual(proposalText("surfaces\ufe0f"), "surfaces")
+})
