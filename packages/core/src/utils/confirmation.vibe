@@ -83,7 +83,7 @@ const UNSPACED_NEGATIVE_WORDS = [...NEGATIVE_WORDS].filter((word) => UNSPACED_SC
 const KOREAN_NEGATIVE_STEMS = ["아니", "않", "안", "못", "취소", "그만"]
 
 const KOREAN_NONNEGATIVE_COMPOUND =
-  /^(?:그만큼(?:만|은|의)?|취소선(?:[은는이가을를도만]|으로|로)?|안녕(?:하세요|하십니까|히)?)$/u
+  /^(?:그만큼(?:만|은|의)?|취소선(?:[은는이가을를도만]|으로|로)?|안녕(?:하세요|하십니까|히)?|(?:안내|안전|안심|안정|안부).*)$/u
 
 const KOREAN_NEGATED_VERB = /지[마말않못]/u
 
@@ -96,10 +96,11 @@ function isKoreanNegativeWord(word: string): boolean {
 }
 
 function isNegativeWord(word: string): boolean {
+  const unspaced = word.replace(/不用担心|不好意思|不客气|不错/gu, "")
   return (
     NEGATIVE_WORDS.has(word)
-    || (UNSPACED_SCRIPT.test(word)
-      && UNSPACED_NEGATIVE_WORDS.some((negative) => word.includes(negative)))
+    || (UNSPACED_SCRIPT.test(unspaced)
+      && UNSPACED_NEGATIVE_WORDS.some((negative) => unspaced.includes(negative)))
     || isKoreanNegativeWord(word)
   )
 }
