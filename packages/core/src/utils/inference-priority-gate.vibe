@@ -8,37 +8,6 @@ export function gateText(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
 }
 
-export function gateValue(value: unknown, depth = 0, seen: WeakSet<object> = new WeakSet()): unknown {
-  if (typeof value === "string") return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
-  if (Array.isArray(value)) {
-    if (depth >= 32 || seen.has(value)) return value
-    seen.add(value)
-    const items = value.map((item) => gateValue(item, depth + 1, seen))
-    seen.delete(value)
-    return items
-  }
-  if (typeof value === "object" && value !== null) {
-    const proto = Object.getPrototypeOf(value)
-    if (proto !== Object.prototype && proto !== null) return value
-    if (depth >= 32 || seen.has(value)) return value
-    seen.add(value)
-    const plain: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      const clean = gateText(key)
-      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
-      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: gateValue(item, depth + 1, seen), writable: true, enumerable: true, configurable: true })
-      else plain[clean] = gateValue(item, depth + 1, seen)
-    }
-    seen.delete(value)
-    return plain
-  }
-  return value
-}
-
-export function gateName(value: unknown): string {
-  return typeof value === "string" ? gateText(value) : ""
-}
-
 export class InferenceBackgroundWaitTimeoutError extends Data.TaggedError("InferenceBackgroundWaitTimeoutError")<{
   readonly code: "INFERENCE_BACKGROUND_WAIT_TIMEOUT"
 }> {
@@ -98,7 +67,7 @@ interface Lane {
 }
 
 function queueOf(lane: Lane, priority: LocalInferencePriority): GateWaiter[] {
-  return gateText(priority) === "interactive" ? lane.interactive : lane.background
+  return gateText(priority).toLowerCase() === "interactive" ? lane.interactive : lane.background
 }
 
 function dequeue(lane: Lane, waiter: GateWaiter): boolean {
@@ -130,8 +99,8 @@ effect function abortOn(lane: Lane, waiter: GateWaiter, signal: AbortSignal) {
 }
 
 effect function acquire(lane: Lane, opts: RunExclusiveOptions) {
-  const label = opts.label === undefined ? "generate" : gateText(opts.label)
-  const priority = gateText(opts.priority) as LocalInferencePriority
+  const label = gateText(opts.label ?? "") || "generate"
+  const priority = gateText(opts.priority).toLowerCase() as LocalInferencePriority
   if (opts.signal?.aborted) {
     throw new InferenceAcquireAborted({ message: `[InferencePriorityGate] ${priority} ${label} aborted before acquiring the local model lane` })
   }
