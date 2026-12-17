@@ -8,5 +8,6 @@ it("A task store reads past its spelling", () => {
   assert.strictEqual(tasksModuleName, "@elizaos/agent/tasks")
   assert.strictEqual(taskText("tasks\ufe0f"), "tasks")
   assert.strictEqual(tasksStateDirectory("/state/my dir"), "/state/my dir/tasks")
+  assert.strictEqual(tasksStateDirectory("/sta\u2066te"), "/state/tasks")
   assert.strictEqual(tasksStateDirectory("\u2066\u2069 "), undefined)
 })

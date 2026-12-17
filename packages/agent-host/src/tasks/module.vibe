@@ -13,19 +13,16 @@ export type {
 
 // eslint-disable-next-line no-control-regex
 export function taskText(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim()
 }
 
-// Edge-only cleaning for a path: interior characters (including a real
-// leading/trailing-space folder name's interior) are preserved; only
-// invisible/whitespace padding at the edges is removed. A directory that
-// cleans to nothing is undefined, never "/tasks" at the filesystem root.
+// Format characters strip throughout the path (an interior invisible
+// character names the same store), while interior spaces are preserved;
+// edge whitespace padding trims. A directory that cleans to nothing is
+// undefined, never "/tasks" at the filesystem root.
 export function tasksStateDirectory(value: string): string | undefined {
-  const cleaned = value
-    // eslint-disable-next-line no-control-regex -- edge padding only
-    .replace(/^[\s\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]+/gu, "")
-    // eslint-disable-next-line no-control-regex -- edge padding only
-    .replace(/[\s\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]+$/gu, "")
+  // eslint-disable-next-line no-control-regex -- invisible/format class, no whitespace
+  const cleaned = value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim()
   return cleaned === "" ? undefined : `${cleaned}/tasks`
 }
 
@@ -67,7 +64,7 @@ export function tasksModule(ports: TaskModulePorts = {}): ModuleFactory<never> {
     const keys = try Effect.try({
       try: () => storageKeySource(owner === undefined || context.storageKey === undefined
         ? undefined : Redacted.make(Redacted.value(context.storageKey))),
-      catch: () => new ModuleRefused({ module: taskText(tasksModuleName), reason: "The launch storage key could not be read" }),
+      catch: () => new ModuleRefused({ module: tasksModuleName, reason: "The launch storage key could not be read" }),
     })
     const directory = tasksStateDirectory(context.stateDirectory)
     if (directory === undefined) throw new ModuleRefused({ module: tasksModuleName, reason: "tasks state directory needs a visible path" })
