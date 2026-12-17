@@ -1,6 +1,6 @@
 // spec/blocker/index.md, "Story: Block distractions for a chosen interval"; spec/blocker/index.md, "A requested app is named by the id its device installed, whatever its letter case"; spec/blocker/index.md, "Observations and expiry callbacks only affect the matching generation"
 import { assert, it } from "@effect/vitest"
-import { focusBackendId, focusBackendText, focusBackendBlock, focusBackendInstalledApps, focusBackendStatus, focusBackendTargets } from "../src/focus.vibe"
+import { focusBackendId, focusBackendText, focusBackendBlock, focusBackendInstalledApps, focusBackendStatus, focusBackendTargets, createNativeFocusBackend } from "../src/focus.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(focusBackendText("\u200b"), undefined)
@@ -79,3 +79,14 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(focusBackendText("e\u0301\uFE0F"), "e\u0301\uFE0F")
 })
 focusBackendBlock, focusBackendInstalledApps, focusBackendStatus, focusBackendTargets
+;it("review follow-up: native backend refuses a blank-edged target without calling the device", async () => {
+  let calls = 0
+  const app = new Proxy({}, { get: () => () => { calls += 1; return Promise.resolve({ success: true, apps: [], active: false, blockedPackageNames: [] }) } })
+  const website = new Proxy({}, { get: () => () => { calls += 1; return Promise.resolve({ success: true, active: false, blockedWebsites: [] }) } })
+  const backend = createNativeFocusBackend(app as never, website as never)
+  const block = { ownerId: "owner-1", blockKind: "WebsiteBlock", targets: ["\u200bexample.com"], expiry: 9999999999999, generation: 1, phase: "Blocking" }
+  assert.strictEqual(await runPromise(backend.apply(block as never)), false)
+  assert.strictEqual(await runPromise(backend.read(block as never)), false)
+  assert.strictEqual(await runPromise(backend.clear(block as never)), false)
+  assert.strictEqual(calls, 0)
+})
