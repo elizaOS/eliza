@@ -32,21 +32,28 @@ export effect function currentJournalEntry() {
   return try journal.get()
 }
 
+export function journalIdentity(value: string): string {
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  return value.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
 export effect function reserveJournalEntry(
   held: Reservation,
   client?: ActionJournalClient,
   record: Readonly<Record<string, unknown>> = {},
 ) {
+  const bound = { ...held, ownerScope: journalIdentity(held.ownerScope), proposalId: journalIdentity(held.proposalId) }
+  if (bound.ownerScope === "" || bound.proposalId === "") throw new ActionJournalRefused({ reason: "A journal reservation needs a visible owner scope and proposal id." })
   const journal = try Machine
-  const next = journal.send({ type: "reserve", held }) catch effect (error) => {
+  const next = journal.send({ type: "reserve", held: bound }) catch effect (error) => {
     throw new ActionJournalRefused({
-      reason: `Cannot reserve proposal "${held.proposalId}" in scope "${held.ownerScope}" from phase ${error.state.tag}.`,
+      reason: `Cannot reserve proposal "${bound.proposalId}" in scope "${bound.ownerScope}" from phase ${error.state.tag}.`,
     })
   }
   if (client !== undefined) {
     try tryPromise(() => client.reserve({
-      scope: held.ownerScope,
-      proposalId: held.proposalId,
+      scope: bound.ownerScope,
+      proposalId: bound.proposalId,
       operationId: held.operationId,
       operationHash: held.operationHash,
       record,
@@ -98,11 +105,9 @@ export effect function finishJournalEntry(
 export effect function readJournalEntry(ownerScope: string, proposalId: string) {
   const journal = try Machine
   const entry = try journal.get()
-  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
-  const owner = ownerScope.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
-  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
-  const proposal = proposalId.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
-  return mayRead(entry, owner, proposal) ? Option.some(entry) : Option.none<Entry>()
+  const owner = journalIdentity(ownerScope)
+  const proposal = journalIdentity(proposalId)
+  return owner !== "" && proposal !== "" && mayRead(entry, owner, proposal) ? Option.some(entry) : Option.none<Entry>()
 }
 
 export effect function receiveJournalEvent(input: unknown) {

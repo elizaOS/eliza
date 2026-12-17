@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { nativeActionJournalMachine, readJournalEntry, reserveJournalEntry } from "../src/index.vibe"
+import { journalIdentity, nativeActionJournalMachine, readJournalEntry, reserveJournalEntry } from "../src/index.vibe"
 
 describe("readJournalEntry zero-width identities", () => {
   it.effect("reads a journal entry by the owner and proposal their zero-width characters hide", effect () => {
@@ -9,6 +9,23 @@ describe("readJournalEntry zero-width identities", () => {
         operationHash: "sha256:op42", recordDigest: "sha256:rec42",
       })
       const read = try readJournalEntry("own\u200ber-1\u2066\u2069\u206a\ufe0f", "prop\u2066-42\u200b\u2069\u206a\ufe0f")
+      const wrongOwner = try readJournalEntry("owner-2", "prop-42")
+      const wrongProposal = try readJournalEntry("owner-1", "prop\u200b-43")
+      try Effect.try(() => {
+        assert.isTrue(Option.isSome(read))
+        assert.isTrue(Option.isNone(wrongOwner))
+        assert.isTrue(Option.isNone(wrongProposal))
+        assert.strictEqual(journalIdentity("\u200b\u2066"), "")
+      })
+    }
+  })
+  it.effect("reads back an entry reserved under obfuscated identities", effect () => {
+    provide nativeActionJournalMachine() {
+      try reserveJournalEntry({
+        ownerScope: "own\u200ber-2\u2066", proposalId: "prop\u2066-43\u200b", operationId: "op-43",
+        operationHash: "sha256:op43", recordDigest: "sha256:rec43",
+      })
+      const read = try readJournalEntry("owner-2", "prop-43")
       try Effect.try(() => assert.isTrue(Option.isSome(read)))
     }
   })
