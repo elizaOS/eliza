@@ -6,13 +6,29 @@ describe("collector line zero-width window title", () => {
     provide activityCollectorMachine() {
       const started = try startActivityCollector("MacCollector", true)
       const line = try parseCollectorLine(
-        "{\"ts\":1714000000000,\"event\":\"activate\",\"bundleId\":\"com.apple.Safari\",\"appName\":\"Safari\",\"windowTitle\":\"Annual\\u200b Report\\u2066\\u2069\\u206a\\ufe0f\"}",
+        "{\"ts\":1714000000000,\"event\":\"activate\",\"bundleId\":\"com.apple.Safari\",\"appName\":\"Safari\",\"windowTitle\":\"Annual\\u200b Report\\u2066\\u2069\\u206a\\u0007\\u001b\"}",
+        started.generation,
+      )
+      const joined = try parseCollectorLine(
+        "{\"ts\":1714000000000,\"event\":\"activate\",\"bundleId\":\"com.apple.Safari\",\"appName\":\"Safari\",\"windowTitle\":\"a\\u200cb\\u200dc\\ufe0f\"}",
+        started.generation,
+      )
+      const invisible = try parseCollectorLine(
+        "{\"ts\":1714000000000,\"event\":\"activate\",\"bundleId\":\"com.apple.Safari\",\"appName\":\"Safari\",\"windowTitle\":\"\\u200b\\u2066\\u0007\"}",
         started.generation,
       )
       try stopActivityCollector()
       try Effect.try(() => assert.deepStrictEqual(
         Option.isSome(line) && line.value.event !== "hid_idle" ? [line.value.windowTitle] : [],
         ["Annual Report"],
+      ))
+      try Effect.try(() => assert.deepStrictEqual(
+        Option.isSome(joined) && joined.value.event !== "hid_idle" ? [joined.value.windowTitle] : [],
+        ["a\u200cb\u200dc\ufe0f"],
+      ))
+      try Effect.try(() => assert.deepStrictEqual(
+        [Option.isSome(invisible) && "windowTitle" in invisible.value],
+        [false],
       ))
     }
   })
