@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { egressText, parseEgressDisclosureSubject } from "../src/access-control/audience-egress.vibe"
+
+it("A disclosure subject reads past its spelling", () => {
+  assert.strictEqual(egressText(" global\u2066 "), "global")
+  assert.deepStrictEqual(parseEgressDisclosureSubject({ ["sco\u2066pe"]: "glo\u2069bal", ["scopedEntity\u206aId"]: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa\ufe0f" }), { scope: "global", scopedEntityId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" })
+  assert.deepStrictEqual(parseEgressDisclosureSubject({ scope: "nowhere\u2066" }), { scope: "owner-private" })
+})
