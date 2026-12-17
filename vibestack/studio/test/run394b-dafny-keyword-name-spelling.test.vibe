@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { dafnyText, escapeDafny } from "../../gen/dafny.ts"
+
+it("A Dafny name reads past its spelling", () => {
+  assert.strictEqual(dafnyText(" method\u2066 "), "method")
+  assert.strictEqual(escapeDafny("met\u2069hod"), "method_")
+  assert.strictEqual(escapeDafny("dat\u206atype"), "datatype_")
+  assert.strictEqual(escapeDafny("\ufe0f_state"), "i_state")
+  assert.strictEqual(escapeDafny("sta\u2066te"), "state")
+})

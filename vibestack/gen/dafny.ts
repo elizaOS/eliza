@@ -8,6 +8,30 @@ import { refinedTarget, SENDER, type Param, type Transition } from "./classify.t
 import { BUILTIN, LIST_HELPERS, OPERATORS } from "./print.ts";
 import { fail, type Json } from "./types.ts";
 
+// eslint-disable-next-line no-control-regex
+export function dafnyText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function dafnySource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+}
+
+export function dafnyValue(value: unknown): unknown {
+  if (typeof value === "string") return dafnyText(value)
+  if (Array.isArray(value)) return value.map((item) => dafnyValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[dafnyText(key)] = dafnyValue(item)
+    return plain
+  }
+  return value
+}
+
+export function dafnyName(value: unknown): string {
+  return typeof value === "string" ? dafnyText(value) : ""
+}
+
 export const DAFNY_KEYWORDS: ReadonlySet<string> = new Set([
   "seq", "set", "map", "multiset", "iset", "imap",
   "var", "method", "function", "predicate", "lemma",
@@ -29,6 +53,7 @@ export const DAFNY_KEYWORDS: ReadonlySet<string> = new Set([
 ]);
 
 export function escapeDafny(name: string): string {
+  name = dafnyText(name);
   if (DAFNY_KEYWORDS.has(name)) return `${name}_`;
   if (name.startsWith("_")) return `i${name}`;
   return name;
@@ -902,6 +927,8 @@ function formatParts(header: string, partsList: EmittedModuleParts[]): string {
 }
 
 export function emitDafnyModule(ir: ModuleIR, options: DafnyEmitOptions = {}): string {
+  ir = dafnyValue(ir) as ModuleIR;
+  options = dafnyValue(options) as DafnyEmitOptions;
   const ctorCounts = new Map<string, number>();
   const userNames = new Set<string>(options.userNames);
   collectModuleNames(ir, options.prefix ?? "", ctorCounts, userNames);
@@ -923,6 +950,8 @@ export interface DafnyBundle {
  * obligations in `importedDfy` so `importedAxioms` can extract their `_ensures` lemma headers.
  */
 export function emitDafnyBundle(deps: readonly Model[], target: Model): DafnyBundle {
+  deps = dafnyValue(deps) as Model[];
+  target = dafnyValue(target) as Model;
   const ctorCounts = new Map<string, number>();
   const userNames = new Set<string>();
   for (const dep of deps) collectModuleNames(dep.ir, `${dep.name}_`, ctorCounts, userNames);
