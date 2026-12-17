@@ -244,8 +244,8 @@ export function createShownStore({ kept, keepNumbers, onReset }: ShownStoreOptio
 
   function calendarNumber(source: Source, calendarId: string): number {
     if (source === "Google") return 0
-    const own = Number(calendarId)
-    if (Number.isInteger(own) && own > 0) return own
+    const own = /^[1-9][0-9]*$/.test(calendarId) ? Number(calendarId) : 0
+    if (own > 0 && own < 1_000_000) return own
     const known = calendars.get(calendarId)
     if (known !== undefined) return known
     const made = 1_000_000 + calendars.size
@@ -318,7 +318,6 @@ export function createShownStore({ kept, keepNumbers, onReset }: ShownStoreOptio
       const prefix = `${source}:`
       for (const [id, row] of [...last]) if (row.source === source) last.delete(id)
       for (const key of [...seen.keys()]) if (key.startsWith(prefix)) seen.delete(key)
-      if (source === "Phone") calendars.clear()
       version.told()
     },
     present: () => present,
