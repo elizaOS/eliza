@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { approvalDecision, approvalId, approvalText } from "../src/approvals/module.vibe"
+
+it("An approval reads past its spelling", () => {
+  assert.strictEqual(approvalText(" req-1\u2066 "), "req-1")
+  assert.strictEqual(approvalDecision(" Approve\u2069 "), "approve")
+  assert.strictEqual(approvalId("{123E4567-E89B-12D3-A456-426614174000}\u206a"), "123e4567-e89b-12d3-a456-426614174000")
+  assert.strictEqual(approvalText("owner-1\ufe0f"), "owner-1")
+})
