@@ -1,0 +1,27 @@
+import { assert, describe, it } from "@effect/vitest"
+import { gatewayMachine, openManagedGatewaySession } from "../src/index.vibe"
+
+describe("gateway zero-width session id", () => {
+  it.effect("routes each reply through the session its zero-width characters hide", effect () => {
+    const port = {
+      connect: async () => ({ connected: true, sessionId: "sess-\u200b1\u2066\u2069\u206a\ufe0f" }),
+      getConnectionInfo: async () => ({ url: "wss://gw-a.local", sessionId: "sess-1" }),
+      send: async () => ({ ok: true, payload: { echoed: "status" } }),
+      disconnect: async () => undefined,
+    }
+    let sessionId = ""
+    let replyOk = false
+    provide gatewayMachine() {
+      try Effect.scoped(effect {
+        const session = try openManagedGatewaySession({ url: "wss://gw-a.local" }, port as never)
+        sessionId = session.sessionId
+        const reply = try session.send({ method: "status" })
+        replyOk = reply.ok
+      })
+    }
+    try Effect.try(() => {
+      assert.strictEqual(sessionId, "sess-1")
+      assert.strictEqual(replyOk, true)
+    })
+  })
+})
