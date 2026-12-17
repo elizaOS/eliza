@@ -54,10 +54,15 @@ export function composeDigest(value: string): string {
   return composeText(value).replace(/^sha256:/i, "").toLowerCase()
 }
 
-function plainLookup<V>(values: ReadonlyMap<string, V>, name: string): V | undefined {
+export function composeLookup<V>(values: ReadonlyMap<string, V>, name: string): V | undefined {
   const wanted = composePluginName(name)
-  for (const [key, value] of values) if (composePluginName(key) === wanted) return value
-  return undefined
+  let found: V | undefined
+  for (const [key, value] of values) {
+    if (composePluginName(key) !== wanted) continue
+    if (found !== undefined && found !== value) throw new ModuleRefused({ module: wanted, reason: "Two entries normalize to this plugin name" })
+    found = value
+  }
+  return found
 }
 
 export interface PluginReload {
@@ -139,19 +144,19 @@ effect function planned(rawName: string, input: ComposeInput, sources: Sources) 
   if (name === composePluginName(storagePlugin)) return input.storage
   if (name === composePluginName(cloudLinkPlugin)) return input.cloudLink
   if (name === composePluginName(privacyPlugin) && composeText(input.privacy.kind).toLowerCase() === "on") return input.privacy.plugin
-  const factory = plainLookup(sources.modules, name)
+  const factory = composeLookup(sources.modules, name)
   if (factory !== undefined) {
     const made = try factory(sources.context)
     if (composePluginName(made.name) !== name) throw new ModuleRefused({ module: name, reason: "Returned a different module name" })
     return made.plugin
   }
-  const bundled = plainLookup(sources.bundled, name)
+  const bundled = composeLookup(sources.bundled, name)
   if (bundled === undefined) throw new ModuleRefused({ module: name, reason: "The bundle does not contain this module" })
   return bundled
 }
 
-function workerLaunch(worker: WorkerPin): WorkerLaunch {
-  return composeText(worker.kind).toLowerCase() === "pinned" && worker.kind === "pinned" ? { tag: "WorkerNamed", digest: composeDigest(worker.expected) } : { tag: "NoWorkerNamed" }
+export function workerLaunch(worker: WorkerPin): WorkerLaunch {
+  return composeText(worker.kind).toLowerCase() === "pinned" && "expected" in worker ? { tag: "WorkerNamed", digest: composeDigest(worker.expected) } : { tag: "NoWorkerNamed" }
 }
 
 effect function loadPlan(runtime: AgentRuntime, input: ComposeInput) {
@@ -199,7 +204,7 @@ effect function loadPlan(runtime: AgentRuntime, input: ComposeInput) {
     state = try settled(plan, name)
   }
   if (state.worker.tag === "Unverified") {
-    try orDie(plan.send({ type: "verifyWorker", digest: input.worker.kind === "pinned" ? composeDigest(input.worker.measured) : "" }))
+    try orDie(plan.send({ type: "verifyWorker", digest: "measured" in input.worker ? composeDigest(input.worker.measured) : "" }))
     try settled(plan, "workflow worker")
   }
   try orDie(plan.send({ type: "finishPlan" }))
@@ -230,7 +235,7 @@ effect function loadPlan(runtime: AgentRuntime, input: ComposeInput) {
       const next = reload.plugin
       if (!isAgentPlugin(next)) return { kind: "notLoaded", cause: "NotAPlugin" }
       if (composePluginName(next.name) !== composePluginName(reload.packageName)) return { kind: "notLoaded", cause: "Renamed" }
-      const previous = plainLookup(registered, next.name)
+      const previous = composeLookup(registered, next.name)
       if (previous === undefined) return { kind: "restart", cause: "AdapterChanged" }
       const began = try exit(plan.send({ type: "beginSwap", name: next.name, priorActions: ownedActions(runtime, next.name) }))
       if (Exit.isFailure(began)) return { kind: "restart", cause: "AdapterChanged" }
