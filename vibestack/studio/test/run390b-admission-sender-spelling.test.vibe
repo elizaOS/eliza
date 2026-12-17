@@ -7,4 +7,6 @@ it("A sender reads past its spelling", () => {
   const found = checks([{ name: "validGeometry\ufe0f" }] as never, () => ({ params: [{ name: "g", type: { kind: "const", name: "Geometry" } }], result: { kind: "bool" } }) as never, { resolve: () => undefined, fields: () => [], tagged: () => false } as never)
   assert.deepStrictEqual(found.map((check) => check.name), ["ValidGeometry"])
   assert.strictEqual(admissionText("canPay\u2066"), "canPay")
+  assert.strictEqual(subsetName("\u2066", "Phase"), "Phase")
+  assert.strictEqual(admissionText("a\nb"), "a\nb")
 })

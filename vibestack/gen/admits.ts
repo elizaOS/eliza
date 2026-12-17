@@ -13,7 +13,7 @@ export interface Admission { senders: string[]; steps: { name: string; admitted:
 
 // eslint-disable-next-line no-control-regex
 export function admissionText(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^H\u000b\^L\^N-\^_\u007f-\^_]/gu, "").trim()
 }
 
 export function admissionValue(value: unknown): unknown {
@@ -21,7 +21,14 @@ export function admissionValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map((item) => admissionValue(item))
   if (typeof value === "object" && value !== null) {
     const plain: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[admissionText(key)] = admissionValue(item)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const normalised = admissionText(key)
+      if (!Object.hasOwn(plain, normalised) || key === normalised) {
+        Object.defineProperty(plain, normalised, {
+          value: admissionValue(item), enumerable: true, writable: true, configurable: true,
+        })
+      }
+    }
     return plain
   }
   return value
@@ -52,8 +59,11 @@ const reads = (e: Json, params: ReadonlySet<string>): boolean =>
  * `Unread` on anything else.
  */
 function reading(funs: Json[], vals: Json[], variants: ReadonlySet<string>) {
-  const defined = new Map(funs.map((d) => [admissionText(d.name as string), d]));
-  const constants = new Map(vals.map((d) => [admissionText(d.name as string), d]));
+  // Exact spelling wins a normalised-name collision in both registries.
+  const defined = new Map<string, Json>();
+  for (const d of funs) if (!defined.has(admissionText(d.name as string)) || d.name === admissionText(d.name as string)) defined.set(admissionText(d.name as string), d);
+  const constants = new Map<string, Json>();
+  for (const d of vals) if (!constants.has(admissionText(d.name as string)) || d.name === admissionText(d.name as string)) constants.set(admissionText(d.name as string), d);
   const same = (a: Value, b: Value): boolean => (Array.isArray(a) && Array.isArray(b) ? a.every((x) => b.some((y) => same(x, y))) && b.every((y) => a.some((x) => same(x, y))) : typeof a === "string" && typeof b === "string" ? admissionText(a) === admissionText(b) : a === b);
   const truth = (v: Value): boolean => (typeof v === "boolean" ? v : (() => { throw new Unread(); })());
   const members = (v: Value): Value[] => (Array.isArray(v) ? v : (() => { throw new Unread(); })());
@@ -104,8 +114,11 @@ function reading(funs: Json[], vals: Json[], variants: ReadonlySet<string>) {
 
 /** The variants of a plain sum, or undefined for any other type. */
 const plain = (t: Json | undefined, { resolve, fields, tagged }: Types): string[] | undefined => {
-  const type = t && resolve(t);
-  return type?.kind === "sum" && !tagged(type) ? fields(type).map((f) => f.fieldName as string) : undefined;
+  // The Types boundary reads by spelling too: a named type reference or
+  // variant field carrying invisible characters resolves as its plain name.
+  const named = t?.kind === "const" && typeof t.name === "string" ? { ...t, name: admissionText(t.name) } : t;
+  const type = named && resolve(named);
+  return type?.kind === "sum" && !tagged(type) ? fields(type).map((f) => admissionText(f.fieldName as string)) : undefined;
 };
 
 /** The table of a machine whose sender type is a plain sum; undefined for any other, whose senders cannot be listed. */
@@ -141,7 +154,7 @@ export const subsetName = (rawPredicate: string, rawSum: string): string => {
   const predicate = admissionText(rawPredicate);
   const sum = admissionText(rawSum);
   const said = predicate.replace(/^is(?=[A-Z])/, "");
-  return said[0].toUpperCase() + said.slice(1) + sum;
+  return said ? said[0].toUpperCase() + said.slice(1) + sum : sum;
 };
 
 /** The subsets the module's predicates define; `free` says whether a name is still unused. `sig` gives a definition's parameters and result. */
@@ -156,7 +169,7 @@ export function subsets(rawFuns: Json[], rawVals: Json[], rawVariants: ReadonlyS
     if (!all) return [];
     const said = all.map((variant) => holds(d.expr.expr, params[0].name, variant));
     const held = all.filter((_, at) => said[at]);
-    const name = subsetName(d.name, types.typedef(params[0].type.name).name.split("::").pop()!);
+    const name = subsetName(d.name, admissionText(types.typedef(admissionText(params[0].type.name)).name).split("::").pop()!);
     return said.includes(undefined) || !held.length || held.length === all.length || !free(name) ? [] : [{ predicate: d.name, of: params[0].type, held, name }];
   });
 }
