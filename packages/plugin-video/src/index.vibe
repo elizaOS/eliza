@@ -278,8 +278,11 @@ module node {
     return typeof key === "string" && /^[0-9a-f]{64}$/u.test(key) ? key : undefined
   }
   export function videoCacheDir(directory: unknown): string | undefined {
-    return typeof directory === "string" && directory.trim() === directory
-      && videoCacheText(directory) !== undefined ? directory : undefined
+    if (typeof directory !== "string" || videoCacheText(directory) === undefined) return undefined
+    const segments = directory.trim().split(/[\\/]+/u)
+    const visible = segments.every((segment) => segment === "." || segment === ".."
+      || (segment.trim() !== "" && videoCacheId(segment.trim()) === segment.trim()))
+    return visible ? directory : undefined
   }
   export function videoCacheArtifact(directory: unknown, key: unknown): boolean {
     return videoCacheDir(directory) !== undefined && videoCacheKey(key) !== undefined
