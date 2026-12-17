@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { agentDigest, agentFileName, agentText, bootstrapDigest } from "../../remote/agent.ts"
+
+it("The box agent reads past its spelling", () => {
+  assert.strictEqual(agentText(" box.ts\u2066 "), "box.ts")
+  assert.strictEqual(agentFileName(".\\BOOTSTRAP.SH\u2069"), "bootstrap.sh")
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "box-agent-"))
+  fs.writeFileSync(path.join(dir, "box.ts"), "box")
+  fs.writeFileSync(path.join(dir, "bootstrap.sh"), "boot")
+  const plain = agentDigest([path.join(dir, "box.ts"), path.join(dir, "bootstrap.sh")])
+  const spelled = agentDigest([path.join(dir, "bootstrap.sh") + "\u206a", path.join(dir, "box.ts"), path.join(dir, "box.ts") + "\ufe0f"])
+  assert.strictEqual(spelled, plain)
+  assert.isTrue(bootstrapDigest([path.join(dir, "bootstrap.sh") + "\u2066"]).length === 16)
+})
