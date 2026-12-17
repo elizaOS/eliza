@@ -47,6 +47,14 @@ export interface WalletOperationPreview {
   readonly requiresReview: boolean
 }
 
+// Every identifier field in the commitment is bound in this canonical
+// form; execution must resolve pool/position/venue/account/recipient
+// through the same cleaning, never the raw decorated spelling.
+// eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+export function walletCommitmentText(value: string | undefined): string {
+  return value?.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() ?? ""
+}
+
 export function walletOperationCommitment(terms: WalletOperationTerms): string {
   return walletDigest([
     "wallet-operation-commitment-v1",
@@ -55,8 +63,8 @@ export function walletOperationCommitment(terms: WalletOperationTerms): string {
     terms.backend,
     terms.operation,
     terms.intentMode,
-    terms.account,
-    terms.recipient,
+    walletCommitmentText(terms.account),
+    walletCommitmentText(terms.recipient),
     terms.asset,
     terms.atomicUnits,
     terms.service ?? "default",
@@ -66,12 +74,10 @@ export function walletOperationCommitment(terms: WalletOperationTerms): string {
     String(terms.slippageBps ?? 0),
     terms.destinationChainId ?? "",
     terms.governanceCalldata ?? "",
-    // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
-    terms.poolId?.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() ?? "",
+    walletCommitmentText(terms.poolId),
     terms.tickRange ?? "",
-    // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
-    terms.positionId?.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() ?? "",
-    terms.venueId ?? "",
+    walletCommitmentText(terms.positionId),
+    walletCommitmentText(terms.venueId),
     terms.venueInstructions ?? "",
   ])
 }
