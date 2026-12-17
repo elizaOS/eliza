@@ -13,6 +13,13 @@ describe("files zero-width volume name", () => {
           state.volumes.map((entry) => entry.name), ["Internal storage"],
         ))
       }
+      provide localVolume("/tmp", "Internal\u0007 storage\u001b\n\u2028") {
+        const controlVolume = try FilesVolume
+        const controlState = try controlVolume.state()
+        try Effect.try(() => assert.deepStrictEqual(
+          controlState.volumes.map((entry) => entry.name), ["Internal storage"],
+        ))
+      }
     }
   })
 })
