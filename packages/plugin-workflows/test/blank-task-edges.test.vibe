@@ -95,3 +95,9 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(workflowsTaskId("a\u200Bb"), undefined)
   assert.strictEqual(workflowsTaskId("\uFE0F"), undefined)
 })
+
+it("a visible run error is preserved exactly", () => {
+  assert.strictEqual(workflowsTaskError("boom\u200b details"), "boom\u200b details")
+  assert.strictEqual(workflowsTaskError(" boom "), " boom ")
+  assert.strictEqual(workflowsTaskError("\u200b"), undefined)
+})

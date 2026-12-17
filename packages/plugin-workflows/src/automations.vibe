@@ -334,7 +334,10 @@ export function workflowsTaskRun(run: {
     && (run.record.turn === undefined || workflowsTaskValue(run.record.turn) !== undefined)
 }
 export function workflowsTaskError(error: unknown): string | undefined {
-  return workflowsTaskValue(error)
+  // Error text is display data, not an identifier: only an all-blank error
+  // reads as absent, and a visible error is preserved exactly, interior
+  // blank-rendering characters and surrounding whitespace included.
+  return typeof error === "string" && workflowsTaskText(error) !== undefined ? error : undefined
 }
 const promptsOf = (runtime: IAgentRuntime) => serviceWith<PromptTriggersApi>(runtime, promptTriggersServiceType, ["list", "create", "edit", "setEnabled", "remove", "runNow", "runs"])
 const tasksOf = (runtime: IAgentRuntime) => serviceWith<ScheduledTasksApi>(runtime, scheduledTasksServiceType, ["list", "fire"])
