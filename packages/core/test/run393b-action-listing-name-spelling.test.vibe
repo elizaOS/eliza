@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { formatActionNames, formatActionParameters, formatActions, listingText } from "../src/actions.vibe"
+
+it("An action listing reads past its spelling", () => {
+  assert.strictEqual(listingText(" SEND\u2066 "), "SEND")
+  assert.strictEqual(formatActionNames([{ name: "SEND\u2069" } as never]), "SEND")
+  const listed = formatActions([{ name: "SEND\u206a", description: "send\ufe0f", similes: ["POST\u2066"], tags: ["always-include\u2069", "chat\u206a"] } as never])
+  assert.strictEqual(listed.includes("always-include"), false)
+  assert.strictEqual(listed.includes("\"chat\""), true)
+  assert.strictEqual(formatActionParameters([{ name: "text\ufe0f", required: true, description: "body", schema: { type: "string\u2066", enum: ["hi\u2069"] } } as never]).startsWith("text:string"), true)
+})

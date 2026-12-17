@@ -21,11 +21,33 @@ import {
 import { deepToWellFormedUnicode, toWellFormedUnicode } from "./utils/unicode.vibe"
 
 
+// eslint-disable-next-line no-control-regex
+export function listingText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function listingValue(value: unknown): unknown {
+  if (typeof value === "string") return listingText(value)
+  if (Array.isArray(value)) return value.map((item) => listingValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[listingText(key)] = listingValue(item)
+    return plain
+  }
+  return value
+}
+
+export function listingName(value: unknown): string {
+  return typeof value === "string" ? listingText(value) : ""
+}
+
 export const composeActionExamples = (
   actionsData: Action[],
   count: number,
   seed = "actions",
 ): string => {
+  actionsData = listingValue(actionsData) as Action[]
+  seed = listingText(seed)
   if (!actionsData.length || count <= 0) {
     return ""
   }
@@ -85,6 +107,7 @@ export function composeActionCallExamples(
   actionsData: Action[],
   maxExamples: number,
 ): string {
+  actionsData = listingValue(actionsData) as Action[]
   if (!actionsData.length || maxExamples <= 0) return ""
 
   const blocks: string[] = []
@@ -208,12 +231,14 @@ function uniqueTrimmedStrings(values: readonly unknown[] | undefined): string[] 
     ...new Set(
       (values ?? [])
         .filter((value): value is string => typeof value === "string")
-        .map((value) => value.trim()),
+        .map((value) => listingText(value)),
     ),
   ].filter((value) => value.length > 0)
 }
 
 export function formatActionNames(actions: Action[], seed = "actions"): string {
+  actions = listingValue(actions) as Action[]
+  seed = listingText(seed)
   if (!actions.length) return ""
 
   return deterministicShuffle(actions, buildDeterministicSeed(seed, "names"))
@@ -222,6 +247,8 @@ export function formatActionNames(actions: Action[], seed = "actions"): string {
 }
 
 export function formatActions(actions: Action[], seed = "actions"): string {
+  actions = listingValue(actions) as Action[]
+  seed = listingText(seed)
   if (!actions.length) return ""
 
   const actionRows = deterministicShuffle(
@@ -242,6 +269,7 @@ export function formatActions(actions: Action[], seed = "actions"): string {
 }
 
 export function formatActionParameters(parameters: ActionParameter[]): string {
+  parameters = listingValue(parameters) as ActionParameter[]
   if (!parameters.length) return ""
 
   return parameters
@@ -304,6 +332,8 @@ effect function validateActionParams(
   action: Action,
   extractedParams: ActionParameters | undefined,
 ): { valid: boolean; params: ActionParameters | undefined; errors: string[] }!(ElizaError | Foreign) {
+  action = listingValue(action) as Action
+  extractedParams = extractedParams === undefined ? undefined : listingValue(extractedParams) as ActionParameters
   const errors: string[] = []
   const params: ActionParameters = {}
 
