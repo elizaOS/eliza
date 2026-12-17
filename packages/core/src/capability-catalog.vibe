@@ -124,25 +124,27 @@ function handoffRecord(value: unknown): Record<string, unknown> | null {
     : null
 }
 
+const HANDOFF_INVISIBLE = /[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu
+
 function boundedHandoffText(value: unknown, maximum: number): string | null {
   if (typeof value !== "string") return null
-  const trimmed = value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+  const trimmed = value.replace(HANDOFF_INVISIBLE, "").trim()
   return trimmed && trimmed.length <= maximum ? trimmed : null
 }
 
 function handoffText(value: unknown): string {
-  return typeof value === "string" ? value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase().replace(/[\s-]+/g, "_") : ""
+  return typeof value === "string" ? value.replace(HANDOFF_INVISIBLE, "").trim().toLowerCase().replace(/[\s-]+/g, "_") : ""
 }
 
 export function capabilityHandoffTargetAgentId(href: string): string | null {
-  const match = /^\/?cloud\/agents\/([^/?#]+)\/?$/.exec(href.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim())
+  const match = /^\/?cloud\/agents\/([^/?#]+)\/?$/.exec(href.replace(HANDOFF_INVISIBLE, "").trim())
   if (!match) return null
   try {
     const decoded = decodeURIComponent(match[1])
     if (
       decoded.length === 0
       || decoded.length > 256
-      || !/^(?:personal:)?[A-Za-z0-9_-]+$/i.test(decoded.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim())
+      || !/^(?:personal:)?[A-Za-z0-9_-]+$/i.test(decoded.replace(HANDOFF_INVISIBLE, "").trim())
     ) {
       return null
     }
@@ -186,7 +188,7 @@ export function parsePersonalWorkspaceCapabilityHandoff(
     const href = boundedHandoffText(cta?.href, 512)
     if (!label || !reason || !cta || !ctaLabel || !href) return null
     const agentId = capabilityHandoffTargetAgentId(href)
-    if (!agentId || (expectedAgentId && agentId.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase() !== expectedAgentId.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase())) return null
+    if (!agentId || (expectedAgentId && agentId.replace(HANDOFF_INVISIBLE, "").trim().toLowerCase() !== expectedAgentId.replace(HANDOFF_INVISIBLE, "").trim().toLowerCase())) return null
     let originalIntent: string | null = null
     let clientMessageId: string | null = null
     if (Object.hasOwn(handoff, "continuation")) {
