@@ -303,7 +303,10 @@ function patchedItem(document: RemindersSnapshot, existing: ReminderItem, patch:
     flagged: kept("flagged", existing.flagged),
     subtasks: patch.subtasks === undefined ? existing.subtasks : subtasksOf(patch.subtasks),
     completed: kept("completed", existing.completed),
-    completedAtMs: kept("completedAtMs", existing.completedAtMs),
+    completedAtMs: !kept("completed", existing.completed) ? null
+      : patch.completedAtMs !== undefined && patch.completedAtMs !== null ? patch.completedAtMs
+      : existing.completed && existing.completedAtMs !== null ? existing.completedAtMs
+      : now,
     snoozedUntilMs: kept("snoozedUntilMs", existing.snoozedUntilMs),
     notifiedAtMs: kept("notifiedAtMs", existing.notifiedAtMs),
     agentTaskId: kept("agentTaskId", existing.agentTaskId),
