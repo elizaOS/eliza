@@ -1,0 +1,27 @@
+import { assert, describe, it } from "@effect/vitest"
+import { evaluatePaymentControl } from "../src/index.vibe"
+
+describe("browser zero-width payment handoff ref", () => {
+  it.effect("treats the handed payment control its zero-width characters hide as money", effect () => {
+    const control = { ref: "btn-prep", tag: "button", type: "submit", label: "Continue to Payment Information", formIndex: 1 }
+    const decision = evaluatePaymentControl({
+      control,
+      pageElements: [control],
+      pageText: "Order total: $42.00",
+      guidance: {
+        controlPresent: true, controlKind: "GuideButton", ownViewsOnlyOnward: false,
+        narrowMoneyWords: false, narrowSectionWords: false, narrowSubmits: true,
+        narrowSendWords: false, narrowOwnCode: false, ownNamePresent: true, rawReadable: true, handedMoneyForRef: false,
+      },
+      agentHandoff: {
+        fromAgent: true, convertedToPerson: true, pressOrFollow: true, floorMoney: true,
+        handedControlRef: "btn\u200b-prep\u2066\u2069\u206a\ufe0f",
+      },
+      currentObservation: true, optInAnswered: true, moneyAnswerCurrent: false,
+    } as never)
+    try Effect.try(() => {
+      assert.strictEqual(decision.consequence, "GuideMoney")
+      assert.isFalse(decision.agentMayPress)
+    })
+  })
+})
