@@ -58,11 +58,31 @@ export interface IntegrationTelemetrySpan {
   failure: (args?: IntegrationSpanFailureArgs) => void
 }
 
+// eslint-disable-next-line no-control-regex
+export function integrationText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function integrationValue(value: unknown): unknown {
+  if (typeof value === "string") return integrationText(value)
+  if (Array.isArray(value)) return value.map((item) => integrationValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[integrationText(key)] = integrationValue(item)
+    return plain
+  }
+  return value
+}
+
+export function integrationName(value: unknown): string {
+  return typeof value === "string" ? integrationText(value) : ""
+}
+
 const EVENT_PREFIX = "[integration]"
 
 function sanitizeToken(value: string | undefined): string | undefined {
   if (!value) return undefined
-  const lower = value.toLowerCase()
+  const lower = integrationText(value).toLowerCase()
   let normalized = ""
   let pendingUnderscore = false
   for (let index = 0; index < lower.length; index++) {
@@ -85,10 +105,10 @@ function sanitizeToken(value: string | undefined): string | undefined {
 
 function inferErrorKind(error: unknown): string | undefined {
   if (error instanceof Error) {
-    const message = error.message.toLowerCase()
+    const message = integrationText(error.message).toLowerCase()
     if (
-      error.name === "AbortError"
-      || error.name === "TimeoutError"
+      integrationText(error.name) === "AbortError"
+      || integrationText(error.name) === "TimeoutError"
       || message.includes("timeout")
       || message.includes("timed out")
     ) {
@@ -102,13 +122,13 @@ function inferErrorKind(error: unknown): string | undefined {
 export const defaultIntegrationSeverityPolicy: IntegrationSeverityPolicy = (
   event,
 ) => {
-  if (event.outcome === "success") return "info"
+  if (integrationName(event.outcome) === "success") return "info"
   if (
-    (event.boundary === "assistant"
-      && (event.errorKind === "runtime_unavailable"
-        || event.errorKind === "assistant_storage_unavailable"
-        || event.errorKind === "assistant_auth_invalid"))
-    || (event.boundary === "marketplace" && event.errorKind === "timeout")
+    (integrationName(event.boundary) === "assistant"
+      && (integrationName(event.errorKind) === "runtime_unavailable"
+        || integrationName(event.errorKind) === "assistant_storage_unavailable"
+        || integrationName(event.errorKind) === "assistant_auth_invalid"))
+    || (integrationName(event.boundary) === "marketplace" && integrationName(event.errorKind) === "timeout")
   ) {
     return "info"
   }
@@ -133,9 +153,9 @@ export function createIntegrationTelemetrySpan(
     settled = true
     const event: IntegrationObservabilityEvent = {
       schema: "integration_boundary_v1",
-      boundary: meta.boundary,
-      operation: meta.operation,
-      outcome,
+      boundary: integrationText(meta.boundary) as IntegrationBoundary,
+      operation: integrationText(meta.operation),
+      outcome: integrationText(outcome) as IntegrationOutcome,
       durationMs: Math.max(0, now() - startedAt),
     }
     if (typeof meta.timeoutMs === "number") event.timeoutMs = meta.timeoutMs
@@ -147,7 +167,7 @@ export function createIntegrationTelemetrySpan(
       event.errorKind = sanitizeToken(failure?.errorKind) ?? inferErrorKind(failure?.error)
     }
     const line = `${EVENT_PREFIX} ${JSON.stringify(event)}`
-    sink[severityForEvent(event)](line)
+    sink[integrationText(severityForEvent(event)) as IntegrationSeverity](line)
   }
 
   return {
