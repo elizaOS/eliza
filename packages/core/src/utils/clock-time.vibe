@@ -12,6 +12,7 @@ const WORD = /^(?:12(?::00)?\s+)?(noon|midday|midnight)$/iu
 const COMPACT = /^(\d{2})(\d{2})(?:\s*(a\.?m\.?|p\.?m\.?))?$/iu
 const NUMERIC = /^(\d{1,2})(?:[:.](\d{1,2})(?::(\d{1,2}))?)?(?:\s*(o['\u2019]?clock))?(?:\s*(a\.?m\.?|p\.?m\.?))?$/iu
 const MERIDIEM = /^(?:a\.?m\.?|p\.?m\.?)$/iu
+const DIGITS = /^\d{1,2}$/u
 
 function cleaned(value: string): string {
   return value
@@ -44,6 +45,12 @@ function parts(
   return { hour: read, minute, second, minuteOfDay: read * 60 + minute }
 }
 
+function partNumber(value: string | number): number | undefined {
+  if (typeof value !== "string") return value
+  const text = value.trim()
+  return DIGITS.test(text) ? Number(text) : undefined
+}
+
 export function parseClockTimeParts(
   hour: string | number | undefined,
   minute: string | number | undefined,
@@ -52,7 +59,10 @@ export function parseClockTimeParts(
   if (hour === undefined) return undefined
   const meridiem = half === undefined ? undefined : half.trim()
   if (meridiem !== undefined && !MERIDIEM.test(meridiem)) return undefined
-  return parts(Number(hour), minute === undefined ? 0 : Number(minute), 0, meridiem)
+  const hourValue = partNumber(hour)
+  const minuteValue = minute === undefined ? 0 : partNumber(minute)
+  if (hourValue === undefined || minuteValue === undefined) return undefined
+  return parts(hourValue, minuteValue, 0, meridiem)
 }
 
 export function parseClockTimeValue(value: unknown): ClockTimeValue | undefined {

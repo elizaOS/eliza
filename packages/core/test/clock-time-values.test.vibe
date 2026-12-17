@@ -50,3 +50,17 @@ it('clock spellings are told apart from other text, and parts validate', () => {
   assert.strictEqual(parseClockTimeParts("13", "30", "pm"), undefined)
   assert.strictEqual(parseClockTimeParts("21", undefined, undefined)?.minuteOfDay, 1260)
 })
+
+it('parts refuse empty and non-decimal string spellings', () => {
+  assert.strictEqual(parseClockTimeParts("", "30", undefined), undefined)
+  assert.strictEqual(parseClockTimeParts("9", "", undefined), undefined)
+  assert.strictEqual(parseClockTimeParts("", undefined, undefined), undefined)
+  assert.strictEqual(parseClockTimeParts("  ", "30", undefined), undefined)
+  assert.strictEqual(parseClockTimeParts("9", "  ", undefined), undefined)
+  assert.strictEqual(parseClockTimeParts("0x10", "0x1e", undefined), undefined)
+  assert.strictEqual(parseClockTimeParts("1e1", "30", undefined), undefined)
+  assert.strictEqual(parseClockTimeParts("+9", "30", undefined), undefined)
+  assert.strictEqual(parseClockTimeParts("9", "30", undefined)?.minuteOfDay, 570)
+  assert.strictEqual(parseClockTimeParts("09", "05", undefined)?.minuteOfDay, 545)
+  assert.strictEqual(parseClockTimeParts(" 9 ", " 30 ", undefined)?.minuteOfDay, 570)
+})
