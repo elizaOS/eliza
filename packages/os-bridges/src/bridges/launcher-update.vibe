@@ -134,6 +134,56 @@ export service LauncherPageMachine {
   send(event: PageEvent): unknown!LauncherUpdatePage.Rejected
 }
 
+// eslint-disable-next-line no-control-regex
+export function launcherRelText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function launcherRelSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const launcherRelValueIdFields = new Set(["schema", "variant", "phase", "outcome", "status", "type", "kind", "source"])
+const launcherRelValueSourceFields = new Set([])
+export function launcherRelValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (launcherRelValueIdFields.has(field)) return launcherRelText(value)
+    if (launcherRelValueSourceFields.has(field)) return launcherRelSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(launcherRelValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = launcherRelText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (launcherRelValueIdFields.has(field) || launcherRelValueSourceFields.has(field)) ? field : clean
+      const cleaned = launcherRelValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function launcherRelName(value: unknown): string {
+  return typeof value === "string" ? launcherRelText(value) : ""
+}
+
 const hex64 = /^[0-9a-f]{64}$/
 const keptManifest = "manifest@1"
 const keptNames = "names@1"
@@ -198,9 +248,9 @@ const isPlainName = (text: string) => ![...text].some((character) => {
 
 function rowsOf(format: ManifestFormat, text: string): Option.Option<{ readonly index: boolean; readonly rows: ReadonlyArray<Row> }> {
   const value = parsed(text)
-  const index = Option.filter(Schema.decodeUnknownOption(Index)(value), (found) => found.schema === format.index && found.releases.every((row) => row.schema === format.release))
+  const index = Option.filter(Schema.decodeUnknownOption(Index)(value), (found) => launcherRelText(found.schema) === launcherRelText(format.index) && found.releases.every((row) => launcherRelText(row.schema) === launcherRelText(format.release)))
   if (Option.isSome(index)) return Option.some({ index: true, rows: index.value.releases })
-  const row = Option.filter(Schema.decodeUnknownOption(Row)(value), (found) => found.schema === format.release)
+  const row = Option.filter(Schema.decodeUnknownOption(Row)(value), (found) => launcherRelText(found.schema) === launcherRelText(format.release))
   return Option.map(row, (found) => ({ index: false, rows: [found] }))
 }
 
@@ -210,7 +260,7 @@ effect function releaseOf(row: Row): Release!!UpdateNames {
   const { https, credentials } = address(row.apkUrl)
   const shownName = row.versionName !== undefined && isPlainName(row.versionName) ? row.versionName : ""
   return {
-    variant: row.variant === "launcher" ? "Launcher" : "OtherVariant",
+    variant: launcherRelText(row.variant) === "launcher" ? "Launcher" : "OtherVariant",
     signer: hex64.test(row.signerSha256) ? try named.number(row.signerSha256) : 0,
     version: whole(row.versionCode),
     digest: hex64.test(row.sha256) ? try named.number(row.sha256) : 0,
@@ -224,7 +274,7 @@ function activationOf(state: UpdateState): LauncherActivation {
   const ids = state.activationId !== undefined && state.bridgeId !== undefined
     ? Option.some({ activationId: state.activationId, bridgeId: state.bridgeId }) : Option.none<LauncherActivationIds>()
   return {
-    pending: state.pending === true, paused: state.phase === "paused", automatic: state.automatic === true, canContinue: state.canContinue === true,
+    pending: state.pending === true, paused: state.phase !== undefined && launcherRelText(state.phase) === "paused", automatic: state.automatic === true, canContinue: state.canContinue === true,
     outcome: Option.fromNullishOr(state.outcome), resume: state.resume === true, idle: state.idle === true, ids,
   }
 }
@@ -235,7 +285,7 @@ export function phoneLauncherUpdates(port: LauncherUpdatePort) {
     installed: () => effect {
       const snapshot = try nativeReply(name, "snapshot", Snapshot, () => plugin.snapshot())
       if (snapshot.appVersionCode === undefined) throw new BridgeUnavailable({ plugin: name, method: "snapshot" })
-      return { version: snapshot.appVersionCode, signer: snapshot.appSigner ?? "", permission: snapshot.appAutomaticUpdates === undefined ? "Unsupported" : permissions[snapshot.appAutomaticUpdates] }
+      return { version: snapshot.appVersionCode, signer: snapshot.appSigner ?? "", permission: snapshot.appAutomaticUpdates === undefined ? "Unsupported" : permissions[launcherRelText(snapshot.appAutomaticUpdates) as keyof typeof permissions] }
     },
     check: () => Effect.map(nativeReply(name, "checkForUpdate", Channel, () => plugin.checkForUpdate()),
       (reply) => ({ manifest: Option.fromNullishOr(reply.manifest), digest: Option.fromNullishOr(reply.manifestSha256) })),
@@ -243,7 +293,7 @@ export function phoneLauncherUpdates(port: LauncherUpdatePort) {
       const options = Option.isSome(manifest) ? { ...release, automatic: true, manifestSha256: manifest.value } : release
       const reply = nativeReply(name, "installUpdate", Installing, () => plugin.installUpdate(options)) catch () => undefined
       if (reply === undefined) return "Deferred"
-      return reply.status === undefined ? "Finished" : endings[reply.status]
+      return reply.status === undefined ? "Finished" : endings[launcherRelText(reply.status) as keyof typeof endings]
     },
     activation: () => Effect.catchTag(Effect.map(nativeReply(name, "updateState", UpdateState, () => plugin.updateState()), activationOf), "BridgeUnavailable", () => succeed(nothingPending)),
     answer: (ids: LauncherActivationIds, ready: boolean) =>
@@ -364,7 +414,7 @@ export effect function startInstall(format: ManifestFormat, offer: Extract<Launc
   const manifest = Option.getOrUndefined(try named.name(offer.manifest))
   const text = (store.get(keptManifest) catch () => undefined) ?? ""
   const row = Option.getOrUndefined(Option.flatMap(rowsOf(format, text), ({ rows }) => Option.fromNullishOr(rows.find((one) =>
-    one.variant === "launcher" && one.signerSha256 === signer && one.versionCode === offer.version && one.sha256 === digest))))
+    launcherRelText(one.variant) === "launcher" && one.signerSha256 === signer && one.versionCode === offer.version && one.sha256 === digest))))
   if (row === undefined || (offer.automatic && manifest === undefined)) return { type: "endInstall", ending: "OfferChanged", now: try clock.now() }
   const release = { apkUrl: row.apkUrl, sha256: row.sha256, sizeBytes: row.sizeBytes, versionCode: row.versionCode }
   const ending = try (try LauncherUpdates).install(release, offer.automatic ? Option.fromNullishOr(manifest) : Option.none())
@@ -449,7 +499,7 @@ export effect function readActivation(): void!!(LauncherUpdates | LauncherActiva
     try Effect.ignore(page.send({ type: "read", activation, bridge, stage: read.paused ? "Paused" : "Preparing", canContinue: read.canContinue, automatic: read.automatic }))
     return
   }
-  const ending: Settlement = Option.isSome(read.outcome) ? settlements[read.outcome.value] ?? "Unknown" : "Gone"
+  const ending: Settlement = Option.isSome(read.outcome) ? settlements[launcherRelText(read.outcome.value)] ?? "Unknown" : "Gone"
   try Effect.ignore(page.send({ type: "endUpdate", activation, bridge, ending, resume: read.resume, idle: read.idle }))
 }
 
