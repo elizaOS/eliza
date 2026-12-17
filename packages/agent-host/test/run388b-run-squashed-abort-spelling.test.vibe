@@ -1,9 +1,21 @@
 import { assert, it } from "@effect/vitest"
-import { abortMessage, abortText } from "../src/models/run-squashed.vibe"
+import { abortMessage, abortText, runSquashed } from "../src/models/run-squashed.vibe"
 
 it("An abort message reads past its spelling", () => {
   assert.strictEqual(abortText(" Stopped\u2066 "), "Stopped")
   assert.strictEqual(abortMessage("owner stopped\u2069"), "owner stopped")
   assert.strictEqual(abortMessage("\u206a"), "Aborted")
   assert.strictEqual(abortText("cancelled\ufe0f"), "cancelled")
+  assert.strictEqual(abortText("stop\u001b[31mred\u0007"), "stop[31mred")
+  assert.strictEqual(abortMessage("\u001b\u2066"), "Aborted")
+})
+
+it("runSquashed surfaces the cleaned abort message", async () => {
+  let message = "resolved"
+  try {
+    await runSquashed(Effect.interrupt as never, { signal: undefined, message: "owner stopped\u2066\u001b" })
+  } catch (error) {
+    message = (error as Error).message
+  }
+  assert.strictEqual(message, "owner stopped")
 })
