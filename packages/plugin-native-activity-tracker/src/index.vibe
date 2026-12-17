@@ -115,9 +115,17 @@ export effect function receiveCollectorEvent(input: unknown) {
   }
 }
 
+function cleanedCollectorLine(line: string): string {
+  const parsed = Effect.try((): unknown => JSON.parse(line)) catch () => undefined
+  if (typeof parsed !== "object" || parsed === null || !("event" in parsed) || typeof parsed.event !== "string") return line
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const event = parsed.event.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+  return ["activate", "deactivate", "hid_idle"].includes(event) ? JSON.stringify({ ...parsed, event }) : line
+}
+
 export effect function parseCollectorLine(line: string, generation: number) {
   const current = try currentCollectorState()
-  const decoded = Schema.decodeUnknownOption(CollectorEvent)(line)
+  const decoded = Schema.decodeUnknownOption(CollectorEvent)(cleanedCollectorLine(line))
   if (Option.isNone(decoded)) {
     mayPublishCollectorLine(current, generation, { tag: "MalformedLine" })
     return Option.none<ActivityObservation>()
@@ -152,7 +160,7 @@ export effect function* observeActivity(
       }
     })
     for try (const line of Stream.splitLines(Stream.decodeText(child.stdout))) {
-      const decoded = Schema.decodeUnknownOption(CollectorEvent)(line)
+      const decoded = Schema.decodeUnknownOption(CollectorEvent)(cleanedCollectorLine(line))
       if (Option.isNone(decoded)) continue
       const value = decoded.value
       if (mayPublishCollectorLine(state, generation, collectorLine(value))) yield value
