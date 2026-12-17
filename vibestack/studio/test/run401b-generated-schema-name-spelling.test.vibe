@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { genSchemaText, genSchemaValue, VERSION } from "../../testing/generate.ts"
+
+it("A generated schema reads past its spelling", () => {
+  assert.strictEqual(genSchemaText(" Ord\u2066er "), "Order")
+  assert.strictEqual(genSchemaText("*\u2069"), "*")
+  assert.strictEqual(VERSION, 1)
+  assert.deepStrictEqual(genSchemaValue({ export: "a\u206a", note: " keep\u200cme\u2069 " }), { export: "a", note: " keep\u200cme\u2069 " })
+  assert.strictEqual(genSchemaText("Che\ufe0fcked"), "Checked")
+})
