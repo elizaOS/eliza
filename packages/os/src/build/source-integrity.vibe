@@ -95,11 +95,11 @@ export function sourceText(value: string): string {
 }
 
 export function sourcePin(value: string): string {
-  return sourceText(value).replace(/^(?:sha256:|git:)/i, "").toLowerCase()
+  return sourceText(value).toLowerCase()
 }
 
 export function sourcePath(value: string): string {
-  return sourceText(value).replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "")
+  return sourceText(value).replace(/\\/g, "/").split("/").filter((segment) => segment !== "" && segment !== ".").join("/")
 }
 
 function isCommit(value: string): value is Commit {
@@ -191,14 +191,14 @@ function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []
 }
 
-function pnpmPackages(text: string): string[] {
+export function pnpmPackages(text: string): string[] {
   const patterns: string[] = []
   let inside = false
   for (const line of text.split(/\r?\n/)) {
     if (/^packages:\s*$/.test(line)) {
       inside = true
     } else if (inside) {
-      const item = /^\s+-\s*(["']?)([^"'#\s]+)\1\s*(?:#.*)?$/.exec(sourceText(line))
+      const item = /^\s*-\s*(["']?)([^"'#\s]+)\1\s*(?:#.*)?$/.exec(sourceText(line))
       if (item?.[2] !== undefined) patterns.push(sourcePath(item[2]))
       else if (/^\S/.test(line)) inside = false
     }
