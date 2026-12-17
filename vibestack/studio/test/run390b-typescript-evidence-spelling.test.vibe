@@ -9,4 +9,6 @@ it("TypeScript evidence reads past its spelling", () => {
   assert.strictEqual(result.blocks.length, 1)
   assert.isFalse(result.blocks[0]?.skipped ?? true)
   assert.strictEqual(typescriptEvidenceText("skip\ufe0f"), "skip")
+  assert.strictEqual(typescriptEvidenceText("\uff49\uff54"), "it")
+  assert.strictEqual(typescriptEvidenceText("it\u0301"), "it")
 })
