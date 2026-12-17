@@ -356,11 +356,21 @@ export class SchedulingService extends Service {
     if (!this.stepSync({ type: "beginTick" })) return null
     const epoch = this.spine.tickEpoch
     let hooksExecuted = 0
+    let firstError: unknown
+    let hasError = false
     try {
       for (const hook of this.tickHooks.values()) {
-        await hook.onTick({ epoch, nowMs })
-        hooksExecuted += 1
+        try {
+          await hook.onTick({ epoch, nowMs })
+          hooksExecuted += 1
+        } catch (error) {
+          if (!hasError) {
+            hasError = true
+            firstError = error
+          }
+        }
       }
+      if (hasError) throw firstError
       return { epoch, hooksExecuted }
     } finally {
       this.stepSync({ type: "endTick" })
