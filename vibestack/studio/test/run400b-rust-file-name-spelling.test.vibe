@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { isRustFile, isRustTestFile, rustFileText, rustFileValue } from "../../targets/rust.ts"
+
+it("A Rust file reads past its spelling", () => {
+  assert.strictEqual(rustFileText(" main\u2066.rs "), "main.rs")
+  assert.strictEqual(isRustFile("main\u2069.rs"), true)
+  assert.strictEqual(isRustFile("Cargo\u206a.toml"), true)
+  assert.strictEqual(isRustFile("main\ufe0f.txt"), false)
+  assert.strictEqual(isRustTestFile("tests/api\u2066.rs"), true)
+  assert.deepStrictEqual(rustFileValue({ name: "a\u2066", note: " keep\u200cme\u2069 " }), { name: "a", note: " keep\u200cme\u2069 " })
+})

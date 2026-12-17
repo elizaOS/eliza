@@ -92,10 +92,61 @@ const RUST_CONFIG_FILES = new Set([
   "deny.toml",
 ]);
 
-const isRustFile = (name: string): boolean => name.endsWith(".rs") || RUST_CONFIG_FILES.has(name);
+// eslint-disable-next-line no-control-regex
+export function rustFileText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
 
-function isRustTestFile(relPosixPath: string): boolean {
-  return /(?:^|\/)tests\/.*\.rs$/.test(relPosixPath) || /_test\.rs$/.test(relPosixPath);
+// eslint-disable-next-line no-control-regex
+export function rustFileSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const rustFileValueIdFields = new Set(["name", "kind", "type", "source"])
+const rustFileValueSourceFields = new Set([])
+export function rustFileValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (rustFileValueIdFields.has(field)) return rustFileText(value)
+    if (rustFileValueSourceFields.has(field)) return rustFileSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(rustFileValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = rustFileText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (rustFileValueIdFields.has(field) || rustFileValueSourceFields.has(field)) ? field : clean
+      const cleaned = rustFileValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function rustFileName(value: unknown): string {
+  return typeof value === "string" ? rustFileText(value) : ""
+}
+
+export const isRustFile = (name: string): boolean => rustFileText(name).endsWith(".rs") || RUST_CONFIG_FILES.has(rustFileText(name));
+
+export function isRustTestFile(relPosixPath: string): boolean {
+  const plain = rustFileText(relPosixPath);
+  return /(?:^|\/)tests\/.*\.rs$/.test(plain) || /_test\.rs$/.test(plain);
 }
 
 function cargoExtraDirs(): string[] {
@@ -141,14 +192,14 @@ export function ensureClippyConfDir(root: string, ownerDir: string): string | un
     }
   }
   for (const key of CLIPPY_TEST_ALLOW_KEYS) {
-    if (new RegExp(`^\\s*${key}\\s*=\\s*false\\b`, "m").test(userContent)) {
+    if (new RegExp(`^\\s*${key}\\s*=\\s*false\\b`, "m").test(rustFileSource(userContent))) {
       return undefined;
     }
   }
   const missingLines = CLIPPY_TEST_ALLOW_KEYS
-    .filter((key) => !new RegExp(`^\\s*${key}\\s*=`, "m").test(userContent))
+    .filter((key) => !new RegExp(`^\\s*${key}\\s*=`, "m").test(rustFileSource(userContent)))
     .map((key) => `${key} = true`);
-  if (!/^\s*too-many-lines-threshold\s*=/m.test(userContent)) {
+  if (!/^\s*too-many-lines-threshold\s*=/m.test(rustFileSource(userContent))) {
     missingLines.push(`too-many-lines-threshold = ${CLIPPY_MAX_LINES_THRESHOLD}`);
   }
   const merged = userContent
@@ -164,7 +215,7 @@ export function ensureClippyConfDir(root: string, ownerDir: string): string | un
 export function workspaceHasDoctests(ownerDir: string, files = collectOwnerFiles(ownerDir, SKIP_DIRS, isRustFile)): boolean {
   const genPrefix = `${path.resolve(ownerDir, "gen")}${path.sep}`;
   for (const file of files) {
-    if (!file.endsWith(".rs")) continue;
+    if (!rustFileText(file).endsWith(".rs")) continue;
     const abs = path.resolve(file);
     if (abs.startsWith(genPrefix)) continue;
     const rel = path.relative(ownerDir, abs).replaceAll(path.sep, "/");
