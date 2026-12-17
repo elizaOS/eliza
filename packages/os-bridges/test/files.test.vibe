@@ -212,12 +212,14 @@ it.live("Confirm no reviewed identities answering a different number of files (s
   const honest = androidFiles(phone)
   const short = filesClient({ ...honest, storageReviewedIdentities: async () => ({ status: "ready", reviewed: ["only-one"] }) })
   const long = filesClient({ ...honest, storageReviewedIdentities: async () => ({ status: "ready", reviewed: ["one", "two", "three"] }) })
+  const missing = filesClient({ ...honest, storageReviewedIdentities: async () => ({ status: "ready" }) })
   const refusedShort = try refusal(() => short.storageReviewedIdentities({ paths: ["a.txt", "b.txt"] }))
   const refusedLong = try refusal(() => long.storageReviewedIdentities({ paths: ["a.txt", "b.txt"] }))
+  const refusedMissing = try refusal(() => missing.storageReviewedIdentities({ paths: ["a.txt", "b.txt"] }))
   const issued = try promise(() => filesClient(honest).storageReviewedIdentities({ paths: ["a.txt", "b.txt"] }))
   const changed = try promise(() => filesClient(honest).storageReviewedIdentities({ paths: ["a.txt", "gone.txt"] }))
   try Effect.try(() => assert.deepStrictEqual(
-    [refusedShort, refusedLong, issued.reviewed?.length, changed],
-    ["malformed storageReviewedIdentities", "malformed storageReviewedIdentities", 2, { status: "changed", message: "A file couldn't be verified. Nothing changed." }],
+    [refusedShort, refusedLong, refusedMissing, issued.reviewed?.length, changed],
+    ["malformed storageReviewedIdentities", "malformed storageReviewedIdentities", "malformed storageReviewedIdentities", 2, { status: "changed", message: "A file couldn't be verified. Nothing changed." }],
   ))
 })

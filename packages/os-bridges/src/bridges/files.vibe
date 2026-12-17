@@ -61,7 +61,7 @@ function receipts<Reply extends { readonly outcomes?: readonly FileOutcomeRow[] 
 }
 
 function reviewed(name: string, paths: readonly string[], reply: FilesResult & { readonly reviewed?: readonly string[] }): FilesResult & { readonly reviewed?: readonly string[] } {
-  if (reply.reviewed !== undefined && reply.reviewed.length !== paths.length)
+  if (reply.status === "ready" ? reply.reviewed === undefined || reply.reviewed.length !== paths.length : reply.reviewed !== undefined && reply.reviewed.length !== paths.length)
     throw new MalformedReply({ plugin: name, method: "storageReviewedIdentities", issue: "The reply does not answer each reviewed file" })
   return reply
 }
