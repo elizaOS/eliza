@@ -18,12 +18,34 @@ export function manifestText(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
 }
 
-export function manifestValue(value: unknown): unknown {
-  if (typeof value === "string") return manifestText(value)
-  if (Array.isArray(value)) return value.map((item) => manifestValue(item))
+export function manifestSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+}
+
+export function manifestValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap()): unknown {
+  // Memoised so cyclic or shared tool-result data terminates and stays
+  // shared, at least as tolerant as the WeakSet-guarded traversal it feeds.
+  // Keys read however they are spelled; string values keep whitespace,
+  // line breaks and controls, losing only invisible format characters.
+  if (typeof value === "string") return manifestSource(value)
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(manifestValue(item, seen))
+    return items
+  }
   if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (seen.has(value)) return seen.get(value)
     const plain: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[manifestText(key)] = manifestValue(item)
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const name = manifestText(key)
+      if (Object.hasOwn(plain, name)) continue
+      Object.defineProperty(plain, name, { value: manifestValue(item, seen), enumerable: true, writable: true, configurable: true })
+    }
     return plain
   }
   return value
@@ -50,7 +72,7 @@ effect function canonicalTimestamp(value: string, label: string): string!Invalid
 }
 
 function referenceKey(reference: ContentReference): string {
-  return `${manifestText(reference.kind)}\u0000${manifestText(reference.ref)}`
+  return `${manifestText(reference.kind)}\^@${manifestText(reference.ref)}`
 }
 
 function rangeKey(range: CompactionContentRange): string {
