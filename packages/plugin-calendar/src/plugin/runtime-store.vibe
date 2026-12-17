@@ -9,9 +9,12 @@ export interface CalendarCache {
 
 const prefix = "calendar:kv:"
 const indexKey = "calendar:kv-index"
+const serializes = new WeakMap<CalendarCache, ReturnType<ReturnType<typeof Semaphore.makeUnsafe>["withPermits"]>>()
 
 export effect function cacheKeyValueStore(cache: CalendarCache) {
-  const serialize = (try Semaphore.make(1)).withPermits(1)
+  const held = serializes.get(cache)
+  const serialize = held ?? Semaphore.makeUnsafe(1).withPermits(1)
+  if (held === undefined) serializes.set(cache, serialize)
 
   effect function call<A>(method: string, key: string | undefined, run: () => Promise<A>) {
     return try tryPromise({
