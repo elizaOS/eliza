@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { VoiceCancellationRegistry, voiceReason, voiceText } from "../src/voice-cancellation-token.vibe"
+
+it("A voice room reads past its spelling", () => {
+  assert.strictEqual(voiceText(" room-1\u2066 "), "room-1")
+  assert.strictEqual(voiceReason(" TIMEOUT\u2069 "), "timeout")
+  const registry = new VoiceCancellationRegistry()
+  const token = registry.arm("room-1\u206a", { runId: " run-1\ufe0f ", slot: "2" as never })
+  assert.strictEqual(token.runId, "run-1")
+  assert.strictEqual(token.slot, 2)
+  assert.isTrue(registry.abort(" room-1 ", "user_cancel" as never))
+  assert.strictEqual(token.reason, "user-cancel")
+})

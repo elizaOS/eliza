@@ -33,6 +33,21 @@ export interface CreateVoiceCancellationTokenOptions {
   linkSignal?: AbortSignal
 }
 
+// eslint-disable-next-line no-control-regex
+export function voiceText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function voiceReason(value: string): VoiceCancellationReason {
+  const plain = voiceText(value).toLowerCase().replace(/[\s_]+/g, "-")
+  return plain === "barge-in" || plain === "eot-revoked" || plain === "user-cancel" || plain === "timeout" ? plain : "external"
+}
+
+export function voiceSlot(value: unknown): number | undefined {
+  const plain = typeof value === "string" ? Number(voiceText(value).replace(/_/g, "")) : Number(value)
+  return Number.isFinite(plain) && plain >= 0 ? Math.floor(plain) : undefined
+}
+
 function notify(listener: VoiceCancellationListener, reason: VoiceCancellationReason): void {
   try {
     listener(reason)
@@ -50,8 +65,9 @@ export function createVoiceCancellationToken(
   let abortReason: VoiceCancellationReason | null = null
   let unlinkSignal: (() => void) | null = null
 
-  const trip = (reason: VoiceCancellationReason): void => {
+  const trip = (rawReason: VoiceCancellationReason): void => {
     if (abortReason !== null) return
+    const reason = voiceReason(rawReason)
     abortReason = reason
     unlinkSignal?.()
     unlinkSignal = null
@@ -73,9 +89,10 @@ export function createVoiceCancellationToken(
     }
   }
 
+  const slot = voiceSlot(opts.slot)
   return {
-    runId: opts.runId,
-    ...(opts.slot !== undefined ? { slot: opts.slot } : {}),
+    runId: voiceText(opts.runId),
+    ...(slot !== undefined ? { slot } : {}),
     get aborted() {
       return abortReason !== null
     },
@@ -101,9 +118,10 @@ export class VoiceCancellationRegistry {
   private readonly byRoom = new Map<string, VoiceCancellationToken>()
 
   arm(
-    roomId: string,
+    rawRoomId: string,
     opts: CreateVoiceCancellationTokenOptions,
   ): VoiceCancellationToken {
+    const roomId = voiceText(rawRoomId)
     const previous = this.byRoom.get(roomId)
     if (previous && !previous.aborted) {
       previous.abort("external")
@@ -120,11 +138,11 @@ export class VoiceCancellationRegistry {
   }
 
   current(roomId: string): VoiceCancellationToken | null {
-    return this.byRoom.get(roomId) ?? null
+    return this.byRoom.get(voiceText(roomId)) ?? null
   }
 
   abort(roomId: string, reason: VoiceCancellationReason): boolean {
-    const token = this.byRoom.get(roomId)
+    const token = this.byRoom.get(voiceText(roomId))
     if (!token || token.aborted) return false
     token.abort(reason)
     return true
