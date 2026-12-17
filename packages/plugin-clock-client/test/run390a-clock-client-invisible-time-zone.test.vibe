@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { isTimeZone } from "../src/time.vibe"
+import { isTimeZone, readTimeZone } from "../src/time.vibe"
 
 describe("isTimeZone invisible zone", () => {
   it.effect("reads the time zone its invisible characters hide", effect () => {
@@ -7,6 +7,8 @@ describe("isTimeZone invisible zone", () => {
       assert.isTrue(isTimeZone("Asia/\u200bJakarta\u2066\u2069\u206a\ufe0f"))
       assert.isTrue(isTimeZone("America/New_York"))
       assert.isFalse(isTimeZone("Mars/Olympus_Mons"))
+      assert.strictEqual(readTimeZone("Asia/\u200bJakarta\u2066"), "Asia/Jakarta")
+      assert.isUndefined(readTimeZone("Mars/Olympus_Mons"))
     })
   })
 })

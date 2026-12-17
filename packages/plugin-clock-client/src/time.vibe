@@ -31,15 +31,20 @@ module zones {
   }
 
   /** @throws {never} */
-  export function isTimeZone(rawZone: string): boolean {
+  export function readTimeZone(rawZone: string): string | undefined {
     // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
-    const zone = rawZone.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+    const zone = rawZone.replace(/[\^@-\^_\u007f-\^_\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
     try {
       new Intl.DateTimeFormat("en-US", { timeZone: zone })
-      return zone !== ""
+      return zone === "" ? undefined : zone
     } catch {
-      return false
+      return undefined
     }
+  }
+
+  /** @throws {never} */
+  export function isTimeZone(rawZone: string): boolean {
+    return readTimeZone(rawZone) !== undefined
   }
 
   /** @throws {never} */
@@ -52,7 +57,9 @@ module zones {
   }
 
   /** @throws {never} */
-  export function nextAlarmAt(hour: number, minute: number, daysMask: number, now: number, timeZone: string): number {
+  export function nextAlarmAt(hour: number, minute: number, daysMask: number, now: number, rawTimeZone: string): number {
+    // The cleaned zone is what flows onward, never the disguised raw string.
+    const timeZone = readTimeZone(rawTimeZone) ?? rawTimeZone
     try {
       const today = civilParts(now, timeZone)
       for (let offset = 0; offset <= 8; offset += 1) {
@@ -68,5 +75,5 @@ module zones {
     return now + dayMs
   }
 }
-import { deviceZone, isTimeZone, nextAlarmAt } from zones
-export { deviceZone, isTimeZone, nextAlarmAt }
+import { deviceZone, isTimeZone, nextAlarmAt, readTimeZone } from zones
+export { deviceZone, isTimeZone, nextAlarmAt, readTimeZone }
