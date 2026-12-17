@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { reactHook, reactNameText } from "../../gen/react.ts"
+
+it("A React runtime reads past its spelling", () => {
+  assert.strictEqual(reactNameText(" pla\u2066in "), "plain")
+  const text = "export function step(current: State, event: Event): State { return current }\n"
+  const plain = reactHook("cou\u2069nter", "spec\u206a.md", text, "pla\ufe0fin" as never, "ts" as never)
+  assert.strictEqual(plain?.includes("./counter.store.ts"), true)
+  const effect = reactHook("counter\u2066", "spec.md", text, "eff\u2069ect" as never, "vibe\u206alang" as never)
+  assert.strictEqual(effect?.includes("./counter.effect.vibe"), true)
+})
