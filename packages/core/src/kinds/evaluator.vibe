@@ -23,23 +23,40 @@ export type EvaluatorShell<B extends EvaluatorBound, P> = Omit<Evaluator<InputOf
 
 // eslint-disable-next-line no-control-regex
 export function evaluatorText(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim()
 }
 
+// Keys only: string values are payload and reach the reader byte-for-byte
+// (multi-line text, ZWNJ/ZWJ, variation selectors, padding), non-plain
+// values pass through untouched, and the exact spelling wins a key collision.
 export function evaluatorValue(value: unknown): unknown {
-  if (typeof value === "string") return evaluatorText(value)
   if (Array.isArray(value)) return value.map((item) => evaluatorValue(item))
   if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
     const plain: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[evaluatorText(key)] = evaluatorValue(item)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const normalised = evaluatorText(key)
+      if (!Object.hasOwn(plain, normalised) || key === normalised) {
+        Object.defineProperty(plain, normalised, {
+          value: evaluatorValue(item), enumerable: true, writable: true, configurable: true,
+        })
+      }
+    }
     return plain
   }
   return value
 }
 
 export function evaluatorKind(value: unknown): string {
-  const record = typeof value === "object" && value !== null && !Array.isArray(value) ? evaluatorValue(value) as Record<string, unknown> : undefined
-  return typeof record?.kind === "string" ? evaluatorText(record.kind) : ""
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return ""
+  // Only the kind key is located by spelling (exact spelling wins); the
+  // payload itself is never rebuilt to read the discriminator.
+  let found: unknown
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (evaluatorText(key) === "kind" && (found === undefined || key === "kind")) found = item
+  }
+  return typeof found === "string" ? evaluatorText(found) : ""
 }
 
 function described(schema: ActionParameterSchema): JSONSchema {
@@ -85,6 +102,8 @@ export function defineEvaluator<B extends EvaluatorBound, P = unknown>(
   const variants = variantsIn(bound.input.ast)
   const read = readerOf(variants, bound.input)
   const arms = keep as Readonly<Record<string, (value: unknown, context: EvaluatorProcessorContext<InputOf<B>, P>) => Promise<Handled<readonly Filed[]> | undefined>>>
+  // Built once at definition time, not on every process call.
+  const plainArms = Object.fromEntries(Object.entries(arms).map(([name, arm]) => [evaluatorText(name), arm]))
   const evaluator: Evaluator<InputOf<B>, P> = {
     ...rest,
     name: evaluatorText(instance.name),
@@ -98,7 +117,6 @@ export function defineEvaluator<B extends EvaluatorBound, P = unknown>(
         const tag = evaluatorText(rawTag)
         const variant = variants.find((v) => evaluatorText(v.tag) === tag)
         if (variant === undefined) return undefined
-        const plainArms = Object.fromEntries(Object.entries(arms).map(([name, arm]) => [evaluatorText(name), arm]))
         const done = await plainArms[tag](value, context)
         if (done === undefined) return undefined
         const { filed, committed, resourceId = evaluatorText(instance.name), resourceVersion, ...result }: typeof done & { readonly resourceId?: string; readonly resourceVersion?: string } = done
