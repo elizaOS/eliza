@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { normalizeCaptionText } from "../src/index.vibe"
+
+describe("normalizeCaptionText vertical bar and backslash entities", () => {
+  it.effect("reads a vertical bar or backslash caption entity as the symbol it shows", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(normalizeCaptionText("a &verbar; b &bsol; c"), "a | b \\ c")
+      assert.strictEqual(normalizeCaptionText("fish &amp;verbar; chips"), "fish &verbar; chips")
+    })
+  })
+})
