@@ -5,6 +5,30 @@ import { getModelAttemptLease, type ModelAttemptLease } from "../streaming-conte
 import { isPlainObject } from "../utils/type-guards.vibe"
 import { DEFAULT_CONTEXT_WINDOW_TOKENS, DEFAULT_INPUT_RESERVE_TOKENS, utf8ByteLength } from "./model-input-budget.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function preparedText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function preparedSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+}
+
+export function preparedValue(value: unknown): unknown {
+  if (typeof value === "string") return preparedText(value)
+  if (Array.isArray(value)) return value.map((item) => preparedValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[preparedText(key)] = preparedValue(item)
+    return plain
+  }
+  return value
+}
+
+export function preparedName(value: unknown): string {
+  return typeof value === "string" ? preparedText(value) : ""
+}
+
 export interface PreparedModelRequestBudget {
   provider: string
   model: string
@@ -156,7 +180,7 @@ effect function serializePreparedRequest(value: unknown): string!ElizaError {
   const violation = preparedJsonGraphViolation(value)
   if (violation) throw violation
   const serialized = try Effect.try({
-    try: () => JSON.stringify(value),
+    try: () => JSON.stringify(preparedValue(value)),
     catch: (cause) =>
       cause instanceof ElizaError
         ? cause
@@ -207,9 +231,9 @@ effect function countPreparedInputTokens(
 effect function createPreparedModelRequestGuard(
   options: CreatePreparedModelRequestGuardArgs,
 ): PreparedModelRequestGuard!(ElizaError | Foreign) {
-  const args = { ...options }
-  const provider = args.provider.trim()
-  const model = args.model.trim()
+  const args = { ...options, route: options.route === undefined ? undefined : preparedText(options.route) }
+  const provider = preparedText(args.provider)
+  const model = preparedText(args.model)
   if (!provider || !model) {
     throw new ElizaError(
       "Prepared model request needs provider and model ids",
@@ -241,7 +265,7 @@ effect function createPreparedModelRequestGuard(
           { code: "MODEL_PREPARED_REQUEST_SERIALIZATION_FAILED" },
         )
       }
-      return body
+      return preparedSource(body)
     }
     return try serializePreparedRequest(try projectRequest())
   }

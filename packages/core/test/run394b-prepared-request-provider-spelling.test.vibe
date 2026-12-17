@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { createPreparedModelRequestGuardOrThrow, preparedText } from "../src/runtime/prepared-model-request.vibe"
+
+it("A prepared request reads past its spelling", () => {
+  assert.strictEqual(preparedText(" openai\u2066 "), "openai")
+  let body = "{\"mod\u2069el\":\"gpt\u206a\"}"
+  const guard = createPreparedModelRequestGuardOrThrow({ provider: "open\u2069ai", model: "gpt\u206a", route: "cha\ufe0ft", attemptLease: null, serializeRequest: () => body })
+  assert.strictEqual(guard.budget.provider, "openai")
+  assert.strictEqual(guard.budget.model, "gpt")
+  body = "{\"model\":\"gpt\"}"
+  guard.assertUnchanged()
+})
