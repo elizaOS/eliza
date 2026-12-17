@@ -1,6 +1,6 @@
 // spec/blocker/index.md, "Story: Block distractions for a chosen interval"; spec/blocker/index.md, "Focus blocking actions and status are offered only to the owner"
 import { assert, it } from "@effect/vitest"
-import { blockerStatusId, blockerStatusText, blockerStatusBlock, blockerStatusDescribe, blockerStatusTargets } from "../src/plugin.vibe"
+import { blockerStatusId, blockerStatusText, blockerStatusBlock, blockerStatusDescribe, blockerStatusTargets, blockerStatusTargetList } from "../src/plugin.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(blockerStatusText("\u200b"), undefined)
@@ -79,3 +79,7 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(blockerStatusText("e\u0301\uFE0F"), "e\u0301\uFE0F")
 })
 blockerStatusBlock, blockerStatusDescribe, blockerStatusTargets
+;it("review follow-up: all-blank target list reads as no visible targets in enable text", () => {
+  assert.strictEqual(blockerStatusTargetList({ phase: "Blocking", blockKind: "WebsiteBlock", ownerId: "owner-1", targets: ["\u200b"], generation: 3 } as never), "no visible targets")
+  assert.strictEqual(blockerStatusTargetList({ phase: "Blocking", blockKind: "WebsiteBlock", ownerId: "owner-1", targets: ["example.com"], generation: 3 } as never), "example.com")
+})
