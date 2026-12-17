@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { createSensitiveRequestDispatchRegistry, dispatchText } from "../src/sensitive-request-dispatch.vibe"
+
+it("A dispatch target reads past its spelling", () => {
+  assert.strictEqual(dispatchText(" owner_app\u2066_inline "), "owner_app_inline")
+  const registry = createSensitiveRequestDispatchRegistry()
+  const adapter = { target: "owner_app\u2069_inline", supportsChannel: (channelId: string | undefined) => channelId === "chan\u206a-1", deliver: async () => ({ delivered: true, target: "owner_app_inline" }) }
+  registry.register(adapter as never)
+  assert.strictEqual(registry.get("owner_app\ufe0f_inline" as never)?.target, "owner_app_inline")
+  assert.strictEqual(registry.resolve?.("owner_app_inline" as never, "chan\u2066-1", undefined)?.target, "owner_app_inline")
+  registry.unregister("owner_app\u2069_inline" as never)
+  assert.strictEqual(registry.get("owner_app_inline" as never), undefined)
+})
