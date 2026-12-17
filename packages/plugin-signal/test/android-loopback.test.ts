@@ -520,8 +520,8 @@ describe("Android loopback Signal bridge adapter", () => {
       assert.strictEqual(mediaBody.message?.text, "")
       assert.strictEqual(mediaBody.message?.attachments?.[0]?.mime, "application/octet-stream")
 
-      const largeAttReply = await callRoute("GET", "/api/signal/account/attachments/{id}", {
-        parameters: [["id", "att_large_payload_1"]],
+      const largeAttReply = await callRoute("GET", "/api/signal/account/attachments", {
+        query: [["id", "att_large_payload_1"]],
       })
       assert.strictEqual(largeAttReply.status, 200)
       const largeAttBody = largeAttReply.body as { id: string; mime: string; base64: string; fileName?: string }
@@ -810,8 +810,8 @@ describe("Android loopback Signal bridge adapter", () => {
       assert.strictEqual(incompleteSend.status, 502)
       assert.strictEqual((incompleteSend.body as { error?: { code: string } }).error?.code, "BRIDGE_MALFORMED_RESPONSE")
 
-      const stillStaged = await callRoute("GET", "/api/signal/account/attachments/{id}", {
-        parameters: [["id", uploaded.id]],
+      const stillStaged = await callRoute("GET", "/api/signal/account/attachments", {
+        query: [["id", uploaded.id]],
       })
       assert.strictEqual(stillStaged.status, 200)
 
@@ -891,26 +891,24 @@ describe("Android loopback Signal bridge adapter", () => {
       await callRoute("GET", "/api/signal/account/status")
       await callRoute("GET", "/api/signal/account/chats")
 
-      const safetyGet = await callRoute("GET", "/api/signal/account/safety-number/{chatId}", {
-        parameters: [["chatId", `aci:${PEER_UUID}`]],
+      const safetyGet = await callRoute("GET", "/api/signal/account/safety-number", {
+        query: [["chat", `aci:${PEER_UUID}`]],
       })
       assert.strictEqual(safetyGet.status, 501)
       assert.strictEqual((safetyGet.body as { error?: { code: string } }).error?.code, "BRIDGE_UNSUPPORTED")
 
-      const safetyVerify = await callRoute("POST", "/api/signal/account/safety-number/{chatId}/verify", {
-        parameters: [["chatId", `aci:${PEER_UUID}`]],
+      const safetyVerify = await callRoute("POST", "/api/signal/account/safety-number/verify", {
+        body: { chat: `aci:${PEER_UUID}` },
       })
       assert.strictEqual(safetyVerify.status, 501)
       assert.strictEqual((safetyVerify.body as { error?: { code: string } }).error?.code, "BRIDGE_UNSUPPORTED")
 
-      const muteRes = await callRoute("POST", "/api/signal/account/chats/{id}/mute", {
-        parameters: [["id", `aci:${PEER_UUID}`]],
-        body: { muted: true, mutedUntil: Date.now() + 60_000 },
+      const muteRes = await callRoute("POST", "/api/signal/account/chats/mute", {
+        body: { chat: `aci:${PEER_UUID}`, muted: true, mutedUntil: Date.now() + 60_000 },
       })
       assert.strictEqual(muteRes.status, 200)
-      const unmuteRes = await callRoute("POST", "/api/signal/account/chats/{id}/mute", {
-        parameters: [["id", `aci:${PEER_UUID}`]],
-        body: { muted: false },
+      const unmuteRes = await callRoute("POST", "/api/signal/account/chats/mute", {
+        body: { chat: `aci:${PEER_UUID}`, muted: false },
       })
       assert.strictEqual(unmuteRes.status, 200)
       const unmutedChat = await api.chat(`aci:${PEER_UUID}`, new AbortController().signal)

@@ -574,8 +574,8 @@ it.live("P1 routes cover profile, privacy, PIN, forward, pin-message, block, cle
   const pin = try Schema.decodeUnknownEffect(AccountSchemas.SecretPin)("2468")
   try account.registerProfilePin("Alice", pin, false)
 
-  const badParam = try tryPromise(() => call("POST", "/api/signal/account/chats/{id}/pin", { parameters: [["id", "bad id!"]], body: { pinned: true } }))
-  const badAttParam = try tryPromise(() => call("GET", "/api/signal/account/attachments/{id}", { parameters: [["id", "../etc/passwd"]] }))
+  const badParam = try tryPromise(() => call("POST", "/api/signal/account/chats/pin", { body: { chat: "bad id!", pinned: true } }))
+  const badAttParam = try tryPromise(() => call("GET", "/api/signal/account/attachments", { query: [["id", "../etc/passwd"]] }))
   const badJoinLink = try tryPromise(() => call("POST", "/api/signal/account/groups/join", { body: { inviteLink: "https://evil.example/#abc12345" } }))
   const profRes = try tryPromise(() => call("PATCH", "/api/signal/account/profile", { body: { displayName: "Alice S", about: "Building", aboutEmoji: "✨", username: "alice.01" } }))
   const privRes = try tryPromise(() => call("PATCH", "/api/signal/account/privacy", { body: { readReceipts: false, typingIndicators: false, phoneNumberSharing: "nobody" } }))
@@ -590,14 +590,14 @@ it.live("P1 routes cover profile, privacy, PIN, forward, pin-message, block, cle
   const m2Id = m2.message?.id ?? 101
 
   const fwdRes = try tryPromise(() => call("POST", "/api/signal/account/forward", { body: { fromChat: "aci:c1", toChat: "aci:c2", message: m1Id } }))
-  const pinMsgRes = try tryPromise(() => call("POST", "/api/signal/account/chats/{id}/pin-message", { parameters: [["id", "aci:c1"]], body: { message: m2Id } }))
-  const muteRes = try tryPromise(() => call("POST", "/api/signal/account/chats/{id}/mute", { parameters: [["id", "aci:c1"]], body: { muted: true, mutedUntil: Date.now() + 3600_000 } }))
-  const blockRes = try tryPromise(() => call("POST", "/api/signal/account/chats/{id}/block", { parameters: [["id", "aci:c2"]], body: { blocked: true } }))
-  const clearRes = try tryPromise(() => call("POST", "/api/signal/account/chats/{id}/clear", { parameters: [["id", "aci:c1"]], body: {} }))
-  const delChatRes = try tryPromise(() => call("DELETE", "/api/signal/account/chats/{id}", { parameters: [["id", "aci:c3"]] }))
+  const pinMsgRes = try tryPromise(() => call("POST", "/api/signal/account/chats/pin-message", { body: { chat: "aci:c1", message: m2Id } }))
+  const muteRes = try tryPromise(() => call("POST", "/api/signal/account/chats/mute", { body: { chat: "aci:c1", muted: true, mutedUntil: Date.now() + 3600_000 } }))
+  const blockRes = try tryPromise(() => call("POST", "/api/signal/account/chats/block", { body: { chat: "aci:c2", blocked: true } }))
+  const clearRes = try tryPromise(() => call("POST", "/api/signal/account/chats/clear", { body: { chat: "aci:c1" } }))
+  const delChatRes = try tryPromise(() => call("DELETE", "/api/signal/account/chats", { query: [["chat", "aci:c3"]] }))
 
   const gCreated = try account.createGroup("Team", ["aci:c1"], 0, false)
-  const linkRes = try tryPromise(() => call("POST", "/api/signal/account/groups/{id}/invite-link", { parameters: [["id", gCreated.chat]], body: { enabled: true, requiresApproval: true } }))
+  const linkRes = try tryPromise(() => call("POST", "/api/signal/account/groups/invite-link", { body: { chat: gCreated.chat, enabled: true, requiresApproval: true } }))
   const joinedRes = try tryPromise(() => call("POST", "/api/signal/account/groups/join", { body: { inviteLink: "https://signal.group/#abc12345" } }))
 
   const page1 = try tryPromise(() => call("GET", "/api/signal/account/chats", { query: [["limit", "2"]] }))

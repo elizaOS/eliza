@@ -76,13 +76,14 @@ const UpdatePinBody = Schema.Struct({
   removePin: Schema.optionalKey(Schema.Boolean),
 })
 const CreateChatBody = Schema.Struct({ recipient: NameText, title: Schema.optionalKey(NameText) })
-schema PinBody { readonly pinned: boolean }
-const MuteBody = Schema.Struct({ muted: Schema.Boolean, mutedUntil: Schema.optionalKey(NonNegative) })
-schema ArchiveBody { readonly archived: boolean }
-schema BlockBody { readonly blocked: boolean }
-const PinMessageBody = Schema.Struct({ message: Schema.Union([Positive, Schema.Null]), pinnedUntil: Schema.optionalKey(NonNegative) })
-schema RequestDecisionBody { readonly decision: RequestDecision }
-schema DisappearingBody { readonly seconds: SignalDisappearingTimerWire }
+schema PinBody { readonly chat: SignalChatIdWire; readonly pinned: boolean }
+const MuteBody = Schema.Struct({ chat: SignalChatIdWire, muted: Schema.Boolean, mutedUntil: Schema.optionalKey(NonNegative) })
+schema ArchiveBody { readonly chat: SignalChatIdWire; readonly archived: boolean }
+schema BlockBody { readonly chat: SignalChatIdWire; readonly blocked: boolean }
+schema ChatBody { readonly chat: SignalChatIdWire }
+const PinMessageBody = Schema.Struct({ chat: SignalChatIdWire, message: Schema.Union([Positive, Schema.Null]), pinnedUntil: Schema.optionalKey(NonNegative) })
+schema RequestDecisionBody { readonly chat: SignalChatIdWire; readonly decision: RequestDecision }
+schema DisappearingBody { readonly chat: SignalChatIdWire; readonly seconds: SignalDisappearingTimerWire }
 const SendBody = Schema.Struct({ chat: SignalChatIdWire, text: Schema.optionalKey(OptionalMessageText), key: OptionalKey, attachmentIds: OptionalAttachments })
 const ReplyBody = Schema.Struct({ chat: SignalChatIdWire, replyTo: Positive, text: Schema.optionalKey(OptionalMessageText), key: OptionalKey, attachmentIds: OptionalAttachments })
 schema ForwardBody { readonly fromChat: SignalChatIdWire; readonly toChat: SignalChatIdWire; readonly message: Positive }
@@ -100,14 +101,16 @@ const UploadAttachmentBody = Schema.Struct({
 })
 const CreateGroupBody = Schema.Struct({ title: NameText, members: Schema.Array(NameText).check(Schema.isMaxLength(maxGroupMembers)), disappearingSeconds: Schema.optionalKey(SignalDisappearingTimerWire), adminOnly: Schema.optionalKey(Schema.Boolean) })
 const UpdateGroupBody = Schema.Struct({
+  chat: SignalChatIdWire,
   title: Schema.optionalKey(NameText),
   description: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(512))),
   adminOnly: Schema.optionalKey(Schema.Boolean),
   promoteAdmin: Schema.optionalKey(NameText),
   demoteAdmin: Schema.optionalKey(NameText),
 })
-const AddMembersBody = Schema.Struct({ members: Schema.Array(NameText).check(Schema.isMinLength(1), Schema.isMaxLength(maxGroupMembers)) })
+const AddMembersBody = Schema.Struct({ chat: SignalChatIdWire, members: Schema.Array(NameText).check(Schema.isMinLength(1), Schema.isMaxLength(maxGroupMembers)) })
 const GroupInviteLinkBody = Schema.Struct({
+  chat: SignalChatIdWire,
   enabled: Schema.Boolean,
   requiresApproval: Schema.optionalKey(Schema.Boolean),
   reset: Schema.optionalKey(Schema.Boolean),
@@ -131,26 +134,18 @@ function queryText(input: RouteInput, key: string): string {
   return input.query.get(key)?.trim() ?? ""
 }
 
-effect function paramOf(input: RouteInput, name: string): string!RouteRefused {
-  const raw = input.parameters.get(name)
-  if (raw === undefined || raw === "") throw invalid(name)
-  return (Effect.try(() => decodeURIComponent(raw).trim()) catch effect () => { throw invalid(name) })
+effect function chatQueryOf(input: RouteInput): string!RouteRefused {
+  return (Schema.decodeUnknownEffect(SignalChatIdWire)(queryText(input, "chat")) catch effect () => { throw invalid("chat") })
 }
 
-effect function chatParamOf(input: RouteInput, name: string): string!RouteRefused {
-  const decoded = try paramOf(input, name)
-  return (Schema.decodeUnknownEffect(SignalChatIdWire)(decoded) catch effect () => { throw invalid(name) })
+effect function attachmentIdQueryOf(input: RouteInput): string!RouteRefused {
+  const id = queryText(input, "id")
+  if (id.includes("..")) throw invalid("id")
+  return (Schema.decodeUnknownEffect(AttachmentIdWire)(id) catch effect () => { throw invalid("id") })
 }
 
-effect function attachmentIdParamOf(input: RouteInput, name: string): string!RouteRefused {
-  const decoded = try paramOf(input, name)
-  if (decoded.includes("..")) throw invalid(name)
-  return (Schema.decodeUnknownEffect(AttachmentIdWire)(decoded) catch effect () => { throw invalid(name) })
-}
-
-effect function memberParamOf(input: RouteInput, name: string): string!RouteRefused {
-  const decoded = try paramOf(input, name)
-  return (Schema.decodeUnknownEffect(MemberAciWire)(decoded) catch effect () => { throw invalid(name) })
+effect function memberQueryOf(input: RouteInput): string!RouteRefused {
+  return (Schema.decodeUnknownEffect(MemberAciWire)(queryText(input, "aci")) catch effect () => { throw invalid("aci") })
 }
 
 effect function limitQuery(input: RouteInput, fallback = 25): number!RouteRefused {
@@ -224,15 +219,15 @@ function messagingRoutes(account: SignalAccount): LocalRoute[] {
       }),
     },
     { method: "POST", path: `${signalAccountRoot}/chats/new`, maxBodyBytes: 1024, handler: (input) => answer(effect { const b = try bodyOf(CreateChatBody, input, "new chat"); return try account.createChat(b.recipient, b.title) }) },
-    { method: "POST", path: `${signalAccountRoot}/chats/{id}/pin`, maxBodyBytes: 256, handler: (input) => answer(effect { const b = try bodyOf(PinBody, input, "pin"); return try account.pinChat(try chatParamOf(input, "id"), b.pinned) }) },
-    { method: "POST", path: `${signalAccountRoot}/chats/{id}/mute`, maxBodyBytes: 256, handler: (input) => answer(effect { const b = try bodyOf(MuteBody, input, "mute"); return try account.muteChat(try chatParamOf(input, "id"), b.muted, b.mutedUntil) }) },
-    { method: "POST", path: `${signalAccountRoot}/chats/{id}/archive`, maxBodyBytes: 256, handler: (input) => answer(effect { const b = try bodyOf(ArchiveBody, input, "archive"); return try account.archiveChat(try chatParamOf(input, "id"), b.archived) }) },
-    { method: "POST", path: `${signalAccountRoot}/chats/{id}/block`, maxBodyBytes: 256, handler: (input) => answer(effect { const b = try bodyOf(BlockBody, input, "block"); return try account.blockChat(try chatParamOf(input, "id"), b.blocked) }) },
-    { method: "POST", path: `${signalAccountRoot}/chats/{id}/clear`, maxBodyBytes: 64, handler: (input) => answer(effect { return try account.clearChat(try chatParamOf(input, "id")) }) },
-    { method: "DELETE", path: `${signalAccountRoot}/chats/{id}`, handler: (input) => answer(effect { return try account.deleteChat(try chatParamOf(input, "id")) }) },
-    { method: "POST", path: `${signalAccountRoot}/chats/{id}/pin-message`, maxBodyBytes: 256, handler: (input) => answer(effect { const b = try bodyOf(PinMessageBody, input, "pin message"); return try account.pinMessage(try chatParamOf(input, "id"), b.message, b.pinnedUntil) }) },
-    { method: "POST", path: `${signalAccountRoot}/chats/{id}/request`, maxBodyBytes: 256, handler: (input) => answer(effect { const b = try bodyOf(RequestDecisionBody, input, "request"); return try account.respondRequest(try chatParamOf(input, "id"), b.decision) }) },
-    { method: "POST", path: `${signalAccountRoot}/chats/{id}/disappearing`, maxBodyBytes: 256, handler: (input) => answer(effect { const b = try bodyOf(DisappearingBody, input, "disappearing"); return try account.setDisappearing(try chatParamOf(input, "id"), b.seconds) }) },
+    { method: "POST", path: `${signalAccountRoot}/chats/pin`, maxBodyBytes: 256, handler: (input) => answer(effect { const b = try bodyOf(PinBody, input, "pin"); return try account.pinChat(b.chat, b.pinned) }) },
+    { method: "POST", path: `${signalAccountRoot}/chats/mute`, maxBodyBytes: 256, handler: (input) => answer(effect { const b = try bodyOf(MuteBody, input, "mute"); return try account.muteChat(b.chat, b.muted, b.mutedUntil) }) },
+    { method: "POST", path: `${signalAccountRoot}/chats/archive`, maxBodyBytes: 256, handler: (input) => answer(effect { const b = try bodyOf(ArchiveBody, input, "archive"); return try account.archiveChat(b.chat, b.archived) }) },
+    { method: "POST", path: `${signalAccountRoot}/chats/block`, maxBodyBytes: 256, handler: (input) => answer(effect { const b = try bodyOf(BlockBody, input, "block"); return try account.blockChat(b.chat, b.blocked) }) },
+    { method: "POST", path: `${signalAccountRoot}/chats/clear`, maxBodyBytes: 256, handler: (input) => answer(effect { const b = try bodyOf(ChatBody, input, "clear"); return try account.clearChat(b.chat) }) },
+    { method: "DELETE", path: `${signalAccountRoot}/chats`, query: [{ key: "chat", accepts: { kind: "any" } }], handler: (input) => answer(effect { return try account.deleteChat(try chatQueryOf(input)) }) },
+    { method: "POST", path: `${signalAccountRoot}/chats/pin-message`, maxBodyBytes: 256, handler: (input) => answer(effect { const b = try bodyOf(PinMessageBody, input, "pin message"); return try account.pinMessage(b.chat, b.message, b.pinnedUntil) }) },
+    { method: "POST", path: `${signalAccountRoot}/chats/request`, maxBodyBytes: 256, handler: (input) => answer(effect { const b = try bodyOf(RequestDecisionBody, input, "request"); return try account.respondRequest(b.chat, b.decision) }) },
+    { method: "POST", path: `${signalAccountRoot}/chats/disappearing`, maxBodyBytes: 256, handler: (input) => answer(effect { const b = try bodyOf(DisappearingBody, input, "disappearing"); return try account.setDisappearing(b.chat, b.seconds) }) },
     {
       method: "GET",
       path: `${signalAccountRoot}/history`,
@@ -297,7 +292,7 @@ function messagingRoutes(account: SignalAccount): LocalRoute[] {
         return try account.uploadAttachment(b.mime, b.base64, b.fileName, options)
       }),
     },
-    { method: "GET", path: `${signalAccountRoot}/attachments/{id}`, handler: (input) => answer(effect { return try account.getAttachment(try attachmentIdParamOf(input, "id")) }) },
+    { method: "GET", path: `${signalAccountRoot}/attachments`, query: [{ key: "id", accepts: { kind: "any" } }], handler: (input) => answer(effect { return try account.getAttachment(try attachmentIdQueryOf(input)) }) },
   ]
 }
 
@@ -305,13 +300,13 @@ function groupAndAgentRoutes(account: SignalAccount, agent: SignalAgent): LocalR
   return [
     { method: "POST", path: `${signalAccountRoot}/groups`, maxBodyBytes: 16384, handler: (input) => answer(effect { const b = try bodyOf(CreateGroupBody, input, "create group"); return try account.createGroup(b.title, b.members, b.disappearingSeconds ?? 0, b.adminOnly === true) }) },
     { method: "POST", path: `${signalAccountRoot}/groups/join`, maxBodyBytes: 1024, handler: (input) => answer(effect { const b = try bodyOf(JoinGroupBody, input, "join group"); return try account.joinGroupByLink(b.inviteLink) }) },
-    { method: "PATCH", path: `${signalAccountRoot}/groups/{id}`, maxBodyBytes: 4096, handler: (input) => answer(effect { const b = try bodyOf(UpdateGroupBody, input, "update group"); return try account.updateGroup(try chatParamOf(input, "id"), b) }) },
-    { method: "POST", path: `${signalAccountRoot}/groups/{id}/members`, maxBodyBytes: 4096, handler: (input) => answer(effect { const b = try bodyOf(AddMembersBody, input, "add members"); return try account.addGroupMembers(try chatParamOf(input, "id"), b.members) }) },
-    { method: "DELETE", path: `${signalAccountRoot}/groups/{id}/members/{aci}`, handler: (input) => answer(effect { return try account.removeGroupMember(try chatParamOf(input, "id"), try memberParamOf(input, "aci")) }) },
-    { method: "POST", path: `${signalAccountRoot}/groups/{id}/leave`, maxBodyBytes: 256, handler: (input) => answer(effect { return try account.leaveGroup(try chatParamOf(input, "id")) }) },
-    { method: "POST", path: `${signalAccountRoot}/groups/{id}/invite-link`, maxBodyBytes: 512, handler: (input) => answer(effect { const b = try bodyOf(GroupInviteLinkBody, input, "group invite link"); return try account.setGroupInviteLink(try chatParamOf(input, "id"), b) }) },
-    { method: "GET", path: `${signalAccountRoot}/safety-number/{chatId}`, handler: (input) => answer(effect { return try account.safetyNumber(try chatParamOf(input, "chatId")) }) },
-    { method: "POST", path: `${signalAccountRoot}/safety-number/{chatId}/verify`, maxBodyBytes: 256, handler: (input) => answer(effect { return try account.verifySafetyNumber(try chatParamOf(input, "chatId")) }) },
+    { method: "PATCH", path: `${signalAccountRoot}/groups`, maxBodyBytes: 4096, handler: (input) => answer(effect { const { chat, ...update } = try bodyOf(UpdateGroupBody, input, "update group"); return try account.updateGroup(chat, update) }) },
+    { method: "POST", path: `${signalAccountRoot}/groups/members`, maxBodyBytes: 4096, handler: (input) => answer(effect { const b = try bodyOf(AddMembersBody, input, "add members"); return try account.addGroupMembers(b.chat, b.members) }) },
+    { method: "DELETE", path: `${signalAccountRoot}/groups/members`, query: [{ key: "chat", accepts: { kind: "any" } }, { key: "aci", accepts: { kind: "any" } }], handler: (input) => answer(effect { return try account.removeGroupMember(try chatQueryOf(input), try memberQueryOf(input)) }) },
+    { method: "POST", path: `${signalAccountRoot}/groups/leave`, maxBodyBytes: 256, handler: (input) => answer(effect { const b = try bodyOf(ChatBody, input, "leave group"); return try account.leaveGroup(b.chat) }) },
+    { method: "POST", path: `${signalAccountRoot}/groups/invite-link`, maxBodyBytes: 512, handler: (input) => answer(effect { const { chat, ...link } = try bodyOf(GroupInviteLinkBody, input, "group invite link"); return try account.setGroupInviteLink(chat, link) }) },
+    { method: "GET", path: `${signalAccountRoot}/safety-number`, query: [{ key: "chat", accepts: { kind: "any" } }], handler: (input) => answer(effect { return try account.safetyNumber(try chatQueryOf(input)) }) },
+    { method: "POST", path: `${signalAccountRoot}/safety-number/verify`, maxBodyBytes: 256, handler: (input) => answer(effect { const b = try bodyOf(ChatBody, input, "verify safety number"); return try account.verifySafetyNumber(b.chat) }) },
     { method: "GET", path: `${signalAccountRoot}/policy`, handler: () => answer(agent.policy()) },
     { method: "PATCH", path: `${signalAccountRoot}/policy`, maxBodyBytes: 2048, handler: (input) => answer(effect { const b = try bodyOf(SignalPolicyWire, input, "policy"); return try agent.updatePolicy(b) }) },
     { method: "POST", path: `${signalAccountRoot}/front`, maxBodyBytes: 512, handler: (input) => answer(effect { const b = try bodyOf(FrontBody, input, "front"); try account.front(b.chat); return { chat: b.chat } }) },

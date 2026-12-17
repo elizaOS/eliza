@@ -1,0 +1,49 @@
+// spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests"
+import { assert, it } from "@effect/vitest"
+import { admitRoute } from "@elizaos/agent-host"
+import { signalAccountClient } from "@elizaos/plugin-signal-client"
+import { signalAccountRoutes } from "../src/index.vibe"
+
+const listed = signalAccountRoutes({} as never, {} as never).map(({ method, path, query, maxBodyBytes }) =>
+  ({ method, path, ...(query === undefined ? {} : { query }), ...(maxBodyBytes === undefined ? {} : { maxBodyBytes }) }))
+
+it.live('Chat operations reach the listed routes for every chat id shape (spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests")', effect () => {
+  const sent: { method: string; path: string; body?: unknown }[] = []
+  const client = signalAccountClient({
+    request: (method, path, body) => {
+      sent.push({ method, path, body })
+      return Effect.succeed({ status: 200, body: { outcome: "delivered" } })
+    },
+  })
+  for (const chat of ["aci:alice", "group:team-1", "note:self", "+15550100"]) {
+    try Effect.result(client.pinChat(chat, true))
+    try Effect.result(client.muteChat(chat, true))
+    try Effect.result(client.archiveChat(chat, true))
+    try Effect.result(client.blockChat(chat, true))
+    try Effect.result(client.clearChat(chat))
+    try Effect.result(client.deleteChat(chat))
+    try Effect.result(client.pinMessage(chat, 7))
+    try Effect.result(client.respondRequest(chat, "accept"))
+    try Effect.result(client.setDisappearing(chat, 0))
+    try Effect.result(client.safetyNumber(chat))
+    try Effect.result(client.verifySafetyNumber(chat))
+  }
+  try Effect.result(client.updateGroup("group:team-1", { title: "Team" }))
+  try Effect.result(client.addGroupMembers("group:team-1", ["aci:bob"]))
+  try Effect.result(client.removeGroupMember("group:team-1", "aci:bob"))
+  try Effect.result(client.leaveGroup("group:team-1"))
+  try Effect.result(client.setGroupInviteLink("group:team-1", { enabled: true }))
+  try Effect.result(client.getAttachment("att:1=2"))
+  try Effect.try(() => {
+    assert.ok(sent.length > 0)
+    for (const request of sent) {
+      const admission = admitRoute(listed, {
+        method: request.method,
+        target: request.path,
+        streamed: false,
+        body: request.body === undefined ? undefined : new TextEncoder().encode(JSON.stringify(request.body)),
+      })
+      assert.strictEqual(admission.tag, "Admitted", `${request.method} ${request.path}`)
+    }
+  })
+})
