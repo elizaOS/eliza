@@ -5,16 +5,29 @@ import { type RegistryKind, registryEntrySchema } from "./schema.vibe"
 
 // eslint-disable-next-line no-control-regex
 export function registryText(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim()
 }
 
-export function registryValue(value: unknown): unknown {
+export function registryValue(value: unknown, seen: WeakSet<object> = new WeakSet()): unknown {
   if (typeof value === "string") return registryText(value)
-  if (Array.isArray(value)) return value.map((item) => registryValue(item))
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return null
+    seen.add(value)
+    try { return value.map((item) => registryValue(item, seen)) } finally { seen.delete(value) }
+  }
   if (typeof value === "object" && value !== null) {
-    const plain: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[registryText(key)] = registryValue(item)
-    return plain
+    if (seen.has(value)) return null
+    seen.add(value)
+    try {
+      const plain: Record<string, unknown> = {}
+      for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+        const normalized = registryText(key)
+        // Exact spelling wins over a decorated twin, in either order.
+        if (key !== normalized && Object.prototype.hasOwnProperty.call(plain, normalized)) continue
+        Object.defineProperty(plain, normalized, { value: registryValue(item, seen), enumerable: true, writable: true, configurable: true })
+      }
+      return plain
+    } finally { seen.delete(value) }
   }
   return value
 }
@@ -33,6 +46,9 @@ export function registryNullable(value: unknown): string | null {
 
 const PACKAGE_NAME_RE = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/
 
+// Validation answers the normalised identity: a decorated spelling of a
+// valid name validates, and callers must use registryText(value) as the
+// canonical name afterwards, never the raw decorated string.
 export function isValidRegistryPackageName(value: unknown): value is string {
   return (
     typeof value === "string"
