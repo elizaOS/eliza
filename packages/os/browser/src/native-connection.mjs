@@ -18,24 +18,28 @@ export function nativeType(value) {
 }
 
 export function nativeId(value) {
-  const plain = nativeText(value).replace(/^\{|\}$/g, "");
-  return /^[0-9a-fA-F-]{36}$/.test(plain) ? plain.toLowerCase() : plain;
+  const text = nativeText(value);
+  const plain = text.startsWith("{") && text.endsWith("}") ? text.slice(1, -1) : text;
+  return /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(plain) ? plain.toLowerCase() : plain;
 }
 
-function nativeNumber(value) {
-  const plain = typeof value === "string" ? nativeText(value).replace(/_/g, "") : value;
-  const number = Number(plain);
-  return Number.isFinite(number) ? number : NaN;
+export function nativeNumber(value) {
+  if (typeof value === "number") return Number.isFinite(value) ? value : NaN;
+  if (typeof value !== "string") return NaN;
+  const plain = nativeText(value);
+  return /^-?[0-9](?:_?[0-9])*(?:\.[0-9]+)?$/.test(plain) ? Number(plain.replace(/_/g, "")) : NaN;
 }
 
-function plainFrame(frame) {
+export function plainFrame(frame) {
   if (!frame || typeof frame !== "object" || Array.isArray(frame)) return frame;
   const plain = {};
   for (const [key, value] of Object.entries(frame)) {
     const name = nativeText(key);
-    plain[name] = name === "type" && typeof value === "string" ? nativeType(value)
+    const entry = name === "type" && typeof value === "string" ? nativeType(value)
       : (name === "nonce" || name === "profileId") && typeof value === "string" ? nativeId(value)
       : (name === "index" || name === "count") ? nativeNumber(value) : value;
+    if (name in plain && plain[name] !== entry) throw new BridgeError("INVALID_REQUEST", `Duplicate native frame field ${name}.`);
+    plain[name] = entry;
   }
   return plain;
 }
@@ -213,9 +217,9 @@ export class NativeConnection {
       );
       const assembler = new NativeMessageAssembler();
       port.onMessage.addListener((rawFrame) => {
-        const frame = plainFrame(rawFrame);
         if (this.current !== state || state.closed) return;
         try {
+          const frame = plainFrame(rawFrame);
           if (!frame || typeof frame !== "object" || Array.isArray(frame))
             throw new BridgeError(
               "INVALID_REQUEST",

@@ -1,10 +1,15 @@
 import { assert, it } from "@effect/vitest"
-import { NativeConnection, nativeId, nativeText, nativeType } from "../browser/src/native-connection.mjs"
+import { NativeConnection, nativeId, nativeNumber, nativeText, nativeType, plainFrame } from "../browser/src/native-connection.mjs"
 
 it("A native connection reads past its spelling", async () => {
   assert.strictEqual(nativeType(" Hello_Ack\u2066 "), "hello-ack")
   assert.strictEqual(nativeId(" profile-1\u2069 "), "profile-1")
   assert.strictEqual(nativeText("nonce-1\u206a"), "nonce-1")
+  assert.isTrue(Number.isNaN(nativeNumber("")))
+  assert.isTrue(Number.isNaN(nativeNumber(null)))
+  assert.isTrue(Number.isNaN(nativeNumber(true)))
+  assert.strictEqual(nativeNumber(" 1_0\u2066 "), 10)
+  assert.throws(() => plainFrame({ type: "chunk", [" type\u2066"]: "pong" }))
   let created = 0
   const browser = { alarms: { get: async () => ({ periodInMinutes: "0.5\ufe0f" }), create: async () => { created += 1 }, onAlarm: { addListener: () => {} } } }
   const connection = new NativeConnection({ browser, nativeHost: "host", hello: async () => ({ profileId: "profile-1" }), onCommand: async () => {}, report: () => {} } as never)
