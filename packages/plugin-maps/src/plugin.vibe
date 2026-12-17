@@ -411,7 +411,7 @@ effect function planRoute(service: MapsService, saves: AgentSavedPlaceStore | un
   const travelMode = named ?? "drive"
   const given = try givenDestination(saves, message, params, routeKeys, destinationQuery)
   if (given?.kind === "reply") return given.result
-  const fromHere = originQuery === undefined || params.useCurrentLocation === true
+  const fromHere = params.useCurrentLocation === true || (originQuery === undefined && text(params.originPlaceId) === undefined)
   const nearestKind = given === undefined && text(params.destinationPlaceId) === undefined && params.destinationNearby === true
   const here = fromHere && !nearestKind ? try estimateHere(message) : undefined
   if (fromHere && here === undefined) {
