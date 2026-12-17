@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { deviceId, deviceOwner, deviceText } from "../src/device-actions/device-owner.auth.vibe"
+import { deviceId, deviceOwner, deviceText, enrolledAs } from "../src/device-actions/device-owner.auth.vibe"
 
 it("A device owner reads past its spelling", () => {
   assert.strictEqual(deviceText(" agent-1\u2066 "), "agent-1")
@@ -7,4 +7,12 @@ it("A device owner reads past its spelling", () => {
   assert.strictEqual(deviceId(" owner-1\u206a "), "owner-1")
   assert.strictEqual(deviceText("agent-1\ufe0f"), "agent-1")
   assert.deepStrictEqual(deviceOwner(" agent-1\u2066 ", "owner-1\u2069"), deviceOwner("agent-1", "owner-1"))
+  assert.deepStrictEqual(enrolledAs({ tag: "Enrolled", owner: { agentId: "agent-1", actorId: "owner-1", connector: "agent-1" }, keyHash: "k", workflowProtocol: 1 } as never), deviceOwner(" agent-1\u2066 ", "owner-1"))
+  const uuid = "123e4567-e89b-12d3-a456-426614174000"
+  assert.strictEqual(deviceId("123E4567E89B12D3A456426614174000"), uuid)
+  assert.strictEqual(deviceId("urn:uuid:123E4567-E89B-12D3-A456-426614174000"), uuid)
+  assert.strictEqual(deviceId("{agent-1"), "{agent-1}")
+  assert.strictEqual(deviceId("123E4567E89B12D3A45642661417400"), "123E4567E89B12D3A45642661417400")
+  assert.throws(() => deviceOwner("\u2066", "owner-1"))
+  assert.throws(() => deviceOwner("agent-1", "\u2069"))
 })

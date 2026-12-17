@@ -8,17 +8,23 @@ export function deviceText(value: string): string {
 }
 
 export function deviceId(value: string): string {
-  const plain = deviceText(value).replace(/^\{|\}$/g, "")
-  return /^[0-9a-fA-F-]{36}$/.test(plain) ? plain.toLowerCase() : plain
+  const stripped = deviceText(value)
+  const unbraced = stripped.startsWith("{") && stripped.endsWith("}") ? stripped.slice(1, -1) : stripped
+  const plain = /^urn:uuid:/i.test(unbraced) ? unbraced.slice(9) : unbraced
+  if (/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(plain)) return plain.toLowerCase()
+  if (/^[0-9a-fA-F]{32}$/.test(plain)) { const hex = plain.toLowerCase(); return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}` }
+  return stripped
 }
 
 function plainOwner(owner: SessionOwner): SessionOwner {
-  return { agentId: deviceId(owner.agentId), actorId: deviceId(owner.actorId), connector: deviceId(owner.connector) }
+  const plain = { agentId: deviceId(owner.agentId), actorId: deviceId(owner.actorId), connector: deviceId(owner.connector) }
+  if (!plain.agentId || !plain.actorId || !plain.connector) throw new Error("device owner is blank")
+  return plain
 }
 
 export function deviceOwner(agentId: string, ownerId: string): Sender<SessionOwner> {
   const plainAgentId = deviceId(agentId)
-  return authenticated({ agentId: plainAgentId, actorId: deviceId(ownerId), connector: plainAgentId })
+  return authenticated(plainOwner({ agentId: plainAgentId, actorId: ownerId, connector: plainAgentId }))
 }
 
 export function enrolledAs(enrollment: Enrollment): Sender<SessionOwner> {
