@@ -253,13 +253,21 @@ export interface DriveUploadInput {
   readonly content: string
 }
 
+export function driveMimeType(value: string): string {
+  const mimeType = value.trim()
+  if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+\/[!#$%&'*+\-.^_`|~0-9A-Za-z]+(?:\s*;\s*[!#$%&'*+\-.^_`|~0-9A-Za-z]+=(?:[!#$%&'*+\-.^_`|~0-9A-Za-z]+|"[^"\r\n]*"))*$/.test(mimeType)) {
+    throw new RangeError(`invalid drive mime type: ${value}`)
+  }
+  return mimeType
+}
+
 export effect function driveUploadFile(
   principal: WorkspacePrincipal,
   file: DriveUploadInput,
   endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
 ) {
   const boundary = "eliza_workspace_drive_boundary"
-  const mimeType = file.mimeType.trim()
+  const mimeType = driveMimeType(file.mimeType)
   const metadata = JSON.stringify({ name: file.name, mimeType })
   const multipart = [
     `--${boundary}`,
