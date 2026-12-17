@@ -19,6 +19,11 @@ export function retryNumber(value: unknown): number {
   return amount * scale
 }
 
+export function retryPlainNumber(value: unknown): number {
+  if (typeof value !== "string") return Number(value)
+  return Number(retryText(value).replace(/_/g, ""))
+}
+
 export function timerDelay(ms: unknown): number {
   const delay = retryNumber(ms)
   if (delay > 2147483647) return 2147483647
@@ -63,9 +68,9 @@ export type BackoffPolicy = {
 export function computeBackoff(policy: BackoffPolicy, attempt: number): number {
   const plainMax = retryNumber(policy.maxMs)
   const plainInitial = retryNumber(policy.initialMs)
-  const plainFactor = retryNumber(policy.factor)
-  const plainJitter = retryNumber(policy.jitter)
-  const plainAttempt = retryNumber(attempt)
+  const plainFactor = retryPlainNumber(policy.factor)
+  const plainJitter = retryPlainNumber(policy.jitter)
+  const plainAttempt = retryPlainNumber(attempt)
   const maxMs = Number.isFinite(plainMax) ? Math.max(0, plainMax) : 0
   const initialMs = Number.isFinite(plainInitial) ? Math.max(0, plainInitial) : 0
   const factor = Number.isFinite(plainFactor) && plainFactor >= 0 ? plainFactor : 1
@@ -89,8 +94,8 @@ export type RetryConfig = {
   jitter?: number
 }
 
-const asFiniteNumber = (value: unknown): number | undefined => {
-  const plain = retryNumber(value)
+const asFiniteNumber = (value: unknown, duration = false): number | undefined => {
+  const plain = duration ? retryNumber(value) : retryPlainNumber(value)
   return Number.isFinite(plain) ? plain : undefined
 }
 
@@ -99,8 +104,9 @@ const clampNumber = (
   fallback: number,
   min?: number,
   max?: number,
+  duration = false,
 ): number => {
-  const next = asFiniteNumber(value)
+  const next = asFiniteNumber(value, duration)
   if (next === undefined) {
     return fallback
   }
@@ -119,11 +125,11 @@ export function resolveRetryConfig(
   )
   const minDelayMs = Math.max(
     0,
-    Math.round(clampNumber(overrides?.minDelayMs, defaults.minDelayMs, 0)),
+    Math.round(clampNumber(overrides?.minDelayMs, defaults.minDelayMs, 0, undefined, true)),
   )
   const maxDelayMs = Math.max(
     minDelayMs,
-    Math.round(clampNumber(overrides?.maxDelayMs, defaults.maxDelayMs, 0)),
+    Math.round(clampNumber(overrides?.maxDelayMs, defaults.maxDelayMs, 0, undefined, true)),
   )
   const jitter = clampNumber(overrides?.jitter, defaults.jitter, 0, 1)
   return { attempts, minDelayMs, maxDelayMs, jitter }
