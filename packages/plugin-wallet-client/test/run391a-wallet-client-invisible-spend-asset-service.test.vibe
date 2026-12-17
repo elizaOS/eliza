@@ -27,8 +27,14 @@ describe("wallet invisible spend asset and service", () => {
     provide Layer.succeed(HttpClient.HttpClient, fakeHttp) {
       try client.spendRoom({ family: "evm", asset: "US\u2066DC\u2069\u200b\u206a\ufe0f", service: "pay\u206aments" })
     }
-    try Effect.try(() => assert.deepStrictEqual(seen, [
+    const invisibleAsset = try Effect.exit(Effect.suspend(() => client.spendRoom({ family: "evm", asset: "\u2066\u200b" })))
+    const invisibleService = try Effect.exit(Effect.suspend(() => client.spendRoom({ family: "evm", service: "\ufe0f" })))
+    try Effect.try(() => {
+      assert.isTrue(Exit.isFailure(invisibleAsset))
+      assert.isTrue(Exit.isFailure(invisibleService))
+      assert.deepStrictEqual(seen, [
       "https://agent.local/api/wallet/spend-room?family=evm&asset=USDC&service=payments",
-    ]))
+      ])
+    })
   })
 })
