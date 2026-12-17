@@ -31,31 +31,36 @@ export function printNameText(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
 }
 
-export function printNameValue(value: unknown, depth = 0, seen: WeakSet<object> = new WeakSet()): unknown {
-  if (typeof value === "string") return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+const PRINT_NAME_FIELDS = new Set(["name", "kind", "opcode", "fieldName", "module", "base", "tag", "guard", "fn", "type", "variant", "role"]);
+
+export function printNameValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys read however they are spelled; only the identifier fields above
+  // are canonicalised as values, every other string round-trips verbatim
+  // (whitespace, line breaks, ZWNJ/ZWJ included). Non-plain values pass
+  // through, cycles/shared references stay shared via the memo, colliding
+  // keys keep the first value, and __proto__ lands as an own property.
+  if (typeof value === "string") return field !== undefined && PRINT_NAME_FIELDS.has(field) ? printNameText(value) : value;
   if (Array.isArray(value)) {
-    if (depth >= 32 || seen.has(value)) return value
-    seen.add(value)
-    const items = value.map((item) => printNameValue(item, depth + 1, seen))
-    seen.delete(value)
-    return items
+    if (seen.has(value)) return seen.get(value);
+    const items: unknown[] = [];
+    seen.set(value, items);
+    for (const item of value) items.push(printNameValue(item, seen, field));
+    return items;
   }
   if (typeof value === "object" && value !== null) {
-    const proto = Object.getPrototypeOf(value)
-    if (proto !== Object.prototype && proto !== null) return value
-    if (depth >= 32 || seen.has(value)) return value
-    seen.add(value)
-    const plain: Record<string, unknown> = {}
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return value;
+    if (seen.has(value)) return seen.get(value);
+    const plain: Record<string, unknown> = {};
+    seen.set(value, plain);
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      const clean = printNameText(key)
-      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
-      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: printNameValue(item, depth + 1, seen), writable: true, enumerable: true, configurable: true })
-      else plain[clean] = printNameValue(item, depth + 1, seen)
+      const name = printNameText(key);
+      if (Object.hasOwn(plain, name)) continue;
+      Object.defineProperty(plain, name, { value: printNameValue(item, seen, name), enumerable: true, writable: true, configurable: true });
     }
-    seen.delete(value)
-    return plain
+    return plain;
   }
-  return value
+  return value;
 }
 
 export function printNameName(value: unknown): string {
@@ -797,7 +802,27 @@ class ExprPrinter {
 }
 
 export function printer(scope: Scope) {
-  scope = { ...scope, variants: new Set([...scope.variants].map((entry) => printNameText(entry))), definitions: new Set([...scope.definitions].map((entry) => printNameText(entry))), simulatorOnly: new Set([...scope.simulatorOnly].map((entry) => printNameText(entry))), ref: (name: string) => scope.ref(printNameText(name)), helper: (which: string) => scope.helper(printNameText(which)), bind: (name: string) => scope.bind(printNameText(name)), importedConstantType: (name: string) => scope.importedConstantType(printNameText(name)), inferred: (id: number) => printNameValue(scope.inferred(id)) as Json | undefined };
+  // The types callbacks are keyed by name/type too: clean what goes in
+  // and what comes back, so a spelled lookup cannot miss its entry.
+  const rawTypes = scope.types;
+  const wrappedTypes = {
+    ...rawTypes,
+    resolve: (t: Json) => printNameValue(rawTypes.resolve(printNameValue(t) as Json)) as Json,
+    fields: (r: Json) => printNameValue(rawTypes.fields(printNameValue(r) as Json)) as ReturnType<Types["fields"]>,
+    named: (t: Json, kind: string) => printNameValue(rawTypes.named(printNameValue(t) as Json, printNameText(kind) as never)) as ReturnType<Types["named"]>,
+    ownerOf: (name: string) => printNameValue(rawTypes.ownerOf(printNameText(name))) as ReturnType<Types["ownerOf"]>,
+    payload: (f: Json) => printNameValue(rawTypes.payload(printNameValue(f) as Json)) as Json,
+    typeName: (t: Json) => printNameText(rawTypes.typeName(printNameValue(t) as Json)),
+    tsType: (t: Json) => printNameText(rawTypes.tsType(printNameValue(t) as Json)),
+    storedKey: (t: Json, key: string) => printNameText(rawTypes.storedKey(printNameValue(t) as Json, key)),
+    keyOf: (t: Json) => printNameText(rawTypes.keyOf(printNameValue(t) as Json)),
+    isSecret: (t: Json) => rawTypes.isSecret(printNameValue(t) as Json),
+    tagged: (t: Json) => rawTypes.tagged(printNameValue(t) as Json),
+    isWideInt: (t: Json) => rawTypes.isWideInt(printNameValue(t) as Json),
+    isScalar: (t: Json) => rawTypes.isScalar(printNameValue(t) as Json),
+    holdsSet: (t: Json) => rawTypes.holdsSet(printNameValue(t) as Json),
+  };
+  scope = { ...scope, types: wrappedTypes as Types, variants: new Set([...scope.variants].map((entry) => printNameText(entry))), definitions: new Set([...scope.definitions].map((entry) => printNameText(entry))), simulatorOnly: new Set([...scope.simulatorOnly].map((entry) => printNameText(entry))), ref: (name: string) => scope.ref(printNameText(name)), helper: (which: string) => scope.helper(printNameText(which)), bind: (name: string) => scope.bind(printNameText(name)), importedConstantType: (name: string) => scope.importedConstantType(printNameText(name)), inferred: (id: number) => printNameValue(scope.inferred(id)) as Json | undefined };
   const impl = new ExprPrinter(scope);
   return {
     ex: (e: Json, min?: number) => impl.ex(printNameValue(e) as Json, min),

@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { printNameText, printer } from "../../gen/print.ts"
+import { printNameText, printNameValue, printer } from "../../gen/print.ts"
 
 it("An operator reads past its spelling", () => {
   assert.strictEqual(printNameText(" ia\u2066dd "), "iadd")
@@ -8,4 +8,8 @@ it("An operator reads past its spelling", () => {
   assert.strictEqual(print.ex({ kind: "app", opcode: "ia\u206add", args: [{ kind: "int", value: 1 }, { kind: "int", value: 2 }] } as never), "1 + 2")
   assert.strictEqual(print.ex({ kind: "app", opcode: "my\ufe0fFn", args: [{ kind: "int", value: 3 }] } as never), "myFn(3)")
   assert.strictEqual(print.ex({ kind: "na\u2066me", name: "value\u2069" } as never), "value")
+  assert.deepStrictEqual(
+    printNameValue({ opcode: "ia\u206add", literal: " keep\u2066 ", nested: { kind: "con\u206ast", value: " y\\n" } }),
+    { opcode: "iadd", literal: " keep\u2066 ", nested: { kind: "const", value: " y\\n" } },
+  )
 })
