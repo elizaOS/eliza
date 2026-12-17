@@ -74,7 +74,11 @@ module node {
   ): string {
     const env = opts?.env ?? process.env
     const exists = opts?.exists ?? existsSync
-    const override = env[overrideKey]?.replace(/[\u200b\ufeff\u2060]/gu, "").trim()
+    const rawOverride = env[overrideKey]
+    const override = rawOverride?.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u3164\uffa0\ufffc]/gu, "").trim()
+    if (rawOverride !== undefined && rawOverride.replace(/\s/gu, "") !== "" && !override) {
+      throw new Error(`${overrideKey} is set but contains only invisible characters.`)
+    }
     if (override) {
       if (!exists(override)) {
         throw new Error(`${overrideKey} is set to "${override}" but no file exists there.`)
