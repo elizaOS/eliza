@@ -1,0 +1,22 @@
+// spec/os/android/media/catalog.md, "A next cursor is issued only for a full page with a lookahead row and reaches the caller only with the published page"
+import { assert, it } from "@effect/vitest"
+import { permittedPhotosClient } from "../src/bridges/media.vibe"
+
+function libraryPage(items: unknown[], next: string) {
+  const plugin = { listPermitted: async () => ({ items, next }) }
+  return permittedPhotosClient(plugin as never, "DevicePhotos")
+}
+
+const row = { id: "m1", kind: "image", width: 4, height: 3, date: 1000, size: 12, revision: "r1" }
+
+it.effect("An empty media page carries no next cursor (spec/os/android/media/catalog.md, \"A next cursor is issued only for a full page with a lookahead row and reaches the caller only with the published page\")", () => effect {
+  const last = try promise(() => libraryPage([], "").listPermitted())
+  assert.deepStrictEqual([last.items.length, last.next], [0, null])
+  const paged = try promise(() => libraryPage([row], "cursor-1").listPermitted())
+  assert.deepStrictEqual([paged.items.length, paged.next], [1, "cursor-1"])
+  const refused = try promise(() => libraryPage([], "cursor-1").listPermitted().then(
+    () => "listed",
+    () => "refused",
+  ))
+  assert.strictEqual(refused, "refused")
+})
