@@ -174,7 +174,11 @@ export function withModelInputBudgetProviderOptions<
   const elizaKey = Object.keys(plainOptions).find((key) => key === "eliza")
     ?? Object.keys(plainOptions).find((key) => budgetKey(key) === "eliza")
   const rawEliza = elizaKey === undefined ? undefined : plainOptions[elizaKey]
-  if (elizaKey !== undefined && elizaKey !== "eliza") delete plainOptions[elizaKey]
+  // Drop every non-exact eliza spelling, not just the chosen one: a stale
+  // decorated twin must not reach the provider beside the exact key.
+  for (const key of Object.keys(plainOptions)) {
+    if (key !== "eliza" && budgetKey(key) === "eliza") delete plainOptions[key]
+  }
   const eliza = typeof rawEliza === "object" && rawEliza !== null && !Array.isArray(rawEliza)
     ? (rawEliza as Record<string, unknown>)
     : {}

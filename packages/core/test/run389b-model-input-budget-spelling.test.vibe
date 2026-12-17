@@ -13,4 +13,7 @@ it("A model input budget reads past its spelling", () => {
   assert.strictEqual(options.when, when)
   assert.strictEqual(options.label, " keep ")
   assert.strictEqual((options.eliza as Record<string, unknown>).trace, " on ")
+  const collision = withModelInputBudgetProviderOptions({ eliza: { trace: " exact " }, ["eliza\u2066"]: { trace: " stale " } }, budget) as Record<string, unknown>
+  assert.deepStrictEqual(Object.keys(collision), ["eliza"])
+  assert.strictEqual((collision.eliza as Record<string, unknown>).trace, " exact ")
 })
