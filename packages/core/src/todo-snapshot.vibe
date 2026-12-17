@@ -2,6 +2,26 @@
 import { Foreign, promised } from "./edge.vibe"
 import { sha256Hex } from "./runtime/trajectory-provider-attribution.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function todoText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function todoValue(value: unknown): unknown {
+  if (typeof value === "string") return todoText(value)
+  if (Array.isArray(value)) return value.map((item) => todoValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[todoText(key)] = todoValue(item)
+    return plain
+  }
+  return value
+}
+
+export function todoName(value: unknown): string {
+  return typeof value === "string" ? todoText(value) : ""
+}
+
 export const SHARED_TODO_SNAPSHOT_VERSION = 2 as const
 export const SHARED_TODO_MUTATION_WIRE_VERSION = 1 as const
 export const MAX_SHARED_TODO_SNAPSHOT_COUNT = 1_000
@@ -367,6 +387,7 @@ effect function createSharedTodoSnapshot(input: {
   todos: readonly unknown[]
   mutations: readonly unknown[]
 }) {
+  input = todoValue(input) as typeof input
   const { sourceAgentId, todos, mutations, payload } = try Effect.try({
     try: () => normalizeSnapshot(input),
     catch: contractFailure,
@@ -384,6 +405,7 @@ effect function createSharedTodoSnapshot(input: {
 export const createSharedTodoSnapshotPromise = promised(createSharedTodoSnapshot)
 
 effect function parseSharedTodoSnapshot(value: unknown) {
+  value = todoValue(value)
   if (!isRecord(value) || value.version !== SHARED_TODO_SNAPSHOT_VERSION) {
     throw new TodoSnapshotContractError("TODO_SNAPSHOT_INVALID_VERSION", "Todo snapshot version is invalid")
   }
@@ -398,7 +420,7 @@ effect function parseSharedTodoSnapshot(value: unknown) {
     todos: value.todos,
     mutations: value.mutations,
   })
-  if (typeof value.digest !== "string" || value.digest !== normalized.digest) {
+  if (typeof value.digest !== "string" || todoText(value.digest) !== normalized.digest) {
     throw new TodoSnapshotContractError("TODO_SNAPSHOT_DIGEST_MISMATCH", "Todo snapshot digest does not match its records")
   }
   return normalized

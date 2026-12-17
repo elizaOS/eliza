@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { createSharedTodoSnapshotPromise, parseSharedTodoSnapshotPromise, todoText } from "../src/todo-snapshot.vibe"
+
+it("A todo snapshot reads past its spelling", async () => {
+  assert.strictEqual(todoText(" pending\u2066 "), "pending")
+  const snapshot = await createSharedTodoSnapshotPromise({ sourceAgentId: "agent\u2069", todos: [], mutations: [] })
+  assert.strictEqual(snapshot.sourceAgentId, "agent")
+  const parsed = await parseSharedTodoSnapshotPromise({ ...snapshot, ["digest\u206a"]: snapshot.digest + "\ufe0f" })
+  assert.strictEqual(parsed.digest, snapshot.digest)
+})
