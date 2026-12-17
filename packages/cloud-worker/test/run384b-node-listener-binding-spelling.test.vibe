@@ -1,10 +1,17 @@
 import { assert, it } from "@effect/vitest"
-import { listenerPort, listenerText } from "../src/http/node-listener.vibe"
+import { listenerPort, listenerText, listening } from "../src/http/node-listener.vibe"
 
 it("A listener reads past its spelling", () => {
   assert.strictEqual(listenerText(" LOCALHOST.\u2066 "), "localhost")
   assert.strictEqual(listenerText("127.0.0.1\u2069"), "127.0.0.1")
   assert.strictEqual(listenerPort(" 8_080\u206a "), 8080)
   assert.strictEqual(listenerPort("443\ufe0f"), 443)
-  assert.strictEqual(listenerPort("\u2066"), 0)
+  assert.throws(() => listenerPort("\u2066"))
+  assert.throws(() => listenerPort(99999))
+  assert.throws(() => listenerPort("abc"))
+  assert.throws(() => listenerPort(-1))
+  assert.throws(() => listenerText("\u2066"))
+  assert.throws(() => listenerText("local\u0000host"))
+  assert.throws(() => listening(99999, "localhost"))
+  assert.throws(() => listening(8080, "\u2066"))
 })

@@ -4,13 +4,19 @@ module node {
   import { NodeHttpServer } from "@effect/platform-node"
 
   export function listenerText(value: string): string {
-    return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase().replace(/\.$/, "")
+    // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+    if (/[\u0000-\u001f\u007f-\u009f]/.test(value)) throw new RangeError("listener host contains control characters")
+    const host = value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim().toLowerCase().replace(/\.$/, "")
+    if (!host) throw new RangeError("listener host is blank")
+    return host
   }
 
   export function listenerPort(value: unknown): number {
-    const plain = typeof value === "string" ? value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().replace(/_/g, "") : value
+    const plain = typeof value === "string" ? value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim().replace(/_/g, "") : value
+    if (typeof plain === "string" && !/^\d+$/.test(plain)) throw new RangeError(`invalid listener port: ${String(value)}`)
     const port = Number(plain)
-    return Number.isSafeInteger(port) && port >= 0 && port <= 65535 ? port : 0
+    if (!Number.isSafeInteger(port) || port < 0 || port > 65535) throw new RangeError(`invalid listener port: ${String(value)}`)
+    return port
   }
 
   /** @throws {never} */
