@@ -308,6 +308,20 @@ module node {
     }
     return true
   }
+  export function sqlPairingRow(row: {
+    readonly id: unknown; readonly channel: unknown; readonly senderId: unknown; readonly createdAt?: unknown
+  }): boolean {
+    return sqlPairingExactId(row.id) !== undefined && sqlPairingExactId(row.id) === row.id
+      && sqlPairingValue(row.channel) !== undefined && sqlPairingValue(row.channel) === row.channel
+      && sqlPairingExactId(row.senderId) !== undefined && sqlPairingExactId(row.senderId) === row.senderId
+      && (row.createdAt === undefined
+        || (row.createdAt instanceof Date && Number.isFinite(row.createdAt.getTime())))
+  }
+  export function sqlPairingKeep<T extends {
+    readonly id: unknown; readonly channel: unknown; readonly senderId: unknown; readonly createdAt?: unknown
+  }>(rows: readonly T[]): T[] {
+    return rows.filter((row) => sqlPairingRow(row))
+  }
   export interface SqlQueryResult<T = Record<string, unknown>> {
     readonly rows: readonly T[]
     readonly affectedRows?: number
@@ -2074,10 +2088,9 @@ module node {
       rows: readonly T[],
       encode: (item: T, agentId: UUID) => string,
     ): Promise<UUID[]> {
-      if (!sqlPairingRows(rows)) return []
       const client = this.requireOpen()
       const ids: UUID[] = []
-      for (const item of rows) {
+      for (const item of sqlPairingKeep(rows)) {
         const agentId = this.own(item.agentId)
         const res = await client.query<{ id: UUID }>(
           `INSERT INTO ${table} (tenant_id, agent_id, id, channel, sender_id, created_at, data)
@@ -2178,5 +2191,5 @@ module node {
   }
 }
 
-import { createPgliteClient, createPostgresClient, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, sqlPairingExactId, sqlPairingId, sqlPairingQuery, sqlPairingRows, sqlPairingText, sqlPairingValue, type SqlQueryClient, type SqlQueryResult } from node
-export { createPgliteClient, createPostgresClient, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, sqlPairingExactId, sqlPairingId, sqlPairingQuery, sqlPairingRows, sqlPairingText, sqlPairingValue, type SqlQueryClient, type SqlQueryResult }
+import { createPgliteClient, createPostgresClient, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, sqlPairingExactId, sqlPairingId, sqlPairingKeep, sqlPairingQuery, sqlPairingRow, sqlPairingRows, sqlPairingText, sqlPairingValue, type SqlQueryClient, type SqlQueryResult } from node
+export { createPgliteClient, createPostgresClient, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, sqlPairingExactId, sqlPairingId, sqlPairingKeep, sqlPairingQuery, sqlPairingRow, sqlPairingRows, sqlPairingText, sqlPairingValue, type SqlQueryClient, type SqlQueryResult }

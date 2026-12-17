@@ -1,6 +1,6 @@
 // spec/sql/index.md, "Story: Attach a SQL adapter only after its schema is ready"; spec/sql/index.md, "A scoped read or mutation must name the active tenant and agent"; spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open"
 import { assert, it } from "@effect/vitest"
-import { sqlPairingId, sqlPairingText, sqlPairingQuery, sqlPairingRows, sqlPairingValue } from "../src/adapter.vibe"
+import { sqlPairingId, sqlPairingText, sqlPairingQuery, sqlPairingRows, sqlPairingKeep, sqlPairingValue } from "../src/adapter.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(sqlPairingText("\u200b"), undefined)
@@ -36,6 +36,8 @@ it("read no SQL pairing by a blank-rendering query or row", () => {
   assert.strictEqual(sqlPairingRows([row, { ...row, id: "pair-2", senderId: "user-2" }]), true)
   assert.strictEqual(sqlPairingRows([row, row]), false)
   assert.strictEqual(sqlPairingRows([row, { ...row, id: "pair-2" }]), false)
+  assert.deepStrictEqual(sqlPairingKeep([row, { ...row, id: "pair-2" }]).map((entry) => entry.id), ["pair-1", "pair-2"])
+  assert.deepStrictEqual(sqlPairingKeep([{ ...row, channel: "\u200b" }, { ...row, id: "pair-2", senderId: "user-2" }]).map((entry) => entry.id), ["pair-2"])
   assert.strictEqual(sqlPairingValue(" owner "), "owner")
 })
 
