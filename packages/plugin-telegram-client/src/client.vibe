@@ -135,6 +135,14 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
     return (Schema.decodeUnknownEffect(schema)(reply.body) catch effect () => { throw new TelegramAccountInvalid({ path }) })
   }
   const status = (path: string, body: unknown = {}) => call(StatusWire, "POST", path, body)
+  effect function approveProposal(id: number, revision: number): typeof DecisionWire.Type!TelegramAccountFailure {
+    if (id < 0) throw new TelegramAccountInvalid({ path: "/proposals/approve" })
+    return try call(DecisionWire, "POST", "/proposals/approve", { id, revision })
+  }
+  effect function declineProposal(id: number): typeof DecisionWire.Type!TelegramAccountFailure {
+    if (id < 0) throw new TelegramAccountInvalid({ path: "/proposals/decline" })
+    return try call(DecisionWire, "POST", "/proposals/decline", { id })
+  }
   return {
     status: () => call(StatusWire, "GET", "/status"),
     sendPhone: (phone) => status("/sign-in/phone", { phone }),
@@ -167,8 +175,8 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
     contacts: () => call(Schema.Array(PersonWire), "GET", "/contacts"),
     effect front(chat) { try call(Schema.Struct({ chat: Schema.String }), "POST", "/front", { chat }) },
     proposals: () => call(ProposalsWire, "GET", "/proposals"),
-    approve: (id, revision) => call(DecisionWire, "POST", "/proposals/approve", { id, revision }),
-    decline: (id) => call(DecisionWire, "POST", "/proposals/decline", { id }),
+    approve: approveProposal,
+    decline: declineProposal,
   }
 }
 

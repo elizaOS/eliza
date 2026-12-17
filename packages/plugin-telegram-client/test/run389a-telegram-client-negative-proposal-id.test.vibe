@@ -1,0 +1,22 @@
+import { assert, describe, it } from "@effect/vitest"
+import { telegramAccountClient } from "../src/client.vibe"
+
+describe("telegramAccountClient negative proposal id", () => {
+  it.effect("approves or declines no Telegram proposal under a negative id", effect () => {
+    const bodies: unknown[] = []
+    const transport = {
+      effect request(_method: string, _path: string, body?: unknown) {
+        bodies.push(body)
+        return { status: 200, body: {} }
+      },
+    }
+    const client = telegramAccountClient(transport as never)
+    const negativeApprove = client.approve(-1, 1) catch () => "refused"
+    const negativeDecline = client.decline(-2) catch () => "refused"
+    client.approve(41, 1) catch () => undefined
+    try Effect.try(() => {
+      assert.deepStrictEqual([negativeApprove, negativeDecline], ["refused", "refused"])
+      assert.deepStrictEqual(bodies, [{ id: 41, revision: 1 }])
+    })
+  })
+})
