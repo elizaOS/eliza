@@ -30,15 +30,26 @@ const ASKED = "eval_";
  */
 // eslint-disable-next-line no-control-regex
 export function kindText(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim()
 }
 
+// Keys only: string values are payload and reach the reader byte-for-byte
+// (multi-line text, ZWNJ/ZWJ, variation selectors, padding), non-plain
+// values pass through untouched, and the exact spelling wins a key collision.
 export function kindValue(value: unknown): unknown {
-  if (typeof value === "string") return kindText(value)
   if (Array.isArray(value)) return value.map((item) => kindValue(item))
   if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
     const plain: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[kindText(key)] = kindValue(item)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const normalised = kindText(key)
+      if (!Object.hasOwn(plain, normalised) || key === normalised) {
+        Object.defineProperty(plain, normalised, {
+          value: kindValue(item), enumerable: true, writable: true, configurable: true,
+        })
+      }
+    }
     return plain
   }
   return value
@@ -130,7 +141,7 @@ export function plain(rawV: Json, carrying: (tag: string) => boolean): Json {
   if (Array.isArray(v["#map"])) return Object.fromEntries(v["#map"].map(([k, x]: [Json, Json]) => { const key = next(k); return [String(typeof key === "object" ? JSON.stringify(key) : key), next(x)]; }));
   if (typeof v.tag === "string" && Object.keys(v).length === 2 && "value" in v) {
     const empty = Array.isArray(v.value?.["#tup"]) && !v.value["#tup"].length;
-    return empty ? (carrying(v.tag) ? { tag: v.tag } : v.tag) : { tag: v.tag, value: next(v.value) };
+    return empty ? (carrying(kindText(v.tag)) ? { tag: kindText(v.tag) } : kindText(v.tag)) : { tag: kindText(v.tag), value: next(v.value) };
   }
   return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, next(x)]));
 }
@@ -154,14 +165,14 @@ const literalType = (v: Json): string =>
 
 /** What a program reads of an instance: its fields, the fields its kind derives, and of its machine the name alone. */
 export function instanceValue(value: Json, derived: Record<string, Json>): Json {
-  const trimmed = (v: Json): Json => (isMachine(v) ? { spec: kindText(v.spec) } : Array.isArray(v) ? v.map(trimmed) : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [kindText(k), trimmed(x)])) : typeof v === "string" ? kindText(v) : v);
+  const trimmed = (v: Json): Json => (isMachine(v) ? { spec: kindText(v.spec) } : Array.isArray(v) ? v.map(trimmed) : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [kindText(k), trimmed(x)])) : v);
   return { ...trimmed(value), ...(kindValue(derived) as Record<string, Json>) };
 }
 
 /** The type a program knows an instance by: its name with a capital. */
-export const instanceType = (rawName: string) => { const name = kindText(rawName); return name[0].toUpperCase() + name.slice(1); };
+export const instanceType = (rawName: string) => { const name = kindText(rawName); return name ? name[0].toUpperCase() + name.slice(1) : fail(`an instance type name must be visible, not ${JSON.stringify(rawName)}`); };
 /** The field a `derived<Name>` rule fills in. */
-export const derivedField = (rawRule: string) => { const rule = kindText(rawRule); return rule[7].toLowerCase() + rule.slice(8); };
+export const derivedField = (rawRule: string) => { const rule = kindText(rawRule); return rule.length > 7 ? rule[7].toLowerCase() + rule.slice(8) : fail(`a derived rule name must be derived<Name>, not ${JSON.stringify(rawRule)}`); };
 
 /**
  * An instance in gen/<name>.ts: an interface of exactly its value, named after it, so that a compiler's message names

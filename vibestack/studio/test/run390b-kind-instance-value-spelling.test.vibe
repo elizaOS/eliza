@@ -3,7 +3,9 @@ import { instanceType, instanceValue, kindText, plain } from "../../gen/kinds.ts
 
 it("A kind instance reads past its spelling", () => {
   assert.strictEqual(kindText(" route\u2066 "), "route")
-  assert.deepStrictEqual(plain({ ["tag\u2069"]: "open\u206a", value: { ["path\ufe0f"]: "/room\u2066" } } as never, () => true), { tag: "open", value: { path: "/room" } })
-  assert.deepStrictEqual(instanceValue({ ["step\u2069"]: "pay\u206a" } as never, {}), { step: "pay" })
+  assert.deepStrictEqual(plain({ ["tag\u2069"]: "open\u206a", value: { ["path\ufe0f"]: "/room\u2066" } } as never, () => true), { tag: "open", value: { path: "/room\u2066" } })
+  assert.deepStrictEqual(instanceValue({ ["step\u2069"]: "pay\u206a" } as never, {}), { step: "pay\u206a" })
+  assert.deepStrictEqual(instanceValue({ note: "a\nb\tc" } as never, {}), { note: "a\nb\tc" })
+  assert.throws(() => instanceType("\u2066"))
   assert.strictEqual(instanceType("route\ufe0f"), "Route")
 })
