@@ -5,5 +5,6 @@ it("A listener pin reads past its spelling", () => {
   assert.strictEqual(listenerText(" SenseListener\u2066 "), "SenseListener")
   assert.strictEqual(listenerDigest(" SHA256:ABCDEF\u2069 "), "abcdef")
   assert.strictEqual(listenerPath("./models\\asr.bin\u206a"), "models/asr.bin")
-  assert.strictEqual(listenerPackage(" Com.Example.App\ufe0f "), "com.example.app")
+  assert.strictEqual(listenerPackage(" Com.Example.App\ufe0f "), "Com.Example.App")
+  assert.strictEqual(listenerPath("./Libs/AsrModel.bin\u2066"), "Libs/AsrModel.bin")
 })

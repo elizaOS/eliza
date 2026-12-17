@@ -76,7 +76,7 @@ export function listenerPath(value: string): string {
 }
 
 export function listenerPackage(value: string): string {
-  return listenerText(value).toLowerCase()
+  return listenerText(value)
 }
 
 function plainJson(value: unknown): unknown {
@@ -88,7 +88,7 @@ function plainJson(value: unknown): unknown {
       ? /sha256$/i.test(name) ? listenerDigest(entry)
         : name === "packageName" || name === "abi" ? listenerPackage(entry)
         : name === "path" ? listenerPath(entry)
-        : name === "name" ? listenerPath(entry).toLowerCase()
+        : name === "name" ? listenerPath(entry)
         : listenerText(entry)
       : plainJson(entry)
     return [name, plain]
@@ -142,12 +142,12 @@ effect function verifySpeech(apk: string, artifactBytes: Uint8Array, inputs: Pin
   }
   const names = new Set((try listAndroidArtifactEntries(apk, { artifactBytes })).map(listenerPath))
   const libraries = voice.abis.filter(({ abi }) => names.has(`lib/${listenerPackage(abi)}/libelizainference.so`) && names.has(`lib/${listenerPackage(abi)}/libparadeevoicejni.so`))
-  if (libraries.length === 0 || !libraries.every((row) => row.libraries.some(({ name }) => listenerPath(name).toLowerCase() === "libelizainference.so"))) {
+  if (libraries.length === 0 || !libraries.every((row) => row.libraries.some(({ name }) => listenerPath(name) === "libelizainference.so"))) {
     throw new ListenerAdmissionRefused({ reason: "The APK has no recorded speech engine and JNI pair" })
   }
   const checks = [
     ...bundle.files.map(({ path, sha256 }) => ({ entry: `${manifest}${listenerPath(path)}`, sha256: listenerDigest(sha256) })),
-    ...libraries.flatMap(({ abi, libraries }) => libraries.map(({ name, sha256 }) => ({ entry: `lib/${listenerPackage(abi)}/${listenerPath(name).toLowerCase()}`, sha256: listenerDigest(sha256) }))),
+    ...libraries.flatMap(({ abi, libraries }) => libraries.map(({ name, sha256 }) => ({ entry: `lib/${listenerPackage(abi)}/${listenerPath(name)}`, sha256: listenerDigest(sha256) }))),
   ]
   const entries = try readAndroidArtifactEntryBuffers(apk, checks.map(({ entry }) => entry), { artifactBytes, label: "listener speech files" })
   if (!entries.every((bytes, i) => listenerDigest(byteDigest(bytes)) === checks[i]?.sha256)) {
