@@ -80,20 +80,26 @@ export interface ModelRunReport<S, E> {
 
 // eslint-disable-next-line no-control-regex
 export function mbtText(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim()
 }
 
 // eslint-disable-next-line no-control-regex
 export function mbtName(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase()
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim().toLowerCase()
 }
 
+// Shape normalisation only: keys are field names here, and a normalised
+// key collision is an error rather than a silent overwrite.
 export function mbtValue(value: unknown): unknown {
   if (typeof value === "string") return mbtText(value)
   if (Array.isArray(value)) return value.map((item) => mbtValue(item))
   if (typeof value === "object" && value !== null) {
-    const plain: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[mbtText(key)] = mbtValue(item)
+    const plain: Record<string, unknown> = Object.create(null)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const normalized = mbtText(key)
+      if (Object.hasOwn(plain, normalized)) throw new Error(`model shape key collision after spelling normalisation: ${normalized}`)
+      plain[normalized] = mbtValue(item)
+    }
     return plain
   }
   return value
@@ -104,8 +110,11 @@ export function mbtShape(shape: ComparisonShape | undefined): ComparisonShape {
 }
 
 export function mbtEvent<T extends Record<string, unknown>>(event: T): T {
-  const plain = mbtValue(event) as Record<string, unknown>
+  // Only the spelling-bearing fields are normalised; payload strings and
+  // payload keys reach the oracle and handlers exactly as supplied.
+  const plain: Record<string, unknown> = { ...event }
   if (typeof plain.type === "string") plain.type = mbtText(plain.type)
+  if (typeof plain.by === "string") plain.by = mbtText(plain.by)
   return plain as T
 }
 
