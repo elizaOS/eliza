@@ -87,9 +87,9 @@ function objectsOut(said: string, strip: (body: string, before: string, after: s
     changed ||= gone
     return gone ? " " : call
   })
-  const open: number[] = []
-  let rest = ""
-  let kept = 0
+  interface Pair { readonly start: number; end: number; readonly parent: Pair | undefined }
+  const pairs: Pair[] = []
+  const open: Pair[] = []
   let quoted = false
   for (let index = 0; index < text.length; index += 1) {
     const char = text[index]
@@ -99,16 +99,32 @@ function objectsOut(said: string, strip: (body: string, before: string, after: s
       continue
     }
     if (char === "\"" && open.length > 0) quoted = true
-    if (char === "{") open.push(index)
+    if (char === "{") {
+      const pair: Pair = { start: index, end: -1, parent: open.at(-1) }
+      pairs.push(pair)
+      open.push(pair)
+    }
     if (char !== "}") continue
-    const start = open.pop()
-    const body = text.slice(start ?? index, index + 1)
-    if (start === undefined || open.length > 0 || !isJsonObject(body)) continue
+    const pair = open.pop()
+    if (pair !== undefined) pair.end = index + 1
+  }
+  const bodyOf = (pair: Pair) => text.slice(pair.start, pair.end)
+  const insideJson = (pair: Pair): boolean => {
+    for (let parent = pair.parent; parent !== undefined; parent = parent.parent)
+      if (parent.end >= 0 && isJsonObject(bodyOf(parent))) return true
+    return false
+  }
+  let rest = ""
+  let kept = 0
+  for (const pair of pairs) {
+    if (pair.end < 0 || pair.start < kept) continue
+    const body = bodyOf(pair)
+    if (!isJsonObject(body) || insideJson(pair)) continue
     found.push(body)
-    if (!strip(body, text.slice(0, start), text.slice(index + 1))) continue
+    if (!strip(body, text.slice(0, pair.start), text.slice(pair.end))) continue
     changed = true
-    rest += `${text.slice(kept, start).replace(/[ \t]+$/u, "")} `
-    kept = index + 1
+    rest += `${text.slice(kept, pair.start).replace(/[ \t]+$/u, "")} `
+    kept = pair.end
     while (text[kept] === " " || text[kept] === "\t") kept += 1
   }
   return { text: changed ? `${rest}${text.slice(kept)}`.replace(emptyWrapper, " ").trim() : said, found }

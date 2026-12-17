@@ -1,0 +1,12 @@
+// spec/agent/conversation/planning.md, "A tool call the model wrote as text never reaches the owner, and its step is asked again once"
+import { assert, it } from "@effect/vitest"
+import { withoutOfferedCalls, withoutWrittenCalls } from "../src/conversation/reply-text.vibe"
+
+it("A written call after an unclosed brace is still taken out of the reply (spec/agent/conversation/planning.md, \"A tool call the model wrote as text never reaches the owner, and its step is asked again once\")", () => {
+  const offered = new Set(["SENDMESSAGE"])
+  const said = 'Working on it {note {"action":"send_message","arguments":{"text":"hi"}} done'
+  assert.strictEqual(withoutOfferedCalls(said, offered), "Working on it {note done")
+  assert.strictEqual(withoutWrittenCalls('Hi {x {"a":1}} there'), "Hi {x } there")
+  const nested = '{"outer":{"action":"send_message","arguments":{}}}'
+  assert.strictEqual(withoutOfferedCalls(nested, offered), nested)
+})
