@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeActionJsonSchemaOrThrow, schemaText, untypedUnionConstraintKeys } from "../src/actions/action-schema.vibe"
+
+it("An action schema reads past its spelling", () => {
+  assert.strictEqual(schemaText(" string\u2066 "), "string")
+  assert.deepStrictEqual(untypedUnionConstraintKeys({ ["type\u2069"]: "string", ["pattern\u206a"]: "^a$" }), ["pattern"])
+  const schema = normalizeActionJsonSchemaOrThrow({ parameters: [{ name: "query\ufe0f", description: "q", required: true, schema: { type: "string\u2066" as never } }] } as never)
+  assert.deepStrictEqual(Object.keys(schema.properties ?? {}), ["query"])
+})
