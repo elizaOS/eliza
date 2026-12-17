@@ -48,7 +48,11 @@ schema Offer {
 }
 schema Permission { location: "granted" | "denied" | "prompt" | "prompt-with-rationale" }
 schema Capabilities { sdk: number; approvedJoin: boolean; internetPanel: boolean }
-schema Radio { enabled: boolean; connected: boolean; rssi: number | null }
+const Radio = Schema.Struct({
+  enabled: Schema.Boolean,
+  connected: Schema.Boolean,
+  rssi: Schema.NullOr(Schema.Number),
+}).check(Schema.makeFilter((radio) => radio.enabled || (!radio.connected && radio.rssi === null)))
 schema Connected { network: Network | null }
 schema Scan { networks: Offer[] }
 schema Change { success: boolean; message?: string }

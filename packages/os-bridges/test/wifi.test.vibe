@@ -230,3 +230,21 @@ it.live("Find the networks around me, join one through Android's approval, see w
     },
   ))
 })
+
+it.live("Report no Wi-Fi connection or signal from a radio that is off (spec/os/android/wifi.md, \"A connectivity read reports Android's own flags for the active network, and an unanswered read is unknown\")", () => effect {
+  const honest = androidWifi(device({ active: "home" }))
+  const offConnected = wifiClient({ ...honest, getWifiState: async () => ({ enabled: false, connected: true, rssi: -41 }) })
+  const offSignal = wifiClient({ ...honest, getWifiState: async () => ({ enabled: false, connected: false, rssi: -41 }) })
+  const off = wifiClient({ ...honest, getWifiState: async () => ({ enabled: false, connected: false, rssi: null }) })
+  const on = wifiClient(honest)
+  const refusedConnected = try refusal(() => offConnected.getWifiState())
+  const refusedSignal = try refusal(() => offSignal.getWifiState())
+  const keptOff = try promise(() => off.getWifiState())
+  const keptOn = try promise(() => on.getWifiState())
+  try Effect.try(() => assert.deepStrictEqual([refusedConnected, refusedSignal, keptOff, keptOn], [
+    "malformed getWifiState",
+    "malformed getWifiState",
+    { enabled: false, connected: false, rssi: null },
+    { enabled: true, connected: true, rssi: -41 },
+  ]))
+})
