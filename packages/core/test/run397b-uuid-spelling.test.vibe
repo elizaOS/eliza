@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { asUUIDOrThrow, uuidText, uuidValue } from "../src/types/primitives.vibe"
+
+it("A UUID reads past its spelling", () => {
+  assert.strictEqual(uuidText(" 550e8400-e29b-41d4-a716-446655440000\u2066 "), "550e8400-e29b-41d4-a716-446655440000")
+  assert.strictEqual(asUUIDOrThrow("550e\u20698400-e29b-41d4-a716-446655440000"), "550e8400-e29b-41d4-a716-446655440000")
+  assert.strictEqual(asUUIDOrThrow("550e8400\u206a-e29b-41d4-a716-446655440000\ufe0f"), "550e8400-e29b-41d4-a716-446655440000")
+  assert.throws(() => asUUIDOrThrow("not-a-uuid\u2066"))
+  assert.deepStrictEqual(uuidValue({ id: "a\u2066", note: " keep\u200cme\u2069 " }), { id: "a", note: " keep\u200cme\u2069 " })
+})
