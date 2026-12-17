@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { instantWords } from "../src/when.vibe"
+
+describe("instantWords zero-width timezone", () => {
+  it.effect("says an instant in the timezone its zero-width characters hide", effect () => {
+    const at = Date.UTC(2026, 11, 20, 5, 0)
+    try Effect.try(() => {
+      assert.strictEqual(instantWords(at, "Asia/\u200bJakarta"), "Sun, Dec 20, 12:00 PM")
+      assert.strictEqual(instantWords(at, "Asia/Jakarta"), "Sun, Dec 20, 12:00 PM")
+    })
+  })
+})

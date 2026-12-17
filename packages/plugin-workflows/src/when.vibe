@@ -46,7 +46,7 @@ export function clockWords(at: number, timeZone: string): string {
 }
 
 export function instantWords(at: number, timeZone: string): string {
-  return formatted(at, timeZone, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) ?? new Date(at).toISOString()
+  return formatted(at, timeZone.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, ""), { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) ?? new Date(at).toISOString()
 }
 
 export function dayWords(day: string): string {
