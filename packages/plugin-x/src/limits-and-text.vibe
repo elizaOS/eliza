@@ -29,7 +29,7 @@ function urlMatchLength(matched: string): number {
   let length = matched.length
   while (length > 0) {
     const last = matched[length - 1]!
-    if (".,;:!?…。，；：！？".includes(last)) {
+    if (".,;:!?…。，；：！？*`".includes(last)) {
       length -= 1
       continue
     }

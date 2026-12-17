@@ -344,6 +344,9 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(countTwitterWeightedLength("see https://example.com."), 28)
               assert.strictEqual(countTwitterWeightedLength("(https://example.com)"), 25)
               assert.strictEqual(countTwitterWeightedLength("https://example.com/path_(foo) end"), 27)
+              assert.strictEqual(countTwitterWeightedLength("**https://example.com**"), 27)
+              assert.strictEqual(countTwitterWeightedLength("`https://example.com`"), 25)
+              assert.strictEqual(countTwitterWeightedLength("see **https://example.com**."), 32)
               assert.strictEqual(
                 countTwitterWeightedLength(`${"a".repeat(256)} https://example.com.`),
                 281,
