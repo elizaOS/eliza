@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { chromiumText, depsInstaller } from "../../chromium.ts"
+
+it("Chromium reads past its spelling", () => {
+  assert.strictEqual(chromiumText(" shell\u2066 "), "shell")
+  const installer = depsInstaller({ linux: true, root: false, terminal: false, passwordlessSudo: () => false }, ["play\u2069wright", "install\u206a-deps", "chrom\ufe0fium"])
+  assert.deepStrictEqual(installer, { by: "person", command: "sudo playwright install-deps chromium" })
+})
