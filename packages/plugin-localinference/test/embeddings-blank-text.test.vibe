@@ -1,0 +1,12 @@
+// spec/localInference/textAndEmbeddings.md, "An embedding is computed only by the model assigned to embeddings"
+import { assert, describe, it } from "@effect/vitest"
+import { embedText } from "../src/embeddings.vibe"
+import type { LocalModelsApi } from "../src/models.vibe"
+
+describe("Local embedding input", () => {
+  it.effect("refuses blank text instead of embedding no content", () => effect {
+    const models = {} as unknown as LocalModelsApi
+    const reason = try map(Effect.flip(embedText(models, "   ")), (failure) => failure._tag === "EmbeddingRefused" ? failure.reason : failure._tag)
+    assert.strictEqual(reason, "malformed-input")
+  })
+})
