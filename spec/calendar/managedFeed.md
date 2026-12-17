@@ -111,8 +111,10 @@ Another grant remains eligible, subject to the shared limit.
 The purge requires explicit confirmation. It initially handles
 reminder plans for the exact cached events, then removes the imported
 projection for its agent, provider, side, grant and connector account.
-A failed purge does not return a success receipt. A later explicitly
-admitted read can import again if access still permits. Read cancellation
+A failed purge does not return a success receipt. A read requested
+before the purge's receipt is refused with ManagedReadCancelled and
+imports nothing. A later explicitly admitted read can import again if
+access still permits. Read cancellation
 before each cache write prevents another write, and a write already
 awaiting commit may finish without returning a successful read. A read
 holds its success receipt only once it has settled.

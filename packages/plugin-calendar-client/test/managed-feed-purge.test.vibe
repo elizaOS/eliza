@@ -19,6 +19,7 @@ const event: CalendarEvent = {
 
 it.effect('A read queued behind a purge does not re-import the purged grant, and a later read imports again (spec/calendar/managedFeed.md, "A purge drains preexisting writes for its grant before acknowledging local removal")', effect () => {
   const gate = try Deferred.make<void>()
+  const started = try Deferred.make<void>()
   const held = { on: true }
   const rows = new Map<string, CalendarEvent>()
   const store: ManagedCacheStore = {
@@ -36,7 +37,7 @@ it.effect('A read queued behind a purge does not re-import the purged grant, and
     acceptsGrant: (id) => id === grantId,
     sources: () => sync(() => [{ ...source, googleAccountId: "subject-1" }]),
     feed: (summary, range) => effect {
-      if (held.on) try Deferred.await(gate)
+      if (held.on) { try Deferred.succeed(started, undefined); try Deferred.await(gate) }
       return {
         calendarId: summary.calendarId, events: [event], source: "synced" as const, state: "complete" as const,
         sources: [{ key: { provider: "google" as const, side: "owner" as const, grantId, connectorAccountId: grantId, calendarId: "work" },
@@ -51,7 +52,7 @@ it.effect('A read queued behind a purge does not re-import the purged grant, and
   try scoped(effect {
     const feed = try managedFeed({ agentId: "agent", broker, store })
     const reading = fork feed.read(source, window)
-    try Effect.yieldNow
+    try Deferred.await(started)
     const purging = fork feed.purge({ provider: "google", side: "owner", grantId, connectorAccountId: grantId, confirmAction: true })
     try Effect.yieldNow
     const queued = fork Effect.flip(feed.read(source, window))
