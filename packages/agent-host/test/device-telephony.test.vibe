@@ -910,7 +910,7 @@ it.effect(`An international call prefix is not counted in a dial number's 15 dig
     callReply: telephonyTargetRefusalReply(unreadable, "call 1234567890123456", call("1234567890123456"), false),
     contactReply: telephonyTargetRefusalReply(unreadable, "save Ana as 1234567890123456", contact("1234567890123456"), false),
   }, {
-    dialForms: ["0114915123456789", "0049151234567890", undefined],
+    dialForms: ["+4915123456789", "+49151234567890", undefined],
     grounded: { kind: "grounded", operation: call("0114915123456789") },
     refusedCall: unreadable,
     refusedContactInvented: { kind: "refused", verdict: "NumberNotWritten", references: [] },

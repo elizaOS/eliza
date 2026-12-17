@@ -1,5 +1,5 @@
 // spec/imessage/context.md, "Setup status, pagination limits, and contact identifiers fail closed"
-import { type Service, truncateWellFormed } from "@elizaos/core"
+import { parsePhoneNumberValue, type Service, truncateWellFormed } from "@elizaos/core"
 import {
   clampMessagesLimit,
   contactIdSafe,
@@ -162,8 +162,11 @@ export function hasC0Control(value: string): boolean {
 }
 
 export function isPhoneNumber(input: string): boolean {
-  const cleaned = input.replace(/[\s\-().]/g, "")
-  return /^\+?\d{10,15}$/.test(cleaned)
+  const parsed = parsePhoneNumberValue(input)
+  return Boolean(
+    parsed && !parsed.extension && parsed.kind !== "short"
+    && parsed.digits.length >= 10,
+  )
 }
 
 export function isEmail(input: string): boolean {
@@ -200,21 +203,26 @@ export function normalizeIMessageTarget(target: string): string | null {
 }
 
 export function formatPhoneNumber(phone: string): string {
-  let cleaned = phone.replace(/[\s\-().]/g, "")
-  if (cleaned.length > 10 && !cleaned.startsWith("+") && !cleaned.startsWith("0")) {
-    cleaned = `+${cleaned}`
-  }
-  return cleaned
+  const parsed = parsePhoneNumberValue(phone)
+  if (!parsed) return phone.replace(/[\s\-().]/g, "")
+  if (parsed.e164) return parsed.e164
+  // A long national spelling with no trunk 0 was already read here as
+  // an international number missing its +; keep that one heuristic.
+  if (
+    parsed.kind === "national" && parsed.digits.length > 10
+    && !parsed.digits.startsWith("0")
+  ) return `+${parsed.digits}`
+  return parsed.canonical
 }
 
 export function normalizeContactHandle(raw: string): string {
   const trimmed = raw.trim()
   if (!trimmed || hasC0Control(trimmed)) return ""
   if (trimmed.includes("@")) return trimmed.toLowerCase()
-  const hasPlus = trimmed.startsWith("+")
-  const digitsOnly = trimmed.replace(/[^\d]/g, "")
-  if (!digitsOnly) return ""
-  return formatPhoneNumber(hasPlus ? `+${digitsOnly}` : digitsOnly)
+  // Letters are not silently dropped from a handle, and a bare NANP
+  // number reads as its +1 form, so an allowlist entry and the handle
+  // it names compare equal however each was spelled.
+  return parsePhoneNumberValue(trimmed) ? formatPhoneNumber(trimmed) : ""
 }
 
 export function normalizeIMessageConnectorHandle(value: string): string {

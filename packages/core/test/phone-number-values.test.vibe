@@ -1,0 +1,53 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import {
+  normalizePhoneNumberValue,
+  parsePhoneNumberValue,
+  samePhoneNumberValue,
+} from "../src/utils/phone-number.vibe"
+
+it('phone numbers read as the number they name (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  assert.strictEqual(normalizePhoneNumberValue("+14155550132"), "+14155550132")
+  assert.strictEqual(normalizePhoneNumberValue("0044 20 7946 0958"), "+442079460958")
+  assert.strictEqual(normalizePhoneNumberValue("0114915123456789"), "+4915123456789")
+  assert.strictEqual(normalizePhoneNumberValue("+44 (0)20 7946 0958"), "+442079460958")
+  assert.strictEqual(normalizePhoneNumberValue("+4402079460958"), "+442079460958")
+  assert.strictEqual(normalizePhoneNumberValue("+33 (0)1 23 45 67 89"), "+33123456789")
+  assert.strictEqual(normalizePhoneNumberValue("+39 (0)6 1234 5678"), "+390612345678")
+  assert.strictEqual(normalizePhoneNumberValue("+378 (0)549 882 123"), "+3780549882123")
+  assert.strictEqual(normalizePhoneNumberValue("tel:+1-415-555-0132"), "+14155550132")
+  assert.strictEqual(normalizePhoneNumberValue("＋１４１５５５５０１３２"), "+14155550132")
+  assert.strictEqual(normalizePhoneNumberValue("07123456789"), "07123456789")
+  assert.strictEqual(normalizePhoneNumberValue("911"), "911")
+  assert.strictEqual(normalizePhoneNumberValue("call +14155550132"), undefined)
+  assert.strictEqual(normalizePhoneNumberValue("415-CALL-NOW"), undefined)
+  assert.strictEqual(normalizePhoneNumberValue("+0 415 555 0132"), undefined)
+  assert.strictEqual(normalizePhoneNumberValue("+1234567890123456"), undefined)
+  assert.strictEqual(normalizePhoneNumberValue("++14155550132"), undefined)
+  assert.strictEqual(normalizePhoneNumberValue("(415 555-0132"), undefined)
+})
+
+it("a bare NANP number carries its E.164 form, other national numbers do not invent a country", () => {
+  assert.strictEqual(parsePhoneNumberValue("4155550132")?.e164, "+14155550132")
+  assert.strictEqual(parsePhoneNumberValue("(415) 555-0132")?.e164, "+14155550132")
+  assert.strictEqual(parsePhoneNumberValue("14155550132")?.e164, "+14155550132")
+  assert.strictEqual(parsePhoneNumberValue("07123456789")?.e164, undefined)
+  assert.strictEqual(parsePhoneNumberValue("911")?.kind, "short")
+  assert.strictEqual(parsePhoneNumberValue("+442079460958")?.kind, "international")
+})
+
+it("an extension is read separately, never merged into the number", () => {
+  const parsed = parsePhoneNumberValue("+14155550132 x89")
+  assert.strictEqual(parsed?.canonical, "+14155550132")
+  assert.strictEqual(parsed?.extension, "89")
+  assert.strictEqual(parsePhoneNumberValue("tel:+14155550132;ext=89")?.extension, "89")
+})
+
+it("the same number matches across spellings, a foreign suffix does not", () => {
+  assert.strictEqual(samePhoneNumberValue("4155550132", "+14155550132"), true)
+  assert.strictEqual(samePhoneNumberValue("02079460958", "+442079460958"), true)
+  assert.strictEqual(samePhoneNumberValue("00442079460958", "+44 (0)20 7946 0958"), true)
+  assert.strictEqual(samePhoneNumberValue("2079460958", "+442079460958"), false)
+  assert.strictEqual(samePhoneNumberValue("+442079460958", "+12079460958"), false)
+  assert.strictEqual(samePhoneNumberValue("4155550132", "4155550133"), false)
+})

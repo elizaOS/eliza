@@ -1,4 +1,5 @@
 // spec/agent/deviceActions/operations.md, "The operation vocabulary is closed, and each wire type belongs to one family"; spec/agent/deviceActions/operations.md, "Each operation has one capability need, which a clock-only device meets only for the Clock handoff"; spec/agent/deviceActions/operations.md, "A receipt is admitted only when its evidence agrees with what it reports"; spec/agent/deviceActions/operations.md, "Only an applied receipt settles applied, and only a trusted refusal settles that nothing ran"; spec/agent/deviceActions/capabilities.md, "A newer operation cannot use an older capability version"
+import { parsePhoneNumberValue } from "@elizaos/core"
 import { digestOf } from "./digest.vibe"
 import type { OperationType } from "../../../gen/agent__deviceActions__operations.effect.vibe"
 import type { Classification, Evidence, FamilySchemas, OperationSchema, ReceiptContext, WireOperation } from "./family.vibe"
@@ -18,7 +19,16 @@ const safeBody = (value: string) => safeText(value.replace(/[\t\n\r]/g, " "))
 const BodyText = (maximum: number) => Schema.String.check(Schema.isMaxLength(maximum), Schema.makeFilter(safeBody))
 const Query = Schema.Trimmed.check(Schema.isMinLength(1), Schema.isMaxLength(128), Schema.makeFilter(safeText))
 const Label = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128), Schema.makeFilter(safeText))
-const PhoneNumber = Schema.String.check(Schema.isPattern(/^\+?[0-9]{2,20}$/))
+// Compact canonical form, or a compact 00/011 international spelling
+// the shared reader canonicalises; +0, a merged trunk digit and runs
+// past fifteen digits are not phone numbers on the wire.
+const PhoneNumber = Schema.String.check(Schema.makeFilter((value: string) => {
+  const parsed = parsePhoneNumberValue(value)
+  return Boolean(
+    parsed && !parsed.extension && /^[+0-9]+$/.test(value)
+    && (parsed.canonical === value || /^(?:00|011)\d/.test(value)),
+  )
+}))
 const Recipient = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("number"), number: PhoneNumber }),
   Schema.Struct({ kind: Schema.Literal("contact"), query: Query })
