@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { downgradeId, downgradeRevision, downgradeText } from "../src/billing/downgrade-commands.vibe"
+
+it("A downgrade command reads past its spelling", () => {
+  assert.strictEqual(downgradeText(" key-1\u2066 "), "key-1")
+  assert.strictEqual(downgradeId("{123E4567-E89B-12D3-A456-426614174000}\u2069"), "123e4567-e89b-12d3-a456-426614174000")
+  assert.strictEqual(downgradeRevision(" 3_000\u206a "), 3000)
+  assert.strictEqual(downgradeText("quote-1\ufe0f"), "quote-1")
+})
