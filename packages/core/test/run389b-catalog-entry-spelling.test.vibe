@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { catalogText, getEntry, getEntryByNpmName, indexEntries, mergeWithRuntime } from "../src/catalog/loader.vibe"
+
+it("A catalog entry reads past its spelling", () => {
+  assert.strictEqual(catalogText(" Weather\u2066 "), "Weather")
+  const registry = indexEntries([{ id: "weather\u2069", kind: "plugin\u206a", name: "Weather\ufe0f", npmName: "@elizaos/plugin-weather\u2066", render: { group: "Tools\u2069" } } as never])
+  assert.strictEqual(getEntry(registry, "weather")?.name, "Weather")
+  assert.strictEqual(getEntryByNpmName(registry, "@elizaos/plugin-weather\u206a")?.id, "weather")
+  assert.strictEqual(mergeWithRuntime([{ id: "weather", kind: "plugin", name: "Weather", render: { group: "Tools" } } as never], [{ id: "weather\ufe0f", enabled: true } as never])[0]?.enabled, true)
+})
