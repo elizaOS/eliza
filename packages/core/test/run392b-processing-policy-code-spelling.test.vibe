@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { isProcessingPolicyDenial, processingText, processingValue } from "../src/security/processing-policy.vibe"
+
+it("A processing denial reads past its spelling", () => {
+  assert.strictEqual(processingText(" PROCESSING_POLICY_DENIED\u2066 "), "PROCESSING_POLICY_DENIED")
+  assert.strictEqual(isProcessingPolicyDenial({ ["code\u2069"]: "PROCESSING_POLICY_DENIED\u206a" }), true)
+  assert.deepStrictEqual(processingValue({ ["kind\ufe0f"]: "model_attempt\u2066" }), { kind: "model_attempt" })
+  assert.strictEqual(isProcessingPolicyDenial({ code: "OTHER\u2069" }), false)
+})
