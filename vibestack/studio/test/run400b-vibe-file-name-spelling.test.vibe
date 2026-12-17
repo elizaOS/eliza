@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { extractRelativeSpecifiers, isGeneratedVibeDecl, isVibeFile, viteFileText, viteFileValue } from "../../vite.ts"
+
+it("A vibe file reads past its spelling", () => {
+  assert.strictEqual(viteFileText(" app\u2066.vibe "), "app.vibe")
+  assert.strictEqual(isVibeFile("src/app.vi\u2069be"), true)
+  assert.strictEqual(isVibeFile("src/app\u206a.tsx"), false)
+  assert.strictEqual(isGeneratedVibeDecl("src/app.d.vi\ufe0fbe.ts"), true)
+  assert.deepStrictEqual(extractRelativeSpecifiers("import \"./dep\u2066.vibe\"\nimport \"react\""), ["./dep.vibe"])
+  assert.deepStrictEqual(viteFileValue({ name: "a\u2066", note: " keep\u200cme\u2069 " }), { name: "a", note: " keep\u200cme\u2069 " })
+})
