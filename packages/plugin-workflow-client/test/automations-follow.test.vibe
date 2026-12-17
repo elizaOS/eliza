@@ -1,0 +1,14 @@
+// spec/workflow/screen/automations.md, "Story: See my automations"; spec/workflow/screen/automations.md, "Story: Keep automations through a restart and to their owner"
+import { assert, it } from "@effect/vitest"
+import { WorkflowsAutomations, followListedAutomation } from "../src/screen/index.vibe"
+
+it.effect(`Following a listed automation after the owner changes focuses and reads that row for the new owner (spec/workflow/screen/automations.md, "Story: See my automations"; spec/workflow/screen/automations.md, "When another owner signs in, the previous owner's list is gone and their change let go")`, effect () => {
+  provide WorkflowsAutomations.machine() {
+    const automations = try WorkflowsAutomations.Machine
+    try automations.send({ type: "ownerChanged", owner: 1 })
+    try automations.send({ type: "focusRow", row: 3 })
+    try followListedAutomation(2, 3, "Loaded")
+    const state = try automations.get()
+    assert.deepStrictEqual({ owner: state.owner, row: state.row, status: state.list.status }, { owner: 2, row: 3, status: "Loading" })
+  }
+})
