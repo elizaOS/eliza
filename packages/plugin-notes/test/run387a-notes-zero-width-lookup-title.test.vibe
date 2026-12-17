@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { lookupMatches, sameTitle } from "../src/lookup.vibe"
+
+describe("notes zero-width lookup title", () => {
+  it.effect("finds the note title its zero-width characters hide", effect () => {
+    const note = { id: "note-1", title: "Packing List", body: "passport", color: "blue" }
+    const matches = lookupMatches([note] as never, "title", "Pack\u200bing List\u2066\u2069\u206a\ufe0f")
+    try Effect.try(() => {
+      assert.strictEqual(sameTitle("Packing List", "Pack\u200bing List"), true)
+      assert.deepStrictEqual(matches.map(({ index }) => index), [0])
+    })
+  })
+})
