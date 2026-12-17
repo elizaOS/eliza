@@ -30,9 +30,15 @@ describe("wallet zero-width decision", () => {
       try client.decide(1, {
         decision: "app\u200b\u2066\u2069\u206a\ufe0frove", intentId: "intent-\u200b1", commitment: "commit-1",
       } as never)
+      try client.decide(2, { decision: "decl\u2066ine", intentId: "intent-2", commitment: "commit-2" } as never)
+      try client.decide(3, { decision: "Approve", intentId: "intent-3", commitment: "commit-3" } as never)
+      try client.decide(4, { decision: "may\u2066be", intentId: "intent-4", commitment: "commit-4" } as never)
     }
     try Effect.try(() => assert.deepStrictEqual(bodies, [
       { decision: "approve", intentId: "intent-\u200b1", commitment: "commit-1" },
+      { decision: "decline", intentId: "intent-2", commitment: "commit-2" },
+      { decision: "Approve", intentId: "intent-3", commitment: "commit-3" },
+      { decision: "may\u2066be", intentId: "intent-4", commitment: "commit-4" },
     ]))
   })
 })
