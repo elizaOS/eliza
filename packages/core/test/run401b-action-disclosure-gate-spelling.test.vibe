@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { actionGateText, actionGateValue, shouldSuppressActionResultClipboard } from "../src/runtime/execute-planned-tool-call.vibe"
+
+it("An action gate reads past its spelling", () => {
+  assert.strictEqual(actionGateText(" owner_\u2066exclusive "), "owner_exclusive")
+  assert.strictEqual(actionGateText("da\u2069ta"), "data")
+  assert.strictEqual(shouldSuppressActionResultClipboard({ suppressActionResultClipboard: true }, {}), true)
+  assert.deepStrictEqual(actionGateValue({ require: "a\u206a", note: " keep\u200cme\u2069 " }), { require: "a", note: " keep\u200cme\u2069 " })
+  assert.strictEqual(actionGateText("val\ufe0fues"), "values")
+})
