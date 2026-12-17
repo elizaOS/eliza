@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { writtenModelSetting } from "../src/runtime/model-dispatch.vibe"
+
+it("A model setting reads only as the number it writes", () => {
+  assert.strictEqual(writtenModelSetting("0x1"), null)
+  assert.strictEqual(writtenModelSetting("1e-1"), null)
+  assert.strictEqual(writtenModelSetting(" 0.1 "), 0.1)
+  assert.strictEqual(writtenModelSetting("9".repeat(400)), null)
+})
