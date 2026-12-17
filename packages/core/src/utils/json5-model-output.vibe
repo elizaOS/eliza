@@ -15,7 +15,122 @@ function unparsable(cause: unknown): UnparsableModelJson {
 }
 
 function parseJson5(source: string) {
-  return Effect.try({ try: (): unknown => JSON5.parse(source.trim()), catch: unparsable })
+  return Effect.try({ try: (): unknown => parseJson5WithRepairs(source.trim()), catch: unparsable })
+}
+
+// Models often write a literal newline inside a string value instead
+// of the \n escape ({"a":"x<LF>y"}), and JSON5 rejects any string
+// containing an unescaped line terminator, so parseJSONObjectFromText
+// returned null for payloads whose only defect is a raw LF, CR, or
+// CRLF inside a string. Escaping those terminators preserves the
+// exact string value the model wrote. The repair runs only after the
+// raw parse fails, so any source JSON5 already accepts keeps its
+// exact value. Line continuations (a backslash directly before a
+// terminator) are valid JSON5 and are copied untouched, terminators
+// between tokens and inside comments are untouched, and a string
+// left unterminated at the end of the source refuses the repair, so
+// truncated output keeps the truncation repairs' treatment. A
+// payload carrying any other defect (missing commas, alternate
+// separators, a Python literal) still fails to parse after escaping
+// and stays null, keeping this firing partition disjoint from the
+// sibling repairs.
+function parseJson5WithRepairs(source: string): unknown {
+  try {
+    return JSON5.parse(source)
+  } catch (error) {
+    for (const candidate of repairedJson5Sources(source)) {
+      try {
+        return JSON5.parse(candidate)
+      } catch {
+        // fall through to the next repair candidate
+      }
+    }
+    throw error
+  }
+}
+
+function repairedJson5Sources(source: string): string[] {
+  const candidates: string[] = []
+  const rawLineTerminators = repairJson5RawLineTerminatorsInStrings(source)
+  if (rawLineTerminators !== source) candidates.push(rawLineTerminators)
+  return candidates
+}
+
+function repairJson5RawLineTerminatorsInStrings(raw: string): string {
+  let output = ""
+  let quote = ""
+  let escaped = false
+  let changed = false
+
+  for (let index = 0; index < raw.length; index++) {
+    const char = raw[index] ?? ""
+
+    if (quote !== "") {
+      if (escaped) {
+        output += char
+        escaped = false
+        continue
+      }
+      if (char === "\\") {
+        const next = raw[index + 1] ?? ""
+        if (next === "\r" && raw[index + 2] === "\n") {
+          output += "\\\r\n"
+          index += 2
+          continue
+        }
+        if (next === "\n" || next === "\r" || next === "\u2028" || next === "\u2029") {
+          output += "\\" + next
+          index += 1
+          continue
+        }
+        output += char
+        escaped = true
+        continue
+      }
+      if (char === "\n") {
+        output += "\\n"
+        changed = true
+        continue
+      }
+      if (char === "\r") {
+        if (raw[index + 1] === "\n") {
+          output += "\\r\\n"
+          index += 1
+        } else {
+          output += "\\r"
+        }
+        changed = true
+        continue
+      }
+      output += char
+      if (char === quote) quote = ""
+      continue
+    }
+
+    if (char === '"' || char === "'") {
+      quote = char
+      output += char
+      continue
+    }
+    if (char === "/" && raw[index + 1] === "/") {
+      let end = index
+      while (end < raw.length && raw[end] !== "\n" && raw[end] !== "\r" && raw[end] !== "\u2028" && raw[end] !== "\u2029") end++
+      output += raw.slice(index, end)
+      index = end - 1
+      continue
+    }
+    if (char === "/" && raw[index + 1] === "*") {
+      const close = raw.indexOf("*/", index + 2)
+      const end = close === -1 ? raw.length : close + 2
+      output += raw.slice(index, end)
+      index = end - 1
+      continue
+    }
+    output += char
+  }
+
+  if (quote !== "") return raw
+  return changed ? output : raw
 }
 
 function isContainer(value: unknown, allowArray: boolean): value is JsonContainer {
