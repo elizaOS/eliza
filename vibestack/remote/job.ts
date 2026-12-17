@@ -22,6 +22,26 @@ import { withLock, writeAtomically as writeFileAtomically } from "./lock.ts";
 import { encode, LEASE_MS, type FromBox, type JobKey, type JobPhase, type Sha, type StayOn } from "./wire.ts";
 
 /** How a job ends when nobody ends it. Derived from `watch`. */
+// eslint-disable-next-line no-control-regex
+export function jobText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function jobValue(value: unknown): unknown {
+  if (typeof value === "string") return jobText(value)
+  if (Array.isArray(value)) return value.map((item) => jobValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[jobText(key)] = jobValue(item)
+    return plain
+  }
+  return value
+}
+
+export function jobName(value: unknown): string {
+  return typeof value === "string" ? jobText(value) : ""
+}
+
 export type Lifetime =
   /** A check, build or test: its value is its result. Client silence never stops it. */
   | { readonly kind: "result"; readonly ceilingMs: number; readonly stallMs: number }
@@ -67,6 +87,7 @@ const stop = (reason: StopReason): Verdict => ({ kind: "stop", reason });
 
 /** Pure. The whole policy for when a job is stopped without being asked. */
 export function judge(clock: JobClock, lifetime: Lifetime, now: number): Verdict {
+  lifetime = jobValue(lifetime) as Lifetime;
   if (!clock.confirmed) return now - clock.startedAt > LEASE_MS ? stop("orphaned") : GO;
   if (clock.needsClient && !clock.linked) return now - clock.lastClientAt > LEASE_MS ? stop("unclaimed") : GO;
   switch (lifetime.kind) {
@@ -294,8 +315,8 @@ const STOP_WHYS: readonly StopWhy[] = ["cancelled", "superseded", "moved"];
 
 const root = () => path.join(os.homedir(), ".vibestack");
 export const runsDir = () => path.join(root(), "runs");
-export const jobDir = (runId: string) => path.join(runsDir(), runId);
-const byJob = (job: JobKey) => path.join(runsDir(), "by-job", job);
+export const jobDir = (runId: string) => path.join(runsDir(), jobText(runId));
+const byJob = (job: JobKey) => path.join(runsDir(), "by-job", jobText(job));
 const movedMark = (runId: string) => path.join(jobDir(runId), "moved");
 const stoppedDir = () => path.join(root(), "stopped");
 
@@ -303,13 +324,13 @@ const writeAtomically = (file: string, body: string) => writeFileAtomically(file
 
 export function readJob(runId: string): JobState | null {
   try {
-    const value = JSON.parse(fs.readFileSync(path.join(jobDir(runId), "job.json"), "utf8")) as { s?: unknown };
+    const value = jobValue(JSON.parse(fs.readFileSync(path.join(jobDir(runId), "job.json"), "utf8"))) as { s?: unknown };
     return value.s === "live" || value.s === "finished" ? value as JobState : null;
   } catch { return null; }
 }
 
 export function writeJob(runId: string, state: JobState) {
-  writeAtomically(path.join(jobDir(runId), "job.json"), JSON.stringify(state));
+  writeAtomically(path.join(jobDir(runId), "job.json"), JSON.stringify(jobValue(state)));
 }
 
 /** A live job whose owner is still running on this boot. */
@@ -322,7 +343,7 @@ export const OWED_MS = 10 * 60_000;
 /** A finished job whose exit a client took more than OWED_MS ago: nobody is owed it any more. */
 const expired = (state: JobState, now: number) => state.s === "finished" && typeof state.collectedAt === "number" && now - state.collectedAt > OWED_MS;
 
-export const isLive = (runId: string, state: JobState | null): boolean => state?.s === "live" && state.boot === bootId() && runs(state.pid, runId);
+export const isLive = (runId: string, state: JobState | null): boolean => { const plain = jobValue(state) as JobState | null; return plain?.s === "live" && plain.boot === bootId() && runs(plain.pid, jobText(runId)); };
 
 /**
  * Whether a job still stands for its key: the box worktree holds the files it started on and has held them
@@ -343,8 +364,9 @@ function onItsFiles(runId: string, state: JobState): boolean {
  * again; the clients still owed it collect it by its id.
  */
 export function findJob(job: JobKey): { readonly runId: string; readonly state: JobState } | null {
+  job = jobText(job) as JobKey;
   let runId: string;
-  try { runId = fs.readFileSync(byJob(job), "utf8"); } catch { return null; }
+  try { runId = jobText(fs.readFileSync(byJob(job), "utf8")); } catch { return null; }
   const state = readJob(runId);
   if (state && ((state.s === "finished" && (state.collectedAt ?? null) === null && Date.now() - state.at < JOIN_FINISHED_MS) || isLive(runId, state)) && onItsFiles(runId, state)) return { runId, state };
   forgetKey(job, runId);
@@ -353,6 +375,8 @@ export function findJob(job: JobKey): { readonly runId: string; readonly state: 
 
 /** Names `runId` as the job for `job`; false when another start named one first. */
 export function claimJob(job: JobKey, runId: string): boolean {
+  job = jobText(job) as JobKey;
+  runId = jobText(runId);
   const entry = byJob(job);
   fs.mkdirSync(path.dirname(entry), { recursive: true, mode: 0o700 });
   const scratch = `${entry}.${process.pid}.${randomBytes(4).toString("hex")}`;
@@ -393,7 +417,7 @@ export function forgetJob(runId: string) {
 /** Forgets a job the box stopped, leaving one line for a client that comes back for it by its id. */
 export function buryJob(runId: string, why: string) {
   forgetJob(runId);
-  writeAtomically(path.join(stoppedDir(), runId), why);
+  writeAtomically(path.join(stoppedDir(), jobText(runId)), jobText(why));
 }
 
 /** Why the box stopped and forgot the job `runId`; null when it did not. */
