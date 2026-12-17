@@ -14,18 +14,27 @@ export function approvalText(value: string): string {
 }
 
 export function approvalId(value: string): string {
-  const plain = approvalText(value).replace(/^\{|\}$/g, "")
-  return /^[0-9a-fA-F-]{36}$/.test(plain) ? plain.toLowerCase() : plain
+  const text = approvalText(value)
+  const plain = text.startsWith("{") && text.endsWith("}") ? text.slice(1, -1) : text
+  return /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(plain) ? plain.toLowerCase() : plain
 }
 
 export function approvalDecision(value: string): string {
   return approvalText(value).toLowerCase().replace(/[\s-]+/g, "_")
 }
 
-function plainQuery(query: unknown): unknown {
+export function approvalQuery(query: unknown): unknown {
   if (typeof query === "string") return approvalText(query)
-  if (!query || typeof query !== "object" || Array.isArray(query)) return query
-  return Object.fromEntries(Object.entries(query).map(([key, value]) => [approvalText(key), typeof value === "string" ? approvalText(value) : value]))
+  if (Array.isArray(query)) return query.map(approvalQuery)
+  if (!query || typeof query !== "object") return query
+  const plain: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(query)) {
+    const name = approvalText(key)
+    const entry = approvalQuery(value)
+    if (name in plain && plain[name] !== entry) throw new Error(`duplicate approval query field ${name}`)
+    plain[name] = entry
+  }
+  return plain
 }
 
 export function servicePort(context: ModuleContext): ApprovalsPort {
@@ -37,7 +46,7 @@ export function servicePort(context: ModuleContext): ApprovalsPort {
     return started
   })
   return {
-    list: async (query) => (await service()).list(plainQuery(query) as typeof query),
+    list: async (query) => (await service()).list(approvalQuery(query) as typeof query),
     resolve: async (id, decision, revision) => (await service()).resolve(approvalId(id) as typeof id, approvalDecision(decision) as typeof decision, (typeof revision === "string" ? approvalText(revision) : revision) as typeof revision),
   }
 }
