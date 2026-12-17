@@ -54,6 +54,56 @@ interface Scrub {
   readonly onScrubRequest: (payload: PiiScrubRequestPayload) => Promise<void>
 }
 
+// eslint-disable-next-line no-control-regex
+export function piiScrubText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function piiScrubSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const piiScrubValueIdFields = new Set(["rulesetVersion", "priority", "inferencePriority", "jobId", "itemRef", "type", "kind", "source"])
+const piiScrubValueSourceFields = new Set([])
+export function piiScrubValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (piiScrubValueIdFields.has(field)) return piiScrubText(value)
+    if (piiScrubValueSourceFields.has(field)) return piiScrubSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(piiScrubValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = piiScrubText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (piiScrubValueIdFields.has(field) || piiScrubValueSourceFields.has(field)) ? field : clean
+      const cleaned = piiScrubValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function piiScrubName(value: unknown): string {
+  return typeof value === "string" ? piiScrubText(value) : ""
+}
+
 function scrubState(runtime: () => IAgentRuntime): Scrub {
   const scrub: Scrub = {
     get runtime() {
@@ -125,7 +175,8 @@ effect function handleScrubRequest(scrub: Scrub, payload: PiiScrubRequestPayload
     )
     return
   }
-  if (try isScrubDone(runtime, content, payload.rulesetVersion)) {
+  const rulesetVersion = piiScrubText(payload.rulesetVersion)
+  if (try isScrubDone(runtime, content, rulesetVersion)) {
     runtime.logger.debug(
       { src: SRC, agentId: runtime.agentId, itemRef: payload.itemRef },
       "Content already scrubbed under this ruleset, skipping enqueue",
@@ -135,12 +186,12 @@ effect function handleScrubRequest(scrub: Scrub, payload: PiiScrubRequestPayload
   const { candidateSpans = [] } = payload
   const item: PiiScrubQueueItem = {
     content,
-    rulesetVersion: payload.rulesetVersion,
+    rulesetVersion,
     candidateSpans,
     contextPack: payload.contextPack,
     pseudonymAssignments: payload.pseudonymAssignments,
-    priority: payload.priority ?? "low",
-    inferencePriority: payload.inferencePriority ?? "background",
+    priority: (payload.priority ? piiScrubText(payload.priority) : "low") as PiiScrubQueueItem["priority"],
+    inferencePriority: (payload.inferencePriority ? piiScrubText(payload.inferencePriority) : "background") as PiiScrubQueueItem["inferencePriority"],
     jobId: payload.jobId,
     itemRef: payload.itemRef,
   }
