@@ -196,7 +196,7 @@ export function scheduleClaimText(value: string | undefined): string | undefined
 }
 
 export function scheduleClaimId(value: string | undefined): string | undefined {
-  if (value === undefined) return undefined
+  if (typeof value !== "string") return undefined
   const trimmed = value.trim()
   if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
   if (scheduleClaimText(trimmed) !== trimmed) return undefined
@@ -204,23 +204,27 @@ export function scheduleClaimId(value: string | undefined): string | undefined {
 }
 
 export function scheduleClaimTaskId(taskId: string): string | undefined {
+  if (typeof taskId !== "string") return undefined
   const trimmed = taskId.trim()
   return scheduleClaimId(trimmed) === trimmed ? trimmed : undefined
 }
 
 export function scheduleClaimAnchor(taskId: string, anchor: AnchorState): AnchorState | undefined {
-  if (scheduleClaimId(anchor.anchorTask) !== anchor.anchorTask) return undefined
+  if (typeof taskId !== "string" || anchor === null || typeof anchor !== "object") return undefined
+  if (typeof anchor.anchorTask !== "string" || scheduleClaimId(anchor.anchorTask) !== anchor.anchorTask) return undefined
   if (anchor.anchorTask !== taskId) return undefined
   if (typeof anchor.eligible !== "boolean" || typeof anchor.consumed !== "boolean") return undefined
   return anchor
 }
 
 export function scheduleClaimKeyPrefix(keyPrefix: string): string {
+  if (typeof keyPrefix !== "string") return "eliza:scheduling:anchor:"
   const trimmed = keyPrefix.trim()
   return scheduleClaimText(trimmed) === trimmed ? trimmed : "eliza:scheduling:anchor:"
 }
 
 export function scheduleClaimRequest(request: AnchorClaim): AnchorClaim | undefined {
+  if (request === null || typeof request !== "object") return undefined
   const taskId = scheduleClaimTaskId(request.taskId)
   if (taskId === undefined) return undefined
   if (typeof request.manual !== "boolean") return undefined

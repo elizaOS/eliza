@@ -1,6 +1,6 @@
 // spec/scheduling/index.md, "Story: Automatically run an eligible task without consuming its anchor during a manual run"; spec/scheduling/index.md, "An automatic claim must match both revisions and the waiting occurrence"; spec/scheduling/index.md, "A claimed anchor advances its revision without changing task or occurrence"; spec/scheduling/index.md, "Every trigger kind evaluates due state and next fire time deterministically"; spec/scheduling/index.md, "The scheduling spine enforces exclusive ticks, CAS anchor claims, and typed port registries"
 import { assert, it } from "@effect/vitest"
-import { scheduleClaimId, scheduleClaimText, scheduleClaimAnchor, scheduleClaimKeyPrefix, scheduleClaimRequest, scheduleClaimTaskId } from "../src/index.vibe"
+import { scheduleClaimId, scheduleClaimText, scheduleClaimAnchor, scheduleClaimKeyPrefix, scheduleClaimRequest, scheduleClaimTaskId, claimScheduledTask } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(scheduleClaimText("\u200b"), undefined)
@@ -82,3 +82,15 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(scheduleClaimText("e\u0301\uFE0F"), "e\u0301\uFE0F")
 })
 scheduleClaimAnchor, scheduleClaimKeyPrefix, scheduleClaimRequest, scheduleClaimTaskId
+;it("review follow-up: malformed claim identities refuse as ineligible instead of throwing", async () => {
+  assert.strictEqual(scheduleClaimRequest({ task: {}, taskId: 42, taskRevision: 1, anchorRevision: 1, manual: true } as never), undefined)
+  assert.strictEqual(scheduleClaimRequest({ task: {}, taskId: null, taskRevision: 1, anchorRevision: 1, manual: true } as never), undefined)
+  assert.strictEqual(scheduleClaimRequest({ task: {}, taskRevision: 1, anchorRevision: 1, manual: true } as never), undefined)
+  const anchor = { anchorTask: "task-1", anchorRevision: 1, anchorOccurrence: 0, eligible: true, consumed: false }
+  assert.deepStrictEqual(scheduleClaimAnchor("task-1", anchor as never), anchor)
+  assert.strictEqual(scheduleClaimAnchor("task-1", { ...anchor, anchorTask: 42 } as never), undefined)
+  assert.strictEqual(scheduleClaimId(null as never), undefined)
+  assert.strictEqual(scheduleClaimKeyPrefix(null as never), "eliza:scheduling:anchor:")
+  assert.strictEqual(await runPromise(claimScheduledTask({ task: {}, taskId: "\u200btask-1", taskRevision: 1, anchorRevision: 1, manual: true } as never)), "AnchorIneligible")
+  assert.strictEqual(await runPromise(claimScheduledTask({ task: {}, taskId: 42, taskRevision: 1, anchorRevision: 1, manual: true } as never)), "AnchorIneligible")
+})
