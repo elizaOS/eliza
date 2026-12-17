@@ -205,3 +205,32 @@ it.effect(`Keep symbols significant in to-do text matching (spec/assistant/todos
     assert.strictEqual(normalizeTodoText("Upgrade to C#11"), normalizeTodoText("Upgrade to C 11"))
   })
 })
+
+it.effect(`A confirmed flag cannot override an owner's refusal to clear (spec/assistant/todos.md, "Clearing the list removes only the previewed items, and only after the owner confirms")`, effect () => {
+  const runtime = makeRuntime("owner-clear-refusal")
+  const service = new TodosService(runtime)
+  void service
+  const msg = (n: number, text: string): Memory => ({
+    id: `00000000-0000-0000-0000-0000000007${String(n).padStart(2, "0")}` as UUID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text },
+  })
+
+  try tryPromise(async () => {
+    await todosAction.handler(runtime, msg(1, "add rent"), undefined, {
+      parameters: { action: "create", content: "Pay rent" },
+    })
+    const preview = await todosAction.handler(runtime, msg(2, "clear my to-dos"), undefined, {
+      parameters: { action: "clear" },
+    })
+    assert.include(preview?.text ?? "", "Reply yes to confirm")
+
+    const refused = await todosAction.handler(runtime, msg(3, "yes, actually no"), undefined, {
+      parameters: { action: "clear", confirmed: true },
+    })
+    assert.include(refused?.text ?? "", "Kept your to-do list")
+    const ctx = await currentTodosProvider.get(runtime, msg(4, "show"), { values: {}, data: {}, text: "" })
+    assert.include(ctx.text ?? "", "Pay rent (t-1)")
+  })
+})

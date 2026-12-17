@@ -350,7 +350,7 @@ export const todosAction = defineAction(todoActionInstance, {
     content: "To-do item text for create or rename.",
     target: "Item text or t-N reference to update or delete.",
     status: "Optional status filter (pending, in_progress, completed, cancelled).",
-    confirmed: "Explicit owner confirmation when completing a previewed clear.",
+    confirmed: "Deprecated and ignored; a previewed clear is confirmed only by an affirmative owner reply.",
   },
   handle: {
     Create: (input, tools) =>
@@ -445,7 +445,7 @@ export const todosAction = defineAction(todoActionInstance, {
             data: { outcome: "preview", count: previewed.previewIds.length },
           }
         }
-        const affirmed = (input.confirmed.tag === "SomeFlag" && input.confirmed.given) || isAffirmativeConfirmationReply(tools.message)
+        const affirmed = isAffirmativeConfirmationReply(tools.message)
         const after = await service.confirmClear(ownerId, key, affirmed)
         return {
           filed: [] as const,
