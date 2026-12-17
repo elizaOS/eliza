@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { schemaKeyText, schemaKeyValue } from "../src/utils/unicode.vibe"
+
+it("A schema keyword reads past its spelling", () => {
+  assert.strictEqual(schemaKeyText(" prop\u2066erties "), "properties")
+  assert.strictEqual(schemaKeyText("def\u2069ault"), "default")
+  assert.strictEqual(schemaKeyText("any\u206aOf"), "anyOf")
+  assert.deepStrictEqual(schemaKeyValue({ key: "a\ufe0f", note: " keep\u200cme\u2069 " }), { key: "a", note: " keep\u200cme\u2069 " })
+})
