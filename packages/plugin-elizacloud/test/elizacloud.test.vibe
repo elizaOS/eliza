@@ -7,6 +7,7 @@ import {
   connectionProvider,
   detachCloudAccount,
   ElizaCloudService,
+  getElizaCloudService,
   elizaCloudServiceKey,
   evaluateCloudTextReadiness,
   expandCatalogAliases,
@@ -423,4 +424,17 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
       })
     }),
   )
+})
+
+it.effect(`Keep a replacement Cloud service registered when the replaced service stops (spec/elizaCloud/index.md, "The Eliza Cloud service tracks connection state under eliza_cloud")`, effect () => {
+  try tryPromise(async () => {
+    const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+    const replaced = await ElizaCloudService.start(runtime)
+    const replacement = await ElizaCloudService.start(runtime)
+    await replaced.stop()
+    assert.strictEqual(getElizaCloudService(runtime), replacement)
+    await replacement.stop()
+    assert.strictEqual(getElizaCloudService(runtime), undefined)
+    await runtime.stop()
+  })
 })
