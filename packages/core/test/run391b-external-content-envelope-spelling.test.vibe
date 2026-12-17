@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { containsExternalEnvelopeMarkers, externalText, extractWrappedExternalContent, wrapExternalContent } from "../src/security/external-content.vibe"
+import { containsExternalEnvelopeMarkers, externalText, extractWrappedExternalContent, wrapExternalContent, wrapUntrustedEmailContent } from "../src/security/external-content.vibe"
 
 it("External content reads past its spelling", () => {
   assert.strictEqual(externalText(" email\u2066 "), "email")
@@ -9,4 +9,9 @@ it("External content reads past its spelling", () => {
   assert.strictEqual(containsExternalEnvelopeMarkers("<<<EXTERNAL_\u2066UNTRUSTED_CONTENT>>>"), true)
   assert.strictEqual(extractWrappedExternalContent("<<<EXTERNAL_UNTRUSTED_CONTENT\u2069>>>\nSource: Email\n---\nhello\u206a\n<<<END_EXTERNAL_UNTRUSTED_CONTENT>>>"), "hello")
   assert.strictEqual(containsExternalEnvelopeMarkers("ordinary\u2066"), false)
+  const family = "family \u{1f468}\u200d\u{1f469}\u200d\u{1f467} flag \u{1f3f3}\ufe0f\u200d\u{1f308} word \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"
+  assert.strictEqual(wrapExternalContent(family, { source: "email" }).includes(family), true)
+  assert.strictEqual(wrapUntrustedEmailContent(family).includes(family), true)
+  assert.strictEqual(containsExternalEnvelopeMarkers("<<<EXTERNAL_\u200dUNTRUSTED_CONTENT>>>"), true)
+  assert.strictEqual(extractWrappedExternalContent("<<<EXTERNAL_UNTRUSTED_CONTENT>>>\nSource: Email\n---\n" + family + "<<<END_EXTERNAL_UNTRUSTED_CONTENT>>>"), family)
 })

@@ -9,20 +9,40 @@ import {
 
 // eslint-disable-next-line no-control-regex
 export function externalText(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim()
 }
 
+// Content cleaning preserves ZWJ/ZWNJ and variation selectors, so
+// emoji sequences and scripts that need joiners survive wrapping;
+// marker de-obfuscation stays strict in externalMarkerText below.
 export function externalSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}]/gu, "")
+}
+
+function externalMarkerText(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
 }
 
-export function externalValue(value: unknown): unknown {
+export function externalValue(value: unknown, seen: WeakSet<object> = new WeakSet()): unknown {
   if (typeof value === "string") return externalText(value)
-  if (Array.isArray(value)) return value.map((item) => externalValue(item))
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return null
+    seen.add(value)
+    try { return value.map((item) => externalValue(item, seen)) } finally { seen.delete(value) }
+  }
   if (typeof value === "object" && value !== null) {
-    const plain: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[externalText(key)] = externalValue(item)
-    return plain
+    if (seen.has(value)) return null
+    seen.add(value)
+    try {
+      const plain: Record<string, unknown> = {}
+      for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+        const normalized = externalText(key)
+        // Exact spelling wins over a decorated twin, in either order.
+        if (key !== normalized && Object.prototype.hasOwnProperty.call(plain, normalized)) continue
+        Object.defineProperty(plain, normalized, { value: externalValue(item, seen), enumerable: true, writable: true, configurable: true })
+      }
+      return plain
+    } finally { seen.delete(value) }
   }
   return value
 }
@@ -32,7 +52,7 @@ export function externalName(value: unknown): string {
 }
 
 export function detectSuspiciousPatterns(content: string): string[] {
-  const safe = toWellFormedUnicode(externalSource(content))
+  const safe = toWellFormedUnicode(externalMarkerText(content))
   return [
     ...[...INJECTION_PATTERNS, ...EXTERNAL_CONTENT_RISK_PATTERNS]
       .filter((pattern) => pattern.test(safe))
@@ -245,7 +265,7 @@ export type WrapExternalContentOptions = {
 }
 
 function sanitizeMetadataField(value: string): string {
-  return replaceMarkers(externalSource(value).replace(/[\r\n\u2028\u2029]+/g, " ")).trim()
+  return replaceMarkers(externalMarkerText(value).replace(/[\r\n\u2028\u2029]+/g, " ")).trim()
 }
 
 export function wrapExternalContent(
@@ -294,7 +314,7 @@ export function wrapExternalContent(
 }
 
 export function containsExternalEnvelopeMarkers(rawText: string): boolean {
-  const text = externalSource(rawText)
+  const text = externalMarkerText(rawText)
   return (
     text.includes(EXTERNAL_CONTENT_START)
     || text.includes(EXTERNAL_CONTENT_END)
@@ -318,7 +338,7 @@ function buildEnvelopeDetectionSkeleton(text: string): string {
 
 export function containsExternalEnvelopeMaterial(text: string): boolean {
   if (!text) return false
-  const skeleton = buildEnvelopeDetectionSkeleton(externalSource(text))
+  const skeleton = buildEnvelopeDetectionSkeleton(externalMarkerText(text))
   const wordFolded = skeleton.replace(/[\s_-]+/g, "_")
   if (wordFolded.includes(ENVELOPE_MARKER_NEEDLE)) return true
   if (skeleton.replace(/\s+/g, " ").includes(ENVELOPE_WARNING_NEEDLE)) {
@@ -347,21 +367,21 @@ export function renderStoredEnvelopesForPrompt(text: string): string {
 }
 
 export function extractWrappedExternalContent(rawContent: string): string | null {
-  const content = externalSource(rawContent)
-  const start = content.indexOf(EXTERNAL_CONTENT_START)
+  // Markers locate on the folded text (joiner-hidden markers still found);
+  // the payload slices from the original so its joiners/selectors survive.
+  const { folded, starts, ends } = foldMarkerText(rawContent)
+  const start = folded.indexOf(EXTERNAL_CONTENT_START)
   if (start < 0) return null
-
-  const payloadStart = start + EXTERNAL_CONTENT_START.length
-  const end = content.indexOf(EXTERNAL_CONTENT_END, payloadStart)
+  const payloadStart = ends[start + EXTERNAL_CONTENT_START.length - 1]
+  const end = folded.indexOf(EXTERNAL_CONTENT_END, start + EXTERNAL_CONTENT_START.length)
   if (end < 0) return null
-
-  const inner = content.slice(payloadStart, end)
+  const inner = rawContent.slice(payloadStart, starts[end])
   const metadataSeparator = "\n---\n"
   const separatorIndex = inner.indexOf(metadataSeparator)
   const payload = separatorIndex >= 0
     ? inner.slice(separatorIndex + metadataSeparator.length)
     : inner
-  return payload.trim()
+  return externalSource(payload).trim()
 }
 
 export function wrapUntrustedEmailContent(content: string): string {
