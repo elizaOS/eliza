@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { callerIdWritten } from "../src/services/inference-admission.vibe"
+
+it("No inference caller id renders as nothing", () => {
+  assert.isFalse(callerIdWritten("\u200b"))
+  assert.isFalse(callerIdWritten("\u2060"))
+  assert.isFalse(callerIdWritten("\u00ad"))
+  assert.isFalse(callerIdWritten("\u0600"))
+  assert.isFalse(callerIdWritten("\u0007"))
+  assert.isFalse(callerIdWritten("\u0301"))
+  assert.isFalse(callerIdWritten("  "))
+  assert.isTrue(callerIdWritten("user-1"))
+})

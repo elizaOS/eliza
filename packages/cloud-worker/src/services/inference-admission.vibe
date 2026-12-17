@@ -19,11 +19,16 @@ import type { InferenceCache } from "./inference-cache.vibe"
 
 export { inferenceCredential, type InferenceCredential }
 
+export function callerIdWritten(value: string): boolean {
+  return value.replace(/(?:\p{Cc}|\p{Cf}|\p{Cs}|\p{Co}|\p{Cn}|\p{M}|\p{Default_Ignorable_Code_Point}|[\u11a7\u11ff\u{16fe4}]|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}])/gu, "").trim().length > 0
+}
+
+const WrittenId = Schema.String.check(Schema.isMinLength(1), Schema.makeFilter(callerIdWritten))
 const nonnegative = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
-const owner = { userId: Schema.NonEmptyString, organizationId: Schema.NonEmptyString }
+const owner = { userId: WrittenId, organizationId: WrittenId }
 const caller = Schema.Union([
-  Schema.Struct({ ...owner, kind: Schema.Literal("deviceKey"), credentialScope: Schema.NonEmptyString, grantKey: Schema.NonEmptyString, expiresAt: nonnegative }),
-  Schema.Struct({ ...owner, kind: Schema.Literal("session"), sessionKey: Schema.NonEmptyString, accessExpiresAt: nonnegative, authAt: nonnegative, stepUpAt: nonnegative, mfaAt: nonnegative }),
+  Schema.Struct({ ...owner, kind: Schema.Literal("deviceKey"), credentialScope: WrittenId, grantKey: WrittenId, expiresAt: nonnegative }),
+  Schema.Struct({ ...owner, kind: Schema.Literal("session"), sessionKey: WrittenId, accessExpiresAt: nonnegative, authAt: nonnegative, stepUpAt: nonnegative, mfaAt: nonnegative }),
 ])
 schema price {
   readonly modelId: Schema.NonEmptyString
