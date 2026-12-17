@@ -1,0 +1,23 @@
+import { assert, describe, it } from "@effect/vitest"
+import { telegramAccountClient } from "../src/client.vibe"
+
+describe("telegramAccountClient fractional callback and media", () => {
+  it.effect("answers a bot callback and reads message media by whole ids", effect () => {
+    const bodies: unknown[] = []
+    const transport = {
+      effect request(_method: string, _path: string, body?: unknown) {
+        bodies.push(body)
+        return { status: 200, body: {} }
+      },
+    }
+    const client = telegramAccountClient(transport as never)
+    const fractional = client.botCallback({ chat: "user:2001", message: 41.9, data: "open" }) catch () => "refused"
+    const negative = client.messageMedia("user:2001", -1, "media-1") catch () => "refused"
+    const infinite = client.botCallback({ chat: "user:2001", message: Number.POSITIVE_INFINITY, data: "open" }) catch () => "refused"
+    client.botCallback({ chat: "user:2001", message: 41, data: "open" }) catch () => undefined
+    try Effect.try(() => {
+      assert.deepStrictEqual([fractional, negative, infinite], ["refused", "refused", "refused"])
+      assert.deepStrictEqual(bodies, [{ chat: "user:2001", message: 41, data: "open" }])
+    })
+  })
+})
