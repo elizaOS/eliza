@@ -19,38 +19,39 @@ export function extractorText(value: string): string {
 
 // eslint-disable-next-line no-control-regex
 export function extractorSource(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^H\u000b\^L\^N-\^_\u007f-\^_]/gu, "")
 }
 
-export function extractorValue(value: unknown, depth = 0, seen: WeakSet<object> = new WeakSet()): unknown {
-  if (typeof value === "string") return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+const EXTRACTOR_FIELDS = new Set(["type", "format", "name", "kind"])
+
+export function extractorValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys read however they are spelled; only the identifier fields above
+  // are canonicalised as values, every other string round-trips verbatim
+  // (whitespace, line breaks, ZWNJ/ZWJ included). Non-plain values pass
+  // through, cycles/shared references stay shared via the memo, colliding
+  // keys keep the first value, and __proto__ lands as an own property.
+  if (typeof value === "string") return field !== undefined && EXTRACTOR_FIELDS.has(field) ? extractorText(value) : value
   if (Array.isArray(value)) {
-    if (depth >= 32 || seen.has(value)) return value
-    seen.add(value)
-    const items = value.map((item) => extractorValue(item, depth + 1, seen))
-    seen.delete(value)
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(extractorValue(item, seen, field))
     return items
   }
   if (typeof value === "object" && value !== null) {
     const proto = Object.getPrototypeOf(value)
     if (proto !== Object.prototype && proto !== null) return value
-    if (depth >= 32 || seen.has(value)) return value
-    seen.add(value)
+    if (seen.has(value)) return seen.get(value)
     const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      const clean = extractorText(key)
-      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
-      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: extractorValue(item, depth + 1, seen), writable: true, enumerable: true, configurable: true })
-      else plain[clean] = extractorValue(item, depth + 1, seen)
+      const name = extractorText(key)
+      if (Object.hasOwn(plain, name)) continue
+      Object.defineProperty(plain, name, { value: extractorValue(item, seen, name), enumerable: true, writable: true, configurable: true })
     }
-    seen.delete(value)
     return plain
   }
   return value
-}
-
-export function extractorName(value: unknown): string {
-  return typeof value === "string" ? extractorText(value) : ""
 }
 
 type ModelTypeValue = (typeof ModelType)[keyof typeof ModelType]
@@ -126,12 +127,26 @@ effect function generate(
   return try asString(sent)
 }
 
+// Content is parsed as written first; invisible-stripping is only a
+// fallback for output that does not parse, and even then ZWNJ/ZWJ and
+// variation selectors inside string values are preserved.
+function parseExtractorRaw<TParsed>(parser: (raw: string) => TParsed | null, raw: string): TParsed | null {
+  try {
+    const parsed = parser(raw)
+    if (parsed !== null) return parsed
+  } catch {
+    // fall through to the stripped retry
+  }
+  const stripped = extractorSource(raw)
+  return stripped === raw ? null : parser(stripped)
+}
+
 effect function extract<TParsed>(args: RunExtractorPipelineArgs<TParsed>, modelType: ModelTypeValue) {
   modelType = extractorText(modelType) as ModelTypeValue
   const { runtime, parser, buildRepairPrompt } = args
-  const prompt = extractorSource(args.prompt)
+  const prompt = args.prompt
   const callOptions = {
-    ...(args.system !== undefined ? { system: extractorSource(args.system) } : {}),
+    ...(args.system !== undefined ? { system: args.system } : {}),
     ...(args.responseFormat !== undefined
       ? { responseFormat: extractorValue(args.responseFormat) as GenerateTextParams["responseFormat"] }
       : {}),
@@ -140,8 +155,8 @@ effect function extract<TParsed>(args: RunExtractorPipelineArgs<TParsed>, modelT
       : {}),
   }
 
-  const firstRaw = extractorSource(try generate(runtime, modelType, "action-extractor-first-pass", () => ({ prompt, ...callOptions })))
-  const firstParsed = try foreignSync(() => parser(firstRaw))
+  const firstRaw = try generate(runtime, modelType, "action-extractor-first-pass", () => ({ prompt, ...callOptions }))
+  const firstParsed = try foreignSync(() => parseExtractorRaw(parser, firstRaw))
   if (firstParsed !== null) {
     return { parsed: firstParsed, raw: firstRaw, repaired: false } satisfies ExtractorPipelineResult<TParsed>
   }
@@ -150,11 +165,11 @@ effect function extract<TParsed>(args: RunExtractorPipelineArgs<TParsed>, modelT
     return { parsed: null, raw: firstRaw, repaired: false } satisfies ExtractorPipelineResult<TParsed>
   }
 
-  const repairRaw = extractorSource(try generate(runtime, modelType, "action-extractor-repair-pass", () => ({
-    prompt: extractorSource(buildRepairPrompt(firstRaw)),
+  const repairRaw = try generate(runtime, modelType, "action-extractor-repair-pass", () => ({
+    prompt: buildRepairPrompt(firstRaw),
     ...callOptions,
-  })))
-  const repairParsed = try foreignSync(() => parser(repairRaw))
+  }))
+  const repairParsed = try foreignSync(() => parseExtractorRaw(parser, repairRaw))
   return { parsed: repairParsed, raw: repairRaw, repaired: true } satisfies ExtractorPipelineResult<TParsed>
 }
 
