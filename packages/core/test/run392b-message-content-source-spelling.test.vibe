@@ -1,9 +1,14 @@
 import { assert, it } from "@effect/vitest"
-import { isMessageContentSourceDescriptor, segmentText } from "../src/runtime/message-content-segments.vibe"
+import { isMessageContentSourceDescriptor, messageTextSourceDescriptor, segmentText } from "../src/runtime/message-content-segments.vibe"
 
 it("A content source reads past its spelling", () => {
   assert.strictEqual(segmentText(" message-text\u2066 "), "message-text")
   const hash = "a".repeat(64)
-  assert.strictEqual(isMessageContentSourceDescriptor({ ["kind\u2069"]: "message-text\u206a", storage: "segments\ufe0f", version: 1, revision: "rev\u20661", sha256: hash, byteLength: 70000, segmentCount: 1 }), true)
+  const spelled = { ["kind\u2069"]: "message-text\u206a", storage: "segments\ufe0f", version: 1, revision: "rev:" + hash + "\u2066", sha256: hash, byteLength: 70000, segmentCount: 1 }
+  assert.strictEqual(isMessageContentSourceDescriptor(spelled), true)
+  const descriptor = messageTextSourceDescriptor({ messageTextSource: spelled } as never)
+  assert.strictEqual(descriptor?.kind, "message-text")
+  assert.strictEqual(descriptor?.storage, "segments")
+  assert.strictEqual(descriptor?.revision, "rev:" + hash)
   assert.strictEqual(isMessageContentSourceDescriptor({ kind: "other\u2069", storage: "segments", version: 1, revision: "rev:" + hash, sha256: hash, byteLength: 70000, segmentCount: 1 }), false)
 })
