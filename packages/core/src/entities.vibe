@@ -7,6 +7,42 @@ import type { UUID } from "./types/primitives.vibe"
 import type { IAgentRuntime } from "./types/runtime.vibe"
 import { stringToUuid } from "./utils/string-to-uuid.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function entitySourceText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function entitySourceValue(value: unknown, depth = 0, seen: WeakSet<object> = new WeakSet()): unknown {
+  if (typeof value === "string") return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+  if (Array.isArray(value)) {
+    if (depth >= 32 || seen.has(value)) return value
+    seen.add(value)
+    const items = value.map((item) => entitySourceValue(item, depth + 1, seen))
+    seen.delete(value)
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32 || seen.has(value)) return value
+    seen.add(value)
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = entitySourceText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: entitySourceValue(item, depth + 1, seen), writable: true, enumerable: true, configurable: true })
+      else plain[clean] = entitySourceValue(item, depth + 1, seen)
+    }
+    seen.delete(value)
+    return plain
+  }
+  return value
+}
+
+export function entitySourceName(value: unknown): string {
+  return typeof value === "string" ? entitySourceText(value) : ""
+}
+
 effect function resolveTrustedComponentSourceIds(
   runtime: IAgentRuntime,
   world: World | null,
@@ -15,10 +51,11 @@ effect function resolveTrustedComponentSourceIds(
   const trusted = new Set<string>()
   if (!world) return trusted
 
+  components = entitySourceValue(components) as NonNullable<Entity["components"]>
   const sourceIds = new Set<string>()
   for (const component of components) {
     if (component.sourceEntityId) {
-      sourceIds.add(component.sourceEntityId)
+      sourceIds.add(entitySourceText(component.sourceEntityId))
     }
   }
   if (sourceIds.size === 0) return trusted
@@ -39,6 +76,7 @@ effect function trustIfAdmin(
   sourceEntityId: string,
   trusted: Set<string>,
 ) {
+  sourceEntityId = entitySourceText(sourceEntityId)
   const role = try resolveEntityRole(runtime, world, metadata, sourceEntityId)
   if (isAdminRank(role)) {
     trusted.add(sourceEntityId)
@@ -53,16 +91,13 @@ function visibleComponents(
   agentId: UUID,
   trustedSourceIds: Set<string>,
 ): NonNullable<Entity["components"]> {
+  const plainTrusted = new Set([...trustedSourceIds].map((id) => entitySourceText(id)))
   return (entity.components ?? []).filter((component) => {
-    if (component.sourceEntityId === messageEntityId) return true
-    if (entity.id && component.sourceEntityId === entity.id) return true
-    if (
-      component.sourceEntityId
-      && trustedSourceIds.has(component.sourceEntityId)
-    ) {
-      return true
-    }
-    if (component.sourceEntityId === agentId) return true
+    const source = component.sourceEntityId === undefined ? undefined : entitySourceText(component.sourceEntityId)
+    if (source === entitySourceText(messageEntityId)) return true
+    if (entity.id && source === entitySourceText(entity.id)) return true
+    if (source && plainTrusted.has(source)) return true
+    if (source === entitySourceText(agentId)) return true
     return false
   })
 }
@@ -73,6 +108,8 @@ effect function withVisibleComponents(
   entity: Entity,
   messageEntityId: UUID,
 ) {
+  entity = entitySourceValue(entity) as Entity
+  messageEntityId = entitySourceText(messageEntityId) as UUID
   if (!entity.components) {
     return { ...entity }
   }
@@ -98,10 +135,10 @@ export effect function createUniqueUuid(
   runtime: IAgentRuntime,
   baseUserId: UUID | string,
 ) {
-  if (baseUserId === runtime.agentId) {
+  if (entitySourceText(String(baseUserId)) === entitySourceText(runtime.agentId)) {
     return runtime.agentId
   }
-  return try stringToUuid(`${baseUserId}:${runtime.agentId}`)
+  return try stringToUuid(`${entitySourceText(String(baseUserId))}:${entitySourceText(runtime.agentId)}`)
 }
 
 export const createUniqueUuidOrThrow = thrown(failingAs(TypeError, createUniqueUuid))

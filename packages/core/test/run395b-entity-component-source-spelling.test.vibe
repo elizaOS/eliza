@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { createUniqueUuidOrThrow, entitySourceText, withVisibleComponentsPromise } from "../src/entities.vibe"
+
+it("A component source reads past its spelling", async () => {
+  assert.strictEqual(entitySourceText(" user\u2066-1 "), "user-1")
+  const runtime = { agentId: "agent\u2069-1" }
+  const entity = { id: "ent\u206a-1", components: [{ sourceEntityId: "user\ufe0f-1" }, { sourceEntityId: "agent-1\u2066" }, { sourceEntityId: "stranger\u2069" }] }
+  const visible = await withVisibleComponentsPromise(runtime as never, null, entity as never, "user-1" as never)
+  assert.strictEqual(visible.components?.length, 2)
+  assert.strictEqual(createUniqueUuidOrThrow(runtime as never, "agent\u206a-1"), "agent\u2069-1")
+})
