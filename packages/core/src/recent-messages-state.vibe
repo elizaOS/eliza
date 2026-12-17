@@ -12,9 +12,23 @@ interface RecentMessagesState {
   }
 }
 
+export function recentMessagesText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim().toLowerCase().replace(/[\s_-]+/g, "")
+}
+
+function spelled<T>(record: Record<string, T> | undefined, wanted: string): T | undefined {
+  if (!record) return undefined
+  for (const [key, value] of Object.entries(record)) {
+    if (recentMessagesText(key) === wanted) return value
+  }
+  return undefined
+}
+
 export function getRecentMessagesData(
   state: RecentMessagesState | undefined,
 ): Memory[] {
-  const messages = state?.data?.providers?.RECENT_MESSAGES?.data?.recentMessages
-  return Array.isArray(messages) ? (messages as Memory[]) : []
+  const provider = spelled(state?.data?.providers, "recentmessages")
+  const messages = spelled(provider?.data, "recentmessages")
+  if (Array.isArray(messages)) return [...(messages as Memory[])]
+  return messages !== null && typeof messages === "object" ? [messages as Memory] : []
 }
