@@ -9,4 +9,14 @@ it("A conformance receipt reads past its spelling", () => {
   assert.strictEqual(receiptProblem(oracle as never, found as never, { type: "increment" }, true, [{ spec: "wid\ufe0fget", effect: "sav\u2066e", step: "inc\u2069rement", event: { type: "increment" } }], ["save"]), undefined)
   assert.strictEqual(departure(oracle as never, found as never, [{ state: { count: 0 } }, { ["ev\u206aent"]: { type: "inc\ufe0frement" }, state: { count: 1 } }]), undefined)
   assert.deepStrictEqual(confValue({ spec: "wid\u2066get", note: " keep\u200cme\u2069 " }), { spec: "widget", note: " keep\u200cme\u2069 " })
+  // A disguised duplicate key is a divergence, not first-wins shadowing.
+  assert.notStrictEqual(
+    canonical({ tag: "increment", note: "x", ["no\u200bte"]: "y" }, { variants: { increment: { fields: { note: "scalar" } } } }),
+    canonical({ tag: "increment", note: "x" }, { variants: { increment: { fields: { note: "scalar" } } } }),
+  )
+  assert.throws(() => confValue({ state: { count: 999 }, ["st\u200bate"]: { count: 1 } }))
+  const shadowed = departure(oracle as never, found as never, [{ state: { count: 0 } }, { event: { type: "increment" }, ["st\u200bate"]: { count: 1 }, state: { count: 999 } }])
+  assert.strictEqual(shadowed?.line, 2)
+  // canonical cleans spec/effect/id values the same way receiptProblem does.
+  assert.strictEqual(canonical({ spec: "wid\u2066get", effect: "sav\u2069e", id: "x\ufe0f-1" }, "scalar"), canonical({ spec: "widget", effect: "save", id: "x-1" }, "scalar"))
 })

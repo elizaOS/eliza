@@ -8,49 +8,37 @@ export function confText(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
 }
 
-// eslint-disable-next-line no-control-regex
-export function confSource(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
-}
+const CONF_FIELDS = new Set(["tag", "type", "kind", "spec", "effect", "step", "id", "sender", "by", "key"])
 
-const confValueIdFields = new Set(["tag", "type", "kind", "spec", "effect", "step", "id", "sender", "by", "key"])
-const confValueSourceFields = new Set([])
-export function confValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
-  if (typeof value === "string") {
-    if (confValueIdFields.has(field)) return confText(value)
-    if (confValueSourceFields.has(field)) return confSource(value)
-    return value
-  }
+export function confValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys read however they are spelled; only the identifier fields above
+  // are canonicalised as values, every other string round-trips verbatim
+  // (whitespace, line breaks, ZWNJ/ZWJ included). Non-plain values pass
+  // through, cycles/shared references stay shared via the memo, colliding keys are refused as ambiguous rather than resolved,
+  // and __proto__ lands as an own property. No depth cap: the memo, not a
+  // depth limit, is what bounds the walk.
+  if (typeof value === "string") return field !== undefined && CONF_FIELDS.has(field) ? confText(value) : value
   if (Array.isArray(value)) {
-    if (depth >= 32) return value
     if (seen.has(value)) return seen.get(value)
     const items: unknown[] = []
     seen.set(value, items)
-    for (const item of value) items.push(confValue(item, depth + 1, seen, field))
+    for (const item of value) items.push(confValue(item, seen, field))
     return items
   }
   if (typeof value === "object" && value !== null) {
     const proto = Object.getPrototypeOf(value)
     if (proto !== Object.prototype && proto !== null) return value
-    if (depth >= 32) return value
     if (seen.has(value)) return seen.get(value)
     const plain: Record<string, unknown> = {}
     seen.set(value, plain)
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      const clean = confText(key)
-      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
-      const childField = typeof item === "string" && (confValueIdFields.has(field) || confValueSourceFields.has(field)) ? field : clean
-      const cleaned = confValue(item, depth + 1, seen, childField)
-      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
-      else plain[clean] = cleaned
+      const name = confText(key)
+      if (Object.hasOwn(plain, name)) throw new Error(`ambiguous duplicate key after cleaning: ${name}`)
+      Object.defineProperty(plain, name, { value: confValue(item, seen, name), enumerable: true, writable: true, configurable: true })
     }
     return plain
   }
   return value
-}
-
-export function confName(value: unknown): string {
-  return typeof value === "string" ? confText(value) : ""
 }
 
 export type Outcome = "accepted" | "refused";
@@ -1070,9 +1058,12 @@ function serializeCanonical(raw: unknown, shape: ComparisonShape, seen: Set<obje
     const emitted = new Set<string>();
     for (const key of keys) {
       const clean = confText(key);
-      if (emitted.has(clean)) continue;
+      // A second key cleaning to an already-emitted name is kept as its
+      // own entry, so the canonical form differs instead of the value
+      // being silently dropped first-wins.
+      void emitted;
       const childShape = fields ? (Object.hasOwn(fields, clean) ? fields[clean] ?? "scalar" : "scalar") : (mapShape ?? "scalar");
-      const serialized = ["tag", "type", "kind"].includes(clean) && typeof value[key] === "string" ? JSON.stringify(confText(value[key])) : serializeCanonical(value[key], childShape, seen);
+      const serialized = ["tag", "type", "kind", "spec", "effect", "step", "id", "sender", "by", "key"].includes(clean) && typeof value[key] === "string" ? JSON.stringify(confText(value[key])) : serializeCanonical(value[key], childShape, seen);
       if (serialized === undefined) continue;
       emitted.add(clean);
       if (!first) out += ",";
@@ -1158,7 +1149,12 @@ export function departure<S, E>(oracle: Oracle<S, E>, found: Found<E>, lines: un
     const fail = (why: string) => ({ line: i + 1, why });
     if (!raw || typeof raw !== "object" || Array.isArray(raw) || Object.keys(raw).some((key) => !["event", "by", "state", "out", "receipts"].includes(confText(key))))
       return fail(`${show(raw)} is not {event?, by?, state?, out?, receipts?}`);
-    const line = confValue(raw) as Line;
+    let line: Line;
+    try {
+      line = confValue(raw) as Line;
+    } catch {
+      return fail(`${show(raw)} carries ambiguous duplicate keys after cleaning`);
+    }
     if (line.event === undefined) {
       if (line.by !== undefined || Object.hasOwn(line, "out") || Object.hasOwn(line, "receipts")) return fail("a start line has no sender, emitted effects or receipts");
       if (Object.hasOwn(line, "state")) {
