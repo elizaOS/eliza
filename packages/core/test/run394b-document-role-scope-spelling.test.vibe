@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { documentRoleHasGlobalVisibility, documentText, isDocumentVisibleToRequester, portableDocumentSearchTokens } from "../src/database/document-list-query.vibe"
+import { canRequesterMutateDocument, documentRoleHasGlobalVisibility, documentText, documentValue, isDocumentVisibleToRequester, portableDocumentSearchTokens } from "../src/database/document-list-query.vibe"
 
 it("A document reads past its spelling", () => {
   assert.strictEqual(documentText(" OWNER\u2066 "), "OWNER")
@@ -9,4 +9,8 @@ it("A document reads past its spelling", () => {
   const memory = { roomId: room, entityId: "22222222-2222-4222-8222-222222222222", content: { text: "hi\u2066" }, metadata: { type: "docu\u2069ment", scope: "glob\u206aal" } }
   const params = { requesterRole: "GUE\ufe0fST", requesterEntityId: "33333333-3333-4333-8333-333333333333", requesterRoomIds: [room] }
   assert.strictEqual(isDocumentVisibleToRequester(memory as never, params as never), true)
+  assert.strictEqual(canRequesterMutateDocument(memory as never, params as never), false)
+  assert.strictEqual(canRequesterMutateDocument(memory as never, { ...params, requesterRole: "UNRESOL\u2066VED" } as never), false)
+  const stamp = new Date(0)
+  assert.deepStrictEqual(documentValue({ content: { text: " hi\nthere\u200d " }, at: stamp }), { content: { text: " hi\nthere\u200d " }, at: stamp })
 })
