@@ -174,7 +174,8 @@ export effect function undoDeletion(document: CalendarDocument, id: string, cloc
 export effect function guardPendingChanges(before: CalendarDocument, after: CalendarDocument): void!PendingDeletionBlocks {
   for (const entry of Object.values(before.deletions)) {
     if (!unresolvedDeletion(entry.tx.phase)) continue
-    const phaseUnchanged = entryOf(after, entry.id)?.tx.phase === entry.tx.phase
+    const afterEntry = entryOf(after, entry.id)
+    const phaseUnchanged = afterEntry === undefined || afterEntry.tx.phase === entry.tx.phase
     const prior = findRow(before.events, entry.target.row.id)
     const current = findRow(after.events, entry.target.row.id)
     if (!allowsPendingWrite(entry.tx.phase, phaseUnchanged, after.sourceRevision === before.sourceRevision, rowMatch(after.events, current, prior))) {
