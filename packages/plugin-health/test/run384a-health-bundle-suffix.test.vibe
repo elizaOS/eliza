@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { classifyScreenSignal } from "../src/signals.vibe"
+
+describe("classifyScreenSignal bundle suffix", () => {
+  it.effect("classifies a screen signal by the bundle suffix it names", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(classifyScreenSignal({ bundleId: "com.vendor.keyguard", foreground: true }), "DeviceLocked")
+      assert.strictEqual(classifyScreenSignal({ bundleId: "com.vendor.key\u200bguard\u2066\u2069\u206a\ufe0f", foreground: true }), "DeviceLocked")
+      assert.strictEqual(classifyScreenSignal({ bundleId: "com.vendor.screensaver", foreground: true }), "ScreenBlank")
+      assert.strictEqual(classifyScreenSignal({ bundleId: "com.vendor.browser", foreground: true }), "ForegroundUse")
+    })
+  })
+})
