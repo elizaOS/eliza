@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { cargoText, cargoValue } from "../../targets/rust-inputs.ts"
+
+it("A Cargo input reads past its spelling", () => {
+  assert.strictEqual(cargoText(" Cargo.toml\u2066 "), "Cargo.toml")
+  assert.deepStrictEqual(cargoValue({ ["dependencies\u2069"]: { local: { ["path\u206a"]: "../local\ufe0f" } } }), { dependencies: { local: { path: "../local" } } })
+  assert.strictEqual(cargoText("src/lib.rs\u2066"), "src/lib.rs")
+})

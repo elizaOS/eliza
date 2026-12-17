@@ -30,11 +30,27 @@ export function rustSourceInputs(file: string): { includes: ReturnType<typeof ru
   });
 }
 
-const table = (value: unknown): Record<string, unknown> => isRecord(value) ? value : {};
+// eslint-disable-next-line no-control-regex
+export function cargoText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function cargoValue(value: unknown): unknown {
+  if (typeof value === "string") return cargoText(value)
+  if (Array.isArray(value)) return value.map((item) => cargoValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[cargoText(key)] = cargoValue(item)
+    return plain
+  }
+  return value
+}
+
+const table = (value: unknown): Record<string, unknown> => isRecord(value) ? cargoValue(value) as Record<string, unknown> : {};
 
 export function cargoInputs(file: string) {
   return cachedFileData(file, "cargoInputs", (bytes) => {
-    const manifest = parseToml(bytes.toString("utf8"));
+    const manifest = cargoValue(parseToml(bytes.toString("utf8"))) as Record<string, any>;
     const paths: string[] = [];
     let inherited = false;
     const dependencies = (deps: unknown) => {
@@ -80,8 +96,8 @@ function trackedFile(root: string, file: string): boolean {
 }
 
 export function untrackedRustInput(ownerDir: string, file: string, replay = false): string | undefined {
-  ownerDir = path.resolve(ownerDir);
-  file = path.resolve(file);
+  ownerDir = path.resolve(cargoText(ownerDir));
+  file = path.resolve(cargoText(file));
   const rel = path.relative(ownerDir, file);
   const manifest = path.basename(file) === "Cargo.toml";
   const config = /^config(?:\.toml)?$/.test(path.basename(file)) && (path.basename(path.dirname(file)) === ".cargo"
