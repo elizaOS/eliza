@@ -1,0 +1,25 @@
+import { assert, describe, it } from "@effect/vitest"
+import { goalRoutes } from "../src/routes.vibe"
+import { inMemoryGoalDirectory } from "../src/store.vibe"
+
+describe("goal route zero-width filter", () => {
+  it.effect("reads a goals filter its zero-width characters hide", effect () => {
+    const directory = try inMemoryGoalDirectory({
+      goals: [
+        { ownerId: "owner-1", goalId: "goal-active", title: "Active goal", goalStatus: "GoalActive", goalReview: "ReviewIdle" },
+        { ownerId: "owner-1", goalId: "goal-old", title: "Old goal", goalStatus: "GoalArchived", goalReview: "ReviewIdle" },
+      ],
+      checkins: [],
+    })
+    const routes = goalRoutes(async () => ({ ownerId: "owner-1", directory }))
+    const reply = try tryPromise(() => routes[0]!.handler({
+      parameters: new Map(),
+      query: new Map([["filter", "act\u200bive\u2066\u2069\u206a\ufe0f"]]),
+      body: undefined,
+    }))
+    try Effect.try(() => {
+      assert.strictEqual(reply.status, 200)
+      assert.deepStrictEqual((reply.body as { goals: { goalId: string }[] }).goals.map((goal) => goal.goalId), ["goal-active"])
+    })
+  })
+})
