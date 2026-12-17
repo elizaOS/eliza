@@ -19,7 +19,18 @@ const TESTS = ["test/**/*.test.{ts,tsx,vibe}", "generated/stories/stories.test.t
 const BROWSER = ["test/**/*.browser.test.{ts,tsx,vibe}", "generated/stories/stories.browser.test.tsx"];
 const CONFIG_NAMES = [...SUBDIR_VITEST_CONFIG_NAMES, ...SUBDIR_VITEST_CONFIG_NAMES.map((name) => name.replace("vitest.", "vite."))];
 
-function wantsBrowserProject(argv: readonly string[]): boolean {
+// eslint-disable-next-line no-control-regex
+export function vitestText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function vitestMode(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase()
+}
+
+export function wantsBrowserProject(rawArgv: readonly string[]): boolean {
+  const argv = rawArgv.map((arg) => vitestText(arg));
   if (!argv.some((arg) => /vitest/i.test(arg))) return true;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -68,7 +79,7 @@ function usesVibe(root: string): boolean {
 export const project = ({ root, tests = TESTS, plugins = [] }: Project): ViteUserConfigFnPromise =>
   defineConfig(async ({ mode }) => {
     const browser = wantsBrowserProject(process.argv) && fs.globSync(BROWSER, { cwd: root }).length > 0;
-    const selected = mode === "nightly" ? "nightly" : "normal", defaultReceipt = testReceipt(root, selected);
+    const selected = vitestMode(mode) === "nightly" ? "nightly" : "normal", defaultReceipt = testReceipt(vitestText(root), selected);
     let activeReceipt = defaultReceipt;
     let activeShard: { index: number; count: number } | undefined;
     let fingerprint: string | undefined, complete = false;
@@ -88,8 +99,8 @@ export const project = ({ root, tests = TESTS, plugins = [] }: Project): ViteUse
       onInit(ctx) {
         const config = ctx.config as typeof ctx.config & { _cliFilters?: readonly string[]; standalone?: boolean };
         vitestCtx = ctx as typeof ctx & { filenamePattern?: readonly string[] };
-        const otherProject = config.project.some((name) => name !== "node" && name !== "!browser");
-        if (!underSpecCheck && (otherProject || (mode !== "test" && mode !== "nightly"))) return;
+        const otherProject = config.project.some((name) => vitestText(name) !== "node" && vitestText(name) !== "!browser");
+        if (!underSpecCheck && (otherProject || (vitestMode(mode) !== "test" && vitestMode(mode) !== "nightly"))) return;
         const shard = config.shard;
         if (shard && Number.isInteger(shard.index) && Number.isInteger(shard.count) && shard.count >= 1 && shard.index >= 1 && shard.index <= shard.count) {
           activeShard = { index: shard.index, count: shard.count };
@@ -110,7 +121,7 @@ export const project = ({ root, tests = TESTS, plugins = [] }: Project): ViteUse
       },
       onTestRunStart(specifications) {
         scheduled.clear();
-        complete = fingerprint !== undefined && !vitestCtx?.filenamePattern?.length && specifications.every((specification) => specification.project.name === "node"
+        complete = fingerprint !== undefined && !vitestCtx?.filenamePattern?.length && specifications.every((specification) => vitestText(specification.project.name) === "node"
           && !specification.testLines && !specification.testNamePattern && !specification.testIds && !specification.testTagsFilter);
         for (const specification of specifications) scheduled.add(specification.moduleId);
       },

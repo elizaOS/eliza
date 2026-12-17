@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { vitestText, wantsBrowserProject } from "../../testing/vitest.ts"
+
+it("A vitest project reads past its spelling", () => {
+  assert.strictEqual(vitestText(" --project\u2066 "), "--project")
+  assert.isFalse(wantsBrowserProject(["vitest", "--project\u2069", "node\u206a"]))
+  assert.isTrue(wantsBrowserProject(["vitest", "--project=browser\ufe0f"]))
+  assert.isTrue(wantsBrowserProject(["vitest\u2066", "--browser\u2069"]))
+  assert.isFalse(wantsBrowserProject(["vitest", "-p", "!browser\u206a"]))
+})
