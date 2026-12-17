@@ -854,16 +854,17 @@ it.live(`A call, dial, keypad, text or contact change goes only to the recipient
 
 const telephony = "spec/agent/deviceActions/telephony.md"
 
-it.effect(`A written number is read as its one dial form: one digit may follow a country code, and a trunk (0) is dropped after +44, +49 and +41 and kept as a 0 after +39, +378 and +225 (${telephony}, "A proposed number is the owner's own, written or spoken in this message and not only inside the text to send"; ${telephony}, "The model's own recipient is grounded as it proposed it, and an invented one is handed back once")`, effect () => {
+it.effect(`A written number is read as its one dial form: one digit may follow a country code, and a trunk (0) is dropped after a trunk-0 country code such as +44, +33, +61 or +62 and kept as a 0 after +39, +378 and +225 (${telephony}, "A proposed number is the owner's own, written or spoken in this message and not only inside the text to send"; ${telephony}, "The model's own recipient is grounded as it proposed it, and an invented one is handed back once")`, effect () => {
   const forms = [
     "+33 1 23 45 67 89", "+61 2 9876 5432", "+54 9 11 1234-5678", "+33 1 2 34 56 78",
     "+44 (0)20 7946 0958", "+49(0)30 1234567", "+41 (0) 44 668 18 00", "+39 (0)55 123 4567", "+39 (0)6 1234 5678",
     "+378 (0)549 882 123", "+225 (0)7 07 12 34 56", "+44 (0)",
+    "+33 (0)1 42 68 53 00", "+31 (0)20 123 4567", "+61 (0)2 9876 5432", "+62 (0)21 1234 5678", "+81 (0)3 1234 5678", "+353 (0)1 123 4567",
   ]
   const call = (number: string) => ({ type: "phone_call", target: { kind: "number", number } }) as DeviceOperation
   try Effect.try(() => assert.deepStrictEqual({
     dialForms: forms.map((written) => [written, phoneDialNumber(written)]),
-    written: [writtenPhoneNumbers("+39 (0)55 123 4567"), writtenPhoneNumbers("+44 (0)20 7946 0958")],
+    written: [writtenPhoneNumbers("+39 (0)55 123 4567"), writtenPhoneNumbers("+44 (0)20 7946 0958"), writtenPhoneNumbers("call +33 (0)1 42 68 53 00 please")],
     grounded: [
       groundTelephonyTarget(withDialNumber(call("+39 (0)55 123 4567")) as DeviceOperation, "call +39 (0)55 123 4567", [], false),
       groundTelephonyTarget(call("+390551234567"), "call +39 (0)55 123 4567", [], false),
@@ -876,8 +877,10 @@ it.effect(`A written number is read as its one dial form: one digit may follow a
       ["+44 (0)20 7946 0958", "+442079460958"], ["+49(0)30 1234567", "+49301234567"], ["+41 (0) 44 668 18 00", "+41446681800"],
       ["+39 (0)55 123 4567", "+390551234567"], ["+39 (0)6 1234 5678", "+390612345678"], ["+378 (0)549 882 123", "+3780549882123"],
       ["+225 (0)7 07 12 34 56", "+2250707123456"], ["+44 (0)", undefined],
+      ["+33 (0)1 42 68 53 00", "+33142685300"], ["+31 (0)20 123 4567", "+31201234567"], ["+61 (0)2 9876 5432", "+61298765432"],
+      ["+62 (0)21 1234 5678", "+622112345678"], ["+81 (0)3 1234 5678", "+81312345678"], ["+353 (0)1 123 4567", "+35311234567"],
     ],
-    written: [["+390551234567"], ["+442079460958"]],
+    written: [["+390551234567"], ["+442079460958"], ["+33142685300"]],
     grounded: [
       { kind: "grounded", operation: call("+390551234567") },
       { kind: "grounded", operation: call("+390551234567") },

@@ -12,7 +12,7 @@ const shortestNumber = 3
 
 function withoutTrunk(written: string): string {
   return written
-    .replace(/^\+(44|49|41)( ?)\(0\) ?(?=\d)/, "+$1$2")
+    .replace(/^\+(20|27|31|32|33|40|41|43|44|46|49|54|60|61|62|63|64|66|81|82|84|86|90|91|234|254|353|358|359|380|381|385|386|421|966|971|972)( ?)\(0\) ?(?=\d)/, "+$1$2")
     .replace(/^\+(39|378|225)( ?)\(0\) ?(?=\d)/, (_whole: string, code: string, space: string) => `+${code}${space}0`)
 }
 
