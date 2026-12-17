@@ -31,8 +31,6 @@ module node {
 
   const sessionCookie = "eliza-console"
   const hostPackage = "@elizaos/agent-host"
-  const loopbackNames = new Set(["localhost", "127.0.0.1", "[::1]"])
-  const loopbackPeers = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"])
 
   const packageNames = new Map<string, string | undefined>()
 
@@ -81,7 +79,32 @@ module node {
 
   function hostName(host: string | undefined): string {
     if (host === undefined) return ""
-    return host.startsWith("[") ? host.slice(0, host.indexOf("]") + 1) : host.split(":")[0]
+    return host.startsWith("[") ? host.slice(1, host.indexOf("]")) : host.split(":")[0]
+  }
+
+  function ipv4Loopback(address: string): boolean {
+    const octets = address.split(".")
+    return octets.length === 4 && octets[0] === "127"
+      && octets.every((octet) => /^\d{1,3}$/.test(octet) && Number(octet) <= 255 && String(Number(octet)) === octet)
+  }
+
+  function loopbackAddress(address: string): boolean {
+    const value = address.toLowerCase()
+    if (value === "localhost" || ipv4Loopback(value)) return true
+    if (!value.includes(":")) return false
+    const embedded = /^(.*:)(\d+\.\d+\.\d+\.\d+)$/.exec(value)
+    if (embedded !== null && embedded[2].split(".").some((octet) => Number(octet) > 255)) return false
+    const spelled = embedded === null ? value : embedded[1] + embedded[2].split(".").map((octet) => Number(octet).toString(16).padStart(2, "0")).join("").replace(/(.{4})(.{4})/, "$1:$2")
+    const halves = spelled.split("::")
+    if (halves.length > 2) return false
+    const head = halves[0] === "" ? [] : halves[0].split(":")
+    const tail = halves.length === 1 || halves[1] === "" ? [] : halves[1].split(":")
+    if (halves.length === 2 && head.length + tail.length > 7) return false
+    const groups = halves.length === 1 ? head : [...head, ...Array.from({ length: 8 - head.length - tail.length }, () => "0"), ...tail]
+    if (groups.length !== 8 || groups.some((group) => !/^[0-9a-f]{1,4}$/.test(group))) return false
+    const words = groups.map((group) => Number.parseInt(group, 16))
+    if (words.slice(0, 7).every((word) => word === 0)) return words[7] === 1
+    return words.slice(0, 5).every((word) => word === 0) && words[5] === 0xffff && words[6] >> 8 === 127
   }
 
   function cookieOf(request: IncomingMessage): string {
@@ -229,8 +252,8 @@ module node {
         site: fetchSite(request.headers["sec-fetch-site"]),
         write: !["GET", "HEAD"].includes(request.method ?? "GET"),
         originMatches: origin !== undefined && request.headers.origin === origin,
-        loopbackHost: loopbackNames.has(hostName(request.headers.host)),
-        loopbackPeer: loopbackPeers.has(request.socket.remoteAddress ?? ""),
+        loopbackHost: loopbackAddress(hostName(request.headers.host)),
+        loopbackPeer: loopbackAddress(request.socket.remoteAddress ?? ""),
         session: sameSecret(cookieOf(request), session),
       })
       if (!allowed) {
