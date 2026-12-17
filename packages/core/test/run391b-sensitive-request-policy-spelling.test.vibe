@@ -7,4 +7,8 @@ it("A sensitive request reads past its spelling", () => {
   assert.strictEqual(defaultSensitiveRequestPolicy("payment\u206a" as never, "any_payer\ufe0f" as never).actor, "any_payer")
   assert.deepStrictEqual(redactSensitiveRequestMetadata({ ["apiKey\u2066"]: "secret", note: "kept\u2069" }), { apiKey: "[redacted]", note: "kept" })
   assert.strictEqual(sensitiveRequestEnvironmentFromSettings({ cloudApiKey: "key\u2066", cloudEnabled: "yes\u2069" }).cloud?.available, true)
+  const circular: Record<string, unknown> = { note: "kept\u2069" }
+  circular.self = circular
+  assert.deepStrictEqual(redactSensitiveRequestMetadata(circular), { note: "kept", self: null })
+  assert.deepStrictEqual(redactSensitiveRequestMetadata({ ["note\u2069"]: "decorated", note: "exact" }), { note: "exact" })
 })
