@@ -6,6 +6,7 @@ describe("slackConversationDeepLink zero-width account channel", () => {
     try Effect.try(() => {
       assert.strictEqual(slackConversationDeepLink("acct\u200b-1\u206a\ufe0f", "gen\u2066eral", "1\u2069"), "/slack/conversations/acct-1/general/1")
       assert.strictEqual(slackConversationDeepLink("acct-1", "general"), "/slack/conversations/acct-1/general")
+      assert.strictEqual(slackConversationDeepLink("C0123ABCDEF", "General"), "/slack/conversations/C0123ABCDEF/General")
       assert.strictEqual(slackConversationDeepLink("acct-1", "a/b?c#d", "1.5"), "/slack/conversations/acct-1/a%2Fb%3Fc%23d/1.5")
       assert.throws(() => slackConversationDeepLink("\u200b\u2066", "general"))
       assert.throws(() => slackConversationDeepLink("acct-1", " \u2069 "))
