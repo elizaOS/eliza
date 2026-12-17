@@ -22,7 +22,18 @@ module dom {
 }
 import { currentWindow, dispatchNavigateView } from dom
 
+// eslint-disable-next-line no-control-regex
+export function navigationText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function navigationPath(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
 export function createCompletedActionNavigationState(readPath: () => string) {
+  const plainReadPath = () => navigationPath(readPath())
   const MAX_TRACKED_HANDOFFS = 256
   const handledHandoffs = new Set<string>()
   const pendingHandoffs = new Map<
@@ -51,13 +62,14 @@ export function createCompletedActionNavigationState(readPath: () => string) {
     observeNavigationEpoch()
     const initialWindow = observedWindow
     const initialEpoch = navigationEpoch
-    const initialPath = readPath()
+    const initialPath = plainReadPath()
     return () =>
       observedWindow === initialWindow
       && navigationEpoch === initialEpoch
-      && readPath() === initialPath
+      && plainReadPath() === initialPath
   }
-  function rememberHandledHandoff(id: string): void {
+  function rememberHandledHandoff(rawId: string): void {
+    const id = navigationText(rawId)
     pendingHandoffs.delete(id)
     handledHandoffs.delete(id)
     handledHandoffs.add(id)
@@ -68,14 +80,15 @@ export function createCompletedActionNavigationState(readPath: () => string) {
     }
   }
   function rememberPendingHandoff(
-    id: string,
+    rawId: string,
     snapshot: {
       navigationEpoch: number
       path: string
     },
   ): void {
+    const id = navigationText(rawId)
     pendingHandoffs.delete(id)
-    pendingHandoffs.set(id, snapshot)
+    pendingHandoffs.set(id, { navigationEpoch: snapshot.navigationEpoch, path: navigationPath(snapshot.path) })
     while (pendingHandoffs.size > MAX_TRACKED_HANDOFFS) {
       const oldest = pendingHandoffs.keys().next().value
       if (typeof oldest !== "string") break
@@ -89,16 +102,17 @@ export function createCompletedActionNavigationState(readPath: () => string) {
     const target = currentWindow()
     if (target === undefined) return false
     observeNavigationEpoch()
-    const id = normalizeCompletedActionHandoffId(
-      detail.completedActionHandoffId,
+    const rawId = normalizeCompletedActionHandoffId(
+      detail.completedActionHandoffId ? navigationText(detail.completedActionHandoffId) : detail.completedActionHandoffId,
     )
+    const id = rawId ? navigationText(rawId) : rawId
     if (id && handledHandoffs.has(id)) return false
-    const path = readPath()
+    const path = plainReadPath()
     const pending = id ? pendingHandoffs.get(id) : undefined
     if (
       id
       && pending
-      && (pending.navigationEpoch !== navigationEpoch || pending.path !== path)
+      && (pending.navigationEpoch !== navigationEpoch || navigationPath(pending.path) !== path)
     ) {
       rememberHandledHandoff(id)
       return false
@@ -118,7 +132,7 @@ export function createCompletedActionNavigationState(readPath: () => string) {
   ): void {
     if (
       !event.cancelable
-      || !normalizeCompletedActionHandoffId(detail?.completedActionHandoffId)
+      || !normalizeCompletedActionHandoffId(detail?.completedActionHandoffId ? navigationText(detail.completedActionHandoffId) : detail?.completedActionHandoffId)
     ) {
       return
     }

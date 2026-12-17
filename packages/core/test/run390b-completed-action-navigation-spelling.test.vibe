@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { createCompletedActionNavigationState, navigationText } from "../src/views/completed-action-navigation.vibe"
+
+it("A completed action handoff reads past its spelling", () => {
+  assert.strictEqual(navigationText(" /room\u2066 "), "/room")
+  let path = "/room\u2069"
+  const state = createCompletedActionNavigationState(() => path)
+  const fence = state.captureCompletedActionNavigationFence()
+  path = "/room\u206a"
+  assert.isTrue(fence())
+  path = "/other\ufe0f"
+  assert.isFalse(fence())
+})
