@@ -190,7 +190,7 @@ export function openJournal(dir: string, limit = JOURNAL_BYTES): Journal {
     const outputs = shown.filter((slot) => slot.output);
     let lines = 0;
     let from = outputs.length;
-    while (from > 0 && lines < tail) lines += newlines(lineOf(outputs[--from]!));
+    while (from > 0 && lines < tail) lines += linesIn(lineOf(outputs[--from]!));
     return { shown, skip: new Set(outputs.slice(0, from)) };
   };
 
@@ -228,9 +228,12 @@ function index(text: string): Slot[] {
   return slots;
 }
 
-const newlines = (line: string) => {
+/** Lines an output frame holds: its newlines, plus a last line still being written (no newline yet). */
+const linesIn = (line: string) => {
   const data = (JSON.parse(line) as { data?: unknown }).data;
-  return typeof data === "string" ? Buffer.from(data, "base64").toString().split("\n").length - 1 : 0;
+  if (typeof data !== "string") return 0;
+  const text = Buffer.from(data, "base64").toString();
+  return text.split("\n").length - 1 + (text !== "" && !text.endsWith("\n") ? 1 : 0);
 };
 
 // ------------------------------------------------------------- jobs on disk
