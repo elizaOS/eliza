@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { failureText, normalizeActionFailureProvenanceOrThrow, readActionFailureProvenance } from "../src/types/action-failure.vibe"
+
+it("An action failure reads past its spelling", () => {
+  assert.strictEqual(failureText(" handler_error\u2066 "), "handler_error")
+  assert.deepStrictEqual(normalizeActionFailureProvenanceOrThrow({ ["kind\u2069"]: "handler_error\u206a", boundary: "handler\ufe0f", code: "E_TIMEOUT\u2066", retryable: true }), { kind: "handler_error", boundary: "handler", code: "E_TIMEOUT", retryable: true })
+  assert.deepStrictEqual(readActionFailureProvenance({ ["failureProvenance\u2066"]: { kind: "missing_capability", boundary: "capability\u2069", code: "no_camera\u206a", retryable: false } }), { kind: "missing_capability", boundary: "capability", code: "no_camera", retryable: false })
+})

@@ -26,14 +26,38 @@ export type ActionFailureKind = ActionFailureProvenance["kind"]
 
 export error InvalidActionFailureProvenance { message: string }
 
+// eslint-disable-next-line no-control-regex
+export function failureText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function failureKind(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase()
+}
+
+export function failureValue(value: unknown): unknown {
+  if (typeof value === "string") return failureText(value)
+  if (Array.isArray(value)) return value.map((item) => failureValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[failureText(key)] = failureValue(item)
+    return plain
+  }
+  return value
+}
+
 export effect function normalizeActionFailureProvenance(
   value: unknown,
 ): ActionFailureProvenance!InvalidActionFailureProvenance {
-  const record = asObjectRecord(value)
+  const rawRecord = asObjectRecord(value)
+  const record = rawRecord ? failureValue(rawRecord) as Record<string, unknown> : rawRecord
+  if (record && typeof record.kind === "string") record.kind = failureKind(record.kind)
+  if (record && typeof record.boundary === "string") record.boundary = failureKind(record.boundary)
   if (!record) {
     throw new InvalidActionFailureProvenance({ message: "ActionResult.failureProvenance must be an object." })
   }
-  const code = typeof record.code === "string" ? record.code.trim() : ""
+  const code = typeof record.code === "string" ? failureText(record.code) : ""
   if (!code) {
     throw new InvalidActionFailureProvenance({ message: "ActionResult.failureProvenance.code must be a non-empty string." })
   }
@@ -82,7 +106,8 @@ export const normalizeActionFailureProvenanceOrThrow = thrown(failingAs(TypeErro
 export function readActionFailureProvenance(
   error: unknown,
 ): ActionFailureProvenance | null {
-  const record = asObjectRecord(error)
+  const rawRecord = asObjectRecord(error)
+  const record = rawRecord ? failureValue(rawRecord) as Record<string, unknown> : rawRecord
   if (!record) return null
   const candidate = record.failureProvenance
     ?? asObjectRecord(record.context)?.failureProvenance
