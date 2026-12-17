@@ -1,4 +1,4 @@
-// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder"; spec/reminders/lists.md, "Story: Keep the reminders I saved before this version"; spec/reminders/index.md, "Story: Preserve a reminder and its escalation policy"
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder"; spec/reminders/lists.md, "Story: Import saved reminder lists into the agent"; spec/reminders/index.md, "Story: Preserve a reminder and its escalation policy"
 import { assert, it } from "@effect/vitest"
 import type { ScheduledTaskView, VerbRequest } from "@elizaos/agent-host"
 import type { Memory } from "@elizaos/core"
@@ -37,8 +37,8 @@ module node {
     return JSON.parse(new TextDecoder().decode(bytes))
   }
   /** @throws {never} */
-  export function writeEarlier(dir: string, document: unknown): string {
-    const file = join(dir, "earlier.json")
+  export function writeImportFile(dir: string, document: unknown): string {
+    const file = join(dir, "import.json")
     writeFileSync(file, typeof document === "string" ? document : JSON.stringify(document))
     return file
   }
@@ -48,7 +48,7 @@ module node {
     writeFileSync(join(dir, "reminders", "deliveries.json"), text)
   }
 }
-import { jsonResponse, remindersRuntime, savedDocument, scratch, sentJson, writeCorruptDeliveries, writeEarlier } from node
+import { jsonResponse, remindersRuntime, savedDocument, scratch, sentJson, writeCorruptDeliveries, writeImportFile } from node
 
 const zone = "America/New_York"
 const start = Date.parse("2026-11-30T14:00:00.000Z")
@@ -118,9 +118,9 @@ interface Phone {
   readonly call: (method: string, path: string, body?: unknown) => Promise<{ readonly status: number; readonly body: Record<string, unknown> }>
 }
 
-function phoneOver(dir: string, port: ReminderTasks, earlierDocument?: string, timeZone = zone): Phone {
+function phoneOver(dir: string, port: ReminderTasks, importDocument?: string, timeZone = zone): Phone {
   const clock = { ms: start }
-  const book = remindersBook({ store: remindersStore({ stateDirectory: dir, now: () => clock.ms, ...(earlierDocument === undefined ? {} : { earlierDocument }) }), tasks: () => port, timeZone })
+  const book = remindersBook({ store: remindersStore({ stateDirectory: dir, now: () => clock.ms, ...(importDocument === undefined ? {} : { importDocument }) }), tasks: () => port, timeZone })
   const routes = remindersRoutes(book)
   const call = async (method: string, path: string, body?: unknown) => {
     const [pathname = "", search = ""] = path.split("?")
@@ -363,7 +363,7 @@ it.effect("A stored reminder keeps at most fifty subtasks with bounded titles (s
   ))
 })
 
-it.effect("Keep the reminders I saved before this version (spec/reminders/lists.md, \"The earlier document is adopted once, exactly, and never over the current lists\")", () => effect {
+it.effect("Import saved reminder lists into the agent (spec/reminders/lists.md, \"The saved document is imported once, exactly, and never over the current lists\")", () => effect {
   const earlier: RemindersSnapshot = {
     version: 7, updatedAtMs: start, deletedAgentTaskIds: [],
     lists: [
@@ -379,11 +379,11 @@ it.effect("Keep the reminders I saved before this version (spec/reminders/lists.
   const adoptedDir = scratch()
   const unreadableDir = scratch()
   const said = try tryPromise(async () => {
-    const file = writeEarlier(adoptedDir, earlier)
+    const file = writeImportFile(adoptedDir, earlier)
     const first = await phoneOver(adoptedDir, scheduler().port, file).call("GET", "/api/reminders")
-    writeEarlier(adoptedDir, { ...earlier, items: [] })
+    writeImportFile(adoptedDir, { ...earlier, items: [] })
     const second = await phoneOver(adoptedDir, scheduler().port, file).call("GET", "/api/reminders")
-    const unreadable = await phoneOver(unreadableDir, scheduler().port, writeEarlier(unreadableDir, "{not json")).call("GET", "/api/reminders")
+    const unreadable = await phoneOver(unreadableDir, scheduler().port, writeImportFile(unreadableDir, "{not json")).call("GET", "/api/reminders")
     return { first: first.body, second: bodySnapshot(second).items.map((entry) => entry.id), unreadable: unreadable.status }
   })
   try Effect.try(() => assert.deepStrictEqual(said, { first: { ...earlier }, second: ["rem-1"], unreadable: 503 }))
@@ -452,7 +452,7 @@ it.effect("Ask in chat and keep it in the app: chat reminders join the list, a r
       flagged: false, subtasks: [], completed: false, completedAtMs: null, snoozedUntilMs: null, notifiedAtMs: null, agentTaskId: "cron-1", revision: 1, createdAtMs: start, updatedAtMs: start,
     }],
   }
-  const phone = phoneOver(dir, scheduled.port, writeEarlier(dir, earlier))
+  const phone = phoneOver(dir, scheduled.port, writeImportFile(dir, earlier))
   const said = try tryPromise(async () => {
     const read = async () => bodySnapshot(await phone.call("GET", "/api/reminders")).items
     const first = await read()
@@ -634,14 +634,14 @@ it.effect("An impossible civil due date is refused instead of rolling into the n
     const reopenedItem = Option.getOrUndefined(Schema.decodeUnknownOption(ReminderItemSchema)(reopened.body.item))
     const early = await phone.call("POST", items, { title: "Crosses into supported civil year", dueDate: "1969-12-31T23:30:00-07:00", dueTime, alertMinutes: 0 })
     const offset = await phone.call("POST", items, { title: "Offset day", dueDate: "2026-12-05t00:30:00+0200", dueTime, alertMinutes: 0 })
-    const legacy = await phone.call("POST", items, { title: "Legacy day", dueDate: "12/04/2026 12:30 GMT", dueTime, alertMinutes: 0 })
+    const plainDay = await phone.call("POST", items, { title: "Plain day", dueDate: "12/04/2026 12:30 GMT", dueTime, alertMinutes: 0 })
     const due = (reply: Awaited<ReturnType<typeof phone.call>>) => Option.getOrUndefined(Schema.decodeUnknownOption(ReminderItemSchema)(reply.body.item))?.dueDate
     return {
       chat: [february30?.success, february29?.success, april31?.success, chatEdit?.success, loose?.success, expanded?.success, february30Name?.success, february29Name?.success, april31Name?.success, dayFirstName?.success, overNamed?.success, zeroNamed?.success, unreadable?.success],
       api: [[routeCreate.status, routeCreate.body.error], [routeEdit.status, routeEdit.body.error], [routeReopen.status, routeReopen.body.error], [numericRoute.status, numericRoute.body.error], [routeCreateName.status, routeCreateName.body.error], [routeEditName.status, routeEditName.body.error], [routeCreateUnreadable.status, routeCreateUnreadable.body.error], [routeEditUnreadable.status, routeEditUnreadable.body.error]],
       kept: [invalidKept, JSON.stringify(after) === JSON.stringify(before)],
       valid: [rolled?.success, february28Name?.success, leapName?.success, reopened.status, reopenedItem?.dueDate ?? null, reopenedItem?.dueMinute ?? null],
-      instants: [[early.status, due(early)], [offset.status, due(offset)], [legacy.status, due(legacy)]],
+      instants: [[early.status, due(early)], [offset.status, due(offset)], [plainDay.status, due(plainDay)]],
     }
   })
   try Effect.try(() => assert.deepStrictEqual(results, {
@@ -716,7 +716,7 @@ it.effect("A due date that states no year is refused instead of silently resolvi
   }))
 })
 
-it.effect("Preserve reminder delivery records across restarts without replacing existing rows or escalating dismissed or early reminders (spec/reminders/index.md, \"Story: Preserve a reminder and its escalation policy\"; spec/reminders/index.md, \"A legacy reminder is imported only into the matching owner without replacing a current row\"; spec/reminders/index.md, \"A pending reminder escalates when its escalation deadline has arrived\")", () => effect {
+it.effect("Preserve reminder delivery records across restarts without replacing existing rows or escalating dismissed or early reminders (spec/reminders/index.md, \"Story: Preserve a reminder and its escalation policy\"; spec/reminders/index.md, \"A reminder is imported only into the matching owner without replacing a current row\"; spec/reminders/index.md, \"A pending reminder escalates when its escalation deadline has arrived\")", () => effect {
   const dir = scratch()
   const pending = { ownerId: "owner-1", reminderId: "rem-pending", scheduledAt: 1000, escalationAt: 2000, deliveryStatus: "ReminderPending" as const, attempt: 0 }
   const duplicate = { ownerId: "owner-1", reminderId: "rem-pending", scheduledAt: 1000, escalationAt: 9999, deliveryStatus: "ReminderDismissed" as const, attempt: 3 }
