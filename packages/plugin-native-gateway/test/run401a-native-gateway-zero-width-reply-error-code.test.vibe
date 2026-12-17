@@ -13,18 +13,20 @@ describe("gateway zero-width reply error code", () => {
       },
       disconnect: async () => { activeUrl = null; activeSession = null },
       getConnectionInfo: async () => ({ url: activeUrl, sessionId: activeSession }),
-      send: async () => ({
-        ok: false,
-        error: { code: "unauth\u200b\u2066\u2069\u206a\ufe0forized", message: "Sign\u200b in" },
-      }),
+      send: async (request: { method: string }) => request.method === "empty"
+        ? { ok: false, error: { code: "\u2066\ufe0f", message: "No\u2069pe" } }
+        : { ok: false, error: { code: "unauth\u200b\u2066\u2069\u206a\ufe0forized", message: "Sign\u200b in" } },
     }
     provide gatewayMachine() {
       try Effect.scoped(effect {
         const session = try openManagedGatewaySession({ url: "wss://gw-a.local" }, port as never)
         const reply = try session.send({ method: "status" } as never)
+        const empty = try session.send({ method: "empty" } as never)
         try Effect.try(() => {
           assert.strictEqual(reply.error?.code, "unauthorized")
-          assert.strictEqual(reply.error?.message, "Sign\u200b in")
+          assert.strictEqual(reply.error?.message, "Sign in")
+          assert.strictEqual(empty.error?.code, "unknown")
+          assert.strictEqual(empty.error?.message, "Nope")
         })
       })
     }
