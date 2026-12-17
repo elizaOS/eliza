@@ -9,4 +9,7 @@ it("A character reads past its spelling", () => {
   assert.deepStrictEqual(normalized.topics, ["music"])
   assert.deepStrictEqual(normalized.plugins, ["@elizaos/plugin-sql"])
   assert.strictEqual(mergeCharacterDefaults({ name: "\u2066" }).name, "Unnamed Character")
+  const multiline = normalizeCharacterInput({ name: "Eliza", bio: "line1\nline2\tindented", system: "first\nsecond" })
+  assert.deepStrictEqual(multiline.bio, ["line1\nline2\tindented"])
+  assert.strictEqual(multiline.system, "first\nsecond")
 })
