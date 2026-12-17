@@ -213,7 +213,7 @@ export function boxHomeFiles(machine: Pick<MachineConfig, "homeFiles">, homeDir 
     let cache: unknown;
     try { cache = JSON.parse(bytes.toString("utf8")); } catch { return []; }
     const { apiUrl, boxToken } = typeof cache === "object" && cache !== null ? cache as Record<string, unknown> : {};
-    return [[normalized, typeof boxToken === "string" ? Buffer.from(JSON.stringify({ apiUrl, boxToken }) + "\n") : bytes]];
+    return typeof apiUrl === "string" && apiUrl !== "" && typeof boxToken === "string" && boxToken !== "" ? [[normalized, Buffer.from(JSON.stringify({ apiUrl, boxToken }) + "\n")]] : [];
   });
 }
 
