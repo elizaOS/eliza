@@ -2,7 +2,7 @@ import { assert, it } from "@effect/vitest"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { loadTokens, sameTokenText, tokenText, writeTextIfChanged } from "../../design/project.ts"
+import { buildTokenProject, loadTokens, sameTokenText, tokenText, writeTextIfChanged } from "../../design/project.ts"
 
 it("Design tokens read past their spelling", () => {
   assert.strictEqual(tokenText("\ufeff {\"color\":{}}"), "{\"color\":{}}")
@@ -17,4 +17,7 @@ it("Design tokens read past their spelling", () => {
   assert.strictEqual(tokenText("\u2069{}"), "{}")
   assert.strictEqual(tokenText("\u206a{}"), "{}")
   assert.strictEqual(tokenText("\ufe0f{}"), "{}")
+  const built = buildTokenProject(directory + "\u2066")
+  assert.isTrue(built.every((file) => file.startsWith(path.join(directory, "generated"))))
+  assert.isFalse(fs.existsSync(directory + "\u2066"))
 })
