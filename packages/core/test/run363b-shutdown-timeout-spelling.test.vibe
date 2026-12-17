@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { writtenShutdownTimeoutMs } from "../src/runtime/lifecycle.vibe"
+
+it("The shutdown timeout reads as its spelling names it", () => {
+  assert.strictEqual(writtenShutdownTimeoutMs("1e3", 500), 500)
+  assert.strictEqual(writtenShutdownTimeoutMs("0x10", 500), 500)
+  assert.strictEqual(writtenShutdownTimeoutMs("250", 500), 250)
+  assert.strictEqual(writtenShutdownTimeoutMs("0", 500), 0)
+})
