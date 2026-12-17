@@ -25,6 +25,14 @@ describe("Safari zero-width selector", () => {
         assert.strictEqual(proposed.ok, true)
         assert.deepStrictEqual(queued.map((action) => action.selector), ["#submit"])
       })
+      const invisible = try Effect.exit(proposeManagedSafariAction({
+        id: "act-2", kind: "click", targetDomain: "amazon.com",
+        selector: "\u200b\u2066\ufe0f", reason: "Submit the order",
+      }, port as never))
+      try Effect.try(() => {
+        assert.isTrue(Exit.isFailure(invisible))
+        assert.deepStrictEqual(queued.map((action) => action.selector), ["#submit"])
+      })
     }
   })
 })
