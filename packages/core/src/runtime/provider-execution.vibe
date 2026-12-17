@@ -1,5 +1,7 @@
 // spec/core/providers/waiter.md, "Story: Release a caller with its own outcome"
+// spec/core/providers/work.md, "Cancellation of the final waiter aborts its work"
 // spec/core/providers/race.md, "Story: Release an aborted execution while observing native work"; spec/core/providers/race.md, "The invocation microtask checks the execution signal before starting"; spec/core/providers/race.md, "The first delivered race reaction fixes the shared outcome"
+import { Cause, Exit } from "effect"
 import { formatError } from "../utils/errors.vibe"
 import { Foreign, foreign } from "../edge.vibe"
 import type { ElizaError } from "../errors.vibe"
@@ -37,8 +39,29 @@ export interface InFlightProviderExecution {
   startedAtMonotonic: number
 }
 
-function abortedProviderExecution(reason: unknown): Foreign {
-  return new Foreign({ cause: reason ?? new Error("Provider execution aborted") })
+const fallbackAbortSignals = new WeakMap<Error, WeakSet<AbortSignal>>()
+const budgetTimeoutSignals = new WeakMap<TurnAbortedError, AbortSignal>()
+
+function createBudgetTimeoutError(executionSignal: AbortSignal): TurnAbortedError {
+  const error = new TurnAbortedError("providers-total-timeout")
+  budgetTimeoutSignals.set(error, executionSignal)
+  return error
+}
+
+function abortedProviderExecution(
+  reason: unknown,
+  primarySignal?: AbortSignal,
+  secondarySignal?: AbortSignal,
+): Foreign {
+  if (reason !== null && reason !== undefined) {
+    return new Foreign({ cause: reason })
+  }
+  const fallback = new Error("Provider execution aborted")
+  const signals = new WeakSet<AbortSignal>()
+  if (primarySignal) signals.add(primarySignal)
+  if (secondarySignal) signals.add(secondarySignal)
+  fallbackAbortSignals.set(fallback, signals)
+  return new Foreign({ cause: fallback })
 }
 
 export effect function awaitProviderExecution(
@@ -55,25 +78,55 @@ export effect function awaitProviderExecution(
     execution.waiters -= 1
     return true
   }
-  const joined = ensuring(Fiber.join(execution.work), sync(() => void release()))
-  const abandon = (reason: unknown) => effect {
-    if (release() && execution.waiters === 0) {
+  const detach = (reason: unknown): boolean => {
+    if (!release() || execution.waiters !== 0) return false
+    try {
       evict()
+    } finally {
       execution.controller.abort(reason)
     }
-    throw abortedProviderExecution(reason)
+    return true
   }
-  const bounded = budgetMs === undefined
-    ? joined
-    : raceFirst(joined, effect {
-      try sleep(budgetMs)
-      return try abandon(new TurnAbortedError("providers-total-timeout"))
-    })
-  if (!signal) return try bounded
-  const aborted = effect {
-    return try abandon(try whenAborted(signal))
+  const abandon = (reason: unknown, sourceSignal?: AbortSignal) => effect {
+    const abortedExecution = detach(reason)
+    throw abortedProviderExecution(
+      reason,
+      sourceSignal,
+      abortedExecution ? execution.controller.signal : undefined,
+    )
   }
-  return try (signal.aborted ? aborted : raceFirst(bounded, aborted))
+  const joined = onExit(
+    Fiber.join(execution.work),
+    (exit) =>
+      sync(() => {
+        if (!Exit.isFailure(exit) || !Cause.hasInterruptsOnly(exit.cause)) {
+          release()
+        }
+      }),
+  )
+  const runWait = effect {
+    if (signal?.aborted) {
+      return try abandon(signal.reason, signal)
+    }
+    if (typeof budgetMs === "number" && !Number.isNaN(budgetMs) && budgetMs <= 0) {
+      return try abandon(createBudgetTimeoutError(execution.controller.signal))
+    }
+    const bounded = typeof budgetMs === "number" && Number.isFinite(budgetMs)
+      ? raceFirst(joined, effect {
+        try sleep(budgetMs)
+        return try abandon(createBudgetTimeoutError(execution.controller.signal))
+      })
+      : joined
+    if (!signal) return try bounded
+    const aborted = effect {
+      return try abandon(try whenAborted(signal), signal)
+    }
+    return try raceFirst(bounded, aborted)
+  }
+  return try Effect.onInterrupt(
+    runWait,
+    () => sync(() => void detach(new TurnAbortedError("interrupted"))),
+  )
 }
 
 export function calculateProviderOverlaps(
@@ -102,15 +155,31 @@ export effect function runProviderExecution<T>(
   run: () => Promise<T>,
   signal: AbortSignal,
 ): T!Foreign {
+  if (signal.aborted) {
+    throw abortedProviderExecution(signal.reason, signal)
+  }
   const invoke = effect {
     try Effect.yieldNow
-    if (signal.aborted) throw abortedProviderExecution(signal.reason)
+    if (signal.aborted) throw abortedProviderExecution(signal.reason, signal)
     return try foreign(() => run())
   }
   const aborted = effect {
-    throw abortedProviderExecution(try whenAborted(signal))
+    throw abortedProviderExecution(try whenAborted(signal), signal)
   }
   return try raceFirst(invoke, aborted)
+}
+
+function matchesAbortSignal(
+  signal: AbortSignal | undefined,
+  cause: unknown,
+): boolean {
+  if (signal?.aborted !== true) return false
+  if (Object.is(cause, signal.reason)) return true
+  return (
+    signal.reason == null
+    && cause instanceof Error
+    && fallbackAbortSignals.get(cause)?.has(signal) === true
+  )
 }
 
 export function providerCancellationReason(
@@ -119,8 +188,9 @@ export function providerCancellationReason(
   cause: unknown,
 ): boolean {
   return (
-    (callerSignal?.aborted === true && cause === callerSignal.reason)
-    || (executionSignal.aborted && cause === executionSignal.reason)
+    (cause instanceof TurnAbortedError && budgetTimeoutSignals.get(cause) === executionSignal)
+    || matchesAbortSignal(callerSignal, cause)
+    || matchesAbortSignal(executionSignal, cause)
   )
 }
 
