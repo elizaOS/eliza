@@ -23,13 +23,20 @@ export function logPackagePrefix(name: string): string {
   return packageName.toLowerCase().includes("eliza") ? "[eliza]" : `[${packageName}]`
 }
 
+export function logPrefixNameArg(args: readonly string[]): string {
+  const named = args.find((a) => {
+    const eq = a.indexOf("=")
+    return eq > 0 && logPrefixText(a.slice(0, eq)).toLowerCase() === "--name"
+  })
+  return named === undefined ? "" : logPrefixText(named.slice(named.indexOf("=") + 1))
+}
+
 function resolveLogPrefix(): string {
   const appCliName = rawEnv("APP_CLI_NAME") === undefined ? "" : logPrefixText(rawEnv("APP_CLI_NAME")!)
   if (appCliName) return `[${appCliName}]`
   const packageName = rawEnv("npm_package_name") === undefined ? "" : logPrefixText(rawEnv("npm_package_name")!)
   if (packageName) return logPackagePrefix(packageName)
-  const named = processArgs().find((a) => logPrefixText(a.split("=")[0] ?? "").toLowerCase() === "--name")
-  const name = named === undefined ? "" : logPrefixText(named.slice(named.indexOf("=") + 1))
+  const name = logPrefixNameArg(processArgs())
   return name ? `[${name}]` : "[eliza]"
 }
 
