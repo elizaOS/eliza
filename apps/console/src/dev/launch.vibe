@@ -5,8 +5,10 @@ module node {
   export function launchPlugins(launch: string): string[] {
     const document: { policy?: { plugins?: { load?: unknown; product?: unknown } } } = JSON.parse(readFileSync(launch, "utf8"))
     const plugins = document.policy?.plugins
-    const load = Array.isArray(plugins?.load) ? plugins.load.filter((name): name is string => typeof name === "string") : []
-    return typeof plugins?.product === "string" ? [...load, plugins.product] : load
+    const clean = (name: unknown): string => typeof name === "string" ? name.trim() : ""
+    const load = Array.isArray(plugins?.load) ? plugins.load.map(clean).filter((name) => name.replace(/[\s\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u11a7\u11ff\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc\p{Mn}\p{Me}\p{Cf}\p{Co}\p{Cn}\p{Cs}]+/gu, "") !== "") : []
+    const product = clean(plugins?.product)
+    return product.replace(/[\s\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u11a7\u11ff\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc\p{Mn}\p{Me}\p{Cf}\p{Co}\p{Cn}\p{Cs}]+/gu, "") !== "" ? [...load, product] : load
   }
 }
 
