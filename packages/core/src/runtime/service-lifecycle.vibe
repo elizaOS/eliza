@@ -16,50 +16,7 @@ export function serviceTypeText(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
 }
 
-// eslint-disable-next-line no-control-regex
-export function serviceTypeSource(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
-}
 
-const serviceTypeValueIdFields = new Set(["serviceType", "serviceName", "type", "name", "kind", "source"])
-const serviceTypeValueSourceFields = new Set([])
-export function serviceTypeValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
-  if (typeof value === "string") {
-    if (serviceTypeValueIdFields.has(field)) return serviceTypeText(value)
-    if (serviceTypeValueSourceFields.has(field)) return serviceTypeSource(value)
-    return value
-  }
-  if (Array.isArray(value)) {
-    if (depth >= 32) return value
-    if (seen.has(value)) return seen.get(value)
-    const items: unknown[] = []
-    seen.set(value, items)
-    for (const item of value) items.push(serviceTypeValue(item, depth + 1, seen, field))
-    return items
-  }
-  if (typeof value === "object" && value !== null) {
-    const proto = Object.getPrototypeOf(value)
-    if (proto !== Object.prototype && proto !== null) return value
-    if (depth >= 32) return value
-    if (seen.has(value)) return seen.get(value)
-    const plain: Record<string, unknown> = {}
-    seen.set(value, plain)
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      const clean = serviceTypeText(key)
-      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
-      const childField = typeof item === "string" && (serviceTypeValueIdFields.has(field) || serviceTypeValueSourceFields.has(field)) ? field : clean
-      const cleaned = serviceTypeValue(item, depth + 1, seen, childField)
-      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
-      else plain[clean] = cleaned
-    }
-    return plain
-  }
-  return value
-}
-
-export function serviceTypeName(value: unknown): string {
-  return typeof value === "string" ? serviceTypeText(value) : ""
-}
 
 export type ServicePromiseHandler = {
   resolve: (service: Service) => void
@@ -564,7 +521,7 @@ export effect function stopServiceOnce(serviceType: string, service: Service): P
   const { stopOperations } = try Services
   const kernel = try Effect.context<RuntimeKernel>()
   const { operation } = try sync(() => ({
-    operation: stopOnce(stopOperations, service, () => runDetached(Effect.provideContext(lifecycle.tracked(stopServiceOperation(serviceType, service)), kernel))),
+    operation: stopOnce(stopOperations, service, () => runDetached(Effect.provideContext(lifecycle.tracked(stopServiceOperation(serviceTypeText(serviceType), service)), kernel))),
   }))
   return operation
 }
@@ -613,15 +570,15 @@ export effect function getServiceHealth(): (Record< string, { status: "pending" 
   const { runtime } = try Host
   const health: Record<string, { status: RegistrationStatus; instances: number; hasPromise: boolean }> = {}
   for (const [serviceType, instances] of runtime.services) {
-    health[serviceType] = {
+    health[serviceTypeText(serviceType)] = {
       status: runtime.getServiceRegistrationStatus(serviceType),
       instances: instances.length,
       hasPromise: runtime.servicePromises.has(serviceType),
     }
   }
   for (const [serviceType, status] of runtime.serviceRegistrationStatus) {
-    if (!health[serviceType]) {
-      health[serviceType] = {
+    if (!health[serviceTypeText(serviceType)]) {
+      health[serviceTypeText(serviceType)] = {
         status,
         instances: 0,
         hasPromise: runtime.servicePromises.has(serviceType),
