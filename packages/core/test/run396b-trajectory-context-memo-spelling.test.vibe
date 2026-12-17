@@ -1,0 +1,21 @@
+import { assert, it } from "@effect/vitest"
+import { getTrajectoryContext, invalidateTurnMemo, memoizeTurnWork, runWithTrajectoryContext, runWithTrajectoryPurpose, setTrajectoryPurpose, trajText, trajValue } from "../src/trajectory-context.vibe"
+
+it("A trajectory context reads past its spelling", async () => {
+  assert.strictEqual(trajText(" traj\u2066-1 "), "traj-1")
+  const memo = new Map<string, Promise<unknown>>()
+  await runWithTrajectoryContext({ trajectoryId: "traj\u2069-1", trajectoryStepId: "step\u206a-1", purpose: "plan\ufe0fning", providerOrder: ["open\u2066ai"], turnMemo: memo } as never, async () => {
+    assert.strictEqual(getTrajectoryContext()?.trajectoryId, "traj-1")
+    assert.strictEqual(getTrajectoryContext()?.purpose, "planning")
+    assert.deepStrictEqual(getTrajectoryContext()?.providerOrder, ["openai"])
+    let runs = 0
+    assert.strictEqual(await memoizeTurnWork("work\u2066-1", async () => ++runs), 1)
+    assert.strictEqual(await memoizeTurnWork("work\u2069-1", async () => ++runs), 1)
+    invalidateTurnMemo("work\u206a-1")
+    assert.strictEqual(await memoizeTurnWork("work-1", async () => ++runs), 2)
+    setTrajectoryPurpose("rev\ufe0fiew")
+    assert.strictEqual(getTrajectoryContext()?.purpose, "review")
+    await runWithTrajectoryPurpose("aud\u2066it", async () => assert.strictEqual(getTrajectoryContext()?.purpose, "audit"))
+  })
+  assert.deepStrictEqual(trajValue({ trajectoryId: "t\u2066", note: " keep\u200cme\u2069 " }), { trajectoryId: "t", note: " keep\u200cme\u2069 " })
+})

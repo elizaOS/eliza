@@ -7,6 +7,56 @@ import type { RoleGateRole } from "./types/contexts.vibe"
 import type { State } from "./types/state.vibe"
 import { AsyncContextManager } from "./utils/async-context-manager.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function trajText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function trajSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const trajValueIdFields = new Set(["trajectoryId", "trajectoryStepId", "parentStepId", "traceId", "runId", "roomId", "messageId", "userRole", "purpose", "evaluatorName", "providerOrder"])
+const trajValueSourceFields = new Set([])
+export function trajValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (trajValueIdFields.has(field)) return trajText(value)
+    if (trajValueSourceFields.has(field)) return trajSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(trajValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = trajText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (trajValueIdFields.has(field) || trajValueSourceFields.has(field)) ? field : clean
+      const cleaned = trajValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function trajName(value: unknown): string {
+  return typeof value === "string" ? trajText(value) : ""
+}
+
 export interface TrajectoryContext {
   trajectoryId?: string
   trajectoryStepId?: string
@@ -80,7 +130,10 @@ export function runWithTrajectoryContext<T>(
   context: TrajectoryContext | undefined,
   fn: () => T | Promise<T>,
 ): T | Promise<T> {
-  return getTrajectoryContextManager().run(context, fn)
+  const plain = context === undefined ? undefined : { ...context, ...(trajValue({ trajectoryId: context.trajectoryId, trajectoryStepId: context.trajectoryStepId, parentStepId: context.parentStepId, traceId: context.traceId, runId: context.runId, roomId: context.roomId, messageId: context.messageId, userRole: context.userRole, purpose: context.purpose, evaluatorName: context.evaluatorName, providerOrder: context.providerOrder }) as Partial<TrajectoryContext>) }
+  if (plain?.activateTaskCapture) { const inner = plain.activateTaskCapture; plain.activateTaskCapture = async () => { const found = await inner(); return found === undefined ? undefined : trajValue(found) as typeof found } }
+  if (plain?.activateChildStep) { const inner = plain.activateChildStep; plain.activateChildStep = () => { const found = inner(); return found === undefined ? undefined : trajValue(found) as typeof found } }
+  return getTrajectoryContextManager().run(plain, fn)
 }
 
 export function getTrajectoryContext(): TrajectoryContext | undefined {
@@ -88,16 +141,17 @@ export function getTrajectoryContext(): TrajectoryContext | undefined {
 }
 
 module edge {
-  import { getTrajectoryContext } from "./trajectory-context.vibe"
+  import { getTrajectoryContext, trajText } from "./trajectory-context.vibe"
 
   /** @throws {never} */
   export function memoizeTurnWork<T>(
     key: string,
     work: () => Promise<T>,
   ): Promise<T> {
+    key = trajText(key)
     const memo = getTrajectoryContext()?.turnMemo
     if (!memo) return work()
-    const cached = memo.get(key)
+    const cached = memo.get(key) ?? [...memo.entries()].find(([held]) => trajText(held) === key)?.[1]
     if (cached) return cached as Promise<T>
 
     const promise = work()
@@ -113,14 +167,16 @@ import { memoizeTurnWork } from edge
 export { memoizeTurnWork }
 
 export function invalidateTurnMemo(key: string): void {
-  getTrajectoryContext()?.turnMemo?.delete(key)
+  const memo = getTrajectoryContext()?.turnMemo
+  if (!memo) return
+  for (const held of [...memo.keys()]) if (trajText(held) === trajText(key)) memo.delete(held)
 }
 
 export function invalidateTurnMemoPrefix(prefix: string): void {
   const memo = getTrajectoryContext()?.turnMemo
   if (!memo) return
-  for (const key of memo.keys()) {
-    if (key.startsWith(prefix)) memo.delete(key)
+  for (const key of [...memo.keys()]) {
+    if (trajText(key).startsWith(trajText(prefix))) memo.delete(key)
   }
 }
 
@@ -129,10 +185,10 @@ export function runWithTrajectoryPurpose<T>(
   fn: () => T | Promise<T>,
 ): T | Promise<T> {
   const manager = getTrajectoryContextManager()
-  return manager.run({ ...manager.active(), purpose }, fn)
+  return manager.run({ ...manager.active(), purpose: trajText(purpose) }, fn)
 }
 
 export function setTrajectoryPurpose(purpose: string): void {
   const ctx = getTrajectoryContextManager().active()
-  if (ctx) ctx.purpose = purpose
+  if (ctx) ctx.purpose = trajText(purpose)
 }
