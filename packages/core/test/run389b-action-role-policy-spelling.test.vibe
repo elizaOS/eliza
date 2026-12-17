@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { _resetActionRolePolicyCacheForTests, policyText, resolveActionRolePolicyRoleOrThrow } from "../src/runtime/action-role-policy.vibe"
+
+it("A role policy reads past its spelling", () => {
+  assert.strictEqual(policyText(" SEND_MESSAGE\u2066 "), "SEND_MESSAGE")
+  process.env.ACTION_ROLE_POLICY = JSON.stringify({ ["SEND_MESSAGE\u2069"]: "owner\u206a", ["READ\ufe0f"]: "MEMBER" })
+  _resetActionRolePolicyCacheForTests()
+  try {
+    assert.strictEqual(resolveActionRolePolicyRoleOrThrow("SEND_MESSAGE"), "OWNER")
+    assert.strictEqual(resolveActionRolePolicyRoleOrThrow("READ\u2066"), "MEMBER")
+  } finally { delete process.env.ACTION_ROLE_POLICY; _resetActionRolePolicyCacheForTests() }
+})
