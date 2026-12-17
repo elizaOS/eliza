@@ -3,6 +3,7 @@ import { createIntegrationTelemetrySpan, defaultIntegrationSeverityPolicy, integ
 
 it("An integration span reads past its spelling", () => {
   assert.strictEqual(integrationText(" assistant\u2066 "), "assistant")
+  assert.strictEqual(integrationText("A@Z\u0007\u001b\u0085"), "A@Z")
   assert.strictEqual(defaultIntegrationSeverityPolicy({ schema: "integration_boundary_v1", boundary: "assistant\u2069" as never, operation: "chat", outcome: "failure\u206a" as never, durationMs: 1, errorKind: "runtime_unavailable\ufe0f" }), "info")
   assert.deepStrictEqual(integrationValue({ ["boundary\u2069"]: "marketplace\u2066" }), { boundary: "marketplace" })
   const lines: string[] = []
