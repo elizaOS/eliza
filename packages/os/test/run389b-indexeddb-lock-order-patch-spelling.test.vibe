@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { applyIndexedDBLockOrder, indexedDbSource, indexedDbText } from "../browser/chromium/indexeddb-lock-order.mjs"
+
+it("An IndexedDB patch reads past its spelling", () => {
+  assert.strictEqual(indexedDbText(" connection.cc\u2066 "), "connection.cc")
+  assert.strictEqual(indexedDbSource("\ufeff#include \"base/stl_util.h\"\u2069"), "#include \"base/stl_util.h\"")
+  const seen: string[] = []
+  applyIndexedDBLockOrder((path: string, apply: (source: string) => string) => { seen.push(path); apply("source\u206a") }, (source: string, oldText: string, newText: string, label: string) => { seen.push(source, label); return newText })
+  assert.include(seen[0] ?? "", "connection.cc")
+  assert.strictEqual(seen[1], "source")
+  assert.strictEqual(indexedDbText("unused sorted intersection include\ufe0f"), "unused sorted intersection include")
+})
