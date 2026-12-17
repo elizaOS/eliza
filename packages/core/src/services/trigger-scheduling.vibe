@@ -1,6 +1,7 @@
 // spec/core/services.md, "Story: Acquire a declared service"
 import { failingAs, thrown } from "../edge.vibe"
 import { processEnv } from "../utils/environment.vibe"
+import { normalizeTimeZoneValue } from "../utils/time-zone.vibe"
 import type { TriggerConfig } from "../types/trigger.vibe"
 
 export const MIN_TRIGGER_INTERVAL_MS = 60_000
@@ -205,9 +206,11 @@ function cronMatchesUTC(schedule: CronSchedule, candidateMs: number): boolean {
 }
 
 function buildTzFormatter(timezone: string): Intl.DateTimeFormat | null {
+  const zone = normalizeTimeZoneValue(timezone)
+  if (zone === undefined) return null
   try {
     return new Intl.DateTimeFormat("en-US", {
-      timeZone: timezone,
+      timeZone: zone,
       year: "numeric",
       month: "2-digit",
       day: "2-digit",
@@ -324,8 +327,12 @@ export function computeNextCronRunAtMs(
 
   const cutoff = Math.min(start + CRON_SCAN_WINDOW_MS, MAX_REPRESENTABLE_MS)
 
-  const formatter = timezone && timezone !== "UTC" ? buildTzFormatter(timezone) : null
-  if (timezone && timezone !== "UTC" && !formatter) return null
+  const zone = timezone === undefined || timezone === ""
+    ? undefined
+    : normalizeTimeZoneValue(timezone)
+  if (timezone !== undefined && timezone !== "" && zone === undefined) return null
+  const formatter = zone !== undefined && zone !== "UTC" ? buildTzFormatter(zone) : null
+  if (zone !== undefined && zone !== "UTC" && !formatter) return null
   let checkedDay = Number.NaN
   let dayCanMatch = false
 
@@ -346,7 +353,7 @@ export function computeNextCronRunAtMs(
       candidate = day + CRON_DAY_MS - CRON_MINUTE_MS
       continue
     }
-    if (cronMatches(schedule, candidate, timezone, formatter)) {
+    if (cronMatches(schedule, candidate, zone, formatter)) {
       return candidate
     }
   }

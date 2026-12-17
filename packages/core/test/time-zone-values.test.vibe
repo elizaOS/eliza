@@ -1,0 +1,74 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeTimeZoneValue } from "../src/utils/time-zone.vibe"
+
+it("time zones read every spelling of the same zone through one reader", () => {
+  for (const spelling of [
+    "Asia/Jakarta",
+    "asia/jakarta",
+    "ASIA/JAKARTA",
+    " Asia/Jakarta ",
+    "\tAsia/Jakarta\n",
+    "\u00a0Asia/Jakarta\u00a0",
+    "\uff21\uff53\uff49\uff41\uff0f\uff2a\uff41\uff4b\uff41\uff52\uff54\uff41",
+    "Asia/Jaka\u200brta",
+    "\ufeffAsia/Jakarta",
+    "\u2060Asia/Jakarta",
+    "Asia\\Jakarta",
+    "Asia Jakarta",
+    "Asia/Jakarta.",
+    "Asia/Jakarta time",
+    "Asia/Jakar\u00adta",
+  ]) {
+    assert.strictEqual(normalizeTimeZoneValue(spelling), "Asia/Jakarta", JSON.stringify(spelling))
+  }
+  for (const spelling of [
+    "America/New_York",
+    "America/New York",
+    "America/New-York",
+    "america/new_york",
+    " America/New_York ",
+    "America/New\u200b_York",
+    "EST",
+    "eastern",
+    "Eastern Time",
+    "et",
+  ]) {
+    assert.strictEqual(normalizeTimeZoneValue(spelling), "America/New_York", JSON.stringify(spelling))
+  }
+  for (const spelling of ["UTC", "utc", "GMT", "gmt", "Z", "zulu", "Etc/UTC", "+00:00", "-00:00", "UTC+00:00", "GMT+0", " utc "]) {
+    assert.strictEqual(normalizeTimeZoneValue(spelling), "UTC", JSON.stringify(spelling))
+  }
+  for (const spelling of ["+07:00", "+07", "+0700", "UTC+07:00", "GMT+7", "UTC+7", " +07:00 "]) {
+    assert.strictEqual(normalizeTimeZoneValue(spelling), "+07:00", JSON.stringify(spelling))
+  }
+  assert.strictEqual(normalizeTimeZoneValue("PST"), "America/Los_Angeles")
+  assert.strictEqual(normalizeTimeZoneValue("pacific"), "America/Los_Angeles")
+  assert.strictEqual(normalizeTimeZoneValue("MST"), "America/Denver")
+  assert.strictEqual(normalizeTimeZoneValue("mountain"), "America/Denver")
+  assert.strictEqual(normalizeTimeZoneValue("CST"), "America/Chicago")
+  assert.strictEqual(normalizeTimeZoneValue("central"), "America/Chicago")
+  assert.strictEqual(normalizeTimeZoneValue("Etc/GMT+7"), "Etc/GMT+7")
+  assert.strictEqual(normalizeTimeZoneValue("etc/gmt+7"), "Etc/GMT+7")
+  assert.strictEqual(normalizeTimeZoneValue("America/Port-au-Prince"), "America/Port-au-Prince")
+  assert.strictEqual(normalizeTimeZoneValue("America/Port au Prince"), "America/Port-au-Prince")
+  assert.strictEqual(normalizeTimeZoneValue("america/port-au-prince"), "America/Port-au-Prince")
+})
+
+it("time zones keep ordinary values and refuse unknown or blank ones", () => {
+  assert.strictEqual(normalizeTimeZoneValue("Europe/London"), "Europe/London")
+  assert.strictEqual(normalizeTimeZoneValue("Asia/Kathmandu"), "Asia/Katmandu")
+  assert.strictEqual(normalizeTimeZoneValue("America/Indiana/Indianapolis"), "America/Indianapolis")
+
+  assert.strictEqual(normalizeTimeZoneValue("Mars/Olympus"), undefined)
+  assert.strictEqual(normalizeTimeZoneValue("Not/AZone"), undefined)
+  assert.strictEqual(normalizeTimeZoneValue("Jakarta"), undefined)
+  assert.strictEqual(normalizeTimeZoneValue("constructor"), undefined)
+  assert.strictEqual(normalizeTimeZoneValue("+24:00"), undefined)
+  assert.strictEqual(normalizeTimeZoneValue("+07:60"), undefined)
+  assert.strictEqual(normalizeTimeZoneValue(""), undefined)
+  assert.strictEqual(normalizeTimeZoneValue("   "), undefined)
+  assert.strictEqual(normalizeTimeZoneValue("\u200b\ufeff"), undefined)
+  assert.strictEqual(normalizeTimeZoneValue(undefined), undefined)
+  assert.strictEqual(normalizeTimeZoneValue(null), undefined)
+  assert.strictEqual(normalizeTimeZoneValue(42), undefined)
+})

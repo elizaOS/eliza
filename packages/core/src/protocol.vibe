@@ -2524,6 +2524,7 @@ export {
   trimStartCharacters,
 } from "./utils/string-boundaries.vibe"
 export { createSerialise, Semaphore, TaskDrain, type TaskDrainOptions } from "./utils/task-scheduling.vibe"
+export { normalizeTimeZoneValue } from "./utils/time-zone.vibe"
 export {
   asNonEmptyString,
   asObjectArray,

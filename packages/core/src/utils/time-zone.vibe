@@ -1,0 +1,77 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+
+const BLANK_RENDERING_TIME_ZONE_CHARACTERS =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u180E\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}]/gu
+const ORPHAN_TIME_ZONE_MARKS = /(?<![\p{L}\p{N}])\p{M}+/gu
+
+const TIME_ZONE_ALIASES: Readonly<Record<string, string>> = {
+  z: "UTC", zulu: "UTC", utc: "UTC", gmt: "UTC",
+  pt: "America/Los_Angeles", pst: "America/Los_Angeles", pdt: "America/Los_Angeles", pacific: "America/Los_Angeles",
+  mt: "America/Denver", mst: "America/Denver", mdt: "America/Denver", mountain: "America/Denver",
+  ct: "America/Chicago", cst: "America/Chicago", cdt: "America/Chicago", central: "America/Chicago",
+  et: "America/New_York", est: "America/New_York", edt: "America/New_York", eastern: "America/New_York",
+}
+
+const OFFSET_TIME_ZONE = /^(?:utc|gmt)?\s*([+-])(\d{1,2})(?::?(\d{2}))?$/iu
+const IANA_TIME_ZONE = /^[A-Za-z_][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+){0,3}$/u
+
+function canonicalTimeZone(name: string): string | undefined {
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone: name }).resolvedOptions().timeZone
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Read a time zone named in any of its spellings through one reader: an
+ * IANA name in any case, padded, fullwidth, or with characters that render
+ * as nothing inside it, with spaces or hyphens where the canonical name
+ * has underscores (or a slash), a stated alias ("eastern", "PST", "zulu"),
+ * or a fixed offset ("+07:00", "+07", "UTC+07:00", "GMT+7"). Returns the
+ * canonical zone the host's zone database knows, or undefined when the
+ * value is blank, blank-rendering, or names no known zone.
+ */
+export function normalizeTimeZoneValue(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const plain = value
+    .normalize("NFKC")
+    .replace(BLANK_RENDERING_TIME_ZONE_CHARACTERS, "")
+    .replace(ORPHAN_TIME_ZONE_MARKS, "")
+    .trim()
+    .replace(/[.,!;]+$/u, "")
+    .replace(/\s+time$/iu, "")
+    .trim()
+  if (plain === "" || plain.length > 64) return undefined
+
+  const aliasKey = plain.toLowerCase()
+  if (Object.hasOwn(TIME_ZONE_ALIASES, aliasKey)) return TIME_ZONE_ALIASES[aliasKey]
+
+  const offset = OFFSET_TIME_ZONE.exec(plain)
+  if (offset !== null) {
+    const hours = Number(offset[2])
+    const minutes = offset[3] === undefined ? 0 : Number(offset[3])
+    if (minutes > 59) return undefined
+    if (hours === 0 && minutes === 0) return "UTC"
+    const sign = offset[1]
+    const padded = `${sign}${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`
+    return canonicalTimeZone(padded)
+  }
+
+  const base = plain.replace(/\\/gu, "/")
+  const candidates = [
+    base,
+    base.replace(/\s+/gu, "_"),
+    base.replace(/\s+/gu, "-"),
+    base.replace(/-/gu, "_"),
+    base.replace(/\s+/u, "/").replace(/\s+/gu, "_"),
+    base.replace(/\s+/u, "/").replace(/\s+/gu, "-"),
+    base.replace(/\s+/gu, "/"),
+  ]
+  for (const candidate of new Set(candidates)) {
+    if (!IANA_TIME_ZONE.test(candidate)) continue
+    const canonical = canonicalTimeZone(candidate)
+    if (canonical !== undefined) return canonical
+  }
+  return undefined
+}
