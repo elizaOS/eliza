@@ -3,7 +3,7 @@ import * as Screen from "../../gen/maps__screen.effect.vibe"
 import type { Event as Ev } from "../../gen/maps__screen.effect.vibe"
 import type { Travel } from "../../gen/maps__navigation.effect.vibe"
 import { offers } from "../../gen/maps__screen__navigation.effect.vibe"
-import type { TravelMode } from "../client/contracts.vibe"
+import { readTravelMode, travelModeNames, type TravelMode } from "../client/contracts.vibe"
 import { type AgentPlaceRef, type DeviceNavigationOperation, DeviceNavigationFailure, type MapsDeviceNavigationStatus, type MapsRelayHost } from "../client/device-navigation.vibe"
 import { Atlas } from "./atlas.vibe"
 import { MapsScreenHost } from "./host.vibe"
@@ -16,8 +16,11 @@ export interface MapsScreenOwner {
 
 type Needs = MapsScreenHost | Screen.Machine | Atlas
 
-const travels: Record<TravelMode, Travel> = { drive: "Drive", walk: "Walk", bicycle: "Bicycle", transit: "Transit" }
-const modes: Record<Travel, TravelMode> = { Drive: "drive", Walk: "walk", Bicycle: "bicycle", Transit: "transit" }
+const travels: Record<TravelMode, Travel> = travelModeNames
+const modes: Record<Travel, TravelMode> = {
+  Drive: readTravelMode("Drive") ?? "drive", Walk: readTravelMode("Walk") ?? "walk",
+  Bicycle: readTravelMode("Bicycle") ?? "bicycle", Transit: readTravelMode("Transit") ?? "transit",
+}
 
 const refusal = (message: string) => new DeviceNavigationFailure({ code: "MAPS_DEVICE_UNAVAILABLE", message })
 const retired = () => new DeviceNavigationFailure({ code: "MAPS_PROVIDER_CHANGED", message: "The Maps account on the phone changed." })
