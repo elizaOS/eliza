@@ -1,0 +1,14 @@
+// spec/calendar/screen/deletions.md, "kept numbers that are not whole numbers held exactly are set aside, never numbered on from"
+import { describe, expect, it } from "@effect/vitest"
+import { exactNumbers } from "../src/index.vibe"
+
+describe("kept event numbers", () => {
+  it(`A kept table naming one event or one number twice is set aside (spec/calendar/screen/deletions.md, "no other event is ever given it")`, () => {
+    const valid = { last: 9, numbers: [["Google:standup", 7, 100], ["Phone:41", 9]] as const, seen: [["Google:standup", 100]] as const }
+    expect(exactNumbers(valid)).toBe(valid)
+    expect(exactNumbers({ last: 9, numbers: [["Google:standup", 7], ["Phone:41", 7]] })).toBeUndefined()
+    expect(exactNumbers({ last: 9, numbers: [["Google:standup", 7], ["Google:standup", 9]] })).toBeUndefined()
+    expect(exactNumbers({ last: 9, numbers: [["", 7]] })).toBeUndefined()
+    expect(exactNumbers({ last: 9, numbers: [["Google:standup", 7]], seen: [["Google:standup", 100], ["Google:standup", 200]] })).toBeUndefined()
+  })
+})
