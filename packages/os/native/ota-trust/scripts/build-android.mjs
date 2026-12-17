@@ -4,7 +4,7 @@ import path from "node:path";
 
 // eslint-disable-next-line no-control-regex
 export function trustText(value) {
-  return String(value).replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim();
+  return String(value).replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim();
 }
 
 export function trustVersion(value) {
@@ -20,9 +20,20 @@ export function trustApi(value) {
 }
 
 export function trustEnv(env, name) {
-  const key = Object.keys(env).find((entry) => trustText(entry) === name);
+  const keys = Object.keys(env).filter((entry) => trustText(entry) === name);
+  const key = keys.includes(name) ? name : keys.sort()[0];
   const value = key === undefined ? undefined : env[key];
   return typeof value === "string" ? trustText(value) : value;
+}
+
+export function trustBuildEnv(env, androidHome, javaHome, ndkHome) {
+  const plain = {};
+  for (const [key, value] of Object.entries(env)) {
+    const name = trustText(key);
+    if (["ANDROID_HOME", "JAVA_HOME", "PATH"].includes(name)) continue;
+    plain[key] = value;
+  }
+  return { ...plain, ANDROID_HOME: androidHome, JAVA_HOME: javaHome, ANDROID_NDK_HOME: ndkHome, GOTOOLCHAIN: "local", PATH: trustEnv(env, "PATH") || "" };
 }
 
 /** Build the trust module with host-selected identity and reviewed linker policy.
@@ -76,7 +87,7 @@ export function buildAndroidTrust({
       .some((line) => trustText(line).replace(/\s+/g, " ") === `Pkg.Revision = ${ndkRevision}`)
   )
     throw new Error(`Android trust build requires NDK ${ndkRevision}`);
-  const buildEnv = { ...env, ANDROID_NDK_HOME: ndkHome, GOTOOLCHAIN: "local" };
+  const buildEnv = trustBuildEnv(env, androidHome, javaHome, ndkHome);
   const version = execFileSync("go", ["env", "GOVERSION"], {
     cwd: source,
     env: buildEnv,
