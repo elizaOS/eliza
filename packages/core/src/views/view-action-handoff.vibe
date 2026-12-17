@@ -20,9 +20,9 @@ export interface ViewActionHandoff {
     installationId: string
   }
 }
-// eslint-disable-next-line no-control-regex
+// eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
 export function handoffText(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim()
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
 }
 
 export function handoffValue(value: unknown, seen: WeakSet<object> = new WeakSet()): unknown {
@@ -84,9 +84,12 @@ effect function findViewActionHandoff(
       readOwnValue(values, "targetId"),
     ) ?? "").toLowerCase()
     const viewId = handoffText(asNonEmptyString(readOwnValue(values, "viewId")) ?? "") || undefined
+    // Original case is the identity (return value + binding comparison);
+    // only the "browser" equality checks fold case.
+    const viewIdLower = viewId?.toLowerCase()
     const isViewsHandoff = (actionName === "VIEWS" && (mode === "show" || mode === "open"))
       || (actionName === "VIEWS_SHOW" && mode === "show")
-    const isAppBrowserHandoff = actionName === "APP" && mode === "launch" && viewId === "browser"
+    const isAppBrowserHandoff = actionName === "APP" && mode === "launch" && viewIdLower === "browser"
     const isBrowserWorkspaceHandoff = (actionName === "BROWSER"
       || actionName === "BROWSER_OPEN"
       || actionName === "BROWSER_NAVIGATE"
@@ -95,7 +98,7 @@ effect function findViewActionHandoff(
       && (subaction === "open"
         || subaction === "navigate"
         || subaction === "show")
-      && viewId === "browser"
+      && viewIdLower === "browser"
     if (
       (isViewsHandoff || isAppBrowserHandoff || isBrowserWorkspaceHandoff)
       && viewId
@@ -134,7 +137,7 @@ effect function findViewActionHandoff(
           || !clientId
           || !installationId
           || handoffId(readOwnValue(binding, "viewId")) !== viewId
-          || handoffId(readOwnValue(binding, "viewType")) !== "gui"
+          || String(handoffId(readOwnValue(binding, "viewType")) ?? "").toLowerCase() !== "gui"
         ) {
           continue
         }
