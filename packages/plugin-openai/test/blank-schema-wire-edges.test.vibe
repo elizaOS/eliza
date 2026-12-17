@@ -1,6 +1,6 @@
 // spec/openai/index.md, "An attempt can change upstream only before publishing any output"
 import { assert, it } from "@effect/vitest"
-import { openAiSchemaId, openAiSchemaText, cerebrasReasoningContent, normalizeWireToolChoice, openAiSchemaCacheKey, openAiSchemaReasoningEffort, openAiSchemaToolDescription, openAiSchemaToolName, parseWireToolCalls, resolveWireProviderExtraFields } from "../src/schema.vibe"
+import { openAiSchemaId, openAiSchemaText, cerebrasReasoningContent, normalizeWireToolChoice, openAiSchemaCacheKey, openAiSchemaReasoningEffort, openAiSchemaToolDescription, openAiSchemaToolName, parseWireToolCalls, resolveWireProviderExtraFields, normalizeWireTools } from "../src/schema.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(openAiSchemaText("\u200b"), undefined)
@@ -87,4 +87,14 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(openAiSchemaText("a\u200B\u0301\u034F"), "a")
   assert.strictEqual(openAiSchemaText("a\uFE0F\u0301\u034F"), "a\uFE0F")
   assert.strictEqual(openAiSchemaText("e\u0301\uFE0F"), "e\u0301\uFE0F")
+})
+;it("review follow-up: duplicate raw tool names refuse at normalizeWireTools, grapheme names pass", async () => {
+  assert.strictEqual(openAiSchemaToolName("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  const ok = await runPromise(normalizeWireTools([{ name: "lookup", description: "Look up" }, { name: "search", description: "Search" }] as never, false))
+  assert.deepStrictEqual(ok.tools?.map((tool) => tool.function.name), ["lookup", "search"])
+  let refused = false
+  try {
+    await runPromise(normalizeWireTools([{ name: "lookup" }, { name: "lookup" }] as never, false))
+  } catch { refused = true }
+  assert.strictEqual(refused, true)
 })
