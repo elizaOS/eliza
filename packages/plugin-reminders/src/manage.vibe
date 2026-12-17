@@ -6,7 +6,7 @@ import { daysInMonth } from "../gen/reminders__recurrence.effect.vibe"
 import { ReminderItem as ReminderItemSchema, type ReminderItem, type ReminderList, type ReminderSubtask, type RemindersSnapshot } from "@elizaos/plugin-reminders-client"
 import {
   addCivilDays, civilDateIn, civilDayNumber, civilToEpochMs, completeItem, createItem, createList, deleteItem, deleteList,
-  parseCivilDate, priorityOf, recurrenceOf, updateList, clamp, type ItemPatch,
+  maxSubtasks, parseCivilDate, priorityOf, recurrenceOf, updateList, clamp, type ItemPatch,
 } from "./document.vibe"
 import { followTask, patchItem, reconcile, snoozeFollowing, type Book, type Followed } from "./follow.vibe"
 import { newId, type RemindersUnavailable } from "./store.vibe"
@@ -328,6 +328,7 @@ export effect function changeReminder<R>(book: Book, target: ReminderTarget, cha
     case "add_subtask": {
       const title = givenText(change.subtaskTitle)
       if (title === undefined) return refused("Please specify a subtask title.")
+      if (item.subtasks.length >= maxSubtasks) return refused(`"${item.title}" already has ${maxSubtasks} subtasks, the most a reminder can hold.`)
       return done(`Added subtask "${title}" to "${item.title}".`, try patchItem(book, item.id, { subtasks: [...item.subtasks, { id: newId("sub"), title, done: false }] }))
     }
     case "toggle_subtask": {

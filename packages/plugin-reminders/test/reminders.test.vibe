@@ -354,6 +354,15 @@ it.effect("REMINDERS_MANAGE refuses an unknown list on create and toggles only t
   }))
 })
 
+it.effect("A stored reminder keeps at most fifty subtasks with bounded titles (spec/reminders/editor.md, \"Due time and recurrence always require a due date, due minutes stay in range, list id is valid and subtasks stay bounded\")", () => effect {
+  const subtasks = Array.from({ length: 60 }, (_, index) => ({ id: `sub-${index + 1}`, title: index === 0 ? "x".repeat(300) : `Step ${index + 1}`, done: false }))
+  const made = createItem(emptyReminders(start), start, { id: "rem-many", title: "Many steps", subtasks })
+  try Effect.try(() => assert.deepStrictEqual(
+    { count: made.value.subtasks.length, firstTitleLength: made.value.subtasks[0]?.title.length, last: made.value.subtasks.at(-1)?.title },
+    { count: 50, firstTitleLength: 240, last: "Step 50" },
+  ))
+})
+
 it.effect("Keep the reminders I saved before this version (spec/reminders/lists.md, \"The earlier document is adopted once, exactly, and never over the current lists\")", () => effect {
   const earlier: RemindersSnapshot = {
     version: 7, updatedAtMs: start, deletedAgentTaskIds: [],
