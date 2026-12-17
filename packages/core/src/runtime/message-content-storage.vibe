@@ -70,15 +70,43 @@ export function storageText(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
 }
 
-export function storageValue(value: unknown): unknown {
-  if (typeof value === "string") return storageText(value)
-  if (Array.isArray(value)) return value.map((item) => storageValue(item))
+export function storageValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap()): unknown {
+  // Keys only: message content and metadata values round-trip verbatim
+  // (line breaks, tabs and trim included), non-plain values (Date, Map,
+  // Set, RegExp, typed arrays) pass through untouched, and cycles or
+  // shared references stay shared via the memo. Identity fields are
+  // canonicalised explicitly at the persist paths, not here.
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(storageValue(item, seen))
+    return items
+  }
   if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (seen.has(value)) return seen.get(value)
     const plain: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[storageText(key)] = storageValue(item)
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const name = storageText(key)
+      if (Object.hasOwn(plain, name)) continue
+      Object.defineProperty(plain, name, { value: storageValue(item, seen), enumerable: true, writable: true, configurable: true })
+    }
     return plain
   }
   return value
+}
+
+function canonicalIdentity(memory: Memory): Memory {
+  return {
+    ...memory,
+    ...(memory.id ? { id: storageText(memory.id) as UUID } : {}),
+    ...(memory.agentId ? { agentId: storageText(memory.agentId) as UUID } : {}),
+    ...(memory.roomId ? { roomId: storageText(memory.roomId) as UUID } : {}),
+    ...(memory.entityId ? { entityId: storageText(memory.entityId) as UUID } : {}),
+  }
 }
 
 export function storageName(value: unknown): string {
@@ -153,7 +181,7 @@ effect function persistMessageMemory(
   runtime: IAgentRuntime,
   memory: Memory,
 ): UUID!(ElizaError | Foreign) {
-  memory = storageValue(memory) as Memory
+  memory = canonicalIdentity(storageValue(memory) as Memory)
   const createMessageMemory = runtime.createMessageMemory
   if (createMessageMemory) {
     return try foreign(() => createMessageMemory.call(runtime, memory))
@@ -175,7 +203,7 @@ effect function persistIncomingMessageMemory(
   runtime: IAgentRuntime,
   memory: Memory,
 ): UUID!(ElizaError | Foreign) {
-  memory = storageValue(memory) as Memory
+  memory = canonicalIdentity(storageValue(memory) as Memory)
   if (!memory.id) return try persistMessageMemory(runtime, memory)
   const id = memory.id
   const conflict = () => publicationConflict("Incoming message id is bound to different or incomplete content", id)
