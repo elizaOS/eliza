@@ -18,6 +18,14 @@ describe("knowledge read zero-width document identifier", () => {
       content: "Distributed consensus notes.", autoIndex: false,
     })
     const read = try service.readDocumentEffect("owner-1", "doc\u200b-guide\u2066\u2069\u206a\ufe0f")
-    try Effect.try(() => assert.strictEqual(read?.doc.docId, "doc-guide"))
+    try service.ingestDocumentEffect({
+      docId: "doc\u200b-notes\u2066", ownerId: "owner-1", title: "Notes",
+      content: "Ingested under a spelled identifier.", autoIndex: false,
+    })
+    const spelledIngest = try service.readDocumentEffect("owner-1", "doc-notes")
+    try Effect.try(() => {
+      assert.strictEqual(read?.doc.docId, "doc-guide")
+      assert.strictEqual(spelledIngest?.doc.docId, "doc-notes")
+    })
   })
 })
