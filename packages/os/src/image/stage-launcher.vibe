@@ -473,8 +473,12 @@ function xml(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
 }
 
+export function directoryWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 function directoryLine(variable: string, directory: string): string {
-  return `${variable} := $(patsubst %/,%,$(dir $(lastword $(filter %/product.mk,$(MAKEFILE_LIST)))))${directory === "" ? "" : `/${directory}`}`
+  return `${variable} := $(patsubst %/,%,$(dir $(lastword $(filter %/product.mk,$(MAKEFILE_LIST)))))${directoryWritten(directory) ? `/${directory}` : ""}`
 }
 
 function overlayFiles(d: DescriptorFacts, plan: RenderedOverlay, native: NativeOverlay | undefined) {

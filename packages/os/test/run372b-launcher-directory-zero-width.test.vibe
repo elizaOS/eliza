@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { directoryWritten } from "../src/image/stage-launcher.vibe"
+
+it("No launcher directory renders as nothing", () => {
+  assert.isFalse(directoryWritten("\u200b"))
+  assert.isFalse(directoryWritten("  "))
+  assert.isTrue(directoryWritten("launcher"))
+})
