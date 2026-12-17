@@ -35,6 +35,26 @@ import {
 } from "./connector-registration.vibe"
 import { asTrimmedString } from "../utils/type-guards.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function connectorText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function connectorValue(value: unknown): unknown {
+  if (typeof value === "string") return connectorText(value)
+  if (Array.isArray(value)) return value.map((item) => connectorValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[connectorText(key)] = connectorValue(item)
+    return plain
+  }
+  return value
+}
+
+export function connectorName(value: unknown): string {
+  return typeof value === "string" ? connectorText(value) : ""
+}
+
 export interface ConnectorTables {
   readonly runtime: IAgentRuntime
   readonly sendHandlers: Map<string, SendHandlerFunction>
@@ -88,12 +108,12 @@ effect function registrationRoute(
   registration: MessageConnectorRegistration | PostConnectorRegistration,
   kind: string,
 ) {
-  const source = asTrimmedString(registration.source)
+  const source = asTrimmedString(connectorName(registration.source))
   if (!source) {
     throw new MissingConnectorSource({ message: `${kind} registration requires a source` })
   }
-  const accountId = normalizeConnectorAccountId(registration.accountId)
-    ?? normalizeConnectorAccountId(registration.account?.accountId)
+  const accountId = normalizeConnectorAccountId(connectorName(registration.accountId) || undefined)
+    ?? normalizeConnectorAccountId(connectorName(registration.account?.accountId) || undefined)
   return { source, accountId, routeKey: connectorRouteKey(source, accountId) }
 }
 
@@ -103,7 +123,8 @@ export effect function setSendHandler(
   handler: SendHandlerFunction,
   kind: SendHandlerKind,
 ) {
-  const normalized = asTrimmedString(source)
+  kind = connectorText(kind) as SendHandlerKind
+  const normalized = asTrimmedString(connectorText(source))
   if (!normalized) {
     throw new MissingConnectorSource({ message: `${kind} registration requires a source` })
   }
@@ -168,9 +189,10 @@ function unregisterRoutes(
   remove: (exactRoute: string | undefined, normalized: string) => boolean,
   message: string,
 ): boolean {
-  const normalized = asTrimmedString(source)
+  const normalized = asTrimmedString(connectorText(source))
   if (!normalized) return false
-  const normalizedAccountId = normalizeConnectorAccountId(accountId)
+  const normalizedAccountId = normalizeConnectorAccountId(accountId === undefined ? undefined : connectorText(accountId))
+  options = options === undefined ? undefined : connectorValue(options) as ConnectorUnregisterOptions
   const exactRoute = normalizedAccountId || options?.exactAccount
     ? connectorRouteKey(normalized, normalizedAccountId)
     : undefined
@@ -231,6 +253,7 @@ export effect function sendMessageToTarget(
   target: TargetInfo,
   content: Content,
 ) {
+  target = connectorValue(target) as TargetInfo
   const source = asTrimmedString(target.source)
   const accountId = normalizeConnectorAccountId(target.accountId)
   const handler = tables.sendHandlers.get(connectorRouteKey(source, accountId))
@@ -275,6 +298,9 @@ effect function requireConnectorHook<K extends keyof MessageConnector>(
   hook: K,
   capability: string,
 ) {
+  target = connectorValue(target) as TargetInfo
+  hook = connectorText(hook) as K
+  capability = connectorText(capability)
   const source = asTrimmedString(target.source)
   const accountId = normalizeConnectorAccountId(target.accountId)
   const connector = tables.messageConnectors.get(connectorRouteKey(source, accountId))

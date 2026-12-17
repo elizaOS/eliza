@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { connectorText, unregisterMessageConnector, unregisterPostConnector } from "../src/runtime/connector-registry.vibe"
+
+it("A connector reads past its spelling", () => {
+  assert.strictEqual(connectorText(" discord\u2066 "), "discord")
+  const runtime = { logger: { debug: () => undefined, warn: () => undefined } }
+  const tables = { runtime, sendHandlers: new Map(), messageConnectors: new Map([["discord", { source: "discord" }]]), postConnectors: new Map([["slack", { source: "slack" }]]) }
+  assert.strictEqual(unregisterMessageConnector(tables as never, "disc\u2069ord"), true)
+  assert.strictEqual(unregisterPostConnector(tables as never, "sla\u206ack"), true)
+  assert.strictEqual(unregisterMessageConnector(tables as never, "tele\ufe0fgram"), false)
+})
