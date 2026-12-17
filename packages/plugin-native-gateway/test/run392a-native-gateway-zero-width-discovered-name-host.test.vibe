@@ -6,7 +6,7 @@ describe("gateway zero-width discovered name and host", () => {
     const reply = {
       status: "done",
       gateways: [{
-        stableId: "gw-1", name: "Home\u200b Gateway\u2066\u2069\u206a\ufe0f",
+        stableId: "gw-1", name: "Home\u200b Gateway\u2066\u2069\u206a\ufe0f\u0007\u001b\n",
         host: "gw\u2066.local\u2069", port: 18789, tlsEnabled: false, isLocal: true,
       }],
     }
