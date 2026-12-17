@@ -326,6 +326,12 @@ export function decisionResultUsage(value: unknown): boolean {
 export function decisionResultLatency(value: unknown): boolean {
   return typeof value === "number" && Number.isFinite(value) && value >= 0
 }
+export function decisionResultLatencyMs(value: unknown): number {
+  // Latency and usage are telemetry, not the answer: malformed values are
+  // clamped or ignored (usage token counts already truncate and clamp
+  // below) instead of discarding an otherwise valid decision.
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(0, value) : 0
+}
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
@@ -656,15 +662,6 @@ export effect function parseSystemOneResult(
     })
   }
   const model = typeof raw.model === "string" && raw.model.trim().length > 0 ? raw.model.trim() : fallbackModel
-  if (!decisionResultLatency(latencyMs) || (raw.usage !== undefined && !decisionResultUsage(raw.usage))) {
-    throw new DecisionModelFailed({
-      provider,
-      stage: "response",
-      status: 502,
-      detail: "Decision provider response usage or latency names nothing visible.",
-      retryable: false,
-    })
-  }
   const rawUsage = isPlainRecord(raw.usage) ? raw.usage : {}
   const inputTokens = typeof rawUsage.input_tokens === "number" && Number.isFinite(rawUsage.input_tokens)
     ? Math.max(0, Math.trunc(rawUsage.input_tokens))
@@ -781,7 +778,7 @@ export effect function parseSystemOneResult(
     model,
     answers,
     usage: { inputTokens, outputTokens },
-    latencyMs,
+    latencyMs: decisionResultLatencyMs(latencyMs),
   }
   return result
 }

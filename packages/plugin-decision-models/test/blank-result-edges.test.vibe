@@ -1,6 +1,6 @@
 // spec/core/models.md, "Admission checks the complete request without changing its source bytes"
 import { assert, it } from "@effect/vitest"
-import { decisionResultId, decisionResultText, decisionResultLatency, decisionResultLegend, decisionResultProbabilities, decisionResultUsage, decisionResultValue } from "../src/validation.vibe"
+import { decisionResultId, decisionResultText, decisionResultLatency, decisionResultLatencyMs, decisionResultLegend, decisionResultProbabilities, decisionResultUsage, decisionResultValue } from "../src/validation.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(decisionResultText("\u200b"), undefined)
@@ -93,4 +93,11 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(decisionResultId("\u0628\u200C\u0627"), "\u0628\u200C\u0627")
   assert.strictEqual(decisionResultId("a\u200Bb"), undefined)
   assert.strictEqual(decisionResultId("\uFE0F"), undefined)
+})
+
+it("bad telemetry is clamped, not fatal to a valid answer", () => {
+  assert.strictEqual(decisionResultLatencyMs(42), 42)
+  assert.strictEqual(decisionResultLatencyMs(-5), 0)
+  assert.strictEqual(decisionResultLatencyMs(Number.NaN), 0)
+  assert.strictEqual(decisionResultUsage({ input_tokens: 12.5 }), false)
 })
