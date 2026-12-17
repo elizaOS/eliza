@@ -90,3 +90,9 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(remindersAgentId("a\u200Bb"), undefined)
   assert.strictEqual(remindersAgentId("\uFE0F"), undefined)
 })
+;it("review follow-up: interior blank in a reminder or list id is not a visible identity", () => {
+  assert.strictEqual(remindersAgentRow("rem-1", "Call Sam"), true)
+  assert.strictEqual(remindersAgentRow("a\u200bb", "Call Sam"), false)
+  assert.strictEqual(remindersAgentId("a\u200bb"), undefined)
+  assert.strictEqual(remindersAgentId(" rem-1 "), "rem-1")
+})

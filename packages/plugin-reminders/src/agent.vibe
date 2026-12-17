@@ -238,7 +238,7 @@ export function remindersAgentMode(value: unknown): "cascade" | "reassign" | und
 }
 
 export function remindersAgentRow(id: unknown, name: unknown): boolean {
-  return remindersAgentValue(id) !== undefined && remindersAgentValue(name) !== undefined
+  return typeof id === "string" && remindersAgentId(id) === id.trim() && remindersAgentValue(name) !== undefined
 }
 
 export function remindersAgentError(reason: unknown): string {
@@ -261,7 +261,7 @@ effect function notifySnoozed(runtime: IAgentRuntime | undefined, item: Reminder
   if (found === null || !remindersAgentRow(item.id, item.title)) return
   tryPromise(() => found.notify({
     title: `Snoozed: ${remindersAgentValue(item.title)}`, body: "Reminder snoozed.", category: "reminder", source: remindersModuleName,
-    groupKey: `reminder:${remindersAgentValue(item.id)}`, data: { reminderId: remindersAgentValue(item.id) },
+    groupKey: `reminder:${remindersAgentId(item.id)}`, data: { reminderId: remindersAgentId(item.id) },
   })) catch () => undefined
 }
 
@@ -455,7 +455,7 @@ effect function snoozeRoute(book: Book, runtime: IAgentRuntime | undefined, id: 
 
 effect function restoreRoute(book: Book, id: string, body: Params): Answer!RemindersUnavailable {
   const given = paramsOf(body.item)
-  if (given.id !== undefined && remindersAgentValue(given.id) !== id) return invalid("invalid_reminder_item")
+  if (given.id !== undefined && (typeof given.id !== "string" || remindersAgentId(given.id) !== id)) return invalid("invalid_reminder_item")
   const fallback = body.item === undefined ? undefined : decodeReminderItem({ ...given, id })
   const prior = (try book.store.stashed(id)) ?? (fallback !== undefined && Option.isSome(fallback) ? fallback.value : undefined)
   if (prior === undefined) return missing("reminder_not_found")
@@ -464,7 +464,7 @@ effect function restoreRoute(book: Book, id: string, body: Params): Answer!Remin
   return try taskAnswer(book, try followTask(book, before, restored))
 }
 
-const idOf = (input: RouteInput) => remindersAgentValue(input.parameters.get("id")) ?? ""
+const idOf = (input: RouteInput) => remindersAgentId(input.parameters.get("id") ?? undefined) ?? ""
 const bodyOf = (input: RouteInput): Params => paramsOf(input.body)
 
 export function remindersRoutes(book: Book, runtime?: IAgentRuntime): LocalRoute[] {
