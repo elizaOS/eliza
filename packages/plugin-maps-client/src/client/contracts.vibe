@@ -155,7 +155,8 @@ function categoriesOf(labels: readonly unknown[]): string[] {
   for (const item of labels) {
     if (kept.length >= placeCategoryLimit) break
     if (typeof item !== "string") continue
-    const label = item.trim()
+    // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+    const label = item.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
     if (boundedText(label, 80) && !kept.includes(label)) kept.push(label)
   }
   return kept
@@ -167,9 +168,11 @@ export effect function place(value: unknown, expectedProvider?: string): Place!M
   if (wire.fetchedAt > now + 60_000 || (expectedProvider !== undefined && wire.providerId !== expectedProvider)) {
     throw invalid("The place identity or provenance is invalid.")
   }
-  const { categories, ...fields } = wire
+  const { categories, address, ...fields } = wire
   const labels = categoriesOf(categories ?? [])
-  return { ...fields, ...(labels.length > 0 ? { categories: labels } : {}) }
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const cleanAddress = address?.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+  return { ...fields, ...(cleanAddress ? { address: cleanAddress } : {}), ...(labels.length > 0 ? { categories: labels } : {}) }
 }
 
 export effect function transitDetails(value: unknown): TransitDetails!MapsFailure {
