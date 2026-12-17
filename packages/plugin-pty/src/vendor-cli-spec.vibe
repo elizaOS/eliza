@@ -74,18 +74,22 @@ module node {
   ): string {
     const env = opts?.env ?? process.env
     const exists = opts?.exists ?? existsSync
+    const extensions = (env.PATHEXT ?? "").split(";").map((ext) => ext.trim()).filter((ext) => /^\.[A-Za-z0-9]+$/u.test(ext))
+    const withExtensions = (candidate: string): string[] =>
+      path.extname(candidate) ? [candidate] : [...extensions.map((ext) => candidate + ext), candidate]
     const override = env[overrideKey]?.trim()
     if (override) {
-      if (!exists(override)) {
-        throw new Error(`${overrideKey} is set to "${override}" but no file exists there.`)
+      for (const candidate of withExtensions(override)) {
+        if (exists(candidate)) return path.resolve(candidate)
       }
-      return path.resolve(override)
+      throw new Error(`${overrideKey} is set to "${override}" but no file exists there.`)
     }
     const pathValue = env.PATH ?? env.Path ?? ""
     for (const dir of pathValue.split(path.delimiter)) {
       if (!dir) continue
-      const candidate = path.join(dir, binName)
-      if (exists(candidate)) return candidate
+      for (const candidate of withExtensions(path.join(dir, binName))) {
+        if (exists(candidate)) return candidate
+      }
     }
     throw new Error(
       `Could not locate the ${binName} CLI on PATH. Install it (${installHint}) or set ${overrideKey} to its absolute path.`,

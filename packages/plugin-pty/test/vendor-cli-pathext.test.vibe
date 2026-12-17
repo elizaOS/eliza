@@ -1,0 +1,26 @@
+// spec/pty/policy.md, "Interactive and vendor CLI spawning fail closed"
+import { assert, it } from "@effect/vitest"
+import { resolveClaudeCliBin, resolveCodexCliBin } from "../src/vendor-cli-spec.vibe"
+
+it.effect("resolveClaudeCliBin finds the Windows launcher its PATHEXT names (spec/pty/policy.md)", () =>
+  effect {
+    const actual = try Effect.try(() => ({
+      onPath: resolveClaudeCliBin({
+        env: { PATH: "/tools", PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+        exists: (candidate) => candidate === "/tools/claude" || candidate === "/tools/claude.CMD",
+      }),
+      override: resolveCodexCliBin({
+        env: { PTY_CODEX_BIN: "/opt/codex", PATHEXT: ".EXE;.CMD" },
+        exists: (candidate) => candidate === "/opt/codex.EXE",
+      }),
+      plain: resolveClaudeCliBin({
+        env: { PATH: "/tools" },
+        exists: (candidate) => candidate === "/tools/claude",
+      }),
+    }))
+    assert.deepStrictEqual(actual, {
+      onPath: "/tools/claude.CMD",
+      override: "/opt/codex.EXE",
+      plain: "/tools/claude",
+    })
+  })
