@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { commandText, commandType, createCommandHandler } from "../browser/src/command-handler.mjs"
+import { commandText, commandType, createCommandHandler, plainMessage } from "../browser/src/command-handler.mjs"
 
 it("A browser command reads past its spelling", async () => {
   assert.strictEqual(commandType(" Task_Bind\u2066 "), "task-bind")
@@ -11,4 +11,8 @@ it("A browser command reads past its spelling", async () => {
   const handler = createCommandHandler(browser as never)
   await handler({ type: " Cancel\u2066 ", id: " req-1\u2069 " }, { send: async () => {} }, () => true)
   assert.strictEqual(storage.get("request:req-1"), "cancelled")
+  assert.deepStrictEqual(plainMessage({ type: "command", id: "req-2", command: { subaction: " Click\u2066 ", id: " 123\u2069 ", selector: "abc:0:1" } }).command, { subaction: "click", id: "123", selector: "abc:0:1" })
+  assert.strictEqual(plainMessage({ type: "command", id: "req-3", command: { subaction: "snapshot", id: 123 } }).command.id, "123")
+  assert.strictEqual(plainMessage({ type: "task-bind", id: "req-4", binding: { tabId: " 123\u206a " } }).binding.tabId, "123")
+  assert.strictEqual(plainMessage({ type: "command", id: "req-5", command: { subaction: "snapshot", id: -1 } }).command.id, -1)
 })
