@@ -11,4 +11,11 @@ it("An agent event reads past its spelling", () => {
   service.emit({ runId: "run\u2069-1", stream: "life\u206acycle", data: { type: "run\ufe0f_start" } } as never)
   service.emit({ runId: "run-1", stream: "lifecycle", data: { type: "run_end" } } as never)
   assert.strictEqual(service.getCurrentSeq("run\u2066-1"), 2)
+  const stamp = new Date(0)
+  const seen: unknown[] = []
+  service.subscribe((enriched) => { seen.push(enriched) })
+  service.emit({ runId: "run-1", stream: "lifecycle", data: { type: "note", text: " padded\ntext\u200d ", at: stamp } } as never)
+  const delivered = (seen[0] as { data: { text: string; at: Date } }).data
+  assert.strictEqual(delivered.text, " padded\ntext\u200d ")
+  assert.strictEqual(delivered.at, stamp)
 })
