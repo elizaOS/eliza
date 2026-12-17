@@ -66,6 +66,26 @@ it.effect(`Stale and mismatched leases are refused after fencing (spec/sqlite/in
   }
 })
 
+it.effect(`A failed adapter initialization releases the database for a retry (spec/sqlite/index.md, "Story: Reopen my agent's SQLite database in the owning runtime")`, effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const databasePath = try tempDbPath("incompatible.sqlite")
+      const lease = { processKey: "eliza-sqlite-host", leaseGeneration: 1 }
+      const incompatible = { revision: 1, sql: "CREATE TABLE eliza_entities (id TEXT PRIMARY KEY)" }
+      const seed = try openSqlite(databasePath, AGENT_A, lease, [incompatible])
+      try Effect.try(() => seed.close())
+      const reasonOf = (outcome: Exit.Exit<unknown, { readonly reason: string }>) =>
+        Exit.isFailure(outcome) ? Option.getOrUndefined(Cause.findErrorOption(outcome.cause))?.reason : undefined
+      const first = try exit(openSqliteAdapter({ path: databasePath, agentId: AGENT_A, lease, migrations: [incompatible] }))
+      const second = try exit(openSqliteAdapter({ path: databasePath, agentId: AGENT_A, lease, migrations: [incompatible] }))
+      try Effect.try(() => assert.deepStrictEqual(
+        [reasonOf(first), reasonOf(second)],
+        ["SQLite adapter initialization failed", "SQLite adapter initialization failed"],
+      ))
+    })
+  }
+})
+
 it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart recovery (spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions")`, effect () => {
   provide NodeServices.layer {
     try scoped(effect {
