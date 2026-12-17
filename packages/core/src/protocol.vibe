@@ -269,6 +269,7 @@ export {
 export type { BatchItemOutcome } from "./utils/batch-queue.vibe"
 export type {
   ConfirmationDecision,
+  ConfirmationReply,
   ConfirmationStatus,
   DestructiveConfirmationGateResult,
   RequireConfirmationArgs,

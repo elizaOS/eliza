@@ -375,6 +375,7 @@ export {
 export {
   gateDestructiveConfirmationPromise as gateDestructiveConfirmation,
   isAffirmativeConfirmationReply,
+  readConfirmationReply,
   requireConfirmationPromise as requireConfirmation,
 } from "./utils/confirmation.vibe"
 export { resolveActionContexts, resolveProviderContexts } from "./utils/context-catalog.vibe"
