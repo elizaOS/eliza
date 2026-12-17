@@ -271,6 +271,7 @@ export function githubReceiptMutation(receipt: {
     && (receipt.number === undefined || (Number.isSafeInteger(receipt.number) && (receipt.number as number) > 0))
     && (receipt.html_url === undefined
       || (githubReceiptExactId(receipt.html_url) === receipt.html_url && !/\s/u.test(receipt.html_url as string)
+        && !/%(?:c2%ad|e1%a0%8e|e2%80%8[bcdef]|e2%80%a[abcd]|e2%81%a0|ef%bb%bf|ef%b8%8[0-9a-f])/iu.test(receipt.html_url as string)
         && (receipt.html_url as string).startsWith("https://github.com/")))
     && githubReceiptNames(receipt.assignees, "login")
     && githubReceiptNames(receipt.labels, "name")

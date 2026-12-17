@@ -33,6 +33,9 @@ it("confirm no GitHub mutation by a blank-rendering receipt or label", () => {
   assert.strictEqual(githubReceiptMutation({ ...receipt, assignees: [{ login: "octocat" }, { login: "Octocat" }] }), false)
   assert.strictEqual(githubReceiptLabels([{ id: 1, name: "bug" }]), true)
   assert.strictEqual(githubReceiptLabels([{ id: 1, name: "bug" }, { id: 1, name: "fix" }]), false)
+  assert.strictEqual(githubReceiptMutation({ ...receipt, html_url: "https://github.com/%E2%80%8BelizaOS/eliza/issues/7" }), false)
+  assert.strictEqual(githubReceiptMutation({ ...receipt, labels: [] }), true)
+  assert.strictEqual(githubReceiptLabels([]), false)
   assert.strictEqual(githubReceiptValue(" owner "), "owner")
 })
 
