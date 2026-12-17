@@ -356,4 +356,34 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
       assert.strictEqual(formPlugin.evaluators?.length, 1)
     })
   })
+  it.effect("Routes a raw non-start event to the session its own ownerId names (spec/form/index.md, \"Form sessions are managed by one form service, exposed in turn context, updated by the evaluator, and controlled by form actions\")", () => effect {
+    const { formService } = formRuntime(() => 1_000)
+    const ownerId = "00000000-0000-4000-8000-0000000000ac"
+    const started = try formService.dispatchRawEvent("s-raw", {
+      type: "startForm",
+      ownerId,
+      formId: "raw-intake",
+      visible: ["name"],
+      required: ["name"],
+      deadline: 5_000,
+    })
+    try Effect.try(() => assert.strictEqual(started.formPhase, "WorkingForm"))
+    const recorded = try formService.dispatchRawEvent("s-raw", {
+      type: "recordAnswer",
+      ownerId,
+      version: started.revision,
+      at: 1_100,
+      question: "name",
+      answerText: "Ada",
+      confirmed: true,
+      visible: ["name"],
+      required: ["name"],
+    })
+    try Effect.try(() => {
+      assert.strictEqual(recorded.formPhase, "WorkingForm")
+      assert.deepStrictEqual(recorded.answers.map((a) => a.question + "=" + a.answerText), ["name=Ada"])
+    })
+    const read = try formService.readSessionEffect({ ownerId, sessionId: "s-raw" })
+    try Effect.try(() => assert.strictEqual(read.answers.length, 1))
+  })
 })
