@@ -15,6 +15,8 @@ describe("classifyMobileSignal health metadata", () => {
     try Effect.try(() => {
       assert.strictEqual(classifyMobileSignal(signal as never), "HealthSignal")
       assert.strictEqual(classifyMobileSignal(none as never), "ScreenTimeSignal")
+      assert.strictEqual(classifyMobileSignal({ ...signal, metadata: { device: "phone", source: "watch" } } as never), "ScreenTimeSignal")
+      assert.strictEqual(classifyMobileSignal({ ...signal, metadata: { heartRateBpm: null } } as never), "ScreenTimeSignal")
     })
   })
 })

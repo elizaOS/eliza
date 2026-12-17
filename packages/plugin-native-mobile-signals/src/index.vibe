@@ -97,9 +97,19 @@ export error MobileMonitorRefused { reason: string }
 
 export const mobileSignalsMachine = machine
 
+const healthMetadataFields: ReadonlySet<string> = new Set([
+  "heartRateBpm", "restingHeartRateBpm", "heartRateVariabilityMs", "respiratoryRate",
+  "bloodOxygenPercent", "sampleAt", "isSleeping", "asleepAt", "awakeAt",
+  "durationMinutes", "stage", "sleepStage", "sleep", "biometrics", "healthSource", "steps",
+])
+
+export function healthMetadataPresent(metadata: Readonly<Record<string, unknown>> | undefined): boolean {
+  return Object.entries(metadata ?? {}).some(([key, value]) => healthMetadataFields.has(key) && value !== null && value !== undefined)
+}
+
 export function classifyMobileSignal(signal: MobileSignalsSignal): MobileSignal {
   if (signal.source === "mobile_health") {
-    if (Object.keys(signal.metadata ?? {}).length > 0) return "HealthSignal"
+    if (healthMetadataPresent(signal.metadata)) return "HealthSignal"
     if (signal.screenTime.reportAvailable || signal.screenTime.coarseSummaryAvailable) {
       if (!signal.permissions.sleep && !signal.permissions.biometrics) {
         return "ScreenTimeSignal"
