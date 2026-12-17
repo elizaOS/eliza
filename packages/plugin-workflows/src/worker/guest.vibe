@@ -256,7 +256,7 @@ module node {
     if (workflowsGuestExactId(request.call) === undefined || workflowsGuestExactId(request.call) !== request.call) return false
     const visible = (value: unknown) => typeof value === "string" && workflowsGuestText(value) !== undefined
     const fast = (value: unknown) => value === undefined || typeof value === "boolean"
-    const saneMs = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value >= 0
+    const saneMs = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 300_000
     switch (request.kind) {
       case "step": return visible(request.source)
       case "generate": return visible(request.prompt) && fast(request.fast)

@@ -36,6 +36,9 @@ it("run no workflow guest by a blank-rendering request or call", () => {
   assert.strictEqual(workflowsGuestRequest({ kind: "signal", call: "call-1", name: "ready", timeoutMs: Number.NaN }), false)
   assert.strictEqual(workflowsGuestRequest({ kind: "sleep", call: "call-1", ms: 10 }), true)
   assert.strictEqual(workflowsGuestRequest({ kind: "sleep", call: "call-1", ms: -1 }), false)
+  assert.strictEqual(workflowsGuestRequest({ kind: "sleep", call: "call-1", ms: 300000 }), true)
+  assert.strictEqual(workflowsGuestRequest({ kind: "sleep", call: "call-1", ms: 300001 }), false)
+  assert.strictEqual(workflowsGuestRequest({ kind: "signal", call: "call-1", name: "ready", timeoutMs: 1e308 }), false)
   assert.strictEqual(workflowsGuestValue(" owner "), "owner")
 })
 
