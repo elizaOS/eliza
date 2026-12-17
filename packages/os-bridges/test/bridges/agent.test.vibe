@@ -203,3 +203,13 @@ it.live("Stream a reply in order, stop it once, and hear my screen's live events
     },
   ))
 })
+
+it.live("Confirm no wallet import naming another family (spec/os/agentService/channel.md, \"Story: Ask the agent only on the routes my app allows\")", () => effect {
+  const honest = androidAgent(device())
+  const other = agentClient({ ...honest, importWalletPrivateKey: async () => ({ kind: "added" as const, family: "solana" as const, address: "So11111111111111111111111111111111111111112" }) })
+  const heldOther = agentClient({ ...honest, importWalletPrivateKey: async () => ({ kind: "alreadyHeld" as const, family: "evm" as const, address: "0x0000000000000000000000000000000000000001" }) })
+  const refusedAdded = try refusal(() => other.importWalletPrivateKey({ family: "evm" }))
+  const refusedHeld = try refusal(() => heldOther.importWalletPrivateKey({ family: "solana" }))
+  const kept = try promise(() => agentClient(honest).importWalletPrivateKey({ family: "evm" }))
+  try Effect.try(() => assert.deepStrictEqual([refusedAdded, refusedHeld, kept], ["malformed importWalletPrivateKey", "malformed importWalletPrivateKey", { kind: "added", family: "evm", address: "0x0000000000000000000000000000000000000001" }]))
+})

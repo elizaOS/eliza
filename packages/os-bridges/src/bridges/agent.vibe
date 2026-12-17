@@ -1,6 +1,6 @@
 // spec/os/agentService/channel.md, "Story: Ask the agent only on the routes my app allows"; spec/os/agentService/channel.md, "Story: Stream a reply and stop it"; spec/os/agentService/channel.md, "Story: Receive the agent's live events for my screen"
-import { BridgeUnavailable, nativeReply, settled } from "./bridge.vibe"
-import type { AgentEvents, AgentStatus, ElizaAgentPlugin, ScheduledMessagesReviewOutcome, WalletPrivateKeyImport, WalletPrivateKeyReveal } from "./definitions/agent.ts"
+import { BridgeUnavailable, MalformedReply, nativeReply, settled } from "./bridge.vibe"
+import type { AgentEvents, AgentStatus, ElizaAgentPlugin, ScheduledMessagesReviewOutcome, WalletKeyFamily, WalletPrivateKeyImport, WalletPrivateKeyReveal } from "./definitions/agent.ts"
 import { Schemas } from "../../gen/os__agentService__channel.effect.vibe"
 
 module capacitor {
@@ -63,6 +63,12 @@ const WalletImport: Schema.Codec<WalletPrivateKeyImport> = Schema.Union([
 const MessagesReview: Schema.Codec<ScheduledMessagesReviewOutcome> = Schema.Struct({
   kind: Schema.Literals(["authorized", "revoked", "stale", "unavailable", "dismissed"]),
 })
+function imported(family: WalletKeyFamily, reply: WalletPrivateKeyImport): WalletPrivateKeyImport {
+  if ((reply.kind === "added" || reply.kind === "alreadyHeld") && reply.family !== family)
+    throw new MalformedReply({ plugin: PLUGIN, method: "importWalletPrivateKey", issue: "The reply names another wallet family" })
+  return reply
+}
+
 const events: { [Name in keyof AgentEvents]: Schema.Codec<AgentEvents[Name]> } = {
   status: Status,
   streamData: StreamData,
@@ -97,10 +103,10 @@ export function agentClient(plugin: ElizaAgentPlugin = agentPlugin()): ElizaAgen
       nativeReply(PLUGIN, "revealWalletPrivateKey", WalletExport, () => plugin.revealWalletPrivateKey(options)),
       (failure) => failure instanceof BridgeUnavailable, () => Effect.succeed({ kind: "unavailable" } satisfies WalletPrivateKeyReveal),
     )),
-    importWalletPrivateKey: (options) => settled(Effect.catchIf(
+    importWalletPrivateKey: async (options) => imported(options.family, await settled(Effect.catchIf(
       nativeReply(PLUGIN, "importWalletPrivateKey", WalletImport, () => plugin.importWalletPrivateKey({ family: options.family })),
       (failure) => failure instanceof BridgeUnavailable, () => Effect.succeed({ kind: "unavailable" } satisfies WalletPrivateKeyImport),
-    )),
+    ))),
     reviewScheduledMessages: (options) => settled(Effect.catchIf(
       nativeReply(PLUGIN, "reviewScheduledMessages", MessagesReview, () => plugin.reviewScheduledMessages({
         triggerId: options.triggerId, revision: options.revision, conversationId: options.conversationId,
