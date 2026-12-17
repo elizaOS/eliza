@@ -1,0 +1,19 @@
+import { assert, describe, it } from "@effect/vitest"
+import { activityCollectorMachine, parseCollectorLine, startActivityCollector, stopActivityCollector } from "../src/index.vibe"
+
+describe("activity isolate collector line", () => {
+  it.effect("publishes the collector line its isolate characters frame", effect () => {
+    provide activityCollectorMachine() {
+      const started = try startActivityCollector("MacCollector", true)
+      const line = try parseCollectorLine(
+        "\u200b\u2066\u2069\u206a\ufe0f{\"ts\":1714000000000,\"event\":\"activate\",\"bundleId\":\"com.apple.Safari\",\"appName\":\"Safari\"}\u200b\u2066\u2069\u206a\ufe0f",
+        started.generation,
+      )
+      try stopActivityCollector()
+      try Effect.try(() => {
+        assert.strictEqual(Option.isSome(line), true)
+        assert.strictEqual(Option.getOrUndefined(line)?.event, "activate")
+      })
+    }
+  })
+})
