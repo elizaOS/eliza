@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { bindingOrigin, bindingText, bindingsAgree, profileJsonText } from "../src/worker/table.vibe"
+import { bindingOrigin, bindingText, bindingsAgree, profileJsonText, textBindings } from "../src/worker/table.vibe"
 
 it("Worker bindings read past their spelling", () => {
   assert.strictEqual(profileJsonText("\ufeff {\"ok\":true}"), "{\"ok\":true}")
@@ -8,4 +8,8 @@ it("Worker bindings read past their spelling", () => {
   const env = { PUBLIC_API_ORIGIN: "https://api.example.test/", WEB_ORIGIN: " https://example.test\u206a ", CLOUD_IDENTITY_DIGEST: "AB12\ufe0f" } as never
   const ready = { environment: "production", profile: { environments: { production: { api: "https://api.example.test", web: "https://example.test", databaseIdentity: "ab12" } } } } as never
   assert.isTrue(bindingsAgree(env, ready))
+  const pem = "-----BEGIN KEY-----\nabc\tdef\n-----END KEY-----"
+  assert.strictEqual(textBindings({ PRIVATE_KEY: pem, " web_origin\u2066 ": " https://example.test " }).PRIVATE_KEY, pem)
+  assert.strictEqual(textBindings({ " web_origin\u2066 ": " https://example.test " }).WEB_ORIGIN, "https://example.test")
+  assert.throws(() => textBindings({ API_KEY: "one", api_key: "two" }))
 })

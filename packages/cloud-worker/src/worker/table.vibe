@@ -98,8 +98,16 @@ effect function preparedFor(env: ProfileBindings): Prepared!WorkerUnready {
   return ready
 }
 
-function textBindings(env: object): Record<string, string> {
-  return Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === "string").map(([name, value]) => [bindingText(name).toUpperCase(), bindingText(value)]))
+export function textBindings(env: object): Record<string, string> {
+  const bindings: Record<string, string> = {}
+  for (const [name, value] of Object.entries(env)) {
+    if (typeof value !== "string") continue
+    const key = bindingText(name).toUpperCase()
+    const plain = value.includes("\n") ? value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "") : bindingText(value)
+    if (key in bindings && bindings[key] !== plain) throw new Error(`Worker binding ${key} is spelled more than once with different values`)
+    bindings[key] = plain
+  }
+  return bindings
 }
 
 function socketOpenFailed(kind: "Unknown" | "Timeout", cause: unknown) {
