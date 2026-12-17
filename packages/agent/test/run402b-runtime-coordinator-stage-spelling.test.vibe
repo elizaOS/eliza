@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { coordStageText, coordStageValue } from "../src/client/coordination.vibe"
+
+it("A runtime stage reads past its spelling", () => {
+  assert.strictEqual(coordStageText(" Prob\u2066ing "), "Probing")
+  assert.strictEqual(coordStageText("Stream\u2069ing"), "Streaming")
+  assert.strictEqual(coordStageText("Start\u206aing"), "Starting")
+  assert.deepStrictEqual(coordStageValue({ stage: "a\ufe0f", note: " keep\u200cme\u2069 " }), { stage: "a", note: " keep\u200cme\u2069 " })
+})
