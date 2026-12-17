@@ -1,0 +1,200 @@
+// spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"
+
+// Blank-rendering, format and control characters are refused, never
+// stripped: a data URL names bytes, so removing a character that renders
+// as nothing would silently retarget it at different bytes. ASCII
+// whitespace is the one exception, as header spacing and base64 line
+// wrapping, where every surface already ignored it.
+const BLANK_RENDERING_DATA_URL_CHARACTERS =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u180E\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Cc}]/u
+const ORPHAN_DATA_URL_MARK = /(?<![\p{L}\p{N}])\p{M}/u
+const DATA_URL_TOKEN = /^[!#$%&'*+\-.^_`|~0-9a-z]+$/
+const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+export type Base64Value = {
+  /** Canonical padded base64 spelling of the bytes. */
+  data: string
+  /** How many bytes the spelling decodes to. */
+  decodedBytes: number
+}
+
+export type DataUrlValue = {
+  /** Canonical lower-case media type, or undefined when the header names none. */
+  mediaType: string | undefined
+  /** Header parameters by lower-case name; a repeated name keeps its last value. */
+  parameters: Record<string, string>
+  base64: boolean
+  /** Payload after the comma, fragment removed; canonical base64 when base64. */
+  payload: string
+  /** Canonical padded base64 spelling, present only when base64. */
+  data: string | undefined
+  /** Decoded byte count, present only when base64. */
+  decodedBytes: number | undefined
+}
+
+export type DataUrlValueOptions = {
+  /** Only these media types read as a data URL; image/jpg reads as image/jpeg. */
+  mediaTypes?: readonly string[]
+  /** Only media types under one of these prefixes read as a data URL. */
+  mediaTypePrefixes?: readonly string[]
+  /** A payload that is not base64 names no data URL. Default: allowed. */
+  requireBase64?: boolean
+}
+
+function canonicalMediaType(mediaType: string): string {
+  const lower = mediaType.toLowerCase()
+  return lower === "image/jpg" ? "image/jpeg" : lower
+}
+
+/**
+ * Read a base64 payload named in any of its spellings through one reader:
+ * padded, line-wrapped or fullwidth spellings, with or without its final
+ * padding, read as the canonical padded spelling. Returns undefined when
+ * the value is blank or blank-rendering, holds a character outside the
+ * alphabet, pads anywhere but the end, carries more padding than its
+ * length allows, or spells its final group with non-zero trailing bits,
+ * so each caller keeps its own fallback.
+ */
+export function normalizeBase64Value(value: unknown): Base64Value | undefined {
+  return readBase64Value(value, false)
+}
+
+function readBase64Value(value: unknown, percentEncoded: boolean): Base64Value | undefined {
+  if (typeof value !== "string") return undefined
+  let plain = value.normalize("NFKC").replace(/[ \t\r\n\f]+/g, "")
+  if (percentEncoded && plain.includes("%")) {
+    if (/%(?![0-9a-f]{2})/i.test(plain)) return undefined
+    plain = plain.replace(/%([0-9a-f]{2})/gi, (_match, hex: string) =>
+      String.fromCharCode(Number.parseInt(hex, 16)),
+    )
+  }
+  if (plain.length === 0 || BLANK_RENDERING_DATA_URL_CHARACTERS.test(plain)) {
+    return undefined
+  }
+  const padding = plain.endsWith("==") ? 2 : plain.endsWith("=") ? 1 : 0
+  const core = padding ? plain.slice(0, -padding) : plain
+  if (core.length === 0 || core.includes("=")) return undefined
+  if (!/^[A-Za-z0-9+/]+$/.test(core)) return undefined
+  if (padding && plain.length % 4 !== 0) return undefined
+  const remainder = core.length % 4
+  if (remainder === 1) return undefined
+  const last = BASE64_ALPHABET.indexOf(core[core.length - 1] ?? "")
+  if (remainder === 2 && (last & 0x0f) !== 0) return undefined
+  if (remainder === 3 && (last & 0x03) !== 0) return undefined
+  const addedPadding = (4 - remainder) % 4
+  return {
+    data: core + "=".repeat(addedPadding),
+    decodedBytes: (core.length + addedPadding) / 4 * 3 - addedPadding,
+  }
+}
+
+/** Whether a value opens with the data: scheme, however it is spelled. */
+export function hasDataUrlScheme(value: unknown): boolean {
+  return typeof value === "string"
+    && value.normalize("NFKC").trimStart().slice(0, 5).toLowerCase() === "data:"
+}
+
+/**
+ * Read a data URL named in any of its spellings through one reader:
+ * padded, upper-case or fullwidth spellings, header parameters and
+ * spacing, a percent-encoded or line-wrapped base64 payload, and a
+ * trailing fragment all read as the same value, with image/jpg read as
+ * image/jpeg. Returns undefined when the value names no data URL: no
+ * comma, a fragment before the comma, a media type that is not
+ * token/token, an empty or valueless header segment, a base64 flag that
+ * is not the last segment, blank-rendering characters, or a base64
+ * payload normalizeBase64Value refuses, so each caller keeps its own
+ * fallback. A header naming no media type leaves mediaType undefined
+ * for the caller to default.
+ */
+export function normalizeDataUrlValue(
+  value: unknown,
+  options: DataUrlValueOptions = {},
+): DataUrlValue | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  const folded = trimmed.normalize("NFKC")
+  const comma = folded.indexOf(",")
+  if (comma < 0) return undefined
+  const header = folded.slice(0, comma)
+  if (header.slice(0, 5).toLowerCase() !== "data:") return undefined
+  if (header.includes("#")) return undefined
+  if (
+    BLANK_RENDERING_DATA_URL_CHARACTERS.test(header.replace(/[ \t\r\n\f]+/g, ""))
+    || ORPHAN_DATA_URL_MARK.test(header)
+  ) {
+    return undefined
+  }
+  const segments = header.slice(5).split(";")
+  const rawMediaType = (segments[0] ?? "").trim().toLowerCase()
+  let mediaType: string | undefined
+  if (rawMediaType !== "") {
+    const parts = rawMediaType.split("/")
+    if (
+      parts.length !== 2
+      || !DATA_URL_TOKEN.test(parts[0] ?? "")
+      || !DATA_URL_TOKEN.test(parts[1] ?? "")
+    ) {
+      return undefined
+    }
+    mediaType = canonicalMediaType(rawMediaType)
+  }
+  const parameters: Record<string, string> = {}
+  let base64 = false
+  for (let index = 1; index < segments.length; index++) {
+    const segment = (segments[index] ?? "").trim()
+    if (segment === "") return undefined
+    if (segment.toLowerCase() === "base64") {
+      if (index !== segments.length - 1) return undefined
+      base64 = true
+      continue
+    }
+    const equals = segment.indexOf("=")
+    if (equals <= 0) return undefined
+    const name = segment.slice(0, equals).trim().toLowerCase()
+    let parameterValue = segment.slice(equals + 1).trim()
+    if (!DATA_URL_TOKEN.test(name) || parameterValue === "") return undefined
+    if (
+      parameterValue.startsWith('"')
+      && parameterValue.endsWith('"')
+      && parameterValue.length >= 2
+    ) {
+      parameterValue = parameterValue.slice(1, -1).replace(/\\(.)/g, "$1")
+    } else if (!DATA_URL_TOKEN.test(parameterValue.toLowerCase())) {
+      return undefined
+    }
+    parameters[name] = parameterValue
+  }
+  if (options.requireBase64 && !base64) return undefined
+  if (options.mediaTypes) {
+    const allowed = options.mediaTypes.map(canonicalMediaType)
+    if (!mediaType || !allowed.includes(mediaType)) return undefined
+  }
+  if (options.mediaTypePrefixes) {
+    if (
+      !mediaType
+      || !options.mediaTypePrefixes.some((prefix) => mediaType.startsWith(prefix))
+    ) {
+      return undefined
+    }
+  }
+  const originalComma = trimmed.indexOf(",")
+  let payload = base64 || originalComma < 0
+    ? folded.slice(comma + 1)
+    : trimmed.slice(originalComma + 1)
+  const hash = payload.indexOf("#")
+  if (hash >= 0) payload = payload.slice(0, hash)
+  if (base64) {
+    const normalized = readBase64Value(payload, true)
+    if (!normalized) return undefined
+    return {
+      mediaType,
+      parameters,
+      base64,
+      payload: normalized.data,
+      data: normalized.data,
+      decodedBytes: normalized.decodedBytes,
+    }
+  }
+  return { mediaType, parameters, base64, payload, data: undefined, decodedBytes: undefined }
+}
