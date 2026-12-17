@@ -303,6 +303,28 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
     try Effect.try(() => assert.strictEqual(Exit.isFailure(frozenEdit), true))
   })
 
+  it.effect("Records an answer under the field path its padded question names, so confirmation and visibility apply (spec/form/index.md, \"Each captured answer belongs to one field in the participant's current form\")", () => effect {
+    const { formService } = formRuntime(() => 1_000)
+    try formService.registerDefinitionEffect({
+      formId: "padded-question",
+      controls: [
+        { name: "name", required: true, requiresConfirmation: true },
+        { name: "contact.email", required: true, dependsOn: ["name"] },
+      ],
+    })
+    const ref = { ownerId: "00000000-0000-4000-8000-0000000000ac", sessionId: "s-padded-question" }
+    try formService.startSessionEffect(ref, { formId: "padded-question" })
+    const recorded = try formService.recordAnswerEffect(ref, { question: " name ", answerText: "Ada" })
+    try Effect.try(() => {
+      assert.strictEqual(recorded.session.answers.length, 1)
+      assert.strictEqual(recorded.session.answers[0]?.question, "name")
+      assert.strictEqual(recorded.session.answers[0]?.certainty, "SuggestedAnswer")
+      assert.deepStrictEqual(recorded.session.visibleFields, ["name", "contact.email"])
+    })
+    const confirmed = try formService.confirmAnswerEffect(ref, { question: " name " })
+    try Effect.try(() => assert.strictEqual(confirmed.session.answers[0]?.certainty, "ConfirmedAnswer"))
+  })
+
   it.effect("Supports cancelling and expiring sessions as well as KeyValueStore session helpers (spec/form/index.md, \"The participant can shelve and resume an unexpired form, cancel it, or let it expire\")", () => effect {
     let clock = 500
     const { runtime, formService } = formRuntime(() => clock)

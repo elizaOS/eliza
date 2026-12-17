@@ -155,6 +155,11 @@ schema SessionIndex = {
 
 const decodeIndex = Schema.decodeUnknownOption(SessionIndex)
 
+const questionPathOf = (question: string): string => {
+  const parts = question.split(".").map((part) => part.trim())
+  return parts.every((part) => /^[A-Za-z0-9_-]+$/.test(part)) ? parts.join(".") : question
+}
+
 export interface RecordAnswerParams {
   readonly question: string
   readonly answerText: string
@@ -378,7 +383,8 @@ export class FormService extends Service {
       const at = params.at ?? (try this.host.now)
       const version = params.version ?? current.revision
       const definition = this.definitions.get(current.formId)
-      const fieldMeta = definition?.fieldMap.get(params.question)
+      const question = questionPathOf(params.question)
+      const fieldMeta = definition?.fieldMap.get(question)
       const confirmed = params.confirmed ?? !(fieldMeta?.requiresConfirmation ?? false)
       let visible: string[]
       let required: string[]
@@ -387,8 +393,8 @@ export class FormService extends Service {
         required = [...new Set(params.required)]
       } else if (definition !== undefined) {
         const nextAnswers = [
-          ...current.answers.filter((a) => a.question !== params.question),
-          { question: params.question, answerText: params.answerText, certainty: confirmed ? "ConfirmedAnswer" as const : "SuggestedAnswer" as const },
+          ...current.answers.filter((a) => a.question !== question),
+          { question, answerText: params.answerText, certainty: confirmed ? "ConfirmedAnswer" as const : "SuggestedAnswer" as const },
         ]
         const recomputed = evaluateFormVisibility(definition, nextAnswers)
         visible = recomputed.visible
@@ -403,7 +409,7 @@ export class FormService extends Service {
         ownerId: ref.ownerId,
         version,
         at,
-        question: params.question,
+        question,
         answerText: params.answerText,
         confirmed,
         visible,
@@ -429,7 +435,7 @@ export class FormService extends Service {
         ownerId: ref.ownerId,
         version: params.version ?? current.revision,
         at: params.at ?? (try this.host.now),
-        question: params.question,
+        question: questionPathOf(params.question),
       })
       return { sessionId: ref.sessionId, session: accepted, accepted } satisfies FormStepResult<Extract<Event, { readonly type: "confirmAnswer" }>>
     })
