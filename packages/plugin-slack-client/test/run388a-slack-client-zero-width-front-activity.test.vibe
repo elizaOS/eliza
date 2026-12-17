@@ -1,0 +1,40 @@
+import { assert, describe, it } from "@effect/vitest"
+import { slackAgent } from "../src/index.vibe"
+
+module node {
+  import { Effect, Layer } from "effect"
+  import { HttpClient, HttpClientResponse } from "effect/http"
+
+  export function slackApi() {
+    const sent: Array<{ readonly method: string; readonly path: string; readonly body: string }> = []
+    const client = HttpClient.make((request, url) => {
+      const body = request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : ""
+      sent.push({ method: request.method, path: `${url.pathname}${url.search}`, body })
+      const answer = url.pathname === "/api/slack/activity"
+        ? { events: [], sequence: 1 }
+        : { ok: true }
+      return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(JSON.stringify(answer), {
+        status: 200, headers: { "content-type": "application/json" },
+      })))
+    })
+    return { sent, layer: Layer.succeed(HttpClient.HttpClient, client) }
+  }
+}
+import { slackApi } from node
+
+describe("slackAgent zero-width front and activity", () => {
+  it.effect("fronts and reads activity for the account and channel their zero-width characters hide", effect () => {
+    const api = try Effect.try(() => slackApi())
+    const client = slackAgent({ base: "http://agent.local" }, api.layer)
+    try client.front("T\u200b1\u2066\u2069\u206a\ufe0f", "C\u20661\u200b\u2069\u206a\ufe0f")
+    const page = try client.activity(0, { accountId: "T\u200b1\u2066\u2069\u206a\ufe0f", channel: "C\u20661\u200b\u2069\u206a\ufe0f" })
+    try Effect.try(() => {
+      assert.strictEqual(page.sequence, 1)
+      assert.deepStrictEqual(api.sent.map((req) => req.path), [
+        "/api/slack/front",
+        "/api/slack/activity?after=0&account=T1&channel=C1",
+      ])
+      assert.deepStrictEqual(JSON.parse(api.sent[0]?.body ?? "{}"), { accountId: "T1", channel: "C1" })
+    })
+  })
+})
