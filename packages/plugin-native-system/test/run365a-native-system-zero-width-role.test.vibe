@@ -1,0 +1,25 @@
+import { assert, describe, it } from "@effect/vitest"
+import { checkNativeSystemRole, requestNativeSystemRole } from "../src/index.vibe"
+
+describe("native system zero-width role", () => {
+  it.effect("checks and requests the system role its zero-width characters hide", effect () => {
+    const requested: string[] = []
+    const authority = { registered: true, foregroundOwner: true, capabilityAllowed: true, confirmedReset: true }
+    const device = {
+      getStatus: async () => ({
+        packageName: "ai.eliza.app",
+        roles: [{ role: "dialer", androidRole: "android.app.role.DIALER", held: true, available: true, holders: ["ai.eliza.app"] }],
+      }),
+      requestRole: async ({ role }: { role: string }) => {
+        requested.push(role)
+        return { role, held: true, resultCode: -1 }
+      },
+    }
+    const checked = try checkNativeSystemRole("dial\u200ber" as never, authority as never, device as never)
+    try requestNativeSystemRole("dial\u200ber" as never, authority as never, device as never)
+    try Effect.try(() => {
+      assert.strictEqual(checked.role?.held, true)
+      assert.deepStrictEqual(requested, ["dialer"])
+    })
+  })
+})
