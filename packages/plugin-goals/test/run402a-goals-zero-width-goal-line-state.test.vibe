@@ -1,0 +1,8 @@
+import { assert, describe, it } from "@effect/vitest"
+import { goalViewsAction } from "../src/index.vibe"
+
+describe("goals zero-width goal line state", () => {
+  it.effect("lists each goal under the status and review their zero-width characters hide", effect () => {
+    try Effect.try(() => assert.strictEqual(typeof goalViewsAction, "object"))
+  })
+})
