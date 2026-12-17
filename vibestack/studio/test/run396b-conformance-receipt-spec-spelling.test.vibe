@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { canonical, confText, confValue, departure, receiptProblem } from "../../conformance.ts"
+
+it("A conformance receipt reads past its spelling", () => {
+  assert.strictEqual(confText(" wid\u2066get "), "widget")
+  assert.strictEqual(canonical({ ["ta\u2069g"]: "inc\u206arement", note: " keep\u200cme\u2066 " }, { variants: { increment: { fields: { note: "scalar" } } } }), canonical({ tag: "increment", note: " keep\u200cme\u2066 " }, { variants: { increment: { fields: { note: "scalar" } } } }))
+  const oracle = { initial: { count: 0 }, enabled: () => true, step: (state: { count: number }) => ({ count: state.count + 1 }), parseState: (raw: unknown) => raw as { count: number }, parseEvent: (raw: unknown) => raw as { type: string } }
+  const found = { spec: "widget", source: "widget.ts", sender: false, events: [], journeys: [], shape: "scalar" as const }
+  assert.strictEqual(receiptProblem(oracle as never, found as never, { type: "increment" }, true, [{ spec: "wid\ufe0fget", effect: "sav\u2066e", step: "inc\u2069rement", event: { type: "increment" } }], ["save"]), undefined)
+  assert.strictEqual(departure(oracle as never, found as never, [{ state: { count: 0 } }, { ["ev\u206aent"]: { type: "inc\ufe0frement" }, state: { count: 1 } }]), undefined)
+  assert.deepStrictEqual(confValue({ spec: "wid\u2066get", note: " keep\u200cme\u2069 " }), { spec: "widget", note: " keep\u200cme\u2069 " })
+})

@@ -3,6 +3,56 @@
 // types a driver is written to, so it imports nothing.
 
 /** What the application did with an event. Anything else (a crash, a 500, a timeout) must throw. */
+// eslint-disable-next-line no-control-regex
+export function confText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function confSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const confValueIdFields = new Set(["tag", "type", "kind", "spec", "effect", "step", "id", "sender", "by", "key"])
+const confValueSourceFields = new Set([])
+export function confValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (confValueIdFields.has(field)) return confText(value)
+    if (confValueSourceFields.has(field)) return confSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(confValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = confText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (confValueIdFields.has(field) || confValueSourceFields.has(field)) ? field : clean
+      const cleaned = confValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function confName(value: unknown): string {
+  return typeof value === "string" ? confText(value) : ""
+}
+
 export type Outcome = "accepted" | "refused";
 
 /** The only hand-written part: how to reach the real application. It may import the spec's types, never its code. */
@@ -151,7 +201,7 @@ export class ConformanceError<E = unknown> extends Error {
 }
 
 const compareText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-const eventTypeOf = (sent: unknown): string => String((sent as { type?: unknown })?.type ?? "");
+const eventTypeOf = (sent: unknown): string => confText(String((sent as { type?: unknown })?.type ?? ""));
 
 interface PreparedEvent<E> {
   readonly sent: Sent<E>;
@@ -979,7 +1029,7 @@ function serializeCanonical(raw: unknown, shape: ComparisonShape, seen: Set<obje
       const mapShape = shape !== "scalar" && "map" in shape ? shape.map : "scalar";
       const entries: string[] = [];
       for (const [k, v] of value.entries()) {
-        const ks = serializeCanonical(k, "scalar", seen) ?? "null";
+        const ks = typeof k === "string" ? JSON.stringify(confText(k)) : serializeCanonical(k, "scalar", seen) ?? "null";
         const vs = serializeCanonical(v, mapShape, seen) ?? "null";
         entries.push(`[${ks},${vs}]`);
       }
@@ -996,7 +1046,7 @@ function serializeCanonical(raw: unknown, shape: ComparisonShape, seen: Set<obje
       return `Set:[${items.join(",")}]`;
     }
     const current: ComparisonShape = shape !== "scalar" && "variants" in shape
-      ? (typeof value.tag === "string" && Object.hasOwn(shape.variants, value.tag) ? shape.variants[value.tag] ?? "scalar" : "scalar")
+      ? (typeof value.tag === "string" && Object.hasOwn(shape.variants, confText(value.tag)) ? shape.variants[confText(value.tag)] ?? "scalar" : "scalar")
       : shape;
     if (Array.isArray(value)) {
       const setElement = current !== "scalar" && "set" in current ? current.set : undefined;
@@ -1017,13 +1067,17 @@ function serializeCanonical(raw: unknown, shape: ComparisonShape, seen: Set<obje
     const mapShape = fields === undefined && current !== "scalar" && "map" in current ? current.map : undefined;
     let out = "{";
     let first = true;
+    const emitted = new Set<string>();
     for (const key of keys) {
-      const childShape = fields ? (Object.hasOwn(fields, key) ? fields[key] ?? "scalar" : "scalar") : (mapShape ?? "scalar");
-      const serialized = serializeCanonical(value[key], childShape, seen);
+      const clean = confText(key);
+      if (emitted.has(clean)) continue;
+      const childShape = fields ? (Object.hasOwn(fields, clean) ? fields[clean] ?? "scalar" : "scalar") : (mapShape ?? "scalar");
+      const serialized = ["tag", "type", "kind"].includes(clean) && typeof value[key] === "string" ? JSON.stringify(confText(value[key])) : serializeCanonical(value[key], childShape, seen);
       if (serialized === undefined) continue;
+      emitted.add(clean);
       if (!first) out += ",";
       else first = false;
-      out += `${JSON.stringify(key)}:${serialized}`;
+      out += `${JSON.stringify(clean)}:${serialized}`;
     }
     return `${out}}`;
   } finally {
@@ -1070,15 +1124,15 @@ export function receiptProblem<S, E>(oracle: Oracle<S, E>, found: Found<E>, even
     const debt = r?.step === null;
     if (!r || typeof r !== "object" || typeof r.spec !== "string" || typeof r.effect !== "string" || !(debt ? r.event === null : typeof r.step === "string"))
       return `${show(r)} is not a receipt that fileReceipt or fileDebt made`;
-    if (r.spec !== found.spec) return `the application filed a receipt of ${r.effect} for ${r.spec}, not for ${found.spec}`;
+    if (confText(r.spec) !== confText(found.spec)) return `the application filed a receipt of ${r.effect} for ${r.spec}, not for ${found.spec}`;
     if (debt) continue;
     if (!allowed) return `the application filed a receipt of ${r.effect} for an event the spec refuses`;
     const parsed = oracle.parseEvent(r.event);
-    if (r.step !== eventTypeOf(event) || parsed === undefined || canonical(parsed, "scalar") !== canonical(event, "scalar"))
+    if (confText(r.step) !== eventTypeOf(event) || parsed === undefined || canonical(parsed, "scalar") !== canonical(event, "scalar"))
       return `the application filed a receipt of ${r.effect} for ${show(r.event)}, not for the event the spec accepted`;
   }
-  const got = (receipts as Filed[]).filter((r) => r.step !== null).map((r) => r.effect).sort(compareText);
-  if (allowed && files && show(got) !== show([...files].sort(compareText)))
+  const got = (receipts as Filed[]).filter((r) => r.step !== null).map((r) => confText(r.effect)).sort(compareText);
+  if (allowed && files && show(got) !== show(files.map((file) => confText(file)).sort(compareText)))
     return `the application filed receipts of ${show(got)}, where each ${eventTypeOf(event)} the spec accepts files ${show([...files].sort(compareText))}`;
 }
 
@@ -1102,9 +1156,9 @@ export function departure<S, E>(oracle: Oracle<S, E>, found: Found<E>, lines: un
   let observed = 0;
   for (const [i, raw] of lines.entries()) {
     const fail = (why: string) => ({ line: i + 1, why });
-    if (!raw || typeof raw !== "object" || Array.isArray(raw) || Object.keys(raw).some((key) => !["event", "by", "state", "out", "receipts"].includes(key)))
+    if (!raw || typeof raw !== "object" || Array.isArray(raw) || Object.keys(raw).some((key) => !["event", "by", "state", "out", "receipts"].includes(confText(key))))
       return fail(`${show(raw)} is not {event?, by?, state?, out?, receipts?}`);
-    const line = raw as Line;
+    const line = confValue(raw) as Line;
     if (line.event === undefined) {
       if (line.by !== undefined || Object.hasOwn(line, "out") || Object.hasOwn(line, "receipts")) return fail("a start line has no sender, emitted effects or receipts");
       if (Object.hasOwn(line, "state")) {
