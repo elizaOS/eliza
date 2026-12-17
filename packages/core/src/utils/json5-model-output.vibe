@@ -268,7 +268,12 @@ function repairJson5NumericKeys(raw: string): string {
     if (top.object && top.state === "key" && startsNumber(index)) {
       const end = scanNumberEnd(index)
       if (end < 0) return raw
-      const canonical = String(Number(raw.slice(index, end)))
+      // Number() rejects a sign before a hex literal ("-0x10" is
+      // NaN), but the numeric key -0x10 names "-16": convert the
+      // magnitude, then reapply the sign (-0x0 still names "0").
+      const token = raw.slice(index, end)
+      const magnitude = token.startsWith("+") || token.startsWith("-") ? token.slice(1) : token
+      const canonical = String(token.startsWith("-") ? -Number(magnitude) : Number(magnitude))
       output += "\"" + canonical + "\""
       changed = true
       index = end - 1
