@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { componentNameText, componentNameValue } from "../src/runtime/components.vibe"
+
+it("A search category reads past its spelling", () => {
+  assert.strictEqual(componentNameText(" We\u2066b "), "Web")
+  assert.strictEqual(componentNameText("we\u2069b").toLowerCase(), "web")
+  assert.strictEqual(componentNameText("act\u206aion"), "action")
+  assert.deepStrictEqual(componentNameValue({ category: "a\ufe0f", note: " keep\u200cme\u2069 " }), { category: "a", note: " keep\u200cme\u2069 " })
+})
