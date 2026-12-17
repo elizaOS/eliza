@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { printNameText, printer } from "../../gen/print.ts"
+
+it("An operator reads past its spelling", () => {
+  assert.strictEqual(printNameText(" ia\u2066dd "), "iadd")
+  const scope = { types: {}, inferred: () => undefined, importedConstantType: () => undefined, ref: (name: string) => name, helper: (which: string) => which, bind: (name: string) => name, variants: new Set<string>(), definitions: new Set(["my\u2069Fn"]), simulatorOnly: new Set<string>(), proof: true }
+  const print = printer(scope as never)
+  assert.strictEqual(print.ex({ kind: "app", opcode: "ia\u206add", args: [{ kind: "int", value: 1 }, { kind: "int", value: 2 }] } as never), "1 + 2")
+  assert.strictEqual(print.ex({ kind: "app", opcode: "my\ufe0fFn", args: [{ kind: "int", value: 3 }] } as never), "myFn(3)")
+  assert.strictEqual(print.ex({ kind: "na\u2066me", name: "value\u2069" } as never), "value")
+})

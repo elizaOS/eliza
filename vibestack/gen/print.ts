@@ -26,6 +26,42 @@ const SET_OPS: Record<string, (x: SetArgs) => string> = {
 };
 
 /** Every Quint operator a spec may use, beside the list helpers and builtins below: `print` refuses any other. */
+// eslint-disable-next-line no-control-regex
+export function printNameText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function printNameValue(value: unknown, depth = 0, seen: WeakSet<object> = new WeakSet()): unknown {
+  if (typeof value === "string") return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+  if (Array.isArray(value)) {
+    if (depth >= 32 || seen.has(value)) return value
+    seen.add(value)
+    const items = value.map((item) => printNameValue(item, depth + 1, seen))
+    seen.delete(value)
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32 || seen.has(value)) return value
+    seen.add(value)
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = printNameText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: printNameValue(item, depth + 1, seen), writable: true, enumerable: true, configurable: true })
+      else plain[clean] = printNameValue(item, depth + 1, seen)
+    }
+    seen.delete(value)
+    return plain
+  }
+  return value
+}
+
+export function printNameName(value: unknown): string {
+  return typeof value === "string" ? printNameText(value) : ""
+}
+
 export const OPERATORS = new Set([
   ...Object.keys(BINARY), ...Object.keys(SET_OPS), "union", "Set", "iuminus", "idiv", "imod", "not", "and", "or", "implies", "iff", "ite",
   "Map", "put", "set", "get", "keys", "field", "Rec", "with", "matchVariant",
@@ -761,12 +797,13 @@ class ExprPrinter {
 }
 
 export function printer(scope: Scope) {
+  scope = { ...scope, variants: new Set([...scope.variants].map((entry) => printNameText(entry))), definitions: new Set([...scope.definitions].map((entry) => printNameText(entry))), simulatorOnly: new Set([...scope.simulatorOnly].map((entry) => printNameText(entry))), ref: (name: string) => scope.ref(printNameText(name)), helper: (which: string) => scope.helper(printNameText(which)), bind: (name: string) => scope.bind(printNameText(name)), importedConstantType: (name: string) => scope.importedConstantType(printNameText(name)), inferred: (id: number) => printNameValue(scope.inferred(id)) as Json | undefined };
   const impl = new ExprPrinter(scope);
   return {
-    ex: (e: Json, min?: number) => impl.ex(e, min),
-    constant: (e: Json, slot?: Json) => impl.constantEx(e, slot),
-    body: (e: Json, params?: Json[], resultSlot?: Json) => impl.body(e, params, resultSlot),
-    prepare: (defs: { vals: Json[]; funs: Json[]; sig: (d: Json) => { params: Param[]; result: Json } }) => impl.prepare(defs),
+    ex: (e: Json, min?: number) => impl.ex(printNameValue(e) as Json, min),
+    constant: (e: Json, slot?: Json) => impl.constantEx(printNameValue(e) as Json, slot === undefined ? undefined : printNameValue(slot) as Json),
+    body: (e: Json, params?: Json[], resultSlot?: Json) => impl.body(printNameValue(e) as Json, params === undefined ? undefined : printNameValue(params) as Json[], resultSlot === undefined ? undefined : printNameValue(resultSlot) as Json),
+    prepare: (defs: { vals: Json[]; funs: Json[]; sig: (d: Json) => { params: Param[]; result: Json } }) => impl.prepare({ vals: printNameValue(defs.vals) as Json[], funs: printNameValue(defs.funs) as Json[], sig: (d: Json) => printNameValue(defs.sig(printNameValue(d) as Json)) as { params: Param[]; result: Json } }),
     helpers: impl.helpers,
     lookups: impl.lookups,
     nthOrs: impl.nthOrs,
