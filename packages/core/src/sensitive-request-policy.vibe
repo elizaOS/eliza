@@ -202,9 +202,29 @@ const SENSITIVE_REQUEST_METADATA_KEY_RE =
 const CAMEL_CASE_BOUNDARY_RE = /([a-z])([A-Z])/g
 const ACRONYM_BOUNDARY_RE = /([A-Z]+)([A-Z][a-z])/g
 
+// eslint-disable-next-line no-control-regex
+export function sensitiveText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function sensitiveValue(value: unknown): unknown {
+  if (typeof value === "string") return sensitiveText(value)
+  if (Array.isArray(value)) return value.map((item) => sensitiveValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[sensitiveText(key)] = sensitiveValue(item)
+    return plain
+  }
+  return value
+}
+
+export function sensitiveName(value: unknown): string {
+  return typeof value === "string" ? sensitiveText(value) : ""
+}
+
 function isSensitiveRequestMetadataKey(key: string): boolean {
   return SENSITIVE_REQUEST_METADATA_KEY_RE.test(
-    key.replace(CAMEL_CASE_BOUNDARY_RE, "$1-$2").replace(ACRONYM_BOUNDARY_RE, "$1-$2"),
+    sensitiveText(key).replace(CAMEL_CASE_BOUNDARY_RE, "$1-$2").replace(ACRONYM_BOUNDARY_RE, "$1-$2"),
   )
 }
 
@@ -219,7 +239,7 @@ export function redactSensitiveRequestMetadata(value: unknown): unknown {
 
   const redacted: Record<string, unknown> = {}
   for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-    redacted[key] = isSensitiveRequestMetadataKey(key)
+    redacted[sensitiveText(key)] = isSensitiveRequestMetadataKey(key)
       ? "[redacted]"
       : redactSensitiveRequestMetadata(item)
   }
@@ -229,7 +249,7 @@ export function redactSensitiveRequestMetadata(value: unknown): unknown {
 function isTruthy(value: unknown): boolean {
   if (typeof value === "boolean") return value
   if (typeof value !== "string") return false
-  return ["1", "true", "yes", "on"].includes(value.trim().toLowerCase())
+  return ["1", "true", "yes", "on"].includes(sensitiveText(value).toLowerCase())
 }
 
 export function classifySensitiveRequestSource(input: {
@@ -237,10 +257,10 @@ export function classifySensitiveRequestSource(input: {
   source?: SensitiveRequestSourceContext
   ownerAppPrivateChat?: boolean
 }): SensitiveRequestSourceContext {
-  if (input.source) return input.source
+  if (input.source && sensitiveText(input.source)) return sensitiveText(input.source) as SensitiveRequestSourceContext
   if (input.ownerAppPrivateChat) return "owner_app_private"
 
-  switch (input.channelType) {
+  switch (input.channelType === undefined ? undefined : sensitiveText(input.channelType)) {
     case ChannelType.DM:
     case ChannelType.VOICE_DM:
     case ChannelType.SELF:
@@ -260,9 +280,11 @@ export function classifySensitiveRequestSource(input: {
 }
 
 export function defaultSensitiveRequestPolicy(
-  kind: SensitiveRequestKind,
-  paymentContext: SensitiveRequestPaymentContext = "verified_payer",
+  rawKind: SensitiveRequestKind,
+  rawPaymentContext: SensitiveRequestPaymentContext = "verified_payer",
 ): SensitiveRequestPolicy {
+  const kind = sensitiveText(rawKind) as SensitiveRequestKind
+  const paymentContext = sensitiveText(rawPaymentContext) as SensitiveRequestPaymentContext
   if (kind === "payment" && paymentContext === "any_payer") {
     return {
       actor: "any_payer",
@@ -315,9 +337,11 @@ export function defaultSensitiveRequestPolicy(
 }
 
 function instructionForMode(
-  kind: SensitiveRequestKind,
-  mode: SensitiveRequestDeliveryMode,
+  rawKind: SensitiveRequestKind,
+  rawMode: SensitiveRequestDeliveryMode,
 ): string {
+  const kind = sensitiveText(rawKind) as SensitiveRequestKind
+  const mode = sensitiveText(rawMode) as SensitiveRequestDeliveryMode
   const noun = kind === "secret"
     ? "secret"
     : kind === "payment"
@@ -351,13 +375,15 @@ export function resolveSensitiveRequestDelivery(
     source: input.source,
     ownerAppPrivateChat: env.ownerApp?.privateChat,
   })
+  const kind = sensitiveText(input.kind) as SensitiveRequestKind
+  const paymentContext = input.paymentContext === undefined ? undefined : sensitiveText(input.paymentContext) as SensitiveRequestPaymentContext
   const policy = defaultSensitiveRequestPolicy(
-    input.kind,
-    input.paymentContext,
+    kind,
+    paymentContext,
   )
 
-  const cloudBaseUrl = asNonEmptyString(env.cloud?.baseUrl)
-  const tunnelUrl = asNonEmptyString(env.tunnel?.url)
+  const cloudBaseUrl = asNonEmptyString(sensitiveName(env.cloud?.baseUrl))
+  const tunnelUrl = asNonEmptyString(sensitiveName(env.tunnel?.url))
   const cloudAvailable = Boolean(env.cloud?.available)
   const tunnelAvailable = Boolean(env.tunnel?.available && tunnelUrl)
   const tunnelAuthenticated = Boolean(
@@ -375,7 +401,7 @@ export function resolveSensitiveRequestDelivery(
     mode = "inline_owner_app"
     authenticated = true
     reason = "owner is already in a private app chat"
-  } else if (input.kind === "payment" && input.paymentContext === "any_payer") {
+  } else if (kind === "payment" && paymentContext === "any_payer") {
     if (cloudAvailable && cloudBaseUrl) {
       mode = source === "public" ? "public_link" : "cloud_authenticated_link"
       publicLinkAllowed = true
@@ -419,7 +445,7 @@ export function resolveSensitiveRequestDelivery(
   const canCollectValueInCurrentChannel = mode === "inline_owner_app" || (source === "dm" && mode === "private_dm")
 
   return {
-    kind: input.kind,
+    kind,
     source,
     mode,
     policy,
@@ -429,7 +455,7 @@ export function resolveSensitiveRequestDelivery(
     canCollectValueInCurrentChannel,
     linkBaseUrl,
     reason,
-    instruction: instructionForMode(input.kind, mode),
+    instruction: instructionForMode(kind, mode),
   }
 }
 
@@ -443,27 +469,28 @@ export function sensitiveRequestEnvironmentFromSettings(settings: {
   dmAvailable?: unknown
   ownerAppPrivateChat?: unknown
 }): SensitiveRequestEnvironment {
-  const cloudApiKey = asNonEmptyString(settings.cloudApiKey)
-  const cloudBaseUrl = asNonEmptyString(settings.cloudBaseUrl)
-  const tunnelUrl = asNonEmptyString(settings.tunnelUrl)
+  const plainSettings = sensitiveValue(settings) as typeof settings
+  const cloudApiKey = asNonEmptyString(plainSettings.cloudApiKey)
+  const cloudBaseUrl = asNonEmptyString(plainSettings.cloudBaseUrl)
+  const tunnelUrl = asNonEmptyString(plainSettings.tunnelUrl)
 
   return {
     cloud: {
       available: Boolean(cloudApiKey)
-        && (settings.cloudEnabled === undefined
-          || isTruthy(settings.cloudEnabled)),
+        && (plainSettings.cloudEnabled === undefined
+          || isTruthy(plainSettings.cloudEnabled)),
       baseUrl: cloudBaseUrl,
     },
     tunnel: {
-      available: isTruthy(settings.tunnelActive) && Boolean(tunnelUrl),
+      available: isTruthy(plainSettings.tunnelActive) && Boolean(tunnelUrl),
       url: tunnelUrl,
-      authenticated: isTruthy(settings.tunnelAuthenticated),
+      authenticated: isTruthy(plainSettings.tunnelAuthenticated),
     },
     dm: {
-      available: settings.dmAvailable === undefined || isTruthy(settings.dmAvailable),
+      available: plainSettings.dmAvailable === undefined || isTruthy(plainSettings.dmAvailable),
     },
     ownerApp: {
-      privateChat: isTruthy(settings.ownerAppPrivateChat),
+      privateChat: isTruthy(plainSettings.ownerAppPrivateChat),
     },
   }
 }

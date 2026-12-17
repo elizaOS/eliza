@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { classifySensitiveRequestSource, defaultSensitiveRequestPolicy, redactSensitiveRequestMetadata, sensitiveRequestEnvironmentFromSettings, sensitiveText } from "../src/sensitive-request-policy.vibe"
+
+it("A sensitive request reads past its spelling", () => {
+  assert.strictEqual(sensitiveText(" payment\u2066 "), "payment")
+  assert.strictEqual(classifySensitiveRequestSource({ channelType: "DM\u2069" }), "dm")
+  assert.strictEqual(defaultSensitiveRequestPolicy("payment\u206a" as never, "any_payer\ufe0f" as never).actor, "any_payer")
+  assert.deepStrictEqual(redactSensitiveRequestMetadata({ ["apiKey\u2066"]: "secret", note: "kept\u2069" }), { apiKey: "[redacted]", note: "kept" })
+  assert.strictEqual(sensitiveRequestEnvironmentFromSettings({ cloudApiKey: "key\u2066", cloudEnabled: "yes\u2069" }).cloud?.available, true)
+})
