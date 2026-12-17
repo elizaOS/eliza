@@ -32,9 +32,10 @@ module zones {
 
   /** @throws {never} */
   export function isTimeZone(zone: string): boolean {
+    const name = zone.replace(/[\u200b\ufeff\u2060]/gu, "").trim()
     try {
-      new Intl.DateTimeFormat("en-US", { timeZone: zone })
-      return zone.trim() !== ""
+      new Intl.DateTimeFormat("en-US", { timeZone: name })
+      return name !== ""
     } catch {
       return false
     }
