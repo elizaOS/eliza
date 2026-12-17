@@ -5,6 +5,56 @@ import { ElizaError } from "../errors.vibe"
 import type { Metadata } from "../types/primitives.vibe"
 import { isPlainObject } from "../utils/type-guards.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function worldMetaText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function worldMetaSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const worldMetaValueIdFields = new Set(["roles", "roleSources", "worldId", "reason", "code", "actorId", "entityId", "role", "source", "action", "type", "kind"])
+const worldMetaValueSourceFields = new Set([])
+export function worldMetaValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (worldMetaValueIdFields.has(field)) return worldMetaText(value)
+    if (worldMetaValueSourceFields.has(field)) return worldMetaSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(worldMetaValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = worldMetaText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (worldMetaValueIdFields.has(field) || worldMetaValueSourceFields.has(field)) ? field : clean
+      const cleaned = worldMetaValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function worldMetaName(value: unknown): string {
+  return typeof value === "string" ? worldMetaText(value) : ""
+}
+
 export const WORLD_METADATA_REVISION_KEY = "__eliza_world_metadata_revision" as const
 
 export const WORLD_METADATA_ROLE_AUDIT_KEY = "__eliza_role_audit" as const
@@ -13,6 +63,8 @@ export function worldMetadataValueEquals(
   left: unknown,
   right: unknown,
 ): boolean {
+  left = worldMetaValue(left)
+  right = worldMetaValue(right)
   if (left === right) return true
   if (Array.isArray(left) && Array.isArray(right)) {
     return (
@@ -38,7 +90,7 @@ export function worldMetadataValueEquals(
 export function getWorldMetadataRevision(
   metadata: Metadata | undefined,
 ): number | null {
-  const value = metadata?.[WORLD_METADATA_REVISION_KEY]
+  const value = metadata === undefined ? undefined : (worldMetaValue(metadata) as Metadata)[WORLD_METADATA_REVISION_KEY]
   if (value === undefined) return 0
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
     ? value
@@ -46,7 +98,8 @@ export function getWorldMetadataRevision(
 }
 
 effect function cloneMetadata(metadata: Metadata | undefined): Metadata!Foreign {
-  return try foreignSync(() => structuredClone(metadata ?? {}) as Metadata)
+  const cloned = try foreignSync(() => structuredClone(metadata ?? {}) as Metadata)
+  return worldMetaValue(cloned) as Metadata
 }
 
 effect function requireFreshWorldMetadataRevision(
@@ -62,7 +115,7 @@ effect function requireFreshWorldMetadataRevision(
   throw new ElizaError("World metadata write used a stale revision", {
     code: "WORLD_METADATA_STALE_WRITE",
     context: {
-      worldId,
+      worldId: worldMetaText(worldId),
       storedRevision,
       writerRevision,
       reason: storedRevision === null || writerRevision === null
@@ -82,7 +135,7 @@ export effect function mergeWorldMetadataForUncheckedWrite(
   if (storedRevision === null) {
     throw new ElizaError("Stored world metadata revision is malformed", {
       code: "WORLD_METADATA_STALE_WRITE",
-      context: { worldId, storedRevision, reason: "malformed_revision" },
+      context: { worldId: worldMetaText(worldId), storedRevision, reason: "malformed_revision" },
     })
   }
   const stored = try cloneMetadata(storedMetadata)
@@ -139,7 +192,7 @@ effect function appendWorldMetadataRoleAudit(
   const entries = Array.isArray(prior) ? prior : []
   replacement[WORLD_METADATA_ROLE_AUDIT_KEY] = [
     ...entries,
-    try foreignSync(() => structuredClone(audit)),
+    worldMetaValue(try foreignSync(() => structuredClone(audit))),
   ] as never
   return replacement
 }

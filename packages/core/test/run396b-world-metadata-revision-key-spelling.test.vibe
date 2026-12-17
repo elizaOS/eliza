@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { appendWorldMetadataRoleAuditOrThrow, getWorldMetadataRevision, mergeWorldMetadataForUncheckedWriteOrThrow, worldMetadataValueEquals, worldMetaText, worldMetaValue } from "../src/database/world-metadata-cas.vibe"
+
+it("World metadata keys read past their spelling", () => {
+  assert.strictEqual(worldMetaText(" __eliza_world_metadata_revision\u2066 "), "__eliza_world_metadata_revision")
+  assert.strictEqual(getWorldMetadataRevision({ ["__eliza_world_metadata_revision\u2069"]: 7 } as never), 7)
+  assert.strictEqual(worldMetadataValueEquals({ ["roles\u206a"]: { ["user\ufe0f-1"]: "adm\u2066in" }, note: " keep\u200cme\u2069 " }, { roles: { "user-1": "admin" }, note: " keep\u200cme\u2069 " }), true)
+  const merged = mergeWorldMetadataForUncheckedWriteOrThrow({ __eliza_world_metadata_revision: 3, roles: { "user-1": "admin" }, note: " keep\u200cme\u2066 " } as never, { ["roles\u2069"]: { "user-1": "member" }, ["__eliza_role_audit\u206a"]: [{ actorId: "user\ufe0f-2" }], topic: " keep\u200cme\u2069 " } as never, "world\u2066-1")
+  assert.deepStrictEqual(merged.roles, { "user-1": "admin" })
+  assert.strictEqual(merged.__eliza_role_audit, undefined)
+  assert.strictEqual(merged.note, " keep\u200cme\u2066 ")
+  assert.strictEqual(merged.topic, " keep\u200cme\u2069 ")
+  const audited = appendWorldMetadataRoleAuditOrThrow({ ["__eliza_role_audit\u2066"]: [{ actorId: "user-1", note: " keep\u200cme\u2069 " }] } as never, { actorId: "user\u2069-2", role: "adm\u206ain", note: " keep\u200cme\ufe0f " })
+  assert.deepStrictEqual(audited.__eliza_role_audit, [{ actorId: "user-1", note: " keep\u200cme\u2069 " }, { actorId: "user-2", role: "admin", note: " keep\u200cme\ufe0f " }])
+  assert.deepStrictEqual(worldMetaValue({ worldId: "w\u2066", note: " keep\u200cme\u2069 " }), { worldId: "w", note: " keep\u200cme\u2069 " })
+})
