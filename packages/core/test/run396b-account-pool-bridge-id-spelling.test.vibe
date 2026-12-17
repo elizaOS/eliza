@@ -4,6 +4,9 @@ import { getAnthropicAccountPoolBridge, getCodingAgentSelectorBridge, poolText, 
 it("A pooled account reads past its spelling", async () => {
   assert.strictEqual(poolText(" acct\u2066-1 "), "acct-1")
   const seen: unknown[] = []
+  const anthropicBridge = { selectAnthropicSubscription: async (opts: unknown) => { seen.push(opts); return { id: "acct\u2069-1", expiresAt: 1 } }, getAccessToken: async (providerId: string, accountId: string) => { seen.push([providerId, accountId]); return " tok\u200cen\u2066 " }, markInvalid: async () => undefined, markRateLimited: async () => undefined }
+  setAnthropicAccountPoolBridge(anthropicBridge as never)
+  assert.strictEqual(getAnthropicAccountPoolBridge(), anthropicBridge as never)
   setAnthropicAccountPoolBridge({ selectAnthropicSubscription: async (opts: unknown) => { seen.push(opts); return { id: "acct\u2069-1", expiresAt: 1 } }, getAccessToken: async (providerId: string, accountId: string) => { seen.push([providerId, accountId]); return " tok\u200cen\u2066 " }, markInvalid: async () => undefined, markRateLimited: async () => undefined } as never)
   const anthropic = getAnthropicAccountPoolBridge()!
   assert.deepStrictEqual(await anthropic.selectAnthropicSubscription({ sessionKey: "sess\u206a-1", exclude: ["acct\ufe0f-2"] }), { id: "acct-1", expiresAt: 1 })
@@ -19,4 +22,17 @@ it("A pooled account reads past its spelling", async () => {
   setAnthropicAccountPoolBridge(null)
   setCodingAgentSelectorBridge(null)
   assert.deepStrictEqual(poolValue({ accountId: "a\u2066", note: " keep\u200cme\u2069 " }), { accountId: "a", note: " keep\u200cme\u2069 " })
+  // A class-instance bridge keeps identity, prototype methods and `this`.
+  class ClassBridge {
+    prefix = "acct"
+    async selectAnthropicSubscription() { return { id: `${this.prefix}\u2066-9`, expiresAt: 2 } }
+    async getAccessToken() { return " tok\u200cen\u2066 " }
+    async markInvalid() { return undefined }
+    async markRateLimited() { return undefined }
+  }
+  const classBridge = new ClassBridge()
+  setAnthropicAccountPoolBridge(classBridge as never)
+  assert.strictEqual(getAnthropicAccountPoolBridge(), classBridge as never)
+  assert.deepStrictEqual(await getAnthropicAccountPoolBridge()?.selectAnthropicSubscription(), { id: "acct-9", expiresAt: 2 })
+  setAnthropicAccountPoolBridge(null)
 })
