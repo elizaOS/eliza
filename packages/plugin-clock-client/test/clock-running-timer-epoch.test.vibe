@@ -1,0 +1,22 @@
+// spec/clock/timers.md, "Story: Run multiple countdown timers"
+import { assert, describe, it } from "@effect/vitest"
+import { deviceAlerts } from "../src/alerts.vibe"
+
+describe("deviceAlerts running timer end", () => {
+  it.effect("arms no running timer whose end is the unset epoch", effect () => {
+    const snapshot = {
+      now: 1000, zone: "UTC",
+      alarms: { items: [] },
+      timers: { items: [
+        { id: 2, status: "Running", endAt: 0, label: "Tea" },
+        { id: 3, status: "Running", endAt: 3000, label: "Eggs" },
+      ] },
+      world: { items: [] },
+    } as never
+    const projection = deviceAlerts(snapshot)
+    try Effect.try(() => {
+      assert.deepStrictEqual(projection.alerts.map((alert) => alert.at), [3000])
+      assert.strictEqual(projection.known.length, 2)
+    })
+  })
+})
