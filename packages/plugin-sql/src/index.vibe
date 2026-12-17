@@ -214,10 +214,23 @@ export function sqlSessionExactId(value: unknown): string | undefined {
 
 export function sqlSessionPath(value: unknown): string | undefined {
   if (typeof value !== "string" || sqlSessionText(value) === undefined) return undefined
-  const segments = value.trim().split(/[\\/]+/u)
+  const segments = value.trim().split(/[\\/]+/u).filter((segment) => segment !== "")
+  if (segments.length === 0) return undefined
   const visible = segments.every((segment) => segment === "." || segment === ".."
     || (segment.trim() !== "" && sqlSessionId(segment.trim()) === segment.trim()))
   return visible ? value : undefined
+}
+export function sqlSessionRequiredSetting(value: unknown, name: string): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = sqlSessionSetting(value)
+  if (cleaned === undefined) throw new Error(`The SQL setting ${name} names nothing visible`)
+  return cleaned
+}
+export function sqlSessionRequiredPath(value: unknown, name: string): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = sqlSessionPath(value)
+  if (cleaned === undefined) throw new Error(`The SQL setting ${name} names no visible path`)
+  return cleaned
 }
 
 export function sqlSessionTenant(value: unknown): string | undefined {
@@ -460,11 +473,12 @@ export function createSqlAdapter(options: CreateSqlAdapterOptions): Promise<SqlD
   if (options.client) {
     return runPromise(openPostgresAdapter({ connection: options.client, actor, migrations: options.migrations, ensureVectorExtension: false }))
   }
-  const postgresUrl = sqlSessionSetting(options.postgresUrl)
+  const postgresUrl = sqlSessionRequiredSetting(options.postgresUrl, "postgresUrl")
   if (postgresUrl !== undefined) {
     return runPromise(openPostgresAdapter({ connection: postgresUrl, actor, migrations: options.migrations }))
   }
-  return runPromise(openEmbeddedPostgresAdapter({ dataDir: sqlSessionPath(options.dataDir), actor, migrations: options.migrations }))
+  const dataDir = sqlSessionRequiredPath(options.dataDir, "dataDir")
+  return runPromise(openEmbeddedPostgresAdapter({ dataDir, actor, migrations: options.migrations }))
 }
 
 export class SqlAdapterSessionController {
@@ -538,9 +552,11 @@ export const sqlPlugin: Plugin = {
   description: "PostgreSQL and PGlite persistence with row-level security and pgvector support",
   databaseBackends: ["postgres", "pglite"],
   adapter: async (agentId: UUID, settings: Record<string, string>): Promise<IDatabaseAdapter> => {
-    const tenantId = sqlSessionSetting(settings.ELIZA_TENANT_ID) ?? sqlSessionSetting(settings.SQL_TENANT_ID)
-    const postgresUrl = sqlSessionSetting(settings.POSTGRES_URL) ?? sqlSessionSetting(settings.DATABASE_URL)
-    const dataDir = sqlSessionPath(settings.PGLITE_DATA_DIR)
+    const tenantId = sqlSessionRequiredSetting(settings.ELIZA_TENANT_ID, "ELIZA_TENANT_ID")
+      ?? sqlSessionRequiredSetting(settings.SQL_TENANT_ID, "SQL_TENANT_ID")
+    const postgresUrl = sqlSessionRequiredSetting(settings.POSTGRES_URL, "POSTGRES_URL")
+      ?? sqlSessionRequiredSetting(settings.DATABASE_URL, "DATABASE_URL")
+    const dataDir = sqlSessionRequiredPath(settings.PGLITE_DATA_DIR, "PGLITE_DATA_DIR")
     return createSqlAdapter({ agentId, tenantId, postgresUrl, dataDir })
   },
 }

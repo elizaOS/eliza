@@ -1,6 +1,6 @@
 // spec/sql/index.md, "Story: Attach a SQL adapter only after its schema is ready"; spec/sql/index.md, "Applied migrations are a prefix of the desired sequence and must match their recorded checksum"; spec/sql/index.md, "A scoped read or mutation must name the active tenant and agent"; spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open"
 import { assert, it } from "@effect/vitest"
-import { sqlSessionId, sqlSessionText, sqlSessionActor, sqlSessionPath, sqlSessionSetting, sqlSessionTenant, sqlSessionValue } from "../src/index.vibe"
+import { sqlSessionId, sqlSessionText, sqlSessionActor, sqlSessionPath, sqlSessionRequiredPath, sqlSessionRequiredSetting, sqlSessionSetting, sqlSessionTenant, sqlSessionValue } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(sqlSessionText("\u200b"), undefined)
@@ -33,6 +33,16 @@ it("open no SQL session by a blank-rendering tenant or setting", () => {
   assert.deepStrictEqual(sqlSessionActor("agent-1", undefined), { tenantId: "default", agentId: "agent-1" })
   assert.strictEqual(sqlSessionActor("\u200b", "tenant-1"), undefined)
   assert.strictEqual(sqlSessionPath("/tmp/\u200b"), undefined)
+  assert.strictEqual(sqlSessionPath("/var/lib/eliza/pglite"), "/var/lib/eliza/pglite")
+  assert.strictEqual(sqlSessionPath("data/"), "data/")
+  assert.strictEqual(sqlSessionPath("\\\\server\\share\\pglite"), "\\\\server\\share\\pglite")
+  assert.strictEqual(sqlSessionPath("/tmp/\u200b/cache"), undefined)
+  assert.strictEqual(sqlSessionPath("/"), undefined)
+  assert.strictEqual(sqlSessionRequiredSetting(undefined, "POSTGRES_URL"), undefined)
+  assert.strictEqual(sqlSessionRequiredPath("/var/lib/eliza/pglite", "PGLITE_DATA_DIR"), "/var/lib/eliza/pglite")
+  assert.throws(() => sqlSessionRequiredSetting("\u200b", "POSTGRES_URL"))
+  assert.throws(() => sqlSessionRequiredSetting("", "ELIZA_TENANT_ID"))
+  assert.throws(() => sqlSessionRequiredPath("\u200b", "PGLITE_DATA_DIR"))
   assert.strictEqual(sqlSessionValue(" owner "), "owner")
 })
 
