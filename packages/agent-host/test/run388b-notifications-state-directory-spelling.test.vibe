@@ -7,4 +7,6 @@ it("A notification store reads past its spelling", () => {
   assert.strictEqual(notificationsStateDirectory(" /state\u206a "), "/state")
   assert.strictEqual(notificationsModuleName, "@elizaos/agent/notifications")
   assert.strictEqual(notificationText("summaries\ufe0f"), "summaries")
+  assert.strictEqual(notificationsStateDirectory("/state/my\u00ad dir"), "/state/my\u00ad dir")
+  assert.strictEqual(notificationsStateDirectory("\u2066\u2069 "), undefined)
 })

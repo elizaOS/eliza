@@ -1,6 +1,6 @@
 // spec/agent/notifications.md, "Story: Read my notices and mark them read from my own client"; spec/agent/notificationSummaries.md, "Story: Summarize notifications without leaking secrets or exceeding consent"
 import { NotificationService } from "@elizaos/core"
-import type { AgentModule, ModuleFactory } from "../host/module.vibe"
+import { ModuleRefused, type AgentModule, type ModuleFactory } from "../host/module.vibe"
 import { notificationRoutes } from "./routes.vibe"
 import { createNotificationSummaryCoordinator } from "./summaries.vibe"
 import { notificationSummaryRoutes } from "./summary-routes.vibe"
@@ -10,16 +10,29 @@ export function notificationText(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
 }
 
-export function notificationsStateDirectory(value: string): string {
-  return notificationText(value)
+// Edge-only cleaning: a state directory is a path, so interior characters
+// (a space, a soft hyphen in a real folder name) are preserved; only
+// leading/trailing invisible or whitespace padding is removed. A directory
+// that cleans to nothing is undefined, never "" resolved against the cwd.
+export function notificationsStateDirectory(value: string): string | undefined {
+  const cleaned = value
+    // eslint-disable-next-line no-control-regex -- edge padding only
+    .replace(/^[\s\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]+/gu, "")
+    // eslint-disable-next-line no-control-regex -- edge padding only
+    .replace(/[\s\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]+$/gu, "")
+  return cleaned === "" ? undefined : cleaned
 }
 
 export const notificationsModuleName = "@elizaos/agent/notifications"
 
 export const notificationsModule: ModuleFactory<never> = effect (context) => {
+  const stateDirectory = notificationsStateDirectory(context.stateDirectory)
+  if (stateDirectory === undefined) {
+    throw new ModuleRefused({ module: notificationsModuleName, reason: "notifications state directory needs a visible path" })
+  }
   const summaries = try createNotificationSummaryCoordinator({
     runtime: context.runtime,
-    stateDirectory: notificationsStateDirectory(context.stateDirectory),
+    stateDirectory,
   })
   return {
     name: notificationsModuleName,
