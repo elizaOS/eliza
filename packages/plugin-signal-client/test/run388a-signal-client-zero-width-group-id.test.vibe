@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { signalAccountClient } from "../src/index.vibe"
+import { signalCleanedId } from "../src/client.vibe"
 
 describe("signalAccountClient zero-width group id", () => {
   it.effect("acts on the Signal group its zero-width characters hide", effect () => {
@@ -12,8 +13,17 @@ describe("signalAccountClient zero-width group id", () => {
     }
     const client = signalAccountClient(transport as never)
     try client.leaveGroup("gro\u200bup-1\u2066\u2069\u206a\ufe0f")
-    try Effect.try(() => assert.deepStrictEqual(calls, [
-      { method: "POST", path: "/api/signal/account/groups/group-1/leave" },
-    ]))
+    let refused = false
+    const blank = client.leaveGroup("\u200b\u2066") catch effect () => { refused = true; return { outcome: "refused" } }
+    try blank
+    try Effect.try(() => {
+      assert.deepStrictEqual(calls, [
+        { method: "POST", path: "/api/signal/account/groups/group-1/leave" },
+      ])
+      assert.isTrue(refused)
+      assert.strictEqual(signalCleanedId("aci\u200b-1\u2066"), "aci-1")
+      assert.strictEqual(signalCleanedId("chat\u2066-1\u200b"), "chat-1")
+      assert.strictEqual(signalCleanedId("\u200b\u2066"), "")
+    })
   })
 })
