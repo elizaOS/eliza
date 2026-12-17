@@ -13,4 +13,12 @@ it("An owner id reads past its spelling", async () => {
   }
   assert.strictEqual(await resolveOwnerEntityIdPromise(runtime as never), ownerId)
   assert.deepStrictEqual(ownerValue({ ownerId: "o\u2066", note: " keep\u200cme\u2069 " }), { ownerId: "o", note: " keep\u200cme\u2069 " })
+  // Colliding keys keep the first value; no depth cap, so a deeply nested
+  // owner id still cleans instead of falling through uncleaned.
+  assert.deepStrictEqual(ownerValue({ ownerId: "first", ["owner\u2066Id"]: "second" }), { ownerId: "first" })
+  let deep: Record<string, unknown> = { ownerId: "deep\u2069-1" }
+  for (let i = 0; i < 40; i++) deep = { nested: deep }
+  let walked = ownerValue(deep) as Record<string, unknown>
+  for (let i = 0; i < 40; i++) walked = walked.nested as Record<string, unknown>
+  assert.strictEqual(walked.ownerId, "deep-1")
 })
