@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { ResponseHandlerFieldRegistry, respFieldText, respFieldValue } from "../src/runtime/response-handler-fields.vibe"
+
+it("A response field reads past its spelling", () => {
+  assert.strictEqual(respFieldText(" facts\u2066 "), "facts")
+  const registry = new ResponseHandlerFieldRegistry()
+  registry.register({ name: "fac\u2069ts", description: " keep\u200cme\u2066 ", schema: { type: "array" } } as never)
+  registry.register({ name: "fac\u206ats", description: "other", schema: { type: "array" } } as never)
+  assert.strictEqual(registry.size(), 1)
+  assert.strictEqual(registry.list({ includeFieldNames: ["fac\ufe0fts"] })[0]?.name, "facts")
+  assert.deepStrictEqual(Object.keys(registry.composeSchema().properties ?? {}), ["facts"])
+  assert.strictEqual(registry.unregister("fac\u2066ts"), true)
+  assert.deepStrictEqual(respFieldValue({ name: "a\u2066", note: " keep\u200cme\u2069 " }), { name: "a", note: " keep\u200cme\u2069 " })
+})
