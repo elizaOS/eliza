@@ -10,4 +10,11 @@ it("A service type reads past its spelling", () => {
   assert.strictEqual(Defined.serviceType, "pairing")
   assert.strictEqual(new Defined().capabilityDescription, " keep\u200cme\u2069 ")
   assert.deepStrictEqual(serviceValue({ serviceType: "tun\ufe0fnel", note: " keep\u200cme\u2066 " }), { serviceType: "tunnel", note: " keep\u200cme\u2066 " })
+  // Colliding keys keep the first value; case stays significant, NFC/NFD
+  // spellings of the same type register as one.
+  assert.deepStrictEqual(serviceValue({ serviceType: "first", ["service\u2066Type"]: "second" }), { serviceType: "first" })
+  assert.strictEqual(serviceText("Tunnel"), "Tunnel")
+  assert.strictEqual(serviceText("cafe\u0301"), serviceText("caf\u00e9"))
+  const Respelled = defineService({ ["service\u2069Type"]: "gate\u206away", description: " keep\u200cme\u2066 ", start: async () => undefined as never } as never)
+  assert.strictEqual(Respelled.serviceType, "gateway")
 })
