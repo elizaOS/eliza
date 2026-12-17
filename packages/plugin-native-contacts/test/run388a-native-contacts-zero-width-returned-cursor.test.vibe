@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { readNativeContacts } from "../src/index.vibe"
+
+describe("readNativeContacts zero-width returned cursor", () => {
+  it.effect("hands back the continuation cursor its zero-width characters hide", effect () => {
+    const device = {
+      status: async () => ({ available: true, readable: true, writable: true }),
+      list: async () => ({ contacts: [], next: "v1\u200b.1.101.grace\u2066\u2069\u206a\ufe0f" }),
+    }
+    const page = try readNativeContacts(device as never, { query: "grace", limit: 10 } as never)
+    try Effect.try(() => assert.strictEqual(page.next, "v1.1.101.grace"))
+  })
+})
