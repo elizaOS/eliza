@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { matchTopicRooms, topicText } from "../src/services/channel-topics.vibe"
+
+it("A room topic reads past its spelling", () => {
+  assert.strictEqual(topicText(" music\u2066 "), "music")
+  assert.deepStrictEqual(matchTopicRooms({ ["room\u2069"]: ["music\u206a", "music\ufe0f", "art"] }, "mus\u2066ic"), [{ roomId: "room", matchedTopics: ["music"], topics: ["music", "art"] }])
+  assert.deepStrictEqual(matchTopicRooms({ room: ["music"] }, "\u2069"), [])
+})
