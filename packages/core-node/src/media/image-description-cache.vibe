@@ -44,6 +44,11 @@ effect function imageDescriptionCacheKey(
   return `img-desc:${CACHE_VERSION}:${sha256Hex(serialized)}`
 }
 
+function readableText(value: unknown): string {
+  const text = typeof value === "string" ? value.trim() : ""
+  return text.replace(/[\s\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0]+/gu, "") === "" ? "" : text
+}
+
 export function normalizeImageDescription(
   response: unknown,
 ): CachedImageDescription | null {
@@ -58,15 +63,16 @@ export function normalizeImageDescription(
       && (typeof parsed.description === "string"
         || typeof parsed.text === "string")
     ) {
-      const description = typeof parsed.description === "string" ? parsed.description : ""
-      const text = typeof parsed.text === "string" ? parsed.text : ""
+      const description = readableText(parsed.description)
+      const text = readableText(parsed.text)
+      if (!description && !text) return null
       return {
-        title: typeof parsed.title === "string" ? parsed.title : "Image",
+        title: readableText(parsed.title) || "Image",
         description: description || text,
         text: text || description,
       }
     }
-    const trimmed = response.trim()
+    const trimmed = readableText(response)
     return trimmed
       ? { title: "Image", description: trimmed, text: trimmed }
       : null
@@ -77,11 +83,11 @@ export function normalizeImageDescription(
       description?: unknown
       text?: unknown
     }
-    const description = typeof obj.description === "string" ? obj.description : ""
-    const text = typeof obj.text === "string" ? obj.text : ""
-    if (description || text || typeof obj.title === "string") {
+    const description = readableText(obj.description)
+    const text = readableText(obj.text)
+    if (description || text) {
       return {
-        title: typeof obj.title === "string" ? obj.title : "Image",
+        title: readableText(obj.title) || "Image",
         description: description || text,
         text: text || description,
       }

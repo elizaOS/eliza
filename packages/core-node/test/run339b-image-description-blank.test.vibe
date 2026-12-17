@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeImageDescription } from "../src/media/image-description-cache.vibe"
+
+it("Fields that render as nothing are no description", () => {
+  assert.strictEqual(normalizeImageDescription({ title: " ", description: " ", text: "" }), null)
+  assert.strictEqual(normalizeImageDescription({ description: " a cat " })?.description, "a cat")
+  assert.strictEqual(normalizeImageDescription({ title: "\u200b", description: "\u200b", text: "" }), null)
+  assert.strictEqual(normalizeImageDescription({ title: "\u200b", description: "a cat" })?.title, "Image")
+  assert.strictEqual(normalizeImageDescription("{\"title\":\"\\u200b\",\"description\":\"\\u200b\"}"), null)
+  assert.strictEqual(normalizeImageDescription("\u200b"), null)
+})
