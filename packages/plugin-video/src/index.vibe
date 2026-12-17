@@ -600,8 +600,16 @@ export function videoSessionId(value: string | undefined): string | undefined {
       return undefined
     }
     if (/^[\u{E0020}-\u{E007F}]$/u.test(char) && (chars[i - 1] === "\u{1F3F4}" || /^[\u{E0020}-\u{E007F}]$/u.test(chars[i - 1] ?? ""))) continue
-    if ((char === "\u200C" || char === "\u200D")
-      && ((visibleAt(i - 1) && visibleAt(i + 1)) || (isVirama(chars[i - 1] ?? "") && visibleAt(i - 2)))) continue
+    if (char === "\u200C" || char === "\u200D") {
+      // A joiner after an anchored selector/mark/extender chain (rainbow
+      // flag, heart-on-fire) is inside the visible grapheme too: walk
+      // back over that chain to its visible base instead of requiring
+      // the immediately preceding character itself to be visible.
+      let j = i - 1
+      while (j >= 0 && (/^\p{M}$/u.test(chars[j]) || isSelectorOrExtender(chars[j]))) j -= 1
+      if ((visibleAt(j) && visibleAt(i + 1)) || (isVirama(chars[i - 1] ?? "") && visibleAt(i - 2))) continue
+      return undefined
+    }
     return undefined
   }
   return trimmed
