@@ -67,7 +67,7 @@ function parameterShape(node: unknown, depth: number, inUnion = false, unionDept
   if (union !== undefined) {
     const branches: ActionParameterSchema[] = []
     const pushBranch = (entry: ActionParameterSchema) => {
-      if (entry.type === "null" && entry.description === undefined && branches.some((existing) => existing.type === "null" && existing.description === undefined)) return
+      if (entry.type !== undefined && entry.description === undefined && Object.keys(entry).length === 1 && branches.some((existing) => existing.type === entry.type && existing.description === undefined && Object.keys(existing).length === 1)) return
       branches.push(entry)
     }
     for (const branch of union) {
