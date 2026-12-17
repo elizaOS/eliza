@@ -117,8 +117,12 @@ export function findWorktree(cwd: string): Worktree | null {
 export function originOf(commonDir: string): string | null {
   let config: string;
   try { config = fs.readFileSync(path.join(commonDir, "config"), "utf8"); } catch { return null; }
-  const section = config.split(/^\s*\[/m).find((block) => /^remote\s+"origin"\s*\]/.test(block));
-  return section?.match(/^\s*url\s*=\s*(.+?)\s*$/m)?.[1] ?? null;
+  // Git reads a single-valued key from its last setting, across every
+  // [remote "origin"] section, so the last url line is the origin.
+  const urls = config.split(/^\s*\[/m)
+    .filter((block) => /^remote\s+"origin"\s*\]/.test(block))
+    .flatMap((block) => [...block.matchAll(/^\s*url\s*=\s*(.+?)\s*$/gm)].map((match) => match[1]!));
+  return urls.at(-1) ?? null;
 }
 
 export function readMarker(worktree: Pick<Worktree, "commonDir">): RepoMarker | null {
