@@ -44,7 +44,15 @@ module stable {
 
     const record = value as Record<string, unknown>
     const plain = new Map<string, unknown>()
-    for (const key of Object.keys(record)) plain.set(stableJsonText(key), record[key])
+    const rawOf = new Map<string, string>()
+    for (const key of Object.keys(record)) {
+      const canonical = stableJsonText(key)
+      const existing = rawOf.get(canonical)
+      if (existing === undefined || (existing !== canonical && (key === canonical || key < existing))) {
+        plain.set(canonical, record[key])
+        rawOf.set(canonical, key)
+      }
+    }
     const keys = [...plain.keys()].sort((left, right) => left < right ? -1 : left > right ? 1 : 0)
     let serialized = ""
     for (const key of keys) {
