@@ -2,7 +2,7 @@ import { assert, it } from "@effect/vitest"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { lockNumber, lockPath, lockPid, lockText, withLock } from "../../remote/lock.ts"
+import { lockNumber, lockPath, lockPid, lockText, withLock, withLockBy } from "../../remote/lock.ts"
 
 it("A lock reads past its spelling", async () => {
   assert.strictEqual(lockText(" owner-1\u2066 "), "owner-1")
@@ -12,4 +12,14 @@ it("A lock reads past its spelling", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lock-"))
   const lock = path.join(dir, "held.lock")
   await withLock(lock + "\u2066 ", async () => { assert.isTrue(fs.existsSync(lock)) })
+  assert.strictEqual(lockNumber(0, 1000), 0)
+  assert.strictEqual(lockNumber("0", 1000), 0)
+  assert.strictEqual(lockNumber("", 1000), 1000)
+  assert.strictEqual(lockNumber(null, 1000), 1000)
+  const held = path.join(dir, "held-by-live.lock")
+  fs.mkdirSync(held)
+  fs.writeFileSync(path.join(held, "pid"), `${process.pid}\u2069`)
+  fs.writeFileSync(path.join(held, "owner"), " owner-1\u2066 ")
+  assert.strictEqual(await withLockBy(held, Date.now() + 75, async () => "ran", "missed"), "missed")
+  fs.rmSync(held, { recursive: true, force: true })
 })
