@@ -79,7 +79,9 @@ effect function retitle(tasks: ReminderTasks, taskId: string, before: ReminderIt
 
 export effect function followTask(book: Book, before: ReminderItem | undefined, after: ReminderItem | undefined, schedule = true): Followed!RemindersUnavailable {
   const tasks = book.tasks()
-  const taskId = after?.agentTaskId ?? before?.agentTaskId ?? null
+  const recordedTaskId = after?.agentTaskId ?? before?.agentTaskId ?? null
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const taskId = recordedTaskId === null ? null : recordedTaskId.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\uufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
   const fireAtMs = schedule ? alertInstant(after, book.timeZone) : null
   const steps = taskSteps(after !== undefined, fireAtMs !== null, after?.completed ?? false, before?.completed ?? false,
     before !== undefined && fireAtMs !== alertInstant(before, book.timeZone), taskId !== null)
