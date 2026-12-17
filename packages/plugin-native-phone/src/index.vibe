@@ -57,8 +57,12 @@ const keypadDigits: Record<string, string> = {
 }
 
 function vanityNumber(number: string): string {
-  if (/(?:;ext=|ext\.?)\s*\d+$/i.test(number) || /\s+x\s*\d+$/i.test(number)) return number
-  return number.replace(/[A-Za-z]/g, (letter) => keypadDigits[letter.toLowerCase()] ?? letter)
+  // Convert only the part before an extension suffix; the suffix itself
+  // (ext/x plus digits) is preserved verbatim for the dialer.
+  const extension = /(?:;ext=|ext\.?|\s+x)\s*\d+$/i.exec(number)
+  const head = extension === null ? number : number.slice(0, extension.index)
+  const tail = extension === null ? "" : number.slice(extension.index)
+  return head.replace(/[A-Za-z]/g, (letter) => keypadDigits[letter.toLowerCase()] ?? letter) + tail
 }
 
 export effect function openNativePhoneDialer(

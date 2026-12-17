@@ -25,9 +25,11 @@ describe("phone vanity number", () => {
     const client = phoneClient(plugin as never as PhoneNativePlugin)
     try openNativePhoneDialer("+1800FLOWERS", client)
     try placeNativePhoneCall("+1800CALLME", client)
+    try openNativePhoneDialer("+1800FLOWERS ext 123", client)
+    try placeNativePhoneCall("+1800CALLME x42", client)
     try Effect.try(() => {
-      assert.deepStrictEqual(dialled, ["+18003569377"])
-      assert.deepStrictEqual(placed, ["+1800225563"])
+      assert.deepStrictEqual(dialled, ["+18003569377", "+18003569377 ext 123"])
+      assert.deepStrictEqual(placed, ["+1800225563", "+1800225563 x42"])
     })
   })
 })
