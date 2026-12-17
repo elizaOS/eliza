@@ -1,6 +1,6 @@
 // spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits"; spec/anthropic/index.md, "Temperature and nucleus sampling are mutually exclusive"
 import { assert, it } from "@effect/vitest"
-import { anthropicWireId, anthropicWireText, anthropicWireBlockType, anthropicWireFilename, anthropicWireIdentity, anthropicWireMediaType, anthropicWireRole, imageSourceForWire } from "../src/wire.vibe"
+import { anthropicWireId, anthropicWireText, anthropicWireBlockType, anthropicWireFilename, anthropicWireIdentity, anthropicWireMediaType, anthropicWireRole, imageSourceForWire, anthropicWireContentText } from "../src/wire.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(anthropicWireText("\u200b"), undefined)
@@ -82,3 +82,11 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(anthropicWireText("e\u0301\uFE0F"), "e\u0301\uFE0F")
 })
 anthropicWireBlockType, anthropicWireFilename, anthropicWireIdentity, anthropicWireMediaType, anthropicWireRole, imageSourceForWire
+;it("review follow-up: content text keeps plain whitespace, strips only blank-rendering edges", () => {
+  assert.strictEqual(anthropicWireContentText("  indented code\n"), "  indented code\n")
+  assert.strictEqual(anthropicWireContentText("\u200b  indented code  \u200b"), "  indented code  ")
+  assert.strictEqual(anthropicWireContentText("\u200b"), undefined)
+  assert.strictEqual(anthropicWireContentText("   "), undefined)
+  assert.strictEqual(anthropicWireContentText("report"), "report")
+  assert.strictEqual(anthropicWireContentText("\u2764\uFE0F"), "\u2764\uFE0F")
+})

@@ -204,6 +204,29 @@ export function anthropicWireId(value: string | undefined): string | undefined {
   return trimmed.replace(ANTHROPIC_WIRE_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
 }
 
+export function anthropicWireContentText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = anthropicWireText(value)
+  if (cleaned === undefined) return undefined
+  // Content text keeps its plain leading/trailing whitespace (indented code
+  // in a tool result is formatting, not filler); only blank-rendering edges
+  // and dangling marks strip, exactly as anthropicWireText decides.
+  const chars = [...value]
+  const blankOnly = new RegExp(`^(?:${ANTHROPIC_WIRE_BLANK_RENDERING.source})$`, "u")
+  const isMark = (char: string) => /\p{M}/u.test(char)
+  const isSpace = (char: string) => /\s/u.test(char)
+  let start = 0
+  while (start < chars.length && (blankOnly.test(chars[start]) || isMark(chars[start]))) start += 1
+  let leadEnd = start
+  while (leadEnd < chars.length && isSpace(chars[leadEnd])) leadEnd += 1
+  let end = chars.length
+  while (end > leadEnd && (blankOnly.test(chars[end - 1]) && !isMark(chars[end - 1])
+    || (isMark(chars[end - 1]) && (end - 1 === leadEnd || isSpace(chars[end - 2]) || blankOnly.test(chars[end - 2]))))) end -= 1
+  let trailStart = end
+  while (trailStart > leadEnd && isSpace(chars[trailStart - 1])) trailStart -= 1
+  return chars.slice(start, leadEnd).join("") + cleaned + chars.slice(trailStart, end).join("")
+}
+
 export function anthropicWireIdentity(value: string): string | undefined {
   const trimmed = value.trim()
   return anthropicWireId(trimmed) === trimmed ? trimmed : undefined
@@ -441,7 +464,7 @@ function buildSegmentedBlocks(
 ): AnthropicWireContentBlock[] {
   const blocks: AnthropicWireContentBlock[] = []
   segments.forEach((segment, index) => {
-    const text = anthropicWireText(segment.content)
+    const text = anthropicWireContentText(segment.content)
     if (text === undefined) return
     const cache = cacheControls.get(index)
     blocks.push({
@@ -470,7 +493,7 @@ function normalizeContentPartForWire(part: unknown): AnthropicWireContentBlock |
   if (!isRecord(part) || typeof part.type !== "string") return undefined
   if (anthropicWireBlockType(part.type) === undefined) return undefined
   if (part.type === "text" && typeof part.text === "string") {
-    const text = anthropicWireText(part.text)
+    const text = anthropicWireContentText(part.text)
     return text === undefined ? undefined : { type: "text", text }
   }
   if (part.type === "image" && "image" in part) {
@@ -521,13 +544,13 @@ function normalizeContentPartForWire(part: unknown): AnthropicWireContentBlock |
       return {
         type: "tool_result",
         tool_use_id: toolUseId,
-        content: anthropicWireText(text) ?? "",
+        content: anthropicWireContentText(text) ?? "",
       }
     }
     return undefined
   }
   const { text: rawText, title: rawTitle, name: rawName, id: rawId, ...rest } = part
-  const text = typeof rawText === "string" ? anthropicWireText(rawText) : undefined
+  const text = typeof rawText === "string" ? anthropicWireContentText(rawText) : undefined
   const title = typeof rawTitle === "string" ? anthropicWireText(rawTitle) : undefined
   const name = typeof rawName === "string" && anthropicWireIdentity(rawName) === rawName ? rawName : undefined
   const id = typeof rawId === "string" && anthropicWireIdentity(rawId) === rawId ? rawId : undefined
@@ -558,7 +581,7 @@ function toWireMessage(message: ChatMessage): AnthropicWireMessage | undefined {
         {
           type: "tool_result",
           tool_use_id: toolCallId === message.toolCallId ? toolCallId : "",
-          content: anthropicWireText(toolText) ?? "",
+          content: anthropicWireContentText(toolText) ?? "",
         },
       ],
     }
@@ -566,7 +589,7 @@ function toWireMessage(message: ChatMessage): AnthropicWireMessage | undefined {
   if (message.role === "assistant") {
     const blocks: AnthropicWireContentBlock[] = []
     if (typeof message.content === "string" && anthropicWireText(message.content) !== undefined) {
-      blocks.push({ type: "text", text: anthropicWireText(message.content) as string })
+      blocks.push({ type: "text", text: anthropicWireContentText(message.content) as string })
     } else if (Array.isArray(message.content)) {
       for (const part of message.content) {
         const normalized = normalizeContentPartForWire(part)
@@ -585,7 +608,7 @@ function toWireMessage(message: ChatMessage): AnthropicWireMessage | undefined {
       }
     }
     if (blocks.length > 0) return { role: "assistant", content: blocks }
-    return { role: "assistant", content: typeof message.content === "string" ? anthropicWireText(message.content) ?? "" : "" }
+    return { role: "assistant", content: typeof message.content === "string" ? anthropicWireContentText(message.content) ?? "" : "" }
   }
   if (Array.isArray(message.content)) {
     const blocks = message.content
@@ -593,7 +616,7 @@ function toWireMessage(message: ChatMessage): AnthropicWireMessage | undefined {
       .filter((b: AnthropicWireContentBlock | undefined): b is AnthropicWireContentBlock => b !== undefined)
     return { role: "user", content: blocks }
   }
-  return { role: "user", content: typeof message.content === "string" ? anthropicWireText(message.content) ?? "" : "" }
+  return { role: "user", content: typeof message.content === "string" ? anthropicWireContentText(message.content) ?? "" : "" }
 }
 
 function mergeConsecutiveToolResultUsers(messages: readonly AnthropicWireMessage[]): AnthropicWireMessage[] {
