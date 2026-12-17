@@ -94,7 +94,7 @@ function admitMountedDevice(request: Request, db: Client, access: "MailLease" | 
 async function googleMountRequest<E extends MountBindings>(request: Request, env: E, db: Client, ports: WorkerPorts<E>, access: GoogleMountAccess) {
   const browser = !request.headers.has("authorization")
   const origin = request.headers.get("origin")
-  if (browser && mountOrigin(origin) !== mountOrigin(env.WEB_ORIGIN) && !(access === "MountCallback" && origin === null)) return refusal(403, "forbidden_origin")
+  if (browser && origin !== mountOrigin(env.WEB_ORIGIN) && !(access === "MountCallback" && origin === null)) return refusal(403, "forbidden_origin")
   if (!googleMountAdmits(access, !browser)) return refusal(401, "authentication_required")
   const deviceWrite = googleMountDeviceWrite(access, !browser)
   const credential = access === "MountArrival" ? await cloudCredential(request) : null
@@ -230,12 +230,12 @@ function corsFor(request: Request, env: MountBindings, path: string) {
         : "Authorization, Content-Type, Idempotency-Key",
     } : {}),
   })
-  return { origin, cors, foreign: origin !== null && mountOrigin(origin) !== mountOrigin(env.WEB_ORIGIN) && mountOrigin(origin) !== mountOrigin(env.PUBLIC_API_ORIGIN) }
+  return { origin, cors, foreign: origin !== null && origin !== mountOrigin(env.WEB_ORIGIN) && origin !== mountOrigin(env.PUBLIC_API_ORIGIN) }
 }
 
 export async function directRequest<E extends MountBindings>(request: Request, env: E, ports: WorkerPorts<E>, google?: { access: GoogleMountAccess; enabled: boolean }, decision?: () => Promise<Response>): Promise<Response> {
   const { origin: destination, pathname: path } = new URL(request.url)
-  const route = directRoutes<E>().find((each) => each.owns(path, ports))
+  const route = directRoutes<E>().find((each) => each.owns(mountPath(path), ports))
   const { origin, cors, foreign } = corsFor(request, env, path)
   if (foreign) return WorkerResponse.json({ error: "forbidden_origin" }, { status: 403 })
   if (google !== undefined && (destination !== env.PUBLIC_API_ORIGIN || !google.enabled)) return WorkerResponse.json({ error: "capability_unavailable" }, { status: 404, headers: cors })

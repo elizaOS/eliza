@@ -7,4 +7,6 @@ it("A Google mount route reads past its spelling", () => {
   assert.strictEqual(googleMountRoute("options\u206a", "/api/v1/eliza/google/calendar/feed\ufe0f"), "MountMailLease")
   assert.strictEqual(mountPath("/health//"), "/health")
   assert.strictEqual(mountOrigin(" https://Example.Test/ "), "https://example.test")
+  assert.strictEqual(mountPath("//api//v1/eliza/google/status//"), "/api/v1/eliza/google/status")
+  assert.strictEqual(googleMountRoute("GET", "//api//v1/eliza/google/status/"), googleMountRoute("GET", "/api/v1/eliza/google/status"))
 })
