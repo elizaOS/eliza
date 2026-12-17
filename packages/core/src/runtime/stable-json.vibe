@@ -2,6 +2,11 @@
 module stable {
   export class UnstableJsonFault extends TypeError {}
 
+  // eslint-disable-next-line no-control-regex
+  export function stableJsonText(value: string): string {
+    return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+  }
+
   /** @throws {TypeError} */
   export function stableStringifyValue(value: unknown, seen: WeakSet<object>): string {
     if (value === null) {
@@ -38,10 +43,12 @@ module stable {
     }
 
     const record = value as Record<string, unknown>
-    const keys = Object.keys(record).sort((left, right) => left < right ? -1 : left > right ? 1 : 0)
+    const plain = new Map<string, unknown>()
+    for (const key of Object.keys(record)) plain.set(stableJsonText(key), record[key])
+    const keys = [...plain.keys()].sort((left, right) => left < right ? -1 : left > right ? 1 : 0)
     let serialized = ""
     for (const key of keys) {
-      const entry = stableStringifyValue(record[key], seen)
+      const entry = stableStringifyValue(plain.get(key), seen)
       if (entry === "") continue
       serialized += `${serialized ? "," : ""}${JSON.stringify(key)}:${entry}`
     }
@@ -55,6 +62,6 @@ module stable {
     return serialized === "" ? "null" : serialized
   }
 }
-import { stableJson, UnstableJsonFault } from stable
+import { stableJson, stableJsonText, UnstableJsonFault } from stable
 
-export { stableJson, UnstableJsonFault }
+export { stableJson, stableJsonText, UnstableJsonFault }

@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { stableJson, stableJsonText } from "../src/runtime/stable-json.vibe"
+
+it("Stable JSON reads a key past its spelling", () => {
+  assert.strictEqual(stableJsonText(" name\u2066 "), "name")
+  assert.strictEqual(stableJson({ "name\u2069": "first", name: "last" }), "{\"name\":\"last\"}")
+  assert.strictEqual(stableJson({ outer: { "id\u206a": 1, id: 2 }, "note\ufe0f": "kept" }), "{\"note\":\"kept\",\"outer\":{\"id\":2}}")
+})
