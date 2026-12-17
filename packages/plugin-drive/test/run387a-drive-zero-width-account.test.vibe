@@ -5,6 +5,11 @@ describe("drive zero-width account", () => {
   it.effect("opens the Drive account its zero-width characters hide", effect () => {
     const grant = { connectionId: "conn-owner", email: "owner@example.com", label: "Work" }
     const matched = matchDriveAccount([grant] as never, "owner\u200b@example.com\u2066\u2069\u206a\ufe0f")
-    try Effect.try(() => assert.strictEqual(matched?.connectionId, "conn-owner"))
+    try Effect.try(() => {
+      assert.strictEqual(matched?.connectionId, "conn-owner")
+      assert.strictEqual(matchDriveAccount([grant] as never, "\u200b\u2066"), undefined)
+      assert.strictEqual(matchDriveAccount([grant] as never, "")?.connectionId, "conn-owner")
+      assert.strictEqual(matchDriveAccount([grant] as never, undefined)?.connectionId, "conn-owner")
+    })
   })
 })
