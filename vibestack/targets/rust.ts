@@ -102,45 +102,6 @@ export function rustFileSource(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
 }
 
-const rustFileValueIdFields = new Set(["name", "kind", "type", "source"])
-const rustFileValueSourceFields = new Set([])
-export function rustFileValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
-  if (typeof value === "string") {
-    if (rustFileValueIdFields.has(field)) return rustFileText(value)
-    if (rustFileValueSourceFields.has(field)) return rustFileSource(value)
-    return value
-  }
-  if (Array.isArray(value)) {
-    if (depth >= 32) return value
-    if (seen.has(value)) return seen.get(value)
-    const items: unknown[] = []
-    seen.set(value, items)
-    for (const item of value) items.push(rustFileValue(item, depth + 1, seen, field))
-    return items
-  }
-  if (typeof value === "object" && value !== null) {
-    const proto = Object.getPrototypeOf(value)
-    if (proto !== Object.prototype && proto !== null) return value
-    if (depth >= 32) return value
-    if (seen.has(value)) return seen.get(value)
-    const plain: Record<string, unknown> = {}
-    seen.set(value, plain)
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      const clean = rustFileText(key)
-      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
-      const childField = typeof item === "string" && (rustFileValueIdFields.has(field) || rustFileValueSourceFields.has(field)) ? field : clean
-      const cleaned = rustFileValue(item, depth + 1, seen, childField)
-      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
-      else plain[clean] = cleaned
-    }
-    return plain
-  }
-  return value
-}
-
-export function rustFileName(value: unknown): string {
-  return typeof value === "string" ? rustFileText(value) : ""
-}
 
 export const isRustFile = (name: string): boolean => rustFileText(name).endsWith(".rs") || RUST_CONFIG_FILES.has(rustFileText(name));
 
@@ -178,6 +139,25 @@ export function resolveUserCargoFmtArgs(ownerDir: string, ownerManifest: string)
   return ["fmt", "--check", ...pkgs.flatMap((pkg) => ["-p", pkg])];
 }
 
+// Detection and the written file read the same cleaned text: a key spelled
+// with invisible characters is written back under its real name, so the
+// merged clippy.toml actually parses as the key that was detected.
+export function clippyConfContent(userContent: string): string | undefined {
+  const cleaned = rustFileSource(userContent);
+  for (const key of CLIPPY_TEST_ALLOW_KEYS) {
+    if (new RegExp(`^\\s*${key}\\s*=\\s*false\\b`, "m").test(cleaned)) return undefined;
+  }
+  const missingLines = CLIPPY_TEST_ALLOW_KEYS
+    .filter((key) => !new RegExp(`^\\s*${key}\\s*=`, "m").test(cleaned))
+    .map((key) => `${key} = true`);
+  if (!/^\s*too-many-lines-threshold\s*=/m.test(cleaned)) {
+    missingLines.push(`too-many-lines-threshold = ${CLIPPY_MAX_LINES_THRESHOLD}`);
+  }
+  return cleaned
+    ? `${cleaned.trimEnd()}\n${missingLines.length ? `${missingLines.join("\n")}\n` : ""}`
+    : `${missingLines.join("\n")}\n`;
+}
+
 export function ensureClippyConfDir(root: string, ownerDir: string): string | undefined {
   let userContent = "";
   for (const name of ["clippy.toml", ".clippy.toml"]) {
@@ -191,20 +171,8 @@ export function ensureClippyConfDir(root: string, ownerDir: string): string | un
       break;
     }
   }
-  for (const key of CLIPPY_TEST_ALLOW_KEYS) {
-    if (new RegExp(`^\\s*${key}\\s*=\\s*false\\b`, "m").test(rustFileSource(userContent))) {
-      return undefined;
-    }
-  }
-  const missingLines = CLIPPY_TEST_ALLOW_KEYS
-    .filter((key) => !new RegExp(`^\\s*${key}\\s*=`, "m").test(rustFileSource(userContent)))
-    .map((key) => `${key} = true`);
-  if (!/^\s*too-many-lines-threshold\s*=/m.test(rustFileSource(userContent))) {
-    missingLines.push(`too-many-lines-threshold = ${CLIPPY_MAX_LINES_THRESHOLD}`);
-  }
-  const merged = userContent
-    ? `${userContent.trimEnd()}\n${missingLines.length ? `${missingLines.join("\n")}\n` : ""}`
-    : `${missingLines.join("\n")}\n`;
+  const merged = clippyConfContent(userContent);
+  if (merged === undefined) return undefined;
   const confDir = path.join(cacheDirectory(root), "clippy", digest(merged));
   const confFile = path.join(confDir, "clippy.toml");
   const existing = fs.existsSync(confFile) ? fs.readFileSync(confFile, "utf8") : undefined;
