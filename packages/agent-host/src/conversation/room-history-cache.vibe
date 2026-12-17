@@ -25,6 +25,20 @@ function compareDesc(left: Memory, right: Memory): number {
 
 export class AdapterRoomHistoryCache {
   private readonly rooms = new Map<string, MutableRoomHistory>()
+  private readonly generations = new Map<string, number>()
+  private epoch = 0
+
+  generation(roomId: UUID): string {
+    return `${this.epoch}:${this.generations.get(String(roomId)) ?? 0}`
+  }
+
+  private bump(key: string): void {
+    if (!this.generations.has(key) && this.generations.size >= 4096) {
+      this.epoch += 1
+      this.generations.clear()
+    }
+    this.generations.set(key, (this.generations.get(key) ?? 0) + 1)
+  }
 
   get(roomId: UUID, limit: number): CachedRoomHistory | undefined {
     const key = String(roomId)
@@ -39,7 +53,8 @@ export class AdapterRoomHistoryCache {
     }
   }
 
-  put(roomId: UUID, limit: number, recent: readonly Memory[], totalCount: number | undefined): void {
+  put(roomId: UUID, limit: number, recent: readonly Memory[], totalCount: number | undefined, expectedGeneration?: string): boolean {
+    if (expectedGeneration !== undefined && expectedGeneration !== this.generation(roomId)) return false
     const key = String(roomId)
     this.rooms.delete(key)
     if (this.rooms.size >= maxCachedRooms) {
@@ -51,11 +66,13 @@ export class AdapterRoomHistoryCache {
       totalCount: totalCount ?? (recent.length < limit ? recent.length : undefined),
       limit,
     })
+    return true
   }
 
   appendInserted(memories: readonly Memory[]): void {
     for (const memory of memories) {
       if (memory.roomId === undefined) continue
+      this.bump(String(memory.roomId))
       const entry = this.rooms.get(String(memory.roomId))
       if (entry === undefined) continue
       if (memory.id !== undefined && entry.recent.some((existing) => existing.id === memory.id)) continue
@@ -79,6 +96,7 @@ export class AdapterRoomHistoryCache {
       if (memory.id === undefined) continue
       const roomKey = memory.roomId === undefined ? undefined : String(memory.roomId)
       if (roomKey !== undefined) {
+        this.bump(roomKey)
         const entry = this.rooms.get(roomKey)
         if (entry === undefined) continue
         const at = entry.recent.findIndex((existing) => existing.id === memory.id)
@@ -90,16 +108,21 @@ export class AdapterRoomHistoryCache {
         }
         continue
       }
+      this.epoch += 1
       this.rooms.clear()
       return
     }
   }
 
   invalidateRooms(rooms: readonly UUID[]): void {
-    for (const roomId of rooms) this.rooms.delete(String(roomId))
+    for (const roomId of rooms) {
+      this.bump(String(roomId))
+      this.rooms.delete(String(roomId))
+    }
   }
 
   invalidateAll(): void {
+    this.epoch += 1
     this.rooms.clear()
   }
 }

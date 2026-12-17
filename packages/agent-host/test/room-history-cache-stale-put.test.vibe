@@ -1,0 +1,87 @@
+// spec/agent/conversation/planning.md, "The model reads what was said in the conversation, in a window taken once for the whole turn"
+import { assert, describe, it } from "@effect/vitest"
+import type { Memory, UUID } from "@elizaos/core"
+import { AdapterRoomHistoryCache } from "../src/conversation/room-history-cache.vibe"
+
+const room = "00000000-0000-4000-8000-0000000000a1" as UUID
+const otherRoom = "00000000-0000-4000-8000-0000000000b2" as UUID
+const memory = (id: string, createdAt: number, roomId: UUID = room): Memory => ({
+  id: id as UUID,
+  roomId,
+  entityId: room,
+  agentId: room,
+  content: { text: id },
+  createdAt,
+})
+
+describe("AdapterRoomHistoryCache stale put", () => {
+  it.effect("a snapshot taken before a concurrent insert, edit or delete is not cached over it (spec/agent/conversation/planning.md, \"The model reads what was said in the conversation, in a window taken once for the whole turn\")", effect () => {
+    const inserted = new AdapterRoomHistoryCache()
+    const insertGeneration = inserted.generation(room)
+    inserted.appendInserted([memory("m2", 2)])
+    const insertPut = inserted.put(room, 200, [memory("m1", 1)], undefined, insertGeneration)
+
+    const deleted = new AdapterRoomHistoryCache()
+    const deleteGeneration = deleted.generation(room)
+    deleted.invalidateAll()
+    const deletePut = deleted.put(room, 200, [memory("gone", 1)], undefined, deleteGeneration)
+
+    const edited = new AdapterRoomHistoryCache()
+    const editGeneration = edited.generation(room)
+    edited.patchUpdated([memory("m1", 1)])
+    const editPut = edited.put(room, 200, [memory("m1", 1)], undefined, editGeneration)
+
+    const invalidated = new AdapterRoomHistoryCache()
+    const invalidateGeneration = invalidated.generation(room)
+    invalidated.invalidateRooms([room])
+    const invalidatePut = invalidated.put(room, 200, [memory("m1", 1)], undefined, invalidateGeneration)
+
+    const untouched = new AdapterRoomHistoryCache()
+    const untouchedGeneration = untouched.generation(room)
+    untouched.appendInserted([memory("elsewhere", 2, otherRoom)])
+    untouched.invalidateRooms([otherRoom])
+    const untouchedPut = untouched.put(room, 200, [memory("m1", 1)], undefined, untouchedGeneration)
+    untouched.appendInserted([memory("m2", 2)])
+
+    const warm = new AdapterRoomHistoryCache()
+    warm.put(room, 2, [memory("m2", 2), memory("m1", 1)], undefined)
+    const warmGeneration = warm.generation(room)
+    warm.appendInserted([memory("m3", 3)])
+    const warmPut = warm.put(room, 2, [memory("m2", 2), memory("m1", 1)], 2, warmGeneration)
+
+    try Effect.try(() => {
+      assert.deepStrictEqual(
+        {
+          insertPut,
+          inserted: inserted.get(room, 200),
+          deletePut,
+          deleted: deleted.get(room, 200),
+          editPut,
+          edited: edited.get(room, 200),
+          invalidatePut,
+          invalidated: invalidated.get(room, 200),
+          untouchedPut,
+          untouched: untouched.get(room, 200)?.recent.map((entry) => entry.id),
+          untouchedTotal: untouched.get(room, 200)?.totalCount,
+          warmPut,
+          warm: warm.get(room, 2)?.recent.map((entry) => entry.id),
+        },
+        {
+          insertPut: false,
+          inserted: undefined,
+          deletePut: false,
+          deleted: undefined,
+          editPut: false,
+          edited: undefined,
+          invalidatePut: false,
+          invalidated: undefined,
+          untouchedPut: true,
+          untouched: ["m2", "m1"],
+          untouchedTotal: 2,
+          warmPut: false,
+          warm: ["m3", "m2"],
+        },
+      )
+    })
+  })
+})
