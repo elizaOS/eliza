@@ -1,0 +1,113 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"; spec/core/security.md, "Story: Trust only a request from this machine"
+import { assert, it } from "@effect/vitest"
+import {
+  normalizeHostAddressValue,
+  parseHostAddressValue,
+} from "../src/network/host-address.vibe"
+import { isBlockedHostname, isLoopbackHost, isPrivateIpAddress } from "../src/network/ssrf.vibe"
+import { isPublicInternetAddress } from "../src/network/public-endpoint.vibe"
+import { isLoopbackBindHost, isWildcardBindHost, stripOptionalHostPort } from "../src/security/bind-host.vibe"
+
+it('host addresses read as the address they name (spec/core/security.md, "Story: Trust only a request from this machine")', () => {
+  assert.strictEqual(normalizeHostAddressValue("127.0.0.1"), "127.0.0.1")
+  assert.strictEqual(normalizeHostAddressValue("127.1"), "127.0.0.1")
+  assert.strictEqual(normalizeHostAddressValue("0x7f000001"), "127.0.0.1")
+  assert.strictEqual(normalizeHostAddressValue("0177.0.0.1"), "127.0.0.1")
+  assert.strictEqual(normalizeHostAddressValue("2130706433"), "127.0.0.1")
+  assert.strictEqual(normalizeHostAddressValue("[0:0:0:0:0:0:0:1]"), "::1")
+  assert.strictEqual(normalizeHostAddressValue("::ffff:127.0.0.1"), "::ffff:7f00:1")
+  assert.strictEqual(normalizeHostAddressValue("EXAMPLE.com."), "example.com")
+  assert.strictEqual(normalizeHostAddressValue("not a host"), undefined)
+  assert.strictEqual(normalizeHostAddressValue("999.1.1.1"), undefined)
+  assert.strictEqual(normalizeHostAddressValue("2606:4700:4700:0:0:0:1111::1111"), undefined)
+})
+
+it("loopback and wildcard agree on every surface", () => {
+  for (const loopback of [
+    "localhost",
+    "localhost.",
+    "127.0.0.1",
+    "127.1",
+    "0x7f000001",
+    "::1",
+    "0::1",
+    "::ffff:127.0.0.1",
+    "::ffff:0:127.0.0.1",
+    "::ffff:0:7f00:1",
+    "::127.0.0.1",
+  ]) {
+    assert.strictEqual(isLoopbackHost(loopback), true, loopback)
+    assert.strictEqual(isLoopbackBindHost(loopback), true, loopback)
+    assert.strictEqual(isPrivateIpAddress(loopback), loopback !== "localhost" && loopback !== "localhost.", loopback)
+  }
+  for (const wildcard of ["", "0", "0.0.0", "0.0.0.0", "::", "0::", "::ffff:0.0.0.0", "::ffff:0:0:0"]) {
+    assert.strictEqual(isWildcardBindHost(wildcard), true, wildcard)
+  }
+  assert.strictEqual(isLoopbackBindHost("service.localhost"), false)
+  assert.strictEqual(isLoopbackBindHost("8.8.8.8"), false)
+  assert.strictEqual(isWildcardBindHost("127.0.0.1"), false)
+})
+
+it("private, reserved and public classify from one table", () => {
+  for (const nonPublic of [
+    "10.0.0.1",
+    "100.64.0.1",
+    "169.254.169.254",
+    "172.16.0.1",
+    "192.168.1.1",
+    "192.0.2.1",
+    "198.51.100.1",
+    "203.0.113.1",
+    "240.0.0.1",
+    "0177.0.0.1",
+    "fe80::1",
+    "fd00::1",
+    "ff02::1",
+    "2001:db8::1",
+    "64:ff9b::a9fe:a9fe",
+    "64:ff9b:1::1",
+    "2002:7f00:1::1",
+    "::ffff:10.0.0.1",
+  ]) {
+    assert.strictEqual(isPrivateIpAddress(nonPublic), true, nonPublic)
+    assert.strictEqual(isPublicInternetAddress(nonPublic), false, nonPublic)
+  }
+  for (const publicAddress of ["8.8.8.8", "1.1.1.1", "2606:4700:4700::1111", "::ffff:8.8.8.8", "64:ff9b::808:808"]) {
+    assert.strictEqual(isPrivateIpAddress(publicAddress), false, publicAddress)
+    assert.strictEqual(isPublicInternetAddress(publicAddress), true, publicAddress)
+  }
+  assert.strictEqual(isPublicInternetAddress("0x08080808"), false)
+  assert.strictEqual(isPublicInternetAddress("[8.8.8.8]"), false)
+  assert.strictEqual(isPublicInternetAddress("fe80::1%eth0"), false)
+})
+
+it("blocked names are the same list on every surface", () => {
+  for (const blocked of [
+    "localhost",
+    "service.localhost",
+    "printer.local",
+    "db.internal",
+    "host.lan",
+    "host.home.arpa",
+    "host.corp",
+    "host.test",
+    "host.example",
+    "host.invalid",
+    "host.onion",
+    "metadata.google.internal",
+    "metadata.goog",
+  ]) {
+    assert.strictEqual(isBlockedHostname(blocked), true, blocked)
+    assert.strictEqual(parseHostAddressValue(blocked)?.blockedName, true, blocked)
+  }
+  assert.strictEqual(isBlockedHostname("example.org"), false)
+  assert.strictEqual(isBlockedHostname("8.8.8.8"), false)
+})
+
+it("bind host stripping canonicalises and keeps refusing bad ports", () => {
+  assert.strictEqual(stripOptionalHostPort("127.1:8080"), "127.0.0.1")
+  assert.strictEqual(stripOptionalHostPort("[::ffff:127.0.0.1]:8080"), "::ffff:7f00:1")
+  assert.strictEqual(stripOptionalHostPort("http://localhost:3000"), "localhost")
+  assert.strictEqual(stripOptionalHostPort("localhost:00080"), "localhost:00080")
+  assert.strictEqual(stripOptionalHostPort("http://attacker@localhost:3000"), "http://attacker@localhost:3000")
+})

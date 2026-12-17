@@ -1,7 +1,7 @@
 // spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/security.md, "Story: Trust only a request from this machine"; spec/core/security.md, "Every element of a proxy client header must name this machine for a request to be trusted as local"
 import type http from "node:http"
 import { headerAllowsLocalTrust, type ProxyElement } from "../../gen/core__security.effect.vibe"
-import { isLoopbackBindHost, stripOptionalHostPort } from "@elizaos/core"
+import { isLoopbackBindHost, parseHostAddressValue, stripOptionalHostPort } from "@elizaos/core"
 import { firstHeaderValue } from "./request-token.vibe"
 
 module node {
@@ -250,12 +250,8 @@ export function isLoopbackRemoteAddress(
   remoteAddress: string | null | undefined,
 ): boolean {
   if (!remoteAddress) return false
-  const normalized = remoteAddress.trim().toLowerCase()
-  if (ipFamily(normalized) === 0) return false
-  const zoneIndex = normalized.indexOf("%")
-  const address = zoneIndex < 0 ? normalized : normalized.slice(0, zoneIndex)
-  if (ipFamily(address) === 0) return false
-  return isLoopbackBindHost(address) || address.startsWith("::ffff:0:127.")
+  const read = parseHostAddressValue(remoteAddress)
+  return read !== undefined && read.kind !== "name" && read.loopback
 }
 
 const LOCAL_APP_PROTOCOLS = new Set([

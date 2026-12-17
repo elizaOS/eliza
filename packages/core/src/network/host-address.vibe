@@ -1,0 +1,354 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"; spec/core/security.md, "Story: Trust only a request from this machine"
+
+export const BLOCKED_HOST_SUFFIXES = [
+  "localhost",
+  "local",
+  "internal",
+  "localdomain",
+  "lan",
+  "home",
+  "home.arpa",
+  "corp",
+  "test",
+  "example",
+  "invalid",
+  "onion",
+  "alt",
+] as const
+
+const BLOCKED_HOST_NAMES: ReadonlySet<string> = new Set([
+  "metadata.google.internal",
+  "metadata.goog",
+])
+
+export type HostAddressKind = "ipv4" | "ipv6" | "name"
+export type HostAddressEmbedding =
+  | "mapped"
+  | "translated"
+  | "compatible"
+  | "nat64"
+  | "nat64-local"
+  | "6to4"
+  | "teredo"
+
+export interface HostAddressValue {
+  readonly kind: HostAddressKind
+  readonly canonical: string
+  readonly strict: boolean
+  readonly ipv4: readonly number[] | undefined
+  readonly ipv6: readonly number[] | undefined
+  readonly embeddedIpv4: readonly number[] | undefined
+  readonly embedding: HostAddressEmbedding | undefined
+  readonly loopback: boolean
+  readonly wildcard: boolean
+  readonly privateOrReserved: boolean
+  readonly public: boolean
+  readonly blockedName: boolean
+}
+
+const BLOCKED_IPV4_CIDRS: ReadonlyArray<readonly [readonly number[], number]> = [
+  [[0, 0, 0, 0], 8],
+  [[10, 0, 0, 0], 8],
+  [[100, 64, 0, 0], 10],
+  [[127, 0, 0, 0], 8],
+  [[169, 254, 0, 0], 16],
+  [[172, 16, 0, 0], 12],
+  [[192, 0, 0, 0], 24],
+  [[192, 0, 2, 0], 24],
+  [[192, 31, 196, 0], 24],
+  [[192, 52, 193, 0], 24],
+  [[192, 88, 99, 0], 24],
+  [[192, 168, 0, 0], 16],
+  [[192, 175, 48, 0], 24],
+  [[198, 18, 0, 0], 15],
+  [[198, 51, 100, 0], 24],
+  [[203, 0, 113, 0], 24],
+  [[224, 0, 0, 0], 4],
+  [[240, 0, 0, 0], 4],
+]
+
+function ipv4Number(octets: readonly number[]): number {
+  return (((octets[0] * 256 + octets[1]) * 256 + octets[2]) * 256 + octets[3]) >>> 0
+}
+
+function isNonPublicIpv4(octets: readonly number[]): boolean {
+  const value = ipv4Number(octets)
+  return BLOCKED_IPV4_CIDRS.some(([base, prefix]) => {
+    const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0
+    return (value & mask) === (ipv4Number(base) & mask)
+  })
+}
+
+interface Ipv4Reading {
+  readonly octets: readonly number[]
+  readonly strict: boolean
+}
+
+function readIpv4(text: string): Ipv4Reading | undefined {
+  const parts = text.split(".")
+  if (parts.length < 1 || parts.length > 4) return undefined
+  const values: number[] = []
+  let strict = parts.length === 4
+  for (const part of parts) {
+    let value: number
+    if (/^0x[0-9a-f]+$/i.test(part)) {
+      value = Number.parseInt(part.slice(2), 16)
+      strict = false
+    } else if (/^0[0-7]+$/.test(part)) {
+      value = Number.parseInt(part, 8)
+      strict = false
+    } else if (/^(?:0|[1-9][0-9]*)$/.test(part)) {
+      value = Number.parseInt(part, 10)
+    } else {
+      return undefined
+    }
+    if (!Number.isSafeInteger(value) || value < 0) return undefined
+    values.push(value)
+  }
+  const count = values.length
+  for (let index = 0; index < count - 1; index += 1) {
+    if (values[index] > 0xff) return undefined
+  }
+  const lastMax = [0xffffffff, 0xffffff, 0xffff, 0xff][count - 1]
+  if (values[count - 1] > lastMax) return undefined
+  let ip = 0
+  for (let index = 0; index < count - 1; index += 1) {
+    ip += values[index] * 2 ** (8 * (3 - index))
+  }
+  ip += values[count - 1]
+  if (ip > 0xffffffff) return undefined
+  const octets = [(ip >>> 24) & 0xff, (ip >>> 16) & 0xff, (ip >>> 8) & 0xff, ip & 0xff]
+  if (strict && octets.some((octet) => octet > 255)) strict = false
+  return { octets, strict }
+}
+
+interface Ipv6Reading {
+  readonly hextets: readonly number[]
+  readonly strict: boolean
+}
+
+function readIpv6(text: string): Ipv6Reading | undefined {
+  let input = text
+  let strict = true
+  if (input.includes(".")) {
+    const colon = input.lastIndexOf(":")
+    if (colon === -1) return undefined
+    const embedded = readIpv4(input.slice(colon + 1))
+    if (!embedded) return undefined
+    strict = embedded.strict
+    const [a, b, c, d] = embedded.octets
+    input = `${input.slice(0, colon + 1)}${(((a << 8) | b) & 0xffff).toString(16)}:${(((c << 8) | d) & 0xffff).toString(16)}`
+  }
+  const halves = input.split("::")
+  if (halves.length > 2) return undefined
+  const groups = (part: string): number[] | undefined => {
+    if (!part) return []
+    const read: number[] = []
+    for (const group of part.split(":")) {
+      if (!/^[0-9a-f]{1,4}$/i.test(group)) return undefined
+      read.push(Number.parseInt(group, 16))
+    }
+    return read
+  }
+  const head = groups(halves[0] ?? "")
+  if (!head) return undefined
+  if (halves.length === 1) {
+    return head.length === 8 ? { hextets: head, strict } : undefined
+  }
+  const tail = groups(halves[1] ?? "")
+  if (!tail) return undefined
+  const zeros = 8 - (head.length + tail.length)
+  if (zeros < 1) return undefined
+  return { hextets: [...head, ...new Array<number>(zeros).fill(0), ...tail], strict }
+}
+
+function formatIpv6(hextets: readonly number[]): string {
+  let bestStart = -1
+  let bestLength = 0
+  let start = -1
+  let length = 0
+  for (let index = 0; index < 8; index += 1) {
+    if (hextets[index] === 0) {
+      if (start === -1) start = index
+      length += 1
+      if (length > bestLength) {
+        bestStart = start
+        bestLength = length
+      }
+    } else {
+      start = -1
+      length = 0
+    }
+  }
+  const hex = hextets.map((hextet) => hextet.toString(16))
+  if (bestLength < 2) return hex.join(":")
+  const before = hex.slice(0, bestStart).join(":")
+  const after = hex.slice(bestStart + bestLength).join(":")
+  return `${before}::${after}`
+}
+
+function embeddedIpv4(
+  hextets: readonly number[],
+): { readonly octets: readonly number[]; readonly embedding: HostAddressEmbedding } | undefined {
+  const low = [
+    (hextets[6] >> 8) & 0xff,
+    hextets[6] & 0xff,
+    (hextets[7] >> 8) & 0xff,
+    hextets[7] & 0xff,
+  ]
+  const zero = (count: number): boolean => hextets.slice(0, count).every((hextet) => hextet === 0)
+  if (zero(5) && hextets[5] === 0xffff) return { octets: low, embedding: "mapped" }
+  if (zero(4) && hextets[4] === 0xffff && hextets[5] === 0) {
+    return { octets: low, embedding: "translated" }
+  }
+  if (zero(6) && !(hextets[6] === 0 && (hextets[7] === 0 || hextets[7] === 1))) {
+    return { octets: low, embedding: "compatible" }
+  }
+  if (hextets[0] === 0x64 && hextets[1] === 0xff9b && hextets[2] === 0x1) {
+    return { octets: low, embedding: "nat64-local" }
+  }
+  if (
+    hextets[0] === 0x64
+    && hextets[1] === 0xff9b
+    && hextets[2] === 0
+    && hextets[3] === 0
+    && hextets[4] === 0
+    && hextets[5] === 0
+  ) {
+    return { octets: low, embedding: "nat64" }
+  }
+  if (hextets[0] === 0x2002) {
+    return {
+      octets: [(hextets[1] >> 8) & 0xff, hextets[1] & 0xff, (hextets[2] >> 8) & 0xff, hextets[2] & 0xff],
+      embedding: "6to4",
+    }
+  }
+  if (hextets[0] === 0x2001 && hextets[1] === 0) {
+    return {
+      octets: [
+        ((hextets[6] ^ 0xffff) >> 8) & 0xff,
+        (hextets[6] ^ 0xffff) & 0xff,
+        ((hextets[7] ^ 0xffff) >> 8) & 0xff,
+        (hextets[7] ^ 0xffff) & 0xff,
+      ],
+      embedding: "teredo",
+    }
+  }
+  return undefined
+}
+
+function isSpecialGlobalIpv6(hextets: readonly number[]): boolean {
+  return (hextets[0] === 0x2001 && hextets[1] <= 0x01ff)
+    || (hextets[0] === 0x2001 && hextets[1] === 0x0db8)
+    || hextets[0] === 0x2002
+    || (hextets[0] === 0x2620 && hextets[1] === 0x004f && hextets[2] === 0x8000)
+    || (hextets[0] === 0x3fff && (hextets[1] & 0xf000) === 0)
+}
+
+function classifyIpv6(
+  hextets: readonly number[],
+  embedded: ReturnType<typeof embeddedIpv4>,
+): { readonly privateOrReserved: boolean; readonly public: boolean } {
+  if (embedded) {
+    const embeddedNonPublic = isNonPublicIpv4(embedded.octets)
+    if (embedded.embedding === "nat64-local") {
+      return { privateOrReserved: true, public: false }
+    }
+    if (embedded.embedding === "6to4" || embedded.embedding === "teredo") {
+      return { privateOrReserved: embeddedNonPublic, public: false }
+    }
+    if (embedded.embedding === "compatible" || embedded.embedding === "translated") {
+      return { privateOrReserved: embeddedNonPublic, public: false }
+    }
+    return { privateOrReserved: embeddedNonPublic, public: !embeddedNonPublic }
+  }
+  if ((hextets[0] & 0xe000) !== 0x2000) {
+    return { privateOrReserved: true, public: false }
+  }
+  const special = isSpecialGlobalIpv6(hextets)
+  return { privateOrReserved: special, public: !special }
+}
+
+export function parseHostAddressValue(input: unknown): HostAddressValue | undefined {
+  if (typeof input !== "string") return undefined
+  let text = input.trim().toLowerCase()
+  if (!text) return undefined
+  if (text.startsWith("[") && text.endsWith("]")) text = text.slice(1, -1)
+  let zoneSuffix = ""
+  const zone = text.indexOf("%")
+  if (zone !== -1) {
+    if (!/^[a-z0-9._~-]+$/.test(text.slice(zone + 1))) return undefined
+    zoneSuffix = text.slice(zone)
+    text = text.slice(0, zone)
+  }
+  const zoned = zoneSuffix !== ""
+  if (!text.includes(":")) text = text.replace(/\.$/, "")
+  if (!text) return undefined
+
+  if (text.includes(":")) {
+    const read = readIpv6(text)
+    if (!read) return undefined
+    const embedded = embeddedIpv4(read.hextets)
+    const classified = classifyIpv6(read.hextets, embedded)
+    const identityEmbedding = embedded !== undefined
+      && (embedded.embedding === "mapped"
+        || embedded.embedding === "translated"
+        || embedded.embedding === "compatible")
+    return {
+      kind: "ipv6",
+      canonical: `${formatIpv6(read.hextets)}${zoneSuffix}`,
+      strict: read.strict && !zoned,
+      ipv4: undefined,
+      ipv6: read.hextets,
+      embeddedIpv4: embedded?.octets,
+      embedding: embedded?.embedding,
+      loopback: read.hextets.every((hextet, index) => hextet === (index === 7 ? 1 : 0))
+        || (identityEmbedding && embedded.octets[0] === 127),
+      wildcard: read.hextets.every((hextet) => hextet === 0)
+        || (identityEmbedding && embedded.octets.every((octet) => octet === 0)),
+      privateOrReserved: classified.privateOrReserved,
+      public: classified.public,
+      blockedName: false,
+    }
+  }
+
+  const ipv4 = readIpv4(text)
+  if (ipv4) {
+    const nonPublic = isNonPublicIpv4(ipv4.octets)
+    return {
+      kind: "ipv4",
+      canonical: ipv4.octets.join("."),
+      strict: ipv4.strict && !zoned,
+      ipv4: ipv4.octets,
+      ipv6: undefined,
+      embeddedIpv4: undefined,
+      embedding: undefined,
+      loopback: ipv4.octets[0] === 127,
+      wildcard: ipv4.octets.every((octet) => octet === 0),
+      privateOrReserved: nonPublic,
+      public: !nonPublic,
+      blockedName: false,
+    }
+  }
+
+  if (!/^[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)*$/u.test(text)) return undefined
+  return {
+    kind: "name",
+    canonical: text,
+    strict: !zoned,
+    ipv4: undefined,
+    ipv6: undefined,
+    embeddedIpv4: undefined,
+    embedding: undefined,
+    loopback: text === "localhost",
+    wildcard: false,
+    privateOrReserved: false,
+    public: false,
+    blockedName: BLOCKED_HOST_NAMES.has(text)
+      || BLOCKED_HOST_SUFFIXES.some((suffix) => text === suffix || text.endsWith(`.${suffix}`)),
+  }
+}
+
+export function normalizeHostAddressValue(input: unknown): string | undefined {
+  return parseHostAddressValue(input)?.canonical
+}
