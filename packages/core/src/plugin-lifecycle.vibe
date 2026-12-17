@@ -157,6 +157,56 @@ function getServiceClassLabel(serviceClass: RuntimeServiceClass): string {
     || "anonymous service class"
 }
 
+// eslint-disable-next-line no-control-regex
+export function pluginSourceText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function pluginSourceSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const pluginSourceValueIdFields = new Set(["source", "serviceType", "kind", "type", "name"])
+const pluginSourceValueSourceFields = new Set([])
+export function pluginSourceValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (pluginSourceValueIdFields.has(field)) return pluginSourceText(value)
+    if (pluginSourceValueSourceFields.has(field)) return pluginSourceSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(pluginSourceValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = pluginSourceText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (pluginSourceValueIdFields.has(field) || pluginSourceValueSourceFields.has(field)) ? field : clean
+      const cleaned = pluginSourceValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function pluginSourceName(value: unknown): string {
+  return typeof value === "string" ? pluginSourceText(value) : ""
+}
+
 export function warnOnDuplicateServiceTypeRegistration(
   runtime: Pick<IAgentRuntime, "logger" | "agentId">,
   serviceType: ServiceTypeName | string,
@@ -219,7 +269,7 @@ function releaseConnectorKey(
   accountId: string | undefined,
 ): void {
   const sameKey = (connector: { source: string; accountId?: string }) =>
-    connector.source === source && connector.accountId === accountId
+    pluginSourceText(connector.source) === pluginSourceText(source) && connector.accountId === accountId
   const defaultMessageKey = kind === "messageConnectors" && !accountId
   const owners = [
     ...getPluginOwnershipStore(runtime).values(),
@@ -242,11 +292,11 @@ function claimConnector(
   registration: MessageConnectorRegistration | PostConnectorRegistration,
   ownership: PluginOwnership | null,
 ): void {
-  const source = registration.source.trim()
+  const source = pluginSourceText(registration.source)
   const accountId = normalizeConnectorAccountId(registration.accountId)
     ?? normalizeConnectorAccountId(registration.account?.accountId)
   const sameKey = (connector: { source: string; accountId?: string }) =>
-    connector.source === source && connector.accountId === accountId
+    pluginSourceText(connector.source) === source && connector.accountId === accountId
   releaseConnectorKey(runtime, ownership, kind, source, accountId)
   if (!ownership || ownership[kind].some(sameKey)) return
   ownership[kind].push(accountId ? { source, accountId } : { source })
@@ -470,7 +520,7 @@ function pushUniqueService(
   if (
     items.some(
       (existing) =>
-        existing.serviceType === next.serviceType
+        pluginSourceText(existing.serviceType) === pluginSourceText(next.serviceType)
         && existing.serviceClass === next.serviceClass,
     )
   ) {
@@ -536,9 +586,10 @@ effect function stopOwnedServices(
 
   const serviceGroups = new Map<string, RuntimeServiceClass[]>()
   for (const ownedService of ownership.services) {
-    const nextGroup = serviceGroups.get(ownedService.serviceType) ?? []
+    const groupKey = pluginSourceText(ownedService.serviceType)
+    const nextGroup = serviceGroups.get(groupKey) ?? []
     nextGroup.push(ownedService.serviceClass)
-    serviceGroups.set(ownedService.serviceType, nextGroup)
+    serviceGroups.set(groupKey, nextGroup)
   }
 
   const stopErrors: unknown[] = []
