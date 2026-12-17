@@ -174,12 +174,12 @@ export function resolveIMessageAccount(
   const baseEnabled = multiConfig.enabled !== false
   const rawMerged = mergeIMessageAccountConfig(runtime, normalizedAccountId)
   // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
-  const serviceText = typeof rawMerged.service === "string" ? rawMerged.service.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim().toLowerCase() : ""
+  const serviceText = typeof rawMerged.service === "string" ? rawMerged.service.replace(/[\^@-\^_\u007f-\^_\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u08e2\u{13430}-\u{1343f}\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}]/gu, "").trim().toLowerCase() : ""
   const merged: IMessageAccountConfig = {
     ...rawMerged,
     service: serviceText === "imessage" ? "iMessage" : serviceText === "sms" ? "SMS" : undefined,
     // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
-    region: rawMerged.region?.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() || undefined,
+    region: typeof rawMerged.region === "string" ? rawMerged.region.replace(/[\^@-\^_\u007f-\^_\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u08e2\u{13430}-\u{1343f}\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}]/gu, "").trim() || undefined : undefined,
   }
   const accountEnabled = merged.enabled !== false
   const enabled = baseEnabled && accountEnabled
