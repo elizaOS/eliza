@@ -455,7 +455,7 @@ function googleFitSourceId(raw: string | undefined): string {
   return `google-fit:${normalizeSourceSegment(raw, "device")}`
 }
 
-function deduplicateObservations(items: readonly HealthObservation[]): HealthObservation[] {
+export function deduplicateObservations(items: readonly HealthObservation[]): HealthObservation[] {
   const seen = new Set<string>()
   const unique: HealthObservation[] = []
   for (const rawItem of items) {
@@ -470,7 +470,7 @@ function deduplicateObservations(items: readonly HealthObservation[]): HealthObs
   return unique
 }
 
-function deduplicateScreenEvents(events: readonly RecordedScreenEvent[]): RecordedScreenEvent[] {
+export function deduplicateScreenEvents(events: readonly RecordedScreenEvent[]): RecordedScreenEvent[] {
   const seen = new Set<string>()
   const unique: RecordedScreenEvent[] = []
   for (const rawEvent of events) {

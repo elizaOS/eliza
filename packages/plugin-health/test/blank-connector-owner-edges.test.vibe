@@ -1,6 +1,6 @@
 // spec/health/index.md, "Story: Review recorded sleep and device activity"; spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"; spec/health/index.md, "An inactivity signal does not count as active use"
 import { assert, it } from "@effect/vitest"
-import { healthConnectorId, healthConnectorText, decodeAppleHealthPayload, healthConnectorEvent, healthConnectorObservation, healthConnectorOwner } from "../src/connectors.vibe"
+import { healthConnectorId, healthConnectorText, decodeAppleHealthPayload, healthConnectorEvent, healthConnectorObservation, healthConnectorOwner, deduplicateObservations, deduplicateScreenEvents } from "../src/connectors.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(healthConnectorText("\u200b"), undefined)
@@ -83,3 +83,10 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(healthConnectorText("e\u0301\uFE0F"), "e\u0301\uFE0F")
 })
 decodeAppleHealthPayload, healthConnectorEvent, healthConnectorObservation, healthConnectorOwner
+;it("review follow-up: stored rows deduplicate and unknown kind/platform rows drop", () => {
+  const span = { fromMs: 0, untilMs: 3600000 }
+  const good = { subjectId: "owner-1", sourceId: "phone", kind: "SleepInterval", span }
+  assert.deepStrictEqual(deduplicateObservations([good, good, { ...good, sourceId: "watch", kind: "MysteryInterval" }] as never), [good])
+  const event = { subjectId: "owner-1", sourceId: "phone", fromMs: 0, untilMs: 1000, platform: "ios" }
+  assert.deepStrictEqual(deduplicateScreenEvents([event, event, { ...event, sourceId: "watch", platform: "web" }] as never), [event])
+})
