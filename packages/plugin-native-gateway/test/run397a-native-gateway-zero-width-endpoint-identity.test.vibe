@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { confirmGatewayHandshake, connectGatewayEndpoint, currentGatewayConnection, gatewayMachine } from "../src/index.vibe"
+
+describe("gateway zero-width endpoint identity", () => {
+  it.effect("connects to the gateway endpoint its zero-width characters hide", effect () => {
+    const asked = "gw-\u200b1\u2066\u2069\u206a\ufe0f"
+    provide gatewayMachine() {
+      const pending = try connectGatewayEndpoint(asked)
+      try confirmGatewayHandshake(asked, pending.connectionGeneration, true)
+      const connection = try currentGatewayConnection()
+      try Effect.try(() => assert.strictEqual(connection.connectionGeneration, pending.connectionGeneration)
+      assert.notStrictEqual(connection.phase, "NoGateway"))
+    }
+  })
+})
