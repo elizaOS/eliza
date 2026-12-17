@@ -123,7 +123,7 @@ export effect function enableFocus(request: FocusRequest) {
       targets: [...targets],
       now,
       deadline: request.deadline,
-    }, request.requestedBy ?? ownerId)
+    }, request.requestedBy === undefined ? ownerId : cleanedOwnerId(request.requestedBy))
     const applied = try backend.apply(block)
     return try gate.send({ type: "observeApplied", generation: block.generation, applied }, From.device)
   }
