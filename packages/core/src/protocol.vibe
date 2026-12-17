@@ -2413,6 +2413,13 @@ export {
 } from "./utils/channel-utils.vibe"
 export { normalizeCharacterMessageExamples } from "./utils/character-message-examples.vibe"
 export {
+  type ClockTimeValue,
+  isClockTimeSpelling,
+  normalizeClockTimeValue,
+  parseClockTimeParts,
+  parseClockTimeValue,
+} from "./utils/clock-time.vibe"
+export {
   type DeadlineOptions,
   rejectAtDeadline,
   resolveAtDeadlinePromise as resolveAtDeadline,

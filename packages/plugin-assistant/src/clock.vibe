@@ -1,5 +1,6 @@
 // spec/agent/deviceActions/operations.md, "Each operation has one capability need, which a clock-only device meets only for the Clock handoff"; spec/agent/deviceActions/operations.md, "A proposal is valid only when its shape, its need and its binding all hold"; spec/agent/deviceActions/operations.md, "A receipt is admitted only when its evidence agrees with what it reports"; spec/assistant/timezone.md, "At a tick, the owner's clock is the travel zone while travelling, else the first zone known"
 import { readOperation, receiptOutcome, type DeviceOperation } from "@elizaos/agent"
+import { parseClockTimeValue } from "@elizaos/core"
 import { resolveZone } from "./timezone.vibe"
 
 export { ownerCalendarZone, ownerClockAt, ownerFacts, recordTravel, resolveZone, stateOwnerZone, statedName, type OwnerFacts, type Travel } from "./timezone.vibe"
@@ -129,14 +130,14 @@ function hasControlChar(value: string): boolean {
 export function buildClockHandoffRequest(form: ClockHandoffForm, timeZone: string): ClockHandoffRequest | FormRefusal {
   switch (form.action) {
     case "set": {
-      const time = /^([01]\d|2[0-3]):([0-5]\d)$/u.exec(form.time)
+      const time = parseClockTimeValue(form.time)
       const zone = normalizeClockTimeZone(timeZone)
-      if (time === null || form.label.length > 200 || hasControlChar(form.label)) return { refused: "Choose a valid time and a label up to 200 characters." }
+      if (time === undefined || form.label.length > 200 || hasControlChar(form.label)) return { refused: "Choose a valid time and a label up to 200 characters." }
       if (zone === undefined) return { refused: "The phone's time zone is not one Clock accepts." }
       const days = ascending(form.days)
       if (form.days.length > 0 && (days.length > 7 || new Set(days).size !== days.length || days.some((day) => !Number.isInteger(day) || day < 1 || day > 7))) return { refused: "Choose each repeat day once." }
       return {
-        action: "set", hour: Number(time[1]), minute: Number(time[2]), label: form.label.trim(), timeZone: zone, reviewed: true,
+        action: "set", hour: time.hour, minute: time.minute, label: form.label.trim(), timeZone: zone, reviewed: true,
         ...(days.length > 0 ? { days: days as ClockDay[] } : {}),
       }
     }
