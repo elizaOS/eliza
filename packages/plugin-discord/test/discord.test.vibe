@@ -68,6 +68,7 @@ import {
   reconcileStrandedStatusReactions,
   removeCommand,
   renderDiscordInteractions,
+  renderTemplateString,
   resetPairRateLimitStateForTesting,
   resolveDiscordAllowListMatch,
   resolveDiscordChannelConfig,
@@ -763,6 +764,7 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       auditReason: "Requested by server owner",
     }))
     const tplValid = BUILT_IN_GUILD_TEMPLATES.every((t) => validateGuildTemplate(t).valid)
+    const tplRendered = renderTemplateString("Welcome to {{guild}}{{constructor}}{{toString}}{{__proto__}}", { guild: "Alpha" })
     const permCheck = normalizePermissionList(["SendMessages", "Administrator"])
 
     const runtime = try makeRuntime({ DISCORD_APPLICATION_ID: "123456789012345678" })
@@ -937,6 +939,7 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.isTrue(allowedCreate.ok)
       assert.deepStrictEqual(createdChannels, ["ops-alerts"])
       assert.isTrue(tplValid)
+      assert.strictEqual(tplRendered, "Welcome to Alpha")
       assert.strictEqual(dest.serverId, backend.id)
       assert.strictEqual(operationToManagementKind("create_role"), "DiscordManageRoles")
       assert.strictEqual(operationToManagementKind("kick"), "DiscordManageMembers")
