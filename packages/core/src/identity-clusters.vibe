@@ -30,6 +30,14 @@ const principalAuthorityServiceKey = serviceContractKey(
     typeof found === "object" && found !== null && typeof (found as PrincipalService).getCluster === "function",
 )
 
+export function clusterIdText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim().replace(/^\{|\}$/g, "").toLowerCase()
+}
+
+function plainIds(ids: readonly string[]): UUID[] {
+  return Array.from(new Set(ids.map((id) => clusterIdText(id)).filter(Boolean))) as UUID[]
+}
+
 function getIdentityClusterResolver(
   runtime: IAgentRuntime,
 ): IdentityClusterResolver | null {
@@ -45,13 +53,13 @@ effect function getRelatedEntityIds(
     return [entityId]
   }
   const getMemberEntityIds = resolver.getMemberEntityIds.bind(resolver)
-
-  const key = `identity-cluster:${runtime.agentId}:${entityId}`
+  const plainEntityId = clusterIdText(entityId) as UUID
+  const key = `identity-cluster:${clusterIdText(runtime.agentId)}:${plainEntityId}`
   return try foreign(() =>
     memoizeTurnWork(key, () =>
       runDetached(effect {
-        const relatedEntityIds = try foreign(() => getMemberEntityIds(entityId))
-        return Array.from(new Set([entityId, ...relatedEntityIds]))
+        const relatedEntityIds = try foreign(() => getMemberEntityIds(plainEntityId))
+        return plainIds([plainEntityId, ...relatedEntityIds])
       })))
 }
 
@@ -60,24 +68,20 @@ export const getRelatedEntityIdsPromise = promised(getRelatedEntityIds)
 effect function verifiedClusterIds(runtime: IAgentRuntime, entityId: UUID) {
   const authority = serviceOf(runtime, principalAuthorityServiceKey)
   if (authority) {
-    const cluster = try foreign(() => authority.getCluster(runtime.agentId, entityId))
-    if (!cluster) return [entityId]
-    const principalIds = Array.from(
-      new Set([
-        entityId,
-        cluster.canonicalPrincipalId,
-        ...cluster.principalIds,
-      ]),
-    )
+    const plainEntityId = clusterIdText(entityId)
+    const cluster = try foreign(() => authority.getCluster(clusterIdText(runtime.agentId) as UUID, plainEntityId as UUID))
+    if (!cluster) return [plainEntityId as UUID]
+    const members = plainIds(cluster.principalIds)
+    const canonical = clusterIdText(cluster.canonicalPrincipalId)
+    const generation = Number(cluster.generation)
+    const principalIds = plainIds([plainEntityId, canonical, ...members])
     if (
-      cluster.agentId !== runtime.agentId
-      || !Number.isSafeInteger(cluster.generation)
-      || cluster.generation < 0
-      || !cluster.principalIds.includes(entityId)
-      || !cluster.principalIds.includes(cluster.canonicalPrincipalId)
-      || principalIds.some(
-        (principalId) => typeof principalId !== "string" || principalId.length === 0,
-      )
+      clusterIdText(cluster.agentId) !== clusterIdText(runtime.agentId)
+      || !Number.isSafeInteger(generation)
+      || generation < 0
+      || !members.includes(plainEntityId as UUID)
+      || !members.includes(canonical as UUID)
+      || principalIds.length === 0
     ) {
       throw new ElizaError("Identity authority returned an invalid cluster", {
         code: "IDENTITY_CLUSTER_INVALID",
@@ -90,15 +94,16 @@ effect function verifiedClusterIds(runtime: IAgentRuntime, entityId: UUID) {
   const resolver = getIdentityClusterResolver(runtime)
   if (!resolver?.getVerifiedMemberEntityIds) return [entityId]
   const getVerifiedMemberEntityIds = resolver.getVerifiedMemberEntityIds.bind(resolver)
-  const relatedEntityIds = try foreign(() => getVerifiedMemberEntityIds(entityId))
-  return Array.from(new Set([entityId, ...relatedEntityIds]))
+  const plainEntityId = clusterIdText(entityId) as UUID
+  const relatedEntityIds = try foreign(() => getVerifiedMemberEntityIds(plainEntityId))
+  return plainIds([plainEntityId, ...relatedEntityIds])
 }
 
 export effect function getVerifiedRelatedEntityIds(
   runtime: IAgentRuntime,
   entityId: UUID,
 ) {
-  const key = `verified-identity-cluster:${runtime.agentId}:${entityId}`
+  const key = `verified-identity-cluster:${clusterIdText(runtime.agentId)}:${clusterIdText(entityId)}`
   return try foreign(() => memoizeTurnWork(key, () => runDetached(verifiedClusterIds(runtime, entityId))))
 }
 
@@ -108,14 +113,14 @@ export function invalidateRelatedEntityIds(
   runtime: IAgentRuntime,
   entityId?: UUID,
 ): void {
-  const prefix = `identity-cluster:${runtime.agentId}:`
-  const verifiedPrefix = `verified-identity-cluster:${runtime.agentId}:`
+  const prefix = `identity-cluster:${clusterIdText(runtime.agentId)}:`
+  const verifiedPrefix = `verified-identity-cluster:${clusterIdText(runtime.agentId)}:`
   if (entityId === undefined) {
     invalidateTurnMemoPrefix(prefix)
     invalidateTurnMemoPrefix(verifiedPrefix)
   } else {
-    invalidateTurnMemo(`${prefix}${entityId}`)
-    invalidateTurnMemo(`${verifiedPrefix}${entityId}`)
+    invalidateTurnMemo(`${prefix}${clusterIdText(entityId)}`)
+    invalidateTurnMemo(`${verifiedPrefix}${clusterIdText(entityId)}`)
   }
 }
 
@@ -128,7 +133,8 @@ effect function resolvePrimaryEntityId(
     return entityId
   }
   const resolvePrimary = resolver.resolvePrimaryEntityId.bind(resolver)
-  return try foreign(() => resolvePrimary(entityId))
+  const primary = try foreign(() => resolvePrimary(clusterIdText(entityId) as UUID))
+  return clusterIdText(primary) as UUID
 }
 
 export const resolvePrimaryEntityIdPromise = promised(resolvePrimaryEntityId)
