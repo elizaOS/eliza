@@ -2,9 +2,11 @@
 export const CHARACTER_LANGUAGES = [
   "en",
   "zh-CN",
+  "zh-TW",
   "ko",
   "es",
   "pt",
+  "pt-PT",
   "vi",
   "tl",
   "ja",
@@ -16,9 +18,11 @@ export const DEFAULT_CHARACTER_LANGUAGE: CharacterLanguage = "en"
 export const LANGUAGE_REPLY_RULES: Record<CharacterLanguage, string> = {
   en: "Default to natural English unless the user clearly switches languages.",
   "zh-CN": "Default to natural simplified Chinese unless the user clearly switches languages.",
+  "zh-TW": "Default to natural traditional Chinese unless the user clearly switches languages.",
   ko: "Default to natural Korean unless the user clearly switches languages.",
   es: "Default to natural Spanish unless the user clearly switches languages.",
   pt: "Default to natural Brazilian Portuguese unless the user clearly switches languages.",
+  "pt-PT": "Default to natural European Portuguese unless the user clearly switches languages.",
   vi: "Default to natural Vietnamese unless the user clearly switches languages.",
   tl: "Default to natural Tagalog unless the user clearly switches languages.",
   ja: "Default to natural Japanese unless the user clearly switches languages.",
@@ -54,6 +58,15 @@ export function normalizeCharacterLanguage(input: unknown): CharacterLanguage {
     return trimmed as CharacterLanguage
   }
 
-  const primary = trimmed.toLowerCase().split(/[-_]/u)[0] ?? ""
+  const subtags = trimmed.toLowerCase().split(/[-_]/u)
+  const primary = subtags[0] ?? ""
+  if (primary === "zh") {
+    return subtags.some((subtag) => subtag === "hant" || subtag === "tw" || subtag === "hk" || subtag === "mo")
+      ? "zh-TW"
+      : "zh-CN"
+  }
+  if (primary === "pt") {
+    return subtags.includes("pt", 1) ? "pt-PT" : "pt"
+  }
   return LANGUAGE_BY_PRIMARY_SUBTAG.get(primary) ?? DEFAULT_CHARACTER_LANGUAGE
 }
