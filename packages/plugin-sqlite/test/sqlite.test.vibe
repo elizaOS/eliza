@@ -164,3 +164,38 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
     })
   }
 })
+
+it.effect(`Replacing message segments deletes no memory outside the segment table (spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions")`, effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const databasePath = try tempDbPath("segments.sqlite")
+      const segmentId = "00000000-0000-0000-0000-000000000070" as UUID
+      const victimId = "00000000-0000-0000-0000-000000000071" as UUID
+      const adapter = try openSqliteAdapter({ path: databasePath, agentId: AGENT_A })
+      try ensuring(tryPromise(async () => {
+        const created = await adapter.publishMessageContentSegments({
+          mode: "create",
+          parent: { id: MEM_1, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, content: { text: "version one" }, createdAt: 10 },
+          segments: [{ id: segmentId, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, content: { text: "old segment" }, createdAt: 10 }],
+        })
+        assert.strictEqual(created.status, "created")
+        await adapter.createMemories([{ tableName: "messages", memory: { id: victimId, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, content: { text: "unrelated message" }, createdAt: 20 } }])
+        const replaced = await adapter.publishMessageContentSegments({
+          mode: "replace",
+          messageId: MEM_1,
+          agentId: AGENT_A,
+          expectedContent: { text: "version one" },
+          replacementContent: { text: "version two" },
+          segments: [],
+          removeSegmentIds: [segmentId, victimId, MEM_1],
+        })
+        assert.strictEqual(replaced.status, "updated")
+        assert.deepStrictEqual(replaced.status === "updated" ? replaced.removedSegmentIds : [], [segmentId])
+        assert.strictEqual((await adapter.getMemoriesByIds([victimId], "messages")).length, 1)
+        assert.strictEqual((await adapter.getMemoriesByIds([segmentId], "message_content_segments")).length, 0)
+        const [parent] = await adapter.getMemoriesByIds([MEM_1], "messages")
+        assert.strictEqual(parent?.content.text, "version two")
+      }), orDie(tryPromise(() => adapter.close())))
+    })
+  }
+})
