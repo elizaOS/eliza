@@ -1,0 +1,53 @@
+// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
+import { assert, it } from "@effect/vitest"
+import { todoProviderDataId, todoProviderDataText, todoProviderDataValue, todoProviderDataTodos } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(todoProviderDataText("\u200b"), undefined)
+  assert.strictEqual(todoProviderDataText("\u2800"), undefined)
+  assert.strictEqual(todoProviderDataText("\uFFFC"), undefined)
+  assert.strictEqual(todoProviderDataText("\u{16FE4}"), undefined)
+  assert.strictEqual(todoProviderDataText("\u11A7"), undefined)
+  assert.strictEqual(todoProviderDataText("\u11FF"), undefined)
+  assert.strictEqual(todoProviderDataText("\u0301"), undefined)
+  assert.strictEqual(todoProviderDataText("\uFFFF"), undefined)
+  assert.strictEqual(todoProviderDataText("\uD800"), undefined)
+  assert.strictEqual(todoProviderDataText("\uE000"), undefined)
+  assert.strictEqual(todoProviderDataText("\u0378"), undefined)
+  assert.strictEqual(todoProviderDataText("e\u0301"), "e\u0301")
+  assert.strictEqual(todoProviderDataText("report\u200b"), "report")
+  assert.strictEqual(todoProviderDataText("Ana \u0301"), "Ana")
+  assert.strictEqual(todoProviderDataText("status"), "status")
+  assert.strictEqual(todoProviderDataText("class"), "class")
+  assert.strictEqual(todoProviderDataText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(todoProviderDataText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoProviderDataText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("return no to-do provider data with blank-rendering edges", () => {
+  assert.strictEqual(todoProviderDataText("Ship"), "Ship")
+  assert.strictEqual(todoProviderDataText("\u200b"), undefined)
+  assert.strictEqual(todoProviderDataId("Ship"), "Ship")
+  assert.strictEqual(todoProviderDataValue("\u200bShip\u200b"), "Ship")
+  assert.strictEqual(todoProviderDataValue("\u2800"), "")
+  assert.strictEqual(todoProviderDataValue("Sh\u200bip"), "Sh\u200bip")
+  const todos = todoProviderDataTodos([{ todoId: 1, content: "\u200bShip it\u2800", todoStatus: "TodoPending" }] as never)
+  assert.deepStrictEqual(todos, [{ todoId: 1, content: "Ship it", todoStatus: "TodoPending" }])
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(todoProviderDataText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(todoProviderDataText("hello \u{E0100}"), "hello")
+  assert.strictEqual(todoProviderDataText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(todoProviderDataText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(todoProviderDataText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(todoProviderDataText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(todoProviderDataText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(todoProviderDataText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoProviderDataText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(todoProviderDataText("\u2764\uFE0F\uFE0F"), "\u2764\uFE0F\uFE0F")
+  assert.strictEqual(todoProviderDataText("x\u034F\u034F"), "x\u034F\u034F")
+  assert.strictEqual(todoProviderDataText("1\uFE0F\u20E3\uFE0F"), "1\uFE0F\u20E3\uFE0F")
+  assert.strictEqual(todoProviderDataText("\u180B"), undefined)
+  assert.strictEqual(todoProviderDataText("\u034F"), undefined)
+})
