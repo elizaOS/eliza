@@ -274,70 +274,83 @@ export class MeetingService extends Service {
     if (!startedSlot.accepted) {
       throw new MeetingJoinError("already_joined", `meeting slot ${slotKey} is already occupied`)
     }
-    const sessionId = randomUuid() as UUID
-    const roomId = createUniqueUuid(this.runtime, `meeting:${sessionId}`)
-    const botName =
-      request.botName?.trim() ||
-      this.settingString("ELIZA_MEETINGS_BOT_NAME") ||
-      `${this.runtime.character.name} Notetaker`
-    const autoLeave: MeetingAutoLeaveConfig = { ...DEFAULT_MEETING_AUTO_LEAVE, ...request.autoLeave }
-    const retainAudio = request.retainAudio ?? true
-    const billing = deps.createBillingSession?.({
-      runtime: this.runtime,
-      sessionId,
-      request,
-      maxDurationMs,
-    })
-    const pipeline = deps.createPipeline({
-      runtime: this.runtime,
-      sessionId,
-      language: request.language,
-      retainAudio,
-      ...(request.ghostAttendance?.attendees?.length
-        ? {
-            calendarSpeakerEvidence: request.ghostAttendance.attendees.map((attendee, index) => ({
-              source: "calendar_attendee" as const,
-              name: attendee.name,
-              confidence: 0.82,
-              evidenceId:
-                request.calendarEventId ??
-                request.ghostAttendance?.calendarId ??
-                `meeting-calendar-attendee:${sessionId}:${index}`,
-            })),
-          }
-        : {}),
-      ...(billing ? { billing } : {}),
-      onSpendCapReached: (error: MeetingBillingError) => {
-        const live = this.sessions.get(sessionId)
-        if (!live || TERMINAL_STATUSES.has(live.status)) return
-        live.endReason = "ended_due_to_spend_cap"
-        live.errorMessage = error.message
-        this.applyStatus(live, "leaving")
-        live.abort.abort()
-      },
-    })
-    const writer = new MeetingTranscriptWriter(this.runtime)
-    const session: InternalSession = {
-      id: sessionId,
-      slotKey,
-      platform: parsed.platform,
-      meetingUrl: parsed.meetingUrl,
-      nativeMeetingId: parsed.nativeMeetingId,
-      botName,
-      status: "requested",
-      requestedAt: Date.now(),
-      roomId,
-      transcriptId: writer.transcriptId,
-      participants: [],
-      calendarEventId: request.calendarEventId,
-      maxDurationMs,
-      abort: new AbortController(),
-      pipeline,
-      writer,
-      ...(billing ? { billing } : {}),
-      ...(request.ghostAttendance ? { ghostAttendance: request.ghostAttendance } : {}),
-      confirmedSegments: [],
-      done: Promise.resolve(),
+    let sessionId: UUID
+    let roomId: UUID
+    let autoLeave: MeetingAutoLeaveConfig
+    let retainAudio: boolean
+    let billing: MeetingBillingSession | null | undefined
+    let pipeline: MeetingPipelineInstance
+    let writer: MeetingTranscriptWriter
+    let session: InternalSession
+    try {
+      sessionId = randomUuid() as UUID
+      roomId = createUniqueUuid(this.runtime, `meeting:${sessionId}`)
+      const botName =
+        request.botName?.trim() ||
+        this.settingString("ELIZA_MEETINGS_BOT_NAME") ||
+        `${this.runtime.character.name} Notetaker`
+      autoLeave = { ...DEFAULT_MEETING_AUTO_LEAVE, ...request.autoLeave }
+      retainAudio = request.retainAudio ?? true
+      billing = deps.createBillingSession?.({
+        runtime: this.runtime,
+        sessionId,
+        request,
+        maxDurationMs,
+      })
+      pipeline = deps.createPipeline({
+        runtime: this.runtime,
+        sessionId,
+        language: request.language,
+        retainAudio,
+        ...(request.ghostAttendance?.attendees?.length
+          ? {
+              calendarSpeakerEvidence: request.ghostAttendance.attendees.map((attendee, index) => ({
+                source: "calendar_attendee" as const,
+                name: attendee.name,
+                confidence: 0.82,
+                evidenceId:
+                  request.calendarEventId ??
+                  request.ghostAttendance?.calendarId ??
+                  `meeting-calendar-attendee:${sessionId}:${index}`,
+              })),
+            }
+          : {}),
+        ...(billing ? { billing } : {}),
+        onSpendCapReached: (error: MeetingBillingError) => {
+          const live = this.sessions.get(sessionId)
+          if (!live || TERMINAL_STATUSES.has(live.status)) return
+          live.endReason = "ended_due_to_spend_cap"
+          live.errorMessage = error.message
+          this.applyStatus(live, "leaving")
+          live.abort.abort()
+        },
+      })
+      writer = new MeetingTranscriptWriter(this.runtime)
+      session = {
+        id: sessionId,
+        slotKey,
+        platform: parsed.platform,
+        meetingUrl: parsed.meetingUrl,
+        nativeMeetingId: parsed.nativeMeetingId,
+        botName,
+        status: "requested",
+        requestedAt: Date.now(),
+        roomId,
+        transcriptId: writer.transcriptId,
+        participants: [],
+        calendarEventId: request.calendarEventId,
+        maxDurationMs,
+        abort: new AbortController(),
+        pipeline,
+        writer,
+        ...(billing ? { billing } : {}),
+        ...(request.ghostAttendance ? { ghostAttendance: request.ghostAttendance } : {}),
+        confirmedSegments: [],
+        done: Promise.resolve(),
+      }
+    } catch (err) {
+      this.slotTracker.stepMachine(slotKey, { type: "rollbackSetup" })
+      throw err
     }
     this.sessions.set(sessionId, session)
     try {
