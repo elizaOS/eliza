@@ -650,7 +650,7 @@ export const trajectoryLoggerPlugin: TrajectoryLoggerPlugin = {
       async (payload) => {
         const service = runtimeLoggers.get(payload.runtime)
         if (service) {
-          const status: TrajectoryFinalStatus = payload.status === "timeout" ? "timeout" : payload.error !== undefined ? "error" : "completed"
+          const status: TrajectoryFinalStatus = payload.status === "timeout" ? "timeout" : payload.status === "failed" || payload.error !== undefined ? "error" : payload.status === "cancelled" || payload.status === "denied" ? "terminated" : "completed"
           await service.endTrajectory(payload.runId, status)
         }
       },
