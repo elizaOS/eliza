@@ -16,9 +16,11 @@ type Reading =
 
 export function isoEpochDay(value: string | undefined): number {
   if (value === undefined || value === "") return absentDay
-  const match = /^(\d{4}-\d{2}-\d{2})(?:T.*)?$/u.exec(value)
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const cleaned = value.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+  const match = /^(\d{4}-\d{2}-\d{2})(?:T.*)?$/u.exec(cleaned)
   if (match === null || typeof parseIsoInstant(`${match[1]}T00:00:00Z`) !== "object") return -2
-  const parsed = Date.parse(value)
+  const parsed = Date.parse(cleaned)
   return Number.isFinite(parsed) ? Math.floor(parsed / dayMs) : -2
 }
 
