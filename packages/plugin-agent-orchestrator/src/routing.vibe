@@ -188,8 +188,9 @@ export function laneReadiness(
   completedIds: ReadonlySet<string>,
   activeLanes: readonly LaneSpec[],
 ): LaneReadyState {
-  const done = completedIds.has(lane.id)
-  const depsSatisfied = lane.dependencies.every((dep) => completedIds.has(dep))
+  const completed = new Set([...completedIds].map((id) => id.trim().toLowerCase()))
+  const done = completed.has(lane.id.trim().toLowerCase())
+  const depsSatisfied = lane.dependencies.every((dep) => completed.has(dep.trim().toLowerCase()))
   const overlaps = activeLanes.some((active) => active.id !== lane.id && scopeSetsOverlap(lane.scopePaths, active.scopePaths))
   return evaluateLaneReadiness(done, depsSatisfied, overlaps)
 }
