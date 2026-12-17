@@ -18,14 +18,14 @@ describe("Safari zero-width proposed value and url", () => {
     provide safariExtensionMachine() {
       const proposed = try proposeManagedSafariAction({
         id: "act-1", kind: "type", targetDomain: "amazon.com",
-        value: "hel\u200blo\u2066\u2069\u206a\ufe0f",
+        value: "hel\u200blo\u2066\u2069\u206a\ufe0f\u0007\u001b\t\n",
         url: "https://amazon.com/che\u2066ckout\u2069",
         reason: "Fill the greeting",
       }, port as never)
       try Effect.try(() => {
         assert.strictEqual(proposed.ok, true)
         assert.deepStrictEqual(queued.map((action) => [action.value, action.url]),
-          [["hello", "https://amazon.com/checkout"]])
+          [["hello\t\n", "https://amazon.com/checkout"]])
       })
     }
   })
