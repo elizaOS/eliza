@@ -374,6 +374,7 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
         prompt: "what is attached",
         attachments: [
           { mediaType: "image/png", data: new Uint8Array([137, 80, 78, 71, 13, 10]) },
+          { mediaType: "image/png; charset=binary", data: new Uint8Array([137, 80, 78, 71, 13, 10, 26]) },
           { mediaType: "application/pdf", data: "https://cdn.example.com/report.pdf" },
         ],
       }))
@@ -402,9 +403,10 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
         assert.isTrue(server.state.chatBodies.some((body) =>
           body.includes('"image_url":{"url":"data:image/png;base64,iVBORw0KGgo="}') &&
           body.includes('"image_url":{"url":"data:image/png;base64,/wCAAQ=="}')))
-        assert.strictEqual(attachmentVision, "[gpt-4.1] what is attached [image_url]")
+        assert.strictEqual(attachmentVision, "[gpt-4.1] what is attached [image_url] [image_url]")
         assert.isTrue(server.state.chatBodies.some((body) =>
           body.includes('"image_url":{"url":"data:image/png;base64,iVBORw0K"}') &&
+          body.includes('"image_url":{"url":"data:image/png;base64,iVBORw0KGg=="}') &&
           !body.includes("report.pdf")))
         assert.deepStrictEqual(vector, [0.25, 0.5, 0.08])
         assert.deepStrictEqual(server.state.embeddingDimensions, [512])
