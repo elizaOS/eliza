@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { newId, parseSseFrameData, syncText } from "../../examples/fullstack/src/web/sync.vibe"
+
+it("A sync frame reads past its spelling", () => {
+  assert.strictEqual(syncText(" tab\u2066 "), "tab")
+  assert.strictEqual(parseSseFrameData("\ufeffdata\u2069: {\"ok\":true}\u206a"), "{\"ok\":true}")
+  assert.strictEqual(parseSseFrameData(": ping\ufe0f"), undefined)
+  assert.strictEqual(newId("tab\u2066", { made: 2 } as never), "tab-3")
+})

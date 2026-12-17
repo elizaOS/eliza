@@ -28,17 +28,29 @@ export service Tab {
   listen(): void!!
 }
 
-export function newId(name: string, c: Client): string {
-  return `${name}-${c.made + 1}`
+// eslint-disable-next-line no-control-regex
+export function syncText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
 }
 
-export function parseSseFrameData(frame: string): string | undefined {
+// eslint-disable-next-line no-control-regex
+export function syncSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "")
+}
+
+export function newId(name: string, c: Client): string {
+  return `${syncText(name)}-${c.made + 1}`
+}
+
+export function parseSseFrameData(rawFrame: string): string | undefined {
+  const frame = syncSource(rawFrame)
   const dataLines: string[] = []
-  for (const line of frame.split(/\r?\n/)) {
+  for (const rawLine of frame.split(/\r?\n/)) {
+    const line = syncSource(rawLine)
     if (line.startsWith(":")) continue
     if (line.startsWith("data:")) {
       const value = line.slice("data:".length)
-      dataLines.push(value.startsWith(" ") ? value.slice(1) : value)
+      dataLines.push(syncText(value.startsWith(" ") ? value.slice(1) : value))
     }
   }
   return dataLines.length > 0 ? dataLines.join("\n") : undefined
@@ -46,7 +58,9 @@ export function parseSseFrameData(frame: string): string | undefined {
 
 schema Verdict { readonly ok: boolean; readonly seq: number }
 
-export effect function open(base: string, name: string, options?: SyncOptions) {
+export effect function open(rawBase: string, rawName: string, options?: SyncOptions) {
+  const base = syncText(rawBase)
+  const name = syncText(rawName)
   const retry = options?.retry ?? RETRY
   const responseTimeout = options?.responseTimeout ?? RESPONSE_TIMEOUT
   const client = HttpClient.mapRequest(HttpClient.filterStatusOk(try HttpClient.HttpClient), HttpClientRequest.prependUrl(base))
@@ -150,5 +164,5 @@ export effect function open(base: string, name: string, options?: SyncOptions) {
 }
 
 export function browser(base: string, name: string) {
-  return Layer.provide(Layer.provideMerge(Layer.effect(Tab, open(base, name)), machine()), FetchHttpClient.layer)
+  return Layer.provide(Layer.provideMerge(Layer.effect(Tab, open(syncText(base), syncText(name))), machine()), FetchHttpClient.layer)
 }
