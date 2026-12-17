@@ -1,8 +1,13 @@
 import { assert, it } from "@effect/vitest"
-import { computePrefixHashesOrThrow, contextText, hashStableJsonOrThrow } from "../src/runtime/context-hash.vibe"
+import { computePrefixHashesOrThrow, contextText, contextValue, hashStableJsonOrThrow } from "../src/runtime/context-hash.vibe"
 
 it("A context segment hashes past its spelling", () => {
-  assert.strictEqual(contextText(" intro\u2066 "), "intro")
+  assert.strictEqual(contextText(" intro\u2066 "), " intro ")
+  assert.notStrictEqual(hashStableJsonOrThrow({ content: "Hello " }), hashStableJsonOrThrow({ content: "Hello" }))
+  assert.throws(() => contextValue({ role: "system", ["role\u2069"]: "user" }))
+  const cyclic: Record<string, unknown> = { role: "system" }
+  cyclic.self = cyclic
+  assert.throws(() => hashStableJsonOrThrow(cyclic))
   assert.strictEqual(hashStableJsonOrThrow({ ["role\u2069"]: "system\u206a" }), hashStableJsonOrThrow({ role: "system" }))
   assert.deepStrictEqual(computePrefixHashesOrThrow([{ content: "Hello\ufe0f", id: "intro\u2066", label: "Intro\u2069" }]), computePrefixHashesOrThrow([{ content: "Hello", id: "intro", label: "Intro" }]))
 })
