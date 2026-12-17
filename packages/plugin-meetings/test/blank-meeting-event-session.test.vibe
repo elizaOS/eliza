@@ -1,0 +1,26 @@
+// spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"
+import { assert, it } from "@effect/vitest"
+import { MeetingEventEmitter, meetingEventSessionId, meetingEventText } from "../src/events.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(meetingEventText("\u200b"), undefined)
+  assert.strictEqual(meetingEventText("\u0301"), undefined)
+  assert.strictEqual(meetingEventText("\uFFFF"), undefined)
+  assert.strictEqual(meetingEventText("\uD800"), undefined)
+  assert.strictEqual(meetingEventText("\uE000"), undefined)
+  assert.strictEqual(meetingEventText("\u0378"), undefined)
+  assert.strictEqual(meetingEventText("e\u0301"), "e\u0301")
+})
+
+it("no meeting event is emitted under a blank-rendering session id", () => {
+  const sent: unknown[] = []
+  const runtime = { services: new Map([["connector-setup", [{ broadcastWs: (event: unknown) => sent.push(event) }]]]) }
+  const emitter = new MeetingEventEmitter(runtime as never, () => 1_000)
+  emitter.emitTranscript({ type: "meeting-transcript", sessionId: "\u200b", confirmed: [] } as never)
+  emitter.emitTranscript({ type: "meeting-transcript", sessionId: "sess\u200b-1", confirmed: [] } as never)
+  emitter.emitStatus({ id: "\u2800" } as never)
+  assert.deepStrictEqual(sent, [])
+  emitter.emitTranscript({ type: "meeting-transcript", sessionId: " sess-1 ", confirmed: [] } as never)
+  assert.strictEqual(sent.length, 1)
+  assert.strictEqual(meetingEventSessionId("\u0301sess-1"), undefined)
+})
