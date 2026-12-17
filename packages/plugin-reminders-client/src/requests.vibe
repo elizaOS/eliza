@@ -31,12 +31,21 @@ function keyed(request: HttpClientRequest.HttpClientRequest, key: string, body?:
   return body === undefined ? marked : HttpClientRequest.bodyJsonUnsafe(marked, { ...body, idempotencyKey: key })
 }
 
+function cleanedItem(item: ReminderItemFields): ReminderItemFields {
+  const { recurrence, priority, ...fields } = item
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const cleanRecurrence = recurrence?.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() as ReminderItemFields["recurrence"]
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const cleanPriority = priority?.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() as ReminderItemFields["priority"]
+  return { ...fields, ...(cleanRecurrence ? { recurrence: cleanRecurrence } : {}), ...(cleanPriority ? { priority: cleanPriority } : {}) }
+}
+
 export function reminderWriteRequest(write: ReminderWrite, key: string): HttpClientRequest.HttpClientRequest {
   switch (write.kind) {
     case "createItem":
-      return keyed(HttpClientRequest.post(`${remindersRoutePrefix}/items`), key, { ...write.item, ...(write.createOnly === true ? { createOnly: true } : {}) })
+      return keyed(HttpClientRequest.post(`${remindersRoutePrefix}/items`), key, { ...cleanedItem(write.item), ...(write.createOnly === true ? { createOnly: true } : {}) })
     case "updateItem":
-      return keyed(HttpClientRequest.patch(itemPath(write.id)), key, write.item)
+      return keyed(HttpClientRequest.patch(itemPath(write.id)), key, cleanedItem(write.item))
     case "completeItem":
       return keyed(HttpClientRequest.post(itemPath(write.id, "complete")), key, {})
     case "reopenItem":
