@@ -17,8 +17,8 @@ export interface Kind { spec: Spec; types: string[]; rules: KindRule[] }
 /** The names gen gives a spec that holds instances: what it knows of the spec's machine, its senders by name, and, in its module, the instances together. */
 export const REFLECTED = ["reflected", "senderName", "instances"];
 /** The module gen writes beside a spec that holds instances, gen/<name>.reflect.qnt. */
-export const reflectModule = (name: string) => `${name}_reflect`;
-export const reflectFile = (name: string) => `${name}.reflect.qnt`;
+export const reflectModule = (name: string) => `${name.trim()}_reflect`;
+export const reflectFile = (name: string) => `${name.trim()}.reflect.qnt`;
 /** The spec that says what a machine is to a kind (std/machine.md), as a module. */
 const MACHINE = "machine";
 const ASKED = "eval_";
