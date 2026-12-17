@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { cryptoNameText, cryptoNameValue } from "../src/utils/crypto.vibe"
+
+it("A hash algorithm reads past its spelling", () => {
+  assert.strictEqual(cryptoNameText(" sha\u2066256 "), "sha256")
+  assert.strictEqual(cryptoNameText("ut\u2069f8"), "utf8")
+  assert.strictEqual(cryptoNameText("aes-256-\u206acbc"), "aes-256-cbc")
+  assert.deepStrictEqual(cryptoNameValue({ algorithm: "a\ufe0f", note: " keep\u200cme\u2069 " }), { algorithm: "a", note: " keep\u200cme\u2069 " })
+})
