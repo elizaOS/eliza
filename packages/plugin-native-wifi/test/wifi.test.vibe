@@ -63,7 +63,7 @@ it.effect('Join reports approval pending on saved-network or panel handoff, veri
   const savedPending = try joinNativeWifi({ ssid: "HomeWifi" }, savedPendingBridge.client)
 
   const panelOnlyBridge = createFakeWifiBridge({ capabilities: { sdk: 29, approvedJoin: false, internetPanel: true } })
-  const panelOnly = try joinNativeWifi({ ssid: "LegacyWifi" }, panelOnlyBridge.client)
+  const panelOnly = try joinNativeWifi({ ssid: "SavedWifi" }, panelOnlyBridge.client)
 
   const explicitPanel = try openNativeWifiPanel("HomeWifi", joinedBridge.client)
 
@@ -76,6 +76,7 @@ it.effect('Join reports approval pending on saved-network or panel handoff, veri
     savedPending: savedPending.report,
     savedPendingPanelCalls: savedPendingBridge.calls.openInternetPanel,
     panelOnly: panelOnly.report,
+    panelOnlyReceipt: panelOnly.receipt.status,
     panelOnlyApproveCalls: panelOnlyBridge.calls.addNetworkWithApproval,
     panelOnlyPanelCalls: panelOnlyBridge.calls.openInternetPanel,
     explicitPanel: explicitPanel.report,
@@ -86,6 +87,7 @@ it.effect('Join reports approval pending on saved-network or panel handoff, veri
     savedPending: "WifiApprovalPending",
     savedPendingPanelCalls: 1,
     panelOnly: "WifiApprovalPending",
+    panelOnlyReceipt: "unverified",
     panelOnlyApproveCalls: 0,
     panelOnlyPanelCalls: 1,
     explicitPanel: "WifiApprovalPending",
