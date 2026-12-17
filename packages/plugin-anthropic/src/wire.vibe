@@ -5,6 +5,7 @@ import {
   deepToWellFormedUnicode,
   dropDuplicateLeadingSystemMessage,
   isPlainObject,
+  normalizeMimeTypeValue,
   resolveEffectiveSystemPrompt,
   toWellFormedUnicode,
   type GenerateTextAttachment,
@@ -31,7 +32,7 @@ const DATA_TEXT_RE = /^data:(text\/plain)(?:;[^;,]+)*;base64,([\s\S]+)$/i
 const TRAJECTORY_CACHEABLE_TYPES = new Set(["text", "tool_use", "tool_result"])
 
 function normalizeImageMediaType(mediaType: string | undefined): string {
-  const base = mediaType?.split(";")[0]?.trim().toLowerCase() ?? ""
+  const base = normalizeMimeTypeValue(mediaType) ?? ""
   if (base === "image/jpg") return "image/jpeg"
   return base || "image/png"
 }
@@ -114,7 +115,7 @@ export function imageSourceForWire(
 }
 
 function attachmentToWireBlock(attachment: GenerateTextAttachment): AnthropicWireContentBlock {
-  const mime = attachment.mediaType.split(";")[0]?.trim().toLowerCase() ?? ""
+  const mime = normalizeMimeTypeValue(attachment.mediaType) ?? ""
   if (mime.startsWith("image/")) {
     return {
       type: "image",

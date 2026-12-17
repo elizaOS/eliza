@@ -38,10 +38,44 @@ const MIME_BY_EXT: ReadonlyMap<string, string> = new Map([
   [".jpeg", "image/jpeg"],
 ])
 
+// One shared reader for MIME type values. Every surface kept its own
+// copy -- split(";")/trim/toLowerCase in core, core-node, Discord,
+// Anthropic and OpenAI audio, toLowerCase alone in core utils, iMessage
+// and agent-host chat uploads -- so the same declared type read
+// differently per surface: padding, parameters, characters that render
+// as nothing and fullwidth spellings were recognised in one place and
+// missed (or stored verbatim, header injection and all) in another.
+// normalizeMimeTypeValue is the single reader: compatibility-folded,
+// read past blank-rendering characters, parameters dropped, padding
+// around the slash dropped, lowercased, and validated as one
+// type/subtype token pair. Anything else -- blank, blank-rendering, no
+// subtype, extra segments, embedded whitespace or controls -- is
+// undefined, so each caller keeps its own fallback.
+const BLANK_RENDERING_MIME_CHARACTERS =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u180E\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}]/gu
+const ORPHAN_MIME_MARKS = /(?<![\p{L}\p{N}])\p{M}+/gu
+const MIME_TYPE_PATTERN =
+  /^(?:\*|[a-z0-9][a-z0-9!#$&^_.+-]*)\/(?:\*|[a-z0-9][a-z0-9!#$&^_.+-]*)$/
+
+export function normalizeMimeTypeValue(
+  value: string | null | undefined,
+): string | undefined {
+  if (typeof value !== "string") return undefined
+  const cleaned = value
+    .normalize("NFKC")
+    .replace(BLANK_RENDERING_MIME_CHARACTERS, "")
+    .replace(ORPHAN_MIME_MARKS, "")
+    .split(";")[0]
+    .trim()
+    .replace(/\s*\/\s*/g, "/")
+    .toLowerCase()
+  return cleaned.length <= 255 && MIME_TYPE_PATTERN.test(cleaned)
+    ? cleaned
+    : undefined
+}
+
 function normalizeHeaderMime(mime?: string | null): string | undefined {
-  if (!mime) return undefined
-  const cleaned = mime.split(";")[0].trim().toLowerCase()
-  return cleaned || undefined
+  return normalizeMimeTypeValue(mime)
 }
 
 export function getFileExtension(filePath?: string | null): string | undefined {
@@ -69,9 +103,8 @@ export function getFileExtension(filePath?: string | null): string | undefined {
 }
 
 function isGenericMime(mime?: string): boolean {
-  if (!mime) return true
-  const m = mime.toLowerCase()
-  return m === "application/octet-stream" || m === "application/zip"
+  const m = normalizeMimeTypeValue(mime)
+  return !m || m === "application/octet-stream" || m === "application/zip"
 }
 
 function mimeCandidate(value: string | undefined): MimeCandidate {

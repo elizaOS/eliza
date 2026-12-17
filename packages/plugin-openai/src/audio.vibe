@@ -1,5 +1,5 @@
 // spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
-import { logger, type IAgentRuntime, type TextToSpeechParams, type TranscriptionParams } from "@elizaos/core"
+import { logger, normalizeMimeTypeValue, type IAgentRuntime, type TextToSpeechParams, type TranscriptionParams } from "@elizaos/core"
 import { Schema } from "effect"
 import { getApiKey, getBaseURL, getTranscriptionModel, getTTSInstructions, getTTSModel, getTTSVoice } from "./config.vibe"
 import { OpenAiFailure } from "./errors.vibe"
@@ -142,7 +142,7 @@ export function detectAudioMimeType(buffer: Uint8Array): AudioMimeType {
 
 export function normalizeAudioMimeType(raw: string | null | undefined): AudioMimeType {
   if (!raw) return "application/octet-stream"
-  const base = raw.split(";")[0]?.trim().toLowerCase() ?? ""
+  const base = normalizeMimeTypeValue(raw) ?? ""
   return AUDIO_MIME_ALIASES[base] ?? "application/octet-stream"
 }
 
@@ -176,7 +176,8 @@ schema TranscriptionJsonReply {
 const decodeTranscriptionJson = Schema.decodeUnknownEffect(TranscriptionJsonReply)
 
 function toAudioBlob(bytes: Uint8Array, contentType?: string | null): Blob {
-  const mimeType = contentType?.startsWith("audio/") ? contentType : detectAudioMimeType(bytes)
+  const normalized = normalizeMimeTypeValue(contentType)
+  const mimeType = normalized?.startsWith("audio/") ? normalized : detectAudioMimeType(bytes)
   return makeAudioBlob(bytes, mimeType)
 }
 
