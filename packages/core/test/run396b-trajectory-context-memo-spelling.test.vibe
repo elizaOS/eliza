@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { getTrajectoryContext, invalidateTurnMemo, memoizeTurnWork, runWithTrajectoryContext, runWithTrajectoryPurpose, setTrajectoryPurpose, trajText, trajValue } from "../src/trajectory-context.vibe"
+import { getTrajectoryContext, invalidateTurnMemo, invalidateTurnMemoPrefix, memoizeTurnWork, runWithTrajectoryContext, runWithTrajectoryPurpose, setTrajectoryPurpose, trajText, trajValue } from "../src/trajectory-context.vibe"
 
 it("A trajectory context reads past its spelling", async () => {
   assert.strictEqual(trajText(" traj\u2066-1 "), "traj-1")
@@ -18,4 +18,19 @@ it("A trajectory context reads past its spelling", async () => {
     await runWithTrajectoryPurpose("aud\u2066it", async () => assert.strictEqual(getTrajectoryContext()?.purpose, "audit"))
   })
   assert.deepStrictEqual(trajValue({ trajectoryId: "t\u2066", note: " keep\u200cme\u2069 " }), { trajectoryId: "t", note: " keep\u200cme\u2069 " })
+  // Colliding keys keep the first value, __proto__ is an own property, and
+  // cycles stay shared via the memo (no depth cap).
+  assert.deepStrictEqual(trajValue({ trajectoryId: "first", ["trajectory\u2066Id"]: "second" }), { trajectoryId: "first" })
+  assert.strictEqual(Object.hasOwn(trajValue(JSON.parse('{"__proto__":{"x":1}}')) as object, "__proto__"), true)
+  const cyclic: Record<string, unknown> = { trajectoryId: "t\u2069-1" }
+  cyclic.self = cyclic
+  assert.strictEqual((trajValue(cyclic) as { self: { trajectoryId: string } }).self.trajectoryId, "t-1")
+  await runWithTrajectoryContext({ turnMemo: memo, activateTaskCapture: async () => ({ trajectoryId: "cap\u2066-1", trajectoryStepId: "step\u2069-1" }), activateChildStep: () => ({ trajectoryId: "cap\u206a-1", trajectoryStepId: "step\ufe0f-2", parentStepId: "step\u2066-1" }) } as never, async () => {
+    assert.deepStrictEqual(await getTrajectoryContext()?.activateTaskCapture?.(), { trajectoryId: "cap-1", trajectoryStepId: "step-1" })
+    assert.deepStrictEqual(getTrajectoryContext()?.activateChildStep?.(), { trajectoryId: "cap-1", trajectoryStepId: "step-2", parentStepId: "step-1" })
+    let prefixRuns = 0
+    assert.strictEqual(await memoizeTurnWork("batch\u2066-a", async () => ++prefixRuns), 1)
+    invalidateTurnMemoPrefix("bat\u2069ch-")
+    assert.strictEqual(await memoizeTurnWork("batch-a", async () => ++prefixRuns), 2)
+  })
 })
