@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseHyprlandMonitors } from "../src/platform.vibe"
+
+describe("parseHyprlandMonitors fractional id", () => {
+  it.effect("reads a Hyprland display under the whole id its fraction names", effect () => {
+    const displays = parseHyprlandMonitors(JSON.stringify([
+      { id: 1.5, name: "DP-1", width: 2560, height: 1440, x: 0, y: 0, scale: 1, focused: true },
+      { id: 2, name: "DP-2", width: 1920, height: 1080, x: 2560, y: 0, scale: 1, focused: false },
+    ]))
+    const overflow = parseHyprlandMonitors('[{"id":1e999,"name":"DP-3","width":800,"height":600,"x":0,"y":0,"scale":1}]')
+    try Effect.try(() => {
+      assert.strictEqual(displays[0]?.id, 1)
+      assert.strictEqual(displays[1]?.id, 2)
+      assert.strictEqual(overflow[0]?.id, 0)
+    })
+  })
+})
