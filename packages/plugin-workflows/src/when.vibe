@@ -263,8 +263,17 @@ export function workflowsWordsDay(day: unknown): string | undefined {
   return Number.isFinite(at) && new Date(at).toISOString().slice(0, 10) === given ? given : undefined
 }
 export function workflowsWordsZone(zone: unknown): string | undefined {
+  // Normalize once here (trim) and require a zone Intl actually knows:
+  // every entry point below uses this returned spelling, never the raw
+  // padded input, and an unusable zone means no spoken time, not UTC.
   const given = workflowsWordsValue(zone)
-  return given !== undefined && !/\s/u.test(given) ? given : undefined
+  if (given === undefined || /\s/u.test(given)) return undefined
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: given })
+    return given
+  } catch {
+    return undefined
+  }
 }
 const keptOccurrences = 12
 
@@ -277,9 +286,10 @@ function formatted(at: number, timeZone: string, options: Intl.DateTimeFormatOpt
 }
 
 export function localDay(at: number, timeZone: string): string | undefined {
-  if (!workflowsWordsInstant(at) || workflowsWordsZone(timeZone) === undefined) return undefined
+  const zone = workflowsWordsZone(timeZone)
+  if (!workflowsWordsInstant(at) || zone === undefined) return undefined
   try {
-    const parts = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(at)
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(at)
     const part = (type: string) => parts.find((one) => one.type === type)?.value ?? ""
     const day = `${part("year")}-${part("month")}-${part("day")}`
     return /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : undefined
@@ -297,13 +307,15 @@ export function askedDay(named: string | undefined, now: number, timeZone: strin
 }
 
 export function clockWords(at: number, timeZone: string): string {
-  if (!workflowsWordsInstant(at)) return ""
-  return formatted(at, workflowsWordsZone(timeZone) ?? "UTC", { hour: "numeric", minute: "2-digit" }) ?? new Date(at).toISOString()
+  const zone = workflowsWordsZone(timeZone)
+  if (!workflowsWordsInstant(at) || zone === undefined) return ""
+  return formatted(at, zone, { hour: "numeric", minute: "2-digit" }) ?? ""
 }
 
 export function instantWords(at: number, timeZone: string): string {
-  if (!workflowsWordsInstant(at)) return ""
-  return formatted(at, workflowsWordsZone(timeZone) ?? "UTC", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) ?? new Date(at).toISOString()
+  const zone = workflowsWordsZone(timeZone)
+  if (!workflowsWordsInstant(at) || zone === undefined) return ""
+  return formatted(at, zone, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) ?? ""
 }
 
 export function dayWords(day: string): string {

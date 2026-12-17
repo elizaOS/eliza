@@ -1,6 +1,6 @@
 // spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"
 import { assert, it } from "@effect/vitest"
-import { workflowsWordsId, workflowsWordsText, workflowsWordsDay, workflowsWordsInstant, workflowsWordsValue, workflowsWordsZone } from "../src/when.vibe"
+import { workflowsWordsId, workflowsWordsText, workflowsWordsDay, workflowsWordsInstant, workflowsWordsValue, workflowsWordsZone, clockWords, instantWords, localDay } from "../src/when.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(workflowsWordsText("\u200b"), undefined)
@@ -91,4 +91,14 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(workflowsWordsId("\u0628\u200C\u0627"), "\u0628\u200C\u0627")
   assert.strictEqual(workflowsWordsId("a\u200Bb"), undefined)
   assert.strictEqual(workflowsWordsId("\uFE0F"), undefined)
+})
+
+it("zone is normalized once and an unusable zone speaks no time", () => {
+  assert.strictEqual(workflowsWordsZone(" Asia/Jakarta "), "Asia/Jakarta")
+  assert.strictEqual(workflowsWordsZone("Foo/Bar"), undefined)
+  assert.strictEqual(localDay(0, " Asia/Jakarta "), "1970-01-01")
+  assert.strictEqual(clockWords(0, "\u200b"), "")
+  assert.strictEqual(clockWords(0, "Foo/Bar"), "")
+  assert.strictEqual(instantWords(0, "Foo/Bar"), "")
+  assert.strictEqual(clockWords(0, " UTC ") === "", false)
 })
