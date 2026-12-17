@@ -9,4 +9,9 @@ it("A role policy reads past its spelling", () => {
     assert.strictEqual(resolveActionRolePolicyRoleOrThrow("SEND_MESSAGE"), "OWNER")
     assert.strictEqual(resolveActionRolePolicyRoleOrThrow("READ\u2066"), "MEMBER")
   } finally { delete process.env.ACTION_ROLE_POLICY; _resetActionRolePolicyCacheForTests() }
+  process.env.ACTION_ROLE_POLICY = JSON.stringify({ SEND_MESSAGE: "OWNER", ["SEND_MESSAGE\u2069"]: "MEMBER" })
+  _resetActionRolePolicyCacheForTests()
+  try {
+    assert.throws(() => resolveActionRolePolicyRoleOrThrow("SEND_MESSAGE"))
+  } finally { delete process.env.ACTION_ROLE_POLICY; _resetActionRolePolicyCacheForTests() }
 })
