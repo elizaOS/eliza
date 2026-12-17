@@ -85,6 +85,15 @@ function splitPlainText(text: string, limit: number): string[] {
 
 export const chunkTextOrThrow = thrown(chunkText)
 
+// A long paragraph that contains a fenced block must split through the markdown
+// splitter, which closes and reopens the fence at each break; the plain splitter
+// would leave one chunk with an unclosed fence and the next with a stray closer.
+effect function chunkLongParagraph(text: string, limit: number) {
+  return parseFenceSpans(text).length > 0
+    ? try chunkMarkdownText(text, limit)
+    : try chunkText(text, limit)
+}
+
 effect function chunkByParagraph(
   text: string,
   limit: number,
@@ -106,7 +115,7 @@ effect function chunkByParagraph(
     if (!splitLongParagraphs) {
       return [normalized]
     }
-    return try chunkText(normalized, limit)
+    return try chunkLongParagraph(normalized, limit)
   }
 
   const spans = parseFenceSpans(normalized)
@@ -137,7 +146,7 @@ effect function chunkByParagraph(
     } else if (!splitLongParagraphs) {
       chunks.push(paragraph)
     } else {
-      chunks.push(...try chunkText(paragraph, limit))
+      chunks.push(...try chunkLongParagraph(paragraph, limit))
     }
   }
 
