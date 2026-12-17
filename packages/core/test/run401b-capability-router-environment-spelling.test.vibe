@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { capRouterText, capRouterValue, UnavailableCapabilityRouter } from "../src/capabilities/router.vibe"
+
+it("A capability router reads past its spelling", async () => {
+  assert.strictEqual(capRouterText(" desk\u2066top "), "desktop")
+  const router = new UnavailableCapabilityRouter("unk\u2069nown" as never)
+  assert.strictEqual(router.environment, "unknown")
+  assert.strictEqual((await router.availability()).environment, "unknown")
+  assert.deepStrictEqual(capRouterValue({ environment: "a\u206a", note: " keep\u200cme\u2069 " }), { environment: "a", note: " keep\u200cme\u2069 " })
+  assert.strictEqual(capRouterText("mo\ufe0fbile"), "mobile")
+})
