@@ -17,13 +17,21 @@ module node {
     state(): Resources
   }
 
+  export function resourceNameText(name: string): ResourceName {
+    return name.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim().toLowerCase().replace(/_/g, "-") as ResourceName
+  }
+
   export function resources(): HeldResources {
     let state = initial
     const releases: (() => Promise<void>)[] = []
+    const held = new Set<ResourceName>()
     let closing: Promise<void> | undefined
     return {
-      acquire(name, release) {
+      acquire(rawName, release) {
+        const name = resourceNameText(rawName)
         if (!canAcquire(state)) throw new ResourcesClosed(name)
+        if (held.has(name)) return
+        held.add(name)
         state = acquire(state, name)
         releases.push(release)
       },
@@ -48,4 +56,4 @@ module node {
   }
 }
 
-export { resources, type HeldResources, type ResourceName } from node
+export { resourceNameText, resources, type HeldResources, type ResourceName } from node
