@@ -331,7 +331,7 @@ export function workflowsWorkerMessage(message: {
     case "start":
       return exact(message.runId) && exact(message.specDigest)
         && workflowsWorkerValue(message.anchorAt) !== undefined && Number.isFinite(Date.parse(message.anchorAt as string))
-        && Object.entries(message.values ?? {}).every(([key, value]) => exact(key) && typeof value === "string")
+        && Object.entries(message.values ?? {}).every(([key, value]) => exact(key) && workflowsWorkerOptionalText(value))
         && ids(message.results, "id")
         && (message.results ?? []).every((row) => row.status === "completed" || row.status === "skipped")
     case "startGenerated":
@@ -341,7 +341,8 @@ export function workflowsWorkerMessage(message: {
     case "draft": return exact(message.stepId) && workflowsWorkerOptionalText(message.text)
     case "draftFailed": return exact(message.stepId) && workflowsWorkerValue(message.message) !== undefined
     case "draftBatch":
-      return ids(message.results, "stepId") && (message.results ?? []).every((row) => typeof row.ok === "boolean")
+      return message.results !== undefined && ids(message.results, "stepId")
+        && message.results.every((row) => typeof row.ok === "boolean")
     case "effect": return exact(message.call) && workflowsWorkerOptionalText(message.text)
     case "effectFailed": return exact(message.call) && workflowsWorkerValue(message.message) !== undefined
     case "effectBatch": return exact(message.call)

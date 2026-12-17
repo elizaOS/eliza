@@ -33,6 +33,10 @@ it("decode no worker line by a blank-rendering run or call identity", () => {
   assert.strictEqual(workflowsWorkerMessage({ type: "effect", call: "\u200b", text: "done" }), false)
   assert.strictEqual(workflowsWorkerMessage({ type: "draftBatch", results: [{ stepId: "step-1", ok: true }, { stepId: "step-1", ok: false }] }), false)
   assert.strictEqual(workflowsWorkerMessage({ type: "checkpointed", call: "call-1", digest: "digest-1" }), true)
+  assert.strictEqual(workflowsWorkerMessage({ type: "start", runId: "run-1", specDigest: "digest-1", anchorAt: "2026-12-17T00:00:00Z", values: { step: "\u200b" } }), false)
+  assert.strictEqual(workflowsWorkerMessage({ type: "start", runId: "run-1", specDigest: "digest-1", anchorAt: "2026-12-17T00:00:00Z", values: { step: "" } }), true)
+  assert.strictEqual(workflowsWorkerMessage({ type: "draftBatch" }), false)
+  assert.strictEqual(workflowsWorkerMessage({ type: "draftBatch", results: [] }), true)
   assert.strictEqual(workflowsWorkerValue(" owner "), "owner")
 })
 
