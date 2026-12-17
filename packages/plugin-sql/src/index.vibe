@@ -207,9 +207,22 @@ export function sqlLedgerText(value: string | undefined): string | undefined {
   }
   if (extenderIndex >= 0 && extenderIndex >= graphemeEnd && anchored(extenderIndex)) {
     const extender = chars.slice(extenderIndex, extenderEnd).join("")
-    if (!cleaned.endsWith(extender)) {
+    let enclosing = ""
+    let keptEnclosing = false
+    for (let i = extenderEnd; i < chars.length; i += 1) {
+      const char = chars[i]
+      if (/^\p{Me}$/u.test(char)) { enclosing += char; keptEnclosing = true; continue }
+      if (keptEnclosing && isMark(char) && (!blankOnly.test(char) || isSelector(char))) { enclosing += char; continue }
+      break
+    }
+    if (enclosing !== "" && cleaned.endsWith(extender + enclosing)) {
+    } else if (enclosing !== "" && cleaned.endsWith(enclosing)) {
+      cleaned = cleaned.slice(0, cleaned.length - enclosing.length) + extender + enclosing
+    } else if (!cleaned.endsWith(extender)) {
       const first = chars[extenderIndex]
-      cleaned += cleaned.endsWith(first) ? extender.slice(first.length) : extender
+      cleaned += (cleaned.endsWith(first) ? extender.slice(first.length) : extender) + enclosing
+    } else {
+      cleaned += enclosing
     }
   }
   return cleaned.replace(SQL_LEDGER_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
