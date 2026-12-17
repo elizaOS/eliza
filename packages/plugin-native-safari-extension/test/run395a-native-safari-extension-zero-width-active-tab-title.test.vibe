@@ -3,16 +3,25 @@ import { readSafariStatus } from "../src/bridge.vibe"
 
 describe("Safari zero-width active tab title", () => {
   it.effect("reports the active tab under the title its zero-width characters hide", effect () => {
+    let title: string | null = "Exa\u200bmple Page\u2066\u2069\u206a"
     const port = {
       getStatus: async () => ({
         ok: true, engine: "content-blocker", passiveCaptureEnabled: true, overlayPillEnabled: false,
         allowedDomains: ["example.com"], blockedDomains: [],
         activeTabUrl: "https://example.com/",
-        activeTabTitle: "Exa\u200bmple Page\u2066\u2069\u206a\ufe0f",
+        activeTabTitle: title,
         capturedCount: 1,
       }),
     }
     const status = try readSafariStatus(port as never)
     try Effect.try(() => assert.strictEqual(status.activeTabTitle, "Example Page"))
+    title = "Family \u{1f468}\u200d\u{1f469}\u200d\u{1f467}\ufe0f \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"
+    const kept = try readSafariStatus(port as never)
+    title = "\u200b\u2066\u2069"
+    const blank = try readSafariStatus(port as never)
+    try Effect.try(() => {
+      assert.strictEqual(kept.activeTabTitle, "Family \u{1f468}\u200d\u{1f469}\u200d\u{1f467}\ufe0f \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645")
+      assert.strictEqual(blank.activeTabTitle, null)
+    })
   })
 })
