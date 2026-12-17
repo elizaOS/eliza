@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { canonicalDedupeKey, deriveCanonicalProvenance, provenanceText } from "../src/access-control/provenance-envelope.vibe"
+import { canonicalDedupeKey, deriveCanonicalProvenance, provenanceText, provenanceValue } from "../src/access-control/provenance-envelope.vibe"
 
 it("Provenance reads past its spelling", () => {
   assert.strictEqual(provenanceText(" discord\u2066 "), "discord")
@@ -8,4 +8,6 @@ it("Provenance reads past its spelling", () => {
   assert.strictEqual(derived.valid, true)
   if (derived.valid) { assert.strictEqual(derived.provenance.source, "discord"); assert.strictEqual(derived.provenance.accountId, "acct"); assert.strictEqual(derived.provenance.scope, "room") }
   assert.strictEqual(canonicalDedupeKey({ source: "discord\u2066", accountId: "acct\u2069", roomId: "room\u206a", platformMessageId: "msg\ufe0f" } as never), "discord:acct:room:msg")
+  const stamp = new Date(0)
+  assert.deepStrictEqual(provenanceValue({ provider: "x", ["provider\u2066"]: "discord", content: { text: " hi\nthere\u200d " }, at: stamp }), { provider: "x", content: { text: " hi\nthere\u200d " }, at: stamp })
 })
