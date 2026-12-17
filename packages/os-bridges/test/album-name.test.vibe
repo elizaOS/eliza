@@ -1,0 +1,22 @@
+// spec/os/android/media/albums.md, "Story: Change an album only as listed"
+import { assert, it } from "@effect/vitest"
+import { photosClient } from "../src/bridges/media.vibe"
+
+function libraryListing(name: string) {
+  const plugin = {
+    albums: async () => ({ items: [{ id: "album-1", name, revision: "a1", count: 0, memberIds: [] }] }),
+  }
+  return photosClient(plugin as never, "DevicePhotos")
+}
+
+it.effect("An album listing carries only a name the shell could have stored (spec/os/android/media/albums.md, \"Story: Change an album only as listed\")", () => effect {
+  const listed = try promise(() => libraryListing("Trips").albums())
+  assert.deepStrictEqual(listed.map((album) => album.name), ["Trips"])
+  for (const name of ["", "   ", " Trips", "Trips ", "Trips\n2026", "x".repeat(81)]) {
+    const refused = try promise(() => libraryListing(name).albums().then(
+      () => "listed",
+      () => "refused",
+    ))
+    assert.strictEqual(refused, "refused", JSON.stringify(name))
+  }
+})
