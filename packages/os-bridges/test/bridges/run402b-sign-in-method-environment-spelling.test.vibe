@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { signInText, signInValue } from "../../src/bridges/sign-in.vibe"
+
+it("A sign-in method reads past its spelling", () => {
+  assert.strictEqual(signInText(" em\u2066ail "), "email")
+  assert.strictEqual(signInText("prod\u2069uction"), "production")
+  assert.strictEqual(signInText("signed-in-\u206aas"), "signed-in-as")
+  assert.deepStrictEqual(signInValue({ method: "a\ufe0f", note: " keep\u200cme\u2069 " }), { method: "a", note: " keep\u200cme\u2069 " })
+})

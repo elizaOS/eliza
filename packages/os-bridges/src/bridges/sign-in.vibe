@@ -31,6 +31,56 @@ import {
   signInCode,
 } from "./sign-in.schema.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function signInText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function signInSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const signInValueIdFields = new Set(["method", "environment", "verdict", "google", "code", "type", "kind", "source"])
+const signInValueSourceFields = new Set([])
+export function signInValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (signInValueIdFields.has(field)) return signInText(value)
+    if (signInValueSourceFields.has(field)) return signInSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(signInValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = signInText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (signInValueIdFields.has(field) || signInValueSourceFields.has(field)) ? field : clean
+      const cleaned = signInValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function signInName(value: unknown): string {
+  return typeof value === "string" ? signInText(value) : ""
+}
+
 export type * from "./definitions/sign-in.ts"
 export { signInCode }
 
@@ -95,19 +145,19 @@ const GOOGLE: Record<Wire<typeof GoogleWire>, GoogleReport> = {
 }
 
 function verdictOf(receipt: Wire<typeof Receipt>): SignInVerdict {
-  switch (receipt.verdict) {
+  switch (signInText(receipt.verdict)) {
     case "code-on-its-way":
       return { kind: "CodeOnItsWay", expiresAt: receipt.expiresAt, resendAt: receipt.resendAt }
     case "factor-asked":
       return { kind: "FactorAsked", factors: receipt.factors, expiresAt: receipt.expiresAt }
     case "signed-in-as":
-      return { kind: "SignedInAs", credentialId: receipt.credentialId, google: GOOGLE[receipt.google] }
+      return { kind: "SignedInAs", credentialId: receipt.credentialId, google: GOOGLE[signInText(receipt.google) as keyof typeof GOOGLE] }
     case "account-confirmed":
       return { kind: "AccountConfirmed" }
     case "try-again":
-      return { kind: "TryAgain", retry: FAILURES[receipt.retry] }
+      return { kind: "TryAgain", retry: FAILURES[signInText(receipt.retry) as keyof typeof FAILURES] }
     case "ended":
-      return { kind: "Ended", problem: FAILURES[receipt.problem] }
+      return { kind: "Ended", problem: FAILURES[signInText(receipt.problem) as keyof typeof FAILURES] }
   }
 }
 
@@ -123,11 +173,11 @@ function accountOf(account: Wire<typeof Account>): SignInAccount {
 
 function readinessOf(readiness: Wire<typeof Readiness>): SignInReadiness {
   const { environment, methodsKnown, email, sms, google } = readiness
-  return { environment, methodsKnown, email, sms, google, googleMode: readiness.googleMode === "browser" ? "Browser" : "Picker" }
+  return { environment: signInText(environment) as EnvironmentName, methodsKnown, email, sms, google, googleMode: signInText(readiness.googleMode) === "browser" ? "Browser" : "Picker" }
 }
 
 function serviceOf(environment: EnvironmentName, service: Wire<typeof Service>): ServiceDocument {
-  switch (service.outcome) {
+  switch (signInText(service.outcome)) {
     case "service_shown":
       return { kind: "ServiceShown", environment, service: service.service }
     case "service_unavailable":
@@ -159,7 +209,7 @@ effect function receipt(method: string, run: () => Promise<unknown>) {
 }
 
 effect function heard<Name extends keyof SignInEvents>(name: Name, listener: (event: SignInEvents[Name]) => void, event: unknown) {
-  if (name === "signInSettled") {
+  if (signInText(name) === "signInSettled") {
     const settledEvent = try parsed(name, Receipt, event)
     listener(receiptOf(settledEvent) as SignInEvents[Name])
   } else {
@@ -175,8 +225,8 @@ effect function listened<Name extends keyof SignInEvents>(name: Name, listener: 
 }
 
 effect function started(plugin: ElizaSignInPlugin, options: SignInOptions) {
-  const { environment } = options
-  switch (options.method) {
+  const environment = signInText(options.environment) as EnvironmentName
+  switch (signInText(options.method)) {
     case "email":
       return try receipt("startEmail", () => plugin.startEmail({ environment, email: options.email }))
     case "sms":
@@ -187,9 +237,9 @@ effect function started(plugin: ElizaSignInPlugin, options: SignInOptions) {
 }
 
 effect function reauthenticated(plugin: ElizaSignInPlugin, options: SignInOptions) {
-  const { environment } = options
-  const start: SignInOptions = options.method === "email" ? { method: "email", environment, email: options.email }
-    : options.method === "sms" ? { method: "sms", environment, phone: options.phone }
+  const environment = signInText(options.environment) as EnvironmentName
+  const start: SignInOptions = signInText(options.method) === "email" ? { method: "email", environment, email: options.email }
+    : signInText(options.method) === "sms" ? { method: "sms", environment, phone: options.phone }
     : { method: "google", environment }
   return try receipt("reauthenticate", () => plugin.reauthenticate(start))
 }
@@ -217,6 +267,6 @@ export function signInClient(plugin: ElizaSignInPlugin = nativeSignIn()): SignIn
     serviceDocument: ({ environment }) =>
       settled(map(answer("serviceInfo", Service, () => plugin.serviceInfo({ environment })), (reply) => serviceOf(environment, reply))),
     addListener: async (eventName, listener) =>
-      (await settled(nativeCall(PLUGIN, "addListener", () => plugin.addListener(eventName, (event) => runFork(listened(eventName, listener, event)))))) as PluginListenerHandle,
+      (await settled(nativeCall(PLUGIN, "addListener", () => plugin.addListener(signInText(eventName) as typeof eventName, (event) => runFork(listened(signInText(eventName) as typeof eventName, listener, event)))))) as PluginListenerHandle,
   }
 }
