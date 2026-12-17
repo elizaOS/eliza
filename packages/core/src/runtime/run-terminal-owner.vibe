@@ -16,6 +16,56 @@ interface TerminalRequest {
   error?: unknown
 }
 
+// eslint-disable-next-line no-control-regex
+export function runTermText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function runTermSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const runTermValueIdFields = new Set(["label", "runId", "messageId", "roomId", "entityId", "status", "kind", "type", "code"])
+const runTermValueSourceFields = new Set([])
+export function runTermValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (runTermValueIdFields.has(field)) return runTermText(value)
+    if (runTermValueSourceFields.has(field)) return runTermSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(runTermValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = runTermText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (runTermValueIdFields.has(field) || runTermValueSourceFields.has(field)) ? field : clean
+      const cleaned = runTermValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function runTermName(value: unknown): string {
+  return typeof value === "string" ? runTermText(value) : ""
+}
+
 export interface RunTerminalState {
   readonly runtime: IAgentRuntime
   readonly runId: UUID
@@ -32,7 +82,9 @@ export effect function recordRunActionResult(state: RunTerminalState, result: Ac
 }
 
 export effect function runOwnedWork(state: RunTerminalState, label: string, work: unknown!(Foreign | ElizaError)) {
-  const { runtime, runId } = state
+  label = runTermText(label)
+  const { runtime } = state
+  const runId = runTermText(state.runId) as UUID
   if (state.terminalRequest) {
     const context = { label, runId, messageId: state.message.id }
     const error = new ElizaError("Run-owned work cannot start after terminalization was requested", {
@@ -62,6 +114,7 @@ export effect function runOwnedWork(state: RunTerminalState, label: string, work
 }
 
 export effect function trackRunWorkAfterDelivery(state: RunTerminalState, label: string, task: () => Promise<unknown>) {
+  label = runTermText(label)
   const delivered = try roomDeliverySettlement(state.runtime, state.message.roomId, state.roomHandlerLease)
   return try runOwnedWork(state, label, effect {
     if (!(try delivered)) {
@@ -79,13 +132,13 @@ effect function emitRunEnded(state: RunTerminalState, terminal: TerminalRequest)
   const payload = {
     runtime: state.runtime,
     source: "messageHandler",
-    runId: state.runId,
-    messageId: state.message.id,
-    roomId: state.message.roomId,
-    entityId: state.message.entityId,
+    runId: runTermText(state.runId),
+    messageId: runTermText(state.message.id),
+    roomId: runTermText(state.message.roomId),
+    entityId: runTermText(state.message.entityId),
     startTime: state.startTime,
-    status: terminal.outcome.status,
-    outcome: terminal.outcome,
+    status: runTermText(terminal.outcome.status),
+    outcome: runTermValue(terminal.outcome),
     endTime,
     duration: endTime - state.startTime,
     ...(terminal.error === undefined
@@ -100,6 +153,7 @@ function runEndedTask(state: RunTerminalState, terminal: TerminalRequest): () =>
 }
 
 export effect function requestRunTerminal(state: RunTerminalState, outcome: TurnOutcome, error?: unknown) {
+  outcome = runTermValue(outcome) as TurnOutcome
   const terminal: TerminalRequest = {
     outcome: { ...outcome, effects: try mergeEffectReceipts(state.settledEffects, outcome.effects) },
     error,
@@ -130,6 +184,7 @@ module edge {
   import {
     recordRunActionResult,
     requestRunTerminal,
+    runTermText,
     runOwnedWork,
     type RunTerminalState,
     trackRunWorkAfterDelivery,
@@ -147,7 +202,7 @@ module edge {
       startTime: number,
       roomHandlerLease?: RunTerminalState["roomHandlerLease"],
     ) {
-      this.#state = { runtime, runId, message, startTime, roomHandlerLease, pending: new Set(), settledEffects: [] }
+      this.#state = { runtime, runId: runTermText(runId) as RunTerminalState["runId"], message, startTime, roomHandlerLease, pending: new Set(), settledEffects: [] }
     }
 
     /** @throws {ElizaError} */
@@ -162,7 +217,7 @@ module edge {
 
     /** @throws {unknown} */
     track(label: string, task: () => Promise<unknown>): Promise<void> {
-      return runDetached(runDetachedSync(runOwnedWork(this.#state, label, foreign(() => task()))))
+      return runDetached(runDetachedSync(runOwnedWork(this.#state, runTermText(label), foreign(() => task()))))
     }
 
     /** @throws {unknown} */
