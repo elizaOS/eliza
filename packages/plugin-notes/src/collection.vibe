@@ -6,6 +6,249 @@ import {
 } from "@elizaos/plugin-notes-client"
 import { lookupMatches, noteContentKey, plainNoteContentKey, sameTitle, type NoteSelector } from "./lookup.vibe"
 
+const NOTES_COLLECTION_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, lone surrogates, private-use or
+// unassigned code points, noncharacters) name nothing here: a value made only
+// of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; blank edges are stripped and a
+// visible value is otherwise returned unmutated. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible. A lone mark
+// dangling after whitespace at the trailing edge is stripped with it.
+export function notesCollectionText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  const chars = [...trimmed]
+  const blankOnly = new RegExp(`^(?:${NOTES_COLLECTION_BLANK_RENDERING.source})$`, "u")
+  const isMark = (char: string) => /\p{M}/u.test(char)
+  const isSpace = (char: string) => /\s/u.test(char)
+  const isBlankTail = (char: string) => blankOnly.test(char) || isMark(char) || isSpace(char)
+  // Edge strip in one pass each way: leading blank/mark/space and trailing
+  // blank/space characters are filler, interior characters are untouched.
+  // Scanning code points directly keeps the strip linear even for a long
+  // selector or mark run that does not reach the end of the string, where
+  // overlapping restore regexes backtracked catastrophically.
+  let start = 0
+  let end = chars.length
+  while (start < end && isBlankTail(chars[start])) start += 1
+  while (end > start && (blankOnly.test(chars[end - 1]) || isSpace(chars[end - 1]))) end -= 1
+  // A trailing blank edge followed by dangling marks blocks the edge
+  // strip; cut the tail at its first blank or space in one pass. Marks
+  // before that blank belong to the preceding visible base and stay.
+  let tailStart = end
+  while (tailStart > start && isBlankTail(chars[tailStart - 1])) tailStart -= 1
+  let cut = end
+  for (let index = tailStart; index < end; index += 1) {
+    if (blankOnly.test(chars[index]) || isSpace(chars[index])) { cut = index; break }
+  }
+  let cleaned = chars.slice(start, cut).join("")
+  // Grapheme extenders stripped above are restored only when they sit in
+  // the trailing blank tail directly after a visible base, with nothing
+  // but non-blank marks in between: a dangling mark, blank or space in
+  // front of an extender does not anchor it, so the strip is idempotent.
+  let suffixStart = chars.length
+  while (suffixStart > 0 && isBlankTail(chars[suffixStart - 1])) suffixStart -= 1
+  const base = suffixStart > 0 ? chars[suffixStart - 1] : undefined
+  const anchored = (index: number) => {
+    if (base === undefined || cleaned === "") return false
+    for (let i = suffixStart; i < index; i += 1) {
+      if (!isMark(chars[i]) || blankOnly.test(chars[i])) return false
+    }
+    return true
+  }
+  // A variation selector after a visible base is part of the grapheme
+  // ("❤️"), not blank edge filler; a lone selector still reads as unset.
+  const isSelector = (char: string) => /^[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]$/u.test(char)
+  let selectorIndex = -1
+  for (let i = suffixStart; i < chars.length; i += 1) {
+    if (isSelector(chars[i])) { selectorIndex = i; break }
+  }
+  if (selectorIndex >= 0 && anchored(selectorIndex)) {
+    let selectorEnd = selectorIndex
+    while (selectorEnd < chars.length && isSelector(chars[selectorEnd])) selectorEnd += 1
+    const run = chars.slice(selectorIndex, selectorEnd).join("")
+    if (!cleaned.endsWith(run)) cleaned += run
+    // Enclosing marks after an anchored selector are part of the same
+    // grapheme, like the keycap branch preserves: keep them and their
+    // trailing marks, while a dangling mark with no enclosing mark
+    // before it still strips.
+    let keptEnclosing = false
+    for (let i = selectorEnd; i < chars.length; i += 1) {
+      const char = chars[i]
+      if (isSpace(char) || (blankOnly.test(char) && !isMark(char))) break
+      if (/^\p{Me}$/u.test(char)) { cleaned += char; keptEnclosing = true; continue }
+      if (isMark(char)) { if (keptEnclosing) cleaned += char; continue }
+      break
+    }
+  }
+  // Keycap sequences ("1️⃣") and tag-sequence flags (black flag plus tag
+  // characters) are visible graphemes too: restore them after the
+  // trailing strip like the selector, by suffix overlap so a selector
+  // already restored is not appended twice.
+  let graphemeEnd = -1
+  if (base !== undefined && cleaned !== "") {
+    let grapheme: string | undefined
+    let preserved = ""
+    if (/^[#*0-9]$/u.test(base)) {
+      let i = suffixStart
+      // Skip the whole mark run before the enclosing keycap mark, not
+      // just one U+FE0F: a second selector, VS15, a supplementary
+      // selector or a grapheme joiner before U+20E3 is still part of
+      // the visible keycap grapheme, and stopping after one selector
+      // dropped the U+20E3 and returned a plain digit.
+      while (i < chars.length && isMark(chars[i]) && chars[i] !== "\u20E3") i += 1
+      if (chars[i] === "\u20E3") {
+        i += 1
+        while (i < chars.length && isSelector(chars[i])) i += 1
+        grapheme = base + chars.slice(suffixStart, i).join("")
+        graphemeEnd = i
+      }
+    } else if (base === "\u{1F3F4}") {
+      let i = suffixStart
+      while (i < chars.length && /^[\u{E0020}-\u{E007F}]$/u.test(chars[i])) i += 1
+      if (i > suffixStart) { grapheme = base + chars.slice(suffixStart, i).join(""); graphemeEnd = i }
+    }
+    if (grapheme !== undefined) {
+      // A keycap without VS16 is already in cleaned with any dangling
+      // marks after it (the combining enclosing mark is not blank), so
+      // drop every trailing mark before the overlap test or the whole
+      // grapheme is appended a second time. Dropping only marks that
+      // differ from the grapheme's last character stops at a second
+      // U+20E3 and still duplicates ("1\u20E3\u20E3"); the base is
+      // never a mark, so dropping all trailing marks cannot eat it,
+      // and the overlap append below restores the grapheme itself.
+      const cleanedChars = [...cleaned]
+      let markEnd = cleanedChars.length
+      while (markEnd > 0 && isMark(cleanedChars[markEnd - 1])) markEnd -= 1
+      cleaned = cleanedChars.slice(0, markEnd).join("")
+      // Further trailing enclosing marks after the grapheme are visible
+      // too ("1\u20E3\u20DD" keeps both marks, like "a\u20DD\u0301"
+      // keeps its marks), so preserve them and the marks that follow
+      // them instead of letting the trailing-mark drop above eat them.
+      // A repeated U+20E3 with no other enclosing mark before it is
+      // still deduplicated, dangling marks before the first enclosing
+      // mark still strip, and anything after a blank or space is
+      // dangling and stops the preservation.
+      let keptEnclosing = false
+      for (let i = graphemeEnd; i < chars.length; i += 1) {
+        const char = chars[i]
+        if (isSpace(char) || (blankOnly.test(char) && !isMark(char))) break
+        if (/^\p{Me}$/u.test(char)) {
+          if (char === "\u20E3" && !keptEnclosing) continue
+          preserved += char
+          keptEnclosing = true
+          continue
+        }
+        if (keptEnclosing && isMark(char)) { preserved += char; continue }
+        if (isSelector(char) || /^[\u180B-\u180D\u180F\u034F]$/u.test(char)) {
+          let next = i
+          while (next < chars.length && (isSelector(chars[next]) || /^[\u180B-\u180D\u180F\u034F]$/u.test(chars[next]))) next += 1
+          if (next < chars.length && /^\p{Me}$/u.test(chars[next]) && chars[next] !== "\u20E3") preserved += char
+        }
+      }
+    }
+    if (grapheme !== undefined && !cleaned.endsWith(grapheme)) {
+      let overlap = 0
+      for (let length = Math.min(cleaned.length, grapheme.length); length > 0; length -= 1) {
+        if (cleaned.endsWith(grapheme.slice(0, length))) { overlap = length; break }
+      }
+      cleaned += grapheme.slice(overlap)
+    }
+    if (grapheme !== undefined) cleaned += preserved
+  }
+  // Other trailing grapheme extenders are visible too: Mongolian free
+  // variation selectors, the combining grapheme joiner, and a ZWJ/ZWNJ
+  // directly after an Indic virama select the rendered form, so restore
+  // them like the selector when they directly follow a visible base; a
+  // lone or whitespace-dangling extender still reads as unset/stripped.
+  const isExtender = (char: string) => /^[\u180B-\u180D\u180F\u034F]$/u.test(char)
+  let extenderIndex = -1
+  let extenderEnd = -1
+  for (let i = suffixStart; i < chars.length; i += 1) {
+    if (isExtender(chars[i])) {
+      extenderIndex = i
+      extenderEnd = i
+      while (extenderEnd < chars.length && isExtender(chars[extenderEnd])) extenderEnd += 1
+      break
+    }
+    if (/^[\u094D\u09CD\u0A4D\u0ACD\u0BCD\u0C4D\u0CCD\u0D4D\u0DCA\u17D1\u17D3\u1B45\uA98B\uA9C0\uAAF6]$/u.test(chars[i]) && (chars[i + 1] === "\u200C" || chars[i + 1] === "\u200D")) {
+      extenderIndex = i
+      extenderEnd = i + 2
+      while (extenderEnd < chars.length && isExtender(chars[extenderEnd])) extenderEnd += 1
+      break
+    }
+  }
+  if (extenderIndex >= 0 && extenderIndex >= graphemeEnd && anchored(extenderIndex)) {
+    const extender = chars.slice(extenderIndex, extenderEnd).join("")
+    if (!cleaned.endsWith(extender)) {
+      const first = chars[extenderIndex]
+      cleaned += cleaned.endsWith(first) ? extender.slice(first.length) : extender
+    }
+  }
+  return cleaned.replace(NOTES_COLLECTION_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+export function notesCollectionId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (notesCollectionText(trimmed) !== trimmed) return undefined
+  // Blank-class characters anchored inside a visible grapheme (selector
+  // or extender after a base, keycap/tag sequence, ZWJ/ZWNJ between
+  // letters or after a virama) are part of the visible spelling and
+  // stay; an unanchored blank-rendering character disqualifies the id.
+  const chars = [...trimmed]
+  const blankOnly = new RegExp(`^(?:${NOTES_COLLECTION_BLANK_RENDERING.source})$`, "u")
+  const isSelectorOrExtender = (char: string) => /^[\uFE00-\uFE0F\u{E0100}-\u{E01EF}\u180B-\u180D\u180F\u034F]$/u.test(char)
+  const isVirama = (char: string) => /^[\u094D\u09CD\u0A4D\u0ACD\u0BCD\u0C4D\u0CCD\u0D4D\u0DCA\u17D1\u17D3\u1B45\uA98B\uA9C0\uAAF6]$/u.test(char)
+  const visibleAt = (index: number) => index >= 0 && index < chars.length && !blankOnly.test(chars[index]) && !/\s/u.test(chars[index])
+  for (let i = 0; i < chars.length; i += 1) {
+    const char = chars[i]
+    if (!blankOnly.test(char)) continue
+    if (isSelectorOrExtender(char) && (visibleAt(i - 1) || /^\p{M}$/u.test(chars[i - 1] ?? ""))) continue
+    if (char === "\u20E3") {
+      let j = i - 1
+      while (j >= 0 && /^\p{M}$/u.test(chars[j])) j -= 1
+      if (j >= 0 && /^[#*0-9]$/u.test(chars[j])) continue
+      return undefined
+    }
+    if (/^[\u{E0020}-\u{E007F}]$/u.test(char) && (chars[i - 1] === "\u{1F3F4}" || /^[\u{E0020}-\u{E007F}]$/u.test(chars[i - 1] ?? ""))) continue
+    if ((char === "\u200C" || char === "\u200D")
+      && ((visibleAt(i - 1) && visibleAt(i + 1)) || (isVirama(chars[i - 1] ?? "") && visibleAt(i - 2)))) continue
+    return undefined
+  }
+  return trimmed
+}
+
+export function notesCollectionValue(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  return trimmed !== "" && notesCollectionText(trimmed) === trimmed ? trimmed : undefined
+}
+
+export function notesCollectionExactId(value: unknown): string | undefined {
+  return typeof value === "string" && notesCollectionId(value) === value.trim() ? value.trim() : undefined
+}
+
+export function notesCollectionNote(note: { readonly id: unknown; readonly title: unknown; readonly body: unknown }): boolean {
+  return notesCollectionExactId(note.id) !== undefined
+    && (notesCollectionValue(note.title) !== undefined || notesCollectionValue(note.body) !== undefined)
+}
+
+export function notesCollectionReceipt(receipt: { readonly operationId: unknown; readonly noteId: unknown; readonly audioId: unknown; readonly deletedAt: unknown }): boolean {
+  return notesCollectionExactId(receipt.operationId) !== undefined
+    && notesCollectionExactId(receipt.noteId) !== undefined
+    && notesCollectionExactId(receipt.audioId) !== undefined
+    && notesCollectionValue(receipt.deletedAt) !== undefined
+}
+
+export function notesCollectionQuery(query: { readonly content?: unknown; readonly title?: unknown; readonly noteId?: unknown }): boolean {
+  return (query.content === undefined || notesCollectionValue(query.content) !== undefined)
+    && (query.title === undefined || notesCollectionValue(query.title) !== undefined)
+    && (query.noteId === undefined || notesCollectionExactId(query.noteId) !== undefined)
+}
+
 export interface NotesDocument {
   schemaVersion: 1
   revision: number
@@ -71,7 +314,7 @@ function wellFormedPrefix(text: string, units: number): string {
 
 effect function contentParts(written: string, allowBlank: boolean): { title: string; body: string }!NotesRefused {
   const content = written.toWellFormed()
-  if (content.trim() === "" && !allowBlank) throw refused("NOTES_VALIDATION_FAILED", "content must not be empty.")
+  if (notesCollectionText(content) === undefined && !allowBlank) throw refused("NOTES_VALIDATION_FAILED", "content must not be empty.")
   const first = Math.max(0, content.search(/\S/u))
   const newline = content.indexOf("\n", first)
   const title = wellFormedPrefix(newline < 0 ? content : content.slice(0, newline), noteLimits.title)
@@ -82,7 +325,7 @@ effect function contentParts(written: string, allowBlank: boolean): { title: str
 
 effect function checked(written: StickyNote): StickyNote!NotesRefused {
   const note = { ...written, title: written.title.toWellFormed(), body: written.body.toWellFormed() }
-  const authored = (note.title + note.body).trim() !== "" || authoredNoteText(note.format).trim() !== ""
+  const authored = notesCollectionText(note.title + note.body) !== undefined || notesCollectionText(authoredNoteText(note.format)) !== undefined
   if (!noteRecordAdmitted(note.title.length, note.body.length, authored, true)) {
     throw refused("NOTES_VALIDATION_FAILED", authored ? "The note exceeds its title or body bound." : "Stored note content must not be empty.")
   }
@@ -90,6 +333,13 @@ effect function checked(written: StickyNote): StickyNote!NotesRefused {
 }
 
 export effect function createIn(document: NotesDocument, request: CreateRequest, id: string, at: Instant): Change<{ note: StickyNote; replayed: boolean }>!NotesRefused {
+  if (notesCollectionExactId(id) === undefined
+    || (request.creationId !== undefined && notesCollectionExactId(request.creationId) === undefined)
+    || (request.title !== undefined && notesCollectionValue(request.title) === undefined)
+    || (request.body !== undefined && request.body !== "" && notesCollectionText(request.body) === undefined)
+    || notesCollectionValue(at.iso) === undefined) {
+    throw refused("NOTES_VALIDATION_FAILED", "A note needs a visible id, creation id, title, body and instant.")
+  }
   const items = request.checklist
   const listed = items === undefined ? undefined : parseNoteFormat({ kind: "list", data: { items: items.map((t) => ({ t, done: false })) } })
   const format = items === undefined ? request.format : listed
@@ -101,8 +351,8 @@ export effect function createIn(document: NotesDocument, request: CreateRequest,
     : request.title !== undefined ? { title: request.title.toWellFormed(), body: request.body === undefined || request.body === "" ? "" : `\n${request.body.toWellFormed()}` }
     : { title: "", body: "" }
   if (items !== undefined) {
-    const titled = written.title.trim() !== ""
-    const blank = items.filter((item) => item.trim() === "").length
+    const titled = notesCollectionValue(written.title) !== undefined
+    const blank = items.filter((item) => notesCollectionValue(item) === undefined).length
     const longest = items.reduce((units, item) => Math.max(units, item.length), 0)
     if (!titled) throw refused("NOTES_CHECKLIST_UNTITLED", "Nothing was saved: the owner gave this checklist no title. Ask the owner what to call it.")
     if (listed === undefined || !checklistCreationAdmitted(titled, items.length, blank, longest, request.format !== undefined || written.body.trim() !== "")) {
@@ -145,6 +395,9 @@ export effect function createIn(document: NotesDocument, request: CreateRequest,
 }
 
 export effect function resolveIndex(notes: readonly StickyNote[], target: NoteTarget | { readonly selector: "read-text"; readonly value: string }): number!NotesRefused {
+  if ("id" in target ? notesCollectionExactId(target.id) === undefined : notesCollectionValue(target.value) === undefined) {
+    throw refused("NOTES_NOT_FOUND", "No note matches a blank-rendering target.")
+  }
   if ("id" in target) {
     const index = notes.findIndex((note) => note.id === target.id)
     if (index < 0) throw refused("NOTES_NOT_FOUND", `Note "${target.id}" was not found.`)
@@ -211,6 +464,11 @@ function occurrences(text: string, part: string): number {
 }
 
 export effect function applyPatch(existing: StickyNote, patch: UpdateRequest, updatedAt: string): StickyNote!NotesRefused {
+  if (!notesCollectionNote(existing) || notesCollectionValue(updatedAt) === undefined
+    || (patch.title !== undefined && notesCollectionValue(patch.title) === undefined)
+    || (patch.body !== undefined && patch.body !== "" && notesCollectionText(patch.body) === undefined)) {
+    throw refused("NOTES_VALIDATION_FAILED", "A note edit needs a visible note, title, body and instant.")
+  }
   const updated: StickyNote = { ...existing, updatedAt, ...(patch.color === undefined ? {} : { color: patch.color }) }
   const { textEdit, authoredEdit } = editsOf(existing, patch)
   if (authoredEdit !== undefined && textEdit === undefined) {
@@ -258,7 +516,8 @@ export interface ModelPick {
 }
 
 export function sharedTitleIds(notes: readonly StickyNote[], among: readonly StickyNote[]): string[] {
-  const shared = among.flatMap((picked) => {
+  notes = notes.filter((note) => notesCollectionNote(note))
+  const shared = among.filter((note) => notesCollectionNote(note)).flatMap((picked) => {
     const titled = notes.filter((note) => sameTitle(note.title, picked.title))
     return titled.some((note) => noteContentKey(note) !== noteContentKey(picked)) ? titled.map((note) => note.id) : []
   })
@@ -315,6 +574,9 @@ function trashFacts(entry: TrashedNote, retentionOn: boolean, sharedAudio: boole
 }
 
 export effect function restoreIn(document: NotesDocument, request: { readonly id: string; readonly expectedRevision: number; readonly deletedAt?: string }, at: Instant, retentionOn: boolean): Change<StickyNote>!NotesRefused {
+  if (notesCollectionExactId(request.id) === undefined || (request.deletedAt !== undefined && notesCollectionValue(request.deletedAt) === undefined)) {
+    throw refused("NOTES_NOT_FOUND", "No trashed note matches a blank-rendering identity.")
+  }
   const entry = document.trash.find((row) => row.note.id === request.id)
   const evidence = {
     currentOwner: true, canUpdate: true, activeId: document.notes.some((note) => note.id === request.id),
@@ -346,6 +608,9 @@ export effect function clearIn(document: NotesDocument, expectedRevision: number
 }
 
 export effect function moveIn(document: NotesDocument, target: NoteTarget, folderId: string | null, at: Instant): Change<StickyNote>!NotesRefused {
+  if (folderId !== null && notesCollectionExactId(folderId) === undefined) {
+    throw refused("NOTES_FOLDER_UNKNOWN", "That folder names nothing visible.")
+  }
   const index = try resolveIndex(document.notes, target)
   const existing = document.notes[index]
   if (existing === undefined) throw refused("NOTES_NOT_FOUND", "The resolved note is missing.")
@@ -365,7 +630,7 @@ function recordingReference(note: StickyNote): { exactId: string | null | undefi
   if (note.format?.kind !== "voice") return { exactId: undefined, candidates: [] }
   const { audio, audioId, recordingId } = note.format.data
   const nested = typeof audio === "object" && audio !== null && !Array.isArray(audio) ? audio.audioId : undefined
-  const candidates = [...new Set([audioId, nested, recordingId].filter((id): id is string => typeof id === "string" && recordingIdPattern.test(id)))]
+  const candidates = [...new Set([audioId, nested, recordingId].filter((id): id is string => typeof id === "string" && notesCollectionExactId(id) !== undefined && recordingIdPattern.test(id)))]
   if (audio === undefined && audioId === undefined) return { exactId: undefined, candidates }
   const selected = audio === undefined ? audioId : nested
   const exact = audio === undefined ? recordingId === undefined || recordingId === selected
@@ -400,6 +665,7 @@ export function recordingReservationsAdmit(before: NotesDocument, after: NotesDo
 }
 
 export effect function requireUnreferencedCleanup(document: NotesDocument, receipt: NotesTrashRecordingCleanup): void!NotesRefused {
+  if (!notesCollectionReceipt(receipt)) throw refused("NOTES_TRASH_RECORDING_UNAVAILABLE", "This recording cleanup names nothing visible.")
   const stillUses = (note: StickyNote) => note.id === receipt.noteId || recordingReferences(note).includes(receipt.audioId)
   if (document.notes.some(stillUses) || document.trash.some(({ note }) => stillUses(note))) {
     throw refused("NOTES_TRASH_RECORDING_UNAVAILABLE", "A saved note still uses this pending recording; its cleanup needs review.")
@@ -466,7 +732,7 @@ export effect function eraseIn(document: NotesDocument, review: NotesTrashErase 
 }
 
 export function sameCleanup(a: NotesTrashRecordingCleanup, b: NotesTrashRecordingCleanup): boolean {
-  return a.operationId === b.operationId && a.noteId === b.noteId && a.audioId === b.audioId && a.deletedAt === b.deletedAt
+  return notesCollectionReceipt(a) && notesCollectionReceipt(b) && a.operationId === b.operationId && a.noteId === b.noteId && a.audioId === b.audioId && a.deletedAt === b.deletedAt
 }
 
 export effect function acknowledgeIn(document: NotesDocument, receipt: NotesTrashRecordingCleanup): Change<boolean>!NotesRefused {
@@ -489,6 +755,7 @@ effect function bound(value: string | undefined): (number | undefined)!NotesRefu
 }
 
 export effect function listIn(notes: readonly StickyNote[], query: NotesQuery): StickyNote[]!NotesRefused {
+  if (!notesCollectionQuery(query)) throw refused("NOTES_VALIDATION_FAILED", "A notes query must name visible content, title or note id.")
   const range = query.dateRange
   const start = try bound(range?.start)
   const end = try bound(range?.end)
@@ -501,7 +768,7 @@ export effect function listIn(notes: readonly StickyNote[], query: NotesQuery): 
   })
   const content = query.content
   const matched = query.title !== undefined ? lookupMatches(eligible, "title", query.title).map(({ note }) => note)
-    : content === undefined || content.trim() === "" ? eligible : lookupMatches(eligible, "query", content).map(({ note }) => note)
+    : content === undefined ? eligible : lookupMatches(eligible, "query", content).map(({ note }) => note)
   const latestBy = query.latestBy
   if (latestBy === undefined || matched.length === 0) return matched
   const newest = Math.max(...matched.map((note) => Date.parse(note[latestBy])))
