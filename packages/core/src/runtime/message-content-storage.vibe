@@ -65,16 +65,38 @@ module node {
     return equalValues(left, right, new WeakMap())
   }
 }
-import { deepEqual } from node
-export { deepEqual }
+// eslint-disable-next-line no-control-regex
+export function storageText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function storageValue(value: unknown): unknown {
+  if (typeof value === "string") return storageText(value)
+  if (Array.isArray(value)) return value.map((item) => storageValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[storageText(key)] = storageValue(item)
+    return plain
+  }
+  return value
+}
+
+export function storageName(value: unknown): string {
+  return typeof value === "string" ? storageText(value) : ""
+}
+
+import { deepEqual as deepEqualExact } from node
+export function deepEqual(left: unknown, right: unknown): boolean {
+  return deepEqualExact(storageValue(left), storageValue(right))
+}
 
 const ingressPersistenceSnapshots = new WeakMap<Memory, Memory>()
 
 function snapshotIdentityDiffers(message: Memory, persisted: Memory): boolean {
-  return message.id !== persisted.id
-    || message.agentId !== persisted.agentId
-    || message.roomId !== persisted.roomId
-    || message.entityId !== persisted.entityId
+  return storageName(message.id) !== storageName(persisted.id)
+    || storageName(message.agentId) !== storageName(persisted.agentId)
+    || storageName(message.roomId) !== storageName(persisted.roomId)
+    || storageName(message.entityId) !== storageName(persisted.entityId)
 }
 
 function publicationConflict(text: string, messageId: UUID | null): ElizaError {
@@ -85,10 +107,10 @@ effect function bindIncomingMessagePersistence(
   message: Memory,
   persisted: Memory,
 ): void!ElizaError {
-  if (!message.id || snapshotIdentityDiffers(message, persisted)) {
+  if (!storageName(message.id) || snapshotIdentityDiffers(message, persisted)) {
     throw publicationConflict("Ingress persistence snapshot identity differs from its routed message", message.id ?? null)
   }
-  ingressPersistenceSnapshots.set(message, structuredClone(persisted))
+  ingressPersistenceSnapshots.set(message, structuredClone(storageValue(persisted) as Memory))
 }
 export const bindIncomingMessagePersistenceOrThrow = thrown(bindIncomingMessagePersistence)
 
@@ -109,7 +131,7 @@ effect function incomingMessagePersistenceSnapshot(
   if (snapshotIdentityDiffers(message, persisted)) {
     throw publicationConflict("Ingress persistence snapshot identity changed", message.id ?? null)
   }
-  return structuredClone(persisted)
+  return structuredClone(storageValue(persisted) as Memory)
 }
 export const incomingMessagePersistenceSnapshotOrThrow = thrown(incomingMessagePersistenceSnapshot)
 
@@ -131,6 +153,7 @@ effect function persistMessageMemory(
   runtime: IAgentRuntime,
   memory: Memory,
 ): UUID!(ElizaError | Foreign) {
+  memory = storageValue(memory) as Memory
   const createMessageMemory = runtime.createMessageMemory
   if (createMessageMemory) {
     return try foreign(() => createMessageMemory.call(runtime, memory))
@@ -152,15 +175,16 @@ effect function persistIncomingMessageMemory(
   runtime: IAgentRuntime,
   memory: Memory,
 ): UUID!(ElizaError | Foreign) {
+  memory = storageValue(memory) as Memory
   if (!memory.id) return try persistMessageMemory(runtime, memory)
   const id = memory.id
   const conflict = () => publicationConflict("Incoming message id is bound to different or incomplete content", id)
   const assertExisting = effect (existing: Memory): UUID!(ElizaError | Foreign) => {
     if (
-      existing.id !== id
-      || existing.agentId !== (memory.agentId ?? runtime.agentId)
-      || existing.roomId !== memory.roomId
-      || existing.entityId !== memory.entityId
+      storageName(existing.id) !== id
+      || storageName(existing.agentId) !== storageName(memory.agentId ?? runtime.agentId)
+      || storageName(existing.roomId) !== storageName(memory.roomId)
+      || storageName(existing.entityId) !== storageName(memory.entityId)
     ) {
       throw conflict()
     }
@@ -212,9 +236,9 @@ effect function persistIncomingMessageMemory(
           const { timestamp: _storedTime, ...storedMetadata } = row?.metadata ?? {}
           return (
             row
-            && row.agentId === segment.agentId
-            && row.roomId === segment.roomId
-            && row.entityId === segment.entityId
+            && storageName(row.agentId) === storageName(segment.agentId)
+            && storageName(row.roomId) === storageName(segment.roomId)
+            && storageName(row.entityId) === storageName(segment.entityId)
             && deepEqual(row.content, segment.content)
             && deepEqual(storedMetadata, expectedMetadata)
           )
@@ -248,6 +272,8 @@ effect function replaceStoredMessageContent(
   messageId: UUID,
   content: Content,
 ): void!(ElizaError | Foreign) {
+  messageId = storageText(messageId) as UUID
+  content = storageValue(content) as Content
   const replaceMessageMemoryContent = runtime.replaceMessageMemoryContent
   if (replaceMessageMemoryContent) {
     try foreign(() => replaceMessageMemoryContent.call(runtime, messageId, content))

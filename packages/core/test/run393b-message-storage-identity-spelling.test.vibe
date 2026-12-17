@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { bindIncomingMessagePersistenceOrThrow, deepEqual, incomingMessagePersistenceSnapshotOrThrow, storageText } from "../src/runtime/message-content-storage.vibe"
+
+it("A stored message reads past its spelling", () => {
+  assert.strictEqual(storageText(" msg\u2066 "), "msg")
+  assert.strictEqual(deepEqual({ ["text\u2069"]: "hi\u206a" }, { text: "hi\ufe0f" }), true)
+  const message = { id: "msg\u2066", agentId: "agent\u2069", roomId: "room\u206a", entityId: "entity\ufe0f", content: { text: "hi" } }
+  bindIncomingMessagePersistenceOrThrow(message as never, { id: "msg", agentId: "agent", roomId: "room", entityId: "entity", content: { text: "hi" } } as never)
+  assert.strictEqual(incomingMessagePersistenceSnapshotOrThrow(message as never)?.id, "msg")
+})
