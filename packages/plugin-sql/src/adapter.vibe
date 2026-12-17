@@ -398,11 +398,23 @@ module node {
     return next
   }
 
+  function sameMetadataValue(left: unknown, right: unknown): boolean {
+    if (Object.is(left, right)) return true
+    if (Array.isArray(left) || Array.isArray(right)) {
+      return Array.isArray(left) && Array.isArray(right) && left.length === right.length
+        && left.every((item, index) => sameMetadataValue(item, right[index]))
+    }
+    if (typeof left !== "object" || left === null || typeof right !== "object" || right === null) return false
+    const leftKeys = Object.keys(left)
+    return leftKeys.length === Object.keys(right).length
+      && leftKeys.every((key) => Object.hasOwn(right, key) && sameMetadataValue(Reflect.get(left, key), Reflect.get(right, key)))
+  }
+
   function matchesFilter(record: Record<string, unknown> | undefined, filter: Record<string, unknown> | undefined): boolean {
     if (!filter) return true
     if (!record) return false
     for (const [key, expected] of Object.entries(filter)) {
-      if (JSON.stringify(record[key]) !== JSON.stringify(expected)) return false
+      if (!sameMetadataValue(record[key], expected)) return false
     }
     return true
   }
