@@ -245,3 +245,52 @@ it.effect(
       assert.strictEqual(providerCancellationReason(undefined, ctrl.signal, cause), true)
     },
 )
+
+it.effect(
+  'independent interruption of the shared work fiber still releases all awaiting callers to zero waiters (spec/core/providers/work.md, "Cancellation of the final waiter aborts its work")',
+  () =>
+    effect {
+      const gate = try Deferred.make<ProviderResult, Foreign>()
+      const execution = makeDeferredExecution(gate)
+      let evicted = 0
+      const waiterA = fork.detached awaitProviderExecution(execution, undefined, () => {
+        evicted += 1
+      })
+      const waiterB = fork.detached awaitProviderExecution(execution, undefined, () => {
+        evicted += 1
+      })
+      try Effect.yieldNow
+      assert.strictEqual(execution.waiters, 2)
+
+      try Fiber.interrupt(execution.work)
+      const exitA = try Fiber.await(waiterA)
+      const exitB = try Fiber.await(waiterB)
+      assert.isTrue(Exit.isFailure(exitA))
+      assert.isTrue(Exit.isFailure(exitB))
+      assert.strictEqual(execution.waiters, 0)
+      assert.strictEqual(evicted, 0)
+      assert.strictEqual(execution.controller.signal.aborted, false)
+
+      const gateBounded = try Deferred.make<ProviderResult, Foreign>()
+      const execBounded = makeDeferredExecution(gateBounded)
+      const callerController = new AbortController()
+      let evictedBounded = 0
+      const waiterBounded = fork.detached awaitProviderExecution(
+        execBounded,
+        callerController.signal,
+        () => {
+          evictedBounded += 1
+        },
+        5000,
+      )
+      try Effect.yieldNow
+      assert.strictEqual(execBounded.waiters, 1)
+
+      try Fiber.interrupt(execBounded.work)
+      const exitBounded = try Fiber.await(waiterBounded)
+      assert.isTrue(Exit.isFailure(exitBounded))
+      assert.strictEqual(execBounded.waiters, 0)
+      assert.strictEqual(evictedBounded, 0)
+      assert.strictEqual(execBounded.controller.signal.aborted, false)
+    },
+)

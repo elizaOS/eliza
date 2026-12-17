@@ -1,7 +1,6 @@
 // spec/core/providers/waiter.md, "Story: Release a caller with its own outcome"
 // spec/core/providers/work.md, "Cancellation of the final waiter aborts its work"
 // spec/core/providers/race.md, "Story: Release an aborted execution while observing native work"; spec/core/providers/race.md, "The invocation microtask checks the execution signal before starting"; spec/core/providers/race.md, "The first delivered race reaction fixes the shared outcome"
-import { Cause, Exit } from "effect"
 import { formatError } from "../utils/errors.vibe"
 import { Foreign, foreign } from "../edge.vibe"
 import type { ElizaError } from "../errors.vibe"
@@ -95,15 +94,11 @@ export effect function awaitProviderExecution(
       abortedExecution ? execution.controller.signal : undefined,
     )
   }
-  const joined = onExit(
-    Fiber.join(execution.work),
-    (exit) =>
-      sync(() => {
-        if (!Exit.isFailure(exit) || !Cause.hasInterruptsOnly(exit.cause)) {
-          release()
-        }
-      }),
-  )
+  const joined = effect {
+    const exit = try Fiber.await(execution.work)
+    release()
+    return try exit
+  }
   const runWait = effect {
     if (signal?.aborted) {
       return try abandon(signal.reason, signal)
@@ -123,9 +118,12 @@ export effect function awaitProviderExecution(
     }
     return try raceFirst(bounded, aborted)
   }
-  return try Effect.onInterrupt(
-    runWait,
-    () => sync(() => void detach(new TurnAbortedError("interrupted"))),
+  return try onExit(
+    Effect.onInterrupt(
+      runWait,
+      () => sync(() => void detach(new TurnAbortedError("interrupted"))),
+    ),
+    () => sync(() => void release()),
   )
 }
 
