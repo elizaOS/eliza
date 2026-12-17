@@ -36,6 +36,12 @@ describe("pdf zero-width page text", () => {
     const extracted = try tryPromise(() => service.extractText(
       buildPdf("Hel\u200blo\u2066\u2069\u206a\ufe0f world"),
     ))
-    try Effect.try(() => assert.strictEqual(extracted.text, "Hello world"))
+    const joined = try tryPromise(() => service.extractText(
+      buildPdf("a\u200cb\u200dc"),
+    ))
+    try Effect.try(() => {
+      assert.strictEqual(extracted.text, "Hello world")
+      assert.strictEqual(joined.text, "a\u200cb\u200dc")
+    })
   })
 })
