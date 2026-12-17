@@ -23,5 +23,13 @@ describe("device files zero-width volume", () => {
     try makeDeviceDirectory({ ...root, parent: "/Documents", name: "Trips" }, device as never)
     try deleteDeviceFiles({ ...root, paths: ["/Documents/notes.txt"] }, device as never)
     try Effect.try(() => assert.deepStrictEqual(volumes, ["primary", "primary", "primary", "primary"]))
+    const blank = { rootPath: "/Documents", volume: "\u200b" }
+    const blankList = try listDeviceFiles({ ...blank, path: "/Documents" }, device as never)
+    const blankDelete = try deleteDeviceFiles({ ...blank, paths: ["/Documents/notes.txt"] }, device as never)
+    try Effect.try(() => {
+      assert.notStrictEqual(blankList.outcome, "FileApplied")
+      assert.notStrictEqual(blankDelete.outcome, "FileApplied")
+      assert.deepStrictEqual(volumes, ["primary", "primary", "primary", "primary"])
+    })
   })
 })

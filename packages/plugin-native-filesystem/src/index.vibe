@@ -14,7 +14,10 @@ export interface DeviceRootRequest {
   readonly noFollowTraversal?: boolean
 }
 
+// eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
 const volumeOf = (input: DeviceRootRequest) => input.volume?.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+
+const blankVolume = (input: DeviceRootRequest) => input.volume !== undefined && volumeOf(input) === ""
 
 function cleanSegments(raw: string): readonly string[] | undefined {
   if (raw.includes("\0") || raw.includes("\\")) return undefined
@@ -103,7 +106,7 @@ effect function runDeviceRowOperation(
   invoke: () => Promise<{ readonly status: FilesStatus; readonly outcomes?: readonly FileOutcomeRow[] }>,
 ): { readonly outcome: FileEffect; readonly rows: readonly FileOutcomeRow[] }!! {
   const { fence, allowed } = try checkDeviceFence(device, input, withinRoot, op)
-  if (!allowed) {
+  if (!allowed || blankVolume(input)) {
     return { outcome: deviceFileOutcome(fence, op, "FileDenied"), rows: emptyRows }
   }
   const reply = tryPromise(invoke) catch () => undefined
@@ -119,7 +122,7 @@ export effect function listDeviceFiles(
   device: ElizaFilesPlugin = filesClient(),
 ): { readonly outcome: FileEffect; readonly entries: readonly StorageEntry[]; readonly truncated: boolean }!! {
   const { fence, allowed } = try checkDeviceFence(device, input, isPathWithinRoot(input.rootPath, input.path), "DeviceList")
-  if (!allowed) {
+  if (!allowed || blankVolume(input)) {
     return { outcome: deviceFileOutcome(fence, "DeviceList", "FileDenied"), entries: emptyEntries, truncated: false }
   }
   const volume = volumeOf(input)
@@ -138,7 +141,7 @@ export effect function readDeviceFile(
   device: ElizaFilesPlugin = filesClient(),
 ): { readonly outcome: FileEffect; readonly selection: FilesSelection | undefined }!! {
   const { fence, allowed } = try checkDeviceFence(device, input, isPathWithinRoot(input.rootPath, input.path), "DeviceRead")
-  if (!allowed) {
+  if (!allowed || blankVolume(input)) {
     return { outcome: deviceFileOutcome(fence, "DeviceRead", "FileDenied"), selection: undefined }
   }
   const volume = volumeOf(input)
@@ -157,7 +160,7 @@ export effect function makeDeviceDirectory(
 ): { readonly outcome: FileEffect; readonly path: string | undefined }!! {
   const withinRoot = isPathWithinRoot(input.rootPath, input.parent) && isSafeChildName(input.name)
   const { fence, allowed } = try checkDeviceFence(device, input, withinRoot, "DeviceMakeDirectory")
-  if (!allowed) {
+  if (!allowed || blankVolume(input)) {
     return { outcome: deviceFileOutcome(fence, "DeviceMakeDirectory", "FileDenied"), path: undefined }
   }
   const volume = volumeOf(input)
