@@ -48,7 +48,7 @@ export effect function mapsObservation() {
   const current = try Ref.make(try session())
 
   const numbered = (source: MapsSearchSource): SearchSource => ({
-    query: query(source.query), area: area(source.area), results: results(source.results.join("\u0000")), provider: provider(source.provider), ready: source.ready,
+    query: query(source.query), area: area(source.area), results: results(JSON.stringify(source.results)), provider: provider(source.provider), ready: source.ready,
   })
 
   effect function send(event: Event): MapsObservation!! {
