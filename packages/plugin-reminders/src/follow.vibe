@@ -240,7 +240,7 @@ export function remindersTaskExactId(value: unknown): string | undefined {
 
 export function remindersTaskStatus(value: unknown): string | undefined {
   const given = remindersTaskValue(value)
-  return given !== undefined && ["Scheduled", "Dismissed", "Completed", "Snoozed", "Running", "Failed"].includes(given)
+  return given !== undefined && ["Scheduled", "Fired", "Acknowledged", "Completed", "Skipped", "Failed", "Dismissed"].includes(given)
     ? given : undefined
 }
 export function remindersTaskRow(row: {
@@ -301,8 +301,11 @@ export effect function reconcile(book: Book): void!RemindersUnavailable {
   const tasks = book.tasks()
   if (tasks === undefined) return
   const rows = tryPromise(() => tasks.list({ ownerVisibleOnly: true })) catch () => undefined
-  if (rows === undefined || !rows.every((row) => remindersTaskRow(row))) return
-  const advanced = try book.store.change((document, now) => reconcileAgentTasks(document, now, rows, book.timeZone))
+  if (rows === undefined) return
+  // Skip a malformed row individually instead of aborting the pass, so
+  // one blank-rendering row cannot stop unrelated reminders following.
+  const visibleRows = rows.filter((row) => remindersTaskRow(row))
+  const advanced = try book.store.change((document, now) => reconcileAgentTasks(document, now, visibleRows, book.timeZone))
   const now = try book.store.now()
   for (const item of (try book.store.read()).items) {
     if (advanced.includes(item.id) || needsTask(item, now, book.timeZone)) try followTask(book, undefined, item)
