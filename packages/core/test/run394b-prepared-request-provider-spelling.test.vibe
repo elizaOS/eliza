@@ -9,4 +9,9 @@ it("A prepared request reads past its spelling", () => {
   assert.strictEqual(guard.budget.model, "gpt")
   body = "{\"model\":\"gpt\"}"
   guard.assertUnchanged()
+  let serialized = ""
+  createPreparedModelRequestGuardOrThrow({ provider: "openai", model: "gpt", attemptLease: null, projectRequest: () => ({ model: "gpt\u206a", messages: [{ role: "user", content: " line one\nline two\u200d " }], at: new Date(0) }), countInputTokens: (text: string) => { serialized = text; return text.length } } as never)
+  assert.strictEqual(serialized.includes("\"model\":\"gpt\""), true)
+  assert.strictEqual(serialized.includes(" line one\\nline two\u200d "), true)
+  assert.strictEqual(serialized.includes("1970-01-01T00:00:00.000Z"), true)
 })
