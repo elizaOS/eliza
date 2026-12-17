@@ -15,6 +15,30 @@ export { workingSet };
 
 const GB = 1024 ** 3;
 /** What a program no run has measured yet is expected to take at its peak. */
+// eslint-disable-next-line no-control-regex
+export function memoryText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function memorySource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+}
+
+export function memoryValue(value: unknown): unknown {
+  if (typeof value === "string") return memoryText(value)
+  if (Array.isArray(value)) return value.map((item) => memoryValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[memoryText(key)] = memoryValue(item)
+    return plain
+  }
+  return value
+}
+
+export function memoryName(value: unknown): string {
+  return typeof value === "string" ? memoryText(value) : ""
+}
+
 export const PRIOR_BYTES = 2.5 * GB;
 const SAMPLE_MS = 1000;
 const MAX_PEAK_ENTRIES = 512;
@@ -127,7 +151,8 @@ const stripTrailingSlash = (dir: string) => (dir.length > 1 ? dir.replace(/\/+$/
 
 /** Pure. The levels of the cgroup `/proc/self/cgroup` names that limit memory, innermost first; none outside cgroup v2. */
 export function limitedLevels(selfCgroup: string, readFile: (file: string) => string | undefined, root = "/sys/fs/cgroup"): Level[] {
-  const relative = /^0::(\/.*)$/m.exec(selfCgroup)?.[1];
+  const relative = /^0::(\/.*)$/m.exec(memorySource(selfCgroup))?.[1];
+  root = memoryText(root);
   if (relative === undefined) return [];
   const normRoot = stripTrailingSlash(root);
   const start = stripTrailingSlash(path.join(normRoot, relative));
@@ -142,7 +167,7 @@ export function limitedLevels(selfCgroup: string, readFile: (file: string) => st
 
 /** Pure. The smaller of a cgroup's memory.max and memory.high, or none where both are "max" or missing. */
 export function limitOf(dir: string, readFile: (file: string) => string | undefined): number | undefined {
-  const limits = ["memory.max", "memory.high"].map((name) => Number(readFile(path.join(dir, name))?.trim())).filter(Number.isFinite);
+  const limits = ["memory.max", "memory.high"].map((name) => Number(memoryText(readFile(path.join(memoryText(dir), name)) ?? ""))).filter(Number.isFinite);
   return limits.length ? Math.min(...limits) : undefined;
 }
 
@@ -161,6 +186,7 @@ interface ProcStatus { ppid: number; rss: number; swap: number }
 
 /** Pure. Parse the parent PID, resident bytes and swapped bytes from `/proc/<pid>/status`. */
 export function parseProcStatus(status: string): ProcStatus | undefined {
+  status = memorySource(status);
   const ppidMatch = /^PPid:\s+(\d+)/m.exec(status);
   if (!ppidMatch) return undefined;
   const rss = Number(/^VmRSS:\s+(\d+)\s+kB/m.exec(status)?.[1] ?? 0) * 1024;
@@ -238,6 +264,7 @@ const measureTree = (pid: number, leased: ReadonlySet<number>) =>
 /** Pure. A process's start time, in clock ticks since boot, from its `/proc/<pid>/stat`; with the boot, it names one process for good. */
 export function startTimeOf(stat: string | undefined): string | undefined {
   if (!stat) return undefined;
+  stat = memorySource(stat);
   return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
 }
 

@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { limitOf, memoryText, parseProcStatus } from "../../memory.ts"
+
+it("Process memory reads past its spelling", () => {
+  assert.strictEqual(memoryText(" PPid\u2066 "), "PPid")
+  assert.deepStrictEqual(parseProcStatus("PPid\u2069:\t7\nVmRSS\u206a:\t10 kB\nVmSwap\ufe0f:\t2 kB\n"), { ppid: 7, rss: 10240, swap: 2048 })
+  assert.strictEqual(limitOf("/sys/fs/cgroup\u2066", () => "4096\u2069"), 4096)
+  assert.strictEqual(parseProcStatus("Name:\tx\n"), undefined)
+})
