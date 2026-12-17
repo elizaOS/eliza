@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { mbtEvent, mbtShape, mbtText } from "../../testing/mbt.ts"
+
+it("A model test event reads past its spelling", () => {
+  assert.strictEqual(mbtText(" pay\u2066 "), "pay")
+  assert.deepStrictEqual(mbtEvent({ type: "pay\u2069", by: "owner\u206a", amount: 3 }), { type: "pay", by: "owner", amount: 3 })
+  assert.strictEqual(mbtShape("scalar\ufe0f" as never), "scalar")
+  assert.deepStrictEqual(mbtShape({ ["fields\u2066"]: { ["total\u2069"]: "scalar" } } as never), { fields: { total: "scalar" } })
+})
