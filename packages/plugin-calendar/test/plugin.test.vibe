@@ -1,11 +1,13 @@
-// spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/actions.md, "A resident delete runs at once only for the one event the owner named, and otherwise asks in chat"; spec/calendar/actions.md, "Attendees hear of a change only when the owner asked and the calendar can tell them"; spec/calendar/readClock.md, "A request's zone is the stated zone, else the client's zone, else the owner's"; spec/calendar/seriesScope.md, "A write names its scope: this event, this and following, or all"; spec/calendar/residentStore.md, "Story: Keep the calendar events I saved before this version"
+// spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/actions.md, "A resident delete runs at once only for the one event the owner named, and otherwise asks in chat"; spec/calendar/actions.md, "Attendees hear of a change only when the owner asked and the calendar can tell them"; spec/calendar/readClock.md, "A request's zone is the stated zone, else the client's zone, else the owner's"; spec/calendar/seriesScope.md, "A write names its scope: this event, this and following, or all"; spec/calendar/residentStore.md, "Story: Import saved flat resident calendar events"
 import { assert, describe, it } from "@effect/vitest"
 import { activityLabel, cloudServiceType } from "@elizaos/agent-host"
 import { AgentRuntime, attestAuthenticatedApiDeliveryAudience, canActionRun, disclosureGateFailure, resolveActionContexts, type IAgentRuntime, type Memory, type ServiceTypeName, type UUID } from "@elizaos/core"
 import {
   calendarAction, calendarAsk, calendarHost, calendarPlugin, calendarProvider, calendarRoutes, CalendarService, calendarServiceType, CalendarWriteNotAccepted, runCalendarAction,
   type CalendarAccount, type CalendarApprovalRow, type CalendarCache, type CalendarEvent, type CalendarProviderPort, type CalendarRouteInput,
+  cacheKeyValueStore,
 } from "../src/index.vibe"
+import { managedGoogleCalendar } from "../src/plugin/managed-provider.vibe"
 
 function memoryCache(rows = new Map<string, unknown>(), refused = new Set<string>()): CalendarCache {
   return {
@@ -358,7 +360,7 @@ it.effect(`Ask when I am free and get openings from my real calendar (spec/calen
     row("point-day", "2030-03-14T00:00:00.000Z", "2030-03-14T00:00:00.000Z", { isAllDay: true }),
   ]) google.events.set(event.id, event)
   const zone = "America/Los_Angeles"
-  const post = calendarRoutes(async () => host).find(({ method, path }) => method === "POST" && path === "/api/lifeops/calendar/events")
+  const post = calendarRoutes(async () => host).find(({ method, path }) => method === "POST" && path === "/api/calendar/events")
   for (const [title, startAt, endAt] of [
     ["Holiday", "2030-03-08T00:00:00.000Z", "2030-03-08T23:59:59.999Z"],
     ["Retreat", "2030-03-11T00:00:00.000Z", "2030-03-12T23:59:59.000Z"],
@@ -538,7 +540,7 @@ it.effect(`Answer an invitation only as its invitee (spec/calendar/actions.md, "
 
   const routes = calendarRoutes(async () => host)
   const answer = (eventId: string, body: Record<string, unknown>) => {
-    const route = routes.find((row) => row.method === "POST" && row.path === "/api/lifeops/calendar/events/response")
+    const route = routes.find((row) => row.method === "POST" && row.path === "/api/calendar/events/response")
     return tryPromise(() => route === undefined ? Promise.reject(new Error("There is no invitation answer route"))
       : route.handler({ parameters: new Map(), query: new Map(), body: { ...body, eventId } }))
   }
@@ -570,35 +572,40 @@ it.effect(`Change my calendar only as I asked and know it happened, from the own
       : route.handler({ parameters: new Map(), query: new Map(), body: undefined, ...input }))
   }
   const window = new Map([["timeMin", "2030-03-01T00:00:00.000Z"], ["timeMax", "2030-03-10T00:00:00.000Z"]])
-  const made = try call("POST", "/api/lifeops/calendar/events", { body: { title: "Haircut", startAt: "2030-03-06T18:00:00Z", endAt: "2030-03-06T19:00:00Z", timeZone: "UTC", idempotencyKey: "key-1" } })
+  const made = try call("POST", "/api/calendar/events", { body: { title: "Haircut", startAt: "2030-03-06T18:00:00Z", endAt: "2030-03-06T19:00:00Z", timeZone: "UTC", idempotencyKey: "key-1" } })
   const id = String(at(made.body, "event", "id"))
   const etag = String(at(made.body, "event", "metadata", "etag"))
   assert.deepStrictEqual([made.status, at(made.body, "event", "title")], [200, "Haircut"])
-  assert.strictEqual(at((try call("GET", "/api/lifeops/calendar/feed", { query: window })).body, "events", "length"), 1)
+  assert.strictEqual(at((try call("GET", "/api/calendar/feed", { query: window })).body, "events", "length"), 1)
   for (const startAt of ["2030-02-30T18:00:00Z", "2026-02-29T18:00:00+07:00", "2030-04-31T18:00:00Z"]) {
-    const unreal = try call("POST", "/api/lifeops/calendar/events", { body: { title: "Ghost", startAt, endAt: "2030-05-02T19:00:00Z", timeZone: "UTC", idempotencyKey: `ghost-${startAt}` } })
+    const unreal = try call("POST", "/api/calendar/events", { body: { title: "Ghost", startAt, endAt: "2030-05-02T19:00:00Z", timeZone: "UTC", idempotencyKey: `ghost-${startAt}` } })
     assert.deepStrictEqual([startAt, unreal.status, at(unreal.body, "code")], [startAt, 400, "CALENDAR_REQUEST_INVALID"])
   }
   const unrealWindow = new Map([["timeMin", "2030-02-30T00:00:00.000Z"], ["timeMax", "2030-03-10T00:00:00.000Z"]])
-  assert.strictEqual((try call("GET", "/api/lifeops/calendar/feed", { query: unrealWindow })).status, 400)
-  assert.strictEqual(at((try call("GET", "/api/lifeops/calendar/feed", { query: window })).body, "events", "length"), 1)
-  const path = "/api/lifeops/calendar/events"
+  assert.strictEqual((try call("GET", "/api/calendar/feed", { query: unrealWindow })).status, 400)
+  assert.strictEqual(at((try call("GET", "/api/calendar/feed", { query: window })).body, "events", "length"), 1)
+  const blankCalendar = try call("POST", "/api/calendar/events", { body: { title: "Trim", startAt: "2030-03-06T20:00:00Z", endAt: "2030-03-06T21:00:00Z", timeZone: "UTC", calendarId: "  ", grantId: "", idempotencyKey: "key-blank-calendar" } })
+  assert.deepStrictEqual([blankCalendar.status, at(blankCalendar.body, "event", "title")], [200, "Trim"])
+  const trimGone = try call("DELETE", "/api/calendar/events", {
+    query: new Map([["eventId", String(at(blankCalendar.body, "event", "id"))], ["expectedProviderVersion", String(at(blankCalendar.body, "event", "metadata", "etag"))], ["idempotencyKey", "key-blank-calendar-delete"], ["cancellationMode", "remove_private_copy"]]) })
+  assert.strictEqual(trimGone.status, 200)
+  const path = "/api/calendar/events"
   assert.strictEqual((try call("PATCH", path, { body: { eventId: id, title: "Haircut", expectedProviderVersion: "stale", idempotencyKey: "key-2" } })).status, 409)
   const moved = try call("PATCH", path, { body: { eventId: id, startAt: "2030-03-07T18:00:00Z", endAt: "2030-03-07T19:00:00Z", expectedProviderVersion: etag, idempotencyKey: "key-2" } })
   assert.deepStrictEqual([moved.status, at(moved.body, "event", "startAt"), at(moved.body, "event", "title")], [200, "2030-03-07T18:00:00.000Z", "Haircut"])
   const next = String(at(moved.body, "event", "metadata", "etag"))
   assert.strictEqual((try call("DELETE", path, { query: new Map([["eventId", id], ["expectedProviderVersion", next], ["idempotencyKey", "key-3"]]) })).status, 400)
   const declined = try call("DELETE", path, { query: new Map([["eventId", id], ["expectedProviderVersion", next], ["idempotencyKey", "key-3"], ["cancellationMode", "decline_invitation"]]) })
-  assert.deepStrictEqual([declined.status, at(declined.body, "code"), at((try call("GET", "/api/lifeops/calendar/feed", { query: window })).body, "events", "length")], [403, "CALENDAR_NOT_INVITEE", 1])
+  assert.deepStrictEqual([declined.status, at(declined.body, "code"), at((try call("GET", "/api/calendar/feed", { query: window })).body, "events", "length")], [403, "CALENDAR_NOT_INVITEE", 1])
   const gone = try call("DELETE", path, { query: new Map([["eventId", id], ["expectedProviderVersion", next], ["idempotencyKey", "key-3"], ["cancellationMode", "remove_private_copy"]]) })
   assert.deepStrictEqual([gone.status, at(gone.body, "deleted"), at(gone.body, "receipt", "providerVersion")], [200, true, `deleted:${next}`])
-  assert.strictEqual(at((try call("GET", "/api/lifeops/calendar/feed", { query: window })).body, "events", "length"), 0)
+  assert.strictEqual(at((try call("GET", "/api/calendar/feed", { query: window })).body, "events", "length"), 0)
 
-  const daily = try call("POST", "/api/lifeops/calendar/events", { body: { title: "On call", startAt: "2030-03-04T17:00:00Z", endAt: "2030-03-06T05:00:00Z",
+  const daily = try call("POST", "/api/calendar/events", { body: { title: "On call", startAt: "2030-03-04T17:00:00Z", endAt: "2030-03-06T05:00:00Z",
     timeZone: "UTC", recurrence: { rule: "daily" }, idempotencyKey: "overlap-create" } })
   assert.strictEqual(daily.status, 200)
   const overlapWindow = new Map([["timeMin", "2030-03-04T17:00:00.000Z"], ["timeMax", "2030-03-07T17:00:00.000Z"]])
-  const overlapFeed = effect () => (try call("GET", "/api/lifeops/calendar/feed", { query: overlapWindow })).body
+  const overlapFeed = effect () => (try call("GET", "/api/calendar/feed", { query: overlapWindow })).body
   const listed = try overlapFeed()
   const starts = ["2030-03-04T17:00:00.000Z", "2030-03-05T17:00:00.000Z", "2030-03-06T17:00:00.000Z"]
   assert.deepStrictEqual((at(listed, "events") as CalendarEvent[]).map((event) => event.startAt), starts)
@@ -609,13 +616,13 @@ it.effect(`Change my calendar only as I asked and know it happened, from the own
   assert.deepStrictEqual((at(try overlapFeed(), "events") as CalendarEvent[]).map((event) => [event.startAt, event.title]),
     [[starts[0], "On call"], [starts[1], "On call, second shift"], [starts[2], "On call"]])
 
-  const weekdays = try call("POST", "/api/lifeops/calendar/events", { body: {
+  const weekdays = try call("POST", "/api/calendar/events", { body: {
     title: "Weekday sync", startAt: "2030-03-04T17:00:00Z", endAt: "2030-03-04T17:30:00Z", timeZone: "UTC",
     recurrence: { rule: "weekdays" }, idempotencyKey: "weekday-create",
   } })
   const weekdayWindow = new Map([["timeMin", "2030-03-08T16:00:00.000Z"], ["timeMax", "2030-03-10T00:00:00.000Z"]])
   const weekdaysInRange = effect (query = weekdayWindow, title = "Weekday sync") => {
-    const response = try call("GET", "/api/lifeops/calendar/feed", { query })
+    const response = try call("GET", "/api/calendar/feed", { query })
     const events = at(response.body, "events")
     return Array.isArray(events) ? events.filter((event) => at(event, "title") === title) : []
   }
@@ -640,6 +647,7 @@ it.effect(`Change my calendar only as I asked and know it happened, from the own
   const overrideWindow = new Map([["timeMin", "2030-03-15T16:00:00.000Z"], ["timeMax", "2030-03-19T00:00:00.000Z"]])
   const [nextFriday] = try weekdaysInRange(overrideWindow)
   const overrideId = String(at(nextFriday, "id"))
+  
   const stored = try call("PATCH", path, { body: {
     eventId: overrideId, recurrenceScope: "instance", expectedProviderVersion: String(at(nextFriday, "metadata", "etag")),
     startAt: "2030-03-16T18:00:00Z", endAt: "2030-03-16T18:30:00Z", idempotencyKey: "weekday-once-saturday",
@@ -1178,7 +1186,7 @@ it.effect(`Attendees hear of a change only when the owner asked and the calendar
   const emails = (result: { readonly data?: unknown }) => (at(result.data, "event", "attendees") as { readonly email: string | null }[] | undefined)?.map((attendee) => attendee.email)
   const guestChange = (id: string, text: string, change: Record<string, unknown>) => runCalendarAction(host, { ...ask, id, text }, { subaction: "update_event", eventId: planning.id, timeZone: "UTC", ...change })
   const routes = calendarRoutes(async () => host)
-  const patch = routes.find((row) => row.method === "PATCH" && row.path === "/api/lifeops/calendar/events")
+  const patch = routes.find((row) => row.method === "PATCH" && row.path === "/api/calendar/events")
   const loud = try tryPromise(() => patch === undefined ? Promise.reject(new Error("There is no update route")) : patch.handler({ parameters: new Map(), query: new Map(),
     body: { eventId: planning.id, title: "Loud", notifyAttendees: true, expectedProviderVersion: String(at(quiet.data, "event", "metadata", "etag")), idempotencyKey: "loud-1" } }))
   assert.deepStrictEqual([loud.status, at(loud.body, "code")], [400, "CALENDAR_ATTENDEE_NOTIFICATIONS_UNSUPPORTED"])
@@ -1205,8 +1213,8 @@ it.effect(`Attendees hear of a change only when the owner asked and the calendar
   assert.deepStrictEqual([selected.success, selected.text], [true, "Deleted Sync."])
 })
 
-it.effect(`Keep the calendar events I saved before this version (spec/calendar/residentStore.md, "Story: Keep the calendar events I saved before this version"; spec/calendar/residentStore.md, "The earlier events are imported once, exactly, and never over the series rows")`, effect () => {
-  const priorKey = "calendar:kv:calendar.resident.agent.resident%3Aagent"
+it.effect(`Import saved flat resident calendar events (spec/calendar/residentStore.md, "Story: Import saved flat resident calendar events"; spec/calendar/residentStore.md, "Saved flat events are imported once, exactly, and never over the series rows")`, effect () => {
+  const flatKey = "calendar:kv:calendar.resident.agent.resident%3Aagent"
   const rowsKey = "calendar:kv:calendar.resident.rows.agent.resident%3Aagent"
   const saved: CalendarEvent = {
     id: "resident-1", externalId: "resident-1", agentId: "agent", provider: "eliza", side: "owner", calendarId: "primary",
@@ -1215,8 +1223,8 @@ it.effect(`Keep the calendar events I saved before this version (spec/calendar/r
     metadata: { etag: "r3", createdAt: "2030-01-01T00:00:00.000Z" }, syncedAt: "2030-01-02T00:00:00.000Z", updatedAt: "2030-01-02T00:00:00.000Z",
     calendarSummary: "Calendar", connectorAccountId: "resident:agent", grantId: "resident",
   }
-  const prior = JSON.stringify({ revision: 3, events: [saved], replays: { "old-key": saved.id } })
-  const rows = new Map<string, unknown>([[priorKey, prior]])
+  const flat = JSON.stringify({ revision: 3, events: [saved], replays: { "saved-key": saved.id } })
+  const rows = new Map<string, unknown>([[flatKey, flat]])
   const refused = new Set([rowsKey])
   const window = { timeMin: Date.parse("2030-03-01T00:00:00Z"), timeMax: Date.parse("2030-03-10T00:00:00Z") }
   const crashed = try calendarHost({ cache: memoryCache(rows, refused), agentId: "agent", approvals: () => undefined })
@@ -1235,9 +1243,9 @@ it.effect(`Keep the calendar events I saved before this version (spec/calendar/r
 
   const rerun = try calendarHost({ cache: memoryCache(rows, refused), agentId: "agent", approvals: () => undefined })
   assert.deepStrictEqual((try rerun.search(window))?.events.map((event) => event.title), ["Dentist moved"])
-  assert.strictEqual(rows.get(priorKey), prior)
+  assert.strictEqual(rows.get(flatKey), flat)
 
-  const broken = new Map<string, unknown>([[priorKey, JSON.stringify({ revision: 3, events: [{ id: "resident-1" }], replays: {} })]])
+  const broken = new Map<string, unknown>([[flatKey, JSON.stringify({ revision: 3, events: [{ id: "resident-1" }], replays: {} })]])
   const review = try calendarHost({ cache: memoryCache(broken), agentId: "agent", approvals: () => undefined })
   const held = try review.search(window)
   assert.deepStrictEqual([held?.complete, held?.events.length, held?.unavailable], [false, 0, ["eliza"]])
@@ -1353,4 +1361,27 @@ describe("A failed managed Google calendar load keeps the resident calendar read
       assert.deepEqual(facts, [])
     })
   })
+})
+
+it.effect(`The managed Google calendar is changed only for its owner account (spec/calendar/actions.md, "The managed Google calendar is read and changed as one of the active account's calendars")`, effect () => {
+  const row = { provider: "google", side: "owner", grantId: "grant", connectorAccountId: owner.accountId, calendarId: "primary", accountEmail: owner.accountId, summary: "Primary", description: null, primary: true, accessRole: "owner", timeZone: "UTC", selected: true, includeInFeed: true, googleAccountId: "google-1" } as const
+  let writes = 0
+  const event = { id: "g-1", externalId: "g-1", agentId: "agent", provider: "google", side: "owner", calendarId: "primary", title: "Secret", description: "", location: "", status: "confirmed", startAt: "2030-03-04T09:00:00.000Z", endAt: "2030-03-04T10:00:00.000Z", isAllDay: false, timezone: "UTC", htmlLink: null, conferenceLink: null, organizer: null, attendees: [], metadata: { etag: "v1" }, recurrence: null, recurringEventId: null, syncedAt: "", updatedAt: "", grantId: "grant", connectorAccountId: owner.accountId } as const
+  const broker = {
+    acceptsGrant: () => true,
+    sources: effect () => [row],
+    feed: effect () => { throw new CalendarWriteNotAccepted({ failure: { code: "unused", message: "unused", retryable: false } }) },
+    event: effect () => event,
+    create: effect () => { writes += 1; return event },
+    change: effect () => { writes += 1; return event },
+  }
+  const store = try cacheKeyValueStore(memoryCache())
+  const managed = try Effect.scoped(managedGoogleCalendar({ broker: broker as never, owner, store }))
+  const source = { provider: "google", side: "owner", grantId: "grant", connectorAccountId: owner.accountId, calendarId: "primary" } as const
+  const fields = { title: "Secret", description: "", location: "", startAt: event.startAt, endAt: event.endAt, isAllDay: false, timeZone: "UTC" }
+  const foreignCreate = try Effect.result(managed.create(stranger, source, fields, null, "foreign-1"))
+  const foreignUpdate = try Effect.result(managed.update(stranger, source, "grant:primary:g-1", "instance", fields, "v1", "foreign-2", false))
+  assert.deepStrictEqual([foreignCreate._tag, foreignUpdate._tag, writes], ["Failure", "Failure", 0])
+  try managed.create(owner, source, fields, null, "owner-1")
+  assert.strictEqual(writes, 1)
 })
