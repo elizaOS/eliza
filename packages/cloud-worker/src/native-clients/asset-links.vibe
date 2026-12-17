@@ -4,12 +4,29 @@ import { json, type Route } from "../http/routes.vibe"
 import { Store } from "../store/connection.vibe"
 import { loadRegistry, servedEnvironment } from "./registry.vibe"
 
+export function assetLinkText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
+export function assetFingerprint(value: string): string {
+  const hex = assetLinkText(value).replace(/[:\s-]/g, "").toUpperCase()
+  return hex.replace(/(..)(?=.)/g, "$1:")
+}
+
+export function assetLinkTarget(packageName: string, fingerprints: readonly string[]) {
+  return {
+    namespace: "android_app",
+    package_name: assetLinkText(packageName).toLowerCase(),
+    sha256_cert_fingerprints: Array.from(new Set(fingerprints.map(assetFingerprint).filter(Boolean))),
+  }
+}
+
 effect function assetLinks() {
   const served = try servedEnvironment()
   const registry = try (try Store).transaction((tx) => loadRegistry(tx, served))
   return json(assetStatements(registry, served).map(({ packageName, fingerprints }) => ({
     relation: ["delegate_permission/common.handle_all_urls"],
-    target: { namespace: "android_app", package_name: packageName, sha256_cert_fingerprints: fingerprints }
+    target: assetLinkTarget(packageName, fingerprints)
   })))
 }
 
