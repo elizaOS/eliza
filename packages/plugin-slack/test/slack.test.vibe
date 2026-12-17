@@ -1691,6 +1691,8 @@ describe('Slack security hardening for webhooks and inbound file downloads (spec
     assert.strictEqual(try failureCode("https://user:pass@files.slack.com/files-pri/T1-F1/report.png"), "SLACK_FILE_HOST_UNTRUSTED")
     assert.strictEqual(try failureCode("https://files.slack-gov.com/files-pri/T1-F1/report.png", "html"), "SLACK_FILE_DOWNLOAD_UNAUTHORIZED")
     assert.strictEqual(try failureCode("https://files.slack-gov.com/files-pri/T1-F1/report.png", "html", 1024, "text/html"), "OK")
+    assert.strictEqual(try failureCode("https://files.slack-gov.com/files-pri/T1-F1/report.png", "html", 1024, "text/html; charset=utf-8"), "OK")
+    assert.strictEqual(try failureCode("https://files.slack-gov.com/files-pri/T1-F1/report.png", "html", 1024, "Text/HTML ; charset=UTF-8"), "OK")
     assert.strictEqual(try failureCode("https://files.slack.com/files-pri/T1-F1/report.png", "redirect-login"), "SLACK_FILE_HOST_UNTRUSTED")
     assert.strictEqual(try failureCode("https://files.slack.com/files-pri/T1-F1/report.png", "forbidden"), "SLACK_FILE_DOWNLOAD_FAILED")
     assert.strictEqual(try failureCode("https://files.slack.com/files-pri/T1-F1/report.png", "oversized", 16), "SLACK_FILE_TOO_LARGE")
