@@ -5,6 +5,42 @@ import { own, type Owned } from "../owned.vibe"
 import { fileReceipt, type Proven, type Receipt } from "../../gen/_machine.ts"
 import { Machine, machine, purgeDueAfterRecord, traceTtlMs, type Event, type Rejected, type TraceChange, type TraceEffect, type TraceRetention, type TraceState } from "../../gen/core__traces.effect.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function traceText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function traceValue(value: unknown, depth = 0, seen: WeakSet<object> = new WeakSet()): unknown {
+  if (typeof value === "string") return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+  if (Array.isArray(value)) {
+    if (depth >= 32 || seen.has(value)) return value
+    seen.add(value)
+    const items = value.map((item) => traceValue(item, depth + 1, seen))
+    seen.delete(value)
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32 || seen.has(value)) return value
+    seen.add(value)
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = traceText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: traceValue(item, depth + 1, seen), writable: true, enumerable: true, configurable: true })
+      else plain[clean] = traceValue(item, depth + 1, seen)
+    }
+    seen.delete(value)
+    return plain
+  }
+  return value
+}
+
+export function traceName(value: unknown): string {
+  return typeof value === "string" ? traceText(value) : ""
+}
+
 const DEFAULT_SIGNAL_WEIGHTS: Record<string, number> = {
   "dpe:parseSuccess": 3.0,
   "dpe:schemaValid": 2.0,
@@ -37,8 +73,8 @@ function compositeScore(scoreCard: ScoreCardData): number {
   for (const signal of scored) {
     const value = signal.value
     if (typeof value !== "number" || Number.isNaN(value)) continue
-    const key = `${signal.source}:${signal.kind}`
-    const wildcardKey = `${signal.source}:*`
+    const key = `${traceText(signal.source)}:${traceText(signal.kind)}`
+    const wildcardKey = `${traceText(signal.source)}:*`
     const weight = signal.weight ?? DEFAULT_SIGNAL_WEIGHTS[key] ?? DEFAULT_SIGNAL_WEIGHTS[wildcardKey] ?? 1.0
     weightedSum += value * weight
     totalWeight += weight
@@ -114,6 +150,8 @@ export effect function purgeTraces({ registry }: { registry: TraceRegistry }) {
 }
 
 export effect function recordTrace({ registry, trace }: { registry: TraceRegistry; trace: ExecutionTrace }) {
+  trace = traceValue(trace) as ExecutionTrace
+  trace = { ...trace, id: traceText(trace.id) as ExecutionTrace["id"], runId: trace.runId === undefined ? trace.runId : traceText(trace.runId) }
   try sendTraceEvent({ registry, event: { type: "beginRecord" } })
   if (try registry.owned.read((state) => purgeDueAfterRecord(state))) try purgeTraces({ registry })
   const runId = try foreignSync(() => trace.runId)
@@ -125,6 +163,9 @@ export effect function recordTrace({ registry, trace }: { registry: TraceRegistr
 }
 
 export effect function enrichTrace({ registry, runId, signal }: { registry: TraceRegistry; runId: string; signal: ScoreSignal }) {
+  runId = traceText(runId)
+  signal = traceValue(signal) as ScoreSignal
+  signal = { ...signal, source: traceText(signal.source), kind: traceText(signal.kind), traceId: signal.traceId === undefined ? signal.traceId : traceText(signal.traceId) }
   const payload = try registry.owned.read((_, current) => current)
   const members = payload.runToTraces.get(runId)
   if (!members) return
@@ -145,7 +186,7 @@ export effect function enrichTrace({ registry, runId, signal }: { registry: Trac
 
 export effect function tracesForRun({ registry, runId }: { registry: TraceRegistry; runId: string }) {
   const payload = try registry.owned.read((_, current) => current)
-  const members = payload.runToTraces.get(runId)
+  const members = payload.runToTraces.get(traceText(runId))
   const traces: ExecutionTrace[] = []
   if (members) {
     for (const id of members) {
@@ -158,7 +199,7 @@ export effect function tracesForRun({ registry, runId }: { registry: TraceRegist
 
 export effect function latestForRun({ registry, runId }: { registry: TraceRegistry; runId: string }) {
   const payload = try registry.owned.read((_, current) => current)
-  const members = payload.runToTraces.get(runId)
+  const members = payload.runToTraces.get(traceText(runId))
   let latest: ExecutionTrace | undefined
   if (members) {
     for (const id of members) {
@@ -170,11 +211,11 @@ export effect function latestForRun({ registry, runId }: { registry: TraceRegist
 }
 
 export effect function deleteTrace({ registry, traceId }: { registry: TraceRegistry; traceId: ExecutionTrace["id"] }) {
-  return try sendTraceEvent({ registry, event: { type: "deleteTrace", id: traceId } })
+  return try sendTraceEvent({ registry, event: { type: "deleteTrace", id: traceText(traceId) as ExecutionTrace["id"] } })
 }
 
 export effect function finalizeRun({ registry, runId }: { registry: TraceRegistry; runId: string }) {
-  return try sendTraceEvent({ registry, event: { type: "finalizeRun", runId } })
+  return try sendTraceEvent({ registry, event: { type: "finalizeRun", runId: traceText(runId) } })
 }
 
 module edge {
