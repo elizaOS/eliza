@@ -3,6 +3,26 @@ import type { MeetingPlatform } from "./meetings.vibe"
 import type { TranscriptSegment } from "./transcripts.vibe"
 import { isObjectRecord, isNonEmptyString } from "./utils/type-guards.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function meetingText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function meetingValue(value: unknown): unknown {
+  if (typeof value === "string") return meetingText(value)
+  if (Array.isArray(value)) return value.map((item) => meetingValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[meetingText(key)] = meetingValue(item)
+    return plain
+  }
+  return value
+}
+
+export function meetingName(value: unknown): string {
+  return typeof value === "string" ? meetingText(value) : ""
+}
+
 export const MEETING_ARTIFACT_SCHEMA_VERSION = "eliza.meeting_artifact.v1" as const
 
 export const MEETING_ARTIFACT_CAPTURE_MODES = [
@@ -411,6 +431,7 @@ function validateTranscriptSpans({
 export function validateMeetingArtifact(
   value: unknown,
 ): MeetingArtifactValidation {
+  value = meetingValue(value)
   const errors: string[] = []
   if (!isObjectRecord(value)) {
     return { valid: false, errors: ["artifact must be an object"] }
@@ -682,6 +703,7 @@ function boundEntityId(binding: MeetingArtifactEntityBinding | undefined): strin
 export function meetingArtifactToTranscriptSegments(
   artifact: MeetingArtifact,
 ): TranscriptSegment[] {
+  artifact = meetingValue(artifact) as MeetingArtifact
   const speakersById = firstById(artifact.diarizedSpeakers)
   const bindingsById = firstById(artifact.entityBindings)
   return artifact.transcriptSpans.map((span) => {

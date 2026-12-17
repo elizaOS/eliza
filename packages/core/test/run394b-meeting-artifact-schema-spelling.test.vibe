@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { meetingArtifactToTranscriptSegments, meetingText, validateMeetingArtifact } from "../src/meeting-artifacts.vibe"
+
+it("A meeting artifact reads past its spelling", () => {
+  assert.strictEqual(meetingText(" eliza.meeting_artifact.v1\u2066 "), "eliza.meeting_artifact.v1")
+  const checked = validateMeetingArtifact({ schemaVersion: "eliza.meeting_artifact.v1\u2069", artifactId: "art\u206a", meeting: {}, media: [], sourceStreams: [], platformParticipants: [], diarizedSpeakers: [], entityBindings: [], transcriptSpans: [], notes: [], actionItems: [], decisions: [], evidenceArtifacts: [] })
+  assert.strictEqual(checked.errors.some((e) => e.includes("schemaVersion")), false)
+  const segments = meetingArtifactToTranscriptSegments({ diarizedSpeakers: [{ id: "sp\u20661", name: { displayName: "Ada\u2069" }, entityBindingId: "bind\u206a" }], entityBindings: [{ id: "bind", status: "merged\ufe0f", mergedIntoEntityId: "ent\u2066", entityId: "old" }], transcriptSpans: [{ id: "span\u2069", speakerId: "sp1", startMs: 0, endMs: 1, text: "hi\u206a", words: [{ text: "hi\ufe0f", startMs: 0, endMs: 1 }] }] } as never)
+  assert.strictEqual(segments[0].id, "span")
+  assert.strictEqual(segments[0].speakerLabel, "Ada")
+  assert.strictEqual(segments[0].speakerEntityId, "ent")
+})
