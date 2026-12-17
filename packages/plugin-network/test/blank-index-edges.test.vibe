@@ -1,6 +1,6 @@
 // spec/network/index.md, "Availability uses the member's own evidence and calendar window"; spec/network/index.md, "A stated weekday or day of the month is read on the member's own calendar"; spec/network/index.md, "Only the authenticated turn may request a state write or relay"; spec/network/index.md, "A successful Network action requires its own matching receipt"; spec/network/index.md, "Only unseen updates for the bound member appear in the read acknowledgement"; spec/network/index.md, "SET_STATE, RELAY and GET_UPDATES act for the member's current turn alone"
 import { assert, it } from "@effect/vitest"
-import { networkIndexId, networkIndexText, createNetworkEdgePlugin, networkIndexKey, networkIndexNote, networkIndexOrigin, networkIndexReceipt, networkIndexSecret, networkIndexUpdate, networkIndexValue } from "../src/index.vibe"
+import { networkIndexId, networkIndexText, createNetworkEdgePlugin, networkIndexKey, networkIndexNote, networkIndexOrigin, networkIndexReceipt, networkIndexSecret, networkIndexUpdate, networkIndexValue, networkIndexConfirm } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(networkIndexText("\u200b"), undefined)
@@ -94,4 +94,13 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(networkIndexId("\u0628\u200C\u0627"), "\u0628\u200C\u0627")
   assert.strictEqual(networkIndexId("a\u200Bb"), undefined)
   assert.strictEqual(networkIndexId("\uFE0F"), undefined)
+})
+;it("review follow-up: blank receipt fields confirm nothing, unchanged still needs current and previous", () => {
+  assert.strictEqual(networkIndexConfirm({ current: "open", previous: "closed", unchanged: false, eventId: "e1" }), true)
+  assert.strictEqual(networkIndexConfirm({ current: "\u200bopen", previous: "closed", unchanged: true, eventId: null }), false)
+  assert.strictEqual(networkIndexConfirm({ current: "open", previous: "", unchanged: true, eventId: null }), false)
+  assert.strictEqual(networkIndexConfirm({ current: "open", previous: "closed", unchanged: false, eventId: "\u200be1" }), false)
+  assert.strictEqual(networkIndexConfirm({ current: "open", previous: "open", unchanged: true, eventId: null }), true)
+  assert.strictEqual(networkIndexValue("\u200bPassed on."), undefined)
+  assert.strictEqual(networkIndexUpdate({ updateId: "u1", summary: "\u200bAna replied" }), false)
 })

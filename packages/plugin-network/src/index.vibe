@@ -319,6 +319,17 @@ export function networkIndexUpdate(item: { readonly updateId: unknown; readonly 
   return networkIndexValue(item.updateId) === item.updateId && networkIndexValue(item.summary) !== undefined
 }
 
+export function networkIndexConfirm(receipt: {
+  readonly current: unknown
+  readonly previous: unknown
+  readonly unchanged: boolean
+  readonly eventId: unknown
+}): boolean {
+  return networkIndexValue(receipt.current) !== undefined
+    && networkIndexValue(receipt.previous) !== undefined
+    && (receipt.unchanged || networkIndexValue(receipt.eventId) !== undefined)
+}
+
 const application = { NtwrkApp: "ntwrk", SlopApp: "slop", PeonApp: "peon", FriendsApp: "friends" } as const
 const stateName: Record<Availability, string> = { OpenAvailability: "open", BusyAvailability: "busy", TravelingAvailability: "traveling", PausedAvailability: "paused" }
 const availabilityOf = { Open: "OpenAvailability", Busy: "BusyAvailability", Traveling: "TravelingAvailability", Paused: "PausedAvailability" } as const
@@ -399,8 +410,7 @@ export function createNetworkEdgePlugin(options: { readonly service: NetworkServ
     const requested = try states.requestAvailability(request, by)
     const idempotencyKey = `state:${turn.memberId}:${turn.messageId}`
     const receipt = try Schema.decodeUnknownEffect(StateReceipt)(try postNetwork(options.service, "/internal/set-state", idempotencyKey, { ...bound, idempotencyKey, state: stateName[next.availability], from: isoDay(next.window.begins), until: isoDay(next.window.ends), note: note ?? null }))
-    if (networkIndexValue(receipt.current) === undefined || networkIndexValue(receipt.previous) === undefined) return failed("The Network service did not confirm the change.")
-    if (!receipt.unchanged && networkIndexValue(receipt.eventId) === undefined) return failed("The Network service did not confirm the change.")
+    if (!networkIndexConfirm(receipt)) return failed("The Network service did not confirm the change.")
     const result: NetworkOutcome = receipt.unchanged ? { tag: "AvailabilityUnchanged" } : { tag: "AvailabilityCommitted", eventId: receipt.eventId ?? "" }
     try states.observe(turn, next, result, From.service)
     return {
