@@ -271,13 +271,19 @@ export function meetingsAccessOwner(ctx: unknown): boolean {
   if (ctx === undefined || ctx === null) return true
   if (typeof ctx !== "object") return false
   const row = ctx as Record<string, unknown>
-  return row.isOwner === true || meetingsAccessValue(row.role) === "OWNER"
+  // Exact role only: a padded " OWNER " was refused before and stays
+  // refused; a missing context counting as owner is the pre-existing
+  // local default, unchanged by this blank-rendering guard.
+  return row.isOwner === true || row.role === "OWNER"
 }
 export function meetingsAccessBody(body: unknown): boolean {
   return typeof body === "object" && body !== null && !Array.isArray(body)
 }
 export function meetingsAccessPlatform(platform: unknown, parsed: unknown): boolean {
-  return platform === undefined || (meetingsAccessValue(platform) !== undefined && platform === parsed)
+  // null/empty platform was ignored and inferred from the URL before;
+  // keep that, while a blank-rendering or padded spelling mismatches.
+  return platform === undefined || platform === null || platform === ""
+    || (meetingsAccessValue(platform) !== undefined && platform === parsed)
 }
 export function meetingsAccessJoinStatus(code: unknown): number {
   const known: Record<string, number> = {

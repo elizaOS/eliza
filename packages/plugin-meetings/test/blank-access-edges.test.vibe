@@ -97,3 +97,12 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(meetingsAccessId("a\u200Bb"), undefined)
   assert.strictEqual(meetingsAccessId("\uFE0F"), undefined)
 })
+
+it("padded owner role refuses and empty platform still infers", () => {
+  assert.strictEqual(meetingsAccessOwner({ role: " OWNER " }), false)
+  assert.strictEqual(meetingsAccessOwner(null), true)
+  assert.strictEqual(meetingsAccessPlatform(null, "zoom"), true)
+  assert.strictEqual(meetingsAccessPlatform("", "zoom"), true)
+  assert.strictEqual(meetingsAccessPlatform(" zoom ", "zoom"), false)
+  assert.strictEqual(meetingsAccessPlatform("zoom", "zoom"), true)
+})
