@@ -1,0 +1,27 @@
+import { assert, describe, it } from "@effect/vitest"
+import { deleteDeviceFiles, listDeviceFiles, makeDeviceDirectory, readDeviceFile } from "../src/index.vibe"
+
+describe("device files zero-width volume", () => {
+  it.effect("works on the volume its zero-width characters hide", effect () => {
+    const volumes: (string | undefined)[] = []
+    const device = {
+      storageState: async () => ({
+        status: "ready", access: "granted",
+        volumes: [{ id: "primary", name: "Internal", primary: true, free: 1000, total: 2000 }],
+      }),
+      storageList: async (input: { volume?: string }) => { volumes.push(input.volume); return { status: "ready", entries: [], truncated: false } },
+      storageSelect: async (input: { volume?: string }) => { volumes.push(input.volume); return { status: "selected", path: "/Documents/notes.txt" } },
+      storageCreateFolder: async (input: { volume?: string }) => { volumes.push(input.volume); return { status: "ready", path: "/Documents/Trips" } },
+      storageTrash: async (input: { volume?: string; paths: readonly string[] }) => {
+        volumes.push(input.volume)
+        return { status: "ready", outcomes: input.paths.map((path) => ({ path, status: "trashed", to: "trash:1" })) }
+      },
+    }
+    const root = { rootPath: "/Documents", volume: "pri\u200bmary\u2066\u2069\u206a\ufe0f" }
+    try listDeviceFiles({ ...root, path: "/Documents" }, device as never)
+    try readDeviceFile({ ...root, path: "/Documents/notes.txt" }, device as never)
+    try makeDeviceDirectory({ ...root, parent: "/Documents", name: "Trips" }, device as never)
+    try deleteDeviceFiles({ ...root, paths: ["/Documents/notes.txt"] }, device as never)
+    try Effect.try(() => assert.deepStrictEqual(volumes, ["primary", "primary", "primary", "primary"]))
+  })
+})
