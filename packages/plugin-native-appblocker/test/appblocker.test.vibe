@@ -181,3 +181,34 @@ it.effect(`iOS Family Controls requires opaque picker tokens and refuses package
     deniedRefused: "refused",
   })
 })
+
+it.effect(`a timed block is refused before the native call when the engine cannot schedule timed blocks, while an indefinite block still applies (spec/nativeAppblocker/index.md, "Story: Block only the apps I selected for a chosen interval")`, effect () => {
+  const status = buildAppBlockerStatus({
+    capabilities: {
+      canSelectApps: true,
+      canBlockApps: true,
+      canScheduleTimedBlocks: false,
+      canUnblockEarly: true,
+      requiresFamilyControls: false,
+      requiresUsageAccess: true,
+      requiresOverlay: true,
+    },
+  })
+  const { port, calls } = createFakeAppBlocker(status)
+
+  const timedRefused = applyAppBlock({ packageNames: ["com.example.social"], durationMinutes: 5 }, port) catch (error) => error instanceof AppBlockSelectionRefused ? "refused" : "unexpected"
+  const blockCallsAfterTimed = calls.filter((call) => call.startsWith("blockApps")).length
+  const indefinite = try applyAppBlock({ packageNames: ["com.example.social"] }, port)
+
+  try checkEqual({
+    timedRefused,
+    blockCallsAfterTimed,
+    indefiniteSuccess: indefinite.success,
+    hasIndefiniteBlockCall: calls.includes("blockApps:com.example.social::indefinite"),
+  }, {
+    timedRefused: "refused",
+    blockCallsAfterTimed: 0,
+    indefiniteSuccess: true,
+    hasIndefiniteBlockCall: true,
+  })
+})
