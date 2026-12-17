@@ -16,62 +16,67 @@ module node {
     Reflect.deleteProperty(globalThis, key)
   }
 }
-import { deleteAmbientSlot, getAmbientSlot, setAmbientSlot } from node
-export { deleteAmbientSlot, getAmbientSlot, setAmbientSlot }
+import { deleteAmbientSlot as deleteRawAmbientSlot, getAmbientSlot as getRawAmbientSlot, setAmbientSlot as setRawAmbientSlot } from node
 
 // eslint-disable-next-line no-control-regex
 export function ambientText(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
 }
 
-// eslint-disable-next-line no-control-regex
-export function ambientSource(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
-}
+const AMBIENT_FIELDS = new Set(["key", "slot", "name", "id"])
 
-const ambientValueIdFields = new Set(["key", "slot", "name", "id"])
-const ambientValueSourceFields = new Set([])
-export function ambientValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
-  if (typeof value === "string") {
-    if (ambientValueIdFields.has(field)) return ambientText(value)
-    if (ambientValueSourceFields.has(field)) return ambientSource(value)
-    return value
-  }
+export function ambientValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys read however they are spelled; only the identifier fields above
+  // are canonicalised as values, every other string round-trips verbatim
+  // (whitespace, line breaks, ZWNJ/ZWJ included). Non-plain values pass
+  // through, cycles/shared references stay shared via the memo, colliding keys keep the first value,
+  // and __proto__ lands as an own property. No depth cap: the memo, not a
+  // depth limit, is what bounds the walk.
+  if (typeof value === "string") return field !== undefined && AMBIENT_FIELDS.has(field) ? ambientText(value) : value
   if (Array.isArray(value)) {
-    if (depth >= 32) return value
     if (seen.has(value)) return seen.get(value)
     const items: unknown[] = []
     seen.set(value, items)
-    for (const item of value) items.push(ambientValue(item, depth + 1, seen, field))
+    for (const item of value) items.push(ambientValue(item, seen, field))
     return items
   }
   if (typeof value === "object" && value !== null) {
     const proto = Object.getPrototypeOf(value)
     if (proto !== Object.prototype && proto !== null) return value
-    if (depth >= 32) return value
     if (seen.has(value)) return seen.get(value)
     const plain: Record<string, unknown> = {}
     seen.set(value, plain)
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      const clean = ambientText(key)
-      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
-      const childField = typeof item === "string" && (ambientValueIdFields.has(field) || ambientValueSourceFields.has(field)) ? field : clean
-      const cleaned = ambientValue(item, depth + 1, seen, childField)
-      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
-      else plain[clean] = cleaned
+      const name = ambientText(key)
+      if (Object.hasOwn(plain, name)) continue
+      Object.defineProperty(plain, name, { value: ambientValue(item, seen, name), enumerable: true, writable: true, configurable: true })
     }
     return plain
   }
   return value
 }
 
-export function ambientName(value: unknown): string {
-  return typeof value === "string" ? ambientText(value) : ""
-}
-
 function ambientSlotKey(key: symbol): symbol {
   const registered = Symbol.keyFor(key)
-  return registered === undefined ? key : Symbol.for(ambientText(registered))
+  if (registered === undefined) return key
+  const clean = ambientText(registered)
+  // An invisible-only key has no canonical form; keep it as itself rather
+  // than collapsing unrelated such keys onto Symbol.for("").
+  return clean === "" ? key : Symbol.for(clean)
+}
+
+// The raw slot accessors canonicalise the same way as the singleton
+// accessors, so a value stored or deleted through either lines up.
+export function getAmbientSlot(key: symbol): unknown {
+  return getRawAmbientSlot(ambientSlotKey(key))
+}
+
+export function setAmbientSlot(key: symbol, value: unknown): void {
+  setRawAmbientSlot(ambientSlotKey(key), value)
+}
+
+export function deleteAmbientSlot(key: symbol): void {
+  deleteRawAmbientSlot(ambientSlotKey(key))
 }
 
 export function getAmbientSingleton<T>(key: symbol, factory: () => T): T {
