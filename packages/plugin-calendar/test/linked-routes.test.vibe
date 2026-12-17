@@ -1,6 +1,7 @@
 // spec/calendar/linkedSync.md, "Story: Link my resident calendar to a verified provider destination"; spec/calendar/linkedSync.md, "Story: Keep a link local or move it to the selected destination only while sync is drained"
 import { assert, it } from "@effect/vitest"
 import { chooseLinkDestination, type CalendarEvent, type CalendarSummary } from "@elizaos/plugin-calendar-client"
+import { admitRoute } from "@elizaos/agent"
 import { calendarHost } from "../src/plugin/host.vibe"
 import { linkedCalendarRoutes } from "../src/plugin/linked-routes.vibe"
 import type { CalendarAccount, CalendarProviderPort } from "../src/plugin/providers.vibe"
@@ -78,6 +79,10 @@ it.effect('Link my resident calendar to a verified provider destination, then ke
   assert.equal((try call("POST", "/links", ask(link))).status, 200)
   const views = try call("GET", "/links", ask(undefined, { view: "events" }))
   const [view] = "links" in views.body && Array.isArray(views.body.links) ? views.body.links : []
+  assert.match(view?.linkId ?? "", /^[A-Za-z0-9_-]{1,128}$/)
+  const listed = routes.map(({ method, path, query, maxBodyBytes }) => ({ method, path, ...(query === undefined ? {} : { query }), ...(maxBodyBytes === undefined ? {} : { maxBodyBytes }) }))
+  const disconnect = admitRoute(listed, { method: "POST", target: `/api/lifeops/calendar/links/${encodeURIComponent(view?.linkId ?? "")}/disconnect`, streamed: false, body: new TextEncoder().encode("{}") })
+  assert.strictEqual(disconnect.tag, "Admitted")
   assert.deepEqual([view?.localEventId, view?.state, view?.event?.title], [standup.id, "dirty", "Standup"])
 
   const resumed = try call("POST", "/sync-control", ask({ operation: "resume", expectedRevision: 1, idempotencyKey: "resume-1" }))

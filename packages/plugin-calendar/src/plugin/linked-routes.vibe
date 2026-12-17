@@ -191,7 +191,7 @@ export function linkedCalendarRoutes(context: () => Promise<LinkedRouteContext |
         providerCalendarId: request.providerCalendarId,
         ...(request.grantId === undefined ? {} : { grantId: request.grantId }),
       }
-      const linkId = `linked-calendar:${await runPromise(digestText(JSON.stringify([held.agentId, request.idempotencyKey])))}`
+      const linkId = `linked-calendar-${await runPromise(digestText(JSON.stringify([held.agentId, request.idempotencyKey])))}`
       const current = await runPromise(Effect.result(control.read()))
       if (Result.isFailure(current)) return failed(current.failure)
       const selected = current.success.destination
