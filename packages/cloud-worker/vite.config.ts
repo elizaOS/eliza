@@ -7,15 +7,30 @@ import type { renderPages as RenderPages } from "./src/pages/render.tsx";
 
 const buildProject = resolve(import.meta.dirname, "tsconfig.build.json");
 
+export function cloudPageText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
+export function cloudPageCss(bundle: unknown): string {
+  const seen = new Set<string>()
+  const sheets: string[] = []
+  for (const output of Object.values(bundle as Record<string, { type: string; fileName: string; source?: unknown }>)) {
+    const fileName = cloudPageText(output.fileName).replace(/\\/g, "/").toLowerCase()
+    if (output.type !== "asset" || !fileName.endsWith(".css") || seen.has(fileName)) continue
+    seen.add(fileName)
+    const source = typeof output.source === "string" ? output.source : new TextDecoder().decode(output.source as Uint8Array)
+    sheets.push(source.replace(/^[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]+/gu, ""))
+  }
+  return sheets.join("")
+}
+
 const pages = (): Plugin => ({
   name: "cloud-pages",
   apply: "build",
   generateBundle: {
     order: "post",
     async handler(_, bundle) {
-      const css = Object.values(bundle)
-        .flatMap((output) => (output.type === "asset" && output.fileName.endsWith(".css") ? [typeof output.source === "string" ? output.source : new TextDecoder().decode(output.source)] : []))
-        .join("");
+      const css = cloudPageCss(bundle);
       for (const fileName of Object.keys(bundle)) delete bundle[fileName];
       const server = await createServer({ configFile: false, root: import.meta.dirname, plugins: [vibelang({ project: buildProject })], appType: "custom", logLevel: "error", server: { middlewareMode: true, hmr: false, ws: false } });
       try {
