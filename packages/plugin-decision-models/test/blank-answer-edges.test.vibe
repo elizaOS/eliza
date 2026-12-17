@@ -1,6 +1,6 @@
 // spec/core/models.md, "Admission checks the complete request without changing its source bytes"; spec/core/models.md, "An aborted active dispatch eventually settles as cancelled"
 import { assert, it } from "@effect/vitest"
-import { decisionAnswerId, decisionAnswerText, decisionAnswerCustom, decisionAnswerTemperature, decisionAnswerValue } from "../src/mock.vibe"
+import { decisionAnswerId, decisionAnswerText, decisionAnswerCustom, decisionAnswerTemperature, decisionAnswerUsable, decisionAnswerValue } from "../src/mock.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(decisionAnswerText("\u200b"), undefined)
@@ -27,7 +27,7 @@ it("blank-rendering text reads as unset", () => {
 it("answer no mock decision by a blank-rendering choice or score", () => {
   assert.strictEqual(decisionAnswerTemperature(0.7), 0.7)
   assert.strictEqual(decisionAnswerTemperature(Number.NaN), 0.5)
-  assert.strictEqual(decisionAnswerTemperature(0), 0.5)
+  assert.strictEqual(decisionAnswerTemperature(0), 0)
   assert.strictEqual(decisionAnswerCustom({ type: "choice", choice: "yes", probabilities: { yes: 0.8, no: 0.2 } }), true)
   assert.strictEqual(decisionAnswerCustom({ type: "choice", choice: "\u200b", probabilities: { yes: 1 } }), false)
   assert.strictEqual(decisionAnswerCustom({ type: "choice", choice: " yes ", probabilities: { yes: 1 } }), false)
@@ -35,6 +35,9 @@ it("answer no mock decision by a blank-rendering choice or score", () => {
   assert.strictEqual(decisionAnswerCustom({ type: "noul", noul: Number.NaN }), false)
   assert.strictEqual(decisionAnswerCustom({ type: "score", score: 2, probabilities: { "0": 0.5, "2": 0.5 } }), true)
   assert.strictEqual(decisionAnswerCustom({ type: "score", score: -1 }), false)
+  assert.strictEqual(decisionAnswerCustom({ type: "score", score: 1e308 }), false)
+  assert.strictEqual(decisionAnswerUsable({ type: "choice", choice: "yes" }, "choice"), true)
+  assert.strictEqual(decisionAnswerUsable({ type: "choice", choice: "yes" }, "noul"), false)
   assert.strictEqual(decisionAnswerValue(" owner "), "owner")
 })
 

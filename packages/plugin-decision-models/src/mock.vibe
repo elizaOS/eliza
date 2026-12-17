@@ -281,7 +281,7 @@ export function decisionAnswerExactId(value: unknown): string | undefined {
 }
 
 export function decisionAnswerTemperature(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0.5
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0.5
 }
 export function decisionAnswerProbabilities(value: unknown): boolean {
   if (value === undefined) return true
@@ -311,10 +311,15 @@ export function decisionAnswerCustom(answer: unknown): boolean {
       && decisionAnswerProbabilities(row.probabilities)
   }
   if (row.type === "score") {
-    return typeof row.score === "number" && Number.isFinite(row.score) && row.score >= 0
+    return typeof row.score === "number" && Number.isFinite(row.score) && row.score >= 0 && row.score <= 1_000_000
       && decisionAnswerProbabilities(row.probabilities)
   }
   return false
+}
+export function decisionAnswerUsable(answer: unknown, type: unknown): boolean {
+  return decisionAnswerCustom(answer)
+    && typeof answer === "object" && answer !== null
+    && (answer as Readonly<Record<string, unknown>>).type === type
 }
 function tokenize(value: unknown): string[] {
   const text = typeof value === "string" ? value : JSON.stringify(value ?? "")
@@ -443,7 +448,7 @@ export function createCalibratedMockDecisionModel(options: CalibratedMockOptions
     const answers: Record<string, DecisionAnswer> = Object.create(null)
     for (const [id, question] of Object.entries(params.questions)) {
       const custom = options.resolver?.(id, question, params)
-      if (custom !== undefined && decisionAnswerCustom(custom) && custom.type === question.type) {
+      if (custom !== undefined && decisionAnswerUsable(custom, question.type)) {
         answers[id] = custom
         continue
       }
