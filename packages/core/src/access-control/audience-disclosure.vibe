@@ -30,6 +30,15 @@ const LEVEL_RANK: Readonly<Record<DisclosureLevel, number>> = Object.freeze({
 
 const EMPTY_UUIDS: readonly UUID[] = Object.freeze([])
 
+export function disclosureText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
+export function disclosureLevel(value: unknown): DisclosureLevel {
+  const plain = typeof value === "string" ? disclosureText(value).toLowerCase() : ""
+  return plain === "full" || plain === "redacted" ? plain : "none"
+}
+
 function isDisclosureLevel(value: unknown): value is DisclosureLevel {
   return value === "full" || value === "redacted" || value === "none"
 }
@@ -38,16 +47,18 @@ export function minDisclosureLevel(
   a: DisclosureLevel,
   b: DisclosureLevel,
 ): DisclosureLevel {
-  return LEVEL_RANK[a] <= LEVEL_RANK[b] ? a : b
+  const left = disclosureLevel(a)
+  const right = disclosureLevel(b)
+  return LEVEL_RANK[left] <= LEVEL_RANK[right] ? left : right
 }
 
 export function disclosureSubjectRecord(
   subject: DisclosureSubject,
 ): ArtifactDisclosureRecord {
   return {
-    scope: subject.scope,
-    ...(subject.scopedEntityId
-      ? { scopedEntityId: subject.scopedEntityId }
+    scope: disclosureText(subject.scope) as DisclosureSubject["scope"],
+    ...(subject.scopedEntityId && disclosureText(subject.scopedEntityId)
+      ? { scopedEntityId: disclosureText(subject.scopedEntityId) as UUID }
       : {}),
     ...(subject.grants ? { grants: subject.grants } : {}),
   }
@@ -57,16 +68,19 @@ function audienceMembers(
   audience: TrustedDeliveryAudience,
 ): readonly UUID[] | null {
   if (!audience || typeof audience !== "object") return null
-  const { participantEntityIds, agentEntityId } = audience
+  const { participantEntityIds } = audience
   if (!Array.isArray(participantEntityIds)) return null
-  if (typeof agentEntityId !== "string" || agentEntityId.length === 0) {
+  const agentEntityId = typeof audience.agentEntityId === "string" ? disclosureText(audience.agentEntityId) : ""
+  if (agentEntityId.length === 0) {
     return null
   }
   const members = new Set<UUID>()
-  for (const id of participantEntityIds) {
-    if (typeof id !== "string" || id.length === 0) return null
+  for (const raw of participantEntityIds) {
+    if (typeof raw !== "string") return null
+    const id = disclosureText(raw)
+    if (id.length === 0) return null
     if (id === agentEntityId) continue
-    members.add(id)
+    members.add(id as UUID)
   }
   return [...members]
 }
@@ -77,7 +91,7 @@ export function resolveAudienceAdmission(
   resolveViewer: (entityId: UUID) => DisclosureLevel,
 ): AudienceAdmission {
   const required: DisclosureLevel = "full"
-  const subjectUsable = !!subject && typeof subject === "object" && isMemoryScope(subject.scope)
+  const subjectUsable = !!subject && typeof subject === "object" && isMemoryScope(disclosureText(subject.scope))
   const members = audienceMembers(audience)
   const perEntity = new Map<UUID, DisclosureLevel>()
   if (members === null || members.length === 0) {
@@ -96,7 +110,7 @@ export function resolveAudienceAdmission(
     if (subjectUsable) {
       try {
         const resolved = resolveViewer(entityId)
-        memberLevel = isDisclosureLevel(resolved) ? resolved : "none"
+        memberLevel = disclosureLevel(resolved)
       } catch {
         memberLevel = "none"
         resolverFailures.push(entityId)
@@ -121,10 +135,11 @@ export function attestedAudienceViewerResolver(
   audience: TrustedDeliveryAudience,
 ): (entityId: UUID) => DisclosureLevel {
   const record = disclosureSubjectRecord(subject)
-  const agentId = audience.agentEntityId
-  const ownerId = audience.canonicalOwnerEntityId
-  return (entityId) => {
-    const ctx: AccessContext = ownerId !== null && entityId === ownerId
+  const agentId = disclosureText(audience.agentEntityId) as UUID
+  const ownerId = audience.canonicalOwnerEntityId === null ? null : disclosureText(audience.canonicalOwnerEntityId)
+  return (rawEntityId) => {
+    const entityId = disclosureText(rawEntityId) as UUID
+    const ctx: AccessContext = ownerId !== null && ownerId !== "" && entityId === ownerId
       ? { requesterEntityId: entityId, role: "OWNER", isOwner: true }
       : { requesterEntityId: entityId }
     return resolveArtifactDisclosure(record, ctx, agentId)

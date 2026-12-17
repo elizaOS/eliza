@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { disclosureLevel, minDisclosureLevel, resolveAudienceAdmission } from "../src/access-control/audience-disclosure.vibe"
+
+it("An audience disclosure reads past its spelling", () => {
+  assert.strictEqual(disclosureLevel(" Full\u2066 "), "full")
+  assert.strictEqual(disclosureLevel("REDACTED\u2069"), "redacted")
+  assert.strictEqual(disclosureLevel("\u206a"), "none")
+  assert.strictEqual(minDisclosureLevel(" Full " as never, "redacted\ufe0f" as never), "redacted")
+  const admission = resolveAudienceAdmission({ scope: "shared" } as never, { participantEntityIds: [" agent-1 ", "member-1\u2066", "member-1"], agentEntityId: "agent-1\u2069", canonicalOwnerEntityId: null } as never, () => " Full " as never)
+  assert.strictEqual(admission.level, "full")
+  assert.deepStrictEqual([...admission.perEntity.keys()], ["member-1"])
+  const blank = resolveAudienceAdmission({ scope: "shared" } as never, { participantEntityIds: ["\u2066"], agentEntityId: "agent-1", canonicalOwnerEntityId: null } as never, () => "full")
+  assert.strictEqual(blank.level, "none")
+})
