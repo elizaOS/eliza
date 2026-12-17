@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { cloneTrajectoryValue, encodeTrajectoryFieldValueOrThrow, trajectoryText } from "../src/runtime/trajectory-recorder.vibe"
+
+it("A trajectory reads past its spelling", () => {
+  assert.strictEqual(trajectoryText(" stage\u2066 "), "stage")
+  const cloned = cloneTrajectoryValue({ ["sta\u2069ge"]: "mod\u206ael", nested: { ["to\ufe0fol"]: "search\u2066" } })
+  assert.deepStrictEqual(cloned, { stage: "model", nested: { tool: "search" } })
+  assert.strictEqual(encodeTrajectoryFieldValueOrThrow("rea\u2069dy"), "ready")
+  assert.strictEqual(encodeTrajectoryFieldValueOrThrow({ ["ki\u206and"]: "tool\ufe0f" }), "{\"kind\":\"tool\"}")
+})

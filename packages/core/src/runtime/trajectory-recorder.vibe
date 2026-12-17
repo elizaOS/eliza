@@ -20,6 +20,30 @@ import {
 
 export { type RecordedStageKind } from "../services/trajectory-semantic-stage.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function trajectoryText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function trajectorySource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+}
+
+export function trajectoryValue(value: unknown): unknown {
+  if (typeof value === "string") return trajectoryText(value)
+  if (Array.isArray(value)) return value.map((item) => trajectoryValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[trajectoryText(key)] = trajectoryValue(item)
+    return plain
+  }
+  return value
+}
+
+export function trajectoryName(value: unknown): string {
+  return typeof value === "string" ? trajectoryText(value) : ""
+}
+
 export interface RecordedUsage {
   promptTokens?: number
   completionTokens?: number
@@ -280,7 +304,7 @@ function sanitizeForRecord(
     return "[MaxDepth]"
   }
   if (value === null) return null
-  if (typeof value === "string") return toWellFormedUnicode(value)
+  if (typeof value === "string") return trajectorySource(toWellFormedUnicode(value))
   if (typeof value === "number") {
     return Number.isFinite(value) ? value : null
   }
@@ -295,7 +319,7 @@ function sanitizeForRecord(
   }
   if (typeof value === "function") {
     const fnName = (value as { name?: string }).name
-    return `[Function ${typeof fnName === "string" && fnName.length > 0 ? fnName : "anonymous"}]`
+    return `[Function ${typeof fnName === "string" && trajectoryText(fnName).length > 0 ? trajectoryText(fnName) : "anonymous"}]`
   }
   if (typeof value === "symbol") {
     return value.toString()
@@ -329,7 +353,7 @@ function sanitizeForRecord(
     for (const [key, entry] of value.entries()) {
       const sanitized = sanitizeForRecord(entry, seen, depth + 1)
       if (sanitized !== undefined) {
-        output[String(key)] = sanitized
+        output[trajectoryText(String(key))] = sanitized
       }
     }
     seen.delete(value)
@@ -372,7 +396,7 @@ function sanitizeForRecord(
     for (const [key, entry] of entries) {
       const sanitized = sanitizeForRecord(entry, seen, depth + 1)
       if (sanitized !== undefined) {
-        output[key] = sanitized
+        output[trajectoryText(key)] = sanitized
       }
     }
     seen.delete(value)
@@ -386,7 +410,7 @@ export function cloneTrajectoryValue<T>(value: T): T {
 }
 
 effect function encodeTrajectoryFieldValue(value: unknown): string!ElizaError {
-  if (typeof value === "string") return value
+  if (typeof value === "string") return trajectorySource(value)
   if (value === undefined || value === null) return ""
   const serialized = JSON.stringify(sanitizeForRecord(value))
   if (serialized === undefined) {
