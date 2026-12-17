@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { commands, deletionText } from "../src/operator/deletion.vibe"
+
+it("A deletion user reads past its spelling", () => {
+  assert.strictEqual(deletionText(" user-1\u2066 "), "user-1")
+  assert.strictEqual(deletionText("Proceed\u2069"), "Proceed")
+  assert.strictEqual(deletionText("confirmed-with-owner\u206a"), "confirmed-with-owner")
+  assert.deepStrictEqual(commands[0]?.words, ["account", "delete"])
+  assert.strictEqual(deletionText("user-2\ufe0f"), "user-2")
+})
