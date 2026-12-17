@@ -399,8 +399,8 @@ export function remindersOpId(value: string | undefined): string | undefined {
 
 export function remindersOpValue(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined
-  const trimmed = value.trim()
-  return trimmed !== "" && remindersOpText(trimmed) === trimmed ? trimmed : undefined
+  const cleaned = remindersOpText(value.trim())?.trim()
+  return cleaned !== undefined && cleaned !== "" && remindersOpId(cleaned) === cleaned ? cleaned : undefined
 }
 
 export function remindersOpExactId(value: unknown): string | undefined {

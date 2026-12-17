@@ -33,6 +33,9 @@ it("change no reminder list by a blank-rendering name or search", () => {
   assert.strictEqual(remindersOpRaw("\u200b"), undefined)
   assert.strictEqual(remindersOpTitle("Buy milk"), "Buy milk")
   assert.strictEqual(remindersOpTitle("\u200b"), undefined)
+  assert.strictEqual(remindersOpName("Groceries\u200b"), "Groceries")
+  assert.strictEqual(remindersOpName("\u200bGroceries"), "Groceries")
+  assert.strictEqual(remindersOpTitle("Buy milk\u200b"), "Buy milk")
   assert.strictEqual(remindersOpValue(" owner "), "owner")
 })
 
