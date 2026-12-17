@@ -10,7 +10,7 @@ export function assetLinkText(value: string): string {
 
 export function assetFingerprint(value: string): string {
   const hex = assetLinkText(value).replace(/[:\s-]/g, "").toUpperCase()
-  return hex.replace(/(..)(?=.)/g, "$1:")
+  return /^[0-9A-F]{64}$/.test(hex) ? hex.replace(/(..)(?=.)/g, "$1:") : ""
 }
 
 export function assetLinkTarget(packageName: string, fingerprints: readonly string[]) {
