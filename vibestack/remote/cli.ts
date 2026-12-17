@@ -459,7 +459,7 @@ const quantile = (values: number[], q: number) => {
 
 function completedPeaks(runs: readonly Pick<RunRecord, "outcome" | "peakBytes" | "swapPeakBytes">[]): number[] {
   return runs.filter((r) => r.outcome !== "oom" && r.outcome !== "cancelled")
-    .map((r) => r.peakBytes + (r.swapPeakBytes ?? 0)).filter((peak) => peak > 0);
+    .map((r) => r.peakBytes + (r.swapPeakBytes ?? 0)).filter((peak) => Number.isFinite(peak) && peak > 0);
 }
 
 /**
@@ -468,10 +468,10 @@ function completedPeaks(runs: readonly Pick<RunRecord, "outcome" | "peakBytes" |
  */
 export function suggestLimit(runs: readonly Pick<RunRecord, "outcome" | "peakBytes" | "swapPeakBytes" | "limitBytes" | "oomCause">[], largestBoxBytes: number | null): { gb: number; capped: boolean } | null {
   const completed = completedPeaks(runs);
-  const oomLimit = Math.max(0, ...runs.filter((r) => r.outcome === "oom" && r.oomCause !== "slice").map((r) => r.limitBytes));
+  const oomLimit = Math.max(0, ...runs.filter((r) => r.outcome === "oom" && r.oomCause !== "slice").map((r) => r.limitBytes).filter((limit) => Number.isFinite(limit) && limit > 0));
   if (!completed.length && !oomLimit) return null;
   const wanted = Math.max(1, Math.ceil((Math.max(quantile(completed, 0.95), oomLimit) * 1.3) / GB));
-  const cap = largestBoxBytes ? Math.max(1, Math.floor((largestBoxBytes * FIT) / GB)) : Infinity;
+  const cap = largestBoxBytes !== null && Number.isFinite(largestBoxBytes) && largestBoxBytes > 0 ? Math.max(1, Math.floor((largestBoxBytes * FIT) / GB)) : Infinity;
   return { gb: Math.min(wanted, cap), capped: wanted > cap };
 }
 
