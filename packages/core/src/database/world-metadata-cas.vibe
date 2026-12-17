@@ -10,49 +10,37 @@ export function worldMetaText(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
 }
 
-// eslint-disable-next-line no-control-regex
-export function worldMetaSource(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
-}
+const WORLD_META_FIELDS = new Set(["roles", "roleSources", "worldId", "reason", "code", "actorId", "entityId", "role", "source", "action", "type", "kind"])
 
-const worldMetaValueIdFields = new Set(["roles", "roleSources", "worldId", "reason", "code", "actorId", "entityId", "role", "source", "action", "type", "kind"])
-const worldMetaValueSourceFields = new Set([])
-export function worldMetaValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
-  if (typeof value === "string") {
-    if (worldMetaValueIdFields.has(field)) return worldMetaText(value)
-    if (worldMetaValueSourceFields.has(field)) return worldMetaSource(value)
-    return value
-  }
+export function worldMetaValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys read however they are spelled; only the identifier fields above
+  // are canonicalised as values, every other string round-trips verbatim
+  // (whitespace, line breaks, ZWNJ/ZWJ included). Non-plain values pass
+  // through, cycles/shared references stay shared via the memo, colliding keys are refused as ambiguous rather than resolved,
+  // and __proto__ lands as an own property. No depth cap: the memo, not a
+  // depth limit, is what bounds the walk.
+  if (typeof value === "string") return field !== undefined && WORLD_META_FIELDS.has(field) ? worldMetaText(value) : value
   if (Array.isArray(value)) {
-    if (depth >= 32) return value
     if (seen.has(value)) return seen.get(value)
     const items: unknown[] = []
     seen.set(value, items)
-    for (const item of value) items.push(worldMetaValue(item, depth + 1, seen, field))
+    for (const item of value) items.push(worldMetaValue(item, seen, field))
     return items
   }
   if (typeof value === "object" && value !== null) {
     const proto = Object.getPrototypeOf(value)
     if (proto !== Object.prototype && proto !== null) return value
-    if (depth >= 32) return value
     if (seen.has(value)) return seen.get(value)
     const plain: Record<string, unknown> = {}
     seen.set(value, plain)
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      const clean = worldMetaText(key)
-      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
-      const childField = typeof item === "string" && (worldMetaValueIdFields.has(field) || worldMetaValueSourceFields.has(field)) ? field : clean
-      const cleaned = worldMetaValue(item, depth + 1, seen, childField)
-      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
-      else plain[clean] = cleaned
+      const name = worldMetaText(key)
+      if (Object.hasOwn(plain, name)) throw new Error(`ambiguous duplicate key after cleaning: ${name}`)
+      Object.defineProperty(plain, name, { value: worldMetaValue(item, seen, name), enumerable: true, writable: true, configurable: true })
     }
     return plain
   }
   return value
-}
-
-export function worldMetaName(value: unknown): string {
-  return typeof value === "string" ? worldMetaText(value) : ""
 }
 
 export const WORLD_METADATA_REVISION_KEY = "__eliza_world_metadata_revision" as const
@@ -63,8 +51,13 @@ export function worldMetadataValueEquals(
   left: unknown,
   right: unknown,
 ): boolean {
-  left = worldMetaValue(left)
-  right = worldMetaValue(right)
+  try {
+    left = worldMetaValue(left)
+    right = worldMetaValue(right)
+  } catch {
+    // Ambiguous duplicate keys are a divergence, never an equality.
+    return false
+  }
   if (left === right) return true
   if (Array.isArray(left) && Array.isArray(right)) {
     return (
@@ -90,18 +83,30 @@ export function worldMetadataValueEquals(
 export function getWorldMetadataRevision(
   metadata: Metadata | undefined,
 ): number | null {
-  const value = metadata === undefined ? undefined : (worldMetaValue(metadata) as Metadata)[WORLD_METADATA_REVISION_KEY]
+  let value: unknown
+  try {
+    value = metadata === undefined ? undefined : (worldMetaValue(metadata) as Metadata)[WORLD_METADATA_REVISION_KEY]
+  } catch {
+    // Ambiguous duplicate keys: malformed, not order-dependent.
+    return null
+  }
   if (value === undefined) return 0
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
     ? value
     : null
 }
 
-effect function cloneMetadata(metadata: Metadata | undefined): Metadata!Foreign {
+effect function cloneMetadata(metadata: Metadata | undefined): Metadata!(ElizaError | Foreign) {
   const cloned = try foreignSync(() => structuredClone(metadata ?? {}) as Metadata)
-  return worldMetaValue(cloned) as Metadata
+  try {
+    return worldMetaValue(cloned) as Metadata
+  } catch {
+    throw new ElizaError("World metadata carries ambiguous duplicate keys", {
+      code: "WORLD_METADATA_STALE_WRITE",
+      context: { reason: "malformed_revision" },
+    })
+  }
 }
-
 effect function requireFreshWorldMetadataRevision(
   storedMetadata: Metadata | undefined,
   writerMetadata: Metadata | undefined,
@@ -186,7 +191,7 @@ export const advanceWorldMetadataRevisionOrThrow = thrown(advanceWorldMetadataRe
 effect function appendWorldMetadataRoleAudit(
   metadata: Metadata | undefined,
   audit: Record<string, unknown>,
-): Metadata!Foreign {
+): Metadata!(ElizaError | Foreign) {
   const replacement = try cloneMetadata(metadata)
   const prior = replacement[WORLD_METADATA_ROLE_AUDIT_KEY]
   const entries = Array.isArray(prior) ? prior : []
@@ -200,7 +205,7 @@ export const appendWorldMetadataRoleAuditOrThrow = thrown(appendWorldMetadataRol
 
 effect function initializeWorldMetadataRevision(
   metadata: Metadata | undefined,
-): Metadata!Foreign {
+): Metadata!(ElizaError | Foreign) {
   const replacement = try cloneMetadata(metadata)
   replacement[WORLD_METADATA_REVISION_KEY] = 0
   return replacement

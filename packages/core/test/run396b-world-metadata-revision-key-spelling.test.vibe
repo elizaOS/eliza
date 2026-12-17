@@ -13,4 +13,9 @@ it("World metadata keys read past their spelling", () => {
   const audited = appendWorldMetadataRoleAuditOrThrow({ ["__eliza_role_audit\u2066"]: [{ actorId: "user-1", note: " keep\u200cme\u2069 " }] } as never, { actorId: "user\u2069-2", role: "adm\u206ain", note: " keep\u200cme\ufe0f " })
   assert.deepStrictEqual(audited.__eliza_role_audit, [{ actorId: "user-1", note: " keep\u200cme\u2069 " }, { actorId: "user-2", role: "admin", note: " keep\u200cme\ufe0f " }])
   assert.deepStrictEqual(worldMetaValue({ worldId: "w\u2066", note: " keep\u200cme\u2069 " }), { worldId: "w", note: " keep\u200cme\u2069 " })
+  // Ambiguous duplicates are refused, not resolved by insertion order:
+  // a disguised second revision/roles key is malformed/divergent.
+  assert.strictEqual(getWorldMetadataRevision({ __eliza_world_metadata_revision: 3, ["__eliza_world_metadata_revision\u2069"]: 99 } as never), null)
+  assert.strictEqual(worldMetadataValueEquals({ roles: { "user-1": "admin" }, ["roles\u2066"]: { "user-1": "member" } }, { roles: { "user-1": "admin" } }), false)
+  assert.throws(() => mergeWorldMetadataForUncheckedWriteOrThrow({ __eliza_world_metadata_revision: 3 } as never, { roles: {}, ["roles\u2069"]: {} } as never, "world-1"))
 })
