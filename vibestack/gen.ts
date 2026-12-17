@@ -22,6 +22,42 @@ import path from "node:path";
 import type { ComparisonShape } from "./conformance.ts";
 import type { ModuleIR } from "./targets/types.ts";
 
+// eslint-disable-next-line no-control-regex
+export function genNameText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function genNameValue(value: unknown, depth = 0, seen: WeakSet<object> = new WeakSet()): unknown {
+  if (typeof value === "string") return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+  if (Array.isArray(value)) {
+    if (depth >= 32 || seen.has(value)) return value
+    seen.add(value)
+    const items = value.map((item) => genNameValue(item, depth + 1, seen))
+    seen.delete(value)
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32 || seen.has(value)) return value
+    seen.add(value)
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = genNameText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: genNameValue(item, depth + 1, seen), writable: true, enumerable: true, configurable: true })
+      else plain[clean] = genNameValue(item, depth + 1, seen)
+    }
+    seen.delete(value)
+    return plain
+  }
+  return value
+}
+
+export function genNameName(value: unknown): string {
+  return typeof value === "string" ? genNameText(value) : ""
+}
+
 export interface Model extends Roles {
   name: string;
   /** The source in the project, or std/ for a spec shipped with the tools. */
@@ -69,6 +105,7 @@ export interface Model extends Roles {
  * its instances, and no program runs them.
  */
 export const kindModel = (name: string, source: string, imports: string[], kind: Kind): Model => {
+  name = genNameText(name); source = genNameText(source); imports = imports.map((entry) => genNameText(entry)); kind = genNameValue(kind) as Kind;
   const emptyRoles: Roles = {
     stateType: undefined, transitions: [], always: [], sometimes: [], steps: [], leadsTo: [], laws: [], opaques: [],
     sender: undefined, output: undefined, refines: undefined, admits: undefined, subsets: [], checks: [],
@@ -116,7 +153,7 @@ const TAKEN = new Set([...EMITTED, ...HARNESS, ...REFLECTED, ...`
   assigned least greatest older hide
 `.split(/\s+/).filter(Boolean)]);
 /** Whether a name is one gen, TypeScript or an Effect adapter keeps for itself, which a spec's instance cannot take either. */
-export const taken = (n: string) => TAKEN.has(n) || GENERATED.test(n) || ADAPTER.includes(n);
+export const taken = (n: string) => { const plain = genNameText(n); return TAKEN.has(plain) || GENERATED.test(plain) || ADAPTER.includes(plain); };
 const RULE_OR_GUARD = new RegExp(`^(${[...ROLES, "can"].join("|")})[A-Z]`);
 const GENERATED = new RegExp(`^(${[...HELPERS, "eval", "Out", "set", "opaque", "table", "else"].join("|")})_|^x\\d+$|__\\d+$`);
 const WITNESS_PREFIX = "eval_witness_";
@@ -178,6 +215,7 @@ function orderedConstants(code: Json[]): Json[] {
 }
 
 export function generate(ir: Json, name: string, source: string, origin: (def: string) => Origin | undefined, deps: Map<string, Model>): Model {
+  ir = genNameValue(ir); name = genNameText(name); source = genNameText(source); deps = new Map([...deps.entries()].map(([key, model]) => [genNameText(key), model]));
   // Quint assigns IDs as it parses the source, then reorders declarations for typechecking.
   // Emit by numeric source ID so a simulator-only declaration cannot reshuffle the ordinary model.
   const module = ir.modules.find((m: Json) => m.name === name) ?? fail(`module ${name} not found`);
