@@ -11,20 +11,40 @@ import type { Json, Types } from "./types.ts";
  */
 export interface Admission { senders: string[]; steps: { name: string; admitted: string[]; exact: boolean }[] }
 
+// eslint-disable-next-line no-control-regex
+export function admissionText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function admissionValue(value: unknown): unknown {
+  if (typeof value === "string") return admissionText(value)
+  if (Array.isArray(value)) return value.map((item) => admissionValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[admissionText(key)] = admissionValue(item)
+    return plain
+  }
+  return value
+}
+
+export function admissionName(value: unknown): string {
+  return typeof value === "string" ? admissionText(value) : ""
+}
+
 /** A condition this module does not evaluate: it leaves the table as it was, and no longer exact. */
 class Unread extends Error {}
 
 type Value = boolean | number | string | Value[];
 
 /** The conjuncts of a guard: what its top-level `and`s join. */
-const conjuncts = (e: Json): Json[] => (e.kind === "app" && e.opcode === "and" ? e.args.flatMap(conjuncts) : [e]);
+const conjuncts = (e: Json): Json[] => (admissionName(e.kind) === "app" && admissionName(e.opcode) === "and" ? e.args.flatMap(conjuncts) : [e]);
 
 /** Whether an expression names one of `params`, wherever it does. */
 const reads = (e: Json, params: ReadonlySet<string>): boolean =>
-  e.kind === "name" ? params.has(e.name)
-  : e.kind === "app" ? e.args.some((arg: Json) => reads(arg, params))
-  : e.kind === "lambda" ? reads(e.expr, params)
-  : e.kind === "let" && (reads(e.opdef.expr, params) || reads(e.expr, params));
+  admissionName(e.kind) === "name" ? params.has(admissionName(e.name))
+  : admissionName(e.kind) === "app" ? e.args.some((arg: Json) => reads(arg, params))
+  : admissionName(e.kind) === "lambda" ? reads(e.expr, params)
+  : admissionName(e.kind) === "let" && (reads(e.opdef.expr, params) || reads(e.expr, params));
 
 /**
  * How a condition is evaluated on names bound to variants: `funs` and `vals` are the module's own definitions, which
@@ -32,9 +52,9 @@ const reads = (e: Json, params: ReadonlySet<string>): boolean =>
  * `Unread` on anything else.
  */
 function reading(funs: Json[], vals: Json[], variants: ReadonlySet<string>) {
-  const defined = new Map(funs.map((d) => [d.name as string, d]));
-  const constants = new Map(vals.map((d) => [d.name as string, d]));
-  const same = (a: Value, b: Value): boolean => (Array.isArray(a) && Array.isArray(b) ? a.every((x) => b.some((y) => same(x, y))) && b.every((y) => a.some((x) => same(x, y))) : a === b);
+  const defined = new Map(funs.map((d) => [admissionText(d.name as string), d]));
+  const constants = new Map(vals.map((d) => [admissionText(d.name as string), d]));
+  const same = (a: Value, b: Value): boolean => (Array.isArray(a) && Array.isArray(b) ? a.every((x) => b.some((y) => same(x, y))) && b.every((y) => a.some((x) => same(x, y))) : typeof a === "string" && typeof b === "string" ? admissionText(a) === admissionText(b) : a === b);
   const truth = (v: Value): boolean => (typeof v === "boolean" ? v : (() => { throw new Unread(); })());
   const members = (v: Value): Value[] => (Array.isArray(v) ? v : (() => { throw new Unread(); })());
   const evaluate = (e: Json, env: ReadonlyMap<string, Value>, depth = 0): Value => {
@@ -89,8 +109,12 @@ const plain = (t: Json | undefined, { resolve, fields, tagged }: Types): string[
 };
 
 /** The table of a machine whose sender type is a plain sum; undefined for any other, whose senders cannot be listed. */
-export function admission(transitions: Transition[], sender: Json | undefined, funs: Json[], vals: Json[], variants: ReadonlySet<string>, types: Types): Admission | undefined {
-  const senders = plain(sender, types);
+export function admission(rawTransitions: Transition[], sender: Json | undefined, rawFuns: Json[], rawVals: Json[], rawVariants: ReadonlySet<string>, types: Types): Admission | undefined {
+  const transitions = admissionValue(rawTransitions) as Transition[];
+  const funs = admissionValue(rawFuns) as Json[];
+  const vals = admissionValue(rawVals) as Json[];
+  const variants = new Set([...rawVariants].map((name) => admissionText(name)));
+  const senders = plain(sender, types)?.map((name) => admissionText(name));
   if (!senders) return undefined;
   const holds = reading(funs, vals, variants);
   const steps = transitions.map((t) => {
@@ -113,13 +137,18 @@ export function admission(transitions: Transition[], sender: Json | undefined, f
 export interface Subset { predicate: string; of: Json; held: string[]; name: string }
 
 /** The name of the type a predicate on a sum narrows to. */
-export const subsetName = (predicate: string, sum: string): string => {
+export const subsetName = (rawPredicate: string, rawSum: string): string => {
+  const predicate = admissionText(rawPredicate);
+  const sum = admissionText(rawSum);
   const said = predicate.replace(/^is(?=[A-Z])/, "");
   return said[0].toUpperCase() + said.slice(1) + sum;
 };
 
 /** The subsets the module's predicates define; `free` says whether a name is still unused. `sig` gives a definition's parameters and result. */
-export function subsets(funs: Json[], vals: Json[], variants: ReadonlySet<string>, sig: (d: Json) => { params: { name: string; type: Json }[]; result: Json }, free: (name: string) => boolean, types: Types): Subset[] {
+export function subsets(rawFuns: Json[], rawVals: Json[], rawVariants: ReadonlySet<string>, sig: (d: Json) => { params: { name: string; type: Json }[]; result: Json }, free: (name: string) => boolean, types: Types): Subset[] {
+  const funs = admissionValue(rawFuns) as Json[];
+  const vals = admissionValue(rawVals) as Json[];
+  const variants = new Set([...rawVariants].map((name) => admissionText(name)));
   const holds = reading(funs, vals, variants);
   return funs.flatMap((d): Subset[] => {
     const { params, result } = sig(d);
@@ -140,7 +169,8 @@ export function subsets(funs: Json[], vals: Json[], variants: ReadonlySet<string
 export interface Check { predicate: string; of: Json; name: string }
 
 /** The checks the module's predicates define. `sig` gives a definition's parameters and result. */
-export function checks(funs: Json[], sig: (d: Json) => { params: { name: string; type: Json }[]; result: Json }, types: Types): Check[] {
+export function checks(rawFuns: Json[], sig: (d: Json) => { params: { name: string; type: Json }[]; result: Json }, types: Types): Check[] {
+  const funs = admissionValue(rawFuns) as Json[];
   return funs.flatMap((d): Check[] => {
     const { params, result } = sig(d);
     return /^valid[A-Z]/.test(d.name) && params.length === 1 && result.kind === "bool" && !plain(params[0].type, types)

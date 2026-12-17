@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { admissionText, checks, subsetName } from "../../gen/admits.ts"
+
+it("A sender reads past its spelling", () => {
+  assert.strictEqual(admissionText(" owner\u2066 "), "owner")
+  assert.strictEqual(subsetName("isOpen\u2069", "Phase\u206a"), "OpenPhase")
+  const found = checks([{ name: "validGeometry\ufe0f" }] as never, () => ({ params: [{ name: "g", type: { kind: "const", name: "Geometry" } }], result: { kind: "bool" } }) as never, { resolve: () => undefined, fields: () => [], tagged: () => false } as never)
+  assert.deepStrictEqual(found.map((check) => check.name), ["ValidGeometry"])
+  assert.strictEqual(admissionText("canPay\u2066"), "canPay")
+})
