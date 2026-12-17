@@ -1,0 +1,25 @@
+import { assert, describe, it } from "@effect/vitest"
+import { place, route } from "../src/client/contracts.vibe"
+
+describe("maps zero-width provider identity", () => {
+  it.effect("keeps the place and route from the provider their zero-width characters hide", effect () => {
+    const keptPlace = try place({
+      providerId: "clo\u200bud\u2066\u2069\u206a\ufe0f", id: "place-1", name: "Ferry Building",
+      coordinate: { latitude: 37.7955, longitude: -122.3937 },
+      attribution: "OpenStreetMap contributors", fetchedAt: 1700000000000,
+    }, "cloud")
+    const keptRoute = try route({
+      providerId: "clo\u2066ud\u2069", id: "route-1",
+      from: { latitude: 37.7955, longitude: -122.3937 },
+      to: { latitude: 37.7749, longitude: -122.4194 },
+      mode: "walk",
+      geometry: [{ latitude: 37.7955, longitude: -122.3937 }, { latitude: 37.7749, longitude: -122.4194 }],
+      distanceMeters: 1000, durationSeconds: 600, steps: [],
+      attribution: "OpenStreetMap contributors", fetchedAt: 1700000000000, traffic: "none",
+    }, "cloud")
+    try Effect.try(() => {
+      assert.strictEqual(keptPlace.providerId, "cloud")
+      assert.strictEqual(keptRoute.providerId, "cloud")
+    })
+  })
+})
