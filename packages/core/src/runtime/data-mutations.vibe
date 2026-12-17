@@ -52,6 +52,56 @@ interface MutationOwner {
 
 type MemoryPatch = Partial<Memory> & { id: UUID; metadata?: MemoryMetadata }
 
+// eslint-disable-next-line no-control-regex
+export function memoryTableText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function memoryTableSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const memoryTableValueIdFields = new Set(["tableName", "type", "kind", "source"])
+const memoryTableValueSourceFields = new Set([])
+export function memoryTableValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (memoryTableValueIdFields.has(field)) return memoryTableText(value)
+    if (memoryTableValueSourceFields.has(field)) return memoryTableSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(memoryTableValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = memoryTableText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (memoryTableValueIdFields.has(field) || memoryTableValueSourceFields.has(field)) ? field : clean
+      const cleaned = memoryTableValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function memoryTableName(value: unknown): string {
+  return typeof value === "string" ? memoryTableText(value) : ""
+}
+
 function invalidate(host: RuntimeDataMutationsHost, kind: MutationKind, roomIds: readonly UUID[]): void {
   const plan = cachePlan(kind)
   if (plan.entities) host.invalidateTurnEntityDetails()
@@ -139,7 +189,7 @@ effect function upsertMemories(
   const messageIds: UUID[] = []
   const messageRoomIds = new Set<UUID>()
   for (const { memory, tableName } of memories) {
-    if (tableName !== "messages") continue
+    if (memoryTableText(tableName) !== "messages") continue
     messageRoomIds.add(memory.roomId)
     if (memory.id) {
       messages.push(memory as Memory & { id: UUID })
@@ -171,7 +221,7 @@ effect function createMemories(
           },
         })),
       ),
-    () => memories.filter((entry) => entry.tableName === "messages" && entry.memory.roomId).map((entry) => entry.memory.roomId),
+    () => memories.filter((entry) => memoryTableText(entry.tableName) === "messages" && entry.memory.roomId).map((entry) => entry.memory.roomId),
   )
 }
 
@@ -439,13 +489,13 @@ effect function createMemory(
   const stored = redactMemoryText(owner.host, { ...memory, agentId: memory.agentId ?? owner.runtime.agentId })
   const insert = foreign(() => owner.runtime.adapter.createMemories([{ memory: stored, tableName, unique }]))
   let ids: UUID[]
-  if (tableName === "facts") {
+  if (memoryTableText(tableName) === "facts") {
     const outcome = try writeFact(owner, stored, insert)
     if (!Array.isArray(outcome)) return outcome
     ids = outcome
   } else ids = try insert
 
-  if (tableName === "messages" && stored.roomId) {
+  if (memoryTableText(tableName) === "messages" && stored.roomId) {
     invalidate(owner.host, "MessageCreate", [stored.roomId])
   }
   const memoryId = ids[0]
