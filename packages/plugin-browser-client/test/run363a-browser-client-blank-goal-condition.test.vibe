@@ -12,6 +12,15 @@ describe("parseGoalContract blank-rendering condition", () => {
     assert.strictEqual(parseGoalContract("Read the price", {
       segments: [{ text: "Read the price", role: "requirement", kind: "read", condition: "\u00ad" }],
     }), undefined)
+    assert.strictEqual(parseGoalContract("Read the price", {
+      segments: [{ text: "Read the price", role: "requirement", kind: "read", condition: "\u{E0100}" }],
+    }), undefined)
+    assert.strictEqual(parseGoalContract("Read the price", {
+      segments: [{ text: "Read the price", role: "requirement", kind: "read", condition: "\u{1D173}" }],
+    }), undefined)
+    assert.strictEqual(parseGoalContract("Read the price", {
+      segments: [{ text: "Read the price", role: "requirement", kind: "read", condition: "\u{1BCA0}" }],
+    }), undefined)
     assert.isDefined(parseGoalContract("Read the price", {
       segments: [{ text: "Read the price", role: "requirement", kind: "read", condition: "Price visible" }],
     }))
