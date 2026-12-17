@@ -266,7 +266,7 @@ export function notesSelectorExactId(value: unknown): string | undefined {
 export function notesSelectorKind(selector: unknown): "title" | "query" | "read-text" | undefined {
   return selector === "title" || selector === "query" || selector === "read-text" ? selector : undefined
 }
-function notesSelectorValue0(value: unknown): string | undefined {
+export function notesSelectorValue0(value: unknown): string | undefined {
   return typeof value === "string" && notesSelectorText(value) !== undefined ? value : undefined
 }
 export function notesSelectorKey(title: unknown, body: unknown, color: unknown): boolean {
@@ -325,7 +325,7 @@ function textDataKey(note: StickyNote): string {
 }
 
 export function plainNoteContentKey(title: string, body: string, color: string): string {
-  return notesSelectorKey(title, body, color) ? ["", title, body, color, ""].join("\u0000") : ""
+  return ["", title, body, color, ""].join("\u0000")
 }
 
 export function noteContentKey(note: StickyNote): string {

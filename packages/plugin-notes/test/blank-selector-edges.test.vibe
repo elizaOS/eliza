@@ -1,6 +1,6 @@
 // spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked"
 import { assert, it } from "@effect/vitest"
-import { notesSelectorId, notesSelectorText, notesSelectorKey, notesSelectorKind, notesSelectorValue, notesSelectorValue0 } from "../src/lookup.vibe"
+import { notesSelectorId, notesSelectorText, notesSelectorKey, notesSelectorKind, notesSelectorValue, notesSelectorValue0, plainNoteContentKey } from "../src/lookup.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(notesSelectorText("\u200b"), undefined)
@@ -34,6 +34,8 @@ it("match no note by a blank-rendering selector or lookup value", () => {
   assert.strictEqual(notesSelectorKey("Groceries", "", ""), true)
   assert.strictEqual(notesSelectorKey("\u200b", "milk", "pink"), false)
   assert.strictEqual(notesSelectorValue0(" owner "), " owner ")
+  assert.notStrictEqual(plainNoteContentKey("\u200b", "milk", "pink"), plainNoteContentKey("", "eggs", "pink"))
+  assert.notStrictEqual(plainNoteContentKey("\u200b", "milk", "pink"), "")
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
