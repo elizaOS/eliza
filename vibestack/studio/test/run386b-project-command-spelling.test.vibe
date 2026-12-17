@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { formatAppCommand, markComponentsUnavailable, projectIdText, projectText, shouldFetchComponents } from "../src/page/projectView.ts"
+
+it("A project reads past its spelling", () => {
+  assert.strictEqual(projectText(" cargo build\u2066 "), "cargo build")
+  assert.strictEqual(formatAppCommand(" build\u2069 "), "pnpm build")
+  assert.strictEqual(projectIdText(" project-1\u206a "), "project-1")
+  const snap = { project: { id: "project-2" }, graphs: {}, app: { script: " Cargo\ufe0f build " } }
+  assert.isFalse(shouldFetchComponents(snap as never))
+  markComponentsUnavailable(" project-3\u2066 ")
+  assert.isFalse(shouldFetchComponents({ project: { id: "project-3" }, graphs: {}, app: { script: "vite" } } as never))
+})
