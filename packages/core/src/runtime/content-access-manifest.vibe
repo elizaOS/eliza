@@ -13,6 +13,26 @@ import {
 } from "../types/content-manifest.vibe"
 import type { PlannerTrajectory } from "./planner-types.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function manifestText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function manifestValue(value: unknown): unknown {
+  if (typeof value === "string") return manifestText(value)
+  if (Array.isArray(value)) return value.map((item) => manifestValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[manifestText(key)] = manifestValue(item)
+    return plain
+  }
+  return value
+}
+
+export function manifestName(value: unknown): string {
+  return typeof value === "string" ? manifestText(value) : ""
+}
+
 export interface DeriveCompactionContentManifestsOptions {
   lastUsedAt: string
 }
@@ -20,6 +40,8 @@ export interface DeriveCompactionContentManifestsOptions {
 error InvalidTimestamp { message: string }
 
 effect function canonicalTimestamp(value: string, label: string): string!InvalidTimestamp {
+  value = manifestText(value)
+  label = manifestText(label)
   const epoch = Date.parse(value)
   if (!Number.isFinite(epoch) || new Date(epoch).toISOString() !== value) {
     throw new InvalidTimestamp({ message: `${label} must be an ISO-8601 UTC timestamp` })
@@ -28,17 +50,19 @@ effect function canonicalTimestamp(value: string, label: string): string!Invalid
 }
 
 function referenceKey(reference: ContentReference): string {
-  return `${reference.kind}\u0000${reference.ref}`
+  return `${manifestText(reference.kind)}\u0000${manifestText(reference.ref)}`
 }
 
 function rangeKey(range: CompactionContentRange): string {
-  return `${range.unit}:${range.start}:${range.end}`
+  return `${manifestText(range.unit)}:${range.start}:${range.end}`
 }
 
 effect function collectRestartSafeContentEntries(
   trajectory: Pick<PlannerTrajectory, "steps" | "archivedSteps">,
   lastUsedAt: string,
 ): CompactionContentEntry[]!ElizaError {
+  trajectory = manifestValue(trajectory) as typeof trajectory
+  lastUsedAt = manifestText(lastUsedAt)
   const entries = new Map<
     string,
     CompactionContentEntry & { rangeKeys: Set<string> }
@@ -154,6 +178,7 @@ effect function deriveCompactionContentManifests(
   trajectory: Pick<PlannerTrajectory, "steps" | "archivedSteps">,
   options: DeriveCompactionContentManifestsOptions,
 ): CompactionContentManifest[]!(ElizaError | InvalidTimestamp | InvalidContentManifest | InvalidContentContract) {
+  options = manifestValue(options) as DeriveCompactionContentManifestsOptions
   const lastUsedAt = try canonicalTimestamp(options.lastUsedAt, "lastUsedAt")
   const entries = (try collectRestartSafeContentEntries(trajectory, lastUsedAt)).flatMap((entry) => {
     if (entry.rangesUsed.length === 0) return [entry]

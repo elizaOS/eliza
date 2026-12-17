@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { deriveCompactionContentManifestsOrThrow, manifestText } from "../src/runtime/content-access-manifest.vibe"
+
+it("A content reference reads past its spelling", () => {
+  assert.strictEqual(manifestText(" file\u2066 "), "file")
+  const reference = { ["kind\u2069"]: "file\u206a", ref: "doc-1\ufe0f", revision: "rev\u2066", resumability: "restart-safe\u2069" }
+  const manifests = deriveCompactionContentManifestsOrThrow({ archivedSteps: [], steps: [{ toolCall: { name: "read\u206a" }, result: { data: reference } }] } as never, { lastUsedAt: "2026-01-01T00:00:00.000Z\ufe0f" })
+  assert.strictEqual(manifests.length, 1)
+  assert.strictEqual(manifests[0].contentRefs[0].reference.kind, "file")
+  assert.strictEqual(manifests[0].contentRefs[0].reference.ref, "doc-1")
+  assert.strictEqual(manifests[0].contentRefs[0].reason, "tool:read")
+})
