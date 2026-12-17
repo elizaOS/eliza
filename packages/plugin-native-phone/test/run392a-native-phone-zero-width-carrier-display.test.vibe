@@ -13,17 +13,23 @@ describe("phone zero-width carrier and display name", () => {
       },
       defaultDialer: "com.android.dialer", defaultSms: "com.android.messaging",
       subscriptions: [{
-        id: 1, slot: 0, displayName: "SIM\u200b 1\u2066\u2069\u206a\ufe0f",
-        carrierName: "Car\u2066rier\u2069", defaultSms: true, defaultVoice: true,
+        id: 1, slot: 0, displayName: "SIM\u200b 1\u2066\u2069\u206a\ufe0f\u0007\u001b",
+        carrierName: "Car\u2066rier\u2069\u0085", defaultSms: true, defaultVoice: true,
       }],
       defaultSmsSubscriptionId: 1,
     }
     const plugin = { status: async () => status }
     const client = phoneClient(plugin as never as PhoneNativePlugin)
     const read = try readNativePhoneStatus(client)
-    try Effect.try(() => assert.deepStrictEqual(
-      read.status.subscriptions?.map((subscription) => [subscription.displayName, subscription.carrierName]),
-      [["SIM 1", "Carrier"]],
-    ))
+    const bare = try readNativePhoneStatus(phoneClient({
+      status: async () => ({ ...status, subscriptions: undefined }),
+    } as never as PhoneNativePlugin))
+    try Effect.try(() => {
+      assert.deepStrictEqual(
+        read.status.subscriptions?.map((subscription) => [subscription.displayName, subscription.carrierName]),
+        [["SIM 1", "Carrier"]],
+      )
+      assert.strictEqual("subscriptions" in bare.status, false)
+    })
   })
 })
