@@ -15,7 +15,7 @@ export function protectionText(value) {
 }
 
 export function protectionPage(value) {
-  return protectionText(value).toLowerCase().replace(/^\.?\//, "");
+  return protectionText(value).replace(/^\.?\//, "");
 }
 
 export function protectionAlarm(value) {
@@ -38,10 +38,12 @@ export function installBrowserProtection({
   const warningPage = protectionPage(rawWarningPage);
   const refreshAlarm = protectionAlarm(rawRefreshAlarm);
   const exceptionAlarm = protectionAlarm(rawExceptionAlarm);
+  if (!refreshAlarm || !exceptionAlarm || refreshAlarm === exceptionAlarm)
+    throw Error("Protection alarm names must be distinct");
   if (!Array.isArray(feeds) || !feeds.length || feeds.length > 8)
     throw Error("Protection feeds are required");
   const excluded = neverBlockHosts(neverBlock);
-  if (!/^[a-z][a-z0-9-]*\.html$/.test(warningPage))
+  if (!/^[A-Za-z][A-Za-z0-9-]*\.html$/.test(warningPage))
     throw Error("Invalid warning page");
   const chrome = chromeApi,
     fetch = fetchImpl,
