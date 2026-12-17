@@ -7,4 +7,7 @@ it("A device store owner reads past its spelling", () => {
   assert.deepStrictEqual(owner.account, { userId: "user-1", organizationId: "org-1" })
   assert.strictEqual(owner.embeddingDimensions, 384)
   assert.deepStrictEqual(storeBundle([{ kind: " Create\ufe0f " }] as never, { schemaVersion: "3" } as never), { migrations: ["Create"], snapshotVersion: 3 })
+  assert.throws(() => storeOwnerText({ agentId: "agent-1", account: null, embeddingDimensions: "abc" } as never))
+  assert.throws(() => storeOwnerText({ agentId: "agent-1", account: null, embeddingDimensions: true } as never))
+  assert.throws(() => storeBundle([] as never, { schemaVersion: "x" } as never))
 })
