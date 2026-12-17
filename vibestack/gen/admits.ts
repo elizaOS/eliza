@@ -114,8 +114,8 @@ export interface Subset { predicate: string; of: Json; held: string[]; name: str
 
 /** The name of the type a predicate on a sum narrows to. */
 export const subsetName = (predicate: string, sum: string): string => {
-  const said = predicate.replace(/^is(?=[A-Z])/, "");
-  return said[0].toUpperCase() + said.slice(1) + sum;
+  const said = predicate.trim().replace(/^is(?=[A-Z])/, "");
+  return said[0].toUpperCase() + said.slice(1) + sum.trim();
 };
 
 /** The subsets the module's predicates define; `free` says whether a name is still unused. `sig` gives a definition's parameters and result. */
