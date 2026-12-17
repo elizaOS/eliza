@@ -10,11 +10,14 @@ export type SanitizationState = {
 
 // eslint-disable-next-line no-control-regex
 export function trajectoryKey(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim()
 }
 
 export function trajectoryText(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+  // Free text: ZWNJ/ZWJ and variation selectors are meaningful in emoji
+  // sequences and several scripts, so they are preserved here; only
+  // bidi/format padding strips. Keys use trajectoryKey above.
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
 }
 
 function sanitizeTrajectoryJsonValueInternal(
@@ -69,7 +72,7 @@ function sanitizeTrajectoryJsonValueInternal(
     for (const [keyValue, entry] of value.entries()) {
       const key = trajectoryKey(String(keyValue))
       const sanitized = sanitizeTrajectoryJsonValueInternal(entry, state)
-      if (sanitized !== undefined) defineOwnValue(output, key, sanitized)
+      if (sanitized !== undefined && (!Object.hasOwn(output, key) || String(keyValue) === key)) defineOwnValue(output, key, sanitized)
     }
     state.seen.delete(value)
     return output
@@ -78,10 +81,8 @@ function sanitizeTrajectoryJsonValueInternal(
     if (state.seen.has(value)) return "[Circular]"
     state.seen.add(value)
     const output: JsonValue[] = []
-    const seenPlain = new Set<string>()
     for (const entry of value.values()) {
       const sanitized = sanitizeTrajectoryJsonValueInternal(entry, state)
-      if (typeof sanitized === "string") { if (seenPlain.has(sanitized)) continue; seenPlain.add(sanitized) }
       output.push(sanitized ?? null)
     }
     state.seen.delete(value)
@@ -112,8 +113,9 @@ function sanitizeTrajectoryJsonValueInternal(
     }
     const output: Record<string, JsonValue> = {}
     for (const [key, entry] of entries) {
+      const normalized = trajectoryKey(key)
       const sanitized = sanitizeTrajectoryJsonValueInternal(entry, state)
-      if (sanitized !== undefined) defineOwnValue(output, trajectoryKey(key), sanitized)
+      if (sanitized !== undefined && (!Object.hasOwn(output, normalized) || key === normalized)) defineOwnValue(output, normalized, sanitized)
     }
     state.seen.delete(value)
     return output
