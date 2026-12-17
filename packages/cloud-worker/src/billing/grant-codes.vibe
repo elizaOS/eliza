@@ -64,7 +64,9 @@ type Assignment =
 
 export function gmailAddress(raw: string | undefined): string | undefined {
   const email = raw?.trim().toLowerCase()
-  return email !== undefined && email.length <= 254 && /^[^\s@]+@gmail\.com$/.test(email) ? email : undefined
+  if (email === undefined || email.length > 254 || !/^[^\s@]+@(?:gmail|googlemail)\.com$/.test(email)) return undefined
+  const local = email.slice(0, email.indexOf("@")).split("+")[0].replace(/\./g, "")
+  return local === "" ? undefined : `${local}@gmail.com`
 }
 
 effect function recipientDigest(email: string) {
@@ -339,7 +341,7 @@ effect function claimAssignment(tx: Tx, caller: RecipientAccount, key: string, n
 }
 
 export effect function assignSponsoredGrant(tx: Tx, email: string, family: string, now: number): Assignment!{ readonly _tag: string }!Deployment {
-  const intended = try recipientDigest(email)
+  const intended = try recipientDigest(gmailAddress(email) ?? email)
   const key = try keyedDigest(`subscription-grant-assignment:${JSON.stringify([family, intended])}`)
   const row = (try tx.query("SELECT key, organization_id FROM accounts WHERE email = $1", [email]))[0]
   const userId = toText(row?.key)
