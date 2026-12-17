@@ -13,15 +13,29 @@ export function modelText(value: string): string {
 }
 
 export function modelSource(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
 }
 
-export function modelValue(value: unknown): unknown {
-  if (typeof value === "string") return modelText(value)
-  if (Array.isArray(value)) return value.map((item) => modelValue(item))
+export function modelValue(value: unknown, depth = 0, seen: WeakSet<object> = new WeakSet()): unknown {
+  if (typeof value === "string") return modelSource(value)
+  if (depth > 64) return value
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return value
+    seen.add(value)
+    const items = value.map((item) => modelValue(item, depth + 1, seen))
+    seen.delete(value)
+    return items
+  }
   if (typeof value === "object" && value !== null) {
+    if (seen.has(value)) return value
+    seen.add(value)
     const plain: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[modelText(key)] = modelValue(item)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const name = modelText(key)
+      if (Object.hasOwn(plain, name)) continue
+      Object.defineProperty(plain, name, { value: modelValue(item, depth + 1, seen), enumerable: true, writable: true, configurable: true })
+    }
+    seen.delete(value)
     return plain
   }
   return value
@@ -163,7 +177,12 @@ effect function callModelWithValidation(
   runtime: IAgentRuntime,
   options: CallModelWithValidationOptions,
 ): CallModelWithValidationResult!(SchemaValidationFailedError | Foreign) {
-  options = { ...options, modelType: modelText(String(options.modelType)), ...(options.provider === undefined ? {} : { provider: modelText(options.provider) }), schema: modelValue(options.schema) as JsonSchema }
+  // Keep the caller's modelType/provider spelling for dispatch, which
+  // resolves handlers by exact key/provider match; normalised forms are
+  // used only for the validation-side comparisons (shouldValidate /
+  // getProviderForModelType), so a variant-spelled registration that
+  // resolved before still resolves.
+  options = { ...options, schema: modelValue(options.schema) as JsonSchema }
   let validate = shouldValidate(runtime, options)
   const prepare = options.params.prepareModelAttempt
   const params: GenerateTextParams = options.validateBeforeReturn === undefined
