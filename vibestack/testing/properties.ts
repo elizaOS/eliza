@@ -12,7 +12,9 @@ export function propertyMode(value: string | undefined): TestProfile {
 }
 
 export function propertyNumber(value: unknown): number | undefined {
+  if (typeof value !== "number" && typeof value !== "string") return undefined
   const plain = typeof value === "string" ? value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim().replace(/_/g, "") : value
+  if (typeof plain === "string" && !/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(plain)) return undefined
   const number = Number(plain)
   return Number.isFinite(number) ? number : undefined
 }
@@ -25,8 +27,10 @@ export type Source<A> = Schema.Schema<A> | Arbitrary.Arbitrary<A>;
 
 export const holds = <A>(source: Source<A>, property: (value: A) => boolean, options?: Arbitrary.CheckOptions) => {
   const used = { ...fuzz, ...options };
-  const seed = propertyNumber(used.seed); if (seed !== undefined) used.seed = seed;
-  const numRuns = propertyNumber(used.numRuns); if (numRuns !== undefined) used.numRuns = numRuns;
+  const seed = propertyNumber(used.seed);
+  used.seed = seed !== undefined && Number.isSafeInteger(seed) ? seed : fuzz.seed;
+  const numRuns = propertyNumber(used.numRuns);
+  if (numRuns !== undefined && Number.isSafeInteger(numRuns) && numRuns > 0) used.numRuns = numRuns; else delete used.numRuns;
   return Arbitrary.checkEffect(
     Arbitrary.isArbitrary(source) ? source : Arbitrary.schema(source),
     (value) => {
