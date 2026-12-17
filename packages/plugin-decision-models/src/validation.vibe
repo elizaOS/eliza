@@ -276,7 +276,7 @@ export function decisionScoreLegend(legend: unknown, levels: number): boolean {
   if (legend === undefined) return true
   if (typeof legend !== "object" || legend === null || Array.isArray(legend)) return false
   return Object.entries(legend).every(([key, value]) =>
-    /^\d+$/u.test(key) && Number(key) < levels
+    /^\d+$/u.test(key) && String(Number(key)) === key && Number(key) < levels
     && (decisionScoreValue(value) !== undefined
       || (typeof value === "number" && Number.isFinite(value))))
 }

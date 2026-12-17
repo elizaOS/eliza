@@ -33,6 +33,8 @@ it("score no decision by a blank-rendering level or legend entry", () => {
   assert.strictEqual(decisionScoreLegend({ "0": "low", "1": "high" }, 2), true)
   assert.strictEqual(decisionScoreLegend({ "0": "\u200b" }, 2), false)
   assert.strictEqual(decisionScoreLegend({ "2": "high" }, 2), false)
+  assert.strictEqual(decisionScoreLegend({ "01": "high" }, 2), false)
+  assert.strictEqual(decisionScoreLegend({ "0": "low", "01": "high" }, 2), false)
   assert.strictEqual(decisionScoreValue(" owner "), "owner")
 })
 
