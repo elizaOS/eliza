@@ -419,8 +419,11 @@ export function videoAudioFormat(format: {
   readonly url?: unknown; readonly protocol?: unknown; readonly vcodec?: unknown; readonly acodec?: unknown
 }): boolean {
   const codec = videoAudioValue(format.acodec)
+  const protocol = format.protocol === undefined
+    || (typeof format.protocol === "string" && /^https(?:-|$)/u.test(format.protocol))
+  const videoCodec = format.vcodec === undefined || format.vcodec === "none"
   return videoAudioValue(format.url) !== undefined && !/\s/u.test(format.url as string)
-    && format.protocol === "https" && format.vcodec === "none"
+    && protocol && videoCodec
     && codec !== undefined && codec !== "none" && !/\s/u.test(codec)
 }
 export error VideoFailure { reason: string; cause?: unknown }

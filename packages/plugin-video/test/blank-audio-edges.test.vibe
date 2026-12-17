@@ -29,6 +29,8 @@ it("download no direct audio by a blank-rendering codec or format url", () => {
   assert.strictEqual(videoAudioFormat({ url: "https://example.com/audio.m4a", protocol: "https", vcodec: "none", acodec: "\u200b" }), false)
   assert.strictEqual(videoAudioFormat({ url: "\u200b", protocol: "https", vcodec: "none", acodec: "opus" }), false)
   assert.strictEqual(videoAudioFormat({ url: "https://example.com/audio.m4a", protocol: "https", vcodec: "avc1", acodec: "opus" }), false)
+  assert.strictEqual(videoAudioFormat({ url: "https://example.com/audio.m4a", acodec: "opus" }), true)
+  assert.strictEqual(videoAudioFormat({ url: "https://example.com/audio.m4a", protocol: "https-dash-segments", vcodec: "none", acodec: "opus" }), true)
   assert.strictEqual(videoAudioValue(" owner "), "owner")
 })
 
