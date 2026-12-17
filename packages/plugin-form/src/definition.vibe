@@ -222,7 +222,11 @@ export function evaluateFormVisibility(
   definition: ResolvedFormDefinition,
   answers: readonly FormAnswer[],
 ): VisibilitySnapshot {
-  const answered = answers.filter((a) => a.answerText.trim() !== "").map((a) => a.question)
+  const latestAnswer = new Map<string, string>()
+  for (const answer of answers) latestAnswer.set(answer.question, answer.answerText)
+  const answered = [...latestAnswer.entries()]
+    .filter(([, answerText]) => answerText.trim() !== "")
+    .map(([question]) => question)
   const visibleSet = new Set<string>()
   const requiredAll: string[] = []
   for (const path of definition.order) {

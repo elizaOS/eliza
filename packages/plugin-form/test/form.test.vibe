@@ -118,6 +118,12 @@ describe("Composite controls and dependency graph (spec/form/index.md, \"Composi
       { question: "billing.country", answerText: "US", certainty: "ConfirmedAnswer" },
       { question: "billing.address.city", answerText: "Austin", certainty: "ConfirmedAnswer" },
     ])
+
+    const clearedStep = evaluateFormVisibility(resolved, [
+      { question: "name", answerText: "Ada", certainty: "ConfirmedAnswer" },
+      { question: "name", answerText: "", certainty: "ConfirmedAnswer" },
+    ])
+    try Effect.try(() => assert.deepStrictEqual(clearedStep, { visible: ["name"], required: ["name"] }))
     try Effect.try(() => assert.deepStrictEqual(step2, {
       visible: ["name", "billing.country", "billing.address.city", "billing.address.zip"],
       required: ["name", "billing.country", "billing.address.city", "billing.address.zip"],
