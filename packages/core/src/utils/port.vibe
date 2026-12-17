@@ -1,7 +1,7 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
 
 const BLANK_RENDERING_PORT_CHARACTERS =
-  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u180E\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}]/gu
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u180E\u2800\u3164\uFFA0\uFFFC\u{16FE4}\u0000-\u0008\u000E-\u001F\u007F-\u009F\p{Cf}\p{Cs}\p{Co}\p{Cn}]/gu
 const ORPHAN_PORT_MARKS = /(?<![\p{L}\p{N}])\p{M}+/gu
 const DECIMAL_PORT = /^\d+$/u
 const CANONICAL_PORT = /^(?:0|[1-9]\d*)$/u
