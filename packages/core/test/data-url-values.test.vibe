@@ -50,6 +50,30 @@ it("data urls keep a payload that is not base64 whole", () => {
     "ｈｅｌｌｏ",
   )
   assert.strictEqual(
+    normalizeDataUrlValue("ｄａｔａ：ｔｅｘｔ／ｐｌａｉｎ，hello,world")?.payload,
+    "hello,world",
+  )
+  assert.strictEqual(
+    normalizeDataUrlValue("ｄａｔａ：ｔｅｘｔ／ｐｌａｉｎ，ｈｅｌｌｏ")?.payload,
+    "ｈｅｌｌｏ",
+  )
+  assert.strictEqual(
+    normalizeDataUrlValue("ｄａｔａ：ｔｅｘｔ／ｐｌａｉｎ，hello,world#frag")?.payload,
+    "hello,world",
+  )
+  assert.strictEqual(
+    normalizeDataUrlValue("ｄａｔａ：ｔｅｘｔ／ｐｌａｉｎ，hello")?.mediaType,
+    "text/plain",
+  )
+  assert.strictEqual(
+    normalizeDataUrlValue("data:text/plain，hello,world")?.payload,
+    "hello,world",
+  )
+  assert.strictEqual(
+    normalizeDataUrlValue("data:text/plain;foo=\"e\u0301\",hello,world")?.payload,
+    "hello,world",
+  )
+  assert.strictEqual(
     normalizeDataUrlValue("data:text/plain,hello", { requireBase64: true }),
     undefined,
   )

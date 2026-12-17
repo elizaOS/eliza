@@ -178,10 +178,25 @@ export function normalizeDataUrlValue(
       return undefined
     }
   }
-  const originalComma = trimmed.indexOf(",")
-  let payload = base64 || originalComma < 0
-    ? folded.slice(comma + 1)
-    : trimmed.slice(originalComma + 1)
+  let payload: string
+  if (base64) {
+    payload = folded.slice(comma + 1)
+  } else {
+    const foldedHeader = folded.slice(0, comma + 1)
+    let payloadStart = -1
+    for (let index = 0; index < trimmed.length;) {
+      const codePoint = trimmed.codePointAt(index) ?? 0
+      index += codePoint > 0xffff ? 2 : 1
+      const foldedPrefix = trimmed.slice(0, index).normalize("NFKC")
+      if (foldedPrefix === foldedHeader) {
+        payloadStart = index
+        break
+      }
+      if (foldedPrefix.length > comma + 1) break
+    }
+    if (payloadStart < 0) return undefined
+    payload = trimmed.slice(payloadStart)
+  }
   const hash = payload.indexOf("#")
   if (hash >= 0) payload = payload.slice(0, hash)
   if (base64) {
