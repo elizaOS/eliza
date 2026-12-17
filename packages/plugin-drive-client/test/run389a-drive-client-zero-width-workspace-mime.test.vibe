@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { isExportPairSupported, isWorkspaceMimeType, supportedExportMimesFor } from "../src/drive/validation.vibe"
+
+describe("workspace mime type zero-width characters", () => {
+  it.effect("exports a Drive file by the mime types their zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(isWorkspaceMimeType("application/vnd.google-apps.\u200bdocument\u2066\u2069\u206a\ufe0f"), true)
+      assert.strictEqual(isExportPairSupported("application/vnd.google-apps.document", "application/\u200bpdf\u2066"), true)
+      assert.include(supportedExportMimesFor("application/vnd.google-apps.\u200bspreadsheet"), "application/pdf")
+      assert.strictEqual(isWorkspaceMimeType("image/png"), false)
+    })
+  })
+})

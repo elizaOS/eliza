@@ -129,18 +129,22 @@ const exportMimeMap: ReadonlyMap<string, ExportMime> = new Map<string, ExportMim
 ])
 
 export function isWorkspaceMimeType(mimeType: string): boolean {
-  return workspaceMimeMap.has(mimeType)
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  return workspaceMimeMap.has(mimeType.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim())
 }
 
 export function isExportPairSupported(sourceMimeType: string, targetMimeType: string): boolean {
-  const src = workspaceMimeMap.get(sourceMimeType) ?? "MimeBinaryFile"
-  const target = exportMimeMap.get(targetMimeType)
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const src = workspaceMimeMap.get(sourceMimeType.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()) ?? "MimeBinaryFile"
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const target = exportMimeMap.get(targetMimeType.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim())
   if (target === undefined) return false
   return exportMimeAllowed(src, target)
 }
 
 export function supportedExportMimesFor(sourceMimeType: string): readonly string[] {
-  const src = workspaceMimeMap.get(sourceMimeType)
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const src = workspaceMimeMap.get(sourceMimeType.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim())
   if (src === undefined) return []
   const result: string[] = []
   for (const [mime, tag] of exportMimeMap.entries()) {
