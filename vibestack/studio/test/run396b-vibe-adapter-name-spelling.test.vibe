@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { adapterSource, adapterText, adapterValue, effectAdapter } from "../../gen/vibe.ts"
+import { adapterSource, adapterText, effectAdapter } from "../../gen/vibe.ts"
 
 it("A Vibe adapter name reads past its spelling", () => {
   assert.strictEqual(adapterText(" wid\u2066get "), "widget")
@@ -7,5 +7,6 @@ it("A Vibe adapter name reads past its spelling", () => {
   const built = effectAdapter("wid\u2069get", "src/wid\u2066get.ts", "export const wid\u206aget: number = 1\n", "ns\ufe0f")
   assert.strictEqual(built.includes("./widget.ts"), true)
   assert.strictEqual(built.includes("src/wid\u2066get.ts"), true)
-  assert.deepStrictEqual(adapterValue({ name: "wid\u2066get", note: " keep\u200cme\u2069 " }), { name: "widget", note: " keep\u200cme\u2069 " })
+  // Variation selectors in literal content survive adapterSource.
+  assert.strictEqual(adapterSource("\u2764\ufe0f and keep\u200cme\u2066"), "\u2764\ufe0f and keep\u200cme")
 })
