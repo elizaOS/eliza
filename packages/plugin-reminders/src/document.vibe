@@ -204,7 +204,7 @@ export interface NewList {
 export function createList(document: RemindersSnapshot, now: number, input: NewList): Changed<ReminderList> {
   // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
   const list: ReminderList = {
-    id: input.id, name: capped(input.name.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim(), 80), color: input.color ?? "accent", icon: input.icon ?? "list",
+    id: input.id, name: capped(input.name.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim(), 80) || "Reminders", color: input.color ?? "accent", icon: input.icon ?? "list",
     isDefault: false, order: document.lists.length, createdAtMs: now, updatedAtMs: now,
   }
   const lists = withDefaultList([...document.lists.filter((entry) => entry.id !== list.id), list], now)
@@ -219,7 +219,7 @@ export function updateList(document: RemindersSnapshot, now: number, id: string,
   const updated: ReminderList = {
     ...existing,
     // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
-    name: patch.name === undefined ? existing.name : capped(patch.name.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim(), 80) || existing.name,
+    name: patch.name === undefined ? existing.name : capped(patch.name.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim(), 80) || existing.name,
     color: patch.color ?? existing.color,
     icon: patch.icon ?? existing.icon,
     updatedAtMs: now,
@@ -267,7 +267,7 @@ export function createItem(document: RemindersSnapshot, now: number, input: NewI
     id: input.id,
     listId: knownList(document, input.listId) ?? defaultListId,
     // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
-    title: capped(input.title.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim(), 240),
+    title: capped(input.title.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim(), 240) || "Reminder",
     notes: capped((input.notes ?? "").trim(), 2000),
     dueDate,
     dueMinute: dueDate === null || input.dueMinute == null ? null : clamp(input.dueMinute, 0, 1439),
@@ -297,7 +297,7 @@ function patchedItem(document: RemindersSnapshot, existing: ReminderItem, patch:
     ...existing,
     listId: knownList(document, patch.listId) ?? existing.listId,
     // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
-    title: patch.title === undefined ? existing.title : capped(patch.title.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim(), 240) || existing.title,
+    title: patch.title === undefined ? existing.title : capped(patch.title.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim(), 240) || existing.title,
     notes: patch.notes === undefined ? existing.notes : capped(patch.notes.trim(), 2000),
     dueDate,
     dueMinute: dueDate === null ? null : patch.dueMinute === undefined ? existing.dueMinute : patch.dueMinute === null ? null : clamp(patch.dueMinute, 0, 1439),
