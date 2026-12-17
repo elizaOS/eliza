@@ -6,6 +6,9 @@ describe("inbox zero-width platform", () => {
     try Effect.try(() => {
       assert.strictEqual(normalizeInboxPlatform("gma\u200bil\u2066\u2069\u206a\ufe0f"), "gmail")
       assert.deepStrictEqual(resolveInboxPlatforms(["gma\u200bil", "slack"]), ["gmail", "slack"])
+      assert.strictEqual(normalizeInboxPlatform("\u200b\u2066"), null)
+      assert.strictEqual(normalizeInboxPlatform("myspace"), null)
+      assert.deepStrictEqual(resolveInboxPlatforms(["\u200b", "myspace", "slack"]), ["slack"])
     })
   })
 })
