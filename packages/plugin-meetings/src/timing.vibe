@@ -242,8 +242,8 @@ export function meetingsTimingExactId(value: unknown): string | undefined {
 }
 
 export function meetingsTimingWindow(ms: unknown, periodic = false): number | undefined {
-  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return undefined
-  const whole = Math.floor(ms)
+  if (typeof ms !== "number" || !Number.isFinite(ms)) return undefined
+  const whole = Math.min(2_147_483_647, Math.max(0, Math.floor(ms)))
   return periodic ? Math.max(1, whole) : whole
 }
 export function meetingsTimingCallback(callback: unknown): boolean {

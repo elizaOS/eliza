@@ -1,6 +1,6 @@
 // spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"
 import { assert, it } from "@effect/vitest"
-import { meetingsTimingId, meetingsTimingText, meetingsTimingCallback, meetingsTimingValue, meetingsTimingWindow } from "../src/timing.vibe"
+import { meetingsTimingId, meetingsTimingText, meetingsTimingCallback, meetingsTimingValue, meetingsTimingWindow, scheduleOnce } from "../src/timing.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(meetingsTimingText("\u200b"), undefined)
@@ -30,7 +30,12 @@ it("schedule no meeting timer by a blank-rendering window or callback", () => {
   assert.strictEqual(meetingsTimingWindow(0, true), 1)
   assert.strictEqual(meetingsTimingWindow(Number.NaN), undefined)
   assert.strictEqual(meetingsTimingWindow(Number.POSITIVE_INFINITY), undefined)
-  assert.strictEqual(meetingsTimingWindow(-1), undefined)
+  assert.strictEqual(meetingsTimingWindow(-1), 0)
+  assert.strictEqual(meetingsTimingWindow(-5000, true), 1)
+  assert.strictEqual(meetingsTimingWindow(1e15), 2147483647)
+  let fired = 0
+  scheduleOnce(Number.NaN, () => { fired += 1 })
+  assert.strictEqual(fired, 0)
   assert.strictEqual(meetingsTimingWindow("\u200b"), undefined)
   assert.strictEqual(meetingsTimingCallback(() => {}), true)
   assert.strictEqual(meetingsTimingCallback("\u200b"), false)
