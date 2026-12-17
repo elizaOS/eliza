@@ -6,6 +6,9 @@ describe("askedDay zero-width date", () => {
     const now = Date.parse("2026-12-15T12:00:00Z")
     try Effect.try(() => {
       assert.strictEqual(askedDay("2026\u200b-12-20", now, "UTC"), "2026-12-20")
+      assert.strictEqual(askedDay("2026\u200c-12-20", now, "UTC"), "2026-12-20")
+      assert.strictEqual(askedDay("2026\u200d-12-20", now, "UTC"), "2026-12-20")
+      assert.strictEqual(askedDay("2026\u00ad-12-20", now, "UTC"), "2026-12-20")
       assert.strictEqual(askedDay("2026-02-31", now, "UTC"), "2026-12-15")
     })
   })
