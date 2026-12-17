@@ -63,6 +63,38 @@ export interface ListenerStageOptions {
   readonly env?: Environment
 }
 
+export function listenerText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
+export function listenerDigest(value: string): string {
+  return listenerText(value).replace(/^sha256:/i, "").toLowerCase()
+}
+
+export function listenerPath(value: string): string {
+  return listenerText(value).replace(/\\/g, "/").replace(/^\.?\//, "").replace(/\/+$/, "")
+}
+
+export function listenerPackage(value: string): string {
+  return listenerText(value).toLowerCase()
+}
+
+function plainJson(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(plainJson)
+  if (!value || typeof value !== "object") return typeof value === "string" ? listenerText(value) : value
+  return Object.fromEntries(Object.entries(value).map(([key, entry]) => {
+    const name = listenerText(key)
+    const plain = typeof entry === "string"
+      ? /sha256$/i.test(name) ? listenerDigest(entry)
+        : name === "packageName" || name === "abi" ? listenerPackage(entry)
+        : name === "path" ? listenerPath(entry)
+        : name === "name" ? listenerPath(entry).toLowerCase()
+        : listenerText(entry)
+      : plainJson(entry)
+    return [name, plain]
+  }))
+}
+
 const packageName = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/
 const hex = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))
 const safePath = Schema.String.check(Schema.makeFilter((file) => file.split("/").every((part) =>
@@ -90,9 +122,9 @@ const metadataBudget = 2 * 1024 * 1024
 const makeInclude = "\ninclude $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))/listener/listener.mk\n"
 
 effect function readPinned(pin: EnrolledListenerQualification) {
-  const file = try listenerArtifact(pin.file, metadataBudget)
-  if (file.sha256 !== pin.sha256) throw new ListenerAdmissionRefused({ reason: `Speech input digest differs: ${pin.file}` })
-  return try listenerJson(file.bytes)
+  const file = try listenerArtifact(listenerPath(pin.file), metadataBudget)
+  if (listenerDigest(file.sha256) !== listenerDigest(pin.sha256)) throw new ListenerAdmissionRefused({ reason: `Speech input digest differs: ${listenerPath(pin.file)}` })
+  return plainJson(try listenerJson(file.bytes))
 }
 
 effect function verifySpeech(apk: string, artifactBytes: Uint8Array, inputs: PinnedSpeechInputs) {
@@ -100,25 +132,25 @@ effect function verifySpeech(apk: string, artifactBytes: Uint8Array, inputs: Pin
   const models = Object.values(try decodeModels(try readPinned(inputs.models)))
   const [raw] = try readAndroidArtifactEntryBuffers(apk, [`${manifest}manifest.json`], { artifactBytes, maxEntryBytes: metadataBudget, label: "listener speech manifest" })
   if (raw === undefined) throw new ListenerAdmissionRefused({ reason: "Cannot read the packaged speech manifest" })
-  const bundle = try decodeBundle(try listenerJson(raw))
-  const byPath = new Map(bundle.files.map((file) => [file.path, file.sha256]))
+  const bundle = try decodeBundle(plainJson(try listenerJson(raw)))
+  const byPath = new Map(bundle.files.map((file) => [listenerPath(file.path), listenerDigest(file.sha256)]))
   if (byPath.size !== bundle.files.length ||
-      new Set(voice.abis.map(({ abi }) => abi)).size !== voice.abis.length ||
-      !voice.asrSlot.paths.every((name) => byPath.has(name)) ||
-      !models.every((file) => byPath.get(file.path) === file.sha256)) {
+      new Set(voice.abis.map(({ abi }) => listenerPackage(abi))).size !== voice.abis.length ||
+      !voice.asrSlot.paths.every((name) => byPath.has(listenerPath(name))) ||
+      !models.every((file) => byPath.get(listenerPath(file.path)) === listenerDigest(file.sha256))) {
     throw new ListenerAdmissionRefused({ reason: "The APK speech manifest differs from its reviewed model inputs" })
   }
-  const names = new Set(try listAndroidArtifactEntries(apk, { artifactBytes }))
-  const libraries = voice.abis.filter(({ abi }) => names.has(`lib/${abi}/libelizainference.so`) && names.has(`lib/${abi}/libparadeevoicejni.so`))
-  if (libraries.length === 0 || !libraries.every((row) => row.libraries.some(({ name }) => name === "libelizainference.so"))) {
+  const names = new Set((try listAndroidArtifactEntries(apk, { artifactBytes })).map(listenerPath))
+  const libraries = voice.abis.filter(({ abi }) => names.has(`lib/${listenerPackage(abi)}/libelizainference.so`) && names.has(`lib/${listenerPackage(abi)}/libparadeevoicejni.so`))
+  if (libraries.length === 0 || !libraries.every((row) => row.libraries.some(({ name }) => listenerPath(name).toLowerCase() === "libelizainference.so"))) {
     throw new ListenerAdmissionRefused({ reason: "The APK has no recorded speech engine and JNI pair" })
   }
   const checks = [
-    ...bundle.files.map(({ path, sha256 }) => ({ entry: `${manifest}${path}`, sha256 })),
-    ...libraries.flatMap(({ abi, libraries }) => libraries.map(({ name, sha256 }) => ({ entry: `lib/${abi}/${name}`, sha256 }))),
+    ...bundle.files.map(({ path, sha256 }) => ({ entry: `${manifest}${listenerPath(path)}`, sha256: listenerDigest(sha256) })),
+    ...libraries.flatMap(({ abi, libraries }) => libraries.map(({ name, sha256 }) => ({ entry: `lib/${listenerPackage(abi)}/${listenerPath(name).toLowerCase()}`, sha256: listenerDigest(sha256) }))),
   ]
   const entries = try readAndroidArtifactEntryBuffers(apk, checks.map(({ entry }) => entry), { artifactBytes, label: "listener speech files" })
-  if (!entries.every((bytes, i) => byteDigest(bytes) === checks[i]?.sha256)) {
+  if (!entries.every((bytes, i) => listenerDigest(byteDigest(bytes)) === checks[i]?.sha256)) {
     throw new ListenerAdmissionRefused({ reason: "Packaged speech bytes differ from the reviewed inputs" })
   }
   return "SpeechPinned" as const
@@ -126,10 +158,10 @@ effect function verifySpeech(apk: string, artifactBytes: Uint8Array, inputs: Pin
 
 effect function reviewedDescriptor(file: string | undefined) {
   if (file === undefined) return { tag: "NoListenerDescriptor" } satisfies ListenerDescriptor
-  const artifact = try listenerArtifact(file, metadataBudget)
-  const d = try decodeListenerDescriptor(try listenerJson(artifact.bytes))
-  return { tag: "ListenerReviewed", bytes: parseDigest(artifact.sha256), packageName: packageParts(d.packageName),
-    apk: parseDigest(d.apkSha256), certificate: parseDigest(d.certificateSha256) } satisfies ListenerDescriptor
+  const artifact = try listenerArtifact(listenerPath(file), metadataBudget)
+  const d = try decodeListenerDescriptor(plainJson(try listenerJson(artifact.bytes)))
+  return { tag: "ListenerReviewed", bytes: parseDigest(listenerDigest(artifact.sha256)), packageName: packageParts(listenerPackage(d.packageName)),
+    apk: parseDigest(listenerDigest(d.apkSha256)), certificate: parseDigest(listenerDigest(d.certificateSha256)) } satisfies ListenerDescriptor
 }
 
 effect function overlayConfig() {
@@ -174,7 +206,8 @@ function imageFiles(
   }
 }
 
-export effect function stageListener(options: ListenerStageOptions) {
+export effect function stageListener(rawOptions: ListenerStageOptions) {
+  const options = { ...rawOptions, moduleName: listenerText(rawOptions.moduleName), componentPackage: listenerPackage(rawOptions.componentPackage), sdkCommit: listenerDigest(rawOptions.sdkCommit), wakeNames: Array.from(new Set(rawOptions.wakeNames.map(listenerText).filter(Boolean))) }
   if (!/^[A-Z][A-Za-z0-9]*$/.test(options.moduleName) || !packageName.test(options.componentPackage)) {
     throw new ListenerAdmissionRefused({ reason: "Listener module or component package is invalid" })
   }
@@ -189,7 +222,7 @@ export effect function stageListener(options: ListenerStageOptions) {
   }
   const pinned = [try listenerPatchReference("ops"), try listenerPatchReference("chip")]
   const source = (try verifySource({ ...options.source,
-    patches: [...(options.source.patches ?? []).filter(({ name }) => !pinned.some((patch) => patch.name === name)), ...pinned] })).state
+    patches: [...(options.source.patches ?? []).filter(({ name }) => !pinned.some((patch) => listenerText(patch.name).toLowerCase() === listenerText(name).toLowerCase())), ...pinned] })).state
   if (!sourceAdmitsListener(source)) throw new ListenerAdmissionRefused({ reason: "SourceNotAdmitted" })
   return try scoped(effect {
     const scratch = try files.makeTempDirectoryScoped()
@@ -204,12 +237,12 @@ export effect function stageListener(options: ListenerStageOptions) {
     const aapt = options.aapt ?? tools.aapt
     const sign = { apksigner: options.apksigner ?? tools.apksigner, ...(options.env === undefined ? {} : { env: options.env }) }
     const launcherDescriptor = try listenerArtifact(options.launcher.descriptor, metadataBudget)
-    const decodedLauncher = try listenerJson(launcherDescriptor.bytes)
+    const decodedLauncher = plainJson(try listenerJson(launcherDescriptor.bytes))
     const host = try validateDescriptor(decodedLauncher)
     const launcherTree = try aaptManifestTree(launcherFile, { aapt })
     const launcherSigner = try readApkSigner(launcherFile, sign)
-    if (launcher.sha256 !== host.apkSha256 || manifestFacts(launcherTree).packageName !== host.packageName ||
-        launcherSigner.tag !== "OneSigner" || launcherSigner.certificate.tag !== "Sha256" || launcherSigner.certificate.hex !== host.certificateSha256) {
+    if (listenerDigest(launcher.sha256) !== listenerDigest(host.apkSha256) || listenerPackage(manifestFacts(launcherTree).packageName) !== listenerPackage(host.packageName) ||
+        listenerText(launcherSigner.tag) !== "OneSigner" || listenerText(launcherSigner.certificate.tag) !== "Sha256" || listenerDigest(launcherSigner.certificate.hex) !== listenerDigest(host.certificateSha256)) {
       throw new ListenerAdmissionRefused({ reason: "The launcher does not match its admitted descriptor and signer" })
     }
     const listener = `${host.packageName}.sense`
@@ -217,8 +250,8 @@ export effect function stageListener(options: ListenerStageOptions) {
     const listenerTree = try aaptManifestTree(apkFile, { aapt })
     const permissions = try captureCommand(aapt, ["dump", "permissions", apkFile], 60_000)
     const identity = manifestFacts(listenerTree)
-    if (permissions.code !== 0 || identity.packageName !== listener) throw new ListenerAdmissionRefused({ reason: "Cannot read the listener APK identity and permissions" })
-    if (!identity.components.some((component) => component.tag === "receiver" && component.name === receiver)) {
+    if (permissions.code !== 0 || listenerPackage(identity.packageName) !== listenerPackage(listener)) throw new ListenerAdmissionRefused({ reason: "Cannot read the listener APK identity and permissions" })
+    if (!identity.components.some((component) => listenerText(component.tag).toLowerCase() === "receiver" && listenerText(component.name) === receiver)) {
       throw new ListenerAdmissionRefused({ reason: "The APK does not declare the SystemUI control receiver" })
     }
     const grants = try readListenerPermissions(text.decode(permissions.stdout), listener)
@@ -248,7 +281,7 @@ export effect function stageListener(options: ListenerStageOptions) {
     let enablesPower = false
     if (active) {
       if (options.activation === undefined) throw new ListenerAdmissionRefused({ reason: "A qualified listener still requires a provisioning selection" })
-      const activation = try listenerStagingOf(source.patches.map(({ name }) => name).filter((name) => ["chip", "ops", "assist", "power"].includes(name)), overlay)
+      const activation = try listenerStagingOf(Array.from(new Set(source.patches.map(({ name }) => listenerText(name).toLowerCase()).filter((name) => ["chip", "ops", "assist", "power"].includes(name)))), overlay)
       try files.writeFileString(path.join(scratch, "product.mk"), "", { flag: "wx" })
       const added = try writeListenerActivation(scratch, host.packageName, launcherTree, options.activation, activation)
       enablesPower = added.power !== null

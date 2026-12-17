@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { listenerDigest, listenerPackage, listenerPath, listenerText } from "../src/image/listener.vibe"
+
+it("A listener pin reads past its spelling", () => {
+  assert.strictEqual(listenerText(" SenseListener\u2066 "), "SenseListener")
+  assert.strictEqual(listenerDigest(" SHA256:ABCDEF\u2069 "), "abcdef")
+  assert.strictEqual(listenerPath("./models\\asr.bin\u206a"), "models/asr.bin")
+  assert.strictEqual(listenerPackage(" Com.Example.App\ufe0f "), "com.example.app")
+})
