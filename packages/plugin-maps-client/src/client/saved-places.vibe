@@ -2,6 +2,7 @@
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { maySaveTo, savedChangeDone, savedPlacesLimit } from "../../gen/maps__savedPlaces.effect.vibe"
 import { boundedText, Coordinate, MapsFailure } from "./contracts.vibe"
+import { sameCoordinateValue } from "./coordinate.vibe"
 
 module browser {
   /** @throws {never} */
@@ -55,7 +56,7 @@ const unconfirmed = () => new MapsFailure({ code: "storage", message: "Saved pla
 function samePlace(saved: SavedPlace, input: SavedPlaceInput, at: Coordinate): boolean {
   return input.providerId !== undefined
     ? saved.providerId === input.providerId && saved.providerPlaceId === input.providerPlaceId
-    : saved.providerId === undefined && saved.coordinate.latitude === at.latitude && saved.coordinate.longitude === at.longitude
+    : saved.providerId === undefined && sameCoordinateValue(saved.coordinate, at)
 }
 
 export effect function savedPlaces(key: string) {
