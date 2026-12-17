@@ -1,8 +1,29 @@
 import { pageCommand } from "../../browser/src/page-command.mjs";
 import { pageGuidance } from "../../browser/src/page-guidance.mjs";
 
-function installControlChannel(pageCommand, pageGuidance) {
-  if (window !== window.top || !/^https?:$/.test(location.protocol)) return;
+// eslint-disable-next-line no-control-regex
+export function nativeControlText(value) {
+  return String(value).replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim();
+}
+
+export function nativeControlId(value) {
+  return nativeControlText(value).toLowerCase().replace(/^\{|\}$/g, "");
+}
+
+export function nativeControlHash(value) {
+  return nativeControlText(value).toLowerCase();
+}
+
+export function nativeControlNumber(value) {
+  return typeof value === "string" ? Number(nativeControlText(value).replace(/_/g, "")) : Number(value);
+}
+
+export function nativeControlBool(value) {
+  return typeof value === "string" ? nativeControlText(value).toLowerCase() === "true" : value;
+}
+
+function installControlChannel(pageCommand, pageGuidance, plain) {
+  if (window !== window.top || !/^https?:$/.test(plain.text(location.protocol).toLowerCase())) return;
   pageCommand(null);
   const channel = globalThis.elizaSurfaceControl;
   // randomUUID requires a secure context; getRandomValues also works on HTTP
@@ -29,6 +50,8 @@ function installControlChannel(pageCommand, pageGuidance) {
       return;
     }
     if (!request || typeof request !== "object") return;
+    request.documentId = plain.id(request.documentId ?? "");
+    request.sequence = plain.number(request.sequence);
     const reply = (result) =>
       send({ documentId, sequence: request.sequence, result });
     const reject = (kind, message) => reply({ error: { kind, message } });
@@ -47,6 +70,40 @@ function installControlChannel(pageCommand, pageGuidance) {
     // Consume before execution. A lost reply must never replay an effect.
     sequence = request.sequence;
     const command = request.command;
+    if (command && typeof command === "object") {
+      if (typeof command.subaction === "string") command.subaction = plain.text(command.subaction).toLowerCase();
+      if (typeof command.direction === "string") command.direction = plain.text(command.direction).toLowerCase();
+      if (command.offset !== undefined) command.offset = plain.number(command.offset);
+      if (command.length !== undefined) command.length = plain.number(command.length);
+      if (typeof command.url === "string") command.url = plain.text(command.url);
+      if (command.validateOnly !== undefined) command.validateOnly = plain.bool(command.validateOnly);
+      if (command.structuredRegions !== undefined) command.structuredRegions = plain.bool(command.structuredRegions);
+      if (command.guidance && typeof command.guidance === "object") {
+        if (typeof command.guidance.kind === "string") command.guidance.kind = plain.text(command.guidance.kind).toLowerCase();
+        if (typeof command.guidance.tone === "string") command.guidance.tone = plain.text(command.guidance.tone).toLowerCase();
+      }
+      const policy = command.taskPolicy;
+      if (policy && typeof policy === "object") {
+        if (typeof policy.origin === "string") policy.origin = plain.text(policy.origin);
+        if (Array.isArray(policy.allowedOrigins)) policy.allowedOrigins = policy.allowedOrigins.map((entry) => typeof entry === "string" ? plain.text(entry) : entry);
+        for (const key of ["allowSameSiteSubdomains", "allowNewTabFollow", "allowSameDocumentNavigation", "allowSameOriginNavigation", "allowSameOriginRequests"]) if (policy[key] !== undefined) policy[key] = plain.bool(policy[key]);
+        if (typeof policy.maxConsequence === "string") policy.maxConsequence = plain.text(policy.maxConsequence).toLowerCase();
+        if (policy.expiresAt !== undefined) policy.expiresAt = plain.number(policy.expiresAt);
+        if (Array.isArray(policy.targets)) for (const target of policy.targets) if (target && typeof target === "object") { if (typeof target.selector === "string") target.selector = plain.text(target.selector); if (typeof target.action === "string") target.action = plain.text(target.action).toLowerCase(); }
+        if (typeof policy.protectedValueKind === "string") policy.protectedValueKind = plain.text(policy.protectedValueKind).toLowerCase();
+        if (typeof policy.expectedSelector === "string") policy.expectedSelector = plain.text(policy.expectedSelector);
+        const grant = policy.commitGrant;
+        if (grant && typeof grant === "object") {
+          if (typeof grant.grantId === "string") grant.grantId = plain.id(grant.grantId);
+          if (grant.expiresAt !== undefined) grant.expiresAt = plain.number(grant.expiresAt);
+          if (typeof grant.selector === "string") grant.selector = plain.text(grant.selector);
+          if (typeof grant.formHash === "string") grant.formHash = plain.hash(grant.formHash);
+          if (typeof grant.valueHash === "string") grant.valueHash = plain.hash(grant.valueHash);
+          const target = grant.requestTarget;
+          if (target && typeof target === "object") { if (typeof target.url === "string") target.url = plain.text(target.url); if (typeof target.path === "string") target.path = plain.text(target.path); if (typeof target.method === "string") target.method = plain.text(target.method).toUpperCase(); }
+        }
+      }
+    }
     // Only the native observed-history entrypoint can send this command. The
     // public controlPage whitelist excludes it; no page/model offset is accepted.
     if (command?.subaction === "native-history") {
@@ -265,7 +322,7 @@ function installControlChannel(pageCommand, pageGuidance) {
 
 export function nativeControlProgram() {
   return `(${installControlChannel})(${pageCommand},
-${pageGuidance}
+${pageGuidance}, { text: ${nativeControlText}, id: ${nativeControlId}, hash: ${nativeControlHash}, number: ${nativeControlNumber}, bool: ${nativeControlBool} }
 );
 `;
 }
