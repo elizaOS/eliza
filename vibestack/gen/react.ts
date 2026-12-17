@@ -7,39 +7,11 @@ export function reactNameText(value: string): string {
 }
 
 // eslint-disable-next-line no-control-regex
+// Matching only: this rewrites the whole text so the step signature can
+// be found however it is spelled. It is never emitted, so literals in the
+// source are not altered in the generated hook.
 export function reactNameSource(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
-}
-
-export function reactNameValue(value: unknown, depth = 0, seen: WeakSet<object> = new WeakSet()): unknown {
-  if (typeof value === "string") return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
-  if (Array.isArray(value)) {
-    if (depth >= 32 || seen.has(value)) return value
-    seen.add(value)
-    const items = value.map((item) => reactNameValue(item, depth + 1, seen))
-    seen.delete(value)
-    return items
-  }
-  if (typeof value === "object" && value !== null) {
-    const proto = Object.getPrototypeOf(value)
-    if (proto !== Object.prototype && proto !== null) return value
-    if (depth >= 32 || seen.has(value)) return value
-    seen.add(value)
-    const plain: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      const clean = reactNameText(key)
-      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
-      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: reactNameValue(item, depth + 1, seen), writable: true, enumerable: true, configurable: true })
-      else plain[clean] = reactNameValue(item, depth + 1, seen)
-    }
-    seen.delete(value)
-    return plain
-  }
-  return value
-}
-
-export function reactNameName(value: unknown): string {
-  return typeof value === "string" ? reactNameText(value) : ""
 }
 
 function shallowEqualLines(): string[] {
@@ -144,7 +116,11 @@ export function reactHook(
   runtime: "effect" | "plain" = "effect",
   lang: "ts" | "vibelang" = "ts",
 ): string | undefined {
-  name = reactNameText(name); source = reactNameText(source); text = reactNameSource(text); runtime = reactNameText(runtime) as typeof runtime; lang = reactNameText(lang) as typeof lang;
+  name = reactNameText(name); source = reactNameText(source); text = reactNameSource(text);
+  // Enum inputs fold case and internal unicode whitespace too; name and
+  // source above keep their case exactly.
+  const reactEnum = (value: string) => reactNameText(value).toLowerCase().replace(/\s+/gu, "");
+  runtime = reactEnum(runtime) as typeof runtime; lang = reactEnum(lang) as typeof lang;
   const step = text.match(new RegExp(`^export function step\\(current: .+?, event: Event(, ${SENDER}: .+?)?\\): `, "m"));
   if (!step) return undefined;
   if (runtime === "plain") return plainReactHook(name, source);
