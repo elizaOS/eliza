@@ -13,9 +13,20 @@ describe("phone zero-width send mode", () => {
       }),
     }
     const read = try readNativePhoneStatus(device as never)
+    const cfDevice = {
+      status: async () => ({
+        voiceCapable: true,
+        sendMode: "dir\u0600ect",
+        roles: { dialer: { available: true, held: true } },
+        defaultDialer: "com.android.dialer",
+        permissions: { phoneState: "granted", callLog: "granted" },
+      }),
+    }
+    const cfRead = try readNativePhoneStatus(cfDevice as never)
     try Effect.try(() => {
       assert.strictEqual(read.status.sendMode, "direct")
       assert.strictEqual(read.status.defaultDialer, "com.android.dialer")
+      assert.strictEqual(cfRead.status.sendMode, "direct")
     })
   })
 })
