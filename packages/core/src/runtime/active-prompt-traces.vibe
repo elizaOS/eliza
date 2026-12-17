@@ -10,28 +10,33 @@ export function traceText(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
 }
 
-export function traceValue(value: unknown, depth = 0, seen: WeakSet<object> = new WeakSet()): unknown {
-  if (typeof value === "string") return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+const TRACE_FIELDS = new Set(["id", "runId", "source", "kind", "traceId", "type", "status"])
+
+export function traceValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys read however they are spelled; only id/signal fields above are
+  // canonicalised as values (traceText strips joiners there, since ids
+  // carry no orthography), every other string round-trips verbatim with
+  // joiners preserved. Non-plain values pass through, cycles stay shared
+  // via the memo, colliding keys keep the first value.
+  if (typeof value === "string") return field !== undefined && TRACE_FIELDS.has(field) ? traceText(value) : value
   if (Array.isArray(value)) {
-    if (depth >= 32 || seen.has(value)) return value
-    seen.add(value)
-    const items = value.map((item) => traceValue(item, depth + 1, seen))
-    seen.delete(value)
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(traceValue(item, seen, field))
     return items
   }
   if (typeof value === "object" && value !== null) {
     const proto = Object.getPrototypeOf(value)
     if (proto !== Object.prototype && proto !== null) return value
-    if (depth >= 32 || seen.has(value)) return value
-    seen.add(value)
+    if (seen.has(value)) return seen.get(value)
     const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      const clean = traceText(key)
-      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
-      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: traceValue(item, depth + 1, seen), writable: true, enumerable: true, configurable: true })
-      else plain[clean] = traceValue(item, depth + 1, seen)
+      const name = traceText(key)
+      if (Object.hasOwn(plain, name)) continue
+      Object.defineProperty(plain, name, { value: traceValue(item, seen, name), enumerable: true, writable: true, configurable: true })
     }
-    seen.delete(value)
     return plain
   }
   return value
@@ -151,7 +156,7 @@ export effect function purgeTraces({ registry }: { registry: TraceRegistry }) {
 
 export effect function recordTrace({ registry, trace }: { registry: TraceRegistry; trace: ExecutionTrace }) {
   trace = traceValue(trace) as ExecutionTrace
-  trace = { ...trace, id: traceText(trace.id) as ExecutionTrace["id"], runId: trace.runId === undefined ? trace.runId : traceText(trace.runId) }
+  trace = { ...trace, id: (typeof trace.id === "string" ? traceText(trace.id) : trace.id) as ExecutionTrace["id"], runId: typeof trace.runId === "string" ? traceText(trace.runId) : trace.runId }
   try sendTraceEvent({ registry, event: { type: "beginRecord" } })
   if (try registry.owned.read((state) => purgeDueAfterRecord(state))) try purgeTraces({ registry })
   const runId = try foreignSync(() => trace.runId)
@@ -165,7 +170,7 @@ export effect function recordTrace({ registry, trace }: { registry: TraceRegistr
 export effect function enrichTrace({ registry, runId, signal }: { registry: TraceRegistry; runId: string; signal: ScoreSignal }) {
   runId = traceText(runId)
   signal = traceValue(signal) as ScoreSignal
-  signal = { ...signal, source: traceText(signal.source), kind: traceText(signal.kind), traceId: signal.traceId === undefined ? signal.traceId : traceText(signal.traceId) }
+  signal = { ...signal, source: typeof signal.source === "string" ? traceText(signal.source) : signal.source, kind: typeof signal.kind === "string" ? traceText(signal.kind) : signal.kind, traceId: typeof signal.traceId === "string" ? traceText(signal.traceId) : signal.traceId }
   const payload = try registry.owned.read((_, current) => current)
   const members = payload.runToTraces.get(runId)
   if (!members) return
