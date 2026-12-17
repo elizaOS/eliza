@@ -4,5 +4,11 @@ import { cargoText, cargoValue } from "../../targets/rust-inputs.ts"
 it("A Cargo input reads past its spelling", () => {
   assert.strictEqual(cargoText(" Cargo.toml\u2066 "), "Cargo.toml")
   assert.deepStrictEqual(cargoValue({ ["dependencies\u2069"]: { local: { ["path\u206a"]: "../local\ufe0f" } } }), { dependencies: { local: { path: "../local" } } })
+  assert.deepStrictEqual(
+    cargoValue({ dependencies: { alpha: { path: "../alpha" } }, ["dependencies\u2069"]: { beta: { path: "../beta" } } }),
+    { dependencies: { alpha: { path: "../alpha" }, beta: { path: "../beta" } } },
+  )
+  assert.deepStrictEqual(cargoValue({ local: { path: "../real", ["path\u206a"]: "../shadow" } }), { local: { path: "../real" } })
+  assert.isTrue(Object.hasOwn(cargoValue({ ["__proto__"]: { polluted: true } }) as object, "__proto__"))
   assert.strictEqual(cargoText("src/lib.rs\u2066"), "src/lib.rs")
 })
