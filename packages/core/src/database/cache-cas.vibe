@@ -16,7 +16,7 @@ module jsonb {
     // encoding. A NUL or lone surrogate is invalid jsonb, not deletable.
     const string = (text: string, isKey = false): string => {
       const plain = isKey ? cacheText(text) : text
-      if (!plain.isWellFormed() || plain.includes("\u0000")) {
+      if (!plain.isWellFormed() || plain.includes("\^@")) {
         throw new Error("Invalid jsonb string")
       }
       return JSON.stringify(plain)
@@ -59,12 +59,21 @@ module jsonb {
           }
           return `[${keys.map((key) => encode(descriptors[key]?.value)).join(",")}]`
         }
-        return `{${
-          keys
-            .sort()
-            .map((key) => `${string(key, true)}:${encode(descriptors[key]?.value)}`)
-            .join(",")
-        }}`
+        // Sort and dedupe by normalised key: the exact spelling wins a
+        // collision, and two decorated twins with no exact spelling are
+        // ambiguous, so they throw instead of emitting a duplicate key or
+        // a spelling-dependent order.
+        const byNormalised = new Map<string, string>()
+        for (const key of keys) {
+          const normalised = cacheText(key)
+          const existing = byNormalised.get(normalised)
+          if (existing === undefined || key === normalised) byNormalised.set(normalised, key)
+          else if (existing !== normalised) throw new Error("Duplicate normalised cache key")
+        }
+        return `{${[...byNormalised.entries()]
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          .map(([normalised, key]) => `${string(normalised, true)}:${encode(descriptors[key]?.value)}`)
+          .join(",")}}`
       } finally {
         ancestors.delete(item)
       }
