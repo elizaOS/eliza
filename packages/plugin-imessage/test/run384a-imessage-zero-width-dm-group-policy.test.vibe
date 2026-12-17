@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { resolveIMessageAccount } from "../src/accounts.vibe"
+
+describe("iMessage zero-width dm and group policy", () => {
+  it.effect("reads the iMessage policy its zero-width characters hide", effect () => {
+    const settings: Record<string, string> = {
+      IMESSAGE_DM_POLICY: "pair\u200bing\u2066\u2069\u206a\ufe0f",
+      IMESSAGE_GROUP_POLICY: "allow\u200blist",
+    }
+    const runtime = { character: { settings: {} }, getSetting: (key: string) => settings[key] } as never
+    try Effect.try(() => {
+      const resolved = resolveIMessageAccount(runtime)
+      assert.strictEqual(resolved.config.dmPolicy, "pairing")
+      assert.strictEqual(resolved.config.groupPolicy, "allowlist")
+    })
+  })
+})
