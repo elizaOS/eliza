@@ -31,6 +31,30 @@ import { isPlainObject } from "../utils/type-guards.vibe"
 import { bindEffectDelivery } from "./effect-delivery.vibe"
 import { formatError } from "../utils/errors.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function settlementText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function settlementSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+}
+
+export function settlementValue(value: unknown): unknown {
+  if (typeof value === "string") return settlementText(value)
+  if (Array.isArray(value)) return value.map((item) => settlementValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[settlementText(key)] = settlementValue(item)
+    return plain
+  }
+  return value
+}
+
+export function settlementName(value: unknown): string {
+  return typeof value === "string" ? settlementText(value) : ""
+}
+
 type BufferedActionCallback = {
   response: Content
   actionName?: string
@@ -76,6 +100,8 @@ export effect function normalizeActionResult(
   actionName: string,
   result: unknown,
 ) {
+  actionName = settlementText(actionName)
+  result = settlementValue(result)
   if (!isPlainObject(result)) {
     throw invalidActionResult("Action handlers must return a plain ActionResult object.")
   }
@@ -122,6 +148,10 @@ export function actionFailureResult(
   extraData: Record<string, unknown> = {},
   failureProvenance?: ActionFailureProvenance,
 ): ActionResult {
+  actionName = settlementText(actionName)
+  message = settlementSource(message)
+  extraData = settlementValue(extraData) as Record<string, unknown>
+  failureProvenance = failureProvenance === undefined ? undefined : settlementValue(failureProvenance) as ActionFailureProvenance
   return {
     success: false,
     text: message,

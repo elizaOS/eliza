@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { actionFailureResult, settlementText } from "../src/runtime/action-handler-settlement.vibe"
+
+it("An action settlement reads past its spelling", () => {
+  assert.strictEqual(settlementText(" SEND\u2066 "), "SEND")
+  const result = actionFailureResult("SEN\u2069D", "failed\u206a", { ["rea\ufe0fson"]: "denied\u2066" }, { kind: "handler\u2069_error", boundary: "handler\u206a", code: "ACTION_HANDLER_FAILED\ufe0f", retryable: true } as never)
+  assert.strictEqual(result.text, "failed")
+  assert.strictEqual((result.data as { actionName: string }).actionName, "SEND")
+  assert.strictEqual((result.data as { reason: string }).reason, "denied")
+  assert.strictEqual(result.failureProvenance?.kind, "handler_error")
+})
