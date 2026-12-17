@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { spokenForm } from "../src/screen/speech-text.vibe"
+
+describe("spokenForm empty-set sign", () => {
+  it.effect("says the empty-set sign in words", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(spokenForm("A = ∅."), "A = the empty set.")
+      assert.strictEqual(spokenForm("∅ has no members"), "the empty set has no members")
+    })
+  })
+})
