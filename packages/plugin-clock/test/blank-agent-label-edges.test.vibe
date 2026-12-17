@@ -82,4 +82,3 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(clockAgentText("a\uFE0F\u0301\u034F"), "a\uFE0F")
   assert.strictEqual(clockAgentText("e\u0301\uFE0F"), "e\u0301\uFE0F")
 })
-clockAgentDay, clockAgentDays, clockAgentGivenText, clockAgentLabel, clockAgentLineLabel
