@@ -1,0 +1,20 @@
+import { assert, describe, it } from "@effect/vitest"
+import { activityCollectorMachine, parseCollectorLine, startActivityCollector, stopActivityCollector } from "../src/index.vibe"
+
+describe("collector line zero-width bundle and app", () => {
+  it.effect("publishes the collector line for the app its zero-width characters hide", effect () => {
+    provide activityCollectorMachine() {
+      const started = try startActivityCollector("MacCollector", true)
+      const line = try parseCollectorLine(
+        "{\"ts\":1714000000000,\"event\":\"activate\",\"bundleId\":\"com.apple.Sa\\u200bfari\\u2066\\u2069\\u206a\\ufe0f\",\"appName\":\"Saf\\u2066ari\\u2069\"}",
+        started.generation,
+      )
+      try stopActivityCollector()
+      try Effect.try(() => assert.deepStrictEqual(
+        Option.isSome(line) && line.value.event !== "hid_idle"
+          ? [line.value.bundleId, line.value.appName] : [],
+        ["com.apple.Safari", "Safari"],
+      ))
+    }
+  })
+})
