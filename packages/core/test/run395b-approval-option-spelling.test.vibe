@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { ApprovalService, approvalText } from "../src/services/approval.vibe"
+
+it("An approval option reads past its spelling", async () => {
+  assert.strictEqual(approvalText(" con\u2066firm "), "confirm")
+  const runtime = { agentId: "agent-1", registerTaskWorker: () => undefined, createTask: async () => "task\u2069-1", getTask: async () => ({ id: "task-1" }), deleteTask: async () => undefined, reportError: () => undefined }
+  const service = new ApprovalService(runtime as never)
+  const pending = service.requestApproval({ name: "CONF\u206aIRM", description: "proceed\ufe0f", roomId: "room\u2066-1", options: [{ name: "confirm" }, { name: "cancel", isCancel: true }] } as never)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  await service.handleSelection("task\u2069-1" as never, "con\u206afirm")
+  const result = await pending
+  assert.strictEqual(result.success, true)
+  assert.strictEqual(result.selectedOption, "confirm")
+  assert.strictEqual(result.cancelled, false)
+})

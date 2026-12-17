@@ -68,6 +68,42 @@ interface Approvals {
   stopped: boolean
 }
 
+// eslint-disable-next-line no-control-regex
+export function approvalText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function approvalValue(value: unknown, depth = 0, seen: WeakSet<object> = new WeakSet()): unknown {
+  if (typeof value === "string") return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+  if (Array.isArray(value)) {
+    if (depth >= 32 || seen.has(value)) return value
+    seen.add(value)
+    const items = value.map((item) => approvalValue(item, depth + 1, seen))
+    seen.delete(value)
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32 || seen.has(value)) return value
+    seen.add(value)
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = approvalText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: approvalValue(item, depth + 1, seen), writable: true, enumerable: true, configurable: true })
+      else plain[clean] = approvalValue(item, depth + 1, seen)
+    }
+    seen.delete(value)
+    return plain
+  }
+  return value
+}
+
+export function approvalName(value: unknown): string {
+  return typeof value === "string" ? approvalText(value) : ""
+}
+
 export const STANDARD_OPTIONS = {
   CONFIRM: [
     { name: "confirm", description: "Confirm and proceed", isDefault: false },
@@ -98,7 +134,7 @@ function isCancelApprovalOption(
   selectedName: string,
 ): boolean {
   if (!options) return true
-  const option = options.find((o) => o.name === selectedName)
+  const option = options.find((o) => approvalText(o.name) === approvalText(selectedName))
   return option ? option.isCancel === true : true
 }
 
@@ -138,7 +174,7 @@ effect function stopApprovals(approvals: Approvals) {
 }
 
 effect function createAdmittedTask(approvals: Approvals, request: ApprovalRequest, isAsync: boolean) {
-  const taskId = try createApprovalTask(approvals, request, isAsync)
+  const taskId = approvalText(try createApprovalTask(approvals, request, isAsync)) as UUID
   if (approvals.stopped) {
     try foreign(() => approvals.runtime.deleteTask(taskId))
     try requireRunning(approvals)
@@ -200,6 +236,8 @@ effect function requestApprovalAsync(approvals: Approvals, request: ApprovalRequ
 }
 
 effect function createApprovalTask(approvals: Approvals, request: ApprovalRequest, isAsync: boolean) {
+  request = approvalValue(request) as ApprovalRequest
+  request = { ...request, name: approvalText(request.name), roomId: approvalText(request.roomId) as UUID, timeoutDefault: request.timeoutDefault === undefined ? undefined : approvalText(request.timeoutDefault), options: request.options.map((option) => ({ ...option, name: approvalText(option.name) })), tags: request.tags?.map((tag) => approvalText(tag)), allowedRoles: request.allowedRoles?.map((role) => approvalText(role)) }
   try ensureWorkerRegistered(approvals, request)
   try requireRunning(approvals)
   return try foreign(() =>
@@ -259,6 +297,7 @@ effect function expire(approvals: Approvals, pending: PendingApproval, scope: st
 }
 
 effect function cancelApproval(approvals: Approvals, taskId: UUID) {
+  taskId = approvalText(taskId) as UUID
   return try withAdmission(approvals, effect {
     const pending = approvals.pending.get(taskId)
     if (pending?.cancelling) {
@@ -278,6 +317,7 @@ effect function cancelApproval(approvals: Approvals, taskId: UUID) {
 }
 
 effect function cancelPendingApproval(approvals: Approvals, taskId: UUID) {
+  taskId = approvalText(taskId) as UUID
   return try withAdmission(approvals, effect {
     const pending = approvals.pending.get(taskId)
     if (!pending || pending.cancelling) throw callbackUnavailable(taskId)
@@ -374,6 +414,9 @@ function isCallbackFreeAsync(task: Task): boolean {
 }
 
 effect function handleSelection(approvals: Approvals, taskId: UUID, selectedOption: string, resolvedBy?: UUID) {
+  taskId = approvalText(taskId) as UUID
+  selectedOption = approvalText(selectedOption)
+  resolvedBy = resolvedBy === undefined ? undefined : approvalText(resolvedBy) as UUID
   return try withAdmission(approvals, effect {
     const task = try foreign(() => approvals.runtime.getTask(taskId))
     if (approvals.stopped) return
@@ -431,7 +474,7 @@ effect function canExecuteApproval(approvals: Approvals, request: ApprovalReques
         agentIds: [runtime.agentId],
       })
     )
-    const matchingTask = tasks.find((t) => t.name === request.name)
+    const matchingTask = tasks.find((t) => approvalText(t.name) === approvalText(request.name))
     if (!matchingTask) return false
     const allowedRoles = (
       matchingTask.metadata?.approvalRequest as Record<string, unknown>
@@ -440,7 +483,7 @@ effect function canExecuteApproval(approvals: Approvals, request: ApprovalReques
     const room = try foreign(() => runtime.getRoom(message.roomId))
     if (!room?.worldId) return true
     const senderRole = try checkSenderRole(runtime, message)
-    return senderRole ? allowedRoles.includes(senderRole.role) : false
+    return senderRole ? allowedRoles.map((role) => approvalText(role)).includes(approvalText(senderRole.role)) : false
   })
 }
 
@@ -451,13 +494,14 @@ effect function executeApproval(approvals: Approvals, runtime: IAgentRuntime, op
     return undefined
   }
   return try withAdmission(approvals, effect {
-    try handleSelection(approvals, taskId, options.option as string, options.resolvedBy as UUID | undefined)
+    try handleSelection(approvals, approvalText(taskId) as UUID, approvalText(options.option as string), options.resolvedBy === undefined ? undefined : approvalText(options.resolvedBy as string) as UUID)
     try foreign(() => runtime.deleteTask(taskId))
     return undefined
   })
 }
 
 effect function ensureWorkerRegistered(approvals: Approvals, request: ApprovalRequest) {
+  request = { ...request, name: approvalText(request.name) }
   if (approvals.registeredWorkers.has(request.name)) return
   const worker: TaskWorker = {
     name: request.name,
@@ -567,14 +611,14 @@ effect function requestConfirmation(
       timeoutMs: params.timeoutMs,
       timeoutDefault: "cancel",
       onSelect: (option, task, rt) => runDetached(effect {
-        if (option === "confirm" && params.onConfirm) {
+        if (approvalText(option) === "confirm" && params.onConfirm) {
           try foreign(() => params.onConfirm!(task, rt))
-        } else if (option === "cancel" && params.onCancel) {
+        } else if (approvalText(option) === "cancel" && params.onCancel) {
           try foreign(() => params.onCancel!(task, rt))
         }
       }),
     })
   )
-  return result.success && result.selectedOption === "confirm"
+  return result.success && approvalText(result.selectedOption) === "confirm"
 }
 export const requestConfirmationPromise = promised(requestConfirmation)
