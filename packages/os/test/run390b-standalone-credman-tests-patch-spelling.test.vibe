@@ -4,6 +4,7 @@ import { applyStandaloneCredManTests, credManTestSource, credManTestText } from 
 it("A Credential Manager test patch reads past its spelling", () => {
   assert.strictEqual(credManTestText(" AuthenticatorImplTest.java\u2066 "), "AuthenticatorImplTest.java")
   assert.strictEqual(credManTestSource("\ufeffimport android.content.Context;\u2069"), "import android.content.Context;")
+  assert.strictEqual(credManTestSource("// comment\u2066\n\tcode();\r\nnext();"), "// comment\n\tcode();\r\nnext();")
   const seen: string[] = []
   applyStandaloneCredManTests((path: string, apply: (source: string) => string) => { seen.push(path); apply("source\u206a") }, (source: string, oldText: string, newText: string, label: string) => { seen.push(source, label); return newText })
   assert.include(seen[0] ?? "", "AuthenticatorImplTest.java")
