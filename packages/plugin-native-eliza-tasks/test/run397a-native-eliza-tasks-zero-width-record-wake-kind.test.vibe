@@ -1,0 +1,22 @@
+import { assert, describe, it } from "@effect/vitest"
+import { currentTaskSchedule, elizaTasksMachine, recordTaskWake, scheduleTaskWake } from "../src/index.vibe"
+
+describe("eliza tasks zero-width recorded wake kind", () => {
+  it.effect("records the wake its kind zero-width characters hide", effect () => {
+    const port = {
+      scheduleNext: async () => ({
+        scheduled: true, identifier: "ai.eliza.tasks.refresh",
+        earliestBeginAtMs: 2000, reason: null,
+      }),
+    }
+    provide elizaTasksMachine() {
+      const { schedule } = try scheduleTaskWake({ earliestBeginSec: 1 }, port as never)
+      try recordTaskWake({
+        kind: "ref\u200bresh\u2066\u2069\u206a\ufe0f",
+        firedAtMs: schedule.refreshAt + 500,
+      } as never)
+      const current = try currentTaskSchedule()
+      try Effect.try(() => assert.strictEqual(current.refreshAt, 0))
+    }
+  })
+})
