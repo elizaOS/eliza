@@ -1,0 +1,20 @@
+// spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"
+import { assert, it } from "@effect/vitest"
+import { meetingBotNameText, resolveMeetingBotName } from "../src/service.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(meetingBotNameText("\u200b"), undefined)
+  assert.strictEqual(meetingBotNameText("\u0301"), undefined)
+  assert.strictEqual(meetingBotNameText("\uFFFF"), undefined)
+  assert.strictEqual(meetingBotNameText("\uD800"), undefined)
+  assert.strictEqual(meetingBotNameText("\uE000"), undefined)
+  assert.strictEqual(meetingBotNameText("\u0378"), undefined)
+  assert.strictEqual(meetingBotNameText("e\u0301"), "e\u0301")
+  assert.strictEqual(meetingBotNameText("report\u200b"), "report")
+})
+it("no meeting bot joins under a blank-rendering name", () => {
+  assert.strictEqual(resolveMeetingBotName("\u200b", " Notes Bot ", "Eliza"), "Notes Bot")
+  assert.strictEqual(resolveMeetingBotName("\u2800", "\u0301", " Eliza "), "Eliza Notetaker")
+  assert.strictEqual(resolveMeetingBotName(undefined, null, "\u200b"), "Notetaker")
+  assert.strictEqual(resolveMeetingBotName(" Ana\u200b ", "Notes Bot", "Eliza"), "Ana")
+})
