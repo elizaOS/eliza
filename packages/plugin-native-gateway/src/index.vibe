@@ -130,8 +130,20 @@ export effect function receiveGatewayEvent(input: unknown) {
   }
 }
 
+function cleanedStableIds(reply: { readonly gateways: readonly { readonly stableId: string }[]; readonly status: string }) {
+  return {
+    ...reply,
+    gateways: reply.gateways.map((gateway) => ({
+      ...gateway,
+      // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+      stableId: gateway.stableId.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim(),
+    })),
+  }
+}
+
 export effect function discoverGateways(options?: GatewayDiscoveryOptions, port: GatewayPlugin = Gateway) {
-  return try nativeReply("Gateway", "startDiscovery", DiscoveryResultSchema, () => port.startDiscovery(options))
+  const reply = try nativeReply("Gateway", "startDiscovery", DiscoveryResultSchema, () => port.startDiscovery(options))
+  return cleanedStableIds(reply)
 }
 
 export effect function stopGatewayDiscovery(port: GatewayPlugin = Gateway) {
@@ -139,7 +151,8 @@ export effect function stopGatewayDiscovery(port: GatewayPlugin = Gateway) {
 }
 
 export effect function listDiscoveredGateways(port: GatewayPlugin = Gateway) {
-  return try nativeReply("Gateway", "getDiscoveredGateways", DiscoveryResultSchema, () => port.getDiscoveredGateways())
+  const reply = try nativeReply("Gateway", "getDiscoveredGateways", DiscoveryResultSchema, () => port.getDiscoveredGateways())
+  return cleanedStableIds(reply)
 }
 
 export effect function observeGatewayEvents(
