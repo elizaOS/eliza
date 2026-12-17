@@ -109,6 +109,56 @@ export interface ResponseHandlerFieldRunResult {
   fieldErrors: Record<string, string>
 }
 
+// eslint-disable-next-line no-control-regex
+export function respFieldText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function respFieldSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const respFieldValueIdFields = new Set(["name", "fieldName", "type", "mode", "parseOutcome", "preemptMode"])
+const respFieldValueSourceFields = new Set([])
+export function respFieldValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (respFieldValueIdFields.has(field)) return respFieldText(value)
+    if (respFieldValueSourceFields.has(field)) return respFieldSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(respFieldValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = respFieldText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (respFieldValueIdFields.has(field) || respFieldValueSourceFields.has(field)) ? field : clean
+      const cleaned = respFieldValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function respFieldName(value: unknown): string {
+  return typeof value === "string" ? respFieldText(value) : ""
+}
+
 export error InvalidFieldEvaluator { message: string }
 
 export effect function admitResponseHandlerField(
@@ -127,7 +177,8 @@ export effect function admitResponseHandlerField(
   if (!evaluator.schema || typeof evaluator.schema !== "object") {
     throw new InvalidFieldEvaluator({ message: `ResponseHandlerFieldEvaluator '${evaluator.name}' must declare a JSONSchema` })
   }
-  return !registered.has(evaluator.name)
+  const plain = respFieldText(evaluator.name)
+  return ![...registered.keys()].some((name) => respFieldText(name) === plain)
 }
 
 type FieldAttempt<A> = { ok: true; value: A } | { ok: false; cause: unknown }
@@ -202,13 +253,13 @@ export effect function composeResponseHandlerPromptSlices(
   const skipped: string[] = []
   for (const evaluator of evaluators) {
     if (try shouldRunField(evaluator, ctx)) {
-      active.push(evaluator.name)
-      sections.push(`### ${evaluator.name}\n${evaluator.description}`)
+      active.push(respFieldText(evaluator.name))
+      sections.push(`### ${respFieldText(evaluator.name)}\n${evaluator.description}`)
       const facts = try foreign(() => evaluator.getContext?.(ctx))
-      if (facts?.trim()) context.push(`### ${evaluator.name}\n${facts}`)
+      if (facts?.trim()) context.push(`### ${respFieldText(evaluator.name)}\n${facts}`)
     } else {
-      skipped.push(evaluator.name)
-      sections.push(`### ${evaluator.name}\nN/A this turn; emit empty value.`)
+      skipped.push(respFieldText(evaluator.name))
+      sections.push(`### ${respFieldText(evaluator.name)}\nN/A this turn; emit empty value.`)
     }
   }
   return {
@@ -247,7 +298,7 @@ export effect function dispatchResponseHandlerFields(
 
   for (const evaluator of evaluators) {
     const trace: ResponseHandlerFieldTrace = {
-      fieldName: evaluator.name,
+      fieldName: respFieldText(evaluator.name),
       active: true,
       parsed: false,
       parseOutcome: "skipped",
@@ -268,7 +319,8 @@ export effect function dispatchResponseHandlerFields(
       traces.push(trace)
       continue
     }
-    const reading = try attemptField(foreignSync(() => ({ raw: args.rawParsed[evaluator.name], parses: Boolean(evaluator.parse) })))
+    const plainRaw = respFieldValue(args.rawParsed) as Record<string, unknown>
+    const reading = try attemptField(foreignSync(() => ({ raw: plainRaw[respFieldText(evaluator.name)], parses: Boolean(evaluator.parse) })))
     if (!reading.ok) {
       failActivation(reading.cause)
       continue
@@ -285,14 +337,14 @@ export effect function dispatchResponseHandlerFields(
       if (parsing.value === null) {
         trace.parseOutcome = "soft-fail"
         traces.push(trace)
-        fieldErrors[evaluator.name] = "parse returned null (soft fail)"
+        fieldErrors[respFieldText(evaluator.name)] = "parse returned null (soft fail)"
         continue
       }
       value = parsing.value
     }
     trace.parsed = true
     trace.parseOutcome = "ok"
-    parsed[evaluator.name] = value
+    parsed[respFieldText(evaluator.name)] = value
     traces.push(trace)
     const handles = try attemptField(foreignSync(() => Boolean(evaluator.handle)))
     if (!handles.ok) {
@@ -323,10 +375,11 @@ function buildDefaultedResult(
   evaluators: ReadonlyArray<ResponseHandlerFieldEvaluator>,
   raw: Record<string, unknown>,
 ): ResponseHandlerResult {
-  const result = { ...raw } as Record<string, unknown>
+  const result = { ...(respFieldValue(raw) as Record<string, unknown>) }
   for (const evaluator of evaluators) {
-    if (result[evaluator.name] === undefined) {
-      result[evaluator.name] = defaultValueForSchema(evaluator.schema)
+    const plain = respFieldText(evaluator.name)
+    if (result[plain] === undefined) {
+      result[plain] = defaultValueForSchema(evaluator.schema)
     }
   }
   return result as ResponseHandlerResult
@@ -366,6 +419,7 @@ module edge {
   import type { JSONSchema } from "../types/model.vibe"
   import {
     admitResponseHandlerField,
+    respFieldText,
     composeResponseHandlerPromptSlices,
     dispatchResponseHandlerFields,
     type ResponseHandlerDispatchArgs,
@@ -383,7 +437,7 @@ module edge {
     const pa = a.priority ?? 100
     const pb = b.priority ?? 100
     if (pa !== pb) return pa - pb
-    return a.name.localeCompare(b.name)
+    return respFieldText(a.name).localeCompare(respFieldText(b.name))
   }
 
   /** @throws {never} */
@@ -392,7 +446,7 @@ module edge {
   ): ReadonlySet<string> | null {
     const include = options.includeFieldNames
     if (!include) return null
-    return new Set([...include].filter(Boolean))
+    return new Set([...include].filter(Boolean).map((name) => respFieldText(name)))
   }
 
   /** @throws {never} */
@@ -412,13 +466,14 @@ module edge {
     /** @throws {Error} */
     register(evaluator: ResponseHandlerFieldEvaluator): void {
       if (!runDetachedSync(toError(Error, admitResponseHandlerField(this.evaluators, evaluator)))) return
-      this.evaluators.set(evaluator.name, evaluator)
+      const plain = respFieldText(evaluator.name)
+      this.evaluators.set(plain, plain === evaluator.name ? evaluator : { ...evaluator, name: plain })
       this.invalidateCaches()
     }
 
     /** @throws {never} */
     unregister(name: string): boolean {
-      const removed = this.evaluators.delete(name)
+      const removed = this.evaluators.delete(respFieldText(name))
       if (removed) this.invalidateCaches()
       return removed
     }
@@ -448,8 +503,8 @@ module edge {
       const properties: Record<string, JSONSchema> = {}
       const required: string[] = []
       for (const evaluator of sorted) {
-        properties[evaluator.name] = evaluator.schema
-        required.push(evaluator.name)
+        properties[respFieldText(evaluator.name)] = evaluator.schema
+        required.push(respFieldText(evaluator.name))
       }
       const schema: JSONSchema = {
         type: "object",
@@ -497,7 +552,7 @@ module edge {
         return this.cachedSorted
       }
       return [...this.evaluators.values()]
-        .filter((evaluator) => includeNames.has(evaluator.name))
+        .filter((evaluator) => includeNames.has(respFieldText(evaluator.name)))
         .sort(compareEvaluators)
     }
   }
