@@ -1,0 +1,19 @@
+// spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document's removal state"
+import { assert, describe, it } from "@effect/vitest"
+import { chunkText } from "../src/retrieval.vibe"
+
+describe("Knowledge chunking options", () => {
+  it("keeps the whole paragraph when the overlap is not finite", () => {
+    const text = Array.from({ length: 120 }, (_, index) => `word${index}`).join(" ")
+    const chunks = chunkText("doc", text, { maxChars: 100, overlapChars: Number.NaN })
+    assert.isAbove(chunks.length, 1)
+    assert.include(chunks[chunks.length - 1]?.text ?? "", "word119")
+  })
+
+  it("falls back to the default bound when maxChars is not finite", () => {
+    const text = Array.from({ length: 300 }, (_, index) => `term${index}`).join(" ")
+    const chunks = chunkText("doc", text, { maxChars: Number.POSITIVE_INFINITY })
+    assert.isAbove(chunks.length, 1)
+    assert.include(chunks[chunks.length - 1]?.text ?? "", "term299")
+  })
+})
