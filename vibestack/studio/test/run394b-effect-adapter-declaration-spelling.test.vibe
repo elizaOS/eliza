@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { adapterText, parseGeneratedTs, splitTopLevel } from "../../gen/effect-ts.ts"
+import { adapterText, adapterValue, parseGeneratedTs, splitTopLevel } from "../../gen/effect-ts.ts"
 
 it("A generated module reads past its spelling", () => {
   assert.strictEqual(adapterText(" machine\u2066 "), "machine")
@@ -7,4 +7,5 @@ it("A generated module reads past its spelling", () => {
   const parsed = parseGeneratedTs("export\u2066 type Sta\u2069te = \"open\u206a\" | \"closed\ufe0f\";\nexport function step\u2066(state: State): State { return state }")
   assert.strictEqual(parsed.types[0].name, "State")
   assert.strictEqual(parsed.funs[0].name, "step")
+  assert.deepStrictEqual(adapterValue({ name: "mach\u2069ine", default: " padded\nvalue\u200d ", description: " keep me " }), { name: "machine", default: " padded\nvalue\u200d ", description: " keep me " })
 })
