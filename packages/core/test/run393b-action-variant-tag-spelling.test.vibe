@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { kindText, raw, receiptsOf, snake } from "../src/kinds/action.vibe"
+
+it("An action variant reads past its spelling", () => {
+  assert.strictEqual(kindText(" Send\u2066 "), "Send")
+  assert.strictEqual(snake("Send\u2069Message\u206a"), "send_message")
+  assert.strictEqual(raw({ tag: "Ping\ufe0f", wire: "ping\u2066", fields: [], bare: true }, {}), "Ping")
+  assert.deepStrictEqual(raw({ tag: "Send\u2069", wire: "send", fields: [{ name: "text\u206a", schema: { type: "string" }, optional: false, ast: { _tag: "String" } as never }], bare: false }, { ["text\ufe0f"]: "hi\u2066" }), { tag: "Send", text: "hi" })
+  const receipts = receiptsOf({ name: "act\u2069", machine: { spec: "spec\u206a" }, effects: [] }, { tag: "Ping\ufe0f", wire: "ping", fields: [], bare: true }, [], "res\u2066", undefined)
+  assert.deepStrictEqual(receipts, [])
+})
