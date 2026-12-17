@@ -1,0 +1,13 @@
+// spec/cloud/services/google/drive.md, "External image URLs for Docs and Slides block SSRF and enforce Google's media limits"
+import { assert, it } from "@effect/vitest"
+import { isExternalImageUrlSafe } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.isFalse(isExternalImageUrlSafe("https://[2002:7f00:1::]/x.png"))
+    assert.isFalse(isExternalImageUrlSafe("https://[2002:a9fe:a9fe::]/x.png"))
+    assert.isFalse(isExternalImageUrlSafe("https://[fec0::1]/x.png"))
+    assert.isFalse(isExternalImageUrlSafe("https://[2001:0:7f00:1::]/x.png"))
+    assert.isTrue(isExternalImageUrlSafe("https://images.example.com/chart.png"))
+  })
+})
