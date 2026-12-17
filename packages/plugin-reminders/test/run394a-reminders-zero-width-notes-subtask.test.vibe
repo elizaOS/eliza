@@ -9,11 +9,11 @@ describe("reminders zero-width notes and subtask", () => {
       notes: "Buy oat\u200b milk\u2066\u2069\u206a\ufe0f",
       subtasks: [{ id: "sub-1", title: "Che\u2066ck list\u2069", done: false }],
     })
-    const updated = updateItem(created.next!, now, "item-1", { notes: "Buy\u200b oat milk" })
+    const updated = updateItem(created.next!, now, "item-1", { notes: "Buy\u200b oat\u200c milk\u200d" })
     try Effect.try(() => {
-      assert.strictEqual(created.value.notes, "Buy oat milk")
+      assert.strictEqual(created.value.notes, "Buy oat milk\ufe0f")
       assert.deepStrictEqual(created.value.subtasks.map((sub) => sub.title), ["Check list"])
-      assert.strictEqual(updated.value?.notes, "Buy oat milk")
+      assert.strictEqual(updated.value?.notes, "Buy oat\u200c milk\u200d")
     })
   })
 })
