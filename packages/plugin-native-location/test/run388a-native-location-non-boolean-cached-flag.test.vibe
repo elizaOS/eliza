@@ -18,8 +18,11 @@ describe("watchDeviceLocation non-boolean cached flag", () => {
     provide locationWatchMachine() {
       const handle = try watchDeviceLocation(client as never, (res) => { published.push(res.coords.latitude) }, { maxAge: 0 })
       listener?.({ coords: { latitude: 37.77, longitude: -122.41, accuracy: 5, timestamp: nowMs }, cached: "false" })
+      listener?.({ coords: { latitude: 37.77, longitude: -122.41, accuracy: 5, timestamp: nowMs }, cached: true })
+      listener?.({ coords: { latitude: 37.77, longitude: -122.41, accuracy: 5, timestamp: nowMs }, cached: "true" })
+      listener?.({ coords: { latitude: 37.77, longitude: -122.41, accuracy: 5, timestamp: nowMs }, cached: 1 })
       try handle.clear()
-      try Effect.try(() => assert.deepStrictEqual(published, [37.77]))
+      try Effect.try(() => assert.deepStrictEqual(published, [37.77, 37.77, 37.77]))
     }
   })
 })
