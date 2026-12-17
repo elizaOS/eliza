@@ -69,11 +69,13 @@ export function serviceOf<V>(runtime: ServiceLookupRuntime, key: ServiceKey<stri
 
 export function servicesOf<V>(runtime: ServiceListRuntime, key: ServiceKey<string, V>): V[] {
   if (typeof runtime.getServicesByType !== "function") return []
+  const found: V[] = []
   for (const spelling of serviceKeySpellings(key.key)) {
-    const found = runtime.getServicesByType(spelling).filter((entry): entry is V => key.holds(entry))
-    if (found.length > 0) return found
+    for (const entry of runtime.getServicesByType(spelling)) {
+      if (key.holds(entry) && !found.includes(entry)) found.push(entry)
+    }
   }
-  return []
+  return found
 }
 
 export effect function loadService<V>(runtime: ServiceLoadRuntime, key: ServiceKey<string, V>): V!ServiceNotLoaded {

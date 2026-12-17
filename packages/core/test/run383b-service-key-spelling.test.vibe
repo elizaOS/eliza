@@ -9,4 +9,6 @@ it("A service key reads past its spelling", () => {
   assert.strictEqual(servicesOf(runtime, key).length, 1)
   assert.strictEqual(serviceKeyText("memory_store\u206a"), "memory_store")
   assert.strictEqual(serviceKeyText("memory_store\ufe0f"), "memory_store")
+  const mixed = { getServicesByType: (name: string) => name === "memory-store" ? [{ ok: true, from: "hyphen" }] : name === "memory_store" ? [{ ok: true, from: "underscore" }] : [] }
+  assert.deepStrictEqual(servicesOf(mixed, key).map((entry) => (entry as { from: string }).from), ["hyphen", "underscore"])
 })
