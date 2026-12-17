@@ -1,0 +1,14 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { transcriptKnowledgeFragmentsOrThrow } from "../src/transcripts.vibe"
+
+it.effect("a single segment longer than the fragment limit is split into fragments within the limit (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () =>
+  effect {
+    const fragments = try Effect.try(() => transcriptKnowledgeFragmentsOrThrow([
+      { id: "long", startMs: 0, endMs: 1000, text: "x".repeat(50), words: [] },
+      { id: "short", startMs: 1000, endMs: 2000, text: "short", words: [] },
+    ], 20))
+    assert.deepStrictEqual(fragments.map((fragment) => fragment.text.length), [20, 20, 10, 5])
+    assert.deepStrictEqual(fragments.map((fragment) => fragment.metadata.segmentIds), [["long"], ["long"], ["long"], ["short"]])
+    assert.strictEqual(fragments.slice(0, 3).map((fragment) => fragment.text).join(""), "x".repeat(50))
+  })
