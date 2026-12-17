@@ -34,6 +34,11 @@ it("poll no GitHub device flow by a blank-rendering form or observation", () => 
   assert.strictEqual(githubPollObservation({ access_token: "token-1", error: "access_denied" }), false)
   assert.strictEqual(githubPollObservation({ access_token: "\u200b" }), false)
   assert.strictEqual(githubPollObservation({}), false)
+  assert.strictEqual(githubPollForm("/login/device/code", [["client_id", "abc\u200b"]]), false)
+  assert.strictEqual(githubPollForm("/login/device/code", [["client_id", "a\u200bb"]]), false)
+  assert.strictEqual(githubPollForm("/login/oauth/access_token", [["device_code", "xyz\u200b"]]), false)
+  assert.strictEqual(githubPollForm("/login/device/code", [["client_id", "abc"], ["scope", ""]]), true)
+  assert.strictEqual(githubPollObservation({ error: "error_2fa" }), true)
   assert.strictEqual(githubPollValue(" owner "), "owner")
 })
 

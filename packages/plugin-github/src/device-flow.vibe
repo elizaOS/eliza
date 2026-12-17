@@ -256,7 +256,7 @@ export function githubPollForm(path: unknown, entries: readonly (readonly [unkno
   const seen = new Set<string>()
   for (const [key, value] of entries) {
     if (githubPollExactId(key) === undefined || githubPollExactId(key) !== key || seen.has(key as string)) return false
-    if (typeof value !== "string" || value.trim() !== value || githubPollText(value) === undefined) return false
+    if (typeof value !== "string" || (value !== "" && githubPollValue(value) !== value)) return false
     seen.add(key as string)
   }
   return entries.length > 0
@@ -269,7 +269,7 @@ export function githubPollObservation(response: {
     && githubPollExactId(response.access_token) !== undefined
     && githubPollExactId(response.access_token) === response.access_token
     && !/\s/u.test(response.access_token as string)
-  const failure = typeof response.error === "string" && /^[a-z][a-z_]*$/u.test(response.error)
+  const failure = typeof response.error === "string" && /^[a-z][a-z0-9_]*$/u.test(response.error)
   return token !== failure
     && (response.access_token === undefined || token)
     && (response.error === undefined || failure)
