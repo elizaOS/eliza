@@ -124,6 +124,10 @@ it.effect(`A streamed reply is said a sentence at a time, with dates, times, ran
     "The U.S. economy grew.",
     "Done.",
   ]))
+  try Effect.try(() => assert.deepStrictEqual(
+    [spokenForm("Back in the 1990s."), spokenForm("Music of the 2020s and 1980s.")],
+    ["Back in the nineteen nineties.", "Music of the twenty twenties and nineteen eighties."],
+  ))
   for (const partial of ["J. K.", "The U.S."]) {
     const held = takeCompleteSentences(partial, false)
     try Effect.try(() => assert.deepStrictEqual([held.ready, held.consumed], [[], 0]))
