@@ -33,6 +33,42 @@ module node {
 }
 import { secureRandomByte } from node
 
+// eslint-disable-next-line no-control-regex
+export function pairingText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function pairingValue(value: unknown, depth = 0, seen: WeakSet<object> = new WeakSet()): unknown {
+  if (typeof value === "string") return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+  if (Array.isArray(value)) {
+    if (depth >= 32 || seen.has(value)) return value
+    seen.add(value)
+    const items = value.map((item) => pairingValue(item, depth + 1, seen))
+    seen.delete(value)
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32 || seen.has(value)) return value
+    seen.add(value)
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = pairingText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: pairingValue(item, depth + 1, seen), writable: true, enumerable: true, configurable: true })
+      else plain[clean] = pairingValue(item, depth + 1, seen)
+    }
+    seen.delete(value)
+    return plain
+  }
+  return value
+}
+
+export function pairingName(value: unknown): string {
+  return typeof value === "string" ? pairingText(value) : ""
+}
+
 const MAX_PAIRING_REPLY_CLAIMS = 4096
 
 error UniqueCodeExhausted { message: string }
@@ -116,8 +152,9 @@ function localPage<T extends { createdAt: Date; id: PairingRequest["id"] }>(
 }
 
 effect function listPendingRequests(runtime: IAgentRuntime, pairing: Pairing, channel: PairingChannel) {
+  channel = pairingText(channel) as PairingChannel
   const [result] = try foreign(() => runtime.getPairingRequests([{ channel, agentId: runtime.agentId }]))
-  const validRequests = try cleanupExpiredRequests(runtime, pairing, result.requests)
+  const validRequests = try cleanupExpiredRequests(runtime, pairing, pairingValue(result.requests) as PairingRequest[])
   return validRequests.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
 }
 
@@ -145,7 +182,10 @@ effect function listPendingRequestsPage(
 }
 
 effect function upsertRequestSerial(runtime: IAgentRuntime, pairing: Pairing, params: UpsertPairingRequestParams) {
-  const { channel, senderId, metadata } = params
+  params = pairingValue(params) as UpsertPairingRequestParams
+  const channel = pairingText(params.channel) as PairingChannel
+  const senderId = pairingText(params.senderId)
+  const metadata = params.metadata
   const now = new Date()
   const existingRequests = try listPendingRequests(runtime, pairing, channel)
   const existingRequest = existingRequests.find((r) => r.senderId === senderId)
@@ -189,11 +229,11 @@ effect function upsertRequest(runtime: IAgentRuntime, pairing: Pairing, params: 
 }
 
 effect function approveCode(runtime: IAgentRuntime, pairing: Pairing, params: ApprovePairingParams) {
-  const { channel, code } = params
-  const normalizedCode = code.trim().toUpperCase()
+  const channel = pairingText(params.channel) as PairingChannel
+  const normalizedCode = pairingText(params.code).toUpperCase()
   if (!normalizedCode) return null
   const requests = try listPendingRequests(runtime, pairing, channel)
-  const request = requests.find((r) => r.code.toUpperCase() === normalizedCode)
+  const request = requests.find((r) => pairingText(r.code).toUpperCase() === normalizedCode)
   if (!request) return null
   const allowlistEntry = try addToAllowlist(runtime, channel, request.senderId, request.metadata)
   try foreign(() => runtime.deletePairingRequest(request.id))
@@ -205,8 +245,9 @@ effect function approveCode(runtime: IAgentRuntime, pairing: Pairing, params: Ap
 }
 
 effect function getAllowlist(runtime: IAgentRuntime, channel: PairingChannel) {
+  channel = pairingText(channel) as PairingChannel
   const [result] = try foreign(() => runtime.getPairingAllowlists([{ channel, agentId: runtime.agentId }]))
-  return result.entries
+  return pairingValue(result.entries) as PairingAllowlistEntry[]
 }
 
 effect function getAllowlistPage(runtime: IAgentRuntime, channel: PairingChannel, options: PairingPageOptions) {
@@ -220,7 +261,7 @@ effect function getAllowlistPage(runtime: IAgentRuntime, channel: PairingChannel
 
 effect function isAllowed(runtime: IAgentRuntime, channel: PairingChannel, senderId: string) {
   const allowlist = try getAllowlist(runtime, channel)
-  return allowlist.some((entry) => entry.senderId === senderId)
+  return allowlist.some((entry) => pairingText(entry.senderId) === pairingText(senderId))
 }
 
 effect function addToAllowlist(
@@ -229,7 +270,10 @@ effect function addToAllowlist(
   senderId: string,
   metadata?: Record<string, string>,
 ) {
-  const existingEntry = (try getAllowlist(runtime, channel)).find((e) => e.senderId === senderId)
+  channel = pairingText(channel) as PairingChannel
+  senderId = pairingText(senderId)
+  metadata = metadata === undefined ? undefined : pairingValue(metadata) as Record<string, string>
+  const existingEntry = (try getAllowlist(runtime, channel)).find((e) => pairingText(e.senderId) === senderId)
   if (existingEntry) return existingEntry
   const entry: PairingAllowlistEntry = {
     id: try stringToUuid(JSON.stringify(["allowlist", runtime.agentId, channel, senderId])),
@@ -240,7 +284,7 @@ effect function addToAllowlist(
     metadata,
   }
   try foreign(() => runtime.createPairingAllowlistEntry(entry))
-  const persisted = (try getAllowlist(runtime, channel)).find((candidate) => candidate.senderId === senderId)
+  const persisted = (try getAllowlist(runtime, channel)).find((candidate) => pairingText(candidate.senderId) === senderId)
   if (!persisted) {
     throw new ElizaError("Pairing grant was not retained in storage", {
       code: "PAIRING_ALLOWLIST_NOT_RETAINED",
@@ -251,7 +295,7 @@ effect function addToAllowlist(
 }
 
 effect function removeFromAllowlist(runtime: IAgentRuntime, channel: PairingChannel, senderId: string) {
-  const entry = (try getAllowlist(runtime, channel)).find((e) => e.senderId === senderId)
+  const entry = (try getAllowlist(runtime, channel)).find((e) => pairingText(e.senderId) === pairingText(senderId))
   if (!entry) return false
   try foreign(() => runtime.deletePairingAllowlistEntry(entry.id))
   runtime.logger.info({ src: "service:pairing", channel, senderId }, "Removed sender from allowlist")
@@ -295,7 +339,7 @@ export class PairingService extends Service {
     const now = Date.now()
     const ttl = this.pairing.config.requestTtlMs
     const claims = this.pairingReplyClaims
-    const key = JSON.stringify([channel, senderId])
+    const key = JSON.stringify([pairingText(channel), pairingText(senderId)])
     const claimedAt = claims.get(key)
     if (claimedAt !== undefined && now - claimedAt < ttl) return false
     if (claims.size >= MAX_PAIRING_REPLY_CLAIMS) {
