@@ -530,10 +530,17 @@ export async function readReviewedChromiumSources(sourceRoot) {
   return { sources, revision };
 }
 
+export function componentOption(args, name) {
+  const index = args.indexOf(name);
+  if (index >= 0) return args[index + 1];
+  const spelled = args.find((arg) => arg.startsWith(`${name}=`));
+  return spelled === undefined ? undefined : spelled.slice(name.length + 1) || undefined;
+}
+
 async function main(args) {
-  const option = (name) => args[args.indexOf(name) + 1];
+  const option = (name) => componentOption(args, name);
   for (const name of ["--source", "--extension", "--out"])
-    if (!args.includes(name)) throw new Error(`Missing ${name}`);
+    if (option(name) === undefined) throw new Error(`Missing ${name}`);
   const sourceRoot = path.resolve(option("--source"));
   const extensionRoot = path.resolve(option("--extension"));
   const outputRoot = path.resolve(option("--out"));
@@ -550,13 +557,9 @@ async function main(args) {
     sources,
     assets,
     revision,
-    application: args.includes("--application")
-      ? option("--application")
-      : "ai.elizaos.app",
+    application: option("--application") ?? "ai.elizaos.app",
     embedHost: args.includes("--embed-host"),
-    certificate: args.includes("--certificate")
-      ? option("--certificate")
-      : undefined,
+    certificate: option("--certificate"),
   });
   // A fresh output directory prevents accidental replacement of a checkout or unrelated artifacts.
   await mkdir(outputRoot, { recursive: false });
