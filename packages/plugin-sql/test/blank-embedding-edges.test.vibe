@@ -92,3 +92,9 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(sqlEmbeddingId("a\u200Bb"), undefined)
   assert.strictEqual(sqlEmbeddingId("\uFE0F"), undefined)
 })
+
+it("sparse embedding vectors refuse like non-finite ones", () => {
+  assert.strictEqual(sqlEmbeddingVector(new Array(2), 2), false)
+  assert.strictEqual(sqlEmbeddingVector([0.1, , 0.3], 3), false)
+  assert.strictEqual(sqlEmbeddingVector([0.1, 0.2], 2), true)
+})

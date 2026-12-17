@@ -283,10 +283,18 @@ module node {
     const parsed = Number(value)
     return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined
   }
+  export function sqlEmbeddingFinite(embedding: unknown): boolean {
+    if (!Array.isArray(embedding)) return false
+    for (let index = 0; index < embedding.length; index += 1) {
+      const value: unknown = embedding[index]
+      if (typeof value !== "number" || !Number.isFinite(value)) return false
+    }
+    return true
+  }
   export function sqlEmbeddingVector(embedding: unknown, dimension: number | undefined): boolean {
     return Array.isArray(embedding) && embedding.length > 0
       && (dimension === undefined || embedding.length === dimension)
-      && embedding.every((value) => typeof value === "number" && Number.isFinite(value))
+      && sqlEmbeddingFinite(embedding)
   }
   export interface SqlQueryResult<T = Record<string, unknown>> {
     readonly rows: readonly T[]
@@ -1360,8 +1368,11 @@ module node {
       const agentId = this.own(memory.agentId)
       if (tableName.length === 0) throw new ElizaError("Memory tableName is required", { code: "SQL_INVALID_TABLE" })
       if (memory.embedding) {
-        if (!sqlEmbeddingVector(memory.embedding, this.embeddingDimension)) {
+        if (memory.embedding.length === 0 || (this.embeddingDimension !== undefined && memory.embedding.length !== this.embeddingDimension)) {
           throw new ElizaError("Memory embedding dimension mismatch", { code: "SQL_EMBEDDING_DIMENSION" })
+        }
+        if (!sqlEmbeddingFinite(memory.embedding)) {
+          throw new ElizaError("Memory embedding contains non-finite numbers", { code: "SQL_INVALID_EMBEDDING" })
         }
       }
       const id = memory.id ?? (randomUUID() as UUID)
@@ -1442,8 +1453,11 @@ module node {
 
     async updateMemoryEmbedding(update: MemoryEmbeddingUpdate): Promise<boolean> {
       this.own(update.expected.agentId)
-      if (!sqlEmbeddingVector(update.embedding, this.embeddingDimension)) {
+      if (update.embedding.length === 0 || (this.embeddingDimension !== undefined && update.embedding.length !== this.embeddingDimension)) {
         throw new ElizaError("Memory embedding dimension mismatch", { code: "SQL_EMBEDDING_DIMENSION" })
+      }
+      if (!sqlEmbeddingFinite(update.embedding)) {
+        throw new ElizaError("Memory embedding contains non-finite numbers", { code: "SQL_INVALID_EMBEDDING" })
       }
       const client = this.requireOpen()
       const res = await client.query<ScopedDataRow<Memory>>(
@@ -2152,5 +2166,5 @@ module node {
   }
 }
 
-import { createPgliteClient, createPostgresClient, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, sqlEmbeddingDimensionText, sqlEmbeddingExactId, sqlEmbeddingId, sqlEmbeddingText, sqlEmbeddingValue, sqlEmbeddingVector, type SqlQueryClient, type SqlQueryResult } from node
-export { createPgliteClient, createPostgresClient, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, sqlEmbeddingDimensionText, sqlEmbeddingExactId, sqlEmbeddingId, sqlEmbeddingText, sqlEmbeddingValue, sqlEmbeddingVector, type SqlQueryClient, type SqlQueryResult }
+import { createPgliteClient, createPostgresClient, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, sqlEmbeddingDimensionText, sqlEmbeddingExactId, sqlEmbeddingFinite, sqlEmbeddingId, sqlEmbeddingText, sqlEmbeddingValue, sqlEmbeddingVector, type SqlQueryClient, type SqlQueryResult } from node
+export { createPgliteClient, createPostgresClient, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, sqlEmbeddingDimensionText, sqlEmbeddingExactId, sqlEmbeddingFinite, sqlEmbeddingId, sqlEmbeddingText, sqlEmbeddingValue, sqlEmbeddingVector, type SqlQueryClient, type SqlQueryResult }
