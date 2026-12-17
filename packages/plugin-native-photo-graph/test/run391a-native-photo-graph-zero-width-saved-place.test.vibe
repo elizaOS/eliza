@@ -7,7 +7,7 @@ describe("saved places zero-width name", () => {
       getSavedPlaces: async () => ({
         places: [{
           id: "place-1", source: "screenshot", kind: "place", title: "Ferry", summary: "Pier",
-          url: null, placeName: "Ferry\u200b Building\u2066\u2069\u206a\ufe0f", merchant: null,
+          url: null, placeName: "Ferry\u200b Building\u2066\u2069\u206a\ufe0f\u0007\u0085", merchant: null,
           amountText: null, latitude: 37.7955, longitude: -122.3937,
           deadlineAt: null, capturedAt: "2026-12-01T00:00:00.000Z",
         }],
