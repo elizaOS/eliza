@@ -449,13 +449,12 @@ export effect function parseSystemOneResult(
         })
       }
       const legend: Record<string, DecisionJsonValue> = Object.create(null)
+      for (let i = 0; i < question.criteria.length; i++) {
+        legend[String(i)] = question.criteria[i] as DecisionJsonValue
+      }
       if (isPlainRecord(entry.legend)) {
         for (const [k, v] of Object.entries(entry.legend)) {
           legend[k] = v as DecisionJsonValue
-        }
-      } else {
-        for (let i = 0; i < question.criteria.length; i++) {
-          legend[String(i)] = question.criteria[i] as DecisionJsonValue
         }
       }
       answers[id] = {
