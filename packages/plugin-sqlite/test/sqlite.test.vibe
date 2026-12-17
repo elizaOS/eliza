@@ -165,7 +165,7 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
   }
 })
 
-it.effect(`Component identity columns follow update and upsert (spec/core/storage.md, "One record, one identity")`, effect () => {
+it.effect(`Component identity columns follow update and upsert (spec/core/storage.md, "Composite component identity keeps worlds and source entities distinct")`, effect () => {
   provide NodeServices.layer {
     try scoped(effect {
       const databasePath = try tempDbPath("component-identity.sqlite")
