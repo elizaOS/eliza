@@ -11,7 +11,11 @@ export function profileText(value: string): string {
 }
 
 export function profileName(value: string | undefined): TestProfile {
-  return value !== undefined && profileText(value) === "nightly" ? "nightly" : "normal"
+  if (value === undefined) return "normal";
+  const plain = profileText(value);
+  if (plain === "" || plain === "normal") return "normal";
+  if (plain === "nightly") return "nightly";
+  throw new RangeError(`unknown test profile: ${value}`);
 }
 
 export const profile = (name: string = "normal") => profiles[profileName(name)];
