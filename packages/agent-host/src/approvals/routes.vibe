@@ -65,7 +65,7 @@ export function approvalRoutes(port: ApprovalsPort, ownerEntityId: string): Loca
         if (limit === undefined) return failure(400, "invalid_limit")
         return runPromise(effect {
           return { status: 200, body: { ownerEntityId, approvals: try listed(port, phases, limit) } }
-        })
+        }).catch(() => failure(503, "calendar_approvals_unavailable"))
       },
     },
     {
@@ -80,7 +80,7 @@ export function approvalRoutes(port: ApprovalsPort, ownerEntityId: string): Loca
             case "refused": return failure(refusalAnswer[resolution.refusal].status, refusalAnswer[resolution.refusal].error)
             case "resolved": return { status: 200, body: resolution.reply }
           }
-        })
+        }).catch(() => failure(503, "calendar_approvals_unavailable"))
       },
     },
   ]
