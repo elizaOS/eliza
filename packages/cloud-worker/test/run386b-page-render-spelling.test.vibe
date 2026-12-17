@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { pageCss, pageText, renderPages } from "../src/pages/render.tsx"
+
+it("A page reads past its spelling", () => {
+  assert.strictEqual(pageText(" Example App\u2066 "), "Example App")
+  assert.strictEqual(pageCss("\ufeff\u2069.card{}"), ".card{}")
+  assert.strictEqual(pageText("Connected\u206a"), "Connected")
+  const pages = renderPages("\ufeff.card{color:red}\ufe0f")
+  assert.isTrue(pages.length > 0)
+  assert.isTrue(pages.every((page) => page.source.includes(".card{color:red}")))
+  assert.strictEqual(new Set(pages.map((page) => page.fileName)).size, pages.length)
+})
