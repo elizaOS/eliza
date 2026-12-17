@@ -3,6 +3,8 @@ import { PageShell, pageShellText, pageShellTitle } from "../src/pages/PageShell
 
 it("A page shell reads past its spelling", () => {
   assert.strictEqual(pageShellText(" Connected\u2066 "), "Connected")
+  assert.strictEqual(pageShellText("Example\u200cCloud"), "Example\u200cCloud")
+  assert.strictEqual(pageShellText("Example\u200bCloud"), "ExampleCloud")
   assert.strictEqual(pageShellTitle("\u2069", " Example Cloud\u206a "), "Example Cloud")
   assert.strictEqual(pageShellTitle("", "\ufe0f"), "Eliza")
   const page = JSON.stringify(PageShell({ title: " Connected\u2066 ", deploymentName: " Example\u2069 ", children: "done" }))
