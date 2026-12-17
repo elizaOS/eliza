@@ -1,6 +1,6 @@
 // spec/github/index.md, "A personal access token leaves only to its GitHub API authorization and credential fingerprint"; spec/github/index.md, "Pull request listing requires an explicit repository or author, and me uses the selected account's login"; spec/github/index.md, "Only the configured owner may read from their personal GitHub account"; spec/github/index.md, "Each GitHub mutation requires the fields appropriate to its operation"; spec/github/index.md, "Only the owner may approve the exact preview while the captured account is current"; spec/github/index.md, "A GitHub completion applies only to the dispatched request and uses the provider's receipt"; spec/github/index.md, "GITHUB reads under the chosen account and changes a repository only once the owner approves"; spec/github/index.md, "GITHUB_ACCOUNT_STATUS reports connection and device sign-in state to the owner alone"
 import { assert, it } from "@effect/vitest"
-import { githubEpochId, githubEpochText, githubEpochAccount, githubEpochFingerprint, githubEpochNames, githubEpochValue } from "../src/index.vibe"
+import { githubEpochId, githubEpochText, githubEpochAccount, githubEpochFingerprint, githubEpochNames } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(githubEpochText("\u200b"), undefined)
@@ -31,8 +31,9 @@ it("track no GitHub credential epoch by a blank-rendering fingerprint or account
   assert.strictEqual(githubEpochFingerprint("A".repeat(64)), undefined)
   assert.strictEqual(githubEpochAccount("user"), "user")
   assert.strictEqual(githubEpochAccount("\u200b"), undefined)
-  assert.deepStrictEqual(githubEpochNames(["octocat", "Octocat", "\u200b", "bug"]), ["octocat", "bug"])
-  assert.strictEqual(githubEpochValue(" owner "), "owner")
+  assert.deepStrictEqual(githubEpochNames(["octocat", "Octocat", "\u200b", "bug", " octocat "]), ["octocat", "\u200b", "bug", " octocat "])
+  assert.deepStrictEqual(githubEpochNames(["", "bug", "BUG"]), ["bug"])
+  assert.strictEqual(githubEpochText(" owner\u200b"), "owner")
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
