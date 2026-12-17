@@ -4,19 +4,15 @@ import { Service, serviceContractKey, serviceKey, type IAgentRuntime } from "@el
 import { ModuleRefused, type AgentModule, type ModuleFactory, type PublishEvent, type ViewFeeds } from "../host/module.vibe"
 import { declaredNamesOf, declaredViewsService } from "../../gen/agent__views.effect.vibe"
 import { declareViews, viewsModuleName } from "./declarations.vibe"
-import { makeViewHost, type ViewFeedPort, type ViewHost } from "./host.vibe"
+import { makeViewHost, viewClientText, type ViewFeedPort, type ViewHost } from "./host.vibe"
 import { viewRoutes } from "./routes.vibe"
 import { viewsShowAction } from "./show-action.vibe"
 
-export { viewsModuleName }
+export { viewClientText, viewsModuleName }
 export const viewHostServiceType = declaredViewsService.instance.key
 
 const viewInteractStream = "view-interact"
 
-export function viewClientText(value: string): string {
-  const plain = value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim().replace(/^\{|\}$/g, "")
-  return /^[0-9a-fA-F-]{36}$/.test(plain) ? plain.toLowerCase() : plain
-}
 
 export function feedsOf(publishEvent: PublishEvent, viewFeeds: ViewFeeds): ViewFeedPort {
   return {

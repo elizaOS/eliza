@@ -9,4 +9,8 @@ it("A view client reads past its spelling", () => {
   feeds.receivers(" client-1\u206a ")
   feeds.onRendererClosed("client-1\ufe0f", () => {})
   assert.deepStrictEqual(seen, ["receivers:client-1", "closed:client-1"])
+  assert.strictEqual(viewClientText("client-1\u0007"), "client-1")
+  assert.strictEqual(viewClientText("cli\u0085ent-1"), "client-1")
+  assert.strictEqual(viewClientText("{client-1"), "{client-1")
+  assert.strictEqual(viewClientText("123E4567E89B12D3A45642661417400"), "123E4567E89B12D3A45642661417400")
 })
