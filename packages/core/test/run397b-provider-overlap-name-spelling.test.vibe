@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { calculateProviderOverlaps, provExecText, provExecValue } from "../src/runtime/provider-execution.vibe"
+
+it("A provider overlap reads past its spelling", () => {
+  assert.strictEqual(provExecText(" open\u2066ai "), "openai")
+  const overlaps = calculateProviderOverlaps([
+    { providerName: "open\u2069ai", providerStartedAt: 0, providerEndedAt: 10 },
+    { providerName: "anth\u206aropic", providerStartedAt: 5, providerEndedAt: 15 },
+    { providerName: "loc\ufe0fal", providerStartedAt: 20, providerEndedAt: 30 },
+  ])
+  assert.deepStrictEqual(overlaps[0], [{ providerName: "anthropic", overlapMs: 5 }])
+  assert.deepStrictEqual(overlaps[1], [{ providerName: "openai", overlapMs: 5 }])
+  assert.deepStrictEqual(overlaps[2], [])
+  assert.deepStrictEqual(provExecValue({ providerName: "a\u2066", note: " keep\u200cme\u2069 " }), { providerName: "a", note: " keep\u200cme\u2069 " })
+})
