@@ -69,7 +69,7 @@ function importAlarm(row: ImportedAlarm, id: number, at: Moment): Alarm {
 
 function importTimer(row: ImportedTimer, id: number, at: Moment): Timer {
   const durationMs = whole(row.durationMs, 1000, maxDurationMs, 60_000)
-  const remainingMs = whole(row.remainingMs, 0, durationMs, durationMs)
+  const remainingMs = whole(row.remainingMs, 0, maxDurationMs, durationMs)
   const startedAt = whole(row.startedAtMs, 0, Number.MAX_SAFE_INTEGER, 0)
   const endAt = whole(row.endAtMs, 0, Number.MAX_SAFE_INTEGER, 0)
   const kept = { id, durationMs, revision: whole(row.revision, 0, Number.MAX_SAFE_INTEGER, 1), label: labelOf(row.label) }

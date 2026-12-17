@@ -467,14 +467,15 @@ journey(`A kept Clock file that cannot be read is set aside, and the agent start
   await again.stop()
 })
 
-it.effect(`Adopt no imported timer with more time left than its whole duration (spec/clock/timers.md, "Timers are bounded and keep positive durations, non-negative remaining times, and coherent endpoints")`, effect () => {
+it.effect(`Adopt an imported timer extended past its duration, clamping only at the maximum duration (spec/clock/timers.md addTime)`, effect () => {
   const kept = try importClockSnapshot(JSON.stringify({
     timers: [
-      { durationMs: 60_000, remainingMs: 3_600_000, status: "paused", label: "Tea" },
+      { durationMs: 60_000, remainingMs: 90_000, status: "paused", label: "Tea" },
+      { durationMs: 60_000, remainingMs: 90_000_000, status: "paused", label: "Soup" },
       { durationMs: 120_000, remainingMs: 30_000, status: "paused", label: "Eggs" },
     ],
   }), { now: morning, zone: "UTC" })
   try Effect.try(() => {
-    assert.deepStrictEqual(kept.timers.items.map((timer) => [timer.label, timer.remainingMs]), [["Tea", 60_000], ["Eggs", 30_000]])
+    assert.deepStrictEqual(kept.timers.items.map((timer) => [timer.label, timer.remainingMs]), [["Tea", 90_000], ["Soup", 86_400_000], ["Eggs", 30_000]])
   })
 })
