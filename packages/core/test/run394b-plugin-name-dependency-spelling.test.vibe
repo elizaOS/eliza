@@ -1,10 +1,16 @@
 import { assert, it } from "@effect/vitest"
-import { normalizePluginName, pluginText, resolvePluginDependencies, validatePlugin } from "../src/plugin.vibe"
+import { isValidPluginShape, normalizePluginName, pluginText, resolvePluginDependencies, validatePlugin } from "../src/plugin.vibe"
 
 it("A plugin reads past its spelling", () => {
   assert.strictEqual(pluginText(" discord\u2066 "), "discord")
   assert.strictEqual(normalizePluginName("@elizaos/plugin-disc\u2069ord"), "discord")
-  assert.strictEqual(validatePlugin({ name: "x\u206a", ["act\ufe0fions"]: "nope" }).isValid, false)
+  assert.strictEqual(validatePlugin({ name: "x", actions: "nope" }).isValid, false)
+  assert.strictEqual(isValidPluginShape({ name: "x\u206a", ["act\ufe0fions"]: [] }), false)
+  assert.strictEqual(isValidPluginShape({ name: "x", actions: [] }), true)
   const plugins = new Map([["disc\u2066ord", { name: "discord\u2069", description: "d" }], ["bot", { name: "bot\u206a", description: "b", dependencies: ["disc\ufe0ford"] }]])
-  assert.deepStrictEqual(resolvePluginDependencies(plugins as never).map((p) => p.name), ["discord", "bot"])
+  const config = { nested: new Map([["k", 1]]) }
+  ;(plugins.get("bot") as Record<string, unknown>).config = config
+  const resolved = resolvePluginDependencies(plugins as never)
+  assert.deepStrictEqual(resolved.map((p) => p.name), ["discord", "bot"])
+  assert.strictEqual((resolved[1] as Record<string, unknown>).config, config)
 })
