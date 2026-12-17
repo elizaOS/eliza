@@ -60,12 +60,12 @@ export const loadRegistryFromRawEntriesOrThrow = thrown(loadRegistryFromRawEntri
 
 // eslint-disable-next-line no-control-regex
 export function catalogText(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim()
 }
 
 // eslint-disable-next-line no-control-regex
 export function catalogId(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase()
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim().toLowerCase()
 }
 
 export function plainCatalogEntry<T extends RegistryEntry>(entry: T): T {
@@ -117,6 +117,7 @@ export function indexEntries(entries: RegistryEntry[]): LoadedRegistry {
 
   for (const rawEntry of entries) {
     const entry = plainCatalogEntry(rawEntry)
+    if (byId.has(entry.id)) throw new Error(`duplicate catalog id after spelling normalisation: ${entry.id}`)
     byId.set(entry.id, entry)
     byKind.get(entry.kind)?.push(entry)
 
@@ -128,6 +129,7 @@ export function indexEntries(entries: RegistryEntry[]): LoadedRegistry {
     }
 
     if (entry.npmName) {
+      if (byNpmName.has(entry.npmName)) throw new Error(`duplicate catalog npm name after spelling normalisation: ${entry.npmName}`)
       byNpmName.set(entry.npmName, entry)
     }
   }
@@ -172,7 +174,12 @@ export function mergeWithRuntime(
   entries: RegistryEntry[],
   overlays: RegistryRuntimeOverlay[],
 ): RegistryView[] {
-  const overlayById = new Map(overlays.map((o) => [catalogId(o.id), { ...o, id: catalogId(o.id) }]))
+  const overlayById = new Map<string, RegistryRuntimeOverlay>()
+  for (const overlay of overlays) {
+    const id = catalogId(overlay.id)
+    if (overlayById.has(id)) throw new Error(`duplicate catalog overlay after spelling normalisation: ${id}`)
+    overlayById.set(id, { ...overlay, id })
+  }
   return entries.map((rawEntry) => {
     const entry = plainCatalogEntry(rawEntry)
     const overlay = overlayById.get(entry.id) ?? defaultOverlay(entry.id)
