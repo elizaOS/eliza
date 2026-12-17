@@ -34,17 +34,18 @@ describe("pdf zero-width ocr and vision text", () => {
     const runtime = new AgentRuntime({ enableAutonomy: false })
     runtime.registerModel(
       ModelType.IMAGE_DESCRIPTION,
-      async () => ({ title: "Page", description: "Wor\u2066ld\u2069" }),
+      async () => ({ title: "Page", description: "Wor\u2066ld\u2069 \u{1f468}\u200d\u{1f469}\ufe0f" }),
       "pdf-test",
     )
     const service = try tryPromise(() => PdfService.start(runtime))
     const extracted = try tryPromise(() => service.extractCompleteDocument(
       buildPdf("Hello world"),
-      { renderScale: 1, ocrPage: async () => "Hel\u200blo\u2066\u2069\u206a\ufe0f" },
+      { renderScale: 1, ocrPage: async () => "Hel\u200blo\u2066\u2069\u206a" },
     ))
     try Effect.try(() => {
       assert.strictEqual(extracted.pages[0]?.ocrText, "Hello")
-      assert.strictEqual(extracted.pages[0]?.visionText, "World")
+      assert.strictEqual(extracted.pages[0]?.visionText, "World \u{1f468}\u200d\u{1f469}\ufe0f")
+      assert.strictEqual(extracted.pages[0]?.nativeText, "Hello world")
     })
   })
 })
