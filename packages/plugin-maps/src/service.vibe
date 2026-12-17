@@ -251,6 +251,18 @@ export function mapsPlaceRefName(name: string | undefined, fallback: string): st
   return mapsPlaceRefText(name) ?? fallback
 }
 
+export function mapsPlaceRefRecipients(
+  recipients: readonly { readonly role: string; readonly name: string; readonly operator: string }[],
+): { readonly role: string; readonly name: string; readonly operator: string }[] {
+  return recipients.flatMap((recipient) => {
+    const role = mapsPlaceRefText(recipient.role)
+    const name = mapsPlaceRefText(recipient.name)
+    const operator = mapsPlaceRefText(recipient.operator)
+    if (role === undefined && name === undefined && operator === undefined) return []
+    return [{ role: role ?? "", name: name ?? "", operator: operator ?? "" }]
+  })
+}
+
 export function mapsPlaceRefCategories(categories: readonly string[] | undefined): string[] {
   const seen = new Set<string>()
   return (categories ?? []).flatMap((category) => {
@@ -346,12 +358,7 @@ export function mapsService(link: MapsCloudLink) {
       ...(distanceRank === undefined ? {} : { distanceRank }),
       ...(transit === undefined ? {} : { transitSchedules: transit === "scheduled" }),
       ...(offline === undefined ? {} : { offline: offline.map || offline.search || offline.routing }),
-      recipients: (answer.disclosure?.recipients ?? []).flatMap((recipient) => {
-        const role = mapsPlaceRefText(recipient.role)
-        const name = mapsPlaceRefText(recipient.name)
-        const operator = mapsPlaceRefText(recipient.operator)
-        return role === undefined || name === undefined || operator === undefined ? [] : [{ role, name, operator }]
-      }),
+      recipients: mapsPlaceRefRecipients(answer.disclosure?.recipients ?? []),
     }
     offerCache.set(link, { offer: offered, expiresAt: (try Clock.currentTimeMillis) + offerCacheTtlMs })
     return offered
