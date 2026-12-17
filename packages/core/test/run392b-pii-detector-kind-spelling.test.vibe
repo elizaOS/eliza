@@ -7,4 +7,11 @@ it("Personal data detection reads past its spelling", () => {
   assert.strictEqual(cardBrand("4111\u206a111111111111"), "visa")
   assert.deepStrictEqual(detectPii("mail a\ufe0f@example.com", { disabledKinds: new Set(["email\u2066"]) }).filter((m) => m.kind === "email"), [])
   assert.strictEqual(luhnValid("4111\u2069111111111112"), false)
+  const prefixed = "\u2066\u2069 mail a@example.com end"
+  const found = detectPii(prefixed).filter((m) => m.kind === "email")
+  assert.strictEqual(found.length, 1)
+  assert.strictEqual(prefixed.slice(found[0]?.start, found[0]?.end), "a@example.com")
+  const embedded = "mail a\u2069@example.com"
+  const embeddedFound = detectPii(embedded).filter((m) => m.kind === "email")
+  assert.strictEqual(embedded.slice(embeddedFound[0]?.start, embeddedFound[0]?.end), "a\u2069@example.com")
 })

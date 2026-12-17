@@ -551,7 +551,19 @@ export function detectPii(
   text: string,
   options: { disabledKinds?: ReadonlySet<string> } = {},
 ): PiiMatch[] {
+  // Detection runs on the stripped text, but spans are mapped back to
+  // offsets in the caller's original string, so redacting
+  // text.slice(match.start, match.end) removes the actual match.
+  const original = text
   text = piiSource(text)
+  const offsets: number[] = []
+  for (let i = 0; i < original.length;) {
+    const ch = String.fromCodePoint(original.codePointAt(i) as number)
+    if (piiSource(ch) !== "") offsets.push(i)
+    i += ch.length
+  }
+  offsets.push(original.length)
+  const toOriginal = (at: number): number => offsets[at] ?? original.length
   const disabled = new Set([...(options.disabledKinds ?? [])].map((kind) => piiText(kind)))
   const candidates: PiiMatch[] = []
   for (const detector of PII_DETECTORS) {
@@ -562,8 +574,8 @@ export function detectPii(
           candidates.push({
             kind: detector.kind,
             value: span.value,
-            start: span.start,
-            end: span.end,
+            start: toOriginal(span.start),
+            end: toOriginal(span.end),
           })
         }
       }
@@ -581,8 +593,8 @@ export function detectPii(
       candidates.push({
         kind: detector.kind,
         value,
-        start,
-        end: start + value.length,
+        start: toOriginal(start),
+        end: toOriginal(start + value.length),
       })
     }
   }
