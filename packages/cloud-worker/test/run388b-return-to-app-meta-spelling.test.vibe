@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { meta, returnAction, returnActionKind, returnMetaText } from "../src/pages/ReturnToApp.meta.tsx"
+
+it("A return action reads past its spelling", () => {
+  assert.strictEqual(returnMetaText(" Example App\u2066 "), "Example App")
+  assert.strictEqual(returnActionKind(" OPEN\u2069 "), "open")
+  assert.deepStrictEqual(returnAction({ kind: "open\u206a", purpose: "SignInPurpose\ufe0f", intentHref: "intent://www.example.test/app/auth#Intent;scheme=https;package=test.example.app;end\u2066" }), { kind: "open", purpose: "SignInPurpose", intentHref: "intent://www.example.test/app/auth#Intent;scheme=https;package=test.example.app;end" })
+  assert.strictEqual(meta.args?.displayName, "Example App")
+})
