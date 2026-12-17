@@ -6,8 +6,8 @@ describe("place zero-width address and categories", () => {
     const kept = try place({
       providerId: "cloud", id: "place-1", name: "Ferry Building",
       coordinate: { latitude: 37.7955, longitude: -122.3937 },
-      address: "1 Ferry\u200b Building\u2066\u2069\u206a\ufe0f",
-      categories: ["fer\u2066ry\u2069\u200b\u206a\ufe0f", "cafe"],
+      address: "1 Ferry\u200b\u0007 Building\u2066\u2069\u206a\ufe0f",
+      categories: ["fer\u2066ry\u001b\u2069\u200b\u206a\ufe0f", "cafe"],
       attribution: "OpenStreetMap contributors",
       fetchedAt: 1700000000000,
     })
