@@ -6,7 +6,9 @@ import {
   MODEL_USAGE_RESULT,
   assertModelOutputComplete,
   createPreparedModelRequestGuard,
+  joinBaseUrlPath,
   logger,
+  normalizeBaseUrlValue,
   processEnv,
   runDetached,
   toWellFormedUnicode,
@@ -312,7 +314,7 @@ effect function dispatchAnthropicHttp(options: {
   signal: AbortSignal | undefined
   noteUsageDispatch?: () => void
 }): Response!(AnthropicFailed | ElizaError) {
-  const url = `${options.baseUrl}/messages`
+  const url = joinBaseUrlPath(options.baseUrl, "/messages")
   try Effect.try({
     try: () => options.guard.assertBeforeAttempt(),
     catch: (cause) =>
@@ -831,7 +833,7 @@ effect function readModelCapacity(options: ModelAccess): number!(AnthropicFailed
   if (modelSegment === "." || modelSegment === "..") {
     throw unavailableCapacity(modelName, "the model id is not a valid path segment")
   }
-  const url = `${baseUrl}/models/${modelSegment}`
+  const url = joinBaseUrlPath(baseUrl, `/models/${modelSegment}`)
   const response = requestAnthropicHttp({
     url, auth, apiKey, method: "GET", signal,
   }) catch effect (cause) => {
@@ -858,7 +860,8 @@ effect function readModelCapacity(options: ModelAccess): number!(AnthropicFailed
 
 function isFirstPartyCli(): boolean {
   const env = processEnv()
-  return (!env.ANTHROPIC_BASE_URL || env.ANTHROPIC_BASE_URL.replace(/\/+$/, "") === DEFAULT_BASE_URL)
+  const configured = normalizeBaseUrlValue(env.ANTHROPIC_BASE_URL)
+  return (configured === "" || configured === DEFAULT_BASE_URL)
     && env.CLAUDE_CODE_USE_BEDROCK !== "1"
     && env.CLAUDE_CODE_USE_VERTEX !== "1"
     && env.CLAUDE_CODE_USE_FOUNDRY !== "1"
@@ -876,7 +879,7 @@ effect function resolveRequestBudget(
     })
   }
 
-  const firstParty = auth === "AnthropicCli" ? isFirstPartyCli() : baseUrl === DEFAULT_BASE_URL
+  const firstParty = auth === "AnthropicCli" ? isFirstPartyCli() : normalizeBaseUrlValue(baseUrl) === DEFAULT_BASE_URL
   const documentedCapacity = firstParty ? getAnthropicModelOutputLimit(modelName) : undefined
   const cap: AnthropicOutputCap = requested === undefined
     ? { tag: "AutoCap" }
@@ -1021,7 +1024,7 @@ effect function inference(
     )
   }
 
-  const baseUrl = getBaseURL(runtime).replace(/\/+$/, "")
+  const baseUrl = normalizeBaseUrlValue(getBaseURL(runtime))
   const { capacity, cap, maxTokens } = try resolveRequestBudget(
     { auth, baseUrl, modelName, apiKey, signal: params.signal },
     params.omitMaxTokens ? undefined : params.maxTokens,
@@ -1315,7 +1318,7 @@ export async function handleImageDescription(
         )
       }
       const promptText = params.prompt ?? DEFAULT_IMAGE_DESCRIPTION_PROMPT
-      const baseUrl = getBaseURL(runtime).replace(/\/+$/, "")
+      const baseUrl = normalizeBaseUrlValue(getBaseURL(runtime))
       const httpAuth = authMode === "oauth" ? "AnthropicOAuth" : "AnthropicApi"
       const { maxTokens: maxOutputTokens } = try resolveRequestBudget(
         { auth: httpAuth, baseUrl, modelName, apiKey, signal },
@@ -1432,7 +1435,7 @@ export class AnthropicVisionProvider {
   constructor(config: AnthropicVisionConfig) {
     this.#apiKey = anthropicApiKeyFrom(config.apiKey)
     this.#model = config.model?.trim() || "claude-opus-4-7"
-    this.#baseUrl = (config.baseUrl?.trim() || DEFAULT_BASE_URL).replace(/\/+$/, "")
+    this.#baseUrl = normalizeBaseUrlValue(config.baseUrl) || DEFAULT_BASE_URL
   }
 
   async #resolveModelMaxOutputTokens(signal?: AbortSignal): Promise<number> {
@@ -1489,7 +1492,7 @@ export class AnthropicVisionProvider {
         )
       }
       const response = await anthropicFetch(
-        `${this.#baseUrl}/messages`,
+        joinBaseUrlPath(this.#baseUrl, "/messages"),
         {
           "Content-Type": "application/json",
           "anthropic-version": ANTHROPIC_VERSION,

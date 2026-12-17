@@ -2434,6 +2434,8 @@ export {
   isEnvDisabled,
   isExactTrueEnvFlag,
   isTruthyEnvValue,
+  joinBaseUrlPath,
+  normalizeBaseUrlValue,
   normalizeEnvValue,
   normalizeEnvValueOrNull,
 } from "./utils/env.vibe"

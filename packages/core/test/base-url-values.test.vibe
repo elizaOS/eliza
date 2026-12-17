@@ -1,0 +1,125 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { joinBaseUrlPath, normalizeBaseUrlValue } from "../src/index.vibe"
+
+describe('Shared base-URL reader (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  it("joins the plain form and every trailing-slash spelling alike", () => {
+    for (const base of [
+      "https://api.example.com/v1",
+      "https://api.example.com/v1/",
+      "https://api.example.com/v1///",
+      "  https://api.example.com/v1  ",
+      " https://api.example.com/v1/ ",
+      "\u00a0\u00a0https://api.example.com/v1\u00a0",
+    ]) {
+      assert.strictEqual(
+        joinBaseUrlPath(base, "/chat/completions"),
+        "https://api.example.com/v1/chat/completions",
+        JSON.stringify(base),
+      )
+    }
+  })
+
+  it("reads past characters that render as nothing and fullwidth spellings", () => {
+    for (const base of [
+      "https://api.exam\u200bple.com/v1",
+      "https://api.example.com/v1\u200b",
+      "\ufeffhttps://api.example.com/v1",
+      "ｈｔｔｐｓ：／／ａｐｉ．ｅｘａｍｐｌｅ．ｃｏｍ／ｖ１",
+      "https://api.exam\tple.com/v1",
+    ]) {
+      assert.strictEqual(
+        joinBaseUrlPath(base, "/chat/completions"),
+        "https://api.example.com/v1/chat/completions",
+        JSON.stringify(base),
+      )
+    }
+    assert.strictEqual(normalizeBaseUrlValue("\u200b"), "")
+    assert.strictEqual(normalizeBaseUrlValue(undefined), "")
+  })
+
+  it("canonicalises scheme and host spelling, keeping the path as written", () => {
+    assert.strictEqual(
+      joinBaseUrlPath("HTTPS://API.EXAMPLE.COM/V1Beta", "/chat/completions"),
+      "https://api.example.com/V1Beta/chat/completions",
+    )
+    assert.strictEqual(
+      joinBaseUrlPath("https://api.example.com./v1", "/chat/completions"),
+      "https://api.example.com/v1/chat/completions",
+    )
+    assert.strictEqual(
+      joinBaseUrlPath("https://api.example.com:443/v1", "/chat/completions"),
+      "https://api.example.com/v1/chat/completions",
+    )
+    assert.strictEqual(
+      joinBaseUrlPath("http://api.example.com:80/v1", "/chat/completions"),
+      "http://api.example.com/v1/chat/completions",
+    )
+    assert.strictEqual(
+      joinBaseUrlPath("https:\\\\api.example.com\\v1", "/chat/completions"),
+      "https://api.example.com/v1/chat/completions",
+    )
+    assert.strictEqual(
+      joinBaseUrlPath("https:api.example.com/v1", "/chat/completions"),
+      "https://api.example.com/v1/chat/completions",
+    )
+  })
+
+  it("puts the path before a query or fragment the base already carries", () => {
+    assert.strictEqual(
+      joinBaseUrlPath("https://api.example.com/v1?api-version=2024-10-21", "/chat/completions"),
+      "https://api.example.com/v1/chat/completions?api-version=2024-10-21",
+    )
+    assert.strictEqual(
+      joinBaseUrlPath("https://api.example.com/v1/?api-version=2024-10-21", "/chat/completions"),
+      "https://api.example.com/v1/chat/completions?api-version=2024-10-21",
+    )
+    assert.strictEqual(
+      joinBaseUrlPath("https://api.example.com/v1#frag", "/chat/completions"),
+      "https://api.example.com/v1/chat/completions#frag",
+    )
+    assert.strictEqual(
+      joinBaseUrlPath("https://api.example.com/v1?api-version=1", "/chat/completions?stream=true"),
+      "https://api.example.com/v1/chat/completions?api-version=1&stream=true",
+    )
+  })
+
+  it("keeps non-default ports, userinfo, encoded and relative bases intact", () => {
+    assert.strictEqual(
+      joinBaseUrlPath("https://api.example.com:8443/v1", "/chat/completions"),
+      "https://api.example.com:8443/v1/chat/completions",
+    )
+    assert.strictEqual(
+      joinBaseUrlPath("https://user:pass@api.example.com/v1", "/chat/completions"),
+      "https://user:pass@api.example.com/v1/chat/completions",
+    )
+    assert.strictEqual(
+      joinBaseUrlPath("https://api.example.com/v1%2Fbeta", "/chat/completions"),
+      "https://api.example.com/v1%2Fbeta/chat/completions",
+    )
+    assert.strictEqual(joinBaseUrlPath("/api/v1", "/chat/completions"), "/api/v1/chat/completions")
+    assert.strictEqual(joinBaseUrlPath("", "/chat/completions"), "/chat/completions")
+    assert.strictEqual(
+      joinBaseUrlPath("http://[::1]:8080/v1", "/chat/completions"),
+      "http://[::1]:8080/v1/chat/completions",
+    )
+    assert.strictEqual(
+      joinBaseUrlPath("//api.example.com/v1/", "/chat/completions"),
+      "//api.example.com/v1/chat/completions",
+    )
+  })
+
+  it("recognises the default endpoint however it is spelled", () => {
+    for (const base of [
+      "https://api.anthropic.com/v1",
+      "https://api.anthropic.com/v1/",
+      " https://api.anthropic.com/v1 ",
+      "HTTPS://API.ANTHROPIC.COM/v1",
+      "https://api.anthropic.com./v1",
+      "https://api.anthropic.com:443/v1",
+      "https://api.anthropic.com/v1\u200b",
+    ]) {
+      assert.strictEqual(normalizeBaseUrlValue(base), "https://api.anthropic.com/v1", JSON.stringify(base))
+    }
+  })
+})
