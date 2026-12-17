@@ -80,4 +80,3 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(mapsPluginText("a\uFE0F\u0301\u034F"), "a\uFE0F")
   assert.strictEqual(mapsPluginText("e\u0301\uFE0F"), "e\u0301\uFE0F")
 })
-mapsPluginAttribution, mapsPluginCardPlace, mapsPluginCoverage, mapsPluginTravelMode
