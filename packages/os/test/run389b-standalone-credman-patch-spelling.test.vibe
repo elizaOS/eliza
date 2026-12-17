@@ -9,4 +9,9 @@ it("A Credential Manager patch reads past its spelling", () => {
   assert.include(seen[0] ?? "", "CredManSupportProvider.java")
   assert.strictEqual(seen[1], "source")
   assert.strictEqual(credManText("standalone platform dispatch support\ufe0f"), "standalone platform dispatch support")
+  const written: string[] = []
+  const provider = "class P { String label = \"keep\u200bme\";\n    @CalledByNative\n    public static @CredMan\u2066Support int getCredManSupport() {\n        return 0;\n    }\n}"
+  applyStandaloneCredMan((path: string, apply: (source: string) => string) => { try { written.push(apply(provider)) } catch { /* later anchors absent from this fixture */ } }, (source: string, oldText: string, newText: string) => { if (!source.includes(oldText)) throw new Error("anchor missing"); return source.replace(oldText, newText) })
+  assert.include(written[0] ?? "", "keep\u200bme")
+  assert.include(written[0] ?? "", "canDispatchStandaloneCredMan")
 })
