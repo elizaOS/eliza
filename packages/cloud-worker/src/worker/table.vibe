@@ -73,12 +73,24 @@ interface Prepared {
 const prepared = new WeakMap<object, Prepared>()
 const started = new WeakSet<object>()
 
+export function bindingText(value: string | undefined): string {
+  return (value ?? "").replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function bindingOrigin(value: string | undefined): string {
+  return bindingText(value).replace(/\/+$/, "").toLowerCase()
+}
+
+export function profileJsonText(value: string): string {
+  return value.replace(/^[\s\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]+/gu, "")
+}
+
 effect function preparedFor(env: ProfileBindings): Prepared!WorkerUnready {
   const known = prepared.get(env)
   if (known !== undefined) return known
-  const raw = try Effect.try({ try: () => JSON.parse(env.CLOUD_PROFILE) as unknown, catch: () => new WorkerUnready({ problem: "CLOUD_PROFILE is not the profile's JSON" }) })
+  const raw = try Effect.try({ try: () => JSON.parse(profileJsonText(env.CLOUD_PROFILE)) as unknown, catch: () => new WorkerUnready({ problem: "CLOUD_PROFILE is not the profile's JSON" }) })
   const profile = parseProfile(raw) catch effect (invalid) => { throw new WorkerUnready({ problem: invalid.problem }) }
-  const environment = parseEnvironment(env.CLOUD_ENVIRONMENT) catch effect (invalid) => { throw new WorkerUnready({ problem: invalid.problem }) }
+  const environment = parseEnvironment(bindingText(env.CLOUD_ENVIRONMENT).toLowerCase()) catch effect (invalid) => { throw new WorkerUnready({ problem: invalid.problem }) }
   const deployment = try deploymentFor(env, profile, environment)
   const baseLayer = basePlatformLayer(env, deployment)
   const ready: Prepared = { profile, environment, baseLayer, computeLayer: computePlatformLayer(baseLayer) }
@@ -87,7 +99,7 @@ effect function preparedFor(env: ProfileBindings): Prepared!WorkerUnready {
 }
 
 function textBindings(env: object): Record<string, string> {
-  return Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
+  return Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === "string").map(([name, value]) => [bindingText(name).toUpperCase(), bindingText(value)]))
 }
 
 function socketOpenFailed(kind: "Unknown" | "Timeout", cause: unknown) {
@@ -121,9 +133,9 @@ function platformLayer(ready: Prepared, store: Store.Shape) {
   return store === noRequestDatabase ? ready.computeLayer : Layer.merge(Layer.succeed(Store, store), ready.baseLayer)
 }
 
-function bindingsAgree(env: ProfileBindings, ready: Prepared): boolean {
+export function bindingsAgree(env: ProfileBindings, ready: Prepared): boolean {
   const settings = ready.profile.environments[ready.environment]
-  return env.PUBLIC_API_ORIGIN === settings.api && env.WEB_ORIGIN === settings.web && env.CLOUD_IDENTITY_DIGEST === settings.databaseIdentity
+  return bindingOrigin(env.PUBLIC_API_ORIGIN) === bindingOrigin(settings.api) && bindingOrigin(env.WEB_ORIGIN) === bindingOrigin(settings.web) && bindingText(env.CLOUD_IDENTITY_DIGEST).toLowerCase() === bindingText(settings.databaseIdentity).toLowerCase()
 }
 
 function registryText(registrations: ReadonlyArray<Registration>): string {

@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { bindingOrigin, bindingText, bindingsAgree, profileJsonText } from "../src/worker/table.vibe"
+
+it("Worker bindings read past their spelling", () => {
+  assert.strictEqual(profileJsonText("\ufeff {\"ok\":true}"), "{\"ok\":true}")
+  assert.strictEqual(bindingOrigin(" https://API.Example.Test/\u2066 "), "https://api.example.test")
+  assert.strictEqual(bindingText(" Production\u2069 ").toLowerCase(), "production")
+  const env = { PUBLIC_API_ORIGIN: "https://api.example.test/", WEB_ORIGIN: " https://example.test\u206a ", CLOUD_IDENTITY_DIGEST: "AB12\ufe0f" } as never
+  const ready = { environment: "production", profile: { environments: { production: { api: "https://api.example.test", web: "https://example.test", databaseIdentity: "ab12" } } } } as never
+  assert.isTrue(bindingsAgree(env, ready))
+})
