@@ -1,5 +1,5 @@
 // spec/os/signIn/cloudRequests.md, "A cancel disconnects only the page's own call still in flight, which then settles once as cancelled"; spec/os/signIn/cloudRequests.md, "A Mail route is sent only with the lease, never with the device key"; spec/os/signIn/cloudRequests.md, "A request is sent only to the deployment origin, admitted by the gate, with headers its route admits"; spec/os/signIn/cloudRequests.md, "A reply body up to 8 MiB returns inline, up to 64 MiB through a one-use cache grant, and a larger one is refused"; spec/os/signIn/cloudRequests.md, "Only an HTTPS page on the web host or a listed payment or consent host opens, in the system browser"
-import { replyLimit } from "../../gen/os__signIn__cloudRequests.ts"
+import { inlineLimit, replyLimit } from "../../gen/os__signIn__cloudRequests.ts"
 import { type BridgeUnavailable, MalformedReply, NativeRejection, nativeCall, rejectionCode, settled } from "./bridge.vibe"
 import type { BodyGrantId, CloudClient, CloudFailure, CloudReply, CloudRequest, ElizaCloudPlugin, ExternalLinkOptions } from "./definitions/cloud.ts"
 
@@ -147,6 +147,8 @@ effect function requested(plugin: ElizaCloudPlugin, request: CloudRequest, id: s
   }
   const reply = try answer("request", Answered, () => plugin.request(native))
   const body = "grant" in reply ? try granted(plugin, reply.grant.id, reply.grant.size) : decode(reply.body)
+  if (!("grant" in reply) && body.length > inlineLimit)
+    throw new MalformedReply({ plugin: PLUGIN, method: "request", issue: "The inline reply body is larger than the inline limit" })
   const answered: CloudReply = {
     status: reply.status,
     body,
