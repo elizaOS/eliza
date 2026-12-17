@@ -9,5 +9,10 @@ it("A page stylesheet reads past its spelling", () => {
     c: { type: "asset", fileName: "assets/print.CSS\u206a", source: new TextEncoder().encode("@media print{}") },
     d: { type: "chunk", fileName: "assets/page.js\ufe0f", source: "ignored" },
   })
-  assert.strictEqual(css, "body{color:red}@media print{}")
+  assert.strictEqual(css, "body{color:blue}@media print{}")
+  const reversed = cloudPageCss({
+    b: { type: "asset", fileName: "assets/page.css", source: "body{color:blue}" },
+    a: { type: "asset", fileName: "assets/page.css\u2069", source: "body{color:red}" },
+  })
+  assert.strictEqual(reversed, "body{color:blue}")
 })

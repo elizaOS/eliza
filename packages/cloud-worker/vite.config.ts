@@ -12,16 +12,17 @@ export function cloudPageText(value: string): string {
 }
 
 export function cloudPageCss(bundle: unknown): string {
-  const seen = new Set<string>()
-  const sheets: string[] = []
+  const chosen = new Map<string, { raw: string; source: string }>()
   for (const output of Object.values(bundle as Record<string, { type: string; fileName: string; source?: unknown }>)) {
     const fileName = cloudPageText(output.fileName).replace(/\\/g, "/").toLowerCase()
-    if (output.type !== "asset" || !fileName.endsWith(".css") || seen.has(fileName)) continue
-    seen.add(fileName)
+    if (output.type !== "asset" || !fileName.endsWith(".css")) continue
+    const raw = output.fileName.replace(/\\/g, "/")
+    const existing = chosen.get(fileName)
+    if (existing !== undefined && !(existing.raw !== fileName && (raw === fileName || raw < existing.raw))) continue
     const source = typeof output.source === "string" ? output.source : new TextDecoder().decode(output.source as Uint8Array)
-    sheets.push(source.replace(/^[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]+/gu, ""))
+    chosen.set(fileName, { raw, source: source.replace(/^[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]+/gu, "") })
   }
-  return sheets.join("")
+  return [...chosen.values()].map((sheet) => sheet.source).join("")
 }
 
 const pages = (): Plugin => ({
