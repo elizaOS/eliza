@@ -10,6 +10,8 @@ describe("createDeterministicLanePlan capitalised dependency", () => {
     try Effect.try(() => {
       assert.deepStrictEqual(plan.lanes[1]?.dependencies, ["lane-1"])
       assert.isTrue(validateLaneDependencyGraph(plan.lanes).valid)
+      const colliding = createDeterministicLanePlan({ parts: ["first", "second", "third"], dependencies: { "Lane-3": ["Lane-1"], " lane-3 ": ["lane-2", "LANE-1"] } })
+      assert.deepStrictEqual(colliding.lanes[2]?.dependencies, ["lane-1", "lane-2"])
     })
   })
 })
