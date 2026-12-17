@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { isSensitiveKeyName, redactMode, redactSecrets, redactSensitiveText, redactText } from "../src/security/redact.vibe"
+import { isSensitiveKeyName, redactLogArgs, redactMode, redactSecrets, redactSensitiveText, redactText, redactValue } from "../src/security/redact.vibe"
 
 it("Redaction reads past its spelling", () => {
   assert.strictEqual(redactText(" off\u2066 "), "off")
@@ -8,4 +8,13 @@ it("Redaction reads past its spelling", () => {
   assert.strictEqual(isSensitiveKeyName("password\ufe0f"), true)
   assert.strictEqual(redactSecrets("token abcdefgh\u2066 end", { ["api\u2069"]: "abcdefgh" }), "token [REDACTED:api] end")
   assert.strictEqual(redactSensitiveText("kept\u2066", { mode: "off\u2069" as never }), "kept\u2066")
+  const failure = new Error("boom\u2066")
+  const when = new Date(1700000000000)
+  assert.strictEqual(redactValue(failure), failure)
+  assert.strictEqual(redactValue(when), when)
+  const circular: Record<string, unknown> = { note: "kept\ufe0f" }
+  circular.self = circular
+  assert.deepStrictEqual(redactValue(circular), { note: "kept\ufe0f", self: "[Circular]" })
+  const logged = redactLogArgs([failure, circular])
+  assert.strictEqual(JSON.stringify(logged).includes("boom"), true)
 })

@@ -23,20 +23,41 @@ export const MIN_SECRET_LENGTH = 8
 
 // eslint-disable-next-line no-control-regex
 export function redactText(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim()
 }
 
 export function redactSource(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+  // Logged content preserves ZWJ/ZWNJ and variation selectors; only
+  // other invisible/format characters strip before secret matching.
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}]/gu, "")
 }
 
-export function redactValue(value: unknown): unknown {
-  if (typeof value === "string") return redactText(value)
-  if (Array.isArray(value)) return value.map((item) => redactValue(item))
+// Plain objects/arrays only, cycle-safe: Error/Date/RegExp/class
+// instances pass through verbatim for redactTrailingArgs to handle,
+// instead of collapsing to plain objects here. String values keep
+// their content spelling (redactSource); keys normalise strictly.
+export function redactValue(value: unknown, seen: WeakSet<object> = new WeakSet()): unknown {
+  if (typeof value === "string") return redactSource(value)
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return "[Circular]"
+    seen.add(value)
+    try { return value.map((item) => redactValue(item, seen)) } finally { seen.delete(value) }
+  }
   if (typeof value === "object" && value !== null) {
-    const plain: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[redactText(key)] = redactValue(item)
-    return plain
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (seen.has(value)) return "[Circular]"
+    seen.add(value)
+    try {
+      const plain: Record<string, unknown> = {}
+      for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+        const normalized = redactText(key)
+        // Exact spelling wins over a decorated twin, in either order.
+        if (key !== normalized && Object.prototype.hasOwnProperty.call(plain, normalized)) continue
+        Object.defineProperty(plain, normalized, { value: redactValue(item, seen), enumerable: true, writable: true, configurable: true })
+      }
+      return plain
+    } finally { seen.delete(value) }
   }
   return value
 }
