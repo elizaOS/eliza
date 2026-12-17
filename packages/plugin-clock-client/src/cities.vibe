@@ -158,8 +158,9 @@ const plain = (value: string) => fold(value).replace(/[.'’]/g, "")
 
 export function cityForZone(timeZone: string, city = ""): City | undefined {
   const name = fold(city)
-  return cities.find((entry) => entry.timeZone === timeZone && fold(entry.city) === name)
-    ?? cities.find((entry) => entry.timeZone === timeZone)
+  const zone = timeZone.trim().toLowerCase()
+  return cities.find((entry) => entry.timeZone.toLowerCase() === zone && fold(entry.city) === name)
+    ?? cities.find((entry) => entry.timeZone.toLowerCase() === zone)
     ?? (name === "" ? undefined : cities.find((entry) => fold(entry.city) === name))
 }
 
