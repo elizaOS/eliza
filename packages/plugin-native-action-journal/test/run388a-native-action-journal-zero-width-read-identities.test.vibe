@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { nativeActionJournalMachine, readJournalEntry, reserveJournalEntry } from "../src/index.vibe"
+
+describe("readJournalEntry zero-width identities", () => {
+  it.effect("reads a journal entry by the owner and proposal their zero-width characters hide", effect () => {
+    provide nativeActionJournalMachine() {
+      try reserveJournalEntry({
+        ownerScope: "owner-1", proposalId: "prop-42", operationId: "op-42",
+        operationHash: "sha256:op42", recordDigest: "sha256:rec42",
+      })
+      const read = try readJournalEntry("own\u200ber-1\u2066\u2069\u206a\ufe0f", "prop\u2066-42\u200b\u2069\u206a\ufe0f")
+      try Effect.try(() => assert.isTrue(Option.isSome(read)))
+    }
+  })
+})
