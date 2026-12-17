@@ -1,5 +1,5 @@
 // spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "A smart view holds the open reminders it names, and Completed holds only the completed ones"; spec/reminders/lists.md, "A change the agent makes carries an applied receipt for the reminder or list it changed, and a list or a search carries none"; spec/reminders/lists.md, "A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder"; spec/reminders/recurrence.md, "A civil date is a Gregorian year, month and day, and a reminder repeats daily, on weekdays, weekly, monthly, yearly or not at all"; spec/reminders/lists.md, "REMINDERS_MANAGE lists, finds, makes, changes and deletes my reminders and lists for me"
-import type { ActionResult, Handled, Refused } from "@elizaos/core"
+import { parseRelativeDayValue, type ActionResult, type Handled, type Refused } from "@elizaos/core"
 import type { MaybeFlag, MaybeInt, MaybeText } from "../gen/core__actionInput.effect.vibe"
 import { defaultListId, inView, isOverdue, type MaybeReminderPriority, type MaybeReminderView, type MaybeRepeat, type ReminderView, type SmartView } from "../gen/reminders__lists.effect.vibe"
 import { daysInMonth } from "../gen/reminders__recurrence.effect.vibe"
@@ -80,9 +80,8 @@ export function dueDateOf(params: Params, now: number, timeZone: string): string
   const raw = text(params, "dueDate") ?? text(params, "due")
   if (raw === undefined) return undefined
   const today = civilDateIn(now, timeZone)
-  const relative: Readonly<Record<string, string>> = { today, tomorrow: addCivilDays(today, 1), "next week": addCivilDays(today, 7) }
-  const named = own(relative, raw.toLowerCase())
-  if (named !== undefined) return named
+  const relative = parseRelativeDayValue(raw)
+  if (relative !== undefined && relative.offsetDays >= 0) return addCivilDays(today, relative.offsetDays)
   if (parseCivilDate(raw) !== undefined) return raw
   const dateOnly = dateOnlyOf(raw)
   if (dateOnly !== undefined) return dateOnly

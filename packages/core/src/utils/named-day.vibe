@@ -1,0 +1,117 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+
+const INVISIBLE = /[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0]/gu
+export const WEEKDAY_CODES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const
+export type WeekdayCode = (typeof WEEKDAY_CODES)[number]
+
+export interface WeekdayValue {
+  readonly weekday: number
+  readonly code: WeekdayCode
+  readonly name: string
+}
+
+export interface RelativeDayValue {
+  readonly offsetDays: number
+}
+
+export const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+export const WEEKDAY_WORD_PATTERN =
+  "sunday|monday|tuesday|wednesday|thursday|friday|saturday|thurs|tues|weds|thur|sun|mon|tue|wed|thu|fri|sat"
+const ALIASES: Readonly<Record<string, number>> = {
+  sunday: 0, sun: 0, su: 0,
+  monday: 1, mon: 1, mo: 1,
+  tuesday: 2, tue: 2, tues: 2, tu: 2,
+  wednesday: 3, wed: 3, weds: 3, we: 3,
+  thursday: 4, thu: 4, thur: 4, thurs: 4, th: 4,
+  friday: 5, fri: 5, fr: 5,
+  saturday: 6, sat: 6, sa: 6,
+}
+const SETS: Readonly<Record<string, readonly number[]>> = {
+  weekday: [1, 2, 3, 4, 5],
+  weekdays: [1, 2, 3, 4, 5],
+  "week days": [1, 2, 3, 4, 5],
+  weekend: [0, 6],
+  weekends: [0, 6],
+  "every day": [0, 1, 2, 3, 4, 5, 6],
+  everyday: [0, 1, 2, 3, 4, 5, 6],
+  daily: [0, 1, 2, 3, 4, 5, 6],
+  "all days": [0, 1, 2, 3, 4, 5, 6],
+}
+const FIXED: Readonly<Record<string, number>> = {
+  today: 0,
+  tomorrow: 1,
+  yesterday: -1,
+  "day after tomorrow": 2,
+  "day before yesterday": -2,
+  "next week": 7,
+  "last week": -7,
+}
+const NUMBER_WORDS: Readonly<Record<string, number>> = {
+  a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7,
+  eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13,
+  fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18,
+  nineteen: 19, twenty: 20, "twenty-one": 21, "twenty-two": 22,
+  "twenty-three": 23, "twenty-four": 24, "twenty-five": 25, "twenty-six": 26,
+  "twenty-seven": 27, "twenty-eight": 28, "twenty-nine": 29, thirty: 30,
+  "thirty-one": 31,
+}
+function cleaned(value: string): string {
+  return value
+    .normalize("NFKC")
+    .replace(INVISIBLE, "")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .replace(/^(['"])(.*)\1$/u, "$2")
+    .trim()
+    .replace(/[,;]$/u, "")
+    .trim()
+    .toLowerCase()
+    .replace(/\.$/u, "")
+}
+function own<T>(table: Readonly<Record<string, T>>, key: string): T | undefined {
+  return Object.hasOwn(table, key) ? table[key] : undefined
+}
+export function parseWeekdayValue(value: unknown): WeekdayValue | undefined {
+  if (typeof value !== "string") return undefined
+  const weekday = own(ALIASES, cleaned(value))
+  return weekday === undefined
+    ? undefined
+    : { weekday, code: WEEKDAY_CODES[weekday], name: WEEKDAY_NAMES[weekday] ?? WEEKDAY_CODES[weekday] }
+}
+export function normalizeWeekdayValue(value: unknown): WeekdayCode | undefined {
+  return parseWeekdayValue(value)?.code
+}
+export function parseWeekdaySetValue(value: unknown): readonly number[] | undefined {
+  if (typeof value !== "string") return undefined
+  const set = own(SETS, cleaned(value))
+  return set === undefined ? undefined : [...set]
+}
+function countOf(word: string): number | undefined {
+  const named = own(NUMBER_WORDS, word)
+  if (named !== undefined) return named
+  if (!/^\d{1,3}(?:,\d{3})*$|^\d+$/u.test(word)) return undefined
+  const count = Number(word.replace(/,/gu, ""))
+  return Number.isSafeInteger(count) ? count : undefined
+}
+export function parseRelativeDayValue(value: unknown): RelativeDayValue | undefined {
+  if (typeof value !== "string") return undefined
+  const text = cleaned(value)
+  const fixed = own(FIXED, text)
+  if (fixed !== undefined) return { offsetDays: fixed }
+  const counted =
+    /^in (\S+) (day|days|week|weeks)$/u.exec(text) ??
+    /^(\S+) (day|days|week|weeks) (?:from (?:now|today)|later)$/u.exec(text) ??
+    undefined
+  if (counted !== undefined) {
+    const count = countOf(counted[1])
+    if (count === undefined) return undefined
+    return { offsetDays: count * (counted[2].startsWith("week") ? 7 : 1) }
+  }
+  const ago = /^(\S+) (day|days|week|weeks) ago$/u.exec(text)
+  if (ago !== null) {
+    const count = countOf(ago[1])
+    if (count === undefined) return undefined
+    return { offsetDays: -count * (ago[2].startsWith("week") ? 7 : 1) }
+  }
+  return undefined
+}

@@ -1,0 +1,48 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { normalizeWeekdayValue, parseRelativeDayValue, parseWeekdaySetValue, parseWeekdayValue } from "../src/utils/named-day.vibe"
+
+it('weekday spellings read as the day they name (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  assert.strictEqual(normalizeWeekdayValue("monday"), "mon")
+  assert.strictEqual(normalizeWeekdayValue(" Mon. "), "mon")
+  assert.strictEqual(normalizeWeekdayValue("tues"), "tue")
+  assert.strictEqual(normalizeWeekdayValue("weds"), "wed")
+  assert.strictEqual(normalizeWeekdayValue("thurs"), "thu")
+  assert.strictEqual(normalizeWeekdayValue("Th"), "thu")
+  assert.deepStrictEqual(parseWeekdayValue("Saturday"), { weekday: 6, code: "sat", name: "Saturday" })
+})
+
+it('fullwidth and zero-width spellings canonicalise', () => {
+  assert.strictEqual(normalizeWeekdayValue("ｍｏｎｄａｙ"), "mon")
+  assert.strictEqual(normalizeWeekdayValue("mon\u200bday"), "mon")
+  assert.strictEqual(parseRelativeDayValue("\ufefftomorrow")?.offsetDays, 1)
+})
+
+it('misspellings and set words are not single weekdays', () => {
+  assert.strictEqual(normalizeWeekdayValue("satday"), undefined)
+  assert.strictEqual(normalizeWeekdayValue("wedsday"), undefined)
+  assert.strictEqual(normalizeWeekdayValue("weekdays"), undefined)
+  assert.strictEqual(normalizeWeekdayValue("constructor"), undefined)
+  assert.strictEqual(normalizeWeekdayValue("1"), undefined)
+})
+
+it('set words name their days whole', () => {
+  assert.deepStrictEqual(parseWeekdaySetValue("weekdays"), [1, 2, 3, 4, 5])
+  assert.deepStrictEqual(parseWeekdaySetValue(" Weekends "), [0, 6])
+  assert.deepStrictEqual(parseWeekdaySetValue("every day"), [0, 1, 2, 3, 4, 5, 6])
+  assert.strictEqual(parseWeekdaySetValue("monday"), undefined)
+})
+
+it('relative days read as their offset, counted forms included', () => {
+  assert.strictEqual(parseRelativeDayValue("today")?.offsetDays, 0)
+  assert.strictEqual(parseRelativeDayValue(" Tomorrow. ")?.offsetDays, 1)
+  assert.strictEqual(parseRelativeDayValue("day after tomorrow")?.offsetDays, 2)
+  assert.strictEqual(parseRelativeDayValue("yesterday")?.offsetDays, -1)
+  assert.strictEqual(parseRelativeDayValue("next week")?.offsetDays, 7)
+  assert.strictEqual(parseRelativeDayValue("in three days")?.offsetDays, 3)
+  assert.strictEqual(parseRelativeDayValue("2 weeks from now")?.offsetDays, 14)
+  assert.strictEqual(parseRelativeDayValue("3 days ago")?.offsetDays, -3)
+  assert.strictEqual(parseRelativeDayValue("next month"), undefined)
+  assert.strictEqual(parseRelativeDayValue("in a few days"), undefined)
+  assert.strictEqual(parseRelativeDayValue("in -3 days"), undefined)
+})
