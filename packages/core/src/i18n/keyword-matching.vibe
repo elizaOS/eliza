@@ -3,7 +3,7 @@
 import { escapeRegExp } from "../utils/string-boundaries.vibe"
 
 export function normalizeKeywordMatchText(value: string): string {
-  return value.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim()
+  return value.normalize("NFKC").toLowerCase().replace(/[\u2018\u2019\u02bc]/gu, "'").replace(/\s+/g, " ").trim()
 }
 
 function usesAsciiWordBoundaries(term: string): boolean {

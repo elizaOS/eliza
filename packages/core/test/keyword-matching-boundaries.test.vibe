@@ -18,6 +18,13 @@ describe("keyword-matching word boundaries and longest-match ordering", () => {
     assert.strictEqual(textIncludesKeywordTerm("myself- check", "self-"), false)
   })
 
+  it("matches a keyword however its apostrophe is written", () => {
+    assert.strictEqual(textIncludesKeywordTerm("we don\u2019t stop", "don't"), true)
+    assert.strictEqual(textIncludesKeywordTerm("we don't stop", "don\u2019t"), true)
+    assert.strictEqual(textIncludesKeywordTerm("l\u2019h\u00f4tel", "l'h\u00f4tel"), true)
+    assert.strictEqual(textIncludesKeywordTerm("we dont stop", "don't"), false)
+  })
+
   it("ranks candidate terms by normalized length rather than raw padded length in findKeywordTermMatch", () => {
     assert.strictEqual(
       findKeywordTermMatch("hi hello", ["   hi   ", "hello"]),
