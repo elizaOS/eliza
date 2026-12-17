@@ -47,27 +47,61 @@ interface CronSchedule {
 
 const MONTH_NAMES: Readonly<Record<string, number>> = {
   jan: 1,
+  january: 1,
   feb: 2,
+  february: 2,
   mar: 3,
+  march: 3,
   apr: 4,
+  april: 4,
   may: 5,
   jun: 6,
+  june: 6,
   jul: 7,
+  july: 7,
   aug: 8,
+  august: 8,
   sep: 9,
+  sept: 9,
+  september: 9,
   oct: 10,
+  october: 10,
   nov: 11,
+  november: 11,
   dec: 12,
+  december: 12,
 }
 const DAY_NAMES: Readonly<Record<string, number>> = {
   sun: 0,
+  sunday: 0,
   mon: 1,
+  monday: 1,
   tue: 2,
+  tues: 2,
+  tuesday: 2,
   wed: 3,
+  wednesday: 3,
   thu: 4,
+  thur: 4,
+  thurs: 4,
+  thursday: 4,
   fri: 5,
+  friday: 5,
   sat: 6,
+  saturday: 6,
 }
+
+const CRON_ALIASES: Readonly<Record<string, string>> = {
+  "@yearly": "0 0 1 1 *",
+  "@annually": "0 0 1 1 *",
+  "@monthly": "0 0 1 * *",
+  "@weekly": "0 0 * * 0",
+  "@daily": "0 0 * * *",
+  "@midnight": "0 0 * * *",
+  "@hourly": "0 * * * *",
+}
+
+const CRON_INVISIBLE = /[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/g
 
 const CRON_RANGES: readonly CronRange[] = [
   { min: 0, max: 59 },
@@ -78,7 +112,7 @@ const CRON_RANGES: readonly CronRange[] = [
 ]
 
 function parseInteger(raw: string): number | null {
-  if (!/^-?\d+$/.test(raw)) return null
+  if (!/^[+-]?\d+$/.test(raw)) return null
   const value = Number(raw)
   if (!Number.isFinite(value)) return null
   return value
@@ -86,9 +120,10 @@ function parseInteger(raw: string): number | null {
 
 function resolveCronToken(raw: string, range: CronRange): number | null {
   const token = raw.trim()
-  if (/^[A-Za-z]{3}$/.test(token)) {
-    const value = range.names?.[token.toLowerCase()]
-    return value === undefined ? null : value
+  if (/^[A-Za-z]+$/.test(token)) {
+    const names = range.names
+    const key = token.toLowerCase()
+    return names !== undefined && Object.hasOwn(names, key) ? names[key] : null
   }
   return parseInteger(token)
 }
@@ -158,10 +193,8 @@ export function normalizeTriggerIntervalMs(intervalMs: number): number {
   return clamp(rounded, MIN_TRIGGER_INTERVAL_MS, MAX_TRIGGER_INTERVAL_MS)
 }
 
-export function parseCronExpression(expression: string): CronSchedule | null {
-  const trimmed = expression.trim()
-  if (!trimmed) return null
-  const parts = trimmed.split(/\s+/)
+function parseCanonicalCronExpression(expression: string): CronSchedule | null {
+  const parts = expression.split(" ")
   if (parts.length !== CRON_FIELDS) return null
 
   const minute = parseCronPart(parts[0], CRON_RANGES[0])
@@ -183,6 +216,84 @@ export function parseCronExpression(expression: string): CronSchedule | null {
     dayOfMonthRestricted: !parts[2].trim().startsWith("*"),
     dayOfWeekRestricted: !parts[4].trim().startsWith("*"),
   }
+}
+
+function canonicalCronChunk(chunk: string, range: CronRange, fieldIndex: number): string | undefined {
+  const stepParts = chunk.split("/")
+  if (stepParts.length > 2) return undefined
+  const step = stepParts.length === 2 ? parseInteger(stepParts[1]) : undefined
+  if (stepParts.length === 2 && (step === null || step === undefined || step <= 0)) return undefined
+  const base = stepParts[0]
+  let canonicalBase: string
+  if (base === "*" || (base === "?" && (fieldIndex === 2 || fieldIndex === 4))) {
+    canonicalBase = "*"
+  } else if (base.includes("-")) {
+    const rangeParts = base.split("-")
+    if (rangeParts.length !== 2) return undefined
+    const start = resolveCronToken(rangeParts[0], range)
+    const end = resolveCronToken(rangeParts[1], range)
+    if (start === null || end === null) return undefined
+    // A Sunday range end (fri-sun, 5-0) is the week's last day, written 7.
+    canonicalBase = `${start}-${range.sundayIsSeven && end === 0 && start > 0 ? 7 : end}`
+  } else {
+    const value = resolveCronToken(base, range)
+    if (value === null) return undefined
+    // A lone Sunday 7 is 0; a stepped 7/2 keeps 7 so the parser folds its start.
+    canonicalBase = String(range.sundayIsSeven && value === 7 && step === undefined ? 0 : value)
+  }
+  if (step === undefined) return canonicalBase
+  return canonicalBase === "*" && step === 1 ? "*" : `${canonicalBase}/${step}`
+}
+
+/**
+ * The one reader for cron expressions, shared by every surface that accepts,
+ * stores or evaluates one. It returns the canonical five-field spelling, or
+ * undefined when the value names no schedule: named aliases (@daily and
+ * friends; @reboot names no time and is refused), full or abbreviated month
+ * and weekday names, "?" for an unrestricted day field, fullwidth and
+ * zero-width spellings, padded or repeated fields, spaces around list, range
+ * and step punctuation, leading zeroes and a Sunday range end all read as the
+ * schedule they name. Callers store the returned spelling so the same
+ * schedule is the same text everywhere.
+ */
+export function normalizeCronExpressionValue(input: unknown): string | undefined {
+  if (typeof input !== "string") return undefined
+  let text = input
+    .normalize("NFKC")
+    .replace(CRON_INVISIBLE, "")
+    .replace(/[\u2212\u2010-\u2015]/g, "-")
+    .trim()
+    .replace(/\s+/g, " ")
+  if (!text) return undefined
+  const aliasKey = text.toLowerCase()
+  if (Object.hasOwn(CRON_ALIASES, aliasKey)) return CRON_ALIASES[aliasKey]
+  if (text.startsWith("@")) return undefined
+  text = text
+    .replace(/\s*,\s*/g, ",")
+    .replace(/\s*\/\s*/g, "/")
+    .replace(/([A-Za-z0-9*?])\s+-\s+(?=[A-Za-z0-9*?])/g, "$1-")
+    .replace(/\s+/g, " ")
+    .trim()
+  const parts = text.split(" ")
+  if (parts.length !== CRON_FIELDS) return undefined
+  const fields: string[] = []
+  for (let index = 0; index < CRON_FIELDS; index++) {
+    const canonical: string[] = []
+    for (const chunk of parts[index].split(",")) {
+      if (!chunk) return undefined
+      const value = canonicalCronChunk(chunk, CRON_RANGES[index], index)
+      if (value === undefined) return undefined
+      if (!canonical.includes(value)) canonical.push(value)
+    }
+    fields.push(canonical.join(","))
+  }
+  const canonical = fields.join(" ")
+  return parseCanonicalCronExpression(canonical) === null ? undefined : canonical
+}
+
+export function parseCronExpression(expression: string): CronSchedule | null {
+  const canonical = normalizeCronExpressionValue(expression)
+  return canonical === undefined ? null : parseCanonicalCronExpression(canonical)
 }
 
 function cronDateMatchesUTC(schedule: CronSchedule, candidate: Date): boolean {
