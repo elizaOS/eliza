@@ -6,4 +6,8 @@ it("A return action reads past its spelling", () => {
   assert.strictEqual(returnActionKind(" OPEN\u2069 "), "open")
   assert.deepStrictEqual(returnAction({ kind: "open\u206a", purpose: "SignInPurpose\ufe0f", intentHref: "intent://www.example.test/app/auth#Intent;scheme=https;package=test.example.app;end\u2066" }), { kind: "open", purpose: "SignInPurpose", intentHref: "intent://www.example.test/app/auth#Intent;scheme=https;package=test.example.app;end" })
   assert.strictEqual(meta.args?.displayName, "Example App")
+  assert.deepStrictEqual(returnAction({ kind: "none" }), { kind: "none" })
+  assert.deepStrictEqual(returnAction({ kind: "sideways", purpose: "SignInPurpose", intentHref: "intent://x" }), { kind: "none" })
+  assert.deepStrictEqual(returnAction({ kind: "open", purpose: "\u2066", intentHref: "intent://x" }), { kind: "none" })
+  assert.deepStrictEqual(returnAction({ kind: "open", purpose: "SignInPurpose", intentHref: "intent://x\u0007\u001b" }), { kind: "open", purpose: "SignInPurpose", intentHref: "intent://x" })
 })
