@@ -40,8 +40,17 @@ function dateStamp(value: string, zone: string): string | undefined {
   return String(parts.year).padStart(4, "0") + String(parts.month).padStart(2, "0") + String(parts.day).padStart(2, "0")
 }
 
+function validUtcInstant(text: string): boolean {
+  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(text)) return false
+  const parsed = Date.parse(text)
+  return Number.isFinite(parsed) && new Date(parsed).toISOString() === (text.includes(".") ? text : `${text.slice(0, -1)}.000Z`)
+}
+
 export function reviewedGoogleRecurrenceLines(recurrence: CalendarRecurrence | null, allDayZone?: string): string[] | undefined {
-  if (recurrence === null || allDayZone === undefined) return reviewedRecurrenceLines(recurrence)
+  if (recurrence === null) return []
+  if ((recurrence.until !== undefined && !validUtcInstant(recurrence.until))
+    || (recurrence.excluded ?? []).some((start) => !validUtcInstant(start))) return undefined
+  if (allDayZone === undefined) return reviewedRecurrenceLines(recurrence)
   const bound = recurrence.until === undefined ? undefined : dateStamp(recurrence.until, "UTC")
   if (recurrence.until !== undefined && bound === undefined) return undefined
   const excluded: string[] = []
