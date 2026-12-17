@@ -13,9 +13,13 @@ describe("telegramAccountClient negative proposal id", () => {
     const client = telegramAccountClient(transport as never)
     const negativeApprove = client.approve(-1, 1) catch () => "refused"
     const negativeDecline = client.decline(-2) catch () => "refused"
+    const zeroApprove = client.approve(0, 1) catch () => "refused"
+    const fractionalDecline = client.decline(1.5) catch () => "refused"
+    const nanDecline = client.decline(Number.NaN) catch () => "refused"
+    const badRevision = client.approve(41, -1) catch () => "refused"
     client.approve(41, 1) catch () => undefined
     try Effect.try(() => {
-      assert.deepStrictEqual([negativeApprove, negativeDecline], ["refused", "refused"])
+      assert.deepStrictEqual([negativeApprove, negativeDecline, zeroApprove, fractionalDecline, nanDecline, badRevision], ["refused", "refused", "refused", "refused", "refused", "refused"])
       assert.deepStrictEqual(bodies, [{ id: 41, revision: 1 }])
     })
   })

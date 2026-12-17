@@ -136,11 +136,11 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
   }
   const status = (path: string, body: unknown = {}) => call(StatusWire, "POST", path, body)
   effect function approveProposal(id: number, revision: number): typeof DecisionWire.Type!TelegramAccountFailure {
-    if (id < 0) throw new TelegramAccountInvalid({ path: "/proposals/approve" })
+    if (!Number.isInteger(id) || id <= 0 || !Number.isInteger(revision) || revision < 0) throw new TelegramAccountInvalid({ path: "/proposals/approve" })
     return try call(DecisionWire, "POST", "/proposals/approve", { id, revision })
   }
   effect function declineProposal(id: number): typeof DecisionWire.Type!TelegramAccountFailure {
-    if (id < 0) throw new TelegramAccountInvalid({ path: "/proposals/decline" })
+    if (!Number.isInteger(id) || id <= 0) throw new TelegramAccountInvalid({ path: "/proposals/decline" })
     return try call(DecisionWire, "POST", "/proposals/decline", { id })
   }
   return {
