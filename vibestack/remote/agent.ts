@@ -18,29 +18,35 @@ export function agentFileName(value: string): string {
   return agentText(value).replace(/\\/g, "/").replace(/^\.\//, "").split("/").at(-1)!.toLowerCase()
 }
 
-function plainFiles(files: readonly string[]): string[] {
-  const byName = new Map<string, string>()
+interface PlainFile { readonly name: string; readonly key: string; readonly read: string }
+
+function plainFiles(files: readonly string[]): PlainFile[] {
+  const byKey = new Map<string, PlainFile>()
   for (const file of files) {
     const plain = agentText(file).replace(/\\/g, "/").replace(/^\.\//, "")
-    if (plain && !byName.has(agentFileName(plain))) byName.set(agentFileName(plain), plain)
+    if (!plain) continue
+    const read = fs.existsSync(file) ? file : plain
+    let key: string
+    try { key = fs.realpathSync(read) } catch { key = path.resolve(plain) }
+    if (!byKey.has(key)) byKey.set(key, { name: agentFileName(plain), key, read })
   }
-  return [...byName.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, file]) => file)
+  return [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name) || a.key.localeCompare(b.key))
 }
 
 export function agentFiles(): string[] {
   return fs.readdirSync(HERE)
-    .filter((name) => /\.(?:ts|js|sh)$/.test(agentFileName(name)) && !agentFileName(name).endsWith(".d.ts") && agentFileName(name) !== "shim.sh")
+    .filter((name) => agentText(name) === name && /\.(?:ts|js|sh)$/.test(agentFileName(name)) && !agentFileName(name).endsWith(".d.ts") && agentFileName(name) !== "shim.sh")
     .sort((a, b) => agentFileName(a).localeCompare(agentFileName(b)))
     .map((name) => path.join(HERE, name));
 }
 
 export function agentDigest(files: readonly string[]): string {
   const hash = createHash("sha256");
-  for (const file of plainFiles(files)) hash.update(agentFileName(file)).update("\0").update(fs.readFileSync(file)).update("\0");
+  for (const file of plainFiles(files)) hash.update(file.name).update("\0").update(fs.readFileSync(file.read)).update("\0");
   return hash.digest("hex").slice(0, 16);
 }
 
 export function bootstrapDigest(files: readonly string[]): string {
-  const bootstrap = plainFiles(files).find((file) => agentFileName(file) === "bootstrap.sh");
-  return bootstrap ? createHash("sha256").update(fs.readFileSync(bootstrap)).digest("hex").slice(0, 16) : "";
+  const bootstrap = plainFiles(files).find((file) => file.name === "bootstrap.sh");
+  return bootstrap ? createHash("sha256").update(fs.readFileSync(bootstrap.read)).digest("hex").slice(0, 16) : "";
 }
