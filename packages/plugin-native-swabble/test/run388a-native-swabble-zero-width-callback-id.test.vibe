@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { currentWakeListener } from "../src/index.vibe"
+
+describe("currentWakeListener zero-width callback id", () => {
+  it.effect("forwards wake observations for the lease its zero-width characters hide", effect () => {
+    const lease = { leaseId: "listener-1", enabled: true, microphoneGranted: true, ownerEnabled: true }
+    const forwarded: string[] = []
+    const listener = currentWakeListener(() => lease as never, "listen\u200ber-1\u2066\u2069\u206a\ufe0f", "WakePhrase", (value: string) => { forwarded.push(value) })
+    listener("hey eliza")
+    try Effect.try(() => assert.deepStrictEqual(forwarded, ["hey eliza"]))
+  })
+})
