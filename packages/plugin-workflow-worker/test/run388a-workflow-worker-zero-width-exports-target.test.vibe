@@ -26,17 +26,23 @@ describe("workerArtifactClosure zero-width exports target", () => {
     const dir = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))
     try promise(() => writeFiles(dir.path, {
       "package.json": JSON.stringify({ name: "fake-worker", type: "module" }),
-      "dist/src/worker/main.js": 'import "zw-exports-dep"\n',
+      "dist/src/worker/main.js": 'import "zw-exports-dep"\nimport "zw-array-dep"\n',
       "node_modules/zw-exports-dep/package.json": JSON.stringify({
         name: "zw-exports-dep", version: "1.0.0",
         exports: { ".": "./dist/ind\u200bex.js\u2066\u2069\u206a\ufe0f" },
       }),
       "node_modules/zw-exports-dep/dist/index.js": "export const value = 1\n",
+      "node_modules/zw-array-dep/package.json": JSON.stringify({
+        name: "zw-array-dep", version: "2.0.0",
+        exports: { ".": ["\u200b\u2066\u2069", "./dist/index.js"] },
+      }),
+      "node_modules/zw-array-dep/dist/index.js": "export const value = 2\n",
     }))
     const closure = try workerArtifactClosure(dir.path)
     try Effect.try(() => {
-      assert.deepStrictEqual(closure.dependencies, { "zw-exports-dep": "1.0.0" })
+      assert.deepStrictEqual(closure.dependencies, { "zw-exports-dep": "1.0.0", "zw-array-dep": "2.0.0" })
       assert.isTrue(closure.entries.some((entry) => entry.path === "node_modules/zw-exports-dep/dist/index.js"))
+      assert.isTrue(closure.entries.some((entry) => entry.path === "node_modules/zw-array-dep/dist/index.js"))
     })
   })
 })
