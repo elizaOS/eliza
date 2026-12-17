@@ -7,6 +7,14 @@ describe("resolveFormDefinition zero-width dependsOn", () => {
       formId: "intake",
       controls: [{ name: "address" }, { name: "city", dependsOn: ["addr\u200bess\u2066\u2069\u206a\ufe0f"] }],
     })
-    try Effect.try(() => assert.deepStrictEqual(definition.fields[1]?.dependsOn, ["address"]))
+    const spelledName = try resolveFormDefinition({
+      formId: "intake",
+      controls: [{ name: "addr\u200bess\u2066" }, { name: "city", dependsOn: ["address"] }],
+    })
+    try Effect.try(() => {
+      assert.deepStrictEqual(definition.fields[1]?.dependsOn, ["address"])
+      assert.strictEqual(spelledName.fields[0]?.path, "address")
+      assert.deepStrictEqual(spelledName.fields[1]?.dependsOn, ["address"])
+    })
   })
 })
