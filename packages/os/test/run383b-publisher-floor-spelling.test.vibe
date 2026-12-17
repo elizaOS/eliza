@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { publisherFloors, publisherText } from "../src/app-update/publisher-policy.vibe"
+
+it("Publisher floors read past their spelling", () => {
+  assert.strictEqual(publisherText(" Root\u2066 "), "root")
+  const floors = publisherFloors({ " Root\u2069 ": "3", TIMESTAMP: 2, snapshot: "4\u206a", targets: 5, stable: 6, beta: "7\ufe0f" } as never)
+  assert.deepStrictEqual(floors, { root: 3, timestamp: 2, snapshot: 4, targets: 5, stable: 6, beta: 7 })
+})

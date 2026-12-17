@@ -17,8 +17,19 @@ module node {
     stable: PublisherInteger,
     beta: PublisherInteger
   })
-  const floorsOf = Schema.decodeUnknownSync(RoleVersionsSchema, { onExcessProperty: "error" })
-  const qualifiedTime = Schema.decodeUnknownSync(PublisherInteger)
+  const decodeFloors = Schema.decodeUnknownSync(RoleVersionsSchema, { onExcessProperty: "error" })
+  export function publisherText(value: string): string {
+    return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim().toLowerCase()
+  }
+
+  export function publisherFloors(input: unknown): RoleVersions {
+    const record = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : {}
+    return decodeFloors(Object.fromEntries(Object.entries(record).map(([role, version]) => [publisherText(role), Number(version)])))
+  }
+
+  const floorsOf = publisherFloors
+  const decodeTime = Schema.decodeUnknownSync(PublisherInteger)
+  const qualifiedTime = (upper: number) => decodeTime(Number(upper))
 
   export interface PublisherPolicy {
     readonly trustedUpperMs: number
@@ -28,7 +39,7 @@ module node {
   function inspect(db: DatabaseSync): RoleVersions {
     if (db.prepare("PRAGMA user_version").get()?.user_version !== 1) throw new Error("Unsupported publisher policy schema")
     const rows = db.prepare("SELECT role, version FROM floors").all()
-    return floorsOf(Object.fromEntries(rows.map(({ role, version }) => [String(role), version])))
+    return floorsOf(Object.fromEntries(rows.map(({ role, version }) => [publisherText(String(role)), Number(version)])))
   }
 
   function withDatabase<A>(file: string, readOnly: boolean, run: (db: DatabaseSync) => A): A {
@@ -97,8 +108,8 @@ module node {
   }
 }
 
-import { PublisherInteger, RoleVersionsSchema, advancePolicyFile, initializePolicyFile, readPolicyFile, type PublisherPolicy } from node
-export { PublisherInteger, RoleVersionsSchema, type PublisherPolicy }
+import { PublisherInteger, RoleVersionsSchema, advancePolicyFile, initializePolicyFile, publisherFloors, publisherText, readPolicyFile, type PublisherPolicy } from node
+export { PublisherInteger, RoleVersionsSchema, publisherFloors, publisherText, type PublisherPolicy }
 
 export error PublisherPolicyFailed { cause: unknown }
 
