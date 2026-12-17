@@ -1,8 +1,11 @@
 import { assert, describe, it } from "@effect/vitest"
-import { gatewayMachine, openManagedGatewaySession } from "../src/index.vibe"
+import { gatewayClientText, gatewayMachine, openManagedGatewaySession } from "../src/index.vibe"
 
 describe("gateway zero-width client name and version", () => {
   it.effect("connects under the client name and version their zero-width characters hide", effect () => {
+    assert.strictEqual(gatewayClientText(undefined), undefined)
+    assert.strictEqual(gatewayClientText("\u200b \u2066"), undefined)
+    assert.strictEqual(gatewayClientText(" eli\u200bza "), "eliza")
     const presented: string[] = []
     let activeUrl: string | null = null
     let activeSession: string | null = null
