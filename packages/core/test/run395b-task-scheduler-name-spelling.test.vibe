@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { registerScheduledProcessTaskOrThrow, schedulerText } from "../src/services/task-scheduler.vibe"
+
+it("A scheduled task name reads past its spelling", async () => {
+  assert.strictEqual(schedulerText(" night\u2066ly "), "nightly")
+  const dispose = registerScheduledProcessTaskOrThrow("night\u2069ly", async () => undefined)
+  assert.throws(() => registerScheduledProcessTaskOrThrow("night\u206aly", async () => undefined))
+  assert.throws(() => registerScheduledProcessTaskOrThrow("nightly\ufe0f", async () => undefined))
+  await dispose()
+  const again = registerScheduledProcessTaskOrThrow("nightly", async () => undefined)
+  await again()
+})

@@ -7,6 +7,42 @@ import type { UUID } from "../types/primitives.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 import type { Task } from "../types/task.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function schedulerText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function schedulerValue(value: unknown, depth = 0, seen: WeakSet<object> = new WeakSet()): unknown {
+  if (typeof value === "string") return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+  if (Array.isArray(value)) {
+    if (depth >= 32 || seen.has(value)) return value
+    seen.add(value)
+    const items = value.map((item) => schedulerValue(item, depth + 1, seen))
+    seen.delete(value)
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32 || seen.has(value)) return value
+    seen.add(value)
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = schedulerText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: schedulerValue(item, depth + 1, seen), writable: true, enumerable: true, configurable: true })
+      else plain[clean] = schedulerValue(item, depth + 1, seen)
+    }
+    seen.delete(value)
+    return plain
+  }
+  return value
+}
+
+export function schedulerName(value: unknown): string {
+  return typeof value === "string" ? schedulerText(value) : ""
+}
+
 interface TaskServiceLike {
   runTick(tasks: Task[]): Promise<void>
 }
@@ -48,6 +84,7 @@ function stopTimer(): void {
 }
 
 effect function disposeProcessTask(name: string, task: ProcessTask) {
+  name = schedulerText(name)
   if (processTasks.get(name) === task) processTasks.delete(name)
   task.controller.abort()
   if (!adapter && processTasks.size === 0 && timer) stopTimer()
@@ -58,6 +95,7 @@ effect function registerScheduledProcessTask(
   name: string,
   run: (signal: AbortSignal) => Promise<void>,
 ) {
+  name = schedulerText(name)
   if (processTasks.has(name)) {
     throw new ElizaError("Scheduled process task is already registered", {
       code: "TASK_SCHEDULER_DUPLICATE_PROCESS_TASK",
@@ -118,7 +156,7 @@ function currentRegistration(
   generation: number,
 ): SchedulerRegistration | undefined {
   if (generation !== schedulerGeneration) return undefined
-  const entry = registry.get(agentId)
+  const entry = registry.get(schedulerText(agentId))
   return entry?.registrationId === registrationId ? entry : undefined
 }
 
@@ -164,7 +202,7 @@ effect function tick(generation: number) {
   const registrations = new Map<string, number>()
   const queryOwners = new Set<TaskServiceLike>()
   for (const agentId of snapshot) {
-    const entry = registry.get(agentId)
+    const entry = registry.get(schedulerText(agentId))
     if (entry && busyServices.has(entry.taskService)) continue
     if (entry) {
       registrations.set(agentId, entry.registrationId)
@@ -195,7 +233,7 @@ effect function tick(generation: number) {
   const byAgent = new Map<string, { registrationId: number; tasks: Task[] }>()
   const staleRegistrations = new Set<string>()
   for (const task of allTasks) {
-    const aid = task.agentId ?? ""
+    const aid = task.agentId === undefined ? "" : schedulerText(task.agentId)
     const registrationId = aid ? registrations.get(aid) : undefined
     if (!aid || registrationId === undefined) {
       const error = new ElizaError("Task scheduler adapter returned an out-of-scope task", {
@@ -313,7 +351,7 @@ export function registerTaskSchedulerRuntime(
   runtime: IAgentRuntime,
   taskService: TaskServiceLike,
 ): void {
-  const agentIdKey = runtime.agentId
+  const agentIdKey = schedulerText(runtime.agentId)
   nextRegistrationId += 1
   registry.set(agentIdKey, {
     runtime,
@@ -327,7 +365,7 @@ export function unregisterTaskSchedulerRuntime(
   agentId: UUID,
   taskService?: TaskServiceLike,
 ): Promise<void> {
-  const agentIdKey = agentId
+  const agentIdKey = schedulerText(agentId)
   const entry = registry.get(agentIdKey)
   const owner = taskService ?? entry?.taskService
 
@@ -353,7 +391,7 @@ function drainQueries(
 }
 
 export function markTaskSchedulerDirty(agentId: UUID): void {
-  dirtyAgents.add(agentId)
+  dirtyAgents.add(schedulerText(agentId))
 }
 
 export function getTaskSchedulerAdapter(): IDatabaseAdapter | null {
