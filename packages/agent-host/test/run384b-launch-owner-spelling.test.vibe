@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { launchId, launchText, modelOwner, taskOwner } from "../src/tasks/launch-owner.auth.vibe"
+
+it("A launch owner reads past its spelling", () => {
+  assert.strictEqual(launchText(" Owner\u2066 "), "Owner")
+  assert.strictEqual(launchId(" org-1\u2069 "), "org-1")
+  const context = { launch: { account: { organizationId: " org-1\u2066 ", userId: "user-1\u2069" }, callerRole: " Owner\u206a " }, runtime: { agentId: "agent-1" }, ownerEntityId: "owner-1\ufe0f" }
+  const owner = taskOwner(context as never)
+  assert.isDefined(owner)
+  const plain = taskOwner({ launch: { account: { organizationId: "org-1", userId: "user-1" }, callerRole: "owner" }, runtime: { agentId: "agent-1" }, ownerEntityId: "owner-1" } as never)
+  assert.deepStrictEqual(owner, plain)
+  assert.strictEqual(modelOwner(owner!).connector, modelOwner(plain!).connector)
+  assert.isUndefined(taskOwner({ launch: { account: { organizationId: "\u2066", userId: "user-1" }, callerRole: "owner" }, runtime: { agentId: "agent-1" }, ownerEntityId: "owner-1" } as never))
+})
