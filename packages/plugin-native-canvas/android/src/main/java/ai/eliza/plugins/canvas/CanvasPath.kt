@@ -52,11 +52,7 @@ object CanvasPath {
                     val endAngle = Math.toDegrees(a(4).toDouble()).toFloat()
                     val counterclockwise =
                         args.length() > 5 && args.optDouble(5, 0.0) != 0.0
-                    val sweep = if (counterclockwise) {
-                        -(((startAngle - endAngle) % 360 + 360) % 360)
-                    } else {
-                        (((endAngle - startAngle) % 360 + 360) % 360)
-                    }
+                    val sweep = sweepDegrees(startAngle, endAngle, counterclockwise)
                     val oval = RectF(
                         cx - radius, cy - radius, cx + radius, cy + radius
                     )
@@ -72,11 +68,7 @@ object CanvasPath {
                     val endAngle = Math.toDegrees(a(6).toDouble()).toFloat()
                     val counterclockwise =
                         args.length() > 7 && args.optDouble(7, 0.0) != 0.0
-                    val sweep = if (counterclockwise) {
-                        -(((startAngle - endAngle) % 360 + 360) % 360)
-                    } else {
-                        (((endAngle - startAngle) % 360 + 360) % 360)
-                    }
+                    val sweep = sweepDegrees(startAngle, endAngle, counterclockwise)
                     val m = Matrix()
                     m.postTranslate(-cx, -cy)
                     m.postRotate(Math.toDegrees(rotation.toDouble()).toFloat())
@@ -97,5 +89,17 @@ object CanvasPath {
             }
         }
         return path
+    }
+
+    /**
+     * Signed sweep in degrees for an arc/ellipse. A turn of a full circle or
+     * more in the requested direction sweeps the whole oval; reducing it
+     * modulo 360 would turn `arc(x, y, r, 0, 2 * PI)` into a zero sweep.
+     */
+    private fun sweepDegrees(startAngle: Float, endAngle: Float, counterclockwise: Boolean): Float {
+        val turned = if (counterclockwise) startAngle - endAngle else endAngle - startAngle
+        if (turned >= 360f) return if (counterclockwise) -360f else 360f
+        val partial = ((turned % 360f) + 360f) % 360f
+        return if (counterclockwise) -partial else partial
     }
 }
