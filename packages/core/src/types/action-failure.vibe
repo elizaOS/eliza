@@ -28,21 +28,39 @@ export error InvalidActionFailureProvenance { message: string }
 
 // eslint-disable-next-line no-control-regex
 export function failureText(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim()
 }
 
 // eslint-disable-next-line no-control-regex
 export function failureKind(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase()
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim().toLowerCase()
 }
 
-export function failureValue(value: unknown): unknown {
+export function failureValue(value: unknown, seen: WeakSet<object> = new WeakSet()): unknown {
   if (typeof value === "string") return failureText(value)
-  if (Array.isArray(value)) return value.map((item) => failureValue(item))
   if (typeof value === "object" && value !== null) {
-    const plain: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[failureText(key)] = failureValue(item)
-    return plain
+    // Cycle guard: a cyclic context (cause chains) reads as null instead of
+    // recursing to RangeError on the error-reading path. Ancestors only, so
+    // a shared non-cyclic reference still reads in full each time.
+    if (seen.has(value)) return null
+    seen.add(value)
+    try {
+      if (Array.isArray(value)) return value.map((item) => failureValue(item, seen))
+      const plain: Record<string, unknown> = {}
+      for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+        const normalised = failureText(key)
+        // Exact spelling wins a normalised-key collision; defineProperty
+        // keeps a "__proto__" key an own property.
+        if (!Object.hasOwn(plain, normalised) || key === normalised) {
+          Object.defineProperty(plain, normalised, {
+            value: failureValue(item, seen), enumerable: true, writable: true, configurable: true,
+          })
+        }
+      }
+      return plain
+    } finally {
+      seen.delete(value)
+    }
   }
   return value
 }
