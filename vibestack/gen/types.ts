@@ -8,18 +8,39 @@ export function irText(value: string): string {
 }
 
 export function irSource(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
 }
 
-export function irValue(value: unknown): unknown {
-  if (typeof value === "string") return irText(value)
-  if (Array.isArray(value)) return value.map((item) => irValue(item))
-  if (typeof value === "object" && value !== null) {
-    const plain: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[irText(key)] = irValue(item)
-    return plain
+const IR_FIELDS = new Set(["kind", "name", "#bigint"]);
+
+export function irValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys read however they are spelled; only the identifier fields above
+  // are canonicalised as values, every other string round-trips verbatim
+  // (whitespace, line breaks, ZWNJ/ZWJ included). Non-plain values pass
+  // through, cycles/shared references stay shared via the memo, colliding
+  // keys keep the first value, and __proto__ lands as an own property.
+  if (typeof value === "string") return field !== undefined && IR_FIELDS.has(field) ? irText(value) : value;
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return seen.get(value);
+    const items: unknown[] = [];
+    seen.set(value, items);
+    for (const item of value) items.push(irValue(item, seen, field));
+    return items;
   }
-  return value
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return value;
+    if (seen.has(value)) return seen.get(value);
+    const plain: Record<string, unknown> = {};
+    seen.set(value, plain);
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const name = irText(key);
+      if (Object.hasOwn(plain, name)) continue;
+      Object.defineProperty(plain, name, { value: irValue(item, seen, name), enumerable: true, writable: true, configurable: true });
+    }
+    return plain;
+  }
+  return value;
 }
 
 export function irName(value: unknown): string {
@@ -69,7 +90,13 @@ export function numericBounds(kind: NumericKind): NumericBounds {
 
 /** Parse Quint IR JSON without losing precision on integer literals beyond 2^53 - 1. */
 export function parseIrJson(text: string): Json {
-  text = irSource(text);
+  // Parse the document as written first so literal string values survive
+  // byte-for-byte; invisible-stripping is only a fallback for a document
+  // whose decorations break the raw parse.
+  try { return parseIrJsonText(text); } catch { return parseIrJsonText(irSource(text)); }
+}
+
+function parseIrJsonText(text: string): Json {
   if (!/\d{16}/.test(text)) return irValue(JSON.parse(text));
   const reviver = (key: string, value: unknown, context?: { source?: string }): unknown => {
     if (key === "value" && typeof value === "number" && !Number.isSafeInteger(value)) {

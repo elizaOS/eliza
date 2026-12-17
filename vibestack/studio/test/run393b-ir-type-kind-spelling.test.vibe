@@ -6,4 +6,5 @@ it("An IR type reads past its spelling", () => {
   assert.strictEqual(numericBounds("I64\u2069" as never).wide, true)
   assert.deepStrictEqual(parseIrJson("{\"kind\u206a\":\"int\ufe0f\"}"), { kind: "int" })
   assert.strictEqual(bigNumberInteger({ ["s\u2066"]: { ["#bigint\u2069"]: "1" }, e: { "#bigint": "1\u206a" }, c: [{ "#bigint": "12\ufe0f" }] }), 12n)
+  assert.deepStrictEqual(parseIrJson("{\"kind\":\"str\",\"literal\":\" a\u200cb \"}"), { kind: "str", literal: " a\u200cb " })
 })
