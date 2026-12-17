@@ -96,49 +96,37 @@ export function drainText(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
 }
 
-// eslint-disable-next-line no-control-regex
-export function drainSource(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
-}
+const DRAIN_FIELDS = new Set(["taskName", "agentId", "worldId", "name", "id", "tags", "owner"])
 
-const drainValueIdFields = new Set(["taskName", "agentId", "worldId", "name", "id", "tags"])
-const drainValueSourceFields = new Set([])
-export function drainValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
-  if (typeof value === "string") {
-    if (drainValueIdFields.has(field)) return drainText(value)
-    if (drainValueSourceFields.has(field)) return drainSource(value)
-    return value
-  }
+export function drainValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys read however they are spelled; only the identifier fields above
+  // are canonicalised as values, every other string round-trips verbatim
+  // (whitespace, line breaks, ZWNJ/ZWJ included). Non-plain values pass
+  // through, cycles/shared references stay shared via the memo, colliding keys keep the first value,
+  // and __proto__ lands as an own property. No depth cap: the memo, not a
+  // depth limit, is what bounds the walk.
+  if (typeof value === "string") return field !== undefined && DRAIN_FIELDS.has(field) ? drainText(value) : value
   if (Array.isArray(value)) {
-    if (depth >= 32) return value
     if (seen.has(value)) return seen.get(value)
     const items: unknown[] = []
     seen.set(value, items)
-    for (const item of value) items.push(drainValue(item, depth + 1, seen, field))
+    for (const item of value) items.push(drainValue(item, seen, field))
     return items
   }
   if (typeof value === "object" && value !== null) {
     const proto = Object.getPrototypeOf(value)
     if (proto !== Object.prototype && proto !== null) return value
-    if (depth >= 32) return value
     if (seen.has(value)) return seen.get(value)
     const plain: Record<string, unknown> = {}
     seen.set(value, plain)
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      const clean = drainText(key)
-      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
-      const childField = typeof item === "string" && (drainValueIdFields.has(field) || drainValueSourceFields.has(field)) ? field : clean
-      const cleaned = drainValue(item, depth + 1, seen, childField)
-      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
-      else plain[clean] = cleaned
+      const name = drainText(key)
+      if (Object.hasOwn(plain, name)) continue
+      Object.defineProperty(plain, name, { value: drainValue(item, seen, name), enumerable: true, writable: true, configurable: true })
     }
     return plain
   }
   return value
-}
-
-export function drainName(value: unknown): string {
-  return typeof value === "string" ? drainText(value) : ""
 }
 
 export interface TaskDrainOptions {
@@ -178,8 +166,16 @@ function matchesTask(state: DrainState, t: Task, agentId: string): boolean {
   if (t.agentId == null || drainText(String(t.agentId)) !== drainText(agentId)) return false
   const tags = Array.isArray(t.tags) ? t.tags.map((tag) => typeof tag === "string" ? drainText(tag) : tag) : []
   if (!tags.includes("queue") || !tags.includes("repeat")) return false
-  const meta = drainValue(t.metadata ?? {}) as Record<string, unknown>
-  return Object.entries(state.taskMetadata).every(([key, value]) => { const held = meta[drainText(key)]; return typeof held === "string" && typeof value === "string" ? drainText(held) === drainText(value) : held === value })
+  // Metadata keys read past their spelling, but only id-like values compare
+  // cleaned; every other metadata value must match exactly, so two values
+  // differing only by invisible characters are not silently equal.
+  const meta = (t.metadata ?? {}) as Record<string, unknown>
+  const byCleanKey = new Map(Object.entries(meta).map(([key, value]) => [drainText(key), value]))
+  return Object.entries(state.taskMetadata).every(([key, value]) => {
+    const cleanKey = drainText(key)
+    const held = byCleanKey.get(cleanKey)
+    return typeof held === "string" && typeof value === "string" && DRAIN_FIELDS.has(cleanKey) ? drainText(held) === drainText(value) : held === value
+  })
 }
 
 effect function drainOnce(state: DrainState, onDrain: NonNullable<TaskDrainOptions["onDrain"]>, rt: IAgentRuntime) {
@@ -248,7 +244,9 @@ export effect function updateTaskDrainInterval(drain: TaskDrain, runtime: IAgent
   const current = (task.metadata as Record<string, unknown> | undefined)?.updateInterval
   if (current === newIntervalMs && task.metadata?.baseInterval === newIntervalMs) return
   try foreign(() => runtime.updateTask(drainText(taskId) as UUID, {
-    metadata: { ...(drainValue(task.metadata ?? {}) as Record<string, unknown>), updateInterval: newIntervalMs, baseInterval: newIntervalMs },
+    // Stored metadata round-trips verbatim on an interval write: only the
+    // two interval fields change, no key or value is rewritten or dropped.
+    metadata: { ...((task.metadata ?? {}) as Record<string, unknown>), updateInterval: newIntervalMs, baseInterval: newIntervalMs },
   }))
 }
 

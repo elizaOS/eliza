@@ -11,4 +11,10 @@ it("A task drain reads past its spelling", async () => {
   assert.strictEqual(drain.id, "task-1")
   assert.strictEqual(drain.state.description, " keep\u200cme\u2069 ")
   assert.deepStrictEqual(drainValue({ taskName: "dra\u2066in", note: " keep\u200cme\u2069 " }), { taskName: "drain", note: " keep\u200cme\u2069 " })
+  // An interval write leaves stored metadata byte-identical apart from the
+  // interval fields themselves.
+  const writes: unknown[] = []
+  const stored = { ["own\u206aer"]: "team\ufe0f-1", note: " keep\u200cme\u2066 ", updateInterval: 1000, baseInterval: 1000 }
+  await drain.updateInterval({ getTask: async () => ({ metadata: stored }), updateTask: async (id: string, patch: unknown) => { writes.push([id, patch]) } } as never, 2000)
+  assert.deepStrictEqual(writes, [["task-1", { metadata: { ["own\u206aer"]: "team\ufe0f-1", note: " keep\u200cme\u2066 ", updateInterval: 2000, baseInterval: 2000 } }]])
 })
