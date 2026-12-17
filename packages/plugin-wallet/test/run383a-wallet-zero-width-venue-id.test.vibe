@@ -1,0 +1,22 @@
+import { assert, describe, it } from "@effect/vitest"
+import { walletOperationCommitment } from "../src/operations.vibe"
+
+describe("walletOperationCommitment zero-width venue id", () => {
+  it.effect("binds an operation to the venue its zero-width characters hide", effect () => {
+    const terms = {
+      family: "EvmWallet", chainId: "31337", backend: "Chain", operation: "TokenSwap",
+      intentMode: "WalletSimulation", account: "0xabc", recipient: "0xdef",
+      asset: "native", atomicUnits: "1000",
+    }
+    try Effect.try(() => {
+      assert.strictEqual(
+        walletOperationCommitment({ ...terms, venueId: "ven\u200bue-1\u2066\u2069\u206a\ufe0f" } as never),
+        walletOperationCommitment({ ...terms, venueId: "venue-1" } as never),
+      )
+      assert.notStrictEqual(
+        walletOperationCommitment({ ...terms, venueId: "venue-2" } as never),
+        walletOperationCommitment({ ...terms, venueId: "venue-1" } as never),
+      )
+    })
+  })
+})
