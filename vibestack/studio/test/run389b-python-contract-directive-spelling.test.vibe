@@ -10,6 +10,7 @@ it("A Python contract reads past its spelling", () => {
   assert.isTrue(hasPythonDirective(Buffer.from("#\u206a@ requires True")))
   assert.isTrue(hasPythonDirective(Buffer.from("# @\ufe0f ensures True")))
   assert.isFalse(hasPythonDirective(Buffer.from("# plain comment\u2066")))
+  assert.strictEqual(pythonSource("label = \"keep\u200dme\"\n#\u206a@ requires True"), "label = \"keep\u200dme\"\n#@ requires True")
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zwnj\u200cdir-"))
   assert.throws(() => pythonContract(dir, dir, "my\tcontracts.py", "def broken(:"), /my\tcontracts\.py/)
 })
