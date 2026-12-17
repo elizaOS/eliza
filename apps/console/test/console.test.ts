@@ -147,6 +147,8 @@ it("A saved plugin swaps inside the running agent, keeping its conversations, an
       ping: (await call(port, "/agent/api/fixture/ping", session)).json,
       instance: ((await call(port, "/agent/api/status", session)).json as { serverInstanceId: string }).serverInstanceId,
     };
+    expect((await call(port, "/agent/api/status", { ...session, host: `127.0.0.2:${port}` })).status).toBe(200);
+    expect((await call(port, "/agent/api/status", { ...session, host: `[0:0:0:0:0:0:0:1]:${port}` })).status).toBe(200);
     const refusals = await Promise.all([
       call(port, "/agent/api/status", { ...session, "sec-fetch-site": "same-site", origin: "http://localhost:3999" }),
       call(port, "/agent/api/status", {}),
