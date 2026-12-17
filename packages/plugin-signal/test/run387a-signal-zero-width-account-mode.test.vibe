@@ -6,6 +6,11 @@ describe("signal zero-width account mode", () => {
     try Effect.try(() => {
       assert.strictEqual(modeOf("Primary\u200bDevice\u2066\u2069\u206a\ufe0f"), "PrimaryDevice")
       assert.strictEqual(modeOf("Linked\u200bDevice"), "LinkedDevice")
+      assert.strictEqual(modeOf("Primary\u0600Device"), "PrimaryDevice")
+      assert.strictEqual(modeOf("Primary\u{13430}Device"), "PrimaryDevice")
+      assert.strictEqual(modeOf("Primary\u{1bca0}Device"), "PrimaryDevice")
+      assert.strictEqual(modeOf("Primary\u{1d173}Device"), "PrimaryDevice")
+      assert.strictEqual(modeOf("Linked\u070fDevice"), "LinkedDevice")
       assert.strictEqual(modeOf(undefined), "NoMode")
     })
   })
