@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { pyIdent, pythonInit, pyText, pyValue } from "../../gen/python.ts"
+import { pyIdent, pythonInit, pyText } from "../../gen/python.ts"
 
 it("A Python name reads past its spelling", () => {
   assert.strictEqual(pyText(" cl\u2066ass "), "class")
@@ -9,5 +9,7 @@ it("A Python name reads past its spelling", () => {
   const init = pythonInit(["wid\u2066get"], ["ext\u2069ra"])
   assert.strictEqual(init.includes("from . import widget"), true)
   assert.strictEqual(init.includes("from . import extra"), true)
-  assert.deepStrictEqual(pyValue({ name: "cl\u2066ass", note: " keep\u200cme\u2069 " }), { name: "class", note: " keep\u200cme\u2069 " })
+  // An extras entry colliding after cleaning dedupes via the Set.
+  const deduped = pythonInit(["extra"], ["ext\u2069ra"])
+  assert.strictEqual(deduped.split("from . import extra").length - 1, 1)
 })
