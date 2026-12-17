@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { lockNumber, lockPath, lockPid, lockText, withLock } from "../../remote/lock.ts"
+
+it("A lock reads past its spelling", async () => {
+  assert.strictEqual(lockText(" owner-1\u2066 "), "owner-1")
+  assert.strictEqual(lockPid(" 1_234\u2069 "), 1234)
+  assert.strictEqual(lockPath("/tmp/lock/\u206a"), "/tmp/lock")
+  assert.strictEqual(lockNumber("60_000\ufe0f", 1000), 60000)
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lock-"))
+  const lock = path.join(dir, "held.lock")
+  await withLock(lock + "\u2066 ", async () => { assert.isTrue(fs.existsSync(lock)) })
+})

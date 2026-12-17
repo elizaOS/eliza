@@ -11,6 +11,27 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+// eslint-disable-next-line no-control-regex
+export function lockText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function lockPath(value: string): string {
+  return lockText(value).replace(/\/+$/, "")
+}
+
+export function lockPid(value: unknown): number {
+  const plain = typeof value === "string" ? lockText(value).replace(/_/g, "") : value
+  const pid = Number(plain)
+  return Number.isSafeInteger(pid) && pid > 0 ? pid : NaN
+}
+
+export function lockNumber(value: unknown, fallback: number): number {
+  const plain = typeof value === "string" ? lockText(value).replace(/_/g, "") : value
+  const number = Number(plain)
+  return Number.isFinite(number) && number > 0 ? number : fallback
+}
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const BREAKER_STALE_MS = 10_000;
 const BREAKER_GRACE_MS = 200;
@@ -18,7 +39,8 @@ const CONTENTION_CODES = new Set(["EEXIST", "ENOTEMPTY", "EBUSY", "EISDIR"]);
 const VANISHED_MS = 5;
 const unique = (lock: string) => `${lock}.${process.pid}.${randomBytes(4).toString("hex")}`;
 
-export function writeAtomically(file: string, content: string | Buffer, options: { mode?: number; dirMode?: number } = {}): void {
+export function writeAtomically(rawFile: string, content: string | Buffer, options: { mode?: number; dirMode?: number } = {}): void {
+  const file = lockText(rawFile)
   fs.mkdirSync(path.dirname(file), { recursive: true, ...(options.dirMode !== undefined ? { mode: options.dirMode } : {}) });
   const scratch = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
   try {
@@ -31,12 +53,16 @@ export function writeAtomically(file: string, content: string | Buffer, options:
   }
 }
 
-export async function appendJsonlRotated(file: string, entry: unknown, lockPath: string, maxBytes = 5 * 1024 * 1024, keepLines = 5000): Promise<void> {
+export async function appendJsonlRotated(rawFile: string, entry: unknown, rawLockPath: string, rawMaxBytes: number = 5 * 1024 * 1024, rawKeepLines: number = 5000): Promise<void> {
+  const file = lockText(rawFile)
+  const plainLock = lockPath(rawLockPath)
+  const maxBytes = lockNumber(rawMaxBytes, 5 * 1024 * 1024)
+  const keepLines = Math.floor(lockNumber(rawKeepLines, 5000))
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.appendFileSync(file, JSON.stringify(entry) + "\n");
   try {
     if (fs.statSync(file).size <= maxBytes) return;
-    await withLock(lockPath, () => {
+    await withLock(plainLock, () => {
       if (fs.statSync(file).size <= maxBytes) return;
       const lines = fs.readFileSync(file, "utf8").trimEnd().split("\n");
       const kept = lines.slice(-keepLines).join("\n") + "\n";
@@ -44,9 +70,9 @@ export async function appendJsonlRotated(file: string, entry: unknown, lockPath:
     }, 60_000);
   } catch { /* best-effort rotation */ }
 }
-const read = (file: string) => { try { return fs.readFileSync(file, "utf8").trim(); } catch { return null; } };
+const read = (file: string) => { try { return lockText(fs.readFileSync(file, "utf8")); } catch { return null; } };
 /** This boot of the machine; "" where the kernel names none, so every lock there is this boot's. */
-const BOOT = read("/proc/sys/kernel/random/boot_id") ?? "";
+const BOOT = (read("/proc/sys/kernel/random/boot_id") ?? "").toLowerCase().replace(/^\{|\}$/g, "");
 
 /** Marks a lock as held now: a waiter takes its lock with the time it last waited, not the time it began to. */
 const touch = (dir: string) => { const at = new Date(); try { fs.utimesSync(dir, at, at); } catch { /* removed under us */ } };
@@ -62,7 +88,8 @@ function holderAlive(pid: number): boolean {
 }
 
 function isContentionError(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  const rawCode = (error as NodeJS.ErrnoException | undefined)?.code;
+  const code = rawCode === undefined ? undefined : lockText(rawCode).toUpperCase();
   if (!code) return false;
   if (CONTENTION_CODES.has(code)) return true;
   return process.platform === "win32" && (code === "EPERM" || code === "EACCES");
@@ -75,7 +102,7 @@ function removeUnchecked(lock: string) {
 }
 
 function readOwner(lock: string): string | undefined {
-  try { return fs.readFileSync(path.join(lock, "owner"), "utf8"); } catch { return undefined; }
+  try { return lockText(fs.readFileSync(path.join(lockPath(lock), "owner"), "utf8")); } catch { return undefined; }
 }
 
 async function withBreakerLock(lock: string, body: () => void): Promise<void> {
@@ -118,9 +145,9 @@ function staleness(lock: string, staleMs: number): () => boolean | null {
   let untouched: { readonly mtimeMs: number; readonly since: number } | null = null;
   return () => {
     try {
-      const rawPid = fs.readFileSync(path.join(lock, "pid"), "utf8").trim();
-      const holder = /^\d+$/.test(rawPid) ? Number(rawPid) : NaN;
-      if ((read(path.join(lock, "boot")) ?? BOOT) !== BOOT || !holderAlive(holder)) return true;
+      const holder = lockPid(fs.readFileSync(path.join(lock, "pid"), "utf8"));
+      const boot = (read(path.join(lock, "boot")) ?? BOOT).toLowerCase().replace(/^\{|\}$/g, "");
+      if (boot !== BOOT || !holderAlive(holder)) return true;
       const { mtimeMs } = fs.statSync(lock);
       if (Date.now() - mtimeMs <= staleMs) { untouched = null; return false; }
       if (untouched?.mtimeMs !== mtimeMs) untouched = { mtimeMs, since: performance.now() };
@@ -135,7 +162,9 @@ function staleness(lock: string, staleMs: number): () => boolean | null {
  * first. Throws when the lock can never be taken: its directory is gone or its
  * path is not a lock.
  */
-async function acquire(lock: string, staleMs: number, deadline: number): Promise<string | null> {
+async function acquire(rawLock: string, rawStaleMs: number, deadline: number): Promise<string | null> {
+  const lock = lockPath(rawLock)
+  const staleMs = lockNumber(rawStaleMs, 60 * 60_000)
   fs.mkdirSync(path.dirname(lock), { recursive: true });
   const scratch = unique(lock);
   const owner = `${process.pid}:${Date.now()}:${Math.random().toString(36).slice(2, 10)}`;
@@ -178,7 +207,10 @@ async function acquire(lock: string, staleMs: number, deadline: number): Promise
   }
 }
 
-async function holding<T>(lock: string, owner: string, staleMs: number, body: () => T | Promise<T>): Promise<T> {
+async function holding<T>(rawLock: string, rawOwner: string, rawStaleMs: number, body: () => T | Promise<T>): Promise<T> {
+  const lock = lockPath(rawLock)
+  const owner = lockText(rawOwner)
+  const staleMs = lockNumber(rawStaleMs, 60 * 60_000)
   const refreshMs = refreshMsOf(staleMs);
   const heartbeat = setInterval(() => {
     try {
