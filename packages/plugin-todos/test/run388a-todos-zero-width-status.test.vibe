@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { createTodoItem, listTodos, makeMemoryTodoStoreLayer, setTodoItemStatus } from "../src/index.vibe"
+import { createTodoItem, listTodos, makeMemoryTodoStoreLayer, setTodoItemStatus, todoStatusOf } from "../src/index.vibe"
 
 describe("setTodoItemStatus zero-width status", () => {
   it.effect("sets a to-do to the status its zero-width characters hide", effect () => {
@@ -9,7 +9,12 @@ describe("setTodoItemStatus zero-width status", () => {
       const todoId = rows[0]?.value.todoId ?? 0
       try setTodoItemStatus("owner-a", "k2", "Buy milk", todoId, "Todo\u200bCompleted\u2066\u2069\u206a\ufe0f" as never, 1000)
       const after = try listTodos("owner-a", { tag: "EveryTodo" })
-      try Effect.try(() => assert.deepStrictEqual(after.map((row) => row.value.todoStatus), ["TodoCompleted"]))
+      try Effect.try(() => {
+        assert.deepStrictEqual(after.map((row) => row.value.todoStatus), ["TodoCompleted"])
+        assert.strictEqual(todoStatusOf("Todo\u200bPending"), "TodoPending")
+        assert.strictEqual(todoStatusOf("TodoBogus"), undefined)
+        assert.strictEqual(todoStatusOf("\u200b\u2066"), undefined)
+      })
     }
   })
 })
