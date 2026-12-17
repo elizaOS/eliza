@@ -14,10 +14,16 @@ module node {
   export function sqlConnection(value: object, rawStore: string): Sql {
     const store = storeText(rawStore)
     if ("query" in value && typeof value.query === "function") return value as Sql
-    const key = Object.keys(value).find((entry) => storeText(entry) === "query")
-    const query = key === undefined ? undefined : (value as Record<string, unknown>)[key]
-    if (typeof query !== "function") throw new TypeError(`The ${store} needs a SQL connection`)
-    return { query: (query as Sql["query"]).bind(value) }
+    const keys = new Set<string>()
+    for (let proto: object | null = value; proto !== null && proto !== Object.prototype; proto = Object.getPrototypeOf(proto)) {
+      for (const key of Object.getOwnPropertyNames(proto)) keys.add(key)
+    }
+    const matches = [...keys].filter((entry) => storeText(entry) === "query" && typeof (value as Record<string, unknown>)[entry] === "function")
+    if (matches.length > 1) throw new TypeError(`The ${store} connection has duplicate query methods`)
+    const key = matches[0]
+    if (key === undefined) throw new TypeError(`The ${store} needs a SQL connection`)
+    const query = (value as Record<string, unknown>)[key] as Sql["query"]
+    return { ...value, query: query.bind(value) } as Sql
   }
 
   export function withinTransaction<A>(adapter: IDatabaseAdapter, store: string, work: (sql: Sql) => Promise<A>): Promise<A> {
