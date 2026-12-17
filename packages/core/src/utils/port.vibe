@@ -1,0 +1,46 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+
+const BLANK_RENDERING_PORT_CHARACTERS =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u180E\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}]/gu
+const ORPHAN_PORT_MARKS = /(?<![\p{L}\p{N}])\p{M}+/gu
+const DECIMAL_PORT = /^\d+$/u
+const CANONICAL_PORT = /^(?:0|[1-9]\d*)$/u
+
+export type PortValueOptions = {
+  /** Port 0 (let the OS choose) reads as a port. Default: refused. */
+  allowZero?: boolean
+  /**
+   * Only the plain canonical spelling reads as a port: no padding, no
+   * leading zeroes, no folded or blank-rendering characters. For
+   * host-authority parsing, where the spelling itself is checked.
+   */
+  canonical?: boolean
+}
+
+/**
+ * Read a TCP port named in any of its spellings through one reader: plain
+ * decimal digits, padded, fullwidth, with characters that render as
+ * nothing inside it, or with leading zeroes. Returns the port number, or
+ * undefined when the value is blank, blank-rendering, not decimal digits
+ * (a sign, fraction, hex or exponent spelling names no port), or outside
+ * 1..65535 (0 only with allowZero).
+ */
+export function normalizePortValue(
+  value: unknown,
+  options: PortValueOptions = {},
+): number | undefined {
+  if (typeof value !== "string") return undefined
+  if (options.canonical === true && !CANONICAL_PORT.test(value)) return undefined
+  const plain = options.canonical === true
+    ? value
+    : value
+        .normalize("NFKC")
+        .replace(BLANK_RENDERING_PORT_CHARACTERS, "")
+        .replace(ORPHAN_PORT_MARKS, "")
+        .trim()
+  if (!DECIMAL_PORT.test(plain)) return undefined
+  const port = Number(plain)
+  if (!Number.isSafeInteger(port) || port > 65_535) return undefined
+  if (port === 0 && options.allowZero !== true) return undefined
+  return port
+}

@@ -1,0 +1,69 @@
+import { assert, it } from "@effect/vitest"
+import { normalizePortValue } from "../src/utils/port.vibe"
+
+it("ports read every spelling of the same port through one reader", () => {
+  for (const spelling of [
+    "8080",
+    "08080",
+    "0008080",
+    " 8080 ",
+    "\t8080\n",
+    "\u00a08080\u00a0",
+    "\uff18\uff10\uff18\uff10",
+    "80\u200b80",
+    "\ufeff8080",
+    "\u20608080",
+    "80\u00ad80",
+    " 08080",
+  ]) {
+    assert.strictEqual(normalizePortValue(spelling), 8080, JSON.stringify(spelling))
+  }
+  assert.strictEqual(normalizePortValue("1"), 1)
+  assert.strictEqual(normalizePortValue("01"), 1)
+  assert.strictEqual(normalizePortValue("65535"), 65535)
+  assert.strictEqual(normalizePortValue("065535"), 65535)
+  assert.strictEqual(normalizePortValue("00080"), 80)
+})
+
+it("ports refuse spellings that name no port", () => {
+  for (const spelling of [
+    "",
+    "   ",
+    "\u200b",
+    "\ufeff",
+    "abc",
+    "80 80",
+    "+8080",
+    "-8080",
+    "8080.0",
+    "0x1f90",
+    "8.08e3",
+    "8080abc",
+    "3000@evil.com",
+    "3000/bad",
+    "65536",
+    "99999999999999999999",
+    "0",
+    "00",
+  ]) {
+    assert.strictEqual(normalizePortValue(spelling), undefined, JSON.stringify(spelling))
+  }
+  for (const value of [undefined, null, 8080, true, {}, []]) {
+    assert.strictEqual(normalizePortValue(value), undefined, String(value))
+  }
+})
+
+it("port zero and canonical spelling stay opt-in", () => {
+  assert.strictEqual(normalizePortValue("0", { allowZero: true }), 0)
+  assert.strictEqual(normalizePortValue("00", { allowZero: true }), 0)
+  assert.strictEqual(normalizePortValue("0", { allowZero: true, canonical: true }), 0)
+  assert.strictEqual(normalizePortValue("8080", { canonical: true }), 8080)
+  assert.strictEqual(normalizePortValue("65535", { canonical: true }), 65535)
+  for (const spelling of ["08080", " 8080 ", "\uff18\uff10\uff18\uff10", "80\u200b80", "00"]) {
+    assert.strictEqual(
+      normalizePortValue(spelling, { allowZero: true, canonical: true }),
+      undefined,
+      JSON.stringify(spelling),
+    )
+  }
+})
