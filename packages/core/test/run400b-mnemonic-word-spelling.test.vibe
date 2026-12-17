@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { mnemonicText, mnemonicValidOrThrow, mnemonicValue } from "../src/security/bip39-wordlist.vibe"
+
+it("A mnemonic reads past its spelling", () => {
+  assert.strictEqual(mnemonicText(" aban\u2066don "), "abandon")
+  const plain = `${"abandon ".repeat(11)}about`
+  assert.strictEqual(mnemonicValidOrThrow(plain), true)
+  assert.strictEqual(mnemonicValidOrThrow(`aban\u2069don ${"abandon ".repeat(10)}ab\u206aout`), true)
+  assert.strictEqual(mnemonicValidOrThrow(`${"abandon ".repeat(11)}aban\ufe0fdon`), false)
+  assert.deepStrictEqual(mnemonicValue({ word: "a\u2066", note: " keep\u200cme\u2069 " }), { word: "a", note: " keep\u200cme\u2069 " })
+})
