@@ -1,0 +1,21 @@
+import { assert, it } from "@effect/vitest"
+import { TurnControllerRegistry, turnText, turnValue } from "../src/runtime/turn-controller.vibe"
+
+it("A room turn reads past its spelling", async () => {
+  assert.strictEqual(turnText(" room\u2066-1 "), "room-1")
+  const registry = new TurnControllerRegistry()
+  const events: string[] = []
+  registry.onEvent((event) => events.push(event.roomId))
+  let release = () => undefined as void
+  const running = registry.runWith("room\u2069-1", () => new Promise<string>((resolve) => { release = () => resolve("done") }))
+  assert.strictEqual(registry.hasActiveTurn("room\u206a-1"), true)
+  assert.strictEqual(registry.hasAbortableTurn("room\ufe0f-1"), true)
+  const signal = registry.signalFor("room\u2066-1")
+  assert.strictEqual(registry.abortTurn("room\u2069-1", " stop\u200cme\u2066 "), true)
+  assert.strictEqual(signal?.aborted, true)
+  assert.strictEqual((signal?.reason as { reason?: string })?.reason, " stop\u200cme\u2066 ")
+  release()
+  assert.strictEqual(await running, "done")
+  assert.deepStrictEqual(events, ["room-1", "room-1", "room-1"])
+  assert.deepStrictEqual(turnValue({ roomId: "r\u2066", reason: " keep\u200cme\u2069 " }), { roomId: "r", reason: " keep\u200cme\u2069 " })
+})

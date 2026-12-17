@@ -5,6 +5,56 @@ import { AsyncContextManager } from "../utils/async-context-manager.vibe"
 import { TurnAbortedError } from "./turn-aborted-error.vibe"
 
 
+// eslint-disable-next-line no-control-regex
+export function turnText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function turnSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const turnValueIdFields = new Set(["roomId", "type"])
+const turnValueSourceFields = new Set([])
+export function turnValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (turnValueIdFields.has(field)) return turnText(value)
+    if (turnValueSourceFields.has(field)) return turnSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(turnValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = turnText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (turnValueIdFields.has(field) || turnValueSourceFields.has(field)) ? field : clean
+      const cleaned = turnValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function turnName(value: unknown): string {
+  return typeof value === "string" ? turnText(value) : ""
+}
+
 interface ActiveTurn {
   roomId: string
   controller: AbortController
@@ -54,6 +104,7 @@ function closeTurn<T>(table: TurnTable, turn: ActiveTurn, turns: ActiveTurn[], e
 }
 
 effect function runTurn<T>(table: TurnTable, roomId: string, fn: (signal: AbortSignal) => Promise<T>): T!Foreign {
+  roomId = turnText(roomId)
   const turn: ActiveTurn = { roomId, controller: new AbortController(), startedAt: Date.now() }
   if (table.closedReason !== null) abortTurnController(turn, table.closedReason)
   const turns = table.active.get(roomId) ?? []
@@ -79,6 +130,7 @@ export class TurnControllerRegistry {
   }
 
   abortTurn(roomId: string, reason: string): boolean {
+    roomId = turnText(roomId)
     const self = this.turns.storage.active()
     let aborted = false
     for (const turn of this.turns.active.get(roomId) ?? []) {
@@ -113,12 +165,12 @@ export class TurnControllerRegistry {
   }
 
   hasActiveTurn(roomId: string): boolean {
-    return this.turns.active.has(roomId)
+    return this.turns.active.has(turnText(roomId))
   }
 
   hasAbortableTurn(roomId: string): boolean {
     const self = this.turns.storage.active()
-    return (this.turns.active.get(roomId) ?? []).some(
+    return (this.turns.active.get(turnText(roomId)) ?? []).some(
       (turn) => turn !== self && !turn.controller.signal.aborted,
     )
   }
@@ -128,8 +180,9 @@ export class TurnControllerRegistry {
   }
 
   signalFor(roomId: string): AbortSignal | null {
+    roomId = turnText(roomId)
     const self = this.turns.storage.active()
-    if (self && self.roomId === roomId) return self.controller.signal
+    if (self && turnText(self.roomId) === roomId) return self.controller.signal
     const turns = this.turns.active.get(roomId)
     return turns && turns.length > 0
       ? turns[turns.length - 1].controller.signal
@@ -137,8 +190,9 @@ export class TurnControllerRegistry {
   }
 
   onEvent(listener: (event: TurnEvent) => void): () => void {
-    this.turns.listeners.add(listener)
-    return () => this.turns.listeners.delete(listener)
+    const wrapped = (event: TurnEvent) => listener(turnValue(event) as TurnEvent)
+    this.turns.listeners.add(wrapped)
+    return () => this.turns.listeners.delete(wrapped)
   }
 }
 
