@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { smokeDirectory, smokeLaunch, smokePluginName, smokeText } from "../src/bundle/smoke.vibe"
+import { smokeDirectory, smokeLaunch, smokePluginMap, smokePluginName, smokeText } from "../src/bundle/smoke.vibe"
 
 it("A bundle smoke reads past its spelling", () => {
   assert.strictEqual(smokeText(" @scope/plugin\u2066 "), "@scope/plugin")
@@ -8,4 +8,8 @@ it("A bundle smoke reads past its spelling", () => {
   const launch = JSON.parse(smokeLaunch({ bundled: new Map(), plugins: [" @Scope/Plugin\ufe0f ", "@scope/plugin"], productPlugin: " @Scope/Product\u2066 ", stateDirectory: "/tmp/state" }))
   assert.isTrue(launch.policy.plugins.load.filter((name: string) => name === "@scope/plugin").length === 1)
   assert.strictEqual(launch.policy.plugins.product, "@scope/product")
+  assert.strictEqual(smokeDirectory("/"), "/")
+  assert.throws(() => smokeDirectory(" \u2066 "))
+  assert.throws(() => smokePluginMap(new Map([["@Scope/Plugin", 1], ["@scope/plugin", 2]])))
+  assert.strictEqual(smokePluginMap(new Map([["@Scope/Plugin", 1], ["@scope/plugin", 1]]))?.size, 1)
 })

@@ -53,19 +53,24 @@ export function smokePluginName(value: string): string {
 }
 
 export function smokeDirectory(value: string): string {
-  return smokeText(value).replace(/\/+$/, "")
+  const plain = smokeText(value)
+  if (plain === "") throw new RangeError("smoke state directory is empty")
+  const stripped = plain.replace(/\/+$/, "")
+  return stripped === "" ? "/" : stripped
 }
 
 function plainPlugins(values: readonly string[]): string[] {
   return Array.from(new Set(values.map(smokePluginName).filter(Boolean)))
 }
 
-function plainMap<V>(values: ReadonlyMap<string, V> | undefined): Map<string, V> | undefined {
+export function smokePluginMap<V>(values: ReadonlyMap<string, V> | undefined): Map<string, V> | undefined {
   if (values === undefined) return undefined
   const plain = new Map<string, V>()
   for (const [name, value] of values) {
     const key = smokePluginName(name)
-    if (key && !plain.has(key)) plain.set(key, value)
+    if (!key) continue
+    if (plain.has(key) && plain.get(key) !== value) throw new Error(`duplicate plugin ${key}`)
+    plain.set(key, value)
   }
   return plain
 }
@@ -101,17 +106,17 @@ export effect function smokeBoot(input: SmokeInput) {
     ...parsed,
     stateDirectory: smokeDirectory(input.stateDirectory),
     binding: { kind: "socket", path: socket.path },
-    bundled: plainMap(input.bundled)!,
-    modules: plainMap(builtinModuleFactories)!,
-    ...(input.hostModules === undefined ? {} : { hostModules: plainMap(input.hostModules)! }),
+    bundled: smokePluginMap(input.bundled)!,
+    modules: smokePluginMap(builtinModuleFactories)!,
+    ...(input.hostModules === undefined ? {} : { hostModules: smokePluginMap(input.hostModules)! }),
     ...(input.runtimeServices === undefined ? {} : { runtimeServices: input.runtimeServices }),
   })
   const registeredByName = new Map<string, { name: string; umbrella?: string }>()
   for (const action of agent.runtime.actions) {
     const name = smokeText(action.name)
-    if (!name || registeredByName.has(name)) continue
+    if (!name || registeredByName.has(name.toLowerCase())) continue
     const umbrella = promotedSubactionDescription(action)?.parent
-    registeredByName.set(name, umbrella === undefined ? { name } : { name, umbrella: smokeText(umbrella) })
+    registeredByName.set(name.toLowerCase(), umbrella === undefined ? { name } : { name, umbrella: smokeText(umbrella) })
   }
   const report: SmokeReport = {
     loaded: plainPlugins(agent.runtime.plugins.map(({ name }) => name)),
