@@ -19,10 +19,30 @@ import type { UUID } from "../types/primitives.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 import { Service, ServiceType } from "../types/service.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function eventText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function eventValue(value: unknown): unknown {
+  if (typeof value === "string") return eventText(value)
+  if (Array.isArray(value)) return value.map((item) => eventValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[eventText(key)] = eventValue(item)
+    return plain
+  }
+  return value
+}
+
+export function eventName(value: unknown): string {
+  return typeof value === "string" ? eventText(value) : ""
+}
+
 export function resolveHeartbeatIndicator(
   status: HeartbeatStatus,
 ): HeartbeatIndicatorType | undefined {
-  switch (status) {
+  switch (eventText(status)) {
     case "ok-empty":
     case "ok-token":
       return "ok"
@@ -81,6 +101,8 @@ export class AgentEventService extends Service {
   }
 
   registerRunContext(runId: string, context: AgentRunContext): void {
+    runId = eventText(runId)
+    context = eventValue(context) as AgentRunContext
     if (!runId) {
       return
     }
@@ -115,15 +137,17 @@ export class AgentEventService extends Service {
   }
 
   getRunContext(runId: string): AgentRunContext | undefined {
-    return this.runContextById.get(runId)
+    return this.runContextById.get(eventText(runId))
   }
 
   clearRunContext(runId: string): void {
+    runId = eventText(runId)
     this.runContextById.delete(runId)
     this.seqByRun.delete(runId)
   }
 
   emit(event: AgentEventInput, observed?: AgentEventObserver): void {
+    event = eventValue(event) as AgentEventInput
     const nextSeq = (this.seqByRun.get(event.runId) ?? 0) + 1
     this.seqByRun.set(event.runId, nextSeq)
 
@@ -187,6 +211,7 @@ export class AgentEventService extends Service {
   }
 
   emitHeartbeat(event: HeartbeatEventInput): void {
+    event = eventValue(event) as HeartbeatEventInput
     const enriched: HeartbeatEventPayload = {
       ts: Date.now(),
       ...event,
@@ -228,7 +253,7 @@ export class AgentEventService extends Service {
   }
 
   getCurrentSeq(runId: string): number {
-    return this.seqByRun.get(runId) ?? 0
+    return this.seqByRun.get(eventText(runId)) ?? 0
   }
 
   emitLifecycle(

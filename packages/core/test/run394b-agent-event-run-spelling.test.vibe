@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { AgentEventService, eventText, resolveHeartbeatIndicator } from "../src/services/agent-event.vibe"
+
+it("An agent event reads past its spelling", () => {
+  assert.strictEqual(eventText(" run-1\u2066 "), "run-1")
+  assert.strictEqual(resolveHeartbeatIndicator("ok\u2069-empty" as never), "ok")
+  assert.strictEqual(resolveHeartbeatIndicator("fai\u206aled" as never), "error")
+  const service = new AgentEventService({ reportError: () => undefined } as never)
+  service.registerRunContext("run\ufe0f-1", { sessionKey: "sess\u2066" } as never)
+  assert.strictEqual(service.getRunContext("run-1")?.sessionKey, "sess")
+  service.emit({ runId: "run\u2069-1", stream: "life\u206acycle", data: { type: "run\ufe0f_start" } } as never)
+  service.emit({ runId: "run-1", stream: "lifecycle", data: { type: "run_end" } } as never)
+  assert.strictEqual(service.getCurrentSeq("run\u2066-1"), 2)
+})
