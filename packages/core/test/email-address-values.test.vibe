@@ -1,0 +1,69 @@
+import { assert, it } from "@effect/vitest"
+import { basicEmailValid, normalizeEmailAddressValue } from "../src/security/basic-email.vibe"
+
+it("email addresses read every spelling of the same address through one reader", () => {
+  for (const spelling of [
+    "ana@example.com",
+    "ANA@Example.COM",
+    " ana@example.com ",
+    "\tana@example.com\n",
+    "ａｎａ＠example.com",
+  ]) {
+    assert.strictEqual(normalizeEmailAddressValue(spelling), "ana@example.com", JSON.stringify(spelling))
+  }
+  assert.strictEqual(normalizeEmailAddressValue("ana+tag@sub-1.example.co.uk"), "ana+tag@sub-1.example.co.uk")
+  assert.strictEqual(normalizeEmailAddressValue("o'brien@example.com"), "o'brien@example.com")
+  assert.strictEqual(normalizeEmailAddressValue("/billing//west@example.test"), "/billing//west@example.test")
+  assert.strictEqual(normalizeEmailAddressValue("ana@xn--nxasmq6b.example"), "ana@xn--nxasmq6b.example")
+  assert.strictEqual(normalizeEmailAddressValue("a@b.co"), "a@b.co")
+})
+
+it("email addresses refuse spellings that name no address", () => {
+  for (const spelling of [
+    "",
+    "   ",
+    "ana.example.com",
+    "ana@@example.com",
+    "@example.com",
+    "ana@",
+    "ana@example",
+    "ana@example.c",
+    "ana@example.123",
+    "ana@127.0.0.1",
+    ".ana@example.com",
+    "ana.@example.com",
+    "ana..lee@example.com",
+    "ana@.example.com",
+    "ana@example.com.",
+    "ana@a..b",
+    "ana@-example.com",
+    "ana@example-.com",
+    "ana@example.com/path",
+    "ana lee@example.com",
+    "ana@exam ple.com",
+    "ana\u200b@example.com",
+    "\ufeffana@example.com",
+    "ana@example\u200b.com",
+    "áná@example.com",
+    "ana@exámple.com",
+    '"ana"@example.com',
+    "ana@[127.0.0.1]",
+    "a".repeat(65) + "@example.com",
+    "ana@" + "a".repeat(64) + ".com",
+    "ana@example.com\r\nBcc: x@y.zz",
+    "ana\u0007@example.com",
+    "ana@exam_ple.com",
+  ]) {
+    assert.strictEqual(normalizeEmailAddressValue(spelling), undefined, JSON.stringify(spelling))
+    assert.isFalse(basicEmailValid(spelling), JSON.stringify(spelling))
+  }
+  assert.strictEqual(normalizeEmailAddressValue(undefined), undefined)
+  assert.strictEqual(normalizeEmailAddressValue(null), undefined)
+  assert.strictEqual(normalizeEmailAddressValue(42), undefined)
+})
+
+it("basicEmailValid keeps ordinary addresses valid", () => {
+  assert.isTrue(basicEmailValid("alice@example.com"))
+  assert.isTrue(basicEmailValid("alice+tag@sub-1.example.co.uk"))
+  assert.isTrue(basicEmailValid("/billing//west@example.test"))
+})
