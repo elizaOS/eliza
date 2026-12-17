@@ -6,4 +6,8 @@ it("A uuid reads past its spelling", () => {
   assert.strictEqual(stringToUuidText("1_000\u2069"), "1000")
   assert.strictEqual(stringToUuidOrThrow(" room-1\u206a "), stringToUuidOrThrow("room-1"))
   assert.strictEqual(stringToUuidOrThrow("room-1\ufe0f"), stringToUuidOrThrow("room-1"))
+  assert.strictEqual(stringToUuidText(" \u2066 "), " \u2066 ")
+  assert.notStrictEqual(stringToUuidOrThrow(" \u2066 "), stringToUuidOrThrow(""))
+  assert.strictEqual(stringToUuidText("1__000"), "1__000")
+  assert.strictEqual(stringToUuidText("1000_"), "1000_")
 })
