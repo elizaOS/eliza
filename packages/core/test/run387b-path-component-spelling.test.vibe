@@ -7,4 +7,6 @@ it("A path component reads past its spelling", () => {
   assert.deepStrictEqual(decodeUrlPathComponent("%E2%81%A6report\u206a"), { ok: true, value: "report" })
   assert.deepStrictEqual(decodeUrlPathComponent("%20report\ufe0f"), { ok: true, value: " report" })
   assert.deepStrictEqual(decodeUrlPathComponent("%zz\u2066"), { ok: false, reason: "malformed-encoding" })
+  assert.deepStrictEqual(decodeUrlPathComponent("a%00b"), { ok: true, value: "ab" })
+  assert.deepStrictEqual(decodeUrlPathComponent("%2\u20660"), { ok: true, value: " " })
 })
