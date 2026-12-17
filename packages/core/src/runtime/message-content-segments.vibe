@@ -12,6 +12,26 @@ import type { Content, ContentValue, Media, UUID } from "../types/primitives.vib
 import { sha256Hex } from "./trajectory-provider-attribution.vibe"
 import { nonnegativeSafeInteger } from "../utils/type-guards.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function segmentText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function segmentValue(value: unknown): unknown {
+  if (typeof value === "string") return segmentText(value)
+  if (Array.isArray(value)) return value.map((item) => segmentValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[segmentText(key)] = segmentValue(item)
+    return plain
+  }
+  return value
+}
+
+export function segmentName(value: unknown): string {
+  return typeof value === "string" ? segmentText(value) : ""
+}
+
 export const MESSAGE_CONTENT_SEGMENT_VERSION = 1 as const
 export const MESSAGE_CONTENT_SEGMENT_MAX_BYTES = 64 * 1024
 export const MESSAGE_CONTENT_PARENT_INLINE_MAX_BYTES = 64 * 1024
@@ -293,10 +313,10 @@ export function isMessageContentSourceDescriptor(
   expectedKind?: MessageContentSourceKind,
 ): value is MessageContentSourceDescriptor {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false
-  const record = value as Record<string, unknown>
+  const record = segmentValue(value) as Record<string, unknown>
   return (
     (record.kind === "message-text" || record.kind === "attachment-text")
-    && (expectedKind === undefined || record.kind === expectedKind)
+    && (expectedKind === undefined || record.kind === segmentText(expectedKind))
     && record.storage === "segments"
     && record.version === MESSAGE_CONTENT_SEGMENT_VERSION
     && typeof record.revision === "string"
@@ -320,7 +340,7 @@ export function messageTextSourceDescriptor(
       content.messageTextSource,
       "message-text",
     )
-    ? content.messageTextSource
+    ? segmentValue(content.messageTextSource) as MessageContentSourceDescriptor
     : null
 }
 
@@ -329,7 +349,7 @@ export function attachmentTextSourceDescriptor(
 ): MessageContentSourceDescriptor | null {
   const candidate = (attachment as Media & { textSource?: unknown }).textSource
   return isMessageContentSourceDescriptor(candidate, "attachment-text")
-    ? candidate
+    ? segmentValue(candidate) as MessageContentSourceDescriptor
     : null
 }
 
@@ -337,6 +357,7 @@ effect function resolveMessageContentSourceDescriptor(
   content: Content,
   selector: MessageContentSourceSelector,
 ): (MessageContentSourceDescriptor | null)!ElizaError {
+  selector = segmentValue(selector) as MessageContentSourceSelector
   if (selector.kind === "message-text") {
     return messageTextSourceDescriptor(content)
   }
