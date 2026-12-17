@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { calendarAsk } from "../src/plugin/actions.vibe"
+
+describe("calendar zero-width ask identity", () => {
+  it.effect("asks as the owner and conversation their zero-width characters hide", effect () => {
+    const ask = calendarAsk({
+      id: "msg-\u200b\u2066\u2069\u206a\ufe0f1", entityId: "own\u200b\u2066\u2069\u206a\ufe0fer-1",
+      roomId: "room-\u200b\u2066\u2069\u206a\ufe0f1",
+      content: { text: "delete this" },
+    } as never, "UTC")
+    try Effect.try(() => {
+      assert.strictEqual(ask.by, "owner-1")
+      assert.strictEqual(ask.id, "msg-1")
+      assert.strictEqual(ask.conversation, "room-1:owner-1")
+      assert.strictEqual(ask.text, "delete this")
+    })
+  })
+})
