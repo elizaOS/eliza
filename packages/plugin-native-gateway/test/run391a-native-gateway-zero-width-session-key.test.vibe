@@ -28,6 +28,13 @@ describe("gateway zero-width session key", () => {
         assert.deepStrictEqual(presented, ["main-session"])
       })
       try session.disconnect()
+      const invisible = try Effect.exit(openManagedGatewaySession(
+        { url: "wss://gw.local", sessionKey: "\u200b\u2066\ufe0f" }, port as never,
+      ))
+      try Effect.try(() => {
+        assert.isTrue(Exit.isFailure(invisible))
+        assert.deepStrictEqual(presented, ["main-session"])
+      })
     }
   })
 })

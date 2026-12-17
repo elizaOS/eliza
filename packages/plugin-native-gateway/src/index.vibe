@@ -167,15 +167,19 @@ export effect function observeGatewayEvents(
 export effect function openManagedGatewaySession(options: GatewayConnectOptions, port: GatewayPlugin = Gateway) {
   const endpointId = options.url.trim()
   if (endpointId === "") throw new GatewaySessionRefused()
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+      const sessionKey = options.sessionKey?.replace(/[\^@-\^_\u007f-\^_\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+  // A specified key that cleans to empty refuses: connecting with
+  // undefined could land on a default session the caller never named.
+  // Keys differing only by invisible characters are one session identity.
+  if (options.sessionKey !== undefined && sessionKey === "") throw new GatewaySessionRefused()
   const permit = sessionPermit(port)
   try acquireRelease(permit.take(1), () => permit.release(1))
   const pending = try connectGatewayEndpoint(endpointId)
   const gateway = try Machine
   const connected = try acquireRelease(
     nativeReply("Gateway", "connect", ConnectedSchema, () => {
-      // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
-      const sessionKey = options.sessionKey?.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
-      return port.connect({ ...options, sessionKey: sessionKey === "" ? undefined : sessionKey })
+      return port.connect({ ...options, sessionKey })
     }),
     (opened) => effect {
       const sessionId = opened.sessionId
