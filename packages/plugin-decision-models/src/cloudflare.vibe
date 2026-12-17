@@ -35,7 +35,7 @@ export interface CloudflareClefAdapterOptions {
 }
 
 effect function normalizeClefModelSelector(raw: string | undefined) {
-  const trimmed = (raw ?? DEFAULT_CLOUDFLARE_CLEF_MODEL).trim()
+  const trimmed = (raw ?? DEFAULT_CLOUDFLARE_CLEF_MODEL).replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
   const withoutPrefix = trimmed.startsWith("@cf/cloudflare/") ? trimmed.slice("@cf/cloudflare/".length) : trimmed
   if (withoutPrefix === "clef-2" || withoutPrefix === "clef-flash" || withoutPrefix === "clef-omni") {
     return withoutPrefix as CloudflareClefModelSelector
@@ -87,9 +87,10 @@ export function createCloudflareClefAdapter(options: CloudflareClefAdapterOption
   const rawBaseUrl = options.baseUrl ?? DEFAULT_CLOUDFLARE_AI_BASE_URL
   const rawDefaultModel = options.model ?? DEFAULT_CLOUDFLARE_CLEF_MODEL
   const defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_DECISION_TIMEOUT_MS
-  const cleanedLabel = rawDefaultModel.trim().startsWith("@cf/cloudflare/")
-    ? rawDefaultModel.trim()
-    : `@cf/cloudflare/${rawDefaultModel.trim() || DEFAULT_CLOUDFLARE_CLEF_MODEL}`
+  const labelModel = rawDefaultModel.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+  const cleanedLabel = labelModel.startsWith("@cf/cloudflare/")
+    ? labelModel
+    : `@cf/cloudflare/${labelModel || DEFAULT_CLOUDFLARE_CLEF_MODEL}`
 
   const decideEffect = effect (params: DecisionParams): DecisionResult!DecisionModelFailed => {
     if (accountId === "") {
