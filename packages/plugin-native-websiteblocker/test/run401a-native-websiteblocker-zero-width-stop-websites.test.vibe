@@ -1,13 +1,13 @@
 import { assert, describe, it } from "@effect/vitest"
-import { stopBlock } from "../src/index.vibe"
+import { getStatus, stopBlock } from "../src/index.vibe"
 
 describe("website blocker zero-width stop websites", () => {
   it.effect("stops the block on the websites its zero-width characters hide", effect () => {
     const port = {
       getStatus: async () => ({
         status: "active", available: true, active: true, hostsFilePath: null, endsAt: null,
-        websites: ["example.com"], requestedWebsites: ["example.com"], blockedWebsites: ["example.com"],
-        allowedWebsites: [], matchMode: "exact", canUnblockEarly: true, requiresElevation: true,
+        websites: ["exa\u2066mple.com", "example.com", "\u2066"], requestedWebsites: ["exam\u200bple.com"], blockedWebsites: ["example\u2069.com"],
+        allowedWebsites: ["allow\u2066ed.example"], matchMode: "exact", canUnblockEarly: true, requiresElevation: true,
         engine: "content-blocker", platform: "ios",
         supportsElevationPrompt: true, elevationPromptMethod: "system-settings",
         permissionStatus: "granted", settingsTarget: "systemSettings",
@@ -20,9 +20,16 @@ describe("website blocker zero-width stop websites", () => {
         },
       }),
     }
+    const status = try getStatus(port as never)
     const stopped = try stopBlock(port as never)
     try Effect.try(() => assert.deepStrictEqual(
       stopped.status?.websites, ["example.com", "news.example"],
     ))
+    try Effect.try(() => {
+      assert.deepStrictEqual(status.websites, ["example.com"])
+      assert.deepStrictEqual(status.requestedWebsites, ["example.com"])
+      assert.deepStrictEqual(status.blockedWebsites, ["example.com"])
+      assert.deepStrictEqual(status.allowedWebsites, ["allowed.example"])
+    })
   })
 })

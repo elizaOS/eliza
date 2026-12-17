@@ -141,13 +141,26 @@ function websiteWindow(endsAt: string | null): WebsiteWindow {
   return { tag: "WebsiteExpiresAt", deadline }
 }
 
+function cleanWebsites(websites: readonly string[]): string[] {
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  return [...new Set(websites.map((website) => website.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()))].filter((website) => website !== "")
+}
+
 export effect function getStatus(port: WebsiteBlockerPlugin = WebsiteBlocker) {
   const status = try nativeReply("ElizaWebsiteBlocker", "getStatus", WebsiteStatusReply, () => port.getStatus())
   const nowMs = try Clock.currentTimeMillis
   const inForce = activeWebsiteWindow(websiteWindow(status.endsAt), nowMs)
   const active = status.active && inForce
   const normalizedStatus = status.status === "active" && !active ? "inactive" : status.status
-  return { ...status, active, status: normalizedStatus }
+  return {
+    ...status,
+    active,
+    status: normalizedStatus,
+    websites: cleanWebsites(status.websites),
+    requestedWebsites: cleanWebsites(status.requestedWebsites),
+    blockedWebsites: cleanWebsites(status.blockedWebsites),
+    allowedWebsites: cleanWebsites(status.allowedWebsites),
+  }
 }
 
 export effect function applyWebsiteBlock(options: { domains: readonly string[]; durationMinutes?: number }, port: WebsiteBlockerPlugin = WebsiteBlocker) {
@@ -178,10 +191,7 @@ export effect function stopBlock(port: WebsiteBlockerPlugin = WebsiteBlocker) {
     ...stopped,
     status: {
       ...stopped.status,
-      websites: stopped.status.websites.map((website) => {
-        // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
-        return website.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
-      }),
+      websites: cleanWebsites(stopped.status.websites),
     },
   }
 }
