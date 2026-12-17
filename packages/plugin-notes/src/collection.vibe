@@ -290,15 +290,20 @@ export function notesRestoreExactId(value: unknown): string | undefined {
   return typeof value === "string" && notesRestoreId(value) === value.trim() ? value.trim() : undefined
 }
 
+export function notesRestoreInstant(value: unknown): number | undefined {
+  if (typeof value !== "string" || notesRestoreValue(value) !== value) return undefined
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u.test(value)) return undefined
+  const parsed = Date.parse(value)
+  return Number.isFinite(parsed) ? parsed : undefined
+}
 export function notesRestoreRequest(request: {
   readonly id: unknown; readonly expectedRevision: unknown; readonly deletedAt?: unknown
 }, at: { readonly ms: unknown; readonly iso: unknown }, retentionOn: unknown): boolean {
   return notesRestoreExactId(request.id) !== undefined && notesRestoreExactId(request.id) === request.id
     && Number.isSafeInteger(request.expectedRevision) && (request.expectedRevision as number) >= 0
-    && (request.deletedAt === undefined
-      || (notesRestoreValue(request.deletedAt) === request.deletedAt && Number.isFinite(Date.parse(request.deletedAt as string))))
+    && (request.deletedAt === undefined || notesRestoreInstant(request.deletedAt) !== undefined)
     && typeof at.ms === "number" && Number.isFinite(at.ms) && at.ms >= 0 && at.ms <= 8.64e15
-    && notesRestoreValue(at.iso) !== undefined && Number.isFinite(Date.parse(at.iso as string))
+    && notesRestoreInstant(at.iso) === at.ms
     && typeof retentionOn === "boolean"
 }
 const refused = (code: NotesRefusalCode, message: string, candidateIds?: readonly string[]) =>

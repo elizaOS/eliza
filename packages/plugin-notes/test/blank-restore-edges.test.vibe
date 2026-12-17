@@ -25,11 +25,13 @@ it("blank-rendering text reads as unset", () => {
 })
 
 it("restore no trash note by a blank-rendering identity or deletion instant", () => {
-  assert.strictEqual(notesRestoreRequest({ id: "note-1", expectedRevision: 3, deletedAt: "2026-12-17T00:00:00Z" }, { ms: 0, iso: "2026-12-17T01:00:00Z" }, true), true)
-  assert.strictEqual(notesRestoreRequest({ id: "\u200b", expectedRevision: 3 }, { ms: 0, iso: "2026-12-17T01:00:00Z" }, true), false)
-  assert.strictEqual(notesRestoreRequest({ id: " note-1 ", expectedRevision: 3 }, { ms: 0, iso: "2026-12-17T01:00:00Z" }, true), false)
-  assert.strictEqual(notesRestoreRequest({ id: "note-1", expectedRevision: 1.5 }, { ms: 0, iso: "2026-12-17T01:00:00Z" }, true), false)
-  assert.strictEqual(notesRestoreRequest({ id: "note-1", expectedRevision: 3, deletedAt: "\u200b" }, { ms: 0, iso: "2026-12-17T01:00:00Z" }, true), false)
+  assert.strictEqual(notesRestoreRequest({ id: "note-1", expectedRevision: 3, deletedAt: "2026-12-17T00:00:00Z" }, { ms: Date.parse("2026-12-17T01:00:00Z"), iso: "2026-12-17T01:00:00Z" }, true), true)
+  assert.strictEqual(notesRestoreRequest({ id: "\u200b", expectedRevision: 3 }, { ms: Date.parse("2026-12-17T01:00:00Z"), iso: "2026-12-17T01:00:00Z" }, true), false)
+  assert.strictEqual(notesRestoreRequest({ id: " note-1 ", expectedRevision: 3 }, { ms: Date.parse("2026-12-17T01:00:00Z"), iso: "2026-12-17T01:00:00Z" }, true), false)
+  assert.strictEqual(notesRestoreRequest({ id: "note-1", expectedRevision: 1.5 }, { ms: Date.parse("2026-12-17T01:00:00Z"), iso: "2026-12-17T01:00:00Z" }, true), false)
+  assert.strictEqual(notesRestoreRequest({ id: "note-1", expectedRevision: 3, deletedAt: "\u200b" }, { ms: Date.parse("2026-12-17T01:00:00Z"), iso: "2026-12-17T01:00:00Z" }, true), false)
+  assert.strictEqual(notesRestoreRequest({ id: "note-1", expectedRevision: 3, deletedAt: "2026" }, { ms: Date.parse("2026-12-17T01:00:00Z"), iso: "2026-12-17T01:00:00Z" }, true), false)
+  assert.strictEqual(notesRestoreRequest({ id: "note-1", expectedRevision: 3 }, { ms: 0, iso: "2026-12-17T01:00:00Z" }, true), false)
   assert.strictEqual(notesRestoreValue(" owner "), "owner")
 })
 
