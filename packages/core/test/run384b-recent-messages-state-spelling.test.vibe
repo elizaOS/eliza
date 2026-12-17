@@ -3,8 +3,11 @@ import { getRecentMessagesData, recentMessagesText } from "../src/recent-message
 
 it("Recent messages read past their spelling", () => {
   assert.strictEqual(recentMessagesText(" Recent-Messages\u2066 "), "recentmessages")
-  const message = { id: "m1" }
+  const message = { id: "m1", entityId: "e1", content: { text: "hi" } }
   assert.deepStrictEqual(getRecentMessagesData({ data: { providers: { "recent messages\u2069": { data: { "Recent_Messages\u206a": [message] } } } } } as never), [message])
   assert.deepStrictEqual(getRecentMessagesData({ data: { providers: { RECENT_MESSAGES: { data: { recentMessages: message } } } } } as never), [message])
   assert.deepStrictEqual(getRecentMessagesData({ data: { providers: { "recent-messages\ufe0f": { data: {} } } } } as never), [])
+  const stale = { id: "stale", entityId: "e1", content: { text: "old" } }
+  assert.deepStrictEqual(getRecentMessagesData({ data: { providers: { "recent messages": { data: { recentMessages: [stale] } }, RECENT_MESSAGES: { data: { "Recent Messages": [stale], recentMessages: [message] } } } } } as never), [message])
+  assert.deepStrictEqual(getRecentMessagesData({ data: { providers: { RECENT_MESSAGES: { data: { recentMessages: { error: "boom" } } } } } } as never), [])
 })
