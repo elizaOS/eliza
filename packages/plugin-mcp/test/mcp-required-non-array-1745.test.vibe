@@ -1,0 +1,31 @@
+// spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"
+import { assert, it } from "@effect/vitest"
+import { mcpToolParameters, projectMcpSchema } from "../src/index.vibe"
+
+it("a required constraint that is not a list of names is restated in the prompt, not reported as carried by the wire schema (spec/mcp/index.md, \"Provider schema projections retain the meaning of omitted constraints in the prompt\")", () => {
+  const filter = { type: "object", properties: { slug: { type: "string" } }, required: "slug" }
+  const projection = projectMcpSchema(filter)
+  assert.deepStrictEqual(projection.wireConstraints, [])
+  assert.deepStrictEqual(projection.instructionConstraints, ["RequiredConstraint"])
+  const [parameter] = mcpToolParameters({ type: "object", properties: { filter } })
+  assert.strictEqual(parameter?.description, `JSON schema: ${JSON.stringify(filter)}`)
+  assert.deepStrictEqual(parameter?.schema, {
+    type: "object",
+    properties: { slug: { type: "string" } },
+    required: [],
+    additionalProperties: true,
+  })
+
+  const valid = { type: "object", properties: { slug: { type: "string" } }, required: ["slug"] }
+  const validProjection = projectMcpSchema(valid)
+  assert.deepStrictEqual(validProjection.wireConstraints, ["RequiredConstraint"])
+  assert.deepStrictEqual(validProjection.instructionConstraints, [])
+  const [validParameter] = mcpToolParameters({ type: "object", properties: { filter: valid } })
+  assert.strictEqual(validParameter?.description, "")
+  assert.deepStrictEqual(validParameter?.schema, {
+    type: "object",
+    properties: { slug: { type: "string" } },
+    required: ["slug"],
+    additionalProperties: true,
+  })
+})
