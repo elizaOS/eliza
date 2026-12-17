@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { SearchCategoryRegistryError, searchCatText, searchCatValue } from "../src/types/search.vibe"
+import { SearchCategoryRegistryError, searchCatText } from "../src/types/search.vibe"
 
 it("A search category reads past its spelling", () => {
   assert.strictEqual(searchCatText(" mem\u2066ory "), "memory")
@@ -9,5 +9,5 @@ it("A search category reads past its spelling", () => {
   assert.strictEqual(failure.message, " keep\u200cme\u2066 ")
   const disabled = new SearchCategoryRegistryError("SEARCH_CATEGORY_\ufe0fDISABLED" as never, "docs", "off")
   assert.strictEqual(disabled.code, "SEARCH_CATEGORY_DISABLED")
-  assert.deepStrictEqual(searchCatValue({ category: "a\u2066", note: " keep\u200cme\u2069 " }), { category: "a", note: " keep\u200cme\u2069 " })
+  assert.throws(() => new SearchCategoryRegistryError("SEARCH_CATEGORY_\u2066MYSTERY" as never, "docs", "off"))
 })
