@@ -1,0 +1,38 @@
+import { assert, describe, it } from "@effect/vitest"
+import { HttpClient, HttpClientResponse } from "effect/http"
+import { createWalletClient } from "../src/index.vibe"
+
+module node {
+  /** @throws {never} */
+  export function jsonResponse(body: object, status: number): Response {
+    return Response.json(body, { status })
+  }
+  /** @throws {never} */
+  export function decodedJson(bytes: Uint8Array): unknown {
+    try {
+      return JSON.parse(new TextDecoder().decode(bytes))
+    } catch {
+      return undefined
+    }
+  }
+}
+import { decodedJson, jsonResponse } from node
+
+describe("wallet zero-width decision", () => {
+  it.effect("decides the wallet request in the decision its zero-width characters hide", effect () => {
+    const bodies: unknown[] = []
+    const fakeHttp = HttpClient.make((req) => effect {
+      bodies.push(req.body._tag === "Uint8Array" ? decodedJson(req.body.body) : undefined)
+      return HttpClientResponse.fromWeb(req, jsonResponse({ status: "submitted", operationRef: "0xabc" }, 200))
+    })
+    const client = createWalletClient({ baseUrl: "https://agent.local" })
+    provide Layer.succeed(HttpClient.HttpClient, fakeHttp) {
+      try client.decide(1, {
+        decision: "app\u200b\u2066\u2069\u206a\ufe0frove", intentId: "intent-\u200b1", commitment: "commit-1",
+      } as never)
+    }
+    try Effect.try(() => assert.deepStrictEqual(bodies, [
+      { decision: "approve", intentId: "intent-\u200b1", commitment: "commit-1" },
+    ]))
+  })
+})
