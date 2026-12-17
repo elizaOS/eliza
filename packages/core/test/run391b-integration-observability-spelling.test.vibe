@@ -8,4 +8,11 @@ it("An integration span reads past its spelling", () => {
   const lines: string[] = []
   createIntegrationTelemetrySpan({ boundary: "cloud\u2066" as never, operation: "sync\u2069" }, { sink: { info: (line) => lines.push(line), warn: (line) => lines.push(line) } }).success()
   assert.strictEqual(lines[0].includes("\"boundary\":\"cloud\""), true)
+  const fallback: string[] = []
+  createIntegrationTelemetrySpan({ boundary: "cloud", operation: "sync" }, { sink: { info: (line) => fallback.push("info:" + line), warn: (line) => fallback.push("warn:" + line) }, severityForEvent: () => "error\u2066" as never }).success()
+  assert.strictEqual(fallback[0].startsWith("info:"), true)
+  const circular: Record<string, unknown> = { boundary: "cloud\u2069" }
+  circular.self = circular
+  assert.deepStrictEqual(integrationValue(circular), { boundary: "cloud", self: null })
+  assert.deepStrictEqual(integrationValue({ ["boundary\u2069"]: "marketplace", boundary: "cloud" }), { boundary: "cloud" })
 })
