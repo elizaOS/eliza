@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { kotlinNameText, kotlinNameValue, kotlinTarget } from "../../targets/kotlin.ts"
+
+it("A Kotlin name reads past its spelling", () => {
+  assert.strictEqual(kotlinNameText(" cla\u2066ss "), "class")
+  assert.strictEqual(kotlinNameText("Main.\u2069kt"), "Main.kt")
+  assert.strictEqual(kotlinNameText("build.\u206agradle"), "build.gradle")
+  assert.strictEqual(kotlinTarget.isTestFile?.("src/test/Main\ufe0fTest.kt"), true)
+  assert.deepStrictEqual(kotlinNameValue({ name: "a\ufe0f", note: " keep\u200cme\u2069 " }), { name: "a", note: " keep\u200cme\u2069 " })
+})
