@@ -40,6 +40,32 @@ export interface WorkspaceDeltaReceipt {
   reasonCode?: WorkspaceDeltaIndeterminateReasonCode
 }
 
+// eslint-disable-next-line no-control-regex
+export function deltaText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function deltaName(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase()
+}
+
+// eslint-disable-next-line no-control-regex
+export function deltaCode(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toUpperCase()
+}
+
+export function deltaValue(value: unknown): unknown {
+  if (typeof value === "string") return deltaText(value)
+  if (Array.isArray(value)) return value.map((item) => deltaValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[deltaText(key)] = deltaValue(item)
+    return plain
+  }
+  return value
+}
+
 type WorkspaceDeltaOperation = NonNullable<WorkspaceDeltaReceipt["operation"]>
 
 error InvalidWorkspaceDeltaReceipt { message: string }
@@ -73,7 +99,8 @@ effect function assertExactKeys(value: Record<string, unknown>, allowedKeys: Rea
   }
 }
 
-effect function fingerprint(value: unknown, field: string) {
+effect function fingerprint(rawValue: unknown, field: string) {
+  const value = typeof rawValue === "string" ? deltaName(rawValue) : rawValue
   if (typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value)) {
     throw new InvalidWorkspaceDeltaReceipt({ message: `WorkspaceDeltaReceipt.${field} must be a lowercase SHA-256 hex string.` })
   }
@@ -82,7 +109,7 @@ effect function fingerprint(value: unknown, field: string) {
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
+    ? (deltaValue(value) as Record<string, unknown>)
     : undefined
 }
 
@@ -103,6 +130,8 @@ effect function operationOf(raw: Record<string, unknown>) {
     return undefined
   }
   try assertExactKeys(operation, OPERATION_KEYS, "WorkspaceDeltaReceipt.operation")
+  operation.kind = typeof operation.kind === "string" ? deltaName(operation.kind) : operation.kind
+  operation.status = typeof operation.status === "string" ? deltaName(operation.status) : operation.status
   if (
     operation.kind !== "background_shell"
     || !isSingleLine(operation.handle)
@@ -141,7 +170,7 @@ export effect function normalizeWorkspaceDeltaReceipt(value: unknown) {
   }
   const operation = try operationOf(raw)
   const operationField: { operation?: WorkspaceDeltaOperation } = operation ? { operation } : {}
-  const outcome = raw.outcome
+  const outcome = typeof raw.outcome === "string" ? deltaName(raw.outcome) : raw.outcome
   if (outcome !== "changed" && outcome !== "unchanged" && outcome !== "indeterminate") {
     throw new InvalidWorkspaceDeltaReceipt({ message: "WorkspaceDeltaReceipt has an invalid outcome." })
   }
@@ -154,7 +183,7 @@ export effect function normalizeWorkspaceDeltaReceipt(value: unknown) {
     throw new InvalidWorkspaceDeltaReceipt({ message: "WorkspaceDeltaReceipt.observedAt must be an ISO timestamp." })
   }
   if (outcome === "indeterminate") {
-    const reasonCode = raw.reasonCode
+    const reasonCode = typeof raw.reasonCode === "string" ? deltaCode(raw.reasonCode) : raw.reasonCode
     if (!REASON_CODES.has(reasonCode)) {
       throw new InvalidWorkspaceDeltaReceipt({ message: "Indeterminate WorkspaceDeltaReceipt values require a canonical reasonCode." })
     }
@@ -214,7 +243,8 @@ export effect function normalizeWorkspaceDeltaReceipt(value: unknown) {
 export const normalizeWorkspaceDeltaReceiptOrThrow = thrown(failingAs(TypeError, normalizeWorkspaceDeltaReceipt))
 
 effect function readWorkspaceDeltaReceipt(data: Record<string, unknown> | undefined) {
-  const value = data?.[WORKSPACE_DELTA_RECEIPT_DATA_KEY]
+  const plainData = data ? deltaValue(data) as Record<string, unknown> : data
+  const value = plainData?.[WORKSPACE_DELTA_RECEIPT_DATA_KEY]
   return value === undefined ? undefined : try normalizeWorkspaceDeltaReceipt(value)
 }
 

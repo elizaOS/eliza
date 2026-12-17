@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { deltaText, normalizeWorkspaceDeltaReceiptOrThrow, readWorkspaceDeltaReceiptOrThrow } from "../src/types/workspace-delta.vibe"
+
+it("A workspace delta reads past its spelling", () => {
+  const before = "a".repeat(64)
+  const after = "b".repeat(64)
+  assert.strictEqual(deltaText(" changed\u2066 "), "changed")
+  const receipt = { version: 1, ["kind\u2069"]: "workspace_delta\u206a", scope: { kind: "git_worktree\ufe0f", root: "/repo\u2066", rootId: before.toUpperCase() + "\u2069", executionDomainId: after, coverage: "tracked_and_untracked_nonignored" }, outcome: "changed\u2066", beforeFingerprint: before, afterFingerprint: after, observedAt: "2026-12-17T00:00:00.000Z" }
+  assert.strictEqual(normalizeWorkspaceDeltaReceiptOrThrow(receipt).outcome, "changed")
+  assert.strictEqual(readWorkspaceDeltaReceiptOrThrow({ ["workspaceDeltaReceipt\u2069"]: receipt })?.scope.root, "/repo")
+})
