@@ -13,17 +13,23 @@ import { processArgs } from node
 
 let cachedPrefix: string | null = null
 
-function prefixFromPackageName(name: string): string {
-  const packageName = name.startsWith("@") ? (name.split("/")[1] ?? name) : name
-  return packageName.includes("eliza") ? "[eliza]" : `[${packageName}]`
+export function logPrefixText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
+export function logPackagePrefix(name: string): string {
+  const plain = logPrefixText(name)
+  const packageName = plain.startsWith("@") ? (plain.split("/")[1] ?? plain) : plain
+  return packageName.toLowerCase().includes("eliza") ? "[eliza]" : `[${packageName}]`
 }
 
 function resolveLogPrefix(): string {
-  const appCliName = rawEnv("APP_CLI_NAME")?.trim()
+  const appCliName = rawEnv("APP_CLI_NAME") === undefined ? "" : logPrefixText(rawEnv("APP_CLI_NAME")!)
   if (appCliName) return `[${appCliName}]`
-  const packageName = rawEnv("npm_package_name")?.trim()
-  if (packageName) return prefixFromPackageName(packageName)
-  const name = processArgs().find((a) => a.startsWith("--name="))?.slice("--name=".length).trim()
+  const packageName = rawEnv("npm_package_name") === undefined ? "" : logPrefixText(rawEnv("npm_package_name")!)
+  if (packageName) return logPackagePrefix(packageName)
+  const named = processArgs().find((a) => logPrefixText(a.split("=")[0] ?? "").toLowerCase() === "--name")
+  const name = named === undefined ? "" : logPrefixText(named.slice(named.indexOf("=") + 1))
   return name ? `[${name}]` : "[eliza]"
 }
 

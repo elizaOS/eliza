@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { logPackagePrefix, logPrefixText } from "../src/utils/log-prefix.vibe"
+
+it("A log prefix reads past its spelling", () => {
+  assert.strictEqual(logPrefixText(" my-app\u2066 "), "my-app")
+  assert.strictEqual(logPrefixText("\u2069"), "")
+  assert.strictEqual(logPackagePrefix("@scope/My-App\u206a"), "[My-App]")
+  assert.strictEqual(logPackagePrefix("@scope/Eliza-Core\ufe0f"), "[eliza]")
+})
