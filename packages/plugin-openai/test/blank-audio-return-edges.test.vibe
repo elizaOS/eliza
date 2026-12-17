@@ -93,3 +93,13 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(openAiAudioId("a\u200Bb"), undefined)
   assert.strictEqual(openAiAudioId("\uFE0F"), undefined)
 })
+;it("review follow-up: blank transcript and blank format contract is explicit", () => {
+  assert.strictEqual(openAiAudioTranscript(""), undefined)
+  assert.strictEqual(openAiAudioTranscript("   "), undefined)
+  assert.strictEqual(openAiAudioTranscript("\u200b"), undefined)
+  assert.strictEqual(openAiAudioTranscript("  hello  "), "  hello  ")
+  assert.strictEqual(openAiAudioFormat(""), "mp3")
+  assert.strictEqual(openAiAudioFormat("   "), "mp3")
+  assert.strictEqual(openAiAudioFormat("\u200bopus"), undefined)
+  assert.strictEqual(openAiAudioFormat("opus"), "opus")
+})
