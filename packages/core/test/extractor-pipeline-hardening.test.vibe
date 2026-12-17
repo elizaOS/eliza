@@ -21,10 +21,12 @@ function makeMockRuntime(
 ): {
   runtime: IAgentRuntime
   seenPrompts: string[]
+  warnDelays: number[]
   warnCalls: number
   reportErrorCalls: number
 } {
   const seenPrompts: string[] = []
+  const warnDelays: number[] = []
   let index = 0
   let warnCalls = 0
   let reportErrorCalls = 0
@@ -45,8 +47,12 @@ function makeMockRuntime(
     logger: opts?.missingHooks
       ? undefined
       : {
-        warn: (..._args: unknown[]) => {
+        warn: (...args: unknown[]) => {
           warnCalls += 1
+          const payload = args[0] as { delayMs?: unknown } | undefined
+          if (payload && typeof payload.delayMs === "number") {
+            warnDelays.push(payload.delayMs)
+          }
           if (opts?.throwingLogger) {
             revoked()
           }
@@ -65,6 +71,7 @@ function makeMockRuntime(
   return {
     runtime,
     seenPrompts,
+    warnDelays,
     get warnCalls() {
       return warnCalls
     },
@@ -182,7 +189,50 @@ it.live('honors explicit zero retry hints on 429 refusals without sleeping 5000m
     const elapsedMs = Date.now() - started
     assert.deepStrictEqual(result, { parsed: "ok", raw: "ok", repaired: true })
     assert.strictEqual(mock.seenPrompts.length, 4)
+    assert.deepStrictEqual(mock.warnDelays, [0, 0])
     assert.isTrue(elapsedMs < 1500, `expected immediate retry for zero hint, waited ${elapsedMs}ms`)
+  }, 15_000)
+
+it.live('respects first 429 hint precedence across RetryError chains and wrapped causes (spec/core/models.md, "An extractor pass refused with a temporary rate limit waits it out, at most five seconds, and is sent once more")', () =>
+  effect {
+    const latestZero = Object.assign(new Error("Latest 429 zero"), { status: 429, retryAfterMs: 0 })
+    const earlierSlow = Object.assign(new Error("Earlier 429 slow"), { status: 429, retryAfterMs: 5000 })
+    const retryErrorChain = Object.assign(new Error("RetryError"), {
+      lastError: latestZero,
+      errors: [earlierSlow, latestZero],
+    })
+    const retryMock = makeMockRuntime([{ fail: retryErrorChain }, { reply: "chain-ok" }])
+    const chainStarted = Date.now()
+    const chainResult = try Effect.promise(() =>
+      runExtractorPipelinePromise({
+        runtime: retryMock.runtime,
+        prompt: "Extract retry chain.",
+        parser: (raw) => raw,
+      })
+    )
+    const chainElapsedMs = Date.now() - chainStarted
+    assert.deepStrictEqual(chainResult, { parsed: "chain-ok", raw: "chain-ok", repaired: false })
+    assert.deepStrictEqual(retryMock.warnDelays, [0])
+    assert.isTrue(chainElapsedMs < 1500, `expected latest zero hint to win over stale 5000ms, waited ${chainElapsedMs}ms`)
+
+    const outerPositiveWithInnerZero = Object.assign(new Error("Outer 429 positive"), {
+      status: 429,
+      retryAfterMs: 180,
+      cause: Object.assign(new Error("Inner 429 zero"), { status: 429, retryAfterMs: 0 }),
+    })
+    const wrappedMock = makeMockRuntime([{ fail: outerPositiveWithInnerZero }, { reply: "outer-ok" }])
+    const wrappedStarted = Date.now()
+    const wrappedResult = try Effect.promise(() =>
+      runExtractorPipelinePromise({
+        runtime: wrappedMock.runtime,
+        prompt: "Extract outer positive.",
+        parser: (raw) => raw,
+      })
+    )
+    const wrappedElapsedMs = Date.now() - wrappedStarted
+    assert.deepStrictEqual(wrappedResult, { parsed: "outer-ok", raw: "outer-ok", repaired: false })
+    assert.deepStrictEqual(wrappedMock.warnDelays, [180])
+    assert.isTrue(wrappedElapsedMs >= 140, `expected outer 180ms hint to win over inner zero, waited ${wrappedElapsedMs}ms`)
   }, 15_000)
 
 it.live('treats undefined parser results as unparsed on first and repair passes (spec/core/execution.md, "Story: Settle an action before publishing its callback")', () =>

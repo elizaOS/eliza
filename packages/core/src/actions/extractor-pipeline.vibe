@@ -9,7 +9,7 @@ import { runWithTrajectoryPurpose } from "../trajectory-context.vibe"
 import { type GenerateTextParams, ModelType } from "../types/model.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 import { modelProviderErrorStatus, readHttpStatus } from "../utils/model-errors.vibe"
-import { isPermanentQuotaError, modelAttemptCapture, providerRateLimitRetryAt, providerRetryAfterMs, readProviderRateLimit } from "../utils/model-retry.vibe"
+import { isPermanentQuotaError, modelAttemptCapture, providerRetryAfterMs, readProviderRateLimit } from "../utils/model-retry.vibe"
 import { sleepWithAbort } from "../utils/retry.vibe"
 
 type ModelTypeValue = (typeof ModelType)[keyof typeof ModelType]
@@ -47,9 +47,9 @@ effect function asString(value: unknown) {
   })
 }
 
-function hasExplicitZeroRetryHint(error: unknown, now: number): boolean {
+function firstExtractorRetryHintMs(error: unknown, now: number): number | undefined {
   if (typeof error !== "object" || error === null || isPermanentQuotaError(error)) {
-    return false
+    return undefined
   }
   const seen = new Set<unknown>()
   const stack: unknown[] = [error]
@@ -59,10 +59,11 @@ function hasExplicitZeroRetryHint(error: unknown, now: number): boolean {
     seen.add(node)
     if (readHttpStatus(node) === 429) {
       const explicit = (node as { retryAfterMs?: unknown }).retryAfterMs
-      if (typeof explicit === "number" && Number.isFinite(explicit) && explicit >= 0) {
-        if (explicit === 0) return true
-      } else if (providerRetryAfterMs(node, now) === 0) {
-        return true
+      const delay = typeof explicit === "number" && Number.isFinite(explicit) && explicit >= 0
+        ? explicit
+        : providerRetryAfterMs(node, now)
+      if (delay !== undefined && Number.isFinite(delay) && delay >= 0) {
+        return delay
       }
     }
     const wrapped = node as { cause?: unknown; lastError?: unknown; errors?: unknown }
@@ -79,19 +80,15 @@ function hasExplicitZeroRetryHint(error: unknown, now: number): boolean {
       }
     }
   }
-  return false
+  return undefined
 }
 
 function extractorRefusalOf(error: unknown, now: number): ExtractorRefusal {
   const reported = readProviderRateLimit(error)
-  const retryAt = providerRateLimitRetryAt(error, now)
-  const rawHint = retryAt !== undefined
-    ? retryAt - now
-    : reported !== undefined
-      ? reported.retryAfterMs
-      : hasExplicitZeroRetryHint(error, now)
-        ? 0
-        : undefined
+  const firstHint = firstExtractorRetryHintMs(error, now)
+  const rawHint = firstHint !== undefined
+    ? firstHint
+    : reported?.retryAfterMs
   const hinted = typeof rawHint === "number" && Number.isFinite(rawHint)
   return {
     status: modelProviderErrorStatus(error) ?? 0,
