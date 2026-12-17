@@ -44,8 +44,9 @@ export function voiceReason(value: string): VoiceCancellationReason {
 }
 
 export function voiceSlot(value: unknown): number | undefined {
-  const plain = typeof value === "string" ? Number(voiceText(value).replace(/_/g, "")) : Number(value)
-  return Number.isFinite(plain) && plain >= 0 ? Math.floor(plain) : undefined
+  const plain = typeof value === "number" ? value
+    : typeof value === "string" && /^[0-9](?:_?[0-9])*$/.test(voiceText(value)) ? Number(voiceText(value).replace(/_/g, "")) : NaN
+  return Number.isSafeInteger(plain) && plain >= 0 ? plain : undefined
 }
 
 function notify(listener: VoiceCancellationListener, reason: VoiceCancellationReason): void {
@@ -122,6 +123,7 @@ export class VoiceCancellationRegistry {
     opts: CreateVoiceCancellationTokenOptions,
   ): VoiceCancellationToken {
     const roomId = voiceText(rawRoomId)
+    if (roomId === "" || voiceText(opts.runId) === "") throw new RangeError("voice room and run ids must not be blank")
     const previous = this.byRoom.get(roomId)
     if (previous && !previous.aborted) {
       previous.abort("external")
