@@ -11,31 +11,36 @@ export function secrecyText(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
 }
 
-export function secrecyValue(value: unknown, depth = 0, seen: WeakSet<object> = new WeakSet()): unknown {
-  if (typeof value === "string") return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+const SECRECY_FIELDS = new Set(["name", "kind", "type", "role", "variant", "fieldName", "module", "base", "opcode", "tag", "fn"]);
+
+export function secrecyValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys read however they are spelled; only the identifier fields above
+  // are canonicalised as values, every other string round-trips verbatim
+  // (whitespace, line breaks, ZWNJ/ZWJ included). Non-plain values pass
+  // through, cycles/shared references stay shared via the memo, colliding
+  // keys keep the first value, and __proto__ lands as an own property.
+  if (typeof value === "string") return field !== undefined && SECRECY_FIELDS.has(field) ? secrecyText(value) : value;
   if (Array.isArray(value)) {
-    if (depth >= 32 || seen.has(value)) return value
-    seen.add(value)
-    const items = value.map((item) => secrecyValue(item, depth + 1, seen))
-    seen.delete(value)
-    return items
+    if (seen.has(value)) return seen.get(value);
+    const items: unknown[] = [];
+    seen.set(value, items);
+    for (const item of value) items.push(secrecyValue(item, seen, field));
+    return items;
   }
   if (typeof value === "object" && value !== null) {
-    const proto = Object.getPrototypeOf(value)
-    if (proto !== Object.prototype && proto !== null) return value
-    if (depth >= 32 || seen.has(value)) return value
-    seen.add(value)
-    const plain: Record<string, unknown> = {}
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return value;
+    if (seen.has(value)) return seen.get(value);
+    const plain: Record<string, unknown> = {};
+    seen.set(value, plain);
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      const clean = secrecyText(key)
-      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
-      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: secrecyValue(item, depth + 1, seen), writable: true, enumerable: true, configurable: true })
-      else plain[clean] = secrecyValue(item, depth + 1, seen)
+      const name = secrecyText(key);
+      if (Object.hasOwn(plain, name)) continue;
+      Object.defineProperty(plain, name, { value: secrecyValue(item, seen, name), enumerable: true, writable: true, configurable: true });
     }
-    seen.delete(value)
-    return plain
+    return plain;
   }
-  return value
+  return value;
 }
 
 export function secrecyName(value: unknown): string {
@@ -58,6 +63,8 @@ interface Flow {
 export function checkSecrets({ funs, vals, sig, inferred, where, variants }: Flow, roles: Roles, { isSecret, typedef, resolve, fields, payload, ownerOf, named }: Types) {
   funs = secrecyValue(funs) as Json[]; vals = secrecyValue(vals) as Json[]; roles = secrecyValue(roles) as Roles; variants = new Set([...variants].map((entry) => secrecyText(entry)));
   const rawSig = sig; sig = (d: Json) => secrecyValue(rawSig(secrecyValue(d) as Json)) as ReturnType<Flow["sig"]>;
+  const rawResolve = resolve; resolve = ((t: Json) => secrecyValue(rawResolve(secrecyValue(t) as Json))) as typeof resolve;
+  const rawFields = fields; fields = ((r: Json) => secrecyValue(rawFields(secrecyValue(r) as Json))) as typeof fields;
   /** A type that is secret itself, directly or as an alias of one, or a list, set or map of such: what is read from it is secret. */
   const safeTypedef = (n: string): Json | undefined => { try { return typedef(n); } catch { return undefined; } };
   const safeIsSecret = (t: Json | undefined): boolean => {
@@ -277,6 +284,8 @@ const ELEMENT = /^(?:nth|head|get|std_(?:getOr|nthOr)_.*)$/;
 export function sealedSig(d: Json, sig: Flow["sig"], { isSecret, resolve, fields, payload }: Types) {
   d = secrecyValue(d) as Json;
   const rawSig = sig; sig = (entry: Json) => secrecyValue(rawSig(secrecyValue(entry) as Json)) as ReturnType<Flow["sig"]>;
+  const rawResolve = resolve; resolve = ((t: Json) => secrecyValue(rawResolve(secrecyValue(t) as Json))) as typeof resolve;
+  const rawFields = fields; fields = ((r: Json) => secrecyValue(rawFields(secrecyValue(r) as Json))) as typeof fields;
   const mentions = (t: Json | undefined, depth = 0): boolean => {
     if (!t || depth > 8) return false;
     if (isSecret(t)) return true;
@@ -302,7 +311,9 @@ export function sealedSig(d: Json, sig: Flow["sig"], { isSecret, resolve, fields
 export function sealing({ funs, vals, sig, inferred, variants }: Omit<Flow, "where">, types: Types) {
   funs = secrecyValue(funs) as Json[]; vals = secrecyValue(vals) as Json[]; variants = new Set([...variants].map((entry) => secrecyText(entry)));
   const rawSig = sig; sig = (d: Json) => secrecyValue(rawSig(secrecyValue(d) as Json)) as ReturnType<Flow["sig"]>;
-  const { isSecret, typedef, resolve, fields, payload, ownerOf, named } = types;
+  let { isSecret, typedef, resolve, fields, payload, ownerOf, named } = types;
+  const rawResolve = resolve; resolve = ((t: Json) => secrecyValue(rawResolve(secrecyValue(t) as Json))) as typeof resolve;
+  const rawFields = fields; fields = ((r: Json) => secrecyValue(rawFields(secrecyValue(r) as Json))) as typeof fields;
   const reveal = new Set<number>(), conceal = new Set<number>(), revealEach = new Set<number>(), concealEach = new Map<number, Json>();
   const params = new Map<number, Json>(), literals = new Map<number, Json>(), folds = new Map<number, Json>();
   const byName = new Map(funs.map((d) => [d.name as string, d]));
