@@ -1,0 +1,26 @@
+import { assert, describe, it } from "@effect/vitest"
+import { discoverGateways, listDiscoveredGateways } from "../src/index.vibe"
+
+describe("gateway zero-width discovered name and host", () => {
+  it.effect("lists each discovered gateway under the name and host their zero-width characters hide", effect () => {
+    const reply = {
+      status: "done",
+      gateways: [{
+        stableId: "gw-1", name: "Home\u200b Gateway\u2066\u2069\u206a\ufe0f",
+        host: "gw\u2066.local\u2069", port: 18789, tlsEnabled: false, isLocal: true,
+      }],
+    }
+    const port = {
+      startDiscovery: async () => reply,
+      getDiscoveredGateways: async () => reply,
+    }
+    const discovered = try discoverGateways(undefined, port as never)
+    const listed = try listDiscoveredGateways(port as never)
+    try Effect.try(() => {
+      assert.deepStrictEqual(discovered.gateways.map((gateway) => [gateway.name, gateway.host]),
+        [["Home Gateway", "gw.local"]])
+      assert.deepStrictEqual(listed.gateways.map((gateway) => [gateway.name, gateway.host]),
+        [["Home Gateway", "gw.local"]])
+    })
+  })
+})
