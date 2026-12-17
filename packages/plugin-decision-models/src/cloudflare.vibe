@@ -252,7 +252,8 @@ export function decisionCloudflareBaseUrl(raw: unknown): string | undefined {
   if (visible === undefined) return undefined
   try {
     const parsed = new URL(visible)
-    return (parsed.protocol === "https:" || parsed.protocol === "http:")
+    const loopback = parsed.hostname === "localhost" || parsed.hostname === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(parsed.hostname)
+    return (parsed.protocol === "https:" || (parsed.protocol === "http:" && loopback))
       && decisionCloudflareValue(parsed.hostname) === parsed.hostname ? visible : undefined
   } catch {
     return undefined
@@ -344,7 +345,7 @@ export function createCloudflareClefAdapter(options: CloudflareClefAdapterOption
   const rawBaseUrl = options.baseUrl ?? DEFAULT_CLOUDFLARE_AI_BASE_URL
   const rawDefaultModel = options.model ?? DEFAULT_CLOUDFLARE_CLEF_MODEL
   const defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_DECISION_TIMEOUT_MS
-  const cleanedLabel = `@cf/cloudflare/${decisionCloudflareModel(rawDefaultModel) ?? DEFAULT_CLOUDFLARE_CLEF_MODEL}`
+  const cleanedLabel = decisionCloudflareModel(rawDefaultModel) === undefined ? "@cf/cloudflare/unsupported" : `@cf/cloudflare/${decisionCloudflareModel(rawDefaultModel)}`
 
   const decideEffect = effect (params: DecisionParams): DecisionResult!DecisionModelFailed => {
     if (accountId === "") {
