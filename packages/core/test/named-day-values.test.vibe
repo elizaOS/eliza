@@ -46,3 +46,14 @@ it('relative days read as their offset, counted forms included', () => {
   assert.strictEqual(parseRelativeDayValue("in a few days"), undefined)
   assert.strictEqual(parseRelativeDayValue("in -3 days"), undefined)
 })
+
+it('counted relative offsets stay inside the civil-date span', () => {
+  assert.strictEqual(parseRelativeDayValue("in 365 days")?.offsetDays, 365)
+  assert.strictEqual(parseRelativeDayValue("in 52 weeks")?.offsetDays, 364)
+  assert.strictEqual(parseRelativeDayValue("365 days ago")?.offsetDays, -365)
+  assert.strictEqual(parseRelativeDayValue("in 3660000 days")?.offsetDays, 3660000)
+  assert.strictEqual(parseRelativeDayValue("in 3660001 days"), undefined)
+  assert.strictEqual(parseRelativeDayValue("in 100000000 days"), undefined)
+  assert.strictEqual(parseRelativeDayValue("100000000 days ago"), undefined)
+  assert.strictEqual(parseRelativeDayValue("in 1000000 weeks"), undefined)
+})

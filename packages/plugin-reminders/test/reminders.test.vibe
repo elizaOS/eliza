@@ -10,6 +10,7 @@ import { remindersAction, remindersProvider, remindersRoutes } from "../src/agen
 import { remindersBook, type Book, type ReminderTasks } from "../src/follow.vibe"
 import { remindersStore } from "../src/store.vibe"
 import { createItem, createList, emptyReminders } from "../src/document.vibe"
+import { dueDateOf } from "../src/manage.vibe"
 
 module node {
   import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
@@ -776,4 +777,13 @@ it.effect("Capping a reminder title, notes or list name does not split an astral
     [item.title, item.notes, list.name],
     ["a".repeat(239), "b".repeat(1999), "c".repeat(79)],
   ))
+})
+
+it("A relative due day past the civil-date range is refused, ordinary offsets still land (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\")", () => {
+  const now = Date.parse("2026-12-17T12:00:00.000Z")
+  assert.strictEqual(dueDateOf({ dueDate: "tomorrow" }, now, "UTC"), "2026-12-18")
+  assert.strictEqual(dueDateOf({ dueDate: "in three days" }, now, "UTC"), "2026-12-20")
+  assert.strictEqual(dueDateOf({ dueDate: "in 365 days" }, now, "UTC"), "2027-12-17")
+  assert.strictEqual(dueDateOf({ dueDate: "in 3000000 days" }, now, "UTC"), "invalid")
+  assert.strictEqual(dueDateOf({ dueDate: "in 100000000 days" }, now, "UTC"), "invalid")
 })

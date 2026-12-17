@@ -86,12 +86,19 @@ export function parseWeekdaySetValue(value: unknown): readonly number[] | undefi
   const set = own(SETS, cleaned(value))
   return set === undefined ? undefined : [...set]
 }
+const MAX_RELATIVE_OFFSET_DAYS = 10_000 * 366
 function countOf(word: string): number | undefined {
   const named = own(NUMBER_WORDS, word)
   if (named !== undefined) return named
   if (!/^\d{1,3}(?:,\d{3})*$|^\d+$/u.test(word)) return undefined
   const count = Number(word.replace(/,/gu, ""))
   return Number.isSafeInteger(count) ? count : undefined
+}
+function countedOffsetDays(word: string, unit: string): number | undefined {
+  const count = countOf(word)
+  if (count === undefined) return undefined
+  const offsetDays = count * (unit.startsWith("week") ? 7 : 1)
+  return offsetDays <= MAX_RELATIVE_OFFSET_DAYS ? offsetDays : undefined
 }
 export function parseRelativeDayValue(value: unknown): RelativeDayValue | undefined {
   if (typeof value !== "string") return undefined
@@ -103,15 +110,13 @@ export function parseRelativeDayValue(value: unknown): RelativeDayValue | undefi
     /^(\S+) (day|days|week|weeks) (?:from (?:now|today)|later)$/u.exec(text) ??
     undefined
   if (counted !== undefined) {
-    const count = countOf(counted[1])
-    if (count === undefined) return undefined
-    return { offsetDays: count * (counted[2].startsWith("week") ? 7 : 1) }
+    const offsetDays = countedOffsetDays(counted[1], counted[2])
+    return offsetDays === undefined ? undefined : { offsetDays }
   }
   const ago = /^(\S+) (day|days|week|weeks) ago$/u.exec(text)
   if (ago !== null) {
-    const count = countOf(ago[1])
-    if (count === undefined) return undefined
-    return { offsetDays: -count * (ago[2].startsWith("week") ? 7 : 1) }
+    const offsetDays = countedOffsetDays(ago[1], ago[2])
+    return offsetDays === undefined ? undefined : { offsetDays: -offsetDays }
   }
   return undefined
 }

@@ -81,7 +81,10 @@ export function dueDateOf(params: Params, now: number, timeZone: string): string
   if (raw === undefined) return undefined
   const today = civilDateIn(now, timeZone)
   const relative = parseRelativeDayValue(raw)
-  if (relative !== undefined && relative.offsetDays >= 0) return addCivilDays(today, relative.offsetDays)
+  if (relative !== undefined && relative.offsetDays >= 0) {
+    const due = addCivilDays(today, relative.offsetDays)
+    return parseCivilDate(due) === undefined ? "invalid" : due
+  }
   if (parseCivilDate(raw) !== undefined) return raw
   const dateOnly = dateOnlyOf(raw)
   if (dateOnly !== undefined) return dateOnly
