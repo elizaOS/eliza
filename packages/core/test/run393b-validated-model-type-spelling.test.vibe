@@ -24,4 +24,8 @@ it("A validated model call reads past its spelling", async () => {
   })
   assert.deepStrictEqual(dispatched, ["TEXT_LARGE\u2069", "openai\u206a"])
   assert.strictEqual(called.parsed.name, "eliza")
+  const literalSchema = { type: "object", properties: { name: { type: "string", enum: ["a\u200cb"], default: " x " }, code: { type: "string", pattern: "^a\u200cb$" } }, required: ["name", "code"] }
+  const literal = parseAndValidate("{\"name\":\"a\u200cb\",\"code\":\"a\u200cb\"}", literalSchema as never)
+  assert.strictEqual(literal.valid, true)
+  assert.strictEqual(literal.parsed?.name, "a\u200cb")
 })

@@ -16,26 +16,33 @@ export function modelSource(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
 }
 
-export function modelValue(value: unknown, depth = 0, seen: WeakSet<object> = new WeakSet()): unknown {
-  if (typeof value === "string") return modelSource(value)
-  if (depth > 64) return value
+const MODEL_FIELDS = new Set(["type", "format", "required"])
+
+export function modelValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys read however they are spelled; only the identifier fields above
+  // are canonicalised as values, every other string round-trips verbatim
+  // (whitespace, line breaks, ZWNJ/ZWJ included). Non-plain values pass
+  // through, cycles/shared references stay shared via the memo, colliding
+  // keys keep the first value, and __proto__ lands as an own property.
+  if (typeof value === "string") return field !== undefined && MODEL_FIELDS.has(field) ? modelText(value) : value
   if (Array.isArray(value)) {
-    if (seen.has(value)) return value
-    seen.add(value)
-    const items = value.map((item) => modelValue(item, depth + 1, seen))
-    seen.delete(value)
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(modelValue(item, seen, field))
     return items
   }
   if (typeof value === "object" && value !== null) {
-    if (seen.has(value)) return value
-    seen.add(value)
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (seen.has(value)) return seen.get(value)
     const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
       const name = modelText(key)
       if (Object.hasOwn(plain, name)) continue
-      Object.defineProperty(plain, name, { value: modelValue(item, depth + 1, seen), enumerable: true, writable: true, configurable: true })
+      Object.defineProperty(plain, name, { value: modelValue(item, seen, name), enumerable: true, writable: true, configurable: true })
     }
-    seen.delete(value)
     return plain
   }
   return value
@@ -60,7 +67,8 @@ export function parseAndValidate(
   schema: JsonSchema,
 ): ParseAndValidateResult {
   schema = modelValue(schema) as JsonSchema
-  const parsed = parseJsonObject<Record<string, unknown>>(modelSource(raw))
+  const rawParsed = parseJsonObject<Record<string, unknown>>(raw) ?? parseJsonObject<Record<string, unknown>>(modelSource(raw))
+  const parsed = rawParsed ? modelValue(rawParsed) as Record<string, unknown> : rawParsed
   if (!parsed) {
     return {
       valid: false,
