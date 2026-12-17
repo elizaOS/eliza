@@ -1,0 +1,28 @@
+import { assert, describe, it } from "@effect/vitest"
+import { stopBlock } from "../src/index.vibe"
+
+describe("website blocker zero-width stop websites", () => {
+  it.effect("stops the block on the websites its zero-width characters hide", effect () => {
+    const port = {
+      getStatus: async () => ({
+        status: "active", available: true, active: true, hostsFilePath: null, endsAt: null,
+        websites: ["example.com"], requestedWebsites: ["example.com"], blockedWebsites: ["example.com"],
+        allowedWebsites: [], matchMode: "exact", canUnblockEarly: true, requiresElevation: true,
+        engine: "content-blocker", platform: "ios",
+        supportsElevationPrompt: true, elevationPromptMethod: "system-settings",
+        permissionStatus: "granted", settingsTarget: "systemSettings",
+      }),
+      stopBlock: async () => ({
+        success: true, removed: true,
+        status: {
+          active: false, endsAt: null, canUnblockEarly: true, requiresElevation: true,
+          websites: ["exa\u200b\u2066\u2069\u206a\ufe0fmple.com", "news\u2066.example\u2069"],
+        },
+      }),
+    }
+    const stopped = try stopBlock(port as never)
+    try Effect.try(() => assert.deepStrictEqual(
+      stopped.status?.websites, ["example.com", "news.example"],
+    ))
+  })
+})
