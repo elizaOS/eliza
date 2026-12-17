@@ -38,7 +38,11 @@ function isSafeChildName(name: string): boolean {
   return name.length > 0 && name !== "." && name !== ".." && !name.includes("/") && !name.includes("\\") && !name.includes("\0")
 }
 
+// eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+const cleanFilesStatus = (value: string) => value.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() === "ready" && state.access.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+
 function filesStatusToEffect(status: FilesStatus): FileEffect {
+  status = cleanFilesStatus(status) as FilesStatus
   return match (status) {
     when "ready": "FileApplied";
     when "missing": "FileMissing";
@@ -55,11 +59,11 @@ function filesStatusToEffect(status: FilesStatus): FileEffect {
 }
 
 function outcomeRowsToEffect(status: FilesStatus, outcomes: readonly FileOutcomeRow[] | undefined): FileEffect {
-  if (status !== "ready") return filesStatusToEffect(status)
+  if (cleanFilesStatus(status) !== "ready") return filesStatusToEffect(status)
   if (outcomes === undefined || outcomes.length === 0) return "FileApplied"
-  if (outcomes.some((row) => row.status === "missing")) return "FileMissing"
-  if (outcomes.some((row) => row.status === "invalid")) return "FileDenied"
-  if (outcomes.some((row) => row.status === "failed" || row.status === "changed" || row.status === "unchanged")) return "FileUncertain"
+  if (outcomes.some((row) => cleanFilesStatus(row.status) === "missing")) return "FileMissing"
+  if (outcomes.some((row) => cleanFilesStatus(row.status) === "invalid")) return "FileDenied"
+  if (outcomes.some((row) => ["failed", "changed", "unchanged"].includes(cleanFilesStatus(row.status)))) return "FileUncertain"
   return "FileApplied"
 }
 
@@ -71,7 +75,7 @@ effect function resolveDeviceFence(
 ): DeviceRootFence!! {
   const state = tryPromise(() => device.storageState()) catch () => undefined
   // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
-  const openedRoot = state !== undefined && state.status.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() === "ready" && state.access.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() === "granted"
+  const openedRoot = state !== undefined && cleanFilesStatus(state.status) === "ready" && cleanFilesStatus(state.access) === "granted"
   return {
     openedRoot,
     withinRoot,
@@ -140,7 +144,7 @@ export effect function readDeviceFile(
     return { outcome: deviceFileOutcome(fence, "DeviceRead", "FileDenied"), selection: undefined }
   }
   const reply = tryPromise(() => device.storageSelect({ path: input.path, ...(input.volume === undefined ? {} : { volume: input.volume }) })) catch () => undefined
-  const observed: FileEffect = reply === undefined ? "FileUnavailable" : reply.status === "selected" ? "FileApplied" : filesStatusToEffect(reply.status)
+  const observed: FileEffect = reply === undefined ? "FileUnavailable" : cleanFilesStatus(reply.status) === "selected" ? "FileApplied" : filesStatusToEffect(reply.status)
   const outcome = deviceFileOutcome(fence, "DeviceRead", observed)
   return {
     outcome,

@@ -10,7 +10,7 @@ describe("device files zero-width state status and access", () => {
         volumes: [{ id: "primary", name: "Internal", primary: true, free: 1000, total: 2000 }],
       }),
       storageList: async () => ({
-        status: "ready", truncated: false,
+        status: "rea\u2066dy\u2069", truncated: false,
         entries: [{
           path: "/Documents/Report.pdf", name: "Report.pdf",
           directory: false, mimeType: "application/pdf", size: 42, modified: 1700000000000,
@@ -20,9 +20,15 @@ describe("device files zero-width state status and access", () => {
     const result = try listDeviceFiles(
       { rootPath: "/Documents", path: "/Documents" }, device as never,
     )
+    const closed = try listDeviceFiles(
+      { rootPath: "/Documents", path: "/Documents" },
+      { ...device, storageState: async () => ({ status: "rev\u200boked\u2066", access: "gran\u2066ted", volumes: [] }) } as never,
+    )
     try Effect.try(() => {
       assert.strictEqual(result.outcome, "FileApplied")
       assert.deepStrictEqual(result.entries.map((entry) => entry.name), ["Report.pdf"])
+      assert.strictEqual(closed.outcome === "FileApplied", false)
+      assert.deepStrictEqual(closed.entries, [])
     })
   })
 })
