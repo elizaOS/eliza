@@ -337,9 +337,13 @@ export function notesStore(storage: NotesStorage, sourceImport?: NoteImport): No
 
   effect function imported(source: NoteImport): NotesDocument!NotesUnavailable {
     const found = try foreign("read the saved Notes document", () => source.read())
-    const importedAt = try source.at
-    const document = found === undefined || !notesReceiptSource(found, importedAt) ? undefined
-      : (importNoteDocument(found, importedAt) catch () => undefined)
+    // source.at is read only when a source document exists, as before: an
+    // absent source falls through to SourceAbsent without evaluating it.
+    const document = found === undefined ? undefined
+      : ((() => {
+          const importedAt = try source.at
+          return notesReceiptSource(found, importedAt) ? importNoteDocument(found, importedAt) : undefined
+        })() catch () => undefined)
     switch (importStep("NothingSaved", found === undefined ? "SourceAbsent" : document === undefined ? "SourceInvalid" : "SourceValid")) {
       case "KeepCollection":
       case "StartEmpty":

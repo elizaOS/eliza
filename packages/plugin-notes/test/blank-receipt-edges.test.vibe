@@ -95,3 +95,8 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(notesReceiptId("a\u200Bb"), undefined)
   assert.strictEqual(notesReceiptId("\uFE0F"), undefined)
 })
+
+it("an absent import source needs no imported-at time", () => {
+  assert.strictEqual(notesReceiptSource(undefined, "2026-12-17T00:00:00Z"), false)
+  assert.strictEqual(notesReceiptSource({ raw: "{}", digest: "digest-1" }, "\u200b"), false)
+})
