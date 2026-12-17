@@ -1,0 +1,22 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseHyprlandMonitors } from "../src/platform.vibe"
+
+describe("parseHyprlandMonitors size", () => {
+  it.effect("reads no Hyprland display size that cannot hold", effect () => {
+    const displays = parseHyprlandMonitors(JSON.stringify([
+      { id: 0, name: "DP-1", width: null, height: -5, x: 0, y: 0, scale: 1, focused: true },
+      { id: 1, name: "DP-2", width: 0, height: 0.5, x: 0, y: 0, scale: 1, focused: false },
+      { id: 2, name: "DP-3", width: 1e308, height: 1440, x: 0, y: 0, scale: 1, focused: false },
+      { id: 3, name: "DP-4", width: 2560, height: 1440, x: 0, y: 0, scale: 1, focused: false },
+    ]))
+    try Effect.try(() => {
+      assert.strictEqual(displays[0]?.bounds.width, 1920)
+      assert.strictEqual(displays[0]?.bounds.height, 1080)
+      assert.strictEqual(displays[1]?.bounds.width, 1920)
+      assert.strictEqual(displays[1]?.bounds.height, 1080)
+      assert.strictEqual(displays[2]?.bounds.width, 1920)
+      assert.strictEqual(displays[2]?.bounds.height, 1440)
+      assert.strictEqual(displays[3]?.bounds.width, 2560)
+    })
+  })
+})

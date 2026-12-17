@@ -380,8 +380,8 @@ export function parseHyprlandMonitors(jsonText: string): DisplayDescriptor[] {
   const out: DisplayDescriptor[] = []
   for (let i = 0; i < parsed.length; i += 1) {
     const item = parsed[i] as Record<string, unknown>
-    const width = typeof item.width === "number" ? item.width : 1920
-    const height = typeof item.height === "number" ? item.height : 1080
+    const width = typeof item.width === "number" && Number.isInteger(item.width) && item.width > 0 && item.width <= 16384 ? item.width : 1920
+    const height = typeof item.height === "number" && Number.isInteger(item.height) && item.height > 0 && item.height <= 16384 ? item.height : 1080
     out.push({
       id: typeof item.id === "number" ? item.id : i,
       name: typeof item.name === "string" ? item.name : `hypr-${i}`,
