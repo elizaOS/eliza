@@ -1,0 +1,38 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import { assert, it } from "@effect/vitest"
+import { curateEmailCandidates } from "../src/inbox/email-curation.vibe"
+
+it('does not collapse distinct emails that share sender, subject and snippet but differ in body (spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply")', () => {
+  const base = {
+    from: "Deals <deals@shop.test>",
+    fromEmail: "deals@shop.test",
+    subject: "Your weekly update",
+    snippet: "Your weekly update is ready",
+  }
+  const output = curateEmailCandidates({
+    candidates: [
+      { ...base, id: "promo-1", bodyText: "Shop now: limited time offer, promo code SAVE50. Unsubscribe anytime." },
+      { ...base, id: "invoice-1", bodyText: "Your invoice and payment due statement are attached. This is a security alert for your account." },
+    ],
+  })
+  assert.equal(output.collapsedDuplicateCount, 0)
+  assert.equal(output.decisions.length, 2)
+  assert.deepEqual(output.decisions.map((d) => d.candidateId), ["promo-1", "invoice-1"])
+  assert.equal(output.decisions[1]?.action, "save")
+})
+
+it('still collapses exact duplicate emails (spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply")', () => {
+  const candidate = {
+    from: "Deals <deals@shop.test>",
+    fromEmail: "deals@shop.test",
+    subject: "50% off flash sale",
+    snippet: "50% off",
+    bodyText: "Shop now with promo code SAVE50. Unsubscribe anytime.",
+  }
+  const output = curateEmailCandidates({
+    candidates: [{ ...candidate, id: "dup-1" }, { ...candidate, id: "dup-2" }],
+  })
+  assert.equal(output.collapsedDuplicateCount, 1)
+  assert.equal(output.decisions.length, 1)
+  assert.deepEqual(output.decisions[0]?.duplicateMessageIds, ["dup-2"])
+})
