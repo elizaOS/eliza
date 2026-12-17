@@ -6,6 +6,56 @@ import type { Json, Types } from "./types.ts";
 import { sealedSig } from "./secrecy.ts";
 
 /** The names a module defines beside the spec's, and the locals of what it defines (TAKEN in gen.ts). */
+// eslint-disable-next-line no-control-regex
+export function tsGenNameText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function tsGenNameSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const tsGenNameValueIdFields = new Set(["name", "predicate", "type", "kind", "source"])
+const tsGenNameValueSourceFields = new Set([])
+export function tsGenNameValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (tsGenNameValueIdFields.has(field)) return tsGenNameText(value)
+    if (tsGenNameValueSourceFields.has(field)) return tsGenNameSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(tsGenNameValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = tsGenNameText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (tsGenNameValueIdFields.has(field) || tsGenNameValueSourceFields.has(field)) ? field : clean
+      const cleaned = tsGenNameValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function tsGenNameName(value: unknown): string {
+  return typeof value === "string" ? tsGenNameText(value) : ""
+}
+
 export const EMITTED = ["Event", "opaque", "inv", "enabled", "step", "parseEvent", "parseState", "parseLegacyState", "parseStoredState", "encodeStoredState", "parseSender", "toWireJson", "encodeState", "admits", "initialHolds", "current", "event", "raw", "Secret", "Plain", "Checked"];
 /** Prefixes reserved for the helpers a module may carry for itself, each named `<helper>_<module>`, and for local bindings. */
 export const HELPERS = ["quotient", "remainder", "quotientBig", "remainderBig", "mapNew", "mapPut", "mapHas", "exact", "equal", "nth", "get", "reveal", "conceal", "lookup\\d+", "nthOr\\d+", "removeAt\\d+", "union\\d+", "typed\\d+", "snapshot", "adapter", "local"];
@@ -51,18 +101,18 @@ export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, loc
   const abstract = (n: string) => `${refines!.of.module}_${n}`;
   const refined = (t: Transition, before: string, after: string) => {
     const [from, to] = [before, after].map((s) => `${L(refines!.fn)}(${s})`);
-    const u = refines!.of.transitions.find((u) => u.name === t.name);
+    const u = refines!.of.transitions.find((u) => tsGenNameText(u.name) === tsGenNameText(t.name));
     const guard = u?.guard ? `${abstract(u.guard)}(${[from, ...u.guardParams].join(", ")}) && ` : "";
     return `${to} === ${from}${u ? ` || (${guard}${to} === ${abstract(u.name)}(${[from, ...u.params.map((p) => p.name)].join(", ")})${u.emits ? ".state" : ""})` : ""}`;
   };
   // Who sent an event is never part of it: the program passes it to `enabled` and `step` from what it trusts.
-  const carried = (t: Transition) => t.params.filter((p) => p.name !== SENDER);
+  const carried = (t: Transition) => t.params.filter((p) => tsGenNameText(p.name) !== SENDER);
   const by = sender ? `, ${SENDER}: ${tsType(sender)}` : "";
   const out: string[] = [...header, ``, ...typedefs.map((d) => doc(d.name) + declaration(d, !print.proof))];
   // Only in the code Node runs: what a predicate on a sum narrows to, for the shell to name.
   if (!print.proof) out.push(...roles.subsets.map((s) => `${doc(s.predicate)}export type ${s.name} = Extract<${tsType(s.of)}, ${s.held.map((v) => JSON.stringify(v)).join(" | ")}>;`));
   // Only in the code Node runs: the values a predicate `valid<Name>` held of, which it narrows to as a type guard.
-  const checked = (name: string) => (print.proof ? undefined : roles.checks.find((c) => c.predicate === name));
+  const checked = (name: string) => (print.proof ? undefined : roles.checks.find((c) => tsGenNameText(c.predicate) === tsGenNameText(name)));
   if (!print.proof) out.push(...roles.checks.map((c) => `${doc(c.predicate)}export type ${c.name} = Checked<${JSON.stringify(`${module}.${c.predicate}`)}, ${types.declared(c.of)}>;`));
   if (state) out.push(
     ``,
@@ -104,7 +154,7 @@ export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, loc
   for (const d of funs) {
     const { params, result } = print.proof ? sig(d) : sealedSig(d, sig, types);
     const ret = funResult(d, result);
-    const t = transitions.find((t) => t.name === d.name);
+    const t = transitions.find((t) => tsGenNameText(t.name) === tsGenNameText(d.name));
     // One `ensures` per rule, so a failed proof names the rule that the transition breaks. The transition has no
     // precondition: its guarantees are conditional instead, so that a guard may itself look at the transition's result.
     const given = t && `(${L("inv")}(${params[0].name})${t.guard ? ` && ${L(t.guard)}(${[params[0].name, ...t.guardParams].join(", ")})` : ""}) ==> `;
@@ -113,7 +163,7 @@ export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, loc
       ...(refines ? [`  //@ ensures ${given}(${refined(t, params[0].name, after)})`] : []),
       ...always.map((a) => `  //@ ensures ${given}${L(a)}(${after})`),
       ...steps.map((r) => `  //@ ensures ${given}${L(r.name)}(${[params[0].name, ...(r.via ? [JSON.stringify(t.name)] : []), after, ...(r.out ? [t.emits ? "\\result.out" : "[]"] : [])].join(", ")})`),
-    ] : laws.some((l) => l.name === d.name) ? [`  //@ ensures \\result === true`] : [];
+    ] : laws.some((l) => tsGenNameText(l.name) === tsGenNameText(d.name)) ? [`  //@ ensures \\result === true`] : [];
     out.push(
       ``,
       `${runtimeDoc(doc(d.name))}//@ pure`,
@@ -123,7 +173,7 @@ export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, loc
       `}`,
     );
   }
-  const call = (fn: string, params: string[]) => `${L(fn)}(${["current", ...params.map((p) => (p === SENDER ? p : `event.${p}`))].join(", ")})`;
+  const call = (fn: string, params: string[]) => `${L(fn)}(${["current", ...params.map((p) => (tsGenNameText(p) === SENDER ? p : `event.${p}`))].join(", ")})`;
   const admits = (t: Transition) => call(t.guard!, t.guardParams);
   const applies = (t: Transition) => call(t.name, t.params.map((p) => p.name));
   const when = (t: Transition) => `event.type === ${JSON.stringify(t.name)}`;

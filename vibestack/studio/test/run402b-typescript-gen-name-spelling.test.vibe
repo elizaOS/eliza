@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { tsGenNameText, tsGenNameValue } from "../../gen/typescript.ts"
+
+it("A generated name reads past its spelling", () => {
+  assert.strictEqual(tsGenNameText(" ste\u2066p "), "step")
+  assert.strictEqual(tsGenNameText("inv\u2069ariant"), "invariant")
+  assert.strictEqual(tsGenNameText("sen\u206ader"), "sender")
+  assert.deepStrictEqual(tsGenNameValue({ name: "a\ufe0f", note: " keep\u200cme\u2069 " }), { name: "a", note: " keep\u200cme\u2069 " })
+})
