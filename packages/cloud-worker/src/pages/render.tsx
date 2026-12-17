@@ -10,7 +10,7 @@ export function pageText(value: string): string {
 }
 
 export function pageCss(value: string): string {
-  return value.replace(/^[\s\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]+/gu, "")
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
 }
 
 const documentOf = (css: string, title: string, body: ReactNode, script: boolean): string =>
@@ -58,7 +58,8 @@ export const renderPages = (css: string): ReadonlyArray<{ fileName: string; sour
   const rendered: Array<{ fileName: string; source: string }> = []
   for (const [template, render] of pages) {
     const fileName = pageText(pageFile(template)).replace(/\\/g, "/").replace(/^\.?\//, "").toLowerCase()
-    if (!fileName || seen.has(fileName)) continue
+    if (!fileName) continue
+    if (seen.has(fileName)) throw new Error(`duplicate page ${fileName}`)
     seen.add(fileName)
     rendered.push({ fileName, source: render(pageCss(css)) })
   }

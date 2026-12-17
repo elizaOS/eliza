@@ -9,4 +9,7 @@ it("A page reads past its spelling", () => {
   assert.isTrue(pages.length > 0)
   assert.isTrue(pages.every((page) => page.source.includes(".card{color:red}")))
   assert.strictEqual(new Set(pages.map((page) => page.fileName)).size, pages.length)
+  assert.strictEqual(pages.length, 4)
+  assert.strictEqual(pageCss("\ufeff.card{color:red}\ufe0f"), ".card{color:red}")
+  assert.isTrue(pages.every((page) => !page.source.includes("\ufe0f")))
 })
