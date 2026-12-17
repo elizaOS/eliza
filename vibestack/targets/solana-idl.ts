@@ -115,6 +115,26 @@ export interface CodamaParityOptions {
   readonly sdkDir?: string;
 }
 
+// eslint-disable-next-line no-control-regex
+export function solanaText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function solanaValue(value: unknown): unknown {
+  if (typeof value === "string") return solanaText(value)
+  if (Array.isArray(value)) return value.map((item) => solanaValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[solanaText(key)] = solanaValue(item)
+    return plain
+  }
+  return value
+}
+
+export function solanaName(value: unknown): string {
+  return typeof value === "string" ? solanaText(value) : ""
+}
+
 export const SOLANA_INT_FORMATS: Readonly<Record<string, string>> = {
   U8: "u8",
   I8: "i8",
@@ -132,6 +152,7 @@ export const PUBKEY_ALIASES = new Set(["Pubkey", "PublicKey", "Address"]);
 export const BYTES_ALIASES = new Set(["Bytes", "Bytes32", "Bytes64"]);
 
 export function normalizeName(name: string): string {
+  name = solanaText(name);
   const stripped = name.startsWith("step_") ? name.slice(5) : name;
   return stripped
     .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
@@ -262,6 +283,7 @@ function normalizeAnchorStructDef(rawType: unknown): CodamaTypeNode {
 }
 
 export function normalizeToCodama(idl: unknown): CodamaRootNode {
+  idl = solanaValue(idl);
   if (!isObject(idl)) {
     throw new Error("Solana IDL must be a JSON object (Codama v1 rootNode or Anchor 0.30+ IDL)");
   }
@@ -450,6 +472,7 @@ export function unwrapCodamaType(
 }
 
 export function describeCodamaType(node: CodamaTypeNode): string {
+  node = solanaValue(node) as CodamaTypeNode;
   if (node.kind === "numberTypeNode") return node.format ?? "number";
   if (node.kind === "publicKeyTypeNode") return "publicKey";
   if (node.kind === "booleanTypeNode") return "bool";
@@ -461,6 +484,7 @@ export function describeCodamaType(node: CodamaTypeNode): string {
 }
 
 export function indexDefinedTypes(program: CodamaRootNode["program"]): Map<string, CodamaTypeNode> {
+  program = solanaValue(program) as CodamaRootNode["program"];
   const definedTypes = new Map<string, CodamaTypeNode>();
   for (const dt of program.definedTypes) {
     definedTypes.set(dt.name, dt.type);
@@ -485,6 +509,9 @@ export function checkScalarCodamaParity(
   mismatchCode: "arg-type-mismatch" | "account-field-type-mismatch",
   issues: CodamaParityIssue[],
 ): void {
+  expected = solanaValue(expected) as ScalarSolanaExpectation;
+  actual = solanaValue(actual) as CodamaTypeNode;
+  subject = solanaText(subject);
   const mismatch = (expectedDesc: string) => {
     issues.push({
       code: mismatchCode,
