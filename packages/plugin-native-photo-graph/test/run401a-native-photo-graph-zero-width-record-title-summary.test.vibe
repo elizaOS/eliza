@@ -1,0 +1,27 @@
+import { assert, describe, it } from "@effect/vitest"
+import { listSavedPlaces, searchPhotoGraph } from "../src/bridge.vibe"
+
+describe("photo graph zero-width record title and summary", () => {
+  it.effect("shows each photo record under the title and summary their zero-width characters hide", effect () => {
+    const record = {
+      id: "place-1", source: "screenshot", kind: "place",
+      title: "Ferry\u200b\u2066\u2069\u206a\ufe0f Pier",
+      summary: "Boats\u2066 daily\u2069",
+      url: null, placeName: "a\u200cb", merchant: null, amountText: null,
+      latitude: 37.7955, longitude: -122.3937, deadlineAt: null,
+      capturedAt: "2026-11-29T12:00:00Z",
+    }
+    const port = {
+      searchMemory: async () => ({ records: [record] }),
+      getSavedPlaces: async () => ({ places: [record] }),
+    }
+    const found = try searchPhotoGraph("ferry", 5, port as never)
+    const saved = try listSavedPlaces(port as never)
+    try Effect.try(() => {
+      assert.strictEqual(found.records[0]?.title, "Ferry Pier")
+      assert.strictEqual(found.records[0]?.summary, "Boats daily")
+      assert.strictEqual(saved.places[0]?.title, "Ferry Pier")
+      assert.strictEqual(saved.places[0]?.placeName, "a\u200cb")
+    })
+  })
+})
