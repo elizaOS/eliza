@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { buildElizaCodeCerebrasSpec } from "../src/eliza-code-spec.vibe"
+
+describe("buildElizaCodeCerebrasSpec zero-width base URL", () => {
+  it.effect("spawns eliza-code against the base URL its zero-width characters hide", effect () => {
+    const spec = buildElizaCodeCerebrasSpec({
+      cwd: "/tmp/work", binPath: "/bin/eliza-code.js", apiKey: "sk-test",
+      baseUrl: "https://api\u200b.example.test/api/v1\u2066\u2069\u206a\ufe0f",
+    } as never)
+    try Effect.try(() => {
+      assert.strictEqual(spec.env?.OPENAI_BASE_URL, "https://api.example.test/v1")
+    })
+  })
+})
