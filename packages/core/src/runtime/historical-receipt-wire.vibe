@@ -5,6 +5,30 @@ import { isObjectRecord } from "../utils/type-guards.vibe"
 import type { ContextObjectPromptSegment } from "./context-object.vibe"
 import { stableJson } from "./stable-json.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function receiptText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function receiptSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+}
+
+export function receiptValue(value: unknown): unknown {
+  if (typeof value === "string") return receiptText(value)
+  if (Array.isArray(value)) return value.map((item) => receiptValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[receiptText(key)] = receiptValue(item)
+    return plain
+  }
+  return value
+}
+
+export function receiptName(value: unknown): string {
+  return typeof value === "string" ? receiptText(value) : ""
+}
+
 const HISTORICAL_PROPOSAL_TERMINAL_ID_PREFIX = "historical-proposal-terminal:"
 
 type Field = "navigation" | "outcomes" | "observations"
@@ -40,8 +64,9 @@ type Entry = {
 }
 
 function parseCanonicalJson(text: string): { value: unknown } | undefined {
+  text = receiptSource(text)
   try {
-    const value: unknown = JSON.parse(text)
+    const value: unknown = receiptValue(JSON.parse(text))
     return JSON.stringify(value) === text ? { value } : undefined
   } catch {
     return undefined
@@ -256,6 +281,8 @@ effect function compactHistoricalReceiptSegments(
   segments: ContextObjectPromptSegment[],
   options: { sourceIds?: ReadonlyMap<string, string>; layout?: "positioned" | "table" } = {},
 ): ContextObjectPromptSegment[]!! {
+  segments = segments.map((segment) => ({ ...segment, ...(segment.id === undefined ? {} : { id: receiptText(segment.id) }), ...(segment.label === undefined ? {} : { label: receiptText(segment.label) }), content: receiptSource(segment.content) }))
+  options = { ...options, ...(options.sourceIds === undefined ? {} : { sourceIds: new Map([...options.sourceIds].map(([key, value]) => [receiptText(key), receiptText(value)])) }), ...(options.layout === undefined ? {} : { layout: receiptText(options.layout) as typeof options.layout }) }
   const entries: (Entry | undefined)[] = []
   for (const segment of segments) entries.push(try recordEntry(segment))
   const notes = segments.map((segment) => relabelRequestNote(segment, options.sourceIds))
