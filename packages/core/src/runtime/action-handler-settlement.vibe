@@ -37,15 +37,36 @@ export function settlementText(value: string): string {
 }
 
 export function settlementSource(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
 }
 
-export function settlementValue(value: unknown): unknown {
-  if (typeof value === "string") return settlementText(value)
-  if (Array.isArray(value)) return value.map((item) => settlementValue(item))
+const SETTLEMENT_FIELDS = new Set(["kind", "boundary", "code", "actionName", "status", "reason"])
+
+export function settlementValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys read however they are spelled; only the identifier fields above
+  // are canonicalised as values, every other string round-trips verbatim
+  // (whitespace, line breaks, ZWNJ/ZWJ included). Non-plain values pass
+  // through, cycles/shared references stay shared via the memo, colliding
+  // keys keep the first value, and __proto__ lands as an own property.
+  if (typeof value === "string") return field !== undefined && SETTLEMENT_FIELDS.has(field) ? settlementText(value) : value
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(settlementValue(item, seen, field))
+    return items
+  }
   if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (seen.has(value)) return seen.get(value)
     const plain: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[settlementText(key)] = settlementValue(item)
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const name = settlementText(key)
+      if (Object.hasOwn(plain, name)) continue
+      Object.defineProperty(plain, name, { value: settlementValue(item, seen, name), enumerable: true, writable: true, configurable: true })
+    }
     return plain
   }
   return value
@@ -101,14 +122,16 @@ export effect function normalizeActionResult(
   result: unknown,
 ) {
   actionName = settlementText(actionName)
-  result = settlementValue(result)
+  // The plain-object contract is judged on what the handler actually
+  // returned, before any spelling canonicalisation touches it.
   if (!isPlainObject(result)) {
     throw invalidActionResult("Action handlers must return a plain ActionResult object.")
   }
-  if (typeof result.success !== "boolean") {
+  const canonical = settlementValue(result)
+  if (!isPlainObject(canonical) || typeof canonical.success !== "boolean") {
     throw invalidActionResult("ActionResult.success must be an explicit boolean.")
   }
-  const rawResult: ActionResult = { ...result, success: result.success }
+  const rawResult: ActionResult = { ...canonical, success: canonical.success }
   const resultData = isPlainObject(rawResult.data) ? rawResult.data : {}
   const effectReceipts = rawResult.effectReceipts === undefined
     ? undefined
