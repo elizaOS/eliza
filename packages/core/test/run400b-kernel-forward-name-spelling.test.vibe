@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { forward, forwardAsync, kernelFwdText, kernelFwdValue } from "../src/runtime/kernel.vibe"
+import { forward, forwardAsync, kernelFwdText } from "../src/runtime/kernel.vibe"
 
 it("A kernel method reads past its spelling", async () => {
   assert.strictEqual(kernelFwdText(" get\u2066Room "), "getRoom")
@@ -9,5 +9,6 @@ it("A kernel method reads past its spelling", async () => {
   forwardAsync(proto, ["fetch\ufe0fRoom"], () => owner)
   assert.strictEqual((proto.getRoom as (id: string) => string)("r1"), "room:r1")
   assert.strictEqual(await (proto.fetchRoom as (id: string) => Promise<string>)("r2"), "fetch:r2")
-  assert.deepStrictEqual(kernelFwdValue({ name: "a\u2066", note: " keep\u200cme\u2069 " }), { name: "a", note: " keep\u200cme\u2069 " })
+  assert.throws(() => forward({}, ["get\u206aRoom", "getRoom"], () => owner))
+  assert.throws(() => forwardAsync({}, ["fetchRoom", "fetch\ufe0fRoom"], () => owner))
 })
