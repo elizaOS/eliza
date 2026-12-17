@@ -279,8 +279,12 @@ module node {
   }
   
     export function sqlEmbeddingDimensionText(value: unknown): number | undefined {
-    if (typeof value !== "string" || sqlEmbeddingValue(value) !== value || !/^\d+$/u.test(value)) return undefined
-    const parsed = Number(value)
+    if (typeof value !== "string") return undefined
+    const trimmed = value.trim()
+    if (sqlEmbeddingValue(trimmed) !== trimmed) return undefined
+    const match = /^(\d+)(?:\.0+)?$/u.exec(trimmed)
+    if (match === null) return undefined
+    const parsed = Number(match[1])
     return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined
   }
   export function sqlEmbeddingFinite(embedding: unknown): boolean {

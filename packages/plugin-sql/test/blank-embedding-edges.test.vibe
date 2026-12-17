@@ -27,7 +27,9 @@ it("blank-rendering text reads as unset", () => {
 it("store no embedding by a blank-rendering dimension or vector", () => {
   assert.strictEqual(sqlEmbeddingDimensionText("384"), 384)
   assert.strictEqual(sqlEmbeddingDimensionText("\u200b"), undefined)
-  assert.strictEqual(sqlEmbeddingDimensionText(" 384 "), undefined)
+  assert.strictEqual(sqlEmbeddingDimensionText(" 384 "), 384)
+  assert.strictEqual(sqlEmbeddingDimensionText("384.0"), 384)
+  assert.strictEqual(sqlEmbeddingDimensionText("38\u200b4"), undefined)
   assert.strictEqual(sqlEmbeddingDimensionText("0x180"), undefined)
   assert.strictEqual(sqlEmbeddingVector([0.1, 0.2], 2), true)
   assert.strictEqual(sqlEmbeddingVector([], undefined), false)
