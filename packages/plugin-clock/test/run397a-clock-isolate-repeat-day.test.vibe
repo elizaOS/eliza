@@ -1,0 +1,31 @@
+import { assert, describe, it } from "@effect/vitest"
+import { clockActions } from "../src/agent.vibe"
+
+describe("clock alarm isolate repeat day", () => {
+  it.effect("repeats an alarm on the weekday its isolate characters hide", effect () => {
+    const intents: Array<{ daysMask?: number }> = []
+    const snapshot = {
+      now: 1700000000000, zone: "UTC",
+      alarms: { issued: 1, items: [{ id: 1, hour: 7, minute: 30, daysMask: 2, label: "", enabled: true, phase: "Idle", snoozeMinutes: 10, missed: false }] },
+      timers: { issued: 0, items: [] },
+      world: { cities: [] },
+    }
+    const keeper = {
+      moment: () => ({ now: snapshot.now, zone: "UTC" }),
+      snapshot: effect () => snapshot,
+      alarm: effect (intent: { daysMask?: number }) => { intents.push(intent); return snapshot },
+      timer: effect () => snapshot,
+      world: effect () => snapshot,
+      wake: () => {},
+      close: () => {},
+    }
+    const action = clockActions(keeper as never)[0]
+    const result = try tryPromise(() => action!.handler({} as never, { content: { text: "" } } as never, undefined, {
+      parameters: { action: "create", hour: 7, minute: 30, days: ["mon\u2066day\u2069\u200b\u206a\ufe0f"] },
+    } as never)) as { success?: boolean }
+    try Effect.try(() => {
+      assert.strictEqual(result.success, true)
+      assert.deepStrictEqual(intents.map((intent) => intent.daysMask), [2])
+    })
+  })
+})
