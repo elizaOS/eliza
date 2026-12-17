@@ -43,10 +43,13 @@ it("an extension is read separately, never merged into the number", () => {
   assert.strictEqual(parsePhoneNumberValue("tel:+14155550132;ext=89")?.extension, "89")
 })
 
-it("the same number matches across spellings, a foreign suffix does not", () => {
+it("the same number matches across spellings, a trunk-0 national form never matches an international suffix", () => {
   assert.strictEqual(samePhoneNumberValue("4155550132", "+14155550132"), true)
-  assert.strictEqual(samePhoneNumberValue("02079460958", "+442079460958"), true)
+  assert.strictEqual(samePhoneNumberValue("02079460958", "02079460958"), true)
   assert.strictEqual(samePhoneNumberValue("00442079460958", "+44 (0)20 7946 0958"), true)
+  assert.strictEqual(samePhoneNumberValue("02079460958", "+442079460958"), false)
+  assert.strictEqual(samePhoneNumberValue("02079460958", "+332079460958"), false)
+  assert.strictEqual(samePhoneNumberValue("+332079460958", "02079460958"), false)
   assert.strictEqual(samePhoneNumberValue("2079460958", "+442079460958"), false)
   assert.strictEqual(samePhoneNumberValue("+442079460958", "+12079460958"), false)
   assert.strictEqual(samePhoneNumberValue("4155550132", "4155550133"), false)

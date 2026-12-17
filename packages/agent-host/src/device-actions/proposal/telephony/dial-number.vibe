@@ -9,13 +9,11 @@ const writtenNumber = /(?<![\p{L}\p{N}+])\+?(?:\(\d+\)|\d)[\d ().-]*\d(?![\p{L}\
 const typedNumber = /\+?[\d(][\d ().-]*\d/g
 const numberShaped = /(?<![\p{L}\p{N}+])\+?[\d(][\d\s()./-]*\d(?![\p{L}\p{N}])/gu
 const shortestNumber = 3
+const writtenDate = /^(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.](?:\d{2}|\d{4}))$/
 
 export function phoneDialNumber(value: string): string | undefined {
   const written = value.trim()
-  // The shared phone reader owns the number itself: trunk (0) after
-  // any country code, 00/011 prefixes, length bounds. The written
-  // shape guard below still owns whether this text is one number the
-  // owner wrote, so a date or a loose grouping stays unreadable.
+  if (writtenDate.test(written)) return undefined
   const parsed = parsePhoneNumberValue(written)
   if (!parsed || parsed.extension) return undefined
   const folded = [
@@ -28,7 +26,6 @@ export function phoneDialNumber(value: string): string | undefined {
     return number === form || writtenNanpNumber.test(form) || (
       writtenDialNumber.test(form) && form.split("(").length <= 2
       && !/[./-].* /.test(form)
-      && !/^\d{4}[-/]\d{2}[-/]\d{2}$/.test(form)
     )
   })
   return oneNumber ? parsed.canonical : undefined

@@ -601,9 +601,6 @@ export function parseSignalLinkUri(raw: string): ParsedLinkDeviceUri | undefined
 }
 
 export function normalizeE164Phone(raw: string): string | undefined {
-  // One shared phone reader: a 00/011 prefix and a trunk (0) read as
-  // the number they name, letters are refused instead of stripped,
-  // and an extension is not part of a Signal identity.
   const parsed = parsePhoneNumberValue(raw)
   return parsed && parsed.kind === "international" && !parsed.extension
     ? parsed.e164

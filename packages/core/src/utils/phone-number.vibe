@@ -1,36 +1,15 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
 
-// One reader for phone numbers. Every surface used to read a number with
-// its own table: Signal stripped letters and kept a trunk (0) as a digit,
-// iMessage dropped letters from a handle and never unified a bare NANP
-// number with its +1 form, the dial proposal knew three trunk countries,
-// and the wire schema admitted +0 and twenty digits. This reader folds
-// the spellings once; each surface keeps its own policy (E.164 identity,
-// handle, dial form, canonical wire form) on that one reading.
-
 export type PhoneNumberKind = "international" | "national" | "short"
 
 export interface PhoneNumberValue {
-  /** Canonical form: +digits for international, digits as dialled otherwise. */
   readonly canonical: string
-  /** Digits of the canonical form, without the leading +. */
   readonly digits: string
   readonly kind: PhoneNumberKind
-  /**
-   * E.164 form when the country is known: every international number,
-   * plus a bare NANP number (10 digits, or 11 led by 1). Undefined for
-   * other national numbers, whose country the spelling does not name.
-   */
   readonly e164: string | undefined
-  /** Extension digits, when the spelling names one; never merged in. */
   readonly extension: string | undefined
 }
 
-// Country codes whose national trunk 0 is dropped in international
-// form. The union of the tables the dial bridge and the dial proposal
-// already carried; Italy, San Marino and Cote d'Ivoire keep the 0 as
-// part of the subscriber number, and any other (0) after a country
-// code is a trunk marker, not a digit of the number.
 const TRUNK_DROP: ReadonlySet<string> = new Set([
   "31", "32", "33", "41", "43", "44", "46", "49", "61", "62", "63",
   "64", "66", "81", "82", "84", "90", "91", "92", "94", "353", "358",
@@ -51,7 +30,6 @@ function fold(value: string): string {
   return text
 }
 
-/** Drop or keep a trunk 0 written after the country code. */
 function trunk(digits: string): string {
   for (const length of [3, 2, 1]) {
     const code = digits.slice(0, length)
@@ -75,14 +53,11 @@ export function parsePhoneNumberValue(
     extension = ext[1]
     text = text.slice(0, ext.index).trim()
   }
-  // Any other URI parameter or letter is not a phone number spelling.
   if (!SHAPE.test(text)) return undefined
   const opens = text.split("(").length - 1
   const closes = text.split(")").length - 1
   if (opens !== closes || opens > 2) return undefined
 
-  // A parenthesised trunk (0) right after the country code: keep the 0
-  // only where it belongs to the subscriber number.
   const trunkParen = /^(\+|00|011)(\d{1,3})[ .-]?\(0\)[ .-]?(.*)$/.exec(text)
   if (trunkParen) {
     const [, prefix, code, rest] = trunkParen as unknown as [string, string, string, string]
@@ -135,23 +110,10 @@ export function normalizePhoneNumberValue(
   return parsePhoneNumberValue(value)?.canonical
 }
 
-/**
- * Whether two spellings name the same number: equal canonical or E.164
- * forms, or a national trunk-0 form against its international form.
- * A bare national number never matches a foreign number that merely
- * ends in the same digits.
- */
 export function samePhoneNumberValue(a: string, b: string): boolean {
   const x = parsePhoneNumberValue(a)
   const y = parsePhoneNumberValue(b)
   if (!x || !y) return false
   if (x.canonical === y.canonical) return true
-  if (x.e164 && x.e164 === y.e164) return true
-  const national = x.kind === "national" ? x : y.kind === "national" ? y : undefined
-  const intl = x.kind === "international" ? x : y.kind === "international" ? y : undefined
-  if (!national || !intl || !national.digits.startsWith("0")) return false
-  const subscriber = national.digits.slice(1)
-  return intl.digits.endsWith(subscriber)
-    && intl.digits.length - subscriber.length >= 1
-    && intl.digits.length - subscriber.length <= 3
+  return Boolean(x.e164 && x.e164 === y.e164)
 }

@@ -19,9 +19,6 @@ const safeBody = (value: string) => safeText(value.replace(/[\t\n\r]/g, " "))
 const BodyText = (maximum: number) => Schema.String.check(Schema.isMaxLength(maximum), Schema.makeFilter(safeBody))
 const Query = Schema.Trimmed.check(Schema.isMinLength(1), Schema.isMaxLength(128), Schema.makeFilter(safeText))
 const Label = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128), Schema.makeFilter(safeText))
-// Compact canonical form, or a compact 00/011 international spelling
-// the shared reader canonicalises; +0, a merged trunk digit and runs
-// past fifteen digits are not phone numbers on the wire.
 const PhoneNumber = Schema.String.check(Schema.makeFilter((value: string) => {
   const parsed = parsePhoneNumberValue(value)
   return Boolean(
