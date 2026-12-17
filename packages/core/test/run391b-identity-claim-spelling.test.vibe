@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { identityDeliveryClaimsAuthoritative, identityText, identityValue, orderIdentityDeliveryClaims } from "../src/types/identity.vibe"
+
+it("An identity claim reads past its spelling", () => {
+  assert.strictEqual(identityText(" active\u2066 "), "active")
+  assert.strictEqual(identityDeliveryClaimsAuthoritative("yes\u2069"), true)
+  assert.deepStrictEqual(identityValue({ ["status\u206a"]: "active\ufe0f", connectorId: "discord\u2066" }), { status: "active", connectorId: "discord" })
+  const ordered = orderIdentityDeliveryClaims([{ connectorId: "b\u2066", connectorAccountId: "2", externalSubjectId: "s", id: "2" }, { connectorId: "a\u2069", connectorAccountId: "1", externalSubjectId: "s", id: "1" }] as never)
+  assert.deepStrictEqual(ordered.map((claim) => claim.id), ["1", "2"])
+  assert.strictEqual(identityDeliveryClaimsAuthoritative("no\u2066"), false)
+})
