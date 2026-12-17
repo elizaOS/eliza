@@ -254,13 +254,13 @@ export function remindersWatchReceipt(created: {
 }
 export function remindersWatchSnooze(item: {
   readonly id: unknown; readonly completed: unknown; readonly dueDate: unknown; readonly agentTaskId: unknown
-}, untilMs: unknown): boolean {
+}, untilMs: unknown, nowMs: unknown = Date.now()): boolean {
   return remindersWatchExactId(item.id) !== undefined && remindersWatchExactId(item.id) === item.id
     && item.completed === false
     && typeof item.dueDate === "string" && remindersWatchText(item.dueDate) !== undefined
     && (item.agentTaskId === null
       || (remindersWatchExactId(item.agentTaskId) !== undefined && remindersWatchExactId(item.agentTaskId) === item.agentTaskId))
-    && Number.isSafeInteger(untilMs) && (untilMs as number) >= 0
+    && Number.isSafeInteger(untilMs) && Number.isSafeInteger(nowMs) && (untilMs as number) > (nowMs as number)
 }
 export type ReminderTasks = Pick<ScheduledTasksApi, "create" | "get" | "list" | "applyVerb">
 
