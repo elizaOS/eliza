@@ -9,4 +9,6 @@ it("A queue priority reads past its spelling", () => {
   queue.enqueue({ id: "high", priority: "hi\ufe0fgh" })
   assert.deepStrictEqual(queue.stats(), { high: 1, normal: 1, low: 1, total: 3 })
   assert.deepStrictEqual(queue.dequeueBatch(3).map((item) => item.id), ["high", "normal", "low"])
+  queue.enqueue({ id: "unset", priority: undefined as never })
+  assert.deepStrictEqual(queue.stats(), { high: 0, normal: 1, low: 0, total: 1 })
 })
