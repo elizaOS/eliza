@@ -6,12 +6,12 @@ describe("website blocker zero-width hosts path and reason", () => {
     const port = {
       getStatus: async () => ({
         status: "inactive", available: true, active: false,
-        hostsFilePath: "/etc/ho\u200bsts\u2066\u2069\u206a\ufe0f", endsAt: null,
+        hostsFilePath: "/etc/ho\u200bsts\u2066\u2069\u206a\ufe0f\u0007", endsAt: null,
         websites: [], requestedWebsites: [], blockedWebsites: [], allowedWebsites: [],
         matchMode: "subdomain", canUnblockEarly: true, requiresElevation: true,
         engine: "hosts-file", platform: "linux",
         supportsElevationPrompt: true, elevationPromptMethod: "pkexec",
-        settingsTarget: "systemSettings", reason: "Needs\u2066 elevation\u2069",
+        settingsTarget: "systemSettings", reason: "Needs\u2066 elevation\u2069\u0007\u001b[31m",
       }),
     }
     const status = try getStatus(port as never)
