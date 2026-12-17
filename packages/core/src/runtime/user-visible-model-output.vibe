@@ -1,6 +1,30 @@
 // spec/core/execution.md, "Story: Settle an action before publishing its callback"
 import { isPlainObject } from "../utils/type-guards.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function replyText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function replySource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+}
+
+export function replyValue(value: unknown): unknown {
+  if (typeof value === "string") return replyText(value)
+  if (Array.isArray(value)) return value.map((item) => replyValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[replyText(key)] = replyValue(item)
+    return plain
+  }
+  return value
+}
+
+export function replyName(value: unknown): string {
+  return typeof value === "string" ? replyText(value) : ""
+}
+
 const MAX_REPLY_ENVELOPE_DEPTH = 8
 const TOOL_ACTION_NAME = /^(?:functions\.)?[A-Z][A-Z0-9_.:-]*$/
 const EVALUATOR_DECISIONS = new Set(["FINISH", "CONTINUE", "NEXT_RECOMMENDED"])
@@ -86,7 +110,7 @@ export type UserVisibleModelOutput =
 export function sanitizeUserVisibleModelOutput(
   value: string | undefined,
 ): UserVisibleModelOutput {
-  const output = inspectValue(value, [], 0)
+  const output = inspectValue(value === undefined ? undefined : replySource(value), [], 0)
   if (output.kind === "text") {
     for (const character of output.text) {
       const code = character.charCodeAt(0)
@@ -136,7 +160,8 @@ function inspectValue(
     return inspectString(value, fieldPath, depth)
   }
   if (isPlainObject(value) || Array.isArray(value)) {
-    return inspectParsedJson(value, JSON.stringify(value), fieldPath, depth)
+    const plainValue = replyValue(value)
+    return inspectParsedJson(plainValue, JSON.stringify(plainValue), fieldPath, depth)
   }
   return { kind: "empty", fieldPath }
 }
@@ -146,7 +171,7 @@ function inspectString(
   fieldPath: readonly UserVisibleReplyField[],
   depth: number,
 ): UserVisibleModelOutput {
-  const text = raw.trim()
+  const text = replySource(raw).trim()
   if (!text) return { kind: "empty", fieldPath }
 
   const fencedBody = unwrapWholeJsonFence(text)
@@ -275,7 +300,7 @@ function unwrapWholeJsonFence(text: string): string | undefined {
 function classifyControlRecord(
   record: Record<string, unknown>,
 ): { envelope: UserVisibleControlEnvelope; malformed: boolean } | undefined {
-  const action = typeof record.action === "string" ? record.action.trim() : ""
+  const action = typeof record.action === "string" ? replyText(record.action) : ""
 
   if (action === "messageToUser") {
     return {
@@ -290,7 +315,7 @@ function classifyControlRecord(
     }
   }
 
-  const decision = String(record.decision ?? record.route ?? "").toUpperCase()
+  const decision = replyText(String(record.decision ?? record.route ?? "")).toUpperCase()
   if (
     EVALUATOR_DECISIONS.has(decision)
     && (typeof record.success === "boolean"

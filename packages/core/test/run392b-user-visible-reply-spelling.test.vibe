@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { looksLikeEvaluatorEnvelopeJson, replyText, sanitizeUserVisibleModelOutput } from "../src/runtime/user-visible-model-output.vibe"
+
+it("A model reply reads past its spelling", () => {
+  assert.strictEqual(replyText(" text\u2066 "), "text")
+  assert.deepStrictEqual(sanitizeUserVisibleModelOutput("{\"text\u2069\":\"hi\u206a\"}"), { kind: "text", text: "hi", format: "json", fieldPath: ["text"] })
+  assert.strictEqual(looksLikeEvaluatorEnvelopeJson("{\"decision\ufe0f\":\"FINISH\u2066\",\"success\":true}"), true)
+  assert.strictEqual(sanitizeUserVisibleModelOutput("hi\u0001").kind, "invalid")
+})
