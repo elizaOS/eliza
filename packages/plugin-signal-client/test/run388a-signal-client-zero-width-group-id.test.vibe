@@ -1,0 +1,19 @@
+import { assert, describe, it } from "@effect/vitest"
+import { signalAccountClient } from "../src/index.vibe"
+
+describe("signalAccountClient zero-width group id", () => {
+  it.effect("acts on the Signal group its zero-width characters hide", effect () => {
+    const calls: Array<{ readonly method: string; readonly path: string }> = []
+    const transport = {
+      request: (method: string, path: string) => {
+        calls.push({ method, path })
+        return Effect.succeed({ status: 200, body: { outcome: "delivered" } })
+      },
+    }
+    const client = signalAccountClient(transport as never)
+    try client.leaveGroup("gro\u200bup-1\u2066\u2069\u206a\ufe0f")
+    try Effect.try(() => assert.deepStrictEqual(calls, [
+      { method: "POST", path: "/api/signal/account/groups/group-1/leave" },
+    ]))
+  })
+})
