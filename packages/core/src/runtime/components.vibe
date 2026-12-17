@@ -187,8 +187,9 @@ function removeNamed(runtime: AgentRuntime, list: { readonly name: string }[], n
   return true
 }
 
-function hasNamed(runtime: AgentRuntime, list: readonly { readonly name: string }[], name: string, label: string): boolean {
-  if (!list.find((item) => item.name === name)) return false
+export function hasNamed(runtime: AgentRuntime, list: readonly { readonly name: string }[], name: string, label: string): boolean {
+  const normalized = typeof name === "string" ? componentNameText(name) : ""
+  if (!normalized || !list.find((item) => componentNameText(item.name) === normalized)) return false
   runtime.logger.debug({ src: "agent", agentId: runtime.agentId, evaluator: name }, `${label} already registered, skipping`)
   return true
 }
