@@ -8,6 +8,8 @@ describe("notes zero-width lookup title", () => {
     try Effect.try(() => {
       assert.strictEqual(sameTitle("Packing List", "Pack\u200bing List"), true)
       assert.deepStrictEqual(matches.map(({ index }) => index), [0])
+      assert.strictEqual(sameTitle("Pack\u200cing List", "Packing List"), false)
+      assert.strictEqual(sameTitle("Pack\u200cing List", "Pack\u200cing List"), true)
     })
   })
 })

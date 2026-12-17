@@ -25,7 +25,7 @@ export type NoteSelector = "title" | "query"
 
 function normalizedLookup(value: string): string {
   // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
-  return value.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").normalize("NFC").trim().toLowerCase().normalize("NFC").replace(/\s+/gu, " ")
+  return value.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").normalize("NFC").trim().toLowerCase().normalize("NFC").replace(/\s+/gu, " ")
 }
 
 export function sameTitle(title: string, value: string): boolean {
@@ -72,9 +72,9 @@ function textDataKey(note: StickyNote): string {
 }
 
 export function plainNoteContentKey(title: string, body: string, color: string): string {
-  return ["", title, body, color, ""].join("\u0000")
+  return ["", title, body, color, ""].join("\^@")
 }
 
 export function noteContentKey(note: StickyNote): string {
-  return [(note.format === undefined || note.format.kind === "text") ? "" : note.id, note.title, note.body, note.color, textDataKey(note)].join("\u0000")
+  return [(note.format === undefined || note.format.kind === "text") ? "" : note.id, note.title, note.body, note.color, textDataKey(note)].join("\^@")
 }
