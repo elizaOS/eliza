@@ -1,0 +1,21 @@
+import { assert, describe, it } from "@effect/vitest"
+import { readNativePhoneStatus } from "../src/index.vibe"
+
+describe("phone zero-width send mode", () => {
+  it.effect("reports the send mode its zero-width characters hide", effect () => {
+    const device = {
+      status: async () => ({
+        voiceCapable: true,
+        sendMode: "dir\u200bect\u2066\u2069\u206a\ufe0f",
+        roles: { dialer: { available: true, held: true } },
+        defaultDialer: "com.android.dialer",
+        permissions: { phoneState: "granted", callLog: "granted" },
+      }),
+    }
+    const read = try readNativePhoneStatus(device as never)
+    try Effect.try(() => {
+      assert.strictEqual(read.status.sendMode, "direct")
+      assert.strictEqual(read.status.defaultDialer, "com.android.dialer")
+    })
+  })
+})
