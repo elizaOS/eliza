@@ -70,62 +70,21 @@ export function kindModText(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
 }
 
-// eslint-disable-next-line no-control-regex
-export function kindModSource(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
-}
-
-const kindModValueIdFields = new Set(["module", "name", "kind", "step"])
-const kindModValueSourceFields = new Set([])
-export function kindModValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
-  if (typeof value === "string") {
-    if (kindModValueIdFields.has(field)) return kindModText(value)
-    if (kindModValueSourceFields.has(field)) return kindModSource(value)
-    return value
-  }
-  if (Array.isArray(value)) {
-    if (depth >= 32) return value
-    if (seen.has(value)) return seen.get(value)
-    const items: unknown[] = []
-    seen.set(value, items)
-    for (const item of value) items.push(kindModValue(item, depth + 1, seen, field))
-    return items
-  }
-  if (typeof value === "object" && value !== null) {
-    const proto = Object.getPrototypeOf(value)
-    if (proto !== Object.prototype && proto !== null) return value
-    if (depth >= 32) return value
-    if (seen.has(value)) return seen.get(value)
-    const plain: Record<string, unknown> = {}
-    seen.set(value, plain)
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      const clean = kindModText(key)
-      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
-      const childField = typeof item === "string" && (kindModValueIdFields.has(field) || kindModValueSourceFields.has(field)) ? field : clean
-      const cleaned = kindModValue(item, depth + 1, seen, childField)
-      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
-      else plain[clean] = cleaned
-    }
-    return plain
-  }
-  return value
-}
-
-export function kindModName(value: unknown): string {
-  return typeof value === "string" ? kindModText(value) : ""
-}
-
 export function kindForModule(kinds: Map<string, Kind>, module: string): Kind | undefined {
   const plain = kindModText(module);
   for (const [name, kind] of kinds) if (kindModText(name) === plain) return kind;
   return undefined;
 }
 
+export function machineInputSpecs(specs: Spec[]): Spec[] {
+  return specs.filter((s) => kindModText(s.name) === "machine");
+}
+
 export async function holding(memory: Memory, spec: Spec, specs: Spec[], model: Model, kinds: Map<string, Kind>): Promise<Held> {
   const mine = spec.kinds.map((use) => kindForModule(kinds, use.module)!);
   const withMachine = specs.some((s) => kindModText(s.name) === "machine" && s.file.startsWith("std/"));
   const { text, asked } = reflecting(spec, { sender: model.sender, steps: model.transitions.map((t) => t.name), admits: model.admits }, mine, withMachine);
-  const inputs = [spec, ...mine.map((kind) => kind.spec), ...specs.filter((s) => withMachine && s.name === "machine")].reduce((into, s) => modules(s, specs, into), {} as Record<string, Input>);
+  const inputs = [spec, ...mine.map((kind) => kind.spec), ...(withMachine ? machineInputSpecs(specs) : [])].reduce((into, s) => modules(s, specs, into), {} as Record<string, Input>);
   const lines = spec.held.split("\n").length;
   const { values, carrying } = await evaluated(memory, reflectFile(spec.name), reflectModule(spec.name), text, inputs, (source, line) => {
     const owner = source === reflectFile(spec.name) ? spec : specs.find((s) => `${kindModText(s.name)}.qnt` === kindModText(source));
