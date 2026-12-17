@@ -67,21 +67,27 @@ export effect function sendNativeSms(
   input: { readonly review: DirectSmsReview; readonly operationId: OperationId; readonly confirmedExactContent: boolean },
   device: MessagesClient = messagesClient(),
 ) {
-  return try sendAuthorizedMessage("NativeSms", input.confirmedExactContent, device, () => device.sendSms(input.review, cleanedOperationId(input.operationId)), smsPartsSummary)
+  const operationId = cleanedOperationId(input.operationId)
+  if (operationId === "") throw new Error("operationId renders as nothing")
+  return try sendAuthorizedMessage("NativeSms", input.confirmedExactContent, device, () => device.sendSms(input.review, operationId), smsPartsSummary)
 }
 
 export effect function sendNativeMms(
   input: { readonly review: MmsReview; readonly operationId: OperationId; readonly confirmedExactContent: boolean },
   device: MessagesClient = messagesClient(),
 ) {
-  return try sendAuthorizedMessage("NativeMms", input.confirmedExactContent, device, () => device.sendMms(input.review, cleanedOperationId(input.operationId)), mmsPartsSummary)
+  const operationId = cleanedOperationId(input.operationId)
+  if (operationId === "") throw new Error("operationId renders as nothing")
+  return try sendAuthorizedMessage("NativeMms", input.confirmedExactContent, device, () => device.sendMms(input.review, operationId), mmsPartsSummary)
 }
 
 export effect function inspectSmsSendStatus(
   input: { readonly review: DirectSmsReview; readonly operationId: OperationId },
   device: MessagesClient = messagesClient(),
 ) {
-  const result = try tryPromise(() => device.smsSendResult(input.review, cleanedOperationId(input.operationId)))
+  const operationId = cleanedOperationId(input.operationId)
+  if (operationId === "") throw new Error("operationId renders as nothing")
+  const result = try tryPromise(() => device.smsSendResult(input.review, operationId))
   const parts = smsPartsSummary(result)
   return { result, parts, sendStatus: classifyNativeSendParts(parts) }
 }

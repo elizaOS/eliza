@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { inspectSmsSendStatus, sendNativeSms } from "../src/index.vibe"
+import { inspectSmsSendStatus, sendNativeMms, sendNativeSms } from "../src/index.vibe"
 
 describe("messages zero-width operation id", () => {
   it.effect("sends and inspects under the operation id its zero-width characters hide", effect () => {
@@ -11,6 +11,10 @@ describe("messages zero-width operation id", () => {
         roles: { sms: { held: true } },
       }),
       sendSms: async (_review: unknown, operationId: string) => {
+        seen.push(operationId)
+        return { status: "sent", parts: [{ sent: "success" }] }
+      },
+      sendMms: async (_review: unknown, operationId: string) => {
         seen.push(operationId)
         return { status: "sent", parts: [{ sent: "success" }] }
       },
@@ -26,9 +30,19 @@ describe("messages zero-width operation id", () => {
     const inspected = try inspectSmsSendStatus({
       review: {} as never, operationId: "op\u2066-123\u2069" as never,
     }, device as never)
+    const sentMms = try sendNativeMms({
+      review: {} as never, operationId: "op\u2066-456\u2069" as never,
+      confirmedExactContent: true,
+    }, device as never)
+    const refused = try Effect.exit(sendNativeSms({
+      review: {} as never, operationId: "\u200b\u2066" as never,
+      confirmedExactContent: true,
+    }, device as never))
     try Effect.try(() => {
-      assert.deepStrictEqual(seen, ["op-123", "op-123"])
+      assert.deepStrictEqual(seen, ["op-123", "op-123", "op-456"])
       assert.strictEqual(sent.sendStatus, inspected.sendStatus)
+      assert.strictEqual(sentMms.sendStatus, sent.sendStatus)
+      assert.strictEqual(refused._tag, "Failure")
     })
   })
 })
