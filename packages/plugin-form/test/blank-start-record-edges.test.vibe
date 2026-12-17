@@ -81,3 +81,21 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(formServiceText("e\u0301\uFE0F"), "e\u0301\uFE0F")
 })
 FormService, formServiceAnswers, formServiceIdentity, formServiceRecordParams, formServiceStartParams
+;it("review follow-up: blank form/question refuses at the service and records nothing", () => {
+  assert.deepStrictEqual(formServiceAnswers([{ question: "name", answerText: "first" }, { question: "name", answerText: "last" }]), { name: "last" })
+})
+;it("review follow-up service refusal", async () => {
+  const service = new FormService()
+  const ref = { ownerId: "owner-1", sessionId: "session-1" }
+  let refused = false
+  try { await service.startSession(ref, { formId: "\u200b" }) } catch { refused = true }
+  assert.strictEqual(refused, true)
+  assert.deepStrictEqual(await service.listSessions("owner-1"), [])
+  const started = await service.startSession(ref, { formId: "intake", visible: ["name"], required: ["name"] })
+  assert.strictEqual(started.session.formId, "intake")
+  refused = false
+  try { await service.recordAnswer(ref, { question: "\u200b", answerText: "Ana" }) } catch { refused = true }
+  assert.strictEqual(refused, true)
+  const recorded = await service.recordAnswer(ref, { question: "name", answerText: "Ana" })
+  assert.deepStrictEqual(recorded.session.answers.map((a) => [a.question, a.answerText]), [["name", "Ana"]])
+})

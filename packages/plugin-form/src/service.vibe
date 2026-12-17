@@ -22,6 +22,7 @@ import {
 } from "./definition.vibe"
 
 export error MissingFormIdentity { field: "owner" | "session" }
+export error BlankFormIdentity { field: "form" | "question" | "answer" }
 export error MismatchedFormOwner { sessionId: string }
 export error FormStorageUnavailable { reason: string; cause?: unknown }
 export error FormCallbackInvalid { reason: string }
@@ -301,11 +302,8 @@ export function formServiceRecordParams(params: RecordAnswerParams): RecordAnswe
 export function formServiceAnswers(
   answers: readonly { readonly question: string; readonly answerText: string }[],
 ): Record<string, string> {
-  const seen = new Set<string>()
   const out: Record<string, string> = {}
   for (const answer of answers) {
-    if (seen.has(answer.question)) continue
-    seen.add(answer.question)
     const question = formServiceIdentity(answer.question)
     const answerText = formServiceText(answer.answerText)
     if (question !== undefined && answerText !== undefined) out[question] = answerText
@@ -344,13 +342,14 @@ export effect function startFormSession(ref: FormReference, definition: {
 }) {
   const key = try sessionKey(ref)
   const start = formServiceStartParams({ formId: definition.formId, visible: definition.fields, required: definition.required })
+  if (start === undefined) throw new BlankFormIdentity({ field: "form" })
   provide stored(key) {
     return try (try Machine).receive({
       type: "startForm",
       ownerId: ref.ownerId,
-      formId: start?.formId ?? "",
-      visible: start?.visible ?? [],
-      required: start?.required ?? [],
+      formId: start.formId,
+      visible: start.visible ?? [],
+      required: start.required ?? [],
       deadline: definition.deadline,
     })
   }
@@ -585,17 +584,18 @@ export class FormService extends Service {
   ) {
     return try this.serial(effect {
       const start = formServiceStartParams(params)
-      const definition = start === undefined ? undefined : this.definitions.get(start.formId)
+      if (start === undefined) throw new BlankFormIdentity({ field: "form" })
+      const definition = this.definitions.get(start.formId)
       const now = try this.host.now
       const initialVisibility = definition !== undefined ? evaluateFormVisibility(definition, []) : undefined
-      const visible = start === undefined ? [] : [...new Set(start.visible ?? initialVisibility?.visible ?? [])]
-      const required = start === undefined ? [] : [...new Set(start.required ?? initialVisibility?.required ?? [])]
+      const visible = [...new Set(start.visible ?? initialVisibility?.visible ?? [])]
+      const required = [...new Set(start.required ?? initialVisibility?.required ?? [])]
       const deadline = params.deadline ?? (now + (definition?.ttlMs ?? 3_600_000))
       const machine = try this.machineFor(ref)
       const accepted = try machine.send({
         type: "startForm",
         ownerId: ref.ownerId,
-        formId: start?.formId ?? "",
+        formId: start.formId,
         visible,
         required,
         deadline,
@@ -619,6 +619,9 @@ export class FormService extends Service {
   effect recordAnswerEffect(ref: FormReference, params: RecordAnswerParams) {
     return try this.serial(effect {
       const record = formServiceRecordParams(params)
+      if (record === undefined) {
+        throw new BlankFormIdentity({ field: formServiceIdentity(params.question) === undefined ? "question" : "answer" })
+      }
       const current = try this.readStoredSession(ref)
       const at = params.at ?? (try this.host.now)
       const version = params.version ?? current.revision
@@ -627,10 +630,10 @@ export class FormService extends Service {
       const confirmed = params.confirmed ?? !(fieldMeta?.requiresConfirmation ?? false)
       let visible: string[]
       let required: string[]
-      if (record?.visible !== undefined && record.required !== undefined) {
+      if (record.visible !== undefined && record.required !== undefined) {
         visible = [...new Set(record.visible)]
         required = [...new Set(record.required)]
-      } else if (definition !== undefined && record !== undefined) {
+      } else if (definition !== undefined) {
         const nextAnswers = [
           ...current.answers.filter((a) => a.question !== record.question),
           { question: record.question, answerText: record.answerText, certainty: confirmed ? "ConfirmedAnswer" as const : "SuggestedAnswer" as const },
@@ -648,8 +651,8 @@ export class FormService extends Service {
         ownerId: ref.ownerId,
         version,
         at,
-        question: record?.question ?? "",
-        answerText: record?.answerText ?? "",
+        question: record.question,
+        answerText: record.answerText,
         confirmed,
         visible,
         required,
@@ -674,7 +677,7 @@ export class FormService extends Service {
         ownerId: ref.ownerId,
         version: params.version ?? current.revision,
         at: params.at ?? (try this.host.now),
-        question: formServiceIdentity(params.question) ?? "",
+        question: formServiceIdentity(params.question) ?? (() => { throw new BlankFormIdentity({ field: "question" }) })(),
       })
       return { sessionId: ref.sessionId, session: accepted, accepted } satisfies FormStepResult<Extract<Event, { readonly type: "confirmAnswer" }>>
     })
