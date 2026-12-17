@@ -125,50 +125,7 @@ export function viteFileText(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
 }
 
-// eslint-disable-next-line no-control-regex
-export function viteFileSource(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
-}
 
-const viteFileValueIdFields = new Set(["name", "kind", "type", "ext"])
-const viteFileValueSourceFields = new Set([])
-export function viteFileValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
-  if (typeof value === "string") {
-    if (viteFileValueIdFields.has(field)) return viteFileText(value)
-    if (viteFileValueSourceFields.has(field)) return viteFileSource(value)
-    return value
-  }
-  if (Array.isArray(value)) {
-    if (depth >= 32) return value
-    if (seen.has(value)) return seen.get(value)
-    const items: unknown[] = []
-    seen.set(value, items)
-    for (const item of value) items.push(viteFileValue(item, depth + 1, seen, field))
-    return items
-  }
-  if (typeof value === "object" && value !== null) {
-    const proto = Object.getPrototypeOf(value)
-    if (proto !== Object.prototype && proto !== null) return value
-    if (depth >= 32) return value
-    if (seen.has(value)) return seen.get(value)
-    const plain: Record<string, unknown> = {}
-    seen.set(value, plain)
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      const clean = viteFileText(key)
-      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
-      const childField = typeof item === "string" && (viteFileValueIdFields.has(field) || viteFileValueSourceFields.has(field)) ? field : clean
-      const cleaned = viteFileValue(item, depth + 1, seen, childField)
-      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
-      else plain[clean] = cleaned
-    }
-    return plain
-  }
-  return value
-}
-
-export function viteFileName(value: unknown): string {
-  return typeof value === "string" ? viteFileText(value) : ""
-}
 
 function slash(filePath: string): string {
   return filePath.replaceAll("\\", "/");
@@ -195,10 +152,15 @@ export function isVibeFile(filePath: string): boolean {
 }
 
 export function vibeCacheKey(idOrFile: string): string {
-  const cleaned = viteFileText(cleanId(idOrFile));
-  const source = cleaned.endsWith(".vibex.jsx") && !fs.existsSync(cleaned) && fs.existsSync(cleaned.slice(0, -4))
-    ? cleaned.slice(0, -4)
-    : cleaned;
+  // Recognition is spelling-insensitive, identity is not: the key keeps the
+  // file's actual name, so distinct files differing only by an invisible
+  // character never share a cache entry. Only the `.vibex.jsx` fallback
+  // comparison reads past the spelling, and existence is checked on the
+  // real path.
+  const raw = cleanId(idOrFile).trim();
+  const source = viteFileText(raw).endsWith(".vibex.jsx") && raw.endsWith(".jsx") && !fs.existsSync(raw) && fs.existsSync(raw.slice(0, -4))
+    ? raw.slice(0, -4)
+    : raw;
   return slash(path.resolve(source));
 }
 
@@ -268,7 +230,9 @@ interface DepCacheEntry {
 }
 
 export function extractRelativeSpecifiers(text: string): string[] {
-  text = viteFileSource(text);
+  // Specifiers are returned verbatim: rewriting the source first would report
+  // `./dep.vibe` for an import of the invisibly-spelled `./dep\u2066.vibe`,
+  // which resolves to a different (or no) file downstream.
   const specs = new Set<string>();
   for (const re of [SIDE_EFFECT_IMPORT, FROM_IMPORT, DYNAMIC_IMPORT]) {
     re.lastIndex = 0;
