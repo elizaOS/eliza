@@ -1,4 +1,5 @@
 // spec/computerUse/index.md, "A command is scoped to one session generation, surface and authorized operation"; spec/computerUse/index.md, "A session grants only the operations its bound target can carry out, and each command is its own operation"; spec/computerUse/observation.md, "Change detection, image attachment policy, pixel budgets, and coordinate bounds obey pure safety laws"
+import { normalizeKeySpecValue, parseKeySpecValue } from "@elizaos/core"
 import { pointInDisplayBounds } from "../gen/computerUse__observation.effect.vibe"
 
 export const BROWSER_EXECUTE_DISABLED_MESSAGE =
@@ -80,7 +81,6 @@ const SYSTEM_DIR_PATTERNS_UNIX: readonly LabelledPattern[] = [
 const WINDOWS_DEVICE_NAME = /^(CON|PRN|AUX|NUL|COM\d|LPT\d)(\..+)?$/i
 const SAFE_TAB_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
 const SAFE_WINDOW_ID_PATTERN = /^[A-Za-z0-9._:/-]{1,128}$/
-const SAFE_KEYPRESS_PATTERN = /^[A-Za-z0-9+_.,: -]{1,128}$/
 
 const STRIP_EXACT_ENV = new Set<string>([
   "INTERNAL_API_KEY",
@@ -274,10 +274,13 @@ export function validateText(text: unknown, maxLength = 16_384): string | undefi
 }
 
 export function validateKeypress(key: unknown): string | undefined {
-  if (typeof key !== "string") return undefined
-  const trimmed = key.trim()
-  if (!SAFE_KEYPRESS_PATTERN.test(trimmed)) return undefined
-  return trimmed
+  // One shared key-spec reader: a spec every surface reads the same
+  // way, returned in canonical form (command+shift+p), or refused.
+  // The old character whitelist accepted ctrl+shift, a+b and notakey
+  // (typed as literal text on some surfaces) while refusing the
+  // punctuation keys ; / [ ] \ and every named spelling past a
+  // handful, so the same request did different things per OS.
+  return normalizeKeySpecValue(key)
 }
 
 export function escapeAppleScript(value: string): string {
@@ -288,36 +291,45 @@ export function escapeAppleScript(value: string): string {
     .replaceAll("\r", "\\r")
 }
 
+const XDOTOOL_KEYSYMS: Readonly<Record<string, string>> = {
+  enter: "Return", tab: "Tab", space: "space",
+  backspace: "BackSpace", delete: "Delete", escape: "Escape",
+  left: "Left", right: "Right", up: "Up", down: "Down",
+  home: "Home", end: "End", pageup: "Page_Up", pagedown: "Page_Down",
+  insert: "Insert", capslock: "Caps_Lock", numlock: "Num_Lock",
+  scrolllock: "Scroll_Lock", printscreen: "Print", pause: "Pause",
+  menu: "Menu",
+  command: "Super_L", control: "Control_L", alt: "Alt_L", shift: "Shift_L",
+  ",": "comma", ".": "period", "/": "slash", "\\": "backslash",
+  ";": "semicolon", ":": "colon", "'": "apostrophe", "\"": "quotedbl",
+  "[": "bracketleft", "]": "bracketright",
+  "{": "braceleft", "}": "braceright",
+  "-": "minus", "_": "underscore", "=": "equal", "+": "plus",
+  "`": "grave", "~": "asciitilde", "!": "exclam", "@": "at",
+  "#": "numbersign", "$": "dollar", "%": "percent", "^": "asciicircum",
+  "&": "ampersand", "*": "asterisk", "(": "parenleft", ")": "parenright",
+  "<": "less", ">": "greater", "?": "question", "|": "bar",
+  numpaddecimal: "KP_Decimal", numpadadd: "KP_Add",
+  numpadsubtract: "KP_Subtract", numpadmultiply: "KP_Multiply",
+  numpaddivide: "KP_Divide", numpadenter: "KP_Enter",
+}
+
 export function safeXdotoolKey(key: string): string {
-  const map: Record<string, string> = {
-    enter: "Return",
-    return: "Return",
-    esc: "Escape",
-    escape: "Escape",
-    tab: "Tab",
-    space: "space",
-    backspace: "BackSpace",
-    delete: "Delete",
-    up: "Up",
-    down: "Down",
-    left: "Left",
-    right: "Right",
-    home: "Home",
-    end: "End",
-    pageup: "Page_Up",
-    pagedown: "Page_Down",
-    cmd: "Super_L",
-    command: "Super_L",
-    meta: "Super_L",
-    super: "Super_L",
-    ctrl: "Control_L",
-    control: "Control_L",
-    alt: "Alt_L",
-    option: "Alt_L",
-    shift: "Shift_L",
-  }
-  const lower = key.trim().toLowerCase()
-  return map[lower] ?? key.trim()
+  const spec = parseKeySpecValue(key)
+  if (spec === undefined || spec.modifiers.length > 0) return key.trim()
+  const named = Object.hasOwn(XDOTOOL_KEYSYMS, spec.key)
+    ? XDOTOOL_KEYSYMS[spec.key]
+    : undefined
+  if (named !== undefined) return named
+  if (/^f\d{1,2}$/u.test(spec.key)) return spec.key.toUpperCase()
+  if (/^numpad\d$/u.test(spec.key)) return `KP_${spec.key.slice("numpad".length)}`
+  return spec.key
+}
+
+export function buildXdotoolKeySpec(keySpec: string): string {
+  const spec = parseKeySpecValue(keySpec)
+  if (spec === undefined) throw new Error(`invalid key specification: ${keySpec}`)
+  return [...spec.modifiers, spec.key].map((k) => safeXdotoolKey(k)).join("+")
 }
 
 export type ComputerUseTrajectoryTextField =

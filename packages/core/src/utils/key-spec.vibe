@@ -1,0 +1,223 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+
+const INVISIBLE = /[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0]/gu
+
+export const KEY_MODIFIERS = ["command", "control", "alt", "shift"] as const
+export type KeyModifier = (typeof KEY_MODIFIERS)[number]
+
+export interface KeySpec {
+  readonly modifiers: readonly KeyModifier[]
+  readonly key: string
+}
+
+const MODIFIER_ALIASES: Readonly<Record<string, KeyModifier>> = {
+  command: "command", cmd: "command", meta: "command", super: "command",
+  win: "command", windows: "command", logo: "command", os: "command",
+  lcmd: "command", rcmd: "command", lwin: "command", rwin: "command",
+  leftcommand: "command", rightcommand: "command",
+  leftmeta: "command", rightmeta: "command",
+  leftsuper: "command", rightsuper: "command",
+  commandl: "command", commandr: "command", superl: "command", superr: "command",
+  metal: "command", metar: "command", winl: "command", winr: "command",
+  control: "control", ctrl: "control", ctl: "control",
+  lctrl: "control", rctrl: "control",
+  leftcontrol: "control", rightcontrol: "control",
+  controll: "control", controlr: "control",
+  alt: "alt", option: "alt", opt: "alt",
+  lalt: "alt", ralt: "alt", leftalt: "alt", rightalt: "alt",
+  leftoption: "alt", rightoption: "alt", altl: "alt", altr: "alt",
+  shift: "shift", lshift: "shift", rshift: "shift",
+  leftshift: "shift", rightshift: "shift", shiftl: "shift", shiftr: "shift",
+}
+
+const KEY_ALIASES: Readonly<Record<string, string>> = {
+  enter: "enter", return: "enter", cr: "enter",
+  tab: "tab",
+  space: "space", spacebar: "space", spc: "space",
+  backspace: "backspace", bksp: "backspace", bspace: "backspace",
+  delete: "delete", del: "delete", forwarddelete: "delete",
+  escape: "escape", esc: "escape",
+  left: "left", arrowleft: "left", leftarrow: "left",
+  right: "right", arrowright: "right", rightarrow: "right",
+  up: "up", arrowup: "up", uparrow: "up",
+  down: "down", arrowdown: "down", downarrow: "down",
+  home: "home", end: "end",
+  pageup: "pageup", pgup: "pageup", prior: "pageup",
+  pagedown: "pagedown", pgdn: "pagedown", next: "pagedown",
+  insert: "insert", ins: "insert",
+  capslock: "capslock", caps: "capslock",
+  numlock: "numlock", scrolllock: "scrolllock",
+  printscreen: "printscreen", prtsc: "printscreen", prtscr: "printscreen",
+  print: "printscreen", sysrq: "printscreen",
+  pause: "pause", break: "pause",
+  menu: "menu", contextmenu: "menu", apps: "menu",
+  plus: "+", minus: "-", hyphen: "-", dash: "-",
+  equals: "=", equal: "=", underscore: "_",
+  comma: ",", period: ".", dot: ".", fullstop: ".",
+  slash: "/", forwardslash: "/", backslash: "\\",
+  semicolon: ";", colon: ":",
+  apostrophe: "'", quote: "'", singlequote: "'",
+  doublequote: "\"", grave: "`", backtick: "`", tilde: "~",
+  bracketleft: "[", leftbracket: "[", openbracket: "[",
+  bracketright: "]", rightbracket: "]", closebracket: "]",
+  braceleft: "{", leftbrace: "{", openbrace: "{",
+  braceright: "}", rightbrace: "}", closebrace: "}",
+  parenleft: "(", leftparen: "(", openparen: "(",
+  parenright: ")", rightparen: ")", closeparen: ")",
+  lessthan: "<", greaterthan: ">", questionmark: "?",
+  exclamation: "!", exclamationmark: "!",
+  atsign: "@", at: "@", hash: "#", pound: "#", numbersign: "#",
+  dollar: "$", percent: "%", caret: "^", ampersand: "&",
+  asterisk: "*", star: "*", pipe: "|", bar: "|",
+  numpaddecimal: "numpaddecimal", numpadadd: "numpadadd",
+  numpadsubtract: "numpadsubtract", numpadmultiply: "numpadmultiply",
+  numpaddivide: "numpaddivide", numpadenter: "numpadenter",
+  kpdecimal: "numpaddecimal", kpadd: "numpadadd",
+  kpsubtract: "numpadsubtract", kpmultiply: "numpadmultiply",
+  kpdivide: "numpaddivide", kpenter: "numpadenter",
+}
+
+const MODIFIER_SYMBOLS: Readonly<Record<string, KeyModifier>> = {
+  "\u2318": "command", "\u2303": "control", "\u2325": "alt", "\u21e7": "shift",
+}
+
+const KEY_SYMBOLS: Readonly<Record<string, string>> = {
+  "\u23ce": "enter", "\u21a9": "enter", "\u21b5": "enter",
+  "\u21e5": "tab", "\u2423": "space", "\u232b": "backspace",
+  "\u2326": "delete", "\u238b": "escape",
+  "\u2190": "left", "\u2192": "right", "\u2191": "up", "\u2193": "down",
+  "\u21de": "pageup", "\u21df": "pagedown",
+  "\u21f1": "home", "\u21f2": "end",
+}
+
+function own<T>(table: Readonly<Record<string, T>>, key: string): T | undefined {
+  return Object.hasOwn(table, key) ? table[key] : undefined
+}
+
+function cleanedToken(token: string): string {
+  return token
+    .normalize("NFKC")
+    .replace(INVISIBLE, "")
+    .trim()
+    .toLowerCase()
+    .replace(/[-_\s]+/gu, "")
+}
+
+export function parseKeyModifierValue(value: unknown): KeyModifier | undefined {
+  if (typeof value !== "string") return undefined
+  const raw = value.normalize("NFKC").replace(INVISIBLE, "").trim()
+  const symbol = own(MODIFIER_SYMBOLS, raw)
+  if (symbol !== undefined) return symbol
+  return own(MODIFIER_ALIASES, cleanedToken(raw))
+}
+
+export function normalizeKeyModifierValue(value: unknown): KeyModifier | undefined {
+  return parseKeyModifierValue(value)
+}
+
+function parseKeyToken(token: string): string | undefined {
+  const raw = token.normalize("NFKC").replace(INVISIBLE, "").trim()
+  if (raw === "") return undefined
+  const symbol = own(KEY_SYMBOLS, raw)
+  if (symbol !== undefined) return symbol
+  if ([...raw].length === 1) return raw
+  const cleaned = cleanedToken(raw)
+  const alias = own(KEY_ALIASES, cleaned)
+  if (alias !== undefined) return alias
+  const fn = /^f(\d{1,2})$/u.exec(cleaned)
+  if (fn !== null) {
+    const n = Number(fn[1])
+    return n >= 1 && n <= 24 ? `f${n}` : undefined
+  }
+  const pad = /^(?:numpad|kp)(\d)$/u.exec(cleaned)
+  if (pad !== null) return `numpad${pad[1]}`
+  return undefined
+}
+
+export function parseKeySpecValue(value: unknown): KeySpec | undefined {
+  if (typeof value !== "string") return undefined
+  let text = value.normalize("NFKC").replace(INVISIBLE, "").trim()
+  if (text === "" || text.length > 128) return undefined
+  text = text.replace(/^(['"])(.*)\1$/u, "$2").trim()
+  if (text === "") return undefined
+
+  const symbolModifiers: KeyModifier[] = []
+  while (text.length > 0) {
+    const symbol = own(MODIFIER_SYMBOLS, text[0] ?? "")
+    if (symbol === undefined) break
+    symbolModifiers.push(symbol)
+    text = text.slice(1).trim()
+    if (text.startsWith("+")) text = text.slice(1).trim()
+  }
+  if (text === "") {
+    if (symbolModifiers.length === 0) return undefined
+    const key = symbolModifiers[symbolModifiers.length - 1] as KeyModifier
+    const rest = symbolModifiers.slice(0, -1)
+    return { modifiers: KEY_MODIFIERS.filter((m) => rest.includes(m) && m !== key), key }
+  }
+
+  let tokens: string[]
+  if (text === "+") {
+    tokens = ["+"]
+  } else if (text.endsWith("++")) {
+    tokens = [...text.slice(0, -2).split("+"), "+"]
+  } else if (text.includes("+")) {
+    tokens = text.split("+")
+  } else {
+    tokens = [text]
+    // Emacs / spoken spellings: ctrl-c, ctrl c, command shift p.
+    for (;;) {
+      const head = tokens[tokens.length - 1] ?? ""
+      const m = /^([A-Za-z]+)[-\s]+(.+)$/u.exec(head.trim())
+      if (m === null || parseKeyModifierValue(m[1]) === undefined) break
+      tokens = [...tokens.slice(0, -1), m[1] as string, m[2] as string]
+    }
+  }
+  tokens = tokens.map((t) => t.trim()).filter((t) => t.length > 0)
+  if (tokens.length === 0) return undefined
+
+  const modifiers = new Set<KeyModifier>(symbolModifiers)
+  const keys: string[] = []
+  for (const token of tokens) {
+    const modifier = parseKeyModifierValue(token)
+    if (modifier !== undefined) {
+      modifiers.add(modifier)
+      continue
+    }
+    const key = parseKeyToken(token)
+    if (key === undefined) return undefined
+    keys.push(key)
+  }
+  if (keys.length > 1) return undefined
+
+  let key: string
+  if (keys.length === 1) {
+    key = keys[0] as string
+  } else {
+    // A modifier pressed on its own: the last one named is the key,
+    // the rest stay modifiers (ctrl+shift presses shift with ctrl).
+    const named = tokens
+      .map((t) => parseKeyModifierValue(t))
+      .filter((m): m is KeyModifier => m !== undefined)
+    const last = named[named.length - 1] ?? symbolModifiers[symbolModifiers.length - 1]
+    if (last === undefined) return undefined
+    key = last
+    modifiers.delete(last)
+  }
+  if (/^[A-Z]$/u.test(key)) {
+    // An upper-case letter is shift plus the letter on every surface.
+    modifiers.add("shift")
+    key = key.toLowerCase()
+  }
+  return { modifiers: KEY_MODIFIERS.filter((m) => modifiers.has(m)), key }
+}
+
+export function normalizeKeySpecValue(value: unknown): string | undefined {
+  const spec = parseKeySpecValue(value)
+  if (spec === undefined) return undefined
+  return [...spec.modifiers, spec.key].join("+")
+}
+
+export function isKeySpecValue(value: unknown): boolean {
+  return parseKeySpecValue(value) !== undefined
+}
