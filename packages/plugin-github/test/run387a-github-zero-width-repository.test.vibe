@@ -1,0 +1,46 @@
+import { assert, describe, it } from "@effect/vitest"
+import { Redacted } from "effect"
+import { githubActionOver } from "../src/index.vibe"
+
+module node {
+  import { Effect, Layer } from "effect"
+  import { HttpClient, HttpClientResponse } from "effect/http"
+
+  export function githubApi(answers: Readonly<Record<string, unknown>>) {
+    const sent: string[] = []
+    const client = HttpClient.make((request, url) => {
+      sent.push(`${request.method} ${url.pathname}`)
+      const answer = answers[`${request.method} ${url.pathname}`]
+      return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(JSON.stringify(answer ?? { message: "Not Found" }), {
+        status: answer === undefined ? 404 : 200,
+        headers: { "x-github-request-id": "fixture-github-request" },
+      })))
+    })
+    return { sent, layer: Layer.succeed(HttpClient.HttpClient, client) }
+  }
+}
+import { githubApi } from node
+
+describe("github zero-width repository", () => {
+  it.effect("lists the repository its zero-width characters hide", effect () => {
+    const api = try Effect.try(() => githubApi({
+      "GET /user": { login: "octo" },
+      "GET /repos/octo/projects/pulls": [{ number: 7, title: "Fix the build", html_url: "https://github.com/octo/projects/pull/7", state: "closed" }],
+    }))
+    const runtime = { getSecret: () => Redacted.make("fixture-token"), getSetting: () => null }
+    const message = {
+      id: "00000000-0000-4000-8000-000000000010", entityId: "00000000-0000-4000-8000-0000000000aa",
+      roomId: "00000000-0000-4000-8000-0000000000bb", agentId: "00000000-0000-4000-8000-000000000001",
+      content: { text: "list pull requests", source: "client_chat" },
+    }
+    const result = try promise(() => githubActionOver(api.layer).handler(
+      runtime as never, message as never, undefined,
+      { parameters: { action: "PR_List", repo: "octo\u200b/projects\u2066\u2069\u206a\ufe0f", state: "Closed" } } as never,
+      undefined,
+    ))
+    try Effect.try(() => {
+      assert.strictEqual(result.success, true)
+      assert.deepStrictEqual(api.sent, ["GET /user", "GET /repos/octo/projects/pulls"])
+    })
+  })
+})
