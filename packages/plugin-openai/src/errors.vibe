@@ -264,7 +264,9 @@ export function extractErrorBodyMessage(responseBody: string | undefined): strin
       const message = openAiErrorMessage(candidate)
       if (message !== undefined) return message
     }
-    return undefined
+    // A blank-rendering parsed candidate must not discard the rest of the
+    // body: fall through to the same truncated raw-body diagnostic.
+    return truncateWellFormed(toWellFormedUnicode(visibleBody.replace(/\s+/g, " ").trim()), 300)
   } catch {
     return truncateWellFormed(toWellFormedUnicode(visibleBody.replace(/\s+/g, " ").trim()), 300)
   }

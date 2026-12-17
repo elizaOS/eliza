@@ -1,6 +1,6 @@
 // spec/openai/index.md, "A cooling route does not resend before the provider's reset"
 import { assert, it } from "@effect/vitest"
-import { openAiErrorId, openAiErrorText, cooldownErrorForModel, describeRetryReason, extractErrorBodyMessage, isModelCoolingDown, openAiErrorMessage, openAiErrorModel, selectRequestModelName } from "../src/errors.vibe"
+import { openAiErrorId, openAiErrorText, cooldownErrorForModel, describeRetryReason, extractErrorBodyMessage, isModelCoolingDown, openAiErrorMessage, openAiErrorModel, selectRequestModelName, emitModelUsageEvent } from "../src/errors.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(openAiErrorText("\u200b"), undefined)
@@ -86,3 +86,15 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(openAiErrorText("e\u0301\uFE0F"), "e\u0301\uFE0F")
 })
 cooldownErrorForModel, describeRetryReason, extractErrorBodyMessage, isModelCoolingDown, openAiErrorMessage, openAiErrorModel, selectRequestModelName
+;it("review follow-up: blank parsed message falls through to raw body and blank provider emits nothing", () => {
+  const body = JSON.stringify({ error: { message: "\u200b", code: "rate_limited", detail: "retry later" } })
+  assert.strictEqual(extractErrorBodyMessage(body), body)
+  assert.strictEqual(extractErrorBodyMessage(JSON.stringify({ error: { message: "Slow down" } })), "Slow down")
+  const events: unknown[] = []
+  const runtime = { emitEvent: (event: unknown) => { events.push(event) } }
+  const usage = { promptTokens: 1, completionTokens: 2, totalTokens: 3 }
+  emitModelUsageEvent(runtime as never, "TEXT_LARGE" as never, "hi", usage as never, "gpt-test", undefined, "\u200bopenai" as never)
+  assert.deepStrictEqual(events, [])
+  emitModelUsageEvent(runtime as never, "TEXT_LARGE" as never, "hi", usage as never, "gpt-test", undefined, "openai")
+  assert.strictEqual(events.length, 1)
+})
