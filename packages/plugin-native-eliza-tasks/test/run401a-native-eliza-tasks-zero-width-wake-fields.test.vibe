@@ -20,7 +20,8 @@ describe("eliza tasks zero-width wake fields", () => {
       try Effect.scoped(effect {
         try observeTaskWakes((wake) => { observed.push(wake.kind) }, {}, port as never)
         listener?.({
-          "ki\u200b\u2066\u2069\u206a\ufe0fnd": "refresh",
+          kind: "refresh",
+          "ki\u200b\u2066\u2069\u206a\ufe0fnd": "processing",
           identifier: "ai.eliza.tasks.refresh",
           deadlineSec: 25, firedAtMs: schedule.refreshAt + 500, payload: {},
         })
