@@ -1,6 +1,6 @@
 // spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
 import { assert, it } from "@effect/vitest"
-import { openAiMediaId, openAiMediaText, openAiMediaExact, openAiMediaIds, openAiMediaResearchStatus, openAiMediaResearchTool, openAiMediaVisible } from "../src/media.vibe"
+import { openAiMediaId, openAiMediaText, openAiMediaExact, openAiMediaIds, openAiMediaResearchStatus, openAiMediaResearchTool, openAiMediaVisible, openAiMediaResearchTools } from "../src/media.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(openAiMediaText("\u200b"), undefined)
@@ -88,4 +88,11 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(openAiMediaId("\u0628\u200C\u0627"), "\u0628\u200C\u0627")
   assert.strictEqual(openAiMediaId("a\u200Bb"), undefined)
   assert.strictEqual(openAiMediaId("\uFE0F"), undefined)
+})
+;it("review follow-up: rejected research tools refuse instead of becoming web search", () => {
+  assert.strictEqual(openAiMediaResearchTools([{ type: "file_search", vectorStoreIds: ["\u200bvs-2"] } as never]), undefined)
+  assert.strictEqual(openAiMediaResearchTools([{ type: "mcp", serverLabel: "\u200bdocs", serverUrl: "https://example.com" } as never]), undefined)
+  assert.strictEqual(openAiMediaResearchTools([{ type: "code_interpreter", container: "\u200b" } as never]), undefined)
+  assert.deepStrictEqual(openAiMediaResearchTools([{ type: "file_search", vectorStoreIds: ["vs-1"] } as never]), [{ type: "file_search", vector_store_ids: ["vs-1"] }])
+  assert.deepStrictEqual(openAiMediaResearchTools([]), [])
 })

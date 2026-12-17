@@ -638,8 +638,13 @@ function extractMessageTextParts(raw: unknown): ResearchMessageOutput["content"]
   })
 }
 
-function convertResearchTool(tool: ResearchTool): Record<string, unknown> {
-  return openAiMediaResearchTool(tool) ?? { type: "web_search_preview" }
+export function openAiMediaResearchTools(
+  tools: readonly ResearchTool[],
+): Record<string, unknown>[] | undefined {
+  const converted = tools.map((tool) => openAiMediaResearchTool(tool))
+  return converted.some((tool) => tool === undefined)
+    ? undefined
+    : converted as Record<string, unknown>[]
 }
 
 function convertResearchOutputItem(raw: unknown): ResearchOutputItem | null {
@@ -712,16 +717,23 @@ export function handleResearch(runtime: IAgentRuntime, params: ResearchParams): 
     }
     const timeoutMs = getResearchTimeout(runtime)
     const inputTools = params.tools ?? []
-    const hasDataSource = inputTools.some(
+    const convertedTools = openAiMediaResearchTools(inputTools)
+    if (convertedTools === undefined) {
+      throw new OpenAiFailure({
+        reason: "Deep research tools must name a visible data source.",
+        retryable: false,
+      })
+    }
+    const hasDataSource = convertedTools.some(
       (tool) => tool.type === "web_search_preview" || tool.type === "file_search" || tool.type === "mcp",
     )
-    const resolvedTools: ResearchTool[] = hasDataSource
-      ? [...inputTools]
-      : [{ type: "web_search_preview" }, ...inputTools]
+    const resolvedTools: Record<string, unknown>[] = hasDataSource
+      ? convertedTools
+      : [{ type: "web_search_preview" }, ...convertedTools]
     const requestBody: Record<string, unknown> = {
       model,
       input: params.input,
-      tools: resolvedTools.map(convertResearchTool),
+      tools: resolvedTools,
       ...(openAiMediaVisible(params.instructions) !== undefined ? { instructions: params.instructions } : {}),
       ...(params.background !== undefined ? { background: params.background } : {}),
       ...(params.maxToolCalls !== undefined ? { max_tool_calls: params.maxToolCalls } : {}),
