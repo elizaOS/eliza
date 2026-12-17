@@ -6,8 +6,8 @@ describe("eliza tasks zero-width schedule reason", () => {
     const port = {
       scheduleNext: async () => ({
         scheduled: true, identifier: "ai.eliza.tasks.refresh", earliestBeginAtMs: 2000,
-        reason: "Battery\u200b saver\u2066\u2069\u206a\ufe0f",
-        processingScheduled: true, processingReason: "Quota\u2066 reached\u2069",
+        reason: "Battery\u200b saver\u2066\u2069\u206a\ufe0f\u0007",
+        processingScheduled: true, processingReason: "Quota\u2066 reached\u2069\u001b\u0085",
       }),
       getStatus: async () => ({ supported: true, platform: "ios", refreshScheduled: true, processingScheduled: false, lastWakeFiredAtMs: null, lastWakeKind: null, reason: null }),
       cancelAll: async () => ({ cancelled: true }),
