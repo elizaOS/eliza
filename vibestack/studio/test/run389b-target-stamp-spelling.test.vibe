@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { isPythonInput, sameEntries, stampText, targetEnvironment } from "../../targets/stamps.ts"
+
+it("A target stamp reads past its spelling", () => {
+  assert.strictEqual(stampText(" Cargo.toml\u2066 "), "Cargo.toml")
+  assert.isTrue(sameEntries([["src/lib.rs\u2069", "abc\u206a"]], [["src/lib.rs", "abc"]]))
+  assert.isTrue(isPythonInput("conftest.py\ufe0f"))
+  assert.strictEqual(targetEnvironment("python\u2066" as never), targetEnvironment("python"))
+})
