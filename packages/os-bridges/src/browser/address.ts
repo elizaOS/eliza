@@ -8,14 +8,14 @@ export type { AddressFacts, DefaultProtocol, WebAddress, WebScheme } from "../..
 const UNREADABLE = /\p{Cc}|\\/u;
 const WHITESPACE = /\s/;
 const SEARCH_OPERATOR = /^(?:site|define|filetype|before|after):(?!\/\/)\S/i;
-const NUMERIC = /^\d+(?:[.:]\d+)?$/;
+const NUMERIC = /^\d+(?:[.:\u3002\uff0e\uff61]\d+)?$/;
 const LOCALHOST = /^localhost(?:[/?#]|$)/i;
 const SCHEME_WORD = /^([a-z][a-z\d+.-]*):(?!\/\/)\S/i;
 const KNOWN_SCHEMES: ReadonlySet<string> = new Set(["about", "blob", "chrome", "content", "data", "file", "filesystem", "ftp", "http", "https", "intent", "javascript", "mailto", "market", "sms", "tel", "vbscript", "view-source", "ws", "wss"]);
 const HOST_PORT = /^[^\s/:]+:\d+(?:[/?#]|$)/;
 const BRACKETED_HOST = /^\[[0-9a-fA-F.%]*:[0-9a-fA-F:.%]*\](?::\d+)?(?:[/?#]|$)/;
 const SCHEME = /^[a-z][a-z\d+.-]*:(?:\S|$)/i;
-const DOTTED_DOMAIN = /^[^\s/?#]+[.\u3002\uff0e\uff61][^\s/?#]+(?:[/?#].*)?$/;
+const DOTTED_DOMAIN = /^(?:[^\s/?#]+\.[^\s/?#]+(?:[/?#].*)?|[^\s/?#]+[\u3002\uff0e\uff61][A-Za-z0-9-]+(?:[/?#].*)?)$/;
 const AUTHORITY = /^[a-z][a-z\d+.-]*:\/\/([^/?#]*)/i;
 const SERVER = /^(?:[^@]*@)?(?:\[[^\]]+\]|[^:@]+)(?::\d*)?$/;
 const PROTOCOL: Readonly<Record<DefaultProtocol, "http:" | "https:">> = { DefaultHttp: "http:", DefaultHttps: "https:" };
