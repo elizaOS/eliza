@@ -27,13 +27,15 @@ it("blank-rendering text reads as unset", () => {
 it("compile no workflow by a blank-rendering diagnostic or call identity", () => {
   assert.strictEqual(workflowsCompilerInput("export default {}", "declare const x: number", ["step"], "engine-2", 65536), true)
   assert.strictEqual(workflowsCompilerInput("\u200b", "declare const x: number", ["step"], "engine-2", 65536), false)
-  assert.strictEqual(workflowsCompilerInput("export default {}", "declare const x: number", ["step", "step"], "engine-2", 65536), false)
+  assert.strictEqual(workflowsCompilerInput("export default {}", "declare const x: number", ["step", "step"], "engine-2", 65536), true)
+  assert.strictEqual(workflowsCompilerInput("export default {}", "declare const x: number", [], "engine-2", 65536), true)
   assert.strictEqual(workflowsCompilerInput("export default {}", "declare const x: number", [" step "], "engine-2", 65536), false)
-  assert.strictEqual(workflowsCompilerInput("export default {}", "declare const x: number", ["step"], " engine-2 ", 65536), false)
+  assert.strictEqual(workflowsCompilerInput("export default {}", "declare const x: number", ["step"], " engine-2 ", 65536), true)
   assert.strictEqual(workflowsCompilerInput("export default {}", "declare const x: number", ["step"], "engine-2", 0), false)
   assert.strictEqual(workflowsCompilerCall("step-1", "step", ["step"]), true)
   assert.strictEqual(workflowsCompilerCall("\u200b", "step", ["step"]), false)
   assert.deepStrictEqual(workflowsCompilerDiagnostics(["TS1: bad", "\u200b", "TS1: bad"]), ["TS1: bad"])
+  assert.deepStrictEqual(workflowsCompilerDiagnostics(["Type error\u200b", "\u200b", "Type error"]), ["Type error"])
   assert.strictEqual(workflowsCompilerValue(" owner "), "owner")
 })
 

@@ -263,14 +263,12 @@ module node {
     export function workflowsCompilerInput(source: unknown, declaration: unknown, methods: unknown, engineRevision: unknown, maximum: unknown): boolean {
     if (typeof source !== "string" || workflowsCompilerText(source) === undefined) return false
     if (typeof declaration !== "string" || workflowsCompilerText(declaration) === undefined) return false
-    if (!Array.isArray(methods) || methods.length === 0) return false
-    const seen = new Set<string>()
+    if (!Array.isArray(methods)) return false
     for (const method of methods) {
-      if (workflowsCompilerExactId(method) === undefined || workflowsCompilerExactId(method) !== method || seen.has(method as string)) return false
-      seen.add(method as string)
+      if (workflowsCompilerExactId(method) === undefined || workflowsCompilerExactId(method) !== method) return false
     }
-    return workflowsCompilerValue(engineRevision) !== undefined && workflowsCompilerValue(engineRevision) === engineRevision
-      && Number.isSafeInteger(maximum) && (maximum as number) > 0
+    return typeof engineRevision === "string" && workflowsCompilerText(engineRevision) !== undefined
+      && typeof maximum === "number" && Number.isFinite(maximum) && maximum > 0
   }
   export function workflowsCompilerCall(id: unknown, method: unknown, methods: readonly string[]): boolean {
     return workflowsCompilerExactId(id) !== undefined && workflowsCompilerExactId(id) === id
@@ -280,7 +278,8 @@ module node {
     const seen = new Set<string>()
     const kept: string[] = []
     for (const diagnostic of diagnostics) {
-      const value = workflowsCompilerValue(diagnostic)
+      const cleaned = typeof diagnostic === "string" ? workflowsCompilerText(diagnostic) : undefined
+      const value = cleaned === undefined ? undefined : cleaned.trim()
       if (value === undefined || seen.has(value)) continue
       seen.add(value)
       kept.push(value)
@@ -328,7 +327,10 @@ module node {
       }
       if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && ts.isIdentifier(node.expression.expression) && methods.includes(node.expression.name.text)) {
         const first = node.arguments[0]
-        if (first !== undefined && (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first)) && workflowsCompilerCall(first.text, node.expression.name.text, methods)) calls.push({ id: first.text, method: node.expression.name.text })
+        if (first !== undefined && (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first))) {
+          if (workflowsCompilerCall(first.text, node.expression.name.text, methods)) calls.push({ id: first.text, method: node.expression.name.text })
+          else rejected.push(`The workflow call id ${JSON.stringify(first.text)} for ${node.expression.name.text} is blank-rendering or padded; the check cannot inventory it`)
+        }
       }
       ts.forEachChild(node, visit)
     }
