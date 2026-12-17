@@ -271,6 +271,12 @@ export function videoServiceFormat(format: unknown): string | undefined {
 export function videoServicePath(path: unknown): string | undefined {
   return videoServiceValue(path)
 }
+export function videoServiceOption(path: unknown): boolean {
+  // A supplied-but-blank directory is not the same as an omitted one: an
+  // omitted allowedLocalRoot means no local restriction downstream, so a
+  // blank root must fail closed instead of widening local-file access.
+  return path === undefined || videoServiceValue(path) !== undefined
+}
 export function videoServiceRun(source: unknown, job: unknown, formatName: unknown): boolean {
   return videoServiceValue(source) !== undefined && videoServiceValue(job) !== undefined
     && videoServiceValue(formatName) !== undefined
@@ -417,6 +423,7 @@ export function videoServiceTranscript(text: unknown): string | undefined {
 }
 import {
   videoServiceFormat,
+  videoServiceOption,
   videoServicePath,
   videoServiceRun,
   videoServiceTranscript,
@@ -520,6 +527,7 @@ effect function readRemoteVideo(source: string, kind: VideoInputKind) {
 }
 
 effect function readLocalVideo(source: string, allowedLocalRoot?: string) {
+  if (!videoServiceOption(allowedLocalRoot)) throw new VideoFailure({ reason: "The allowed local video directory names nothing visible." })
   const localPath = parseLocalVideoPath(source)
   if (localPath === undefined) throw new VideoFailure({ reason: "A local video source must be a valid file path." })
   const limit = requestedDownloadLimit("LocalVideo")
@@ -720,6 +728,9 @@ export class VideoService extends Service {
 
   constructor(runtime?: IAgentRuntime, options: VideoServiceOptions = {}) {
     super(runtime)
+    if (!videoServiceOption(options.cacheDir) || !videoServiceOption(options.allowedLocalRoot)) {
+      throw new VideoFailure({ reason: "A supplied video cache directory or allowed local root must name a visible directory." })
+    }
     this.#configuredCacheDir = videoServicePath(options.cacheDir)
     this.#allowedLocalRoot = videoServicePath(options.allowedLocalRoot)
   }
@@ -920,4 +931,4 @@ export const plugin: Plugin = {
   services: [VideoService],
 }
 export default plugin
-export { videoServiceFormat, videoServiceId, videoServicePath, videoServiceRun, videoServiceText, videoServiceTranscript, videoServiceValue } from node
+export { videoServiceFormat, videoServiceId, videoServiceOption, videoServicePath, videoServiceRun, videoServiceText, videoServiceTranscript, videoServiceValue } from node
