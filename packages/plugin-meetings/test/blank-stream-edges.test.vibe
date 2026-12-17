@@ -34,6 +34,7 @@ it("stream no speaker by a blank-rendering name or timing", () => {
   assert.strictEqual(meetingsStreamResult(1.5, 2), true)
   assert.strictEqual(meetingsStreamResult(Number.NaN, 2), false)
   assert.strictEqual(meetingsStreamResult(undefined, -1), false)
+  assert.strictEqual(meetingsStreamName(" Ana "), "Ana")
   assert.strictEqual(meetingsStreamValue(" owner "), "owner")
 })
 

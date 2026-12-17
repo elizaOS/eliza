@@ -582,22 +582,25 @@ export class SpeakerStreamManager {
   onSegmentConfirmed: ((event: ConfirmedSegmentEvent) => void) | null = null
 
   constructor(config?: SpeakerStreamManagerConfig) {
-    const sane = meetingsStreamConfig(config) ? config : undefined
-    this.minAudioDurationSec = sane?.minAudioDurationSec ?? 2
-    this.submitIntervalSec = sane?.submitIntervalSec ?? 2
-    this.confirmThreshold = sane?.confirmThreshold ?? 2
-    this.maxBufferDurationSec = sane?.maxBufferDurationSec ?? 30
-    this.idleTimeoutSec = sane?.idleTimeoutSec ?? 15
-    this.sampleRate = sane?.sampleRate ?? MEETING_AUDIO_SAMPLE_RATE
-    this.now = sane?.now ?? Date.now
+    const positive = (value: number | undefined, fallback: number) =>
+      value !== undefined && Number.isFinite(value) && value > 0 ? value : fallback
+    this.minAudioDurationSec = positive(config?.minAudioDurationSec, 2)
+    this.submitIntervalSec = positive(config?.submitIntervalSec, 2)
+    this.confirmThreshold = config?.confirmThreshold !== undefined
+      && Number.isSafeInteger(config.confirmThreshold) && config.confirmThreshold >= 1 ? config.confirmThreshold : 2
+    this.maxBufferDurationSec = positive(config?.maxBufferDurationSec, 30)
+    this.idleTimeoutSec = positive(config?.idleTimeoutSec, 15)
+    this.sampleRate = positive(config?.sampleRate, MEETING_AUDIO_SAMPLE_RATE)
+    this.now = typeof config?.now === "function" ? config.now : Date.now
   }
 
   addSpeaker(speakerKey: string, speakerName: string): void {
     if (this.buffers.has(speakerKey)) return
+    const name = meetingsStreamName(speakerName) ?? meetingsStreamName(speakerKey) ?? "Speaker"
     const now = this.now()
     this.buffers.set(speakerKey, {
       speakerKey,
-      speakerName,
+      speakerName: name,
       chunks: [],
       totalSamples: 0,
       confirmedSamples: 0,
@@ -617,7 +620,7 @@ export class SpeakerStreamManager {
     })
     const handle = schedulePeriodic(this.submitIntervalSec * 1000, () => this.trySubmit(speakerKey))
     this.handles.set(speakerKey, handle)
-    logger.debug(`[MeetingPipeline] Added speaker stream "${speakerName}" (${speakerKey})`)
+    logger.debug(`[MeetingPipeline] Added speaker stream "${name}" (${speakerKey})`)
   }
 
   feedAudio(speakerKey: string, audio: Float32Array): void {
@@ -644,7 +647,8 @@ export class SpeakerStreamManager {
     generation?: number,
   ): void {
     const buffer = this.buffers.get(speakerKey)
-    if (!buffer || !meetingsStreamResult(segmentEndSec, generation)) return
+    if (!buffer) return
+    if (!meetingsStreamResult(segmentEndSec, generation)) { buffer.inFlight = false; return }
     const submitGen = generation ?? this.submitGeneration.get(speakerKey)
     if (submitGen !== undefined && submitGen < buffer.generation) return
     buffer.inFlight = false
