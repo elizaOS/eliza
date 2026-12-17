@@ -126,8 +126,58 @@ interface ProviderAccessLog {
   composeStartedAt: number
 }
 
+// eslint-disable-next-line no-control-regex
+export function providerGateText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function providerGateSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const providerGateValueIdFields = new Set(["name", "require", "type", "kind", "source"])
+const providerGateValueSourceFields = new Set([])
+export function providerGateValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (providerGateValueIdFields.has(field)) return providerGateText(value)
+    if (providerGateValueSourceFields.has(field)) return providerGateSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(providerGateValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = providerGateText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (providerGateValueIdFields.has(field) || providerGateValueSourceFields.has(field)) ? field : clean
+      const cleaned = providerGateValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function providerGateName(value: unknown): string {
+  return typeof value === "string" ? providerGateText(value) : ""
+}
+
 function isOwnerExclusive(provider: Provider): boolean {
-  return provider.disclosureGate?.require === "owner_exclusive"
+  return typeof provider.disclosureGate?.require === "string" && providerGateText(provider.disclosureGate.require) === "owner_exclusive"
 }
 
 function isRestrictedGate(gate: RoleGate | undefined): gate is RoleGate {
@@ -190,7 +240,7 @@ effect function selectProviderNames(
   const providerNames = new Set<string>()
   if (filterList) {
     for (const name of filterList) {
-      providerNames.add(name)
+      providerNames.add(providerGateText(name))
     }
   } else {
     for (const p of runtime.providers.filter((p) => !p.private && !p.dynamic)) {
@@ -200,12 +250,12 @@ effect function selectProviderNames(
       ) {
         continue
       }
-      providerNames.add(p.name)
+      providerNames.add(providerGateText(p.name))
     }
   }
   if (!filterList && includeList && includeList.length > 0) {
     for (const name of includeList) {
-      providerNames.add(name)
+      providerNames.add(providerGateText(name))
     }
   }
 
@@ -239,7 +289,7 @@ effect function selectProviderNames(
     }
   }
   if (filterList) {
-    const allowed = new Set(filterList)
+    const allowed = new Set(filterList.map((name) => providerGateText(name)))
     for (const name of providerNames) {
       if (!allowed.has(name)) providerNames.delete(name)
     }
@@ -259,7 +309,7 @@ effect function admitProviders(
   let ownerDisclosureDecision: OwnerExclusiveDisclosureDecision | undefined
   let containsOwnerExclusiveProvider = false
   for (const provider of runtime.providers) {
-    if (!providerNames.has(provider.name)) {
+    if (!providerNames.has(providerGateText(provider.name))) {
       continue
     }
     const ownerExclusive = isOwnerExclusive(provider)
@@ -690,7 +740,7 @@ effect function composeState(
   const providerSelectionKey = JSON.stringify([...selectedProviderNames].sort())
   const cachedState = candidate.data.__providerSelectionKey === providerSelectionKey ? candidate : emptyState()
 
-  const refreshSet = refreshProviders !== null ? new Set(refreshProviders) : null
+  const refreshSet = refreshProviders !== null ? new Set(refreshProviders.map((name) => providerGateText(name))) : null
   const cachedProviderNames = refreshSet
     ? new Set(Object.keys(cachedProviders(cachedState) ?? {}))
     : null

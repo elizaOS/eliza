@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { providerGateText, providerGateValue } from "../src/runtime/state-composition.vibe"
+
+it("A provider reads past its spelling", () => {
+  assert.strictEqual(providerGateText(" ow\u2066ner "), "owner")
+  assert.strictEqual(providerGateText("owner_\u2069exclusive"), "owner_exclusive")
+  assert.strictEqual(providerGateText("pro\u206avider"), "provider")
+  assert.deepStrictEqual(providerGateValue({ require: "a\ufe0f", note: " keep\u200cme\u2069 " }), { require: "a", note: " keep\u200cme\u2069 " })
+})
