@@ -1659,9 +1659,11 @@ describe('Slack security hardening for webhooks and inbound file downloads (spec
         isTrustedSlackFileUrl("http://files.slack.com/files-pri/T1-F1/report.png"),
         isTrustedSlackFileUrl("https://evil.example/files-pri/T1-F1/report.png"),
         isTrustedSlackFileUrl("https://user:pass@files.slack.com/files-pri/T1-F1/report.png"),
+        isTrustedSlackFileUrl("https://files.slack.com:8443/files-pri/T1-F1/report.png"),
+        isTrustedSlackFileUrl("https://files.slack.com:443/files-pri/T1-F1/report.png"),
         isTrustedSlackFileUrl("not-a-url"),
       ],
-      [true, true, false, false, false, false],
+      [true, true, false, false, false, false, true, false],
     )
 
     const authHeaders: (string | null)[] = []
@@ -1689,6 +1691,7 @@ describe('Slack security hardening for webhooks and inbound file downloads (spec
     assert.strictEqual(try failureCode("http://files.slack.com/files-pri/T1-F1/report.png"), "SLACK_FILE_HOST_UNTRUSTED")
     assert.strictEqual(try failureCode("https://evil.example/files-pri/T1-F1/report.png"), "SLACK_FILE_HOST_UNTRUSTED")
     assert.strictEqual(try failureCode("https://user:pass@files.slack.com/files-pri/T1-F1/report.png"), "SLACK_FILE_HOST_UNTRUSTED")
+    assert.strictEqual(try failureCode("https://files.slack.com:8443/files-pri/T1-F1/report.png"), "SLACK_FILE_HOST_UNTRUSTED")
     assert.strictEqual(try failureCode("https://files.slack-gov.com/files-pri/T1-F1/report.png", "html"), "SLACK_FILE_DOWNLOAD_UNAUTHORIZED")
     assert.strictEqual(try failureCode("https://files.slack-gov.com/files-pri/T1-F1/report.png", "html", 1024, "text/html"), "OK")
     assert.strictEqual(try failureCode("https://files.slack.com/files-pri/T1-F1/report.png", "redirect-login"), "SLACK_FILE_HOST_UNTRUSTED")
