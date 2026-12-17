@@ -10,6 +10,56 @@ import type {
   MessageConnectorManageServerDestination,
 } from "../types/runtime.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function manageDestText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function manageDestSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const manageDestValueIdFields = new Set(["source", "accountId", "serverId", "messageServerId", "destinationWorldId", "role", "id", "worldId", "roomId", "targetId", "kind", "type"])
+const manageDestValueSourceFields = new Set([])
+export function manageDestValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (manageDestValueIdFields.has(field)) return manageDestText(value)
+    if (manageDestValueSourceFields.has(field)) return manageDestSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(manageDestValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = manageDestText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (manageDestValueIdFields.has(field) || manageDestValueSourceFields.has(field)) ? field : clean
+      const cleaned = manageDestValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function manageDestName(value: unknown): string {
+  return typeof value === "string" ? manageDestText(value) : ""
+}
+
 function denial(
   code: string,
   message: string,
@@ -18,10 +68,10 @@ function denial(
   return new ElizaError(message, {
     code,
     context: {
-      source: destination.source,
-      accountId: destination.accountId,
-      serverId: destination.serverId,
-      destinationWorldId: destination.destinationWorldId,
+      source: manageDestText(destination.source),
+      accountId: manageDestText(destination.accountId),
+      serverId: manageDestText(destination.serverId),
+      destinationWorldId: manageDestText(destination.destinationWorldId),
     },
   })
 }
@@ -31,11 +81,13 @@ effect function authorizeManageServerDestination(
   requesterEntityId: UUID,
   destination: MessageConnectorManageServerDestination,
 ): MessageConnectorManageServerAuthorization!(ElizaError | Foreign) {
+  destination = manageDestValue(destination) as MessageConnectorManageServerDestination
+  requesterEntityId = manageDestText(requesterEntityId) as UUID
   const world = try foreign(() => runtime.getWorld(destination.destinationWorldId))
   if (
     !world
-    || world.agentId !== runtime.agentId
-    || world.messageServerId !== destination.messageServerId
+    || manageDestText(world.agentId) !== manageDestText(runtime.agentId)
+    || manageDestText(world.messageServerId ?? "") !== destination.messageServerId
   ) {
     throw denial(
       "MANAGE_SERVER_DESTINATION_UNBOUND",
@@ -45,10 +97,10 @@ effect function authorizeManageServerDestination(
   }
   const serverRooms = (try foreign(() => runtime.getRooms(world.id))).filter(
     (room) =>
-      room.worldId === world.id
-      && room.source === destination.source
-      && room.serverId === destination.serverId
-      && room.messageServerId === destination.messageServerId,
+      manageDestText(room.worldId ?? "") === manageDestText(world.id)
+      && manageDestText(room.source) === destination.source
+      && manageDestText(room.serverId ?? "") === destination.serverId
+      && manageDestText(room.messageServerId ?? "") === destination.messageServerId,
   )
   if (serverRooms.length === 0) {
     throw denial(
@@ -68,15 +120,15 @@ effect function authorizeManageServerDestination(
     ),
     foreign(() => runtime.getRoomsForParticipant(runtime.agentId)),
   ]
-  const agentRooms = new Set(agentRoomIds)
-  const destinationRoomIds = new Set(serverRooms.map((room) => room.id))
+  const agentRooms = new Set(agentRoomIds.map((roomId) => manageDestText(roomId)))
+  const destinationRoomIds = new Set(serverRooms.map((room) => manageDestText(room.id)))
 
   for (let index = 0; index < requesterEntityIds.length; index += 1) {
     const entityId = requesterEntityIds[index]
     if (!entityId) continue
     const sharedDestinationRoomIds = Array.from(
       new Set(requesterRoomLists[index] ?? []),
-    ).filter(
+    ).map((roomId) => manageDestText(roomId)).filter(
       (roomId) => agentRooms.has(roomId) && destinationRoomIds.has(roomId),
     )
     if (sharedDestinationRoomIds.length === 0) continue
@@ -86,12 +138,12 @@ effect function authorizeManageServerDestination(
       world.metadata as RolesWorldMetadata | undefined,
       entityId,
     )
-    if (!hasAtLeastRole(role, "ADMIN")) continue
+    if (!hasAtLeastRole(manageDestText(role) as typeof role, "ADMIN")) continue
     return {
       ...destination,
       requesterEntityId,
       authorizedEntityId: entityId,
-      role: role === "OWNER" ? "OWNER" : "ADMIN",
+      role: manageDestText(role) === "OWNER" ? "OWNER" : "ADMIN",
       bindingRoomIds: sharedDestinationRoomIds,
     }
   }
