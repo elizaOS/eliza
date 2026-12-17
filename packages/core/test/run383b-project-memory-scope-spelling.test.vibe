@@ -10,4 +10,5 @@ it("Project memory reads past its spelling", () => {
   const upper = scopeMemoryFilterToProjectOrThrow({ worldId: ` ${String(plain.worldId).toUpperCase()}\u2069 ` as never }, { agentId, projectId: "proj-1\u206a" })
   assert.strictEqual(upper.worldId, plain.worldId)
   assert.deepStrictEqual(scopeMemoryFilterToProjectOrThrow({}, { agentId, projectId: "\ufe0f" }), {})
+  assert.notStrictEqual(scopeMemoryFilterToProjectOrThrow({}, { agentId, projectId: "PROJ-1" }).worldId, plain.worldId)
 })
