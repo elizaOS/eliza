@@ -1,0 +1,27 @@
+import { assert, describe, it } from "@effect/vitest"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { FocusBackend, enableFocus, reconcileFocus } from "../src/index.vibe"
+import { owner } from "../src/senders.auth.vibe"
+
+describe("blocker zero-width owner id", () => {
+  it.effect("keys each focus block by the owner its zero-width characters hide", effect () => {
+    const backend: FocusBackend.Shape = {
+      effect apply() { return true },
+      effect read() { return true },
+      effect clear() { return true },
+      effect installedApps() { return [] },
+    }
+    provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, backend) {
+      const enabled = try enableFocus({
+        ownerId: owner("own\u200ber-1\u2066\u2069\u206a\ufe0f"), blockKind: "WebsiteBlock",
+        targets: ["social.example"], deadline: 30 * 60_000,
+      })
+      const reconciled = try reconcileFocus("owner-1", "WebsiteBlock")
+      try Effect.try(() => {
+        assert.strictEqual(enabled.ownerId, "owner-1")
+        assert.strictEqual(reconciled.ownerId, "owner-1")
+        assert.deepStrictEqual(reconciled.targets, ["social.example"])
+      })
+    }
+  })
+})
