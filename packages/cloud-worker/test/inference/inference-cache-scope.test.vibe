@@ -1,0 +1,19 @@
+// spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"
+import { assert, describe, it } from "@effect/vitest"
+import { inferenceCache } from "../../src/services/inference-cache.vibe"
+
+describe("Inference cache scope", () => {
+  it("two cache endpoints under one origin keep separate scopes", () => {
+    const cacheAt = (path: string) => inferenceCache(
+      { INFERENCE_CACHE_URL: `https://cache.example${path}`, INFERENCE_CACHE_TOKEN: "test-token" },
+      "deployment",
+      "policy",
+    )
+    const first = cacheAt("/tenant-a")
+    const second = cacheAt("/tenant-b")
+    assert.notStrictEqual(first, undefined)
+    assert.notStrictEqual(second, undefined)
+    assert.notStrictEqual(first?.scopeId, second?.scopeId)
+    assert.strictEqual(cacheAt("/tenant-a")?.scopeId, first?.scopeId)
+  })
+})
