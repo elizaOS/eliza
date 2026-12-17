@@ -6,4 +6,16 @@ it("An identity cluster reads past its spelling", async () => {
   const authority = { getCluster: async () => ({ agentId: " AGENT-9\u2069 ", canonicalPrincipalId: "Person-1\u206a", principalIds: [" person-1 ", "PERSON-2\ufe0f"], generation: "2" }) }
   const runtime = { agentId: "agent-9", getService: () => authority } as never
   assert.deepStrictEqual(await getVerifiedRelatedEntityIdsPromise(runtime, "person-2" as never), ["person-2", "person-1"])
+  const rejects = async (cluster: unknown) => {
+    const bad = { agentId: "agent-9", getService: () => ({ getCluster: async () => cluster }) } as never
+    let threw = false
+    try { await getVerifiedRelatedEntityIdsPromise(bad, "person-2" as never) } catch { threw = true }
+    return threw
+  }
+  const base = { agentId: "agent-9", canonicalPrincipalId: "person-1", principalIds: ["person-1", "person-2"] }
+  assert.isTrue(await rejects({ ...base, generation: true }))
+  assert.isTrue(await rejects({ ...base, generation: null }))
+  assert.isTrue(await rejects({ ...base, generation: "" }))
+  assert.isTrue(await rejects({ ...base, generation: "0x10" }))
+  assert.isTrue(await rejects({ ...base, principalIds: ["person-1", "person-2", "\u2066"], generation: 2 }))
 })

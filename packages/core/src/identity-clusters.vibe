@@ -73,7 +73,8 @@ effect function verifiedClusterIds(runtime: IAgentRuntime, entityId: UUID) {
     if (!cluster) return [plainEntityId as UUID]
     const members = plainIds(cluster.principalIds)
     const canonical = clusterIdText(cluster.canonicalPrincipalId)
-    const generation = Number(cluster.generation)
+    const generationText = typeof cluster.generation === "string" ? clusterIdText(cluster.generation) : ""
+    const generation = typeof cluster.generation === "number" ? cluster.generation : /^[0-9]+$/.test(generationText) ? Number(generationText) : Number.NaN
     const principalIds = plainIds([plainEntityId, canonical, ...members])
     if (
       clusterIdText(cluster.agentId) !== clusterIdText(runtime.agentId)
@@ -81,6 +82,7 @@ effect function verifiedClusterIds(runtime: IAgentRuntime, entityId: UUID) {
       || generation < 0
       || !members.includes(plainEntityId as UUID)
       || !members.includes(canonical as UUID)
+      || cluster.principalIds.some((id) => typeof id !== "string" || clusterIdText(id) === "")
       || principalIds.length === 0
     ) {
       throw new ElizaError("Identity authority returned an invalid cluster", {
