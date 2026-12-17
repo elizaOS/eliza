@@ -44,7 +44,7 @@ const pascal = (label: string) => {
 /** A bound as `[least, greatest]`, when the metadata wrote it as two numbers. */
 export const storyPair = (bound: unknown): [number, number] | undefined => {
   if (!Array.isArray(bound) || bound.length !== 2) return undefined;
-  const values = bound.map((n) => typeof n === "string" ? Number(storyText(n)) : Number(n));
+  const values = bound.map((n) => typeof n === "number" ? n : typeof n === "string" && /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(storyText(n)) ? Number(storyText(n)) : Number.NaN);
   return values.every((n) => Number.isFinite(n)) ? (values as [number, number]) : undefined;
 };
 const pair = storyPair;
