@@ -256,7 +256,8 @@ function knownList(document: RemindersSnapshot, listId: string | undefined): str
 }
 
 function subtasksOf(subtasks: readonly ReminderSubtask[]): ReminderSubtask[] {
-  return subtasks.map((sub, index) => ({ id: sub.id.trim() || `sub-${index + 1}`, title: sub.title.trim(), done: sub.done }))
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  return subtasks.map((sub, index) => ({ id: sub.id.trim() || `sub-${index + 1}`, title: sub.title.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim(), done: sub.done }))
 }
 
 export function createItem(document: RemindersSnapshot, now: number, input: NewItem): Changed<ReminderItem> {
@@ -265,7 +266,8 @@ export function createItem(document: RemindersSnapshot, now: number, input: NewI
     id: input.id,
     listId: knownList(document, input.listId) ?? defaultListId,
     title: capped(input.title.trim(), 240),
-    notes: capped((input.notes ?? "").trim(), 2000),
+    // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+    notes: capped((input.notes ?? "").replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim(), 2000),
     dueDate,
     dueMinute: dueDate === null || input.dueMinute == null ? null : clamp(input.dueMinute, 0, 1439),
     alertMinutes: dueDate === null || input.alertMinutes == null ? null : clamp(input.alertMinutes, 0, 1440),
@@ -294,7 +296,8 @@ function patchedItem(document: RemindersSnapshot, existing: ReminderItem, patch:
     ...existing,
     listId: knownList(document, patch.listId) ?? existing.listId,
     title: patch.title === undefined ? existing.title : capped(patch.title.trim(), 240) || existing.title,
-    notes: patch.notes === undefined ? existing.notes : capped(patch.notes.trim(), 2000),
+    // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+    notes: patch.notes === undefined ? existing.notes : capped(patch.notes.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim(), 2000),
     dueDate,
     dueMinute: dueDate === null ? null : patch.dueMinute === undefined ? existing.dueMinute : patch.dueMinute === null ? null : clamp(patch.dueMinute, 0, 1439),
     alertMinutes: dueDate === null ? null : patch.alertMinutes === undefined ? existing.alertMinutes : patch.alertMinutes === null ? null : clamp(patch.alertMinutes, 0, 1440),
