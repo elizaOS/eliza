@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { cityForZone } from "../src/cities.vibe"
+
+describe("cityForZone zero-width zone", () => {
+  it.effect("finds the city a zone its zero-width characters hide names", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(cityForZone("Asia\u200b/Tokyo")?.city, "Tokyo")
+      assert.strictEqual(cityForZone("Asia/Tokyo")?.city, "Tokyo")
+      assert.isUndefined(cityForZone("Nowhere/Special"))
+    })
+  })
+})
