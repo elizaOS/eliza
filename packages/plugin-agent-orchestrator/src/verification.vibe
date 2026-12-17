@@ -172,7 +172,7 @@ export schema CompletionEnvelope {
 export function parseCompletionEnvelope(rawText: string): CompletionEnvelope | undefined {
   const fenced = [...rawText.matchAll(/```(completion-envelope|json)\s*\n([\s\S]*?)```/giu)]
   const closing = fenced.filter((block) => block[1]?.toLowerCase() === "completion-envelope").at(-1) ?? fenced.at(-1)
-  const body = closing ? closing[2] ?? "" : rawText.trim()
+  const body = closing ? (closing[2] ?? "").trim() : rawText.trim()
   if (!body.startsWith("{")) return undefined
   try {
     const parsed: unknown = JSON.parse(body)
