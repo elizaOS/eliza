@@ -8,7 +8,7 @@ describe("gateway zero-width endpoint stable id", () => {
       tlsEnabled: false, isLocal: true,
     }
     const port = {
-      startDiscovery: async () => ({ gateways: [endpoint], status: "done" }),
+      startDiscovery: async () => ({ gateways: [endpoint, { ...endpoint, stableId: "gw-1" }, { ...endpoint, stableId: "\u200b\u2066" }], status: "done" }),
       getDiscoveredGateways: async () => ({ gateways: [endpoint], status: "done" }),
     }
     const discovered = try discoverGateways(undefined, port as never)
@@ -17,5 +17,6 @@ describe("gateway zero-width endpoint stable id", () => {
       [discovered.gateways[0]?.stableId, listed.gateways[0]?.stableId],
       ["gw-1", "gw-1"],
     ))
+    try Effect.try(() => assert.strictEqual(discovered.gateways.length, 1))
   })
 })
