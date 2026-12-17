@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { runtimeEventText, runtimeEventValue } from "../src/runtime.vibe"
+
+it("A runtime event reads past its spelling", () => {
+  assert.strictEqual(runtimeEventText(" message\u2066Received "), "messageReceived")
+  assert.strictEqual(runtimeEventText("act\u2069ion"), "action")
+  assert.strictEqual(runtimeEventText("wor\u206ald"), "world")
+  assert.deepStrictEqual(runtimeEventValue({ event: "a\ufe0f", note: " keep\u200cme\u2069 " }), { event: "a", note: " keep\u200cme\u2069 " })
+})
