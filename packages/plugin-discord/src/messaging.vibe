@@ -127,6 +127,7 @@ export function chunkDiscordText(text: string, opts: ChunkDiscordTextOpts = {}):
   const flush = (reopenFence: boolean): void => {
     if (bufferLines.length === 0) return
     let out = [...bufferLines]
+    const carriedBlankLines = openFence && openerBufferIndex >= 0 ? bufferLines.slice(openerBufferIndex + 1) : []
     if (openFence) {
       if (openerBufferIndex >= 0) {
         out = out.slice(0, openerBufferIndex)
@@ -143,10 +144,10 @@ export function chunkDiscordText(text: string, opts: ChunkDiscordTextOpts = {}):
       }
     }
     if (reopenFence && openFence) {
-      bufferLines = [openFence.openLine]
-      bufferChars = openFence.openLine.length
+      bufferLines = [openFence.openLine, ...carriedBlankLines]
+      bufferChars = bufferLines.reduce((total, line) => total + line.length, bufferLines.length - 1)
       openerBufferIndex = 0
-      reopenedOnly = true
+      reopenedOnly = carriedBlankLines.length === 0
     } else {
       bufferLines = []
       bufferChars = 0

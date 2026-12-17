@@ -23,3 +23,24 @@ it("A fenced block split at a chunk boundary never sends an empty code block (sp
   assert.deepStrictEqual(sentCode, code)
   assert.isTrue(chunks.join("\n").includes("That is the whole change."))
 })
+
+it("A fenced block split after a blank code line keeps that blank line (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => {
+  const intro = Array.from({ length: 13 }, (_, i) => `Sentence number ${i} explains a step.`)
+  const code = Array.from({ length: 6 }, (_, i) => `const value${i} = compute(${i});`)
+  const text = `${intro.join("\n")}\n\n\`\`\`ts\n\n${code.join("\n")}\n\`\`\``
+  const chunks = chunkDiscordText(text)
+  for (const chunk of chunks) {
+    assert.isTrue(chunk.length <= 2000)
+    assert.isFalse(/(^|\n)```[^\n]*\n```(\n|$)/.test(chunk), `empty code block in chunk: ${JSON.stringify(chunk)}`)
+  }
+  const sentCode: string[] = []
+  for (const chunk of chunks) {
+    let inFence = false
+    for (const line of chunk.split("\n")) {
+      if (line.startsWith("```")) inFence = !inFence
+      else if (inFence) sentCode.push(line)
+    }
+    assert.isFalse(inFence)
+  }
+  assert.deepStrictEqual(sentCode, ["", ...code])
+})
