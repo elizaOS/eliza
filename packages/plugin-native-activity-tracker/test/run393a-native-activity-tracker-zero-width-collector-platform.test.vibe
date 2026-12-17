@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { activityCollectorMachine, currentCollectorState, startActivityCollector, stopActivityCollector } from "../src/index.vibe"
+
+describe("collector zero-width platform", () => {
+  it.effect("starts the collector for the platform its zero-width characters hide", effect () => {
+    provide activityCollectorMachine() {
+      const started = try startActivityCollector("Mac\u200bCollector\u2066\u2069\u206a\ufe0f" as never, true)
+      const state = try currentCollectorState()
+      try stopActivityCollector()
+      try Effect.try(() => {
+        assert.strictEqual(started.running, true)
+        assert.strictEqual(state.running, true)
+      })
+    }
+  })
+})
