@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { describeCodamaType, normalizeName, normalizeToCodama, solanaText } from "../../targets/solana-idl.ts"
+import { describeCodamaType, normalizeName, normalizeToCodama, solanaText, solanaValue } from "../../targets/solana-idl.ts"
 
 it("A Solana IDL reads past its spelling", () => {
   assert.strictEqual(solanaText(" pubkey\u2066 "), "pubkey")
@@ -9,4 +9,5 @@ it("A Solana IDL reads past its spelling", () => {
   assert.strictEqual(root.program.name, "program")
   assert.strictEqual(root.program.instructions[0].arguments[0].type.kind, "numberTypeNode")
   assert.strictEqual(root.program.instructions[0].arguments[1].type.kind, "publicKeyTypeNode")
+  assert.deepStrictEqual(solanaValue({ name: "prog\u2066ram", docs: [" keep\nme\u200d "], default: " padded ", ["a\u2069"]: 1, a: 2 }), { name: "program", docs: [" keep\nme\u200d "], default: " padded ", a: 1 })
 })
