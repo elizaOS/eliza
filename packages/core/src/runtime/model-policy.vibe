@@ -18,15 +18,34 @@ import type { IAgentRuntime } from "../types/runtime.vibe"
 import { assertModelOutputComplete } from "../utils/model-errors.vibe"
 import { isPlainObject } from "../utils/type-guards.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function modelText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function modelValue(value: unknown): unknown {
+  if (typeof value === "string") return modelText(value)
+  if (Array.isArray(value)) return value.map((item) => modelValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[modelText(key)] = modelValue(item)
+    return plain
+  }
+  return value
+}
+
+export function modelName(value: unknown): string {
+  return typeof value === "string" ? modelText(value) : ""
+}
+
 export function isUnavailableLocalModel(error: unknown): boolean {
+  const record = modelValue(error) as { code?: unknown; reason?: unknown } | null
   return (
-    typeof error === "object"
-    && error !== null
-    && "code" in error
-    && error.code === "LOCAL_INFERENCE_UNAVAILABLE"
-    && "reason" in error
-    && (error.reason === "backend_unavailable"
-      || error.reason === "capability_unavailable")
+    typeof record === "object"
+    && record !== null
+    && record.code === "LOCAL_INFERENCE_UNAVAILABLE"
+    && (record.reason === "backend_unavailable"
+      || record.reason === "capability_unavailable")
   )
 }
 
@@ -48,14 +67,14 @@ export class NoModelProviderConfiguredError extends ElizaError {
   }
 }
 
-export const TEXT_GENERATION_MODEL_KEYS: readonly string[] = TEXT_GENERATION_MODEL_TYPES
+export const TEXT_GENERATION_MODEL_KEYS: readonly string[] = TEXT_GENERATION_MODEL_TYPES.map((key) => modelText(key))
 
 const TEXT_GENERATION_MODEL_KEY_SET: ReadonlySet<string> = new Set(
   TEXT_GENERATION_MODEL_KEYS,
 )
 
 export function isTextGenerationModelKey(modelKey: string): boolean {
-  return TEXT_GENERATION_MODEL_KEY_SET.has(modelKey)
+  return TEXT_GENERATION_MODEL_KEY_SET.has(modelText(modelKey))
 }
 
 export function resolveStructuredStreamFields(
@@ -67,17 +86,19 @@ export function resolveStructuredStreamFields(
   if (!skeleton || !requested?.length) {
     return { fields, parts }
   }
-  for (const { field, partKinds } of requested) {
+  for (const requestedField of requested) {
+    const field = modelText(requestedField.field)
+    const partKinds = requestedField.partKinds?.map((kind) => modelText(kind))
     if (fields.includes(field)) continue
-    const span = skeleton.spans.find((entry) => entry.key === field)
+    const span = skeleton.spans.find((entry) => modelText(entry.key) === field)
     if (!span) continue
-    if (span.kind === "free-string") {
+    if (modelText(span.kind) === "free-string") {
       fields.push(field)
       continue
     }
     if (partKinds?.length) {
       fields.push(field)
-      parts[field] = partKinds
+      parts[field] = [...new Set(partKinds)]
     }
   }
   return { fields, parts }
@@ -86,14 +107,9 @@ export function resolveStructuredStreamFields(
 export function isTextStreamResult(
   value: JsonValue | object,
 ): value is TextStreamResult {
-  return (
-    typeof value === "object"
-    && value !== null
-    && "textStream" in value
-    && "text" in value
-    && "usage" in value
-    && "finishReason" in value
-  )
+  if (typeof value !== "object" || value === null) return false
+  const keys = Object.keys(value).map((key) => modelText(key))
+  return ["textStream", "text", "usage", "finishReason"].every((key) => keys.includes(key))
 }
 
 export error InvalidTextResult { message: string }
@@ -109,9 +125,9 @@ export effect function assertModelResultPresent(
       if (typeof result.textStream?.[Symbol.asyncIterator] === "function") {
         return
       }
-    } else if ("text" in result && typeof result.text === "string") return
+    } else if (typeof (modelValue(result) as { text?: unknown }).text === "string") return
   }
-  throw new InvalidTextResult({ message: `Invalid text result for model type ${modelType}` })
+  throw new InvalidTextResult({ message: `Invalid text result for model type ${modelText(modelType)}` })
 }
 
 export effect function assertRuntimeModelOutputComplete(args: {
@@ -120,12 +136,12 @@ export effect function assertRuntimeModelOutputComplete(args: {
   model: string
 }) {
   if (typeof args.result !== "object" || args.result === null) return
-  const record = args.result as { finishReason?: unknown }
+  const record = modelValue(args.result) as { finishReason?: unknown }
   if (!("finishReason" in record)) return
   try assertModelOutputComplete({
     finishReason: try foreign(() => record.finishReason),
-    provider: args.provider,
-    model: args.model,
+    provider: modelText(args.provider),
+    model: modelText(args.model),
   })
 }
 
@@ -133,7 +149,7 @@ export function readReasoningTokensFromResponse(
   response: unknown,
 ): number | undefined {
   if (typeof response !== "object" || response === null) return undefined
-  const record = response as Record<string, unknown>
+  const record = modelValue(response) as Record<string, unknown>
   const usage = isPlainObject(record.usage) ? record.usage : undefined
   if (usage && typeof usage.reasoningTokens === "number") {
     return finiteNonNegative(usage.reasoningTokens)
@@ -161,7 +177,7 @@ export function readReasoningTokensFromResponse(
 
 export function readTokenUsageFromResponse(response: unknown): ModelLogUsage | undefined {
   if (typeof response !== "object" || response === null) return undefined
-  const record = response as Record<string, unknown>
+  const record = modelValue(response) as Record<string, unknown>
   const usage = isPlainObject(record.usage) ? record.usage : undefined
   const count = (value: unknown) => typeof value === "number" ? finiteNonNegative(value) : undefined
   const promptTokens = count(usage?.promptTokens)
@@ -213,23 +229,23 @@ export function resolveProviderModelString(
   optionsModel?: string,
   effectiveModelId?: string,
 ): string {
-  if (effectiveModelId) return effectiveModelId
-  if (optionsModel) return optionsModel
+  if (effectiveModelId && modelText(effectiveModelId)) return modelText(effectiveModelId)
+  if (optionsModel && modelText(optionsModel)) return modelText(optionsModel)
 
   for (
     const candidate of getModelFallbackChain(
       resolvedModelType as ModelTypeName,
     )
   ) {
-    const settingKey = SLOT_MODEL_SETTINGS.get(candidate)
+    const settingKey = SLOT_MODEL_SETTINGS.get(modelText(candidate))
     if (!settingKey) continue
     for (const prefix of PROVIDER_MODEL_SETTING_PREFIXES) {
-      const val = runtime.getSetting(`${prefix}${settingKey}`)
-      if (typeof val === "string" && val) return val
+      const val = runtime.getSetting(`${modelText(prefix)}${modelText(settingKey)}`)
+      if (typeof val === "string" && modelText(val)) return modelText(val)
     }
   }
 
-  return resolvedModelType
+  return modelText(resolvedModelType)
 }
 
 const CANONICAL_TEXT_CAPABILITY_SETTING = "ELIZA_CANONICAL_LLM_TEXT_ENABLED"
@@ -241,8 +257,8 @@ export function isCanonicalModelCapabilityDisabled(
 ): boolean {
   const setting = isTextGenerationModelKey(modelType)
     ? runtime.getSetting(CANONICAL_TEXT_CAPABILITY_SETTING)
-    : modelType === ModelType.TEXT_EMBEDDING
+    : modelText(modelType) === ModelType.TEXT_EMBEDDING
     ? runtime.getSetting(CANONICAL_EMBEDDING_CAPABILITY_SETTING)
     : undefined
-  return setting === false || String(setting).trim().toLowerCase() === "false"
+  return setting === false || modelText(String(setting)).toLowerCase() === "false"
 }
