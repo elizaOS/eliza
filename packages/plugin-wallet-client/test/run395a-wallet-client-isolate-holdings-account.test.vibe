@@ -24,6 +24,7 @@ describe("wallet isolate holdings account", () => {
     const client = createWalletClient({ baseUrl: "https://agent.local" })
     provide Layer.succeed(HttpClient.HttpClient, fakeHttp) {
       try client.holdings({ family: "ev\u2066m\u2069\u200b\u206a\ufe0f", address: "0x\u2066A1\u2069" } as never)
+      try client.holdings({ family: "\u2066\ufe0f", address: " \u2069" } as never) catch () => undefined
     }
     try Effect.try(() => assert.deepStrictEqual(seen, [
       "https://agent.local/api/wallet/holdings?family=evm&account=0xA1",

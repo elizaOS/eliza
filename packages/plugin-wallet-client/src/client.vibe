@@ -78,18 +78,26 @@ export function createWalletClient(options: WalletClientOptions = {}): WalletCli
     return Schema.decodeUnknownEffect(schema)(raw) catch effect (cause) => { throw new WalletClientMalformed({ path, cause }) }
   }
 
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const cleanSelector = (value: string) => value.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim())}&account=${encodeURIComponent(selected.address.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+
+  effect function holdings(selected?: WalletKeyAddress) {
+    if (selected === undefined) return try request("GET", walletPaths.holdings, WalletHoldings)
+    const family = cleanSelector(selected.family)
+    const address = cleanSelector(selected.address)
+    // Fail locally: an all-invisible selector must not become a
+    // `family=&account=` request the server has to guess at.
+    if (family === "" || address === "") {
+      throw new WalletClientRefused({ status: 400, code: "invalid_request", reason: "A holdings family and account are required." })
+    }
+    return try request("GET", `${walletPaths.holdings}?family=${encodeURIComponent(family)}&account=${encodeURIComponent(address)}`, WalletHoldings)
+  }
+
   return {
     status: () => request("GET", walletPaths.wallet, WalletStatus),
     create: () => request("POST", walletPaths.wallet, WalletStatus, {}),
     switchTo: (on) => request("POST", walletPaths.switch, WalletStatus, { on }),
-    holdings: (selected) => request(
-      "GET",
-      selected === undefined
-        ? walletPaths.holdings
-        // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
-        : `${walletPaths.holdings}?family=${encodeURIComponent(selected.family.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim())}&account=${encodeURIComponent(selected.address.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim())}`,
-      WalletHoldings,
-    ),
+    holdings,
     activity: () => request("GET", walletPaths.activity, WalletActivity),
     requests: () => request("GET", walletPaths.requests, WalletRequests),
     ask: (input) => request("POST", walletPaths.requests, WalletRequestRow, input),
