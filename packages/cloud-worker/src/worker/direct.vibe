@@ -54,9 +54,23 @@ const googleMountRoutes = new Map<string, GoogleMountRoute>([
 ])
 const refusal = (status: number, error: string) => WorkerResponse.json({ error }, { status })
 
+export function mountText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function mountPath(value: string): string {
+  const plain = mountText(value).replace(/\/{2,}/g, "/")
+  return plain.length > 1 ? plain.replace(/\/+$/, "") : plain
+}
+
+export function mountOrigin(value: string | null | undefined): string {
+  return mountText(value ?? "").replace(/\/+$/, "").toLowerCase()
+}
+
 export function googleMountRoute(method: string, path: string): GoogleMountAccess | undefined {
-  const route = googleMountRoutes.get(path)
-  return route !== undefined && (method === route[0] || method === "OPTIONS") ? route[1] : undefined
+  const route = googleMountRoutes.get(mountPath(path))
+  const plainMethod = mountText(method).toUpperCase()
+  return route !== undefined && (plainMethod === route[0] || plainMethod === "OPTIONS") ? route[1] : undefined
 }
 
 function admitMountedDevice(request: Request, db: Client, access: "MailLease" | "Device", countRequest = true) {
@@ -80,7 +94,7 @@ function admitMountedDevice(request: Request, db: Client, access: "MailLease" | 
 async function googleMountRequest<E extends MountBindings>(request: Request, env: E, db: Client, ports: WorkerPorts<E>, access: GoogleMountAccess) {
   const browser = !request.headers.has("authorization")
   const origin = request.headers.get("origin")
-  if (browser && origin !== env.WEB_ORIGIN && !(access === "MountCallback" && origin === null)) return refusal(403, "forbidden_origin")
+  if (browser && mountOrigin(origin) !== mountOrigin(env.WEB_ORIGIN) && !(access === "MountCallback" && origin === null)) return refusal(403, "forbidden_origin")
   if (!googleMountAdmits(access, !browser)) return refusal(401, "authentication_required")
   const deviceWrite = googleMountDeviceWrite(access, !browser)
   const credential = access === "MountArrival" ? await cloudCredential(request) : null
@@ -108,7 +122,7 @@ async function googleMountRequest<E extends MountBindings>(request: Request, env
 }
 
 export async function directGmailResponse(request: Request, routePath: string, env: MountBindings, db: Client, providerFetch: typeof fetch): Promise<HttpServerResponse.HttpServerResponse | undefined> {
-  if (request.method !== "GET" || !directGmailPaths.has(routePath)) return undefined
+  if (mountText(request.method).toUpperCase() !== "GET" || !directGmailPaths.has(mountPath(routePath))) return undefined
   const authorization = bearerToken(request.headers.get("authorization") ?? undefined)
   const lease = authorization !== undefined && leaseAccessPattern.test(authorization)
   const credential = lease ? null : await cloudCredential(request)
@@ -200,7 +214,7 @@ function directRoutes<E extends MountBindings>(): ReadonlyArray<DirectRoute<E>> 
 }
 
 export function ownsDirectRoute<E extends MountBindings>(path: string, ports: WorkerPorts<E>): boolean {
-  return directRoutes<E>().some((route) => route.owns(path, ports))
+  return directRoutes<E>().some((route) => route.owns(mountPath(path), ports))
 }
 
 function corsFor(request: Request, env: MountBindings, path: string) {
@@ -216,7 +230,7 @@ function corsFor(request: Request, env: MountBindings, path: string) {
         : "Authorization, Content-Type, Idempotency-Key",
     } : {}),
   })
-  return { origin, cors, foreign: origin !== null && origin !== env.WEB_ORIGIN && origin !== env.PUBLIC_API_ORIGIN }
+  return { origin, cors, foreign: origin !== null && mountOrigin(origin) !== mountOrigin(env.WEB_ORIGIN) && mountOrigin(origin) !== mountOrigin(env.PUBLIC_API_ORIGIN) }
 }
 
 export async function directRequest<E extends MountBindings>(request: Request, env: E, ports: WorkerPorts<E>, google?: { access: GoogleMountAccess; enabled: boolean }, decision?: () => Promise<Response>): Promise<Response> {
