@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { currentTalkListener } from "../src/index.vibe"
+
+describe("currentTalkListener zero-width conversation id", () => {
+  it.effect("forwards talk events for the conversation its zero-width characters hide", effect () => {
+    const session = {
+      conversationId: "talk-1", ownerSession: true, active: true,
+      captureLease: true, outputFocus: true, onCall: false,
+    }
+    const forwarded: string[] = []
+    const listener = currentTalkListener(() => session as never, "talk\u200b-1\u2066\u2069\u206a\ufe0f", "TalkTranscript", (value: string) => { forwarded.push(value) })
+    listener("hello")
+    try Effect.try(() => assert.deepStrictEqual(forwarded, ["hello"]))
+  })
+})
