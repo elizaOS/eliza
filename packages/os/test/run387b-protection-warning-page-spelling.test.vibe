@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { protectionAlarm, protectionPage, protectionText } from "../browser/protection/extension.mjs"
+
+it("A protection page reads past its spelling", () => {
+  assert.strictEqual(protectionText(" warning.html\u2066 "), "warning.html")
+  assert.strictEqual(protectionPage(" ./WARNING.html\u2069 "), "warning.html")
+  assert.strictEqual(protectionAlarm(" eliza-protection-refresh\u206a "), "eliza-protection-refresh")
+  assert.strictEqual(protectionText("open-temporarily\ufe0f"), "open-temporarily")
+})
