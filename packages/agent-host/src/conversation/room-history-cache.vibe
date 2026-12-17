@@ -15,6 +15,13 @@ interface MutableRoomHistory {
   readonly limit: number
 }
 
+const uuidShape = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+export function roomHistoryKey(roomId: unknown): string {
+  const text = String(roomId)
+  return uuidShape.test(text) ? text.toLowerCase() : text
+}
+
 function compareDesc(left: Memory, right: Memory): number {
   const createdDiff = (right.createdAt ?? 0) - (left.createdAt ?? 0)
   if (createdDiff !== 0) return createdDiff
@@ -27,7 +34,7 @@ export class AdapterRoomHistoryCache {
   private readonly rooms = new Map<string, MutableRoomHistory>()
 
   get(roomId: UUID, limit: number): CachedRoomHistory | undefined {
-    const key = String(roomId)
+    const key = roomHistoryKey(roomId)
     const entry = this.rooms.get(key)
     if (entry === undefined || entry.limit < limit) return undefined
     this.rooms.delete(key)
@@ -40,7 +47,7 @@ export class AdapterRoomHistoryCache {
   }
 
   put(roomId: UUID, limit: number, recent: readonly Memory[], totalCount: number | undefined): void {
-    const key = String(roomId)
+    const key = roomHistoryKey(roomId)
     this.rooms.delete(key)
     if (this.rooms.size >= maxCachedRooms) {
       const oldest = this.rooms.keys().next().value
@@ -56,7 +63,7 @@ export class AdapterRoomHistoryCache {
   appendInserted(memories: readonly Memory[]): void {
     for (const memory of memories) {
       if (memory.roomId === undefined) continue
-      const entry = this.rooms.get(String(memory.roomId))
+      const entry = this.rooms.get(roomHistoryKey(memory.roomId))
       if (entry === undefined) continue
       if (memory.id !== undefined && entry.recent.some((existing) => existing.id === memory.id)) continue
       if (entry.totalCount !== undefined) entry.totalCount += 1
@@ -77,7 +84,7 @@ export class AdapterRoomHistoryCache {
   patchUpdated(memories: readonly Memory[]): void {
     for (const memory of memories) {
       if (memory.id === undefined) continue
-      const roomKey = memory.roomId === undefined ? undefined : String(memory.roomId)
+      const roomKey = memory.roomId === undefined ? undefined : roomHistoryKey(memory.roomId)
       if (roomKey !== undefined) {
         const entry = this.rooms.get(roomKey)
         if (entry === undefined) continue
@@ -96,7 +103,7 @@ export class AdapterRoomHistoryCache {
   }
 
   invalidateRooms(rooms: readonly UUID[]): void {
-    for (const roomId of rooms) this.rooms.delete(String(roomId))
+    for (const roomId of rooms) this.rooms.delete(roomHistoryKey(roomId))
   }
 
   invalidateAll(): void {

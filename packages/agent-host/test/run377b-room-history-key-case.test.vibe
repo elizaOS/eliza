@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { AdapterRoomHistoryCache, roomHistoryKey } from "../src/conversation/room-history-cache.vibe"
+
+it("A room history reads past the letter case of its room id", () => {
+  assert.strictEqual(roomHistoryKey("00000000-0000-4000-8000-0000000000A1"), "00000000-0000-4000-8000-0000000000a1")
+  const cache = new AdapterRoomHistoryCache()
+  cache.put("00000000-0000-4000-8000-0000000000A1" as never, 2, [], 0)
+  assert.strictEqual(cache.get("00000000-0000-4000-8000-0000000000a1" as never, 2)?.totalCount, 0)
+  assert.notStrictEqual(roomHistoryKey("abc"), roomHistoryKey("abc\u200b"))
+  cache.put("abc" as never, 2, [], 1)
+  assert.strictEqual(cache.get("abc\u200b" as never, 2), undefined)
+  const upper = "00000000-0000-4000-8000-0000000000B2"
+  const lower = "00000000-0000-4000-8000-0000000000b2"
+  cache.put(lower as never, 2, [{ id: "m1", roomId: lower, createdAt: 1 } as never], 1)
+  cache.appendInserted([{ id: "m2", roomId: upper, createdAt: 2 } as never])
+  assert.strictEqual(cache.get(lower as never, 2)?.recent.length, 2)
+  cache.invalidateRooms([upper as never])
+  assert.strictEqual(cache.get(lower as never, 2), undefined)
+})
