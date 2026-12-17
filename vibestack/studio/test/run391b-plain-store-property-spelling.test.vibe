@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { deepEqual, propertyMode, propertyText, wireValue } from "../../testing/plain-properties.ts"
+
+it("A plain store check reads past its spelling", () => {
+  assert.strictEqual(propertyText(" nightly\u2066 "), "nightly")
+  assert.strictEqual(propertyMode("nightly\u2069"), "nightly")
+  assert.deepStrictEqual(wireValue({ ["type\u206a"]: "pay\ufe0f", amount: 2 }), { type: "pay", amount: 2 })
+  assert.strictEqual(deepEqual({ ["state\u2066"]: "open\u2069" }, { state: "open" }), true)
+  assert.strictEqual(deepEqual(new Map([["owner\u206a", 1]]), new Map([["owner", 1]])), true)
+  assert.strictEqual(propertyMode("normal\ufe0f"), "normal")
+})
