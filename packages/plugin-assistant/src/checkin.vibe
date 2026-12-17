@@ -63,6 +63,18 @@ function judgeSummary(text: string | undefined, reportDate: string): RenderResul
     const namesReportDay = Number(slash[3]) === year && ((monthFirst && first === month && second === day) || (dayFirst && first === day && second === month))
     if (!namesReportDay) return "WrongDaySummary"
   }
+  for (const dotted of summary.matchAll(/\b(\d{4})[.-](\d{1,2})[.-](\d{1,2})\b/gu)) {
+    if (Number(dotted[1]) !== year || Number(dotted[2]) !== month || Number(dotted[3]) !== day) return "WrongDaySummary"
+  }
+  for (const dotted of summary.matchAll(/\b(\d{1,2})[.-](\d{1,2})[.-](\d{4})\b/gu)) {
+    const first = Number(dotted[1])
+    const second = Number(dotted[2])
+    const monthFirst = first >= 1 && first <= 12 && second >= 1 && second <= 31
+    const dayFirst = second >= 1 && second <= 12 && first >= 1 && first <= 31
+    if (monthFirst && dayFirst && first !== second) return "WrongDaySummary"
+    const namesReportDay = Number(dotted[3]) === year && ((monthFirst && first === month && second === day) || (dayFirst && first === day && second === month))
+    if (!namesReportDay) return "WrongDaySummary"
+  }
   return year === undefined ? "WrongDaySummary" : "ValidSummary"
 }
 
