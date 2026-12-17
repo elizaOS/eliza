@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { hasPythonDirective, pythonSource, pythonText } from "../../python-contracts.ts"
+
+it("A Python contract reads past its spelling", () => {
+  assert.strictEqual(pythonText(" contracts.py\u2066 "), "contracts.py")
+  assert.strictEqual(pythonSource("\ufeff#\u2069@ ensures True"), "#@ ensures True")
+  assert.isTrue(hasPythonDirective(Buffer.from("#\u206a@ requires True")))
+  assert.isTrue(hasPythonDirective(Buffer.from("# @\ufe0f ensures True")))
+  assert.isFalse(hasPythonDirective(Buffer.from("# plain comment\u2066")))
+})
