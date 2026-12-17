@@ -1,0 +1,41 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { ensureSymlinkPromise } from "../src/utils/filesystem.vibe"
+
+module node {
+  import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+
+  export async function runEnsureSymlinkScenario(
+    ensure: (target: string, linkPath: string) => Promise<void>,
+  ): Promise<{ content: string; refusedOtherTarget: boolean }> {
+    const dir = await mkdtemp(join(tmpdir(), "ensure-symlink-"))
+    try {
+      const target = join(dir, "target.txt")
+      const other = join(dir, "other.txt")
+      const link = join(dir, "link.txt")
+      await writeFile(target, "target")
+      await writeFile(other, "other")
+      await ensure(target, link)
+      // The same link again, spelled relative to the link's directory, is already ensured.
+      await ensure("target.txt", link)
+      let refusedOtherTarget = false
+      try {
+        await ensure(other, link)
+      } catch {
+        refusedOtherTarget = true
+      }
+      return { content: await readFile(link, "utf8"), refusedOtherTarget }
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
+}
+import { runEnsureSymlinkScenario } from node
+
+it("ensureSymlink keeps a link that already names its target and refuses a link naming another (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", async () => {
+  const result = await runEnsureSymlinkScenario((target, linkPath) => ensureSymlinkPromise(target, linkPath))
+  assert.strictEqual(result.content, "target")
+  assert.strictEqual(result.refusedOtherTarget, true)
+})
