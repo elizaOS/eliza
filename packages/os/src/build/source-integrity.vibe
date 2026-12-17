@@ -90,13 +90,26 @@ const ENTRY_MODES: Readonly<Record<string, EntryMode>> = { "100644": "RegularEnt
 const LITERAL_OUTPUT = /^(?:[A-Za-z0-9_.-]+\/)+\*\*$/
 const TASK_NAME = /^[A-Za-z0-9:_-]+$/
 
+export function sourceText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
+export function sourcePin(value: string): string {
+  return sourceText(value).replace(/^(?:sha256:|git:)/i, "").toLowerCase()
+}
+
+export function sourcePath(value: string): string {
+  return sourceText(value).replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "")
+}
+
 function isCommit(value: string): value is Commit {
   return /^[0-9a-f]{40}$/.test(value)
 }
 
 effect function parseCommit(value: string) {
-  if (!isCommit(value)) throw new NotACommit({ value })
-  return value
+  const pin = sourcePin(value)
+  if (!isCommit(pin)) throw new NotACommit({ value })
+  return pin as Commit
 }
 
 effect function run(tool: string, args: readonly string[], cwd: string) {
@@ -135,7 +148,7 @@ effect function trackedEntries(directory: string, pin: Commit) {
   return listing.split("\0").filter((record) => record !== "").map((record): TrackedEntry => {
     const tab = record.indexOf("\t")
     const [mode = "", , oid = ""] = record.slice(0, tab).split(" ")
-    return { mode: ENTRY_MODES[mode], oid, name: record.slice(tab + 1) }
+    return { mode: ENTRY_MODES[sourceText(mode)], oid: sourcePin(oid), name: record.slice(tab + 1) }
   })
 }
 
@@ -167,7 +180,7 @@ effect function readJson(directory: string, file: string) {
   const files = try FileSystem.FileSystem
   const path = try Path.Path
   const text = try readable(directory, files.readFileString(path.join(directory, file)))
-  return try Effect.try({ try: (): unknown => JSON.parse(text), catch: () => new SourceUnreadable({ directory, message: `${file} is not JSON` }) })
+  return try Effect.try({ try: (): unknown => JSON.parse(text.replace(/^[\s\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]+/gu, "")), catch: () => new SourceUnreadable({ directory, message: `${file} is not JSON` }) })
 }
 
 function field(value: unknown, key: string): unknown {
@@ -185,8 +198,8 @@ function pnpmPackages(text: string): string[] {
     if (/^packages:\s*$/.test(line)) {
       inside = true
     } else if (inside) {
-      const item = /^\s+-\s*(["']?)([^"'#\s]+)\1\s*(?:#.*)?$/.exec(line)
-      if (item?.[2] !== undefined) patterns.push(item[2])
+      const item = /^\s+-\s*(["']?)([^"'#\s]+)\1\s*(?:#.*)?$/.exec(sourceText(line))
+      if (item?.[2] !== undefined) patterns.push(sourcePath(item[2]))
       else if (/^\S/.test(line)) inside = false
     }
   }
@@ -194,9 +207,10 @@ function pnpmPackages(text: string): string[] {
 }
 
 function inWorkspace(directory: string, patterns: readonly string[]): boolean {
-  const included = patterns.filter((pattern) => !pattern.startsWith("!"))
-  const excluded = patterns.filter((pattern) => pattern.startsWith("!")).map((pattern) => pattern.slice(1))
-  return included.some((pattern) => globMatches(directory, pattern)) && !excluded.some((pattern) => globMatches(directory, pattern))
+  const plain = patterns.map((pattern) => sourceText(pattern).startsWith("!") ? "!" + sourcePath(sourceText(pattern).slice(1)) : sourcePath(pattern))
+  const included = plain.filter((pattern) => !pattern.startsWith("!"))
+  const excluded = plain.filter((pattern) => pattern.startsWith("!")).map((pattern) => pattern.slice(1))
+  return included.some((pattern) => globMatches(sourcePath(directory), pattern)) && !excluded.some((pattern) => globMatches(sourcePath(directory), pattern))
 }
 
 effect function generatedLocations(directory: string, tracked: ReadonlySet<string>, allowances: WorkspaceAllowances) {
@@ -208,7 +222,7 @@ effect function generatedLocations(directory: string, tracked: ReadonlySet<strin
   const patterns = [...strings(declared), ...strings(field(declared, "packages")), ...pnpm]
   const tasks = field(tracked.has("turbo.json") ? try readJson(directory, "turbo.json") : undefined, "tasks")
   const taskEntries = typeof tasks === "object" && tasks !== null ? Object.entries(tasks) : []
-  const roots = ["node_modules/", ".turbo/cache/", ...(allowances.generatedDirectories ?? []).map((value) => `${value}/`)]
+  const roots = ["node_modules/", ".turbo/cache/", ...(allowances.generatedDirectories ?? []).map((value) => `${sourcePath(value)}/`)]
   const logs = new Set<string>()
   const workspaces = [...tracked].filter((file) => file.endsWith("/package.json")).map((file) => file.slice(0, -"/package.json".length)).filter((workspace) => inWorkspace(workspace, patterns))
   for (const workspace of workspaces) {
@@ -223,7 +237,7 @@ effect function generatedLocations(directory: string, tracked: ReadonlySet<strin
       if (TASK_NAME.test(taskName)) logs.add(`${workspace}/.turbo/turbo-${taskName.replaceAll(":", "$colon$")}.log`)
     }
   }
-  const named = new Set(allowances.generatedFiles ?? [])
+  const named = new Set((allowances.generatedFiles ?? []).map(sourcePath))
   return (file: string) => named.has(file) || logs.has(file) || roots.some((root) => file.startsWith(root))
 }
 
@@ -234,7 +248,7 @@ effect function firstUnexpectedExtra(directory: string, tracked: ReadonlySet<str
 
 effect function inspectWorkspace(directory: string, pin: Commit, allowances: WorkspaceAllowances) {
   const headCommit = try headOf(directory)
-  const segments = [...(allowances.generatedFiles ?? []), ...(allowances.generatedDirectories ?? [])].map((value) => value.split("/"))
+  const segments = [...(allowances.generatedFiles ?? []), ...(allowances.generatedDirectories ?? [])].map((value) => sourcePath(value).split("/"))
   const rootExact = try isCheckoutRoot(directory)
   const checked = segments.every(explicitPath) && rootExact
   const entries = checked ? try trackedEntries(directory, pin) : []
@@ -271,11 +285,11 @@ effect function cacheAtPin(cache: string, pin: Commit) {
   if (info?.type !== "Directory" || !(try isCheckoutRoot(cache))) return false
   const head = try run("git", ["rev-parse", "HEAD"], cache)
   const sparse = try run("git", ["config", "--bool", "--get", "core.sparseCheckout"], cache)
-  return head.code === 0 && head.stdout.trim() === pin && sparse.stdout.trim() !== "true"
+  return head.code === 0 && sourcePin(head.stdout) === pin && sourceText(sparse.stdout).toLowerCase() !== "true"
 }
 
 effect function cacheClean(cache: string, pin: Commit) {
-  return (try git(cache, ["rev-parse", "HEAD"])).trim() === pin && (try git(cache, ["status", "--porcelain", "--untracked-files=no"])) === ""
+  return sourcePin(try git(cache, ["rev-parse", "HEAD"])) === pin && sourceText(try git(cache, ["status", "--porcelain", "--untracked-files=no"])) === ""
 }
 
 effect function copyCommittedEntries(cache: string, destination: string, pin: Commit) {
@@ -334,9 +348,11 @@ export effect function prepareCommittedSource<A, E, R>(request: PrepareRequest<A
   }
 }
 
-export effect function exportCommittedSources(source: string, commit: string, into: string, paths: readonly string[]) {
+export effect function exportCommittedSources(rawSource: string, commit: string, into: string, rawPaths: readonly string[]) {
   const files = try FileSystem.FileSystem
-  const destination = (try Path.Path).resolve(into)
+  const source = sourceText(rawSource)
+  const paths = Array.from(new Set(rawPaths.map(sourcePath).filter(Boolean)))
+  const destination = (try Path.Path).resolve(sourceText(into))
   const pin = try parseCommit(commit)
   const rootExact = try isCheckoutRoot(source)
   const segments = paths.map((value) => value.split("/"))

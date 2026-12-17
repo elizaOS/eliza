@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { sourcePath, sourcePin, sourceText } from "../src/build/source-integrity.vibe"
+
+it("A source pin reads past its spelling", () => {
+  assert.strictEqual(sourcePin(" ABCDEF0123456789ABCDEF0123456789ABCDEF01\u2066 "), "abcdef0123456789abcdef0123456789abcdef01")
+  assert.strictEqual(sourcePath("./packages\\core\u2069"), "packages/core")
+  assert.strictEqual(sourcePath("generated/\u206a"), "generated")
+  assert.strictEqual(sourceText(" true\ufe0f "), "true")
+})
