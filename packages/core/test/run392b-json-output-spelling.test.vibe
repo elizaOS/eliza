@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { containsToolCallShapedMarkup, extractJsonObjects, jsonText, parseJsonObject, parsePseudoTagToolInvocations } from "../src/runtime/json-output.vibe"
+
+it("Model JSON reads past its spelling", () => {
+  assert.strictEqual(jsonText(" key\u2066 "), "key")
+  assert.deepStrictEqual(parseJsonObject("{\"name\u2069\":\"eliza\u206a\"}"), { name: "eliza" })
+  assert.deepStrictEqual(extractJsonObjects("x {\"a\ufe0f\":1} y"), ['{"a":1}'])
+  assert.strictEqual(containsToolCallShapedMarkup("<tool\u2066_call>"), true)
+  assert.deepStrictEqual(parsePseudoTagToolInvocations("<SEND\u2069_MESSAGE>{\"text\u206a\":\"hi\ufe0f\"}</SEND_MESSAGE>"), [{ name: "SEND_MESSAGE", params: { text: "hi" } }])
+  assert.strictEqual(parseJsonObject("not json\u2066"), null)
+})

@@ -3,8 +3,32 @@ import { Foreign, failingAs, thrown } from "../edge.vibe"
 import { unwrapWholeCodeFence } from "../markdown/code.vibe"
 import { formatError } from "../utils/errors.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function jsonText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function jsonSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+}
+
+export function jsonValue(value: unknown): unknown {
+  if (typeof value === "string") return jsonText(value)
+  if (Array.isArray(value)) return value.map((item) => jsonValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[jsonText(key)] = jsonValue(item)
+    return plain
+  }
+  return value
+}
+
+export function jsonName(value: unknown): string {
+  return typeof value === "string" ? jsonText(value) : ""
+}
+
 export function parseJsonObject<T extends object>(raw: string): T | null {
-  const trimmed = raw.trim()
+  const trimmed = jsonSource(raw).trim()
   if (!trimmed) {
     return null
   }
@@ -57,7 +81,7 @@ function parseObjectCandidate<T extends object>(candidate: string, extent: Objec
   try {
     const parsed = JSON.parse(candidate)
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      return parsed as T
+      return jsonValue(parsed) as T
     }
   } catch {
     if (extent === "whole") return null
@@ -66,7 +90,7 @@ function parseObjectCandidate<T extends object>(candidate: string, extent: Objec
     try {
       const parsed = JSON.parse(objectText)
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        return parsed as T
+        return jsonValue(parsed) as T
       }
     } catch {
       return null
@@ -76,6 +100,7 @@ function parseObjectCandidate<T extends object>(candidate: string, extent: Objec
 }
 
 export function extractJsonObjects(raw: string): string[] {
+  raw = jsonSource(raw)
   const objects: string[] = []
   let depth = 0
   let start = -1
@@ -369,14 +394,16 @@ const TRUNCATED_TOOL_CALL_RE = /<tool_call\b[^>]*>\s*(?=[A-Z][A-Z0-9_]{2,}|[\s\S
 const JSON_PUNCTUATION_ONLY_RE = /^[\s{}[\]":,]+$/
 
 export function containsToolCallShapedMarkup(text: string): boolean {
+  const plainText = jsonSource(text)
   return (
-    NATIVE_TOOL_CALL_MARKUP_RE.test(text) || PSEUDO_TOOL_TAG_OPEN_RE.test(text)
+    NATIVE_TOOL_CALL_MARKUP_RE.test(plainText) || PSEUDO_TOOL_TAG_OPEN_RE.test(plainText)
   )
 }
 
 export function parsePseudoTagToolInvocations(
   text: string | undefined,
 ): Array<{ name: string; params: Record<string, unknown> }> {
+  text = text === undefined ? undefined : jsonSource(text)
   if (!text?.includes("<")) return []
   const calls: Array<{ name: string; params: Record<string, unknown> }> = []
   for (const match of text.matchAll(PSEUDO_TAG_INVOCATION_RE)) {
@@ -384,8 +411,8 @@ export function parsePseudoTagToolInvocations(
       const parsed: unknown = JSON.parse(match[2])
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
         calls.push({
-          name: match[1],
-          params: parsed as Record<string, unknown>,
+          name: jsonText(match[1]),
+          params: jsonValue(parsed) as Record<string, unknown>,
         })
       }
     } catch {
@@ -395,7 +422,7 @@ export function parsePseudoTagToolInvocations(
 }
 
 export function stripJsonStructuralJunkReply(value: string): string {
-  const cleaned = value
+  const cleaned = jsonSource(value)
     .replace(PAIRED_TOOL_CALL_RE, "")
     .replace(TRUNCATED_TOOL_CALL_RE, "")
     .replace(PSEUDO_TOOL_TAG_BLOCK_RE, "")
