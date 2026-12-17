@@ -1,0 +1,34 @@
+import { assert, describe, it } from "@effect/vitest"
+import { inspectSmsSendStatus, sendNativeSms } from "../src/index.vibe"
+
+describe("messages zero-width operation id", () => {
+  it.effect("sends and inspects under the operation id its zero-width characters hide", effect () => {
+    const seen: string[] = []
+    const device = {
+      status: async () => ({
+        smsCapable: true,
+        permissions: { sms: "granted", sendSms: "granted", phoneState: "granted" },
+        roles: { sms: { held: true } },
+      }),
+      sendSms: async (_review: unknown, operationId: string) => {
+        seen.push(operationId)
+        return { status: "sent", parts: [{ sent: "success" }] }
+      },
+      smsSendResult: async (_review: unknown, operationId: string) => {
+        seen.push(operationId)
+        return { status: "sent", parts: [{ sent: "success" }] }
+      },
+    }
+    const sent = try sendNativeSms({
+      review: {} as never, operationId: "op\u200b-123\u2066\u2069\u206a\ufe0f" as never,
+      confirmedExactContent: true,
+    }, device as never)
+    const inspected = try inspectSmsSendStatus({
+      review: {} as never, operationId: "op\u2066-123\u2069" as never,
+    }, device as never)
+    try Effect.try(() => {
+      assert.deepStrictEqual(seen, ["op-123", "op-123"])
+      assert.strictEqual(sent.sendStatus, inspected.sendStatus)
+    })
+  })
+})
