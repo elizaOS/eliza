@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { defaultPriorityForCategory, notificationText, tierForPriority } from "../src/types/notification.vibe"
+
+it("A notification reads past its spelling", () => {
+  assert.strictEqual(notificationText(" Urgent\u2066 "), "urgent")
+  assert.strictEqual(tierForPriority("urgent\u2069" as never), "interrupt")
+  assert.strictEqual(tierForPriority("low\u206a" as never), "silent")
+  assert.strictEqual(defaultPriorityForCategory("approval\ufe0f" as never), "high")
+  assert.strictEqual(defaultPriorityForCategory("system\u2066" as never), "low")
+})
