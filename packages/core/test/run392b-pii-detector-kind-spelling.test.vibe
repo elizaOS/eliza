@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { cardBrand, detectPii, luhnValid, piiText } from "../src/security/pii-detectors.vibe"
+
+it("Personal data detection reads past its spelling", () => {
+  assert.strictEqual(piiText(" email\u2066 "), "email")
+  assert.strictEqual(luhnValid("4111\u2069111111111111"), true)
+  assert.strictEqual(cardBrand("4111\u206a111111111111"), "visa")
+  assert.deepStrictEqual(detectPii("mail a\ufe0f@example.com", { disabledKinds: new Set(["email\u2066"]) }).filter((m) => m.kind === "email"), [])
+  assert.strictEqual(luhnValid("4111\u2069111111111112"), false)
+})

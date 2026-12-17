@@ -7,6 +7,30 @@ import { findAllMnemonicPhrases } from "./bip39-wordlist.vibe"
 import { CEREBRAS_KEY_PATTERN, CODING_CONFIRMATION_PATTERN } from "./log-redaction.vibe"
 import { findPhoneSpans, PHONE_PATTERN } from "./phone-spans.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function piiText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function piiSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+}
+
+export function piiValue(value: unknown): unknown {
+  if (typeof value === "string") return piiText(value)
+  if (Array.isArray(value)) return value.map((item) => piiValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[piiText(key)] = piiValue(item)
+    return plain
+  }
+  return value
+}
+
+export function piiName(value: unknown): string {
+  return typeof value === "string" ? piiText(value) : ""
+}
+
 export interface PiiDetector {
   readonly kind: string
 
@@ -32,6 +56,7 @@ export interface PiiMatch {
 }
 
 export function luhnValid(digits: string): boolean {
+  digits = piiText(digits)
   if (digits.length === 0 || /\D/.test(digits)) return false
   let sum = 0
   let double = false
@@ -48,6 +73,7 @@ export function luhnValid(digits: string): boolean {
 }
 
 export function cardBrand(digits: string): string | null {
+  digits = piiText(digits)
   if (/^4\d{12}(?:\d{3})?(?:\d{3})?$/.test(digits)) return "visa"
   if (
     /^(?:5[1-5]\d{14}|2(?:22[1-9]|2[3-9]\d|[3-6]\d\d|7[01]\d|720)\d{12})$/.test(
@@ -525,10 +551,11 @@ export function detectPii(
   text: string,
   options: { disabledKinds?: ReadonlySet<string> } = {},
 ): PiiMatch[] {
-  const disabled = options.disabledKinds
+  text = piiSource(text)
+  const disabled = new Set([...(options.disabledKinds ?? [])].map((kind) => piiText(kind)))
   const candidates: PiiMatch[] = []
   for (const detector of PII_DETECTORS) {
-    if (disabled?.has(detector.kind)) continue
+    if (disabled.has(piiText(detector.kind))) continue
     if (detector.findSpans) {
       for (const span of detector.findSpans(text)) {
         if (span.value) {
