@@ -47,37 +47,6 @@ export function storyPathText(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
 }
 
-export function storyPathValue(value: unknown, depth = 0, seen: WeakSet<object> = new WeakSet()): unknown {
-  if (typeof value === "string") return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
-  if (Array.isArray(value)) {
-    if (depth >= 32 || seen.has(value)) return value
-    seen.add(value)
-    const items = value.map((item) => storyPathValue(item, depth + 1, seen))
-    seen.delete(value)
-    return items
-  }
-  if (typeof value === "object" && value !== null) {
-    const proto = Object.getPrototypeOf(value)
-    if (proto !== Object.prototype && proto !== null) return value
-    if (depth >= 32 || seen.has(value)) return value
-    seen.add(value)
-    const plain: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      const clean = storyPathText(key)
-      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
-      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: storyPathValue(item, depth + 1, seen), writable: true, enumerable: true, configurable: true })
-      else plain[clean] = storyPathValue(item, depth + 1, seen)
-    }
-    seen.delete(value)
-    return plain
-  }
-  return value
-}
-
-export function storyPathName(value: unknown): string {
-  return typeof value === "string" ? storyPathText(value) : ""
-}
-
 export const outOf = (root: string) => join(storyPathText(root), "generated", "stories");
 /** What each source gave, kept in a hidden directory, which no stage's key reads: it changes when only its inputs' hashes do. */
 const MANIFEST = ".cache/manifest.json";
@@ -106,9 +75,19 @@ const fileStamp = (file: string): string => {
   return stat ? `${stat.dev}:${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.size}` : "missing";
 };
 
+// Paths are canonicalised for classification and lookup, so two distinct
+// on-disk paths differing only by invisible characters would collide:
+// that is refused here instead of one silently stamping over the other.
 export function stampObserved(paths: Iterable<string>): Map<string, string> {
   const stamps = new Map<string, string>();
-  for (const file of paths) { const plain = storyPathText(file); stamps.set(plain, fileStamp(plain)); }
+  const seen = new Map<string, string>();
+  for (const file of paths) {
+    const plain = storyPathText(file);
+    const prior = seen.get(plain);
+    if (prior !== undefined && prior !== file) throw new Error(`story paths collide after cleaning: ${prior} and ${file}`);
+    seen.set(plain, file);
+    stamps.set(plain, fileStamp(plain));
+  }
   return stamps;
 }
 
@@ -315,8 +294,9 @@ export function listener(
   return {
     change(file?: string) {
       if (!file) { schedule(); return; }
-      const absolute = resolve(root, file);
-      if (!inside(output, absolute) && (inputs.has(absolute) || changes(file))) schedule();
+      const plain = storyPathText(file);
+      const absolute = resolve(root, plain);
+      if (!inside(output, absolute) && (inputs.has(absolute) || changes(plain))) schedule();
     },
     close() {
       closed = true;

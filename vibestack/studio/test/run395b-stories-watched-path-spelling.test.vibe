@@ -10,4 +10,11 @@ it("A story path reads past its spelling", () => {
   assert.strictEqual(watch("notes\u2069.txt"), false)
   const stamps = stampObserved(["/nope\u206a/missing.tsx"])
   assert.strictEqual(stamps.get("/nope/missing.tsx"), "missing")
+  let collided = false
+  try {
+    stampObserved(["/proj/src/App\u2066.tsx", "/proj/src/App.tsx"])
+  } catch {
+    collided = true
+  }
+  assert.strictEqual(collided, true)
 })
