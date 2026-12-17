@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { createMessageMemory, isCustomMetadata, isMessageMetadata, memoryText, shouldSkipResponseMemoryPersistence } from "../src/memory.vibe"
+
+it("A memory reads past its spelling", () => {
+  assert.strictEqual(memoryText(" message\u2066 "), "message")
+  assert.isTrue(isMessageMetadata({ ["type\u2069"]: "message\u206a" } as never))
+  assert.isFalse(isCustomMetadata({ type: "document\ufe0f" } as never))
+  const memory = createMessageMemory({ entityId: "entity-1\u2066" as never, roomId: "room-1" as never, content: { text: "hello" }, scope: "private\u2069" as never })
+  assert.strictEqual(memory.entityId, "entity-1")
+  assert.strictEqual(memory.metadata.scope, "private")
+  assert.isTrue(shouldSkipResponseMemoryPersistence({ content: { ["doNotPersist\u206a"]: true }, metadata: { type: "message" } } as never))
+})

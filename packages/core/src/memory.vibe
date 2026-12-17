@@ -14,7 +14,33 @@ import {
 } from "./types/memory.vibe"
 import type { Content, UUID } from "./types/primitives.vibe"
 
-export function createMessageMemory(params: {
+// eslint-disable-next-line no-control-regex
+export function memoryText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function memoryName(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase()
+}
+
+export function memoryValue(value: unknown): unknown {
+  if (typeof value === "string") return memoryText(value)
+  if (Array.isArray(value)) return value.map((item) => memoryValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[memoryText(key)] = memoryValue(item)
+    return plain
+  }
+  return value
+}
+
+export function memoryType(value: unknown): string {
+  const record = typeof value === "object" && value !== null ? memoryValue(value) as Record<string, unknown> : undefined
+  return typeof record?.type === "string" ? memoryName(record.type) : ""
+}
+
+export function createMessageMemory(rawParams: {
   id?: UUID
   entityId: UUID
   agentId?: UUID
@@ -23,6 +49,7 @@ export function createMessageMemory(params: {
   embedding?: number[]
   scope?: MemoryScope
 }): MessageMemory {
+  const params = memoryValue(rawParams) as typeof rawParams
   const { scope, ...memoryFields } = params
   const now = Date.now()
   return {
@@ -31,7 +58,7 @@ export function createMessageMemory(params: {
     metadata: {
       type: MemoryType.MESSAGE,
       timestamp: now,
-      scope: scope ?? (params.agentId ? "private" : "shared"),
+      scope: (scope ? memoryName(scope) as MemoryScope : undefined) ?? (params.agentId ? "private" : "shared"),
     },
   }
 }
@@ -39,35 +66,36 @@ export function createMessageMemory(params: {
 export function isDocumentMetadata(
   metadata: MemoryMetadata,
 ): metadata is DocumentMetadata {
-  return metadata.type === MemoryType.DOCUMENT
+  return memoryType(metadata) === MemoryType.DOCUMENT
 }
 
 export function isFragmentMetadata(
   metadata: MemoryMetadata,
 ): metadata is FragmentMetadata {
-  return metadata.type === MemoryType.FRAGMENT
+  return memoryType(metadata) === MemoryType.FRAGMENT
 }
 
 export function isMessageMetadata(
   metadata: MemoryMetadata,
 ): metadata is MessageMetadata {
-  return metadata.type === MemoryType.MESSAGE
+  return memoryType(metadata) === MemoryType.MESSAGE
 }
 
 export function isDescriptionMetadata(
   metadata: MemoryMetadata,
 ): metadata is DescriptionMetadata {
-  return metadata.type === MemoryType.DESCRIPTION
+  return memoryType(metadata) === MemoryType.DESCRIPTION
 }
 
 export function isCustomMetadata(
   metadata: MemoryMetadata,
 ): metadata is CustomMetadata {
+  const type = memoryType(metadata)
   return (
-    metadata.type !== MemoryType.DOCUMENT
-    && metadata.type !== MemoryType.FRAGMENT
-    && metadata.type !== MemoryType.MESSAGE
-    && metadata.type !== MemoryType.DESCRIPTION
+    type !== MemoryType.DOCUMENT
+    && type !== MemoryType.FRAGMENT
+    && type !== MemoryType.MESSAGE
+    && type !== MemoryType.DESCRIPTION
   )
 }
 
@@ -76,7 +104,7 @@ export function isDocumentMemory(
 ): memory is Memory & { metadata: DocumentMetadata } {
   return (
     memory.metadata !== undefined
-    && memory.metadata.type === MemoryType.DOCUMENT
+    && memoryType(memory.metadata) === MemoryType.DOCUMENT
   )
 }
 
@@ -85,7 +113,7 @@ export function isFragmentMemory(
 ): memory is Memory & { metadata: FragmentMetadata } {
   return (
     memory.metadata !== undefined
-    && memory.metadata.type === MemoryType.FRAGMENT
+    && memoryType(memory.metadata) === MemoryType.FRAGMENT
   )
 }
 
@@ -106,21 +134,21 @@ export effect function stampAppConversationProvenance<T extends Memory>(
   const metadataRecord = memory.metadata
       && typeof memory.metadata === "object"
       && !Array.isArray(memory.metadata)
-    ? (memory.metadata as Record<string, unknown>)
+    ? (memoryValue(memory.metadata) as Record<string, unknown>)
     : {}
   const readMetadataString = (key: string): string | undefined => {
-    const value = metadataRecord[key]
-    return typeof value === "string" && value.trim() ? value : undefined
+    const value = metadataRecord[memoryText(key)]
+    return typeof value === "string" && memoryText(value) ? memoryText(value) : undefined
   }
   const provider = readMetadataString("provider") ?? "client_chat"
   const accountId = readMetadataString("accountId") ?? agentId
   const platformMessageId = readMetadataString("platformMessageId") ?? memory.id
 
-  memory.agentId ??= agentId
+  memory.agentId ??= memoryText(agentId) as UUID
   memory.metadata = {
     ...metadataRecord,
     type: "message",
-    scope: memory.metadata?.scope ?? "private",
+    scope: (memory.metadata?.scope ? memoryName(memory.metadata.scope) as MemoryScope : undefined) ?? "private",
     provider,
     accountId,
     platformMessageId,
@@ -145,18 +173,14 @@ import { stampAppConversationProvenanceOrThrow } from edge
 export { stampAppConversationProvenanceOrThrow }
 
 export function shouldSkipResponseMemoryPersistence(memory: Memory): boolean {
-  const content = memory.content
-  const metadata = memory.metadata
+  const content = memoryValue(memory.content) as Record<string, unknown>
+  const metadata = memory.metadata != null ? memoryValue(memory.metadata) as Record<string, unknown> : memory.metadata
   return (
     content.doNotPersist === true
     || content.skipMemory === true
     || content.transient === true
-    || (metadata != null
-      && "doNotPersist" in metadata
-      && metadata.doNotPersist === true)
-    || (metadata != null
-      && "skipMemory" in metadata
-      && metadata.skipMemory === true)
-    || (metadata != null && "transient" in metadata && metadata.transient === true)
+    || (metadata != null && metadata.doNotPersist === true)
+    || (metadata != null && metadata.skipMemory === true)
+    || (metadata != null && metadata.transient === true)
   )
 }
