@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { cityForZone } from "../src/cities.vibe"
 
 describe("cityForZone invisible zone", () => {
-  it.effect("finds the city a zone its invisible characters hide names", effect () => {
+  it.effect("finds the city a zone its invisible characters hide names (spec/clock/world.md, \"Story: Track times around the world\")", effect () => {
     try Effect.try(() => {
       assert.strictEqual(cityForZone("Asia/\u200bJakarta\u2066\u2069\u206a\ufe0f")?.city, "Jakarta")
       assert.strictEqual(cityForZone("Asia/Jakarta", "Jakarta")?.timeZone, "Asia/Jakarta")
