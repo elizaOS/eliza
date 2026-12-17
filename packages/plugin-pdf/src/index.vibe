@@ -11,11 +11,19 @@ module node {
     return renderPageAsImage(pdf, pageNumber, { canvasImport: () => import("@napi-rs/canvas"), scale, toDataURL: true })
   }
 
-  export function pngBytes(dataUrl: string): Uint8Array {
-    return Uint8Array.from(Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64"))
+  export function renderedPageBytes(image: unknown): Uint8Array | undefined {
+    if (typeof image !== "string" || !image.startsWith("data:image/")) return undefined
+    const comma = image.indexOf(",")
+    if (comma < 0 || !image.slice(0, comma).endsWith(";base64")) return undefined
+    const payload = image.slice(comma + 1)
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(payload)) return undefined
+    const bytes = Uint8Array.from(Buffer.from(payload, "base64"))
+    return bytes.length > 0 ? bytes : undefined
   }
 }
-import { openPdf, pngBytes, renderPdfPage } from node
+import { openPdf, renderPdfPage, renderedPageBytes } from node
+
+export { renderedPageBytes }
 
 export error PdfExtractionFailed { reason: string; cancelled?: boolean; cause?: unknown }
 
@@ -175,12 +183,13 @@ effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, o
             try: () => renderPdfPage(document, pageNumber, scale),
             catch: (cause) => new PdfExtractionFailed({ reason: "PDF page rendering failed.", cause }),
           })
-          if (typeof image !== "string" || !image.startsWith("data:image/")) throw new PdfExtractionFailed({ reason: "Rendered PDF page was not an image." })
+          const imageBytes = renderedPageBytes(image)
+          if (imageBytes === undefined) throw new PdfExtractionFailed({ reason: "Rendered PDF page was not an image." })
           try ensureCurrent(options)
           const ocrPage = options.ocrPage
           if (ocrPage !== undefined) {
             const recognized = try tryPromise({
-              try: () => ocrPage({ pageNumber, pngBytes: pngBytes(image) }),
+              try: () => ocrPage({ pageNumber, pngBytes: imageBytes }),
               catch: (cause) => new PdfExtractionFailed({ reason: "PDF page OCR failed.", cause }),
             })
             ocrText = recognized.trim() || null

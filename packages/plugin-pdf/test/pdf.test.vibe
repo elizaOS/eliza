@@ -1,7 +1,7 @@
 // spec/pdf/index.md, "Story: Read text and metadata from a PDF"; spec/pdf/index.md, "Story: Extract a complete document while my request is active"
 import { assert, describe, it } from "@effect/vitest"
 import { AgentRuntime, ModelType } from "@elizaos/core"
-import { PdfExtractionFailed, PdfReadSession, PdfService, plugin, type PdfReadPage } from "../src/index.vibe"
+import { PdfExtractionFailed, PdfReadSession, PdfService, plugin, renderedPageBytes, type PdfReadPage } from "../src/index.vibe"
 
 module node {
   interface PdfFixtureSpec {
@@ -266,5 +266,14 @@ describe('Extract a complete document while active (spec/pdf/index.md, "Story: E
       await service.stop()
       await runtime.stop()
     }
+  })
+
+  it('refuses a rendered page image that decodes to no bytes (spec/pdf/index.md, "A missing required visual result fails the request")', () => {
+    assert.strictEqual(renderedPageBytes("data:image/png;base64,"), undefined)
+    assert.strictEqual(renderedPageBytes("data:image/png;base64,A"), undefined)
+    assert.strictEqual(renderedPageBytes("data:image/png"), undefined)
+    assert.strictEqual(renderedPageBytes("data:image/png;base64,!!!"), undefined)
+    assert.strictEqual(renderedPageBytes(undefined), undefined)
+    assert.strictEqual(renderedPageBytes("data:image/png;base64,iVBORw0KGgo=")?.byteLength, 8)
   })
 })
