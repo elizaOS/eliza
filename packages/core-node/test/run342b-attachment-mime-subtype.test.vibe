@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { contentTypeForMime } from "../src/media/attachments.vibe"
+
+it("No attachment kind comes from a mime type with no subtype", () => {
+  assert.strictEqual(contentTypeForMime("image/"), "document")
+  assert.strictEqual(contentTypeForMime("image/png/extra"), "document")
+  assert.strictEqual(contentTypeForMime("image/png"), "image")
+  assert.strictEqual(contentTypeForMime("audio/x-m4a"), "audio")
+})
