@@ -1,0 +1,30 @@
+import { assert, describe, it } from "@effect/vitest"
+import { proposeManagedSafariAction, safariExtensionMachine } from "../src/index.vibe"
+
+describe("Safari zero-width action reason", () => {
+  it.effect("proposes the Safari action for the reason its zero-width characters hide", effect () => {
+    const queued: { id: string; reason: string }[] = []
+    const port = {
+      getStatus: async () => ({
+        ok: true, engine: "test", passiveCaptureEnabled: true, overlayPillEnabled: true,
+        allowedDomains: ["amazon.com"], blockedDomains: ["chase.com"],
+        activeTabUrl: null, activeTabTitle: null, capturedCount: 0,
+      }),
+      enqueueAction: async (action: { id: string; reason: string }) => {
+        queued.push(action)
+        return { ok: true, id: action.id }
+      },
+    }
+    provide safariExtensionMachine() {
+      const proposed = try proposeManagedSafariAction({
+        id: "act-1", kind: "type", targetDomain: "amazon.com",
+        value: "hello", reason: "Fill\u200b the greeting\u2066\u2069\u206a\ufe0f",
+      }, port as never)
+      try Effect.try(() => {
+        assert.strictEqual(proposed.id, "act-1")
+        assert.deepStrictEqual(queued.map((action) => [action.id, action.reason]),
+          [["act-1", "Fill the greeting"]])
+      })
+    }
+  })
+})
