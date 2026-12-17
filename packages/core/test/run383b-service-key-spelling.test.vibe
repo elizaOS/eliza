@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { serviceContractKey, serviceKeyText, serviceOf, servicesOf } from "../src/kinds/service.vibe"
+
+it("A service key reads past its spelling", () => {
+  assert.strictEqual(serviceKeyText(" Memory-Store\u2066 "), "Memory-Store")
+  const key = serviceContractKey(" Memory-Store\u2069 ", (found): found is { ok: true } => typeof found === "object" && found !== null)
+  const runtime = { getService: (name: string) => name === "memory_store" ? { ok: true } : null, getServicesByType: (name: string) => name === "memory_store" ? [{ ok: true }] : [] }
+  assert.deepStrictEqual(serviceOf(runtime, key), { ok: true })
+  assert.strictEqual(servicesOf(runtime, key).length, 1)
+  assert.strictEqual(serviceKeyText("memory_store\u206a"), "memory_store")
+  assert.strictEqual(serviceKeyText("memory_store\ufe0f"), "memory_store")
+})
