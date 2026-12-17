@@ -1,0 +1,26 @@
+import { assert, describe, it } from "@effect/vitest"
+import { inspectSmsSendStatus, sendNativeSms } from "../src/index.vibe"
+
+describe("messages zero-width send status", () => {
+  it.effect("reports the send status its zero-width characters hide", effect () => {
+    const device = {
+      status: async () => ({
+        smsCapable: true,
+        permissions: { sms: "granted", sendSms: "granted", phoneState: "granted" },
+        roles: { sms: { held: true } },
+      }),
+      sendSms: async () => ({ status: "sen\u200bt\u2066\u2069\u206a\ufe0f", parts: [{ sent: "success" }] }),
+      smsSendResult: async () => ({ status: "sent", parts: [{ sent: "success" }] }),
+    }
+    const sent = try sendNativeSms({
+      review: {} as never, operationId: "op-123" as never, confirmedExactContent: true,
+    }, device as never)
+    const inspected = try inspectSmsSendStatus({
+      review: {} as never, operationId: "op-123" as never,
+    }, device as never)
+    try Effect.try(() => {
+      assert.strictEqual(sent.parts.providerAccepted, true)
+      assert.strictEqual(sent.sendStatus, inspected.sendStatus)
+    })
+  })
+})
