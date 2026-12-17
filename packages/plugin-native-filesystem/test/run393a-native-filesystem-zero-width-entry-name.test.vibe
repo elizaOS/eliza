@@ -1,0 +1,27 @@
+import { assert, describe, it } from "@effect/vitest"
+import { listDeviceFiles } from "../src/index.vibe"
+
+describe("device files zero-width entry name", () => {
+  it.effect("lists each device file under the name its zero-width characters hide", effect () => {
+    const device = {
+      storageState: async () => ({
+        status: "ready", access: "granted",
+        volumes: [{ id: "primary", name: "Internal", primary: true, free: 1000, total: 2000 }],
+      }),
+      storageList: async () => ({
+        status: "ready", truncated: false,
+        entries: [{
+          path: "/Documents/Report.pdf", name: "Rep\u200bort.pdf\u2066\u2069\u206a\ufe0f",
+          directory: false, mimeType: "application/pdf", size: 42, modified: 1700000000000,
+        }],
+      }),
+    }
+    const result = try listDeviceFiles(
+      { rootPath: "/Documents", path: "/Documents" }, device as never,
+    )
+    try Effect.try(() => {
+      assert.strictEqual(result.outcome, "FileApplied")
+      assert.deepStrictEqual(result.entries.map((entry) => entry.name), ["Report.pdf"])
+    })
+  })
+})
