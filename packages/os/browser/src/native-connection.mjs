@@ -7,6 +7,38 @@ import {
 } from "./protocol.mjs";
 
 export const NATIVE_LIVENESS_ALARM = "native-liveness";
+
+// eslint-disable-next-line no-control-regex
+export function nativeText(value) {
+  return String(value).replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim();
+}
+
+export function nativeType(value) {
+  return nativeText(value).toLowerCase().replace(/[\s_]+/g, "-");
+}
+
+export function nativeId(value) {
+  const plain = nativeText(value).replace(/^\{|\}$/g, "");
+  return /^[0-9a-fA-F-]{36}$/.test(plain) ? plain.toLowerCase() : plain;
+}
+
+function nativeNumber(value) {
+  const plain = typeof value === "string" ? nativeText(value).replace(/_/g, "") : value;
+  const number = Number(plain);
+  return Number.isFinite(number) ? number : NaN;
+}
+
+function plainFrame(frame) {
+  if (!frame || typeof frame !== "object" || Array.isArray(frame)) return frame;
+  const plain = {};
+  for (const [key, value] of Object.entries(frame)) {
+    const name = nativeText(key);
+    plain[name] = name === "type" && typeof value === "string" ? nativeType(value)
+      : (name === "nonce" || name === "profileId") && typeof value === "string" ? nativeId(value)
+      : (name === "index" || name === "count") ? nativeNumber(value) : value;
+  }
+  return plain;
+}
 const HANDSHAKE_TIMEOUT_MS = 30000;
 const PONG_TIMEOUT_MS = 15000;
 
@@ -58,7 +90,7 @@ export class NativeConnection {
 
   async ensureAlarm() {
     const alarm = await this.browser.alarms.get(NATIVE_LIVENESS_ALARM);
-    if (alarm?.periodInMinutes !== 0.5)
+    if (nativeNumber(alarm?.periodInMinutes) !== 0.5)
       await this.browser.alarms.create(NATIVE_LIVENESS_ALARM, {
         delayInMinutes: 0.5,
         periodInMinutes: 0.5,
@@ -68,7 +100,7 @@ export class NativeConnection {
   async start() {
     if (!this.alarmListener) {
       this.alarmListener = (alarm) => {
-        if (alarm.name === NATIVE_LIVENESS_ALARM)
+        if (nativeType(alarm.name ?? "") === NATIVE_LIVENESS_ALARM)
           void this.check().catch((error) => this.diagnose(error));
       };
       this.browser.alarms.onAlarm.addListener(this.alarmListener);
@@ -93,7 +125,7 @@ export class NativeConnection {
       return this.connect();
     }
     if (state.ready && !state.pendingNonce) {
-      state.pendingNonce = this.nonce();
+      state.pendingNonce = nativeId(this.nonce());
       this.arm(state, PONG_TIMEOUT_MS);
       this.post(state, {
         type: "ping",
@@ -161,15 +193,16 @@ export class NativeConnection {
     this.connecting = true;
     try {
       await this.beforeConnect();
-      const hello = await this.hello();
+      const rawHello = await this.hello();
+      const hello = { ...rawHello, profileId: nativeId(rawHello.profileId ?? "") };
       if (this.stopped) return;
-      const port = this.browser.runtime.connectNative(this.nativeHost);
+      const port = this.browser.runtime.connectNative(nativeText(this.nativeHost));
       const state = {
         port,
         ready: false,
         closed: false,
         profileId: hello.profileId,
-        pendingNonce: this.nonce(),
+        pendingNonce: nativeId(this.nonce()),
         deadline: 0,
         timer: null,
         sender: null,
@@ -179,7 +212,8 @@ export class NativeConnection {
         this.post(state, frame),
       );
       const assembler = new NativeMessageAssembler();
-      port.onMessage.addListener((frame) => {
+      port.onMessage.addListener((rawFrame) => {
+        const frame = plainFrame(rawFrame);
         if (this.current !== state || state.closed) return;
         try {
           if (!frame || typeof frame !== "object" || Array.isArray(frame))
@@ -188,7 +222,8 @@ export class NativeConnection {
               "Native transport frame must be an object.",
             );
           if (state.sender.acceptAcknowledgement(frame)) return;
-          const message = assembler.accept(frame);
+          const assembled = assembler.accept(frame);
+          const message = plainFrame(assembled);
           acknowledgeNativeChunk(frame, (ack) => this.post(state, ack));
           if (
             frame.type === "chunk" &&
@@ -252,7 +287,8 @@ export class NativeConnection {
   }
 
   /** Sends one extension-originated event on the registered transport generation. */
-  async notify(message) {
+  async notify(rawMessage) {
+    const message = plainFrame(rawMessage);
     const state = this.current;
     if (!state?.ready || state.closed)
       throw new BridgeError(
