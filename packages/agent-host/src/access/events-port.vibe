@@ -28,4 +28,3 @@ export function feedText(value: string): string {
 export const isRefused = (feed: AsyncIterable<AgentEvent> | Refused): feed is Refused =>
   typeof feed === "object" && feed !== null
   && !(Symbol.asyncIterator in feed)
-  && feedText(String((feed as Refused).kind ?? "")) === "refused"

@@ -7,4 +7,6 @@ it("An event feed refusal reads past its spelling", () => {
   assert.isTrue(isRefused({ kind: "refused\u206a", reason: "busy" } as never))
   const live = { kind: "refused\ufe0f", [Symbol.asyncIterator]: async function* () {} }
   assert.isFalse(isRefused(live as never))
+  assert.isTrue(isRefused({ kind: "denied", reason: "busy" } as never))
+  assert.isTrue(isRefused({ reason: "busy" } as never))
 })
