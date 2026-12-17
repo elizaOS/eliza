@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { applyStandaloneCredMan, credManSource, credManText } from "../browser/chromium/standalone-credman.mjs"
+
+it("A Credential Manager patch reads past its spelling", () => {
+  assert.strictEqual(credManText(" CredManSupportProvider.java\u2066 "), "CredManSupportProvider.java")
+  assert.strictEqual(credManSource("\ufeffpublic static int getCredManSupport() {\u2069"), "public static int getCredManSupport() {")
+  const seen: string[] = []
+  applyStandaloneCredMan((path: string, apply: (source: string) => string) => { seen.push(path); apply("source\u206a") }, (source: string, oldText: string, newText: string, label: string) => { seen.push(source, label); return newText })
+  assert.include(seen[0] ?? "", "CredManSupportProvider.java")
+  assert.strictEqual(seen[1], "source")
+  assert.strictEqual(credManText("standalone platform dispatch support\ufe0f"), "standalone platform dispatch support")
+})

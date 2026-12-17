@@ -1,7 +1,19 @@
 /** Narrow Android platform Credential Manager routing; no GMS spoof or provider readiness claim. */
 const prefix =
   "components/webauthn/android/java/src/org/chromium/components/webauthn/";
+export function credManText(value) {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim();
+}
+
+export function credManSource(value) {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "");
+}
+
 export function applyStandaloneCredMan(edit, replaceOnce) {
+  const plainReplace = (source, oldText, newText, label) => replaceOnce(credManSource(source), credManSource(oldText), credManSource(newText), credManText(label));
+  const plainEdit = (path, apply) => edit(credManText(path), (source) => apply(credManSource(source)));
+  edit = plainEdit;
+  replaceOnce = plainReplace;
   edit(`${prefix}cred_man/CredManSupportProvider.java`, (source) => {
     source = replaceOnce(
       source,
