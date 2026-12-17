@@ -12,6 +12,7 @@ describe("mapsService offer zero-width recipient", () => {
           disclosure: { recipients: [
             { role: "gate\u200bway\u2066", name: "Maps\u2069 Cloud", operator: "Eliza\u206a\ufe0f" },
             { role: "search", name: "Search\u200bCo", operator: "Op\u2066" },
+            { role: "analytics", name: "Hidden Co", operator: "\u200b\u2066" },
           ] },
         } }
       },
