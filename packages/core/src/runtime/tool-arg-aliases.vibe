@@ -134,10 +134,13 @@ function containsToken(
 
   const mapCheck = safeSync(() => value instanceof Map)
   if (mapCheck.ok && mapCheck.value) {
-    const entriesRes = safeSync(() => Array.from((value as Map<unknown, unknown>).entries()))
-    if (!entriesRes.ok) return false
-    for (const [k, v] of entriesRes.value) {
-      if (budget.nodes <= 0) return false
+    const iterRes = safeSync(() => Map.prototype.entries.call(value as Map<unknown, unknown>))
+    if (!iterRes.ok) return false
+    const iter = iterRes.value
+    while (budget.nodes > 0) {
+      const nextRes = safeSync(() => iter.next())
+      if (!nextRes.ok || nextRes.value.done) return false
+      const [k, v] = nextRes.value.value
       if (
         containsToken(k, token, depth + 1, budget, seen)
         || containsToken(v, token, depth + 1, budget, seen)
@@ -150,11 +153,13 @@ function containsToken(
 
   const setCheck = safeSync(() => value instanceof Set)
   if (setCheck.ok && setCheck.value) {
-    const itemsRes = safeSync(() => Array.from((value as Set<unknown>).values()))
-    if (!itemsRes.ok) return false
-    for (const item of itemsRes.value) {
-      if (budget.nodes <= 0) return false
-      if (containsToken(item, token, depth + 1, budget, seen)) {
+    const iterRes = safeSync(() => Set.prototype.values.call(value as Set<unknown>))
+    if (!iterRes.ok) return false
+    const iter = iterRes.value
+    while (budget.nodes > 0) {
+      const nextRes = safeSync(() => iter.next())
+      if (!nextRes.ok || nextRes.value.done) return false
+      if (containsToken(nextRes.value.value, token, depth + 1, budget, seen)) {
         return true
       }
     }

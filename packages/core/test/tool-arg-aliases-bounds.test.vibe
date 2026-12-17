@@ -165,4 +165,59 @@ describe("tool-arg-aliases fail-closed bounds", () => {
     expect(resolved.nestedRevoked).toBe(revoked)
     expect(resolveEntityAliasRefs(aliases, revoked)).toBe(revoked)
   })
+
+  it.effect("iterates large Map and Set state values lazily under the node budget without eager materialization", () =>
+    Effect.gen(function* () {
+      const runtime = makeRuntime()
+      const message = makeMessage()
+
+      const bigMap = new Map<string, string>()
+      for (let i = 0; i < 3000; i += 1) {
+        bigMap.set(`k${i}`, i === 2500 ? ALIAS_TOKEN : "pad")
+      }
+      const beyondBudgetMap = yield* buildTurnEntityAliases(
+        runtime,
+        message,
+        { text: "", values: { bigMap }, data: {} } as unknown as State,
+        ["OWNER"],
+      )
+      expect(beyondBudgetMap).toEqual({})
+
+      const earlyMap = new Map<string, string>([["first", ALIAS_TOKEN]])
+      for (let i = 0; i < 3000; i += 1) {
+        earlyMap.set(`k${i}`, "pad")
+      }
+      const matchedEarlyMap = yield* buildTurnEntityAliases(
+        runtime,
+        message,
+        { text: "", values: { earlyMap }, data: {} } as unknown as State,
+        ["OWNER"],
+      )
+      expect(matchedEarlyMap).toEqual({ ELIZA_ADMIN_ENTITY_ID: OWNER_UUID })
+
+      const bigSet = new Set<string>()
+      for (let i = 0; i < 3000; i += 1) {
+        bigSet.add(i === 2500 ? ALIAS_TOKEN : `v${i}`)
+      }
+      const beyondBudgetSet = yield* buildTurnEntityAliases(
+        runtime,
+        message,
+        { text: "", values: { bigSet }, data: {} } as unknown as State,
+        ["OWNER"],
+      )
+      expect(beyondBudgetSet).toEqual({})
+
+      const earlySet = new Set<string>([ALIAS_TOKEN])
+      for (let i = 0; i < 3000; i += 1) {
+        earlySet.add(`v${i}`)
+      }
+      const matchedEarlySet = yield* buildTurnEntityAliases(
+        runtime,
+        message,
+        { text: "", values: { earlySet }, data: {} } as unknown as State,
+        ["OWNER"],
+      )
+      expect(matchedEarlySet).toEqual({ ELIZA_ADMIN_ENTITY_ID: OWNER_UUID })
+    }),
+  )
 })
