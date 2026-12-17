@@ -1,6 +1,6 @@
 // spec/webSearch/index.md, "A citation needs a usable web destination and a heading"; spec/webSearch/edge.md, "Fallback search requires explicit host opt-in"; spec/webSearch/edge.md, "Public article fetch validates canonical public URLs and batch bounds before dispatch"; spec/webSearch/edge.md, "Provider outages stay distinct from zero-hit searches and prompt projections stay bounded"; spec/webSearch/index.md, "WEB_SEARCH searches the public web for any caller"
 import { assert, it } from "@effect/vitest"
-import { webSearchEdgeId, webSearchEdgeText, compactWebSearchDigest, webSearchEdgeKeys, webSearchEdgeProvider, webSearchEdgeValue, webSearchSourceEvidence, webSearchSourceUrls } from "../src/edge.vibe"
+import { webSearchEdgeId, webSearchEdgeText, compactWebSearchDigest, webSearchEdgeKeys, webSearchEdgeProvider, webSearchEdgeValue, webSearchSourceEvidence, webSearchSourceUrls, webSearchEdgeGate } from "../src/edge.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(webSearchEdgeText("\u200b"), undefined)
@@ -90,4 +90,10 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(webSearchEdgeId("\u0628\u200C\u0627"), "\u0628\u200C\u0627")
   assert.strictEqual(webSearchEdgeId("a\u200Bb"), undefined)
   assert.strictEqual(webSearchEdgeId("\uFE0F"), undefined)
+})
+;it("review follow-up: action gate refuses blank query or result and relabels blank provider", () => {
+  assert.deepStrictEqual(webSearchEdgeGate("example", "keyless", "Visible result"), { query: "example", provider: "keyless", text: "Visible result" })
+  assert.strictEqual(webSearchEdgeGate("\u200bexample", "keyless", "Visible result"), undefined)
+  assert.strictEqual(webSearchEdgeGate("example", "keyless", "\u200b"), undefined)
+  assert.strictEqual(webSearchEdgeGate("example", "\u200bkeyless", "Visible result")?.provider, "unknown")
 })

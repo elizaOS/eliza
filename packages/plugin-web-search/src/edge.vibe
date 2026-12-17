@@ -263,6 +263,12 @@ module node {
     return Object.keys(record).every((key) => webSearchEdgeValue(key) === key)
   }
 
+  export function webSearchEdgeGate(query: unknown, provider: unknown, text: unknown): { readonly query: string; readonly provider: string; readonly text: string } | undefined {
+    const visibleQuery = webSearchEdgeValue(query)
+    if (visibleQuery === undefined || typeof text !== "string" || webSearchEdgeText(text) === undefined) return undefined
+    return { query: visibleQuery, provider: webSearchEdgeProvider(provider), text }
+  }
+
   const MAX_PROVIDER_JSON_NODES = 512
   const MAX_WEB_SEARCH_QUERY_CODE_POINTS = 2048
   const MAX_COMPACT_SNIPPETS = 8
@@ -553,7 +559,7 @@ module node {
       }
     }
     options.signal?.throwIfAborted()
-    if (!result || webSearchEdgeText(result.text) === undefined) {
+    if (!result || webSearchEdgeGate(normalizedQuery, result.provider, result.text) === undefined) {
       return {
         success: true,
         text: "No results.",
@@ -705,6 +711,7 @@ import {
   webSearchEdgeKeys,
   webSearchEdgeProvider,
   webSearchEdgeText,
+  webSearchEdgeGate,
   webSearchEdgeValue,
   createWebSearchAction,
   createWebSearchEdgePlugin,
@@ -723,6 +730,7 @@ export {
   webSearchEdgeKeys,
   webSearchEdgeProvider,
   webSearchEdgeText,
+  webSearchEdgeGate,
   webSearchEdgeValue,
   createWebSearchAction,
   createWebSearchEdgePlugin,
