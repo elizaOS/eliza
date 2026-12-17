@@ -27,5 +27,11 @@ describe("calendar zero-width calendar id", () => {
       assert.strictEqual(target?.grantId, "grant-work")
       assert.strictEqual(target?.calendarId, "primary")
     })
+    const invisible = try host.writeTarget("\u200b")
+    const spacedInvisible = try host.writeTarget(" \u200b ")
+    try Effect.try(() => {
+      assert.strictEqual(invisible, undefined)
+      assert.strictEqual(spacedInvisible, undefined)
+    })
   })
 })
