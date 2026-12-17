@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { containsToolCallShapedMarkup, extractJsonObjects, jsonText, parseJsonObject, parsePseudoTagToolInvocations } from "../src/runtime/json-output.vibe"
+import { containsToolCallShapedMarkup, extractJsonObjects, jsonText, jsonValue, parseJsonObject, parsePseudoTagToolInvocations } from "../src/runtime/json-output.vibe"
 
 it("Model JSON reads past its spelling", () => {
   assert.strictEqual(jsonText(" key\u2066 "), "key")
@@ -8,4 +8,12 @@ it("Model JSON reads past its spelling", () => {
   assert.strictEqual(containsToolCallShapedMarkup("<tool\u2066_call>"), true)
   assert.deepStrictEqual(parsePseudoTagToolInvocations("<SEND\u2069_MESSAGE>{\"text\u206a\":\"hi\ufe0f\"}</SEND_MESSAGE>"), [{ name: "SEND_MESSAGE", params: { text: "hi" } }])
   assert.strictEqual(parseJsonObject("not json\u2066"), null)
+  const proto = parseJsonObject("{\"__proto__\u2069\":{\"polluted\":true},\"bio\":\"line1\nline2\"}") as Record<string, unknown> | null
+  assert.strictEqual(Object.hasOwn(proto ?? {}, "__proto__"), true)
+  assert.strictEqual(Object.getPrototypeOf(proto), Object.prototype)
+  assert.strictEqual(proto?.bio, "line1\nline2")
+  let deep: Record<string, unknown> = { leaf: "x" }
+  for (let i = 0; i < 200; i++) deep = { next: deep }
+  assert.strictEqual(typeof jsonValue(deep), "object")
+  assert.deepStrictEqual(jsonValue({ ["note\u2069"]: " keep\nme " }), { note: " keep\nme " })
 })
