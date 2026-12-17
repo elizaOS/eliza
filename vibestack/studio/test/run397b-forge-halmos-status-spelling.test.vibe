@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { parseForgeTestJson, parseHalmosOutput, solTargetText, solTargetValue } from "../../targets/solidity.ts"
+
+it("A Forge result reads past its spelling", () => {
+  assert.strictEqual(solTargetText(" suc\u2066cess "), "success")
+  const forge = parseForgeTestJson(JSON.stringify({ ["Sui\u2069te"]: { test_results: { ["test\u206aOne"]: { status: "suc\ufe0fcess" }, testTwo: { status: "skip\u2066ped" }, testThree: { status: "failure", reason: " keep\u200cme\u2069 " } } } }))
+  assert.deepStrictEqual([forge.passed, forge.failed, forge.skipped], [1, 1, 1])
+  assert.ok(forge.failures[0]?.startsWith("Suite::testThree"))
+  const halmos = parseHalmosOutput("[PA\u2066SS] check_one\n[FA\u2069IL] check_two\n  Counterexample: keep\u200cme")
+  assert.deepStrictEqual([halmos.passed, halmos.failed, halmos.ok], [1, 1, false])
+  assert.deepStrictEqual(solTargetValue({ status: "a\u2066", note: " keep\u200cme\u2069 " }), { status: "a", note: " keep\u200cme\u2069 " })
+})

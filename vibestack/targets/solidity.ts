@@ -344,6 +344,56 @@ export function checkWagmiAbiSync(root: string, ownerDir: string): WagmiSyncResu
   return { checked: true, ok: true };
 }
 
+// eslint-disable-next-line no-control-regex
+export function solTargetText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function solTargetSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const solTargetValueIdFields = new Set(["status", "name", "test", "suite"])
+const solTargetValueSourceFields = new Set([])
+export function solTargetValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (solTargetValueIdFields.has(field)) return solTargetText(value)
+    if (solTargetValueSourceFields.has(field)) return solTargetSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(solTargetValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = solTargetText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (solTargetValueIdFields.has(field) || solTargetValueSourceFields.has(field)) ? field : clean
+      const cleaned = solTargetValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function solTargetName(value: unknown): string {
+  return typeof value === "string" ? solTargetText(value) : ""
+}
+
 export function parseForgeTestJson(stdout: string): ForgeTestSummary {
   const lines = stdout.trim().split("\n").reverse();
   for (const line of lines) {
@@ -355,11 +405,13 @@ export function parseForgeTestJson(stdout: string): ForgeTestSummary {
       let failed = 0;
       let skipped = 0;
       const failures: string[] = [];
-      for (const [suite, body] of Object.entries(parsed)) {
+      for (const [suiteName, body] of Object.entries(parsed)) {
+        const suite = solTargetText(suiteName);
         const results = body?.test_results;
         if (!results || typeof results !== "object") continue;
-        for (const [testName, res] of Object.entries(results)) {
-          const status = String(res?.status ?? "").toLowerCase();
+        for (const [rawTestName, res] of Object.entries(results)) {
+          const testName = solTargetText(rawTestName);
+          const status = solTargetText(String(res?.status ?? "")).toLowerCase();
           if (status === "success") {
             passed++;
           } else if (status === "skipped") {
@@ -379,6 +431,7 @@ export function parseForgeTestJson(stdout: string): ForgeTestSummary {
 }
 
 export function parseHalmosOutput(output: string): HalmosResult {
+  output = solTargetSource(output);
   let passed = 0;
   let failed = 0;
   const counterexamples: { test: string; detail: string }[] = [];
@@ -390,7 +443,7 @@ export function parseHalmosOutput(output: string): HalmosResult {
     } else if (/\[FAIL\]/.test(line)) {
       failed++;
       const testMatch = line.match(/\[FAIL\]\s+([^\s(]+)/);
-      const test = testMatch?.[1] ?? "check";
+      const test = solTargetText(testMatch?.[1] ?? "check");
       const detailLines = [line.trim()];
       while (i + 1 < lines.length && /^\s+(?:Counterexample|p_|├|└|│)/.test(lines[i + 1])) {
         i++;
