@@ -1,0 +1,27 @@
+import { assert, describe, it } from "@effect/vitest"
+import { runCalendarAction } from "../src/plugin/actions.vibe"
+
+describe("calendar zero-width subaction", () => {
+  it.effect("runs the calendar action its zero-width characters hide", effect () => {
+    const asked: unknown[] = []
+    const host = {
+      search: effect (named: unknown) => {
+        asked.push(named)
+        return {
+          account: { accountId: "owner" }, events: [], complete: true, sources: [],
+          unavailable: [], connection: "AccountConnected", timeMin: 0, timeMax: 1,
+        }
+      },
+    }
+    const result = try runCalendarAction(
+      host as never,
+      { by: "owner", id: "message-1", ownerZone: "UTC" },
+      { subaction: "search_\u200bevents\u2066\u2069\u206a\ufe0f", query: "rev\u200biew" },
+    )
+    try Effect.try(() => {
+      assert.strictEqual(result.success, true)
+      assert.strictEqual((result.data as { subaction?: string } | undefined)?.subaction, "search_events")
+      assert.strictEqual((asked[0] as { query?: string } | undefined)?.query, "rev\u200biew")
+    })
+  })
+})
