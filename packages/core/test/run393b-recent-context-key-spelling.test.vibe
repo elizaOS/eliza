@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { recentConversationTextsFromState, recentText } from "../src/actions/recent-context.vibe"
+
+it("Recent messages read past their spelling", () => {
+  assert.strictEqual(recentText(" room\u2066 "), "room")
+  const state = { values: { ["recentMessages\u2069"]: "hello\u206a" }, data: { providers: { ["RECENT_MESSAGES\ufe0f"]: { data: { ["recentMessages\u2066"]: [{ content: { ["text\u2069"]: "world\u206a" } }] } } } } }
+  assert.deepStrictEqual(recentConversationTextsFromState(state as never), ["hello", "world"])
+  assert.deepStrictEqual(recentConversationTextsFromState(undefined), [])
+})
