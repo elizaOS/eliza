@@ -173,8 +173,8 @@ module node {
         if (terms === undefined) return failure(409, "proposal_scope_refused")
         const request = { proposalId, digest: event.value.digest, by }
         if (event.kind === "decision") {
-          if (!await viewStillAllowed(record, terms)) return failure(409, "proposal_scope_refused")
           const approved = event.value.decision === "approve"
+          if (approved && !await viewStillAllowed(record, terms)) return failure(409, "proposal_scope_refused")
           const kept = await Effect.runPromise(recordRequestDecision(adapter, { ...request, approved }))
           return kept.kind === "decided"
             ? answered(terms, kept.state, by, { state: approved ? "approved" : "rejected" })
