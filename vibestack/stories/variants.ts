@@ -28,9 +28,10 @@ const fields = (values: Record<string, unknown>) =>
   Object.entries(values).map(([name, value]) => `${/^[A-Za-z_$][\w$]*$/.test(name) ? name : JSON.stringify(name)}: ${value instanceof Code ? value.text : value === undefined ? "undefined" : JSON.stringify(value)}`);
 
 // Storybook's own rules (storybook/src/csf: `sanitize`, `toStartCaseStr`, `toId`), so that an id here is the id it serves.
-const sanitize = (text: string) => text.toLowerCase().replace(/[ ’–—―′¿'`~!@#$%^&*()_|+\-=?;:'",.<>{}[\]\\/]/gi, "-").replace(/-+/g, "-").replace(/^-+/, "").replace(/-+$/, "");
+export const storyText = (text: string) => text.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim();
+const sanitize = (text: string) => storyText(text).toLowerCase().replace(/[ ’–—―′¿'`~!@#$%^&*()_|+\-=?;:'",.<>{}[\]\\/]/gi, "-").replace(/-+/g, "-").replace(/^-+/, "").replace(/-+$/, "");
 const startCase = (text: string) =>
-  text.replace(/[_\-.]/g, " ").replace(/([^\n])([A-Z])([a-z])/g, "$1 $2$3").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/([a-z])([0-9])/gi, "$1 $2").replace(/([0-9])([a-z])/gi, "$1 $2")
+  storyText(text).replace(/[_\-.]/g, " ").replace(/([^\n])([A-Z])([a-z])/g, "$1 $2$3").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/([a-z])([0-9])/gi, "$1 $2").replace(/([0-9])([a-z])/gi, "$1 $2")
     .replace(/(\s|^)(\w)/g, (_, space: string, letter: string) => space + letter.toUpperCase()).replace(/ +/g, " ").trim();
 const storyId = (component: string, exportName: string) => `${component}--${sanitize(startCase(exportName))}`;
 
@@ -41,13 +42,21 @@ const pascal = (label: string) => {
 };
 
 /** A bound as `[least, greatest]`, when the metadata wrote it as two numbers. */
-const pair = (bound: unknown) => (Array.isArray(bound) && bound.length === 2 && bound.every((n) => typeof n === "number") ? (bound as [number, number]) : undefined);
+export const storyPair = (bound: unknown): [number, number] | undefined => {
+  if (!Array.isArray(bound) || bound.length !== 2) return undefined;
+  const values = bound.map((n) => typeof n === "string" ? Number(storyText(n)) : Number(n));
+  return values.every((n) => Number.isFinite(n)) ? (values as [number, number]) : undefined;
+};
+const pair = storyPair;
+
+export const storyFlag = (value: unknown): boolean => value === true || (typeof value === "string" && storyText(value).toLowerCase() === "true");
 
 /** How many values a schema is sampled for: the first fills the default story, each other is a story. */
 const SAMPLES = 3;
 
-export function plan(c: Found, cap: number): Plan {
-  const bare = c.package.replace(/^@[^/]+\//, "");
+export function plan(c: Found, rawCap: number): Plan {
+  const cap = Number(rawCap);
+  const bare = storyText(c.package).replace(/^@[^/]+\//, "");
   const id = `${sanitize(bare)}-${c.name.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase()}`;
   const title = c.manual?.title ?? `${startCase(bare)}/${c.name}`;
   const meta = c.meta;
@@ -82,7 +91,7 @@ export function plan(c: Found, cap: number): Plan {
   const all: { name: string; kind: Story["kind"]; code: string; shown: Record<string, unknown>; refuses: boolean; usesFn: boolean }[] = [];
   const add = (label: string, kind: Story["kind"], set: Record<string, unknown>, from = ["base"], shown: Record<string, unknown> = { ...plain, ...set }) => {
     // A disabled or loading story gets a spy for the click every element can take, unless the type or metadata gave one already.
-    const refuses = shown.disabled === true || shown.loading === true;
+    const refuses = storyFlag(shown.disabled) || storyFlag(shown.loading);
     const hasClick = (from.includes("base") && (base.onClick instanceof Code || "onClick" in args)) || "onClick" in shown;
     const addSpy = refuses && !hasClick;
     const spied = addSpy ? { ...set, onClick: new Code("fn()") } : set;
@@ -107,8 +116,9 @@ export function plan(c: Found, cap: number): Plan {
 
   // A state story only where the component has the prop for it.
   for (const [name, state] of [["Disabled", prop("disabled")], ["Loading", prop("loading")], ["Error", prop("error", "invalid")]] as const) {
-    if (state?.kind === "boolean") add(name, "state", { [state.name]: true });
-    else if (state?.kind === "string" || state?.kind === "node") add(name, "state", { [state.name]: "Something went wrong" });
+    const kind = state === undefined ? undefined : storyText(state.kind).toLowerCase();
+    if (kind === "boolean") add(name, "state", { [state!.name]: true });
+    else if (kind === "string" || kind === "node") add(name, "state", { [state!.name]: "Something went wrong" });
   }
   const list = c.props.find((p) => p.kind === "array");
   if (list) add("Empty", "state", { [list.name]: [] });
