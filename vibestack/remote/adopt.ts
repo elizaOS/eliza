@@ -17,6 +17,26 @@ import { depotPaths, depotRoots, dirOfSlug, gcDepot, openDepot, type Depot } fro
 import { isLive, readJob, runsDir, sweepJobs } from "./job.ts";
 import { withLock, writeAtomically } from "./lock.ts";
 
+// eslint-disable-next-line no-control-regex
+export function boxText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function boxValue(value: unknown): unknown {
+  if (typeof value === "string") return boxText(value)
+  if (Array.isArray(value)) return value.map((item) => boxValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[boxText(key)] = boxValue(item)
+    return plain
+  }
+  return value
+}
+
+export function boxName(value: unknown): string {
+  return typeof value === "string" ? boxText(value) : ""
+}
+
 const HOME = os.homedir();
 const ROOT = path.join(HOME, ".vibestack");
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/;
@@ -49,8 +69,7 @@ export interface BoxFacts {
   readonly depot: string;
 }
 
-export const isBoxFacts = (value: unknown): value is BoxFacts => isRecord(value) && typeof value.setup === "string" && typeof value.provision === "string"
-  && typeof value.node === "string" && typeof value.specResults === "number" && typeof value.depot === "string";
+export const isBoxFacts = (value: unknown): value is BoxFacts => { const plain = boxValue(value) as Record<string, unknown>; return isRecord(plain) && typeof plain.setup === "string" && typeof plain.provision === "string" && typeof plain.node === "string" && typeof plain.specResults === "number" && typeof plain.depot === "string"; };
 
 /** The tool homes of a provision record, without the package database's size and time: an unattended upgrade is not a new provision. */
 function provisionDigest(file: string): string {
@@ -91,7 +110,7 @@ export const isSealed = (value: unknown): value is Sealed => isRecord(value) && 
 
 /** `box.ts seal <box> <repoKey> <worktreeKey> <node> <home>`. */
 export function sealRequest(args: readonly string[]): SealRequest | null {
-  const [box, repoKey, key, node, home] = args;
+  const [box, repoKey, key, node, home] = args.map((arg) => boxText(arg));
   const named = [box, repoKey, key].every((name) => name !== undefined && NAME.test(name));
   return args.length === 5 && named && NODE_VERSION.test(node!) && path.isAbsolute(home!) ? { box: box!, repoKey: repoKey!, key: key!, node: node!, home: home! } : null;
 }
