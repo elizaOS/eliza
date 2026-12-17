@@ -5,6 +5,7 @@ import { NotificationService, type ActionResult, type AgentNotification, type IA
 import type { ModuleContext } from "@elizaos/agent-host"
 import { cities, cityById, cityForZone, clockClient, deviceAlerts, findCity, searchCities, type ClockClient, type ClockFailure } from "@elizaos/plugin-clock-client"
 import { clockAlarmActionName, clockContextProviderName, clockModuleWith, clockTimerActionName, clockWorldActionName } from "../src/index.vibe"
+import { importClockSnapshot } from "../src/import.vibe"
 
 module host {
   import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
@@ -464,4 +465,16 @@ journey(`A kept Clock file that cannot be read is set aside, and the agent start
   const again = await startAgent(dir)
   assert.deepStrictEqual((await run(again.phone.snapshot())).alarms.items.map((alarm) => alarm.hour), [9])
   await again.stop()
+})
+
+it.effect(`Adopt no imported timer with more time left than its whole duration (spec/clock/timers.md, "Timers are bounded and keep positive durations, non-negative remaining times, and coherent endpoints")`, effect () => {
+  const kept = try importClockSnapshot(JSON.stringify({
+    timers: [
+      { durationMs: 60_000, remainingMs: 3_600_000, status: "paused", label: "Tea" },
+      { durationMs: 120_000, remainingMs: 30_000, status: "paused", label: "Eggs" },
+    ],
+  }), { now: morning, zone: "UTC" })
+  try Effect.try(() => {
+    assert.deepStrictEqual(kept.timers.items.map((timer) => [timer.label, timer.remainingMs]), [["Tea", 60_000], ["Eggs", 30_000]])
+  })
 })
