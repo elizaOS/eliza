@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { capStrategyText, capStrategyValue, RuntimeCapabilityService } from "../src/services/runtime-capability-service.vibe"
+
+it("A capability strategy reads past its spelling", () => {
+  assert.strictEqual(capStrategyText(" desk\u2066top "), "desktop")
+  const service = new RuntimeCapabilityService(undefined as never, { strategies: [{ id: "lo\u2069cal", environment: "desk\u206atop", availability: async () => ({}) as never }] })
+  assert.strictEqual(service.environment, "desktop")
+  service.setStrategies([{ id: "a\ufe0f", environment: "unk\u2066nown" as never, availability: async () => ({}) as never }])
+  assert.strictEqual(service.environment, "unknown")
+  assert.deepStrictEqual(capStrategyValue({ environment: "a\u2066", note: " keep\u200cme\u2069 " }), { environment: "a", note: " keep\u200cme\u2069 " })
+})
