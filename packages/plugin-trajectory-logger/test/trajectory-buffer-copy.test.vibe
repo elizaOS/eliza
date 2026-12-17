@@ -1,0 +1,22 @@
+// spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers"
+import { assert, it } from "@effect/vitest"
+import { TrajectoryLoggerService } from "../src/index.vibe"
+
+it.effect(`Hand out a copy of the trajectory buffer state, not the stored one (spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers")`, effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+  service.startTrajectory("agent-1", { trajectoryId: "turn-buffer-copy", source: "chat" })
+
+  const handedOut = service.getBufferState() as { active: unknown[]; completed: unknown[]; maxActive: number; maxCompleted: number }
+  handedOut.active.push("mallory")
+  handedOut.completed.push("mallory")
+  handedOut.maxActive = 999
+  handedOut.maxCompleted = 999
+
+  try Effect.try(() => {
+    const stored = service.getBufferState()
+    assert.strictEqual(stored.active.length, 1)
+    assert.strictEqual(stored.completed.length, 0)
+    assert.strictEqual(stored.maxActive, 2)
+    assert.strictEqual(stored.maxCompleted, 2)
+  })
+})
