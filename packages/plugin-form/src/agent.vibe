@@ -23,10 +23,256 @@ import {
 } from "../gen/form.effect.vibe"
 import { formServiceKey, type FormSessionRecord } from "./service.vibe"
 
-function maybeText(value: MaybeText): string | undefined {
+const FORM_AGENT_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, lone surrogates, private-use or
+// unassigned code points, noncharacters) name nothing here: a value made only
+// of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; blank edges are stripped and a
+// visible value is otherwise returned unmutated. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible. A lone mark
+// dangling after whitespace at the trailing edge is stripped with it.
+export function formAgentText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  const chars = [...trimmed]
+  const blankOnly = new RegExp(`^(?:${FORM_AGENT_BLANK_RENDERING.source})$`, "u")
+  const isMark = (char: string) => /\p{M}/u.test(char)
+  const isSpace = (char: string) => /\s/u.test(char)
+  const isBlankTail = (char: string) => blankOnly.test(char) || isMark(char) || isSpace(char)
+  // Edge strip in one pass each way: leading blank/mark/space and trailing
+  // blank/space characters are filler, interior characters are untouched.
+  // Scanning code points directly keeps the strip linear even for a long
+  // selector or mark run that does not reach the end of the string, where
+  // overlapping restore regexes backtracked catastrophically.
+  let start = 0
+  let end = chars.length
+  while (start < end && isBlankTail(chars[start])) start += 1
+  while (end > start && (blankOnly.test(chars[end - 1]) || isSpace(chars[end - 1]))) end -= 1
+  // A trailing blank edge followed by dangling marks blocks the edge
+  // strip; cut the tail at its first blank or space in one pass. Marks
+  // before that blank belong to the preceding visible base and stay.
+  let tailStart = end
+  while (tailStart > start && isBlankTail(chars[tailStart - 1])) tailStart -= 1
+  let cut = end
+  for (let index = tailStart; index < end; index += 1) {
+    if (blankOnly.test(chars[index]) || isSpace(chars[index])) { cut = index; break }
+  }
+  let cleaned = chars.slice(start, cut).join("")
+  // Grapheme extenders stripped above are restored only when they sit in
+  // the trailing blank tail directly after a visible base, with nothing
+  // but non-blank marks in between: a dangling mark, blank or space in
+  // front of an extender does not anchor it, so the strip is idempotent.
+  let suffixStart = chars.length
+  while (suffixStart > 0 && isBlankTail(chars[suffixStart - 1])) suffixStart -= 1
+  const base = suffixStart > 0 ? chars[suffixStart - 1] : undefined
+  const anchored = (index: number) => {
+    if (base === undefined || cleaned === "") return false
+    for (let i = suffixStart; i < index; i += 1) {
+      if (!isMark(chars[i]) || blankOnly.test(chars[i])) return false
+    }
+    return true
+  }
+  // A variation selector after a visible base is part of the grapheme
+  // ("❤️"), not blank edge filler; a lone selector still reads as unset.
+  const isSelector = (char: string) => /^[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]$/u.test(char)
+  let selectorIndex = -1
+  for (let i = suffixStart; i < chars.length; i += 1) {
+    if (isSelector(chars[i])) { selectorIndex = i; break }
+  }
+  if (selectorIndex >= 0 && anchored(selectorIndex)) {
+    let selectorEnd = selectorIndex
+    while (selectorEnd < chars.length && isSelector(chars[selectorEnd])) selectorEnd += 1
+    const run = chars.slice(selectorIndex, selectorEnd).join("")
+    if (!cleaned.endsWith(run)) cleaned += run
+  }
+  // Keycap sequences ("1️⃣") and tag-sequence flags (black flag plus tag
+  // characters) are visible graphemes too: restore them after the
+  // trailing strip like the selector, by suffix overlap so a selector
+  // already restored is not appended twice.
+  let graphemeEnd = -1
+  if (base !== undefined && cleaned !== "") {
+    let grapheme: string | undefined
+    let preserved = ""
+    if (/^[#*0-9]$/u.test(base)) {
+      let i = suffixStart
+      // Skip the whole mark run before the enclosing keycap mark, not
+      // just one U+FE0F: a second selector, VS15, a supplementary
+      // selector or a grapheme joiner before U+20E3 is still part of
+      // the visible keycap grapheme, and stopping after one selector
+      // dropped the U+20E3 and returned a plain digit.
+      while (i < chars.length && isMark(chars[i]) && chars[i] !== "\u20E3") i += 1
+      if (chars[i] === "\u20E3") {
+        i += 1
+        while (i < chars.length && isSelector(chars[i])) i += 1
+        grapheme = base + chars.slice(suffixStart, i).join("")
+        graphemeEnd = i
+      }
+    } else if (base === "\u{1F3F4}") {
+      let i = suffixStart
+      while (i < chars.length && /^[\u{E0020}-\u{E007F}]$/u.test(chars[i])) i += 1
+      if (i > suffixStart) { grapheme = base + chars.slice(suffixStart, i).join(""); graphemeEnd = i }
+    }
+    if (grapheme !== undefined) {
+      // A keycap without VS16 is already in cleaned with any dangling
+      // marks after it (the combining enclosing mark is not blank), so
+      // drop every trailing mark before the overlap test or the whole
+      // grapheme is appended a second time. Dropping only marks that
+      // differ from the grapheme's last character stops at a second
+      // U+20E3 and still duplicates ("1\u20E3\u20E3"); the base is
+      // never a mark, so dropping all trailing marks cannot eat it,
+      // and the overlap append below restores the grapheme itself.
+      const cleanedChars = [...cleaned]
+      let markEnd = cleanedChars.length
+      while (markEnd > 0 && isMark(cleanedChars[markEnd - 1])) markEnd -= 1
+      cleaned = cleanedChars.slice(0, markEnd).join("")
+      // Further trailing enclosing marks after the grapheme are visible
+      // too ("1\u20E3\u20DD" keeps both marks, like "a\u20DD\u0301"
+      // keeps its marks), so preserve them and the marks that follow
+      // them instead of letting the trailing-mark drop above eat them.
+      // A repeated U+20E3 with no other enclosing mark before it is
+      // still deduplicated, dangling marks before the first enclosing
+      // mark still strip, and anything after a blank or space is
+      // dangling and stops the preservation.
+      let keptEnclosing = false
+      for (let i = graphemeEnd; i < chars.length; i += 1) {
+        const char = chars[i]
+        if (isSpace(char) || (blankOnly.test(char) && !isMark(char))) break
+        if (/^\p{Me}$/u.test(char)) {
+          if (char === "\u20E3" && !keptEnclosing) continue
+          preserved += char
+          keptEnclosing = true
+          continue
+        }
+        if (keptEnclosing && isMark(char)) { preserved += char; continue }
+        if (isSelector(char) || /^[\u180B-\u180D\u180F\u034F]$/u.test(char)) {
+          let next = i
+          while (next < chars.length && (isSelector(chars[next]) || /^[\u180B-\u180D\u180F\u034F]$/u.test(chars[next]))) next += 1
+          if (next < chars.length && /^\p{Me}$/u.test(chars[next]) && chars[next] !== "\u20E3") preserved += char
+        }
+      }
+    }
+    if (grapheme !== undefined && !cleaned.endsWith(grapheme)) {
+      let overlap = 0
+      for (let length = Math.min(cleaned.length, grapheme.length); length > 0; length -= 1) {
+        if (cleaned.endsWith(grapheme.slice(0, length))) { overlap = length; break }
+      }
+      cleaned += grapheme.slice(overlap)
+    }
+    if (grapheme !== undefined) cleaned += preserved
+  }
+  // Other trailing grapheme extenders are visible too: Mongolian free
+  // variation selectors, the combining grapheme joiner, and a ZWJ/ZWNJ
+  // directly after an Indic virama select the rendered form, so restore
+  // them like the selector when they directly follow a visible base; a
+  // lone or whitespace-dangling extender still reads as unset/stripped.
+  const isExtender = (char: string) => /^[\u180B-\u180D\u180F\u034F]$/u.test(char)
+  let extenderIndex = -1
+  let extenderEnd = -1
+  for (let i = suffixStart; i < chars.length; i += 1) {
+    if (isExtender(chars[i])) {
+      extenderIndex = i
+      extenderEnd = i
+      while (extenderEnd < chars.length && isExtender(chars[extenderEnd])) extenderEnd += 1
+      break
+    }
+    if (isMark(chars[i]) && (chars[i + 1] === "\u200C" || chars[i + 1] === "\u200D")) {
+      extenderIndex = i
+      extenderEnd = i + 2
+      while (extenderEnd < chars.length && isExtender(chars[extenderEnd])) extenderEnd += 1
+      break
+    }
+  }
+  if (extenderIndex >= 0 && extenderIndex >= graphemeEnd && anchored(extenderIndex)) {
+    const extender = chars.slice(extenderIndex, extenderEnd).join("")
+    if (!cleaned.endsWith(extender)) {
+      const first = chars[extenderIndex]
+      cleaned += cleaned.endsWith(first) ? extender.slice(first.length) : extender
+    }
+  }
+  return cleaned.replace(FORM_AGENT_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+export function formAgentId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (formAgentText(trimmed) !== trimmed) return undefined
+  return trimmed.replace(FORM_AGENT_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
+export function formAgentOwner(entityId: unknown): string | undefined {
+  const ownerId = String(entityId).trim()
+  return formAgentId(ownerId) === ownerId ? ownerId : undefined
+}
+
+export function formAgentSessionId(value: MaybeText): string | undefined | null {
   if (value.tag !== "SomeText") return undefined
   const trimmed = value.given.trim()
-  return trimmed === "" ? undefined : trimmed
+  if (trimmed === "") return undefined
+  return formAgentId(trimmed) === trimmed ? trimmed : null
+}
+
+export function formAgentField(value: string): string | undefined {
+  const trimmed = value.trim()
+  return formAgentId(trimmed) === trimmed ? trimmed : undefined
+}
+
+export function formAgentFields(values: readonly string[]): string[] {
+  const seen = new Set<string>()
+  return values.flatMap((value) => {
+    if (seen.has(value)) return []
+    seen.add(value)
+    const field = formAgentField(value)
+    return field === undefined ? [] : [field]
+  })
+}
+
+export function formAgentAnswer(answer: { readonly question: string; readonly answerText: string; readonly certainty: string }): { readonly question: string; readonly answerText: string; readonly certainty: string } | undefined {
+  const question = formAgentField(answer.question)
+  const answerText = formAgentText(answer.answerText)
+  if (question === undefined || answerText === undefined) return undefined
+  if (answer.certainty !== "ConfirmedAnswer" && answer.certainty !== "SuggestedAnswer") return undefined
+  return { question, answerText, certainty: answer.certainty }
+}
+
+export function formAgentRecord(record: FormSessionRecord): FormSessionRecord | undefined {
+  const sessionId = formAgentField(record.sessionId)
+  const formId = formAgentField(record.session.formId)
+  const ownerId = formAgentField(record.session.ownerId)
+  if (sessionId === undefined || formId === undefined || ownerId === undefined) return undefined
+  if (formAgentId(record.session.formPhase) !== record.session.formPhase) return undefined
+  const answers = record.session.answers.flatMap((answer) => {
+    const visible = formAgentAnswer(answer)
+    return visible === undefined ? [] : [visible]
+  })
+  return {
+    sessionId,
+    session: {
+      ...record.session,
+      formId,
+      ownerId,
+      visibleFields: formAgentFields(record.session.visibleFields),
+      requiredFields: formAgentFields(record.session.requiredFields),
+      answers: answers as typeof record.session.answers,
+    },
+  }
+}
+
+export function formAgentRecords(records: readonly FormSessionRecord[]): FormSessionRecord[] {
+  const seen = new Set<string>()
+  return records.flatMap((record) => {
+    if (seen.has(record.sessionId)) return []
+    seen.add(record.sessionId)
+    const visible = formAgentRecord(record)
+    return visible === undefined ? [] : [visible]
+  })
+}
+
+function maybeText(value: MaybeText): string | undefined {
+  const sessionId = formAgentSessionId(value)
+  return sessionId === null ? "\u0000blank-rendering-session" : sessionId
 }
 
 function refused(text: string): Refused {
@@ -40,12 +286,14 @@ async function resolveTargetSession(
   expectedPhases: readonly FormPhase[],
 ): Promise<FormSessionRecord | undefined> {
   const service = serviceOf(runtime, formServiceKey)
-  if (service === null) return undefined
+  if (service === null || formAgentField(ownerId) === undefined) return undefined
   if (requestedId !== undefined) {
+    if (formAgentField(requestedId) === undefined) return undefined
     const session = await service.readSession({ ownerId, sessionId: requestedId })
-    return expectedPhases.includes(session.formPhase) ? { sessionId: requestedId, session } : undefined
+    const record = formAgentRecord({ sessionId: requestedId, session })
+    return record !== undefined && expectedPhases.includes(record.session.formPhase) ? record : undefined
   }
-  const sessions = await service.listSessions(ownerId)
+  const sessions = formAgentRecords(await service.listSessions(ownerId))
   return sessions.find((record) => expectedPhases.includes(record.session.formPhase))
 }
 
@@ -54,8 +302,9 @@ export const formContextProvider: Provider = defineProvider(formContextInstance,
   get: async (runtime, message) => {
     const service = serviceOf(runtime, formServiceKey)
     if (service === null) return { text: "", values: {}, data: {} }
-    const ownerId = String(message.entityId)
-    const sessions = await service.listSessions(ownerId)
+    const ownerId = formAgentOwner(message.entityId)
+    if (ownerId === undefined) return { text: "", values: {}, data: {} }
+    const sessions = formAgentRecords(await service.listSessions(ownerId))
     const active = sessions.find((record) => record.session.formPhase === "WorkingForm")
     const stashed = sessions.filter((record) => record.session.formPhase === "StashedForm")
     if (active === undefined && stashed.length === 0) {
@@ -97,7 +346,8 @@ export const formContextProvider: Provider = defineProvider(formContextInstance,
 async function resolveWorkingSession(runtime: IAgentRuntime, message: { readonly entityId: unknown }, sessionId: MaybeText) {
   const service = serviceOf(runtime, formServiceKey)
   if (service === null) return { ok: false as const, error: "Form service is not available." }
-  const ownerId = String(message.entityId)
+  const ownerId = formAgentOwner(message.entityId)
+  if (ownerId === undefined) return { ok: false as const, error: "No active form session found." }
   const target = await resolveTargetSession(runtime, ownerId, maybeText(sessionId), ["WorkingForm"])
   if (target === undefined) return { ok: false as const, error: "No active form session found." }
   return { ok: true as const, service, ownerId, target }
@@ -109,8 +359,10 @@ export const formEvaluator: RegisteredEvaluator = defineEvaluator(formEvaluatorI
   shouldRun: async ({ runtime, message }) => {
     const service = serviceOf(runtime, formServiceKey)
     if (service === null) return false
-    const active = await service.getActiveSession(String(message.entityId))
-    return active !== undefined
+    const ownerId = formAgentOwner(message.entityId)
+    if (ownerId === undefined) return false
+    const active = await service.getActiveSession(ownerId)
+    return active !== undefined && formAgentRecord(active) !== undefined
   },
   prompt: ({ message }) => [
     "Read the participant's latest message and determine whether it supplies or confirms an answer for an active form.",
@@ -122,19 +374,21 @@ export const formEvaluator: RegisteredEvaluator = defineEvaluator(formEvaluatorI
   keep: {
     CaptureAnswer: async (input, { runtime, message }) => {
       const resolved = await resolveWorkingSession(runtime, message, input.sessionId)
-      if (!resolved.ok) return undefined
+      const question = formAgentField(input.question)
+      const answerText = formAgentText(input.answerText)
+      if (!resolved.ok || question === undefined || answerText === undefined) return undefined
       const outcome = await resolved.service.recordAnswer(
         { ownerId: resolved.ownerId, sessionId: resolved.target.sessionId },
         {
-          question: input.question.trim(),
-          answerText: input.answerText.trim(),
+          question,
+          answerText,
           confirmed: input.confirmed,
           version: resolved.target.session.revision,
         },
       ).catch(() => undefined)
       if (outcome === undefined) return undefined
       return {
-        text: `Recorded answer for ${input.question.trim()} on form ${outcome.session.formId}.`,
+        text: `Recorded answer for ${question} on form ${outcome.session.formId}.`,
         data: { sessionId: outcome.sessionId, formId: outcome.session.formId, revision: outcome.session.revision },
         resourceId: `${outcome.session.formId}:${outcome.sessionId}`,
         resourceVersion: String(outcome.session.revision),
@@ -143,14 +397,15 @@ export const formEvaluator: RegisteredEvaluator = defineEvaluator(formEvaluatorI
     },
     ConfirmAnswer: async (input, { runtime, message }) => {
       const resolved = await resolveWorkingSession(runtime, message, input.sessionId)
-      if (!resolved.ok) return undefined
+      const question = formAgentField(input.question)
+      if (!resolved.ok || question === undefined) return undefined
       const outcome = await resolved.service.confirmAnswer(
         { ownerId: resolved.ownerId, sessionId: resolved.target.sessionId },
-        { question: input.question.trim(), version: resolved.target.session.revision },
+        { question, version: resolved.target.session.revision },
       ).catch(() => undefined)
       if (outcome === undefined) return undefined
       return {
-        text: `Confirmed answer for ${input.question.trim()} on form ${outcome.session.formId}.`,
+        text: `Confirmed answer for ${question} on form ${outcome.session.formId}.`,
         data: { sessionId: outcome.sessionId, formId: outcome.session.formId, revision: outcome.session.revision },
         resourceId: `${outcome.session.formId}:${outcome.sessionId}`,
         resourceVersion: String(outcome.session.revision),
@@ -165,7 +420,8 @@ export const formSubmitAction: Action = defineAction(formSubmitInstance, {
   description: "Submit the participant's active conversational form once every active required field is confirmed.",
   describe: { sessionId: "Optional form session identifier to submit." },
   validate: async (runtime, message) => {
-    const target = await resolveTargetSession(runtime, String(message.entityId), undefined, ["WorkingForm"])
+    const ownerId = formAgentOwner(message.entityId)
+    const target = ownerId === undefined ? undefined : await resolveTargetSession(runtime, ownerId, undefined, ["WorkingForm"])
     return target !== undefined && requiredAnswersConfirmed(target.session)
   },
   handle: {
@@ -198,7 +454,8 @@ export const formStashAction: Action = defineAction(formStashInstance, {
   description: "Shelve the participant's active conversational form to resume later without losing answers.",
   describe: { sessionId: "Optional form session identifier to stash." },
   validate: async (runtime, message) => {
-    const target = await resolveTargetSession(runtime, String(message.entityId), undefined, ["WorkingForm"])
+    const ownerId = formAgentOwner(message.entityId)
+    const target = ownerId === undefined ? undefined : await resolveTargetSession(runtime, ownerId, undefined, ["WorkingForm"])
     return target !== undefined
   },
   handle: {
@@ -225,14 +482,16 @@ export const formRestoreAction: Action = defineAction(formRestoreInstance, {
   description: "Resume a previously stashed conversational form session.",
   describe: { sessionId: "Optional stashed form session identifier to restore." },
   validate: async (runtime, message) => {
-    const target = await resolveTargetSession(runtime, String(message.entityId), undefined, ["StashedForm"])
+    const ownerId = formAgentOwner(message.entityId)
+    const target = ownerId === undefined ? undefined : await resolveTargetSession(runtime, ownerId, undefined, ["StashedForm"])
     return target !== undefined
   },
   handle: {
     RestoreForm: async (input, { runtime, message }) => {
       const service = serviceOf(runtime, formServiceKey)
       if (service === null) return refused("Form service is not available.")
-      const ownerId = String(message.entityId)
+      const ownerId = formAgentOwner(message.entityId)
+      if (ownerId === undefined) return refused("No stashed form session found to restore.")
       const target = await resolveTargetSession(runtime, ownerId, maybeText(input.sessionId), ["StashedForm"])
       if (target === undefined) return refused("No stashed form session found to restore.")
       const resumed = await service.resumeSession(
@@ -255,14 +514,16 @@ export const formCancelAction: Action = defineAction(formCancelInstance, {
   description: "Cancel an active or stashed conversational form session.",
   describe: { sessionId: "Optional form session identifier to cancel." },
   validate: async (runtime, message) => {
-    const target = await resolveTargetSession(runtime, String(message.entityId), undefined, ["WorkingForm", "StashedForm"])
+    const ownerId = formAgentOwner(message.entityId)
+    const target = ownerId === undefined ? undefined : await resolveTargetSession(runtime, ownerId, undefined, ["WorkingForm", "StashedForm"])
     return target !== undefined
   },
   handle: {
     CancelForm: async (input, { runtime, message }) => {
       const service = serviceOf(runtime, formServiceKey)
       if (service === null) return refused("Form service is not available.")
-      const ownerId = String(message.entityId)
+      const ownerId = formAgentOwner(message.entityId)
+      if (ownerId === undefined) return refused("No active or stashed form session found to cancel.")
       const target = await resolveTargetSession(runtime, ownerId, maybeText(input.sessionId), ["WorkingForm", "StashedForm"])
       if (target === undefined) return refused("No active or stashed form session found to cancel.")
       const cancelled = await service.cancelSession(
