@@ -1,9 +1,11 @@
 import { assert, it } from "@effect/vitest"
-import { pythonEvidenceText, pythonImports, scanPythonTestDefs } from "../../testing/python-evidence.ts"
+import { pythonEvidenceSource, pythonEvidenceText, pythonImports, scanPythonTestDefs } from "../../testing/python-evidence.ts"
 
 it("Python evidence reads past its spelling", () => {
   assert.strictEqual(pythonEvidenceText(" pytest\u2066 "), "pytest")
   const spans = scanPythonTestDefs(["\ufeffdef test_kept\u2069():", "    assert kept\u206a"])
   assert.deepStrictEqual(spans.map((span) => span.name), ["test_kept"])
   assert.deepStrictEqual(pythonImports(["import pytest\ufe0f as pt\u2066"]).map((entry) => entry.module), ["pytest"])
+  assert.strictEqual(pythonEvidenceSource("def test_x\u0001():\n\tassert kept"), "def test_x():\n\tassert kept")
+  assert.deepStrictEqual(scanPythonTestDefs(["def test_ctrl\u0001():", "\tassert kept"]).map((span) => span.name), ["test_ctrl"])
 })
