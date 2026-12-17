@@ -88,7 +88,11 @@ export function localVolume(root: string, name = "Internal storage") {
       // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
       const listedName = baseName(path).replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
       return {
-        path, name: listedName === "" ? baseName(path) : listedName, directory, mimeType: directory ? "" : mimeFromName(baseName(path)), size: directory ? 0 : Number(info.size),
+        // `path` is the identity a caller opens by; `name` is presentation.
+        // An all-invisible name presents as "(unnamed)" rather than blank,
+        // and colliding presented names stay distinct by path. mimeType
+        // follows the presented name so name and type cannot disagree.
+        path, name: listedName === "" ? "(unnamed)" : listedName, directory, mimeType: directory ? "" : mimeFromName(listedName === "" ? baseName(path) : listedName), size: directory ? 0 : Number(info.size),
         modified: Option.isSome(info.mtime) ? info.mtime.value.getTime() : 0,
       }
     }
