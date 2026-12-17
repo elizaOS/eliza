@@ -1,0 +1,48 @@
+import { assert, describe, it } from "@effect/vitest"
+import { defineEvaluator } from "../src/kinds/evaluator.vibe"
+
+describe("evaluator schema wire", () => {
+  it("advertises nested object and array-item properties", () => {
+    const evaluator = defineEvaluator(
+      {
+        instance: { name: "trip", machine: { spec: "trip" }, effects: [] },
+        input: Schema.Struct({
+          tag: Schema.Literal("Noted"),
+          place: Schema.Struct({ city: Schema.String, zip: Schema.String }),
+          stops: Schema.Array(Schema.Struct({ name: Schema.String })),
+        }),
+        receipt: () => undefined,
+        debt: () => undefined,
+      } as never,
+      {
+        description: "Notes a trip",
+        shouldRun: async () => true,
+        prompt: () => "",
+        keep: { Noted: async () => undefined },
+      } as never,
+    )
+    assert.deepStrictEqual(evaluator.schema, {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        place: {
+          type: "object",
+          properties: {
+            city: { type: "string" },
+            zip: { type: "string" },
+          },
+          required: ["city", "zip"],
+        },
+        stops: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: { name: { type: "string" } },
+            required: ["name"],
+          },
+        },
+      },
+      required: ["place", "stops"],
+    })
+  })
+})
