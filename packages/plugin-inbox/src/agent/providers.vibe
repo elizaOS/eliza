@@ -61,6 +61,8 @@ function safeMarkdownDeepLink(value: string | null): string | null {
   }
   const parsed = URL.parse(trimmed)
   if (parsed === null || !ALLOWED_DEEP_LINK_SCHEMES.has(parsed.protocol.toLowerCase())) return null
+  if (parsed.password !== "") return null
+  if ((parsed.protocol === "https:" || parsed.protocol === "http:") && parsed.username !== "") return null
   return trimmed
 }
 
