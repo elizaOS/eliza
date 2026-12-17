@@ -149,8 +149,8 @@ function repairJson5MissingColonsAndCommas(raw: string): string {
   const scanNumberEnd = (start: number): number => {
     let index = start
     if (raw[index] === "+" || raw[index] === "-") index++
-    if (raw.startsWith("Infinity", index)) return index + 8
-    if (raw.startsWith("NaN", index)) return index + 3
+    if (raw.startsWith("Infinity", index)) return isIdentChar(raw[index + 8] ?? "") ? -1 : index + 8
+    if (raw.startsWith("NaN", index)) return isIdentChar(raw[index + 3] ?? "") ? -1 : index + 3
     if (raw[index] === "0" && (raw[index + 1] === "x" || raw[index + 1] === "X")) {
       let end = index + 2
       while (end < raw.length && isHex(raw[end])) end++
