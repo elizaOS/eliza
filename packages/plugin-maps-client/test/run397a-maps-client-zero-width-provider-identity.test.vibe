@@ -17,9 +17,25 @@ describe("maps zero-width provider identity", () => {
       distanceMeters: 1000, durationSeconds: 600, steps: [],
       attribution: "OpenStreetMap contributors", fetchedAt: 1700000000000, traffic: "none",
     }, "cloud")
+    const invisiblePlace = try Effect.exit(place({
+      providerId: "\u200b", id: "place-2", name: "Ferry Building",
+      coordinate: { latitude: 37.7955, longitude: -122.3937 },
+      attribution: "OpenStreetMap contributors", fetchedAt: 1700000000000,
+    }))
+    const invisibleRoute = try Effect.exit(route({
+      providerId: "\u2066", id: "route-2",
+      from: { latitude: 37.7955, longitude: -122.3937 },
+      to: { latitude: 37.7749, longitude: -122.4194 },
+      mode: "walk",
+      geometry: [{ latitude: 37.7955, longitude: -122.3937 }, { latitude: 37.7749, longitude: -122.4194 }],
+      distanceMeters: 1000, durationSeconds: 600, steps: [],
+      attribution: "OpenStreetMap contributors", fetchedAt: 1700000000000, traffic: "none",
+    }, "\u200b"))
     try Effect.try(() => {
       assert.strictEqual(keptPlace.providerId, "cloud")
       assert.strictEqual(keptRoute.providerId, "cloud")
+      assert.strictEqual(invisiblePlace._tag, "Failure")
+      assert.strictEqual(invisibleRoute._tag, "Failure")
     })
   })
 })
