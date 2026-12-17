@@ -466,6 +466,12 @@ export function formRecordStep<E extends Event = Event>(step: FormStepResult<E>)
   }
 }
 
+export function formRecordVisibleStep<E extends Event = Event>(step: FormStepResult<E>): FormStepResult<E> {
+  const visible = formRecordStep(step)
+  if (visible === undefined) throw new MissingFormIdentity({ field: "session" })
+  return visible
+}
+
 export class FormService extends Service {
   static override readonly serviceType = formSessionService.instance.key
   static override readonly allowsMultiple = formSessionService.instance.allowsMultiple
@@ -653,7 +659,7 @@ export class FormService extends Service {
         required,
         deadline,
       })
-      return (formRecordStep({ sessionId: ref.sessionId, session: accepted, accepted }) ?? { sessionId: ref.sessionId, session: accepted, accepted }) satisfies FormStepResult<Extract<Event, { readonly type: "startForm" }>>
+      return formRecordVisibleStep({ sessionId: ref.sessionId, session: accepted, accepted }) satisfies FormStepResult<Extract<Event, { readonly type: "startForm" }>>
     })
   }
 
@@ -706,7 +712,7 @@ export class FormService extends Service {
         visible,
         required,
       })
-      return (formRecordStep({ sessionId: ref.sessionId, session: accepted, accepted }) ?? { sessionId: ref.sessionId, session: accepted, accepted }) satisfies FormStepResult<Extract<Event, { readonly type: "recordAnswer" }>>
+      return formRecordVisibleStep({ sessionId: ref.sessionId, session: accepted, accepted }) satisfies FormStepResult<Extract<Event, { readonly type: "recordAnswer" }>>
     })
   }
 
@@ -728,7 +734,7 @@ export class FormService extends Service {
         at: params.at ?? (try this.host.now),
         question: params.question,
       })
-      return (formRecordStep({ sessionId: ref.sessionId, session: accepted, accepted }) ?? { sessionId: ref.sessionId, session: accepted, accepted }) satisfies FormStepResult<Extract<Event, { readonly type: "confirmAnswer" }>>
+      return formRecordVisibleStep({ sessionId: ref.sessionId, session: accepted, accepted }) satisfies FormStepResult<Extract<Event, { readonly type: "confirmAnswer" }>>
     })
   }
 
@@ -766,7 +772,7 @@ export class FormService extends Service {
     const version = params?.version ?? current.revision
     const machine = try this.machineFor(ref)
     const accepted = try machine.send({ type, ownerId: ref.ownerId, version, at } as Extract<Event, { readonly type: T }>)
-    return (formRecordStep({ sessionId: ref.sessionId, session: accepted, accepted }) ?? { sessionId: ref.sessionId, session: accepted, accepted }) satisfies FormStepResult<Extract<Event, { readonly type: T }>>
+    return formRecordVisibleStep({ sessionId: ref.sessionId, session: accepted, accepted }) satisfies FormStepResult<Extract<Event, { readonly type: T }>>
   }
 
   effect submitSessionEffect(ref: FormReference, params?: SessionStepParams) {
@@ -810,7 +816,7 @@ export class FormService extends Service {
       const at = params?.at ?? (try this.host.now)
       const machine = try this.machineFor(ref)
       const accepted = try machine.send({ type: "expireForm", at })
-      return (formRecordStep({ sessionId: ref.sessionId, session: accepted, accepted }) ?? { sessionId: ref.sessionId, session: accepted, accepted }) satisfies FormStepResult<Extract<Event, { readonly type: "expireForm" }>>
+      return formRecordVisibleStep({ sessionId: ref.sessionId, session: accepted, accepted }) satisfies FormStepResult<Extract<Event, { readonly type: "expireForm" }>>
     })
   }
 

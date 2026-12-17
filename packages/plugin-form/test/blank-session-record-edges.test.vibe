@@ -1,6 +1,6 @@
 // spec/form/index.md, "Story: Complete a form across several turns"; spec/form/index.md, "External submission callbacks fire only for active registrations matching a submitted form"; spec/form/index.md, "Form sessions are managed by one form service, exposed in turn context, updated by the evaluator, and controlled by form actions"
 import { assert, it } from "@effect/vitest"
-import { formRecordId, formRecordText, formRecordAnswerMap, formRecordCallbacks, formRecordRecord, formRecordRecords, formRecordSession } from "../src/service.vibe"
+import { formRecordId, formRecordText, formRecordAnswerMap, formRecordCallbacks, formRecordRecord, formRecordRecords, formRecordSession, formRecordVisibleStep } from "../src/service.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(formRecordText("\u200b"), undefined)
@@ -87,4 +87,14 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(formRecordId("\u0628\u200C\u0627"), "\u0628\u200C\u0627")
   assert.strictEqual(formRecordId("a\u200Bb"), undefined)
   assert.strictEqual(formRecordId("\uFE0F"), undefined)
+})
+;it("review follow-up: blank-edged step identity surfaces an error, never the raw step", () => {
+  const session = { ownerId: "owner-1", formId: "intake", formPhase: "WorkingForm", visibleFields: ["name"], requiredFields: [], answers: [], revision: 1 }
+  assert.strictEqual(formRecordVisibleStep({ sessionId: "session-1", session, accepted: session } as never).sessionId, "session-1")
+  let refused = false
+  try { formRecordVisibleStep({ sessionId: "\u200bsession-1", session, accepted: session } as never) } catch { refused = true }
+  assert.strictEqual(refused, true)
+  refused = false
+  try { formRecordVisibleStep({ sessionId: "session-1", session: { ...session, ownerId: "\u200bowner-1" }, accepted: session } as never) } catch { refused = true }
+  assert.strictEqual(refused, true)
 })
