@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { extractBotCommands } from "../src/account/rich-content.vibe"
+
+describe("telegram zero-width bot command", () => {
+  it.effect("lists the bot command its zero-width characters hide", effect () => {
+    const commands = extractBotCommands([
+      { commands: [{ command: "/sta\u200brt\u2066\u2069\u206a\ufe0f", description: "Start" }, { command: "start", description: "Again" }] },
+    ] as never)
+    try Effect.try(() => assert.deepStrictEqual(commands, [{ command: "start", description: "Start" }]))
+  })
+})
