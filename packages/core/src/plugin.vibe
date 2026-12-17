@@ -4,11 +4,32 @@ import { logger } from "./logger.vibe"
 
 import type { Plugin } from "./types/plugin.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function pluginText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function pluginValue(value: unknown): unknown {
+  if (typeof value === "string") return pluginText(value)
+  if (Array.isArray(value)) return value.map((item) => pluginValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[pluginText(key)] = pluginValue(item)
+    return plain
+  }
+  return value
+}
+
+export function pluginName(value: unknown): string {
+  return typeof value === "string" ? pluginText(value) : ""
+}
+
 export interface PluginResolver {
   resolve(pluginName: string): Promise<Plugin | null>
 }
 
 export function isValidPluginShape(obj: unknown): obj is Plugin {
+  obj = pluginValue(obj)
   if (!obj || typeof obj !== "object") {
     return false
   }
@@ -32,6 +53,7 @@ export function validatePlugin(plugin: unknown): {
   isValid: boolean
   errors: string[]
 } {
+  plugin = pluginValue(plugin)
   const errors: string[] = []
 
   if (!plugin) {
@@ -88,6 +110,7 @@ export function validatePlugin(plugin: unknown): {
 }
 
 export function normalizePluginName(pluginName: string): string {
+  pluginName = pluginText(pluginName)
   const scopedMatch = pluginName.match(/^@[^/]+\/plugin-(.+)$/)
   if (scopedMatch) {
     return scopedMatch[1]
@@ -99,6 +122,7 @@ export function resolvePluginDependencies(
   availablePlugins: Map<string, Plugin>,
   isTestMode: boolean = false,
 ): Plugin[] {
+  availablePlugins = new Map([...availablePlugins.entries()].map(([key, plugin]) => [pluginText(key), pluginValue(plugin) as Plugin]))
   const resolutionOrder: string[] = []
   const visited = new Set<string>()
   const visiting = new Set<string>()
@@ -119,6 +143,7 @@ export function resolvePluginDependencies(
   }
 
   function visit(pluginName: string) {
+    pluginName = pluginText(pluginName)
     const plugin = lookupMap.get(pluginName)
 
     if (!plugin) {
