@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { runDetached } from "../src/edge.vibe"
+import { resolveActionEventWorldId, worldEventText, worldEventValue } from "../src/runtime/action-event-world.vibe"
+
+it("An action event world reads past its spelling", async () => {
+  assert.strictEqual(worldEventText(" world\u2066-1 "), "world-1")
+  const runtime = { agentId: "agent\u2069-1", getRoom: async (id: string) => id === "room-1" ? { worldId: "world\u206a-1" } : null, reportError: () => undefined }
+  assert.strictEqual(await runDetached(resolveActionEventWorldId(runtime as never, { roomId: "room\ufe0f-1" } as never, "scope\u2066")), "world-1")
+  assert.strictEqual(await runDetached(resolveActionEventWorldId(runtime as never, { roomId: "room-1", worldId: "world\u2069-2" } as never, "scope")), "world-2")
+  assert.strictEqual(await runDetached(resolveActionEventWorldId(runtime as never, { roomId: "missing\u206a-1" } as never, "scope")), "agent-1")
+  assert.deepStrictEqual(worldEventValue({ worldId: "w\u2066", note: " keep\u200cme\u2069 " }), { worldId: "w", note: " keep\u200cme\u2069 " })
+})

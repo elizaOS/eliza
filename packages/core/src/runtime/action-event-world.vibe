@@ -6,6 +6,56 @@ import type { Memory } from "../types/memory.vibe"
 import type { UUID } from "../types/primitives.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function worldEventText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function worldEventSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const worldEventValueIdFields = new Set(["worldId", "roomId", "agentId", "reportScope", "code"])
+const worldEventValueSourceFields = new Set([])
+export function worldEventValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (worldEventValueIdFields.has(field)) return worldEventText(value)
+    if (worldEventValueSourceFields.has(field)) return worldEventSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(worldEventValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = worldEventText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (worldEventValueIdFields.has(field) || worldEventValueSourceFields.has(field)) ? field : clean
+      const cleaned = worldEventValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function worldEventName(value: unknown): string {
+  return typeof value === "string" ? worldEventText(value) : ""
+}
+
 type ActionEventWorldRuntime = Pick<
   IAgentRuntime,
   "agentId" | "getRoom" | "reportError"
@@ -22,13 +72,13 @@ effect function fallBackToAgentWorld(
   cause?: Error,
 ): UUID!Foreign {
   const error = new ElizaError(text, {
-    code,
+    code: worldEventText(code),
     cause,
     severity: "ephemeral",
-    context: { roomId: message.roomId },
+    context: { roomId: worldEventText(message.roomId) },
   })
-  try foreignSync(() => runtime.reportError(reportScope, error))
-  return runtime.agentId
+  try foreignSync(() => runtime.reportError(worldEventText(reportScope), error))
+  return worldEventText(runtime.agentId) as UUID
 }
 
 export effect function resolveActionEventWorldId(
@@ -37,10 +87,10 @@ export effect function resolveActionEventWorldId(
   reportScope: string,
 ): UUID!Foreign {
   if (message.worldId) {
-    return message.worldId
+    return worldEventText(message.worldId) as UUID
   }
 
-  const lookup = try result(foreign(() => runtime.getRoom(message.roomId)))
+  const lookup = try result(foreign(() => runtime.getRoom(worldEventText(message.roomId) as UUID)))
   if (Result.isFailure(lookup)) {
     const cause = lookup.failure.cause
     return try fallBackToAgentWorld(
@@ -62,6 +112,6 @@ export effect function resolveActionEventWorldId(
     return try fallBackToAgentWorld(runtime, reportScope, message, "Action event room has no world", "ACTION_EVENT_ROOM_WORLD_MISSING")
   }
 
-  return room.worldId
+  return worldEventText(room.worldId) as UUID
 }
 
