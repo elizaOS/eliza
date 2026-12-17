@@ -58,6 +58,56 @@ interface LscModules {
   tsMorph: TsMorphModule;
 }
 
+// eslint-disable-next-line no-control-regex
+export function lscCmdText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function lscCmdSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const lscCmdValueIdFields = new Set(["command", "backend", "flag", "type", "kind", "source"])
+const lscCmdValueSourceFields = new Set([])
+export function lscCmdValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (lscCmdValueIdFields.has(field)) return lscCmdText(value)
+    if (lscCmdValueSourceFields.has(field)) return lscCmdSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(lscCmdValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = lscCmdText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (lscCmdValueIdFields.has(field) || lscCmdValueSourceFields.has(field)) ? field : clean
+      const cleaned = lscCmdValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function lscCmdName(value: unknown): string {
+  return typeof value === "string" ? lscCmdText(value) : ""
+}
+
 const loadLsc = (() => {
   let pending: Promise<LscModules> | undefined;
   return () => pending ??= (async (): Promise<LscModules> => {
@@ -338,9 +388,9 @@ function emitFromSourceFile(lsc: LscModules, sourceFile: SourceFileLike, basenam
 async function answer(rawArgs: string[]): Promise<number> {
   const args = [...rawArgs];
   let backend = "dafny";
-  const backendIdx = args.findIndex((a) => a.startsWith("--backend="));
+  const backendIdx = args.findIndex((a) => lscCmdText(a).startsWith("--backend="));
   if (backendIdx >= 0) {
-    const val = args[backendIdx].split("=")[1];
+    const val = lscCmdText(args[backendIdx]).split("=")[1];
     if (val !== "lean" && val !== "dafny") {
       console.error(`Unknown backend: ${val}. Use --backend=lean or --backend=dafny`);
       return 1;
@@ -349,7 +399,7 @@ async function answer(rawArgs: string[]): Promise<number> {
     args.splice(backendIdx, 1);
   }
   let configPath: string | undefined;
-  const configIdx = args.findIndex((a) => a.startsWith("--config="));
+  const configIdx = args.findIndex((a) => lscCmdText(a).startsWith("--config="));
   if (configIdx >= 0) {
     configPath = args[configIdx].slice("--config=".length);
     if (!configPath) {
@@ -358,12 +408,13 @@ async function answer(rawArgs: string[]): Promise<number> {
     }
     args.splice(configIdx, 1);
   }
-  const stray = args.find((a) => a.startsWith("-"));
+  const stray = args.find((a) => lscCmdText(a).startsWith("-"));
   if (stray) {
     console.error(`Unknown flag: ${stray} (flags take the form --flag=value, e.g. --backend=dafny)`);
     return 1;
   }
-  const [cmd, filePath] = args;
+  const [rawCmd, filePath] = args;
+  const cmd = rawCmd === undefined ? undefined : lscCmdText(rawCmd);
   if (!cmd || !filePath) {
     console.error("Usage: lsc <gen|gen-check> [--backend=dafny] [--config=path] <file.ts>");
     return 1;
@@ -381,7 +432,7 @@ async function answer(rawArgs: string[]): Promise<number> {
   const sourceText = fs.readFileSync(absPath, "utf8");
   const { options, configFile, configRaw } = effectiveOptionsFresh(lsc, absPath, sourceText, configPath);
   const backendDirective = sourceText.match(/\/\/@ backend (\w+)/);
-  if (backendDirective && backendDirective[1] !== backend) {
+  if (backendDirective && lscCmdText(backendDirective[1]) !== backend) {
     console.log(`Skipped: ${path.basename(filePath)} (//@ backend ${backendDirective[1]}, current: ${backend})`);
     return 0;
   }

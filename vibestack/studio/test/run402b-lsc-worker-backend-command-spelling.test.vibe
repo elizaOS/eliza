@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { lscCmdText, lscCmdValue } from "../../lsc-worker.ts"
+
+it("An lsc command reads past its spelling", () => {
+  assert.strictEqual(lscCmdText(" daf\u2066ny "), "dafny")
+  assert.strictEqual(lscCmdText("gen-\u2069check"), "gen-check")
+  assert.strictEqual(lscCmdText("--back\u206aend=dafny"), "--backend=dafny")
+  assert.deepStrictEqual(lscCmdValue({ command: "a\ufe0f", note: " keep\u200cme\u2069 " }), { command: "a", note: " keep\u200cme\u2069 " })
+})
