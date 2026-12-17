@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { stringToUuidOrThrow, stringToUuidText } from "../src/utils/string-to-uuid.vibe"
+
+it("A uuid reads past its spelling", () => {
+  assert.strictEqual(stringToUuidText(" room-1\u2066 "), "room-1")
+  assert.strictEqual(stringToUuidText("1_000\u2069"), "1000")
+  assert.strictEqual(stringToUuidOrThrow(" room-1\u206a "), stringToUuidOrThrow("room-1"))
+  assert.strictEqual(stringToUuidOrThrow("room-1\ufe0f"), stringToUuidOrThrow("room-1"))
+})
