@@ -1,6 +1,6 @@
 // spec/notes/records.md, "A saved Notes document is imported once, exactly, and never over the collection"; spec/notes/trash.md, "An erase that may or may not have committed never reports success"; spec/notes/trash.md, "Trash restores the exact deleted ID against the current revision"; spec/notes/records.md, "Every commit advances the revision once, and a replacement needs the revision it was read at"; spec/notes/trash.md, "A pending cleanup reserves the note and recording until its exact receipt is acknowledged"
 import { assert, it } from "@effect/vitest"
-import { notesPersistId, notesPersistText, notesPersistDocument, notesPersistNote, notesPersistValue } from "../src/store.vibe"
+import { notesPersistId, notesPersistText, notesPersistDocument, notesPersistNote, notesPersistReadable, notesPersistValue } from "../src/store.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(notesPersistText("\u200b"), undefined)
@@ -33,6 +33,10 @@ it("store no notes document by a blank-rendering note content or color", () => {
   assert.strictEqual(notesPersistNote({ title: "Groceries", body: "", color: " yellow " }), false)
   assert.strictEqual(notesPersistDocument({ notes: [{ title: "A", body: "" }], trash: [{ note: { title: "B", body: "" } }] }), true)
   assert.strictEqual(notesPersistDocument({ notes: [], trash: [{ note: { title: "\u200b", body: "" } }] }), false)
+  assert.deepStrictEqual(
+    notesPersistReadable({ notes: [{ title: "Groceries", body: "" }, { title: "", body: "" }, { title: "\u200b", body: "\u200b" }], trash: [{ note: { title: "Old", body: "" } }, { note: { title: "", body: "" } }] }).notes.map((note) => note.title),
+    ["Groceries"])
+  assert.strictEqual(notesPersistReadable({ notes: [{ title: "Groceries", body: "" }, { title: "", body: "" }], trash: [{ note: { title: "Old", body: "" } }, { note: { title: "", body: "" } }] }).trash.length, 1)
   assert.strictEqual(notesPersistValue(" owner "), "owner")
 })
 

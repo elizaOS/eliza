@@ -302,6 +302,22 @@ export function notesPersistDocument(document: {
   return document.notes.every((note) => notesPersistNote(note))
     && document.trash.every((entry) => notesPersistNote(entry.note))
 }
+export function notesPersistReadable<T extends {
+  readonly title?: unknown; readonly body?: unknown; readonly color?: unknown; readonly format?: { readonly kind?: unknown } | null
+}, U extends { readonly note: T }>(document: {
+  readonly notes: readonly T[]
+  readonly trash: readonly U[]
+}): { readonly notes: T[]; readonly trash: U[] } {
+  const authored = (note: { readonly title?: unknown; readonly body?: unknown; readonly format?: { readonly kind?: unknown } | null }) =>
+    (typeof note.title === "string" && notesPersistText(note.title) !== undefined)
+    || (typeof note.body === "string" && notesPersistText(note.body) !== undefined)
+    || (note.format !== undefined && note.format !== null
+      && notesPersistExactId(note.format.kind) !== undefined && notesPersistExactId(note.format.kind) === note.format.kind)
+  return {
+    notes: document.notes.filter((note) => authored(note)),
+    trash: document.trash.filter((entry) => authored(entry.note)),
+  }
+}
 const decodeStored = Schema.decodeUnknownOption(StoredDocument, { onExcessProperty: "error" })
 
 effect function foreign<A>(reason: string, call: () => Promise<A>): A!NotesUnavailable {
@@ -316,14 +332,12 @@ effect function decode(raw: unknown): NotesDocument!NotesUnavailable {
   if (!validNotesDocument(value.schemaVersion, true, true, true, value.trash.length) || value.schemaVersion !== notesSchemaVersion) {
     throw new NotesUnavailable({ code: "NOTES_STORE_UNAVAILABLE", reason: "The stored Notes document has another schema; nothing was read." })
   }
-  if (!notesPersistDocument(value)) {
-    throw new NotesUnavailable({ code: "NOTES_STORE_UNAVAILABLE", reason: "The stored Notes document names no visible note content; nothing was read." })
-  }
+  const readable = notesPersistReadable(value)
   return {
     schemaVersion: 1,
     revision: value.revision,
-    notes: value.notes.map((note) => ({ ...note })),
-    trash: value.trash.map((entry) => ({ note: { ...entry.note }, deletedAt: entry.deletedAt })),
+    notes: readable.notes.map((note) => ({ ...note })),
+    trash: readable.trash.map((entry) => ({ note: { ...entry.note }, deletedAt: entry.deletedAt })),
     creations: { ...value.creations },
     recordingCleanup: value.recordingCleanup.map((entry) => ({ ...entry })),
     ...(value.imported === undefined ? {} : { imported: { ...value.imported } }),
