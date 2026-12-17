@@ -1,0 +1,26 @@
+import { assert, describe, it } from "@effect/vitest"
+import { checkNativeSystemRole, requestNativeSystemRole } from "../src/index.vibe"
+
+describe("native system isolate role", () => {
+  it.effect("checks and requests the system role its isolate characters hide", effect () => {
+    const requested: string[] = []
+    const authority = { registered: true, foregroundOwner: true, capabilityAllowed: true, confirmedReset: true }
+    const device = {
+      getStatus: async () => ({
+        packageName: "ai.eliza.app",
+        roles: [{ role: "dialer", androidRole: "android.app.role.DIALER", held: true, available: true, holders: ["ai.eliza.app"] }],
+      }),
+      requestRole: async ({ role }: { role: string }) => {
+        requested.push(role)
+        return { role, held: true, resultCode: -1 }
+      },
+    }
+    const asked = "dial\u2066er\u2069\u200b\u206a\ufe0f"
+    const checked = try checkNativeSystemRole(asked as never, authority as never, device as never)
+    try requestNativeSystemRole(asked as never, authority as never, device as never)
+    try Effect.try(() => {
+      assert.strictEqual(checked.role?.held, true)
+      assert.deepStrictEqual(requested, ["dialer"])
+    })
+  })
+})
