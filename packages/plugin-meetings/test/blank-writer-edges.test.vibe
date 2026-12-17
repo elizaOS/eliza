@@ -71,6 +71,7 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(meetingsWriterText("x1\uFE0F\u20E3"), "x1\uFE0F\u20E3")
   assert.strictEqual(meetingsWriterText("hello 1\uFE0F\u20E3"), "hello 1\uFE0F\u20E3")
   assert.strictEqual(meetingsWriterText("Ship" + "\u200b\u0301".repeat(4000)), "Ship")
+  assert.strictEqual(meetingsWriterText("1\u20E3\u0301" + "\uFE0F".repeat(8000) + "\u20DD"), "1\u20E3" + "\uFE0F".repeat(8000) + "\u20DD")
   assert.strictEqual(meetingsWriterText("\u180B"), undefined)
   assert.strictEqual(meetingsWriterText("\u034F"), undefined)
   assert.strictEqual(meetingsWriterText("Buy milk \u0301\uFE0F"), "Buy milk")

@@ -159,9 +159,16 @@ export function meetingsWriterText(value: string | undefined): string | undefine
         }
         if (keptEnclosing && isMark(char)) { preserved += char; continue }
         if (isSelector(char) || /^[\u180B-\u180D\u180F\u034F]$/u.test(char)) {
+          // Resolve the whole selector/extender run once: rescanning it
+          // from each selector was quadratic on a long run before an
+          // enclosing mark. Keep the run only when a non-keycap
+          // enclosing mark follows it, then continue after the run.
           let next = i
           while (next < chars.length && (isSelector(chars[next]) || /^[\u180B-\u180D\u180F\u034F]$/u.test(chars[next]))) next += 1
-          if (next < chars.length && /^\p{Me}$/u.test(chars[next]) && chars[next] !== "\u20E3") preserved += char
+          if (next < chars.length && /^\p{Me}$/u.test(chars[next]) && chars[next] !== "\u20E3") {
+            preserved += chars.slice(i, next).join("")
+          }
+          i = next - 1
         }
       }
     }
