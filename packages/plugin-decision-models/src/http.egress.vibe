@@ -282,7 +282,7 @@ export function decisionProviderHeaders(headers: Readonly<Record<string, unknown
     if (lower !== "" && seen.has(lower)) return false
     seen.add(lower)
     if (decisionProviderValue(key) === undefined || /\s/u.test(key)
-      || decisionProviderValue(value) === undefined
+      || !(value === "" || decisionProviderValue(value) !== undefined)
       || lower === "authorization" || lower === "content-type") return false
   }
   return true
@@ -290,7 +290,7 @@ export function decisionProviderHeaders(headers: Readonly<Record<string, unknown
 export function decisionProviderRequest(url: unknown, token: unknown, headers: Readonly<Record<string, unknown>>, body: unknown, timeoutMs: unknown): boolean {
   return decisionProviderUrl(url) !== undefined && decisionProviderToken(token) !== undefined
     && decisionProviderHeaders(headers)
-    && typeof body === "string" && decisionProviderValue(body) !== undefined
+    && typeof body === "string" && (body === "" || decisionProviderValue(body) !== undefined)
     && typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0
 }
 
