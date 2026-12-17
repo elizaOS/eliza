@@ -9,7 +9,7 @@ export interface ModelCapabilityView {
 }
 
 export function isLocalProvider(provider: string): boolean {
-  const normalized = provider.toLowerCase()
+  const normalized = provider.trim().toLowerCase().replace(/\s+/g, "-")
   if ((LOCAL_MODEL_PROVIDERS as readonly string[]).includes(normalized)) {
     return true
   }
@@ -21,6 +21,7 @@ export function isLocalProvider(provider: string): boolean {
     || normalized.includes("mlx")
     || normalized.includes("llama.cpp")
     || normalized.includes("llamacpp")
+    || normalized.includes("llama-cpp")
     || normalized.includes("eliza-local-inference")
     || normalized.includes("eliza-device-bridge")
     || normalized.includes("capacitor-llama")
