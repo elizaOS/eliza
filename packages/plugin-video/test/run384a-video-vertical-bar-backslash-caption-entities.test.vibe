@@ -2,10 +2,11 @@ import { assert, describe, it } from "@effect/vitest"
 import { normalizeCaptionText } from "../src/index.vibe"
 
 describe("normalizeCaptionText vertical bar and backslash entities", () => {
-  it.effect("reads a vertical bar or backslash caption entity as the symbol it shows", effect () => {
+  it.effect("reads a vertical bar or backslash caption entity as the symbol it shows (spec/video/index.md, \"The shell validates and normalizes metadata, caption text, and extractor formats independently of selection\")", effect () => {
     try Effect.try(() => {
       assert.strictEqual(normalizeCaptionText("a &verbar; b &bsol; c"), "a | b \\ c")
       assert.strictEqual(normalizeCaptionText("fish &amp;verbar; chips"), "fish &verbar; chips")
+      assert.strictEqual(normalizeCaptionText("x &vert; &VerticalLine; y"), "x | | y")
     })
   })
 })
