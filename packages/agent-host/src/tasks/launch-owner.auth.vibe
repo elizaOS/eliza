@@ -9,19 +9,22 @@ export function launchText(value: string): string {
 }
 
 export function launchId(value: string): string {
-  const plain = launchText(value).replace(/^\{|\}$/g, "")
-  return /^[0-9a-fA-F-]{36}$/.test(plain) ? plain.toLowerCase() : plain
+  const stripped = launchText(value)
+  const plain = stripped.startsWith("{") && stripped.endsWith("}") ? stripped.slice(1, -1) : stripped
+  return /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(plain) ? plain.toLowerCase() : stripped
 }
 
 export function taskOwner(context: ModuleContext): TaskOwner | undefined {
   const { account, callerRole } = context.launch
-  if (account === undefined || launchText(callerRole).toLowerCase() !== "owner") return undefined
+  if (account === undefined || launchText(callerRole) !== "owner") return undefined
   const organizationId = launchId(account.organizationId)
   const userId = launchId(account.userId)
-  if (!organizationId || !userId) return undefined
+  const agentId = launchId(context.runtime.agentId)
+  const actorId = launchId(context.ownerEntityId)
+  if (!organizationId || !userId || !agentId || !actorId) return undefined
   return {
-    agentId: launchId(context.runtime.agentId) as typeof context.runtime.agentId,
-    actorId: launchId(context.ownerEntityId) as typeof context.ownerEntityId,
+    agentId: agentId as typeof context.runtime.agentId,
+    actorId: actorId as typeof context.ownerEntityId,
     connector: { source: "device", accountId: stringToUuid(JSON.stringify(["task-account", organizationId, userId])) },
   }
 }
@@ -37,7 +40,7 @@ export function launchedBy(owner: TaskOwner): Sender<Owner> {
 export function holder(custody: { readonly owner: Owner }): Sender<Owner> {
   const connector = launchText(custody.owner.connector)
   const split = connector.indexOf(":")
-  return authenticated({ agentId: launchId(custody.owner.agentId) as typeof custody.owner.agentId, actorId: launchId(custody.owner.actorId) as typeof custody.owner.actorId, connector: split < 0 ? connector : `${connector.slice(0, split).toLowerCase()}:${launchId(connector.slice(split + 1))}` })
+  return authenticated({ agentId: launchId(custody.owner.agentId) as typeof custody.owner.agentId, actorId: launchId(custody.owner.actorId) as typeof custody.owner.actorId, connector: split < 0 ? connector.toLowerCase() : `${connector.slice(0, split).toLowerCase()}:${launchId(connector.slice(split + 1))}` })
 }
 
 export function launchAccount(owner: TaskOwner): Sender<string> {
