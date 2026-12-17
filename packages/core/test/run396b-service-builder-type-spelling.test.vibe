@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { createService, defineService, serviceText, serviceValue } from "../src/services.vibe"
+
+it("A service type reads past its spelling", () => {
+  assert.strictEqual(serviceText(" tun\u2066nel "), "tunnel")
+  const Built = createService("tun\u2069nel" as never).withDescription(" keep\u200cme\u2066 ").withStart(async () => undefined as never).build()
+  assert.strictEqual(Built.serviceType, "tunnel")
+  assert.strictEqual(new Built().capabilityDescription, " keep\u200cme\u2066 ")
+  const Defined = defineService({ serviceType: "pair\u206aing" as never, description: " keep\u200cme\u2069 ", start: async () => undefined as never })
+  assert.strictEqual(Defined.serviceType, "pairing")
+  assert.strictEqual(new Defined().capabilityDescription, " keep\u200cme\u2069 ")
+  assert.deepStrictEqual(serviceValue({ serviceType: "tun\ufe0fnel", note: " keep\u200cme\u2066 " }), { serviceType: "tunnel", note: " keep\u200cme\u2066 " })
+})
