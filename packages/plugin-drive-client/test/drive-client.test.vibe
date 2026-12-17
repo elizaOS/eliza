@@ -176,6 +176,13 @@ it.effect(`Drive ID validation, single query escaper, export pairs, SSRF checks,
   assert.isFalse(isExternalImageUrlSafe("https://198.18.0.1/x.png"))
   assert.isFalse(isExternalImageUrlSafe("https://224.0.0.1/x.png"))
   assert.isFalse(isExternalImageUrlSafe("https://user:pass@images.example.com/a.png"))
+  assert.isFalse(isExternalImageUrlSafe("https://[2001:2::1]/x.png"))
+  assert.isFalse(isExternalImageUrlSafe("https://[2001:20::1]/x.png"))
+  assert.isFalse(isExternalImageUrlSafe("https://[2001:1ff::1]/x.png"))
+  assert.isFalse(isExternalImageUrlSafe("https://[3fff::1]/x.png"))
+  assert.isFalse(isExternalImageUrlSafe("https://[2620:4f:8000::1]/x.png"))
+  assert.isTrue(isExternalImageUrlSafe("https://[2001:4860:4860::8888]/x.png"))
+  assert.isTrue(isExternalImageUrlSafe("https://[3fff:1000::1]/x.png"))
 
   assert.isTrue(isPermissionTargetValid({ type: "user", role: "writer", emailAddress: "a@b.com" }))
   assert.isFalse(isPermissionTargetValid({ type: "user", role: "writer" }))
