@@ -83,6 +83,9 @@ function sanitizeTrajectoryJsonValueInternal(
     const output: JsonValue[] = []
     for (const entry of value.values()) {
       const sanitized = sanitizeTrajectoryJsonValueInternal(entry, state)
+      // Cardinality is preserved on purpose: distinct Set entries stay
+      // distinct recorded entries even when cleaning makes two of them
+      // read alike (["a\u206a", "a"] records ["a", "a"], not ["a"]).
       output.push(sanitized ?? null)
     }
     state.seen.delete(value)
