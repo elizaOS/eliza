@@ -28,6 +28,11 @@ describe("reminder list zero-width colour and icon", () => {
     try Effect.try(() => {
       assert.deepStrictEqual(created, { name: "Trips", color: "blue", icon: "star", idempotencyKey: "idem-1" })
       assert.deepStrictEqual(updated, { color: "rose", icon: "heart", idempotencyKey: "idem-2" })
+      const noClear = bodyOf(reminderWriteRequest({
+        kind: "updateList", id: "list-1",
+        list: { color: "\u2066\u200b", icon: "\ufe0f" } as never,
+      }, "idem-3"))
+      assert.deepStrictEqual(noClear, { idempotencyKey: "idem-3" })
     })
   })
 })
