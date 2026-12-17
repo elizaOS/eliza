@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { approvalAction } from "../src/plugin/host.vibe"
+
+describe("calendar zero-width approval action", () => {
+  it.effect("files the approval under the action its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(approvalAction({ action: "schedule_\u200b\u2066\u2069\u206a\ufe0fevent" } as never), "schedule_event")
+      assert.strictEqual(approvalAction({
+        action: "respond_\u2066invitation\u2069", response: "declin\u200b\u2066\u2069\u206a\ufe0fed",
+      } as never), "cancel_event")
+    })
+  })
+})
