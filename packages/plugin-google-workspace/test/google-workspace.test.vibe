@@ -4,6 +4,7 @@ import { AgentRuntime, stringToUuid, type Memory, type ServiceTypeName, type UUI
 import { FetchHttpClient } from "effect/http"
 import {
   confirmedMailRecipient,
+  driveUploadFile,
   getGoogleWorkspaceService,
   gmailReadMessage,
   gmailSendMessage,
@@ -310,7 +311,7 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
   }))
 
   it.live('enforces confirmed contact recipient selection and refuses conflicting or missing addresses (spec/googleWorkspace/index.md, "Story: Send Gmail to the confirmed recipient"; spec/googleWorkspace/index.md, "A contact match supplies only its stored confirmed address")', () => withLoopbackWorkspace(({ server, svc }) => effect {
-      const started = try tryPromise(() => svc.beginConnect(OWNER_ID, "work", { redirectUri: "http://127.0.0.1/cb", scopes: ["GmailWrite"] }))
+      const started = try tryPromise(() => svc.beginConnect(OWNER_ID, "work", { redirectUri: "http://127.0.0.1/cb", scopes: ["GmailWrite", "DriveWrite"] }))
       try tryPromise(() => svc.completeConnect(OWNER_ID, "work", { state: started.state, code: "c", redirectUri: "http://127.0.0.1/cb" }))
       try Effect.try(() => {
         assert.deepStrictEqual(confirmedMailRecipient("ConfirmedContact", "ada@example.com", ["ada@example.com"]), { tag: "ChosenAddress", email: "ada@example.com" })
@@ -333,6 +334,26 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
       try Effect.try(() => {
         assert.strictEqual(conflictErr, "RecipientRefused")
         assert.strictEqual(server.state.sentMessages.length, 0)
+      })
+      const boundaryContent = "before\r\n--eliza_workspace_drive_boundary\r\nafter"
+      try Effect.provide(
+        driveUploadFile(
+          { ownerId: OWNER_ID, accountId: "work", seenEpoch: 2 },
+          { name: "report.txt", mimeType: "text/plain", content: boundaryContent },
+          loopbackEndpoints(server.origin),
+        ),
+        Layer.merge(
+          FetchHttpClient.layer,
+          Layer.succeed(WorkspaceCredentials, {
+            account: (ownerId, accountId) => succeed(svc.resolveAuthorizedToken(ownerId, accountId, 2, ["DriveWrite"])),
+          }),
+        ),
+      )
+      try Effect.try(() => {
+        assert.strictEqual(server.state.uploadedFiles.length, 1)
+        const uploaded = server.state.uploadedFiles[0] ?? ""
+        assert.include(uploaded, boundaryContent)
+        assert.strictEqual(uploaded.split("\r\n--eliza_workspace_drive_boundary\r\n").length - 1, 1)
       })
   }))
 

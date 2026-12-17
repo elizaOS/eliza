@@ -253,13 +253,21 @@ export interface DriveUploadInput {
   readonly content: string
 }
 
+function driveBoundary(metadata: string, content: string): string {
+  let boundary = "eliza_workspace_drive_boundary"
+  while (metadata.includes(boundary) || content.includes(boundary)) {
+    boundary = `${boundary}_x`
+  }
+  return boundary
+}
+
 export effect function driveUploadFile(
   principal: WorkspacePrincipal,
   file: DriveUploadInput,
   endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
 ) {
-  const boundary = "eliza_workspace_drive_boundary"
   const metadata = JSON.stringify({ name: file.name, mimeType: file.mimeType })
+  const boundary = driveBoundary(metadata, file.content)
   const multipart = [
     `--${boundary}`,
     "Content-Type: application/json; charset=UTF-8",
