@@ -214,3 +214,32 @@ it.effect("Read whole model responses with formal and compact fences (spec/core/
     unlabeled: '{"ok": true}',
   })
 })
+
+it.effect("parseJSONObjectFromText parses a compact inline fence with spaces before the json label (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
+  const tildeJson = ["~~~json", '{"title": "Tilde"}', "~~~"].join("\n")
+  const spacedAfterTilde = tildeJson + '\nResult: ``` json {title: "Garden"} ```'
+
+  assert.deepStrictEqual({
+    spacedJson: parseJSONObjectFromText('``` json {"ok":true} ```'),
+    spacedJson5: parseJSONObjectFromText("``` json5 {title: 'Garden'}```"),
+    doubleSpaced: parseJSONObjectFromText('```  json  {"a":1} ```'),
+    tabSpaced: parseJSONObjectFromText('```\tjson {"a":1} ```'),
+    proseSpaced: parseJSONObjectFromText('Result: ``` json {title: "Garden"} ```'),
+    spacedArray: extractAndParseJSONObjectFromTextOrThrow('``` json [1,2] ```'),
+    spacedFormal: parseJSONObjectFromText('``` json\n{"ok":true}\n```'),
+    spacedAfterTilde: parseJSONObjectFromText(spacedAfterTilde),
+    spacedJsonl: parseJSONObjectFromText('``` jsonl {"a":1} ```'),
+    newlineLabel: parseJSONObjectFromText('```\njson {"a":1}\n```'),
+  }, {
+    spacedJson: { ok: true },
+    spacedJson5: { title: "Garden" },
+    doubleSpaced: { a: 1 },
+    tabSpaced: { a: 1 },
+    proseSpaced: { title: "Garden" },
+    spacedArray: [1, 2],
+    spacedFormal: { ok: true },
+    spacedAfterTilde: { title: "Garden" },
+    spacedJsonl: null,
+    newlineLabel: null,
+  })
+})
