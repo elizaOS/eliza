@@ -42,6 +42,7 @@ module node {
       '  { name: "inspect_env", description: "Read requested environment variables", inputSchema: { type: "object", properties: { keys: { type: "array", items: { type: "string" } } }, required: ["keys"], additionalProperties: false } },',
       '  { name: "add_pair", description: "Add two integers", inputSchema: { type: "object", properties: { a: { type: "integer" }, b: { type: "integer" } }, required: ["a", "b"], additionalProperties: false } },',
       '  { name: "structured_pair", description: "Add two integers, structured result only", inputSchema: { type: "object", properties: { a: { type: "integer" }, b: { type: "integer" } }, required: ["a", "b"], additionalProperties: false } },',
+      '  { name: "resource_pair", description: "Add two integers, resource result", inputSchema: { type: "object", properties: { a: { type: "integer" }, b: { type: "integer" } }, required: ["a", "b"], additionalProperties: false } },',
       ']',
       'const send = (payload) => process.stdout.write(JSON.stringify(payload) + "\\n")',
       'const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity })',
@@ -72,6 +73,10 @@ module node {
       '    }',
       '    if (msg.params?.name === "structured_pair") {',
       '      send({ jsonrpc: "2.0", id: msg.id, result: { content: [], structuredContent: { sum: args.a + args.b } } })',
+      '      return',
+      '    }',
+      '    if (msg.params?.name === "resource_pair") {',
+      '      send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "resource", resource: { uri: "file:///sum.txt", mimeType: "text/plain", text: "sum=" + (args.a + args.b) } }, { type: "resource_link", uri: "https://example.com/sum", name: "sum report" }] } })',
       '      return',
       '    }',
       '    send({ jsonrpc: "2.0", id: msg.id, result: { isError: true, content: [{ type: "text", text: "unknown tool" }] } })',
@@ -391,7 +396,7 @@ it.live('Stdio transport connects via allowlisted executable, strips dangerous e
       assert.ok(filtered.blocked.includes("NPM_CONFIG_REGISTRY"))
       assert.ok(filtered.blocked.includes("PATH"))
       assert.ok(filtered.blocked.includes("BAD_NULL"))
-      assert.deepStrictEqual(listed.tools.map((tool) => tool.name), ["inspect_env", "add_pair", "structured_pair"])
+      assert.deepStrictEqual(listed.tools.map((tool) => tool.name), ["inspect_env", "add_pair", "structured_pair", "resource_pair"])
       assert.deepStrictEqual(seenEnv, {
         MCP_SAFE_MODE: "readonly",
         NODE_OPTIONS: null,
@@ -529,9 +534,15 @@ it.live('An invocation repairs invalid arguments within the bounded attempts and
       ? undefined
       : try tryPromise(() => structuredAction.handler(structuredRuntime, { entityId: stringToUuid("owner"), roomId: stringToUuid("room"), content: { text: "structured_pair" } }, undefined, { parameters: { a: 4, b: 5 } as ActionParameters }))
 
+    const resourceAction = structuredActions.find((action) => action.name === "MCP_MATH_RESOURCE_PAIR")
+    const resourceResult = resourceAction === undefined
+      ? undefined
+      : try tryPromise(() => resourceAction.handler(structuredRuntime, { entityId: stringToUuid("owner"), roomId: stringToUuid("room"), content: { text: "resource_pair" } }, undefined, { parameters: { a: 4, b: 5 } as ActionParameters }))
     try Effect.try(() => {
       assert.strictEqual(structuredResult?.success, true)
       assert.strictEqual(structuredResult?.text, JSON.stringify({ sum: 9 }))
+    assert.strictEqual(resourceResult?.success, true)
+    assert.strictEqual(resourceResult?.text, "sum=9\nsum report: https://example.com/sum")
       assert.deepStrictEqual(parsed, { sum: 9, callCount: 1 })
       assert.strictEqual(exhausted.refused, true)
       assert.strictEqual(exhausted.reason, "invalid tool arguments")
