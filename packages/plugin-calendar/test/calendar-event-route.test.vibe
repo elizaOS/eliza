@@ -1,0 +1,25 @@
+// spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/actions.md, "The managed Google calendar is read and changed as one of the active account's calendars"
+import { assert, it } from "@effect/vitest"
+import { admitRoute } from "@elizaos/agent"
+import { createCalendarApi } from "@elizaos/plugin-calendar-client"
+import { calendarRoutes } from "../src/plugin/routes.vibe"
+
+const managedId = "grant-1:owner%40example.com:evt_1"
+const listed = calendarRoutes(async () => undefined).map(({ method, path, query, maxBodyBytes }) =>
+  ({ method, path, ...(query === undefined ? {} : { query }), ...(maxBodyBytes === undefined ? {} : { maxBodyBytes }) }))
+const admit = (method: string, target: string, body?: object) =>
+  admitRoute(listed, { method, target, streamed: false, body: body === undefined ? undefined : new TextEncoder().encode(JSON.stringify(body)) }).tag
+
+it('A managed Google event can be changed through the listed routes (spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/actions.md, "The managed Google calendar is read and changed as one of the active account\'s calendars")', async () => {
+  assert.strictEqual(admit("PATCH", "/api/lifeops/calendar/events", { eventId: managedId, expectedProviderVersion: "v1", idempotencyKey: "k1" }), "Admitted")
+  assert.strictEqual(admit("POST", "/api/lifeops/calendar/events/response", { eventId: managedId, responseStatus: "accepted", expectedProviderVersion: "v1", idempotencyKey: "k2" }), "Admitted")
+  assert.strictEqual(admit("DELETE", `/api/lifeops/calendar/events?eventId=${encodeURIComponent(managedId)}&expectedProviderVersion=v1&idempotencyKey=k3&cancellationMode=organizer_cancel`), "Admitted")
+  const sent: string[] = []
+  const api = createCalendarApi(async (path: string) => { sent.push(path); return {} as never })
+  await api.updateLifeOpsCalendarEvent(managedId, { title: "Moved", expectedProviderVersion: "v1", idempotencyKey: "k1" })
+  await api.respondToLifeOpsCalendarEvent(managedId, { responseStatus: "accepted", expectedProviderVersion: "v1", idempotencyKey: "k2" })
+  await api.deleteLifeOpsCalendarEvent(managedId, { expectedProviderVersion: "v1", idempotencyKey: "k3", cancellationMode: "organizer_cancel" })
+  assert.deepStrictEqual(sent.map((path) => path.split("?")[0]), [
+    "/api/lifeops/calendar/events", "/api/lifeops/calendar/events/response", "/api/lifeops/calendar/events",
+  ])
+})

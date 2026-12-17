@@ -538,9 +538,9 @@ it.effect(`Answer an invitation only as its invitee (spec/calendar/actions.md, "
 
   const routes = calendarRoutes(async () => host)
   const answer = (eventId: string, body: Record<string, unknown>) => {
-    const route = routes.find((row) => row.method === "POST" && row.path === "/api/lifeops/calendar/events/{eventId}/response")
+    const route = routes.find((row) => row.method === "POST" && row.path === "/api/lifeops/calendar/events/response")
     return tryPromise(() => route === undefined ? Promise.reject(new Error("There is no invitation answer route"))
-      : route.handler({ parameters: new Map([["eventId", eventId]]), query: new Map(), body }))
+      : route.handler({ parameters: new Map(), query: new Map(), body: { ...body, eventId } }))
   }
   const accepted = try answer(invite.id, { responseStatus: "accepted", expectedProviderVersion: "inv-1+", idempotencyKey: "answer-1" })
   const acceptance = filed.at(-1)
@@ -582,16 +582,15 @@ it.effect(`Change my calendar only as I asked and know it happened, from the own
   const unrealWindow = new Map([["timeMin", "2030-02-30T00:00:00.000Z"], ["timeMax", "2030-03-10T00:00:00.000Z"]])
   assert.strictEqual((try call("GET", "/api/lifeops/calendar/feed", { query: unrealWindow })).status, 400)
   assert.strictEqual(at((try call("GET", "/api/lifeops/calendar/feed", { query: window })).body, "events", "length"), 1)
-  const path = "/api/lifeops/calendar/events/{eventId}"
-  const parameters = new Map([["eventId", id]])
-  assert.strictEqual((try call("PATCH", path, { parameters, body: { title: "Haircut", expectedProviderVersion: "stale", idempotencyKey: "key-2" } })).status, 409)
-  const moved = try call("PATCH", path, { parameters, body: { startAt: "2030-03-07T18:00:00Z", endAt: "2030-03-07T19:00:00Z", expectedProviderVersion: etag, idempotencyKey: "key-2" } })
+  const path = "/api/lifeops/calendar/events"
+  assert.strictEqual((try call("PATCH", path, { body: { eventId: id, title: "Haircut", expectedProviderVersion: "stale", idempotencyKey: "key-2" } })).status, 409)
+  const moved = try call("PATCH", path, { body: { eventId: id, startAt: "2030-03-07T18:00:00Z", endAt: "2030-03-07T19:00:00Z", expectedProviderVersion: etag, idempotencyKey: "key-2" } })
   assert.deepStrictEqual([moved.status, at(moved.body, "event", "startAt"), at(moved.body, "event", "title")], [200, "2030-03-07T18:00:00.000Z", "Haircut"])
   const next = String(at(moved.body, "event", "metadata", "etag"))
-  assert.strictEqual((try call("DELETE", path, { parameters, query: new Map([["expectedProviderVersion", next], ["idempotencyKey", "key-3"]]) })).status, 400)
-  const declined = try call("DELETE", path, { parameters, query: new Map([["expectedProviderVersion", next], ["idempotencyKey", "key-3"], ["cancellationMode", "decline_invitation"]]) })
+  assert.strictEqual((try call("DELETE", path, { query: new Map([["eventId", id], ["expectedProviderVersion", next], ["idempotencyKey", "key-3"]]) })).status, 400)
+  const declined = try call("DELETE", path, { query: new Map([["eventId", id], ["expectedProviderVersion", next], ["idempotencyKey", "key-3"], ["cancellationMode", "decline_invitation"]]) })
   assert.deepStrictEqual([declined.status, at(declined.body, "code"), at((try call("GET", "/api/lifeops/calendar/feed", { query: window })).body, "events", "length")], [403, "CALENDAR_NOT_INVITEE", 1])
-  const gone = try call("DELETE", path, { parameters, query: new Map([["expectedProviderVersion", next], ["idempotencyKey", "key-3"], ["cancellationMode", "remove_private_copy"]]) })
+  const gone = try call("DELETE", path, { query: new Map([["eventId", id], ["expectedProviderVersion", next], ["idempotencyKey", "key-3"], ["cancellationMode", "remove_private_copy"]]) })
   assert.deepStrictEqual([gone.status, at(gone.body, "deleted"), at(gone.body, "receipt", "providerVersion")], [200, true, `deleted:${next}`])
   assert.strictEqual(at((try call("GET", "/api/lifeops/calendar/feed", { query: window })).body, "events", "length"), 0)
 
@@ -604,7 +603,7 @@ it.effect(`Change my calendar only as I asked and know it happened, from the own
   const starts = ["2030-03-04T17:00:00.000Z", "2030-03-05T17:00:00.000Z", "2030-03-06T17:00:00.000Z"]
   assert.deepStrictEqual((at(listed, "events") as CalendarEvent[]).map((event) => event.startAt), starts)
   const secondId = String(at(listed, "events", "1", "id"))
-  const updated = try call("PATCH", path, { parameters: new Map([["eventId", secondId]]), body: { title: "On call, second shift", recurrenceScope: "instance",
+  const updated = try call("PATCH", path, { body: { eventId: secondId, title: "On call, second shift", recurrenceScope: "instance",
     expectedProviderVersion: String(at(listed, "events", "1", "metadata", "etag")), idempotencyKey: "overlap-update" } })
   assert.deepStrictEqual([updated.status, at(updated.body, "code"), at(updated.body, "event", "id")], [200, undefined, secondId])
   assert.deepStrictEqual((at(try overlapFeed(), "events") as CalendarEvent[]).map((event) => [event.startAt, event.title]),
@@ -621,18 +620,18 @@ it.effect(`Change my calendar only as I asked and know it happened, from the own
     return Array.isArray(events) ? events.filter((event) => at(event, "title") === title) : []
   }
   const reviewed = try weekdaysInRange()
-  const occurrence = new Map([["eventId", String(at(reviewed[0], "id"))]])
+  const occurrenceId = String(at(reviewed[0], "id"))
   const following = {
     recurrenceScope: "this_and_following",
     expectedProviderVersion: String(at(reviewed[0], "metadata", "etag")),
   }
   assert.deepStrictEqual([weekdays.status, reviewed.length, at(reviewed[0], "startAt")], [200, 1, "2030-03-08T17:00:00.000Z"])
-  const saturday = try call("PATCH", path, { parameters: occurrence, body: {
-    ...following, startAt: "2030-03-09T18:00:00Z", idempotencyKey: "weekday-saturday-refused",
+  const saturday = try call("PATCH", path, { body: {
+    eventId: occurrenceId, ...following, startAt: "2030-03-09T18:00:00Z", idempotencyKey: "weekday-saturday-refused",
   } })
   assert.deepStrictEqual([at(saturday.body, "code"), try weekdaysInRange()], ["CALENDAR_SERIES_TIME_INVALID", reviewed])
-  const friday = try call("PATCH", path, { parameters: occurrence, body: {
-    ...following, startAt: "2030-03-08T18:00:00Z", idempotencyKey: "weekday-friday-moved",
+  const friday = try call("PATCH", path, { body: {
+    eventId: occurrenceId, ...following, startAt: "2030-03-08T18:00:00Z", idempotencyKey: "weekday-friday-moved",
   } })
   const readBack = try weekdaysInRange()
   assert.deepStrictEqual([friday.status, readBack.map((event) => [at(event, "startAt"), at(event, "endAt")])],
@@ -641,15 +640,14 @@ it.effect(`Change my calendar only as I asked and know it happened, from the own
   const overrideWindow = new Map([["timeMin", "2030-03-15T16:00:00.000Z"], ["timeMax", "2030-03-19T00:00:00.000Z"]])
   const [nextFriday] = try weekdaysInRange(overrideWindow)
   const overrideId = String(at(nextFriday, "id"))
-  const exception = new Map([["eventId", overrideId]])
-  const stored = try call("PATCH", path, { parameters: exception, body: {
-    recurrenceScope: "instance", expectedProviderVersion: String(at(nextFriday, "metadata", "etag")),
+  const stored = try call("PATCH", path, { body: {
+    eventId: overrideId, recurrenceScope: "instance", expectedProviderVersion: String(at(nextFriday, "metadata", "etag")),
     startAt: "2030-03-16T18:00:00Z", endAt: "2030-03-16T18:30:00Z", idempotencyKey: "weekday-once-saturday",
   } })
   assert.deepStrictEqual([stored.status, at(stored.body, "event", "id"), at(stored.body, "event", "startAt")],
     [200, overrideId, "2030-03-16T18:00:00.000Z"])
-  const renamed = try call("PATCH", path, { parameters: exception, body: {
-    recurrenceScope: "this_and_following", expectedProviderVersion: String(at(stored.body, "event", "metadata", "etag")),
+  const renamed = try call("PATCH", path, { body: {
+    eventId: overrideId, recurrenceScope: "this_and_following", expectedProviderVersion: String(at(stored.body, "event", "metadata", "etag")),
     title: "Weekday sync revised", idempotencyKey: "weekday-rename-following",
   } })
   const afterOverride = try weekdaysInRange(overrideWindow, "Weekday sync revised")
@@ -1180,9 +1178,9 @@ it.effect(`Attendees hear of a change only when the owner asked and the calendar
   const emails = (result: { readonly data?: unknown }) => (at(result.data, "event", "attendees") as { readonly email: string | null }[] | undefined)?.map((attendee) => attendee.email)
   const guestChange = (id: string, text: string, change: Record<string, unknown>) => runCalendarAction(host, { ...ask, id, text }, { subaction: "update_event", eventId: planning.id, timeZone: "UTC", ...change })
   const routes = calendarRoutes(async () => host)
-  const patch = routes.find((row) => row.method === "PATCH" && row.path === "/api/lifeops/calendar/events/{eventId}")
-  const loud = try tryPromise(() => patch === undefined ? Promise.reject(new Error("There is no update route")) : patch.handler({ parameters: new Map([["eventId", planning.id]]), query: new Map(),
-    body: { title: "Loud", notifyAttendees: true, expectedProviderVersion: String(at(quiet.data, "event", "metadata", "etag")), idempotencyKey: "loud-1" } }))
+  const patch = routes.find((row) => row.method === "PATCH" && row.path === "/api/lifeops/calendar/events")
+  const loud = try tryPromise(() => patch === undefined ? Promise.reject(new Error("There is no update route")) : patch.handler({ parameters: new Map(), query: new Map(),
+    body: { eventId: planning.id, title: "Loud", notifyAttendees: true, expectedProviderVersion: String(at(quiet.data, "event", "metadata", "etag")), idempotencyKey: "loud-1" } }))
   assert.deepStrictEqual([loud.status, at(loud.body, "code")], [400, "CALENDAR_ATTENDEE_NOTIFICATIONS_UNSUPPORTED"])
   const invited = try guestChange("message-4", "Invite ana@example.com to Sync", { addGuests: ["ana@example.com"] })
   const dropped = try guestChange("message-5", "Remove Sam from Sync", { removeGuests: ["sam"] })

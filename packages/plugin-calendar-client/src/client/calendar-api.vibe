@@ -118,18 +118,18 @@ export function createCalendarApi(fetch: CalendarFetch): CalendarApi {
     updateLifeOpsCalendarEvent: async (eventId, patch) => {
       await required(patch.expectedProviderVersion, "Calendar event update requires expectedProviderVersion.")
       await required(patch.idempotencyKey, "Calendar event update requires a stable idempotencyKey.")
-      return fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(eventId)}`, { method: "PATCH", body: JSON.stringify(patch) })
+      return fetch<CalendarChangeReply>(`${base}/events`, { method: "PATCH", body: JSON.stringify({ ...patch, eventId }) })
     },
     deleteLifeOpsCalendarEvent: async (eventId, options) => {
       await required(options.expectedProviderVersion, "Calendar event deletion requires expectedProviderVersion.")
       await required(options.idempotencyKey, "Calendar event deletion requires a stable idempotencyKey.")
       const { notifyAttendees, ...rest } = options
-      return fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(eventId)}${query({ ...rest, ...(notifyAttendees === undefined ? {} : { notifyAttendees: String(notifyAttendees) }) })}`, { method: "DELETE" })
+      return fetch<CalendarChangeReply>(`${base}/events${query({ ...rest, eventId, ...(notifyAttendees === undefined ? {} : { notifyAttendees: String(notifyAttendees) }) })}`, { method: "DELETE" })
     },
     respondToLifeOpsCalendarEvent: async (eventId, answer) => {
       await required(answer.expectedProviderVersion, "An invitation answer requires expectedProviderVersion.")
       await required(answer.idempotencyKey, "An invitation answer requires a stable idempotencyKey.")
-      return fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(eventId)}/response`, { method: "POST", body: JSON.stringify(answer) })
+      return fetch<CalendarChangeReply>(`${base}/events/response`, { method: "POST", body: JSON.stringify({ ...answer, eventId }) })
     },
   }
 }

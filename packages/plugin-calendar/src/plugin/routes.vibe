@@ -45,13 +45,13 @@ const CreateBody = Schema.Struct({
   calendarId: Schema.optionalKey(Schema.String), grantId: Schema.optionalKey(Schema.String), recurrence: Schema.optionalKey(RecurrenceRecord), attendees: Schema.optionalKey(Schema.Array(Schema.String)), idempotencyKey: Key,
 })
 const UpdateBody = Schema.Struct({
-  title: Schema.optionalKey(Schema.String), notes: Schema.optionalKey(Schema.String), location: Schema.optionalKey(Schema.String),
+  eventId: Key, title: Schema.optionalKey(Schema.String), notes: Schema.optionalKey(Schema.String), location: Schema.optionalKey(Schema.String),
   startAt: Schema.optionalKey(Instant), endAt: Schema.optionalKey(Instant), isAllDay: Schema.optionalKey(Schema.Boolean),
   timeZone: Schema.optionalKey(Schema.String), calendarId: Schema.optionalKey(Schema.String), grantId: Schema.optionalKey(Schema.String), recurrenceScope: Schema.optionalKey(WriteScopeRecord),
   attendees: Schema.optionalKey(Schema.Array(Schema.String)), notifyAttendees: Schema.optionalKey(Schema.Boolean), expectedProviderVersion: Key, idempotencyKey: Key,
 })
 const RespondBody = Schema.Struct({
-  responseStatus: Schema.Literals(["accepted", "tentative", "declined"]), recurrenceScope: Schema.optionalKey(Schema.Literals(["instance", "series"])),
+  eventId: Key, responseStatus: Schema.Literals(["accepted", "tentative", "declined"]), recurrenceScope: Schema.optionalKey(Schema.Literals(["instance", "series"])),
   calendarId: Schema.optionalKey(Schema.String), grantId: Schema.optionalKey(Schema.String), notifyAttendees: Schema.optionalKey(Schema.Boolean), expectedProviderVersion: Key, idempotencyKey: Key,
 })
 const cancellationModes = { organizer_cancel: "OrganizerCancel", decline_invitation: "DeclineInvitation", remove_private_copy: "RemovePrivateCopy" } as const
@@ -131,16 +131,15 @@ export function calendarRoutes(host: () => Promise<CalendarHost | undefined>): r
       ? refused(400, "CALENDAR_ATTENDEE_NOTIFICATIONS_UNSUPPORTED", "This calendar cannot email attendees, so nothing was changed.") : undefined
   }
 
-  async function target(calendar: CalendarHost, input: CalendarRouteInput, calendarId: string | undefined, expected: string, grantId?: string) {
-    const eventId = input.parameters.get("eventId") ?? ""
+  async function target(calendar: CalendarHost, eventId: string, calendarId: string | undefined, expected: string, grantId?: string) {
     const found = await runPromise(calendar.find(eventId, calendarId, grantId))
     if (found === undefined) return refused(404, "CALENDAR_EVENT_NOT_FOUND", "That event is not in this account's calendars.")
     if (eventVersion(found.event) !== expected) return refused(409, "CALENDAR_TARGET_CHANGED", "The event changed since it was shown.")
     return found
   }
 
-  async function changeTarget(calendar: CalendarHost, input: CalendarRouteInput, calendarId: string | undefined, expected: string, notify: boolean, grantId?: string) {
-    const found = await target(calendar, input, calendarId, expected, grantId)
+  async function changeTarget(calendar: CalendarHost, eventId: string, calendarId: string | undefined, expected: string, notify: boolean, grantId?: string) {
+    const found = await target(calendar, eventId, calendarId, expected, grantId)
     if (!("event" in found)) return found
     return (await unannounced(calendar, found, notify)) ?? found
   }
@@ -184,12 +183,12 @@ export function calendarRoutes(host: () => Promise<CalendarHost | undefined>): r
         if (source === undefined) return refused(403, "CALENDAR_NOT_WRITABLE", "There is no calendar this account can write.")
         return changed(await runPromise(Effect.option(calendar.change({ kind: "create", source, fields: fields.value, recurrence: request.recurrence ?? null, askedBy: "owner", askId: request.idempotencyKey }))))
       }) },
-    { method: "PATCH", path: `${base}/events/{eventId}`, maxBodyBytes: 65_536,
+    { method: "PATCH", path: `${base}/events`, maxBodyBytes: 65_536,
       handler: (input) => withHost(async (calendar) => {
         const body = decodeUpdate(input.body)
         if (Option.isNone(body)) return refused(400, "CALENDAR_REQUEST_INVALID", "An update needs expectedProviderVersion and an idempotency key.")
         const request = body.value
-        const found = await changeTarget(calendar, input, request.calendarId, request.expectedProviderVersion, request.notifyAttendees === true, request.grantId)
+        const found = await changeTarget(calendar, request.eventId, request.calendarId, request.expectedProviderVersion, request.notifyAttendees === true, request.grantId)
         if (!("event" in found)) return found
         const event = found.event
         const previousStart = Date.parse(event.startAt)
@@ -207,19 +206,19 @@ export function calendarRoutes(host: () => Promise<CalendarHost | undefined>): r
         return changed(await runPromise(Effect.option(calendar.change({ kind: "update", target: found, scope: request.recurrenceScope ?? "instance", fields: fields.value,
           notifyAttendees: request.notifyAttendees === true, askedBy: "owner", askId: request.idempotencyKey }))))
       }) },
-    { method: "POST", path: `${base}/events/{eventId}/response`, maxBodyBytes: 4_096,
+    { method: "POST", path: `${base}/events/response`, maxBodyBytes: 4_096,
       handler: (input) => withHost(async (calendar) => {
         const body = decodeRespond(input.body)
         if (Option.isNone(body)) {
           return refused(400, "CALENDAR_REQUEST_INVALID", "An answer needs responseStatus accepted, tentative or declined, a scope of instance or series, expectedProviderVersion and an idempotency key.")
         }
         const request = body.value
-        const found = await changeTarget(calendar, input, request.calendarId, request.expectedProviderVersion, request.notifyAttendees === true, request.grantId)
+        const found = await changeTarget(calendar, request.eventId, request.calendarId, request.expectedProviderVersion, request.notifyAttendees === true, request.grantId)
         if (!("event" in found)) return found
         return changed(await runPromise(Effect.option(calendar.change({ kind: "respond", target: found, scope: request.recurrenceScope ?? "instance", response: request.responseStatus,
           notifyAttendees: request.notifyAttendees === true, askedBy: "owner", askId: request.idempotencyKey }))))
       }) },
-    { method: "DELETE", path: `${base}/events/{eventId}`, query: anyOf("calendarId", "grantId", "side", "recurrenceScope", "notifyAttendees", "expectedProviderVersion", "idempotencyKey", "cancellationMode"),
+    { method: "DELETE", path: `${base}/events`, query: anyOf("eventId", "calendarId", "grantId", "side", "recurrenceScope", "notifyAttendees", "expectedProviderVersion", "idempotencyKey", "cancellationMode"),
       handler: (input) => withHost(async (calendar) => {
         const expected = input.query.get("expectedProviderVersion") ?? ""
         const key = input.query.get("idempotencyKey") ?? ""
@@ -231,7 +230,7 @@ export function calendarRoutes(host: () => Promise<CalendarHost | undefined>): r
         if (Option.isNone(scope)) return refused(400, "CALENDAR_SCOPE_INVALID", "The recurrence scope is instance, this_and_following or series.")
         const declines = cancellationRoute(cancellationModes[mode.value]) === "AnswerDeclined"
         if (declines && scope.value === "this_and_following") return refused(400, "CALENDAR_ANSWER_SCOPE", "An answer covers this event or the whole series, so the event was kept.")
-        const found = await changeTarget(calendar, input, input.query.get("calendarId"), expected, input.query.get("notifyAttendees") === "true", input.query.get("grantId"))
+        const found = await changeTarget(calendar, input.query.get("eventId") ?? "", input.query.get("calendarId"), expected, input.query.get("notifyAttendees") === "true", input.query.get("grantId"))
         if (!("event" in found)) return found
         if (declines) {
           return changed(await runPromise(Effect.option(calendar.change({ kind: "respond", target: found, scope: scope.value === "series" ? "series" : "instance", response: "declined",
