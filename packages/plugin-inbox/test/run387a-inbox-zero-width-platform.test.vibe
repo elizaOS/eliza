@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { normalizeInboxPlatform, resolveInboxPlatforms } from "../src/inbox/aggregate.vibe"
+
+describe("inbox zero-width platform", () => {
+  it.effect("reads the inbox platform its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(normalizeInboxPlatform("gma\u200bil\u2066\u2069\u206a\ufe0f"), "gmail")
+      assert.deepStrictEqual(resolveInboxPlatforms(["gma\u200bil", "slack"]), ["gmail", "slack"])
+    })
+  })
+})
