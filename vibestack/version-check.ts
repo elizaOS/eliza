@@ -79,7 +79,10 @@ function comparePrerelease(a: string | undefined, b: string | undefined): -1 | 0
     if (ia === ib) continue;
     const na = /^\d+$/.test(ia) ? Number(ia) : undefined;
     const nb = /^\d+$/.test(ib) ? Number(ib) : undefined;
-    if (na !== undefined && nb !== undefined) return na < nb ? -1 : 1;
+    if (na !== undefined && nb !== undefined) {
+      if (na !== nb) return na < nb ? -1 : 1;
+      continue;
+    }
     if (na !== undefined) return -1;
     if (nb !== undefined) return 1;
     return ia < ib ? -1 : 1;
