@@ -21,8 +21,32 @@ const DEFAULT_REDACT_KEEP_END = 4
 
 export const MIN_SECRET_LENGTH = 8
 
+// eslint-disable-next-line no-control-regex
+export function redactText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function redactSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+}
+
+export function redactValue(value: unknown): unknown {
+  if (typeof value === "string") return redactText(value)
+  if (Array.isArray(value)) return value.map((item) => redactValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[redactText(key)] = redactValue(item)
+    return plain
+  }
+  return value
+}
+
+export function redactName(value: unknown): string {
+  return typeof value === "string" ? redactText(value) : ""
+}
+
 export function isSensitiveKeyName(key: string): boolean {
-  return isSensitiveLogKey(key)
+  return isSensitiveLogKey(redactText(key))
 }
 
 export type RedactOptions = {
@@ -37,8 +61,12 @@ export type SecretsRedactOptions = {
   applyPatterns?: boolean
 }
 
+export function redactMode(value?: string): RedactSensitiveMode {
+  return value !== undefined && redactText(value).toLowerCase() === "off" ? "off" : DEFAULT_REDACT_MODE
+}
+
 function normalizeMode(value?: string): RedactSensitiveMode {
-  return value === "off" ? "off" : DEFAULT_REDACT_MODE
+  return redactMode(value)
 }
 
 function resolvePatterns(value?: string[]): readonly RegExp[] {
@@ -46,12 +74,12 @@ function resolvePatterns(value?: string[]): readonly RegExp[] {
     return DEFAULT_REDACT_REGEXPS
   }
   return value
-    .map(compileSensitiveTextPattern)
+    .map((pattern) => compileSensitiveTextPattern(redactSource(pattern)))
     .filter((re): re is RegExp => re !== null)
 }
 
 function maskToken(tokenInput: string): string {
-  const token = toWellFormedUnicode(tokenInput)
+  const token = toWellFormedUnicode(redactSource(tokenInput))
   if (token.length < DEFAULT_REDACT_MIN_LENGTH) {
     return "***"
   }
@@ -71,19 +99,19 @@ function maskToken(tokenInput: string): string {
 }
 
 function redactPemBlock(block: string): string {
-  const lines = block.split(/\r?\n/).filter(Boolean)
+  const lines = redactSource(block).split(/\r?\n/).filter(Boolean)
   if (lines.length < 2) {
     return "***"
   }
   const last = lines[lines.length - 1]
 
-  return last.startsWith("-----END ")
+  return redactText(last).startsWith("-----END ")
     ? `${lines[0]}\n…redacted…\n${last}`
     : `${lines[0]}\n…redacted…\n`
 }
 
 function redactMatch(match: string, groups: string[]): string {
-  if (match.includes("PRIVATE KEY-----")) {
+  if (redactSource(match).includes("PRIVATE KEY-----")) {
     return redactPemBlock(match)
   }
   return redactSensitiveMatch(
@@ -101,7 +129,7 @@ export function redactSensitiveText(
   if (!text) {
     return text
   }
-  const resolved = options ?? { mode: DEFAULT_REDACT_MODE }
+  const resolved = (options === undefined ? { mode: DEFAULT_REDACT_MODE } : redactValue(options)) as RedactOptions
   if (normalizeMode(resolved.mode) === "off") {
     return text
   }
@@ -109,23 +137,25 @@ export function redactSensitiveText(
   if (!patterns.length) {
     return text
   }
-  return replaceSensitiveMatches(text, patterns, redactMatch)
+  return replaceSensitiveMatches(redactSource(text), patterns, redactMatch)
 }
 
 export function getDefaultRedactPatterns(
   options: { includeNamedAssignments?: boolean } = {},
 ): string[] {
-  return options.includeNamedAssignments === false
+  const plainOptions = redactValue(options) as { includeNamedAssignments?: boolean }
+  return plainOptions.includeNamedAssignments === false
     ? DEFAULT_REDACT_PATTERNS.filter(
-      (pattern) => !SENSITIVE_ASSIGNMENT_PATTERNS.includes(pattern),
-    )
-    : [...DEFAULT_REDACT_PATTERNS]
+      (pattern) => !SENSITIVE_ASSIGNMENT_PATTERNS.map((entry) => redactSource(entry)).includes(redactSource(pattern)),
+    ).map((pattern) => redactSource(pattern))
+    : DEFAULT_REDACT_PATTERNS.map((pattern) => redactSource(pattern))
 }
 
 const SECRET_REGEX_CACHE = new Map<string, RegExp>()
 const SECRET_REGEX_CACHE_LIMIT = 256
 
-function getSecretRegex(value: string): RegExp {
+function getSecretRegex(rawValue: string): RegExp {
+  const value = redactText(rawValue)
   const cached = SECRET_REGEX_CACHE.get(value)
   if (cached) {
     return cached
@@ -149,16 +179,17 @@ export function redactSecrets(
     return text
   }
 
-  let result = text
+  let result = redactSource(text)
 
   const sortedEntries = Object.entries(secrets)
+    .map(([name, value]) => [redactText(name), typeof value === "string" ? redactText(value) : value] as const)
     .filter(
       ([, value]) => typeof value === "string" && value.length >= MIN_SECRET_LENGTH,
     )
-    .sort(([, a], [, b]) => b.length - a.length)
+    .sort(([, a], [, b]) => (b as string).length - (a as string).length)
 
   for (const [name, value] of sortedEntries) {
-    const regex = getSecretRegex(value)
+    const regex = getSecretRegex(value as string)
 
     result = result.replace(regex, () => `[REDACTED:${name}]`)
   }
@@ -174,13 +205,14 @@ export function redactWithSecrets(
     return text
   }
 
-  let result = text
+  let result = redactSource(text)
+  const plainOptions = redactValue(options) as SecretsRedactOptions
 
-  if (options.secrets) {
-    result = redactSecrets(result, options.secrets)
+  if (plainOptions.secrets) {
+    result = redactSecrets(result, plainOptions.secrets)
   }
 
-  if (options.applyPatterns !== false) {
+  if (plainOptions.applyPatterns !== false) {
     result = redactSensitiveText(result)
   }
 
@@ -188,5 +220,5 @@ export function redactWithSecrets(
 }
 
 export function redactLogArgs(args: readonly unknown[]): unknown[] {
-  return redactTrailingArgs(args)
+  return redactTrailingArgs(redactValue(args) as unknown[])
 }
