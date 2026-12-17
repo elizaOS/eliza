@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { extractorText, runExtractorPipelinePromise } from "../src/actions/extractor-pipeline.vibe"
+
+it("An extractor model type reads past its spelling", async () => {
+  assert.strictEqual(extractorText(" TEXT\u2066_LARGE "), "TEXT_LARGE")
+  const seen: unknown[] = []
+  const runtime = { useModel: async (modelType: unknown, params: unknown) => { seen.push(modelType, params); return "{\"ok\":true\u2069}" }, reportError: () => undefined, logger: { warn: () => undefined } }
+  const result = await runExtractorPipelinePromise({ runtime, prompt: "read\u206a this", modelType: "TEXT\ufe0f_LARGE", providerOptions: { ["tem\u2066perature"]: 0 }, parser: (raw: string) => JSON.parse(raw) } as never)
+  assert.strictEqual(seen[0], "TEXT_LARGE")
+  assert.deepStrictEqual((seen[1] as { providerOptions: unknown }).providerOptions, { temperature: 0 })
+  assert.deepStrictEqual(result.parsed, { ok: true })
+})
