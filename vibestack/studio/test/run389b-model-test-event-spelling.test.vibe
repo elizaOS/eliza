@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { mbtEvent, mbtShape, mbtText } from "../../testing/mbt.ts"
+import { mbtEvent, mbtShape, mbtText, mbtValue } from "../../testing/mbt.ts"
 
 it("A model test event reads past its spelling", () => {
   assert.strictEqual(mbtText(" pay\u2066 "), "pay")
@@ -10,4 +10,6 @@ it("A model test event reads past its spelling", () => {
   assert.deepStrictEqual(mbtEvent({ type: "set_name", name: "  Alice  " }), { type: "set_name", name: "  Alice  " })
   assert.deepStrictEqual(mbtEvent({ type: "pay", total: 1, ["total\u2069"]: 2 }), { type: "pay", total: 1, ["total\u2069"]: 2 })
   assert.throws(() => mbtShape({ fields: { total: "scalar", ["total\u2069"]: "scalar" } } as never))
+  const when = new Date("2026-12-17T00:00:00Z")
+  assert.strictEqual((mbtValue({ when }) as { when: unknown }).when, when)
 })

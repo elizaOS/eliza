@@ -94,6 +94,8 @@ export function mbtValue(value: unknown): unknown {
   if (typeof value === "string") return mbtText(value)
   if (Array.isArray(value)) return value.map((item) => mbtValue(item))
   if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
     const plain: Record<string, unknown> = Object.create(null)
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
       const normalized = mbtText(key)
