@@ -4,7 +4,9 @@ import { isPermissionId, permissionText, readPermissionId } from "../src/types/p
 it("A permission id reads past its spelling", () => {
   assert.strictEqual(permissionText(" Camera\u2066 "), "camera")
   assert.strictEqual(readPermissionId("microphone\u2069"), "microphone")
-  assert.isTrue(isPermissionId("screen-recording\u206a"))
+  assert.isTrue(isPermissionId("screen-recording"))
+  assert.isFalse(isPermissionId("screen-recording\u206a"))
+  assert.strictEqual(readPermissionId("screen-recording\u206a"), "screen-recording")
   assert.strictEqual(readPermissionId("full-disk\ufe0f"), "full-disk")
   assert.strictEqual(readPermissionId("everything\u2066"), undefined)
 })
