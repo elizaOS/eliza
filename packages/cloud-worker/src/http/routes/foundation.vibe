@@ -14,7 +14,15 @@ export function foundationValue<T>(value: T): T {
   if (Array.isArray(value)) return value.map((entry) => foundationValue(entry)) as T
   if (value !== null && typeof value === "object") {
     const plain: Record<string, unknown> = {}
-    for (const [key, entry] of Object.entries(value)) plain[foundationText(key)] = foundationValue(entry)
+    const rawOf = new Map<string, string>()
+    for (const [key, entry] of Object.entries(value)) {
+      const canonical = foundationText(key)
+      const existing = rawOf.get(canonical)
+      if (existing === undefined || (existing !== canonical && (key === canonical || key < existing))) {
+        plain[canonical] = foundationValue(entry)
+        rawOf.set(canonical, key)
+      }
+    }
     return plain as T
   }
   return value

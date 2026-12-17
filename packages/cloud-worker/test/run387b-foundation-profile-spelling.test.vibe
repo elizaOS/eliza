@@ -4,5 +4,6 @@ import { foundationText, foundationValue } from "../src/http/routes/foundation.v
 it("A deployment profile reads past its spelling", () => {
   assert.strictEqual(foundationText(" Example Cloud\u2066 "), "Example Cloud")
   assert.deepStrictEqual(foundationValue({ "name\u2069": " Example\u206a ", methods: [" password\ufe0f ", "password"] }), { name: "Example", methods: ["password", "password"] })
-  assert.deepStrictEqual(foundationValue({ name: "first", "name\u2066": "last" }), { name: "last" })
+  assert.deepStrictEqual(foundationValue({ name: "first", "name\u2066": "last" }), { name: "first" })
+  assert.deepStrictEqual(foundationValue({ "name\u2066": "last", name: "first" }), { name: "first" })
 })
