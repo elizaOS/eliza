@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { buildSetupError, setupCode, setupText } from "../src/types/connector-setup.vibe"
+
+it("A setup error reads past its spelling", () => {
+  assert.strictEqual(setupText(" Try again\u2066 "), "Try again")
+  assert.strictEqual(setupCode(" BAD_REQUEST\u2069 "), "bad_request")
+  assert.deepStrictEqual(buildSetupError("too_many_sessions\u206a", "Wait\ufe0f"), { error: { code: "too_many_sessions", message: "Wait" }, message: "Wait" })
+})
