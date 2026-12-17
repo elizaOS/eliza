@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { abortMessage, abortText } from "../src/models/run-squashed.vibe"
+
+it("An abort message reads past its spelling", () => {
+  assert.strictEqual(abortText(" Stopped\u2066 "), "Stopped")
+  assert.strictEqual(abortMessage("owner stopped\u2069"), "owner stopped")
+  assert.strictEqual(abortMessage("\u206a"), "Aborted")
+  assert.strictEqual(abortText("cancelled\ufe0f"), "cancelled")
+})
