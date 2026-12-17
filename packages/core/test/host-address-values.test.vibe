@@ -5,7 +5,7 @@ import {
   parseHostAddressValue,
 } from "../src/network/host-address.vibe"
 import { isBlockedHostname, isLoopbackHost, isPrivateIpAddress } from "../src/network/ssrf.vibe"
-import { isPublicInternetAddress } from "../src/network/public-endpoint.vibe"
+import { assertPublicHttpsEndpointOrThrow, isPublicInternetAddress } from "../src/network/public-endpoint.vibe"
 import { isLoopbackBindHost, isWildcardBindHost, stripOptionalHostPort } from "../src/security/bind-host.vibe"
 
 it('host addresses read as the address they name (spec/core/security.md, "Story: Trust only a request from this machine")', () => {
@@ -110,4 +110,33 @@ it("bind host stripping canonicalises and keeps refusing bad ports", () => {
   assert.strictEqual(stripOptionalHostPort("http://localhost:3000"), "localhost")
   assert.strictEqual(stripOptionalHostPort("localhost:00080"), "localhost:00080")
   assert.strictEqual(stripOptionalHostPort("http://attacker@localhost:3000"), "http://attacker@localhost:3000")
+})
+
+it("public https endpoints pin literal hosts through the shared reader", () => {
+  for (const allowed of [
+    "https://8.8.8.8/mcp",
+    "https://[2606:4700:4700::1111]/mcp",
+    "https://example.org/mcp",
+  ]) {
+    assert.strictEqual(assertPublicHttpsEndpointOrThrow(allowed, "endpoint").href, allowed)
+  }
+  for (const refused of [
+    "https://127.0.0.1/mcp",
+    "https://[::1]/mcp",
+    "https://10.0.0.1/mcp",
+    "https://169.254.169.254/latest/meta-data",
+    "https://100.100.100.200/latest/meta-data",
+    "https://192.0.2.1/mcp",
+    "https://host.lan/mcp",
+    "https://metadata.goog/mcp",
+    "http://8.8.8.8/mcp",
+  ]) {
+    let threw = false
+    try {
+      assertPublicHttpsEndpointOrThrow(refused, "endpoint")
+    } catch {
+      threw = true
+    }
+    assert.strictEqual(threw, true, refused)
+  }
 })
