@@ -79,4 +79,3 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(knowledgeActionText("a\uFE0F\u0301\u034F"), "a\uFE0F")
   assert.strictEqual(knowledgeActionText("e\u0301\uFE0F"), "e\u0301\uFE0F")
 })
-knowledgeActionAudience, knowledgeActionDocRef, knowledgeActionDocument, knowledgeActionDocuments, knowledgeActionQuery
