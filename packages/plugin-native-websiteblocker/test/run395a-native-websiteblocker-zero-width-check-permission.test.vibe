@@ -13,6 +13,8 @@ describe("website blocker zero-width checked permission", () => {
       }),
     }
     const started = try applyWebsiteBlock({ domains: ["social.example"], durationMinutes: 10 }, port as never)
+    // Success also pins the engine: an unrecognised engine spelling makes
+    // mayInstallWebsitePolicy refuse before startBlock is reached.
     try Effect.try(() => assert.strictEqual(started.success, true))
   })
 })
