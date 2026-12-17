@@ -21,7 +21,13 @@ module pure {
       const body = at + 8
       if (body + size > bytes.byteLength) return undefined
       if (ascii(bytes, at, "fmt ") && size >= 16) {
-        format = { encoding: view.getUint16(body, true), channels: view.getUint16(body + 2, true), sampleRate: view.getUint32(body + 4, true), bits: view.getUint16(body + 14, true) }
+        let encoding = view.getUint16(body, true)
+        if (encoding === 0xfffe && size >= 40 && view.getUint16(body + 16, true) >= 22) {
+          const validBits = view.getUint16(body + 18, true)
+          const guidTail = [0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71]
+          if ((validBits === 0 || validBits === 16) && guidTail.every((byte, index) => bytes[body + 28 + index] === byte)) encoding = view.getUint32(body + 24, true)
+        }
+        format = { encoding, channels: view.getUint16(body + 2, true), sampleRate: view.getUint32(body + 4, true), bits: view.getUint16(body + 14, true) }
       } else if (ascii(bytes, at, "data")) {
         if (format === undefined || format.encoding !== 1 || format.channels !== 1 || format.bits !== 16 || format.sampleRate === 0) return undefined
         const samples = new Float32Array(Math.floor(size / 2))
