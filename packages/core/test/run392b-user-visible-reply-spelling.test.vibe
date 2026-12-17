@@ -1,9 +1,16 @@
 import { assert, it } from "@effect/vitest"
-import { looksLikeEvaluatorEnvelopeJson, replyText, sanitizeUserVisibleModelOutput } from "../src/runtime/user-visible-model-output.vibe"
+import { looksLikeEvaluatorEnvelopeJson, replyText, replyValue, sanitizeUserVisibleModelOutput } from "../src/runtime/user-visible-model-output.vibe"
 
 it("A model reply reads past its spelling", () => {
   assert.strictEqual(replyText(" text\u2066 "), "text")
   assert.deepStrictEqual(sanitizeUserVisibleModelOutput("{\"text\u2069\":\"hi\u206a\"}"), { kind: "text", text: "hi", format: "json", fieldPath: ["text"] })
   assert.strictEqual(looksLikeEvaluatorEnvelopeJson("{\"decision\ufe0f\":\"FINISH\u2066\",\"success\":true}"), true)
-  assert.strictEqual(sanitizeUserVisibleModelOutput("hi\u0001").kind, "invalid")
+  assert.strictEqual(sanitizeUserVisibleModelOutput("hi\^A").kind, "invalid")
+  const proto = replyValue(JSON.parse("{\"__proto__\u2069\":{\"polluted\":true}}")) as Record<string, unknown>
+  assert.strictEqual(Object.hasOwn(proto, "__proto__"), true)
+  assert.strictEqual(Object.getPrototypeOf(proto), Object.prototype)
+  let deep: Record<string, unknown> = { leaf: "x" }
+  for (let i = 0; i < 64; i++) deep = { next: deep }
+  assert.strictEqual(typeof replyValue(deep), "object")
+  assert.deepStrictEqual(replyValue({ ["note\u2069"]: " keep\nme " }), { note: " keep\nme " })
 })
