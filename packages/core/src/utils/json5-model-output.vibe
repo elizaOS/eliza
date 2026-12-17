@@ -22,15 +22,28 @@ function isContainer(value: unknown, allowArray: boolean): value is JsonContaine
   return value !== null && typeof value === "object" && (allowArray || !Array.isArray(value))
 }
 
+// A compact fence can be opened with a longer backtick run
+// (````json {...} ````), the form models use when the body itself
+// contains triple backticks. Starting the body three backticks in
+// leaves a stray backtick before the label, so the label strip
+// fails and the parse returns null, while the formal fence path
+// (its span scan accepts marker runs of three or more) and
+// compactBacktickBody in markdown/code.vibe both read the fence.
+// Measure the opener run and require a closing run at least as
+// long, matching the formal span rule. A three-backtick opener
+// behaves exactly as before.
 effect function backtickFenceCandidate(text: string, allowArray: boolean) {
   const start = text.indexOf("```")
   if (start < 0) return null
-  const bodyStart = start + 3
-  const close = text.indexOf("```", bodyStart)
+  let markerLength = 3
+  while (text[start + markerLength] === "`") markerLength += 1
+  const marker = text.slice(start, start + markerLength)
+  const bodyStart = start + markerLength
+  const close = text.indexOf(marker, bodyStart)
   if (close < 0) return null
   const source = text.slice(bodyStart, close).replace(backtickJsonLabel, "").trim()
   const value = try parseCandidate(source, allowArray)
-  return { source, value, start, end: close + 3 }
+  return { source, value, start, end: close + markerLength }
 }
 
 effect function parseCandidate(source: string, allowArray: boolean) {
