@@ -5,10 +5,23 @@ import type { ProviderKind } from "../../gen/cloud__shared__types.ts"
 import type { Session, SessionOwner } from "../../gen/core__sessions.ts"
 import type { Signed } from "../http/request-auth.vibe"
 
+export function receiptText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
+export function receiptId(value: string): string {
+  const plain = receiptText(value).replace(/^\{|\}$/g, "")
+  return /^[0-9a-fA-F-]{36}$/.test(plain) ? plain.toLowerCase() : plain
+}
+
+function plainOwner(owner: SessionOwner): SessionOwner {
+  return { agentId: receiptId(owner.agentId), actorId: receiptId(owner.actorId), connector: receiptText(owner.connector) }
+}
+
 export function receiptOwner(account: Pick<Signed, "organizationId" | "userId">, providerKind: ProviderKind): Sender<SessionOwner> {
-  return authenticated({ agentId: account.organizationId, actorId: account.userId, connector: connectorOf(providerKind) })
+  return authenticated(plainOwner({ agentId: account.organizationId, actorId: account.userId, connector: connectorOf(receiptText(providerKind) as ProviderKind) }))
 }
 
 export function recordedOwner(receipt: { readonly session: Session }): Sender<SessionOwner> {
-  return authenticated(receipt.session.owner)
+  return authenticated(plainOwner(receipt.session.owner))
 }

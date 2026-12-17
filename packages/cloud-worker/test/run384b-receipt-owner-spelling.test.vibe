@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { receiptId, receiptOwner, receiptText, recordedOwner } from "../src/shared/receipt-owner.auth.vibe"
+
+it("A receipt owner reads past its spelling", () => {
+  assert.strictEqual(receiptText(" org-1\u2066 "), "org-1")
+  assert.strictEqual(receiptId("{123E4567-E89B-12D3-A456-426614174000}\u2069"), "123e4567-e89b-12d3-a456-426614174000")
+  assert.strictEqual(receiptId(" user-1\u206a "), "user-1")
+  assert.strictEqual(receiptText("CheckoutSession\ufe0f"), "CheckoutSession")
+  const bound = receiptOwner({ organizationId: " org-1\u2066 ", userId: "user-1\u2069" }, "CheckoutSession" as never)
+  const recorded = recordedOwner({ session: { owner: { agentId: "org-1", actorId: "user-1", connector: " checkout⁪ " } } } as never)
+  assert.isDefined(bound)
+  assert.isDefined(recorded)
+})
