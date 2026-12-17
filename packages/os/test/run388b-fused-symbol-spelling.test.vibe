@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { constantReturnValue, hasExportedSymbol, splitDisassembly, symbolText } from "../android/local-inference/scripts/build-helpers/verify-fused-symbols.ts"
+
+it("A fused symbol reads past its spelling", () => {
+  assert.strictEqual(symbolText(" eliza_inference_create\u2066 "), "eliza_inference_create")
+  assert.deepStrictEqual(splitDisassembly("0000 <eliza_inference_asr_supported\u2069>:\n  10: mov w0, #1\u206a\n  14: ret"), { eliza_inference_asr_supported: ["mov w0, #1", "ret"] })
+  assert.strictEqual(constantReturnValue(["mov w0, #1\ufe0f", "ret"]), 1)
+  assert.isTrue(hasExportedSymbol("0000 T _eliza_inference_create\u2066", "eliza_inference_create"))
+})
