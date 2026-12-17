@@ -73,28 +73,33 @@ export function approvalText(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
 }
 
-export function approvalValue(value: unknown, depth = 0, seen: WeakSet<object> = new WeakSet()): unknown {
-  if (typeof value === "string") return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+const APPROVAL_FIELDS = new Set(["name", "roomId", "entityId", "timeoutDefault", "option", "selectedOption", "role", "allowedRoles", "tags", "resolvedBy"])
+
+export function approvalValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys read however they are spelled; only the identifier fields above
+  // are canonicalised as values, every other string round-trips verbatim
+  // (whitespace, line breaks, ZWNJ/ZWJ included). Non-plain values pass
+  // through, cycles/shared references stay shared via the memo, colliding
+  // keys keep the first value, and __proto__ lands as an own property.
+  if (typeof value === "string") return field !== undefined && APPROVAL_FIELDS.has(field) ? approvalText(value) : value
   if (Array.isArray(value)) {
-    if (depth >= 32 || seen.has(value)) return value
-    seen.add(value)
-    const items = value.map((item) => approvalValue(item, depth + 1, seen))
-    seen.delete(value)
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(approvalValue(item, seen, field))
     return items
   }
   if (typeof value === "object" && value !== null) {
     const proto = Object.getPrototypeOf(value)
     if (proto !== Object.prototype && proto !== null) return value
-    if (depth >= 32 || seen.has(value)) return value
-    seen.add(value)
+    if (seen.has(value)) return seen.get(value)
     const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      const clean = approvalText(key)
-      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
-      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: approvalValue(item, depth + 1, seen), writable: true, enumerable: true, configurable: true })
-      else plain[clean] = approvalValue(item, depth + 1, seen)
+      const name = approvalText(key)
+      if (Object.hasOwn(plain, name)) continue
+      Object.defineProperty(plain, name, { value: approvalValue(item, seen, name), enumerable: true, writable: true, configurable: true })
     }
-    seen.delete(value)
     return plain
   }
   return value
@@ -238,6 +243,11 @@ effect function requestApprovalAsync(approvals: Approvals, request: ApprovalRequ
 effect function createApprovalTask(approvals: Approvals, request: ApprovalRequest, isAsync: boolean) {
   request = approvalValue(request) as ApprovalRequest
   request = { ...request, name: approvalText(request.name), roomId: approvalText(request.roomId) as UUID, timeoutDefault: request.timeoutDefault === undefined ? undefined : approvalText(request.timeoutDefault), options: request.options.map((option) => ({ ...option, name: approvalText(option.name) })), tags: request.tags?.map((tag) => approvalText(tag)), allowedRoles: request.allowedRoles?.map((role) => approvalText(role)) }
+  // Options that clean to the same name are ambiguous (one may be the
+  // cancelling one): refuse instead of letting first-match decide.
+  if (new Set(request.options.map((option) => option.name)).size !== request.options.length) {
+    throw new ElizaError("Approval options must have distinct names", { code: "APPROVAL_OPTIONS_AMBIGUOUS" })
+  }
   try ensureWorkerRegistered(approvals, request)
   try requireRunning(approvals)
   return try foreign(() =>
@@ -488,13 +498,13 @@ effect function canExecuteApproval(approvals: Approvals, request: ApprovalReques
 }
 
 effect function executeApproval(approvals: Approvals, runtime: IAgentRuntime, options: Record<string, unknown>, task: Task) {
-  const taskId = task.id
+  const taskId = typeof task.id === "string" ? approvalText(task.id) as UUID : task.id
   if (!taskId) {
     logger.error({ src: "service:approval" }, "Task has no ID")
     return undefined
   }
   return try withAdmission(approvals, effect {
-    try handleSelection(approvals, approvalText(taskId) as UUID, approvalText(options.option as string), options.resolvedBy === undefined ? undefined : approvalText(options.resolvedBy as string) as UUID)
+    try handleSelection(approvals, taskId, approvalText(options.option as string), options.resolvedBy === undefined ? undefined : approvalText(options.resolvedBy as string) as UUID)
     try foreign(() => runtime.deleteTask(taskId))
     return undefined
   })
