@@ -326,7 +326,15 @@ export effect function makeBrowserArbitrator(config: ArbitratorConfig): BrowserA
     }
     const owned = try probeRevokePeer(ownedPort, bindingKey, epoch)
     const embedded = try probeRevokePeer(embeddedPort, bindingKey, epoch)
-    return toRevokeDispatchOutcome(owned.peer, embedded.peer, owned.answer, embedded.answer)
+    const outcome = toRevokeDispatchOutcome(owned.peer, embedded.peer, owned.answer, embedded.answer)
+    if (outcome.kind === "accepted") {
+      entry.bindings.delete(bindingKey)
+      if (bindingOwner.get(bindingKey) === taskKey) {
+        bindingOwner.delete(bindingKey)
+        bindingOrder = bindingOrder.filter((key) => key !== bindingKey)
+      }
+    }
+    return outcome
   }
 
   effect function stopAll(): void!! {
