@@ -117,6 +117,12 @@ export function requiredDiscordPermissionForOperation(operation: GuildManagement
   return REQUIRED_DISCORD_PERM_BY_OP[operation]
 }
 
+export function requiredDiscordPermissionsForOperation(operation: GuildManagementOperation): readonly string[] {
+  if (operation === "apply_template") return ["ManageChannels", "ManageRoles"]
+  const needed = REQUIRED_DISCORD_PERM_BY_OP[operation]
+  return needed === null ? [] : [needed]
+}
+
 const KNOWN_PERMISSIONS: Readonly<Record<string, string>> = {
   viewchannel: "ViewChannel",
   sendmessages: "SendMessages",
