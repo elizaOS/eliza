@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { commands, deletionText } from "../src/operator/deletion.vibe"
+import { commands, deletionText, deletionUserId } from "../src/operator/deletion.vibe"
 
 it("A deletion user reads past its spelling", () => {
   assert.strictEqual(deletionText(" user-1\u2066 "), "user-1")
@@ -7,4 +7,12 @@ it("A deletion user reads past its spelling", () => {
   assert.strictEqual(deletionText("confirmed-with-owner\u206a"), "confirmed-with-owner")
   assert.deepStrictEqual(commands[0]?.words, ["account", "delete"])
   assert.strictEqual(deletionText("user-2\ufe0f"), "user-2")
+  assert.strictEqual(deletionUserId("\u2066\u2069 "), undefined)
+  assert.strictEqual(deletionUserId(" user-1\u2066 "), "user-1")
+})
+
+it.effect("A blank deletion user is refused before any lookup", effect () => {
+  const flags = { required: () => "\u2066\u2069", values: () => [], has: () => false }
+  const lines = try commands[0]!.run({} as never, flags as never, 0, "Proceed" as never, undefined)
+  try Effect.try(() => assert.deepStrictEqual(lines, ["Refused: --user needs a visible user id."]))
 })
