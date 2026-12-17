@@ -4,6 +4,30 @@ import { isSensitiveKeyName, redactSensitiveText } from "../security/redact.vibe
 import { getTrajectoryContext } from "../trajectory-context.vibe"
 import type { IAgentRuntime, OwnerToolExecutionObservation } from "../types/runtime.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function ownerText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function ownerSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+}
+
+export function ownerValue(value: unknown): unknown {
+  if (typeof value === "string") return ownerText(value)
+  if (Array.isArray(value)) return value.map((item) => ownerValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[ownerText(key)] = ownerValue(item)
+    return plain
+  }
+  return value
+}
+
+export function ownerName(value: unknown): string {
+  return typeof value === "string" ? ownerText(value) : ""
+}
+
 const encoder = new TextEncoder()
 const excluded = new Set([
   "headers",
@@ -52,11 +76,12 @@ export function observeOwnerToolExecution(
     secretLookupAvailable = false
   }
   const redact = (text: string): string => {
+    text = ownerSource(text)
     const projected = redactSensitiveText(runtime.redactSecrets(text))
     if (
       projected !== text
       || knownSecrets.some(
-        (entry) => entry.value.length > 0 && text.includes(entry.value),
+        (entry) => ownerText(entry.value).length > 0 && text.includes(ownerText(entry.value)),
       )
     ) {
       stats.redactedStrings += 1
@@ -114,7 +139,7 @@ export function observeOwnerToolExecution(
       }
       if (!descriptor.enumerable) continue
       if ("value" in descriptor && descriptor.value === undefined) continue
-      if (excluded.has(name.toLowerCase()) || isSensitiveKeyName(name)) {
+      if (excluded.has(ownerText(name).toLowerCase()) || isSensitiveKeyName(ownerText(name))) {
         stats.redactedFields += 1
         continue
       }
@@ -123,7 +148,7 @@ export function observeOwnerToolExecution(
         continue
       }
       bytes += encoder.encode(name).byteLength + 4
-      out[name] = clone(descriptor.value, depth + 1)
+      out[ownerText(name)] = clone(descriptor.value, depth + 1)
     }
     return Object.freeze(out)
   }
@@ -134,11 +159,11 @@ export function observeOwnerToolExecution(
       const args = original.args === undefined ? undefined : clone(original.args)
       const result = original.result === undefined ? undefined : clone(original.result)
       return Object.freeze({
-        phase: original.phase,
-        gate: original.gate,
-        gateOutcome: original.gateOutcome,
+        phase: ownerText(original.phase) as typeof original.phase,
+        gate: ownerText(original.gate) as typeof original.gate,
+        gateOutcome: ownerText(original.gateOutcome) as typeof original.gateOutcome,
         actionName: redact(original.actionName),
-        ...(original.executionId ? { executionId: original.executionId } : {}),
+        ...(original.executionId ? { executionId: ownerText(original.executionId) } : {}),
         ...(original.toolCallId
           ? { toolCallId: redact(original.toolCallId) }
           : {}),
