@@ -26,16 +26,66 @@ const OPTIONAL_VALUE_FLAGS: Record<string, ReadonlySet<string>> = {
   "--summarize": new Set(["true", "false"]),
 };
 
-function invokedTasks(args: readonly string[]): string[] {
+// eslint-disable-next-line no-control-regex
+export function taskSpecText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function taskSpecSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const taskSpecValueIdFields = new Set(["name", "kind", "type", "task"])
+const taskSpecValueSourceFields = new Set([])
+export function taskSpecValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (taskSpecValueIdFields.has(field)) return taskSpecText(value)
+    if (taskSpecValueSourceFields.has(field)) return taskSpecSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(taskSpecValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = taskSpecText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (taskSpecValueIdFields.has(field) || taskSpecValueSourceFields.has(field)) ? field : clean
+      const cleaned = taskSpecValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function taskSpecName(value: unknown): string {
+  return typeof value === "string" ? taskSpecText(value) : ""
+}
+
+export function invokedTasks(args: readonly string[]): string[] {
   const tasks: string[] = [];
   for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
+    const arg = taskSpecText(args[i]);
     if (arg === "--") break;
     if (arg.startsWith("-")) {
       if (!arg.includes("=")) {
         if (VALUE_FLAGS.has(arg)) { i++; continue; }
         const allowed = OPTIONAL_VALUE_FLAGS[arg];
-        if (allowed && args[i + 1] !== undefined && allowed.has(args[i + 1])) i++;
+        if (allowed && args[i + 1] !== undefined && allowed.has(taskSpecText(args[i + 1]))) i++;
       }
       continue;
     }
@@ -44,9 +94,10 @@ function invokedTasks(args: readonly string[]): string[] {
   return tasks;
 }
 
-function bareTask(spec: string): string {
-  const hash = spec.indexOf("#");
-  return hash >= 0 ? spec.slice(hash + 1) : spec;
+export function bareTask(spec: string): string {
+  const plain = taskSpecText(spec);
+  const hash = plain.indexOf("#");
+  return hash >= 0 ? plain.slice(hash + 1) : plain;
 }
 
 function isFormalTask(spec: string): boolean {
@@ -132,7 +183,10 @@ interface TaskNeeds {
   readonly reachesGen: boolean;
 }
 
-function matchingTaskKeys(taskMap: Record<string, unknown>, spec: string, contextPkg?: string): string[] {
+export function matchingTaskKeys(taskMap: Record<string, unknown>, spec: string, contextPkg?: string): string[] {
+  spec = taskSpecText(spec);
+  if (contextPkg !== undefined) contextPkg = taskSpecText(contextPkg);
+  taskMap = Object.fromEntries(Object.entries(taskMap).map(([key, value]) => [taskSpecText(key), value]));
   if (spec.startsWith("^")) {
     const name = spec.slice(1);
     return Object.keys(taskMap).filter((key) => key === name || (!key.startsWith("//#") && key.endsWith(`#${name}`)));

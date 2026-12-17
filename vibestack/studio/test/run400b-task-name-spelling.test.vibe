@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { bareTask, invokedTasks, matchingTaskKeys, taskSpecText, taskSpecValue } from "../../tasks.ts"
+
+it("A task name reads past its spelling", () => {
+  assert.strictEqual(taskSpecText(" che\u2066ck "), "check")
+  assert.deepStrictEqual(invokedTasks(["--fi\u2069lter", "pkg", "che\u206ack", "--dry", "js\ufe0fon", "test"]), ["check", "test"])
+  assert.strictEqual(bareTask("pkg#che\u2066ck"), "check")
+  assert.deepStrictEqual(matchingTaskKeys({ ["pkg#che\u2069ck"]: {}, check: {} }, "che\u206ack"), ["pkg#check", "check"])
+  assert.deepStrictEqual(taskSpecValue({ name: "a\u2066", note: " keep\u200cme\u2069 " }), { name: "a", note: " keep\u200cme\u2069 " })
+})
