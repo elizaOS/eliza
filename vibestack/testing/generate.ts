@@ -14,46 +14,6 @@ export function genSchemaText(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
 }
 
-// eslint-disable-next-line no-control-regex
-export function genSchemaSource(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
-}
-
-const genSchemaValueIdFields = new Set(["name", "export", "type", "kind", "source"])
-const genSchemaValueSourceFields = new Set([])
-export function genSchemaValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
-  if (typeof value === "string") {
-    if (genSchemaValueIdFields.has(field)) return genSchemaText(value)
-    if (genSchemaValueSourceFields.has(field)) return genSchemaSource(value)
-    return value
-  }
-  if (Array.isArray(value)) {
-    if (depth >= 32) return value
-    if (seen.has(value)) return seen.get(value)
-    const items: unknown[] = []
-    seen.set(value, items)
-    for (const item of value) items.push(genSchemaValue(item, depth + 1, seen, field))
-    return items
-  }
-  if (typeof value === "object" && value !== null) {
-    const proto = Object.getPrototypeOf(value)
-    if (proto !== Object.prototype && proto !== null) return value
-    if (depth >= 32) return value
-    if (seen.has(value)) return seen.get(value)
-    const plain: Record<string, unknown> = {}
-    seen.set(value, plain)
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      const clean = genSchemaText(key)
-      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
-      const childField = typeof item === "string" && (genSchemaValueIdFields.has(field) || genSchemaValueSourceFields.has(field)) ? field : clean
-      const cleaned = genSchemaValue(item, depth + 1, seen, childField)
-      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
-      else plain[clean] = cleaned
-    }
-    return plain
-  }
-  return value
-}
 
 export function genSchemaName(value: unknown): string {
   return typeof value === "string" ? genSchemaText(value) : ""
@@ -203,7 +163,7 @@ function readCachedResult(out: string, manifestFile: string, inputHash: string |
     return undefined;
   }
   if (saved.generator !== VERSION || saved.inputHash !== inputHash || !saved.files || !Array.isArray(saved.skipped)) return undefined;
-  if (saved.skipped.some((entry) => genSchemaText(entry.export) === "*")) return undefined;
+  if (saved.skipped.some((entry) => genSchemaName(entry?.export) === "*")) return undefined;
   const expected = Object.keys(saved.files).sort();
   const actual = fs.globSync("**/*.test.ts", { cwd: out }).map(posix).sort();
   if (actual.length !== expected.length || actual.some((file, index) => file !== expected[index])) return undefined;
@@ -246,7 +206,7 @@ export async function generateTests(packageDir: string, preGlobbedSources?: read
     const source = text.match(/^\/\/ GENERATED from (.+?) by vibestack\/spec\.ts\./m)?.[1];
     const typed = path.join(root, file.replace(/\.effect\.(?:ts|vibe)$/, ".ts"));
     const checks = new Set(fs.existsSync(typed) ? [...fs.readFileSync(typed, "utf8").matchAll(/^export type ([\w$]+) = Checked</gm)].map((found) => genSchemaText(found[1]!)) : []);
-    return listed && (!source || owns(source)) ? [{ file, schemas: listed[1].split(",").map((entry) => genSchemaText(entry.split(":")[0]!)).filter((name) => name && !checks.has(name)) }] : [];
+    return listed && (!source || owns(source)) ? [{ file, schemas: [...new Set(listed[1].split(",").map((entry) => genSchemaText(entry.split(":")[0]!)).filter((name) => name && !checks.has(name)))] }] : [];
   });
   const storeFiles = glob("gen/*.store.ts").filter((file) => {
     const text = fs.readFileSync(path.join(root, file), "utf8");
@@ -396,8 +356,8 @@ export async function generateTests(packageDir: string, preGlobbedSources?: read
 
 export async function main(packageDir = ".", preGlobbedSources?: readonly string[]) {
   const { written, unchanged, removed, skipped } = await generateTests(packageDir, preGlobbedSources);
-  const said = (s: Skipped) => `  ${s.file}${genSchemaText(s.export) === "*" ? "" : `, ${genSchemaText(s.export)}`}: ${s.reason}`;
-  const modules = skipped.filter((s) => genSchemaText(s.export) === "*"), exports = skipped.filter((s) => genSchemaText(s.export) !== "*");
+  const said = (s: Skipped) => `  ${s.file}${genSchemaName(s.export) === "*" ? "" : `, ${genSchemaName(s.export)}`}: ${s.reason}`;
+  const modules = skipped.filter((s) => genSchemaName(s.export) === "*"), exports = skipped.filter((s) => genSchemaName(s.export) !== "*");
   if (modules.length) throw new Error(`generated tests: ${modules.length} ${modules.length === 1 ? "module gets" : "modules get"} no test; make each declare what can be tested, or rename it:\n${modules.concat(exports).map(said).join("\n")}`);
   console.log(`generated tests: ${written.length} written, ${unchanged.length} unchanged, ${removed.length} removed, ${exports.length} skipped${exports.length ? ", which get no test:" : ""}`);
   for (const s of exports) console.log(said(s));
