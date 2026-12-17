@@ -272,10 +272,9 @@ export function curateEmailCandidates(input: EmailCurationInput): EmailCurationO
   const dedupeMap = new Map<string, { readonly primary: EmailCurationCandidate; readonly duplicateIds: string[] }>()
   for (const candidate of input.candidates) {
     const sender = extractAsciiEmailAddress(candidate.fromEmail ?? candidate.from ?? "") ?? ""
-    const bodyKey = normalizedBody(candidate).text.trim().replace(/\s+/g, " ").toLowerCase()
     const key = candidate.externalId
       ? `ext:${candidate.externalId}`
-      : `${sender}::${(candidate.subject ?? "").trim().toLowerCase()}::${(candidate.snippet ?? "").trim().toLowerCase()}::${bodyKey}`
+      : `${sender}::${(candidate.subject ?? "").trim().toLowerCase()}::${(candidate.snippet ?? "").trim().toLowerCase()}::${normalizedBody(candidate).text.trim().replace(/\s+/g, " ").toLowerCase()}`
     const existing = dedupeMap.get(key)
     if (existing) existing.duplicateIds.push(candidate.id)
     else dedupeMap.set(key, { primary: candidate, duplicateIds: [] })
