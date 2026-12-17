@@ -86,6 +86,13 @@ effect function exportWorkspaceTextFallback(
   return { file, bodyText: decodeBase64Utf8(exported.dataBase64), revisionId: file.headRevisionId ?? "", sourceTruncated: false }
 }
 
+function defaultSheetWindow(values: readonly (readonly (string | number | boolean | null)[])[]): { readonly rows: readonly (readonly (string | number | boolean | null)[])[]; readonly truncated: boolean } {
+  const hasCell = (cell: string | number | boolean | null) => cell !== null && cell !== ""
+  const truncated = (values.length > 50 && (values[50]?.some(hasCell) ?? false))
+    || values.some((row) => row.length > 26 && row.slice(26).some(hasCell))
+  return { rows: values.slice(0, 50).map((row) => row.slice(0, 26)), truncated }
+}
+
 effect function readSheetValues(
   client: ManagedDriveClient,
   file: DriveFile,
@@ -94,9 +101,18 @@ effect function readSheetValues(
 ): { readonly file: DriveFile; readonly bodyText: string; readonly revisionId: string; readonly sourceTruncated: boolean }!DriveFailure {
   const sheet = try client.getSheet(file.id, { includeGridData: false }, scope)
   const firstTitle = sheet.sheets[0]?.title ?? "Sheet1"
-  const range = requestedRange ?? `'${firstTitle.replaceAll("'", "''")}'!A1:Z50`
-  const values = try client.getSheetValues(file.id, range, { valueRenderOption: "FORMATTED_VALUE" }, scope)
-  return { file, bodyText: formatSheetValuesAsText(values), revisionId: file.headRevisionId ?? "", sourceTruncated: false }
+  const quotedTitle = `'${firstTitle.replaceAll("'", "''")}'`
+  if (requestedRange !== undefined) {
+    const values = try client.getSheetValues(file.id, requestedRange, { valueRenderOption: "FORMATTED_VALUE" }, scope)
+    return { file, bodyText: formatSheetValuesAsText(values), revisionId: file.headRevisionId ?? "", sourceTruncated: false }
+  }
+  const values = try client.getSheetValues(file.id, `${quotedTitle}!A1:AA51`, { valueRenderOption: "FORMATTED_VALUE" }, scope)
+  if (values.majorDimension !== "ROWS") {
+    return { file, bodyText: formatSheetValuesAsText(values), revisionId: file.headRevisionId ?? "", sourceTruncated: sheet.sheets.length > 1 }
+  }
+  const window = defaultSheetWindow(values.values)
+  const bodyText = formatSheetValuesAsText({ range: `${quotedTitle}!A1:Z50`, majorDimension: "ROWS", values: window.rows })
+  return { file, bodyText, revisionId: file.headRevisionId ?? "", sourceTruncated: window.truncated || sheet.sheets.length > 1 }
 }
 
 function clampLimit(requested: number | undefined, fallback = 25): number {

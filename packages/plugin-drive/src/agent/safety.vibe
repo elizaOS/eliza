@@ -43,7 +43,11 @@ export function wrapUntrustedDriveData(source: string, content: string, maxBytes
   const neutralized = content.replaceAll("<<<END_UNTRUSTED_DRIVE_DATA>>>", "[end-marker-escaped]")
   const bounded = truncateUtf8(neutralized, maxBytes)
   const truncated = bounded.truncated || sourceTruncated
-  const suffix = truncated ? `\n[truncated to ${maxBytes} byte cap]` : ""
+  const suffix = bounded.truncated
+    ? `\n[truncated to ${maxBytes} byte cap]`
+    : sourceTruncated
+      ? "\n[truncated: source content beyond the read window was not included]"
+      : ""
   return {
     text: `<<<UNTRUSTED_DRIVE_DATA source="${safeSource}">>>\n${bounded.text}${suffix}\n<<<END_UNTRUSTED_DRIVE_DATA>>>`,
     truncated,
