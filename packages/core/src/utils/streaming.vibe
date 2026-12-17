@@ -157,6 +157,56 @@ export function createStreamingContext(
   }
 }
 
+// eslint-disable-next-line no-control-regex
+export function streamFieldText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function streamFieldSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const streamFieldValueIdFields = new Set(["field", "type", "kind", "eventType", "state", "name"])
+const streamFieldValueSourceFields = new Set([])
+export function streamFieldValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (streamFieldValueIdFields.has(field)) return streamFieldText(value)
+    if (streamFieldValueSourceFields.has(field)) return streamFieldSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(streamFieldValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = streamFieldText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (streamFieldValueIdFields.has(field) || streamFieldValueSourceFields.has(field)) ? field : clean
+      const cleaned = streamFieldValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function streamFieldName(value: unknown): string {
+  return typeof value === "string" ? streamFieldText(value) : ""
+}
+
 module edge {
   import { allocate, initial, type StreamRevision } from "../../gen/core__streamRevisions.ts"
   import { toError, runDetachedSync } from "../edge.vibe"
@@ -166,6 +216,7 @@ module edge {
   import { REASONING_TAG_NAMES } from "./reasoning-tags.vibe"
   import {
     requireUnorderedGate,
+    streamFieldText,
     StreamError,
     validateChunkSize,
     type ExtractorState,
@@ -445,9 +496,9 @@ module edge {
     private doneFields: Set<string> = new Set()
 
     constructor(private readonly config: StructuredFieldStreamExtractorConfig) {
-      this.streamFieldSet = new Set(config.streamFields)
+      this.streamFieldSet = new Set(config.streamFields.map((field) => streamFieldText(field)))
       for (const row of config.schema) {
-        this.fieldStates.set(row.field, "pending")
+        this.fieldStates.set(streamFieldText(row.field), "pending")
       }
     }
 
@@ -486,7 +537,8 @@ module edge {
       this.completeCurrentField()
 
       if (this.config.level >= 2) {
-        for (const field of this.config.streamFields) {
+        for (const rawField of this.config.streamFields) {
+          const field = streamFieldText(rawField)
           const content = this.fieldContents.get(field) || ""
           if (content) {
             this.emitFieldContent(field, content)
@@ -511,7 +563,7 @@ module edge {
       this.emittedContent.clear()
       this.validatedFields.clear()
       for (const row of this.config.schema) {
-        this.fieldStates.set(row.field, "pending")
+        this.fieldStates.set(streamFieldText(row.field), "pending")
       }
       this.state = "streaming"
     }
@@ -552,16 +604,17 @@ module edge {
       const incompleteFields: string[] = []
 
       for (const row of this.config.schema) {
-        const state = this.fieldStates.get(row.field)
+        const field = streamFieldText(row.field)
+        const state = this.fieldStates.get(field)
         switch (state) {
           case "pending":
-            missingFields.push(row.field)
+            missingFields.push(field)
             break
           case "invalid":
-            invalidFields.push(row.field)
+            invalidFields.push(field)
             break
           case "partial":
-            incompleteFields.push(row.field)
+            incompleteFields.push(field)
             break
         }
       }
@@ -594,9 +647,18 @@ module edge {
 
     private processLine(line: string): void {
       const isTopLevel = !/^[\t ]/.test(line)
-      const fieldMatch = isTopLevel
+      let fieldMatch = isTopLevel
         ? line.match(STRUCTURED_TOP_LEVEL_FIELD_RE)
         : null
+      if (isTopLevel && !fieldMatch) {
+        const colon = line.indexOf(":")
+        if (colon > 0) {
+          const plainKey = streamFieldText(line.slice(0, colon))
+          if (/[A-Za-z_]/.test(plainKey[0] ?? "") && plainKey.split("").every((ch) => /[A-Za-z0-9_.-]/.test(ch))) {
+            fieldMatch = [line, plainKey, line.slice(colon + 1).replace(/^ /, "")] as unknown as RegExpMatchArray
+          }
+        }
+      }
 
       if (fieldMatch) {
         this.completeCurrentField()
@@ -711,7 +773,7 @@ module edge {
     }
 
     private baseStructuredFieldName(rawKey: string): string {
-      return rawKey.split(/[[{]/, 1)[0] ?? rawKey
+      return streamFieldText(rawKey.split(/[[{]/, 1)[0] ?? rawKey)
     }
 
     private emitFieldContent(field: string, content: string): void {
@@ -799,7 +861,7 @@ module edge {
       },
     ) {
       runDetachedSync(toError(TypeError, requireUnorderedGate(config)))
-      this.streamFieldSet = new Set(config.streamFields)
+      this.streamFieldSet = new Set(config.streamFields.map((field) => streamFieldText(field)))
       this.streamFieldKeys = Array.from(
         this.streamFieldSet,
         (field) => [field, JSON.stringify(field)] as const,
