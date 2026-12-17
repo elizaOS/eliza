@@ -1,0 +1,18 @@
+// spec/discord/index.md, "Outbound payload limits enforce message length and attachment bounds"
+import { assert, it } from "@effect/vitest"
+import { escapeDiscordMarkdown } from "../src/messaging.vibe"
+
+it.effect("escaped Discord text cannot form a masked link", () => effect {
+  try Effect.try(() => {
+    assert.strictEqual(
+      escapeDiscordMarkdown("[click here](https://example.com)"),
+      "\\[click here\\](https://example.com)",
+    )
+    assert.strictEqual(escapeDiscordMarkdown("a [b] c"), "a \\[b\\] c")
+    assert.strictEqual(
+      escapeDiscordMarkdown("**bold** _italic_ `code`"),
+      "\\*\\*bold\\*\\* \\_italic\\_ \\`code\\`",
+    )
+    assert.strictEqual(escapeDiscordMarkdown("plain text (kept)"), "plain text (kept)")
+  })
+})
