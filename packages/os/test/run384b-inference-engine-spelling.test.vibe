@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { engineBuildCache, engineCommit, engineDir, engineText } from "../android/local-inference/scripts/engine.ts"
+
+it("The inference engine reads past its spelling", () => {
+  assert.strictEqual(engineText(" /tmp/engine\u2066 "), "/tmp/engine")
+  assert.strictEqual(engineCommit(" ABCDEF\u2069 "), "abcdef")
+  assert.strictEqual(engineBuildCache("/tmp/engine/\u206a"), engineBuildCache("/tmp/engine"))
+  const previous = process.env.ELIZA_INFERENCE_ENGINE_DIR
+  process.env.ELIZA_INFERENCE_ENGINE_DIR = " /tmp/no-engine-here\ufe0f "
+  try { engineDir(); assert.fail("engineDir should refuse") } catch (error) { assert.isTrue(String(error).includes("no engine checkout at /tmp/no-engine-here")) }
+  if (previous === undefined) delete process.env.ELIZA_INFERENCE_ENGINE_DIR; else process.env.ELIZA_INFERENCE_ENGINE_DIR = previous
+})
