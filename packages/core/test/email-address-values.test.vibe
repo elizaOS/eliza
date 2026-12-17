@@ -67,3 +67,20 @@ it("basicEmailValid keeps ordinary addresses valid", () => {
   assert.isTrue(basicEmailValid("alice+tag@sub-1.example.co.uk"))
   assert.isTrue(basicEmailValid("/billing//west@example.test"))
 })
+
+it("basicEmailValid accepts padded and fullwidth spellings through the shared reader", () => {
+  assert.isTrue(basicEmailValid(" ana@example.com "))
+  assert.isTrue(basicEmailValid("\tana@example.com\n"))
+  assert.isTrue(basicEmailValid("ａｎａ＠example.com"))
+  assert.isFalse(basicEmailValid("ana lee@example.com"))
+})
+
+it("compatibility spellings fold through NFKC before validation", () => {
+  assert.strictEqual(normalizeEmailAddressValue("\uFB01@example.com"), "fi@example.com")
+  assert.strictEqual(normalizeEmailAddressValue("\uFB00@example.com"), "ff@example.com")
+  assert.strictEqual(normalizeEmailAddressValue("\u2460@example.com"), "1@example.com")
+  assert.strictEqual(normalizeEmailAddressValue("\u212A@example.com"), "k@example.com")
+  assert.strictEqual(normalizeEmailAddressValue("ana\uFE6Bexample.com"), "ana@example.com")
+  assert.strictEqual(normalizeEmailAddressValue("ana\u00B2@example.com"), "ana2@example.com")
+  assert.strictEqual(normalizeEmailAddressValue("\u00BD@example.com"), undefined)
+})

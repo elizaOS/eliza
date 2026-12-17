@@ -1,0 +1,52 @@
+import { assert, it } from "@effect/vitest"
+import { buildDeepLink } from "../src/inbox/deep-links.vibe"
+import {
+  extractAsciiEmailAddress,
+  extractLooseEmailAddress,
+  isSafeHeaderEmailAddress,
+} from "../src/inbox/email-address.vibe"
+
+it("inbox extraction reads a quoted or atom local part whole", () => {
+  assert.strictEqual(extractAsciiEmailAddress("'ana@example.com'"), "ana@example.com")
+  assert.strictEqual(extractAsciiEmailAddress("o'brien@example.com"), "o'brien@example.com")
+  assert.strictEqual(extractAsciiEmailAddress("ana!lee@example.com"), "ana!lee@example.com")
+  assert.strictEqual(extractLooseEmailAddress("o'brien@example.com"), "o'brien@example.com")
+})
+
+it("inbox extraction treats a trailing dot or hyphen as punctuation around the address", () => {
+  assert.strictEqual(extractAsciiEmailAddress("ana@example.com-"), "ana@example.com")
+  assert.strictEqual(extractAsciiEmailAddress("Write to ana@example.com."), "ana@example.com")
+  assert.strictEqual(extractAsciiEmailAddress("Write to ana@example.com- please"), "ana@example.com")
+  assert.strictEqual(extractLooseEmailAddress("ana@example.com-"), "ana@example.com")
+  assert.strictEqual(extractLooseEmailAddress("Write to ana@example.com."), "ana@example.com")
+})
+
+it("inbox extraction keeps a URL scheme out of the local part", () => {
+  assert.strictEqual(extractAsciiEmailAddress("https://ana@example.com/path"), "ana@example.com")
+})
+
+it("inbox extraction folds fullwidth and compatibility spellings through NFKC", () => {
+  assert.strictEqual(extractAsciiEmailAddress("ａｎａ＠example.com"), "ana@example.com")
+  assert.strictEqual(extractLooseEmailAddress("ａｎａ＠example.com"), "ana@example.com")
+  assert.strictEqual(extractAsciiEmailAddress("\uFB01@example.com"), "fi@example.com")
+  assert.strictEqual(extractAsciiEmailAddress("Ana <ANA@Example.COM>"), "ana@example.com")
+})
+
+it("header safety keeps the exact ASCII spelling modulo case and padding", () => {
+  assert.isTrue(isSafeHeaderEmailAddress("ana@example.com"))
+  assert.isTrue(isSafeHeaderEmailAddress("ANA@Example.COM"))
+  assert.isTrue(isSafeHeaderEmailAddress(" ana@example.com "))
+  assert.isFalse(isSafeHeaderEmailAddress("ａｎａ＠example.com"))
+  assert.isFalse(isSafeHeaderEmailAddress("\uFB01@example.com"))
+  assert.isFalse(isSafeHeaderEmailAddress("\u2460@example.com"))
+  assert.isFalse(isSafeHeaderEmailAddress("ana lee@example.com"))
+})
+
+it("imessage deep links return the lower-case normalized address", () => {
+  assert.strictEqual(buildDeepLink({ source: "imessage", room: { handle: "ANA@Example.COM" } }), "imessage://ana@example.com")
+  assert.strictEqual(buildDeepLink({ source: "imessage", room: { chatId: "iMessage;-;ANA@Example.COM" } }), "imessage://ana@example.com")
+  assert.strictEqual(buildDeepLink({ source: "imessage", room: { handle: "ａｎａ＠example.com" } }), "imessage://ana@example.com")
+  assert.strictEqual(buildDeepLink({ source: "imessage", room: { handle: " ana@example.com " } }), "imessage://ana@example.com")
+  assert.strictEqual(buildDeepLink({ source: "imessage", room: { handle: "+15551234567" } }), "imessage://+15551234567")
+  assert.strictEqual(buildDeepLink({ source: "imessage", room: { handle: "ana..lee@example.com" } }), null)
+})
