@@ -14,5 +14,19 @@ describe("place zero-width phone and attribution", () => {
       assert.strictEqual(kept.phone, "+1 415 555-0199")
       assert.strictEqual(kept.attribution, "OpenStreetMap contributors")
     })
+    const invisibleCredit = try Effect.exit(place({
+      providerId: "cloud", id: "place-1", name: "Ferry Building",
+      coordinate: { latitude: 37.7955, longitude: -122.3937 },
+      attribution: "\u200b\u2066\ufe0f", fetchedAt: 1700000000000,
+    }))
+    const spacedInvisibleCredit = try Effect.exit(place({
+      providerId: "cloud", id: "place-1", name: "Ferry Building",
+      coordinate: { latitude: 37.7955, longitude: -122.3937 },
+      attribution: "\u200b \u2066", fetchedAt: 1700000000000,
+    }))
+    try Effect.try(() => {
+      assert.isTrue(Exit.isFailure(invisibleCredit))
+      assert.isTrue(Exit.isFailure(spacedInvisibleCredit))
+    })
   })
 })
