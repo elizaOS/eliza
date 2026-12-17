@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { RunTerminalOwner, runTermText, runTermValue } from "../src/runtime/run-terminal-owner.vibe"
+
+it("A run terminal reads past its spelling", async () => {
+  assert.strictEqual(runTermText(" comp\u2066leted "), "completed")
+  const owner = new RunTerminalOwner({} as never, "run\u2069-1" as never, { id: "msg-1", roomId: "room-1", entityId: "agent-1" } as never, 0)
+  let ran = false
+  await owner.track("post\u206a-delivery", async () => { ran = true })
+  assert.strictEqual(ran, true)
+  assert.deepStrictEqual(runTermValue({ status: "comp\ufe0fleted", label: "a\u2066", note: " keep\u200cme\u2069 " }), { status: "completed", label: "a", note: " keep\u200cme\u2069 " })
+})
