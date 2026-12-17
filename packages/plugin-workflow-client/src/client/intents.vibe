@@ -16,16 +16,26 @@ export interface WorkflowIntentBackend {
   edit(update: (archive: WorkflowIntentArchive) => WorkflowIntentArchive | WorkflowIntentConflict): WorkflowIntentArchive!(WorkflowIntentUnconfirmed | WorkflowIntentConflict)
 }
 
-export function workflowIntentKey(owner: WorkflowIntentOwner, id: string, keyPrefix = DEFAULT_WORKFLOW_INTENT_PREFIX): string {
+// One shared cleaner for key and owner prefix, so the two can never drift
+// apart and stop agreeing on prefix scans.
+export function workflowIntentText(value: string): string {
   // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
-  const clean = (value: string) => value.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
-  return keyPrefix + JSON.stringify([clean(owner.origin), clean(owner.ownerId), clean(owner.agentId), clean(id)])
+  return value.replace(/[\^@-\^_\u007f-\^_\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
+function workflowIntentComponent(value: string): string {
+  const cleaned = workflowIntentText(value)
+  // An empty-after-cleaning component would share one key across owners.
+  if (cleaned === "") throw new WorkflowIntentUnreadable({ reason: "Workflow intent owner and id must be visible" })
+  return cleaned
+}
+
+export function workflowIntentKey(owner: WorkflowIntentOwner, id: string, keyPrefix = DEFAULT_WORKFLOW_INTENT_PREFIX): string {
+  return keyPrefix + JSON.stringify([workflowIntentComponent(owner.origin), workflowIntentComponent(owner.ownerId), workflowIntentComponent(owner.agentId), workflowIntentComponent(id)])
 }
 
 export function workflowIntentOwnerPrefix(owner: WorkflowIntentOwner, keyPrefix = DEFAULT_WORKFLOW_INTENT_PREFIX): string {
-  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
-  const clean = (value: string) => value.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
-  return keyPrefix + JSON.stringify([clean(owner.origin), clean(owner.ownerId), clean(owner.agentId)]).slice(0, -1) + ","
+  return keyPrefix + JSON.stringify([workflowIntentComponent(owner.origin), workflowIntentComponent(owner.ownerId), workflowIntentComponent(owner.agentId)]).slice(0, -1) + ","
 }
 
 export function workflowRecovery(input: {

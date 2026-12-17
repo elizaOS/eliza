@@ -8,6 +8,8 @@ describe("workflowIntentKey zero-width owner and id", () => {
     try Effect.try(() => {
       assert.strictEqual(workflowIntentKey(disguised, "wf\u200b-1\u2066"), workflowIntentKey(plain, "wf-1"))
       assert.isTrue(workflowIntentKey(disguised, "wf-1").startsWith(workflowIntentOwnerPrefix(plain)))
+      assert.throws(() => workflowIntentKey({ origin: "\u2066", ownerId: "owner-1", agentId: "agent-1" }, "wf-1"))
+      assert.throws(() => workflowIntentKey(plain, "\u2069"))
     })
   })
 })
