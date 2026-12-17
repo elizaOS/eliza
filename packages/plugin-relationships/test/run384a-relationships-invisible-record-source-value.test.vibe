@@ -7,7 +7,11 @@ describe("recordGraphIdentity invisible source and value", () => {
       try addGraphEntity("owner", "ada", "Ada Lovelace")
       try recordGraphIdentity({ tenant: "owner", entity: "ada", identitySource: "em\u200bail\u2066\u2069\u206a\ufe0f", identityValue: "ada\u200b@example.com" })
       const resolved = try resolveIdentity("owner", "email", "ada@example.com")
-      try Effect.try(() => assert.strictEqual(resolved, "ada"))
+      const spelledLookup = try resolveIdentity("owner", "em\u200bail\u2066", "ada\u200b@example.com\u2069")
+      try Effect.try(() => {
+        assert.strictEqual(resolved, "ada")
+        assert.strictEqual(spelledLookup, "ada")
+      })
     }
   })
 })
