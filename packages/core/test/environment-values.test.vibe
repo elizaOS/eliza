@@ -1,0 +1,40 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import {
+  normalizeEnvironmentValue,
+  parseEnvironmentValue,
+} from "../src/utils/environment-name.vibe"
+
+it('environment spellings read as the environment they name (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  assert.strictEqual(normalizeEnvironmentValue("production"), "production")
+  assert.strictEqual(normalizeEnvironmentValue(" Production "), "production")
+  assert.strictEqual(normalizeEnvironmentValue("PRODUCTION"), "production")
+  assert.strictEqual(normalizeEnvironmentValue("prod"), "production")
+  assert.strictEqual(normalizeEnvironmentValue("production-environment"), "production")
+  assert.strictEqual(normalizeEnvironmentValue("env: prod"), "production")
+  assert.strictEqual(normalizeEnvironmentValue("dev"), "development")
+  assert.strictEqual(normalizeEnvironmentValue("local"), "development")
+  assert.strictEqual(normalizeEnvironmentValue("testing"), "test")
+  assert.strictEqual(normalizeEnvironmentValue("stage"), "staging")
+  assert.strictEqual(normalizeEnvironmentValue("pre-prod"), "staging")
+})
+
+it("fullwidth and zero-width spellings canonicalise", () => {
+  assert.strictEqual(normalizeEnvironmentValue("ｐｒｏｄｕｃｔｉｏｎ"), "production")
+  assert.strictEqual(normalizeEnvironmentValue("produc\u200btion"), "production")
+  assert.strictEqual(normalizeEnvironmentValue("\ufefftest"), "test")
+})
+
+it("a different deployment axis is refused, not guessed", () => {
+  assert.strictEqual(normalizeEnvironmentValue("preview"), undefined)
+  assert.strictEqual(normalizeEnvironmentValue("qa"), undefined)
+  assert.strictEqual(normalizeEnvironmentValue("sandbox"), undefined)
+  assert.strictEqual(normalizeEnvironmentValue("live"), undefined)
+  assert.strictEqual(normalizeEnvironmentValue("ci"), undefined)
+  assert.strictEqual(normalizeEnvironmentValue("default"), undefined)
+  assert.strictEqual(normalizeEnvironmentValue("constructor"), undefined)
+  assert.strictEqual(normalizeEnvironmentValue(""), undefined)
+  assert.strictEqual(parseEnvironmentValue(null), undefined)
+  assert.strictEqual(parseEnvironmentValue(undefined), undefined)
+  assert.strictEqual(parseEnvironmentValue(3), undefined)
+})
