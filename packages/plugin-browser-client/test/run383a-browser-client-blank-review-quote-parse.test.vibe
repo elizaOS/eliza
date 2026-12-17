@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { parseCompletionReview, parseGoalContract } from "../src/website-goal.vibe"
 
 describe("parseCompletionReview blank-rendering quote", () => {
-  it.effect("supports no requirement by a review quote that renders as nothing in the review", effect () => {
+  it.effect("supports no requirement by a review quote that renders as nothing in the review (spec/browser/websiteGoal.md, \"A separate completion review cites exact quotes under every requirement ID\")", effect () => {
     const contract = parseGoalContract("Read the price", {
       segments: [{ text: "Read the price", role: "requirement", kind: "read", condition: "Price visible" }],
     })
