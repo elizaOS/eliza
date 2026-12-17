@@ -1,11 +1,15 @@
 import { assert, it } from "@effect/vitest"
-import { kindText, raw, receiptsOf, snake } from "../src/kinds/action.vibe"
+import { kindText, kindValue, raw, receiptsOf, snake } from "../src/kinds/action.vibe"
 
 it("An action variant reads past its spelling", () => {
   assert.strictEqual(kindText(" Send\u2066 "), "Send")
   assert.strictEqual(snake("Send\u2069Message\u206a"), "send_message")
   assert.strictEqual(raw({ tag: "Ping\ufe0f", wire: "ping\u2066", fields: [], bare: true }, {}), "Ping")
-  assert.deepStrictEqual(raw({ tag: "Send\u2069", wire: "send", fields: [{ name: "text\u206a", schema: { type: "string" }, optional: false, ast: { _tag: "String" } as never }], bare: false }, { ["text\ufe0f"]: "hi\u2066" }), { tag: "Send", text: "hi" })
+  assert.deepStrictEqual(raw({ tag: "Send\u2069", wire: "send", fields: [{ name: "text\u206a", schema: { type: "string" }, optional: false, ast: { _tag: "String" } as never }], bare: false }, { ["text\ufe0f"]: "hi\u2066" }), { tag: "Send", text: "hi\u2066" })
+  assert.deepStrictEqual(raw({ tag: "Send", wire: "send", fields: [{ name: "text", schema: { type: "string" }, optional: false, ast: { _tag: "String" } as never }], bare: false }, { text: " hi\u200c there\n" }), { tag: "Send", text: " hi\u200c there\n" })
+  assert.deepStrictEqual(kindValue({ ["a\u2066"]: 1, a: 2 }), { a: 1 })
+  const cyclic: Record<string, unknown> = { tag: "Ping\u2066" }; cyclic.self = cyclic
+  assert.strictEqual((kindValue(cyclic) as Record<string, unknown>).tag, "Ping")
   const receipts = receiptsOf({ name: "act\u2069", machine: { spec: "spec\u206a" }, effects: [] }, { tag: "Ping\ufe0f", wire: "ping", fields: [], bare: true }, [], "res\u2066", undefined)
   assert.deepStrictEqual(receipts, [])
 })
