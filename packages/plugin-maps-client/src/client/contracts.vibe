@@ -162,14 +162,19 @@ function categoriesOf(labels: readonly unknown[]): string[] {
 }
 
 export effect function place(value: unknown, expectedProvider?: string): Place!MapsFailure {
-  const wire = try mapError(decodePlaceWire(value), () => invalid("The place identity or provenance is invalid."))
+  const rawPhone = typeof value === "object" && value !== null && "phone" in value && typeof value.phone === "string" ? value.phone : undefined
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const asked = rawPhone === undefined ? value : { ...(value as Record<string, unknown>), phone: rawPhone.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() }
+  const wire = try mapError(decodePlaceWire(asked), () => invalid("The place identity or provenance is invalid."))
   const now = try Clock.currentTimeMillis
   if (wire.fetchedAt > now + 60_000 || (expectedProvider !== undefined && wire.providerId !== expectedProvider)) {
     throw invalid("The place identity or provenance is invalid.")
   }
-  const { categories, ...fields } = wire
+  const { categories, attribution, ...fields } = wire
   const labels = categoriesOf(categories ?? [])
-  return { ...fields, ...(labels.length > 0 ? { categories: labels } : {}) }
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const cleanAttribution = attribution.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+  return { ...fields, attribution: cleanAttribution, ...(labels.length > 0 ? { categories: labels } : {}) }
 }
 
 export effect function transitDetails(value: unknown): TransitDetails!MapsFailure {

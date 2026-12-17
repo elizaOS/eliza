@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { place } from "../src/client/contracts.vibe"
+
+describe("place zero-width phone and attribution", () => {
+  it.effect("shows the phone and credit their zero-width characters hide", effect () => {
+    const kept = try place({
+      providerId: "cloud", id: "place-1", name: "Ferry Building",
+      coordinate: { latitude: 37.7955, longitude: -122.3937 },
+      phone: "+1 415\u200b 555-0199\u2066\u2069\u206a\ufe0f",
+      attribution: "Open\u200bStreetMap contributors",
+      fetchedAt: 1700000000000,
+    })
+    try Effect.try(() => {
+      assert.strictEqual(kept.phone, "+1 415 555-0199")
+      assert.strictEqual(kept.attribution, "OpenStreetMap contributors")
+    })
+  })
+})
