@@ -94,3 +94,11 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(githubFlowId("a\u200Bb"), undefined)
   assert.strictEqual(githubFlowId("\uFE0F"), undefined)
 })
+
+it("sub-second and overdue retry waits clamp to one second", () => {
+  assert.strictEqual(githubFlowRetry(0.2), 1)
+  assert.strictEqual(githubFlowRetry(-3), 1)
+  assert.strictEqual(githubFlowRetry(5), 5)
+  assert.strictEqual(githubFlowRetry(Number.NaN), 5)
+  assert.strictEqual(githubFlowRetry(Number.POSITIVE_INFINITY), 5)
+})

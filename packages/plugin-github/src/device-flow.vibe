@@ -301,7 +301,9 @@ export function githubFlowPublic(status: {
     && Number.isSafeInteger(status.intervalSeconds) && (status.intervalSeconds as number) > 0
 }
 export function githubFlowRetry(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) && value >= 1 ? Math.ceil(value) : 5
+  // Only non-finite input falls back; a finite sub-second or overdue wait
+  // clamps to one second, as the previous Math.max(1, Math.ceil(...)) did.
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(1, Math.ceil(value)) : 5
 }
 const activeFlows = new Map<string, GitHubDeviceFlowPublicStatus>()
 
