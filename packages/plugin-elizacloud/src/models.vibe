@@ -83,7 +83,7 @@ effect function requireCloudAccess(runtime: IAgentRuntime, keyOverride?: Redacte
   return { origin: validated.origin, key, fetchFn: svc?.getFetch() }
 }
 
-function imageUrlOf(part: { readonly type: string }): string | undefined {
+function imageUrlOf(part: { readonly type: string; readonly image?: unknown; readonly mediaType?: unknown }): string | undefined {
   if (part.type !== "image" || !("image" in part)) return undefined
   const image: unknown = part.image
   if (typeof image === "string") {
@@ -98,6 +98,16 @@ function imageUrlOf(part: { readonly type: string }): string | undefined {
     return /^https?:\/\/\S+$/.test(image.href) ? image.href : undefined
   }
   return undefined
+}
+
+function attachmentImageParts(params: GenerateTextParams): ContentPart[] {
+  const parts: ContentPart[] = []
+  for (const attachment of params.attachments ?? []) {
+    if (!attachment.mediaType.split(";", 1)[0]?.trim().toLowerCase().startsWith("image/")) continue
+    const url = imageUrlOf({ type: "image", image: attachment.data, mediaType: attachment.mediaType })
+    if (url !== undefined) parts.push({ type: "image_url", image_url: { url } })
+  }
+  return parts
 }
 
 function buildChatMessages(params: GenerateTextParams): CloudChatMessage[] {
@@ -133,8 +143,15 @@ function buildChatMessages(params: GenerateTextParams): CloudChatMessage[] {
       })
     }
   }
+  const attachmentParts = attachmentImageParts(params)
   if (params.prompt !== undefined && params.prompt.trim() !== "") {
-    messages.push({ role: "user", content: params.prompt })
+    const [firstPart, ...restParts] = attachmentParts
+    messages.push({
+      role: "user",
+      content: firstPart === undefined ? params.prompt : [{ type: "text", text: params.prompt }, firstPart, ...restParts],
+    })
+  } else if (attachmentParts.length > 0) {
+    messages.push({ role: "user", content: attachmentParts })
   }
   return messages
 }

@@ -370,6 +370,13 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
           { type: "image", image: new Uint8Array([137, 80, 78, 71, 13]), mediaType: "image/png" },
         ] }],
       }))
+      const attachmentVision = try tryPromise(() => handleCloudTextLarge(runtime, {
+        prompt: "what is attached",
+        attachments: [
+          { mediaType: "image/png", data: new Uint8Array([137, 80, 78, 71, 13, 10]) },
+          { mediaType: "application/pdf", data: "https://cdn.example.com/report.pdf" },
+        ],
+      }))
       const vector = try tryPromise(() => handleCloudTextEmbedding(runtime, { text: "embed me" }))
       const images = try tryPromise(() => handleCloudImageGeneration(runtime, { prompt: "sunrise" }))
       const speech = try tryPromise(() => handleCloudTextToSpeech(runtime, { text: "good morning", voice: "nova" }))
@@ -395,6 +402,10 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
         assert.isTrue(server.state.chatBodies.some((body) =>
           body.includes('"image_url":{"url":"data:image/png;base64,iVBORw0KGgo="}') &&
           body.includes('"image_url":{"url":"data:image/png;base64,/wCAAQ=="}')))
+        assert.strictEqual(attachmentVision, "[gpt-4.1] what is attached [image_url]")
+        assert.isTrue(server.state.chatBodies.some((body) =>
+          body.includes('"image_url":{"url":"data:image/png;base64,iVBORw0K"}') &&
+          !body.includes("report.pdf")))
         assert.deepStrictEqual(vector, [0.25, 0.5, 0.08])
         assert.deepStrictEqual(server.state.embeddingDimensions, [512])
         assert.deepStrictEqual(images, [{ url: "https://cdn.elizaos.cloud/img/sunrise.png" }])
