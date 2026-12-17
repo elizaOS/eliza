@@ -12,6 +12,8 @@ describe("telegramAccountClient fractional profile limit", () => {
     }
     const client = telegramAccountClient(transport as never)
     try client.profile("user:2001", 0, 2.9)
-    try Effect.try(() => assert.deepStrictEqual(calls, ["/api/telegram/account/profile?chat=user%3A2001&offset=0&limit=2"]))
+    try client.profile("user:2001", Number.NaN, Number.POSITIVE_INFINITY)
+    try client.profile("user:2001", 1.9, Number.NEGATIVE_INFINITY)
+    try Effect.try(() => assert.deepStrictEqual(calls, ["/api/telegram/account/profile?chat=user%3A2001&offset=0&limit=2", "/api/telegram/account/profile?chat=user%3A2001", "/api/telegram/account/profile?chat=user%3A2001&offset=1"]))
   })
 })
