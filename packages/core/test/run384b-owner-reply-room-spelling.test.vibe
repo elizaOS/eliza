@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { ownerReplyRoomText, withOwnerReplyScope } from "../src/security/owner-reply.vibe"
+import { runWithTrajectoryContext } from "../src/trajectory-context.vibe"
+
+it("An owner reply reads past its room spelling", async () => {
+  assert.strictEqual(ownerReplyRoomText(" room-1\u2066 "), "room-1")
+  assert.strictEqual(ownerReplyRoomText("\u2069"), "")
+  assert.strictEqual(ownerReplyRoomText("{123E4567-E89B-12D3-A456-426614174000}\u206a"), "123e4567-e89b-12d3-a456-426614174000")
+  assert.strictEqual(ownerReplyRoomText("room-1\ufe0f"), "room-1")
+  const secrets = { redactRestoredSecretValues: (text: string) => text.replace("placeholder", "restored") }
+  const shown = await runWithTrajectoryContext({ roomId: "room-1", secretSwapSession: secrets as never }, () => withOwnerReplyScope(" room-1\u2066 ", async (show) => show("placeholder")))
+  assert.strictEqual(shown, "restored")
+  const blank = await runWithTrajectoryContext({ roomId: "room-1\u2069", secretSwapSession: secrets as never }, () => withOwnerReplyScope("\u206a", async (show) => show("placeholder")))
+  assert.strictEqual(blank, "restored")
+})
