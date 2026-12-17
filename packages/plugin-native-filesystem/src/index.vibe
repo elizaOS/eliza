@@ -170,9 +170,14 @@ function batchRequest(input: DeviceRootRequest & { readonly paths: readonly stri
     paths: input.paths,
     ...(input.volume === undefined ? {} : { volume: input.volume }),
     ...(input.reviewed === undefined ? {} : {
+      // A reviewed identity is canonicalised only when its cleaned form
+      // matches a target path's cleaned form; otherwise it is sent raw so
+      // it cannot silently match a different clean-named file than the
+      // one that was reviewed. Paths themselves are never rewritten.
       reviewed: input.reviewed.map((identity) => {
-        // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
-        return identity.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+        const cleaned = identity.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+        const matchesPath = input.paths.some((path) => path.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() === cleaned)
+        return matchesPath ? cleaned : identity
       }),
     }),
   }

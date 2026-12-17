@@ -16,9 +16,14 @@ describe("device file zero-width reviewed identity", () => {
       paths: ["/Documents/no\u200btes.txt"],
       reviewed: ["/Documents/notes\u200b\u2066\u2069\u206a\ufe0f.txt"],
     }, device as never)
-    try Effect.try(() => assert.deepStrictEqual(sent, [{
-      paths: ["/Documents/no\u200btes.txt"],
-      reviewed: ["/Documents/notes.txt"],
-    }]))
+    try deleteDeviceFiles({
+      rootPath: "/Documents",
+      paths: ["/Documents/other.txt"],
+      reviewed: ["/Documents/notes\u2066.txt"],
+    }, device as never)
+    try Effect.try(() => assert.deepStrictEqual(sent, [
+      { paths: ["/Documents/no\u200btes.txt"], reviewed: ["/Documents/notes.txt"] },
+      { paths: ["/Documents/other.txt"], reviewed: ["/Documents/notes\u2066.txt"] },
+    ]))
   })
 })
