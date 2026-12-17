@@ -1,0 +1,30 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { formatPosts } from "../src/utils.vibe"
+import type { Entity } from "../src/types/environment.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+
+function message(roomId: string, id: string, createdAt: number): Memory {
+  return {
+    id,
+    roomId,
+    entityId: "entity-1",
+    createdAt,
+    content: { text: `text ${id}`, source: "test" },
+  } as unknown as Memory
+}
+
+it('formatPosts groups a room named like an Object member instead of crashing (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  const entities = [{ id: "entity-1", names: ["Ada"] }] as unknown as Entity[]
+  const formatted = formatPosts({
+    messages: [
+      message("__proto__", "m1", 1),
+      message("constructor", "m2", 2),
+      message("__proto__", "m3", 3),
+    ],
+    entities,
+  })
+  assert.include(formatted, "text m1")
+  assert.include(formatted, "text m2")
+  assert.include(formatted, "text m3")
+})
