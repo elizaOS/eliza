@@ -279,6 +279,9 @@ export function sqlScopeOption(value: unknown): boolean {
   return value === undefined || sqlScopeValue(value) !== undefined
 }
 export function sqlScopeOpen(actor: { readonly tenantId: unknown; readonly agentId: unknown }, location: unknown): boolean {
+  // An omitted location is the in-memory embedded store the session
+  // attach path opens; a supplied-but-blank location is refused here,
+  // before any client opens, like prepareEmbeddedPostgres refuses it.
   return sqlScopeActor(actor) && sqlScopeOption(location)
 }
 export error SqlMigrationFailed { reason: string }

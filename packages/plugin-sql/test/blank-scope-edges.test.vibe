@@ -91,3 +91,9 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(sqlScopeId("a\u200Bb"), undefined)
   assert.strictEqual(sqlScopeId("\uFE0F"), undefined)
 })
+
+it("omitted embedded location is in-memory, blank is refused, scope equality is exact", () => {
+  assert.strictEqual(sqlScopeOpen({ tenantId: "tenant-1", agentId: "agent-1" }, undefined), true)
+  assert.strictEqual(sqlScopeOpen({ tenantId: "tenant-1", agentId: "agent-1" }, "\u200b"), false)
+  assert.strictEqual(sqlScopeVisible({ tenantId: " tenant-1 ", agentId: "agent-1" }, { rowTenant: "tenant-1", rowAgent: "agent-1" }), false)
+})
