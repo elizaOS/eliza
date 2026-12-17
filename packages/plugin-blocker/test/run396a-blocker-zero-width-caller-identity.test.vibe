@@ -31,5 +31,14 @@ describe("blocker zero-width caller identity", () => {
       { parameters: { blockKind: "website_block", targets: ["social.example"], durationMinutes: 15 } },
     ))
     try Effect.try(() => assert.strictEqual(enabled?.success, true))
+    for (const crafted of ["\u200b", "  "]) {
+      const refused = try tryPromise(() => enableAction.handler(
+        runtime,
+        { entityId: crafted, roomId, content: { text: "block social.example" } } as never,
+        { values: {}, data: {}, text: "" },
+        { parameters: { blockKind: "website_block", targets: ["social.example"], durationMinutes: 15 } },
+      ))
+      try Effect.try(() => assert.notStrictEqual(refused?.success, true))
+    }
   })
 })
