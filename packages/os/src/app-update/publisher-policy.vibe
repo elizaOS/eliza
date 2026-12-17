@@ -23,8 +23,18 @@ module node {
   }
 
   export function publisherFloors(input: unknown): RoleVersions {
-    const record = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : {}
-    return decodeFloors(Object.fromEntries(Object.entries(record).map(([role, version]) => [publisherText(role), Number(version)])))
+    if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Publisher floors must be a role record")
+    const floors: Record<string, number> = {}
+    for (const [role, version] of Object.entries(input as Record<string, unknown>)) {
+      const plainRole = publisherText(role)
+      if (plainRole in floors) throw new Error(`Publisher floor for ${plainRole} is spelled more than once`)
+      const plainVersion = typeof version === "string" ? publisherText(version) : version
+      if (typeof plainVersion !== "number" && (typeof plainVersion !== "string" || !/^[0-9]+$/.test(plainVersion))) {
+        throw new Error(`Publisher floor for ${plainRole} is not a decimal integer`)
+      }
+      floors[plainRole] = Number(plainVersion)
+    }
+    return decodeFloors(floors)
   }
 
   const floorsOf = publisherFloors
@@ -39,7 +49,7 @@ module node {
   function inspect(db: DatabaseSync): RoleVersions {
     if (db.prepare("PRAGMA user_version").get()?.user_version !== 1) throw new Error("Unsupported publisher policy schema")
     const rows = db.prepare("SELECT role, version FROM floors").all()
-    return floorsOf(Object.fromEntries(rows.map(({ role, version }) => [publisherText(String(role)), Number(version)])))
+    return floorsOf(Object.fromEntries(rows.map(({ role, version }) => [String(role), version])))
   }
 
   function withDatabase<A>(file: string, readOnly: boolean, run: (db: DatabaseSync) => A): A {
