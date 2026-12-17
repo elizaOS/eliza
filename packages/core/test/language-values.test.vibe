@@ -1,0 +1,60 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { normalizeCharacterLanguage } from "../src/character-language.vibe"
+import {
+  normalizeLanguage,
+  parseLanguageValue,
+} from "../src/i18n/language.vibe"
+import { resolveOwnerLocale } from "../src/runtime/locale-detection.vibe"
+
+it('reads a language however it is spelled (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  // Positive controls: the spellings that already worked keep working.
+  assert.strictEqual(normalizeLanguage("en"), "en")
+  assert.strictEqual(normalizeLanguage("zh-CN"), "zh-CN")
+  assert.strictEqual(normalizeLanguage("es_MX"), "es")
+  assert.strictEqual(normalizeLanguage("fil_PH"), "tl")
+  assert.strictEqual(normalizeCharacterLanguage("ja-JP"), "ja")
+  // Names, ISO 639-2/3 codes, POSIX locales and folded spellings name
+  // the same language as the tag.
+  assert.strictEqual(normalizeLanguage("Spanish"), "es")
+  assert.strictEqual(normalizeLanguage("español"), "es")
+  assert.strictEqual(normalizeLanguage("한국어"), "ko")
+  assert.strictEqual(normalizeLanguage("日本語"), "ja")
+  assert.strictEqual(normalizeLanguage("spa"), "es")
+  assert.strictEqual(normalizeLanguage("zho"), "zh-CN")
+  assert.strictEqual(normalizeLanguage("es_MX.UTF-8"), "es")
+  assert.strictEqual(normalizeLanguage("ｅｓ"), "es")
+  assert.strictEqual(normalizeLanguage("es\u200b-MX"), "es")
+  assert.strictEqual(normalizeLanguage("[ja]"), "ja")
+  assert.strictEqual(normalizeCharacterLanguage("português"), "pt")
+  // An Accept-Language list reads as its first supported entry.
+  assert.strictEqual(normalizeLanguage("fr-FR,fr;q=0.9,es;q=0.8"), "es")
+  assert.strictEqual(normalizeLanguage("es;q=0,en;q=0.5"), "en")
+})
+
+it('reads no traditional Chinese tag as the simplified language (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  assert.strictEqual(normalizeLanguage("zh-Hans"), "zh-CN")
+  assert.strictEqual(normalizeLanguage("zh-TW"), "en")
+  assert.strictEqual(normalizeLanguage("zh-Hant"), "en")
+  assert.strictEqual(normalizeCharacterLanguage("繁體中文"), "en")
+  assert.strictEqual(parseLanguageValue("zh-HK")?.traditionalChinese, true)
+  assert.strictEqual(parseLanguageValue("und"), undefined)
+  assert.strictEqual(parseLanguageValue(""), undefined)
+  assert.strictEqual(normalizeLanguage("fr_FR"), "en")
+})
+
+it('canonicalizes the owner locale through the same reader (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  assert.strictEqual(resolveOwnerLocale({ ownerLocale: "es-MX" }), "es")
+  assert.strictEqual(resolveOwnerLocale({ ownerLocale: "zh-CN" }), "zh-Hans")
+  assert.strictEqual(resolveOwnerLocale({ ownerLocale: "zh-TW" }), "zh-Hant")
+  assert.strictEqual(resolveOwnerLocale({ ownerLocale: "fr-FR" }), "fr")
+  assert.strictEqual(resolveOwnerLocale({ ownerLocale: "Spanish" }), "es")
+  // An unsupported language keeps its canonical tag; a value that
+  // renders as nothing names no locale and falls through.
+  assert.strictEqual(resolveOwnerLocale({ ownerLocale: "de-DE" }), "de-DE")
+  assert.strictEqual(
+    resolveOwnerLocale({ ownerLocale: "\u200b", defaultLocale: "ko" }),
+    "ko",
+  )
+  assert.strictEqual(resolveOwnerLocale({}), "en")
+})
