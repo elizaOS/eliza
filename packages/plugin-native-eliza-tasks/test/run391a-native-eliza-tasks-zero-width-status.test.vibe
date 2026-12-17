@@ -16,5 +16,14 @@ describe("task status zero-width platform and reason", () => {
       assert.strictEqual(status.platform, "ios")
       assert.strictEqual(status.reason, "Background refresh unavailable")
     })
+    const invisiblePlatform = {
+      getStatus: async () => ({
+        supported: true, platform: "\u200b\u2066\ufe0f",
+        refreshScheduled: false, processingScheduled: false,
+        lastWakeFiredAtMs: null, lastWakeKind: null, reason: null,
+      }),
+    }
+    const refused = try Effect.exit(readTaskStatus(invisiblePlatform as never))
+    try Effect.try(() => assert.isTrue(Exit.isFailure(refused)))
   })
 })
