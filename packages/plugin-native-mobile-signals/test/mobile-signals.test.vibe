@@ -8,6 +8,7 @@ import {
   mobileSignalsMachine,
   observeMobileSignals,
   readMobileSignalSnapshot,
+  startMobileMonitor,
   type MobileSignal,
   type MobileSignalsHealthSnapshot,
   type MobileSignalsPlugin,
@@ -85,6 +86,7 @@ const screenTimeSignal: MobileSignalsHealthSnapshot = {
 
 function makeFakeSignalsPort(supported = true) {
   let listener: ((signal: MobileSignalsSignal) => void) | undefined
+  let starts = 0
   let stops = 0
   let listenerRemoved = 0
   const port: MobileSignalsPlugin = {
@@ -101,6 +103,7 @@ function makeFakeSignalsPort(supported = true) {
       return { presented: false, reason: null }
     },
     async startMonitoring() {
+      starts += 1
       return { enabled: supported, supported, platform: "ios", snapshot: deviceBattery, healthSnapshot: healthBase }
     },
     async stopMonitoring() {
@@ -132,13 +135,14 @@ function makeFakeSignalsPort(supported = true) {
   return {
     port,
     emitSignal: (signal: MobileSignalsSignal) => listener?.(signal),
+    getStarts: () => starts,
     getStops: () => stops,
     getListenerRemoved: () => listenerRemoved,
   }
 }
 
 it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-data status and stops retired generations (spec/nativeMobileSignals/index.md, "A signal is published only by the current monitor and for a permitted source"; spec/nativeMobileSignals/index.md, "Monitor generation stays non-negative, positive while running, and never decreases")', effect () => {
-  const { port, emitSignal, getStops, getListenerRemoved } = makeFakeSignalsPort(true)
+  const { port, emitSignal, getStarts, getStops, getListenerRemoved } = makeFakeSignalsPort(true)
   const { port: unsupportedPort } = makeFakeSignalsPort(false)
   let grants: SignalGrants = {
     deviceAllowed: true,
@@ -156,11 +160,15 @@ it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-d
     let screenTimeSnapshotWithHealthData = ""
     let healthAllowedWhenUnlocked = false
     let deviceSnapshotOk = false
+    let restartWhileRunning = ""
 
     try Effect.scoped(effect {
       try observeMobileSignals(() => grants, (_sig, kind) => {
         seen.push(kind)
       }, { emitInitial: false }, port)
+
+      const restart = startMobileMonitor(port) catch (error) => error instanceof MobileMonitorRefused ? "refused" : "other"
+      restartWhileRunning = typeof restart === "string" ? restart : "unexpected"
 
       emitSignal(deviceWake)
       emitSignal(deviceLock)
@@ -207,6 +215,8 @@ it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-d
       screenTimeSnapshotWithHealthData,
       healthAllowedWhenUnlocked,
       deviceSnapshotOk,
+      restartWhileRunning,
+      starts: getStarts(),
       afterRunning: afterStop.running,
       afterGeneration: afterStop.generation,
       stops: getStops(),
@@ -220,6 +230,8 @@ it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-d
       screenTimeSnapshotWithHealthData: "health-denied",
       healthAllowedWhenUnlocked: true,
       deviceSnapshotOk: true,
+      restartWhileRunning: "refused",
+      starts: 1,
       afterRunning: false,
       afterGeneration: 1,
       stops: 1,
