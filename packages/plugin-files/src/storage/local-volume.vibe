@@ -138,7 +138,10 @@ export function localVolume(root: string, name = "Internal storage") {
       if (!localTrashId.test(id)) return { kept: undefined, read: "RecordAbsent" as const }
       const raw = (fs.readFileString(trashInfo(id)) catch (failure) => failure.reason._tag === "NotFound" ? undefined : null)
       if (raw === null) return { kept: undefined, read: undefined }
-      const kept = raw === undefined ? undefined : (decodeRecord(raw) catch () => undefined)
+      const decoded = raw === undefined ? undefined : (decodeRecord(raw) catch () => undefined)
+      // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+      const listedName = decoded === undefined ? undefined : decoded.name.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+      const kept = decoded === undefined ? undefined : { ...decoded, name: listedName === undefined || listedName === "" ? decoded.name : listedName }
       return { kept, read: recordRead(raw !== undefined, kept) }
     }
 
