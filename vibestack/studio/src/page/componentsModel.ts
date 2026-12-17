@@ -28,9 +28,34 @@ export const ROLE_GLYPH_META: Record<RuleRole, { symbol: string; title: string; 
   helper: { symbol: "◇", title: "Helper / view", color: "text-muted-foreground" },
 };
 
-export const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+// eslint-disable-next-line no-control-regex
+export function componentText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
 
-export function transitionNameFromGuard(symbol: string): string {
+export function componentValue(value: unknown): unknown {
+  if (typeof value === "string") return componentText(value)
+  if (Array.isArray(value)) return value.map((item) => componentValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[componentText(key)] = componentValue(item)
+    return plain
+  }
+  return value
+}
+
+export function componentName(value: unknown): string {
+  return typeof value === "string" ? componentText(value) : ""
+}
+
+export function componentRoleMeta(role: string) {
+  return ROLE_GLYPH_META[componentText(role) as RuleRole];
+}
+
+export const cap = (raw: string) => { const s = componentText(raw); return s ? s[0].toUpperCase() + s.slice(1) : s; };
+
+export function transitionNameFromGuard(rawSymbol: string): string {
+  const symbol = componentText(rawSymbol);
   const m = /^can([A-Z]\w*)$/.exec(symbol);
   return m ? m[1][0].toLowerCase() + m[1].slice(1) : symbol;
 }
@@ -38,13 +63,14 @@ export function transitionNameFromGuard(symbol: string): string {
 export function formatStateValue(value: unknown, compact = false): string {
   if (value === null || value === undefined) return compact ? "" : String(value);
   if (typeof value === "boolean" || typeof value === "number") return String(value);
-  if (typeof value === "string") return compact ? value : clip(value, 25);
+  if (typeof value === "string") return compact ? componentText(value) : clip(componentText(value), 25);
   if (Array.isArray(value)) return compact ? `[${value.length}]` : `${value.length} item${value.length === 1 ? "" : "s"}`;
   if (typeof value === "object") return compact ? `{${Object.keys(value).length}}` : "{…}";
   return "";
 }
 
-export function splitComponents(index: ComponentIndex) {
+export function splitComponents(rawIndex: ComponentIndex) {
+  const index = componentValue(rawIndex) as ComponentIndex;
   const byName = new Map<string, Component>();
   for (const c of index.components) if (!byName.has(c.name)) byName.set(c.name, c);
   const isLayout = (c: Component) => !c.part && (Boolean(c.model) || (c.children?.filter((ch) => byName.has(ch)).length ?? 0) >= 2);
@@ -103,7 +129,8 @@ function isLayoutContainer(component: Component, byName: Map<string, Component>)
   return cataloguedChildren.length >= 2;
 }
 
-export function buildHierarchy(index: ComponentIndex): Hierarchy {
+export function buildHierarchy(rawIndex: ComponentIndex): Hierarchy {
+  const index = componentValue(rawIndex) as ComponentIndex;
   const byId = new Map<string, Component>();
   const byName = new Map<string, Component>();
   const parentOf = new Map<string, Component>();
@@ -126,26 +153,31 @@ export function buildHierarchy(index: ComponentIndex): Hierarchy {
   return { byId, byName, parentOf, partsOf };
 }
 
-export function breadcrumbOf(component: Component, hierarchy: Hierarchy): Component[] {
+export function breadcrumbOf(rawComponent: Component, hierarchy: Hierarchy): Component[] {
+  const component = componentValue(rawComponent) as Component;
+  const parentOf = new Map([...hierarchy.parentOf].map(([name, parent]) => [componentText(name), componentValue(parent) as Component]));
   const chain: Component[] = [component];
-  const seen = new Set([component.name]);
-  let cur = hierarchy.parentOf.get(component.name);
-  while (cur && !seen.has(cur.name)) {
+  const seen = new Set([componentText(component.name)]);
+  let cur = parentOf.get(componentText(component.name));
+  while (cur && !seen.has(componentText(cur.name))) {
     chain.unshift(cur);
-    seen.add(cur.name);
-    cur = hierarchy.parentOf.get(cur.name);
+    seen.add(componentText(cur.name));
+    cur = parentOf.get(componentText(cur.name));
   }
   return chain;
 }
 
-export function descendantsOf(root: Component, hierarchy: Hierarchy): Component[] {
+export function descendantsOf(rawRoot: Component, hierarchy: Hierarchy): Component[] {
+  const root = componentValue(rawRoot) as Component;
+  const byName = new Map([...hierarchy.byName].map(([name, child]) => [componentText(name), componentValue(child) as Component]));
   const out: Component[] = [];
-  const seen = new Set([root.name]);
+  const seen = new Set([componentText(root.name)]);
   const walk = (c: Component) => {
-    for (const name of c.children ?? []) {
+    for (const rawName of c.children ?? []) {
+      const name = componentText(rawName);
       if (seen.has(name)) continue;
       seen.add(name);
-      const child = hierarchy.byName.get(name);
+      const child = byName.get(name);
       if (child) {
         out.push(child);
         walk(child);
@@ -156,31 +188,38 @@ export function descendantsOf(root: Component, hierarchy: Hierarchy): Component[
   return out;
 }
 
-export function isLayoutComponent(component: Component, hierarchy: Hierarchy): boolean {
-  return isLayoutContainer(component, hierarchy.byName) || hierarchy.parentOf.has(component.name);
+export function isLayoutComponent(rawComponent: Component, hierarchy: Hierarchy): boolean {
+  const component = componentValue(rawComponent) as Component;
+  const byName = new Map([...hierarchy.byName].map(([name, child]) => [componentText(name), componentValue(child) as Component]));
+  return isLayoutContainer(component, byName) || [...hierarchy.parentOf.keys()].some((name) => componentText(name) === componentText(component.name));
 }
 
-function modelPropName(component: Component): string | undefined {
+function modelPropName(rawComponent: Component): string | undefined {
+  const component = componentValue(rawComponent) as Component;
   if (!component.model) return undefined;
-  const mod = component.model.module.toLowerCase();
-  const st = component.model.state.toLowerCase();
-  const exact = component.props.find((p) => p.name.toLowerCase() === mod || p.name.toLowerCase() === st);
-  if (exact) return exact.name;
-  const modelStory = component.stories.find((s) => s.kind === "model");
+  const mod = componentText(component.model.module).toLowerCase();
+  const st = componentText(component.model.state).toLowerCase();
+  const exact = component.props.find((p) => componentText(p.name).toLowerCase() === mod || componentText(p.name).toLowerCase() === st);
+  if (exact) return componentText(exact.name);
+  const modelStory = component.stories.find((s) => componentName(s.kind) === "model");
   if (modelStory) {
-    const key = Object.keys(modelStory.args).find((k) => component.props.some((p) => p.name === k && p.kind === "object"));
-    if (key) return key;
+    const key = Object.keys(modelStory.args).find((k) => component.props.some((p) => componentText(p.name) === componentText(k) && componentName(p.kind) === "object"));
+    if (key) return componentText(key);
   }
-  return component.props.find((p) => p.kind === "object")?.name;
+  const fallback = component.props.find((p) => componentName(p.kind) === "object")?.name;
+  return fallback === undefined ? undefined : componentText(fallback);
 }
 
 export function buildStageArgs(
-  target: Component,
-  story: Story | undefined,
+  rawTarget: Component,
+  rawStory: Story | undefined,
   simState: unknown,
-  edits: Record<string, Arg> = {},
+  rawEdits: Record<string, Arg> = {},
 ): Record<string, unknown> {
-  const modelStory = target.stories.find((s) => s.kind === "model");
+  const target = componentValue(rawTarget) as Component;
+  const story = componentValue(rawStory) as Story | undefined;
+  const edits = componentValue(rawEdits) as Record<string, Arg>;
+  const modelStory = target.stories.find((s) => componentName(s.kind) === "model");
   const mProp = modelPropName(target);
   const fallbackModel = mProp ? modelStory?.args[mProp] : undefined;
   const base: Record<string, unknown> = {
@@ -205,7 +244,8 @@ export function usePreviewHost(): PreviewInfo {
   return info;
 }
 
-export function useModelSim(moduleName: string | undefined, active = true) {
+export function useModelSim(rawModuleName: string | undefined, active = true) {
+  const moduleName = rawModuleName === undefined ? undefined : componentText(rawModuleName);
   const [result, setResult] = useState<{ module: string; sim: SimResult; stepCount: number } | undefined>();
   const [busyState, setBusyState] = useState<{ module: string; token: object } | undefined>();
   const reqRef = useRef(0);
@@ -269,15 +309,18 @@ export function dispatchPreviewAction(
   step: (event: unknown, by?: unknown) => Promise<void>,
   busy = false,
 ): string {
-  const summary = `${prop}(${actionArgs.map((a) => JSON.stringify(a)).join(", ")})`;
-  if (busy || !sim?.available || !sim.enabledEvents?.length) return summary;
-  const match = /^on([A-Z]\w*)$/.exec(prop);
+  const plainProp = componentText(prop);
+  const plainArgs = componentValue(actionArgs) as unknown[];
+  const plainSim = componentValue(sim) as SimResult | undefined;
+  const summary = `${plainProp}(${plainArgs.map((a) => JSON.stringify(a)).join(", ")})`;
+  if (busy || !plainSim?.available || !plainSim.enabledEvents?.length) return summary;
+  const match = /^on([A-Z]\w*)$/.exec(plainProp);
   if (!match) return summary;
   const base = match[1][0].toLowerCase() + match[1].slice(1);
-  const candidates = typeof actionArgs[0] === "boolean"
-    ? [actionArgs[0] ? `go${match[1]}` : `goOff${match[1].replace(/^On/i, "")}`, base]
+  const candidates = typeof plainArgs[0] === "boolean"
+    ? [plainArgs[0] ? `go${match[1]}` : `goOff${match[1].replace(/^On/i, "")}`, base]
     : [base];
-  const ev = sim.enabledEvents.find((e) => e.allowed && candidates.includes(e.name));
+  const ev = plainSim.enabledEvents.find((e) => e.allowed && candidates.includes(componentText(e.name)));
   if (ev) void step(ev.sampleEvent, ev.sender);
   return summary;
 }
