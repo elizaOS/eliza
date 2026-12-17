@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { resolveIMessageAccount } from "../src/accounts.vibe"
+
+describe("iMessage zero-width service and region", () => {
+  it.effect("reads the iMessage service and region their zero-width characters hide", effect () => {
+    const runtime = {
+      character: { settings: { imessage: { service: "iMes\u200bsage\u2066\u2069\u206a\ufe0f", region: "en\u2066-US" } } },
+      getSetting: () => undefined,
+    } as never
+    try Effect.try(() => {
+      const resolved = resolveIMessageAccount(runtime)
+      assert.strictEqual(resolved.config.service, "iMessage")
+      assert.strictEqual(resolved.config.region, "en-US")
+      assert.isTrue(resolved.configured)
+    })
+  })
+})
