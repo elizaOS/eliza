@@ -7,4 +7,9 @@ it("A view handoff reads past its spelling", () => {
   assert.deepStrictEqual(found, { viewId: "browser", viewPath: "/browser" })
   assert.deepStrictEqual(handoffValue({ ["mode\u2069"]: "open\ufe0f" }), { mode: "open" })
   assert.strictEqual(findViewActionHandoffOrThrow([{ success: true, actionName: "OTHER\u2066", values: { mode: "show", viewId: "browser" } }]), null)
+  assert.deepStrictEqual(findViewActionHandoffOrThrow([{ success: true, actionName: "VIEWS", values: { ["mode\u2069"]: "hide", mode: "show", viewId: "browser" } }]), { viewId: "browser" })
+  assert.deepStrictEqual(findViewActionHandoffOrThrow([{ success: true, actionName: "VIEWS", values: { mode: "show", viewId: "browser", viewPath: "java\u2066script:alert(1)" } }]), { viewId: "browser" })
+  const circular: Record<string, unknown> = { mode: "open\ufe0f" }
+  circular.self = circular
+  assert.deepStrictEqual(handoffValue(circular), { mode: "open", self: null })
 })

@@ -22,16 +22,29 @@ export interface ViewActionHandoff {
 }
 // eslint-disable-next-line no-control-regex
 export function handoffText(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim()
 }
 
-export function handoffValue(value: unknown): unknown {
+export function handoffValue(value: unknown, seen: WeakSet<object> = new WeakSet()): unknown {
   if (typeof value === "string") return handoffText(value)
-  if (Array.isArray(value)) return value.map((item) => handoffValue(item))
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return null
+    seen.add(value)
+    try { return value.map((item) => handoffValue(item, seen)) } finally { seen.delete(value) }
+  }
   if (typeof value === "object" && value !== null) {
-    const plain: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[handoffText(key)] = handoffValue(item)
-    return plain
+    if (seen.has(value)) return null
+    seen.add(value)
+    try {
+      const plain: Record<string, unknown> = {}
+      for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+        const normalized = handoffText(key)
+        // Exact spelling wins over a decorated twin, in either order.
+        if (key !== normalized && Object.prototype.hasOwnProperty.call(plain, normalized)) continue
+        Object.defineProperty(plain, normalized, { value: handoffValue(item, seen), enumerable: true, writable: true, configurable: true })
+      }
+      return plain
+    } finally { seen.delete(value) }
   }
   return value
 }
@@ -44,7 +57,9 @@ function readOwnValue(value: unknown, key: string): unknown {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return undefined
   }
-  const own = Object.getOwnPropertyNames(value).find((name) => handoffText(name) === handoffText(key))
+  const names = Object.getOwnPropertyNames(value)
+  // Exact spelling wins over a decorated twin, in either order.
+  const own = names.find((name) => name === key) ?? names.find((name) => handoffText(name) === handoffText(key))
   return own === undefined ? undefined : Object.getOwnPropertyDescriptor(value, own)?.value
 }
 
@@ -85,8 +100,13 @@ effect function findViewActionHandoff(
       (isViewsHandoff || isAppBrowserHandoff || isBrowserWorkspaceHandoff)
       && viewId
     ) {
-      const actionUrl = handoffText(asNonEmptyString(readOwnValue(values, "url")) ?? "") || undefined
-      const declaredViewPath = handoffText(asNonEmptyString(readOwnValue(values, "viewPath")) ?? "") || undefined
+      const rawActionUrl = handoffText(asNonEmptyString(readOwnValue(values, "url")) ?? "") || undefined
+      // Cleaning can join characters into a scheme/path that was not
+      // literally present, so the cleaned destination is validated:
+      // only http(s) urls and same-origin absolute view paths survive.
+      const actionUrl = rawActionUrl !== undefined && /^https?:\/\//i.test(rawActionUrl) ? rawActionUrl : undefined
+      const rawViewPath = handoffText(asNonEmptyString(readOwnValue(values, "viewPath")) ?? "") || undefined
+      const declaredViewPath = rawViewPath !== undefined && rawViewPath.startsWith("/") && !rawViewPath.startsWith("//") ? rawViewPath : undefined
 
       const viewPath = isBrowserWorkspaceHandoff && actionUrl
         ? `/browser?browse=${try foreignSync(() => encodeURIComponent(actionUrl))}`
