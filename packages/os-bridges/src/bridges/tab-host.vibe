@@ -227,7 +227,7 @@ export class BrowserTabSession {
 
   applyOpened(raw: unknown): { id: string; private: boolean } | undefined {
     const event = decoded(TabOpened, raw)
-    if (event === undefined || this.disposed || !validBrowserTabId(event.id) || this.states.has(event.id)) return undefined
+    if (event === undefined || this.disposed || this.invalid !== undefined || this.creations.size >= this.maxTabs || !validBrowserTabId(event.id) || this.states.has(event.id)) return undefined
     const opener = event.opener === undefined ? undefined : this.states.get(event.opener)
     const openerPrivacy = event.private === true || (opener !== undefined && isPrivate(opener)) ? "PrivateTab" : "NormalTab"
     const opened = this.claim(event.id, {
