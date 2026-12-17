@@ -1,0 +1,23 @@
+// spec/workflow/screen/index.md, "Story: Open a workflow"; spec/workflow/screen/index.md, "Story: Keep a workflow to its owner and through a restart"
+import { assert, it } from "@effect/vitest"
+import { WorkflowRows, WorkflowsScreen, followListedWorkflow, workflowRows } from "../src/screen/index.vibe"
+
+const routine = (id: string) => ({
+  kind: "Routine" as const, id, title: id, summary: "", line: "", on: false, removed: false,
+  record: { id, name: id, description: "", active: false, removed: false, triggerCleanup: "complete" as const, versionId: "version-1", steps: [] },
+})
+
+it.effect(`Following a listed workflow after the owner changes selects and reads that row for the new owner (spec/workflow/screen/index.md, "Story: Open a workflow"; spec/workflow/screen/index.md, "When another owner signs in, the previous owner's workflow is closed and their change let go")`, effect () => {
+  provide Layer.mergeAll(WorkflowsScreen.machine(), workflowRows) {
+    const screen = try WorkflowsScreen.Machine
+    const rows = try WorkflowRows
+    const first = try rows.owner("owner-a", "")
+    try screen.send({ type: "ownerChanged", owner: first })
+    try screen.send({ type: "selectWorkflow", row: 3 })
+    const second = try rows.owner("owner-b", "")
+    try rows.store(second, [routine("wf-1"), routine("wf-2"), routine("wf-3")], [])
+    try followListedWorkflow(second, 3)
+    const state = try screen.get()
+    assert.deepStrictEqual({ owner: state.owner, target: state.target, status: state.detail.status }, { owner: second, target: 3, status: "Loading" })
+  }
+})
