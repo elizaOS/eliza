@@ -80,7 +80,7 @@ const escapedControlAddress = "https://example.test/report%C2%81end"
 const typed = (input: string, defaultProtocol: "http:" | "https:" = "https:") => parseBrowserAddressInput(input, { defaultProtocol })
 
 it("Classify what I typed: words search, addresses open with my default protocol, and nothing else opens (spec/os/browser/address.md, \"Story: Classify what I typed\"; spec/os/browser/address.md, \"Typed text is an address to open, words to search for, or a refusal with its reason\"; spec/os/browser/address.md, \"A search never carries an at sign to the search provider\"; spec/os/browser/address.md, \"A number or a time of day is searched, never opened\"; spec/os/browser/address.md, \"A clean colon query is searched\"; spec/os/browser/address.md, \"Blank text, text with a control character or backslash, and text that is too long are refused before anything else\")", () => {
-  const inputs = ["dinner at eight", "   ", "exa\u0007mple.com", "a\\b.com", "site:example.com", "site:me@example.com", "example.com", "localhost:3000", "nas:8080/files", "[::1]:8080", "[::1]", "[1]", "[1:30]", "javascript:alert(1)", "file:///etc/hosts", "http://user:pw@example.com", "user@example.com", "me@home", "re: dinner", "time: 1:30 pm", "//example.com/x", "HTTP://Example.com/a b", "http://[::1", "3.14", "10:30", "192.168.1.1", "127.0.0.1:8080", "Re:hello", "weather:paris", "isbn:978-0-306", "localhost", "localhost/admin", "x".repeat(8193), `https://example.com/${"a".repeat(8173)}`, "otpauth://totp/x?secret=ABC", " \t ", rawControlAddress, escapedControlAddress]
+  const inputs = ["dinner at eight", "   ", "exa\u0007mple.com", "a\\b.com", "site:example.com", "site:me@example.com", "example.com", "localhost:3000", "nas:8080/files", "[::1]:8080", "[::1]", "[1]", "[1:30]", "javascript:alert(1)", "file:///etc/hosts", "http://user:pw@example.com", "user@example.com", "me@home", "re: dinner", "time: 1:30 pm", "//example.com/x", "HTTP://Example.com/a b", "http://[::1", "3.14", "10:30", "192.168.1.1", "127.0.0.1:8080", "Re:hello", "weather:paris", "isbn:978-0-306", "localhost", "localhost/admin", "x".repeat(8193), `https://example.com/${"a".repeat(8173)}`, "otpauth://totp/x?secret=ABC", " \t ", rawControlAddress, escapedControlAddress, "example\u3002com", "example\uff0ecom/path", "example\uff61com", "\u5929\u6c17\u3002jp", "hello\u3002 world", "example\u3002", "\u3053\u3093\u306b\u3061\u306f\u3002\u3088\u3046\u3053\u305d", "3\u300214"]
   assert.deepStrictEqual(inputs.map((input) => typed(input)), [
     { kind: "search", query: "dinner at eight" },
     { kind: "rejected", reason: "empty" },
@@ -120,6 +120,14 @@ it("Classify what I typed: words search, addresses open with my default protocol
     { kind: "rejected", reason: "empty" },
     { kind: "rejected", reason: "invalid-input" },
     { kind: "url", href: escapedControlAddress },
+    { kind: "url", href: "https://example.com/" },
+    { kind: "url", href: "https://example.com/path" },
+    { kind: "url", href: "https://example.com/" },
+    { kind: "url", href: "https://xn--rss835b.jp/" },
+    { kind: "search", query: "hello\u3002 world" },
+    { kind: "search", query: "example\u3002" },
+    { kind: "search", query: "\u3053\u3093\u306b\u3061\u306f\u3002\u3088\u3046\u3053\u305d" },
+    { kind: "search", query: "3\u300214" },
   ])
   assert.deepStrictEqual([typed("example.com", "http:"), typed("localhost:3000", "http:"), typed("https://example.com", "http:")], [
     { kind: "url", href: "http://example.com/" },
