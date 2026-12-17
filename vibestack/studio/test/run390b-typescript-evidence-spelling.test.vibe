@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { scriptTests, typescriptEvidenceText } from "../../testing/typescript-evidence.ts"
+
+it("TypeScript evidence reads past its spelling", () => {
+  assert.strictEqual(typescriptEvidenceText(" it\u2066 "), "it")
+  const token = (text: string, depth = 0, fresh = false) => ({ text, depth, fresh })
+  const tokens = [token("it\u2069", 0, true), token("(", 0), token("\"kept\"", 1), token(",", 1), token("(", 1), token(")", 1), token("=>", 1), token("{", 1), token("check\u206a", 2), token("(", 2), token(")", 2), token("}", 1), token(")", 0)]
+  const result = scriptTests(tokens as never)
+  assert.strictEqual(result.blocks.length, 1)
+  assert.isFalse(result.blocks[0]?.skipped ?? true)
+  assert.strictEqual(typescriptEvidenceText("skip\ufe0f"), "skip")
+})
