@@ -8,6 +8,8 @@ describe("findNoteFolder zero-width folder name", () => {
       assert.strictEqual(notesFolderName("Rece\u200bipts\u2066\u2069\u206a\ufe0f"), "Receipts")
       assert.strictEqual(findNoteFolder(folders, "Rece\u2066ipts\u2069")?.id, "folder-1")
       assert.isUndefined(findNoteFolder(folders, "Missing"))
+      assert.isUndefined(notesFolderName("Rece\0ipts"))
+      assert.strictEqual(findNoteFolder([{ id: "folder-3", name: "Rece\u200bipts" }, { id: "folder-1", name: "Receipts" }], "Receipts")?.id, "folder-1")
     })
   })
 })
