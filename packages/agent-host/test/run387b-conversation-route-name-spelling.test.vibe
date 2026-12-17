@@ -5,4 +5,6 @@ it("A conversation owner reads past its spelling", () => {
   assert.strictEqual(conversationText(" Eliza\u2066 "), "Eliza")
   assert.strictEqual(conversationId(" {AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA}\u2069 "), "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
   assert.deepStrictEqual(conversationOwner({ user: "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA\u206a", world: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb\ufe0f" } as never), { user: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", world: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb" })
+  assert.strictEqual(conversationId("UserABC\u2066"), "UserABC")
+  assert.throws(() => conversationOwner({ user: "\u2066", world: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb" } as never))
 })

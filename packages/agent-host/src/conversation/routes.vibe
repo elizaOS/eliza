@@ -15,11 +15,16 @@ module node {
   }
 
   export function conversationId(value: string): string {
-    return conversationText(value).toLowerCase().replace(/^\{|\}$/g, "")
+    const text = conversationText(value)
+    const plain = text.startsWith("{") && text.endsWith("}") ? text.slice(1, -1) : text
+    return /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(plain) ? plain.toLowerCase() : plain
   }
 
   export function conversationOwner(owner: ConversationOwner): ConversationOwner {
-    return { user: conversationId(owner.user) as ConversationOwner["user"], world: conversationId(owner.world) as ConversationOwner["world"] }
+    const user = conversationId(owner.user)
+    const world = conversationId(owner.world)
+    if (user === "" || world === "") throw new RangeError("conversation owner ids must not be blank")
+    return { user: user as ConversationOwner["user"], world: world as ConversationOwner["world"] }
   }
 
   export function conversationRoutes(runtime: AgentRuntime, rawOwner: ConversationOwner, rawAgentName: string, publish: (payload: unknown) => void, device?: DeviceTurnPort): LocalRoute[] {
