@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { deviceId, deviceOwner, deviceText } from "../src/device-actions/device-owner.auth.vibe"
+
+it("A device owner reads past its spelling", () => {
+  assert.strictEqual(deviceText(" agent-1\u2066 "), "agent-1")
+  assert.strictEqual(deviceId("{123E4567-E89B-12D3-A456-426614174000}\u2069"), "123e4567-e89b-12d3-a456-426614174000")
+  assert.strictEqual(deviceId(" owner-1\u206a "), "owner-1")
+  assert.strictEqual(deviceText("agent-1\ufe0f"), "agent-1")
+  assert.deepStrictEqual(deviceOwner(" agent-1\u2066 ", "owner-1\u2069"), deviceOwner("agent-1", "owner-1"))
+})

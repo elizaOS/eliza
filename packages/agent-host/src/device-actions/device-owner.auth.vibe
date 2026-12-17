@@ -3,10 +3,24 @@ import { type Sender, authenticated } from "../../gen/_machine.ts"
 import { enrolledOwner, type Enrollment } from "../../gen/agent__deviceActions.effect.vibe"
 import type { SessionOwner } from "../../gen/core__sessions.effect.vibe"
 
+export function deviceText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
+export function deviceId(value: string): string {
+  const plain = deviceText(value).replace(/^\{|\}$/g, "")
+  return /^[0-9a-fA-F-]{36}$/.test(plain) ? plain.toLowerCase() : plain
+}
+
+function plainOwner(owner: SessionOwner): SessionOwner {
+  return { agentId: deviceId(owner.agentId), actorId: deviceId(owner.actorId), connector: deviceId(owner.connector) }
+}
+
 export function deviceOwner(agentId: string, ownerId: string): Sender<SessionOwner> {
-  return authenticated({ agentId, actorId: ownerId, connector: agentId })
+  const plainAgentId = deviceId(agentId)
+  return authenticated({ agentId: plainAgentId, actorId: deviceId(ownerId), connector: plainAgentId })
 }
 
 export function enrolledAs(enrollment: Enrollment): Sender<SessionOwner> {
-  return authenticated(enrolledOwner(enrollment))
+  return authenticated(plainOwner(enrolledOwner(enrollment)))
 }
