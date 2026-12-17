@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { notificationText, notificationsModuleName, notificationsStateDirectory } from "../src/notifications/module.vibe"
+
+it("A notification store reads past its spelling", () => {
+  assert.strictEqual(notificationText(" /state\u2066 "), "/state")
+  assert.strictEqual(notificationsStateDirectory("/state/notifications\u2069"), "/state/notifications")
+  assert.strictEqual(notificationsStateDirectory(" /state\u206a "), "/state")
+  assert.strictEqual(notificationsModuleName, "@elizaos/agent/notifications")
+  assert.strictEqual(notificationText("summaries\ufe0f"), "summaries")
+})
