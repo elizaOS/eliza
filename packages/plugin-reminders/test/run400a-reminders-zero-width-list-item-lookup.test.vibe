@@ -1,0 +1,26 @@
+import { assert, describe, it } from "@effect/vitest"
+import { completeItem, createItem, createList, deleteItem, deleteList, emptyReminders, updateItem, updateList } from "../src/document.vibe"
+
+describe("reminders zero-width list and item lookup", () => {
+  it.effect("finds the list and reminder their zero-width characters hide", effect () => {
+    const start = 1700000000000
+    const withList = createList(emptyReminders(start), start, { id: "list-1", name: "Home" })
+    const withItem = createItem(withList.next ?? emptyReminders(start), start, {
+      id: "item-1", listId: "list-\u200b1\u2066\u2069\u206a\ufe0f", title: "Take pills",
+    })
+    const document = withItem.next ?? emptyReminders(start)
+    const renamed = updateList(document, start, "list-\u20661\u2069", { name: "House" })
+    const retitled = updateItem(document, start, "item-\u200b1", { title: "Take vitamins" })
+    const completed = completeItem(document, start, "item-\u20661\u2069", "UTC")
+    const deletedItem = deleteItem(document, start, "item-\u200b1\u2066\u2069\u206a\ufe0f")
+    const deletedList = deleteList(document, start, "list-\u200b1", "cascade")
+    try Effect.try(() => {
+      assert.strictEqual(withItem.value.listId, "list-1")
+      assert.strictEqual(renamed.value?.name, "House")
+      assert.strictEqual(retitled.value?.title, "Take vitamins")
+      assert.strictEqual(completed.value?.item.completed, true)
+      assert.strictEqual(deletedItem.value?.id, "item-1")
+      assert.strictEqual(deletedList.value?.id, "list-1")
+    })
+  })
+})

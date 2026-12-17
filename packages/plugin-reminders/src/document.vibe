@@ -212,7 +212,13 @@ export function createList(document: RemindersSnapshot, now: number, input: NewL
 
 export type ListPatch = Partial<Pick<ReminderList, "name" | "color" | "icon">>
 
-export function updateList(document: RemindersSnapshot, now: number, id: string, patch: ListPatch): Changed<ReminderList | undefined> {
+function cleanedReminderId(askedId: string): string {
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  return askedId.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
+export function updateList(document: RemindersSnapshot, now: number, askedId: string, patch: ListPatch): Changed<ReminderList | undefined> {
+  const id = cleanedReminderId(askedId)
   const existing = document.lists.find((entry) => entry.id === id)
   if (existing === undefined) return unchanged(undefined)
   const updated: ReminderList = {
@@ -225,7 +231,8 @@ export function updateList(document: RemindersSnapshot, now: number, id: string,
   return { next: saved(document, now, { lists: document.lists.map((entry) => entry.id === id ? updated : entry) }), value: updated }
 }
 
-export function deleteList(document: RemindersSnapshot, now: number, id: string, removal: ListRemoval): Changed<ReminderList | undefined> {
+export function deleteList(document: RemindersSnapshot, now: number, askedId: string, removal: ListRemoval): Changed<ReminderList | undefined> {
+  const id = cleanedReminderId(askedId)
   const existing = document.lists.find((entry) => entry.id === id)
   if (!mayDeleteList(id, existing !== undefined) || existing === undefined) return unchanged(undefined)
   const leaving = document.items.filter((item) => !itemKept(item.listId, id, removal))
@@ -252,7 +259,7 @@ export interface NewItem {
 }
 
 function knownList(document: RemindersSnapshot, listId: string | undefined): string | undefined {
-  return document.lists.find((list) => list.id === listId?.trim())?.id
+  return document.lists.find((list) => list.id === (listId === undefined ? undefined : cleanedReminderId(listId)))?.id
 }
 
 function subtasksOf(subtasks: readonly ReminderSubtask[]): ReminderSubtask[] {
@@ -312,7 +319,8 @@ function patchedItem(document: RemindersSnapshot, existing: ReminderItem, patch:
   }
 }
 
-export function updateItem(document: RemindersSnapshot, now: number, id: string, patch: ItemPatch): Changed<ReminderItem | undefined> {
+export function updateItem(document: RemindersSnapshot, now: number, askedId: string, patch: ItemPatch): Changed<ReminderItem | undefined> {
+  const id = cleanedReminderId(askedId)
   const existing = document.items.find((entry) => entry.id === id)
   if (existing === undefined) return unchanged(undefined)
   const updated = patchedItem(document, existing, patch, now)
@@ -327,7 +335,8 @@ export interface Completed {
   readonly nextItem: ReminderItem | null
 }
 
-export function completeItem(document: RemindersSnapshot, now: number, id: string, timeZone: string): Changed<Completed | undefined> {
+export function completeItem(document: RemindersSnapshot, now: number, askedId: string, timeZone: string): Changed<Completed | undefined> {
+  const id = cleanedReminderId(askedId)
   const existing = document.items.find((entry) => entry.id === id)
   if (existing === undefined) return unchanged(undefined)
   const repeats = existing.recurrence !== "none" && existing.dueDate !== null
@@ -358,7 +367,8 @@ export function completeItem(document: RemindersSnapshot, now: number, id: strin
   }
 }
 
-export function deleteItem(document: RemindersSnapshot, now: number, id: string): Changed<ReminderItem | undefined> {
+export function deleteItem(document: RemindersSnapshot, now: number, askedId: string): Changed<ReminderItem | undefined> {
+  const id = cleanedReminderId(askedId)
   const existing = document.items.find((entry) => entry.id === id)
   if (existing === undefined) return unchanged(undefined)
   const deletedAgentTaskIds = existing.agentTaskId === null ? document.deletedAgentTaskIds ?? [] : tombstoned(document.deletedAgentTaskIds, existing.agentTaskId)
