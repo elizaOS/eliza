@@ -2434,8 +2434,10 @@ export {
   isEnvDisabled,
   isExactTrueEnvFlag,
   isTruthyEnvValue,
+  normalizeEnumSettingValue,
   normalizeEnvValue,
   normalizeEnvValueOrNull,
+  parseEnumSettingValue,
 } from "./utils/env.vibe"
 export { EXAMPLE_NAMES } from "./utils/example-names.vibe"
 export { isSafeExecutableValue } from "./utils/exec-safety.vibe"

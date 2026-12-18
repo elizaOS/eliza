@@ -4,6 +4,8 @@ import {
   dropDuplicateLeadingSystemMessage,
   ElizaError,
   logger,
+  normalizeEnumSettingValue,
+  parseEnumSettingValue,
   resolveEffectiveSystemPrompt,
   toWellFormedUnicode,
   type GenerateTextContentPart,
@@ -596,14 +598,18 @@ function resolveCerebrasDefaultReasoningEffort(modelName: string | undefined): R
 
 function resolveReasoningEffort(runtime: IAgentRuntime, modelName?: string): ReasoningEffort | "none" | undefined {
   const raw = getSetting(runtime, "OPENAI_REASONING_EFFORT")
-  const normalized = typeof raw === "string" ? raw.trim().toLowerCase() : ""
+  const normalized = parseEnumSettingValue(
+    raw,
+    [...VALID_REASONING_EFFORTS, "none"] as const,
+    { "extra-high": "xhigh" },
+  )
   if (normalized === "none") {
     if (isCerebrasMode(runtime) && modelName && normalizeCerebrasModelId(modelName) === "qwen-3.8-27b") {
       return "none"
     }
-  } else if (normalized) {
-    if ((VALID_REASONING_EFFORTS as readonly string[]).includes(normalized)) {
-      return normalized as ReasoningEffort
+  } else if (normalizeEnumSettingValue(raw) !== undefined) {
+    if (normalized !== undefined) {
+      return normalized
     }
     logger.warn(
       `[OpenAI] OPENAI_REASONING_EFFORT=${raw} is not a valid reasoning effort; ignoring. Expected one of: ${VALID_REASONING_EFFORTS.join(", ")}.`,
@@ -650,8 +656,12 @@ export function resolveWireProviderExtraFields(
   const explicitReasoning = typeof openaiOpts?.reasoningEffort === "string" ? openaiOpts.reasoningEffort : undefined
   const envEffort = resolveReasoningEffort(runtime, modelName)
   const rawConfigured = getSetting(runtime, "OPENAI_REASONING_EFFORT")
-  const normalizedConfigured = typeof rawConfigured === "string" ? rawConfigured.trim().toLowerCase() : ""
-  const hostPinnedEffort = (VALID_REASONING_EFFORTS as readonly string[]).includes(normalizedConfigured)
+  const normalizedConfigured = parseEnumSettingValue(
+    rawConfigured,
+    [...VALID_REASONING_EFFORTS, "none"] as const,
+    { "extra-high": "xhigh" },
+  )
+  const hostPinnedEffort = (normalizedConfigured !== undefined && normalizedConfigured !== "none")
     || (normalizedConfigured === "none" && envEffort === "none")
 
   const thinkingHint = elizaOpts?.thinking ?? params.reasoning

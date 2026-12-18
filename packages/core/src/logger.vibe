@@ -6,6 +6,7 @@ export type { Logger } from "./logging.vibe"
 import { Machine, machine, type Rejected } from "../gen/core__logging__files.effect.vibe"
 import { own } from "./owned.vibe"
 import { rawEnv } from "./utils/environment.vibe"
+import { normalizeEnumSettingValue, parseEnumSettingValue } from "./utils/env.vibe"
 import adze, {
   type ConsoleStyle,
   type Level,
@@ -265,10 +266,13 @@ function resolveConfiguredLogLevel(
   fallback: string,
   source: string,
 ): string {
-  const trimmed = typeof raw === "string" ? raw.trim().toLowerCase() : ""
-  if (trimmed.length === 0) return fallback
-  const level = LOG_LEVEL_ALIASES[trimmed] ?? trimmed
-  if (Object.hasOwn(LOG_LEVEL_PRIORITY, level)) return level
+  if (normalizeEnumSettingValue(raw) === undefined) return fallback
+  const level = parseEnumSettingValue(
+    raw,
+    Object.keys(LOG_LEVEL_PRIORITY),
+    LOG_LEVEL_ALIASES,
+  )
+  if (level !== undefined) return level
   const known = Object.keys(LOG_LEVEL_PRIORITY).join(", ")
   const message = `[logger] ignoring unknown ${source}=${
     JSON.stringify(raw)

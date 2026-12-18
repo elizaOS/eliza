@@ -1,0 +1,214 @@
+import { assert, it } from "@effect/vitest"
+import { runPluginMigrationsPromise } from "../src/provisioning.vibe"
+import { resolveTrajectoryGate } from "../src/runtime/trajectory-gate.vibe"
+import { clearSaltCache, getSaltOrThrow } from "../src/settings.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+import { processEnv } from "../src/utils/environment.vibe"
+import {
+  normalizeEnumSettingValue,
+  parseEnumSettingValue,
+} from "../src/utils/env.vibe"
+
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const
+const LEVELS = ["trace", "debug", "info", "warn", "error", "silent"] as const
+
+it("enum settings read every spelling of the same word through one reader", () => {
+  for (const spelling of [
+    "xhigh",
+    "XHIGH",
+    " xhigh ",
+    "\txhigh\n",
+    "ｘｈｉｇｈ",
+    "xh\u200bigh",
+    "\ufeffxhigh",
+    "\u00a0xhigh\u00a0",
+    "Xhigh",
+    "xhigh\u200d",
+    "\u2060xhigh",
+    "x-high",
+    "x_high",
+    "x high",
+  ]) {
+    assert.strictEqual(
+      parseEnumSettingValue(spelling, EFFORTS, { "extra-high": "xhigh" }),
+      "xhigh",
+      JSON.stringify(spelling),
+    )
+  }
+  assert.strictEqual(
+    parseEnumSettingValue("extra-high", EFFORTS, { "extra-high": "xhigh" }),
+    "xhigh",
+  )
+  assert.strictEqual(
+    parseEnumSettingValue(" WARNING ", LEVELS, { warning: "warn", off: "silent" }),
+    "warn",
+  )
+  assert.strictEqual(
+    parseEnumSettingValue("ｏｆｆ", LEVELS, { warning: "warn", off: "silent" }),
+    "silent",
+  )
+  assert.strictEqual(
+    parseEnumSettingValue(" Production ", ["production", "test"], {
+      prod: "production",
+    }),
+    "production",
+  )
+  assert.strictEqual(
+    parseEnumSettingValue("prod", ["production", "test"], {
+      prod: "production",
+    }),
+    "production",
+  )
+})
+
+it("enum settings keep ordinary values and refuse unknown or blank ones", () => {
+  assert.strictEqual(parseEnumSettingValue("low", EFFORTS), "low")
+  assert.strictEqual(parseEnumSettingValue("max", EFFORTS), "max")
+  assert.strictEqual(parseEnumSettingValue("debug", LEVELS), "debug")
+  assert.strictEqual(parseEnumSettingValue("test", ["production", "test"]), "test")
+
+  assert.strictEqual(parseEnumSettingValue("ultra", EFFORTS), undefined)
+  assert.strictEqual(parseEnumSettingValue("highest", EFFORTS), undefined)
+  assert.strictEqual(parseEnumSettingValue("chatty", LEVELS), undefined)
+  assert.strictEqual(parseEnumSettingValue("", EFFORTS), undefined)
+  assert.strictEqual(parseEnumSettingValue("   ", EFFORTS), undefined)
+  assert.strictEqual(parseEnumSettingValue("\u200b\ufeff", EFFORTS), undefined)
+  assert.strictEqual(parseEnumSettingValue(undefined, EFFORTS), undefined)
+  assert.strictEqual(parseEnumSettingValue(null, EFFORTS), undefined)
+  assert.strictEqual(parseEnumSettingValue(42, EFFORTS), undefined)
+
+  assert.strictEqual(normalizeEnumSettingValue(" X-High "), "xhigh")
+  assert.strictEqual(normalizeEnumSettingValue("\u200b"), undefined)
+  assert.strictEqual(normalizeEnumSettingValue(undefined), undefined)
+})
+
+const PRODUCTION_SPELLINGS = [
+  "production",
+  "Production",
+  " production ",
+  "prod",
+  "pro-duction",
+  "pro_duction",
+  "\uFF50\uFF52\uFF4F\uFF44\uFF55\uFF43\uFF54\uFF49\uFF4F\uFF4E",
+]
+
+it("salt selection treats every production spelling as production and never changes a configured private salt", () => {
+  const env = processEnv()
+  const previousSalt = env.SECRET_SALT
+  const previousNodeEnv = env.NODE_ENV
+  const privateSalt = "enum-setting-call-site-private-salt"
+  const saltError = (): string => {
+    try {
+      getSaltOrThrow()
+      return ""
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error)
+    }
+  }
+  try {
+    for (const spelling of PRODUCTION_SPELLINGS) {
+      env.NODE_ENV = spelling
+      delete env.SECRET_SALT
+      clearSaltCache()
+      assert.strictEqual(
+        saltError(),
+        "SECRET_SALT must be set to a non-default value in production.",
+        JSON.stringify(spelling),
+      )
+      env.SECRET_SALT = "secretsalt"
+      clearSaltCache()
+      assert.strictEqual(
+        saltError(),
+        "SECRET_SALT must be set to a non-default value in production.",
+        JSON.stringify(spelling),
+      )
+      env.SECRET_SALT = privateSalt
+      clearSaltCache()
+      assert.strictEqual(getSaltOrThrow(), privateSalt, JSON.stringify(spelling))
+    }
+    env.NODE_ENV = "development"
+    env.SECRET_SALT = privateSalt
+    clearSaltCache()
+    assert.strictEqual(getSaltOrThrow(), privateSalt)
+    delete env.SECRET_SALT
+    clearSaltCache()
+    const ephemeral = getSaltOrThrow()
+    assert.isTrue(ephemeral.length > 0)
+    assert.notStrictEqual(ephemeral, privateSalt)
+  } finally {
+    if (previousSalt === undefined) delete env.SECRET_SALT
+    else env.SECRET_SALT = previousSalt
+    if (previousNodeEnv === undefined) delete env.NODE_ENV
+    else env.NODE_ENV = previousNodeEnv
+    clearSaltCache()
+  }
+})
+
+it("plugin migrations run non-verbose under every production spelling and verbose otherwise", async () => {
+  const env = processEnv()
+  const previousNodeEnv = env.NODE_ENV
+  const previousForce = env.ELIZA_ALLOW_DESTRUCTIVE_MIGRATIONS
+  const calls: Array<{ verbose: boolean; force: boolean; dryRun: boolean }> = []
+  const runtime = {
+    agentId: "00000000-0000-4000-8000-000000000001",
+    logger: { warn: () => undefined, debug: () => undefined },
+    plugins: [{ schema: { enum_setting_call_site: { table: "probe" } } }],
+    adapter: {
+      runPluginMigrations: async (
+        _schemas: unknown,
+        options: { verbose: boolean; force: boolean; dryRun: boolean },
+      ) => {
+        calls.push(options)
+      },
+    },
+  } as unknown as IAgentRuntime
+  try {
+    delete env.ELIZA_ALLOW_DESTRUCTIVE_MIGRATIONS
+    for (const spelling of PRODUCTION_SPELLINGS) {
+      env.NODE_ENV = spelling
+      await runPluginMigrationsPromise(runtime)
+      assert.deepStrictEqual(
+        calls[calls.length - 1],
+        { verbose: false, force: false, dryRun: false },
+        JSON.stringify(spelling),
+      )
+    }
+    env.NODE_ENV = "development"
+    await runPluginMigrationsPromise(runtime)
+    assert.deepStrictEqual(calls[calls.length - 1], {
+      verbose: true,
+      force: false,
+      dryRun: false,
+    })
+  } finally {
+    if (previousNodeEnv === undefined) delete env.NODE_ENV
+    else env.NODE_ENV = previousNodeEnv
+    if (previousForce === undefined) delete env.ELIZA_ALLOW_DESTRUCTIVE_MIGRATIONS
+    else env.ELIZA_ALLOW_DESTRUCTIVE_MIGRATIONS = previousForce
+  }
+})
+
+it("trajectory gate defaults off under every production and test spelling", () => {
+  for (const spelling of PRODUCTION_SPELLINGS) {
+    assert.deepStrictEqual(
+      resolveTrajectoryGate({ NODE_ENV: spelling }),
+      { enabled: false, reason: "production-opt-in" },
+      JSON.stringify(spelling),
+    )
+  }
+  for (const spelling of ["test", "Test", " test ", "te-st"]) {
+    assert.deepStrictEqual(
+      resolveTrajectoryGate({ NODE_ENV: spelling }),
+      { enabled: false, reason: "test-default-off" },
+      JSON.stringify(spelling),
+    )
+  }
+  assert.deepStrictEqual(resolveTrajectoryGate({ NODE_ENV: "development" }), {
+    enabled: true,
+    reason: "dev-default-on",
+  })
+  assert.deepStrictEqual(
+    resolveTrajectoryGate({ NODE_ENV: "prod", ELIZA_TRAJECTORY_LOGGING: "true" }),
+    { enabled: true, reason: "explicit-logging" },
+  )
+})
