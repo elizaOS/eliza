@@ -88,7 +88,10 @@ export effect function actOnMirroredNotification(
     throw new MirrorActionRefused({ action: input.action, rowId: input.row.id })
   }
   const ref = { id: input.row.id, revision: input.row.revision, source: input.row.source }
-  if (input.action === "open") {
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const cleanedAction = input.action.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+  const action = cleanedAction === "open" || cleanedAction === "dismiss" ? cleanedAction : input.action
+  if (action === "open") {
     try tryPromise(() => device.open(ref))
     return { action: "open" as const, row: ref }
   }
