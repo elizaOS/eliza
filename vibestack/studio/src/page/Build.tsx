@@ -14,9 +14,60 @@ import {
 } from "./studio.ts";
 import { Code, Dot, Icon, IconButton, Markdown, Quint, Tooltip, type StoryBinding } from "./text.tsx";
 
+// eslint-disable-next-line no-control-regex
+export function buildNameText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function buildNameSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const buildNameValueIdFields = new Set(["status", "state", "mark", "action", "kind", "device", "source"])
+const buildNameValueSourceFields = new Set([])
+export function buildNameValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (buildNameValueIdFields.has(field)) return buildNameText(value)
+    if (buildNameValueSourceFields.has(field)) return buildNameSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(buildNameValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = buildNameText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (buildNameValueIdFields.has(field) || buildNameValueSourceFields.has(field)) ? field : clean
+      const cleaned = buildNameValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function buildNameName(value: unknown): string {
+  return typeof value === "string" ? buildNameText(value) : ""
+}
+
 const elapsed = (job: JobView, now: number) => { const s = Math.round(((job.finished ?? now) - job.started) / 1000); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`; };
 /** A running job's time, ticking. */
-function Elapsed({ job }: { job: JobView }) {
+function Elapsed({ job: rawJob }: { job: JobView }) {
+  const job = buildNameValue(rawJob) as JobView;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => { if (job.status !== "running") return; const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, [job.status]);
   return <span className="text-xs text-muted-foreground tabular-nums">{elapsed(job, now)}</span>;
@@ -27,19 +78,19 @@ const NODE: Record<Exclude<StageState, "running">, string> = {
   ok: "border-ok bg-ok text-card", bad: "border-destructive bg-destructive text-card",
 };
 
-const Stage = ({ name, state, mark, label }: { name: string; state: StageState; mark: string | number; label: string }) => (
+const Stage = ({ name, state: rawState, mark, label }: { name: string; state: StageState; mark: string | number; label: string }) => { const state = buildNameText(rawState) as StageState; return (
   <div className="relative flex flex-col items-center gap-1.5 text-xs text-muted-foreground">
     {state === "running" ? <Spinner label={`${name}: running`} className="rounded-full bg-card text-primary" />
       : <div role="img" aria-label={`${name}: ${label}`} title={label} className={cn("grid size-6 place-items-center rounded-full border-2 bg-card text-xs font-bold tabular-nums", NODE[state])}>{mark}</div>}
     {name}
   </div>
-);
+); };
 
 const MARK: Record<Exclude<StageMark, "running">, [string, string]> = { passed: ["✓", "text-ok"], failed: ["✗", "text-destructive"], skipped: ["–", "text-muted-foreground"], "": ["·", "text-muted-foreground"] };
 /** The stages of the last check, or the one running, as one row of marks. */
 const Stages = ({ running }: { running: boolean }) => (
   <ol aria-label="Stages" className="m-0 flex list-none flex-wrap gap-x-2.5 gap-y-1 p-0 text-xs text-muted-foreground">
-    {stagesOf(S.snap?.check?.results ?? [], running).map(({ stage, mark, simulated }) => {
+    {stagesOf((buildNameValue(S.snap) as typeof S.snap)?.check?.results ?? [], running).map(({ stage, mark: rawMark, simulated }) => { const mark = buildNameText(rawMark) as typeof rawMark;
       const label = `${stage}: ${mark || "not run"}${simulated ? `, ${simulated} obligations simulated only` : ""}`;
       return (
         <li key={stage} title={label} aria-label={label} className="flex items-center gap-1">
@@ -63,7 +114,8 @@ function QrCode({ text, qr }: { text: string; qr: QrModules }) {
 const DEVICE_NAMES: Record<DeviceCommand["device"], string> = { phone: "Phone on this Wi-Fi", ios: "iOS Simulator", android: "Android emulator" };
 
 /** Where a phone, simulator or emulator opens the app: its address on the network, or the commands that serve it there. */
-function Devices({ device }: { device: DeviceView }) {
+function Devices({ device: rawDevice }: { device: DeviceView }) {
+  const device = buildNameValue(rawDevice) as DeviceView;
   const copy = (command: string) => { navigator.clipboard.writeText(command).then(() => toast("Command copied"), () => toast("Could not copy")); };
   if (!device.network && device.commands.length === 0) return null;
   return (
@@ -142,8 +194,8 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
 /** Everything a sign-off records, to read before it does, or that the next check records where the project needs no sign-off (spec/index.md, "Story: Sign off"). */
 export function ReviewDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   if (!open) return null;
-  const review = S.snap?.review ?? [];
-  const signOff = S.snap?.signOff;
+  const review = (buildNameValue(S.snap) as typeof S.snap)?.review ?? [];
+  const signOff = (buildNameValue(S.snap) as typeof S.snap)?.signOff;
   return (
     <Ask data-story='spec/index.md, "Story: Sign off"' data-quint="signOff" wide open={open} onOpenChange={onOpenChange} title={`${signOff ? "Sign off" : "Review"} ${review.length}`}
       action={signOff ? <><Icon name="check" />Sign off</> : undefined} disabled={!can({ type: "signOff" })} onConfirm={() => start("accept")}>
@@ -161,7 +213,7 @@ export function ReviewDialog({ open, onOpenChange }: { open: boolean; onOpenChan
 /** On-demand right Activity Drawer holding Build, Sync, Check stages, App controls, and live Job logs. */
 export function BuildDrawer() {
   const logRef = useRef<HTMLPreElement>(null);
-  const snap = S.snap;
+  const snap = buildNameValue(S.snap) as typeof S.snap;
   const job = snap
     ? [snap.jobs.agent, snap.jobs.accept, snap.jobs.build].filter((j): j is JobView => !!j).sort((a, b) => b.started - a.started)[0]
     : undefined;
