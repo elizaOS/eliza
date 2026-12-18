@@ -296,13 +296,13 @@ export function readSavedInboxSummary(raw: string, owner: string, hint: string |
   const restored = readSavedMailbox(raw, owner, hint, () => true)
   if (restored === null) return null
   const row = restored.lists
-    .filter((list) => list.query === MAILBOX_FOLDER_QUERY.inbox && freshSaved(list.at, now) && list.messages.length <= 100)
+    .filter((list) => list.query === MAILBOX_FOLDER_QUERY.inbox && freshSaved(list.at, now))
     .toSorted((left, right) => right.at - left.at)[0]
   if (row === undefined) return null
   return {
     account: restored.chosen,
-    messages: row.messages.map(({ id, subject, from, unread }): InboxSummaryMessage => ({ id, subject, from, unread })),
-    more: row.cursor !== null,
+    messages: row.messages.slice(0, 100).map(({ id, subject, from, unread }): InboxSummaryMessage => ({ id, subject, from, unread })),
+    more: row.cursor !== null || row.messages.length > 100,
     readAt: row.at,
   }
 }
