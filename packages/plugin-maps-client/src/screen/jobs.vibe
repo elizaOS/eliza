@@ -15,7 +15,7 @@ import { bandOf, judged } from "../../gen/maps__screen__navigation.effect.vibe"
 import type { Travel } from "../../gen/maps__navigation.effect.vibe"
 import type { Offer, Origin } from "../../gen/maps__screen__navigation.effect.vibe"
 import { type Saved, maxSaved } from "../../gen/maps__screen__places.effect.vibe"
-import { Coordinate } from "../client/contracts.vibe"
+import { Coordinate, readTravelMode } from "../client/contracts.vibe"
 import { checkedMapsDestination, DeviceNavigationFailure } from "../client/device-navigation.vibe"
 import { Atlas, type AtlasStore, type Coverage, type Spot, type Way, withoutDetails } from "./atlas.vibe"
 import { type MapView, type Point, coordinateOf, creditedArea, measured, meters, normalizedView, pointOf, viewWithin } from "./geometry.vibe"
@@ -68,7 +68,10 @@ export interface MapsDue {
 type CloudPlace = Awaited<ReturnType<MapsScreenCloud["mapsPlacesSearch"]>>["places"][number]
 
 const isGoogleProvider = (providerId: string): boolean => providerId === "eliza-cloud-google" || providerId === "google"
-const travelModes = { Drive: "drive", Walk: "walk", Bicycle: "bicycle", Transit: "transit" } as const satisfies Record<Travel, string>
+const travelModes: Record<Travel, string> = {
+  Drive: readTravelMode("Drive") ?? "drive", Walk: readTravelMode("Walk") ?? "walk",
+  Bicycle: readTravelMode("Bicycle") ?? "bicycle", Transit: readTravelMode("Transit") ?? "transit",
+}
 const noOffer: Offer = { drive: false, transit: false, walk: false, bicycle: false }
 
 function waitOf(failure: unknown, now: number): { readonly wait: Wait; readonly seconds: number } | undefined {

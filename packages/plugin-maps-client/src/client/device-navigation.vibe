@@ -2,7 +2,7 @@
 import { admitRelay, commandBudget, initial as noDirections, machineOver as directionsOver, type Directions, type Travel } from "../../gen/maps__navigation.effect.vibe"
 import { initial as noSession, machineOver as sessionOver, type GuidedSession } from "../../gen/maps__sessionReroute.effect.vibe"
 import { initial as noGuidance, machineOver as navigationOver, type Event as NavigationEvent, type Navigation, type StopReason } from "../../gen/maps__navigationService.effect.vibe"
-import { boundedText, Coordinate, type MapsFailure, place as validPlace, TravelMode, type Place, type ProviderConfig, type ResultState, type Route } from "./contracts.vibe"
+import { boundedText, Coordinate, type MapsFailure, place as validPlace, TravelMode, travelModeNames, type Place, type ProviderConfig, type ResultState, type Route } from "./contracts.vibe"
 import type { Position } from "./location.vibe"
 import { navigationFix } from "./navigation-fix.vibe"
 
@@ -124,7 +124,7 @@ export interface NavigationOwner {
   current(): boolean
 }
 
-const travel: Record<TravelMode, Travel> = { drive: "Drive", walk: "Walk", bicycle: "Bicycle", transit: "Transit" }
+const travel: Record<TravelMode, Travel> = travelModeNames
 const agentCloudProvider = "eliza-cloud"
 
 export effect function checkedMapsDestination(value: AgentPlaceRef, owner: Pick<NavigationOwner, "providerId" | "attribution">): { readonly place: Place; readonly resolveDetails: boolean }!DeviceNavigationFailure {
