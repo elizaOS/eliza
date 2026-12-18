@@ -55,7 +55,7 @@ export effect function followupTick() {
   const index = try followupIndex()
   const queue = (try Approvals).observeFollowups(index.followups.map((record) => record.approvalId)) catch () => undefined
   const byId = new Map((queue ?? []).map((view) => [view.id, view]))
-  let nextId = index.nextId
+  let nextId = Math.max(index.nextId, ...index.followups.map((record) => record.followupId + 1))
   const records: FollowupRecord[] = [...index.followups]
   for (const view of queue ?? []) {
     if (view.state !== "pending" || records.some((record) => record.approvalId === view.id)) continue
