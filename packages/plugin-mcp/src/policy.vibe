@@ -1,5 +1,5 @@
 // spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport"
-import { isBlockedSpawnEnvKey, isLoopbackHost, isPrivateIpAddress, normalizeHostLike } from "@elizaos/core"
+import { isBlockedHostname, isBlockedSpawnEnvKey, isLoopbackHost, isPrivateIpAddress, normalizeHostLike } from "@elizaos/core"
 import { connectionAllowed, type McpServer } from "../gen/mcp.effect.vibe"
 
 module node {
@@ -69,7 +69,6 @@ const BLOCKED_FIRST_POSITIONAL_BY_COMMAND: Readonly<Record<string, ReadonlySet<s
   deno: new Set(["eval", "repl"]),
 }
 
-const BLOCKED_METADATA_HOSTS = new Set(["metadata.google.internal", "metadata.goog", "100.100.100.200"])
 
 export function normalizeMcpCommand(command: string): string {
   const trimmed = command.trim()
@@ -138,7 +137,7 @@ export function filterMcpEnv(declared: Readonly<Record<string, string>>): {
 }
 
 function isPrivateOrMetadataHost(host: string): boolean {
-  return BLOCKED_METADATA_HOSTS.has(host) || isPrivateIpAddress(host)
+  return isBlockedHostname(host) || isPrivateIpAddress(host)
 }
 
 export function validateMcpHttpUrl(rawUrl: string, allowLocalHttp = false): { readonly url: URL } | { readonly reason: string } {

@@ -989,6 +989,14 @@ export {
   SsrfBlockedError,
   type SsrfPolicy,
 } from "./network/ssrf.vibe"
+export {
+  BLOCKED_HOST_SUFFIXES,
+  type HostAddressEmbedding,
+  type HostAddressKind,
+  type HostAddressValue,
+  normalizeHostAddressValue,
+  parseHostAddressValue,
+} from "./network/host-address.vibe"
 export { getRecentMessagesData } from "./recent-messages-state.vibe"
 export {
   BM25,
