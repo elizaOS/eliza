@@ -231,21 +231,26 @@ export function elizaCloudReadinessModel(value: unknown): string | undefined {
   const given = elizaCloudReadinessValue(value)
   if (given === undefined) return undefined
   const colonAt = given.indexOf("::")
-  const provider = colonAt > 0 ? given.slice(0, colonAt).trim() : undefined
-  const model = colonAt > 0 ? given.slice(colonAt + 2).trim() : given
+  const provider = colonAt >= 0 ? given.slice(0, colonAt).trim() : undefined
+  const model = colonAt >= 0 ? given.slice(colonAt + 2).trim() : given
   if (provider !== undefined && elizaCloudReadinessExactId(provider) === undefined) return undefined
   const segments = model.split("/")
   return segments.every((segment) => elizaCloudReadinessExactId(segment) !== undefined) ? model : undefined
 }
-export function elizaCloudReadinessListed(values: readonly unknown[]): string[] | undefined {
+export function elizaCloudReadinessListed(values: readonly unknown[]): string[] {
+  // One blank-rendering or duplicate catalog row drops only itself; the
+  // valid rows stay listed so a loaded catalog is not read as empty.
   const seen = new Set<string>()
+  const listed: string[] = []
   for (const value of values) {
-    const key = typeof value === "string" ? value.trim().toLowerCase() : ""
-    if (key !== "" && seen.has(key)) return undefined
+    const model = elizaCloudReadinessModel(value)
+    if (model === undefined) continue
+    const key = model.toLowerCase()
+    if (seen.has(key)) continue
     seen.add(key)
+    listed.push(model)
   }
-  return values.every((value) => elizaCloudReadinessModel(value) !== undefined)
-    ? values.map((value) => elizaCloudReadinessModel(value) ?? "") : undefined
+  return listed
 }
 export function elizaCloudReadinessState(value: unknown): string | undefined {
   return elizaCloudReadinessExactId(value)
@@ -345,7 +350,7 @@ export function evaluateCloudTextReadiness(
   smallModelId: string,
   largeModelId: string,
 ): TextReadiness {
-  const listed = elizaCloudReadinessListed(listedIds) ?? []
+  const listed = elizaCloudReadinessListed(listedIds)
   const aliases = expandCatalogAliases(listed)
   return cloudTextReadiness(
     catalogState,

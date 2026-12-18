@@ -1,6 +1,6 @@
 // spec/elizaCloud/index.md, "The model request and readiness lookup use the same configured identity"; spec/elizaCloud/index.md, "Only a loaded nonempty catalog establishes a missing model"
 import { assert, it } from "@effect/vitest"
-import { elizaCloudReadinessId, elizaCloudReadinessText, elizaCloudReadinessListed, elizaCloudReadinessModel, elizaCloudReadinessSetting, elizaCloudReadinessState, elizaCloudReadinessValue } from "../src/catalog.vibe"
+import { elizaCloudReadinessId, elizaCloudReadinessText, elizaCloudReadinessListed, elizaCloudReadinessModel, elizaCloudReadinessSetting, elizaCloudReadinessState, elizaCloudReadinessValue, normalizeCloudModelIdentifier } from "../src/catalog.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(elizaCloudReadinessText("\u200b"), undefined)
@@ -31,8 +31,15 @@ it("ready no cloud model by a blank-rendering catalog or setting", () => {
   assert.strictEqual(elizaCloudReadinessModel("gpt-4.1\u200b"), undefined)
   assert.strictEqual(elizaCloudReadinessModel("openai/\u200b"), undefined)
   assert.deepStrictEqual(elizaCloudReadinessListed(["gpt-4.1-mini", "gpt-4.1"]), ["gpt-4.1-mini", "gpt-4.1"])
-  assert.strictEqual(elizaCloudReadinessListed(["gpt-4.1", "gpt-4.1"]), undefined)
-  assert.strictEqual(elizaCloudReadinessListed(["gpt-4.1", "\u200b"]), undefined)
+  assert.deepStrictEqual(elizaCloudReadinessListed(["gpt-4.1", "GPT-4.1", "gpt-4.1-mini"]), ["gpt-4.1", "gpt-4.1-mini"])
+  assert.deepStrictEqual(elizaCloudReadinessListed(["gpt-4.1", "\u200b", "gpt-4.1-mini"]), ["gpt-4.1", "gpt-4.1-mini"])
+  assert.deepStrictEqual(elizaCloudReadinessListed(["\u200b"]), [])
+  assert.strictEqual(elizaCloudReadinessModel("openai::gpt-4.1"), "gpt-4.1")
+  assert.strictEqual(elizaCloudReadinessSetting("openai::gpt-4.1"), "gpt-4.1")
+  assert.strictEqual(normalizeCloudModelIdentifier("openai::gpt-4.1"), "gpt-4.1")
+  assert.strictEqual(elizaCloudReadinessModel("::gpt-4.1"), undefined)
+  assert.strictEqual(elizaCloudReadinessModel("\u200b::gpt-4.1"), undefined)
+  assert.strictEqual(elizaCloudReadinessModel("openai::\u200b"), undefined)
   assert.strictEqual(elizaCloudReadinessState("loaded"), "loaded")
   assert.strictEqual(elizaCloudReadinessState("loaded\u200b"), undefined)
   assert.strictEqual(elizaCloudReadinessSetting("gpt-4.1"), "gpt-4.1")
