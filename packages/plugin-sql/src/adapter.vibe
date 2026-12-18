@@ -1873,11 +1873,14 @@ module node {
         this.own(agentId)
         const [existing] = await tx.getMemoriesByIds([parentId], "messages")
         if (input.mode === "create" && existing) return { status: "conflict" }
-        const removed = input.mode === "replace" ? input.removeSegmentIds : []
+        const requested = input.mode === "replace" ? input.removeSegmentIds : []
         if (input.mode === "replace") {
           if (!existing) return { status: "not_found" }
           if (JSON.stringify(existing.content) !== JSON.stringify(input.expectedContent)) return { status: "conflict" }
         }
+        const segmentRows = requested.length > 0 ? await tx.getMemoriesByIds(requested, "message_content_segments") : []
+        const removable = new Set(segmentRows.flatMap((memory) => (memory.id ? [memory.id] : [])))
+        const removed = [...new Set(requested.filter((id) => removable.has(id)))]
         await tx.deleteMemories(removed)
         await tx.createMemories(input.segments.map((memory) => ({ memory, tableName: "message_content_segments" })))
         const parent: Memory = input.mode === "create"

@@ -1199,10 +1199,14 @@ module node {
         this.assertAgent(isCreate ? input.parent.agentId : input.agentId)
         const [current] = await this.getMemoriesByIds([targetId], "messages")
         if (isCreate && current) return { status: "conflict" }
-        const obsoleteIds = isCreate ? [] : input.removeSegmentIds
+        const requestedIds = isCreate ? [] : input.removeSegmentIds
+        let obsoleteIds: Core.UUID[] = []
         if (!isCreate) {
           if (!current) return { status: "not_found" }
           if (JSON.stringify(current.content) !== JSON.stringify(input.expectedContent)) return { status: "conflict" }
+          const segmentRows = requestedIds.length > 0 ? await this.getMemoriesByIds(requestedIds, "message_content_segments") : []
+          const removable = new Set(segmentRows.filter((memory) => memory.agentId === this.agentId).flatMap((memory) => (memory.id ? [memory.id] : [])))
+          obsoleteIds = [...new Set(requestedIds.filter((id) => removable.has(id)))]
           await this.deleteMemories(obsoleteIds)
         }
         await this.createMemories(input.segments.map((memory) => ({ memory, tableName: "message_content_segments" })))
