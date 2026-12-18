@@ -206,7 +206,7 @@ export async function harvest(paths: DepotPaths, worktree: string, store: Depot[
 /** Pure. The ledger after one exchange: what the exchange returned, whole, plus the entries harvested while it ran and the formats harvests have learned. */
 export function ledgerAfter(before: Ledger, returned: Ledger, now: Ledger): Ledger {
   const known = new Set(before.fresh);
-  return { ...returned, fresh: [...new Set([...returned.fresh, ...now.fresh.filter((item) => !known.has(item))])], reads: now.reads };
+  return { ...returned, fresh: [...new Set([...returned.fresh, ...now.fresh.filter((item) => !known.has(item))])], reads: { ...returned.reads, ...now.reads } };
 }
 
 /** What the exchanges of one run did, summed, with the first trouble any of them had. */
