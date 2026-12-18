@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { decodeMailPreview } from "../src/mailbox/preview.vibe"
+
+describe("decodeMailPreview bracket entities", () => {
+  it.effect("reads a bracket entity as the bracket it shows", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(decodeMailPreview("a &lsqb;b&rsqb; c"), "a [b] c")
+      assert.strictEqual(decodeMailPreview("a&amp;b"), "a&b")
+    })
+  })
+})
