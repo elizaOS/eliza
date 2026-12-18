@@ -181,13 +181,11 @@ export function readDrivePermissionType(value: unknown): DrivePermissionType | u
     ? permissionTypeAliases[folded] : undefined
 }
 
-// A share or role change may grant every role except owner, however spelled.
 export function grantableDrivePermissionRole(value: unknown): DrivePermissionRole | undefined {
   const role = readDrivePermissionRole(value)
   return role === "owner" ? undefined : role
 }
 
-// An accepted access proposal may grant reader, commenter or writer only.
 export function proposalDrivePermissionRole(value: unknown): DrivePermissionRole | undefined {
   const role = readDrivePermissionRole(value)
   return role === "reader" || role === "commenter" || role === "writer" ? role : undefined

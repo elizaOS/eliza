@@ -678,7 +678,7 @@ export const driveShareAction = defineAction(driveShare, {
         highRisk: true,
         fileId: asked.fileId,
         ...(role ? { role } : {}),
-        summary: `${action === "ACCEPT" ? "Approve" : "Deny"} access request ${asked.proposalId} for ${asked.fileId}`,
+        summary: `${action === "ACCEPT" ? "Approve" : "Deny"} access request ${asked.proposalId} for ${asked.fileId}${role ? ` as ${role}` : ""}`,
       }, asked.fileId)
       if (gate.kind === "stop") return gate.result
       const sendNotification = givenFlag(asked.sendNotification)
