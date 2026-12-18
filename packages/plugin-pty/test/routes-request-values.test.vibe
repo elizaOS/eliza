@@ -1,0 +1,202 @@
+// spec/pty/policy.md, "Story: Gate interactive and vendor PTY access"
+import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest"
+import type { IAgentRuntime, UUID } from "@elizaos/core"
+import {
+  ELIZA_CLOUD_SMART_MODEL,
+  PtyService,
+  ptyRoutes,
+  resetDevCloudEnvAuthorityForTests,
+  type PtyRouteContext,
+} from "../src/index.vibe"
+
+module node {
+  import { AgentRuntime, type IAgentRuntime, type Service, type ServiceTypeName, type UUID } from "@elizaos/core"
+  import type { PtyHandle, PtySpawn, PtySpawnResolver } from "../src/index.vibe"
+
+  export const EXISTING_FILE = process.execPath
+
+  /** @throws {never} */
+  export function makeTestRuntime(opts: {
+    settings?: Record<string, string | number | boolean | null>
+    ptyService?: Service | null
+  }): IAgentRuntime {
+    const runtime = new AgentRuntime({
+      agentId: "00000000-0000-4000-8000-00000000a6e7" as UUID,
+      enableAutonomy: false,
+      logLevel: "fatal",
+      settings: Object.fromEntries(
+        Object.entries(opts.settings ?? {}).filter((entry): entry is [string, string | number | boolean] => entry[1] !== null),
+      ),
+    })
+    if (opts.settings) {
+      const table = opts.settings
+      runtime.getSetting = (k: string) => (Object.prototype.hasOwnProperty.call(table, k) ? table[k] : null)
+    }
+    runtime.getRoom = () => Promise.resolve(null)
+    if (opts.ptyService) runtime.services.set("PTY_SERVICE" as ServiceTypeName, [opts.ptyService])
+    return runtime
+  }
+
+  export interface SpawnCall {
+    file: string
+    args: string[]
+    opts: { cwd?: string; env?: Record<string, string | undefined> }
+  }
+
+  /** @throws {never} */
+  export function makeFakeSpawn(): { resolver: PtySpawnResolver; calls: SpawnCall[] } {
+    const calls: SpawnCall[] = []
+    const spawn: PtySpawn = (file, args, opts) => {
+      calls.push({ file, args, opts })
+      const handle: PtyHandle = {
+        pid: 4242,
+        write: () => void 0,
+        resize: () => void 0,
+        kill: () => void 0,
+        onData: () => ({ dispose: () => void 0 }),
+        onExit: () => ({ dispose: () => void 0 }),
+      }
+      return handle
+    }
+    return { resolver: () => Promise.resolve(spawn), calls }
+  }
+
+  export const envTools = {
+    /** @throws {never} */
+    cwd: () => process.cwd(),
+    /** @throws {never} */
+    getEnv: (k: string) => process.env[k],
+    /** @throws {never} */
+    setEnv: (k: string, v: string | undefined) => {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    },
+  }
+}
+
+import { EXISTING_FILE, envTools, makeFakeSpawn, makeTestRuntime, type SpawnCall } from node
+
+const ENV_KEYS = [
+  "ELIZA_CODE_BIN",
+  "ELIZA_DEV_SOURCE",
+  "ELIZA_DEV_CLOUD_ENV_AUTHORITY",
+  "ELIZAOS_CLOUD_API_KEY",
+  "ELIZAOS_CLOUD_BASE_URL",
+  "PTY_ALLOWED_BASE_URLS",
+  "PTY_ELIZA_CLOUD_BASE_URL_ALLOWLIST",
+  "PTY_CLAUDE_BIN",
+  "PTY_CODEX_BIN",
+  "PTY_VENDOR_CLI_ENABLED",
+  "PTY_INTERACTIVE_ENABLED",
+] as const
+const saved = new Map<string, string | undefined>()
+
+beforeEach(() => {
+  resetDevCloudEnvAuthorityForTests()
+  for (const key of ENV_KEYS) {
+    saved.set(key, envTools.getEnv(key))
+    envTools.setEnv(key, undefined)
+  }
+  envTools.setEnv("ELIZA_CODE_BIN", EXISTING_FILE)
+  envTools.setEnv("PTY_CLAUDE_BIN", EXISTING_FILE)
+  envTools.setEnv("PTY_CODEX_BIN", EXISTING_FILE)
+})
+
+afterEach(() => {
+  for (const [key, value] of saved) envTools.setEnv(key, value)
+  saved.clear()
+  resetDevCloudEnvAuthorityForTests()
+})
+
+function makeHarness(settings: Record<string, string | number | boolean | null> = {}) {
+  const fake = makeFakeSpawn()
+  const svc = new PtyService(undefined, fake.resolver, { allowedRoot: envTools.cwd() })
+  const runtime = makeTestRuntime({ settings, ptyService: svc })
+  return { runtime, svc, calls: fake.calls as SpawnCall[] }
+}
+
+function makeCtx(runtime: IAgentRuntime, body?: unknown, params?: Record<string, string>): PtyRouteContext {
+  return {
+    body,
+    params: params ?? {},
+    query: {},
+    headers: {},
+    method: "POST",
+    path: "/api/pty/sessions",
+    runtime,
+    inProcess: true,
+    isTrustedLocal: false,
+  }
+}
+
+const spawn = (runtime: IAgentRuntime, body?: unknown) =>
+  ptyRoutes.find((route) => route.name === "pty-spawn-session")!.routeHandler(makeCtx(runtime, body))
+const buffered = (runtime: IAgentRuntime, id: string) =>
+  ptyRoutes.find((route) => route.name === "pty-buffered-output")!.routeHandler(makeCtx(runtime, undefined, { id }))
+
+describe("PTY spawn route request values", () => {
+  it('refuses malformed spawn fields instead of silently spawning the defaults (spec/pty/policy.md, "Story: Gate interactive and vendor PTY access")', async () => {
+    const h = makeHarness({ PTY_ELIZA_CLOUD_API_KEY: "sk" })
+    for (const body of [
+      { kind: 123 },
+      { cwd: 123 },
+      { tier: "turbo" },
+      { baseUrl: {} },
+      { fastModel: 7 },
+      ["claude"],
+      "claude",
+    ]) {
+      expect((await spawn(h.runtime, body)).status).toBe(400)
+    }
+    expect(h.calls).toHaveLength(0)
+    expect((await spawn(h.runtime, { cwd: envTools.cwd() })).status).toBe(200)
+    await h.svc.stop()
+  })
+
+  it('reads the kind, tier, and cwd their padding and case name (spec/pty/policy.md, "Story: Gate interactive and vendor PTY access")', async () => {
+    envTools.setEnv("PTY_VENDOR_CLI_ENABLED", "true")
+    const vendor = makeHarness({ CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat-test" })
+    expect((await spawn(vendor.runtime, { kind: " Claude ", cwd: ` ${envTools.cwd()} ` })).status).toBe(200)
+    await vendor.svc.stop()
+
+    const cloud = makeHarness({ PTY_ELIZA_CLOUD_API_KEY: "sk" })
+    expect((await spawn(cloud.runtime, { cwd: envTools.cwd(), tier: " Smart " })).status).toBe(200)
+    expect(cloud.calls[0].opts.env?.OPENAI_SMALL_MODEL).toBe(ELIZA_CLOUD_SMART_MODEL)
+    await cloud.svc.stop()
+  })
+
+  it('keeps valid base URL allowlist entries when a sibling entry is malformed, and reads the /api/v1 spelling (spec/pty/policy.md, "Story: Gate interactive and vendor PTY access")', async () => {
+    const h = makeHarness({
+      PTY_ELIZA_CLOUD_API_KEY: "sk",
+      PTY_ALLOWED_BASE_URLS: "not a url, https://staging.example/v1",
+    })
+    expect((await spawn(h.runtime, { cwd: envTools.cwd(), baseUrl: "https://staging.example/v1/" })).status).toBe(200)
+    expect((await spawn(h.runtime, { cwd: envTools.cwd(), baseUrl: "https://api.eliza.app/api/v1" })).status).toBe(200)
+    expect((await spawn(h.runtime, { cwd: envTools.cwd(), baseUrl: "https://attacker.example/v1" })).status).toBe(400)
+    expect((await spawn(h.runtime, { cwd: envTools.cwd(), baseUrl: "not-a-url" })).status).toBe(400)
+    await h.svc.stop()
+  })
+
+  it('lets a boolean or numeric false setting narrow an env-enabled vendor gate (spec/pty/policy.md, "Story: Gate interactive and vendor PTY access")', async () => {
+    envTools.setEnv("PTY_VENDOR_CLI_ENABLED", "true")
+    for (const setting of [false, 0]) {
+      const h = makeHarness({ PTY_VENDOR_CLI_ENABLED: setting, CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat-test" })
+      expect((await spawn(h.runtime, { kind: "claude", cwd: envTools.cwd() })).status).toBe(403)
+      expect(h.calls).toHaveLength(0)
+      await h.svc.stop()
+    }
+    const on = makeHarness({ CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat-test" })
+    expect((await spawn(on.runtime, { kind: "claude", cwd: envTools.cwd() })).status).toBe(200)
+    await on.svc.stop()
+  })
+
+  it('reads the session its padded id names and refuses a blank id (spec/pty/policy.md, "Story: Gate interactive and vendor PTY access")', async () => {
+    const h = makeHarness({ PTY_ELIZA_CLOUD_API_KEY: "sk" })
+    const spawned = await spawn(h.runtime, { cwd: envTools.cwd() })
+    expect(spawned.status).toBe(200)
+    const sid = (spawned.body as { session: { sessionId: string } }).session.sessionId
+    expect((await buffered(h.runtime, ` ${sid} `)).status).toBe(200)
+    expect((await buffered(h.runtime, " ")).status).toBe(400)
+    await h.svc.stop()
+  })
+})
