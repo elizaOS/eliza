@@ -181,7 +181,7 @@ export class ElizaCloudService extends Service {
   }
 
   override stop(): Promise<void> {
-    activeCloudServices.delete(this.runtime)
+    if (activeCloudServices.get(this.runtime) === this) activeCloudServices.delete(this.runtime)
     if (this.view.link.accountId !== "") {
       return this.detach().then(() => undefined, () => undefined)
     }
