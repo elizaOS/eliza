@@ -1,0 +1,13 @@
+// spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits"
+import { assert, describe, it } from "@effect/vitest"
+import { ANTHROPIC_MAX_STRICT_TOOL_OPTIONAL_PARAMS, countOptionalParams } from "../src/tools.vibe"
+
+describe("anthropic optional parameter count", () => {
+  it("counts a cyclic schema as over the strict budget instead of recursing forever", () => {
+    const cyclic: Record<string, unknown> = { type: "object", properties: {} }
+    ;(cyclic.properties as Record<string, unknown>).self = cyclic
+    assert.isAbove(countOptionalParams(cyclic), ANTHROPIC_MAX_STRICT_TOOL_OPTIONAL_PARAMS)
+    const shared = { type: "object", properties: { leaf: { type: "string" } } }
+    assert.equal(countOptionalParams({ type: "object", properties: { a: shared, b: shared } }), 4)
+  })
+})
