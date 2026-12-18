@@ -51,7 +51,7 @@
     "typescript-eslint": "8.72.2",
     "vibelang": "0.0.13",
     "vibelang-vite": "0.0.13",
-    "vite": "8.3.5",
+    "vite": "8.3.7",
     "vitest": "5.1.0"
   },
   "pnpm": {
