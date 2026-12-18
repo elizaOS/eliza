@@ -1,0 +1,8 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { tokenizeNameOccurrences } from "../src/name-tokens.vibe"
+
+it("a name followed by a combining mark is not the whole name (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.strictEqual(tokenizeNameOccurrences("Jose\u0301 said hi, and Jose left", "Jose"), "Jose\u0301 said hi, and {{name}} left")
+  assert.strictEqual(tokenizeNameOccurrences("Jose\u0301", "Jose\u0301"), "{{name}}")
+})
