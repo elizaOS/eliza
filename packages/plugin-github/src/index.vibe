@@ -250,11 +250,13 @@ export function githubEpochNames(values: readonly unknown[]): string[] {
   const seen = new Set<string>()
   const kept: string[] = []
   for (const value of values) {
-    if (typeof value !== "string" || value === "") continue
-    const folded = value.toLowerCase()
+    if (typeof value !== "string") continue
+    const cleaned = githubEpochText(value)?.trim()
+    if (cleaned === undefined || cleaned === "") continue
+    const folded = cleaned.toLowerCase()
     if (seen.has(folded)) continue
     seen.add(folded)
-    kept.push(value)
+    kept.push(cleaned)
   }
   return kept
 }
@@ -322,11 +324,11 @@ function accountOf(value: MaybeAccountKind, otherwise: GitHubAccountKind): "user
 function mutationOf(input: Mutating): GitHubMutation {
   switch (input.tag) {
     case "IssueCreate": return { tag: "CreateIssue", title: githubEpochText(input.title)?.trim() ?? "", body: given(input.body), labels: names(input.labels), assignees: names(input.assignees) }
-    case "IssueAssign": return { tag: "AssignIssue", issue: input.number, assignees: [...input.assignees] }
+    case "IssueAssign": return { tag: "AssignIssue", issue: input.number, assignees: githubEpochNames(input.assignees) }
     case "IssueClose": return { tag: "CloseIssue", issue: input.number }
     case "IssueReopen": return { tag: "ReopenIssue", issue: input.number }
     case "IssueComment": return { tag: "CommentIssue", issue: input.number, body: githubEpochText(input.body)?.trim() ?? "" }
-    case "IssueLabel": return { tag: "LabelIssue", issue: input.number, labels: [...input.labels] }
+    case "IssueLabel": return { tag: "LabelIssue", issue: input.number, labels: githubEpochNames(input.labels) }
     case "PrReview": return { tag: "ReviewPr", pullRequest: input.number, reviewKind: input.reviewAction, reviewBody: given(input.body) }
   }
 }
