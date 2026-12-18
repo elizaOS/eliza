@@ -66,7 +66,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export function countOptionalParams(schema: unknown): number {
+  return countOptionalParamsWithin(schema, new Set())
+}
+
+function countOptionalParamsWithin(schema: unknown, visiting: Set<object>): number {
   if (!isRecord(schema)) return 0
+  if (visiting.has(schema)) return ANTHROPIC_MAX_STRICT_TOOL_OPTIONAL_PARAMS + 1
+  visiting.add(schema)
+  try {
   let count = 0
   const properties = isRecord(schema.properties) ? schema.properties : undefined
   if (properties) {
@@ -75,25 +82,28 @@ export function countOptionalParams(schema: unknown): number {
     )
     for (const [key, child] of Object.entries(properties)) {
       if (!required.has(key)) count += 1
-      count += countOptionalParams(child)
+      count += countOptionalParamsWithin(child, visiting)
     }
   }
-  if (isRecord(schema.items)) count += countOptionalParams(schema.items)
+  if (isRecord(schema.items)) count += countOptionalParamsWithin(schema.items, visiting)
   if (Array.isArray(schema.items)) {
-    for (const item of schema.items) count += countOptionalParams(item)
+    for (const item of schema.items) count += countOptionalParamsWithin(item, visiting)
   }
   for (const key of NESTED_SCHEMA_KEYS) {
-    count += countOptionalParams(schema[key])
+    count += countOptionalParamsWithin(schema[key], visiting)
   }
   for (const key of NESTED_SCHEMA_COLLECTION_KEYS) {
     const child = schema[key]
     if (Array.isArray(child)) {
-      for (const item of child) count += countOptionalParams(item)
+      for (const item of child) count += countOptionalParamsWithin(item, visiting)
     } else if (isRecord(child)) {
-      for (const item of Object.values(child)) count += countOptionalParams(item)
+      for (const item of Object.values(child)) count += countOptionalParamsWithin(item, visiting)
     }
   }
   return count
+  } finally {
+    visiting.delete(schema)
+  }
 }
 
 export effect function assertAnthropicResponseSchemaBudgetEffect(responseSchema: unknown): void!ElizaError {
