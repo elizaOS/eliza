@@ -25,6 +25,56 @@ import type {
 } from "../prototype-types.ts";
 
 /** One spec as this page holds it: the outline being edited, and what it was when loaded (`base` is its hash on disk). */
+// eslint-disable-next-line no-control-regex
+export function studioStageText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function studioStageSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const studioStageValueIdFields = new Set(["stage", "view", "type", "kind", "source"])
+const studioStageValueSourceFields = new Set([])
+export function studioStageValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (studioStageValueIdFields.has(field)) return studioStageText(value)
+    if (studioStageValueSourceFields.has(field)) return studioStageSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(studioStageValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = studioStageText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (studioStageValueIdFields.has(field) || studioStageValueSourceFields.has(field)) ? field : clean
+      const cleaned = studioStageValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function studioStageName(value: unknown): string {
+  return typeof value === "string" ? studioStageText(value) : ""
+}
+
 export interface Working { file: string; base: string | null; orig: string | null; was: Outline; outline: Outline; deleted: boolean }
 /** A story or rule on the page: `<file>#<number>`, or `<file>#head` for the title. */
 export const ui = (file: string, id: number | "head") => `${file}#${id}`;
@@ -44,7 +94,7 @@ const startupParams = new URLSearchParams(typeof location === "undefined" ? "" :
 const startupProto = startupParams.get("proto") || undefined;
 const startupView = (): StudioView => {
   const raw = startupParams.get("view");
-  if (raw && (STUDIO_VIEWS as readonly string[]).includes(raw)) return raw as StudioView;
+  if (raw && (STUDIO_VIEWS as readonly string[]).includes(studioStageText(raw))) return studioStageText(raw) as StudioView;
   return startupProto ? "prototypes" : "specs";
 };
 
@@ -812,8 +862,8 @@ export const locate = (r: Result): { file: string; key?: string } | undefined =>
  * needs no sign-off, review's are what stop it once nothing else fails.
  */
 export function failing(results: Result[] = []): Result[] {
-  const stopped = results.filter((r) => !r.ok && r.stage !== "review" && r.stage !== "skipped");
-  return stopped.length || S.snap?.signOff !== false ? stopped : results.filter((r) => !r.ok && r.stage === "review");
+  const stopped = results.filter((r) => !r.ok && studioStageText(r.stage) !== "review" && studioStageText(r.stage) !== "skipped");
+  return stopped.length || S.snap?.signOff !== false ? stopped : results.filter((r) => !r.ok && studioStageText(r.stage) === "review");
 }
 
 /** Failing check results by the rules they concern (`nodeId`), and by the specs they concern. */
@@ -857,10 +907,10 @@ export type StageMark = "passed" | "failed" | "skipped" | "running" | "";
  * obligations accepted as simulated only.
  */
 export function stagesOf(results: Result[], running: boolean) {
-  const skipped = (r: Result) => (r.stage === "skipped" ? r.summary.split(/ of |: /)[0].split(/, | and /) : []);
+  const skipped = (r: Result) => (studioStageText(r.stage) === "skipped" ? r.summary.split(/ of |: /)[0].split(/, | and /).map(studioStageText) : []);
   let waiting = running;
   return STAGES.map((stage) => {
-    const own = results.filter((r) => r.stage === stage);
+    const own = results.filter((r) => studioStageText(r.stage) === stage);
     const mark: StageMark = own.some((r) => !r.ok) ? "failed" : own.length ? "passed" : results.some((r) => skipped(r).includes(stage)) ? "skipped"
       : waiting ? "running" : "";
     if (mark === "running") waiting = false;
