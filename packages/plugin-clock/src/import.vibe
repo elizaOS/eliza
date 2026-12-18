@@ -44,6 +44,7 @@ const whole = (value: number | null | undefined, low: number, high: number, fall
   value === undefined || value === null ? fallback : Math.max(low, Math.min(high, Math.trunc(value)))
 const sounds: readonly Sound[] = ["Radar", "Chime", "Pulse", "Gentle", "Classic"]
 const soundOf = (name = "") => sounds.find((sound) => sound.toLowerCase() === name.toLowerCase()) ?? "Radar"
+const wordOf = (value: string | undefined) => value?.toLowerCase()
 const labelOf = (text = "") => [...text.trim()].filter((character) => { const code = character.charCodeAt(0); return code >= 32 && code !== 127 }).slice(0, 200).join("")
 
 function present<A>(rows: readonly unknown[] | undefined, read: (row: unknown) => Option.Option<A>): A[] {
@@ -56,7 +57,7 @@ function importAlarm(row: ImportedAlarm, id: number, at: Moment): Alarm {
   const minute = whole(row.minute, 0, 59, 0)
   const daysMask = whole(row.daysMask, 0, 127, 0)
   const snoozeUntil = whole(row.snoozeUntilMs, 0, Number.MAX_SAFE_INTEGER, 0)
-  const phase = !enabled ? "Idle" : row.phase === "ringing" ? "Ringing" : row.phase === "snoozed" && snoozeUntil > 0 ? "Snoozed" : "Idle"
+  const phase = !enabled ? "Idle" : wordOf(row.phase) === "ringing" ? "Ringing" : wordOf(row.phase) === "snoozed" && snoozeUntil > 0 ? "Snoozed" : "Idle"
   const keptFireAt = enabled ? whole(row.fireAtMs, 0, Number.MAX_SAFE_INTEGER, 0) : 0
   const fireAt = enabled && phase === "Idle" && keptFireAt === 0 ? nextAlarmAt(hour, minute, daysMask, at.now, at.zone) : keptFireAt
   return {
@@ -75,7 +76,7 @@ function importTimer(row: ImportedTimer, id: number, at: Moment): Timer {
   const kept = { id, durationMs, revision: whole(row.revision, 0, Number.MAX_SAFE_INTEGER, 1), label: labelOf(row.label) }
   const ready: Timer = { ...kept, remainingMs: durationMs, status: "Ready", startedAt: 0, endAt: 0, ringStartedAt: 0 }
   const paused: Timer = { ...ready, remainingMs, status: "Paused" }
-  switch (row.status) {
+  switch (wordOf(row.status)) {
     case "running": return endAt > startedAt && remainingMs > 0 ? { ...ready, remainingMs, status: "Running", startedAt, endAt } : remainingMs > 0 ? paused : ready
     case "paused": return remainingMs > 0 ? paused : ready
     case "ringing": return { ...ready, remainingMs: 0, status: "Ringing", ringStartedAt: whole(row.ringStartedAtMs, 0, Number.MAX_SAFE_INTEGER, 0) || endAt || at.now }

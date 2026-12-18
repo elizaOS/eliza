@@ -1,0 +1,24 @@
+// spec/clock/alarms.md, "Alarms are bounded and keep valid wall times, repeat masks, snooze lengths, and ringing phases"; spec/clock/timers.md, "Timers are bounded and keep positive durations, non-negative remaining times, and coherent endpoints"
+import { assert, it } from "@effect/vitest"
+import { importClockSnapshot } from "../src/import.vibe"
+
+const morning = Date.UTC(2026, 11, 1, 6, 0)
+const minute = 60_000
+
+it.effect(`Import a clock snapshot whose status and phase use the kept-state spelling, as its sound already may (spec/clock/alarms.md, spec/clock/timers.md)`, effect () => {
+  const kept = try importClockSnapshot(JSON.stringify({
+    alarms: [
+      { hour: 7, minute: 0, label: "Wake", sound: "Chime", enabled: true, phase: "Ringing", fireAtMs: morning - minute, snoozeUntilMs: null },
+      { hour: 8, minute: 0, label: "Gym", sound: "pulse", enabled: true, phase: "SNOOZED", fireAtMs: morning - minute, snoozeUntilMs: morning + 5 * minute },
+    ],
+    timers: [
+      { durationMs: 10 * minute, remainingMs: 6 * minute, label: "Pasta", status: "Running", startedAtMs: morning - 4 * minute, endAtMs: morning + 6 * minute, ringStartedAtMs: null },
+      { durationMs: 30 * minute, remainingMs: 12 * minute, label: "Bread", status: "PAUSED", startedAtMs: null, endAtMs: null, ringStartedAtMs: null },
+      { durationMs: 3 * minute, remainingMs: 0, label: "Kettle", status: "Ringing", startedAtMs: null, endAtMs: morning - minute, ringStartedAtMs: null },
+    ],
+  }), { now: morning, zone: "UTC" })
+  try Effect.try(() => {
+    assert.deepStrictEqual(kept.alarms.items.map((alarm) => [alarm.label, alarm.phase, alarm.sound]), [["Wake", "Ringing", "Chime"], ["Gym", "Snoozed", "Pulse"]])
+    assert.deepStrictEqual(kept.timers.items.map((timer) => [timer.label, timer.status, timer.remainingMs]), [["Pasta", "Running", 6 * minute], ["Bread", "Paused", 12 * minute], ["Kettle", "Ringing", 0]])
+  })
+})
