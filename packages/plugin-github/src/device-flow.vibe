@@ -324,11 +324,18 @@ export effect function openGitHubDeviceFlow() {
   }
 }
 
+export function githubDeviceConfiguration(agentKey: unknown, clientId: unknown): { agentKey: string; clientId: string } | undefined {
+  const visibleAgent = githubDeviceExactId(agentKey)
+  const visibleClient = githubDeviceCode(clientId)
+  return visibleAgent === undefined || visibleClient === undefined ? undefined : { agentKey: visibleAgent, clientId: visibleClient }
+}
+
 function recordPublicFlow(agentKey: string, userCode: string, verificationUri: string, state: GithubDeviceFlow): void {
-  if (githubDeviceExactId(agentKey) === undefined || githubDeviceCode(userCode) === undefined
+  const visibleAgent = githubDeviceExactId(agentKey)
+  if (visibleAgent === undefined || githubDeviceCode(userCode) === undefined
     || githubDeviceValue(verificationUri) === undefined || githubDeviceFlowId(state.binding.flowId) === undefined) return
   if (state.phase === "GitHubDevicePending" || state.phase === "GitHubDevicePolling") {
-    activeFlows.set(agentKey, {
+    activeFlows.set(visibleAgent, {
       flowId: state.binding.flowId,
       userCode,
       verificationUri,
@@ -337,15 +344,15 @@ function recordPublicFlow(agentKey: string, userCode: string, verificationUri: s
       nextPollAt: state.nextPollAt,
       intervalSeconds: state.intervalSeconds,
     })
-  } else if (activeFlows.get(agentKey)?.flowId === state.binding.flowId) {
-    activeFlows.delete(agentKey)
+  } else if (activeFlows.get(visibleAgent)?.flowId === state.binding.flowId) {
+    activeFlows.delete(visibleAgent)
   }
 }
 
-export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agentKey: string) {
-  const raw = runtime.getSetting("GITHUB_OAUTH_CLIENT_ID")
-  const clientId = typeof raw === "string" ? raw.trim() : ""
-  if (agentKey.trim() === "" || clientId === "") throw new GitHubDeviceConnectionFailed({ stage: "configuration" })
+export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, givenAgentKey: string) {
+  const configuration = githubDeviceConfiguration(givenAgentKey, runtime.getSetting("GITHUB_OAUTH_CLIENT_ID"))
+  if (configuration === undefined) throw new GitHubDeviceConnectionFailed({ stage: "configuration" })
+  const { agentKey, clientId } = configuration
   const challenge = try Schema.decodeUnknownEffect(ProviderChallenge)(try githubDeviceForm("/login/device/code", new URLSearchParams({ client_id: clientId, scope: "repo read:user notifications" })))
   if (!githubDeviceChallenge(challenge) || !verificationPage(challenge.verification_uri)) throw new GitHubDeviceConnectionFailed({ stage: "challenge" })
   const deviceCode = Redacted.make(challenge.device_code)
@@ -361,7 +368,7 @@ export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agent
     expiresInSeconds: challenge.expires_in,
     effect poll(flowId: string, authenticatedAgent: string) {
       if (githubDeviceFlowId(flowId) === undefined || githubDeviceExactId(authenticatedAgent) === undefined
-        || binding.flowId !== flowId || binding.agentKey !== authenticatedAgent) throw new GitHubDeviceConnectionFailed({ stage: "unknown-flow" })
+        || binding.flowId !== flowId || binding.agentKey !== authenticatedAgent.trim()) throw new GitHubDeviceConnectionFailed({ stage: "unknown-flow" })
       const before = try model.state()
       const nowMs = try Clock.currentTimeMillis
       if (enabled(before, { type: "expireGitHubDevice", nowMs }, "GitHubDeviceHost")) {
