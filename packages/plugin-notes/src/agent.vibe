@@ -884,7 +884,13 @@ effect function interactWith(notes: NotesCollection, capability: string, params:
 }
 
 export function notesInteract(notes: NotesCollection, capability: string, params?: Record<string, unknown>): Promise<NotesInteraction> {
-  return runPromise(Effect.catch(interactWith(notes, notesAgentCapability(capability) ?? capability, params ?? {}), (error) => Effect.succeed({
+  const given = notesAgentCapability(capability)
+  if (given === undefined) {
+    return Promise.resolve({
+      success: false, text: `Notes does not support capability "${capability}".`, code: "NOTES_VALIDATION_FAILED",
+    } satisfies NotesInteraction)
+  }
+  return runPromise(Effect.catch(interactWith(notes, given, params ?? {}), (error) => Effect.succeed({
     success: false, text: error._tag === "NotesRefused" ? error.message : error.reason, code: error.code,
   } satisfies NotesInteraction)))
 }
