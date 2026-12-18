@@ -1,0 +1,126 @@
+import { assert, describe, it } from "@effect/vitest"
+import { inferSpeakerNameOrThrow } from "../src/speaker-name-inference.vibe"
+
+describe("speaker name inference identity", () => {
+  it.effect("shows the spelling from the strongest evidence, not the first", effect () => {
+    try Effect.try(() => {
+      const result = inferSpeakerNameOrThrow({
+        speakerId: "s",
+        evidence: [
+          { source: "platform_roster", confidence: 0.7, name: "ALEX SMITH" },
+          { source: "user_correction", confidence: 0.99, name: "Alex Smith" },
+        ],
+      })
+      assert.strictEqual(result.resolution, "confirmed")
+      assert.strictEqual(result.displayName, "Alex Smith")
+    })
+  })
+
+  it.effect("groups accent and punctuation spellings of one name", effect () => {
+    try Effect.try(() => {
+      const grouped = inferSpeakerNameOrThrow({
+        speakerId: "s",
+        evidence: [
+          { source: "self_introduction", confidence: 0.95, name: "Jose Garcia" },
+          { source: "voice_profile", confidence: 0.95, name: "José García" },
+        ],
+      })
+      assert.strictEqual(grouped.candidateNames.length, 1)
+      assert.strictEqual(grouped.resolution, "confirmed")
+      const bound = inferSpeakerNameOrThrow({
+        speakerId: "s",
+        evidence: [
+          { source: "user_correction", confidence: 0.99, name: "Mary Jane Watson" },
+        ],
+        existingEntities: [{ entityId: "e1", displayName: "Mary-Jane Watson" }],
+      })
+      assert.strictEqual(bound.bindingPlan.action, "bind_existing_entity")
+      assert.strictEqual(bound.bindingPlan.entityId, "e1")
+    })
+  })
+
+  it.effect("does not confirm between conflicting undated corrections", effect () => {
+    try Effect.try(() => {
+      const conflict = inferSpeakerNameOrThrow({
+        speakerId: "s",
+        evidence: [
+          { source: "user_correction", confidence: 0.99, name: "Alice" },
+          { source: "user_correction", confidence: 0.8, name: "Alicia" },
+        ],
+      })
+      assert.notStrictEqual(conflict.resolution, "confirmed")
+      assert.include(conflict.reasonCodes, "conflicting_name_evidence")
+      const settled = inferSpeakerNameOrThrow({
+        speakerId: "s",
+        evidence: [
+          { source: "user_correction", confidence: 0.99, name: "Alice", observedAt: "2026-01-01T00:00:00Z" },
+          { source: "user_correction", confidence: 0.95, name: "Alicia", observedAt: "2026-01-02T00:00:00Z" },
+        ],
+      })
+      assert.strictEqual(settled.resolution, "confirmed")
+      assert.strictEqual(settled.displayName, "Alicia")
+    })
+  })
+
+  it.effect("binds the entity its voice profile names, even renamed", effect () => {
+    try Effect.try(() => {
+      const result = inferSpeakerNameOrThrow({
+        speakerId: "s",
+        evidence: [
+          { source: "voice_profile", confidence: 0.97, name: "Alex Smith", profileId: "prof-1" },
+        ],
+        existingEntities: [
+          { entityId: "e9", displayName: "Alexander Smith", profileIds: ["prof-1"] },
+        ],
+      })
+      assert.strictEqual(result.bindingPlan.action, "bind_existing_entity")
+      assert.strictEqual(result.bindingPlan.entityId, "e9")
+    })
+  })
+
+  it.effect("a stale speaker id alone neither binds nor merges a differently named entity", effect () => {
+    try Effect.try(() => {
+      const stale = inferSpeakerNameOrThrow({
+        speakerId: "s",
+        evidence: [
+          { source: "user_correction", confidence: 0.99, name: "Alex Smith" },
+        ],
+        existingEntities: [
+          { entityId: "e7", displayName: "Jordan Lee", speakerIds: ["s"] },
+        ],
+      })
+      assert.strictEqual(stale.bindingPlan.action, "create_entity")
+      assert.deepStrictEqual(stale.bindingPlan.mergeEntityIds, [])
+      // Even beside a direct entity id, the speaker-only entity is not
+      // pulled into a merge.
+      const direct = inferSpeakerNameOrThrow({
+        speakerId: "s",
+        evidence: [
+          { source: "speaker_memory", confidence: 0.97, name: "Alex Smith", entityId: "e8" },
+        ],
+        existingEntities: [
+          { entityId: "e7", displayName: "Jordan Lee", speakerIds: ["s"] },
+        ],
+      })
+      assert.strictEqual(direct.bindingPlan.action, "bind_existing_entity")
+      assert.strictEqual(direct.bindingPlan.entityId, "e8")
+      assert.deepStrictEqual(direct.bindingPlan.mergeEntityIds, [])
+    })
+  })
+
+  it.effect("merges when the voice profile and the direct entity id disagree", effect () => {
+    try Effect.try(() => {
+      const result = inferSpeakerNameOrThrow({
+        speakerId: "s",
+        evidence: [
+          { source: "voice_profile", confidence: 0.97, name: "Alex Smith", profileId: "prof-1", entityId: "e8" },
+        ],
+        existingEntities: [
+          { entityId: "e9", displayName: "Alexander Smith", profileIds: ["prof-1"] },
+        ],
+      })
+      assert.strictEqual(result.bindingPlan.action, "merge_duplicate_entities")
+      assert.deepStrictEqual(result.bindingPlan.mergeEntityIds, ["e9", "e8"])
+    })
+  })
+})
