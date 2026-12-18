@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { domainMatchesPolicyList, evaluateSafariDomainAccess, normalizeSafariDomain } from "../src/index.vibe"
+
+describe("Safari zero-width policy domain", () => {
+  it.effect("permits the policy domain its zero-width characters hide", effect () => {
+    const access = evaluateSafariDomainAccess("exa\u200bmple.com\u2066\u2069\u206a\ufe0f", {
+      allowedDomains: ["example.com"], blockedDomains: [],
+    })
+    try Effect.try(() => {
+      assert.strictEqual(normalizeSafariDomain("exa\u2066mple.com"), "example.com")
+      assert.strictEqual(domainMatchesPolicyList("docs\u2069.example.com", ["example.com"]), true)
+      assert.strictEqual(access.domain, "example.com")
+      assert.strictEqual(access.permitted, true)
+    })
+  })
+})
