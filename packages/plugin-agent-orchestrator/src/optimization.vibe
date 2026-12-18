@@ -182,7 +182,8 @@ export function compactContextWindow(args: {
     return { compacted: false, text: args.turns.join(separator), estimatedTokens: currentTokens, droppedTurns: 0 }
   }
   const budgetTokens = usableTokenBudget(args.windowTokens)
-  const keepCount = Math.max(1, Math.min(args.retainTailTurns ?? 3, args.turns.length))
+  const requestedKeep = args.retainTailTurns !== undefined && Number.isFinite(args.retainTailTurns) ? Math.trunc(args.retainTailTurns) : 3
+  const keepCount = Math.max(1, Math.min(requestedKeep, args.turns.length))
   const dropped = args.turns.length - keepCount
   const retained = args.turns.slice(args.turns.length - keepCount)
   const olderSummary = dropped > 0
