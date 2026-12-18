@@ -213,11 +213,21 @@ const PROVIDER_CONTEXT_MAP: Record<string, AgentContext[]> = {
   crossChannelContext: ["messaging", "connectors"],
 }
 
+// eslint-disable-next-line no-control-regex
+export function contextText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function contextName(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toUpperCase()
+}
+
 function normalizeContexts(
   contexts: AgentContext[] | undefined,
 ): AgentContext[] {
   return Array.isArray(contexts)
-    ? contexts.filter((context): context is AgentContext => Boolean(context))
+    ? [...new Set(contexts.map((context) => contextText(context)).filter(Boolean))] as AgentContext[]
     : []
 }
 
@@ -228,17 +238,19 @@ export function resolveActionContexts(action: Action): AgentContext[] {
   }
 
   return (
-    DEFAULT_ACTION_CONTEXT_FALLBACK[action.name.toUpperCase()] ?? ["general"]
+    DEFAULT_ACTION_CONTEXT_FALLBACK[contextName(action.name)] ?? ["general"]
   )
 }
 
 export function lookupProviderCatalogContexts(
-  name: string,
+  rawName: string,
 ): AgentContext[] | undefined {
+  const name = contextText(rawName)
+  const plainMap = Object.fromEntries(Object.entries(PROVIDER_CONTEXT_MAP).map(([key, contexts]) => [contextText(key), contexts]))
   return (
-    PROVIDER_CONTEXT_MAP[name]
-      ?? PROVIDER_CONTEXT_MAP[name.toLowerCase()]
-      ?? PROVIDER_CONTEXT_MAP[name.toUpperCase()]
+    plainMap[name]
+      ?? plainMap[name.toLowerCase()]
+      ?? plainMap[name.toUpperCase()]
   )
 }
 
@@ -250,5 +262,5 @@ export function resolveProviderContexts(
     return declared
   }
 
-  return lookupProviderCatalogContexts(provider.name) ?? ["general"]
+  return lookupProviderCatalogContexts(contextText(provider.name)) ?? ["general"]
 }

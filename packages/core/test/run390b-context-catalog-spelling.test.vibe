@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { contextText, lookupProviderCatalogContexts, resolveActionContexts, resolveProviderContexts } from "../src/utils/context-catalog.vibe"
+
+it("A context catalog reads past its spelling", () => {
+  assert.strictEqual(contextText(" wallet\u2066 "), "wallet")
+  assert.deepStrictEqual(resolveActionContexts({ name: "WALLET\u2069", contexts: [] } as never), ["wallet"])
+  assert.deepStrictEqual(resolveActionContexts({ name: "WALLET", contexts: ["wallet\u206a", "wallet"] } as never), ["wallet"])
+  assert.deepStrictEqual(lookupProviderCatalogContexts("walletBalance\ufe0f"), ["wallet"])
+  assert.deepStrictEqual(resolveProviderContexts({ name: "wallet\u2066", contexts: [] } as never), ["wallet"])
+})
