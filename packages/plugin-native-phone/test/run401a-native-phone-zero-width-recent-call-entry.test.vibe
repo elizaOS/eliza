@@ -1,0 +1,34 @@
+import { assert, describe, it } from "@effect/vitest"
+import { readNativeCallHistory } from "../src/index.vibe"
+
+describe("phone zero-width recent call entry", () => {
+  it.effect("reads each recent call under the entry its zero-width characters hide", effect () => {
+    const device = {
+      status: async () => ({
+        voiceCapable: true,
+        roles: { dialer: { available: true, held: true } },
+        defaultDialer: "com.android.dialer",
+        permissions: { phoneState: "granted", callLog: "granted" },
+      }),
+      recentCalls: async () => ({
+        calls: [{
+          id: "4\u200b\u2066\u2069\u206a\ufe0f2",
+          number: "+1415\u20665550199\u2069",
+          cachedName: "A\u200b\u2066\u2069\u206a\ufe0fda",
+          date: 1700000000000, durationSeconds: 95,
+          type: "inco\u200bming", isNew: false,
+        }, {
+          id: "43", number: "+14155550100", cachedName: "A\u200cda",
+          date: 1700000000000, durationSeconds: 5,
+          type: "myst\u2066ery", isNew: true,
+        }],
+        next: null,
+      }),
+    }
+    const history = try readNativeCallHistory({ limit: 10 }, device as never)
+    try Effect.try(() => assert.deepStrictEqual(
+      history.calls.map((entry) => [entry.id, entry.number, entry.cachedName, entry.type]),
+      [["42", "+14155550199", "Ada", "incoming"], ["43", "+14155550100", "A\u200cda", "unknown"]],
+    ))
+  })
+})
