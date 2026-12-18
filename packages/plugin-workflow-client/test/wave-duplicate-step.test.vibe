@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { nextParallelWaveIndices } from "../src/contract/optimization.vibe"
+
+const step = (id: string) => ({ id, kind: "Step", operation: "compose_draft" })
+
+it("a step id repeated in the list is admitted to a wave once, not twice", () => {
+  const steps = [step("a"), step("b"), step("a"), step("c")]
+  assert.deepStrictEqual(nextParallelWaveIndices(steps as never, 0, new Set()), [0, 1])
+  assert.deepStrictEqual(nextParallelWaveIndices([step("a"), step("b")] as never, 0, new Set()), [0, 1])
+})
