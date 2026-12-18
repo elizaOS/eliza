@@ -119,6 +119,16 @@ function validateNumberBounds(
   }
 }
 
+function cloneSchemaDefault(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(cloneSchemaDefault)
+  if (isRecord(value)) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [key, cloneSchemaDefault(entry)]),
+    )
+  }
+  return value
+}
+
 function validateObject(
   schema: JsonSchema,
   value: Record<string, unknown>,
@@ -183,7 +193,7 @@ function validateObject(
       childSchema.default !== undefined
       && !(schema.required ?? []).includes(key)
     ) {
-      defineOwnValue(output, key, childSchema.default)
+      defineOwnValue(output, key, cloneSchemaDefault(childSchema.default))
     }
   }
 
