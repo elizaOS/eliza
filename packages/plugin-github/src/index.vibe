@@ -8,6 +8,221 @@ import * as From from "./senders.auth.vibe"
 import { gitHubCredentialFingerprint, githubAuthorized } from "./authorization.egress.vibe"
 import { getGitHubDeviceFlowStatus } from "./device-flow.vibe"
 
+const GITHUB_READ_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+export function githubReadText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  const chars = [...trimmed]
+  const blankOnly = new RegExp(`^(?:${GITHUB_READ_BLANK_RENDERING.source})$`, "u")
+  const isMark = (char: string) => /\p{M}/u.test(char)
+  const isSpace = (char: string) => /\s/u.test(char)
+  const isBlankTail = (char: string) => blankOnly.test(char) || isMark(char) || isSpace(char)
+  let start = 0
+  let end = chars.length
+  while (start < end && isBlankTail(chars[start])) start += 1
+  while (end > start && (blankOnly.test(chars[end - 1]) || isSpace(chars[end - 1]))) end -= 1
+  let tailStart = end
+  while (tailStart > start && isBlankTail(chars[tailStart - 1])) tailStart -= 1
+  let cut = end
+  for (let index = tailStart; index < end; index += 1) {
+    if (blankOnly.test(chars[index]) || isSpace(chars[index])) { cut = index; break }
+  }
+  let cleaned = chars.slice(start, cut).join("")
+  let suffixStart = chars.length
+  while (suffixStart > 0 && isBlankTail(chars[suffixStart - 1])) suffixStart -= 1
+  const base = suffixStart > 0 ? chars[suffixStart - 1] : undefined
+  const anchored = (index: number) => {
+    if (base === undefined || cleaned === "") return false
+    for (let i = suffixStart; i < index; i += 1) {
+      if (!isMark(chars[i]) || blankOnly.test(chars[i])) return false
+    }
+    return true
+  }
+  const isSelector = (char: string) => /^[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]$/u.test(char)
+  let selectorIndex = -1
+  for (let i = suffixStart; i < chars.length; i += 1) {
+    if (isSelector(chars[i])) { selectorIndex = i; break }
+  }
+  if (selectorIndex >= 0 && anchored(selectorIndex)) {
+    let selectorEnd = selectorIndex
+    while (selectorEnd < chars.length && isSelector(chars[selectorEnd])) selectorEnd += 1
+    const run = chars.slice(selectorIndex, selectorEnd).join("")
+    if (!cleaned.endsWith(run)) cleaned += run
+    let keptEnclosing = false
+    for (let i = selectorEnd; i < chars.length; i += 1) {
+      const char = chars[i]
+      if (isSpace(char) || (blankOnly.test(char) && !isMark(char))) break
+      if (/^\p{Me}$/u.test(char)) { cleaned += char; keptEnclosing = true; continue }
+      if (isMark(char)) { if (keptEnclosing) cleaned += char; continue }
+      break
+    }
+  }
+  let graphemeEnd = -1
+  if (base !== undefined && cleaned !== "") {
+    let grapheme: string | undefined
+    let preserved = ""
+    if (/^[#*0-9]$/u.test(base)) {
+      let i = suffixStart
+      while (i < chars.length && isMark(chars[i]) && chars[i] !== "\u20E3") i += 1
+      if (chars[i] === "\u20E3") {
+        i += 1
+        while (i < chars.length && isSelector(chars[i])) i += 1
+        grapheme = base + chars.slice(suffixStart, i).join("")
+        graphemeEnd = i
+      }
+    } else if (base === "\u{1F3F4}") {
+      let i = suffixStart
+      while (i < chars.length && /^[\u{E0020}-\u{E007F}]$/u.test(chars[i])) i += 1
+      if (i > suffixStart) { grapheme = base + chars.slice(suffixStart, i).join(""); graphemeEnd = i }
+    }
+    if (grapheme !== undefined) {
+      const cleanedChars = [...cleaned]
+      let markEnd = cleanedChars.length
+      while (markEnd > 0 && isMark(cleanedChars[markEnd - 1])) markEnd -= 1
+      cleaned = cleanedChars.slice(0, markEnd).join("")
+      let keptEnclosing = false
+      for (let i = graphemeEnd; i < chars.length; i += 1) {
+        const char = chars[i]
+        if (isSpace(char) || (blankOnly.test(char) && !isMark(char))) break
+        if (/^\p{Me}$/u.test(char)) {
+          if (char === "\u20E3" && !keptEnclosing) continue
+          preserved += char
+          keptEnclosing = true
+          continue
+        }
+        if (keptEnclosing && isMark(char)) { preserved += char; continue }
+        if (isSelector(char) || /^[\u180B-\u180D\u180F\u034F]$/u.test(char)) {
+          let next = i
+          while (next < chars.length && (isSelector(chars[next]) || /^[\u180B-\u180D\u180F\u034F]$/u.test(chars[next]))) next += 1
+          if (next < chars.length && /^\p{Me}$/u.test(chars[next]) && chars[next] !== "\u20E3") {
+            preserved += chars.slice(i, next).join("")
+          }
+          i = next - 1
+        }
+      }
+    }
+    if (grapheme !== undefined && !cleaned.endsWith(grapheme)) {
+      let overlap = 0
+      for (let length = Math.min(cleaned.length, grapheme.length); length > 0; length -= 1) {
+        if (cleaned.endsWith(grapheme.slice(0, length))) { overlap = length; break }
+      }
+      cleaned += grapheme.slice(overlap)
+    }
+    if (grapheme !== undefined) cleaned += preserved
+  }
+  const isExtender = (char: string) => /^[\u180B-\u180D\u180F\u034F]$/u.test(char)
+  let extenderIndex = -1
+  let extenderEnd = -1
+  for (let i = suffixStart; i < chars.length; i += 1) {
+    if (isExtender(chars[i])) {
+      extenderIndex = i
+      extenderEnd = i
+      while (extenderEnd < chars.length && isExtender(chars[extenderEnd])) extenderEnd += 1
+      break
+    }
+    if (/^[\u094D\u09CD\u0A4D\u0ACD\u0BCD\u0C4D\u0CCD\u0D4D\u0DCA\u17D1\u17D3\u1B45\uA98B\uA9C0\uAAF6]$/u.test(chars[i]) && (chars[i + 1] === "\u200C" || chars[i + 1] === "\u200D")) {
+      extenderIndex = i
+      extenderEnd = i + 2
+      while (extenderEnd < chars.length && isExtender(chars[extenderEnd])) extenderEnd += 1
+      break
+    }
+  }
+  if (extenderIndex >= 0 && extenderIndex >= graphemeEnd && anchored(extenderIndex)) {
+    const extender = chars.slice(extenderIndex, extenderEnd).join("")
+    let enclosing = ""
+    let keptEnclosing = false
+    for (let i = extenderEnd; i < chars.length; i += 1) {
+      const char = chars[i]
+      if (/^\p{Me}$/u.test(char)) { enclosing += char; keptEnclosing = true; continue }
+      if (keptEnclosing && isMark(char) && (!blankOnly.test(char) || isSelector(char))) { enclosing += char; continue }
+      break
+    }
+    if (enclosing !== "" && cleaned.endsWith(extender + enclosing)) {
+    } else if (enclosing !== "" && cleaned.endsWith(enclosing)) {
+      cleaned = cleaned.slice(0, cleaned.length - enclosing.length) + extender + enclosing
+    } else if (!cleaned.endsWith(extender)) {
+      const first = chars[extenderIndex]
+      cleaned += (cleaned.endsWith(first) ? extender.slice(first.length) : extender) + enclosing
+    } else {
+      cleaned += enclosing
+    }
+  }
+  return cleaned.replace(GITHUB_READ_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+export function githubReadId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (githubReadText(trimmed) !== trimmed) return undefined
+  const chars = [...trimmed]
+  const blankOnly = new RegExp(`^(?:${GITHUB_READ_BLANK_RENDERING.source})$`, "u")
+  const isSelectorOrExtender = (char: string) => /^[\uFE00-\uFE0F\u{E0100}-\u{E01EF}\u180B-\u180D\u180F\u034F]$/u.test(char)
+  const isVirama = (char: string) => /^[\u094D\u09CD\u0A4D\u0ACD\u0BCD\u0C4D\u0CCD\u0D4D\u0DCA\u17D1\u17D3\u1B45\uA98B\uA9C0\uAAF6]$/u.test(char)
+  const visibleAt = (index: number) => index >= 0 && index < chars.length && !blankOnly.test(chars[index]) && !/\s/u.test(chars[index])
+  for (let i = 0; i < chars.length; i += 1) {
+    const char = chars[i]
+    if (!blankOnly.test(char)) continue
+    if (isSelectorOrExtender(char) && (visibleAt(i - 1) || /^\p{M}$/u.test(chars[i - 1] ?? ""))) continue
+    if (char === "\u20E3") {
+      let j = i - 1
+      while (j >= 0 && /^\p{M}$/u.test(chars[j])) j -= 1
+      if (j >= 0 && /^[#*0-9]$/u.test(chars[j])) continue
+      return undefined
+    }
+    if (/^[\u{E0020}-\u{E007F}]$/u.test(char) && (chars[i - 1] === "\u{1F3F4}" || /^[\u{E0020}-\u{E007F}]$/u.test(chars[i - 1] ?? ""))) continue
+    if (char === "\u200C" || char === "\u200D") {
+      let j = i - 1
+      while (j >= 0 && (/^\p{M}$/u.test(chars[j]) || isSelectorOrExtender(chars[j]))) j -= 1
+      if ((visibleAt(j) && visibleAt(i + 1)) || (isVirama(chars[i - 1] ?? "") && visibleAt(i - 2))) continue
+      return undefined
+    }
+    return undefined
+  }
+  return trimmed
+}
+
+export function githubReadValue(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  return trimmed !== "" && githubReadText(trimmed) === trimmed ? trimmed : undefined
+}
+
+export function githubReadExactId(value: unknown): string | undefined {
+  return typeof value === "string" && githubReadId(value) === value.trim() ? value.trim() : undefined
+}
+
+export function githubReadNotification(row: {
+  readonly id: unknown; readonly reason: unknown; readonly updated_at: unknown
+  readonly subject: { readonly title: unknown; readonly type: unknown }
+  readonly repository: { readonly full_name: unknown }
+}): boolean {
+  const exact = (value: unknown) => githubReadExactId(value) !== undefined && githubReadExactId(value) === value
+  return exact(row.id) && exact(row.reason)
+    && typeof row.updated_at === "string" && githubReadText(row.updated_at) !== undefined
+    && typeof row.subject.title === "string" && githubReadText(row.subject.title) !== undefined
+    && exact(row.subject.type)
+    && typeof row.repository.full_name === "string"
+    && /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/u.test(row.repository.full_name)
+}
+export function githubReadPull(row: {
+  readonly number: unknown; readonly title: unknown; readonly html_url: unknown; readonly state: unknown
+  readonly user?: { readonly login: unknown } | null
+}): boolean {
+  const exact = (value: unknown) => githubReadExactId(value) !== undefined && githubReadExactId(value) === value
+  let urlOk = false
+  try {
+    const url = new URL(typeof row.html_url === "string" ? row.html_url : "")
+    urlOk = url.protocol === "https:" && githubReadText(url.hostname) !== undefined && url.username === "" && url.password === ""
+  } catch {
+    urlOk = false
+  }
+  return typeof row.number === "number" && Number.isSafeInteger(row.number) && row.number > 0
+    && typeof row.title === "string" && githubReadText(row.title) !== undefined
+    && urlOk && exact(row.state)
+    && (row.user === undefined || row.user === null || exact(row.user.login))
+}
 export error GitHubUnavailable { stage: string; status: number; providerReceipt: string }
 
 schema User {
@@ -207,8 +422,11 @@ effect function notifications(runtime: IAgentRuntime, message: Memory, input: Ex
   if (!(try readableAccount(runtime, message, account))) return personalReadRefused
   const { token } = tokenOf(runtime, account)
   if (token === undefined) return failed("Connect the selected GitHub account first.")
-  const notices = try Schema.decodeUnknownEffect(Schema.Array(Notification))(try githubRequest(token, "GET", "/notifications?per_page=50"))
-  const text = notices.length === 0 ? "No new GitHub notifications." : notices.map(item => `- ${item.repository.full_name}: ${item.subject.title} (${item.reason})`).join("\n")
+  const decoded = try Schema.decodeUnknownEffect(Schema.Array(Notification))(try githubRequest(token, "GET", "/notifications?per_page=50"))
+  const notices = decoded.filter((item) => githubReadNotification(item))
+  const withheld = decoded.length - notices.length
+  const listed = notices.length === 0 ? "No new GitHub notifications." : notices.map(item => `- ${item.repository.full_name}: ${item.subject.title} (${item.reason})`).join("\n")
+  const text = withheld === 0 ? listed : `${listed}\n(${withheld} notification row(s) withheld as blank-rendering.)`
   return { text, data: { notifications: notices }, filed: [] } satisfies Handled<readonly []>
 }
 
@@ -226,12 +444,16 @@ effect function pullRequests(runtime: IAgentRuntime, message: Memory, input: Ext
   const state = input.state.tag === "SomeListedState" ? input.state.given === "Closed" ? "closed" : input.state.given === "All" ? "all" : "open" : "open"
   if (!validGitHubRead({ tag: "ListPrs", repoOwner: repo?.owner ?? "", repoName: repo?.name ?? "", author, prState: state === "open" ? "OpenPrs" : state === "closed" ? "ClosedPrs" : "AllPrs" }, me.login)) return failed("Name a GitHub repository or author to list pull requests.")
   const pulls: PullRequest[] = []
+  let withheldPulls = 0
   for (let page = 1; page <= 10; page += 1) {
     const entries = author !== "" ? (try Schema.decodeUnknownEffect(SearchPullRequests)(try githubRequest(token, "GET", `/search/issues?${new URLSearchParams({ q: ["is:pr", state === "all" ? "" : `is:${state}`, repo === undefined ? "" : `repo:${repo.owner}/${repo.name}`, `author:${author}`].filter(part => part !== "").join(" "), per_page: "100", page: String(page) })}`))).items : repo === undefined ? [] : try Schema.decodeUnknownEffect(Schema.Array(PullRequest))(try githubRequest(token, "GET", `/repos/${repo.owner}/${repo.name}/pulls?state=${state}&per_page=100&page=${page}`))
-    pulls.push(...entries)
+    const visibleEntries = entries.filter((entry) => githubReadPull(entry))
+    withheldPulls += entries.length - visibleEntries.length
+    pulls.push(...visibleEntries)
     if (entries.length < 100) break
   }
-  return { text: pulls.length === 0 ? "No matching pull requests." : pulls.map(pr => `- #${pr.number} ${pr.title} (${pr.state}) ${pr.html_url}`).join("\n"), data: { prs: pulls }, filed: [] } satisfies Handled<readonly []>
+  const listedPulls = pulls.length === 0 ? "No matching pull requests." : pulls.map(pr => `- #${pr.number} ${pr.title} (${pr.state}) ${pr.html_url}`).join("\n")
+  return { text: withheldPulls === 0 ? listedPulls : `${listedPulls}\n(${withheldPulls} pull request row(s) withheld as blank-rendering.)`, data: { prs: pulls }, filed: [] } satisfies Handled<readonly []>
 }
 
 export effect function githubChange(runtime: IAgentRuntime, message: Memory, input: Mutating, by: Adapter, callback: HandlerCallback | undefined) {
