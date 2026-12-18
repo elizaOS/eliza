@@ -1,0 +1,25 @@
+// spec/maps/navigation.md, "A valid agent request prepares a route and never turns on guidance itself"
+import { assert, it } from "@effect/vitest"
+import { recognizedMapsCards } from "../src/cards.vibe"
+
+const handoff = (appleMapsUri: string, webUri = "https://www.openstreetmap.org/?mlat=37.7955&mlon=-122.3937") => [
+  "[MAPSCARD]",
+  JSON.stringify({
+    kind: "handoff",
+    handoffKind: "share",
+    place: { name: "Ferry Building", latitude: 37.7955, longitude: -122.3937, provider: "openstreetmap", providerPlaceId: "node/1", categories: [] },
+    geoUri: "geo:37.7955,-122.3937?q=37.7955,-122.3937",
+    appleMapsUri,
+    webUri,
+  }),
+  "[/MAPSCARD]",
+].join("\n")
+
+it.effect('A handoff card is recognized only with a maps link on the default https port (spec/maps/navigation.md, "A valid agent request prepares a route and never turns on guidance itself")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(recognizedMapsCards(handoff("https://maps.apple.com/?q=Ferry%20Building")).length, 1)
+    assert.strictEqual(recognizedMapsCards(handoff("https://maps.apple.com:443/?q=Ferry%20Building")).length, 1)
+    assert.strictEqual(recognizedMapsCards(handoff("https://maps.apple.com:8443/?q=Ferry%20Building")).length, 0)
+    assert.strictEqual(recognizedMapsCards(handoff("https://maps.apple.com/?q=Ferry%20Building", "https://www.openstreetmap.org:8443/?mlat=37.7955&mlon=-122.3937")).length, 0)
+  })
+})
