@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { decodeFilesFilter, filterMatches } from "../src/storage/model.vibe"
+
+describe("decodeFilesFilter zero-width text", () => {
+  it.effect("matches a file filter by the text its zero-width characters hide", effect () => {
+    const filter = try decodeFilesFilter({ text: "rep\u200bort\u2066\u2069\u206a\ufe0f" })
+    const entry = { path: "report/notes.txt", name: "report.txt", directory: false, mimeType: "text/plain", size: 1, modified: 1 }
+    try Effect.try(() => {
+      assert.strictEqual(filter.text, "report")
+      assert.isTrue(filterMatches(filter, entry))
+    })
+  })
+})
