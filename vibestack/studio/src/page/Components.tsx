@@ -19,13 +19,63 @@ import {
 } from "./componentsModel.ts";
 import { CollapsibleSection, Dot, Icon, IconButton, InlineMarkdown, InspectorToggle, ViewportToggle } from "./text.tsx";
 
+// eslint-disable-next-line no-control-regex
+export function previewNameText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function previewNameSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const previewNameValueIdFields = new Set(["type", "mode", "componentName", "prop", "name", "kind", "source"])
+const previewNameValueSourceFields = new Set([])
+export function previewNameValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (previewNameValueIdFields.has(field)) return previewNameText(value)
+    if (previewNameValueSourceFields.has(field)) return previewNameSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(previewNameValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = previewNameText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (previewNameValueIdFields.has(field) || previewNameValueSourceFields.has(field)) ? field : clean
+      const cleaned = previewNameValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function previewNameName(value: unknown): string {
+  return typeof value === "string" ? previewNameText(value) : ""
+}
+
 const STORYBOOK = "http://localhost:6006";
 
 function argsParam(args: Record<string, Arg>): string {
   const safe = (s: string) => /^[\w .-]*$/.test(s);
   return Object.entries(args)
     .filter(([, v]) => typeof v !== "string" || safe(v))
-    .map(([k, v]) => `${k}:${typeof v === "boolean" ? `!${v}` : encodeURIComponent(String(v))}`)
+    .map(([k, v]) => `${previewNameText(k)}:${typeof v === "boolean" ? `!${v}` : encodeURIComponent(String(v))}`)
     .join(";");
 }
 
@@ -46,10 +96,11 @@ function stateEntries(state: unknown): { key: string; value: unknown; text: stri
   }));
 }
 
-function matchGuard(symbol: string, sim: SimResult | undefined): { kind: "guard" | "helper"; allowed?: boolean; eventName?: string } {
+function matchGuard(rawSymbol: string, sim: SimResult | undefined): { kind: "guard" | "helper"; allowed?: boolean; eventName?: string } {
+  const symbol = previewNameText(rawSymbol);
   const target = transitionNameFromGuard(symbol);
-  const found = sim?.enabledEvents?.find((ev) => ev.name === target || ev.name === symbol);
-  if (found) return { kind: "guard", allowed: found.allowed, eventName: found.name };
+  const found = sim?.enabledEvents?.find((ev) => previewNameText(ev.name) === target || previewNameText(ev.name) === symbol);
+  if (found) return { kind: "guard", allowed: found.allowed, eventName: previewNameText(found.name) };
   if (symbol.startsWith("can") && symbol.length > 3 && /^[A-Z]/.test(symbol[3])) {
     return { kind: "guard", eventName: target };
   }
@@ -241,11 +292,11 @@ export function LivePreviewStage({
   const propNames = useMemo(() => target.props.map((p) => p.name), [target.props]);
 
   const previewOrigin = useMemo(() => {
-    if (preview.mode !== "embedded" || !preview.url) return undefined;
+    if (previewNameText(preview.mode) !== "embedded" || !preview.url) return undefined;
     try { return new URL(preview.url).origin; } catch { return undefined; }
   }, [preview.mode, preview.url]);
   const embeddedSrc = useMemo(() => {
-    if (preview.mode !== "embedded" || !preview.url) return undefined;
+    if (previewNameText(preview.mode) !== "embedded" || !preview.url) return undefined;
     try {
       const url = new URL(preview.url);
       url.searchParams.set("origin", window.location.origin);
@@ -283,11 +334,11 @@ export function LivePreviewStage({
   const selectComponent = useEffectEvent((name: string) => onSelectComponent?.(name));
   const sendAction = useEffectEvent((prop: string, actionArgs: unknown[]) => onAction?.(prop, actionArgs));
   useEffect(() => {
-    if (preview.mode !== "embedded" || !previewOrigin) return;
+    if (previewNameText(preview.mode) !== "embedded" || !previewOrigin) return;
     const onMsg = (ev: MessageEvent) => {
       const frameWindow = iframeRef.current?.contentWindow;
       if (!frameWindow || ev.source !== frameWindow || ev.origin !== previewOrigin) return;
-      const data = ev.data as { type?: string; componentName?: string; prop?: string; args?: unknown[] } | null;
+      const data = previewNameValue(ev.data) as { type?: string; componentName?: string; prop?: string; args?: unknown[] } | null;
       if (!data || typeof data !== "object") return;
       if (data.type === "studio:ready") {
         readyRef.current = true;
@@ -311,7 +362,7 @@ export function LivePreviewStage({
     viewport === "mobile" && "mx-auto max-w-sm",
   );
 
-  if (preview.mode === "embedded" && embeddedSrc) {
+  if (previewNameText(preview.mode) === "embedded" && embeddedSrc) {
     return (
       <div className={cn("w-full", viewport === "mobile" && "mx-auto max-w-sm")}>
         <iframe
@@ -324,8 +375,8 @@ export function LivePreviewStage({
     );
   }
 
-  if ((preview.mode === "storybook" && preview.url && story) || (useStorybook && story)) {
-    const base = preview.mode === "storybook" && preview.url ? preview.url : STORYBOOK;
+  if ((previewNameText(preview.mode) === "storybook" && preview.url && story) || (useStorybook && story)) {
+    const base = previewNameText(preview.mode) === "storybook" && preview.url ? preview.url : STORYBOOK;
     return (
       <div className={cn("w-full", viewport === "mobile" && "mx-auto max-w-sm")}>
         <iframe
