@@ -85,10 +85,14 @@ function matches(written: SystemOperation, proposed: SystemOperation): boolean {
   }
 }
 
+export function clauseWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 function clausesOf(text: string) {
   const normalized = text.normalize("NFKC").toLowerCase().replace(/’/gu, "'").replace(/\s+/gu, " ").trim()
   if (normalized.length > 512 || /["“”«»`]|(?:^|\s)'[^']+'(?:\s|$)/u.test(normalized)) return []
-  return normalized.split(/[.!?;]+/u).filter((clause) => clause.trim() !== "").map(commandOf)
+  return normalized.split(/[.!?;]+/u).filter((clause) => clauseWritten(clause)).map(commandOf)
 }
 
 export function singleSystemCommand(text: string): SystemOperation | undefined {
