@@ -31,6 +31,8 @@ it("extract no video caption by a blank-rendering format or segment", () => {
   assert.strictEqual(videoExtractSelection({ formatKind: "ExtractAudio", sourceUrl: "" }), true)
   assert.strictEqual(videoExtractSegments([{ segs: [{ utf8: "Hello " }, { utf8: "\u200b" }, { utf8: "world" }] }]), "Hello world")
   assert.strictEqual(videoExtractSegments([{ segs: [{ utf8: "\u200b" }] }]), "")
+  assert.strictEqual(videoExtractSegments([{ segs: [{ utf8: "Hello" }, { utf8: " \u200b" }, { utf8: "world" }] }]), "Hello world")
+  assert.strictEqual(videoExtractSegments([{ segs: [{ utf8: "Hel\u200blo " }, { utf8: "world" }] }]), "Hello world")
   assert.strictEqual(normalizeCaptionText("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n\u200b\n\n00:00:03.000 --> 00:00:04.000\nHello"), "Hello")
   assert.strictEqual(videoExtractValue(" owner "), "owner")
 })

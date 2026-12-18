@@ -482,7 +482,13 @@ export function videoExtractSegments(events: unknown): string {
     for (const segment of segs) {
       if (typeof segment !== "object" || segment === null || Array.isArray(segment)) continue
       const text = (segment as Record<string, unknown>).utf8
-      if (typeof text === "string" && videoExtractText(text) !== undefined) parts.push(text)
+      if (typeof text !== "string") continue
+      const cleaned = videoExtractText(text)
+      if (cleaned === undefined) {
+        if (text.includes(" ")) parts.push(" ")
+      } else {
+        parts.push(`${/^\s/u.test(text) ? " " : ""}${cleaned}${/\s$/u.test(text) ? " " : ""}`)
+      }
     }
   }
   return parts.join("").replace(/\r\n?|\n/gu, " ").trim()
