@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { defaultPipelineHookMutatesPrimary, defaultPipelineHookSchedule, pipelineHookMetricRoomId, pipelineText, resolvePipelineHookSpec } from "../src/types/pipeline-hooks.vibe"
+
+it("A pipeline phase reads past its spelling", () => {
+  assert.strictEqual(pipelineText(" pre\u2066_model "), "pre_model")
+  assert.strictEqual(defaultPipelineHookSchedule("model_stream\u2069_chunk" as never), "concurrent")
+  assert.strictEqual(defaultPipelineHookMutatesPrimary("pre\u206a_model" as never), true)
+  assert.strictEqual(defaultPipelineHookMutatesPrimary("model_stream\ufe0f_chunk" as never), false)
+  const resolved = resolvePipelineHookSpec({ id: "ho\u2066ok", phase: "parallel_with_should\u2069_respond", handler: () => undefined } as never)
+  assert.strictEqual(resolved.id, "hook")
+  assert.strictEqual(resolved.phase, "parallel_with_should_respond")
+  assert.strictEqual(resolved.schedule, "concurrent")
+  assert.strictEqual(pipelineHookMetricRoomId({ phase: "pre\u206a_model", roomId: "room\ufe0f-1" } as never), "room-1")
+})

@@ -6,6 +6,42 @@ import { type Content, DEFAULT_UUID, type MentionContext, type UUID } from "./pr
 import type { State } from "./state.vibe"
 import type { IAgentRuntime } from "./runtime.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function pipelineText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function pipelineValue(value: unknown, depth = 0, seen: WeakSet<object> = new WeakSet()): unknown {
+  if (typeof value === "string") return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+  if (Array.isArray(value)) {
+    if (depth >= 32 || seen.has(value)) return value
+    seen.add(value)
+    const items = value.map((item) => pipelineValue(item, depth + 1, seen))
+    seen.delete(value)
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32 || seen.has(value)) return value
+    seen.add(value)
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = pipelineText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: pipelineValue(item, depth + 1, seen), writable: true, enumerable: true, configurable: true })
+      else plain[clean] = pipelineValue(item, depth + 1, seen)
+    }
+    seen.delete(value)
+    return plain
+  }
+  return value
+}
+
+export function pipelineName(value: unknown): string {
+  return typeof value === "string" ? pipelineText(value) : ""
+}
+
 export type OutgoingContentSource =
   | "simple"
   | "action"
@@ -166,7 +202,7 @@ const PIPELINE_PHASE_CONCURRENT_DEFAULT = new Set<PipelineHookPhase>([
 export function defaultPipelineHookSchedule(
   phase: PipelineHookPhase,
 ): PipelineHookSchedule {
-  return PIPELINE_PHASE_CONCURRENT_DEFAULT.has(phase) ? "concurrent" : "serial"
+  return PIPELINE_PHASE_CONCURRENT_DEFAULT.has(pipelineText(phase) as PipelineHookPhase) ? "concurrent" : "serial"
 }
 
 const PIPELINE_PHASE_MUTATES_PRIMARY_DEFAULT = new Set<PipelineHookPhase>([
@@ -180,11 +216,12 @@ const PIPELINE_PHASE_MUTATES_PRIMARY_DEFAULT = new Set<PipelineHookPhase>([
 export function defaultPipelineHookMutatesPrimary(
   phase: PipelineHookPhase,
 ): boolean {
-  return PIPELINE_PHASE_MUTATES_PRIMARY_DEFAULT.has(phase)
+  return PIPELINE_PHASE_MUTATES_PRIMARY_DEFAULT.has(pipelineText(phase) as PipelineHookPhase)
 }
 
 export function pipelineHookMetricRoomId(ctx: PipelineHookContext): UUID {
-  switch (ctx.phase) {
+  ctx = pipelineValue(ctx) as PipelineHookContext
+  switch (pipelineText(ctx.phase)) {
     case "incoming_before_compose":
     case "pre_should_respond":
     case "parallel_with_should_respond":
@@ -220,6 +257,7 @@ export type ResolvedPipelineHook = {
 export function sortPipelineHooksByPosition(
   hooks: ReadonlyArray<ResolvedPipelineHook>,
 ): ResolvedPipelineHook[] {
+  hooks = pipelineValue(hooks) as ResolvedPipelineHook[]
   return [...hooks].sort(
     (a, b) => a.position - b.position || a.id.localeCompare(b.id),
   )
@@ -228,12 +266,13 @@ export function sortPipelineHooksByPosition(
 export function resolvePipelineHookSpec(
   spec: PipelineHookSpec,
 ): ResolvedPipelineHook {
-  const phase = spec.phase
+  spec = pipelineValue(spec) as PipelineHookSpec
+  const phase = pipelineText(spec.phase) as PipelineHookPhase
   return {
-    id: spec.id,
+    id: pipelineText(spec.id),
     phase,
     position: spec.position ?? 0,
-    schedule: spec.schedule ?? defaultPipelineHookSchedule(phase),
+    schedule: spec.schedule === undefined ? defaultPipelineHookSchedule(phase) : pipelineText(spec.schedule) as PipelineHookSchedule,
     mutatesPrimary: spec.mutatesPrimary ?? defaultPipelineHookMutatesPrimary(phase),
     handler: spec.handler,
   }
