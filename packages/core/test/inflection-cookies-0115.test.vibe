@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { inflectionTermKeys } from "../src/utils/inflection-term-keys.vibe"
+
+it("cookies keep their cookie key beside the y spelling (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.include(inflectionTermKeys("cookies"), "cookie")
+  assert.include(inflectionTermKeys("babies"), "baby")
+  assert.include(inflectionTermKeys("classes"), "class")
+  assert.include(inflectionTermKeys("running"), "run")
+})
