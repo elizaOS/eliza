@@ -909,6 +909,12 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
     promise(() => workflowAction.handler(runtime, { entityId: owner, roomId, content: { text: request, source: "device" } } as Memory, undefined, { parameters }) as Promise<ActionResult>)
   const listed = try act({ action: "list" })
   const listedCapped = try act({ action: "list", limit: 1 }, requestingRoom.id, "Which workflows are scheduled today?")
+  const impossibleNamed = try act({ action: "list", date: "2031-02-29" })
+  const malformedNamed = try act({ action: "search", query: "wrap", date: "20/12/2026" })
+  try check(() => assert.deepStrictEqual(
+    [impossibleNamed.success, impossibleNamed.userFacingText, malformedNamed.success, malformedNamed.userFacingText],
+    [false, "Which date do you mean?", false, "Which date do you mean?"],
+  ))
   loseReadBack = true
   const unreadSearch = try act({ action: "search", query: "unmatched", limit: 1 })
   const waiting = try getScheduledTask(agent.runtime.adapter, checkin.taskId)

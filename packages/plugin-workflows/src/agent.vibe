@@ -55,6 +55,13 @@ function text(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined
 }
 
+function invalidNamedDay(value: unknown, now: number, zone: string): boolean {
+  if (value === undefined || value === null) return false
+  const named = text(value)
+  if (named === undefined) return typeof value !== "string"
+  return askedDay(named, now, zone) !== named
+}
+
 function parametersOf(options: unknown): Bag {
   const parameters = typeof options === "object" && options !== null && "parameters" in options ? options.parameters : undefined
   return typeof parameters === "object" && parameters !== null && !Array.isArray(parameters) ? parameters as Bag : {}
@@ -417,6 +424,9 @@ effect function readBeside(
 effect function listWorkflows(
   runtime: IAgentRuntime, service: WorkflowInstance["service"], op: "list" | "search", params: Bag, zone: Reading["timeZone"], nowMs: number,
 ): ActionResult!(WorkflowRefused | WorkflowReferenceRefused | WorkflowWriteFailed) {
+  if (invalidNamedDay(params.date, nowMs, zone)) {
+    return notApplied("WORKFLOW_DATE_INVALID", "Ask for a valid schedule date.", "Which date do you mean?")
+  }
   const nextCron = service.host.nextCron
   const query = text(params.query) ?? ""
   const workflows = (try service.listDefinitions(false)).map((row) => ({ ...service.definitionView(row), scheduleTrigger: row.spec.trigger }))
