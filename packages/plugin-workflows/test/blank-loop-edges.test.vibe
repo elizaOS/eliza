@@ -30,6 +30,8 @@ it("save, run or acknowledge no digest loop by a blank-rendering request", () =>
   assert.strictEqual(workflowsLoopSave({ ...save, mutationId: "\u200b" }), false)
   assert.strictEqual(workflowsLoopSave({ ...save, spec: { ...save.spec, sourceId: "\u200b" } }), false)
   assert.strictEqual(workflowsLoopSave({ ...save, spec: { ...save.spec, localTime: "25:00" } }), false)
+  assert.strictEqual(workflowsLoopSave({ ...save, spec: { ...save.spec, timeZone: "Foo/Bar" } }), false)
+  assert.strictEqual(workflowsLoopSave({ ...save, spec: { ...save.spec, timeZone: "UTC" } }), true)
   assert.strictEqual(workflowsLoopDossier({ confirmed: true, sourceId: "source-1", sourceRevision: "revision-1", mutationId: "mutation-1" }), true)
   assert.strictEqual(workflowsLoopDossier({ confirmed: true, sourceId: "\u200b", sourceRevision: "revision-1", mutationId: "mutation-1" }), false)
   assert.strictEqual(workflowsLoopAck({ clientId: "client-1", runId: "run-1", cursor: 3 }), true)

@@ -228,7 +228,10 @@ export function workflowsLoopSave(input: unknown): boolean {
   const spec = row.spec as Record<string, unknown>
   if (!exact(spec.sourceId) || !exact(spec.sourceRevision)) return false
   if (spec.template !== undefined && spec.template !== "morning" && spec.template !== "evening") return false
-  if (spec.timeZone !== undefined && !exact(spec.timeZone)) return false
+  if (spec.timeZone !== undefined) {
+    if (!exact(spec.timeZone)) return false
+    try { new Intl.DateTimeFormat("en-US", { timeZone: spec.timeZone as string }) } catch { return false }
+  }
   if (spec.localTime !== undefined && (typeof spec.localTime !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/u.test(spec.localTime))) return false
   if (spec.enabled !== undefined && typeof spec.enabled !== "boolean") return false
   if (spec.manualOnly !== undefined && typeof spec.manualOnly !== "boolean") return false
