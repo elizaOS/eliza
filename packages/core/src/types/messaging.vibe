@@ -4,6 +4,26 @@ import type { Memory } from "./memory.vibe"
 import type { Content, Metadata, UUID } from "./primitives.vibe"
 import type { IAgentRuntime } from "./runtime.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function sendText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function sendValue(value: unknown): unknown {
+  if (typeof value === "string") return sendText(value)
+  if (Array.isArray(value)) return value.map((item) => sendValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[sendText(key)] = sendValue(item)
+    return plain
+  }
+  return value
+}
+
+export function sendName(value: unknown): string {
+  return typeof value === "string" ? sendText(value) : ""
+}
+
 export interface TargetInfo {
   source: string
   channelId?: string
@@ -57,7 +77,8 @@ export interface SendHandlerReceipt {
 export function primarySendHandlerProviderMessageId(
   receipt: SendHandlerReceipt,
 ): string | undefined {
-  if (receipt.evidenceKind === "local-effect") return undefined
+  receipt = sendValue(receipt) as SendHandlerReceipt
+  if (sendName(receipt.evidenceKind) === "local-effect") return undefined
   return receipt.providerMessageIds[receipt.providerMessageIds.length - 1]
 }
 
@@ -169,6 +190,7 @@ function isSendHandlerReceipt(value: unknown): value is SendHandlerReceipt {
 export function isSendHandlerOutcome(
   value: unknown,
 ): value is SendHandlerOutcome {
+  value = sendValue(value)
   if (typeof value !== "object" || value === null || !("kind" in value)) {
     return false
   }
@@ -255,6 +277,7 @@ function memoryProviderMessageId(memory: Memory): string | undefined {
 export function inspectSendHandlerResult(
   value: Awaited<SendHandlerResult>,
 ): SendHandlerDisposition {
+  value = sendValue(value) as Awaited<SendHandlerResult>
   if (!value) {
     return {
       kind: "unknown",

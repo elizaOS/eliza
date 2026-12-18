@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { inspectSendHandlerResult, isSendHandlerOutcome, primarySendHandlerProviderMessageId, sendText } from "../src/types/messaging.vibe"
+
+it("A delivery outcome reads past its spelling", () => {
+  assert.strictEqual(sendText(" delivered\u2066 "), "delivered")
+  const receipt = { providerMessageIds: ["msg\u2069"], acceptedAt: 1, evidenceKind: "provider\u206a", persistence: { status: "persisted\ufe0f", memoryIds: [] } }
+  assert.strictEqual(isSendHandlerOutcome({ ["kind\u2066"]: "delivered\u2069", receipt, memories: [] }), true)
+  assert.strictEqual(primarySendHandlerProviderMessageId(receipt as never), "msg")
+  assert.strictEqual(inspectSendHandlerResult({ kind: "duplicate\u206a", priorDelivery: "in_flight\ufe0f" } as never).kind, "in_flight")
+  assert.strictEqual(isSendHandlerOutcome({ kind: "other\u2066" }), false)
+})
