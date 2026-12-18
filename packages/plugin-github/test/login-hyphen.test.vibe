@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { isGitHubLogin } from "../src/index.vibe"
+
+describe("GitHub login spelling", () => {
+  it("accepts logins GitHub can hold", () => {
+    for (const login of ["octocat", "octo-cat", "a", "A1-b2-C3", "a".repeat(39)]) {
+      assert.strictEqual(isGitHubLogin(login), true, login)
+    }
+  })
+
+  it("refuses hyphens no GitHub login can hold", () => {
+    for (const login of ["-octocat", "octocat-", "octo--cat", "-", "a".repeat(40), "octo cat", "octo_cat", ""]) {
+      assert.strictEqual(isGitHubLogin(login), false, login)
+    }
+  })
+})
