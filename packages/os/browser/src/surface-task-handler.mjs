@@ -7,16 +7,69 @@ import { BridgeError } from "./protocol.mjs";
 import { createTaskBindings } from "./task-bindings.mjs";
 import { createTaskGuidance } from "./task-guidance.mjs";
 
+// eslint-disable-next-line no-control-regex
+export function surfaceText(value) {
+  return String(value).replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim();
+}
+
+export function surfaceType(value) {
+  return surfaceText(value).toLowerCase().replace(/[\s_]+/g, "-");
+}
+
+export function surfaceId(value) {
+  const text = surfaceText(value);
+  const plain = text.startsWith("{") && text.endsWith("}") ? text.slice(1, -1) : text;
+  return /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(plain) ? plain.toLowerCase() : plain;
+}
+
+export function surfaceMainFrame(value) {
+  return value === 0 || (typeof value === "string" && surfaceText(value) === "0");
+}
+
+function plainKeys(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const plain = {};
+  for (const [key, entry] of Object.entries(value)) plain[surfaceText(key)] = entry;
+  return plain;
+}
+
+function plainMessage(raw) {
+  const message = plainKeys(raw);
+  if (!message || typeof message !== "object") return message;
+  if (typeof message.type === "string") message.type = surfaceType(message.type);
+  if (typeof message.id === "string") message.id = surfaceId(message.id);
+  if (message.guidance && typeof message.guidance === "object") {
+    message.guidance = plainKeys(message.guidance);
+    if (typeof message.guidance.kind === "string") message.guidance.kind = surfaceType(message.guidance.kind);
+    if (typeof message.guidance.tone === "string") message.guidance.tone = surfaceType(message.guidance.tone);
+  }
+  if (message.command && typeof message.command === "object") {
+    message.command = plainKeys(message.command);
+    if (typeof message.command.subaction === "string") message.command.subaction = surfaceType(message.command.subaction);
+    if (typeof message.command.id === "string") message.command.id = surfaceId(message.command.id);
+    if (typeof message.command.direction === "string") message.command.direction = surfaceType(message.command.direction);
+    if (typeof message.command.selector === "string") message.command.selector = surfaceText(message.command.selector);
+    if (typeof message.command.expectedSelector === "string") message.command.expectedSelector = surfaceText(message.command.expectedSelector);
+  }
+  return message;
+}
+
 const parseUrl = (value) => {
   if (typeof value !== "string") return null;
   try {
-    return new URL(value);
+    const url = new URL(surfaceText(value));
+    url.hostname = surfaceText(url.hostname).toLowerCase().replace(/\.$/, "");
+    return url;
   } catch {
     return null;
   }
 };
+const originText = (value) => {
+  const url = parseUrl(value);
+  return url ? url.origin : surfaceText(value).toLowerCase().replace(/\.$/, "");
+};
 const validPageId = (id) =>
-  typeof id === "string" && /^[A-Za-z0-9_.:-]{1,128}$/.test(id);
+  typeof id === "string" && /^[A-Za-z0-9_.:-]{1,128}$/.test(surfaceId(id));
 const failure = (code, message) =>
   Object.assign(new BridgeError(code, message), { code });
 const stale = () =>
@@ -58,17 +111,17 @@ export function createSurfaceTaskHandler({
       executeScript: async ({ target, func, args, world }) => {
         if (
           !alive() ||
-          world !== "ISOLATED" ||
+          surfaceText(world ?? "").toUpperCase() !== "ISOLATED" ||
           target.frameIds?.length !== 1 ||
-          target.frameIds[0] !== 0
+          !surfaceMainFrame(target.frameIds[0])
         )
           throw stale();
-        const id = target.tabId;
+        const id = typeof target.tabId === "string" ? surfaceId(target.tabId) : target.tabId;
         if (
           func === pageGuidance &&
-          ["hide", "pause"].includes(args[0]?.kind)
+          ["hide", "pause"].includes(surfaceType(args[0]?.kind ?? ""))
         ) {
-          const result = await cleanup(id, args[0].kind);
+          const result = await cleanup(id, surfaceType(args[0].kind));
           if (!alive()) throw stale();
           return [{ result }];
         }
@@ -97,8 +150,8 @@ export function createSurfaceTaskHandler({
         });
         if (!alive() || !page.isCurrent() || !observation.page.isCurrent())
           throw stale();
-        if (reply.documentId !== observation.documentId) throw stale();
-        return [{ documentId: reply.documentId, result: reply.result }];
+        if (surfaceId(reply.documentId ?? "") !== surfaceId(observation.documentId)) throw stale();
+        return [{ documentId: surfaceId(reply.documentId), result: reply.result }];
       },
     },
   };
@@ -149,7 +202,7 @@ export function createSurfaceTaskHandler({
       const url = parseUrl(page.url);
       if (!url || url.protocol !== "https:" || url.username || url.password)
         return null;
-      return { tabId: page.id, origin: url.origin, title: page.title ?? "" };
+      return { tabId: surfaceId(page.id), origin: url.origin, title: page.title ?? "" };
     }
     if (message.type === "task-guide") {
       if (
@@ -216,12 +269,12 @@ export function createSurfaceTaskHandler({
     const valid = () =>
       current() &&
       scoped.current() &&
-      page?.id === command.id &&
+      page !== undefined && page !== null && surfaceId(page.id) === command.id &&
       page.isCurrent();
     requireCurrent(valid);
     if (key !== undefined) records.set(key, "admitted");
     if (command.subaction === "snapshot") {
-      observations.delete(page.id);
+      observations.delete(surfaceId(page.id));
       const reply = await control(
         page,
         {
@@ -239,26 +292,26 @@ export function createSurfaceTaskHandler({
       const result = reply?.result;
       const resultUrl = parseUrl(result?.url);
       if (
-        reply?.frameScope !== "main" ||
+        surfaceType(reply?.frameScope ?? "") !== "main" ||
         typeof reply.documentId !== "string" ||
         !result?.complete ||
         typeof result.snapshotId !== "string" ||
         !Array.isArray(result.elements) ||
         !resultUrl ||
-        resultUrl.origin !== scoped.command.taskPolicy.origin
+        resultUrl.origin !== originText(scoped.command.taskPolicy.origin)
       )
         throw failure(
           "INCOMPLETE_SNAPSHOT",
           "The native page observation is incomplete or changed origin.",
         );
-      observations.set(page.id, {
+      observations.set(surfaceId(page.id), {
         page,
-        documentId: reply.documentId,
-        snapshotId: result.snapshotId,
+        documentId: surfaceId(reply.documentId),
+        snapshotId: surfaceId(result.snapshotId),
       });
       return {
-        id: page.id,
-        snapshotId: result.snapshotId,
+        id: surfaceId(page.id),
+        snapshotId: surfaceId(result.snapshotId),
         frames: [
           {
             ...result,
@@ -276,12 +329,12 @@ export function createSurfaceTaskHandler({
         ],
       };
     }
-    const observation = observations.get(page.id);
-    const match = /^([0-9a-f-]{36}):0:(\d+)$/.exec(command.selector ?? "");
+    const observation = observations.get(surfaceId(page.id));
+    const match = /^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}):0:(\d+)$/.exec(surfaceText(command.selector ?? ""));
     if (
       !observation?.page.isCurrent() ||
       !match ||
-      match[1] !== observation.snapshotId
+      surfaceId(match[1]) !== surfaceId(observation.snapshotId)
     )
       throw stale();
     if (checking) {
@@ -300,7 +353,7 @@ export function createSurfaceTaskHandler({
       );
       if (
         !valid() ||
-        observations.get(page.id) !== observation ||
+        observations.get(surfaceId(page.id)) !== observation ||
         !observation.page.isCurrent() ||
         reply.frameScope !== "main" ||
         reply.documentId !== observation.documentId ||
@@ -320,7 +373,7 @@ export function createSurfaceTaskHandler({
         valid,
       );
       requireCurrent(() => valid() && feedback.current());
-      observations.delete(page.id);
+      observations.delete(surfaceId(page.id));
       inputDispatched = true;
       const reply = await control(
         page,
@@ -379,7 +432,7 @@ export function createSurfaceTaskHandler({
   };
   const handle = (input, { signal } = {}) => {
     // Copy before queueing; a caller cannot change authority during an await.
-    const message = structuredClone(input);
+    const message = plainMessage(structuredClone(input));
     const invoke = async () => {
       try {
         if (message?.type === "task-bind") {
@@ -387,7 +440,8 @@ export function createSurfaceTaskHandler({
         }
         return await run(message, signal);
       } catch (error) {
-        if (error?.kind && !error.code) error.code = error.kind;
+        if (error?.kind && !error.code) error.code = surfaceText(error.kind).toUpperCase().replace(/[\s-]+/g, "_");
+        else if (error?.code) error.code = surfaceText(error.code).toUpperCase().replace(/[\s-]+/g, "_");
         throw error;
       }
     };
