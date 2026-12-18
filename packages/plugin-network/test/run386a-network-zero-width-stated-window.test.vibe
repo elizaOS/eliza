@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { isoEpochDay, statedNetworkWindow } from "../src/dates.vibe"
+
+describe("network zero-width stated window", () => {
+  it.effect("reads the stated window its zero-width characters hide", effect () => {
+    const wednesday = isoEpochDay("2026-10-14")
+    const window = statedNetworkWindow("I'm in Lisbon unt\u200bil Friday\u2066\u2069\u206a\ufe0f", wednesday)
+    try Effect.try(() => {
+      assert.strictEqual(window.begins, -1)
+      assert.strictEqual(new Date(window.ends * 86_400_000).toISOString().slice(0, 10), "2026-10-16")
+    })
+  })
+})
