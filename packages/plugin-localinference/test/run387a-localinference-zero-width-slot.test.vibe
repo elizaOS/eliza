@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { slotNamed } from "../src/models.vibe"
+
+describe("local inference zero-width slot", () => {
+  it.effect("assigns the model slot its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(slotNamed("TEXT_\u200bSMALL\u2066\u2069\u206a\ufe0f"), "TextSmallSlot")
+      assert.strictEqual(slotNamed("text_small"), undefined)
+      assert.strictEqual(slotNamed("\u200b"), undefined)
+    })
+  })
+})
