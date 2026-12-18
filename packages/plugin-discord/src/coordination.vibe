@@ -64,7 +64,7 @@ export function getGroupCoordinationConfig(runtime: IAgentRuntime): GroupCoordin
 }
 
 export function speakerLeaseId(accountId: string, channelId: string, anchorMessageId: string): string {
-  return `${accountId}:${channelId}:${anchorMessageId}`
+  return JSON.stringify([accountId, channelId, anchorMessageId])
 }
 
 export function deterministicDiscordNonce(seed: string): string {
