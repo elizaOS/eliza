@@ -4,6 +4,7 @@ import {
   canActionRun,
   defineAction,
   hasOwnerAccess,
+  parseWorkStatusValue,
   promoteSubactionsToActions,
   serviceContractKey,
   serviceOf,
@@ -118,23 +119,17 @@ const FAST_SMALL_OPS: ReadonlySet<TaskOp> = new Set([
   "reopen",
 ])
 
-const TASK_STATUS_ALIASES: Readonly<Record<string, OrchestratorTaskStatus>> = {
-  open: "open",
-  active: "active",
-  waiting_on_user: "waiting_on_user",
-  blocked: "blocked",
-  validating: "validating",
-  done: "done",
-  complete: "done",
-  completed: "done",
-  failed: "failed",
-  error: "failed",
-  errored: "failed",
-  failure: "failed",
-  archived: "archived",
-  interrupted: "interrupted",
-  paused: "interrupted",
-}
+const TASK_STATUSES: readonly OrchestratorTaskStatus[] = [
+  "open",
+  "active",
+  "waiting_on_user",
+  "blocked",
+  "validating",
+  "done",
+  "failed",
+  "archived",
+  "interrupted",
+]
 
 const ABSENT_SENTINELS: ReadonlySet<string> = new Set([
   "none",
@@ -927,9 +922,9 @@ function handleHistory(acp: AcpService | undefined, tasks: OrchestratorTaskServi
   if (!Schema.is(Schema.Array(Schema.String))(rawStatuses)) return failResult("history", "INVALID_STATUS", "Use a list of task status names.")
   const parsedStatuses: OrchestratorTaskStatus[] = []
   for (const raw of rawStatuses) {
-    const key = raw.trim().toLowerCase()
-    if (!Object.hasOwn(TASK_STATUS_ALIASES, key)) return failResult("history", "INVALID_STATUS", `Unknown task status: ${raw}`)
-    parsedStatuses.push(TASK_STATUS_ALIASES[key]!)
+    const status = parseWorkStatusValue(raw, TASK_STATUSES)
+    if (status === undefined) return failResult("history", "INVALID_STATUS", `Unknown task status: ${raw}`)
+    parsedStatuses.push(status as OrchestratorTaskStatus)
   }
   const window = strParam(bag, "window")
   const statuses = parsedStatuses.length > 0 ? parsedStatuses : (window === "active" ? [...IN_FLIGHT_TASK_STATUSES] : undefined)

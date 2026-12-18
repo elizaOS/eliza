@@ -1,0 +1,81 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import {
+  normalizeWorkStatusValue,
+  parseWorkStatusValue,
+} from "../src/utils/work-status.vibe"
+
+it('work status spellings read as the state they name (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  assert.strictEqual(normalizeWorkStatusValue("pending"), "pending")
+  assert.strictEqual(normalizeWorkStatusValue(" Pending "), "pending")
+  assert.strictEqual(normalizeWorkStatusValue("open"), "pending")
+  assert.strictEqual(normalizeWorkStatusValue("not started"), "pending")
+  assert.strictEqual(normalizeWorkStatusValue("TodoPending"), "pending")
+  assert.strictEqual(normalizeWorkStatusValue("in progress"), "in_progress")
+  assert.strictEqual(normalizeWorkStatusValue("in-progress"), "in_progress")
+  assert.strictEqual(normalizeWorkStatusValue("active"), "in_progress")
+  assert.strictEqual(normalizeWorkStatusValue("waiting on user"), "waiting_on_user")
+  assert.strictEqual(normalizeWorkStatusValue("awaiting input"), "waiting_on_user")
+  assert.strictEqual(normalizeWorkStatusValue("blocked"), "blocked")
+  assert.strictEqual(normalizeWorkStatusValue("in review"), "validating")
+  assert.strictEqual(normalizeWorkStatusValue("done"), "completed")
+  assert.strictEqual(normalizeWorkStatusValue("finished"), "completed")
+  assert.strictEqual(normalizeWorkStatusValue("status: done"), "completed")
+  assert.strictEqual(normalizeWorkStatusValue("error"), "failed")
+  assert.strictEqual(normalizeWorkStatusValue("canceled"), "cancelled")
+  assert.strictEqual(normalizeWorkStatusValue("archived"), "archived")
+  assert.strictEqual(normalizeWorkStatusValue("paused"), "interrupted")
+  assert.strictEqual(normalizeWorkStatusValue("on hold"), "interrupted")
+})
+
+it("fullwidth and zero-width spellings canonicalise", () => {
+  assert.strictEqual(normalizeWorkStatusValue("ｉｎ ｐｒｏｇｒｅｓｓ"), "in_progress")
+  assert.strictEqual(normalizeWorkStatusValue("do\u200bne"), "completed")
+  assert.strictEqual(normalizeWorkStatusValue("\ufeffpending"), "pending")
+})
+
+it("an allowed scale reads its own spelling of a state", () => {
+  const todo = ["pending", "in_progress", "completed", "cancelled"] as const
+  const orchestrator = [
+    "open",
+    "active",
+    "waiting_on_user",
+    "blocked",
+    "validating",
+    "done",
+    "failed",
+    "archived",
+    "interrupted",
+  ] as const
+  assert.strictEqual(parseWorkStatusValue("open", todo), "pending")
+  assert.strictEqual(parseWorkStatusValue("pending", orchestrator), "open")
+  assert.strictEqual(parseWorkStatusValue("active", todo), "in_progress")
+  assert.strictEqual(parseWorkStatusValue("in progress", orchestrator), "active")
+  assert.strictEqual(parseWorkStatusValue("done", todo), "completed")
+  assert.strictEqual(parseWorkStatusValue("completed", orchestrator), "done")
+  assert.strictEqual(parseWorkStatusValue("waiting", orchestrator), "waiting_on_user")
+})
+
+it("a state outside the scale is refused, not folded into a neighbour", () => {
+  const todo = ["pending", "in_progress", "completed", "cancelled"] as const
+  const orchestrator = ["open", "active", "done", "failed", "archived"] as const
+  assert.strictEqual(parseWorkStatusValue("failed", todo), undefined)
+  assert.strictEqual(parseWorkStatusValue("blocked", todo), undefined)
+  assert.strictEqual(parseWorkStatusValue("cancelled", orchestrator), undefined)
+})
+
+it("ambiguous and different-axis values are refused, not guessed", () => {
+  assert.strictEqual(normalizeWorkStatusValue("closed"), undefined)
+  assert.strictEqual(normalizeWorkStatusValue("stopped"), undefined)
+  assert.strictEqual(normalizeWorkStatusValue("deleted"), undefined)
+  assert.strictEqual(normalizeWorkStatusValue("draft"), undefined)
+  assert.strictEqual(normalizeWorkStatusValue("scheduled"), undefined)
+  assert.strictEqual(normalizeWorkStatusValue("overdue"), undefined)
+  assert.strictEqual(normalizeWorkStatusValue("ready"), undefined)
+  assert.strictEqual(normalizeWorkStatusValue("busy"), undefined)
+  assert.strictEqual(normalizeWorkStatusValue("none"), undefined)
+  assert.strictEqual(normalizeWorkStatusValue("any"), undefined)
+  assert.strictEqual(normalizeWorkStatusValue("constructor"), undefined)
+  assert.strictEqual(normalizeWorkStatusValue(3), undefined)
+  assert.strictEqual(normalizeWorkStatusValue(null), undefined)
+})

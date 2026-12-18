@@ -1,6 +1,7 @@
 // spec/core/protocols.md, "A store holds only values of the version it declares"
 import { Foreign, promised } from "./edge.vibe"
 import { sha256Hex } from "./runtime/trajectory-provider-attribution.vibe"
+import { parseWorkStatusValue } from "./utils/work-status.vibe"
 
 export const SHARED_TODO_SNAPSHOT_VERSION = 2 as const
 export const SHARED_TODO_MUTATION_WIRE_VERSION = 1 as const
@@ -207,7 +208,8 @@ module contract {
     if (!isRecord(value)) {
       return invalid("TODO_SNAPSHOT_INVALID_RECORD", `todos[${index}] must be an object`)
     }
-    if (!SHARED_TODO_STATUSES.includes(value.status as SharedTodoStatus)) {
+    const status = parseWorkStatusValue(value.status, SHARED_TODO_STATUSES)
+    if (status === undefined) {
       return invalid("TODO_SNAPSHOT_INVALID_STATUS", `todos[${index}].status is invalid`)
     }
     if (!isRecord(value.metadata)) {
@@ -225,7 +227,7 @@ module contract {
       worldId: nullableUuid(value.worldId, `todos[${index}].worldId`),
       content: requiredString(value.content, `todos[${index}].content`, MAX_CONTENT_LENGTH),
       activeForm: requiredString(value.activeForm, `todos[${index}].activeForm`, MAX_ACTIVE_FORM_LENGTH),
-      status: value.status as SharedTodoStatus,
+      status: status as SharedTodoStatus,
       parentSourceId: nullableUuid(value.parentSourceId, `todos[${index}].parentSourceId`),
       parentTrajectoryStepId: nullableString(value.parentTrajectoryStepId, `todos[${index}].parentTrajectoryStepId`),
       metadata: canonicalJsonValue(value.metadata, `todos[${index}].metadata`) as Record<string, TodoSnapshotJsonValue>,

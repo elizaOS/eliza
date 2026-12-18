@@ -1,0 +1,111 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+
+const INVISIBLE = /[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0]/gu
+export const WORK_STATUS_VALUES = [
+  "pending",
+  "in_progress",
+  "waiting_on_user",
+  "blocked",
+  "validating",
+  "completed",
+  "failed",
+  "cancelled",
+  "archived",
+  "interrupted",
+] as const
+export type WorkStatusValue = (typeof WORK_STATUS_VALUES)[number]
+// One state, several scale spellings: pending is open on the
+// orchestrator scale, in_progress is active there, completed is
+// done there, and waiting_on_user is plain waiting elsewhere.
+const SCALE_SPELLINGS: Readonly<Record<WorkStatusValue, readonly string[]>> = {
+  pending: ["pending", "open"],
+  in_progress: ["in_progress", "active"],
+  waiting_on_user: ["waiting_on_user", "waiting"],
+  blocked: ["blocked"],
+  validating: ["validating"],
+  completed: ["completed", "done"],
+  failed: ["failed"],
+  cancelled: ["cancelled", "canceled"],
+  archived: ["archived"],
+  interrupted: ["interrupted", "paused"],
+}
+const ALIASES: Readonly<Record<string, WorkStatusValue>> = {
+  pending: "pending", open: "pending", todo: "pending", "to do": "pending",
+  "not started": "pending", unstarted: "pending", queued: "pending",
+  new: "pending", reopened: "pending", todopending: "pending",
+  "todo pending": "pending",
+  "in progress": "in_progress", inprogress: "in_progress",
+  active: "in_progress", started: "in_progress", working: "in_progress",
+  underway: "in_progress", ongoing: "in_progress", doing: "in_progress",
+  running: "in_progress", wip: "in_progress",
+  "work in progress": "in_progress", "in flight": "in_progress",
+  inflight: "in_progress", todoinprogress: "in_progress",
+  "todo in progress": "in_progress",
+  waiting: "waiting_on_user", "waiting on user": "waiting_on_user",
+  waitingonuser: "waiting_on_user", "waiting for user": "waiting_on_user",
+  "waiting for input": "waiting_on_user", "awaiting user": "waiting_on_user",
+  "awaiting input": "waiting_on_user", "needs input": "waiting_on_user",
+  blocked: "blocked", "is blocked": "blocked",
+  validating: "validating", validation: "validating",
+  verifying: "validating", verification: "validating",
+  "in validation": "validating", reviewing: "validating",
+  "in review": "validating",
+  completed: "completed", complete: "completed", done: "completed",
+  finished: "completed", finish: "completed", succeeded: "completed",
+  successful: "completed", success: "completed", resolved: "completed",
+  todocompleted: "completed", "todo completed": "completed",
+  failed: "failed", failure: "failed", error: "failed", errored: "failed",
+  failing: "failed", unsuccessful: "failed",
+  cancelled: "cancelled", canceled: "cancelled", cancel: "cancelled",
+  cancelling: "cancelled", canceling: "cancelled", aborted: "cancelled",
+  abort: "cancelled", todocancelled: "cancelled",
+  "todo cancelled": "cancelled", todocanceled: "cancelled",
+  archived: "archived", archive: "archived", archiving: "archived",
+  interrupted: "interrupted", paused: "interrupted", pause: "interrupted",
+  suspended: "interrupted", halted: "interrupted", "on hold": "interrupted",
+}
+function cleaned(value: string): string {
+  return value
+    .normalize("NFKC")
+    .replace(INVISIBLE, "")
+    .replace(/[’‘]/gu, "'")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .replace(/^(['"])(.*)\1$/u, "$2")
+    .trim()
+    .replace(/[,;.!]$/u, "")
+    .trim()
+    .toLowerCase()
+    .replace(/['.]/gu, "")
+    .replace(/[-_/]+/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .replace(/^(?:status|state)[:\s]+/u, "")
+    .trim()
+}
+function own<T>(table: Readonly<Record<string, T>>, key: string): T | undefined {
+  return Object.hasOwn(table, key) ? table[key] : undefined
+}
+export function parseWorkStatusValue(
+  value: unknown,
+  allowed?: readonly string[],
+): string | undefined {
+  if (typeof value !== "string") return undefined
+  const key = cleaned(value)
+  let status = own(ALIASES, key)
+  if (status === undefined && key.endsWith(" status")) {
+    status = own(ALIASES, key.slice(0, -" status".length))
+  }
+  if (status === undefined) return undefined
+  if (allowed === undefined) return status
+  // A state the surface's scale does not hold is refused, not
+  // folded into a neighbour: a cancelled task is not archived,
+  // and a failed to-do is not a completed one.
+  return SCALE_SPELLINGS[status].find((choice) => allowed.includes(choice))
+}
+export function normalizeWorkStatusValue(
+  value: unknown,
+  allowed?: readonly string[],
+): string | undefined {
+  return parseWorkStatusValue(value, allowed)
+}
