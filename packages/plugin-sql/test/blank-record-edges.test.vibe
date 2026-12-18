@@ -32,6 +32,7 @@ it("filter or patch no SQL record by a blank-rendering key or path", () => {
   assert.strictEqual(sqlRecordPatch([{ op: "set", path: "profile.name", value: "Ana" }]), true)
   assert.strictEqual(sqlRecordPatch([{ op: "set", path: "profile.\u200b", value: "Ana" }]), false)
   assert.strictEqual(sqlRecordPatch([{ op: "increment", path: "count", value: Number.NaN }]), false)
+  assert.strictEqual(sqlRecordPatch([]), false)
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {

@@ -372,7 +372,7 @@ module node {
   }
 
   function applyPatchOps(base: Record<string, unknown>, ops: readonly PatchOp[]): Record<string, unknown> {
-    if (!sqlRecordPatch(ops)) throw new ElizaError("SQL record patch names nothing visible", { code: "SQL_INVALID_PATCH" })
+    if (ops.length > 0 && !sqlRecordPatch(ops)) throw new ElizaError("SQL record patch names nothing visible", { code: "SQL_INVALID_PATCH" })
     const next: Record<string, unknown> = structuredClone(base)
     for (const op of ops) {
       const segments = op.path.split(".").filter((s) => s.length > 0)
@@ -596,7 +596,7 @@ module node {
     })
   }
   export function sqlRecordPatch(ops: unknown): boolean {
-    if (!Array.isArray(ops)) return false
+    if (!Array.isArray(ops) || ops.length === 0) return false
     return ops.every((op) => {
       if (typeof op !== "object" || op === null || Array.isArray(op)) return false
       const row = op as Record<string, unknown>
