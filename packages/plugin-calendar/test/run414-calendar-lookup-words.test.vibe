@@ -21,6 +21,9 @@ describe("calendar lookup word normalisation", () => {
       assert.deepStrictEqual(titles("appointments", "Dentist appointment"), ["Dentist appointment"])
       assert.deepStrictEqual(titles("classes", "Yoga class"), ["Yoga class"])
       assert.deepStrictEqual(titles("buses", "Bus to town"), ["Bus to town"])
+      assert.deepStrictEqual(titles("chaos", "Chao"), [])
+      assert.deepStrictEqual(titles("chaos", "Chaos theory"), ["Chaos theory"])
+      assert.deepStrictEqual(titles("photos", "Photo walk"), ["Photo walk"])
     })
   })
 

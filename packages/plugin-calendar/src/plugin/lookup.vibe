@@ -10,7 +10,7 @@ const latinLetters: Record<string, string> = { "ø": "o", "æ": "ae", "ß": "ss"
 const latinFolded = (text: string) => text.normalize("NFKC").normalize("NFD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFKC").toLowerCase().trim().replace(/[øæßđłþœð]/gu, (letter) => latinLetters[letter] ?? letter)
 const words = (text: string, norm: (s: string) => string) => norm(text).split(/[^\p{L}\p{N}'’]+/u).map((word) => word.replace(/['’]s$/u, "").replace(/^['’]+|['’]+$/gu, "")).filter((word) => word !== "")
 
-const invariant = new Set(["news", "lens", "series", "species"])
+const invariant = new Set(["news", "lens", "series", "species", "chaos"])
 
 function forms(word: string): readonly string[] {
   // Words whose final s is not a plural must not stem into a different word:
