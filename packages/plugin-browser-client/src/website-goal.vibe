@@ -188,7 +188,8 @@ export function parseCompletionReview(
   attempt: number,
 ): ParsedCompletionReview {
   const requirements = contract.segments.filter((segment): segment is CanonicalGoalSegment & { readonly role: "requirement"; readonly kind: GoalRequirementKind } => segment.role === "requirement")
-  const sourceMap = new Map(sources.map((source) => [source.id, source.text]))
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const sourceMap = new Map(sources.map((source) => [source.id.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim(), source.text]))
   const top = record(rawModelOutput)
   const reqObj = top === undefined ? undefined : record(field(top, "requirements"))
   const exactTopKeys = top !== undefined && hasExactKeys(top, REVIEW_TOP_KEYS) && reqObj !== undefined
@@ -212,7 +213,8 @@ export function parseCompletionReview(
           const qExact = qObj !== undefined && hasExactKeys(qObj, QUOTE_KEYS)
           const sourceIdRaw = qObj === undefined ? undefined : field(qObj, "sourceId")
           const textRaw = qObj === undefined ? undefined : field(qObj, "text")
-          const sourceId = typeof sourceIdRaw === "string" ? sourceIdRaw : ""
+          // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+          const sourceId = typeof sourceIdRaw === "string" ? sourceIdRaw.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() : ""
           const text = typeof textRaw === "string" ? textRaw : ""
           const sourceText = sourceMap.get(sourceId)
           specQuotes.push({
