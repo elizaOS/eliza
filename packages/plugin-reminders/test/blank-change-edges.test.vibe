@@ -30,6 +30,9 @@ it("save no reminders document by a blank-rendering list or item identity", () =
   assert.strictEqual(remindersChangeDocument({ ...document, lists: [{ id: "\u200b", name: "Home" }] }), false)
   assert.strictEqual(remindersChangeDocument({ ...document, items: [{ id: "item-1", listId: "list-1", title: "\u200b" }] }), false)
   assert.strictEqual(remindersChangeDocument({ ...document, deletedAgentTaskIds: ["\u200b"] }), false)
+  assert.strictEqual(remindersChangeDocument({ ...document, lists: [{ id: "list-1", name: "Home" }, { id: "list-1", name: "Work" }] }), false)
+  assert.strictEqual(remindersChangeDocument({ ...document, items: [{ id: "item-1", listId: "list-1", title: "Call" }, { id: "item-1", listId: "list-1", title: "Write" }] }), false)
+  assert.strictEqual(remindersChangeDocument({ ...document, deletedAgentTaskIds: ["task-1", "task-1"] }), false)
   assert.strictEqual(remindersChangeValue(" owner "), "owner")
 })
 
