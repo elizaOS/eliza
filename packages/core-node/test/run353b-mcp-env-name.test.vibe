@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { validateMcpServerConfigPromise } from "../src/security/mcp-server-config.vibe"
+
+it("No MCP server spawns under an environment name that is not a name", async () => {
+  const base = { type: "stdio", command: "node", args: ["server.js"] }
+  assert.ok(await validateMcpServerConfigPromise({ ...base, env: { "1A": "x" } }))
+  assert.ok(await validateMcpServerConfigPromise({ ...base, env: { "A B": "x" } }))
+  assert.strictEqual(await validateMcpServerConfigPromise({ ...base, env: { GOOD_1: "x" } }), null)
+  assert.strictEqual(await validateMcpServerConfigPromise({ ...base, env: { "ProgramFiles(x86)": "C:\\Program Files (x86)" } }), null)
+})

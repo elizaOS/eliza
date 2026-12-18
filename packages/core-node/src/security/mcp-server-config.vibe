@@ -149,7 +149,7 @@ function blockedMcpEnvPrefix(upperKey: string): string | null {
 }
 
 function rejectMcpEnvEntry(key: string, value: string): string | null {
-  if (key.length === 0 || key !== key.trim() || key.includes("\0") || key.includes("=")) {
+  if (!/^[A-Za-z_][A-Za-z0-9_()]*$/.test(key)) {
     return `env variable name "${key}" is invalid and not allowed`
   }
   if (isBlockedObjectKey(key)) {
