@@ -1,0 +1,11 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import { extractErrorBodyMessage } from "../src/errors.vibe"
+
+it("bounds a JSON error message the way a plain error body is bounded (spec/openai/index.md, \"Story: Use an OpenAI-compatible model for the requested capability\")", () => {
+  const long = "x".repeat(400)
+  assert.strictEqual(extractErrorBodyMessage(JSON.stringify({ error: { message: long } }))?.length, 300)
+  assert.strictEqual(extractErrorBodyMessage(JSON.stringify({ message: "  rate\n\t limited  " })), "rate limited")
+  assert.strictEqual(extractErrorBodyMessage(JSON.stringify({ error: "short" })), "short")
+  assert.strictEqual(extractErrorBodyMessage(long)?.length, 300)
+})
