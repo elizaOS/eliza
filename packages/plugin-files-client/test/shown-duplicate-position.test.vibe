@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { resolveShown, type ShownResults } from "../src/storage/view.vibe"
+
+const shown: ShownResults = { filter: { text: "a" }, label: "a", paths: ["/a.txt", "/b.txt"], complete: true, empty: false }
+
+it("a shown position listed twice resolves no card", () => {
+  assert.deepStrictEqual(resolveShown(shown, [1, 2]), ["/a.txt", "/b.txt"])
+  assert.strictEqual(resolveShown(shown, [1, 1]), undefined)
+  assert.strictEqual(resolveShown(shown, [2, 1, 2]), undefined)
+})

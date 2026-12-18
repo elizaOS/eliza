@@ -22,6 +22,7 @@ export error ShownUnresolved { positions: readonly number[] }
 type ViewFacts = Pick<FileRequest, "active" | "epoch" | "generation" | "load">
 
 export function resolveShown(shown: ShownResults | undefined, positions: readonly number[]): readonly string[] | undefined {
+  if (new Set(positions).size !== positions.length) return undefined
   const paths = positions.flatMap((position) => shown?.paths[position - 1] ?? [])
   return shownResolved({ positions: positions.length, resolvedPaths: paths.length, resultsShown: shown !== undefined }) ? paths : undefined
 }
