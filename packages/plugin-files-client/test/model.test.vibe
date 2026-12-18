@@ -14,6 +14,9 @@ it("a free name fits the 255-byte name limit its own validation enforces", () =>
   assert.equal(validName(freed), freed)
   assert.equal(freeName("a (1).txt", ["a (1).txt"]), "a (2).txt")
   assert.equal(freeName("a.txt", []), "a.txt")
+  const untakenLong = `${"a".repeat(252)}.txt`
+  assert.equal(freeName(untakenLong, [long]), `${"a".repeat(247)} (1).txt`)
+  assert.equal(freeName(untakenLong, []), long)
 })
 
 it("a valid name is bounded in bytes, not characters", () => {

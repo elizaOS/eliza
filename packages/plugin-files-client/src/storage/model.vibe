@@ -149,7 +149,9 @@ export function freeName(name: string, taken: Iterable<string>, directory = fals
     if (nameBytes(name) <= 255) return name
     if (nameBytes(extension) >= 255) return undefined
     const fitted = fitStem(dot > 0 ? name.slice(0, dot) : name, 255 - nameBytes(extension))
-    return fitted === "" ? undefined : `${fitted}${extension}`
+    if (fitted === "") return undefined
+    const candidate = `${fitted}${extension}`
+    if (!used.has(candidate.toLowerCase())) return candidate
   }
   for (let n = 1; n < 10_000; n++) {
     const suffix = ` (${n})${extension}`
