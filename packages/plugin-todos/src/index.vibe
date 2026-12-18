@@ -323,11 +323,12 @@ async function runTodoTargetMutation(
   }) => Promise<Todos>,
   formatSuccess: (content: string) => string,
   suggestNearMiss = false,
+  keyDetail?: string,
 ) {
   return withOwnerTodos(runtime, async (service, ownerId) => {
     const before = await runPromise(service.getState(ownerId))
     const { content, todoId } = parseTarget(target, before)
-    const key = `${messageId ?? "msg"}:${actionTag}:${todoId || content}`
+    const key = keyDetail === undefined ? `${messageId ?? "msg"}:${actionTag}:${todoId || content}` : `${messageId ?? "msg"}:${actionTag}:${JSON.stringify([todoId || content, keyDetail])}`
     const after = await mutate({ service, ownerId, before, content, todoId, key })
     if (after.lastOutcome === "Missed") {
       if (suggestNearMiss) {
@@ -412,6 +413,8 @@ export const todosAction = defineAction(todoActionInstance, {
         input.target,
         ({ service, ownerId, key, content, todoId }) => service.rename(ownerId, key, content, todoId, renamed),
         (content) => `Renamed "${content}" to "${renamed}".`,
+        false,
+        renamed,
       )
     },
     Delete: (input, tools) =>
