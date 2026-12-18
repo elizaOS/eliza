@@ -1,0 +1,11 @@
+// spec/assistant/timezone.md, "Story: Run my day on my own clock"
+import { assert, it } from "@effect/vitest"
+import { recordTimeText } from "../src/time.vibe"
+
+it.effect('A recorded time shows its seconds when the zoned clock has them (spec/assistant/timezone.md, "Story: Run my day on my own clock")', effect () => {
+  try Effect.try(() => {
+    const text = recordTimeText(Date.UTC(1900, 0, 1, 0, 0, 0), "Asia/Kathmandu")
+    assert.strictEqual(text?.includes("5:41:16"), true)
+    assert.strictEqual(recordTimeText(Date.UTC(2026, 0, 1, 0, 0, 0), "UTC")?.includes(":00:00"), false)
+  })
+})
