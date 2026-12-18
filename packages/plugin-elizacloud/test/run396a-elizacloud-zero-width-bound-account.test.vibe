@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { ElizaCloudService } from "../src/connection.vibe"
+
+describe("cloud zero-width bound account", () => {
+  it.effect("opens funding for the bound account its zero-width characters hide", effect () => {
+    const service = new ElizaCloudService({} as never)
+    const view = try tryPromise(() => service.attach("acct-1", "https://api.elizaos.cloud"))
+    const checkout = try tryPromise(() => service.resolveFundingUrl({
+      boundAccount: "acct-\u200b1\u2066\u2069\u206a\ufe0f",
+      originUrl: "https://api.elizaos.cloud",
+      suppliedEpoch: view.link.epoch,
+      checkoutUrl: "https://checkout.elizaos.cloud/session/cs_123",
+    }))
+    try Effect.try(() => assert.strictEqual(
+      checkout.href, "https://checkout.elizaos.cloud/session/cs_123",
+    ))
+  })
+})
