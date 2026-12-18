@@ -5,6 +5,7 @@ import type { DeviceOperation } from "@elizaos/agent"
 import { phoneDialNumber, withDialNumber, writtenPhoneNumbers } from "../src/device-actions/proposal/telephony/dial-number.vibe"
 import { groundTelephonyTarget, telephonyTargetRefusalReply } from "../src/device-actions/proposal/telephony/grounding.vibe"
 import { emergencyServicesRequest } from "../src/device-actions/proposal/telephony/request.vibe"
+import { spokenPhoneNumbers } from "../src/device-actions/proposal/telephony/spoken-number.vibe"
 import { telephonyFamily } from "../src/device-actions/proposal/families/telephony.vibe"
 import { deviceJourney } from "./support/device-agent.vibe"
 
@@ -1142,4 +1143,11 @@ it.effect(`A drafted text's recipient the model proposed is kept when a clause o
     toSam: toSam.map(([request, body]) => [request, { kind: "grounded", operation: draft(sam, body) }]),
     toNumber: { kind: "grounded", operation: draft({ kind: "number", number: "+14155550124" }, "Do you still have the tripod?") },
   }))
+})
+
+it(`A spoken tens word takes the single written digit after it as its unit (${telephony}, "A proposed number is the owner's own, written or spoken in this message and not only inside the text to send")`, () => {
+  assert.deepStrictEqual(
+    ["call twenty 5 five five", "call twenty-five five five", "call twenty 0 five five"].map((text) => spokenPhoneNumbers(text)),
+    [["2555"], ["2555"], ["20055"]],
+  )
 })
