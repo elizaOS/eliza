@@ -139,7 +139,8 @@ module node {
             const timeoutMs = request.timeoutMs !== undefined && Number.isFinite(request.timeoutMs) && request.timeoutMs > 0 ? Math.min(request.timeoutMs, 30 * 86_400_000) : undefined
             const { digest, entry } = await enter(call, ["signal", call, request.name, timeoutMs ?? null])
             if (entry !== undefined) return value(json(entry.value))
-            return park(call, digest, { kind: "signal", name: request.name.slice(0, 200), ...(timeoutMs === undefined ? {} : { timeoutMs }) })
+            if (request.name.length > 200 || !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(request.name)) throw new Error("A workflow signal name must start with a letter or digit and contain only letters, digits, dots, underscores, colons or hyphens, at most 200 characters")
+            return park(call, digest, { kind: "signal", name: request.name, ...(timeoutMs === undefined ? {} : { timeoutMs }) })
           }
           case "sleep": {
             const ms = Number.isFinite(request.ms) && request.ms > 0 ? Math.min(request.ms, 30 * 86_400_000) : 0
