@@ -1,0 +1,21 @@
+import { assert, describe, it } from "@effect/vitest"
+import { validTaskWakeEvent } from "../src/index.vibe"
+
+describe("Background task wake event", () => {
+  it("accepts a wake naming its own identifier and firing time", () => {
+    assert.strictEqual(validTaskWakeEvent({
+      kind: "refresh",
+      identifier: "ai.eliza.tasks.refresh",
+      deadlineSec: 30,
+      firedAtMs: 1700000000000,
+    }), true)
+  })
+
+  it("refuses a wake whose identifier, deadline or firing time cannot hold", () => {
+    const base = { kind: "refresh" as const, identifier: "ai.eliza.tasks.refresh", deadlineSec: 30, firedAtMs: 1700000000000 }
+    assert.strictEqual(validTaskWakeEvent({ ...base, identifier: "ai.eliza.tasks.processing" }), false)
+    assert.strictEqual(validTaskWakeEvent({ ...base, deadlineSec: -1 }), false)
+    assert.strictEqual(validTaskWakeEvent({ ...base, firedAtMs: 1700000000000.5 }), false)
+    assert.strictEqual(validTaskWakeEvent({ ...base, firedAtMs: -1 }), false)
+  })
+})
