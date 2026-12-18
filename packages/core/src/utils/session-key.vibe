@@ -110,6 +110,10 @@ function normalizeToken(value: string | undefined | null): string {
   return trimOptionalString(value).toLowerCase()
 }
 
+function encodeKeySegment(value: string): string {
+  return value.replace(/%/g, "%25").replace(/:/g, "%3a")
+}
+
 export function normalizeMainKey(value: string | undefined | null): string {
   return normalizeToken(value) || DEFAULT_MAIN_KEY
 }
@@ -192,7 +196,7 @@ export function buildAgentPeerSessionKey(params: {
 }): string {
   const peerKind = params.peerKind ?? "dm"
   const agent = `agent:${normalizeAgentId(params.agentId)}`
-  const channel = () => params.channel.trim().toLowerCase() || "unknown"
+  const channel = () => encodeKeySegment(params.channel.trim().toLowerCase() || "unknown")
   if (peerKind === "dm") {
     const dmScope = params.dmScope ?? "main"
     let peerId = trimOptionalString(params.peerId)
@@ -206,7 +210,7 @@ export function buildAgentPeerSessionKey(params: {
     if (linkedPeerId) {
       peerId = linkedPeerId
     }
-    peerId = peerId.toLowerCase()
+    peerId = encodeKeySegment(peerId.toLowerCase())
     if (dmScope === "per-account-channel-peer" && peerId) {
       return `${agent}:${channel()}:${normalizeAccountId(params.accountId)}:dm:${peerId}`
     }
@@ -217,7 +221,7 @@ export function buildAgentPeerSessionKey(params: {
       mainKey: params.mainKey,
     })
   }
-  const peerId = (trimOptionalString(params.peerId) || "unknown").toLowerCase()
+  const peerId = encodeKeySegment((trimOptionalString(params.peerId) || "unknown").toLowerCase())
   return `${agent}:${channel()}:${peerKind}:${peerId}`
 }
 
@@ -309,9 +313,9 @@ export function buildGroupHistoryKey(params: {
   peerKind: "group" | "channel"
   peerId: string
 }): string {
-  const channel = normalizeToken(params.channel) || "unknown"
+  const channel = encodeKeySegment(normalizeToken(params.channel) || "unknown")
   const accountId = normalizeAccountId(params.accountId)
-  const peerId = params.peerId.trim().toLowerCase() || "unknown"
+  const peerId = encodeKeySegment(params.peerId.trim().toLowerCase() || "unknown")
   return `${channel}:${accountId}:${params.peerKind}:${peerId}`
 }
 
