@@ -23,7 +23,7 @@ export service PriorityModel {
 }
 
 export effect function ownerBrief(request: BriefRequest) {
-  if (request.briefOwner === "" || !Number.isSafeInteger(request.startsAt) || !Number.isSafeInteger(request.endsAt) || request.startsAt >= request.endsAt) {
+  if (request.briefOwner.trim() === "" || !Number.isSafeInteger(request.startsAt) || !Number.isSafeInteger(request.endsAt) || request.startsAt >= request.endsAt) {
     throw new BriefUnavailable({ reason: "invalid owner or brief interval" })
   }
   const source = try BriefSources
@@ -35,7 +35,7 @@ export effect function ownerBrief(request: BriefRequest) {
 const proposedRanks = Schema.decodeUnknownEffect(Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(100)))
 
 export effect function rankOwnerEntries(ownerId: string, entries: readonly RankEntry[], criteria: string, limit: number) {
-  if (ownerId === "" || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new BriefUnavailable({ reason: "invalid owner or rank limit" })
+  if (ownerId.trim() === "" || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new BriefUnavailable({ reason: "invalid owner or rank limit" })
   const owned = entries.filter((entry) => entry.rankOwner === ownerId)
   if (owned.length === 0) return []
   const model = try PriorityModel
