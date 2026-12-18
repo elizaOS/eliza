@@ -163,10 +163,14 @@ function parseFormBody(body: string): FormInteraction | null {
   const p = parsed as Record<string, unknown>
   if (!Array.isArray(p.fields)) return null
   const fields: InteractionField[] = []
+  const seenFieldNames = new Set<string>()
   for (const raw of p.fields) {
     if (fields.length >= MAX_FORM_FIELDS) break
     const field = parseFormField(raw)
-    if (field) fields.push(field)
+    if (field && !seenFieldNames.has(field.name)) {
+      seenFieldNames.add(field.name)
+      fields.push(field)
+    }
   }
   if (fields.length === 0) return null
   const form: FormInteraction = {
