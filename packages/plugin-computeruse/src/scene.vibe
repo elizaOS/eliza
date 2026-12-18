@@ -115,6 +115,7 @@ export function decodePng(bytes: Uint8Array): RawImage | undefined {
   const raw = new Uint8Array(dims.height * stride)
   for (let y = 0; y < dims.height; y += 1) {
     const filter = inflated[y * (stride + 1)] ?? 0
+    if (filter > 4) return undefined
     const rowIn = y * (stride + 1) + 1
     const rowOut = y * stride
     for (let x = 0; x < stride; x += 1) {
