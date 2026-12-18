@@ -1,0 +1,64 @@
+// spec/nativeNotifications/index.md, "Story: View and act on permitted notifications while the screen is current"
+import { assert, it } from "@effect/vitest"
+import { MirrorActionRefused, actOnMirroredNotification, type MirrorStatus, type NoticeRow } from "../src/index.vibe"
+
+it.effect('a mirrored row another user or signer holds cannot be opened or dismissed (spec/nativeNotifications/index.md, "Story: View and act on permitted notifications while the screen is current")', effect () => {
+  const calls = { open: 0, dismiss: 0 }
+  const status: MirrorStatus = {
+    revision: "mirror-rev-1",
+    enabled: true,
+    accessGranted: true,
+    connected: true,
+    paused: false,
+    history: true,
+    historyUnavailable: false,
+    apps: [{ packageName: "com.chat", label: "ChatApp", preview: true, available: true }],
+  }
+  const device = {
+    mirrorStatus: async () => status,
+    open: async () => {
+      calls.open += 1
+    },
+    dismiss: async () => {
+      calls.dismiss += 1
+    },
+  } as never
+  const row: NoticeRow = {
+    id: "notice-1",
+    revision: "rev-1",
+    source: "external",
+    appLabel: "ChatApp",
+    title: "Message",
+    text: "Private text",
+    at: 1700000000000,
+    clearable: true,
+    canOpen: true,
+  }
+  const accessFor = (overrides: { sameUser?: boolean; signerMatches?: boolean; ownPostingUid?: boolean }) => () => ({
+    liveHandle: true,
+    sameUser: overrides.sameUser ?? true,
+    signerMatches: overrides.signerMatches ?? true,
+    ownPostingUid: overrides.ownPostingUid ?? true,
+    secretNotice: false,
+  })
+  const refused = (action: "open" | "dismiss", rowAccess: ReturnType<typeof accessFor>) =>
+    actOnMirroredNotification(
+      { row, action, context: { unlocked: true, foreground: true, rowAccess } },
+      device,
+    ) catch (error) => error instanceof MirrorActionRefused ? error.action : "unexpected"
+
+  const otherUser = refused("open", accessFor({ sameUser: false }))
+  const otherSigner = refused("dismiss", accessFor({ signerMatches: false }))
+  const otherPoster = refused("open", accessFor({ ownPostingUid: false }))
+  const opened = try actOnMirroredNotification(
+    { row, action: "open", context: { unlocked: true, foreground: true, rowAccess: accessFor({}) } },
+    device,
+  )
+
+  try Effect.try(() => {
+    assert.deepStrictEqual(
+      { otherUser, otherSigner, otherPoster, openedAction: opened.action, calls },
+      { otherUser: "open", otherSigner: "dismiss", otherPoster: "open", openedAction: "open", calls: { open: 1, dismiss: 0 } },
+    )
+  })
+})
