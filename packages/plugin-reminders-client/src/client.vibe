@@ -47,8 +47,12 @@ export effect function writeReminder(write: ReminderWrite, key: string): Reminde
   }
   if (write.kind === "createList" || write.kind === "updateList" || write.kind === "deleteList") {
     const listed = try Effect.mapError(decodeReminderListAnswer(answer.body), unanswered)
+    const askedListId = write.kind === "createList" ? write.list.id : write.id
+    if (askedListId !== undefined && listed.list.id !== askedListId) throw unanswered(answer)
     return { kind: "list", list: listed.list, snapshot: listed.snapshot }
   }
   const changed = try Effect.mapError(decodeReminderItemAnswer(answer.body), unanswered)
+  const askedItemId = write.kind === "createItem" ? write.item.id : write.id
+  if (askedItemId !== undefined && changed.item.id !== askedItemId) throw unanswered(answer)
   return { kind: "item", item: changed.item, nextItem: changed.nextItem ?? null, snapshot: changed.snapshot }
 }
