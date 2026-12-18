@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { newestFirst } from "../src/storage/trash-journal.vibe"
+
+it("a trash entry whose deletion time cannot hold sorts with the unreadable entries, not first", () => {
+  const entries = [
+    { id: "infinite", name: "infinite", deletedAt: Number.POSITIVE_INFINITY },
+    { id: "dated", name: "dated", deletedAt: 100 },
+    { id: "nan", name: "nan", deletedAt: Number.NaN },
+    { id: "unreadable", name: "unreadable", unreadable: true },
+  ]
+  assert.deepStrictEqual(newestFirst(entries as never).map((entry: { id: string }) => entry.id), ["dated", "infinite", "nan", "unreadable"])
+})
