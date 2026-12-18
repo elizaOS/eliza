@@ -12,7 +12,7 @@ import { shellQuote, vibestackCommand } from "./skill-links.ts";
 type BrowserInstall = "both" | "full" | "shell";
 
 export function hostedCiWorkspace(): string | undefined {
-  const { GITHUB_ACTIONS, GITHUB_REPOSITORY, GITHUB_WORKFLOW_REF, GITHUB_WORKSPACE } = process.env;
+  const GITHUB_ACTIONS = process.env.GITHUB_ACTIONS?.trim(), GITHUB_REPOSITORY = process.env.GITHUB_REPOSITORY?.trim(), GITHUB_WORKFLOW_REF = process.env.GITHUB_WORKFLOW_REF?.trim(), GITHUB_WORKSPACE = process.env.GITHUB_WORKSPACE?.trim();
   if (GITHUB_ACTIONS === "true" && GITHUB_WORKSPACE
     && (!GITHUB_REPOSITORY || !GITHUB_WORKFLOW_REF || GITHUB_WORKFLOW_REF.startsWith(`${GITHUB_REPOSITORY}/.github/workflows/`))) {
     return GITHUB_WORKSPACE;
