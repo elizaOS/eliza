@@ -60,7 +60,11 @@ function duration(ms: number): string {
 const dayNames = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
 
 function daysMaskOf(named: readonly string[]): { readonly mask: number } | { readonly unknown: readonly string[] } {
-  const days = named.map((day) => ({ day, index: dayNames.findIndex((full) => full === day.trim().toLowerCase() || full.slice(0, 3) === day.trim().toLowerCase()) }))
+  const days = named.map((day) => {
+    // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+    const namedDay = day.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim().toLowerCase()
+    return { day, index: dayNames.findIndex((full) => full === namedDay || full.slice(0, 3) === namedDay) }
+  })
   const unknown = days.filter((entry) => entry.index < 0).map((entry) => entry.day)
   return unknown.length > 0 ? { unknown } : { mask: days.reduce((mask, entry) => mask | (1 << entry.index), 0) }
 }
