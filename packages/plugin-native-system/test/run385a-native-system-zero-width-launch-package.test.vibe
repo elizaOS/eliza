@@ -1,0 +1,19 @@
+import { assert, describe, it } from "@effect/vitest"
+import { launchNativeApp } from "../src/index.vibe"
+
+describe("launchNativeApp zero-width package", () => {
+  it.effect("launches the app its package zero-width characters hide", effect () => {
+    const launched: string[] = []
+    const authority = { registered: true, foregroundOwner: true, capabilityAllowed: true, confirmedReset: true }
+    const device = {
+      launchApp: async (target: { packageName: string }) => { launched.push(target.packageName) },
+    }
+    const result = try launchNativeApp(
+      { packageName: "com.exa\u200bmple.app\u2066\u2069\u206a\ufe0f" }, authority, device as never,
+    )
+    try Effect.try(() => {
+      assert.deepStrictEqual(launched, ["com.example.app"])
+      assert.strictEqual(result.target.packageName, "com.example.app")
+    })
+  })
+})
