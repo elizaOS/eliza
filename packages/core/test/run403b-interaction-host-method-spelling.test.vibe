@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { hostMethodText, hostMethodValue } from "../src/messaging/interaction-host.vibe"
+
+it("An interaction host reads past its spelling", () => {
+  assert.strictEqual(hostMethodText(" pre\u2066pare "), "prepare")
+  assert.strictEqual(hostMethodText("regis\u2069terEffectHandler"), "registerEffectHandler")
+  assert.strictEqual(hostMethodText("con\u206asume"), "consume")
+  assert.deepStrictEqual(hostMethodValue({ method: "a\ufe0f", note: " keep\u200cme\u2069 " }), { method: "a", note: " keep\u200cme\u2069 " })
+})
