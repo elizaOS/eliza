@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { CapabilityError, capErrText, capErrValue } from "../src/capabilities/protocol.vibe"
+
+it("A capability failure reads past its spelling", () => {
+  assert.strictEqual(capErrText(" CAPABILITY_\u2066UNAVAILABLE "), "CAPABILITY_UNAVAILABLE")
+  const failure = new CapabilityError({ message: " keep\u200cme\u2066 ", code: "CAPABILITY_\u2069UNAVAILABLE" as never, capability: "f\u206as" as never, method: "re\ufe0fad", details: { note: " keep\u200cme\u2069 " } })
+  assert.deepStrictEqual(failure.toJSON(), { code: "CAPABILITY_UNAVAILABLE", message: " keep\u200cme\u2066 ", capability: "fs", method: "read", details: { note: " keep\u200cme\u2069 " } })
+  assert.deepStrictEqual(capErrValue({ code: "a\u2066", note: " keep\u200cme\u2069 " }), { code: "a", note: " keep\u200cme\u2069 " })
+  assert.throws(() => new CapabilityError({ message: "x", code: "CAPABILITY_\u2066MYSTERY" as never }))
+  let deep: Record<string, unknown> = { code: "a\u2066" }
+  for (let i = 0; i < 40; i += 1) deep = { nested: deep }
+  let cleanedDeep = capErrValue(deep) as Record<string, unknown>
+  for (let i = 0; i < 40; i += 1) cleanedDeep = cleanedDeep.nested as Record<string, unknown>
+  assert.strictEqual(cleanedDeep.code, "a")
+})
