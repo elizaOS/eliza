@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { createNativeContact } from "../src/index.vibe"
+
+describe("native-contacts zero-width saved receipt", () => {
+  it.effect("reports the saved contact under the status and id their zero-width characters hide", effect () => {
+    const device = {
+      status: async () => ({ available: true, readable: true, writable: true }),
+      createContact: async () => ({ status: "sav\u200b\u2066\u2069\u206a\ufe0fed", id: "20\u200b2", version: "rev-1" }),
+    }
+    const saved = try createNativeContact(device as never, {
+      displayName: "Grace Hopper", phoneNumbers: [], emailAddresses: [],
+    } as never)
+    try Effect.try(() => {
+      assert.strictEqual(saved.status, "saved")
+      assert.strictEqual((saved as { id: string }).id, "202")
+    })
+  })
+})
