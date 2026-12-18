@@ -1,0 +1,15 @@
+// spec/agentOrchestrator/lanesAndRouting.md, "Output truncation and shift-handoff compaction keep context within token budgets"
+import { assert, it } from "@effect/vitest"
+import { cleanForChat, compactProgressText, extractCompletionSummary } from "../src/optimization.vibe"
+
+it.effect("relayed text stays within a character budget smaller than an ellipsis (spec/agentOrchestrator/lanesAndRouting.md, \"Output truncation and shift-handoff compaction keep context within token budgets\")", () => effect {
+  try Effect.try(() => {
+    assert.strictEqual(cleanForChat("hello world", 2), "he")
+    assert.strictEqual(cleanForChat("hello world", 0), "")
+    assert.strictEqual(cleanForChat("hello world", -5), "")
+    assert.strictEqual(compactProgressText("hello world", 1), "h")
+    assert.strictEqual(extractCompletionSummary("hello world", 2), "he")
+    assert.strictEqual(cleanForChat("hello world", 8), "hello...")
+    assert.strictEqual(cleanForChat("ab\u{1f600}cd", 6), "ab...")
+  })
+})
