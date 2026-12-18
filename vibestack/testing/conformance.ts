@@ -20,7 +20,7 @@ export function effectDriver<E, V, R, LE>(layer: Layer.Layer<R, LE>, app: Effect
   let runtime = ManagedRuntime.make(layer);
   const observeOutput = app.observeOutput?.bind(app), observeReceipts = app.observeReceipts?.bind(app), receive = app.receive?.bind(app);
   return {
-    reset: async () => { await runtime.dispose(); runtime = ManagedRuntime.make(layer); },
+    reset: async () => { try { await runtime.dispose(); } finally { runtime = ManagedRuntime.make(layer); } },
     dispatch: (key, event, by) => runtime.runPromise(app.dispatch(key, event, by)),
     observe: (key) => runtime.runPromise(app.observe(key)),
     ...observeOutput && { observeOutput: (key: string) => runtime.runPromise(observeOutput(key)) },
