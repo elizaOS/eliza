@@ -32,6 +32,7 @@ const BATCH_SIZE = 10
 const DEFAULT_CONCURRENCY = 4
 const CACHE_MAX_ENTRIES = 5_000
 const VALID_CATEGORIES = new Set<PriorityCategory>(["important", "planning", "casual"])
+const ALLOWED_FLAGS = new Set(["mention", "question", "deadline", "meeting", "money", "urgent", "group_call", "ask"])
 
 const runtimeCaches = new WeakMap<IAgentRuntime, Map<string, PriorityScore>>()
 
@@ -134,7 +135,8 @@ effect function scoreBatch(
     if (!Number.isFinite(rawScore) || !cat || !VALID_CATEGORIES.has(cat)) continue
     const flags = parseFlagsEffect(rec.flags) catch () => null
     if (flags === null) continue
-    const scored: PriorityScore = { score: Math.max(0, Math.min(100, Math.round(rawScore))), category: cat, flags }
+    const allowedFlags = [...new Set(flags.map((flag) => flag.trim().toLowerCase()).filter((flag) => ALLOWED_FLAGS.has(flag)))]
+    const scored: PriorityScore = { score: Math.max(0, Math.min(100, Math.round(rawScore))), category: cat, flags: allowedFlags }
     out.set(id, scored)
     const target = batch.find((m) => m.id === id)
     if (target) cacheSet(runtime, cacheKey(runtime, target, modelId, opts), scored)
