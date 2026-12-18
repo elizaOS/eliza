@@ -30,6 +30,8 @@ it("pin no video caption by a blank-rendering track entry", () => {
   assert.strictEqual(videoCaptionPickEntry({ url: "https://user:pass@example.com/captions.srt", ext: "srt" }), false)
   assert.strictEqual(videoCaptionPickUrl([{ url: "\u200b", ext: "srt" }, { url: "https://example.com/captions.srt", ext: "srt" }], "srt"), "https://example.com/captions.srt")
   assert.strictEqual(videoCaptionPickUrl([{ url: "https://example.com/captions.srt", ext: "\u200b" }], "srt"), "")
+  assert.strictEqual(videoCaptionPickEntry({ url: "http://example.com/captions.srt", ext: "srt" }), true)
+  assert.strictEqual(videoCaptionPickEntry({ url: "ftp://example.com/captions.srt", ext: "srt" }), false)
   assert.strictEqual(videoCaptionPickValue(" owner "), "owner")
 })
 

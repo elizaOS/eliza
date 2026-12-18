@@ -391,7 +391,7 @@ export function videoCaptionPickEntry(entry: unknown): boolean {
   if (row.ext !== undefined && (videoCaptionPickExactId(row.ext) === undefined || videoCaptionPickExactId(row.ext) !== row.ext)) return false
   try {
     const url = new URL(row.url)
-    return url.protocol === "https:" && url.username === "" && url.password === ""
+    return (url.protocol === "https:" || url.protocol === "http:") && url.username === "" && url.password === ""
       && videoCaptionPickText(url.hostname) !== undefined
   } catch {
     return false
