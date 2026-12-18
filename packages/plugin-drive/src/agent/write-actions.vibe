@@ -23,6 +23,10 @@ const givenText = (value: MaybeText): string | undefined => (value.tag === "Some
 const givenTexts = (value: MaybeTexts): readonly string[] | undefined => (value.tag === "SomeTexts" ? value.given : undefined)
 const givenFlag = (value: MaybeFlag): boolean | undefined => (value.tag === "SomeFlag" ? value.given : undefined)
 
+export function isDriveFolderUploadMime(mimeType: string): boolean {
+  return mimeType.split(";")[0]?.trim().toLowerCase() === DRIVE_MIME_TYPES.folder
+}
+
 const noCloudText = "Google Drive is available only when this agent is linked to Eliza Cloud."
 const ownerOnlyText = "Google Drive is private to the owner in an owner-only conversation."
 const changesOffText = "Google Drive edits and changes are turned off in Agent Access settings."
@@ -416,6 +420,7 @@ export const driveOrganizeAction = defineAction(driveOrganize, {
       if (parentId !== undefined && !isValidDriveId(parentId)) return invalidIdRefusal("parentId")
       if (asked.name.trim() === "") return { refused: "File name must not be empty." }
       if (asked.mimeType.trim() === "") return { refused: "mimeType must not be empty." }
+      if (isDriveFolderUploadMime(asked.mimeType)) return { refused: "mimeType must not be the Drive folder type; use create_folder." }
       const byteLength = base64ByteLength(asked.contentBase64)
       if (chooseDriveUploadMode(byteLength) !== "multipart") {
         return { refused: "Direct agent upload requires 1 to 5,242,880 bytes (5 MiB). Upload larger files in the Drive app." }
