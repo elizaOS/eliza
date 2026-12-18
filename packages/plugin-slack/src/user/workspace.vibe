@@ -905,9 +905,11 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
       const person = slackMemberId.test(query.trim()) ? (member(accountId, query.trim()) catch () => undefined) : undefined
       if (person !== undefined) return [person.view]
       const wanted = query.trim().toLowerCase().replace(/^@(?=.)/, "")
-      return [...(try directory(accountId)).value.byId.values()]
+      const matches = [...(try directory(accountId)).value.byId.values()]
         .filter((entry) => entry.view.deactivated !== true)
         .filter((entry) => wanted === "" || entry.view.id.toLowerCase() === wanted || entry.view.name.toLowerCase().includes(wanted) || entry.view.realName.toLowerCase().includes(wanted) || entry.handle.toLowerCase().includes(wanted))
+      const exact = (entry: (typeof matches)[number]) => wanted !== "" && (entry.view.id.toLowerCase() === wanted || entry.view.name.toLowerCase() === wanted || entry.view.realName.toLowerCase() === wanted || entry.handle.toLowerCase() === wanted)
+      return [...matches.filter(exact), ...matches.filter((entry) => !exact(entry))]
         .map((entry) => entry.view)
         .slice(0, 50)
     },
