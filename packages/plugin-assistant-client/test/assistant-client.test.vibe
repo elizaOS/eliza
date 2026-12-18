@@ -46,6 +46,7 @@ it.effect('Reminder presentation authority issues frozen identities and rejects 
   const duplicate = try Effect.flip(authority.issue("rem-1", "Take vitamins", "Take vitamins", "Reminder"))
   const blankBody = try Effect.flip(authority.issue("rem-2", "   ", "   ", "Reminder"))
   const mismatchPrefix = try Effect.flip(authority.issue("rem-3", "Call mom", "Text mom", "Reminder"))
+  const blankRenderingBody = try Effect.flip(authority.issue("rem-4", "\u200b", "\u200b later", "Reminder"))
 
   try Effect.try(() => {
     assert.isTrue(Object.isFrozen(issued))
@@ -58,5 +59,7 @@ it.effect('Reminder presentation authority issues frozen identities and rejects 
     assert.instanceOf(duplicate, ReminderPresentationInvalid)
     assert.instanceOf(blankBody, ReminderPresentationInvalid)
     assert.instanceOf(mismatchPrefix, ReminderPresentationInvalid)
+    assert.instanceOf(blankRenderingBody, ReminderPresentationInvalid)
+    assert.isFalse(reminderPresentationValid("\u200b", "\u200b later", "\u200d"))
   })
 })
