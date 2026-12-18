@@ -1,0 +1,13 @@
+// spec/core/numbers.md, "Canonical integers reject signs, leading zeroes, padding, fractions and unsafe values"
+import { assert, it } from "@effect/vitest"
+import { parseClampedFloat, parseClampedInteger } from "../src/utils/number-parsing.vibe"
+
+it("a clamped number's fallback stays inside its bounds", () => {
+  assert.strictEqual(parseClampedFloat("", { min: 0, max: 10, fallback: 99 }), 10)
+  assert.strictEqual(parseClampedFloat("nope", { min: 0, max: 10, fallback: -5 }), 0)
+  assert.strictEqual(parseClampedInteger("", { min: 0, max: 10, fallback: 99 }), 10)
+  assert.strictEqual(parseClampedInteger("1.5", { min: 0, max: 10, fallback: -5 }), 0)
+  assert.strictEqual(parseClampedFloat("7.5", { min: 0, max: 10, fallback: 99 }), 7.5)
+  assert.strictEqual(parseClampedInteger("7", { min: 0, max: 10, fallback: 99 }), 7)
+  assert.strictEqual(parseClampedFloat("", { min: 0, max: 10 }), undefined)
+})
