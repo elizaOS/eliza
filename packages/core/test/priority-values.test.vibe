@@ -1,0 +1,73 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import {
+  normalizePriorityValue,
+  parsePriorityValue,
+} from "../src/utils/priority.vibe"
+
+it('priority spellings read as the level they name (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  assert.strictEqual(normalizePriorityValue("high"), "high")
+  assert.strictEqual(normalizePriorityValue(" High "), "high")
+  assert.strictEqual(normalizePriorityValue("high-priority"), "high")
+  assert.strictEqual(normalizePriorityValue("HighPriority"), "high")
+  assert.strictEqual(normalizePriorityValue("priority: high"), "high")
+  assert.strictEqual(normalizePriorityValue("important"), "high")
+  assert.strictEqual(normalizePriorityValue("med"), "medium")
+  assert.strictEqual(normalizePriorityValue("normal"), "medium")
+  assert.strictEqual(normalizePriorityValue("minor"), "low")
+  assert.strictEqual(normalizePriorityValue("NoPriority"), "none")
+  assert.strictEqual(normalizePriorityValue("critical"), "urgent")
+  assert.strictEqual(normalizePriorityValue("P1"), "high")
+  assert.strictEqual(normalizePriorityValue("P0"), "urgent")
+})
+
+it("an urgency suffix reads the same as a priority suffix", () => {
+  assert.strictEqual(parsePriorityValue("important urgency"), "high")
+  assert.strictEqual(parsePriorityValue("important priority"), "high")
+  assert.strictEqual(parsePriorityValue("top urgency"), "urgent")
+  assert.strictEqual(parsePriorityValue("highest urgency"), "urgent")
+  assert.strictEqual(parsePriorityValue("max urgency"), "urgent")
+  assert.strictEqual(parsePriorityValue("minor urgency"), "low")
+  assert.strictEqual(parsePriorityValue("moderate urgency"), "medium")
+  assert.strictEqual(parsePriorityValue("elevated urgency"), "high")
+  assert.strictEqual(parsePriorityValue("emergency urgency"), "urgent")
+  assert.strictEqual(parsePriorityValue("p0 urgency"), "urgent")
+  assert.strictEqual(parsePriorityValue("asap urgency"), "urgent")
+  assert.strictEqual(parsePriorityValue("HighUrgency"), "high")
+  assert.strictEqual(parsePriorityValue("important urgency", ["low", "medium", "high"]), "high")
+  assert.strictEqual(parsePriorityValue("top urgency", ["low", "medium", "high"]), "high")
+  assert.strictEqual(parsePriorityValue("flagged urgency"), undefined)
+  assert.strictEqual(parsePriorityValue("urgency"), undefined)
+})
+
+it("fullwidth and zero-width spellings canonicalise", () => {
+  assert.strictEqual(normalizePriorityValue("ｈｉｇｈ"), "high")
+  assert.strictEqual(normalizePriorityValue("hi\u200bgh"), "high")
+  assert.strictEqual(normalizePriorityValue("\ufefflow"), "low")
+})
+
+it("an allowed scale reads its own spelling of a level", () => {
+  const reminders = ["none", "low", "medium", "high"] as const
+  const inbox = ["low", "medium", "high"] as const
+  const notification = ["low", "normal", "high", "urgent"] as const
+  assert.strictEqual(parsePriorityValue("normal", reminders), "medium")
+  assert.strictEqual(parsePriorityValue("medium", notification), "normal")
+  assert.strictEqual(parsePriorityValue("critical", notification), "urgent")
+  assert.strictEqual(parsePriorityValue("urgent", reminders), "high")
+  assert.strictEqual(parsePriorityValue("urgent", inbox), "high")
+  assert.strictEqual(parsePriorityValue("none", reminders), "none")
+  assert.strictEqual(parsePriorityValue("none", inbox), undefined)
+  assert.strictEqual(parsePriorityValue("none", notification), undefined)
+})
+
+it("ambiguous and different-axis values are refused, not guessed", () => {
+  assert.strictEqual(normalizePriorityValue("flagged"), undefined)
+  assert.strictEqual(normalizePriorityValue("starred"), undefined)
+  assert.strictEqual(normalizePriorityValue("default"), undefined)
+  assert.strictEqual(normalizePriorityValue("1"), undefined)
+  assert.strictEqual(normalizePriorityValue("5"), undefined)
+  assert.strictEqual(normalizePriorityValue("P5"), undefined)
+  assert.strictEqual(normalizePriorityValue("constructor"), undefined)
+  assert.strictEqual(normalizePriorityValue(3), undefined)
+  assert.strictEqual(normalizePriorityValue(null), undefined)
+})

@@ -316,6 +316,12 @@ export {
   openPermissionSettingsPromise as openPermissionSettings,
   type OpenPermissionSettingsDeps,
 } from "./utils/permission-deep-links.vibe"
+export {
+  normalizePriorityValue,
+  parsePriorityValue,
+  type PriorityValue,
+  PRIORITY_VALUES,
+} from "./utils/priority.vibe"
 export { hasReasoningResidue, REASONING_TAG_NAMES, stripReasoningPrefixes } from "./utils/reasoning-tags.vibe"
 export { containsResourceAddress, parseWebResourceAddress } from "./utils/resource-address.vibe"
 export { sleepWithAbortPromise as sleepWithAbort } from "./utils/retry.vibe"

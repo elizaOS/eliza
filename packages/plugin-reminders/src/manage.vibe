@@ -172,7 +172,7 @@ const givenRaw = (value: MaybeText) => (value.tag === "SomeText" ? value.given :
 const givenInt = (value: MaybeInt) => (value.tag === "SomeInt" ? value.given : undefined)
 const givenFlag = (value: MaybeFlag) => (value.tag === "SomeFlag" ? value.given : undefined)
 const repeatOf = (value: MaybeRepeat) => (value.tag === "NoRepeatGiven" ? undefined : recurrenceOf(value.given === "NoRepeat" ? "none" : value.given.toLowerCase()))
-const priorityGiven = (value: MaybeReminderPriority) => (value.tag === "NoPriority" ? undefined : priorityOf(value.given.toLowerCase()))
+const priorityGiven = (value: MaybeReminderPriority) => (value.tag === "NoPriority" ? undefined : priorityOf(value.given))
 
 interface ReminderTarget {
   readonly id: MaybeText

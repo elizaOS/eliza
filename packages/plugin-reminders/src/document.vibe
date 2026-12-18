@@ -1,6 +1,7 @@
 // spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "The default list always exists and is never deleted, and deleting another list moves its reminders to the default list or deletes them with it"; spec/reminders/lists.md, "Completing a repeating reminder moves it to its next occurrence whose alert has not passed, and completing a one-off marks it completed"; spec/reminders/recurrence.md, "Story: Repeat reminders cleanly across months and leap years"
 import { completion, defaultListId, itemKept, listAfterDelete, mayDeleteList, type ListRemoval } from "../gen/reminders__lists.effect.vibe"
 import { nextOccurrence, validDate, type CivilDate, type Repeat } from "../gen/reminders__recurrence.effect.vibe"
+import { parsePriorityValue } from "@elizaos/core"
 import type {
   ReminderItem, ReminderList, ReminderListColor, ReminderListIcon, ReminderPriority, ReminderRecurrence, ReminderSubtask, RemindersSnapshot,
 } from "@elizaos/plugin-reminders-client"
@@ -49,7 +50,8 @@ const oneOf = <T extends string>(choices: readonly T[]) => (value: unknown): T |
 export const listColorOf = oneOf(listColors)
 export const listIconOf = oneOf(listIcons)
 export const recurrenceOf = oneOf(recurrences)
-export const priorityOf = oneOf(priorities)
+export const priorityOf = (value: unknown): ReminderPriority | undefined =>
+  priorities.find((choice) => choice === parsePriorityValue(value, priorities))
 
 const tombstoneLimit = 128
 const historyLimit = 32
