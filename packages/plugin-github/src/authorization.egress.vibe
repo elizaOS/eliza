@@ -239,10 +239,10 @@ export function githubAuthHeader(value: unknown): string | undefined {
   const token = githubAuthToken(value)
   return token === undefined ? undefined : `Bearer ${token}`
 }
-  /** @throws {never} */
   export function gitHubCredentialFingerprint(token: Redacted.Redacted<SecretGitHubToken>): string {
     const given = githubAuthToken(declassifyToGitHubCredentialFingerprint(Redacted.value(token)))
-    return given === undefined ? "" : createHash("sha256").update(given).digest("hex")
+    if (given === undefined) throw new Error("GitHub credential names nothing visible")
+    return createHash("sha256").update(given).digest("hex")
   }
 }
 export { gitHubCredentialFingerprint, githubAuthExactId, githubAuthHeader, githubAuthId, githubAuthText, githubAuthToken, githubAuthValue } from node
@@ -250,5 +250,6 @@ import { githubAuthHeader } from node
 
 export function githubAuthorized(request: HttpClientRequest.HttpClientRequest, token: Redacted.Redacted<SecretGitHubToken>): HttpClientRequest.HttpClientRequest {
   const header = githubAuthHeader(declassifyToGitHubAuthorization(Redacted.value(token)))
-  return header === undefined ? request : HttpClientRequest.setHeader(request, "authorization", header)
+  if (header === undefined) throw new Error("GitHub credential names nothing visible")
+  return HttpClientRequest.setHeader(request, "authorization", header)
 }
