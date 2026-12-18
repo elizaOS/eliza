@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest";
+import { alertNameText, alertNameValue } from "../src/components/Alert.tsx";
+
+it("An alert reads past its spelling", () => {
+  assert.strictEqual(alertNameText(" wa\u2066rn "), "warn");
+  assert.strictEqual(alertNameText("destruc\u2069tive"), "destructive");
+  assert.strictEqual(alertNameText("i\u206anfo"), "info");
+  assert.deepStrictEqual(alertNameValue({ variant: "a\ufe0f", note: " keep\u200cme\u2069 " }), { variant: "a", note: " keep\u200cme\u2069 " });
+});
