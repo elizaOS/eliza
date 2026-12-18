@@ -282,6 +282,13 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
         assert.strictEqual(server.state.createdEvents.length, 1)
         assert.strictEqual(server.state.uploadedFiles.length, 1)
       })
+      const boundaryUpload = try runAction({ action: "drive_upload", accountId: "work", name: "b.txt", mimeType: "text/plain\r\nX-Injected: 1", content: "hi\r\n--eliza_workspace_drive_boundary--\r\nbye" })
+      try Effect.try(() => {
+        assert.isTrue(boundaryUpload?.success)
+        const body = server.state.uploadedFiles.at(-1) ?? ""
+        assert.include(body, "--eliza_workspace_drive_boundary_x--")
+        assert.notInclude(body, "\r\nX-Injected:")
+      })
       const refreshed = try tryPromise(() => svc.refreshToken(OWNER_ID, "work"))
       try Effect.try(() => {
         assert.strictEqual(refreshed.phase, "Connected")
