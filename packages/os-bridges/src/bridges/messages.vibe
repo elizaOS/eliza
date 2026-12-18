@@ -98,6 +98,56 @@ module digest {
 import { base64, mmsBinding, smsBindingHash } from digest
 export { mmsBinding, smsBindingHash }
 
+// eslint-disable-next-line no-control-regex
+export function telephonyText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function telephonySource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const telephonyValueIdFields = new Set(["status", "kind", "code", "reason", "target", "type", "source"])
+const telephonyValueSourceFields = new Set([])
+export function telephonyValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (telephonyValueIdFields.has(field)) return telephonyText(value)
+    if (telephonyValueSourceFields.has(field)) return telephonySource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(telephonyValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = telephonyText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (telephonyValueIdFields.has(field) || telephonyValueSourceFields.has(field)) ? field : clean
+      const cleaned = telephonyValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function telephonyName(value: unknown): string {
+  return typeof value === "string" ? telephonyText(value) : ""
+}
+
 const PLUGIN = "ElizaTelephony"
 const READ_ALL = maxConversationPage
 
@@ -159,8 +209,8 @@ function sendFacts(status: TelephonyStatus, kind: MessageKind): HostFacts {
     foreground: true,
     unlocked: true,
     focused: true,
-    granted: status.permissions.sendSms === "granted" && status.permissions.phoneState === "granted",
-    featurePresent: status.smsCapable && (kind === "TextMessage" || status.mmsSend),
+    granted: telephonyText(status.permissions.sendSms) === "granted" && telephonyText(status.permissions.phoneState) === "granted",
+    featurePresent: status.smsCapable && (telephonyText(kind) === "TextMessage" || status.mmsSend),
   }
 }
 
@@ -239,7 +289,7 @@ effect function settle(entry: Pending, operationId: OperationId, status: SmsSend
 
 effect function sendCallOf(entry: Pending, operationId: OperationId, method: "sendSms" | "sendMms", call: () => Promise<unknown>) {
   return nativeCall(PLUGIN, method, call) catch effect (failure) => {
-    if (failure instanceof NativeRejection && failure.code === "expired") {
+    if (failure instanceof NativeRejection && telephonyText(failure.code) === "expired") {
       const review = entry.book.send({ type: "finishLookup", lookup: "DroppedRecord", recorded: "NoAnswer" }) catch effect () => {
         return try malformed(method, "The journal answer does not follow the lookup")
       }
@@ -251,8 +301,8 @@ effect function sendCallOf(entry: Pending, operationId: OperationId, method: "se
 
 effect function notAttempted(operationId: OperationId, raw: unknown) {
   const data = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : undefined
-  if (data?.kind !== "sms-send-not-attempted") return
-  const reason = data.reason === "busy" || data.reason === "closed" ? data.reason : undefined
+  if (typeof data?.kind !== "string" || telephonyText(data.kind) !== "sms-send-not-attempted") return
+  const reason = typeof data.reason === "string" && (telephonyText(data.reason) === "busy" || telephonyText(data.reason) === "closed") ? telephonyText(data.reason) as SendNotAttemptedReason : undefined
   if (Object.keys(data).length !== 3 || data.operationId !== operationId || reason === undefined) return try malformed("sendSms", "The not-attempted answer is not this send's")
   throw new SmsSendNotAttempted({ operationId, reason })
 }
@@ -309,14 +359,14 @@ effect function composeSms(plugin: MessagesNativePlugin, review: SmsReview) {
   if (review.subscriptionId !== null) try refuse("sim-not-selectable")
   const raw = try nativeCall(PLUGIN, "composeSms", () => plugin.composeSms({ recipients: review.recipients, body: review.body }))
   const handoff = try checked("composeSms", parseHandoff, raw)
-  const outcome: HandoffOutcome = handoff.status === "handed-off" ? "Opened" : "Refused"
+  const outcome: HandoffOutcome = telephonyText(handoff.status) === "handed-off" ? "Opened" : "Refused"
   return { outcome, handler: handoff.handler, message: handoff.message, receipt: receiptOf(outcome) }
 }
 
 function parseHandoff(raw: unknown): TelephonyHandoffResult | undefined {
   const data = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : undefined
-  const status = data?.status
-  if (data === undefined || Object.keys(data).length !== 4 || data.target !== "sms" || typeof data.message !== "string" || data.message.length > 1024) return undefined
+  const status = typeof data?.status === "string" ? telephonyText(data.status) : data?.status
+  if (data === undefined || Object.keys(data).length !== 4 || typeof data.target !== "string" || telephonyText(data.target) !== "sms" || typeof data.message !== "string" || data.message.length > 1024) return undefined
   if (status !== "handed-off" && status !== "unavailable" && status !== "cancelled" && status !== "failed") return undefined
   const handler = data.handler
   if (handler !== null && (typeof handler !== "string" || handler.length > 256)) return undefined
@@ -386,8 +436,8 @@ effect function markThreadRead(plugin: MessagesNativePlugin, threadId: ThreadId,
 effect function deleteMessage(plugin: MessagesNativePlugin, reference: MessageDeleteReference): MessageDeleteResult!(InvalidMessageRequest | BridgeFailure) {
   const expected = parseMessageDeleteReference({ id: reference.id, kind: reference.kind, threadId: reference.threadId, date: reference.date })
   if (expected === undefined) return try refuse("invalid-message")
-  const answer = try checked("deleteMessage", (raw) => parseMessageDeleteResult(raw, expected), try nativeCall(PLUGIN, "deleteMessage", () => plugin.deleteMessage({ ...expected })))
-  if (answer.status !== "queued") return { status: answer.status, deleteStatus: answer.deleteStatus, message: answer.reference }
+  const answer = try checked("deleteMessage", (raw) => parseMessageDeleteResult(telephonyValue(raw), expected), try nativeCall(PLUGIN, "deleteMessage", () => plugin.deleteMessage({ ...expected })))
+  if (telephonyText(answer.status) !== "queued") return { status: telephonyText(answer.status) as typeof answer.status, deleteStatus: answer.deleteStatus, message: answer.reference }
   const deletion = try parseStagedDeletion(PLUGIN, "deleteMessage", "message", answer.deletion)
   return { status: "queued", deleteStatus: answer.deleteStatus, message: answer.reference, deletion }
 }
@@ -395,8 +445,8 @@ effect function deleteMessage(plugin: MessagesNativePlugin, reference: MessageDe
 effect function deleteThread(plugin: MessagesNativePlugin, reference: ThreadDeleteReference): ThreadDeleteResult!(InvalidMessageRequest | BridgeFailure) {
   const expected = parseThreadDeleteReference({ threadId: reference.threadId, through: reference.through })
   if (expected === undefined) return try refuse("invalid-thread")
-  const answer = try checked("deleteThread", (raw) => parseThreadDeleteResult(raw, expected), try nativeCall(PLUGIN, "deleteThread", () => plugin.deleteThread({ ...expected })))
-  if (answer.status !== "queued") return { status: answer.status, deleteStatus: answer.deleteStatus, thread: answer.reference }
+  const answer = try checked("deleteThread", (raw) => parseThreadDeleteResult(telephonyValue(raw), expected), try nativeCall(PLUGIN, "deleteThread", () => plugin.deleteThread({ ...expected })))
+  if (telephonyText(answer.status) !== "queued") return { status: telephonyText(answer.status) as typeof answer.status, deleteStatus: answer.deleteStatus, thread: answer.reference }
   const deletion = try parseStagedDeletion(PLUGIN, "deleteThread", "thread", answer.deletion)
   return { status: "queued", deleteStatus: answer.deleteStatus, thread: answer.reference, deletion }
 }

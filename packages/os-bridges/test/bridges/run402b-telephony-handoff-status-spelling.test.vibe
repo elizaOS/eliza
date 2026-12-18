@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { messagesClient, telephonyText, telephonyValue } from "../../src/bridges/messages.vibe"
+
+it("A telephony status reads past its spelling", async () => {
+  assert.strictEqual(telephonyText(" handed-\u2066off "), "handed-off")
+  assert.strictEqual(telephonyText("gran\u2069ted"), "granted")
+  assert.strictEqual(telephonyText("que\u206aued"), "queued")
+  assert.deepStrictEqual(telephonyValue({ status: "a\ufe0f", note: " keep\u200cme\u2069 " }), { status: "a", note: " keep\u200cme\u2069 " })
+  const reference = { id: "sms:11", kind: "sms", threadId: "thread:1", date: 1000 }
+  const client = messagesClient({ deleteMessage: async () => ({ status: "not\u2066-found", message: { ...reference } }) } as never, {} as never)
+  const result = await client.deleteMessage(reference as never)
+  assert.strictEqual(result.status, "not-found")
+})
