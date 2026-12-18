@@ -41,7 +41,13 @@ export function confirmationAnswer(words: string, name?: string): "none" | "yes"
       && !(count === 1 && /^(?:correct|allow|allowed)$/u.test(prefix[0] ?? "") && outside.length > 1 && !/^(?:thanks|thank|thx|ty|cheers|please)$/u.test(outside[1] ?? ""))
   })
   const first = outside[0] === "please" ? 1 : 0
-  const replyWords = opensYes ? outside : outside.filter((word, index) =>
+  // After a yes, stop/wait as content ("yes, rename it to Stop List",
+  // "yes, add a wait step") is not a refusal; a bare "yes, but wait"
+  // still declines, so only the content-shaped uses come out.
+  const replyWords = opensYes ? outside.filter((word, index) =>
+    !(/^(?:stop|wait)$/u.test(word)
+      && (/^(?:to|a|an|the|add|rename|named|call|called)$/u.test(outside[index - 1] ?? "")
+        || /^(?:list|step|steps)$/u.test(outside[index + 1] ?? "")))) : outside.filter((word, index) =>
     !/^(?:stop|cancel)$/u.test(word)
     && !(word === "wait" && index !== first)
     && !(word === "hold" && index !== first && outside[index + 1] === "on")

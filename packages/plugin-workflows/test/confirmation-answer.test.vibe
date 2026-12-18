@@ -12,6 +12,8 @@ it('hears a refusal that names the workflow (spec/workflow/lifecycle.md, "A remo
   assert.strictEqual(confirmationAnswer("Please don't remove Daily journal", "Daily journal"), "declined")
   assert.strictEqual(confirmationAnswer("yes, but wait", "Daily journal"), "declined")
   assert.strictEqual(confirmationAnswer("yes cancel Daily journal", "Daily journal"), "declined")
+  assert.strictEqual(confirmationAnswer("yes, rename Daily journal to Stop List", "Daily journal"), "yes")
+  assert.strictEqual(confirmationAnswer("yes, add a wait step to Daily journal", "Daily journal"), "yes")
 })
 
 it('lets a fresh stop or cancel request and content words through (spec/workflow/lifecycle.md, "A remove or rename acts only on what the owner\'s own words name")', () => {
