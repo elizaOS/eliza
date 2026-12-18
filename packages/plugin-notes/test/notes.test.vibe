@@ -156,6 +156,8 @@ it.effect(`Keep notes as one collection edited only on the owner's words (spec/n
   assert.deepEqual([replayed.value.note.id, replayed.value.replayed, replayed.snapshot.revision], ["note-1", true, 1])
   const plainAgain = try notes.create({ content: "Groceries\n- milk" })
   assert.equal(plainAgain.value.note.id, "note-1")
+  const prototypeNamed = try notes.create({ content: "Groceries\n- milk", creationId: "toString" })
+  assert.deepEqual([prototypeNamed.value.note.id, prototypeNamed.value.replayed, prototypeNamed.snapshot.notes.length], ["note-1", true, 1])
   const draft = try notes.create({ content: "Groceries\n- milk", forceNew: true })
   assert.notEqual(draft.value.note.id, "note-1")
   assert.equal(draft.snapshot.notes.length, 2)
