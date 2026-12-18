@@ -113,7 +113,8 @@ const Engines = {
 export error WebsiteBlockSelectionRefused
 
 function normalizeDomain(raw: string): string {
-  const trimmed = raw.trim().toLowerCase().replace(/^\.+|\.+$/g, "")
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const trimmed = raw.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim().toLowerCase().replace(/^\.+|\.+$/g, "")
   if (trimmed === "" || /[\s/:?#@[\]\\]/u.test(trimmed)) return ""
   const parsed = URL.parse(`https://${trimmed}`)
   if (parsed === null) return ""
@@ -162,9 +163,21 @@ export effect function applyWebsiteBlock(options: { domains: readonly string[]; 
   if (!mayInstallWebsitePolicy(Engines[permission.engine], permission.status === "granted", domains.length, window, nowMs)) {
     throw new WebsiteBlockSelectionRefused()
   }
-  return try nativeReply("ElizaWebsiteBlocker", "startBlock", WebBlockResult, () => port.startBlock({
+  const result = try nativeReply("ElizaWebsiteBlocker", "startBlock", WebBlockResult, () => port.startBlock({
     websites: domains, durationMinutes: options.durationMinutes ?? null,
   }))
+  return result.success ? {
+    ...result,
+    // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+    endsAt: result.endsAt === null ? null : result.endsAt.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim(),
+    request: {
+      ...result.request,
+      websites: result.request.websites.map((website) => {
+        // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+        return website.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+      }),
+    },
+  } : result
 }
 
 export effect function stopBlock(port: WebsiteBlockerPlugin = WebsiteBlocker) {
