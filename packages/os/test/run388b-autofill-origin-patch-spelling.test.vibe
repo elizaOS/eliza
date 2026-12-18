@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { applyAutofillFullOrigin, autofillSource, autofillText } from "../browser/chromium/autofill-full-origin.mjs"
+
+it("An autofill patch reads past its spelling", () => {
+  assert.strictEqual(autofillText(" FormData.java\u2066 "), "FormData.java")
+  assert.strictEqual(autofillSource("\ufeffclass FormData\u2069"), "class FormData")
+  const seen: string[] = []
+  applyAutofillFullOrigin((path: string, apply: (source: string) => string) => { seen.push(path); apply("source\u206a") }, (source: string, oldText: string, newText: string, label: string) => { seen.push(source, label); return newText })
+  assert.include(seen[0] ?? "", "FormData.java")
+  assert.strictEqual(seen[1], "source")
+  assert.strictEqual(autofillText("Autofill full origin 1\ufe0f"), "Autofill full origin 1")
+  const written: string[] = []
+  const formData = "class FormData { String label = \"keep\u200bme\";\n    public final int mSessionId;\n    public final String mName;\n    public final String m\u2066Host;\n    public final List<FormFieldData> mFields;\n\n    @VisibleForTesting\n}"
+  applyAutofillFullOrigin((path: string, apply: (source: string) => string) => { try { written.push(apply(formData)) } catch { /* later anchors are absent from this fixture */ } }, (source: string, oldText: string, newText: string) => { if (!source.includes(oldText)) throw new Error("anchor missing"); return source.replace(oldText, newText) })
+  assert.include(written[0] ?? "", "keep\u200bme")
+  assert.include(written[0] ?? "", "mMainFrameOrigin")
+})
