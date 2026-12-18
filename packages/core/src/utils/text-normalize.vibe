@@ -113,6 +113,31 @@ module walk {
           ? [Date.prototype.toString.call(value)]
           : [Date.prototype.toISOString.call(value)]
       }
+      if (value instanceof Map || value instanceof Set) {
+        if (ctx.ancestors.has(value)) {
+          return []
+        }
+        ctx.ancestors.add(value)
+        try {
+          const fragments: string[] = []
+          if (value instanceof Map) {
+            for (const [key, entry] of value) {
+              reserveEdge(ctx)
+              const keyText = flattenTextValuesWithAncestors(key, depth + 1, ctx).join(", ")
+              const entryText = flattenTextValuesWithAncestors(entry, depth + 1, ctx).join(", ")
+              if (entryText) fragments.push(keyText ? `${keyText}: ${entryText}` : entryText)
+            }
+          } else {
+            for (const entry of value) {
+              reserveEdge(ctx)
+              fragments.push(...flattenTextValuesWithAncestors(entry, depth + 1, ctx))
+            }
+          }
+          return fragments
+        } finally {
+          ctx.ancestors.delete(value)
+        }
+      }
       if (ctx.ancestors.has(value)) {
         return []
       }
