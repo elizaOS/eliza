@@ -71,12 +71,13 @@ function resolveRowVerdict(
   row: Memory,
 ): DisclosureVerdict {
   const metadata = row.metadata as Record<string, unknown> | undefined
-  const scopedTo = metadata?.scopedToEntityId
+  const scopedToRaw = metadata?.scopedToEntityId
+  const scopedTo = typeof scopedToRaw === "string" ? scopedToRaw.trim() : scopedToRaw
   const parsedScope = transcriptScopeFromRow(row)
   const coreDisclosure = resolveArtifactDisclosure(
     {
       scope: parsedScope.valid ? parsedScope.scope : "owner-private",
-      scopedEntityId: typeof scopedTo === "string" ? (scopedTo as UUID) : row.entityId,
+      scopedEntityId: typeof scopedTo === "string" && scopedTo !== "" ? (scopedTo as UUID) : row.entityId,
       grants: parseArtifactShareGrants(metadata),
     },
     accessContext,
