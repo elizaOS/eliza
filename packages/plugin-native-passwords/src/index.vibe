@@ -57,8 +57,33 @@ export effect function listVaultMetadata(
 ): PasswordEntrySummary[]!(VaultOperationRefused | Cause.UnknownError) {
   const status = try tryPromise(() => device.status())
   try requireVaultAuthority(vaultAuthorityFromStatus(status, options), "ListVaultMetadata")
-  const entries = try tryPromise(() => device.list())
-  return try guardPublicVaultPayload("ListVaultMetadata", "PublicVaultMetadata", entries)
+  const listed = try tryPromise(() => device.list())
+  if (!Array.isArray(listed)) {
+    throw new VaultOperationRefused({ operation: "ListVaultMetadata", reason: "plaintext-payload" })
+  }
+  const entries = listed.map((entry) => {
+    const bindings = (entry as { bindings?: unknown } | null)?.bindings
+    if (typeof entry !== "object" || entry === null || (bindings !== undefined && !Array.isArray(bindings))) {
+      throw new VaultOperationRefused({ operation: "ListVaultMetadata", reason: "plaintext-payload" })
+    }
+    return {
+    ...entry,
+    bindings: ((bindings ?? []) as readonly unknown[]).map((binding) => {
+      const raw = binding as { facet?: unknown; display?: unknown } | null
+      if (typeof raw !== "object" || raw === null || typeof raw.facet !== "string" || typeof raw.display !== "string") {
+        throw new VaultOperationRefused({ operation: "ListVaultMetadata", reason: "plaintext-payload" })
+      }
+      return {
+      ...raw,
+      // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+      facet: raw.facet.replace(/[\^@-\^_\u007f-\^_\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim(),
+      // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+      display: raw.display.replace(/[\^@-\^_\u007f-\^_\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim(),
+      }
+    }),
+    }
+  })
+  return try guardPublicVaultPayload
 }
 
 export effect function openVaultEditor(
