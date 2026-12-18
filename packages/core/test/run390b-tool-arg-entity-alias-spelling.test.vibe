@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { aliasName, aliasSource, aliasText, resolveEntityAliasRefs } from "../src/runtime/tool-arg-aliases.vibe"
+
+it("An entity alias reads past its spelling", () => {
+  const owner = "11111111-1111-4111-8111-111111111111"
+  assert.strictEqual(aliasText(" owner\u2066 "), "owner")
+  assert.strictEqual(aliasName("owner\u2069"), "OWNER")
+  assert.deepStrictEqual(resolveEntityAliasRefs({ ["ELIZA_ADMIN_ENTITY_ID\u206a"]: owner }, { ["target\ufe0f"]: "[REDACTED:ELIZA_ADMIN_ENTITY_ID\u2066]" }), { target: owner })
+  assert.deepStrictEqual(resolveEntityAliasRefs({ ELIZA_ADMIN_ENTITY_ID: owner }, { target: "[REDACTED:OTHER_ENTITY_ID\u2069]" }), { target: "[REDACTED:OTHER_ENTITY_ID\u2069]" })
+  assert.strictEqual(aliasSource("[REDACTED:\u0001ELIZA_ADMIN_ENTITY_ID]"), "[REDACTED:ELIZA_ADMIN_ENTITY_ID]")
+  assert.deepStrictEqual(resolveEntityAliasRefs({ ELIZA_ADMIN_ENTITY_ID: owner }, { target: "exact", ["target\ufe0f"]: "[REDACTED:ELIZA_ADMIN_ENTITY_ID]" }), { target: "exact" })
+})

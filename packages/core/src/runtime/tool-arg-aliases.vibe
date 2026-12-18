@@ -8,6 +8,44 @@ import { validateUuid } from "../utils/uuid.vibe"
 
 export type EntityAliasCapabilityMap = Readonly<Record<string, string>>
 
+// eslint-disable-next-line no-control-regex
+export function aliasText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function aliasName(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim().toUpperCase()
+}
+
+export function aliasSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "")
+}
+
+export function aliasValue(value: unknown, seen: WeakSet<object> = new WeakSet()): unknown {
+  if (typeof value === "string") return aliasSource(value)
+  if (typeof value === "object" && value !== null) {
+    if (seen.has(value)) return null
+    seen.add(value)
+    try {
+      if (Array.isArray(value)) return value.map((item) => aliasValue(item, seen))
+      const plain: Record<string, unknown> = {}
+      for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+        const normalised = aliasText(key)
+        if (!Object.hasOwn(plain, normalised) || key === normalised) {
+          Object.defineProperty(plain, normalised, {
+            value: aliasValue(item, seen), enumerable: true, writable: true, configurable: true,
+          })
+        }
+      }
+      return plain
+    } finally {
+      seen.delete(value)
+    }
+  }
+  return value
+}
+
 const CANONICAL_OWNER_ENTITY_ALIAS = "ELIZA_ADMIN_ENTITY_ID"
 
 const REDACTED_ENTITY_ALIAS_REF = /^\[REDACTED:([A-Z0-9_]*_ENTITY_ID)\]$/
@@ -22,8 +60,8 @@ function statePresentsEntityAlias(
   name: string,
 ): boolean {
   if (!state) return false
-  const token = `[REDACTED:${name}]`
-  if (typeof state.text === "string" && state.text.includes(token)) {
+  const token = `[REDACTED:${aliasName(name)}]`
+  if (typeof state.text === "string" && aliasSource(state.text).includes(token)) {
     return true
   }
   const budget = { nodes: MAX_ALIAS_SCAN_NODES }
@@ -41,7 +79,7 @@ function containsToken(
 ): boolean {
   if (budget.nodes <= 0 || depth > MAX_ALIAS_SCAN_DEPTH) return false
   budget.nodes -= 1
-  if (typeof value === "string") return value.includes(token)
+  if (typeof value === "string") return aliasSource(value).includes(token)
   if (Array.isArray(value)) {
     return value.some((entry) => containsToken(entry, token, depth + 1, budget))
   }
@@ -62,10 +100,12 @@ export effect function buildTurnEntityAliases(
   if (!statePresentsEntityAlias(state, CANONICAL_OWNER_ENTITY_ALIAS)) {
     return EMPTY_ALIASES
   }
-  if (!userRoles?.includes("OWNER")) {
+  // The authorisation gate stays exact: only the alias reference is
+  // spelling-tolerant, never the role that discloses the owner id.
+  if (!userRoles?.some((role) => role === "OWNER")) {
     return EMPTY_ALIASES
   }
-  const ownerId = validateUuid(try resolveCanonicalOwnerIdForMessage(runtime, message))
+  const ownerId = validateUuid(aliasText(try resolveCanonicalOwnerIdForMessage(runtime, message)))
   if (!ownerId) {
     return EMPTY_ALIASES
   }
@@ -76,8 +116,13 @@ export function resolveEntityAliasRefs(
   aliases: EntityAliasCapabilityMap,
   args: Record<string, unknown>,
 ): Record<string, unknown> {
-  if (Object.keys(aliases).length === 0) return args
-  return resolveNode(aliases, args, 0, {
+  const plainAliases: Record<string, string> = {}
+  for (const [name, id] of Object.entries(aliases)) {
+    const normalised = aliasName(name)
+    if (!Object.hasOwn(plainAliases, normalised) || name === normalised) plainAliases[normalised] = aliasText(id)
+  }
+  if (Object.keys(plainAliases).length === 0) return args
+  return resolveNode(plainAliases, args, 0, {
     nodes: MAX_ALIAS_SCAN_NODES,
   }) as Record<string, unknown>
 }
@@ -91,9 +136,9 @@ function resolveNode(
   if (budget.nodes <= 0 || depth > MAX_ALIAS_SCAN_DEPTH) return value
   budget.nodes -= 1
   if (typeof value === "string") {
-    const match = REDACTED_ENTITY_ALIAS_REF.exec(value)
+    const match = REDACTED_ENTITY_ALIAS_REF.exec(aliasText(value))
     if (!match?.[1]) return value
-    return validateUuid(aliases[match[1]]) ?? value
+    return validateUuid(aliasText(aliases[aliasName(match[1])] ?? "")) ?? value
   }
   if (Array.isArray(value)) {
     let changed = false
@@ -112,12 +157,17 @@ function resolveNode(
       const resolved = resolveNode(aliases, entry, depth + 1, budget)
       if (resolved !== entry) changed = true
 
-      Object.defineProperty(next, key, {
-        value: resolved,
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      })
+      const normalised = aliasText(key)
+      if (normalised !== key) changed = true
+      // Exact spelling wins a normalised-key collision.
+      if (!Object.hasOwn(next, normalised) || key === normalised) {
+        Object.defineProperty(next, normalised, {
+          value: resolved,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        })
+      }
     }
     return changed ? next : value
   }
