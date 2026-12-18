@@ -937,7 +937,8 @@ module edge {
       for (const field in doc) {
         const content = doc[field]
         if (typeof content !== "string" || !content) continue
-        const fieldBoost = this.fieldBoosts[field] || 1
+        const fieldBoost = this.fieldBoosts[field] ?? 1
+        if (!Number.isFinite(fieldBoost) || fieldBoost <= 0) continue
         const { tokens } = this.tokenizer.tokenize(content)
         length += tokens.length * fieldBoost
         for (const term of tokens) {
@@ -1054,7 +1055,8 @@ module edge {
         for (const field in doc) {
           const content = doc[field]
           if (typeof content !== "string" || phraseFoundInDoc) continue
-          const fieldBoost = this.fieldBoosts[field] || 1
+          const fieldBoost = this.fieldBoosts[field] ?? 1
+          if (!Number.isFinite(fieldBoost) || fieldBoost <= 0) continue
           const { tokens: docTokens } = this.tokenizer.tokenize(content)
           for (let i = 0; i <= docTokens.length - phraseTokens.length; i++) {
             if (phraseTokens.every((token, j) => docTokens[i + j] === token)) {
