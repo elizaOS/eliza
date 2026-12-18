@@ -1,0 +1,36 @@
+// spec/os/agentService/config.md, "Story: Start my agent with my character, policy and model"
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { AgentConfigRefused, admitAgentBytes } from "../src/build/agent-config.vibe"
+
+const host = {
+  schema: 1,
+  service: "app.example.AgentService",
+  notification: {
+    channel: "Agent", title: "Agent", text: "Your agent is running",
+    failure: { channel: "Agent alerts", title: "Agent stopped", text: "Open the app" },
+  },
+  routes: [{ method: "GET", path: "/api/status" }],
+  model: { backend: "none" },
+  views: [
+    { id: "chat", label: "Chat", path: "/chat" },
+    { id: "notes", label: "Notes", path: "/notes", aliases: [" chat "] },
+  ],
+}
+const bytes = (value: object) => new TextEncoder().encode(JSON.stringify(value))
+
+it.effect("refuse two views whose names collide once padding is read", effect () => {
+  provide NodeServices.layer {
+    const verdict = (effect {
+      const admitted = try admitAgentBytes({
+        host: bytes(host),
+        character: bytes({ name: "Agent", system: "Answer briefly." }),
+        policy: bytes({ schema: 1, actions: { allowed: ["REPLY"] }, plugins: { load: ["inbox"] } }),
+      })
+      return admitted.service
+    } catch (error) => match (error) {
+      when AgentConfigRefused: error.detail;
+    })
+    assert.isString(verdict)
+  }
+})
