@@ -1,4 +1,4 @@
-import type { ComponentProps, MouseEvent } from "react";
+import { cloneElement, isValidElement, type ComponentProps, type MouseEvent, type ReactElement, type ReactNode } from "react";
 import { Slot, Slottable } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn, focusRing } from "../lib/cn.ts";
@@ -34,10 +34,14 @@ export function Button({ variant, size, loading = false, asChild = false, type =
   const Comp = asChild ? Slot : "button";
   const off = disabled || loading;
   const state = asChild ? off && { "aria-disabled": true, tabIndex: -1, onClickCapture: (event: MouseEvent) => { event.preventDefault(); event.stopPropagation(); } } : { type, disabled: off };
+  const spinner = loading ? <Spinner key="loading-spinner" size="sm" aria-hidden /> : null;
+  const content = asChild && spinner !== null && isValidElement(children)
+    ? cloneElement(children as ReactElement<{ children?: ReactNode }>, undefined, spinner, (children as ReactElement<{ children?: ReactNode }>).props.children)
+    : children;
   return (
     <Comp aria-busy={loading || undefined} className={cn(buttonVariants({ variant, size }), className)} {...props} {...state}>
-      {loading && <Spinner size="sm" aria-hidden />}
-      <Slottable>{children}</Slottable>
+      {!asChild && spinner}
+      <Slottable>{content}</Slottable>
     </Comp>
   );
 }
