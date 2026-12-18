@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { protoNameText, protoNameValue } from "../src/page/Prototypes.tsx"
+
+it("reads past its spelling", () => {
+  assert.strictEqual(protoNameText(" comm\u2066ent "), "comment")
+  assert.strictEqual(protoNameText("mob\u2069ile"), "mobile")
+  assert.strictEqual(protoNameText("inter\u206aact"), "interact")
+  assert.deepStrictEqual(protoNameValue({ mode: "a\ufe0f", note: " keep\u200cme\u2069 " }), { mode: "a", note: " keep\u200cme\u2069 " })
+})
