@@ -159,7 +159,7 @@ function utteranceEnding(transcript: string): UtteranceEnding {
   const fullStop = text.endsWith(".")
   const body = fullStop ? text.slice(0, -1).trimEnd() : text
   if (/(\d,|\$)$/.test(body)) return "OpenAmount"
-  const words = body.replace(/[^a-z0-9'\s-]/gi, "").split(/\s+/).filter((word) => word.length > 0)
+  const words = body.replace(/[^\p{L}\p{N}'\s-]/giu, "").split(/\s+/).filter((word) => word.length > 0)
     .map((word) => (word === "A" ? word : word.toLowerCase()))
   if (words.length === 0) return fullStop ? "FullStop" : "NothingSaid"
   if (unfinishedDecimal(words, fullStop)) return "OpenAmount"
