@@ -54,7 +54,8 @@ export effect function decodeRegistration(input: unknown): Registration!Registra
   const fields = Schema.decodeUnknownEffect(RegistrationFieldsSchema, { onExcessProperty: "error" })(input) catch effect (failure) => {
     throw new RegistrationInvalid({ problem: failure.message })
   }
-  if (new Set(fields.certFingerprints).size !== fields.certFingerprints.length) {
+  const fingerprintKey = (value: string) => value.replace(/[^0-9a-f]/gi, "").toLowerCase()
+  if (new Set(fields.certFingerprints.map(fingerprintKey)).size !== fields.certFingerprints.length) {
     throw new RegistrationInvalid({ problem: "a certificate fingerprint is listed twice" })
   }
   const signInReturn = parseReturn(fields.signInReturn)
