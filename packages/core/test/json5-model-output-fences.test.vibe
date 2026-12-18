@@ -562,3 +562,73 @@ it.effect("parseJSONObjectFromText repairs missing commas and backtick strings i
     },
   )
 })
+
+it.effect("parseJSONObjectFromText keeps the curly and backtick missing-comma repairs in parity on shared defect cases (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
+  const cases: ReadonlyArray<readonly [string, unknown]> = [
+    ["{a: <x> b: <y>}", { a: "x", b: "y" }],
+    ["{<a>: 1 <b>: 2}", { a: 1, b: 2 }],
+    ["{<a>: <x> <b>: <y>}", { a: "x", b: "y" }],
+    ["{a: <x>, b: <y> c: 3}", { a: "x", b: "y", c: 3 }],
+    ["{a: {x: <p> y: <q>}}", { a: { x: "p", y: "q" } }],
+    ["{a: [<x> <y>]}", { a: ["x", "y"] }],
+    ["[{a: <x>} {b: <y>}]", null],
+    ["{a: [1 2 <x>]}", { a: [1, 2, "x"] }],
+    ["{a: <x> b: 2}", { a: "x", b: 2 }],
+    ["{a: 1 b: <y>}", { a: 1, b: "y" }],
+    ["{a: <x> b: true}", { a: "x", b: true }],
+    ["{a: <> b: 1}", { a: "", b: 1 }],
+    ["{a: <{x:1},y> b: 1}", { a: "{x:1},y", b: 1 }],
+    ["{a: <x\\ny> b: 1}", { a: "x\ny", b: 1 }],
+    ["{a: <\\x41\\u00e9> b: 1}", { a: "A\u00e9", b: 1 }],
+    ["{a: <x> /*c*/ b: 1}", { a: "x", b: 1 }],
+    ["{a: <x\\\ny> b: 1}", { a: "xy", b: 1 }],
+    ["{a: <x> b: true c: null}", { a: "x", b: true, c: null }],
+    ["{a: <x> b: 0x10}", { a: "x", b: 16 }],
+    ["{a: <x> b: <y>,}", { a: "x", b: "y" }],
+    ["{a: {b: {c: <deep> d: 2}} e: <y>}", { a: { b: { c: "deep", d: 2 } }, e: "y" }],
+    ["{<a b>: 1 c: <y>}", { "a b": 1, c: "y" }],
+    ["{a:<x> b:1}", { a: "x", b: 1 }],
+    ["{a: <caf\u00e9 \u4e2d\u6587> b: 1}", { a: "caf\u00e9 \u4e2d\u6587", b: 1 }],
+    ["{a: <x> b: -2.5 c: .5}", { a: "x", b: -2.5, c: 0.5 }],
+    ["{a: \"n\" b: <y> c: 's'}", { a: "n", b: "y", c: "s" }],
+    ["{<a>: 1 \"a\": 2 b: <y>}", { a: 2, b: "y" }],
+    ["{a: [{x: <p>} {y: <q>}]}", { a: [{ x: "p" }, { y: "q" }] }],
+    ["{a <x>, b: <y>}", null],
+    ["{a <x>, b <y>}", null],
+    ["{a <x> b <y>}", null],
+    ["{a: <x>, b: <y>}", null],
+    ["{a: <x> b: <y>", null],
+    ["{a: <x>,", null],
+    ["{a: {x: <p> y: 1}", null],
+    ["{a=<x> b: 1}", null],
+    ["{a: <x>; b: 1}", null],
+    ["{1: <x> b: 1}", null],
+    ["{a: True b: <y>}", null],
+    ["{a: None b: <y>}", null],
+    ["{a: 0b10 b: <y>}", null],
+    ["{a: 1_000 b: <y>}", null],
+    ["{a: 01 b: <y>}", null],
+    ["{a: foo b: <y>}", null],
+    ["{a: <x>\u200b b: 1}", null],
+    ["{a: <\\x4> b: 1}", null],
+    ["{a: <\\1> b: 1}", null],
+    ["{a: \"\\x4\" b: <y>}", null],
+    ["{a: \"x b: <y>}", null],
+    ["{a: <x> /* c}", null],
+    ["{a: [<x>, , <y>]}", null],
+    ["{a: <x> b}", null],
+    ["{a: <x> b:}", null],
+    ["<x>", null],
+    ["{a: <x> b: 1} junk", null],
+    ["{a b: <y>}", null],
+    ["{a: 1 /* <c> */ b: 2}", null],
+    ["{a: [1true] b: <y>}", null],
+    ["{a: [true1] b: <y>}", null],
+  ]
+  for (const [template, expected] of cases) {
+    const curly = template.replaceAll("<", "\u201c").replaceAll(">", "\u201d")
+    const backtick = template.replaceAll("<", "`").replaceAll(">", "`")
+    assert.deepStrictEqual(parseJSONObjectFromText(curly), expected, `curly: ${template}`)
+    assert.deepStrictEqual(parseJSONObjectFromText(backtick), expected, `backtick: ${template}`)
+  }
+})
