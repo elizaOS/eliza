@@ -1082,7 +1082,7 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   const agentId = "inbox-triage-journey-agent"
   const runtime = try ownerRuntime(agentId, (prompt) => {
     if (prompt.includes("Score each inbox message")) {
-      return JSON.stringify({ scores: [{ id: "m1", score: 92, category: "important", flags: ["urgent", "ask"] }] })
+      return JSON.stringify({ scores: [{ id: "m1", score: prompt.includes("uebuhsefetvoflqhfqqxhbaq") ? 7 : 92, category: "important", flags: ["urgent", "ask"] }] })
     }
     if (prompt.includes("clearly confirmed sending")) {
       return prompt.includes("yes send it")
@@ -1249,6 +1249,10 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
 
   const scores = try scoreInboxMessages(runtime, [{ id: "m1", senderName: "Alice", channel: "gmail", snippet: "Urgent invoice" }])
   assert.equal(scores.get("m1")?.score, 92)
+  const firstCollision = try scoreInboxMessages(runtime, [{ id: "m1", senderName: "Alice", channel: "gmail", snippet: "dxtcsvrdnfybredypdyeazay" }])
+  assert.equal(firstCollision.get("m1")?.score, 92)
+  const secondCollision = try scoreInboxMessages(runtime, [{ id: "m1", senderName: "Alice", channel: "gmail", snippet: "uebuhsefetvoflqhfqqxhbaq" }])
+  assert.equal(secondCollision.get("m1")?.score, 7)
   const cyclic: unknown[] = []
   cyclic.push(cyclic)
   const cycleErr = Effect.as(parseFlagsEffect(cyclic), "ok") catch (err) => err.reason
@@ -1400,3 +1404,4 @@ it.effect(`Enforce RFC 8058 unsubscribe method selection, explicit owner authori
     { method: "GET", url: "/default-dns" },
   ])
 })
+

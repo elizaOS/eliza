@@ -67,14 +67,6 @@ function cacheSet(runtime: IAgentRuntime, key: string, value: PriorityScore): vo
   scoreCache.set(key, value)
 }
 
-function contentHash(text: string): string {
-  let h = 5381
-  for (let i = 0; i < text.length; i += 1) {
-    h = ((h << 5) + h + text.charCodeAt(i)) | 0
-  }
-  return (h >>> 0).toString(36)
-}
-
 function cacheKey(runtime: IAgentRuntime, message: PriorityScoringMessage, modelId: string, opts: ScoreInboxMessagesOptions): string {
   const input = JSON.stringify([
     opts.ownerName ?? null,
@@ -86,7 +78,7 @@ function cacheKey(runtime: IAgentRuntime, message: PriorityScoringMessage, model
     message.subject ?? null,
     message.snippet,
   ])
-  return `${String(runtime.agentId)}::${modelId}::${message.id}::${contentHash(input)}`
+  return `${String(runtime.agentId)}::${modelId}::${message.id}::${input}`
 }
 
 function buildPriorityPrompt(batch: readonly PriorityScoringMessage[], opts: ScoreInboxMessagesOptions): string {
@@ -172,3 +164,4 @@ export effect function scoreInboxMessages(
 export function clearPriorityScoreCacheForRuntime(runtime: IAgentRuntime): void {
   runtimeCaches.delete(runtime)
 }
+
