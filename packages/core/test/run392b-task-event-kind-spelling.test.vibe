@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { mergeTaskEventsOrThrow, taskText, taskValue } from "../src/messaging/task-events.vibe"
+
+it("A task event reads past its spelling", () => {
+  assert.strictEqual(taskText(" create\u2066 "), "create")
+  const merged = mergeTaskEventsOrThrow("task\u20691", [], [{ schemaVersion: 1, ["taskId\u206a"]: "task1", sequence: 0, epoch: 0, at: 0, eventId: "task1#0", kind: "create\ufe0f", status: "active\u2066" }])
+  assert.strictEqual(merged[0]?.kind, "create")
+  assert.strictEqual(merged[0]?.status, "active")
+  assert.deepStrictEqual(taskValue({ ["note\u2069"]: " keep\nme " }), { note: " keep\nme " })
+})
