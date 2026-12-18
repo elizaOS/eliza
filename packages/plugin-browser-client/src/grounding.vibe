@@ -89,8 +89,8 @@ const TAIL_END = /^(?:\s+(?:to|up|on|over|into|it|that|this|them|one|there|yet|n
 const BARE_END = /(?:^|[\s.!?,;:(])(?:don['’]?t|do\s+not|never)[\s.!?)]*$/i
 const DOTS = /[\uff0e\u3002\uff61\u2024]/g
 const HOST_RUN = /[\p{L}\p{N}\p{M}][\p{L}\p{N}\p{M}-]*(?:\.[\p{L}\p{N}\p{M}-]+)*/gu
-const LABEL_BEFORE = /[a-z\d](?:-*|\.)$/
-const LABEL_AFTER = /^(?:-*|\.)[a-z\d]/
+const LABEL_BEFORE = /[\p{L}\p{N}\p{M}](?:-*|\.)$/u
+const LABEL_AFTER = /^(?:-*|\.)[\p{L}\p{N}\p{M}]/u
 const WORDS = /\S+/g
 // eslint-disable-next-line no-control-regex -- Grounding rejects C0 controls and DEL without advancing a global regex cursor.
 const CONTROL = /[\u0000-\u001f\u007f]/

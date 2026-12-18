@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest"
 import { canActionRun, ContextRegistry, resolveActionContexts, type Action, type ActionResult, type AgentRuntime, type ContentValue, type IAgentRuntime, type Memory, type UUID } from "@elizaos/core"
 import { activityLabel, deviceOwner, deviceTurnPort, offeredActions, registerDeviceProposalFamily } from "@elizaos/agent-host"
 import { capabilitiesHeader, type DeviceOperation } from "@elizaos/agent"
-import { BROWSER_CONTROL_DIRECT_TYPES, BROWSER_FIND_CAPABILITY, BROWSER_RELOAD_WITHHELD_REFUSAL, BROWSER_NO_TABS_TO_CLOSE_NOTICE, BROWSER_OPEN_NEW_TAB_CAPABILITY, BROWSER_TABS_CAPABILITY, BROWSER_TABS_CLOSE_ALL_CAPABILITY, BROWSER_TABS_UNLISTED_NOTICE, browserCloseAllApprovable, browserCloseAllNotice, browserControlCapabilityAvailable, BROWSER_TABS_SHOW_CAPABILITY, browserControlFormAvailable, browserControlRefusal, browserControlReviewNotice, browserControlRunsUnreviewed, browserNavigationAvailable, describeBrowserControl, parseBrowserControl, parseBrowserNavigate, browserDestinationMatches, browserSearchQueryMatches, besideBrowserOpen, directBrowserDestination, directBrowserSearchQuery, directBrowserSiteSearch, groundBrowserDestination, groundBrowserSearchQuery, spokenBrowserDestination, typedBrowserWords, observedTabCurrent, parseNativeHistoryCommand, selectGuideComposition, validateBoardAnswerList, WEBSITE_EXPIRED_MESSAGE, WEBSITE_RESULT_RETENTION_MS } from "@elizaos/plugin-browser-client"
+import { BROWSER_CONTROL_DIRECT_TYPES, BROWSER_FIND_CAPABILITY, BROWSER_RELOAD_WITHHELD_REFUSAL, BROWSER_NO_TABS_TO_CLOSE_NOTICE, BROWSER_OPEN_NEW_TAB_CAPABILITY, BROWSER_TABS_CAPABILITY, BROWSER_TABS_CLOSE_ALL_CAPABILITY, BROWSER_TABS_UNLISTED_NOTICE, browserCloseAllApprovable, browserCloseAllNotice, browserControlCapabilityAvailable, BROWSER_TABS_SHOW_CAPABILITY, browserControlFormAvailable, browserControlRefusal, browserControlReviewNotice, browserControlRunsUnreviewed, browserNavigationAvailable, describeBrowserControl, parseBrowserControl, parseBrowserNavigate, browserDestinationMatches, browserSearchQueryMatches, besideBrowserOpen, directBrowserDestination, directBrowserSearchQuery, directBrowserSiteSearch, groundBrowserDestination, groundBrowserSearchQuery, reviewableBrowserDestination, spokenBrowserDestination, typedBrowserWords, observedTabCurrent, parseNativeHistoryCommand, selectGuideComposition, validateBoardAnswerList, WEBSITE_EXPIRED_MESSAGE, WEBSITE_RESULT_RETENTION_MS } from "@elizaos/plugin-browser-client"
 import { browserAction, browserOpenAction, browserPlugin, evaluatePaymentControl, makeBrowserArbitrator, makeClipboardLease, makeInferenceSession, makeManualActivityGuide, makePairedRemoteBrowserController, makeWebsiteGoalCoordinator, opensOnScreen, withScopedClipboardLease, type BrowserPeerPort, type ClipboardBackendPort, type RenderedControlElement } from "../src/index.vibe"
 import { browserProposalFamily } from "../src/proposal.vibe"
 import { BROWSER_VIEW, type BrowserViewAsked, type BrowserViewAsker, type BrowserViewWait } from "../src/native-browser.vibe"
@@ -19,6 +19,9 @@ it.effect('Open only a destination the owner wrote in this message, spelled as w
     groundBrowserDestination("summarize main.py", "https://main.py"),
     groundBrowserDestination("open example dot com", "https://example.com"),
     groundBrowserDestination("open example.com", "https://other.com"),
+    reviewableBrowserDestination("open www.example.com", "https://example.com"),
+    reviewableBrowserDestination("open \u00e9.example.com", "https://example.com"),
+    reviewableBrowserDestination("open \u00e9www.example.com", "https://example.com"),
   ]
   const links = ["https://one.example/story", "https://two.example/post?id=2"]
   const linked = ["https://two.example/post?id=2", "https://one.example/story#top", "https://two.example/post?id=3", "https://two.example/post", "https://one.example/story/",
@@ -47,7 +50,7 @@ it.effect('Open only a destination the owner wrote in this message, spelled as w
   try Effect.try(() => {
     assert.deepStrictEqual(grounded, [
       "https://example.com/docs", undefined, undefined, "https://www.example.com/", "https://example.com/",
-      "https://example.com/", undefined, "https://example.com/", undefined,
+      "https://example.com/", undefined, "https://example.com/", undefined, "https://example.com/", undefined, undefined,
     ])
     assert.deepStrictEqual(linked, ["https://two.example/post?id=2", "https://one.example/story", undefined, undefined, undefined, undefined, undefined, undefined])
     assert.deepStrictEqual(
