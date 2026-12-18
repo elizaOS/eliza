@@ -531,14 +531,14 @@ module mtproto {
     if (query.query !== "") {
       const found = await c.call({ _: "contacts.search", q: query.query, limit: 50 }, { abortSignal: signal })
       const dialogs = found.myResults.length === 0 ? [] : await c.getPeerDialogs(found.myResults)
-      page.push(...dialogs.filter((item): item is Dialog => item !== null && keep(item) && (query.filter === "archived") === item.isArchived).slice(0, limit))
+      page.push(...dialogs.filter((item): item is Dialog => item !== null && keep(item) && (query.filter === "archived" ? item.isArchived : folder !== undefined || !item.isArchived)).slice(0, limit))
     } else {
       const cursor = readDialogCursor(query.cursor)
       const archived = query.filter === "archived" ? "only" : folder === undefined ? "exclude" : "keep"
       if (cursor === undefined || cursor.kind === "pinned") {
         const skip = cursor?.kind === "pinned" ? cursor.skip : 0
         const pinned: Dialog[] = []
-        for await (const item of c.iterDialogs({ pinned: "only", archived: query.filter === "archived" ? "only" : "exclude" })) {
+        for await (const item of c.iterDialogs({ pinned: "only", archived })) {
           signal.throwIfAborted()
           if (keep(item)) pinned.push(item)
         }
