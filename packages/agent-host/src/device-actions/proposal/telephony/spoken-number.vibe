@@ -71,7 +71,7 @@ function spokenRuns(text: string): Fragment[][] {
       const hyphen = tokens[index + 1] === "-" ? 1 : 0
       const nextWord = tokens[index + 1 + hyphen]
       const unit = unitDigit(nextWord)
-      if (unit !== undefined && unit !== "0" && nextWord !== undefined && /^\p{L}+$/u.test(nextWord)) {
+      if (unit !== undefined && unit !== "0") {
         add(tens + unit, false)
         index += 1 + hyphen
       } else add(`${tens}0`, false)
