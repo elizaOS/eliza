@@ -648,7 +648,8 @@ export function stoppedToDelete(boxes: readonly BoxStatus[], worktreeOf: (id: st
   return boxes.filter((box) => {
     if (!box.detail.startsWith("vs ") || !/^stopped$/i.test(box.state)) return false;
     const worktree = worktreeOf(box.name);
-    return (worktree !== undefined && !exists(worktree)) || (box.stoppedAt !== undefined && now - box.stoppedAt >= afterMs);
+    const aged = box.stoppedAt !== undefined && Number.isFinite(box.stoppedAt) && Number.isFinite(now) && Number.isFinite(afterMs) && afterMs >= 0 && now - box.stoppedAt >= afterMs;
+    return (worktree !== undefined && !exists(worktree)) || aged;
   });
 }
 
