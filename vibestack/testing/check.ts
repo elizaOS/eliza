@@ -27,18 +27,29 @@ export interface TestsOptions {
   skipRun?: boolean;
 }
 
+// eslint-disable-next-line no-control-regex
+export function vitestScriptText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function vitestScriptSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+
 export function forwardedVitest(root: string, runsVitest: (dir: string) => boolean): string | undefined {
   const scripts = packageScripts(root);
-  const name = /^pnpm --filter (@[\w.-]+\/[\w.-]+) test$/.exec(scripts.test ?? "")?.[1];
-  if (!name || scripts.pretest || scripts.posttest || packageManager(root).name !== "pnpm"
-    || !fs.existsSync(path.join(root, "pnpm-workspace.yaml")) || manifest(root).name === name) return undefined;
-  const matches = workspaceMemberDirs(root).filter((dir) => manifest(path.join(root, dir)).name === name);
+  const name = /^pnpm --filter (@[\w.-]+\/[\w.-]+) test$/.exec((scripts.test ?? "").trim())?.[1];
+  if (!name || scripts.pretest || scripts.posttest || vitestScriptText(packageManager(root).name) !== "pnpm"
+    || !fs.existsSync(path.join(root, "pnpm-workspace.yaml")) || vitestScriptText(manifest(root).name ?? "") === name) return undefined;
+  const matches = workspaceMemberDirs(root).filter((dir) => vitestScriptText(manifest(path.join(root, dir)).name ?? "") === name);
   if (matches.length !== 1 || !runsVitest(matches[0] + "/")) return undefined;
   const child = path.join(root, matches[0]);
   const manager = packageManager(child);
-  if (manager.name !== "pnpm" || !manager.lock || manager.lock !== packageManager(root).lock) return undefined;
+  if (vitestScriptText(manager.name) !== "pnpm" || !manager.lock || manager.lock !== packageManager(root).lock) return undefined;
   const app = packageScripts(child);
-  return app.test === "vitest run" && !app.pretest && !app.posttest ? matches[0] : undefined;
+  return (app.test ?? "").trim() === "vitest run" && !app.pretest && !app.posttest ? matches[0] : undefined;
 }
 
 function resolveTsconfigExtends(fromFile: string, specifier: string): string | undefined {
@@ -99,10 +110,16 @@ function tsconfigChain(root: string): [string, string][] {
   return [...seen].sort().map((file) => [file, fileDigestIfExists(file)]);
 }
 
-const isVitestScript = (script: string) =>
-  /^(?:[A-Za-z_]\w*=\S+\s+)*(?:(?:pnpm\s+exec|npx|pnpx)\s+)?(?:(?:[^\s;&|]*\/)?vitest)(?:\s|$)/.test(script.trim())
+// Recognition mirrors executability: a command spelled with invisible
+// characters would not launch in the shell, so it is not certified as a
+// vitest script. The disguised-flag check still reads past the spelling,
+// so `--max\u2066Workers` cannot slip a worker cap past the checker.
+export const isVitestScript = (script: string) => {
+  const plain = vitestScriptSource(script);
+  return /^(?:[A-Za-z_]\w*=\S+\s+)*(?:(?:pnpm\s+exec|npx|pnpx)\s+)?(?:(?:[^\s;&|]*\/)?vitest)(?:\s|$)/.test(script.trim())
   && !/[;&|]/.test(script)
-  && !/(?:^|\s)--max-?[Ww]orkers(?:=|\s|$)/.test(script);
+  && !/(?:^|\s)--max-?[Ww]orkers(?:=|\s|$)/.test(plain);
+};
 
 function specBelongsTo(checking: string, dir: string, specDir: string): (file: string) => boolean {
   const areaPattern = new RegExp(`^${escapeRegex(specDir)}/[^/]*/`);
