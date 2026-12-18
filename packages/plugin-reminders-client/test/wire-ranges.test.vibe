@@ -38,6 +38,10 @@ it.effect('Decode only reminder rows whose minutes, dates, revisions, and stamps
     { ...item, createdAtMs: -1 },
     { ...item, updatedAtMs: 1.5 },
     { ...item, completed: true, completedAtMs: -1 },
+    { ...item, snoozedUntilMs: -1 },
+    { ...item, snoozedUntilMs: stamp + 0.5 },
+    { ...item, notifiedAtMs: -1 },
+    { ...item, notifiedAtMs: stamp + 0.5 },
     { ...item, history: [{ revision: 0, dueAtMs: stamp, completedAtMs: stamp }] },
     { ...item, history: [{ revision: 1, dueAtMs: 1.5, completedAtMs: stamp }] },
     { ...item, history: [{ revision: 1, dueAtMs: stamp, completedAtMs: stamp, skippedDates: 0 }] },
@@ -61,7 +65,8 @@ it.effect('Decode only reminder rows whose minutes, dates, revisions, and stamps
     { ...item, alertMinutes: 1440 },
     { ...item, dueDate: "2024-02-29" },
     { ...item, dueDate: null, dueMinute: null, alertMinutes: null, recurrence: "daily" as const },
-    { ...item, snoozedUntilMs: stamp + 0.5 },
+    { ...item, snoozedUntilMs: stamp, notifiedAtMs: stamp },
+    { ...item, snoozedUntilMs: 0, notifiedAtMs: 0 },
     { ...item, history: [{ revision: 1, dueAtMs: -86_400_000, completedAtMs: stamp }] },
   ]) {
     assert.isTrue(Option.isSome(decodeItem(good)))

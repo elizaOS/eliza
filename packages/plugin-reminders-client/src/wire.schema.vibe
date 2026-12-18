@@ -68,8 +68,8 @@ export schema ReminderItem {
   readonly completed: boolean
   readonly completedAtMs: MaybeStamp
   readonly history?: readonly ReminderCompletion[]
-  readonly snoozedUntilMs: number | null
-  readonly notifiedAtMs: number | null
+  readonly snoozedUntilMs: MaybeStamp
+  readonly notifiedAtMs: MaybeStamp
   readonly agentTaskId: string | null
   readonly revision: PositiveInt
   readonly createdAtMs: NonNegativeInt
