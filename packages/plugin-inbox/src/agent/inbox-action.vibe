@@ -26,6 +26,7 @@ import { InboxRepository } from "../inbox/repository.vibe"
 import { reflectOnSendConfirmation } from "../inbox/reflection.vibe"
 import { InboxService } from "../inbox/service.vibe"
 import {
+  readTriageClassification,
   type InboundMessage,
   type InboxDegradedPlatform,
   type InboxItem,
@@ -49,7 +50,6 @@ export const INBOX_SUBACTIONS = [
 
 export type InboxSubaction = (typeof INBOX_SUBACTIONS)[number]
 
-const TRIAGE_CLASSIFICATIONS = new Set<TriageClassification>(["ignore", "info", "notify", "needs_reply", "urgent"])
 const DEFAULT_SNOOZE_MS = 24 * 60 * 60 * 1000
 const MAX_RETURNED_ITEMS = 50
 const MAX_SNIPPET_CHARS = 180
@@ -113,9 +113,7 @@ function parseReplyBody(params: InboxActionParameters): string | null {
 }
 
 function parseClassification(value: unknown): TriageClassification | null {
-  if (typeof value !== "string") return null
-  const norm = value.trim().toLowerCase()
-  return TRIAGE_CLASSIFICATIONS.has(norm as TriageClassification) ? (norm as TriageClassification) : null
+  return readTriageClassification(value) ?? null
 }
 
 function canonicalSince(value: unknown): { readonly ok: true; readonly value: string | undefined } | { readonly ok: false; readonly error: string } {

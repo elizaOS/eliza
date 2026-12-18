@@ -2,14 +2,13 @@
 import type { LocalRoute, RouteInput } from "@elizaos/agent-host"
 import type { IAgentRuntime } from "@elizaos/core"
 import { InboxService } from "../inbox/service.vibe"
-import type { InboundMessage, TriageClassification } from "../inbox/types.vibe"
+import { readTriageClassification, type InboundMessage } from "../inbox/types.vibe"
 import { executeInboxQueueOperation, type InboxActionParameters } from "./inbox-action.vibe"
 
 export type InboxRouteRuntimeTarget = () => IAgentRuntime | undefined
 
 type InboxRouteOperation = "reply" | "snooze" | "archive" | "approve"
 
-const TRIAGE_CLASSIFICATIONS = new Set<TriageClassification>(["ignore", "info", "notify", "needs_reply", "urgent"])
 const MAX_TRIAGE_ROUTE_MESSAGES = 200
 
 function parseInboundMessages(raw: unknown): readonly InboundMessage[] | null {
@@ -116,11 +115,12 @@ export function inboxRoutes(target: InboxRouteRuntimeTarget): LocalRoute[] {
       const limit = queryInt(input.query.get("limit") ?? null, 50)
       const includeSnoozed = queryBool(input.query.get("includeSnoozed"))
       const trimmed = classification?.trim()
-      if (trimmed && !TRIAGE_CLASSIFICATIONS.has(trimmed as TriageClassification)) {
+      const read = trimmed ? readTriageClassification(trimmed) : undefined
+      if (trimmed && read === undefined) {
         return { status: 400, body: { ok: false, error: "invalid classification filter" } }
       }
-      const entries = trimmed
-        ? service.getRepository().getByClassification(trimmed as TriageClassification, { limit, includeSnoozed })
+      const entries = read !== undefined
+        ? service.getRepository().getByClassification(read, { limit, includeSnoozed })
         : service.getRepository().getUnresolved({ limit, includeSnoozed })
       return { status: 200, body: { ok: true, entries } }
     }),

@@ -1,0 +1,33 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"; spec/inbox/triage.md, "Classifier output is accepted only with closed reasoning and structured JSON, and degraded platforms never claim a clean empty inbox"
+import { describe, expect, it } from "@effect/vitest"
+import { readTriageClassification, readTriageUrgency } from "../src/index.vibe"
+
+describe("One reader for a triage classification and urgency, however they are spelled", () => {
+  it("reads the canonical classifications", () => {
+    expect(["ignore", "info", "notify", "needs_reply", "urgent"].map(readTriageClassification))
+      .toEqual(["ignore", "info", "notify", "needs_reply", "urgent"])
+  })
+
+  it("reads the words a model or caller writes for them", () => {
+    expect(["needs reply", "needs-reply", "reply needed", "action required", "FYI", "informational", "heads-up", "notification", "important", "dismiss"].map(readTriageClassification))
+      .toEqual(["needs_reply", "needs_reply", "needs_reply", "needs_reply", "info", "info", "notify", "notify", "urgent", "ignore"])
+    expect(["Urgent", " URGENT ", "Needs_Reply"].map(readTriageClassification))
+      .toEqual(["urgent", "urgent", "needs_reply"])
+    expect(readTriageClassification("urgent\u200b")).toBe("urgent")
+    expect(readTriageClassification("ｕｒｇｅｎｔ")).toBe("urgent")
+  })
+
+  it("reads the canonical urgencies and their words", () => {
+    expect(["low", "medium", "high"].map(readTriageUrgency)).toEqual(["low", "medium", "high"])
+    expect(["med", "moderate", "normal", "elevated", "HIGH"].map(readTriageUrgency))
+      .toEqual(["medium", "medium", "medium", "high", "high"])
+  })
+
+  it("leaves an unread classification or urgency unread", () => {
+    expect(["", "  ", "later", "urgent info", "archive"].map(readTriageClassification))
+      .toEqual([undefined, undefined, undefined, undefined, undefined])
+    expect(["", "soon", "lowish"].map(readTriageUrgency)).toEqual([undefined, undefined, undefined])
+    expect(readTriageClassification(undefined)).toBeUndefined()
+    expect(readTriageUrgency(3)).toBeUndefined()
+  })
+})
