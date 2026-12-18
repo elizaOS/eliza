@@ -31,7 +31,7 @@ export { remindersPlugin }
 export error ReminderNotAllowed { action: ReminderAction; id: string; standing: ReminderStanding }
 
 const Instant = Schema.Number.check(Schema.makeFilter((value: number) => Number.isSafeInteger(value) && value >= 0))
-const Alert = Schema.NullOr(Schema.Number)
+const Alert = Schema.NullOr(Schema.Number.check(Schema.makeFilter((value: number) => Number.isSafeInteger(value) && value >= 0)))
 const Target = Schema.Struct({
   sourceId: Schema.String,
   sourceRevision: Schema.String,
