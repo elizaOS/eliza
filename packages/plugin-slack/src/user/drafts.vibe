@@ -34,6 +34,7 @@ interface Draft {
   readonly machine: ReviewedMachine.Shape
   text: string
   ts?: string
+  since?: number
 }
 
 export interface SlackDrafts {
@@ -112,6 +113,7 @@ export function slackDrafts(workspaces: SlackWorkspaces, changed: (draft: SlackD
       const draft = try find(id)
       const since = (try Clock.currentTimeMillis) * 1000 - 5_000_000
       const approved = try moved(id, draft, { type: "approve", revision })
+      draft.since = since
       for (const effectOut of approved.out) {
         if (effectOut.tag !== "PostSlackDraft") continue
         const outcome = workspaces.send(draft.request.accountId, draft.request.channel, draft.text, draft.request.threadTs) catch () => ({ kind: "not_sent" as const, reason: "signed_out" })
@@ -142,7 +144,7 @@ export function slackDrafts(workspaces: SlackWorkspaces, changed: (draft: SlackD
       if (state.phase !== "SlackUnconfirmed") {
         throw new SlackDraftRefused({ code: "SLACK_DRAFT_STALE", message: "Only an unconfirmed Slack draft can be checked." })
       }
-      const since = (try Clock.currentTimeMillis) * 1000 - 5_000_000
+      const since = draft.since ?? ((try Clock.currentTimeMillis) * 1000 - 5_000_000)
       const found = workspaces.findPosted(draft.request.accountId, draft.request.channel, draft.text, since, draft.request.threadTs) catch () => undefined
       if (found !== undefined) draft.ts = found
       try moved(id, draft, { type: "readBack", found: found !== undefined && slackTsMicros(found) > 0 })
