@@ -1385,7 +1385,7 @@ function loopbackMessageMethods(
         : mergeCachedMessages(state.messages.get(wire) ?? [], pageRows)
       state.messages.set(wire, cached)
       const visible = pageRows.filter((m) => m.deletedForMe !== true)
-      const oldestTs = visible.length >= clamped ? visible[visible.length - 1]?.timestamp : undefined
+      const oldestTs = pageRows.length >= clamped ? pageRows[pageRows.length - 1]?.timestamp : undefined
       return {
         messages: visible,
         cursor: oldestTs !== undefined && oldestTs > 0 ? String(oldestTs) : "",
