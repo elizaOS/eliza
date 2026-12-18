@@ -158,6 +158,12 @@ describe(`Network calendar dates (spec/network/index.md, "A stated weekday or da
     ])
     const septemberSpellings = ["Sep", "Sept", "September"].map((month) => `I'm in Lisbon until the 14th of ${month}`)
     try equal(septemberSpellings.map((text) => stated(text, "2026-09-01")), septemberSpellings.map((text) => [text, null, "2026-09-14"]))
+    const monthFirstTexts = ["I'm in Lisbon until November 20th", "I'm in Lisbon until November 20", "I'm in Lisbon until 20 November", "I'm in Lisbon until Sept 14th", "I'm away from November 3 until November 20"]
+    try equal(monthFirstTexts.map((text) => stated(text, wednesday)), [
+      ["I'm in Lisbon until November 20th", null, "2026-11-20"], ["I'm in Lisbon until November 20", null, "2026-11-20"],
+      ["I'm in Lisbon until 20 November", null, "2026-11-20"], ["I'm in Lisbon until Sept 14th", null, "2027-09-14"],
+      ["I'm away from November 3 until November 20", "2026-11-03", "2026-11-20"],
+    ])
     const misspelled = "I'm in Lisbon until the 14th of sepember"
     try equal(stated(misspelled, wednesday), [misspelled, null, wednesday])
     const text = "I'm in Lisbon from the 14th until the 20th"
