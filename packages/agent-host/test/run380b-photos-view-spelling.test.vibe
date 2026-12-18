@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { isPhotosView } from "../src/device-actions/photos-view.vibe"
+
+it("The Photos view reads past its spelling", () => {
+  assert.strictEqual(isPhotosView(" Photos "), true)
+  assert.strictEqual(isPhotosView("pho\\u2066tos"), true)
+  assert.strictEqual(isPhotosView("pho\\u2069tos"), true)
+  assert.strictEqual(isPhotosView("photos\\u206a"), true)
+  assert.strictEqual(isPhotosView("photos\\ufe0f"), true)
+  assert.strictEqual(isPhotosView("camera"), false)
+})

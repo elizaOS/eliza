@@ -9,6 +9,10 @@ import type { DeviceStoreUnavailable } from "./store.vibe"
 
 const photosView = "photos"
 
+export function isPhotosView(view: string | undefined): boolean {
+  return (view ?? "").replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase() === photosView
+}
+
 export type ShownPhoto = { readonly ids: readonly []; readonly selected: true } | { readonly ids: readonly [string] }
 
 function libraryIdOf(observation: Observation): string | undefined {
@@ -19,7 +23,7 @@ function libraryIdOf(observation: Observation): string | undefined {
 export function shownPhoto(observation: Observation | undefined, negotiation: Negotiation): ShownPhoto | undefined {
   if (observation === undefined) return undefined
   const id = libraryIdOf(observation)
-  switch (shownPhotoTarget(observation.view === photosView, observation.sensitive, id !== undefined, negotiation)) {
+  switch (shownPhotoTarget(isPhotosView(observation.view), observation.sensitive, id !== undefined, negotiation)) {
     case "OpenPhoto": return { ids: [], selected: true }
     case "ShownLibraryId": return id === undefined ? undefined : { ids: [id] }
     case "NoPhotoTarget": return undefined
@@ -112,7 +116,7 @@ export function listedLabelOpened(operation: unknown, turn: DeviceTurn): Coachin
   if (id === undefined) return undefined
   const libraryId = readOperation({ type: "photos_open", id }) !== undefined
   const screen = readTurnContext(turn.message).screen
-  const photosScreen = screen?.view === photosView
+  const photosScreen = isPhotosView(screen?.view)
   const pressOffered = meets(turn.negotiation, operationNeed("ScreenPress", false))
   const choice = photosScreen ? chooseScreenControl(screen.controls, id, false) : undefined
   if (!coachListedPhotoOpen(libraryId, photosScreen, pressOffered, choice?.kind === "one") || choice?.kind !== "one") return undefined
@@ -124,7 +128,7 @@ export function listedLabelOpened(operation: unknown, turn: DeviceTurn): Coachin
 }
 
 function openLibraryId(observation: Observation | undefined): readonly NamedItem[] {
-  const id = observation?.view === photosView && observation.sensitive === false ? libraryIdOf(observation) : undefined
+  const id = isPhotosView(observation?.view) && observation?.sensitive === false ? libraryIdOf(observation) : undefined
   return id === undefined ? [] : [{ id }]
 }
 
