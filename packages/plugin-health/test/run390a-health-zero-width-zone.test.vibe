@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { isValidTimeZone, localDayOfInstant, localDayWindow } from "../src/timezone.vibe"
+
+describe("health timezone zero-width zone", () => {
+  it.effect("reads a health day in the zone its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(isValidTimeZone("Asia/\u200bJakarta\u2066\u2069\u206a\ufe0f"), true)
+      assert.strictEqual(localDayOfInstant(Date.UTC(2026, 0, 1, 0, 0), "Asia/\u200bJakarta\u2066"), "2026-01-01")
+      assert.isDefined(localDayWindow("2026-01-01", "Asia/Jak\u2066arta\u2069"))
+      assert.strictEqual(isValidTimeZone("Not/AZone"), false)
+    })
+  })
+})
