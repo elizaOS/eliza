@@ -12,7 +12,8 @@ workers and image decoding. The [device](../os/) owns protected surfaces.
 
 ### A capture uses one available and authorized source
 
-The owner can select off, camera, screen, or both. A capture is authorized
+The owner can select off, camera, screen, or both, however the letter case
+of the selection names it. A capture is authorized
 for one mode, source, and request identity. A protected surface never
 supplies a screen capture. When the owner changes mode, disconnects
 a camera or screen, or the surface becomes protected, invalidate
