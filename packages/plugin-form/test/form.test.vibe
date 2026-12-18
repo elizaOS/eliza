@@ -357,3 +357,26 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
     })
   })
 })
+
+describe("Session index duplicates (spec/form/index.md, \"Story: Complete a form across several turns\")", () => {
+  it.effect("Lists a session once however often the stored index repeats it (spec/form/index.md, \"Story: Complete a form across several turns\")", () => effect {
+    const entries = new Map<string, unknown>()
+    const service = new FormService(undefined, {
+      getCache: async <T,>(key: string) => entries.get(key) as T | undefined,
+      setCache: async <T,>(key: string, value: T) => { entries.set(key, value); return true },
+      now: sync(() => 500),
+    })
+    try service.startSessionEffect(
+      { ownerId: "owner-dup", sessionId: "s-dup" },
+      { formId: "survey", visible: ["q1"], required: ["q1"], deadline: 2_000 },
+    )
+    entries.set("form:sessions:index", {
+      entries: [
+        { ownerId: "owner-dup", sessionId: "s-dup" },
+        { ownerId: "owner-dup", sessionId: "s-dup" },
+      ],
+    })
+    const listed = try service.listSessionsEffect("owner-dup")
+    try Effect.try(() => assert.deepStrictEqual(listed.map((record) => record.sessionId), ["s-dup"]))
+  })
+})
