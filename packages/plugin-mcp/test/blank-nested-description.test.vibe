@@ -1,0 +1,44 @@
+// spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"; spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"
+import { assert, it } from "@effect/vitest"
+import { mcpNestedDescriptionId, mcpNestedDescriptionText } from "../src/schema.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpNestedDescriptionText("\u200b"), undefined)
+  assert.strictEqual(mcpNestedDescriptionText("\u2800"), undefined)
+  assert.strictEqual(mcpNestedDescriptionText("\uFFFC"), undefined)
+  assert.strictEqual(mcpNestedDescriptionText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpNestedDescriptionText("\u11A7"), undefined)
+  assert.strictEqual(mcpNestedDescriptionText("\u11FF"), undefined)
+  assert.strictEqual(mcpNestedDescriptionText("\u0301"), undefined)
+  assert.strictEqual(mcpNestedDescriptionText("\uFFFF"), undefined)
+  assert.strictEqual(mcpNestedDescriptionText("\uD800"), undefined)
+  assert.strictEqual(mcpNestedDescriptionText("\uE000"), undefined)
+  assert.strictEqual(mcpNestedDescriptionText("\u0378"), undefined)
+  assert.strictEqual(mcpNestedDescriptionText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpNestedDescriptionText("report\u200b"), "report")
+  assert.strictEqual(mcpNestedDescriptionText("Ana \u0301"), "Ana")
+  assert.strictEqual(mcpNestedDescriptionText("status"), "status")
+  assert.strictEqual(mcpNestedDescriptionText("class"), "class")
+  assert.strictEqual(mcpNestedDescriptionText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(mcpNestedDescriptionText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpNestedDescriptionText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("project no nested MCP parameter description with blank-rendering text", () => {
+  assert.strictEqual(mcpNestedDescriptionText("Search query"), "Search query")
+  assert.strictEqual(mcpNestedDescriptionText("\u200bSearch query"), "Search query")
+  assert.strictEqual(mcpNestedDescriptionText("\u200b"), undefined)
+  assert.strictEqual(mcpNestedDescriptionId("query"), "query")
+  assert.strictEqual(mcpNestedDescriptionId("que\u200bry"), undefined)
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(mcpNestedDescriptionText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(mcpNestedDescriptionText("hello \u{E0100}"), "hello")
+  assert.strictEqual(mcpNestedDescriptionText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(mcpNestedDescriptionText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(mcpNestedDescriptionText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(mcpNestedDescriptionText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(mcpNestedDescriptionText("\u180B"), undefined)
+  assert.strictEqual(mcpNestedDescriptionText("\u034F"), undefined)
+})
