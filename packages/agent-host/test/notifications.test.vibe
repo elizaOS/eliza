@@ -605,3 +605,62 @@ it.effect('RAM floor skips local below 1024 MiB, cloud requires consent and rout
     assert.strictEqual(namedLocalCalls, 1)
   })
 }, 120_000)
+
+it.effect('Cloud fallback re-checks consent after the local model returns, so revoking cloud consent or opting out mid-flight never sends the notice to the cloud (spec/agent/notificationSummaries.md, "Local inference requires readiness and at least 1024 MiB of free RAM, and cloud requires explicit consent and router permission")', effect () => {
+  const dir = try scratch("notif-summaries-cloud-revoke")
+  const agent = try startInProcess(loaded)
+  let cloudCalls = 0
+  let revoke: (() => Promise<void>) | undefined
+  agent.agent.runtime.registerModel(
+    ModelType.TEXT_SMALL,
+    async () => {
+      if (revoke !== undefined) await revoke()
+      return JSON.stringify({ summary: "Your code is 123456" })
+    },
+    "test-local",
+    10,
+    { local: true },
+  )
+  agent.agent.runtime.registerModel(
+    ModelType.TEXT_SMALL,
+    async () => {
+      cloudCalls++
+      return JSON.stringify({ summary: "Cloud summary." })
+    },
+    "test-cloud",
+    5,
+    { local: false },
+  )
+  const coordinator = try createNotificationSummaryCoordinator({
+    runtime: agent.agent.runtime,
+    stateDirectory: dir.path,
+    freeRamMb: () => 2048,
+    modelTimeoutMs: 500,
+  })
+  try coordinator.updatePolicy({ summarizationEnabled: true, cloudFallbackEnabled: true, optedOutPackages: [] })
+  revoke = async () => { await Effect.runPromise(coordinator.updatePolicy({ cloudFallbackEnabled: false })) }
+  const revoked = try coordinator.summarize({
+    id: "revoke-1",
+    packageName: "com.example.news",
+    title: "Headline",
+    text: "City library opens Sunday.",
+    routerMode: "auto",
+  })
+  try coordinator.updatePolicy({ cloudFallbackEnabled: true })
+  revoke = async () => { await Effect.runPromise(coordinator.updatePolicy({ optedOutPackages: ["com.example.news"] })) }
+  const optedOut = try coordinator.summarize({
+    id: "revoke-2",
+    packageName: "com.example.news",
+    title: "Headline",
+    text: "City library opens Sunday.",
+    routerMode: "auto",
+  })
+  const digest = try coordinator.digest()
+  try Effect.try(() => {
+    assert.strictEqual(cloudCalls, 0)
+    assert.strictEqual(revoked.result.backend, "fallback")
+    assert.strictEqual(optedOut.result.redacted, true)
+    assert.strictEqual(optedOut.result.summary, "")
+    assert.strictEqual(digest.entries.some((entry) => entry.id === "revoke-2"), false)
+  })
+}, 120_000)
