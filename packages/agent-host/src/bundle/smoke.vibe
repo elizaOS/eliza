@@ -44,15 +44,47 @@ import { smokeFrame, smokeSocket } from node
 
 export error SmokeNotReleased { code: number }
 
-function smokeLaunch(input: SmokeInput): string {
+export function smokeText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
+export function smokePluginName(value: string): string {
+  return smokeText(value).toLowerCase()
+}
+
+export function smokeDirectory(value: string): string {
+  const plain = smokeText(value)
+  if (plain === "") throw new RangeError("smoke state directory is empty")
+  const stripped = plain.replace(/\/+$/, "")
+  return stripped === "" ? "/" : stripped
+}
+
+function plainPlugins(values: readonly string[]): string[] {
+  return Array.from(new Set(values.map(smokePluginName).filter(Boolean)))
+}
+
+export function smokePluginMap<V>(values: ReadonlyMap<string, V> | undefined): Map<string, V> | undefined {
+  if (values === undefined) return undefined
+  const plain = new Map<string, V>()
+  for (const [name, value] of values) {
+    const key = smokePluginName(name)
+    if (!key) continue
+    if (plain.has(key) && plain.get(key) !== value) throw new Error(`duplicate plugin ${key}`)
+    plain.set(key, value)
+  }
+  return plain
+}
+
+export function smokeLaunch(input: SmokeInput): string {
+  const product = input.productPlugin === undefined ? "" : smokePluginName(input.productPlugin)
   return JSON.stringify({
     schema: 1,
     character: { name: "Bundle Smoke", system: "Answer the load smoke." },
     policy: {
       actions: { allowed: ["REPLY", "IGNORE", "NONE"] },
       plugins: {
-        load: [...input.plugins, ...builtinModuleFactories.keys()],
-        ...(input.productPlugin === undefined ? {} : { product: input.productPlugin }),
+        load: plainPlugins([...input.plugins, ...builtinModuleFactories.keys()]),
+        ...(product === "" ? {} : { product }),
       },
     },
     model: { backend: "none" },
@@ -67,24 +99,28 @@ export effect function smokeBoot(input: SmokeInput) {
   const frame = try sync(smokeFrame)
   const parsed = try parseLaunch(smokeLaunch(input), frame)
   const socket = try acquireRelease(
-    tryPromise({ try: () => smokeSocket(input.stateDirectory), catch: () => new AgentBootFailed({ phase: "Agent" }) }),
+    tryPromise({ try: () => smokeSocket(smokeDirectory(input.stateDirectory)), catch: () => new AgentBootFailed({ phase: "Agent" }) }),
     (socket) => promise(async () => { await socket.directory?.remove() }),
   )
   const agent = try startAgent({
     ...parsed,
-    stateDirectory: input.stateDirectory,
+    stateDirectory: smokeDirectory(input.stateDirectory),
     binding: { kind: "socket", path: socket.path },
-    bundled: input.bundled,
-    modules: builtinModuleFactories,
-    ...(input.hostModules === undefined ? {} : { hostModules: input.hostModules }),
+    bundled: smokePluginMap(input.bundled)!,
+    modules: smokePluginMap(builtinModuleFactories)!,
+    ...(input.hostModules === undefined ? {} : { hostModules: smokePluginMap(input.hostModules)! }),
     ...(input.runtimeServices === undefined ? {} : { runtimeServices: input.runtimeServices }),
   })
+  const registeredByName = new Map<string, { name: string; umbrella?: string }>()
+  for (const action of agent.runtime.actions) {
+    const name = smokeText(action.name)
+    if (!name || registeredByName.has(name.toLowerCase())) continue
+    const umbrella = promotedSubactionDescription(action)?.parent
+    registeredByName.set(name.toLowerCase(), umbrella === undefined ? { name } : { name, umbrella: smokeText(umbrella) })
+  }
   const report: SmokeReport = {
-    loaded: agent.runtime.plugins.map(({ name }) => name),
-    registered: agent.runtime.actions.map((action) => {
-      const umbrella = promotedSubactionDescription(action)?.parent
-      return umbrella === undefined ? { name: action.name } : { name: action.name, umbrella }
-    }),
+    loaded: plainPlugins(agent.runtime.plugins.map(({ name }) => name)),
+    registered: [...registeredByName.values()],
   }
   const code = try promise(() => agent.stop())
   if (code !== 0) throw new SmokeNotReleased({ code })
