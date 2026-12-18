@@ -1,0 +1,19 @@
+import { assert, describe, it } from "@effect/vitest"
+import { snapshotCanvas, type CanvasFrame } from "../src/index.vibe"
+
+describe("canvas zero-width snapshot format", () => {
+  it.effect("returns the canvas snapshot in the format its zero-width characters hide", effect () => {
+    const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+    const port = {
+      snapshot: async () => ({
+        base64: "AAAA", width: 800, height: 600,
+        format: "p\u200bng\u2066\u2069\u206a\ufe0f",
+      }),
+    }
+    const snapshot = try snapshotCanvas({ frame, canvasId: "drawing" }, port as never)
+    try Effect.try(() => {
+      assert.strictEqual(snapshot.format, "png")
+      assert.strictEqual(snapshot.base64, "AAAA")
+    })
+  })
+})
