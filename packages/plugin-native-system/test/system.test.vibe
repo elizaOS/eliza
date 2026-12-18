@@ -71,7 +71,7 @@ function createFakeSystemBridge(options: { readonly failLocale?: boolean } = {})
     getLocaleInfo: async () => {
       calls.getLocaleInfo += 1
       if (options.failLocale === true) throw new Error("UNIMPLEMENTED")
-      return { locale: "fr-FR", hour24: true }
+      return { locale: "fr_FR", hour24: true }
     },
     openAppInfo: async () => undefined,
     openClock: async ({ action }) => ({ action, status: "opened", message: "Opened" }),
@@ -110,7 +110,7 @@ it.effect(`Authorized system surfaces distinguish reads from handoffs and report
   const nativeLocale = try readNativeLocale(client)
 
   const webHost = createFakeSystemBridge({ failLocale: true })
-  const webLocale = try readNativeLocale(webHost.client, { fallbackLocale: "en-US", fallbackHour24: false })
+  const webLocale = try readNativeLocale(webHost.client, { fallbackLocale: "en_US", fallbackHour24: false })
   const unregisteredLocale = try readNativeLocale(client, { registered: false, fallbackLocale: "en-GB", fallbackHour24: true })
 
   try equal({
