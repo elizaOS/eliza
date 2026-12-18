@@ -183,6 +183,11 @@ export function nextPageCursor(ids: readonly string[], hasMore: boolean, cursor:
   return last
 }
 
+export function invoiceCursorHistory(cursor: string): ReadonlyArray<string> | undefined {
+  const history = cursor.split(".")
+  return history.length <= 1000 && history.every((id) => invoiceIdPattern.test(id)) ? history : undefined
+}
+
 function pageLimit(query: URLSearchParams): number | undefined {
   const given = query.get("limit")
   if (given === null) return invoicePageDefault
@@ -196,9 +201,10 @@ effect function pinned(organizationId: string): Subscription!(StoreFailure | Row
   return try store.transaction((tx) => readSubscription(tx, organizationId))
 }
 
-effect function listInvoices(organizationId: string, limit: number, cursor: string | undefined): InvoicePage!(StoreFailure | RowCorrupt | ProviderMissing | ProviderFailed)!(Store | Deployment | HttpClient.HttpClient) {
+effect function listInvoices(organizationId: string, limit: number, history: ReadonlyArray<string>): InvoicePage!(StoreFailure | RowCorrupt | ProviderMissing | ProviderFailed)!(Store | Deployment | HttpClient.HttpClient) {
   const subscription = try pinned(organizationId)
   if (!invoiceVisible(subscription, customerIdOf(subscription))) return { invoices: [], nextCursor: null }
+  const cursor = history.at(-1)
   const listed = try provider({
     method: "GET",
     path: "/v1/invoices",
@@ -208,9 +214,9 @@ effect function listInvoices(organizationId: string, limit: number, cursor: stri
     const status = issued(invoice)
     return status !== undefined && invoice.customer !== null && invoiceVisible(subscription, invoice.customer) ? [summaryOf(invoice, status)] : []
   })
-  const nextCursor = nextPageCursor(listed.data.map((invoice) => invoice.id), listed.has_more, cursor)
-  if (nextCursor === undefined) throw new ProviderFailed({ path: "/v1/invoices", status: 200 })
-  return { invoices, nextCursor }
+  const next = nextPageCursor(listed.data.map((invoice) => invoice.id), listed.has_more, cursor, new Set(history))
+  if (next === undefined) throw new ProviderFailed({ path: "/v1/invoices", status: 200 })
+  return { invoices, nextCursor: next === null ? null : [...history, next].join(".") }
 }
 
 effect function remainingLines(invoiceId: string, after: string): ReadonlyArray<typeof ProviderLine.Type>!(ProviderMissing | ProviderFailed)!(Deployment | HttpClient.HttpClient) {
@@ -239,9 +245,10 @@ effect function readInvoice(organizationId: string, invoiceId: string): InvoiceD
   const status = issued(invoice)
   if (status === undefined || invoice.customer === null || !invoiceVisible(subscription, invoice.customer)) throw refused("NotFound")
   const embedded = invoice.lines.data
-  const last = embedded.at(-1)
-  const rest = invoice.lines.has_more && last !== undefined
-    ? remainingLines(invoice.id, last.id) catch effect (failure) => match (failure) {
+  const next = nextPageCursor(embedded.map((line) => line.id), invoice.lines.has_more, undefined)
+  if (next === undefined) throw new ProviderFailed({ path: `/v1/invoices/${invoice.id}`, status: 200 })
+  const rest = next !== null
+    ? remainingLines(invoice.id, next) catch effect (failure) => match (failure) {
         when ProviderMissing: throw refused("NotFound");
         default: throw failure;
       }
@@ -329,8 +336,9 @@ export const routes: ReadonlyArray<Route> = [
       if (signed === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
       const limit = pageLimit(context.query)
       const cursor = context.query.get("cursor") ?? undefined
-      if (limit === undefined || (cursor !== undefined && !invoiceIdPattern.test(cursor))) throw refused("InvalidRequest")
-      return json(try listInvoices(signed.organizationId, limit, cursor))
+      const history = cursor === undefined ? [] : invoiceCursorHistory(cursor)
+      if (limit === undefined || history === undefined) throw refused("InvalidRequest")
+      return json(try listInvoices(signed.organizationId, limit, history))
     }
   },
   {
