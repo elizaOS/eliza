@@ -1,7 +1,43 @@
 /** Narrow Android platform Credential Manager routing; no GMS spoof or provider readiness claim. */
 const prefix =
   "components/webauthn/android/java/src/org/chromium/components/webauthn/";
+export function credManText(value) {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim();
+}
+
+export function credManSource(value) {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "");
+}
+
 export function applyStandaloneCredMan(edit, replaceOnce) {
+  // Normalisation is confined to anchor matching: replaceOnce validates the
+  // stripped triple, then the replacement is spliced into the original
+  // bytes so unrelated invisible characters in string literals survive.
+  const plainReplace = (source, oldText, newText, label) => {
+    const strippedSource = credManSource(source);
+    const strippedOld = credManSource(oldText);
+    const strippedNew = credManSource(newText);
+    const replaced = replaceOnce(strippedSource, strippedOld, strippedNew, credManText(label));
+    const at = strippedSource.indexOf(strippedOld);
+    if (at < 0) return replaced;
+    const kept = new Map();
+    let offset = 0;
+    let strippedOffset = 0;
+    for (const character of source) {
+      if (credManSource(character) !== "") {
+        for (let unit = 0; unit < character.length; unit += 1) kept.set(strippedOffset + unit, [offset, character.length]);
+        strippedOffset += character.length;
+      }
+      offset += character.length;
+    }
+    const start = kept.get(at)?.[0];
+    const last = kept.get(at + strippedOld.length - 1);
+    if (start === undefined || last === undefined) return replaced;
+    return source.slice(0, start) + strippedNew + source.slice(last[0] + last[1]);
+  };
+  const plainEdit = (path, apply) => edit(credManText(path), apply);
+  edit = plainEdit;
+  replaceOnce = plainReplace;
   edit(`${prefix}cred_man/CredManSupportProvider.java`, (source) => {
     source = replaceOnce(
       source,
