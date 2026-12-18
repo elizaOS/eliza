@@ -65,22 +65,44 @@ effect function noticePage(request: WorkflowRequest, path: string): typeof Notic
 export effect function workflowNoticeOffers(request: WorkflowRequest): WorkflowNoticeOffers!WorkflowClientError {
   const approvals: WorkflowApprovalOffer[] = []
   const results: WorkflowResultOffer[] = []
+  const seenApprovals = new Set<string>()
+  const seenResults = new Set<string>()
   const collect = (page: typeof NoticePage.Type) => {
     for (const entry of page.notifications) {
       const row = Option.getOrUndefined(readWorkflowRow(entry))
       if (row === undefined) continue
       const { workflowId, runId, versionId } = row.data
-      if ("expiresAt" in row) approvals.push({ kind: "approval", workflowId, runId, versionId, proposalId: row.data.proposalId, expiresAt: row.expiresAt })
-      else results.push({ workflowId, runId, versionId, title: row.title, body: row.body })
+      if ("expiresAt" in row) {
+        const key = JSON.stringify([workflowId, runId, versionId, row.data.proposalId, row.expiresAt])
+        if (!seenApprovals.has(key)) {
+          seenApprovals.add(key)
+          approvals.push({ kind: "approval", workflowId, runId, versionId, proposalId: row.data.proposalId, expiresAt: row.expiresAt })
+        }
+      } else {
+        const key = JSON.stringify([workflowId, runId, versionId])
+        if (!seenResults.has(key)) {
+          seenResults.add(key)
+          results.push({ workflowId, runId, versionId, title: row.title, body: row.body })
+        }
+      }
     }
   }
+  // A page stays inside the fence its scan captured: an incomplete page
+  // advances past the coordinate it was asked after, carrying the rows it
+  // advanced over, and a complete page consumes the fence exactly.
+  const pageFitsFence = (page: typeof NoticePage.Type, after: number): boolean =>
+    page.nextSequence <= page.throughSequence
+    && (page.complete
+      ? page.nextSequence === page.throughSequence
+      : page.nextSequence > after && page.notifications.length > 0)
   const first = try noticePage(request, NATIVE_NOTICE_PAGE)
+  if (!pageFitsFence(first, 0)) throw noticeInboxInvalid()
   collect(first)
   let page = first
   while (!page.complete) {
     const after = page.nextSequence
     page = try noticePage(request, `${NATIVE_NOTICE_PAGE}&nativeEpoch=${encodeURIComponent(first.nativeEpoch)}&afterSequence=${after}&throughSequence=${first.throughSequence}`)
-    if (page.nativeEpoch !== first.nativeEpoch || page.throughSequence !== first.throughSequence || (!page.complete && page.nextSequence <= after)) throw noticeInboxInvalid()
+    if (page.nativeEpoch !== first.nativeEpoch || page.throughSequence !== first.throughSequence || !pageFitsFence(page, after)) throw noticeInboxInvalid()
     collect(page)
   }
   return { approvals, results }

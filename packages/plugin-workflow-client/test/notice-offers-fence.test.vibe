@@ -1,0 +1,68 @@
+// spec/workflow/notices.md, "A pending approval is offered again only while its run is unchanged and unsettled"; spec/core/notifications/cursor.md, "A scan captures its epoch and upper append coordinate"
+import { assert, it } from "@effect/vitest"
+import { workflowNoticeOffers } from "../src/client/notices.vibe"
+import { workflowHttpError, type WorkflowRequest } from "../src/client/workflow-client.vibe"
+
+const expiresAt = 1_900_000_000_000
+const approval = {
+  category: "workflow", expiresAt,
+  data: { kind: "approval", workflowId: "wf-1", runId: "run-1", versionId: "v1", proposalId: "step-1:0" },
+}
+const result = (title = "Done") => ({
+  category: "workflow", title, body: "Summary",
+  data: { kind: "result", workflowId: "wf-1", runId: "run-2", versionId: "v1" },
+})
+const page = (throughSequence: number, nextSequence: number, complete: boolean, notifications: readonly unknown[]) => ({
+  serviceStatus: "ready", nativeEpoch: "epoch-1", throughSequence, nextSequence, complete, notifications,
+})
+
+function fixture(pages: readonly unknown[]) {
+  const queue = [...pages]
+  const asked: string[] = []
+  const request: WorkflowRequest = (path) => effect {
+    asked.push(path)
+    const next = queue.shift()
+    if (next === undefined) throw workflowHttpError(404, { error: "no page" })
+    return next
+  }
+  return { asked, request }
+}
+
+it.effect('Read workflow notice offers only inside the fence the first page captured, each offer once (spec/workflow/notices.md, "A pending approval is offered again only while its run is unchanged and unsettled"; spec/core/notifications/cursor.md, "A scan captures its epoch and upper append coordinate")', effect () => {
+  // A first page that never advances, a complete page short of the fence, a
+  // cursor beyond the fence and an empty page advancing over unseen rows all
+  // fail the read instead of answering part of the list or rows outside it.
+  for (const pages of [
+    [page(2, 0, false, [approval]), page(2, 2, true, [approval])],
+    [page(2, 1, true, [result()])],
+    [page(3, 1, false, [approval]), page(3, 2, true, [result()])],
+    [page(2, 3, false, [approval]), page(2, 4, true, [result()])],
+    [page(2, 1, false, [approval]), page(2, 3, true, [result()])],
+    [page(3, 1, false, []), page(3, 3, true, [result()])],
+  ]) {
+    const bad = fixture(pages)
+    const failure = try Effect.flip(workflowNoticeOffers(bad.request))
+    assert.equal(failure._tag, "WorkflowHttpError")
+  }
+  const stalled = fixture([page(2, 0, false, [approval]), page(2, 2, true, [approval])])
+  try Effect.flip(workflowNoticeOffers(stalled.request))
+  assert.deepEqual(stalled.asked, ["/api/notifications?nativeTransport=true"])
+
+  // The same approval and the same result repeated across pages are one offer each.
+  const repeated = fixture([
+    page(2, 1, false, [approval, result()]),
+    page(2, 2, true, [approval, result("Done again")]),
+  ])
+  const offers = try workflowNoticeOffers(repeated.request)
+  assert.deepEqual(offers, {
+    approvals: [{ kind: "approval", workflowId: "wf-1", runId: "run-1", versionId: "v1", proposalId: "step-1:0", expiresAt }],
+    results: [{ workflowId: "wf-1", runId: "run-2", versionId: "v1", title: "Done", body: "Summary" }],
+  })
+
+  // Controls: an empty fence, and an incomplete page landing exactly on the
+  // fence followed by an empty complete page, still read normally.
+  const empty = fixture([page(0, 0, true, [])])
+  assert.deepEqual(try workflowNoticeOffers(empty.request), { approvals: [], results: [] })
+  const landed = fixture([page(2, 2, false, [approval]), page(2, 2, true, [])])
+  assert.equal((try workflowNoticeOffers(landed.request)).approvals.length, 1)
+})
