@@ -154,3 +154,23 @@ it.effect(`Serialize concurrent database graph mutations so neither update is lo
     assert.strictEqual(snap.revision, 2)
   })
 })
+
+it.effect(`Resolve an email or GitHub identity however its case names it (spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person")`, effect () => {
+  provide makeMemoryGraphStoreLayer({
+    revision: 1,
+    entities: [{ space: "owner", entityId: "ada", entityName: "Ada Lovelace" }],
+    edges: [],
+    identities: [{ tenant: "owner", entity: "ada", identitySource: "Email", identityValue: "Ada@Example.com" }],
+  }) {
+    const storedMixedCase = try resolveIdentity("owner", "email", "ada@example.com")
+    try recordGraphIdentity({ tenant: "owner", entity: "ada", identitySource: "GitHub", identityValue: "AdaL" })
+    const github = try resolveIdentity("owner", "github", "adal")
+    try recordGraphIdentity({ tenant: "owner", entity: "ada", identitySource: "api-key", identityValue: "AbC" })
+    const caseSensitive = try resolveIdentity("owner", "api-key", "abc")
+    try Effect.try(() => {
+      assert.strictEqual(storedMixedCase, "ada")
+      assert.strictEqual(github, "ada")
+      assert.isUndefined(caseSensitive)
+    })
+  }
+})
