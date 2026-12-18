@@ -17,6 +17,7 @@ import defaultMcpPlugin, {
   mcpToolParameters,
   projectMcpSchema,
   validateMcpHttpUrl,
+  validateStdioArgs,
 } from "../src/index.vibe"
 
 module node {
@@ -604,3 +605,9 @@ it.live('projectMcpSchema partitions wire and instruction constraints and McpSer
     assert.strictEqual(afterStop[0]?.status, "disconnected")
   })
 }), 30_000)
+
+it("validates stdio args for a command named like an object member", () => {
+  assert.strictEqual(validateStdioArgs("constructor", ["--help"]), undefined)
+  assert.strictEqual(validateStdioArgs("__proto__", ["--help"]), undefined)
+  assert.ok(validateStdioArgs("node", ["-e", "x"]) !== undefined)
+})
