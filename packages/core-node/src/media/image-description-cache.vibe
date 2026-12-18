@@ -44,6 +44,25 @@ effect function imageDescriptionCacheKey(
   return `img-desc:${CACHE_VERSION}:${sha256Hex(serialized)}`
 }
 
+function readableField(value: unknown): string {
+  return typeof value === "string" && value.trim() !== "" ? value : ""
+}
+
+function descriptionOf(fields: {
+  title?: unknown
+  description?: unknown
+  text?: unknown
+}): CachedImageDescription | null {
+  const description = readableField(fields.description)
+  const text = readableField(fields.text)
+  if (!description && !text) return null
+  return {
+    title: readableField(fields.title) || "Image",
+    description: description || text,
+    text: text || description,
+  }
+}
+
 export function normalizeImageDescription(
   response: unknown,
 ): CachedImageDescription | null {
@@ -53,18 +72,8 @@ export function normalizeImageDescription(
       description?: unknown
       text?: unknown
     } | null
-    if (
-      parsed
-      && (typeof parsed.description === "string"
-        || typeof parsed.text === "string")
-    ) {
-      const description = typeof parsed.description === "string" ? parsed.description : ""
-      const text = typeof parsed.text === "string" ? parsed.text : ""
-      return {
-        title: typeof parsed.title === "string" ? parsed.title : "Image",
-        description: description || text,
-        text: text || description,
-      }
+    if (parsed && ("title" in parsed || "description" in parsed || "text" in parsed)) {
+      return descriptionOf(parsed)
     }
     const trimmed = response.trim()
     return trimmed
@@ -72,20 +81,11 @@ export function normalizeImageDescription(
       : null
   }
   if (response && typeof response === "object") {
-    const obj = response as {
+    return descriptionOf(response as {
       title?: unknown
       description?: unknown
       text?: unknown
-    }
-    const description = typeof obj.description === "string" ? obj.description : ""
-    const text = typeof obj.text === "string" ? obj.text : ""
-    if (description || text || typeof obj.title === "string") {
-      return {
-        title: typeof obj.title === "string" ? obj.title : "Image",
-        description: description || text,
-        text: text || description,
-      }
-    }
+    })
   }
   return null
 }
