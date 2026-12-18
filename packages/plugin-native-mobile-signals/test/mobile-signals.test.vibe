@@ -83,6 +83,12 @@ const screenTimeSignal: MobileSignalsHealthSnapshot = {
   observedAt: 5000,
 }
 
+const sleepOnlyScreenTimeSignal: MobileSignalsHealthSnapshot = {
+  ...screenTimeSignal,
+  sleep: { available: false, isSleeping: true, asleepAt: null, awakeAt: null, durationMinutes: 60, stage: "deep" },
+  biometrics: { sampleAt: 3900, heartRateBpm: null, restingHeartRateBpm: null, heartRateVariabilityMs: null, respiratoryRate: null, bloodOxygenPercent: null },
+}
+
 function makeFakeSignalsPort(supported = true) {
   let listener: ((signal: MobileSignalsSignal) => void) | undefined
   let stops = 0
@@ -175,6 +181,7 @@ it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-d
       emitSignal(healthBase)
       grants = { deviceAllowed: true, screenTimeAllowed: true, healthAllowed: false, protectedDataAvailable: false }
       emitSignal(healthBase)
+      emitSignal(sleepOnlyScreenTimeSignal)
       combinedSeenUnderSingleGrant = seen.length
       const screenTimeResult = readMobileSignalSnapshot(() => grants, "ScreenTimeSignal", port) catch (error) => error instanceof MobileObservationRefused ? "health-denied" : "other"
       screenTimeSnapshotWithHealthData = typeof screenTimeResult === "string" ? screenTimeResult : "unexpected"
