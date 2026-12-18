@@ -64,7 +64,7 @@ module node {
     try {
       const parsed: unknown = JSON.parse(text)
       if (parsed && typeof parsed === "object" && "results" in parsed && Array.isArray(parsed.results)) {
-        return Math.max(1, parsed.results.length)
+        return parsed.results.length
       }
     } catch {
       return 1
