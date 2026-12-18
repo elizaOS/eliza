@@ -1,0 +1,10 @@
+import { assert, describe, it } from "@effect/vitest"
+import { placeKey } from "../src/routing.vibe"
+
+describe("placeKey apostrophes", () => {
+  it("matches a place name past its modifier-letter apostrophe", () => {
+    assert.strictEqual(placeKey("McDonaldʼs"), placeKey("McDonald's"))
+    assert.strictEqual(placeKey("LʼHôtel"), placeKey("L'Hôtel"))
+    assert.strictEqual(placeKey("Hawaiʻi"), "hawaii")
+  })
+})
