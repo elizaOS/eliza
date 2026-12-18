@@ -1,0 +1,31 @@
+import { assert, describe, it } from "@effect/vitest"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { FocusBackend, enableFocus } from "../src/index.vibe"
+import { owner } from "../src/senders.auth.vibe"
+
+describe("blocker zero-width focus target", () => {
+  it.effect("blocks the target its zero-width characters hide", effect () => {
+    const asked: string[] = []
+    const backend: FocusBackend.Shape = {
+      effect apply(block) { asked.push(`apply:${block.targets.join(",")}`); return true },
+      effect read() { return true },
+      effect clear() { return true },
+      effect installedApps() { return [] },
+    }
+    provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, backend) {
+      const site = try enableFocus({
+        ownerId: owner("owner-1"), blockKind: "WebsiteBlock",
+        targets: ["https://social\u200b.example/path\u2066\u2069\u206a\ufe0f"], deadline: 30 * 60_000,
+      })
+      const app = try enableFocus({
+        ownerId: owner("owner-2"), blockKind: "ApplicationBlock",
+        targets: ["com\u200b.slack\u2066\u2069"], deadline: 30 * 60_000,
+      })
+      try Effect.try(() => {
+        assert.deepStrictEqual(site.targets, ["social.example"])
+        assert.deepStrictEqual(app.targets, ["com.slack"])
+        assert.deepStrictEqual(asked, ["apply:social.example", "apply:com.slack"])
+      })
+    }
+  })
+})
