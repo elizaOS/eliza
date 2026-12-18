@@ -1,0 +1,41 @@
+// spec/scheduling/index.md, "The scheduling spine enforces exclusive ticks, CAS anchor claims, and typed port registries"
+import { assert, it } from "@effect/vitest"
+import { SchedulingService } from "../src/index.vibe"
+
+it.effect("a failing tick hook does not stop the hooks registered after it", effect () => {
+  const service = new SchedulingService()
+  const ran: string[] = []
+  let shouldFail = true
+  service.registerTickHook({
+    id: "failing",
+    onTick: () => {
+      ran.push("failing")
+      if (shouldFail) {
+        shouldFail = false
+        throw new Error("hook failed")
+      }
+    },
+  })
+  service.registerTickHook({
+    id: "after",
+    onTick: () => {
+      ran.push("after")
+    },
+  })
+
+  const outcome = try tryPromise(async () => {
+    try {
+      await service.runTick(15_000)
+      return "resolved"
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error)
+    }
+  })
+  const summary = try tryPromise(() => service.runTick(16_000))
+
+  try Effect.try(() => {
+    assert.strictEqual(outcome, "hook failed")
+    assert.deepStrictEqual(ran, ["failing", "after", "failing", "after"])
+    assert.deepStrictEqual(summary, { epoch: 2, hooksExecuted: 2 })
+  })
+})
