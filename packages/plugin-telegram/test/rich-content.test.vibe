@@ -1,0 +1,10 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { extractWebPage } from "../src/account/rich-content.vibe"
+
+it.effect("a web page preview keeps no display url naming another scheme (spec/telegram/conversation.md, \"Story: Read and write a Telegram conversation\")", () => effect {
+  const media = (displayUrl: string) => ({ _: "messageMediaWebPage", webpage: { _: "webPage", url: "https://example.com/a", displayUrl } }) as never
+  assert.deepStrictEqual(extractWebPage(media("javascript:alert(1)"), () => undefined), { url: "https://example.com/a" })
+  assert.deepStrictEqual(extractWebPage(media("example.com/a"), () => undefined), { url: "https://example.com/a", displayUrl: "example.com/a" })
+  assert.deepStrictEqual(extractWebPage(media("https://example.com/a"), () => undefined), { url: "https://example.com/a", displayUrl: "https://example.com/a" })
+})
