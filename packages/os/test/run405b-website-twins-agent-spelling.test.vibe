@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { twinsNameText, twinsNameValue } from "../browser/website-twins.ts"
+
+it("reads past its spelling", () => {
+  assert.strictEqual(twinsNameText(" website\u2066AgentCommand "), "websiteAgentCommand")
+  assert.strictEqual(twinsNameText("da\u2069ta"), "data")
+  assert.strictEqual(twinsNameText("li\u206anes"), "lines")
+  assert.deepStrictEqual(twinsNameValue({ kind: "a\ufe0f", note: " keep\u200cme\u2069 " }), { kind: "a", note: " keep\u200cme\u2069 " })
+})
