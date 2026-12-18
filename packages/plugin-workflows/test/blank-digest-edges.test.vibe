@@ -33,6 +33,8 @@ it("save or revoke no digest source by a blank-rendering request", () => {
   assert.strictEqual(workflowsDigestSave({ ...save, observedAt: "\u200b" }), false)
   assert.strictEqual(workflowsDigestRevoke({ id: "source-1", confirmed: true }), true)
   assert.strictEqual(workflowsDigestRevoke({ id: "\u200b", confirmed: true }), false)
+  assert.strictEqual(workflowsDigestSave({ ...save, expiresAt: save.observedAt }), false)
+  assert.strictEqual(workflowsDigestSave({ ...save, observedAt: save.expiresAt, expiresAt: save.observedAt }), false)
   assert.strictEqual(workflowsDigestValue(" owner "), "owner")
 })
 

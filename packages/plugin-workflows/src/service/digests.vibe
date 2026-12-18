@@ -224,6 +224,7 @@ export function workflowsDigestSave(input: unknown): boolean {
   const visible = (value: unknown) => typeof value === "string" && workflowsDigestText(value) !== undefined
   const instant = (value: unknown) => exact(value) && typeof value === "string" && !/\s/u.test(value) && Number.isFinite(Date.parse(value))
   if (row.confirmed !== true || !exact(row.id) || !visible(row.label) || !instant(row.observedAt) || !instant(row.expiresAt)) return false
+  if (Date.parse(row.expiresAt as string) <= Date.parse(row.observedAt as string)) return false
   if (row.kind !== "tasks" && row.kind !== "calendar" && row.kind !== "email" && row.kind !== "notes") return false
   if (row.live === undefined) return visible(row.text)
   if (typeof row.live !== "object" || row.live === null || Array.isArray(row.live)) return false
