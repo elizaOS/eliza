@@ -35,10 +35,10 @@ async function nativeImport(url: string): Promise<Record<string, unknown>> {
   return nativeImporter(url);
 }
 
-function insideRoot(roots: readonly string[], file: string): boolean {
+export function insideRoot(roots: readonly string[], file: string): boolean {
   for (const dir of roots) {
     const rel = path.relative(dir, file);
-    if (rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel) && !/(?:^|[/\\])node_modules(?:[/\\]|$)/.test(rel)) return true;
+    if (rel !== "" && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel) && !/(?:^|[/\\])node_modules(?:[/\\]|$)/.test(rel)) return true;
   }
   return false;
 }
