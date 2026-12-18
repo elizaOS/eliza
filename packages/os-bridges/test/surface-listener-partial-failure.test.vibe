@@ -1,0 +1,23 @@
+// spec/os/browser/surface/lifecycle.md, "A surface that crashed or lost its profile is closed before it is reported, once, to its owner's live realm"
+import { assert, it } from "@effect/vitest"
+import { onSurfaceNotice } from "../src/bridges/surface.vibe"
+import type { ElizaSurfaceManagerPlugin } from "../src/bridges/definitions/surface.ts"
+
+effect function failure(call: () => Promise<unknown>) {
+  const { cause } = try flip(tryPromise(() => call()))
+  return cause
+}
+
+it.live('a surface notice subscription that fails partway removes the listeners it already registered (spec/os/browser/surface/lifecycle.md, "A surface that crashed or lost its profile is closed before it is reported, once, to its owner\'s live realm")', () => effect {
+  const removed: string[] = []
+  const plugin = {
+    addListener: async (name: string) => {
+      if (name === "surfaceCrashed") throw new Error("native listener refused")
+      return { remove: async () => { removed.push(name) } }
+    },
+  } as unknown as ElizaSurfaceManagerPlugin
+  const heard: unknown[] = []
+  const refused = try failure(() => onSurfaceNotice({ owner: "owner-1", session: "session-1", epoch: 1 }, (notice) => heard.push(notice), plugin))
+  assert.instanceOf(refused, Error)
+  assert.deepStrictEqual([...removed].sort(), ["keyboardChanged", "navigationChanged", "surfaceClosed"])
+})
