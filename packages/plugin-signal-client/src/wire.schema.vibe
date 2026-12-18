@@ -27,6 +27,33 @@ export const SignalFilterWire = Schema.Literals(["all", "unread", "direct", "gro
 
 export const SignalDisappearingTimerWire = Schema.Literals([0, 30, 300, 3600, 86400, 604800, 2419200])
 
+const base64Bytes = (data: string) => data.length / 4 * 3 - (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0)
+
+const AttachmentBase64 = Schema.Union([
+  Schema.Literal(""),
+  Schema.String.check(
+    Schema.isMinLength(4),
+    Schema.isMaxLength(Math.ceil(signalMaxAttachmentBytes / 3) * 4),
+    Schema.isBase64(),
+    Schema.isTrimmed(),
+    Schema.makeFilter((data) => base64Bytes(data) <= signalMaxAttachmentBytes),
+  ),
+])
+
+const AttachmentId = Schema.String.check(
+  Schema.isPattern(/^[A-Za-z0-9._:@=-]{1,128}$/),
+  Schema.makeFilter((id) => !id.includes("..")),
+)
+
+const SafetyDigits = Schema.String.check(Schema.isPattern(/^(?:[0-9]{60}|(?:[0-9]{5} ){11}[0-9]{5})$/))
+
+const InviteLink = Schema.Union([
+  Schema.Literal(""),
+  Schema.String.check(Schema.isPattern(/^https:\/\/signal\.group\/#[A-Za-z0-9._~%+=/-]{4,480}$/)),
+])
+
+const ProposalChat = Schema.Union([SignalChatIdWire, Schema.Literal("")])
+
 export const SignalAttachmentMimeWire = Schema.Literals([
   "image/jpeg",
   "image/png",
@@ -41,7 +68,7 @@ export const SignalAttachmentMimeWire = Schema.Literals([
 ])
 
 export const SignalAttachmentWire = Schema.Struct({
-  id: Text,
+  id: AttachmentId,
   mime: SignalAttachmentMimeWire,
   size: Count,
   fileName: Schema.optionalKey(Text),
@@ -53,9 +80,9 @@ export const SignalAttachmentWire = Schema.Struct({
 })
 
 export const SignalAttachmentDataWire = Schema.Struct({
-  id: Text,
+  id: AttachmentId,
   mime: SignalAttachmentMimeWire,
-  base64: Text,
+  base64: AttachmentBase64,
   fileName: Schema.optionalKey(Text),
   voiceNote: Schema.optionalKey(Schema.Boolean),
   caption: Schema.optionalKey(Text),
@@ -122,7 +149,7 @@ export const SignalChatWire = Schema.Struct({
   isAdmin: Schema.Boolean,
   adminOnly: Schema.Boolean,
   description: Schema.optionalKey(Text),
-  inviteLink: Schema.optionalKey(Text),
+  inviteLink: Schema.optionalKey(InviteLink),
   inviteLinkEnabled: Schema.optionalKey(Schema.Boolean),
   inviteLinkRequiresApproval: Schema.optionalKey(Schema.Boolean),
   pinnedMessageId: Schema.optionalKey(Positive),
@@ -143,7 +170,7 @@ export const SignalDeviceWire = Schema.Struct({
 
 export const SignalSafetyNumberWire = Schema.Struct({
   chat: SignalChatIdWire,
-  digits60: Text,
+  digits60: SafetyDigits,
   fingerprint: Text,
   state: ConversationSchemas.SafetyState,
   verifiedAt: Schema.optionalKey(Count),
@@ -182,7 +209,7 @@ export const SignalPinStatusWire = Schema.Struct({
 
 export const SignalGroupInviteLinkWire = Schema.Struct({
   chat: SignalChatIdWire,
-  inviteLink: Text,
+  inviteLink: InviteLink,
   enabled: Schema.Boolean,
   requiresApproval: Schema.Boolean,
 })
@@ -244,7 +271,7 @@ export const SignalPolicyWire = Schema.Struct({
 export const SignalProposalWire = Schema.Struct({
   id: Positive,
   opKind: AgentSchemas.OpKind,
-  chat: Text,
+  chat: ProposalChat,
   title: Text,
   targetMsg: Count,
   text: Text,
