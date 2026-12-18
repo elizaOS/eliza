@@ -1,0 +1,37 @@
+// spec/webSearch/edge.md, "Provider outages stay distinct from zero-hit searches and prompt projections stay bounded"
+import { assert, it } from "@effect/vitest"
+import { searchKeylessWeb } from "../src/index.vibe"
+
+module node {
+  /** @throws {never} */
+  export function mcpTextResponse(text: string): Response {
+    return Response.json({
+      jsonrpc: "2.0",
+      id: 1,
+      result: { content: [{ type: "text", text }] },
+    })
+  }
+}
+import { mcpTextResponse } from node
+
+it('a keyless search with no results but provider errors is an outage, not a zero hit (spec/webSearch/edge.md, "Provider outages stay distinct from zero-hit searches and prompt projections stay bounded")', async () => {
+  const zeroHit = await searchKeylessWeb("nothing matches", {
+    fetchImpl: async () => mcpTextResponse(JSON.stringify({ search_id: "s-zero", results: [], errors: [] })),
+  })
+  assert.strictEqual(zeroHit, undefined)
+
+  let failure: unknown
+  try {
+    await searchKeylessWeb("provider down", {
+      fetchImpl: async () => mcpTextResponse(JSON.stringify({
+        search_id: "s-down",
+        results: [],
+        errors: [{ message: "search backend unavailable" }],
+      })),
+    })
+  } catch (error) {
+    failure = error
+  }
+  assert.ok(failure instanceof Error)
+  assert.strictEqual((failure as { reason?: unknown }).reason, "provider_error")
+})
