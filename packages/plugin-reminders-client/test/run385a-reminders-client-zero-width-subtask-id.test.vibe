@@ -1,0 +1,40 @@
+import { assert, describe, it } from "@effect/vitest"
+import { reminderWriteRequest } from "../src/requests.vibe"
+
+module node {
+  /** @throws {never} */
+  export function decodedJson(bytes: Uint8Array): unknown {
+    try {
+      return JSON.parse(new TextDecoder().decode(bytes))
+    } catch {
+      return undefined
+    }
+  }
+}
+import { decodedJson } from node
+
+describe("reminder zero-width subtask identity", () => {
+  it.effect("writes each subtask under the identity its zero-width characters hide", effect () => {
+    const bodyOf = (request: ReturnType<typeof reminderWriteRequest>) =>
+      request.body._tag === "Uint8Array" ? decodedJson(request.body.body) : undefined
+    const created = bodyOf(reminderWriteRequest({
+      kind: "createItem",
+      item: { title: "Groceries", subtasks: [{ id: "sub\u200b-1\u2066\u2069\u206a\ufe0f", title: "Buy milk", done: false }] },
+    }, "idem-1"))
+    const updated = bodyOf(reminderWriteRequest({
+      kind: "updateItem", id: "rem-1",
+      item: { subtasks: [{ id: "sub\u2066-2\u2069", title: "Pay fee", done: true }] },
+    }, "idem-2"))
+    try Effect.try(() => {
+      assert.deepStrictEqual(created, {
+        title: "Groceries",
+        subtasks: [{ id: "sub-1", title: "Buy milk", done: false }],
+        idempotencyKey: "idem-1",
+      })
+      assert.deepStrictEqual(updated, {
+        subtasks: [{ id: "sub-2", title: "Pay fee", done: true }],
+        idempotencyKey: "idem-2",
+      })
+    })
+  })
+})
