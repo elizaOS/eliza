@@ -32,6 +32,12 @@ it("read no PDF metadata by a blank-rendering title or author", () => {
   assert.strictEqual(pdfMetadataPrompt("\u200bFocus on tables"), "")
   assert.strictEqual(pdfMetadataImage("data:image/png;base64,aGVsbG8="), true)
   assert.strictEqual(pdfMetadataImage("\u200bdata:image/png;base64,aGVsbG8="), false)
+  assert.strictEqual(pdfMetadataImage("data:image/png;base64,="), false)
+  assert.strictEqual(pdfMetadataImage("data:image/png;base64,===="), false)
+  assert.strictEqual(pdfMetadataImage("data:image/png;base64,ab=c"), false)
+  assert.strictEqual(pdfMetadataImage("data:image/png;base64,abc"), false)
+  assert.strictEqual(pdfMetadataImage("data:image/png;base64,aGVsbG8"), false)
+  assert.strictEqual(pdfMetadataImage("data:image/png;base64,"), false)
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {

@@ -263,12 +263,17 @@ export function pdfMetadataInfo(info: Readonly<Record<string, unknown>>): PdfDoc
 }
 
 export function pdfMetadataPrompt(prompt: unknown): string {
+  // Fail-closed by design: a prompt carrying a blank-rendering character
+  // (even a leading one) is discarded whole rather than forwarded with
+  // invisible characters in the caller's instructions.
   return pdfMetadataValue(prompt) ?? ""
 }
 
 export function pdfMetadataImage(image: unknown): boolean {
   const visible = pdfMetadataValue(image)
-  return visible !== undefined && /^data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+$/.test(visible)
+  if (visible === undefined) return false
+  const match = /^data:image\/[a-z0-9.+-]+;base64,([A-Za-z0-9+/]+={0,2})$/.exec(visible)
+  return match !== null && match[1].length % 4 === 0
 }
 
 export error PdfExtractionFailed { reason: string; cancelled?: boolean; cause?: unknown }
