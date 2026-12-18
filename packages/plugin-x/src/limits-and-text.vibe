@@ -86,7 +86,7 @@ export function quoteThreadFirstChunkMaxLength(
 }
 
 export function maxResultsFor(limit: number | undefined, min: number): number {
-  if (limit === undefined) return X_MAX_RESULTS_PER_PAGE
+  if (limit === undefined || limit === Number.POSITIVE_INFINITY) return X_MAX_RESULTS_PER_PAGE
   const normalized = Number.isFinite(limit) ? Math.floor(limit) : 0
   return xClampMaxResults(normalized, min)
 }
