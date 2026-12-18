@@ -168,7 +168,7 @@ export function buildSubagentSessionKey(
   rest?: string,
 ): string {
   const normalizedSubagent = subagentId.trim().toLowerCase()
-  const suffix = rest ? `:${rest.trim().toLowerCase()}` : ""
+  const suffix = rest?.trim() ? `:${rest.trim().toLowerCase()}` : ""
   return buildAgentSessionKey(
     agentId,
     `subagent:${normalizedSubagent}${suffix}`,
