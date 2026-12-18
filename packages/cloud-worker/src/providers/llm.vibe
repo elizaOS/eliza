@@ -66,12 +66,23 @@ function asctimeUtc(value: string): number | undefined {
 }
 
 function httpDateUtc(value: string): number | undefined {
-  const parts = imfFixdate.exec(value) ?? rfc850Date.exec(value)
+  const imf = imfFixdate.exec(value)
+  if (imf !== null) {
+    const month = monthNames.indexOf(imf[3])
+    if (month === -1) return undefined
+    const year = Number(imf[4])
+    const day = Number(imf[2])
+    const hour = Number(imf[5])
+    const minute = Number(imf[6])
+    const second = Number(imf[7])
+    if (!validDateTime(year, month, day, hour, minute, second)) return undefined
+    return Date.UTC(year, month, day, hour, minute, second)
+  }
+  const parts = rfc850Date.exec(value)
   if (parts === null) return undefined
   const month = monthNames.indexOf(parts[3])
   if (month === -1) return undefined
-  const rawYear = Number(parts[4])
-  const year = parts[4].length === 2 ? expandedYear(rawYear) : rawYear
+  const year = expandedYear(Number(parts[4]))
   const day = Number(parts[2])
   const hour = Number(parts[5])
   const minute = Number(parts[6])
