@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { buildAndroidTrust, composeTrustSource, TrustBuildFailed } from "../src/app-update/trust-build.vibe"
+
+it.effect("No trust build starts from a blank path", () => effect {
+  const toolchain = { go: "go", ndk: "ndk", target: "arm64", androidApi: 34, javaPackage: "example" }
+  const hostPolicy = { schema: 3, product: "eliza", package: "ai.eliza", cohortDomain: "example.test" } as const
+  const refused = try Effect.flip(buildAndroidTrust({ source: "  ", output: "out", ldflags: "", toolchain }))
+  const blankOutput = try Effect.flip(buildAndroidTrust({ source: "src", output: " ", ldflags: "", toolchain }))
+  const blankShared = try Effect.flip(composeTrustSource({ sharedSource: "  ", hostPolicy, cacheDirectory: "cache" }))
+  const blankCache = try Effect.flip(composeTrustSource({ sharedSource: "src", hostPolicy, cacheDirectory: "\t" }))
+  try Effect.try(() => {
+    assert.instanceOf(refused, TrustBuildFailed)
+    assert.instanceOf(blankOutput, TrustBuildFailed)
+    assert.instanceOf(blankShared, TrustBuildFailed)
+    assert.instanceOf(blankCache, TrustBuildFailed)
+  })
+})
