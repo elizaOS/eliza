@@ -1,0 +1,35 @@
+import { assert, describe, it } from "@effect/vitest"
+import { AgentRuntime, stringToUuid } from "@elizaos/core"
+import { createBlockerPlugin } from "../src/index.vibe"
+
+describe("blocker zero-width canonical owner", () => {
+  it.live("manages focus blocks for the canonical owner its zero-width characters hide", () => effect {
+    const backend = {
+      effect apply() { return true },
+      effect read() { return true },
+      effect clear() { return true },
+      effect installedApps() { return [] },
+    }
+    const plugin = createBlockerPlugin({ backend: backend as never })
+    const ownerId = try Effect.try(() => stringToUuid("focus-owner"))
+    const roomId = try Effect.try(() => stringToUuid("focus-room"))
+    const hiddenCanonical = `${ownerId.slice(0, 8)}\u200b${ownerId.slice(8)}\u2066\u2069\u206a\ufe0f`
+    const runtime = try Effect.try(() => new AgentRuntime({
+      character: { name: "Eliza", bio: [] },
+      settings: { OWNER_ENTITY_ID: hiddenCanonical },
+      plugins: [plugin],
+    }))
+    const enableAction = plugin.actions?.find((entry) => entry.name === "ENABLE_FOCUS_BLOCK")
+    if (enableAction === undefined) {
+      try Effect.try(() => assert.fail("Expected blocker enable action"))
+      return
+    }
+    const enabled = try tryPromise(() => enableAction.handler(
+      runtime,
+      { entityId: ownerId, roomId, content: { text: "block social.example" } } as never,
+      { values: {}, data: {}, text: "" },
+      { parameters: { blockKind: "website_block", targets: ["social.example"], durationMinutes: 15 } },
+    ))
+    try Effect.try(() => assert.strictEqual(enabled?.success, true))
+  })
+})
