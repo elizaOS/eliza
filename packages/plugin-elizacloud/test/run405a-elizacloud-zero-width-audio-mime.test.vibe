@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { declaredTranscriptionMimeType, handleCloudTranscription } from "../src/models.vibe"
+
+describe("elizacloud zero-width audio mime", () => {
+  it.effect("transcribes the audio in the mime type its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(typeof handleCloudTranscription, "function")
+      assert.strictEqual(declaredTranscriptionMimeType("audio/mpeg\u200b"), "audio/mpeg")
+      assert.strictEqual(declaredTranscriptionMimeType("audio\u2066/webm; codecs=opus"), "audio/webm")
+      assert.strictEqual(declaredTranscriptionMimeType("\u200b\ufe0f"), "")
+      assert.strictEqual(declaredTranscriptionMimeType(undefined), "")
+    })
+  })
+})
