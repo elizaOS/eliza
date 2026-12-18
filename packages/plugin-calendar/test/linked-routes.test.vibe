@@ -98,7 +98,12 @@ it.effect('Link my resident calendar to a verified provider destination, then ke
   const early = try call("POST", "/links/{linkId}/disconnect", ask({ expectedRevision: 2, reviewed }, {}, { linkId: reviewed.linkId }))
   assert.deepEqual([early.status, "code" in early.body && early.body.code], [409, "LINKED_CALENDAR_MAPPING_EDIT_REJECTED"])
   assert.equal((try call("POST", "/sync-control", ask({ operation: "pause", expectedRevision: 2, idempotencyKey: "pause-1" }))).status, 200)
-  const kept = try call("POST", "/links/{linkId}/disconnect", ask({ expectedRevision: 3, reviewed }, {}, { linkId: reviewed.linkId }))
+  const legacyReviewed = { ...reviewed, linkId: reviewed.linkId.replace(/^linked-calendar-/, "linked-calendar:") }
+  const slot = "calendar:kv:calendar-linked-control:v1:agent"
+  const stored = JSON.parse(String(try tryPromise(() => cache.getCache(slot)) ?? "{}")) as { mappings?: { linkId: string }[] }
+  for (const mapping of stored.mappings ?? []) mapping.linkId = legacyReviewed.linkId
+  try tryPromise(() => cache.setCache(slot, JSON.stringify(stored)))
+  const kept = try call("POST", "/links/{linkId}/disconnect", ask({ expectedRevision: 3, reviewed: legacyReviewed }, {}, { linkId: reviewed.linkId }))
   assert.deepEqual([kept.status, "revision" in kept.body && kept.body.revision], [200, 4])
   const after = try call("GET", "/links", ask(undefined))
   const [local] = "links" in after.body && Array.isArray(after.body.links) ? after.body.links : []
