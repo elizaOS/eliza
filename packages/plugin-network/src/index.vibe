@@ -97,6 +97,16 @@ function cue(text: string): AvailabilityCue {
   return "NoCue"
 }
 
+export function networkUpdateRow<A extends { readonly updateId: string; readonly summary: string }>(item: A): A {
+  return {
+    ...item,
+    // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+    updateId: item.updateId.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim(),
+    // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+    summary: item.summary.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim(),
+  }
+}
+
 export effect function openNetworkOperation() {
   const kept = try Ref.make(initial)
   const machine = try machineOver(() => Ref.get(kept), next => Ref.set(kept, next))
@@ -164,7 +174,7 @@ export function createNetworkEdgePlugin(options: { readonly service: NetworkServ
   effect function updates() {
     const raw = try Schema.decodeUnknownEffect(UpdatesReceipt)(try postNetwork(options.service, "/internal/updates", turn.messageId, bound))
     const decoded = try Schema.decodeUnknownEffect(Schema.Array(Schemas.NetworkUpdate))(raw.items)
-    const items = networkUpdatesFor(turn.memberId, [...decoded])
+    const items = networkUpdatesFor(turn.memberId, [...decoded]).map(networkUpdateRow)
     return {
       text: items.length === 0 ? "No new Network updates." : `Network updates:\n${items.map(item => `- ${item.summary}`).join("\n")}`,
       data: { count: items.length, updateIds: items.map(item => item.updateId) },
