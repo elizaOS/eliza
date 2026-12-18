@@ -11,5 +11,8 @@ it("No reminder lists by an alert minute that is not whole", async () => {
   let belowZero = false
   try { await listing(-5).list() } catch { belowZero = true }
   assert.strictEqual(belowZero, true)
+  let unsafe = false
+  try { await listing(9007199254740992).list() } catch { unsafe = true }
+  assert.strictEqual(unsafe, true)
   assert.strictEqual((await listing(5).list()).reminders[0]?.alertMinutes, 5)
 })
