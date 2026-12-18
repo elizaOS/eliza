@@ -263,10 +263,8 @@ export function sqlIndexLedger(entries: readonly { readonly revision: unknown; r
 }
 
 export function sqlIndexTables(tables: readonly string[]): string[] | undefined {
-  if (new Set(tables).size !== tables.length) return undefined
-  return tables.every((table) => sqlIndexExactId(table) === table.trim())
-    ? tables.map((table) => table.trim())
-    : undefined
+  if (!tables.every((table) => sqlIndexExactId(table) === table.trim())) return undefined
+  return [...new Set(tables.map((table) => table.trim()))]
 }
 
 export function sqlIndexActor(actor: { readonly tenantId: unknown; readonly agentId: unknown }): boolean {
@@ -274,8 +272,7 @@ export function sqlIndexActor(actor: { readonly tenantId: unknown; readonly agen
 }
 
 export function sqlIndexSetting(value: unknown, fallback: string): string {
-  if (typeof value !== "string" || sqlIndexText(value) === undefined) return fallback
-  return sqlIndexValue(value) ?? value.trim()
+  return sqlIndexValue(value) ?? fallback
 }
 
 export error SqlMigrationFailed { reason: string }
@@ -597,8 +594,8 @@ export const sqlPlugin: Plugin = {
     return createSqlAdapter({
       agentId,
       tenantId,
-      postgresUrl: postgresUrl === undefined || sqlIndexText(postgresUrl) === undefined ? undefined : postgresUrl,
-      dataDir: dataDir === undefined || sqlIndexText(dataDir) === undefined ? undefined : dataDir,
+      postgresUrl: sqlIndexValue(postgresUrl),
+      dataDir: sqlIndexValue(dataDir),
     })
   },
 }
