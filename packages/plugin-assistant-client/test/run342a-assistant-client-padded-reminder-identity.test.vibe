@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { reminderPresentationAuthority } from "../src/index.vibe"
+
+describe("reminder presentation padded identity", () => {
+  it.effect("issues a reminder presentation under the identity its padding names", effect () => {
+    const authority = try reminderPresentationAuthority()
+    const issued = try authority.issue(" rem-1 ", "Take vitamins", "Take vitamins (9:00 AM)", "Reminder")
+    const trusted = try authority.isTrusted("rem-1")
+    const matched = try authority.matches(" rem-1 ", "Take vitamins (9:00 AM)")
+    try Effect.try(() => {
+      assert.strictEqual(issued.identity, "rem-1")
+      assert.isTrue(trusted)
+      assert.isTrue(matched)
+    })
+  })
+})
