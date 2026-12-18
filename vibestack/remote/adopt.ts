@@ -17,6 +17,49 @@ import { depotPaths, depotRoots, dirOfSlug, gcDepot, openDepot, type Depot } fro
 import { isLive, readJob, runsDir, sweepJobs } from "./job.ts";
 import { withLock, writeAtomically } from "./lock.ts";
 
+// eslint-disable-next-line no-control-regex
+export function boxText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function boxSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+}
+
+export function boxValue(value: unknown, depth = 0, seen: WeakSet<object> = new WeakSet()): unknown {
+  // Keys are read however they are spelled; string values keep their
+  // whitespace, line breaks, controls and ZWNJ/ZWJ, losing only invisible
+  // format characters. A normalised key is defined as an own property
+  // (so "__proto__" cannot set the prototype), the first of two keys that
+  // normalise alike wins, and cycles or nesting past the bound return as-is.
+  if (typeof value === "string") return boxSource(value)
+  if (depth > 64) return value
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return value
+    seen.add(value)
+    const items = value.map((item) => boxValue(item, depth + 1, seen))
+    seen.delete(value)
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    if (seen.has(value)) return value
+    seen.add(value)
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const name = boxText(key)
+      if (Object.hasOwn(plain, name)) continue
+      Object.defineProperty(plain, name, { value: boxValue(item, depth + 1, seen), enumerable: true, writable: true, configurable: true })
+    }
+    seen.delete(value)
+    return plain
+  }
+  return value
+}
+
+export function boxName(value: unknown): string {
+  return typeof value === "string" ? boxText(value) : ""
+}
+
 const HOME = os.homedir();
 const ROOT = path.join(HOME, ".vibestack");
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/;
@@ -49,8 +92,10 @@ export interface BoxFacts {
   readonly depot: string;
 }
 
-export const isBoxFacts = (value: unknown): value is BoxFacts => isRecord(value) && typeof value.setup === "string" && typeof value.provision === "string"
-  && typeof value.node === "string" && typeof value.specResults === "number" && typeof value.depot === "string";
+// Judges the normalised copy: consumers must re-normalise (boxValue) before
+// reading fields off a value this guard accepted, since the original may
+// spell its keys with invisible characters.
+export const isBoxFacts = (value: unknown): value is BoxFacts => { const plain = boxValue(value) as Record<string, unknown>; return isRecord(plain) && typeof plain.setup === "string" && typeof plain.provision === "string" && typeof plain.node === "string" && typeof plain.specResults === "number" && typeof plain.depot === "string"; };
 
 /** The tool homes of a provision record, without the package database's size and time: an unattended upgrade is not a new provision. */
 function provisionDigest(file: string): string {
@@ -91,7 +136,7 @@ export const isSealed = (value: unknown): value is Sealed => isRecord(value) && 
 
 /** `box.ts seal <box> <repoKey> <worktreeKey> <node> <home>`. */
 export function sealRequest(args: readonly string[]): SealRequest | null {
-  const [box, repoKey, key, node, home] = args;
+  const [box, repoKey, key, node, home] = args.map((arg) => boxText(arg));
   const named = [box, repoKey, key].every((name) => name !== undefined && NAME.test(name));
   return args.length === 5 && named && NODE_VERSION.test(node!) && path.isAbsolute(home!) ? { box: box!, repoKey: repoKey!, key: key!, node: node!, home: home! } : null;
 }
