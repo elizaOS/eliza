@@ -21,7 +21,11 @@ function serializeForm(block: FormInteraction): string {
 }
 
 function serializeChoice(block: ChoiceInteraction): string {
-  const lines = block.options.map((o) => `${o.value}=${o.label}`).join("\n")
+  const prompt = block.prompt?.replace(/\s+/g, " ").trim()
+  const lines = [
+    ...(prompt ? [`? ${prompt}`] : []),
+    ...block.options.map((o) => `${o.value}=${o.label}`),
+  ].join("\n")
   const flags = block.allowCustom ? " allow_custom" : ""
   return `[CHOICE:${block.scope} id=${block.id}${flags}]\n${lines}\n[/CHOICE]`
 }
@@ -29,7 +33,7 @@ function serializeChoice(block: ChoiceInteraction): string {
 function serializeFollowups(block: FollowupsInteraction): string {
   const lines = block.options
     .map(
-      (o) => `${o.kind === "reply" ? o.payload : `${o.kind}:${o.payload}`}=${o.label}`,
+      (o) => `${o.kind}:${o.payload}=${o.label}`,
     )
     .join("\n")
   return `[FOLLOWUPS id=${block.id}]\n${lines}\n[/FOLLOWUPS]`
