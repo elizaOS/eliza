@@ -120,6 +120,8 @@ export function extractCloudRefusalDetails(body: unknown, nowMs = Date.now()): {
     retryAfter = record.retryAfterSeconds
   } else if (typeof record.retryAt === "number" && Number.isFinite(record.retryAt)) {
     retryAfter = Math.max(0, Math.ceil((record.retryAt - nowMs) / 1000))
+  } else if (typeof record.resetsAt === "number" && Number.isFinite(record.resetsAt)) {
+    retryAfter = Math.max(0, Math.ceil((record.resetsAt - nowMs) / 1000))
   }
   return {
     errorCode: rawError,
