@@ -95,10 +95,18 @@ function findBlockedFlag(args: readonly string[], blockedFlags: ReadonlySet<stri
   return undefined
 }
 
+const DENO_VALUE_FLAGS = new Set(["--config", "-c", "--import-map", "--lock", "--cert"])
+
 function firstPositionalArg(args: readonly string[]): string | undefined {
-  for (const arg of args) {
-    const trimmed = arg.trim()
-    if (trimmed !== "" && !trimmed.startsWith("-")) return trimmed.toLowerCase()
+  for (let index = 0; index < args.length; index += 1) {
+    const trimmed = args[index]!.trim()
+    if (trimmed === "") continue
+    if (trimmed === "--") return args[index + 1]?.trim().toLowerCase()
+    if (DENO_VALUE_FLAGS.has(trimmed)) {
+      index += 1
+      continue
+    }
+    if (!trimmed.startsWith("-")) return trimmed.toLowerCase()
   }
   return undefined
 }
