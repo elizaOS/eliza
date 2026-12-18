@@ -1,0 +1,27 @@
+// spec/x/index.md, "Story: Respect the X account's direct-message and autonomous publishing policy"
+import { assert, it } from "@effect/vitest"
+import { xAccessGate } from "../src/auth.vibe"
+
+function runtimeWithDmPolicy(settingPolicy?: string) {
+  return {
+    getSetting: (key: string) => (key === "TWITTER_DM_POLICY" ? settingPolicy : undefined),
+  } as never
+}
+
+it("reports a fail-closed access gate unless the DM policy is open", () => {
+  const cases: Array<[string | undefined, string]> = [
+    [undefined, "pairing"],
+    ["pairing", "pairing"],
+    ["allowlist", "pairing"],
+    ["disabled", "disabled"],
+    ["open", "open"],
+    ["bogus", "pairing"],
+  ]
+  for (const [settingPolicy, expected] of cases) {
+    assert.strictEqual(
+      xAccessGate(runtimeWithDmPolicy(settingPolicy)),
+      expected,
+      `TWITTER_DM_POLICY=${String(settingPolicy)}`,
+    )
+  }
+})

@@ -33,6 +33,7 @@ import {
 import {
   assertPublicXEndpoint,
   resolveCloudApiKeyForXEndpoint,
+  resolveTwitterDmPolicy,
 } from "./security.vibe"
 import {
   X_BROKER_FETCH_TIMEOUT_MS,
@@ -216,6 +217,11 @@ export function getXSetting(runtime: IAgentRuntime, key: string): string | undef
   }
   if (typeof val === "boolean" || typeof val === "number") return String(val)
   return undefined
+}
+
+export function xAccessGate(runtime: IAgentRuntime): "open" | "pairing" | "disabled" {
+  const dmPolicy = resolveTwitterDmPolicy(getXSetting(runtime, "TWITTER_DM_POLICY"))
+  return dmPolicy === "open" ? "open" : dmPolicy === "disabled" ? "disabled" : "pairing"
 }
 
 export function resolveDefaultXAccountId(
@@ -864,7 +870,7 @@ export function createXConnectorAccountProvider(
           label: name,
           role: "OWNER",
           purpose: [...DEFAULT_PURPOSES],
-          accessGate: "open",
+          accessGate: xAccessGate(runtime),
           status: "connected",
           metadata: accountMetadata,
         },
@@ -905,7 +911,7 @@ export async function materializeEnvAccountIfMissing(runtime: IAgentRuntime): Pr
       label: "X (Environment)",
       role: "OWNER",
       purpose: [...DEFAULT_PURPOSES],
-      accessGate: "open",
+      accessGate: xAccessGate(runtime),
       status: "connected",
       createdAt: Date.now(),
       updatedAt: Date.now(),
