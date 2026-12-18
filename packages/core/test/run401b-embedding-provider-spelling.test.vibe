@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { embeddingProviderText } from "../src/runtime/embeddings.vibe"
+
+it("An embedding provider reads past its spelling", () => {
+  assert.strictEqual(embeddingProviderText(" eliza-\u2066router "), "eliza-router")
+  assert.strictEqual(embeddingProviderText("lo\u2069cal"), "local")
+  assert.strictEqual(embeddingProviderText("capacitor-\u206allama"), "capacitor-llama")
+  assert.strictEqual(embeddingProviderText("ELIZA-\u2066ROUTER").toLowerCase(), "eliza-router")
+})
