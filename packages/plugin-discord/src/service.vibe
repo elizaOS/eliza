@@ -712,7 +712,7 @@ export class DiscordService extends Service {
   static override async start(runtime: IAgentRuntime): Promise<DiscordService> {
     const service = new DiscordService(runtime)
     service.defaultAccountId = resolveDefaultDiscordAccountId(runtime)
-    const policy = await readDiscordAccountPolicy(runtime).catch(() => ({}))
+    const policy = await readDiscordAccountPolicy(runtime)
     const accounts = listEnabledDiscordAccounts(runtime)
     for (const account of accounts) {
       if (isDiscordAccountDisabledByPolicy(policy, account)) continue
