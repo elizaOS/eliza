@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { clientChatRoomId, clientChatText, getClientChatRoomsPromise } from "../src/client-chat-rooms.vibe"
+
+it("Client chat rooms read past their spelling", async () => {
+  assert.strictEqual(clientChatText(" Client-Chat\u2066 "), "client_chat")
+  assert.strictEqual(clientChatRoomId(" room-1\u2069 "), "room-1")
+  const stored = new Map([[" room-1\ufe0f ", { id: " room-1\ufe0f ", source: " Client Chat\u2066 " }], ["room-1", { id: "room-1", source: "client_chat" }], ["room-2", { id: "room-2", source: "discord" }]])
+  const runtime = {
+    agentId: "agent-1\u206a",
+    getRoomsForParticipant: async (agentId: string) => agentId === "agent-1\u206a" ? [" room-1\ufe0f ", "room-1", "room-2"] : [],
+    getRoomsByIds: async (ids: string[]) => ids.flatMap((id) => stored.has(id) ? [stored.get(id)] : []),
+  }
+  const rooms = await getClientChatRoomsPromise(runtime as never)
+  assert.deepStrictEqual(rooms.map((room) => room.id), ["room-1"])
+  assert.deepStrictEqual(rooms.map((room) => room.source), ["client_chat"])
+  assert.strictEqual(clientChatRoomId("{room-1}"), "{room-1}")
+})
