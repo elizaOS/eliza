@@ -230,3 +230,21 @@ it.live("Find the networks around me, join one through Android's approval, see w
     },
   ))
 })
+
+it.live("Report no approved join or internet panel below the Android version that offers it (spec/os/android/wifi.md, \"Story: Join the network I chose through Android's approval\")", () => effect {
+  const honest = androidWifi(device())
+  const tooOld = wifiClient({ ...honest, getCapabilities: async () => ({ sdk: 28, approvedJoin: true, internetPanel: true }) })
+  const panelOnly = wifiClient({ ...honest, getCapabilities: async () => ({ sdk: 29, approvedJoin: false, internetPanel: true }) })
+  const neither = wifiClient({ ...honest, getCapabilities: async () => ({ sdk: 28, approvedJoin: false, internetPanel: false }) })
+  const current = wifiClient(honest)
+  const refused = try refusal(() => tooOld.getCapabilities())
+  const keptPanel = try promise(() => panelOnly.getCapabilities())
+  const keptNeither = try promise(() => neither.getCapabilities())
+  const keptCurrent = try promise(() => current.getCapabilities())
+  try Effect.try(() => assert.deepStrictEqual([refused, keptPanel, keptNeither, keptCurrent], [
+    "malformed getCapabilities",
+    { sdk: 29, approvedJoin: false, internetPanel: true },
+    { sdk: 28, approvedJoin: false, internetPanel: false },
+    { sdk: 34, approvedJoin: true, internetPanel: true },
+  ]))
+})
