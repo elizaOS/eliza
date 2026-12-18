@@ -73,13 +73,38 @@ export class PseudonymMapIntegrityError extends Data.TaggedError("PseudonymMapIn
   }
 }
 
+// eslint-disable-next-line no-control-regex
+export function pseudonymText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function pseudonymSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+}
+
+export function pseudonymValue(value: unknown): unknown {
+  if (typeof value === "string") return pseudonymText(value)
+  if (Array.isArray(value)) return value.map((item) => pseudonymValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[pseudonymText(key)] = pseudonymValue(item)
+    return plain
+  }
+  return value
+}
+
+export function pseudonymName(value: unknown): string {
+  return typeof value === "string" ? pseudonymText(value) : ""
+}
+
 export function identityKey(identity: PseudonymClusterIdentity): string {
-  return `${identity.platform.trim().toLowerCase()}\0${identity.handle.trim().toLowerCase()}`
+  return `${pseudonymText(identity.platform).toLowerCase()}\0${pseudonymText(identity.handle).toLowerCase()}`
 }
 
 export effect function assertValidSnapshot(
   snapshot: unknown,
 ): void!PseudonymMapIntegrityError {
+  snapshot = pseudonymValue(snapshot)
   if (snapshot === null || typeof snapshot !== "object") {
     throw new PseudonymMapIntegrityError("snapshot is not an object")
   }
@@ -208,6 +233,9 @@ module edge {
     assertValidSnapshot,
     type CorpusPseudonymMapOptions,
     identityKey,
+    pseudonymSource,
+    pseudonymText,
+    pseudonymValue,
     type PseudonymClusterIdentity,
     type PseudonymClusterRecord,
     PseudonymMapIntegrityError,
@@ -279,6 +307,7 @@ module edge {
 
     /** @throws {never} */
     constructor(options: CorpusPseudonymMapOptions = {}) {
+      options = { ...options, ...(options.salt === undefined ? {} : { salt: pseudonymText(options.salt) }), ...(options.blocklist === undefined ? {} : { blocklist: [...options.blocklist].map((word) => pseudonymText(word)) }) }
       this.salt = options.salt ?? BufferUtils.toHex(BufferUtils.randomBytes(16))
       this.blocklistLower = pseudonymBlocklist(options)
       this.minAliasLength = options.minAliasLength ?? 2
@@ -297,6 +326,7 @@ module edge {
 
     /** @throws {PseudonymMapIntegrityError | TypeError} */
     assign(input: AssignClusterInput): PseudonymClusterRecord {
+      input = pseudonymValue(input) as AssignClusterInput
       if (typeof input.clusterId !== "string" || input.clusterId.length === 0) {
         throw new PseudonymMapIntegrityError(
           "clusterId must be a non-empty string",
@@ -402,13 +432,13 @@ module edge {
 
     /** @throws {never} */
     getCluster(clusterId: string): PseudonymClusterRecord | undefined {
-      const state = this.clusters.get(clusterId)
+      const state = this.clusters.get(pseudonymText(clusterId))
       return state ? toRecord(state) : undefined
     }
 
     /** @throws {never} */
     clustersForAlias(alias: string): PseudonymClusterRecord[] {
-      const owners = this.aliasOwners.get(alias.trim().toLowerCase())
+      const owners = this.aliasOwners.get(pseudonymText(alias).toLowerCase())
       if (!owners) return []
       const records: PseudonymClusterRecord[] = []
       for (const clusterId of owners) {
@@ -429,7 +459,7 @@ module edge {
 
     /** @throws {never} */
     assignmentFor(clusterId: string): PiiPseudonymAssignment | undefined {
-      const state = this.clusters.get(clusterId)
+      const state = this.clusters.get(pseudonymText(clusterId))
       if (!state) return undefined
       return {
         entityClusterId: state.clusterId,
@@ -440,6 +470,7 @@ module edge {
 
     /** @throws {never} */
     assignmentsForText(text: string): PiiPseudonymAssignment[] {
+      text = pseudonymSource(text)
       if (!text || this.clusters.size === 0) return []
       const matcher = this.compileAliasMatcher()
       if (!matcher) return []
@@ -460,6 +491,7 @@ module edge {
 
     /** @throws {never} */
     substituteAliases(text: string): AliasSubstitutionResult {
+      text = pseudonymSource(text)
       if (!text || this.clusters.size === 0) {
         return { text, applied: [], ambiguous: [] }
       }
@@ -536,6 +568,7 @@ module edge {
       snapshot: PseudonymMapSnapshot,
       options: Omit<CorpusPseudonymMapOptions, "salt"> = {},
     ): CorpusPseudonymMap {
+      snapshot = pseudonymValue(snapshot) as PseudonymMapSnapshot
       runDetachedSync(assertValidSnapshot(snapshot))
       const map = new CorpusPseudonymMap({ ...options, salt: snapshot.salt })
       for (const record of snapshot.clusters) {
@@ -572,7 +605,7 @@ module edge {
       const accepted: string[] = []
       for (const raw of aliases) {
         if (typeof raw !== "string") continue
-        const alias = raw.trim()
+        const alias = pseudonymText(raw)
         if (alias.length < this.minAliasLength) continue
         if (this.blocklistLower.has(alias.toLowerCase())) continue
         accepted.push(alias)
