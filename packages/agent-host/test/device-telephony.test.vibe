@@ -1073,6 +1073,7 @@ it.effect(`A text keeps the recipient's name when the words to send are inside i
 it(`A denial or a report of an emergency is never itself an emergency request, while a plain need and a written emergency number stay ones (${telephony}, "An emergency request is never refused for its recipient, and the owner dials it themselves on the keypad")`, () => {
   const requests: ReadonlyArray<readonly [string, boolean]> = [
     ["call an ambulance", true], ["I need an ambulance", true], ["please get the police now", true], ["call for help", true],
+    ["call a police officer", true], ["call police officers now", true], ["we need a police officer", true], ["call a cop", true],
     ["I need help, call emergency services now", true], ["call 911", true],
     ["don't wait, I need an ambulance", true], ["don't forget I need an ambulance at 4", true], ["no, I need an ambulance now", true],
     ["don't you think we need an ambulance?", true],
