@@ -153,23 +153,31 @@ export function runtimeGoalDirectoryFor(runtime: IAgentRuntime): Promise<Runtime
   return created
 }
 
+function goalOwnerText(ownerId: string): string {
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  return ownerId.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
 export effect function listGoals(ownerId: string, filter: GoalViewFilter) {
-  if (ownerId === "") return []
+  const owner = goalOwnerText(ownerId)
+  if (owner === "") return []
   const directory = try GoalDirectory
-  return visibleGoals(try directory.listForOwner(ownerId), ownerId, filter)
+  return visibleGoals(try directory.listForOwner(owner), owner, filter)
 }
 
 export effect function listGoalHistory(ownerId: string, goalId: string) {
-  if (ownerId === "" || goalId === "") return []
+  const owner = goalOwnerText(ownerId)
+  if (owner === "" || goalId === "") return []
   const directory = try GoalDirectory
-  return checkinsFor(try directory.checkinsForOwner(ownerId, goalId), ownerId, goalId)
+  return checkinsFor(try directory.checkinsForOwner(owner, goalId), owner, goalId)
 }
 
 export effect function importGoal(ownerId: string, row: GoalViewRow) {
-  if (ownerId === "") return false
+  const owner = goalOwnerText(ownerId)
+  if (owner === "") return false
   const directory = try GoalDirectory
-  const existing = try directory.listForOwner(ownerId)
+  const existing = try directory.listForOwner(owner)
   const known = [...new Set(existing.map((goal) => goal.goalId))]
-  if (!mayImportGoal(row, ownerId, known)) return false
+  if (!mayImportGoal(row, owner, known)) return false
   return try directory.insertMissing(row)
 }
