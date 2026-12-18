@@ -1,0 +1,89 @@
+import { assert, describe, it } from "@effect/vitest"
+module node {
+  import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+  import { listJournal, openJournal, walletDigest, writeJournalRow } from "../src/journal.vibe"
+  import { publishWalletRecord, readWalletRecord } from "../src/record.vibe"
+
+  export async function absentRecordReadsAbsent(): Promise<string> {
+    const root = await mkdtemp(join(tmpdir(), "wallet-record-"))
+    try {
+      await mkdir(join(root, "empty.sealed"))
+      const emptyDir = await readWalletRecord(join(root, "empty.sealed"))
+      const publishedOverEmptyDir = await publishWalletRecord(join(root, "empty.sealed"), "sealed", "custody")
+      await symlink(join(root, "gone"), join(root, "dangling.sealed"))
+      const dangling = await readWalletRecord(join(root, "dangling.sealed"))
+      const publishedOverDangling = await publishWalletRecord(join(root, "dangling.sealed"), "sealed", "custody")
+      const kept = await readWalletRecord(join(root, "dangling.sealed"))
+      const republished = await publishWalletRecord(join(root, "dangling.sealed"), "other", "custody")
+      await mkdir(join(root, "damaged.sealed"))
+      await writeFile(join(root, "damaged.sealed", "stray"), "not a payload")
+      const damagedDir = await readWalletRecord(join(root, "damaged.sealed"))
+      const publishedOverDamagedDir = await publishWalletRecord(join(root, "damaged.sealed"), "sealed", "custody")
+      const keptDamaged = await readWalletRecord(join(root, "damaged.sealed"))
+      return [emptyDir, publishedOverEmptyDir, dangling, publishedOverDangling, kept, republished, damagedDir, publishedOverDamagedDir, keptDamaged].join("|")
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }
+
+  export async function damagedRowDoesNotHideJournal(): Promise<string> {
+    const root = await mkdtemp(join(tmpdir(), "wallet-journal-"))
+    try {
+      const journal = join(root, "state", "wallet", "agent")
+      await openJournal(journal)
+      await writeJournalRow(journal, "good", "reservation", { run: { intent: { intentId: "good" } }, ownershipSeal: "seal" })
+      await writeJournalRow(journal, "good", "terms", { intentId: "good" })
+      for (const [intentId, payload] of [["corrupt", "{not json"], ["empty", ""], ["nopayload", undefined]] as const) {
+        const row = join(journal, `${walletDigest([intentId])}.reservation.json`)
+        await mkdir(row)
+        if (payload !== undefined) await writeFile(join(row, "payload"), payload)
+      }
+      const shapeRow = join(journal, `${walletDigest(["shape"])}.reservation.json`)
+      await mkdir(shapeRow)
+      await mkdir(join(shapeRow, "payload"))
+      const rows = await listJournal(journal)
+      const good = rows.filter((row) => row.reservation !== undefined)
+      const damaged = rows.filter((row) => row.reservation === undefined)
+      return `${rows.length}|${good.length}|${damaged.length}`
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }
+
+  export async function openJournalRefusesAFile(): Promise<string> {
+    const root = await mkdtemp(join(tmpdir(), "wallet-journal-file-"))
+    try {
+      const journal = join(root, "state", "wallet", "agent")
+      await mkdir(join(root, "state", "wallet"), { recursive: true })
+      await writeFile(journal, "not a directory")
+      try {
+        await openJournal(journal)
+        return "opened"
+      } catch (error) {
+        return error instanceof Error && error.message.includes("is not a directory") ? "refused" : "other-error"
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }
+}
+import { absentRecordReadsAbsent, damagedRowDoesNotHideJournal, openJournalRefusesAFile } from node
+
+describe("wallet journal records", () => {
+  it.effect("an absent record reads absent however it presents, and publishing over it keeps one winner", effect () => {
+    const summary = try Effect.promise(() => absentRecordReadsAbsent())
+    assert.strictEqual(summary, "|true||true|sealed|false||true|sealed")
+  })
+
+  it.effect("one damaged journal row does not hide the operations beside it", effect () => {
+    const summary = try Effect.promise(() => damagedRowDoesNotHideJournal())
+    assert.strictEqual(summary, "5|1|4")
+  })
+
+  it.effect("opening a journal over a regular file refuses instead of deferring the failure", effect () => {
+    const summary = try Effect.promise(() => openJournalRefusesAFile())
+    assert.strictEqual(summary, "refused")
+  })
+})

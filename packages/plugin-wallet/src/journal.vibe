@@ -31,7 +31,7 @@ export interface JournalRows {
 
 module node {
   import { createHash } from "node:crypto"
-  import { mkdir, readdir } from "node:fs/promises"
+  import { mkdir, readdir, stat } from "node:fs/promises"
   import { publishWalletRecord, readWalletRecord, syncDirectory } from "./record.vibe"
   import { dirname, join } from "node:path"
   import type { JournalRows } from "./journal.vibe"
@@ -58,8 +58,19 @@ module node {
   }
 
   async function readRow(file: string): Promise<unknown> {
-    const raw = await readWalletRecord(file)
-    return raw === undefined ? undefined : JSON.parse(raw)
+    let raw: string | undefined
+    try {
+      raw = await readWalletRecord(file)
+    } catch (error) {
+      if (coded(error, "EISDIR")) return undefined
+      throw error
+    }
+    if (raw === undefined) return undefined
+    try {
+      return JSON.parse(raw)
+    } catch {
+      return undefined
+    }
   }
 
   export function readJournalRow(directory: string, intentId: string, row: JournalRow): Promise<unknown> {
@@ -71,6 +82,9 @@ module node {
       await mkdir(directory, { mode: 0o700 })
     } catch (error) {
       if (!coded(error, "EEXIST")) throw error
+    }
+    if (!(await stat(directory)).isDirectory()) {
+      throw new Error(`The wallet journal path ${directory} is not a directory.`)
     }
     await syncDirectory(dirname(directory))
   }
