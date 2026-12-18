@@ -33,7 +33,8 @@ export type ButtonProps = ComponentProps<"button"> &
 export function Button({ variant, size, loading = false, asChild = false, type = "button", disabled, className, children, ...props }: ButtonProps) {
   const Comp = asChild ? Slot : "button";
   const off = disabled || loading;
-  const state = asChild ? off && { "aria-disabled": true, tabIndex: -1, onClickCapture: (event: MouseEvent) => { event.preventDefault(); event.stopPropagation(); } } : { type, disabled: off };
+  const refuse = (event: MouseEvent) => { event.preventDefault(); event.stopPropagation(); };
+  const state = asChild ? off && { "aria-disabled": true, tabIndex: -1, onClickCapture: refuse, onAuxClickCapture: refuse } : { type, disabled: off };
   return (
     <Comp aria-busy={loading || undefined} className={cn(buttonVariants({ variant, size }), className)} {...props} {...state}>
       {loading && <Spinner size="sm" aria-hidden />}
