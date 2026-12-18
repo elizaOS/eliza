@@ -135,6 +135,13 @@ effect function receipt(plugin: string, method: string, operationId: string, cal
   return answered
 }
 
+effect function pdfPage(plugin: string, page: number, call: () => Promise<unknown>) {
+  const answered = try reply(plugin, "pdfSelected", PdfPage, call)
+  if (answered.status === "rendered" && answered.page !== page)
+    throw new MalformedReply({ plugin, method: "pdfSelected", issue: "The rendered preview names another page" })
+  return answered
+}
+
 effect function deleted(plugin: string, call: () => Promise<unknown>) {
   const answered = try reply(plugin, "deletePreparedTrash", Receipt, call)
   const settledRows: TrashReceipt = { ...answered, status: answered.skippedIds.length + answered.failedIds.length === 0 ? "deleted" : "partial" }
@@ -217,7 +224,7 @@ export function selectedDocumentsClient(plugin: SelectedDocumentsPlugin, name = 
     restore: () => settled(reply(name, "restoreSelected", SelectedDocument, () => plugin.restoreSelected())),
     describe: (selectionId) => settled(reply(name, "describeSelected", SelectedDocument, () => plugin.describeSelected({ selectionId }))),
     rename: (selectionId, newName) => settled(reply(name, "renameSelected", SelectedDocument, () => plugin.renameSelected({ selectionId, name: newName }))),
-    pdf: (selectionId, page) => settled(reply(name, "pdfSelected", PdfPage, () => plugin.pdfSelected({ selectionId, page }))),
+    pdf: (selectionId, page) => settled(pdfPage(name, page, () => plugin.pdfSelected({ selectionId, page }))),
     read: (selectionId) => settled(reply(name, "readSelected", DocumentText, () => plugin.readSelected({ selectionId }))),
     open: (selectionId) => settled(reply(name, "openSelected", DocumentHandoff, () => plugin.openSelected({ selectionId }))),
     share: (selectionId) => settled(reply(name, "shareSelected", DocumentHandoff, () => plugin.shareSelected({ selectionId }))),
