@@ -246,6 +246,10 @@ export function decisionSettingExactId(value: unknown): string | undefined {
 export function decisionSettingKey(value: unknown): string | undefined {
   return typeof value === "string" && /^[A-Z][A-Z0-9_]*$/u.test(value) ? value : undefined
 }
+export function decisionSettingLookupKey(value: unknown): string | undefined {
+  return typeof value === "string" && /^[A-Za-z][A-Za-z0-9_.-]*$/u.test(value)
+    && decisionSettingId(value) === value ? value : undefined
+}
 export function decisionSettingDescriptor(setting: {
   readonly key: unknown; readonly aliases?: readonly unknown[]
 }): boolean {
@@ -276,7 +280,7 @@ export function decisionCredential(runtime: IAgentRuntime | undefined, setting: 
 }
 
 export function readRuntimeOrEnvString(runtime: IAgentRuntime | undefined, key: string): string {
-  if (decisionSettingKey(key) === undefined) return ""
+  if (decisionSettingLookupKey(key) === undefined) return ""
   const value = resolveSetting(runtime, key)?.trim() ?? ""
   return decisionSettingText(value) === undefined ? "" : value
 }

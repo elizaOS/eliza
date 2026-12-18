@@ -1,6 +1,6 @@
 // spec/core/models.md, "Admission checks the complete request without changing its source bytes"; spec/core/models.md, "An aborted active dispatch eventually settles as cancelled"
 import { assert, it } from "@effect/vitest"
-import { decisionSettingId, decisionSettingText, decisionSettingDescriptor, decisionSettingKey, decisionSettingStatus, decisionSettingValue } from "../src/http.egress.vibe"
+import { decisionSettingId, decisionSettingText, decisionSettingDescriptor, decisionSettingKey, decisionSettingLookupKey, decisionSettingStatus, decisionSettingValue, readRuntimeOrEnvString } from "../src/http.egress.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(decisionSettingText("\u200b"), undefined)
@@ -34,6 +34,12 @@ it("read no decision credential by a blank-rendering setting key or alias", () =
   assert.strictEqual(decisionSettingStatus(429), 429)
   assert.strictEqual(decisionSettingStatus(999), undefined)
   assert.strictEqual(decisionSettingValue(" owner "), "owner")
+  assert.strictEqual(decisionSettingLookupKey("CLOUDFLARE_API_TOKEN"), "CLOUDFLARE_API_TOKEN")
+  assert.strictEqual(decisionSettingLookupKey("typesafe.model"), "typesafe.model")
+  assert.strictEqual(decisionSettingLookupKey("jev-model"), "jev-model")
+  assert.strictEqual(decisionSettingLookupKey("jev\u200bmodel"), undefined)
+  assert.strictEqual(decisionSettingLookupKey(" jev.model "), undefined)
+  assert.strictEqual(readRuntimeOrEnvString(undefined, "\u200b"), "")
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
