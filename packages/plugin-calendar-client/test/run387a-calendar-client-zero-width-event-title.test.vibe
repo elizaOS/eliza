@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { sameTitle } from "../src/screen/executor.vibe"
+
+describe("calendar client zero-width event title", () => {
+  it.effect("matches the event title its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(sameTitle("Team Lunch", "Team\u200b Lunch\u2066\u2069\u206a\ufe0f"), true)
+      assert.strictEqual(sameTitle("Team Lunch", "Team Dinner"), false)
+    })
+  })
+})
