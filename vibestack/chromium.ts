@@ -9,6 +9,26 @@ import { lasting } from "./installed.ts";
 import { stamp } from "./run.ts";
 import { shellQuote, vibestackCommand } from "./skill-links.ts";
 
+// eslint-disable-next-line no-control-regex
+export function chromiumText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function chromiumValue(value: unknown): unknown {
+  if (typeof value === "string") return chromiumText(value)
+  if (Array.isArray(value)) return value.map((item) => chromiumValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[chromiumText(key)] = chromiumValue(item)
+    return plain
+  }
+  return value
+}
+
+export function chromiumName(value: unknown): string {
+  return typeof value === "string" ? chromiumText(value) : ""
+}
+
 type BrowserInstall = "both" | "full" | "shell";
 
 export function hostedCiWorkspace(): string | undefined {
@@ -56,6 +76,7 @@ async function run(cwd: string, command: string, args: string[], stdout: NodeJS.
  * with the command named, when sudo can ask no one.
  */
 export function depsInstaller(host: { linux: boolean; root: boolean; terminal: boolean; passwordlessSudo: () => boolean }, installDeps: string[]): { by: "check" } | { by: "terminal" } | { by: "person"; command: string } {
+  installDeps = chromiumValue(installDeps) as string[];
   if (!host.linux || host.root || host.passwordlessSudo()) return { by: "check" };
   return host.terminal ? { by: "terminal" } : { by: "person", command: ["sudo", ...installDeps].map(shellQuote).join(" ") };
 }
@@ -84,6 +105,7 @@ export const MISSING_PLAYWRIGHT_MESSAGE =
 
 /** Locate an installed `playwright` package directory, searching `cwd` first and then beside Vibestack. */
 export function resolvePlaywrightDir(cwd = process.cwd(), options?: { searchSelf?: boolean }): string | undefined {
+  cwd = chromiumText(cwd);
   const bases = [path.join(path.resolve(cwd), "package.json")];
   if (options?.searchSelf !== false) bases.push(import.meta.url);
   for (const base of bases) {
@@ -112,6 +134,9 @@ function playwrightBrowsersRoot(fullExecutable: string): { baseDir: string; revi
 }
 
 export function chromiumVerificationFiles(mode: BrowserInstall, fullExecutable?: string, cwd = process.cwd()): string[] | undefined {
+  mode = chromiumText(mode) as BrowserInstall;
+  fullExecutable = fullExecutable === undefined ? undefined : chromiumText(fullExecutable);
+  cwd = chromiumText(cwd);
   if (mode === "shell") {
     const browsersJson = findPlaywrightBrowsersJson(cwd);
     if (!browsersJson || !fs.existsSync(browsersJson)) return undefined;
@@ -156,7 +181,7 @@ export async function isChromiumVerified(mode: BrowserInstall, cwd = process.cwd
 
 function verifiedChromiumFiles(mode: BrowserInstall, files: string[] | undefined): boolean {
   if (!files) return false;
-  if (process.env.VIBESTACK_CHROMIUM_CACHE_HIT === "true" || process.env.VIBESTACK_CHROMIUM_CACHE_HIT === "1") {
+  if (chromiumName(process.env.VIBESTACK_CHROMIUM_CACHE_HIT) === "true" || chromiumName(process.env.VIBESTACK_CHROMIUM_CACHE_HIT) === "1") {
     return true;
   }
   const { value } = lasting(verificationKey(mode, files), files);
