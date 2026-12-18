@@ -5,6 +5,51 @@ import { getModelAttemptLease, type ModelAttemptLease } from "../streaming-conte
 import { isPlainObject } from "../utils/type-guards.vibe"
 import { DEFAULT_CONTEXT_WINDOW_TOKENS, DEFAULT_INPUT_RESERVE_TOKENS, utf8ByteLength } from "./model-input-budget.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function preparedText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function preparedSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+}
+
+const PREPARED_FIELDS = new Set(["provider", "model", "route", "role", "type", "name"])
+
+export function preparedValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys read however they are spelled; only the identifier fields above
+  // are canonicalised as values, every other string round-trips verbatim
+  // (whitespace, line breaks, ZWNJ/ZWJ included). Non-plain values pass
+  // through, cycles/shared references stay shared via the memo, colliding
+  // keys keep the first value, and __proto__ lands as an own property.
+  if (typeof value === "string") return field !== undefined && PREPARED_FIELDS.has(field) ? preparedText(value) : value
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(preparedValue(item, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const name = preparedText(key)
+      if (Object.hasOwn(plain, name)) continue
+      Object.defineProperty(plain, name, { value: preparedValue(item, seen, name), enumerable: true, writable: true, configurable: true })
+    }
+    return plain
+  }
+  return value
+}
+
+export function preparedName(value: unknown): string {
+  return typeof value === "string" ? preparedText(value) : ""
+}
+
 export interface PreparedModelRequestBudget {
   provider: string
   model: string
@@ -156,7 +201,7 @@ effect function serializePreparedRequest(value: unknown): string!ElizaError {
   const violation = preparedJsonGraphViolation(value)
   if (violation) throw violation
   const serialized = try Effect.try({
-    try: () => JSON.stringify(value),
+    try: () => JSON.stringify(preparedValue(value)),
     catch: (cause) =>
       cause instanceof ElizaError
         ? cause
@@ -207,9 +252,9 @@ effect function countPreparedInputTokens(
 effect function createPreparedModelRequestGuard(
   options: CreatePreparedModelRequestGuardArgs,
 ): PreparedModelRequestGuard!(ElizaError | Foreign) {
-  const args = { ...options }
-  const provider = args.provider.trim()
-  const model = args.model.trim()
+  const args = { ...options, route: options.route === undefined ? undefined : preparedText(options.route) }
+  const provider = preparedText(args.provider)
+  const model = preparedText(args.model)
   if (!provider || !model) {
     throw new ElizaError(
       "Prepared model request needs provider and model ids",
@@ -241,7 +286,7 @@ effect function createPreparedModelRequestGuard(
           { code: "MODEL_PREPARED_REQUEST_SERIALIZATION_FAILED" },
         )
       }
-      return body
+      return preparedSource(body)
     }
     return try serializePreparedRequest(try projectRequest())
   }
