@@ -142,6 +142,10 @@ export effect function startMobileMonitor(
   options?: MobileSignalsStartOptions,
 ) {
   const monitor = try Machine
+  const current = try monitor.get()
+  if (current.running) {
+    throw new MobileMonitorRefused({ reason: "Cannot start mobile signals monitor." })
+  }
   const started = try nativeReply("MobileSignals", "startMonitoring", StartMonitoringSchema, () => port.startMonitoring(options))
   const next = monitor.send({ type: "startMonitoring", supported: started.supported && started.enabled }) catch effect () => {
     throw new MobileMonitorRefused({ reason: "Cannot start mobile signals monitor." })
