@@ -11,6 +11,9 @@ describe("calendar zero-width ledger outcome", () => {
       assert.strictEqual(ledgerOutcome({
         kind: "blo\u200bcked", reason: "in_\u2066flight\u2069",
       } as never).failure?.code, "CALENDAR_MUTATION_IN_FLIGHT")
+      const unknown = ledgerOutcome({ kind: "\u2066\u200b" } as never)
+      assert.strictEqual(unknown.result, "ChangeUnconfirmed")
+      assert.strictEqual(unknown.failure?.code, "CALENDAR_MUTATION_OUTCOME_UNKNOWN")
     })
   })
 })
