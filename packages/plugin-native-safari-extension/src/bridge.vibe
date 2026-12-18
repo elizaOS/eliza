@@ -172,7 +172,8 @@ export effect function analyzeActiveSafariTab(question?: string, port: SafariExt
 export effect function proposeManagedSafariAction(action: SafariActionPayload, port: SafariExtensionPlugin = SafariExtension) {
   const status = try readSafariStatus(port)
   const access = evaluateSafariDomainAccess(action.targetDomain, status)
-  const reason = action.reason.trim()
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const reason = action.reason.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
   if (reason === "") {
     throw new SafariActionRefused({
       reason: "A clear owner-facing reason is required before proposing a Safari action.",
