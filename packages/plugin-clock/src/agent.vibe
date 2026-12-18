@@ -112,16 +112,24 @@ interface TimerTarget {
 
 type TimerOp = "pause" | "resume" | "add_time" | "reset" | "cancel" | "dismiss"
 
+const actionable = (timer: Timer, op: TimerOp) =>
+  op === "pause" ? timer.status === "Running"
+  : op === "resume" ? timer.status === "Paused"
+  : op === "dismiss" ? timer.status === "Ringing"
+  : live(timer)
+
 function timerTarget(timers: readonly Timer[], target: TimerTarget, op: TimerOp): Timer | undefined {
   const id = givenInt(target.id)
   if (id !== undefined) return timers.find((timer) => timer.id === id)
   const label = givenText(target.label)?.toLowerCase()
   if (label !== undefined) {
     const named = timers.filter((timer) => live(timer) && timer.label.toLowerCase() === label)
-    return named.length === 1 ? named[0] : undefined
+    if (named.length === 1) return named[0]
+    const ready = named.filter((timer) => actionable(timer, op))
+    return ready.length === 1 ? ready[0] : undefined
   }
-  const ringing = timers.filter((timer) => timer.status === "Ringing")
-  if (op === "dismiss" && ringing.length === 1) return ringing[0]
+  const ready = timers.filter((timer) => actionable(timer, op))
+  if (ready.length === 1) return ready[0]
   const running = timers.filter(live)
   return running.length === 1 ? running[0] : undefined
 }
