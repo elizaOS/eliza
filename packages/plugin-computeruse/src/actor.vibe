@@ -11,7 +11,7 @@ import { base64ToBytes, parseJsonSafe } from "./platform-native.vibe"
 import { type DisplayCapture } from "./platform.vibe"
 import { BRAIN_PIXELS_PER_IMAGE_TOKEN, frameDhash, hamming, serializeSceneForPrompt } from "./scene.vibe"
 import { buildComputerUseAgentStepTrajectoryPayload } from "./security.vibe"
-import type { DisplayDescriptor, Scene, SceneAxNode, SceneOcrBox } from "./types.vibe"
+import { readBrainImagePolicy, type BrainImagePolicy, type DisplayDescriptor, type Scene, type SceneAxNode, type SceneOcrBox } from "./types.vibe"
 
 export const BRAIN_MAX_PIXELS = 1_310_720
 export const BRAIN_DHASH_CACHE_MAX = 16
@@ -19,13 +19,15 @@ export const BRAIN_DHASH_HAMMING_THRESHOLD = 5
 export const DEFAULT_AGENT_LOOP_MODEL = "local-grounder"
 export const AGENT_LOOP_SETTING = "COMPUTERUSE_AGENT_LOOP_MODEL"
 
-export type BrainImagePolicy = "always" | "on-escalation" | "never"
+export type { BrainImagePolicy }
 export const DEFAULT_BRAIN_IMAGE_POLICY: BrainImagePolicy = "on-escalation"
 
+const SPEC_IMAGE_POLICY: { readonly [P in BrainImagePolicy]: ImageAttachPolicy } = {
+  always: "AttachAlways", "on-escalation": "AttachOnEscalation", never: "AttachNever",
+}
+
 export function toSpecImagePolicy(policy: BrainImagePolicy): ImageAttachPolicy {
-  if (policy === "always") return "AttachAlways"
-  if (policy === "never") return "AttachNever"
-  return "AttachOnEscalation"
+  return SPEC_IMAGE_POLICY[readBrainImagePolicy(policy) ?? DEFAULT_BRAIN_IMAGE_POLICY]
 }
 
 export type BrainActionKind =
@@ -265,7 +267,7 @@ export class Brain {
 
   constructor(deps: BrainDeps = {}) {
     this.deps = deps
-    this.imagePolicy = deps.imagePolicy ?? DEFAULT_BRAIN_IMAGE_POLICY
+    this.imagePolicy = readBrainImagePolicy(deps.imagePolicy) ?? DEFAULT_BRAIN_IMAGE_POLICY
   }
 
   getStats(): BrainStats {

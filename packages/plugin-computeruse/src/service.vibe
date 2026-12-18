@@ -7,7 +7,7 @@ import {
   type Event as BatchEvent,
 } from "../gen/computerUse__batching.effect.vibe"
 import { AppControlCoordinator, AppControlError } from "./app-control.vibe"
-import { ComputerUseApprovalManager, isApprovalMode } from "./approvals.vibe"
+import { ComputerUseApprovalManager } from "./approvals.vibe"
 import {
   appendNativeFile,
   base64ToBytes,
@@ -82,31 +82,33 @@ import {
   type ComputerUseSessionSnapshot,
   type CreateComputerUseSessionInput,
 } from "./sessions.vibe"
-import type {
-  ActionHistoryEntry,
-  ApprovalMode,
-  ApprovalResolution,
-  ApprovalSnapshot,
-  BatchStepResult,
-  BrowserActionParams,
-  BrowserActionResult,
-  BrowserTab,
-  ComputerActionResult,
-  ComputerUseConfig,
-  ComputerUseResult,
-  DesktopActionParams,
-  DisplayDescriptor,
-  FileActionParams,
-  FileActionResult,
-  PlatformCapabilities,
-  Scene,
-  SceneVlmElement,
-  ScreenSize,
-  TerminalActionParams,
-  TerminalActionResult,
-  WindowActionParams,
-  WindowActionResult,
-  WindowInfo,
+import {
+  readApprovalMode,
+  readBrainImagePolicy,
+  type ActionHistoryEntry,
+  type ApprovalMode,
+  type ApprovalResolution,
+  type ApprovalSnapshot,
+  type BatchStepResult,
+  type BrowserActionParams,
+  type BrowserActionResult,
+  type BrowserTab,
+  type ComputerActionResult,
+  type ComputerUseConfig,
+  type ComputerUseResult,
+  type DesktopActionParams,
+  type DisplayDescriptor,
+  type FileActionParams,
+  type FileActionResult,
+  type PlatformCapabilities,
+  type Scene,
+  type SceneVlmElement,
+  type ScreenSize,
+  type TerminalActionParams,
+  type TerminalActionResult,
+  type WindowActionParams,
+  type WindowActionResult,
+  type WindowInfo,
 } from "./types.vibe"
 
 export const COMPUTERUSE_SERVICE_TYPE = "computeruse"
@@ -335,8 +337,8 @@ export class ComputerUseService extends Service {
       runtimesByService.set(this, runtime)
     }
     const envMode = getEnvValue("COMPUTER_USE_APPROVAL_MODE")
-    const approvalMode: ApprovalMode = options.config?.approvalMode
-      ?? (isApprovalMode(envMode) ? envMode : "smart_approve")
+    const approvalMode: ApprovalMode = readApprovalMode(options.config?.approvalMode)
+      ?? readApprovalMode(envMode) ?? "smart_approve"
     this.computerConfig = {
       enabled: options.config?.enabled ?? getEnvValue("COMPUTER_USE_ENABLED") === "1",
       screenshotAfterAction: options.config?.screenshotAfterAction ?? getEnvValue("COMPUTER_USE_SCREENSHOT_AFTER_ACTION") !== "0",
@@ -345,7 +347,7 @@ export class ComputerUseService extends Service {
       browserHeadless: options.config?.browserHeadless ?? false,
       maxHistoryEntries: options.config?.maxHistoryEntries ?? 24,
       maxRetainedImages: options.config?.maxRetainedImages ?? 2,
-      brainImagePolicy: options.config?.brainImagePolicy ?? "on-escalation",
+      brainImagePolicy: readBrainImagePolicy(options.config?.brainImagePolicy) ?? "on-escalation",
       maxBatchSteps: options.config?.maxBatchSteps ?? initialBatchMachine.maxSteps,
     }
     this.approvals = new ComputerUseApprovalManager(this.computerConfig.approvalMode)
@@ -406,7 +408,7 @@ export class ComputerUseService extends Service {
   }
 
   setApprovalMode(mode: ApprovalMode): ApprovalSnapshot {
-    return this.approvals.setMode(mode)
+    return this.approvals.setMode(readApprovalMode(mode) ?? this.getApprovalMode())
   }
 
   getApprovalSnapshot(): ApprovalSnapshot {
