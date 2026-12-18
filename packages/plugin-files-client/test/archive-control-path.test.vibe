@@ -1,0 +1,17 @@
+// spec/files/archive.md, "A multi-file download holds exactly the selected bytes in selection order under distinct names"
+import { assert, it } from "@effect/vitest"
+import { ArchiveRefused, fileArchive } from "../src/documents/archive.vibe"
+
+it.effect('refuses an archive path carrying a control character (spec/files/archive.md, "A multi-file download holds exactly the selected bytes in selection order under distinct names")', () => effect {
+  const bytes = new TextEncoder().encode("x") as Uint8Array<ArrayBuffer>
+  const bel = try Effect.flip(fileArchive([{ path: "a\u0007b.txt", bytes }]))
+  const newline = try Effect.flip(fileArchive([{ path: "a\nb.txt", bytes }]))
+  const kept = try fileArchive([{ path: "ok.txt", bytes }])
+  try Effect.try(() => {
+    assert.instanceOf(bel, ArchiveRefused)
+    assert.strictEqual(bel.reason, "unsafe-path")
+    assert.instanceOf(newline, ArchiveRefused)
+    assert.strictEqual(newline.reason, "unsafe-path")
+    assert.isAbove(kept.size, 0)
+  })
+})
