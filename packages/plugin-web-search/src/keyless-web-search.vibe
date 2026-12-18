@@ -198,6 +198,18 @@ module node {
     }
   }
 
+  function hasParallelResultErrors(text: string): boolean {
+    try {
+      const result: unknown = JSON.parse(text)
+      if (!result || typeof result !== "object" || Array.isArray(result) || !("errors" in result)) return false
+      const errors = (result as { readonly errors?: unknown }).errors
+      return (Array.isArray(errors) && errors.length > 0) ||
+        (typeof errors === "string" && errors.trim() !== "")
+    } catch {
+      return false
+    }
+  }
+
   function parseRetryAfterMs(value: string | null, now = Date.now()): number | undefined {
     if (!value) return undefined
     const trimmed = value.trim()
@@ -343,7 +355,13 @@ module node {
       },
       transport,
     )
-    if (text === undefined || isEmptyParallelResult(text)) return undefined
+    if (text === undefined) return undefined
+    if (isEmptyParallelResult(text)) {
+      if (hasParallelResultErrors(text)) {
+        throw new KeylessWebSearchUnavailableError({ provider: "parallel", reason: "provider_error" })
+      }
+      return undefined
+    }
     void options.maxResultChars
     return {
       provider: "parallel",
