@@ -1,4 +1,4 @@
-// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
+// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"; spec/assistant/todos.md, "A miss offers the items that share most of its words, and changes nothing"
 import {
   defineAction,
   defineProvider,
@@ -322,7 +322,6 @@ async function runTodoTargetMutation(
     readonly key: string
   }) => Promise<Todos>,
   formatSuccess: (content: string) => string,
-  suggestNearMiss = false,
 ) {
   return withOwnerTodos(runtime, async (service, ownerId) => {
     const before = await runPromise(service.getState(ownerId))
@@ -330,11 +329,9 @@ async function runTodoTargetMutation(
     const key = `${messageId ?? "msg"}:${actionTag}:${todoId || content}`
     const after = await mutate({ service, ownerId, before, content, todoId, key })
     if (after.lastOutcome === "Missed") {
-      if (suggestNearMiss) {
-        const offered = nearMissTodos(before, content)
-        if (offered.length > 0) {
-          return { refused: `No exact match. Did you mean ${offered.map((t) => `"${t.content}" (t-${t.todoId})`).join(" or ")}?` }
-        }
+      const offered = nearMissTodos(before, content)
+      if (offered.length > 0) {
+        return { refused: `No exact match. Did you mean ${offered.map((t) => `"${t.content}" (t-${t.todoId})`).join(" or ")}?` }
       }
       return { refused: `No to-do matches "${target}".` }
     }
@@ -373,7 +370,6 @@ export const todosAction = defineAction(todoActionInstance, {
         input.target,
         ({ service, ownerId, key, content, todoId }) => service.setStatus(ownerId, key, content, todoId, "TodoInProgress", Date.now()),
         (content) => `"${content}" is now in progress.`,
-        true,
       ),
     Complete: (input, tools) =>
       runTodoTargetMutation(

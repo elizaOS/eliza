@@ -1,4 +1,4 @@
-// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"; spec/assistant/todos.md, "A change by text applies only when exactly one item matches"
+// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"; spec/assistant/todos.md, "A change by text applies only when exactly one item matches"; spec/assistant/todos.md, "A miss offers the items that share most of its words, and changes nothing"
 import { assert, it } from "@effect/vitest"
 import type { IAgentRuntime, Memory, UUID } from "@elizaos/core"
 import {
@@ -203,5 +203,45 @@ it.effect(`Keep symbols significant in to-do text matching (spec/assistant/todos
     assert.strictEqual(normalizeTodoText("buy milk."), normalizeTodoText("Buy milk"))
     assert.strictEqual(normalizeTodoText("#1 task"), normalizeTodoText("1 task"))
     assert.strictEqual(normalizeTodoText("Upgrade to C#11"), normalizeTodoText("Upgrade to C 11"))
+  })
+})
+
+it.effect(`Offer near-miss items on a missed complete or delete, not only on start (spec/assistant/todos.md, "A miss offers the items that share most of its words, and changes nothing")`, effect () => {
+  const runtime = makeRuntime("owner-near-miss")
+  const service = new TodosService(runtime)
+  void service
+  const msg = (n: number, text: string): Memory => ({
+    id: `00000000-0000-0000-0000-0000000007${String(n).padStart(2, "0")}` as UUID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text },
+  })
+
+  try tryPromise(async () => {
+    const created = await todosAction.handler(runtime, msg(10, "add bill"), undefined, {
+      parameters: { action: "create", content: "Pay electricity bill" },
+    })
+    assert.isTrue(created?.success)
+
+    const completeMiss = await todosAction.handler(runtime, msg(11, "complete water bill"), undefined, {
+      parameters: { action: "complete", target: "Pay water bill" },
+    })
+    assert.isFalse(completeMiss?.success)
+    assert.include(completeMiss?.text ?? "", "Did you mean")
+    assert.include(completeMiss?.text ?? "", "Pay electricity bill")
+    assert.include(completeMiss?.text ?? "", "t-1")
+
+    const deleteMiss = await todosAction.handler(runtime, msg(12, "delete water bill"), undefined, {
+      parameters: { action: "delete", target: "Pay water bill" },
+    })
+    assert.isFalse(deleteMiss?.success)
+    assert.include(deleteMiss?.text ?? "", "Did you mean")
+    assert.include(deleteMiss?.text ?? "", "Pay electricity bill")
+
+    const listed = await todosAction.handler(runtime, msg(13, "list"), undefined, {
+      parameters: { action: "list_todos", status: "pending" },
+    })
+    assert.isTrue(listed?.success)
+    assert.include(listed?.text ?? "", "Pay electricity bill")
   })
 })
