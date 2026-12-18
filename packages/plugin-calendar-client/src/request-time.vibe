@@ -210,6 +210,7 @@ function explicitLocalDate(value: string, timeZone: string, now: Date, use: Date
   const hasDayWord = weekdayNamePattern.test(text) || relativeDayOffset(text) !== undefined
   for (const numeric of text.matchAll(numericDatePattern)) {
     const raw = numeric[4]
+    if (raw !== undefined && raw.length === 3) continue
     const index = numeric.index ?? 0
     const before = text.slice(0, index)
     if (/\d:$/.test(before)) continue
