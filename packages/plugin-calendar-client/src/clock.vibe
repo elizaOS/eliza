@@ -203,7 +203,16 @@ export function statedYearCreate(fields: CalendarEventFields, text: string, now:
   if (start !== undefined && years !== 0 && !sameParts(getZonedDateParts(new Date(startAt), zone), { ...start, year: start.year + years })) {
     return undefined
   }
-  return { fields: { ...fields, startAt, endAt: new Date(Date.parse(startAt) + Date.parse(fields.endAt) - Date.parse(fields.startAt)).toISOString() }, move }
+  if (years === 0) {
+    return { fields: { ...fields, startAt, endAt: new Date(Date.parse(startAt) + Date.parse(fields.endAt) - Date.parse(fields.startAt)).toISOString() }, move }
+  }
+  const end = getZonedDateParts(new Date(fields.endAt), zone)
+  const endAt = move(fields.endAt)
+  if (end === undefined || !sameParts(getZonedDateParts(new Date(endAt), zone), { ...end, year: end.year + years })
+    || !(Date.parse(endAt) > Date.parse(startAt))) {
+    return undefined
+  }
+  return { fields: { ...fields, startAt, endAt }, move }
 }
 
 export function createNeedsConfirmation(startAt: string, now: Date, timeZone: string): boolean {
