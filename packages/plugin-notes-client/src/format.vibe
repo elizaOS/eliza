@@ -218,15 +218,19 @@ export effect function editAuthoredNoteFormat(format: NoteFormat | undefined, ed
   if (format === undefined || format.kind !== target.kind) throw new AuthoredEditRefused({ reason: "Rich note format changed; re-read before editing." })
   const next = structuredClone(format)
   const rows = next.data[target.key]
-  if (!Array.isArray(rows) || !Number.isSafeInteger(edit.index) || edit.index < 0 || edit.index >= rows.length) {
+  const stringRows = edit.field === "voice-summary" || edit.field === "link-clip"
+  const rowIndex = Array.isArray(rows) && stringRows
+    ? rows.flatMap((row, index) => typeof row === "string" ? [index] : [])[edit.index]
+    : edit.index
+  if (!Array.isArray(rows) || !Number.isSafeInteger(edit.index) || edit.index < 0 || rowIndex === undefined || rowIndex >= rows.length) {
     throw new AuthoredEditRefused({ reason: "Authored note field changed; re-read before editing." })
   }
-  const item = rows[edit.index]
+  const item = rows[rowIndex]
   const text = typeof item === "string" ? item : isJsonObject(item) ? item.t : undefined
   if (typeof text !== "string" || text !== edit.expectedText) throw new AuthoredEditRefused({ reason: "Authored note text changed; nothing was edited." })
   if (edit.done !== undefined && !target.check) throw new AuthoredEditRefused({ reason: "This authored field has no checklist state." })
   if (typeof item === "string") {
-    if (edit.text !== undefined) rows[edit.index] = edit.text
+    if (edit.text !== undefined) rows[rowIndex] = edit.text
   } else if (isJsonObject(item)) {
     if (edit.text !== undefined) item.t = edit.text
     if (edit.done !== undefined) item.done = edit.done
