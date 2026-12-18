@@ -217,7 +217,14 @@ export function pathOf<R extends NamedRoute<string>>(route: R, ...[params]: R ex
 }
 
 export function renderPath(route: DeviceRoute, values: Readonly<Record<string, string>>): string {
-  return route.path.map((segment) => `/${segment.tag === "Param" ? encodeURIComponent(values[segment.name] ?? "") : segment.text}`).join("")
+  return route.path.map((segment) => {
+    if (segment.tag !== "Param") return `/${segment.text}`
+    const value = values[segment.name]
+    if (value === undefined || value === "" || value === "." || value === "..") {
+      throw new Error(`Route parameter "${segment.name}" must name one path segment`)
+    }
+    return `/${encodeURIComponent(value)}`
+  }).join("")
 }
 
 export function admitsHeader(route: DeviceRoute, name: string): boolean {
