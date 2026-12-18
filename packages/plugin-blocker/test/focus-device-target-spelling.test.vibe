@@ -1,0 +1,76 @@
+// spec/blocker/index.md, "Story: Block distractions for a chosen interval"; spec/blocker/index.md, "A requested app is named by the id its device installed, whatever its letter case"
+import { assert, it } from "@effect/vitest"
+import type { AppBlockerPlugin, AppBlockerStatus, BlockAppsOptions, InstalledApp } from "@elizaos/capacitor-appblocker"
+import type { WebsiteBlockerPlugin, WebsiteBlockerStatus } from "@elizaos/capacitor-websiteblocker"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { clearFocus, createNativeFocusBackend, enableFocus, FocusBackend } from "../src/index.vibe"
+import { owner } from "../src/senders.auth.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+const noApps = {} as AppBlockerPlugin
+const noWebsites = {} as WebsiteBlockerPlugin
+
+it.effect('A website block clears when the device reports the same domains in another spelling, and still refuses a different set (spec/blocker/index.md, "Story: Block distractions for a chosen interval")', effect () => {
+  let reported: string[] = ["social.example", "other.example"]
+  let stops = 0
+  const status = (): WebsiteBlockerStatus => ({
+    status: "active", available: true, active: true, hostsFilePath: null, endsAt: null,
+    websites: reported, requestedWebsites: reported, blockedWebsites: reported,
+    allowedWebsites: [], matchMode: "exact", canUnblockEarly: true, requiresElevation: false, engine: "vpn-dns", platform: "android",
+    supportsElevationPrompt: false, elevationPromptMethod: "vpn-consent", permissionStatus: "granted",
+  })
+  const website: WebsiteBlockerPlugin = {
+    checkPermissions: async () => ({ status: "granted", canRequest: false, canOpenSettings: false, settingsTarget: null, engine: "vpn-dns" }),
+    requestPermissions: async () => ({ status: "granted", canRequest: false, canOpenSettings: false, settingsTarget: null, engine: "vpn-dns" }),
+    openSettings: async () => ({ opened: false, target: "vpn", actualTarget: "vpn", reason: null }),
+    getStatus: async () => status(),
+    startBlock: async (options) => {
+      const websites = Array.isArray(options.websites) ? [...options.websites] : []
+      return { success: true, endsAt: null, request: { websites, durationMinutes: typeof options.durationMinutes === "number" ? options.durationMinutes : null } }
+    },
+    stopBlock: async () => {
+      stops += 1
+      return { success: true, removed: true, status: { active: false, endsAt: null, websites: [], canUnblockEarly: true, requiresElevation: false } }
+    },
+  }
+  provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, createNativeFocusBackend(noApps, website)) {
+    const block = try enableFocus({ ownerId: owner("owner-spelling"), blockKind: "WebsiteBlock", targets: ["social.example", "video.example"], deadline: 30 * 60_000 })
+    const refused = try clearFocus(owner("owner-spelling"), "WebsiteBlock", block.generation, false)
+    reported = ["https://Social.Example./watch?v=1", "VIDEO.example:8443"]
+    const cleared = try clearFocus(owner("owner-spelling"), "WebsiteBlock", block.generation, false)
+    try equal(
+      { phase: block.phase, targets: block.targets, refused: refused.phase, cleared: cleared.phase, stops },
+      { phase: "Blocking", targets: ["social.example", "video.example"], refused: "Blocking", cleared: "BlockIdle", stops: 1 },
+    )
+  }
+})
+
+it.effect('An app block clears when the device pads the installed id it reports back (spec/blocker/index.md, "A requested app is named by the id its device installed, whatever its letter case")', effect () => {
+  let reported: string[] = ["com.other"]
+  let unblocks = 0
+  const installed: InstalledApp[] = [{ packageName: "com.Slack", displayName: "com.Slack" }]
+  const status = (): AppBlockerStatus => ({
+    status: "active", available: true, active: true, platform: "android",
+    engine: "usage-stats-overlay", capabilities: { canSelectApps: true, canBlockApps: true, canScheduleTimedBlocks: true, canUnblockEarly: true, requiresFamilyControls: false, requiresUsageAccess: true, requiresOverlay: true }, blockedCount: reported.length,
+    blockedPackageNames: reported, endsAt: null, permissionStatus: "granted", canRequest: false, canOpenSettings: false, settingsTarget: null,
+  })
+  const app: AppBlockerPlugin = {
+    checkPermissions: async () => { throw new Error("not used") },
+    requestPermissions: async () => { throw new Error("not used") },
+    getInstalledApps: async () => ({ apps: [...installed] }),
+    selectApps: async () => ({ apps: [], cancelled: true }),
+    blockApps: async (options: BlockAppsOptions) => ({ success: true, endsAt: null, blockedCount: options.packageNames?.length ?? 0 }),
+    unblockApps: async () => { unblocks += 1; return { success: true } },
+    getStatus: async () => status(),
+  }
+  provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, createNativeFocusBackend(app, noWebsites)) {
+    const block = try enableFocus({ ownerId: owner("owner-padded"), blockKind: "ApplicationBlock", targets: ["com.slack"], deadline: 30 * 60_000 })
+    const refused = try clearFocus(owner("owner-padded"), "ApplicationBlock", block.generation, false)
+    reported = [" com.Slack "]
+    const cleared = try clearFocus(owner("owner-padded"), "ApplicationBlock", block.generation, false)
+    try equal(
+      { phase: block.phase, targets: block.targets, refused: refused.phase, cleared: cleared.phase, unblocks },
+      { phase: "Blocking", targets: ["com.Slack"], refused: "Blocking", cleared: "BlockIdle", unblocks: 1 },
+    )
+  }
+})
