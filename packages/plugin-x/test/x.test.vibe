@@ -24,7 +24,7 @@ import {
   XDmAdapter,
   XPlugin,
   XService,
-  X_CAPABILITY_MATRIX,
+  X_PARITY_MATRIX,
   assertOAuthState,
   assertPublicXEndpoint,
   buildPromotedXActions,
@@ -39,7 +39,7 @@ import {
   isEndpointOwnedByCloudBase,
   maxResultsFor,
   measureXActionSchemaOptimization,
-  parseTweetPayload,
+  parseTweetV2ToV1,
   quoteThreadFirstChunkMaxLength,
   quoteTweetText,
   readXAccountConfig,
@@ -357,6 +357,8 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(maxResultsFor(3, 10), 10)
               assert.strictEqual(maxResultsFor(3, 5), 5)
               assert.strictEqual(maxResultsFor(500, 10), 100)
+              assert.strictEqual(maxResultsFor(Number.POSITIVE_INFINITY, 10), 100)
+              assert.strictEqual(maxResultsFor(Number.NaN, 10), 10)
             })
 
             tweetSeq = 0
@@ -526,7 +528,7 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
   )
 
   it.live(
-    'Pagination cycle guard, note_tweet/media_keys/timestamp #18965, X actions, providers, routes, and XDmAdapter (spec/x/engagement.md, "Story: Guard timeline and mention pagination against repeated cursors and engage each tweet at most once"; spec/x/engagement.md, "Story: Route X subactions by model class and bound provider context windows")',
+    'Pagination cycle guard, note_tweet/media_keys/timestamp #18965, consolidated actions, providers, routes, and XDmAdapter (spec/x/engagement.md, "Story: Guard timeline and mention pagination against repeated cursors and engage each tweet at most once"; spec/x/engagement.md, "Story: Route X subactions by model class and bound provider context windows")',
     () =>
       effect {
         const receivedQueries: RecordedXRequest[] = []
@@ -645,7 +647,7 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
             const adapter = new XDmAdapter()
             const inbox = try promise(() => adapter.listMessages(runtime, { channelIds: ["888-500"] }))
             const draft = try promise(() =>
-              adapter.createDraft({ to: [{ identifier: "888" }], body: "Hi from Eliza" }),
+              adapter.createDraft({ to: [{ identifier: "888" }], body: "Hi from LifeOps" }),
             )
             const sentDraft = try promise(() => adapter.sendDraft(runtime, draft.draftId))
 
@@ -660,7 +662,7 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               XPlugin.routes[0]!.handler(runtime, { method: "GET", path: "/api/x/status" }),
             )
 
-            const parsedNoMedia = parseTweetPayload(
+            const parsedNoMedia = parseTweetV2ToV1(
               { id: "9", text: "plain" },
               { media: [{ media_key: "orphan", type: "photo", url: "https://pbs.twimg.com/m.jpg" }] },
             )
@@ -698,7 +700,7 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(xRoutes.length, 6)
               assert.strictEqual(XPlugin.routes.length, 6)
               assert.strictEqual(XPlugin.settings?.length, 5)
-              assert.strictEqual(X_CAPABILITY_MATRIX.length, 12)
+              assert.strictEqual(X_PARITY_MATRIX.length, 12)
               assert.strictEqual(shouldEnableX({ config: { connectors: { x: { enabled: true } } } } as never), true)
               assert.strictEqual(shouldEnableX({ config: { connectors: { x: { enabled: false } } } } as never), false)
               assert.strictEqual(XPlugin.name, "@elizaos/plugin-x")
@@ -713,7 +715,7 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
   )
 
   it.live(
-    `Security & lifecycle regressions: cold-start OAuth refresh lock, server-side OAuth CSRF store, strict SSRF, full snowflake engage-once, dry-run DM, stream byte-cap, 429 backoff, media bytes, client methods & dispose (spec/x/auth.md, "Story: Prevent OAuth2 refresh races and credential leaks across accounts"; spec/x/index.md, "Story: Respect the X account's direct-message and autonomous publishing policy"; spec/x/engagement.md, "Story: Guard timeline and mention pagination against repeated cursors and engage each tweet at most once")`,
+    `Security & lifecycle regressions: cold-start OAuth refresh lock, server-side OAuth CSRF store, strict SSRF, full snowflake engage-once, dry-run DM, stream byte-cap, 429 backoff, media bytes, parity methods & dispose (spec/x/auth.md, "Story: Prevent OAuth2 refresh races and credential leaks across accounts"; spec/x/index.md, "Story: Respect the X account's direct-message and autonomous publishing policy"; spec/x/engagement.md, "Story: Guard timeline and mention pagination against repeated cursors and engage each tweet at most once")`,
     () =>
       effect {
         let coldRefreshCalls = 0
