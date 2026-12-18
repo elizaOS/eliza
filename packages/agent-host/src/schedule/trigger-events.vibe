@@ -25,6 +25,7 @@ module node {
 
   export function startTriggerEvents(runtime: AgentRuntime, target: TriggerEventTarget): TriggerEvents {
     const queues = new Map<string, Promise<void>>()
+    const lookups = new Set<Promise<void>>()
     let stopped = false
 
     function enqueue(triggerId: string, receive: () => Promise<void>) {
@@ -39,18 +40,29 @@ module node {
       const handler = async (payload: EventPayload) => {
         const event = stopped ? undefined : emitted(payload)
         if (event === undefined) return
+        const lookup = (async () => {
+          try {
+            for (const triggerId of await target.eventTriggers(name))
+              enqueue(triggerId, () => target.receiveEvent(triggerId, event.eventId, name, event.byTrigger))
+          } catch (cause) {
+            runtime.reportError("triggers.events", cause, { name })
+          }
+        })()
+        lookups.add(lookup)
         try {
-          for (const triggerId of await target.eventTriggers(name))
-            enqueue(triggerId, () => target.receiveEvent(triggerId, event.eventId, name, event.byTrigger))
-        } catch (cause) {
-          runtime.reportError("triggers.events", cause, { name })
+          await lookup
+        } finally {
+          lookups.delete(lookup)
         }
       }
       runtime.registerEvent(name, handler)
       return { name, handler }
     })
 
-    const idle = async () => { while (queues.size > 0) await Promise.all(queues.values()) }
+    const idle = async () => {
+      while (queues.size > 0 || lookups.size > 0)
+        await Promise.all([...queues.values(), ...lookups])
+    }
 
     return {
       idle,
