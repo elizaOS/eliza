@@ -156,6 +156,22 @@ describe("qa/runners parsers and selection", () => {
     expect(cases[3]!.status).toBe("skipped");
   });
 
+  it("keeps JUnit testcases and failure messages whose quoted attributes contain >", () => {
+    const xml = `<testsuites><testsuite name="pytest" tests="2">
+    <testcase classname="tests.test_math" name="test_gt > test_lt" time="0.001" />
+    <testcase classname="tests.test_math" name='test_cmp' time="0.002">
+      <failure message="assert 3 > 2">AssertionError</failure>
+    </testcase>
+  </testsuite></testsuites>`;
+
+    const cases = parseJunitXml(xml);
+    expect(cases).toHaveLength(2);
+    expect(cases[0]).toMatchObject({ name: "test_gt > test_lt", status: "passed", durationMs: 1 });
+    expect(cases[1]).toMatchObject({ name: "test_cmp", status: "failed", durationMs: 2 });
+    expect(cases[1]!.failureMessages[0]).toContain("assert 3 > 2");
+    expect(cases[1]!.failureMessages[0]).toContain("AssertionError");
+  });
+
   it("parses cargo-nextest libtest-json-plus and standard cargo test output", () => {
     const nextest = [
       JSON.stringify({ type: "suite", event: "started", test_count: 3 }),
