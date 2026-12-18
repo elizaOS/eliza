@@ -1,0 +1,32 @@
+// spec/pty/policy.md, "Interactive and vendor CLI spawning fail closed"
+import { assert, describe, it } from "@effect/vitest"
+import { resolveClaudeCliBin } from "../src/vendor-cli-spec.vibe"
+
+module node {
+  import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import path from "node:path"
+
+  export function fixture() {
+    const root = mkdtempSync(path.join(tmpdir(), "pty-vendor-bin-"))
+    const dirOnly = path.join(root, "dir-only")
+    mkdirSync(path.join(dirOnly, "claude"), { recursive: true })
+    const withFile = path.join(root, "with-file")
+    mkdirSync(withFile, { recursive: true })
+    writeFileSync(path.join(withFile, "claude"), "#!/bin/sh\n")
+    return { dirOnly, withFile, file: path.join(withFile, "claude") }
+  }
+}
+import { fixture } from node
+
+describe("Vendor CLI resolution", () => {
+  it("does not resolve a directory named like the CLI on PATH", () => {
+    const { dirOnly, withFile, file } = fixture()
+    assert.strictEqual(resolveClaudeCliBin({ env: { PATH: `${dirOnly}:${withFile}` } }), file)
+  })
+
+  it("refuses an override that names a directory", () => {
+    const { dirOnly } = fixture()
+    assert.throws(() => resolveClaudeCliBin({ env: { PTY_CLAUDE_BIN: dirOnly } }), /no file exists there/)
+  })
+})
