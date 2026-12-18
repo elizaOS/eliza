@@ -1,0 +1,42 @@
+// spec/calendar/readClock.md, "A stated year wins, a wrong extracted year is corrected, and a past start asks first"
+import { describe, expect, it } from "@effect/vitest"
+import { createYear } from "../src/index.vibe"
+
+describe("createYear", () => {
+  const june = { year: 2026, month: 6, day: 1 }
+  const december = { year: 2026, month: 12, day: 26 }
+  const january = { year: 2026, month: 1, day: 15 }
+
+  it("reads next before a day-first month name as the coming year once that date has passed", () => {
+    expect(createYear("lunch next 3 March", june, 2030)).toBe(2027)
+    expect(createYear("lunch next 3rd of March", june, 2030)).toBe(2027)
+    expect(createYear("lunch next 3 March", january, 2030)).toBe(2026)
+  })
+
+  it("reads next before a day-first numeric date, and a plain day-first date as naming a date", () => {
+    expect(createYear("dinner next 25/11", december, 2030)).toBe(2027)
+    expect(createYear("dinner next 25-11", december, 2030)).toBe(2027)
+    expect(createYear("dinner next 25.11", december, 2030)).toBe(2027)
+    expect(createYear("dinner 25/11", december, 2030)).toBe(2026)
+    expect(createYear("dinner next 11/25", december, 2030)).toBe(2027)
+    expect(createYear("call next 14.30", june, 2027)).toBe(2027)
+  })
+
+  it("reads a hyphenated next-year and this-year", () => {
+    expect(createYear("lunch next-year March 3", june, 2030)).toBe(2027)
+    expect(createYear("lunch this-year", june, 2030)).toBe(2026)
+  })
+
+  it("keeps a stated year that spells the sent clock when it sits inside a written date", () => {
+    expect(createYear("dinner March 3, 2027", june, 2027, ["2027", "2100"])).toBe(2027)
+    expect(createYear("dinner 2027-03-03", june, 2027, ["2027"])).toBe(2027)
+    expect(createYear("dinner 25/11/2027", december, 2030, ["2027"])).toBe(2027)
+    expect(createYear("dinner 3 March 2027 at 8:27pm", june, 2027, ["2027"])).toBe(2027)
+  })
+
+  it("still reads four clock digits outside a date as the clock, never a year", () => {
+    expect(createYear("dinner tomorrow at 2045.", june, 2026, ["2045"])).toBe(2026)
+    expect(createYear("file taxes at 2025 tomorrow", june, 2026, ["2025"])).toBe(2026)
+    expect(createYear("dinner 2027", june, 2026, ["2027"])).toBe(2026)
+  })
+})
