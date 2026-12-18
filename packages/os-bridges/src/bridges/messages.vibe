@@ -436,8 +436,8 @@ effect function markThreadRead(plugin: MessagesNativePlugin, threadId: ThreadId,
 effect function deleteMessage(plugin: MessagesNativePlugin, reference: MessageDeleteReference): MessageDeleteResult!(InvalidMessageRequest | BridgeFailure) {
   const expected = parseMessageDeleteReference({ id: reference.id, kind: reference.kind, threadId: reference.threadId, date: reference.date })
   if (expected === undefined) return try refuse("invalid-message")
-  const answer = try checked("deleteMessage", (raw) => parseMessageDeleteResult(raw, expected), try nativeCall(PLUGIN, "deleteMessage", () => plugin.deleteMessage({ ...expected })))
-  if (telephonyText(answer.status) !== "queued") return { status: answer.status, deleteStatus: answer.deleteStatus, message: answer.reference }
+  const answer = try checked("deleteMessage", (raw) => parseMessageDeleteResult(telephonyValue(raw), expected), try nativeCall(PLUGIN, "deleteMessage", () => plugin.deleteMessage({ ...expected })))
+  if (telephonyText(answer.status) !== "queued") return { status: telephonyText(answer.status) as typeof answer.status, deleteStatus: answer.deleteStatus, message: answer.reference }
   const deletion = try parseStagedDeletion(PLUGIN, "deleteMessage", "message", answer.deletion)
   return { status: "queued", deleteStatus: answer.deleteStatus, message: answer.reference, deletion }
 }
@@ -445,8 +445,8 @@ effect function deleteMessage(plugin: MessagesNativePlugin, reference: MessageDe
 effect function deleteThread(plugin: MessagesNativePlugin, reference: ThreadDeleteReference): ThreadDeleteResult!(InvalidMessageRequest | BridgeFailure) {
   const expected = parseThreadDeleteReference({ threadId: reference.threadId, through: reference.through })
   if (expected === undefined) return try refuse("invalid-thread")
-  const answer = try checked("deleteThread", (raw) => parseThreadDeleteResult(raw, expected), try nativeCall(PLUGIN, "deleteThread", () => plugin.deleteThread({ ...expected })))
-  if (telephonyText(answer.status) !== "queued") return { status: answer.status, deleteStatus: answer.deleteStatus, thread: answer.reference }
+  const answer = try checked("deleteThread", (raw) => parseThreadDeleteResult(telephonyValue(raw), expected), try nativeCall(PLUGIN, "deleteThread", () => plugin.deleteThread({ ...expected })))
+  if (telephonyText(answer.status) !== "queued") return { status: telephonyText(answer.status) as typeof answer.status, deleteStatus: answer.deleteStatus, thread: answer.reference }
   const deletion = try parseStagedDeletion(PLUGIN, "deleteThread", "thread", answer.deletion)
   return { status: "queued", deleteStatus: answer.deleteStatus, thread: answer.reference, deletion }
 }
