@@ -186,7 +186,7 @@ export class TrajectoryLoggerService extends Service {
     for (const id of [...this.activeMap.keys()]) {
       this.finishInternal(id, "terminated")
     }
-    if (this.runtime) runtimeLoggers.delete(this.runtime)
+    if (this.runtime && runtimeLoggers.get(this.runtime) === this) runtimeLoggers.delete(this.runtime)
     return Promise.resolve()
   }
 

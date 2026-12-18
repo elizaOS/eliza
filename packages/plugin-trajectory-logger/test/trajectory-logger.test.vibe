@@ -168,3 +168,29 @@ it.effect(`Read the latest completed run when a trajectory id is reused (spec/tr
     )
   })
 })
+
+it.effect(`Keep a replacement logger registered when the replaced logger stops (spec/trajectoryLogger/index.md, "Story: Inspect the phases of an agent turn")`, effect () => {
+  try tryPromise(async () => {
+    const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+    const replaced = new TrajectoryLoggerService(runtime)
+    const replacement = new TrajectoryLoggerService(runtime)
+    await replaced.stop()
+    assert.strictEqual(await TrajectoryLoggerService.start(runtime), replacement)
+    const runStarted = trajectoryLoggerPlugin.events?.RUN_STARTED?.[0]
+    assert.isDefined(runStarted)
+    const runId = "00000000-0000-4000-8000-000000000104" as UUID
+    await runStarted!({
+      runtime,
+      source: "chat",
+      runId,
+      messageId: "00000000-0000-4000-8000-000000000203" as UUID,
+      roomId: "00000000-0000-4000-8000-000000000201" as UUID,
+      entityId: "00000000-0000-4000-8000-000000000202" as UUID,
+      startTime: 1000,
+      status: "started",
+    })
+    assert.strictEqual(replacement.getTrajectory(runId)?.status, "active")
+    await replacement.stop()
+    await runtime.stop()
+  })
+})
