@@ -15,7 +15,10 @@ import { sha } from "../util.ts";
 const EXAMPLES = "vibestack/examples";
 
 export function exampleNames(root: string): string[] {
-  return fs.readdirSync(path.join(root, EXAMPLES)).sort();
+  const examples = path.join(root, EXAMPLES);
+  return fs.readdirSync(examples)
+    .filter((name) => fs.statSync(path.join(examples, name), { throwIfNoEntry: false })?.isDirectory())
+    .sort();
 }
 
 // The examples are the tools' own subjects: checked here, where the tools test themselves, and never by an application
