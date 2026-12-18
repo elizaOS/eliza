@@ -1,0 +1,15 @@
+// spec/embeddings/index.md, "Story: Embed every input in the configured vector space"
+import { assert, it } from "@effect/vitest"
+import { extractErrorInfo } from "../src/embedding.vibe"
+
+it.effect('an embedding failure carries only a status an HTTP response can hold (spec/embeddings/index.md, "Story: Embed every input in the configured vector space")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(extractErrorInfo({ status: 429 }).status, 429)
+    assert.strictEqual(extractErrorInfo({ statusCode: 503 }).status, 503)
+    assert.strictEqual(extractErrorInfo({ status: 404.5 }).status, undefined)
+    assert.strictEqual(extractErrorInfo({ status: 99 }).status, undefined)
+    assert.strictEqual(extractErrorInfo({ status: 600 }).status, undefined)
+    assert.strictEqual(extractErrorInfo({ status: Number.NaN }).status, undefined)
+    assert.strictEqual(extractErrorInfo({ status: 404.5, cause: { status: 500 } }).status, 500)
+  })
+})
