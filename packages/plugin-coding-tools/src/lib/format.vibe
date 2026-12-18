@@ -261,7 +261,11 @@ export function successActionResult(
 
 export function basename(filePath: string): string {
   const parts = filePath.split(/[\\/]/)
-  return parts[parts.length - 1] || filePath
+  for (let index = parts.length - 1; index >= 0; index -= 1) {
+    const part = parts[index]
+    if (part) return part
+  }
+  return filePath
 }
 
 export function preserveSummaryText(text: string): string {
