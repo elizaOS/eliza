@@ -131,15 +131,18 @@ export function createIntegrationTelemetrySpan(
   ): void => {
     if (settled) return
     settled = true
+    const elapsedMs = now() - startedAt
     const event: IntegrationObservabilityEvent = {
       schema: "integration_boundary_v1",
       boundary: meta.boundary,
       operation: meta.operation,
       outcome,
-      durationMs: Math.max(0, now() - startedAt),
+      durationMs: Number.isFinite(elapsedMs) ? Math.max(0, elapsedMs) : 0,
     }
-    if (typeof meta.timeoutMs === "number") event.timeoutMs = meta.timeoutMs
-    if (typeof args?.statusCode === "number") {
+    if (typeof meta.timeoutMs === "number" && Number.isFinite(meta.timeoutMs)) {
+      event.timeoutMs = meta.timeoutMs
+    }
+    if (typeof args?.statusCode === "number" && Number.isFinite(args.statusCode)) {
       event.statusCode = args.statusCode
     }
     if (outcome === "failure") {
