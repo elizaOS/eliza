@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { swarmServiceText, swarmServiceValue } from "../src/types/swarm-coordinator.vibe"
+
+it("reads past its spelling", () => {
+  assert.strictEqual(swarmServiceText(" sub\u2066scribe "), "subscribe")
+  assert.strictEqual(swarmServiceText("setChat\u2069Callback"), "setChatCallback")
+  assert.strictEqual(swarmServiceText("run\u206aning"), "running")
+  assert.deepStrictEqual(swarmServiceValue({ status: "a\ufe0f", note: " keep\u200cme\u2069 " }), { status: "a", note: " keep\u200cme\u2069 " })
+})
