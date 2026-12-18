@@ -134,7 +134,7 @@ const transparencyAliases: Readonly<Record<string, CalendarTransparency>> = {
 
 function foldEventWord(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined
-  return value.normalize("NFKC").replace(/[\u200b-\u200d\ufeff]/g, "")
+  return value.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "")
     .trim().toLowerCase().replace(/[-_\s']+/g, "")
 }
 
