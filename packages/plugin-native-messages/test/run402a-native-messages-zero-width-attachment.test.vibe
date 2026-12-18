@@ -1,0 +1,23 @@
+import { assert, describe, it } from "@effect/vitest"
+import { reviewMms } from "@elizaos/os-bridges"
+
+describe("native-messages zero-width attachment", () => {
+  it.effect("sends the MMS attachment its zero-width characters hide", effect () => {
+    const status = { sendMode: "direct", mmsSend: true, roles: { sms: { held: true } }, subscriptions: [{ id: 1 }] } as never
+    const draft = {
+      recipients: ["+14155550101"], body: "Photo update", subscriptionId: 1,
+      attachments: [{ contentType: "image/\u200b\u2066\u2069\u206a\ufe0fjpeg", name: "pho\u200bto.jpg", bytes: new Uint8Array([1]) }],
+    }
+    const reviewed = reviewMms(draft as never, status)
+    const webp = reviewMms({ ...draft, attachments: [{ contentType: "image/\u200bwebp", name: "photo.jpg", bytes: new Uint8Array([1]) }] } as never, status)
+    const duplicate = reviewMms({ ...draft, attachments: [
+      { contentType: "image/jpeg", name: "pho\u200bto.jpg", bytes: new Uint8Array([1]) },
+      { contentType: "image/jpeg", name: "photo.jpg", bytes: new Uint8Array([2]) },
+    ] } as never, status)
+    try Effect.try(() => {
+      assert.deepStrictEqual("review" in reviewed ? reviewed.review.attachments.map(({ contentType, name }) => ({ contentType, name })) : reviewed, [{ contentType: "image/jpeg", name: "photo.jpg" }])
+      assert.deepStrictEqual(webp, { problem: "attachment-type" })
+      assert.deepStrictEqual(duplicate, { problem: "attachment-name" })
+    })
+  })
+})
