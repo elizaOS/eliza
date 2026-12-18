@@ -61,9 +61,12 @@ export function buildDeepLink(args: {
   }
 
   if (source === "telegram") {
+    // A Telegram username is 5-32 characters, starts with a letter, and
+    // otherwise holds letters, digits, and underscores; anything else
+    // cannot name a chat, so it falls through to the chat-id link.
     const username = [str(room.username), str(world.username)]
       .map((candidate) => candidate?.trim().replace(/^@+/, ""))
-      .find((candidate) => candidate !== undefined && /^[A-Za-z0-9_]+$/.test(candidate))
+      .find((candidate) => candidate !== undefined && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(candidate))
     if (username) {
       return args.messageId ? `https://t.me/${encodeURIComponent(username)}/${encodeURIComponent(args.messageId)}` : `https://t.me/${encodeURIComponent(username)}`
     }
