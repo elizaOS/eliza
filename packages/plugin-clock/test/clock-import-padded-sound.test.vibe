@@ -1,0 +1,19 @@
+// spec/clock/alarms.md, "Alarms are bounded and keep valid wall times, repeat masks, snooze lengths, and ringing phases"
+import { assert, it } from "@effect/vitest"
+import { importClockSnapshot } from "../src/import.vibe"
+
+it.effect('an imported alarm keeps the sound its padded name names (spec/clock/alarms.md, "Alarms are bounded and keep valid wall times, repeat masks, snooze lengths, and ringing phases")', effect () => {
+  const at = { now: Date.UTC(2026, 11, 1, 6, 0), zone: "UTC" }
+  const kept = try importClockSnapshot(JSON.stringify({
+    alarms: [
+      { hour: 7, minute: 0, sound: "  Chime  ", enabled: true, phase: "idle", fireAtMs: Date.UTC(2026, 11, 1, 7, 0) },
+      { hour: 8, minute: 0, sound: "\tgentle\n", enabled: true, phase: "idle", fireAtMs: Date.UTC(2026, 11, 1, 8, 0) },
+      { hour: 9, minute: 0, sound: "unknown", enabled: true, phase: "idle", fireAtMs: Date.UTC(2026, 11, 1, 9, 0) },
+    ],
+    timers: [],
+    world: [],
+  }), at)
+  try Effect.try(() => {
+    assert.deepStrictEqual(kept.alarms.items.map((alarm) => alarm.sound), ["Chime", "Gentle", "Radar"])
+  })
+})
