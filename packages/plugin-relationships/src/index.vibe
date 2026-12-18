@@ -313,7 +313,12 @@ export const relationshipsAction = defineAction(relationshipsActionInstance, {
       }),
     ListRelationships: (input, tools) =>
       withTenantGraph(tools.runtime, async (service, tenant) => {
-        const edges = await service.listRelationships(tenant)
+        let edges: GraphEdge[]
+        try {
+          edges = await service.listRelationships(tenant)
+        } catch {
+          return { refused: "Relationships could not be read from storage." }
+        }
         const filterId = input.entityId.tag === "SomeText" ? input.entityId.given.trim() : ""
         const filtered = filterId === "" ? edges : edges.filter((e) => e.fromId === filterId || e.toId === filterId)
         const lines = filtered.map((e) => `- ${e.fromId} -[${e.relation}]-> ${e.toId}`)
@@ -325,7 +330,12 @@ export const relationshipsAction = defineAction(relationshipsActionInstance, {
       }),
     ResolveIdentity: (input, tools) =>
       withTenantGraph(tools.runtime, async (service, tenant) => {
-        const resolved = await service.resolveIdentity(tenant, input.identitySource, input.identityValue)
+        let resolved: string | undefined
+        try {
+          resolved = await service.resolveIdentity(tenant, input.identitySource, input.identityValue)
+        } catch {
+          return { refused: "Identity could not be resolved because relationship storage could not be read." }
+        }
         return {
           filed: [] as const,
           text: resolved ? `Resolved to entity ${resolved}.` : "Identity did not resolve uniquely.",
@@ -342,7 +352,12 @@ export const relationshipsContextProvider = defineProvider(relationshipsContextP
     const service = getService(runtime)
     if (!service) return { text: "", data: { relationships: [] } }
     const tenant = tenantOf(runtime)
-    const edges = await service.listRelationships(tenant)
+    let edges: GraphEdge[]
+    try {
+      edges = await service.listRelationships(tenant)
+    } catch {
+      return { text: "", data: { relationships: [], unavailable: true } }
+    }
     const text = edges.length === 0
       ? ""
       : ["# Relationships", ...edges.map((e) => `- ${e.fromId} -[${e.relation}]-> ${e.toId}`)].join("\n")
