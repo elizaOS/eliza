@@ -114,6 +114,13 @@ export function normalizeWireChatId(raw: string): string {
     const bare = trimmed.slice(4)
     if (BARE_UUID_RE.test(bare)) return `aci:${bare.toLowerCase()}`
   }
+  if (trimmed.startsWith("group:")) {
+    // Bridges report group ids in standard base64; converting to the
+    // base64url wire alphabet is lossless, unlike stripping +, / and =
+    // below, which collapses distinct groups onto one wire id.
+    const urlSafe = trimmed.slice("group:".length).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+    if (/^[A-Za-z0-9_-]{1,64}$/.test(urlSafe)) return `group:${urlSafe}`
+  }
   if (WIRE_CHAT_ID_RE.test(trimmed)) return trimmed
   if (BARE_UUID_RE.test(trimmed)) return `aci:${trimmed.toLowerCase()}`
   const cleaned = trimmed.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64)
