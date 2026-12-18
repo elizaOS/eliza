@@ -86,6 +86,26 @@ export function normalizeWorkspacePath(input: string, folderCall = false): strin
   return admitted ? segments.join("/") : undefined
 }
 
+function validBase64Content(content: string): boolean {
+  const compact = content.replace(/[\t\n\f\r ]/g, "")
+  if (compact === "") return true
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(compact)) return false
+  const padding = compact.endsWith("==") ? 2 : compact.endsWith("=") ? 1 : 0
+  if (padding > 0 && compact.length % 4 !== 0) return false
+  if (padding === 0 && compact.length % 4 === 1) return false
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+  const remainder = padding === 2 || (padding === 0 && compact.length % 4 === 2)
+    ? 0x0f
+    : padding === 1 || (padding === 0 && compact.length % 4 === 3)
+      ? 0x03
+      : 0
+  if (remainder !== 0) {
+    const lastDataIndex = compact.length - padding - 1
+    if ((alphabet.indexOf(compact[lastDataIndex] ?? "") & remainder) !== 0) return false
+  }
+  return true
+}
+
 effect function admitted(input: string, call: WorkspaceCall): string!WorkspaceRefused {
   const relative = normalizeWorkspacePath(input, call === "WorkspaceList")
   if (relative === undefined) throw new WorkspaceRefused({ path: input, reason: "invalid_path" })
@@ -107,6 +127,9 @@ export function workspace(root: string) {
     },
     effect write(input: string, content: string, encoding: FileEncoding = "utf8"): void!WorkspaceRefused {
       const relative = try admitted(input, "WorkspaceWrite")
+      if (encoding === "base64" && !validBase64Content(content)) {
+        throw new WorkspaceRefused({ path: input, reason: "failed" })
+      }
       const target = try resolved(input, "WorkspaceWrite", () => prepareWrite(root, relative))
       try tryPromise({ try: () => writeTarget(target, content, encoding), catch: () => new WorkspaceRefused({ path: input, reason: "failed" }) })
     },
