@@ -526,7 +526,7 @@ export effect function followListedAutomation(owner: number, row: number, status
   const machine = try Model.Machine
   const state = try machine.get()
   if (state.owner !== owner) try ignore(machine.send({ type: "ownerChanged", owner }))
-  if (state.row !== row) try ignore(machine.send({ type: "focusRow", row }))
+  if ((try machine.get()).row !== row) try ignore(machine.send({ type: "focusRow", row }))
   if (status !== "Loading" && (try machine.get()).row === row) try ignore(machine.send({ type: "readAutomations" }))
 }
 
