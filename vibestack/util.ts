@@ -1837,7 +1837,7 @@ export function packageManager(root: string): { name: string; lock?: string } {
   let result: { name: string; lock?: string };
   for (let dir = resolved; ; dir = path.dirname(dir)) {
     const pkg = manifest(dir);
-    declared ??= pkg.packageManager?.split("@")[0];
+    declared ??= typeof pkg.packageManager === "string" ? pkg.packageManager.trim().split("@")[0]!.trim() || undefined : undefined;
     const lock = Object.keys(locks).find((f) => fs.existsSync(path.join(dir, f)));
     if (lock) { result = { name: declared ?? locks[lock], lock: path.join(dir, lock) }; break; }
     if (pkg.workspaces || fs.existsSync(path.join(dir, "pnpm-workspace.yaml")) || fs.existsSync(path.join(dir, ".git")) || path.dirname(dir) === dir) { result = { name: declared ?? "npm" }; break; }
