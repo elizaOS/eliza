@@ -28,11 +28,42 @@ const ASKED = "eval_";
  * problems found, as a set, or whether there is none, as a bool; `derived…` returns a value. Each takes one instance,
  * or for `wfAll…` the list of them all.
  */
+// eslint-disable-next-line no-control-regex
+export function kindText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim()
+}
+
+// Keys only: string values are payload and reach the reader byte-for-byte
+// (multi-line text, ZWNJ/ZWJ, variation selectors, padding), non-plain
+// values pass through untouched, and the exact spelling wins a key collision.
+export function kindValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => kindValue(item))
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const normalised = kindText(key)
+      if (!Object.hasOwn(plain, normalised) || key === normalised) {
+        Object.defineProperty(plain, normalised, {
+          value: kindValue(item), enumerable: true, writable: true, configurable: true,
+        })
+      }
+    }
+    return plain
+  }
+  return value
+}
+
+export function kindName(value: unknown): string {
+  return typeof value === "string" ? kindText(value) : ""
+}
+
 export function kindOf(spec: Spec, ir: Json): Kind {
-  const declarations: Json[] = ir.modules.find((m: Json) => m.name === spec.name)?.declarations ?? [];
-  const types = declarations.filter((d) => d.kind === "typedef" && d.type?.kind === "rec").map((d) => d.name as string);
+  const declarations: Json[] = ir.modules.find((m: Json) => kindName(m.name) === kindText(spec.name))?.declarations ?? [];
+  const types = declarations.filter((d) => kindName(d.kind) === "typedef" && kindName(d.type?.kind) === "rec").map((d) => kindText(d.name as string));
   const rules = declarations.flatMap((d): KindRule[] => {
-    const named = d.kind === "def" ? (d.name as string).match(/^(wfAll|wf|derived)[A-Z]/) : null;
+    const named = kindName(d.kind) === "def" ? kindText(d.name as string).match(/^(wfAll|wf|derived)[A-Z]/) : null;
     if (!named) return [];
     const origin = spec.rules.find((r: Rule) => r.defs.includes(d.name));
     const at = `${spec.file}:${origin?.line ?? 1}: ${d.name}`;
@@ -45,7 +76,7 @@ export function kindOf(spec: Spec, ir: Json): Kind {
         : `${at}: a \`${named[1]}\` rule takes one instance of a record type this kind declares, as in \`${d.name}(x: ${types[0] ?? "Kind"})\`, and nothing else`);
     }
     if (named[1] !== "derived" && type.res.kind !== "set" && type.res.kind !== "bool") fail(`${at}: a \`${named[1]}\` rule returns the set of problems it finds, empty where there is none, or a bool`);
-    return [{ name: d.name, of: of.name, role: named[1] === "derived" ? "derived" : "wf", all, line: origin?.line ?? 1, heading: origin ? heading(origin) : d.name }];
+    return [{ name: kindText(d.name), of: kindText(of.name), role: named[1] === "derived" ? "derived" : "wf", all, line: origin?.line ?? 1, heading: origin ? heading(origin) : kindText(d.name) }];
   });
   return { spec, types, rules };
 }
@@ -96,7 +127,8 @@ export const askedAs = (at: number) => `${ASKED}${at}`;
  * an object, a variant that carries nothing as its name where its type has no variant that carries anything, and any
  * other variant as `{ tag, value }`. `carrying` says whether a variant's type has one that carries something.
  */
-export function plain(v: Json, carrying: (tag: string) => boolean): Json {
+export function plain(rawV: Json, carrying: (tag: string) => boolean): Json {
+  const v = kindValue(rawV) as Json;
   const next = (x: Json) => plain(x, carrying);
   if (v === null || typeof v !== "object") return v;
   if (Array.isArray(v)) return v.map(next);
@@ -104,12 +136,12 @@ export function plain(v: Json, carrying: (tag: string) => boolean): Json {
     const n = Number(v["#bigint"]);
     return Number.isSafeInteger(n) ? n : fail(`an instance holds the integer ${v["#bigint"]}, beyond 2^53, where TypeScript cannot hold it exactly`);
   }
-  if (Array.isArray(v["#set"])) return v["#set"].map((item: Json) => { const p = next(item); return { p, k: JSON.stringify(p) }; }).sort((a: { k: string }, b: { k: string }) => (a.k < b.k ? -1 : a.k > b.k ? 1 : 0)).map((x: { p: Json }) => x.p);
+  if (Array.isArray(v["#set"])) return [...new Map(v["#set"].map((item: Json) => { const p = next(item); return [JSON.stringify(p), p] as const; })).values()].sort((a: Json, b: Json) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : JSON.stringify(a) > JSON.stringify(b) ? 1 : 0));
   if (Array.isArray(v["#tup"])) return v["#tup"].map(next);
   if (Array.isArray(v["#map"])) return Object.fromEntries(v["#map"].map(([k, x]: [Json, Json]) => { const key = next(k); return [String(typeof key === "object" ? JSON.stringify(key) : key), next(x)]; }));
   if (typeof v.tag === "string" && Object.keys(v).length === 2 && "value" in v) {
     const empty = Array.isArray(v.value?.["#tup"]) && !v.value["#tup"].length;
-    return empty ? (carrying(v.tag) ? { tag: v.tag } : v.tag) : { tag: v.tag, value: next(v.value) };
+    return empty ? (carrying(kindText(v.tag)) ? { tag: kindText(v.tag) } : kindText(v.tag)) : { tag: kindText(v.tag), value: next(v.value) };
   }
   return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, next(x)]));
 }
@@ -133,14 +165,14 @@ const literalType = (v: Json): string =>
 
 /** What a program reads of an instance: its fields, the fields its kind derives, and of its machine the name alone. */
 export function instanceValue(value: Json, derived: Record<string, Json>): Json {
-  const trimmed = (v: Json): Json => (isMachine(v) ? { spec: v.spec } : Array.isArray(v) ? v.map(trimmed) : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, trimmed(x)])) : v);
-  return { ...trimmed(value), ...derived };
+  const trimmed = (v: Json): Json => (isMachine(v) ? { spec: kindText(v.spec) } : Array.isArray(v) ? v.map(trimmed) : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [kindText(k), trimmed(x)])) : v);
+  return { ...trimmed(value), ...(kindValue(derived) as Record<string, Json>) };
 }
 
 /** The type a program knows an instance by: its name with a capital. */
-export const instanceType = (name: string) => name[0].toUpperCase() + name.slice(1);
+export const instanceType = (rawName: string) => { const name = kindText(rawName); return name ? name[0].toUpperCase() + name.slice(1) : fail(`an instance type name must be visible, not ${JSON.stringify(rawName)}`); };
 /** The field a `derived<Name>` rule fills in. */
-export const derivedField = (rule: string) => rule[7].toLowerCase() + rule.slice(8);
+export const derivedField = (rawRule: string) => { const rule = kindText(rawRule); return rule.length > 7 ? rule[7].toLowerCase() + rule.slice(8) : fail(`a derived rule name must be derived<Name>, not ${JSON.stringify(rawRule)}`); };
 
 /**
  * An instance in gen/<name>.ts: an interface of exactly its value, named after it, so that a compiler's message names
