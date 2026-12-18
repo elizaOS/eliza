@@ -689,3 +689,11 @@ it.effect('Speech session, SSE streaming, identity/device sign-out, error decodi
     secretLeaked: false,
   })
 })
+
+it.effect('A listed route path is rendered only from parameters that name one segment (spec/cloud/client.md, "Story: Use the cloud from the device as configured")', effect () => {
+  assert.strictEqual(pathOf(routesByName.mapsTile, { z: "12", x: "655", y: "1583" }), "/api/v1/maps/tiles/12/655/1583")
+  for (const z of ["", ".", ".."]) {
+    assert.throws(() => pathOf(routesByName.mapsTile, { z, x: "655", y: "1583" }))
+  }
+  assert.throws(() => pathOf(routesByName.mapsTile, { x: "655", y: "1583" } as never))
+})
