@@ -1,0 +1,19 @@
+import { assert, describe, it } from "@effect/vitest"
+import { openNativeSystemSettings } from "../src/index.vibe"
+
+describe("native system zero-width settings result", () => {
+  it.effect("reports the settings page result its zero-width characters hide", effect () => {
+    const authority = { registered: true, foregroundOwner: true, capabilityAllowed: true, confirmedReset: true }
+    const device = {
+      openSettingsPage: async () => ({
+        status: "open\u200b\u2066\u2069\u206a\ufe0fed", page: "disp\u2066lay\u2069", specific: true,
+      }),
+    }
+    const opened = try openNativeSystemSettings("display" as never, authority as never, device as never)
+    try Effect.try(() => {
+      assert.strictEqual(opened.result.status, "opened")
+      assert.strictEqual(opened.result.page, "display")
+      assert.strictEqual(opened.result.specific, true)
+    })
+  })
+})
