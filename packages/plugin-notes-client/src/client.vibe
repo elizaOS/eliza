@@ -1,7 +1,7 @@
 // spec/notes/client.md, "Story: Read and save a note under the current connection"; spec/notes/client.md, "A save owns the captured draft and adopts only the server's exact target"; spec/notes/client.md, "Late reads and old owner snapshots cannot replace the current collection"; spec/notes/trash.md, "A recording's cleanup is acknowledged only with the device's proof that the audio is gone"
 import { initial as initialNoteView, machineOver as noteViewOver, type Event as NoteViewEvent, type NoteView } from "../gen/notes__client.effect.vibe"
 import { sameJson } from "./json-equality.vibe"
-import { NoteRow, Revision, TrashRow } from "./records.schema.vibe"
+import { CleanupReceipt, NoteRow, Revision, TrashRow, noteLimits } from "./records.schema.vibe"
 import type { NoteJson, NotesSnapshot, NotesTrashErase, NotesTrashRecordingCleanup, StickyNote } from "./types.vibe"
 
 module browser {
@@ -45,11 +45,11 @@ const Snapshot = Schema.Struct({
     const ids = [...state.notes.map((note) => note.id), ...(state.trash ?? []).map((entry) => entry.note.id)]
     return new Set(ids).size === ids.length
   }))
-schema Cleanup { readonly operationId: string; readonly noteId: string; readonly audioId: string; readonly deletedAt: string }
 schema Envelope { readonly success: true; readonly data: Schema.Unknown }
 const Broker = Schema.Struct({ requestId: Schema.NonEmptyString, success: Schema.Boolean, error: Schema.optionalKey(Schema.Unknown), result: Schema.optionalKey(Schema.Unknown) })
 const BrokerResult = Schema.Struct({ success: Schema.Literal(true), text: Schema.String, state: Schema.Unknown, data: Schema.optionalKey(Schema.Unknown) })
-const Erased = Schema.Struct({ erased: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), recordingCleanup: Schema.Array(Cleanup), state: Schema.Unknown })
+const CleanupList = Schema.Array(CleanupReceipt).check(Schema.isMaxLength(noteLimits.cleanup))
+const Erased = Schema.Struct({ erased: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), recordingCleanup: CleanupList, state: Schema.Unknown })
 schema Acknowledged { readonly acknowledged: boolean }
 
 const refusal = (message: string) => () => new NotesClientRefused({ message })
@@ -59,7 +59,7 @@ const decodeBroker = Schema.decodeUnknownEffect(Broker)
 const decodeResult = Schema.decodeUnknownEffect(BrokerResult)
 const decodeNote = Schema.decodeUnknownEffect(NoteRow)
 const decodeErased = Schema.decodeUnknownEffect(Erased)
-const decodeCleanups = Schema.decodeUnknownEffect(Schema.Array(Cleanup))
+const decodeCleanups = Schema.decodeUnknownEffect(CleanupList)
 const decodeAcknowledged = Schema.decodeUnknownEffect(Acknowledged)
 
 const snapshotOf = (value: unknown) => mapError(decodeSnapshot(value), refusal("Notes returned an invalid state snapshot."))
@@ -94,11 +94,15 @@ effect function brokerResult(value: unknown, capability: string, params?: Record
   const state = snapshot(try snapshotOf(result.state))
   const data = result.data
   const note = typeof data === "object" && data !== null && "note" in data ? { ...(try noteOf(data.note)) } : undefined
-  if (mutations.has(capability) && note === undefined) throw new NotesClientRefused({ message: "Notes mutation returned no note identity." })
+  const noteAnswer = mutations.has(capability) || capability === "get-note"
+  if (noteAnswer && note === undefined) throw new NotesClientRefused({ message: "Notes mutation returned no note identity." })
+  if (!noteAnswer && note !== undefined) throw new NotesClientRefused({ message: "Notes returned a note identity for a capability that names none." })
+  if (capability === "clear-notes" && state.notes.length !== 0) throw new NotesClientRefused({ message: "Notes clear left notes in its committed snapshot." })
   if (note !== undefined) {
-    const committed = [...state.notes, ...(state.trash ?? []).map((entry) => entry.note)].find((item) => item.id === note.id)
+    const placed = capability === "delete-note" ? (state.trash ?? []).map((entry) => entry.note) : state.notes
+    const committed = placed.find((item) => item.id === note.id)
     if (committed === undefined || !sameJson(committed, note)) throw new NotesClientRefused({ message: "Notes mutation identity does not match its committed snapshot." })
-    if (mutations.has(capability) && typeof params?.id === "string" && note.id !== params.id) throw new NotesClientRefused({ message: "Notes mutation returned a different target." })
+    if (typeof params?.id === "string" && note.id !== params.id) throw new NotesClientRefused({ message: "Notes mutation returned a different target." })
   }
   return {
     success: true,
@@ -134,11 +138,32 @@ export function createNotesClient(api: NotesTransport) {
       return run(brokerResult(value, capability, params))
     },
     async eraseTrash(review: NotesTrashErase, signal?: AbortSignal): Promise<{ erased: number; recordingCleanup: NotesTrashRecordingCleanup[]; state: NotesSnapshot }> {
-      const result = await run(erasedOf(await data("/api/notes/trash/erase", review, signal)))
+      const wire = review.scope === "all" ? { scope: "all" as const, expectedRevision: review.expectedRevision } : review
+      const result = await run(erasedOf(await data("/api/notes/trash/erase", wire, signal)))
+      const state = snapshot(await run(snapshotOf(result.state)))
+      const trash = state.trash ?? []
+      const cleanup = result.recordingCleanup
+      const operationIds = cleanup.map((entry) => entry.operationId)
+      const present = new Set([...state.notes.map((note) => note.id), ...trash.map((entry) => entry.note.id)])
+      // `entries` is required for scope "all"; an untyped caller that omits it
+      // reviewed nothing, so only an erased count of zero with no receipts can
+      // match — a claimed count is never adopted unverified.
+      const reviewed = review.scope === "all" && Array.isArray(review.entries) ? review.entries : []
+      const matchesReview = review.scope === "entry"
+        ? result.erased === 1 && !present.has(review.id)
+          && cleanup.every((entry) => entry.noteId === review.id && entry.deletedAt === review.deletedAt)
+        : trash.length === 0 && result.erased === reviewed.length
+          && new Set(reviewed.map((entry) => entry.id)).size === reviewed.length
+          && new Set(cleanup.map((entry) => entry.noteId)).size === cleanup.length
+          && cleanup.every((entry) => reviewed.some((seen) => seen.id === entry.noteId && seen.deletedAt === entry.deletedAt))
+      if (!matchesReview || cleanup.length > result.erased || new Set(operationIds).size !== operationIds.length
+        || cleanup.some((entry) => present.has(entry.noteId))) {
+        throw new NotesClientRefused({ message: "Notes Trash erase result does not match the reviewed erase." })
+      }
       return {
         erased: result.erased,
-        recordingCleanup: result.recordingCleanup.map((entry) => ({ ...entry })),
-        state: snapshot(await run(snapshotOf(result.state))),
+        recordingCleanup: cleanup.map((entry) => ({ ...entry })),
+        state,
       }
     },
     async readTrashRecordingCleanup(signal?: AbortSignal): Promise<NotesTrashRecordingCleanup[]> {

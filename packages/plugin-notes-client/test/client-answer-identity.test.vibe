@@ -1,0 +1,112 @@
+// spec/notes/client.md, "Story: Read and save a note under the current connection"; spec/notes/trash.md, "Trash restores the exact deleted ID against the current revision"
+import { assert, it } from "@effect/vitest"
+import { createNotesClient, type NotesSnapshot, type NotesTrashErase, type StickyNote } from "../src/index.vibe"
+
+const note = (id: string, body: string): StickyNote => ({
+  id, title: "Shopping", body, color: "yellow",
+  createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z",
+})
+const milk = note("note-1", "milk")
+const eggs = note("note-2", "eggs")
+const deletedAt = "2026-12-02T00:00:00.000Z"
+const receipt = {
+  operationId: "123e4567-e89b-42d3-a456-426614174000",
+  noteId: "note-1", audioId: "audio-1", deletedAt,
+}
+
+function answering(value: unknown) {
+  return createNotesClient({ async fetch<T>(): Promise<T> { return value as T } })
+}
+const interactAnswer = (state: NotesSnapshot, data?: { note: StickyNote }) => ({
+  requestId: "req-1", success: true,
+  result: { success: true, text: "Done.", state, ...(data === undefined ? {} : { data }) },
+})
+async function outcome(work: () => Promise<unknown>): Promise<string> {
+  try {
+    await work()
+    return "accepted"
+  } catch {
+    return "refused"
+  }
+}
+
+it.effect('A Notes answer is adopted only for the note and place the capability names (spec/notes/client.md, "Story: Read and save a note under the current connection")', () => effect {
+  const inNotes: NotesSnapshot = { notes: [milk, eggs], revision: 1, trash: [] }
+  const inTrash: NotesSnapshot = { notes: [], revision: 2, trash: [{ note: milk, deletedAt }] }
+  const refused: [string, Record<string, unknown>, unknown][] = [
+    ["get-note", { id: "note-1" }, interactAnswer(inNotes)],
+    ["get-note", { id: "note-1" }, interactAnswer(inNotes, { note: eggs })],
+    ["get-note", { id: "note-1" }, interactAnswer(inTrash, { note: milk })],
+    ["update-note", { id: "note-1", expectedRevision: 1 }, interactAnswer(inTrash, { note: milk })],
+    ["create-note", { content: "Shopping\nmilk" }, interactAnswer(inTrash, { note: milk })],
+    ["restore-note", { id: "note-1", expectedRevision: 1, deletedAt }, interactAnswer(inTrash, { note: milk })],
+    ["delete-note", { id: "note-1", expectedRevision: 1 }, interactAnswer(inNotes, { note: milk })],
+    ["get-notes", {}, interactAnswer(inNotes, { note: milk })],
+    ["get-notes-trash", {}, interactAnswer(inTrash, { note: milk })],
+    ["clear-notes", { confirm: true, expectedRevision: 1 }, interactAnswer(inNotes, { note: milk })],
+    ["clear-notes", { confirm: true, expectedRevision: 1 }, interactAnswer(inNotes)],
+  ]
+  for (const [capability, params, answer] of refused) {
+    assert.strictEqual(try Effect.promise(() => outcome(() => answering(answer).interact(capability, params))), "refused")
+  }
+  const read = try Effect.promise(() => answering(interactAnswer(inNotes, { note: milk })).interact("get-note", { title: "Shopping" }))
+  const deleted = try Effect.promise(() => answering(interactAnswer(inTrash, { note: milk })).interact("delete-note", { id: "note-1", expectedRevision: 1 }))
+  const listed = try Effect.promise(() => answering(interactAnswer(inNotes)).interact("get-notes", {}))
+  const cleared = try Effect.promise(() => answering(interactAnswer({ notes: [], revision: 2, trash: [{ note: milk, deletedAt }] })).interact("clear-notes", { confirm: true, expectedRevision: 1 }))
+  assert.strictEqual(read.note?.id, "note-1")
+  assert.strictEqual(deleted.target?.id, "note-1")
+  assert.strictEqual(listed.note, undefined)
+  assert.strictEqual(cleared.state.notes.length, 0)
+})
+
+it.effect('A Trash erase answer is adopted only when it erased what was reviewed (spec/notes/trash.md, "Trash restores the exact deleted ID against the current revision")', () => effect {
+  const entry: NotesTrashErase = { scope: "entry", expectedRevision: 1, id: "note-1", deletedAt }
+  const empty: NotesSnapshot = { notes: [], revision: 2, trash: [] }
+  const stillTrashed: NotesSnapshot = { notes: [], revision: 2, trash: [{ note: milk, deletedAt }] }
+  const eraseAnswer = (erased: number, recordingCleanup: unknown[], state: NotesSnapshot) => ({
+    success: true, data: { erased, recordingCleanup, state },
+  })
+  const refused: [NotesTrashErase, unknown][] = [
+    [entry, eraseAnswer(5, [], empty)],
+    [entry, eraseAnswer(0, [], empty)],
+    [entry, eraseAnswer(1, [], stillTrashed)],
+    [entry, eraseAnswer(1, [{ ...receipt, noteId: "note-2" }], empty)],
+    [entry, eraseAnswer(1, [{ ...receipt, deletedAt: "2026-12-03T00:00:00.000Z" }], empty)],
+    [entry, eraseAnswer(1, [receipt, receipt], empty)],
+    [entry, eraseAnswer(1, [{ ...receipt, operationId: "x", audioId: "", deletedAt: "whenever" }], empty)],
+    [{ scope: "all", expectedRevision: 1, entries: [{ id: "note-1", deletedAt }] }, eraseAnswer(1, [], stillTrashed)],
+    [{ scope: "all", expectedRevision: 1, entries: [{ id: "note-1", deletedAt }] }, eraseAnswer(1, [receipt], { notes: [milk], revision: 2, trash: [] })],
+    [{ scope: "all", expectedRevision: 1, entries: [{ id: "note-1", deletedAt }] }, eraseAnswer(1, [receipt, { ...receipt, operationId: "123e4567-e89b-42d3-a456-426614174001", noteId: "note-2" }], empty)],
+    [{ scope: "all", expectedRevision: 1, entries: [{ id: "note-1", deletedAt }] }, eraseAnswer(999, [], empty)],
+    [{ scope: "all", expectedRevision: 1, entries: [] }, eraseAnswer(1, [], empty)],
+    [{ scope: "all", expectedRevision: 1 } as unknown as NotesTrashErase, eraseAnswer(999, [], empty)],
+    [{ scope: "all", expectedRevision: 1 } as unknown as NotesTrashErase, eraseAnswer(1, [receipt], empty)],
+    [{ scope: "all", expectedRevision: 1, entries: [{ id: "note-1", deletedAt }] }, eraseAnswer(1, [{ ...receipt, noteId: "note-999" }], empty)],
+    [{ scope: "all", expectedRevision: 1, entries: [{ id: "note-1", deletedAt }] }, eraseAnswer(1, [{ ...receipt, noteId: "note-999", audioId: "audio-2" }], { notes: [eggs], revision: 2, trash: [] })],
+    [{ scope: "all", expectedRevision: 1, entries: [{ id: "note-1", deletedAt }] }, eraseAnswer(1, [{ ...receipt, deletedAt: "2026-12-03T00:00:00.000Z" }], empty)],
+    [{ scope: "all", expectedRevision: 1, entries: [{ id: "note-1", deletedAt }, { id: "note-2", deletedAt }] }, eraseAnswer(2, [receipt, { ...receipt, operationId: "123e4567-e89b-42d3-a456-426614174001" }], empty)],
+    [{ scope: "all", expectedRevision: 1, entries: [{ id: "note-1", deletedAt }] }, eraseAnswer(2, [], empty)],
+  ]
+  for (const [review, answer] of refused) {
+    assert.strictEqual(try Effect.promise(() => outcome(() => answering(answer).eraseTrash(review))), "refused")
+  }
+  const erasedEntry = try Effect.promise(() => answering(eraseAnswer(1, [receipt], empty)).eraseTrash(entry))
+  const erasedAll = try Effect.promise(() => answering(eraseAnswer(0, [], empty)).eraseTrash({ scope: "all", expectedRevision: 1, entries: [] }))
+  const erasedReviewedOne = try Effect.promise(() => answering(eraseAnswer(1, [receipt], empty)).eraseTrash({
+    scope: "all", expectedRevision: 1, entries: [{ id: "note-1", deletedAt }],
+  }))
+  assert.deepStrictEqual(erasedReviewedOne.recordingCleanup, [receipt])
+  const secondReceipt = { ...receipt, operationId: "123e4567-e89b-42d3-a456-426614174001", noteId: "note-2", audioId: "audio-2" }
+  const erasedReviewedAll = try Effect.promise(() => answering(eraseAnswer(2, [receipt, secondReceipt], empty)).eraseTrash({
+    scope: "all", expectedRevision: 1, entries: [{ id: "note-1", deletedAt }, { id: "note-2", deletedAt }],
+  }))
+  assert.deepStrictEqual(erasedReviewedAll.recordingCleanup, [receipt, secondReceipt])
+  const pending = try Effect.promise(() => answering({ success: true, data: [receipt] }).readTrashRecordingCleanup())
+  assert.deepStrictEqual(erasedEntry.recordingCleanup, [receipt])
+  assert.strictEqual(erasedAll.erased, 0)
+  assert.deepStrictEqual(pending, [receipt])
+  assert.strictEqual(
+    try Effect.promise(() => outcome(() => answering({ success: true, data: [{ ...receipt, operationId: "x" }] }).readTrashRecordingCleanup())),
+    "refused",
+  )
+})

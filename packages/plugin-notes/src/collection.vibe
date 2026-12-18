@@ -2,7 +2,7 @@
 import { trashEraseAllowed, trashRestore, trashRestoreOpen, trashSweepAllowed, recordingReservationAllows, type TrashEntry } from "../gen/notes__trash.effect.vibe"
 import { checklistCreationAdmitted, copyFate, creationForcesNew, creationReturnsExisting, deleteByContentAllowed, literalEditAdmitted, moveTakesCopy, noteRecordAdmitted, pickedNoteChanged, revisionAdmits } from "../gen/notes__records.effect.vibe"
 import {
-  authoredNoteText, editAuthoredNoteFormat, parseNoteFormat, type AuthoredNoteEdit, noteLimits, recordingIdPattern, type CreateRequest, type ImportReceipt, type UpdateRequest, type NoteFormat, type NotesSnapshot, type NotesTrashErase, type NotesTrashRecordingCleanup, type StickyColor, type StickyNote, type TrashedNote,
+  authoredNoteText, editAuthoredNoteFormat, parseNoteFormat, type AuthoredNoteEdit, noteLimits, recordingIdPattern, TrashErase, type CreateRequest, type ImportReceipt, type UpdateRequest, type NoteFormat, type NotesSnapshot, type NotesTrashRecordingCleanup, type StickyColor, type StickyNote, type TrashedNote,
 } from "@elizaos/plugin-notes-client"
 import { lookupMatches, noteContentKey, plainNoteContentKey, sameTitle, type NoteSelector } from "./lookup.vibe"
 
@@ -414,7 +414,7 @@ function recordingReferenceCounts(document: NotesDocument): ReadonlyMap<string, 
   return counts
 }
 
-export effect function eraseIn(document: NotesDocument, review: NotesTrashErase | undefined, at: Instant, retentionOn: boolean, operationId: () => string): Change<{ erased: number; recordingCleanup: NotesTrashRecordingCleanup[] }>!NotesRefused {
+export effect function eraseIn(document: NotesDocument, review: typeof TrashErase.Type | undefined, at: Instant, retentionOn: boolean, operationId: () => string): Change<{ erased: number; recordingCleanup: NotesTrashRecordingCleanup[] }>!NotesRefused {
   if (review !== undefined) {
     if (!retentionOn) throw refused("NOTES_TRASH_RETENTION_DISABLED", "Permanent Notes Trash erase is disabled for this host.")
     try requireRevision(document, true, review.expectedRevision)
