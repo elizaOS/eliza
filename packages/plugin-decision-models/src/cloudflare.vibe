@@ -301,7 +301,7 @@ export function createCloudflareClefAdapter(options: CloudflareClefAdapterOption
         retryable: false,
       })
     }
-    if (!decisionAccountCredential(accountId, typeof options.apiToken === "string" ? options.apiToken : undefined)) {
+    if (!decisionAccountCredential(accountId, typeof options.apiToken === "string" ? options.apiToken : Redacted.value(options.apiToken))) {
       throw new DecisionModelFailed({
         provider: CLOUDFLARE_DECISION_PROVIDER,
         stage: "config",
