@@ -132,7 +132,7 @@ export class WebFrames {
 
   stop(id: string, load: number): void {
     const tab = this.tabs.get(id)
-    if (tab?.frame?.request.load !== load) return
+    if (tab?.frame?.request.load !== load || tab.frame.status === "Blocked") return
     tab.frame = { request: tab.frame.request, status: "Stopped" }
     this.publish()
   }
