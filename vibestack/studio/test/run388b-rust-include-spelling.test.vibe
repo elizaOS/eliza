@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { rustIncludes, rustLexText, rustPathLiteral, rustPaths } from "../../testing/rust-lex.ts"
+
+it("A Rust include reads past its spelling", () => {
+  assert.strictEqual(rustLexText(" src/model.rs\u2066 "), "src/model.rs")
+  assert.strictEqual(rustPathLiteral("\"src/model.rs\u2069\")"), "src/model.rs")
+  assert.deepStrictEqual(rustIncludes("include!\u206a(\"src/model.rs\ufe0f\");"), [{ path: "src/model.rs", manifest: false, source: true }])
+  assert.deepStrictEqual(rustPaths("use gen\u2066::model::Thing;", false).map((use) => use.name), ["Thing"])
+})
