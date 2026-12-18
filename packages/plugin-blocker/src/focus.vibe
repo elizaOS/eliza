@@ -19,7 +19,7 @@ export function createNativeFocusBackend(app: AppBlockerPlugin = AppBlocker, web
   return {
     effect apply(block) {
       const remainingMs = block.expiry - (try Clock.currentTimeMillis)
-      if (remainingMs <= 0) return false
+      if (!Number.isFinite(remainingMs) || remainingMs <= 0) return false
       const durationMinutes = Math.ceil(remainingMs / 60_000)
       const failure = () => new FocusBackendFailed({ operation: "apply", reason: "device refused focus selection" })
       const result = block.blockKind === "ApplicationBlock"
