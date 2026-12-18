@@ -13,6 +13,50 @@ const TABLE = "table.json";
 const SHARED_THRESHOLD = 4096;
 
 /** A file a tool reads: its text, and what of the text decides the run, which is what the run is remembered under. */
+// eslint-disable-next-line no-control-regex
+export function toolRunText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function toolRunSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+}
+
+const TOOL_RUN_FIELDS = new Set([]);
+
+export function toolRunValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys only: every string value round-trips verbatim (whitespace, line
+  // breaks, ZWNJ/ZWJ included). Non-plain values pass through,
+  // cycles/shared references stay shared via the memo, colliding keys
+  // keep the first value, and __proto__ lands as an own property.
+  if (typeof value === "string") return field !== undefined && TOOL_RUN_FIELDS.has(field) ? toolRunText(value) : value;
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return seen.get(value);
+    const items: unknown[] = [];
+    seen.set(value, items);
+    for (const item of value) items.push(toolRunValue(item, seen, field));
+    return items;
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return value;
+    if (seen.has(value)) return seen.get(value);
+    const plain: Record<string, unknown> = {};
+    seen.set(value, plain);
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const name = toolRunText(key);
+      if (Object.hasOwn(plain, name)) continue;
+      Object.defineProperty(plain, name, { value: toolRunValue(item, seen, name), enumerable: true, writable: true, configurable: true });
+    }
+    return plain;
+  }
+  return value;
+}
+
+export function toolRunName(value: unknown): string {
+  return typeof value === "string" ? toolRunText(value) : ""
+}
+
 export interface Input { text: string; key: string; sharedKey?: string; binaryFrom?: string }
 
 export interface ActOptions {
@@ -76,17 +120,19 @@ function writeSharedInput(sharedDir: string, target: string, input: Input) {
 export interface Ran { ok: boolean; status: number; out: string; stderr: string; stopped?: string; files: Record<string, string> }
 
 /** Whether Quint ended a simulation by finding a state that breaks the invariant: its last word, never its output. */
-export const violated = (r: Pick<Ran, "status" | "stderr">) => r.status === 1 && /(?:^|\n)error: Invariant violated$/.test(r.stderr.trimEnd());
+export const violated = (r: Pick<Ran, "status" | "stderr">) => r.status === 1 && /(?:^|\n)error: Invariant violated$/.test(toolRunSource(r.stderr).trimEnd());
 
 /** Whether a simulation reached its answer: the invariant held or broke, and its traces are written. */
-export const completed = (r: Ran) => (r.ok || violated(r)) && Object.keys(r.files).some((f) => f.endsWith(".itf.json"));
+export const completed = (r: Ran) => (r.ok || violated(r)) && Object.keys(r.files).some((f) => toolRunText(f).endsWith(".itf.json"));
 
 /**
  * Whether every JSON file a run wrote parses. One that does not was damaged where it ran (a bit flipped in memory turned
  * `true` into `trua`), and a kept run is shared by every worktree and box, so it is never kept: the tool runs again.
  */
-const readable = (r: Ran) => Object.entries(r.files).every(([f, text]) => {
-  if (!f.endsWith(".json")) return true;
+export const readable = (r: Ran) => Object.entries(r.files).every(([f, text]) => {
+  if (!toolRunText(f).endsWith(".json")) return true;
+  // The gate judges the file as written: a downstream reader parses the
+  // raw bytes, so invisible characters between tokens fail here too.
   try { JSON.parse(text); return true; } catch { return false; }
 });
 
@@ -97,10 +143,10 @@ const typed = (r: Ran) => r.ok && Object.keys(r.files).length > 0;
 const DAFNY_SUMMARY = /^Dafny program verifier finished with \d+ verified, \d+ errors?((?:, \d+ [a-z ]+)*)\r?$/m;
 
 /** Whether Dafny refused a file it could not parse or resolve, which it does again for the same file. */
-const refused = (r: Ran) => r.status === 2 && /^\d+ (?:resolution\/type|parse) errors? detected in /m.test(r.out);
+const refused = (r: Ran) => r.status === 2 && /^\d+ (?:resolution\/type|parse) errors? detected in /m.test(toolRunSource(r.out));
 
 /** Whether LemmaScript refused its input, as it does again for the same input: an error of its own, not of the system it runs on. */
-const declined = (r: Ran) => r.status === 1 && /^(?:ERROR|WARNING): /m.test(r.stderr) && !/\bE[A-Z]{2,}: |could not run `git diff`/.test(r.stderr);
+const declined = (r: Ran) => r.status === 1 && /^(?:ERROR|WARNING): /m.test(toolRunSource(r.stderr)) && !/\bE[A-Z]{2,}: |could not run `git diff`/.test(toolRunSource(r.stderr));
 
 /**
  * The tools run as actions. Each names its program: Quint and LemmaScript by the bytes of their launchers, every package
