@@ -82,7 +82,10 @@ export function findRow(rows: readonly CalendarRow[], id: string): CalendarRow |
   if (match === null) return undefined
   const begin = Number(match[2])
   const series = rows.find((row) => row.id === match[1] && row.seriesId === undefined)
-  if (series === undefined || series.excluded?.includes(begin) === true || !seriesOccursAt(series, begin)) return undefined
+  if (series === undefined) return undefined
+  const override = rows.find((row) => row.seriesId === series.id && row.occurrenceBegin === begin)
+  if (override !== undefined) return override
+  if (series.excluded?.includes(begin) === true || !seriesOccursAt(series, begin)) return undefined
   return generatedOccurrence(series, begin)
 }
 
