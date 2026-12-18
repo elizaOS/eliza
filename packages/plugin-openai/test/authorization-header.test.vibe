@@ -1,0 +1,19 @@
+import { assert, describe, it } from "@effect/vitest"
+import { openAiRequestHeaders } from "../src/transport.vibe"
+
+describe("OpenAI request headers", () => {
+  it("lets no extra header replace the configured Authorization", () => {
+    assert.deepEqual(
+      openAiRequestHeaders({ Authorization: "Bearer other", authorization: "Bearer third", Accept: "audio/mpeg" }, false),
+      { "Content-Type": "application/json", Accept: "audio/mpeg" },
+    )
+  })
+
+  it("keeps a caller content type once, and none on a form body", () => {
+    assert.deepEqual(
+      openAiRequestHeaders({ "content-type": "application/vnd.api+json" }, false),
+      { "content-type": "application/vnd.api+json" },
+    )
+    assert.deepEqual(openAiRequestHeaders({ "Content-Type": "multipart/form-data" }, true), {})
+  })
+})
