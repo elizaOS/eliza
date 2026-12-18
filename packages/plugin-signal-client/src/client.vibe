@@ -227,10 +227,12 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
     const reply = try transport.request(method, `${signalAccountRoot}${path}`, body)
     if (reply.status < 200 || reply.status >= 300) {
       const refusal = decodeRefusal(reply.body)
+      const code = Option.isSome(refusal) ? refusal.value.error.code : ""
+      const message = Option.isSome(refusal) ? refusal.value.error.message : ""
       throw new SignalAccountRefused({
         status: reply.status,
-        code: Option.isSome(refusal) ? refusal.value.error.code : "SIGNAL_REFUSED",
-        message: Option.isSome(refusal) ? refusal.value.error.message : "",
+        code: code.trim() === "" ? "SIGNAL_REFUSED" : code,
+        message: message.trim() === "" ? "Signal refused the request." : message,
       })
     }
     return (Schema.decodeUnknownEffect(schema)(reply.body) catch effect () => { throw new SignalAccountInvalid({ path }) })
