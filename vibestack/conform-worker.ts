@@ -41,6 +41,13 @@ function errorText(error: unknown): string {
   return String(error);
 }
 
+export function savedCounterexampleFiles(dir: string): string[] {
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir)
+    .filter((file) => file.endsWith(".json") && fs.statSync(path.join(dir, file), { throwIfNoEntry: false })?.isFile())
+    .sort();
+}
+
 async function main(name: string, foundInput: string, mode: TestProfile) {
   const root = process.cwd(), saved = `${COUNTEREXAMPLES}/${name}`;
   const found: Found<any> = foundInput === "-"
@@ -52,7 +59,7 @@ async function main(name: string, foundInput: string, mode: TestProfile) {
   const { seed, runs } = profile(mode), walks = Math.min(options.walks ?? Infinity, runs);
   try {
     const savedDir = path.join(root, saved);
-    const files = fs.existsSync(savedDir) ? fs.readdirSync(savedDir).filter((f) => f.endsWith(".json")).sort() : [];
+    const files = savedCounterexampleFiles(savedDir);
     for (const file of files) await replay(oracle, found, driver, JSON.parse(fs.readFileSync(path.join(savedDir, file), "utf8")).trace, options, `${saved}/${file}`);
     const { plans, journeys, probes, coverage, receipts } = await check(oracle, found, driver, { ...options, seed, walks });
     const parts = [
