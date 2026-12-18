@@ -205,3 +205,17 @@ it.effect(`Keep symbols significant in to-do text matching (spec/assistant/todos
     assert.strictEqual(normalizeTodoText("Upgrade to C#11"), normalizeTodoText("Upgrade to C 11"))
   })
 })
+
+it.effect(`Keep a replacement TodosService registered when the replaced service stops (spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy")`, effect () => {
+  const runtime = makeRuntime("owner-replacement")
+  const replaced = new TodosService(runtime)
+  const replacement = new TodosService(runtime)
+  try tryPromise(async () => {
+    await replaced.stop()
+    assert.strictEqual(await TodosService.start(runtime), replacement)
+    await replacement.stop()
+    const restarted = await TodosService.start(runtime)
+    assert.notStrictEqual(restarted, replacement)
+    await restarted.stop()
+  })
+})
