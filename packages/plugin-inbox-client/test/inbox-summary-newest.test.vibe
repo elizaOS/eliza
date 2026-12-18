@@ -1,0 +1,43 @@
+// spec/inbox/screen/index.md, "Story: Tell Home what needs attention"
+import { assert, it } from "@effect/vitest"
+import { readSavedInboxSummary } from "../src/index.vibe"
+
+function savedMessage(id: string) {
+  return {
+    id, threadId: `thread-${id}`, subject: `Subject ${id}`, from: "Ana <ana@example.com>", fromEmail: "ana@example.com",
+    to: ["me@example.com"], cc: [], snippet: "", receivedAt: "2026-12-18T00:00:00.000Z", unread: true, starred: false, historyId: null,
+  }
+}
+
+function savedList(at: number, messages: ReturnType<typeof savedMessage>[]) {
+  return {
+    key: `list-${at}`, account: "grant-a", at, firstPageRevision: null, messages,
+    query: "in:inbox", cursor: null, cursors: [], shifted: false,
+  }
+}
+
+it.effect("the saved inbox summary reads the newest list, capped at a hundred messages", effect () => {
+  const now = 1_700_000_000_000
+  const raw = JSON.stringify({
+    version: 1,
+    owner: "owner-1",
+    accounts: [{
+      configured: true, connected: true, reason: "", connectionId: "grant-a",
+      grantedCapabilities: ["google.gmail.triage", "google.gmail.send", "google.gmail.mailbox"], label: "ana@example.com",
+    }],
+    selected: "grant-a",
+    spamTrashSearch: false,
+    lists: [
+      savedList(now - 60_000, [savedMessage("old-0")]),
+      savedList(now, Array.from({ length: 101 }, (_, at) => savedMessage(`new-${at}`))),
+    ],
+    bodies: [],
+  })
+  const summary = readSavedInboxSummary(raw, "owner-1", null, now)
+  try Effect.try(() => {
+    assert.strictEqual(summary?.messages.length, 100)
+    assert.strictEqual(summary?.messages[0]?.id, "new-0")
+    assert.strictEqual(summary?.more, true)
+    assert.strictEqual(summary?.readAt, now)
+  })
+})
