@@ -1,0 +1,10 @@
+import { assert, describe, it } from "@effect/vitest"
+import { AuthoredEditRefused, editAuthoredNoteFormat } from "../src/format.vibe"
+
+describe("editAuthoredNoteFormat blank replacement", () => {
+  it.effect("replaces no authored item with text that renders as nothing", effect () => {
+    const format = { kind: "list", data: { items: [{ t: "Milk", done: false }] } } as const
+    const outcome = editAuthoredNoteFormat(format as never, { field: "checklist", index: 0, expectedText: "Milk", text: "   " }) catch (error) => error
+    try Effect.try(() => assert.isTrue(outcome instanceof AuthoredEditRefused))
+  })
+})
