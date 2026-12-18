@@ -35,11 +35,14 @@ const validPermTypes = new Set<DrivePermissionType>(["user", "group", "domain", 
 const validPermRoles = new Set<DrivePermissionRole>(["organizer", "fileOrganizer", "writer", "commenter", "reader"])
 const validProposalRoles = new Set(["reader", "commenter", "writer"])
 
-function base64ByteLength(base64: string): number {
-  const cleaned = base64.trim()
-  if (cleaned === "") return 0
+function normalizedBase64Upload(base64: string): { readonly dataBase64: string; readonly byteLength: number } | undefined {
+  const cleaned = base64.replace(/\s+/g, "")
+  if (cleaned === "" || cleaned.length % 4 === 1 || !/^[A-Za-z0-9+/]+={0,2}$/.test(cleaned)) return undefined
   const padding = cleaned.endsWith("==") ? 2 : cleaned.endsWith("=") ? 1 : 0
-  return Math.max(0, Math.floor((cleaned.length * 3) / 4) - padding)
+  if (padding > 0 && cleaned.length % 4 !== 0) return undefined
+  const dataBase64 = cleaned + "=".repeat((4 - (cleaned.length % 4)) % 4)
+  const normalizedPadding = dataBase64.endsWith("==") ? 2 : dataBase64.endsWith("=") ? 1 : 0
+  return { dataBase64, byteLength: (dataBase64.length / 4) * 3 - normalizedPadding }
 }
 
 function workspaceBatch(json: string): { readonly value: typeof workspaceEdits.Type } | Refused {
@@ -416,7 +419,9 @@ export const driveOrganizeAction = defineAction(driveOrganize, {
       if (parentId !== undefined && !isValidDriveId(parentId)) return invalidIdRefusal("parentId")
       if (asked.name.trim() === "") return { refused: "File name must not be empty." }
       if (asked.mimeType.trim() === "") return { refused: "mimeType must not be empty." }
-      const byteLength = base64ByteLength(asked.contentBase64)
+      const upload = normalizedBase64Upload(asked.contentBase64)
+      if (upload === undefined) return { refused: "contentBase64 must be valid base64-encoded file content." }
+      const byteLength = upload.byteLength
       if (chooseDriveUploadMode(byteLength) !== "multipart") {
         return { refused: "Direct agent upload requires 1 to 5,242,880 bytes (5 MiB). Upload larger files in the Drive app." }
       }
@@ -426,7 +431,7 @@ export const driveOrganizeAction = defineAction(driveOrganize, {
       if (gate.kind === "stop") return gate.result
       const outcome = await gate.run((client, scope) =>
         client.uploadMultipart({
-          name: asked.name, mimeType: asked.mimeType, dataBase64: asked.contentBase64, byteLength, ...(parentId ? { parents: [parentId] } : {}),
+          name: asked.name, mimeType: asked.mimeType, dataBase64: upload.dataBase64, byteLength, ...(parentId ? { parents: [parentId] } : {}),
         }, scope),
       )
       if ("refused" in outcome) return outcome

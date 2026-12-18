@@ -1045,3 +1045,24 @@ it.effect(`Drive read_file falls back to Drive export when Docs/Sheets/Slides AP
   assert.equal(missing?.data?.reason, "not-found")
   assert.isTrue(missing?.verifiedUserFacing)
 })
+
+it.effect(`Drive upload refuses content that is not base64 and counts wrapped base64 by its decoded bytes (spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action")`, effect () => {
+  const server = createFakeDriveServer()
+  const cloud = new FakeCloudLinkService(server.handler, true)
+  const runtime = try createDriveRuntime("drive-upload-base64-agent", cloud)
+  const msg = ownerMessage("drive-upload-base64-agent")
+  for (const contentBase64 of ["!!!!", "====", "aGVsbG8===="]) {
+    const refused = try promise(() => Promise.resolve(driveOrganizeAction.handler(runtime, msg, {} as State, {
+      parameters: { action: "upload_file", name: "hello.txt", mimeType: "text/plain", contentBase64 },
+    })))
+    assert.isFalse(refused?.success)
+    assert.include(JSON.stringify(refused), "valid base64")
+    assert.isUndefined(refused?.data?.approvalRequired)
+  }
+  assert.equal(server.state.calls.length, 0)
+  const card = try promise(() => Promise.resolve(driveOrganizeAction.handler(runtime, msg, {} as State, {
+    parameters: { action: "upload_file", name: "hello.txt", mimeType: "text/plain", contentBase64: "aGVs\nbG8g\nd29y\nbGQ=" },
+  })))
+  assert.equal(card?.data?.approvalRequired, true)
+  assert.include(JSON.stringify(card), "11 bytes")
+})
