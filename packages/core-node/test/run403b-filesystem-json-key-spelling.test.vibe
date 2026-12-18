@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { fsNameText, fsNameValue } from "../src/utils/filesystem.vibe"
+
+it("A JSON file reads past its spelling", () => {
+  assert.strictEqual(fsNameText(" junc\u2066tion "), "junction")
+  assert.strictEqual(fsNameText("fi\u2069le"), "file")
+  assert.strictEqual(fsNameText("d\u206air"), "dir")
+  assert.deepStrictEqual(fsNameValue({ type: "a\ufe0f", note: " keep\u200cme\u2069 " }), { type: "a", note: " keep\u200cme\u2069 " })
+})
