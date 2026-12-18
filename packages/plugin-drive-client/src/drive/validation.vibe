@@ -224,6 +224,12 @@ function isPrivateOrBlockedIpv6(raw: string): boolean {
     const lo = parseInt(mappedHex[2], 16)
     return isPrivateIpv4Octets((hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff)
   }
+  const sixToFour = /^2002:([0-9a-f]{1,4}):([0-9a-f]{1,4}):/.exec(raw)
+  if (sixToFour !== null) {
+    const hi = parseInt(sixToFour[1], 16)
+    const lo = parseInt(sixToFour[2], 16)
+    return isPrivateIpv4Octets((hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff)
+  }
   if (raw.startsWith("fc") || raw.startsWith("fd") || raw.startsWith("ff")) return true
   if (/^fe[89ab][0-9a-f]:/.test(raw)) return true
   if (raw.startsWith("64:ff9b:") || raw.startsWith("100::") || raw.startsWith("2001:db8:") || raw.startsWith("0:") || raw.startsWith("::")) return true
