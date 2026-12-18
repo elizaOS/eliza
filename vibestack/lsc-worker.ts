@@ -112,32 +112,33 @@ const MAX_GEN_CACHE_BYTES = 16 * 1024 * 1024;
 const TS_FILE = /\.[cm]?tsx?$/i;
 
 const sharedProjects = new Map<string, { project: ProjectLike; uses: number }>();
-const genCache = new Map<string, string>();
+const genCache = new Map<string, { value: string; bytes: number }>();
 let genCacheBytes = 0;
 
-function getGenCached(key: string): string | undefined {
+export function getGenCached(key: string): string | undefined {
   const hit = genCache.get(key);
   if (hit === undefined) return undefined;
   genCache.delete(key);
   genCache.set(key, hit);
-  return hit;
+  return hit.value;
 }
 
-function putGenCached(key: string, value: string) {
-  if (value.length > MAX_GEN_CACHE_BYTES) return;
+export function putGenCached(key: string, value: string) {
+  const bytes = Buffer.byteLength(value, "utf8");
+  if (bytes > MAX_GEN_CACHE_BYTES) return;
   const prev = genCache.get(key);
   if (prev !== undefined) {
-    genCacheBytes -= prev.length;
+    genCacheBytes -= prev.bytes;
     genCache.delete(key);
   }
-  while (genCache.size >= MAX_GEN_CACHE_ENTRIES || genCacheBytes + value.length > MAX_GEN_CACHE_BYTES) {
+  while (genCache.size >= MAX_GEN_CACHE_ENTRIES || genCacheBytes + bytes > MAX_GEN_CACHE_BYTES) {
     const oldest = genCache.keys().next().value;
     if (oldest === undefined) break;
-    genCacheBytes -= genCache.get(oldest)!.length;
+    genCacheBytes -= genCache.get(oldest)!.bytes;
     genCache.delete(oldest);
   }
-  genCache.set(key, value);
-  genCacheBytes += value.length;
+  genCache.set(key, { value, bytes });
+  genCacheBytes += bytes;
 }
 
 function getSharedProject(lsc: LscModules, key: string, compilerOptions: Record<string, unknown>): ProjectLike {
