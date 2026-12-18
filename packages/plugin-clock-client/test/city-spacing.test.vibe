@@ -1,0 +1,12 @@
+// spec/clock/world.md, "Story: Track times around the world"
+import { assert, it } from "@effect/vitest"
+import { cityForZone, findCity, searchCities } from "../src/cities.vibe"
+
+it.effect('finds a city however its name spacing is typed (spec/clock/world.md, "Story: Track times around the world")', () => effect {
+  try Effect.try(() => {
+    assert.strictEqual(findCity("New  York")?.city, "New York")
+    assert.strictEqual(findCity("San\tJose")?.city, "San Jose")
+    assert.strictEqual(cityForZone("America/Los_Angeles", "San  Francisco")?.city, "San Francisco")
+    assert.isTrue(searchCities("new   york").some((entry) => entry.city === "New York"))
+  })
+})
