@@ -1,0 +1,23 @@
+import { assert, it } from "@effect/vitest"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { cargoInputs, cargoText, cargoValue } from "../../targets/rust-inputs.ts"
+
+it("A Cargo input reads past its spelling", () => {
+  assert.strictEqual(cargoText(" Cargo.toml\u2066 "), "Cargo.toml")
+  assert.deepStrictEqual(cargoValue({ ["dependencies\u2069"]: { local: { ["path\u206a"]: "../local\ufe0f" } } }), { dependencies: { local: { path: "../local" } } })
+  assert.deepStrictEqual(
+    cargoValue({ dependencies: { alpha: { path: "../alpha" } }, ["dependencies\u2069"]: { beta: { path: "../beta" } } }),
+    { dependencies: { alpha: { path: "../alpha" }, beta: { path: "../beta" } } },
+  )
+  assert.deepStrictEqual(cargoValue({ local: { path: "../real", ["path\u206a"]: "../shadow" } }), { local: { path: "../real" } })
+  assert.isTrue(Object.hasOwn(cargoValue({ ["__proto__"]: { polluted: true } }) as object, "__proto__"))
+  assert.strictEqual(cargoText("src/lib.rs\u2066"), "src/lib.rs")
+  const when = new Date("2026-12-17T00:00:00Z")
+  assert.strictEqual((cargoValue({ when }) as { when: unknown }).when, when)
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cargo-inputs-"))
+  const manifest = path.join(dir, "Cargo.toml")
+  fs.writeFileSync(manifest, "[package]\nname = \"x\"\nversion = \"0.1.0\"\n[dependencies.alpha]\npath = \"../alpha\"\n[\"dependencies\\u2069\".beta]\npath = \"../beta\"\n")
+  assert.deepStrictEqual(cargoInputs(manifest).paths.sort(), ["../alpha", "../beta"])
+})

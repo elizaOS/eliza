@@ -30,11 +30,57 @@ export function rustSourceInputs(file: string): { includes: ReturnType<typeof ru
   });
 }
 
-const table = (value: unknown): Record<string, unknown> => isRecord(value) ? value : {};
+// eslint-disable-next-line no-control-regex
+export function cargoText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim()
+}
+
+function mergeCargoValue(existing: unknown, cleaned: unknown, exact: boolean): unknown {
+  const record = (value: unknown): value is Record<string, unknown> => isPlainRecord(value)
+  if (record(existing) && record(cleaned)) {
+    const merged: Record<string, unknown> = { ...existing }
+    for (const [key, item] of Object.entries(cleaned)) {
+      merged[key] = Object.hasOwn(merged, key) ? mergeCargoValue(merged[key], item, exact) : item
+    }
+    return merged
+  }
+  return exact ? cleaned : existing
+}
+
+// Only plain tables are rebuilt; non-plain parser values (TOML datetimes
+// and friends) pass through with their type intact instead of flattening
+// via Object.entries.
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
+  const proto = Object.getPrototypeOf(value)
+  return proto === Object.prototype || proto === null
+}
+
+export function cargoValue(value: unknown): unknown {
+  if (typeof value === "string") return cargoText(value)
+  if (Array.isArray(value)) return value.map((item) => cargoValue(item))
+  if (isPlainRecord(value)) {
+    const plain: Record<string, unknown> = {}
+    const assign = (key: string, item: unknown) => {
+      if (key === "__proto__") Object.defineProperty(plain, key, { value: item, enumerable: true, writable: true, configurable: true })
+      else plain[key] = item
+    }
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const normalized = cargoText(key)
+      const cleaned = cargoValue(item)
+      if (!Object.hasOwn(plain, normalized)) assign(normalized, cleaned)
+      else assign(normalized, mergeCargoValue(plain[normalized], cleaned, key === normalized))
+    }
+    return plain
+  }
+  return value
+}
+
+const table = (value: unknown): Record<string, unknown> => isRecord(value) ? cargoValue(value) as Record<string, unknown> : {};
 
 export function cargoInputs(file: string) {
   return cachedFileData(file, "cargoInputs", (bytes) => {
-    const manifest = parseToml(bytes.toString("utf8"));
+    const manifest = cargoValue(parseToml(bytes.toString("utf8"))) as Record<string, any>;
     const paths: string[] = [];
     let inherited = false;
     const dependencies = (deps: unknown) => {
@@ -80,8 +126,8 @@ function trackedFile(root: string, file: string): boolean {
 }
 
 export function untrackedRustInput(ownerDir: string, file: string, replay = false): string | undefined {
-  ownerDir = path.resolve(ownerDir);
-  file = path.resolve(file);
+  ownerDir = path.resolve(cargoText(ownerDir));
+  file = path.resolve(cargoText(file));
   const rel = path.relative(ownerDir, file);
   const manifest = path.basename(file) === "Cargo.toml";
   const config = /^config(?:\.toml)?$/.test(path.basename(file)) && (path.basename(path.dirname(file)) === ".cargo"
