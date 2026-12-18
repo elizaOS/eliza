@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { imageAdmitted } from "../src/documents/images.vibe"
+
+describe("imageAdmitted zero-width type", () => {
+  it.effect("admits the scan image its type zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(imageAdmitted({ type: "image/p\u200bng", size: 10 }), true)
+      assert.strictEqual(imageAdmitted({ type: "image/p\u200cng", size: 10 }), true)
+      assert.strictEqual(imageAdmitted({ type: "image/p\u00adng", size: 10 }), true)
+      assert.strictEqual(imageAdmitted({ type: "image/p\u0600ng", size: 10 }), true)
+      assert.strictEqual(imageAdmitted({ type: "image/g\u200bif", size: 10 }), false)
+    })
+  })
+})
