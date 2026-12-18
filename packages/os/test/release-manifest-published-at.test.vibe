@@ -1,0 +1,20 @@
+// spec/os/image/product.md, "Story: Enroll my product's update channel"
+import { assert, it } from "@effect/vitest"
+import { validateApkReleaseManifest } from "../src/release/index.vibe"
+
+const SIGNER = "a".repeat(64)
+const policy = { allowedHosts: ["updates.example"], pinnedSignerSha256: SIGNER }
+const manifest = {
+  schema: "grace-update/v1", variant: "tablet", versionCode: 11, versionName: "1.1.0",
+  apkUrl: "https://updates.example/grace-11.apk", sha256: "c".repeat(64),
+  sizeBytes: 42_000_000, signerSha256: SIGNER,
+}
+
+it.effect("refuse an APK manifest whose publishedAt is only padding, and store a padded date trimmed", effect () => {
+  const blank = validateApkReleaseManifest({ ...manifest, publishedAt: "   " }, policy)
+  assert.isFalse(blank.ok)
+  if (!blank.ok) assert.isTrue(blank.problems.some((p) => p.includes("publishedAt")))
+  const padded = validateApkReleaseManifest({ ...manifest, publishedAt: " 2026-12-19 " }, policy)
+  assert.isTrue(padded.ok)
+  if (padded.ok) assert.strictEqual(padded.value.publishedAt, "2026-12-19")
+})
