@@ -141,18 +141,33 @@ function websiteWindow(endsAt: string | null): WebsiteWindow {
   return { tag: "WebsiteExpiresAt", deadline }
 }
 
+// Strip invisibles, then accept only a known spelling; anything else is
+// passed through raw so it cannot be mistaken for a known state.
+// eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+const checkedSpelling = <T extends string>(value: T, allowed: readonly string[]): T => {
+  const clean = value.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+  return allowed.includes(clean) ? clean as T : value
+}
+
 export effect function getStatus(port: WebsiteBlockerPlugin = WebsiteBlocker) {
   const status = try nativeReply("ElizaWebsiteBlocker", "getStatus", WebsiteStatusReply, () => port.getStatus())
   const nowMs = try Clock.currentTimeMillis
   const inForce = activeWebsiteWindow(websiteWindow(status.endsAt), nowMs)
   const active = status.active && inForce
-  const normalizedStatus = status.status === "active" && !active ? "inactive" : status.status
-  return { ...status, active, status: normalizedStatus }
+  const reported = checkedSpelling(status.status, ["active", "inactive"])
+  const normalizedStatus = reported === "active" && !active ? "inactive" : reported
+  return { ...status, active, status: normalizedStatus, matchMode: checkedSpelling(status.matchMode, ["subdomain", "exact"]) }
 }
 
 export effect function applyWebsiteBlock(options: { domains: readonly string[]; durationMinutes?: number }, port: WebsiteBlockerPlugin = WebsiteBlocker) {
   const domains = [...new Set(options.domains.map(normalizeDomain))].filter((domain) => domain !== "")
-  const permission = try nativeReply("ElizaWebsiteBlocker", "checkPermissions", WebPermission, () => port.checkPermissions())
+  const permission = try nativeReply("ElizaWebsiteBlocker", "checkPermissions", WebPermission, () => port.checkPermissions().then((raw) => {
+    // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+    const status = checkedSpelling(raw.status, ["granted", "denied", "not-determined", "not-applicable"])
+    // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+    const engine = checkedSpelling(raw.engine, ["hosts-file", "vpn-dns", "network-extension", "content-blocker"])
+    return { status, engine }
+  }))
   const nowMs = try Clock.currentTimeMillis
   const delta = (options.durationMinutes ?? 0) * 60000
   if (options.durationMinutes !== undefined && (!Number.isSafeInteger(delta) || delta <= 0 || !Number.isSafeInteger(nowMs + delta))) {

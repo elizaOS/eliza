@@ -1,0 +1,20 @@
+import { assert, describe, it } from "@effect/vitest"
+import { applyWebsiteBlock } from "../src/index.vibe"
+
+describe("website blocker zero-width checked permission", () => {
+  it.effect("installs the block under the permission and engine their zero-width characters hide", effect () => {
+    const port = {
+      checkPermissions: async () => ({
+        status: "gran\u200bted\u2066\u2069\u206a\ufe0f",
+        engine: "content-\u2066blocker\u2069",
+      }),
+      startBlock: async (input: { websites: readonly string[]; durationMinutes: number | null }) => ({
+        success: true, endsAt: null, request: input,
+      }),
+    }
+    const started = try applyWebsiteBlock({ domains: ["social.example"], durationMinutes: 10 }, port as never)
+    // Success also pins the engine: an unrecognised engine spelling makes
+    // mayInstallWebsitePolicy refuse before startBlock is reached.
+    try Effect.try(() => assert.strictEqual(started.success, true))
+  })
+})
