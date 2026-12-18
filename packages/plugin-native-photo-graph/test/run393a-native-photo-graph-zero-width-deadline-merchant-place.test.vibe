@@ -1,0 +1,23 @@
+import { assert, describe, it } from "@effect/vitest"
+import { listUpcomingDeadlines } from "../src/index.vibe"
+
+describe("deadlines zero-width merchant and place", () => {
+  it.effect("lists each deadline for the merchant and place their zero-width characters hide", effect () => {
+    const port = {
+      getUpcomingDeadlines: async () => ({
+        deadlines: [{
+          id: "deadline-1", source: "screenshot", kind: "deadline", title: "Coupon", summary: "Expires soon",
+          url: null, placeName: "Ferry\u2066 Building\u2069",
+          merchant: "Blue\u200b Bottle\u2066\u2069\u206a\ufe0f",
+          amountText: null, latitude: null, longitude: null,
+          deadlineAt: "2026-12-20T00:00:00.000Z", capturedAt: "2026-12-01T00:00:00.000Z",
+        }],
+      }),
+    }
+    const reply = try listUpcomingDeadlines(45, port as never)
+    try Effect.try(() => assert.deepStrictEqual(
+      reply.deadlines.map((record) => [record.merchant, record.placeName]),
+      [["Blue Bottle", "Ferry Building"]],
+    ))
+  })
+})
