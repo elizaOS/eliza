@@ -1,6 +1,7 @@
 // spec/core/execution.md, "Story: Settle an action before publishing its callback"; spec/core/context.md, "A message's stamp is its local date and minute, with the year only when it is not the newest year and an offset only when the minute alone names no one instant"
 import { stampNamesYear, stampOffset } from "../../gen/core__context.ts"
 import type { ChatMessage, ChatMessageRole, PromptSegment } from "../types/model.vibe"
+import { normalizeTimeZoneValue } from "../utils/time-zone.vibe"
 import { isPlainObject } from "../utils/type-guards.vibe"
 import type {
   ContextEvent,
@@ -44,10 +45,11 @@ const pad = (value: number) => String(value).padStart(2, "0")
 function wallClock(at: number, zone: unknown): WallClock | undefined {
   const date = new Date(at)
   if (!Number.isFinite(date.getTime())) return undefined
-  if (typeof zone === "string" && zone.trim()) {
+  const canonicalZone = typeof zone === "string" ? normalizeTimeZoneValue(zone) : undefined
+  if (canonicalZone !== undefined) {
     try {
       const parts: Partial<Record<Intl.DateTimeFormatPartTypes, string>> = {}
-      for (const part of displayZoneFormatter(zone).formatToParts(date)) {
+      for (const part of displayZoneFormatter(canonicalZone).formatToParts(date)) {
         parts[part.type] = part.value
       }
       const offset = parts.timeZoneName === "GMT"

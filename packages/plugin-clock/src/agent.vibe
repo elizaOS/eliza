@@ -1,6 +1,6 @@
 // spec/clock/index.md, "Story: Move between Clock tabs and sheets"; spec/clock/alarms.md, "Story: Manage my alarms"; spec/clock/alarms.md, "Story: Ring, snooze, dismiss, and recover alarms"; spec/clock/timers.md, "Story: Run multiple countdown timers"; spec/clock/world.md, "Story: Track times around the world"; spec/clock/alarms.md, "CLOCK_ALARM creates, changes, rings off, deletes and lists my alarms for me"; spec/clock/timers.md, "CLOCK_TIMER starts, pauses, resumes, extends, resets, cancels, dismisses and lists my timers for me"; spec/clock/world.md, "CLOCK_WORLD tells me the time in a city and pins, unpins and lists my world cities for me"; spec/clock/index.md, "The owner's Clock is offered to the owner in the Clock context"
-import { defineAction, defineProvider, type Action, type ActionResult, type ContextDefinition, type Handled, type Provider, type ProviderResult, type Refused } from "@elizaos/core"
-import { ClockLabel, cityById, findCity, isTimeZone, type AlarmIntent, type TimerIntent, type WorldIntent } from "@elizaos/plugin-clock-client"
+import { defineAction, defineProvider, normalizeTimeZoneValue, type Action, type ActionResult, type ContextDefinition, type Handled, type Provider, type ProviderResult, type Refused } from "@elizaos/core"
+import { ClockLabel, cityById, findCity, type AlarmIntent, type TimerIntent, type WorldIntent } from "@elizaos/plugin-clock-client"
 import { clockContextProvider } from "../gen/clock.effect.vibe"
 import { clockAlarm, defaultSnooze, dueAtOf, type Alarm } from "../gen/clock__alarms.effect.vibe"
 import { clockTimer, remainingAt, type Timer } from "../gen/clock__timers.effect.vibe"
@@ -236,7 +236,8 @@ effect function timeIn(keeper: ClockKeeper, asked: CityAsked) {
   const query = queryOf(asked)
   const city = findCity(query)
   if (city !== undefined) return told(`It is ${clockTime(snapshot.now, city.timeZone)} in ${city.city}.`, { op: "time_in", city, readOnlyOperation: true })
-  if (isTimeZone(query)) return told(`It is ${clockTime(snapshot.now, query)} in ${query}.`, { op: "time_in", timeZone: query, readOnlyOperation: true })
+  const zone = normalizeTimeZoneValue(query)
+  if (zone !== undefined) return told(`It is ${clockTime(snapshot.now, zone)} in ${zone}.`, { op: "time_in", timeZone: zone, readOnlyOperation: true })
   return refused(`Could not recognize the city or time zone "${query}".`)
 }
 

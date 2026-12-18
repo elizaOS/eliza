@@ -1,4 +1,5 @@
 // spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"
+import { normalizeTimeZoneValue } from "@elizaos/core"
 
 export type Schedule =
   | { readonly kind: "cron"; readonly expression: string; readonly timeZone: string }
@@ -16,16 +17,20 @@ export interface DayOccurrences {
 const keptOccurrences = 12
 
 function formatted(at: number, timeZone: string, options: Intl.DateTimeFormatOptions): string | undefined {
+  const zone = normalizeTimeZoneValue(timeZone)
+  if (zone === undefined) return undefined
   try {
-    return new Intl.DateTimeFormat("en-US", { ...options, timeZone }).format(at)
+    return new Intl.DateTimeFormat("en-US", { ...options, timeZone: zone }).format(at)
   } catch {
     return undefined
   }
 }
 
 export function localDay(at: number, timeZone: string): string | undefined {
+  const zone = normalizeTimeZoneValue(timeZone)
+  if (zone === undefined) return undefined
   try {
-    const parts = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(at)
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(at)
     const part = (type: string) => parts.find((one) => one.type === type)?.value ?? ""
     const day = `${part("year")}-${part("month")}-${part("day")}`
     return /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : undefined
@@ -55,8 +60,10 @@ export function dayWords(day: string): string {
 }
 
 function following(nextCron: NextCron, expression: string, after: number, timeZone: string, before = Number.POSITIVE_INFINITY): number | undefined {
+  const zone = normalizeTimeZoneValue(timeZone)
+  if (zone === undefined) return undefined
   try {
-    const next = nextCron(expression, after, timeZone, before)
+    const next = nextCron(expression, after, zone, before)
     return next !== undefined && Number.isFinite(next) && next > after && next < before ? next : undefined
   } catch {
     return undefined
@@ -73,10 +80,12 @@ export function nextOccurrence(schedule: Schedule, now: number, nextCron: NextCr
 }
 
 function civilDayBounds(day: string, timeZone: string): { readonly start: number; readonly end: number } | undefined {
+  const zone = normalizeTimeZoneValue(timeZone)
+  if (zone === undefined) return undefined
   try {
     const date = Temporal.PlainDate.from(day)
-    const start = date.toZonedDateTime(timeZone).epochMilliseconds
-    const end = date.add({ days: 1 }).toZonedDateTime(timeZone).epochMilliseconds
+    const start = date.toZonedDateTime(zone).epochMilliseconds
+    const end = date.add({ days: 1 }).toZonedDateTime(zone).epochMilliseconds
     return start < end ? { start, end } : undefined
   } catch {
     return undefined
