@@ -29,7 +29,7 @@ export function createNativeFocusBackend(app: AppBlockerPlugin = AppBlocker, web
     },
     effect read(block) {
       const current = try nativeFocusStatus(block.blockKind, app, website)
-      return current.active && matchesTargets(current.targets, block.targets)
+      return current.active && containsTargets(current.targets, block.targets)
     },
     effect clear(block) {
       const current = try nativeFocusStatus(block.blockKind, app, website)
@@ -73,6 +73,11 @@ effect function installedTargets(backend: FocusBackend.Shape, blockKind: BlockKi
   if (blockKind !== "ApplicationBlock" || requested.length === 0) return requested
   const installedIds: readonly string[] = backend.installedApps() catch () => []
   return asInstalled(requested, installedIds)
+}
+
+function containsTargets(seen: readonly string[], expected: readonly string[]): boolean {
+  const unique = new Set(seen)
+  return expected.length > 0 && expected.every((target) => unique.has(target))
 }
 
 function matchesTargets(seen: readonly string[], expected: readonly string[]): boolean {
