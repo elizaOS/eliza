@@ -2,31 +2,111 @@
 import { failingAs, thrown } from "../edge.vibe"
 
 const DURATION_UNIT_MS = {
-  ms: 1,
-  s: 1000,
-  m: 60_000,
-  h: 3_600_000,
-  d: 86_400_000,
+  ms: 1n,
+  msec: 1n,
+  msecs: 1n,
+  millisecond: 1n,
+  milliseconds: 1n,
+  s: 1_000n,
+  sec: 1_000n,
+  secs: 1_000n,
+  second: 1_000n,
+  seconds: 1_000n,
+  m: 60_000n,
+  min: 60_000n,
+  mins: 60_000n,
+  minute: 60_000n,
+  minutes: 60_000n,
+  h: 3_600_000n,
+  hr: 3_600_000n,
+  hrs: 3_600_000n,
+  hour: 3_600_000n,
+  hours: 3_600_000n,
+  d: 86_400_000n,
+  day: 86_400_000n,
+  days: 86_400_000n,
 } as const
 
-type DurationUnit = keyof typeof DURATION_UNIT_MS
+type DurationUnit = "ms" | "s" | "m" | "h" | "d"
 
 export type DurationMsParseOptions = {
   defaultUnit?: DurationUnit
 }
 
+export type DurationMsValueOptions = {
+  /** Unit a bare amount is read in. Default: "ms". */
+  defaultUnit?: DurationUnit
+  /** A zero duration reads as zero. Default: true; false reads it as absent. */
+  allowZero?: boolean
+  /**
+   * Round a sub-millisecond remainder to the nearest millisecond instead of
+   * refusing it. Default: refused, so a setting names a whole millisecond.
+   */
+  round?: boolean
+}
+
+// Blank-rendering and format characters only. Whitespace controls (tab,
+// newline) are separators, never stripped: they must not join digit tokens.
+const BLANK_RENDERING_DURATION_CHARACTERS =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u180E\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cf}\p{Cs}\p{Co}\p{Cn}]/gu
+const ORPHAN_DURATION_MARKS = /(?<![\p{L}\p{N}])\p{M}+/gu
+const DURATION_AMOUNT = /^(\d+(?:\.\d+)?|\.\d+)[ \t\r\n]*([a-z]+)?$/u
+
+/**
+ * Read a duration named in any of its spellings through one reader: a bare
+ * millisecond amount or an amount with a unit (ms/s/m/h/d and their long
+ * forms), padded, fullwidth, with characters that render as nothing inside
+ * it, or with leading zeroes. Returns whole milliseconds, or undefined when
+ * the value is blank, blank-rendering, signed, hex/exponent, a compound
+ * duration, an unknown unit, not a whole millisecond (unless round), or
+ * beyond the safe-integer range, so each caller keeps its own fallback.
+ */
+export function normalizeDurationMsValue(
+  value: unknown,
+  options: DurationMsValueOptions = {},
+): number | undefined {
+  if (typeof value !== "string") return undefined
+  const plain = value
+    .normalize("NFKC")
+    .replace(BLANK_RENDERING_DURATION_CHARACTERS, "")
+    .replace(ORPHAN_DURATION_MARKS, "")
+    .trim()
+    .toLowerCase()
+  if (plain.length === 0 || plain.length > 128) return undefined
+  const match = DURATION_AMOUNT.exec(plain)
+  if (match === null) return undefined
+  const unit = match[2] === undefined
+    ? DURATION_UNIT_MS[options.defaultUnit ?? "ms"]
+    : DURATION_UNIT_MS[match[2] as keyof typeof DURATION_UNIT_MS]
+  if (unit === undefined) return undefined
+  const [whole, fraction = ""] = match[1].split(".")
+  const numerator = BigInt((whole === "" ? "0" : whole) + fraction) * unit
+  const denominator = 10n ** BigInt(fraction.length)
+  let milliseconds: bigint
+  if (numerator % denominator === 0n) {
+    milliseconds = numerator / denominator
+  } else if (options.round === true) {
+    milliseconds = (numerator * 2n + denominator) / (denominator * 2n)
+  } else {
+    return undefined
+  }
+  if (milliseconds > BigInt(Number.MAX_SAFE_INTEGER)) return undefined
+  if (milliseconds === 0n && options.allowZero === false) return undefined
+  return Number(milliseconds)
+}
+
 error InvalidDuration { message: string }
 
 effect function parseDurationMs(raw: string, opts?: DurationMsParseOptions) {
-  const trimmed = typeof raw === "string" ? raw.trim().toLowerCase() : ""
-  if (!trimmed) throw new InvalidDuration({ message: "invalid duration (empty)" })
-  const m = /^(\d+(?:\.\d+)?)(ms|s|m|h|d)?$/.exec(trimmed)
-  const unit = (m?.[2] as DurationUnit | undefined) ?? opts?.defaultUnit ?? "ms"
-  const milliseconds = Number(m?.[1]) * DURATION_UNIT_MS[unit]
-  if (!m || !Number.isFinite(milliseconds) || !Number.isSafeInteger(Math.round(milliseconds))) {
-    throw new InvalidDuration({ message: `invalid duration: ${raw}` })
+  const milliseconds = normalizeDurationMsValue(raw, {
+    defaultUnit: opts?.defaultUnit,
+    round: true,
+  })
+  if (milliseconds === undefined) {
+    const empty = typeof raw !== "string" || raw.trim() === ""
+    throw new InvalidDuration({ message: empty ? "invalid duration (empty)" : `invalid duration: ${raw}` })
   }
-  return Math.round(milliseconds)
+  return milliseconds
 }
 
 export const parseDurationMsOrThrow = thrown(failingAs(Error, parseDurationMs))

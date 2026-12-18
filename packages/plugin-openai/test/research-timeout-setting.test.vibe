@@ -1,0 +1,18 @@
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime } from "@elizaos/core"
+import { getResearchTimeout } from "../src/config.vibe"
+
+function runtimeWithResearchTimeout(value: unknown): IAgentRuntime {
+  return { getSetting: () => value } as unknown as IAgentRuntime
+}
+
+it("research timeout honours a numeric setting and keeps the whole-millisecond fallback", () => {
+  assert.strictEqual(getResearchTimeout(runtimeWithResearchTimeout(7200000)), 7200000)
+  assert.strictEqual(getResearchTimeout(runtimeWithResearchTimeout("7200000")), 7200000)
+  assert.strictEqual(getResearchTimeout(runtimeWithResearchTimeout("2h")), 7200000)
+  assert.strictEqual(getResearchTimeout(runtimeWithResearchTimeout(7200000.5)), 3600000)
+  assert.strictEqual(getResearchTimeout(runtimeWithResearchTimeout("500.5")), 3600000)
+  assert.strictEqual(getResearchTimeout(runtimeWithResearchTimeout(0)), 3600000)
+  assert.strictEqual(getResearchTimeout(runtimeWithResearchTimeout(-500)), 3600000)
+  assert.strictEqual(getResearchTimeout(runtimeWithResearchTimeout("0x36ee80")), 3600000)
+})

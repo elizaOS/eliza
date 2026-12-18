@@ -4,6 +4,7 @@ import {
   evaluateOwnerExclusiveDisclosure,
   getTrustedDeliveryAudience,
   hasOwnerAccess,
+  normalizeDurationMsValue,
   serviceOf,
   type Action,
   type ActionResult,
@@ -28,7 +29,6 @@ import {
   filedBy,
   given,
   outputPage,
-  readPositiveIntSetting,
   readStringSetting,
   refusedBy,
   settled,
@@ -79,7 +79,12 @@ function resolveShellTimeout(runtime: IAgentRuntime, requested: number | undefin
   const configuredRaw = runtime.getSetting("CODING_TOOLS_SHELL_TIMEOUT_MS")
   let fallback = DEFAULT_TIMEOUT_MS
   if (configuredRaw !== undefined && configuredRaw !== null && configuredRaw !== "") {
-    const parsed = readPositiveIntSetting(runtime, "CODING_TOOLS_SHELL_TIMEOUT_MS")
+    const parsed =
+      typeof configuredRaw === "number"
+        ? Number.isSafeInteger(configuredRaw) && configuredRaw > 0
+          ? configuredRaw
+          : undefined
+        : normalizeDurationMsValue(configuredRaw, { allowZero: false })
     if (parsed === undefined || parsed < TIMEOUT_MIN_MS || parsed > TIMEOUT_MAX_MS) {
       return { ok: false, message: `CODING_TOOLS_SHELL_TIMEOUT_MS must be an integer in [${TIMEOUT_MIN_MS}, ${TIMEOUT_MAX_MS}]` }
     }

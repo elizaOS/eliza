@@ -1,5 +1,5 @@
 // spec/openai/index.md, "Confidential and capability requirements are routing constraints"; spec/openai/index.md, "An API key leaves only in the Authorization header of the endpoint it was configured for"
-import { logger, processEnv, type IAgentRuntime } from "@elizaos/core"
+import { logger, normalizeDurationMsValue, processEnv, type IAgentRuntime } from "@elizaos/core"
 import { cerebrasApiKey, credentialMayAuthorizeOrigin, evoLinkApiKey, instances, openAiApiKey, openAiBaseUrlAllowedForProvider, openAiEmbeddingApiKey, openAiImageDescriptionApiKey, openAiModelId, openRouterApiKey, Schemas, type OpenAiProviderMode, type SecretOpenAiKey } from "../gen/openai.effect.vibe"
 
 export const DEFAULT_CEREBRAS_TEXT_MODEL = "qwen-3.8-27b"
@@ -410,7 +410,7 @@ export function getResearchModel(runtime: IAgentRuntime): string {
 }
 
 export function getResearchTimeout(runtime: IAgentRuntime): number {
-  return getNumericSetting(runtime, "OPENAI_RESEARCH_TIMEOUT", 3600000) ?? 3600000
+  return normalizeDurationMsValue(getSetting(runtime, "OPENAI_RESEARCH_TIMEOUT"), { allowZero: false }) ?? 3600000
 }
 
 export function shouldEnable(env: Record<string, string | undefined>): boolean {

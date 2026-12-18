@@ -33,6 +33,7 @@ import { isDiscordUserAddressed } from "./access.vibe"
 import {
   MAX_MESSAGE_LENGTH,
   parseBoolSetting,
+  parseDurationSetting,
   parseIntSetting,
   type DiscordStalenessBehavior,
 } from "./types.vibe"
@@ -368,7 +369,7 @@ export function getDiscordMessageCoalesceConfig(runtime: IAgentRuntime): Discord
   return {
     enabled: parseBoolSetting(runtime.getSetting("DISCORD_COALESCE_MESSAGES"), false),
     maxBatch: parseIntSetting(runtime.getSetting("DISCORD_COALESCE_MAX_BATCH"), 5, 1, 20),
-    windowMs: parseIntSetting(runtime.getSetting("DISCORD_DEBOUNCE_MS"), 3000, 0, 30_000),
+    windowMs: parseDurationSetting(runtime.getSetting("DISCORD_DEBOUNCE_MS"), 3000, 0, 30_000),
   }
 }
 
