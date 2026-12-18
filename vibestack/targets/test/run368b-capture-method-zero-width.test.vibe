@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { captureTextWritten } from "../../emulate/verify.ts"
+
+it("No captured exchange method renders as nothing", () => {
+  assert.isFalse(captureTextWritten("\u200b"))
+  assert.isFalse(captureTextWritten("  "))
+  assert.isTrue(captureTextWritten("GET"))
+})
