@@ -195,6 +195,9 @@ export effect function proposeManagedSafariAction(action: SafariActionPayload, p
   }
   const nowMs = try Clock.currentTimeMillis
   const actionId = action.id !== undefined ? action.id.trim() : `safari-action-${nowMs}`
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const cleanKind = action.kind.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+  const kind = (["navigate", "click", "type", "submit", "scroll", "extract"].includes(cleanKind) ? cleanKind : action.kind) as typeof action.kind
   const gate = try Machine
   gate.send({
     type: "proposeAction",
@@ -202,7 +205,7 @@ export effect function proposeManagedSafariAction(action: SafariActionPayload, p
     targetDomain: access.domain,
     domainBlocked: access.blocked,
     domainAllowed: access.allowedMatch,
-    kind: specActionKinds[action.kind],
+    kind: specActionKinds[kind],
   }) catch effect () => {
     throw new SafariActionRefused({
       reason: `Safari action proposal refused for "${access.domain}".`,
@@ -211,6 +214,7 @@ export effect function proposeManagedSafariAction(action: SafariActionPayload, p
   }
   const queued = try nativeReply("ElizaSafariExtension", "enqueueAction", SafariEnqueueReplySchema, () => port.enqueueAction({
     ...action,
+    kind,
     id: actionId,
     targetDomain: access.domain,
     reason,

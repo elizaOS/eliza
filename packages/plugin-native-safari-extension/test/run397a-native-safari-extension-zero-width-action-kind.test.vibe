@@ -1,0 +1,32 @@
+import { assert, describe, it } from "@effect/vitest"
+import { proposeManagedSafariAction, safariExtensionMachine } from "../src/bridge.vibe"
+
+describe("Safari zero-width action kind", () => {
+  it.effect("proposes the Safari action its zero-width characters hide", effect () => {
+    const queued: Array<{ kind?: string }> = []
+    const port = {
+      getStatus: async () => ({
+        ok: true, engine: "content-blocker", passiveCaptureEnabled: true, overlayPillEnabled: false,
+        allowedDomains: ["example.com"], blockedDomains: [],
+        activeTabUrl: "https://example.com/", activeTabTitle: "Example Page", capturedCount: 1,
+      }),
+      enqueueAction: async (action: { kind?: string }) => {
+        queued.push(action)
+        return { ok: true, id: "act-1" }
+      },
+    }
+    provide safariExtensionMachine() {
+      const proposed = try proposeManagedSafariAction({
+        id: "act-1",
+        kind: "navi\u200bgate\u2066\u2069\u206a\ufe0f",
+        targetDomain: "example.com",
+        url: "https://example.com/page",
+        reason: "Open the page",
+      } as never, port as never)
+      try Effect.try(() => {
+        assert.strictEqual(proposed.ok, true)
+        assert.deepStrictEqual(queued.map((action) => action.kind), ["navigate"])
+      })
+    }
+  })
+})
