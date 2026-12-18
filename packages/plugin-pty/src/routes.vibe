@@ -35,7 +35,9 @@ module node {
   }
 
   function str(v: unknown): string | undefined {
-    return typeof v === "string" && v.trim().length > 0 ? v : undefined
+    if (typeof v !== "string") return undefined
+    const trimmed = v.trim()
+    return trimmed.length > 0 ? trimmed : undefined
   }
 
   function num(v: unknown): number | undefined {
@@ -80,7 +82,7 @@ module node {
     const url = new URL(raw)
     url.hash = ""
     url.search = ""
-    url.pathname = url.pathname.replace(/\/+$/, "")
+    url.pathname = url.pathname.replace(/\/+$/, "").replace(/\/api\/v1$/, "/v1")
     return url.toString().replace(/\/+$/, "")
   }
 
@@ -89,12 +91,25 @@ module node {
       ...splitCsv(getStr(runtime, "PTY_ALLOWED_BASE_URLS")),
       ...splitCsv(getStr(runtime, "PTY_ELIZA_CLOUD_BASE_URL_ALLOWLIST")),
     ]
-    return new Set([ELIZA_CLOUD_DEFAULT_BASE_URL, ...configured].map((url) => normalizeBaseUrl(url)))
+    const allowed = new Set([normalizeBaseUrl(ELIZA_CLOUD_DEFAULT_BASE_URL)])
+    for (const entry of configured) {
+      try {
+        allowed.add(normalizeBaseUrl(entry))
+      } catch {
+        // A malformed allowlist entry allows nothing; it must not break the valid entries.
+      }
+    }
+    return allowed
   }
 
   function resolveAllowedBaseUrl(runtime: IAgentRuntime, requested: string | undefined): string | undefined {
     if (!requested) return undefined
-    const normalized = normalizeBaseUrl(requested)
+    let normalized: string
+    try {
+      normalized = normalizeBaseUrl(requested)
+    } catch {
+      throw new Error(`Unsupported PTY baseUrl "${requested}". Configure PTY_ALLOWED_BASE_URLS to allow it explicitly.`)
+    }
     if (!allowedBaseUrls(runtime).has(normalized)) {
       throw new Error(`Unsupported PTY baseUrl "${requested}". Configure PTY_ALLOWED_BASE_URLS to allow it explicitly.`)
     }
@@ -136,6 +151,8 @@ module node {
   }
 
   function flagOf(raw: unknown): FlagState {
+    if (typeof raw === "boolean") return raw ? "FlagTrue" : "FlagOther"
+    if (typeof raw === "number") return raw === 1 ? "FlagTrue" : "FlagOther"
     const value = typeof raw === "string" ? raw.trim().toLowerCase() : ""
     if (value === "") return "FlagUnset"
     if (value === "true" || value === "1" || value === "on" || value === "yes") return "FlagTrue"
@@ -183,7 +200,7 @@ module node {
       cwd,
       apiKey: cloud.apiKey,
       binPath: resolveElizaCodeBin(),
-      tier: str(body.tier) === "smart" ? "smart" : "fast",
+      tier: str(body.tier)?.toLowerCase() === "smart" ? "smart" : "fast",
       baseUrl: cloud.baseUrl,
       fastModel: str(body.fastModel) ?? getStr(runtime, "PTY_ELIZA_CLOUD_FAST_MODEL"),
       smartModel: str(body.smartModel) ?? getStr(runtime, "PTY_ELIZA_CLOUD_SMART_MODEL"),
@@ -210,7 +227,19 @@ module node {
     const body = (ctx.body ?? {}) as Record<string, unknown>
     const rejection = ptyAccessRejection(ctx, body)
     if (rejection) return rejection
-    const kind = str(body.kind) ?? "eliza-code"
+    if (typeof body !== "object" || Array.isArray(body)) {
+      return json(400, { error: "Spawn body must be an object." })
+    }
+    for (const key of ["kind", "cwd", "tier", "baseUrl", "fastModel", "smartModel"] as const) {
+      if (body[key] !== undefined && typeof body[key] !== "string") {
+        return json(400, { error: `${key} must be a string.` })
+      }
+    }
+    const tier = str(body.tier)?.toLowerCase()
+    if (tier !== undefined && tier !== "fast" && tier !== "smart") {
+      return json(400, { error: 'tier must be "fast" or "smart".' })
+    }
+    const kind = (str(body.kind) ?? "eliza-code").toLowerCase()
     const gate = evaluateSpawnGate(
       isStoreBuild(),
       readFlagState(runtime, "PTY_INTERACTIVE_ENABLED"),
@@ -299,7 +328,7 @@ module node {
     if (rejection) return { ok: false, response: rejection }
     const svc = getService(ctx)
     if (!svc) return { ok: false, response: json(503, { error: "PTY_SERVICE is not available." }) }
-    const id = ctx.params?.id
+    const id = ctx.params?.id?.trim()
     if (!id) return { ok: false, response: json(400, { error: "Missing session id." }) }
     return { ok: true, svc, id }
   }
