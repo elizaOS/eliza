@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { plainStoreTs, storeText, storeValue } from "../../gen/store-ts.ts"
+
+it("A plain store generator reads past its spelling", () => {
+  assert.strictEqual(storeText(" demo\u2066 "), "demo")
+  assert.deepStrictEqual(storeValue({ ["step\u2069"]: "open\u206a" }), { step: "open" })
+  const generated = plainStoreTs("demo\ufe0f", "demo.spec\u2066", "")
+  assert.strictEqual(generated.includes("gen/demo.ts"), true)
+  assert.strictEqual(generated.includes("\ufe0f"), false)
+  assert.strictEqual(storeText("admits\u2069"), "admits")
+})
