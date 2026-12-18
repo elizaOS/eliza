@@ -1,9 +1,21 @@
 import { assert, it } from "@effect/vitest"
-import { asyncHostText, asyncHostValue } from "../src/utils/async-context-storage.vibe"
+import { asyncContextStorageFactoryFor, asyncHostText, createAsyncContextStorage, registerAsyncContextStorageFactory } from "../src/utils/async-context-storage.vibe"
 
 it("Async context storage reads past its spelling", () => {
   assert.strictEqual(asyncHostText(" Async\u2066LocalStorage "), "AsyncLocalStorage")
   assert.strictEqual(asyncHostText("get\u2069Store"), "getStore")
   assert.strictEqual(asyncHostText("r\u206aun"), "run")
-  assert.deepStrictEqual(asyncHostValue({ method: "a\ufe0f", note: " keep\u200cme\u2069 " }), { method: "a", note: " keep\u200cme\u2069 " })
+  class FakeStorage {
+    store: unknown
+    ["get\u2069Store"]() { return this.store }
+    ["r\u206aun"](store: unknown, fn: () => unknown) { this.store = store; return fn() }
+  }
+  const host = { ["pro\u2066cess"]: { ["getBuiltin\u200bModule"]: () => ({ ["Async\u2069LocalStorage"]: FakeStorage }) } }
+  registerAsyncContextStorageFactory(asyncContextStorageFactoryFor(host))
+  try {
+    const storage = createAsyncContextStorage<string>()
+    assert.strictEqual(storage.run("ctx-1", () => storage.getStore()), "ctx-1")
+  } finally {
+    registerAsyncContextStorageFactory(asyncContextStorageFactoryFor(globalThis))
+  }
 })
