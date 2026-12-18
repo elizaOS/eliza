@@ -213,7 +213,8 @@ export class KnowledgeService extends Service {
     })
     if (raw === undefined) return []
     const parsed = decodeIndex(raw)
-    return Option.isSome(parsed) ? parsed.value.ids : []
+    if (Option.isNone(parsed)) throw new DocumentStoreUnavailable({ reason: "Stored knowledge document index is malformed." })
+    return parsed.value.ids
   }
 
   private effect trackDocId(docId: string): void!DocumentStoreUnavailable {
