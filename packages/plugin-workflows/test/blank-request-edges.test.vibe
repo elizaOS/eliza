@@ -1,6 +1,6 @@
 // spec/workflow/lifecycle.md, "Story: Change the workflow I named in my own words"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name"; spec/workflow/lifecycle.md, "A search ranks workflows by how many of its words their name or description holds"
 import { assert, it } from "@effect/vitest"
-import { workflowsRequestId, workflowsRequestText, workflowsRequestReference, workflowsRequestValue, workflowsRequestView, workflowsRequestZone } from "../src/request.vibe"
+import { confirmationAnswer, nameMatchTier, namedInWords, workflowsRequestId, workflowsRequestText, workflowsRequestReference, workflowsRequestValue, workflowsRequestView, workflowsRequestZone } from "../src/request.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(workflowsRequestText("\u200b"), undefined)
@@ -87,4 +87,17 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(workflowsRequestId("\u0628\u200C\u0627"), "\u0628\u200C\u0627")
   assert.strictEqual(workflowsRequestId("a\u200Bb"), undefined)
   assert.strictEqual(workflowsRequestId("\uFE0F"), undefined)
+})
+
+it("only the used reference field gates, and blank metadata hides nothing", () => {
+  assert.strictEqual(workflowsRequestReference({ workflowId: "wf-1", workflowName: "\u200b" }), true)
+  assert.strictEqual(workflowsRequestReference({ workflowId: "\u200b", workflowName: "Deploy" }), true)
+  assert.strictEqual(workflowsRequestReference({ workflowId: "\u200b", workflowName: "\u200b" }), false)
+  assert.strictEqual(workflowsRequestReference({}), false)
+  assert.strictEqual(workflowsRequestView({ id: "wf-1", name: "Deploy", origin: "\u200b" }), true)
+  assert.strictEqual(workflowsRequestView({ id: "\u200b", name: "Deploy", origin: "owner" }), false)
+  assert.strictEqual(confirmationAnswer("yes", "\u200b"), "yes")
+  assert.strictEqual(confirmationAnswer("no", "\u200b"), "declined")
+  assert.strictEqual(namedInWords("Deploy\u200b", "deploy"), true)
+  assert.strictEqual(nameMatchTier("Deploy\u200b", "deploy"), "exact")
 })

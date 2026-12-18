@@ -232,14 +232,17 @@ export function workflowsRequestExactId(value: unknown): string | undefined {
 }
 
 export function workflowsRequestReference(reference: { readonly workflowId?: unknown; readonly workflowName?: unknown }): boolean {
-  return (reference.workflowId === undefined || workflowsRequestExactId(reference.workflowId) !== undefined)
-    && (reference.workflowName === undefined || workflowsRequestValue(reference.workflowName) !== undefined)
-    && (reference.workflowId !== undefined || reference.workflowName !== undefined)
+  // Only the field that will actually be used gates resolution: a valid id
+  // resolves even beside a blank echoed name, and a valid name resolves
+  // even beside a blank id.
+  return workflowsRequestExactId(reference.workflowId) !== undefined
+    || workflowsRequestValue(reference.workflowName) !== undefined
 }
 export function workflowsRequestView(view: { readonly id: unknown; readonly name: unknown; readonly versionId?: unknown; readonly origin?: unknown }): boolean {
+  // Origin is metadata: a blank-rendering origin must not make a real
+  // workflow unfindable. Id, name and version identity still gate.
   return workflowsRequestExactId(view.id) !== undefined && workflowsRequestValue(view.name) !== undefined
     && (view.versionId === undefined || workflowsRequestExactId(view.versionId) !== undefined)
-    && (view.origin === undefined || workflowsRequestValue(view.origin) !== undefined)
 }
 export function workflowsRequestZone(value: unknown): string | undefined {
   const zone = workflowsRequestValue(value)
@@ -261,16 +264,18 @@ function withoutFiller(value: string): string {
 }
 
 export function namedInWords(name: string, words: string): boolean {
-  if (workflowsRequestValue(name) === undefined || workflowsRequestText(words) === undefined) return false
+  const cleaned = workflowsRequestText(name)
+  if (cleaned === undefined || workflowsRequestText(words) === undefined) return false
   const said = new Set(spokenName(words).split(" "))
-  const named = withoutFiller(spokenName(name)).split(" ").filter((word) => word !== "")
+  const named = withoutFiller(spokenName(cleaned)).split(" ").filter((word) => word !== "")
   return named.length > 0 && named.every((word) => said.has(word))
 }
 
 export function confirmationAnswer(words: string, name?: string): "none" | "yes" | "declined" {
-  if (workflowsRequestText(words) === undefined || (name !== undefined && workflowsRequestValue(name) === undefined)) return "none"
+  if (workflowsRequestText(words) === undefined) return "none"
+  const cleaned = name === undefined ? undefined : workflowsRequestText(name)
   const said = spokenName(words).split(" ").filter((word) => word !== "")
-  const named = name === undefined ? [] : withoutFiller(spokenName(name)).split(" ").filter((word) => word !== "")
+  const named = cleaned === undefined ? [] : withoutFiller(spokenName(cleaned)).split(" ").filter((word) => word !== "")
   const outside: string[] = []
   let at = 0
   for (const word of said) {
@@ -286,9 +291,11 @@ export function confirmationAnswer(words: string, name?: string): "none" | "yes"
 }
 
 export function nameMatchTier(stored: string, reference: string, folded = false): "exact" | "bare" | "partial" | undefined {
-  if (workflowsRequestValue(stored) === undefined || workflowsRequestValue(reference) === undefined) return undefined
-  const name = spokenName(folded ? foldLatinMarks(stored) : stored)
-  const given = spokenName(folded ? foldLatinMarks(reference) : reference)
+  const cleanedStored = workflowsRequestText(stored)
+  const cleanedReference = workflowsRequestText(reference)
+  if (cleanedStored === undefined || cleanedReference === undefined) return undefined
+  const name = spokenName(folded ? foldLatinMarks(cleanedStored) : cleanedStored)
+  const given = spokenName(folded ? foldLatinMarks(cleanedReference) : cleanedReference)
   if (!name || !given) return undefined
   if (name === given) return "exact"
   const query = withoutFiller(given)
@@ -402,7 +409,8 @@ export effect function resolveWorkflowReference(
     throw refusal("WORKFLOW_MISSING_TARGET", "workflowId or workflowName must name a visible workflow. Nothing was changed.", "Which workflow do you mean?", {}, false)
   }
   const removed = options.op === "RestoreReference"
-  const loadedRaw = workflowId === undefined ? undefined : ((service.detail(workflowsRequestExactId(workflowId) ?? workflowId) catch effect (refused) => {
+  const exactId = workflowsRequestExactId(workflowId)
+  const loadedRaw = exactId === undefined ? undefined : ((service.detail(exactId) catch effect (refused) => {
     if (refused.status !== 404) throw refused
     return undefined
   })) as WorkflowView | undefined
