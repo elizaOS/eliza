@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { hasStreamProtocol } from "../src/conversation/stream.vibe"
+
+it("A stream protocol key reads past its spelling", () => {
+  assert.strictEqual(hasStreamProtocol({ stream_protocol: 1 }), true)
+  assert.strictEqual(hasStreamProtocol({ StreamProtocol: 1 }), true)
+  assert.strictEqual(hasStreamProtocol({ "stream\\u2066Protocol": 1 }), true)
+  assert.strictEqual(hasStreamProtocol({ "stream\\u2069-protocol": 1 }), true)
+  assert.strictEqual(hasStreamProtocol({ "streamProtocol\\u206a": 1 }), true)
+  assert.strictEqual(hasStreamProtocol({ "streamProtocol\\ufe0f": 1 }), true)
+  assert.strictEqual(hasStreamProtocol({ text: "hi" }), false)
+})
