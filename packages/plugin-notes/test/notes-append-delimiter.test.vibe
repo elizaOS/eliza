@@ -1,0 +1,19 @@
+// spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked"
+import { assert, it } from "@effect/vitest"
+import type { StickyNote } from "@elizaos/plugin-notes-client"
+import { applyPatch } from "../src/collection.vibe"
+
+const note = (body: string): StickyNote => ({
+  id: "note-1", title: "Groceries", body, color: "yellow",
+  createdAt: "2026-12-18T00:00:00.000Z", updatedAt: "2026-12-18T00:00:00.000Z",
+})
+
+it.effect('Appending an item after a trailing list delimiter adds no second delimiter (spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked")', effect () => {
+  const append = { textEdit: { action: "append", field: "item", text: "bread" } } as const
+  const bodies = [
+    (try applyPatch(note("\neggs, milk,"), append, "2026-12-18T01:00:00.000Z")).body,
+    (try applyPatch(note("\neggs, milk, "), append, "2026-12-18T01:00:00.000Z")).body,
+    (try applyPatch(note("\neggs, milk"), append, "2026-12-18T01:00:00.000Z")).body,
+  ]
+  try Effect.try(() => assert.deepStrictEqual(bodies, ["\neggs, milk, bread", "\neggs, milk, bread", "\neggs, milk, bread"]))
+})
