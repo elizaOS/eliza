@@ -29,8 +29,8 @@ const SENSITIVE_REQUEST_DISPATCH_REGISTRY_SERVICE_NAME = "SensitiveRequestDispat
 function accessGateForAccount(account: ResolvedIMessageAccount): "disabled" | "pairing" | "open" {
   const dmPolicy = account.config.dmPolicy
   if (dmPolicy === "disabled") return "disabled"
-  if (dmPolicy === "pairing") return "pairing"
-  return "open"
+  if (dmPolicy === "open") return "open"
+  return "pairing"
 }
 
 function toConnectorAccount(
