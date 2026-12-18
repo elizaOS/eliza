@@ -1,0 +1,55 @@
+module node {
+  import { mkdtempSync, realpathSync, rmSync } from "node:fs"
+  import * as os from "node:os"
+  import * as path from "node:path"
+
+  /** @throws {never} */
+  export function makeTempDir(prefix: string): string {
+    return mkdtempSync(path.join(os.tmpdir(), prefix))
+  }
+
+  /** @throws {never} */
+  export function removeTempDir(dir: string): void {
+    rmSync(dir, { recursive: true, force: true })
+  }
+
+  /** @throws {never} */
+  export function realPath(target: string): string {
+    return realpathSync(target)
+  }
+
+  /** @throws {never} */
+  export function joinPath(base: string, child: string): string {
+    return path.join(base, child)
+  }
+}
+import { assert, describe, it } from "@effect/vitest"
+import { ensureTaskWorkdir } from "../src/security.vibe"
+import { joinPath, makeTempDir, realPath, removeTempDir } from node
+
+describe("task workdir slug collision", () => {
+  it.effect("gives distinct task titles distinct workdirs when normalization is lossy", effect () => {
+    const root = makeTempDir("orch-workdir-slug-")
+    const realRoot = realPath(root)
+    const first = try ensureTaskWorkdir("Fix bug: auth!", root)
+    const second = try ensureTaskWorkdir("Fix bug: auth?", root)
+    const clean = try ensureTaskWorkdir("Fix-bug-auth", root)
+    const repeat = try ensureTaskWorkdir("Fix bug: auth!", root)
+    const alreadySafe = try ensureTaskWorkdir("task-1", root)
+    const upperCase = try ensureTaskWorkdir("Task-1", root)
+    const shouting = try ensureTaskWorkdir("TASK-1", root)
+    const dot = try ensureTaskWorkdir(".", root)
+    removeTempDir(root)
+    try Effect.try(() => {
+      assert.notStrictEqual(first, second)
+      assert.notStrictEqual(first, clean)
+      assert.strictEqual(repeat, first)
+      assert.notStrictEqual(clean.toLowerCase(), joinPath(realRoot, "fix-bug-auth").toLowerCase())
+      assert.notStrictEqual(upperCase.toLowerCase(), alreadySafe.toLowerCase())
+      assert.notStrictEqual(shouting.toLowerCase(), alreadySafe.toLowerCase())
+      assert.notStrictEqual(upperCase.toLowerCase(), shouting.toLowerCase())
+      assert.strictEqual(alreadySafe, joinPath(realRoot, "task-1"))
+      assert.strictEqual(dot, joinPath(realRoot, "task"))
+    })
+  })
+})

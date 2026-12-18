@@ -565,7 +565,12 @@ export effect function ensureTaskWorkdir(
   baseRoot?: string,
 ): string!WorkspaceOperationError {
   const root = baseRoot ?? defaultWorkspacesRoot()
-  const safeSlug = taskSlug.replace(/[^a-zA-Z0-9._-]+/gu, "-").replace(/^[.-]+|[.-]+$/gu, "") || "task"
+  const normalized = taskSlug.replace(/[^a-zA-Z0-9._-]+/gu, "-").replace(/^[.-]+|[.-]+$/gu, "")
+  const safeSlug = normalized
+    ? normalized === taskSlug && normalized === normalized.toLowerCase()
+      ? normalized
+      : `${normalized}-${sha256Hex(taskSlug).slice(0, 8)}`
+    : "task"
   const target = joinPath(root, safeSlug)
   return try resolveAllowedWorkdir(target, [root], true)
 }
