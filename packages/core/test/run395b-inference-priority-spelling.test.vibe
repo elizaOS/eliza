@@ -1,0 +1,25 @@
+import { assert, it } from "@effect/vitest"
+import { InferencePriorityGate, gateText } from "../src/utils/inference-priority-gate.vibe"
+
+it("An inference priority reads past its spelling", async () => {
+  assert.strictEqual(gateText(" inter\u2066active "), "interactive")
+  const gate = new InferencePriorityGate()
+  let release = () => undefined as void
+  const held = gate.runExclusive({ priority: "back\u2069ground", label: "job\u206a-1" } as never, () => new Promise<void>((resolve) => { release = resolve }))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.strictEqual(gate.snapshot().holderPriority, "background")
+  assert.strictEqual(gate.snapshot().holderLabel, "job-1")
+  const next = gate.runExclusive({ priority: "Inter\ufe0factive", label: "chat\u2066" } as never, async () => "done")
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.strictEqual(gate.snapshot().interactiveWaiting, 1)
+  assert.strictEqual(gate.snapshot().backgroundWaiting, 0)
+  release()
+  await held
+  assert.strictEqual(await next, "done")
+  let releaseBlank = () => undefined as void
+  const blank = gate.runExclusive({ priority: "background", label: "\u2066\ufe0f" } as never, () => new Promise<void>((resolve) => { releaseBlank = resolve }))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.strictEqual(gate.snapshot().holderLabel, "generate")
+  releaseBlank()
+  await blank
+})
