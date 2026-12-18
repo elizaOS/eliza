@@ -44,6 +44,7 @@ import {
   shellHistoryProvider,
   shellVerificationReceipt,
   splitShellArgs,
+  formatNumberedLines,
   truncateHead,
   truncateTail,
   type CommandHistoryEntry,
@@ -2781,4 +2782,13 @@ it.effect('A ripgrep fallback search honours a path glob against the path relati
     assert.notMatch(bareStar.stdout, /other\.txt/)
   })
   try tryPromise(() => removeDir(root))
+})
+
+it.effect('Number shown lines from a line number that exists (spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(formatNumberedLines("a\nb", 3), "3|a\n4|b")
+    assert.strictEqual(formatNumberedLines("a\nb", Number.NaN), "1|a\n2|b")
+    assert.strictEqual(formatNumberedLines("a\nb", 1.5), "1|a\n2|b")
+    assert.strictEqual(formatNumberedLines("a", 0), "1|a")
+  })
 })
