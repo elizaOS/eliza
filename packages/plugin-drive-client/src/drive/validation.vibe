@@ -290,12 +290,29 @@ const permRoleMap: Readonly<Record<DrivePermissionRole, PermissionRole>> = {
   owner: "PermOwner",
 }
 
+function isDomainName(value: string): boolean {
+  const domain = value.trim().toLowerCase()
+  if (domain.length === 0 || domain.length > 253 || !domain.includes(".")) return false
+  return domain.split(".").every((label) => label.length >= 1 && label.length <= 63 && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label))
+}
+
+function isEmailAddress(value: string): boolean {
+  const email = value.trim()
+  const at = email.indexOf("@")
+  if (at <= 0 || at !== email.lastIndexOf("@")) return false
+  const local = email.slice(0, at)
+  if (local.length > 64 || local.startsWith(".") || local.endsWith(".") || local.includes("..") || /[\s<>()[\]\\,;:"']/.test(local)) return false
+  return isDomainName(email.slice(at + 1))
+}
+
 export function isPermissionTargetValid(input: {
   readonly type: DrivePermissionType
   readonly role: DrivePermissionRole
   readonly emailAddress?: string
   readonly domain?: string
 }): boolean {
+  if (input.emailAddress !== undefined && input.emailAddress.trim() !== "" && !isEmailAddress(input.emailAddress)) return false
+  if (input.domain !== undefined && input.domain.trim() !== "" && !isDomainName(input.domain)) return false
   return permissionShapeValid({
     permType: permTypeMap[input.type],
     permRole: permRoleMap[input.role],
