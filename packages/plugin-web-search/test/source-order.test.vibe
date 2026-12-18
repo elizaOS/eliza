@@ -1,0 +1,24 @@
+// spec/webSearch/edge.md, "Provider outages stay distinct from zero-hit searches and prompt projections stay bounded"
+import { assert, describe, it } from "@effect/vitest"
+import { webSearchSourceEvidence } from "../src/index.vibe"
+
+describe("Web search source order", () => {
+  it("keeps provider ranking order and the first text for a duplicate source", () => {
+    const evidence = webSearchSourceEvidence(JSON.stringify({
+      results: [
+        { url: "https://example.com/first", title: "First result", text: "first text" },
+        { url: "https://example.com/second", title: "Second result", text: "second text" },
+        { url: "https://example.com/first", title: "Duplicate result", text: "duplicate text" },
+        { url: "https://example.com/third", title: "Third result", text: "third text" },
+      ],
+    }))
+    assert.deepStrictEqual(evidence.sourceUrls, [
+      "https://example.com/first",
+      "https://example.com/second",
+      "https://example.com/third",
+    ])
+    assert.deepStrictEqual(evidence.sources.map((source) => source.url), evidence.sourceUrls)
+    assert.include(evidence.sources[0]?.text ?? "", "First result")
+    assert.notInclude(evidence.sources[0]?.text ?? "", "Duplicate result")
+  })
+})
