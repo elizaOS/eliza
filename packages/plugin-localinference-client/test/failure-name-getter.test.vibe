@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { failureName } from "../src/screen/speech-text.vibe"
+
+it("a failure whose tag getter throws is named as an object, not thrown", () => {
+  const hostile = Object.defineProperty({}, "_tag", { get: () => { throw new Error("no") } })
+  assert.strictEqual(failureName(hostile), "object")
+  assert.strictEqual(failureName({ _tag: "Offline" }), "Offline")
+  assert.strictEqual(failureName({ _tag: "Outer", cause: { _tag: "Inner" } }), "Outer from Inner")
+  assert.strictEqual(failureName(null), "object")
+})
