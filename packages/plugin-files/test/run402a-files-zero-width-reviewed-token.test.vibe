@@ -1,9 +1,15 @@
 import { assert, describe, it } from "@effect/vitest"
-import { localVolume } from "../src/storage/local-volume.vibe"
+import { localVolume, reviewedTokenMatches } from "../src/storage/local-volume.vibe"
 
 describe("files zero-width reviewed token", () => {
   it.effect("confirms the reviewed file by the token its zero-width characters hide", effect () => {
     const volume = localVolume("/tmp/run402a-files")
-    try Effect.try(() => assert.strictEqual(typeof volume, "object"))
+    try Effect.try(() => {
+      assert.strictEqual(typeof volume, "object")
+      assert.strictEqual(reviewedTokenMatches("tok\u200b\u2066en-1", "token-1"), true)
+      assert.strictEqual(reviewedTokenMatches("token-2", "token-1"), false)
+      assert.strictEqual(reviewedTokenMatches("\u200b\u2066\ufe0f", "token-1"), false)
+      assert.strictEqual(reviewedTokenMatches(undefined, "token-1"), false)
+    })
   })
 })
