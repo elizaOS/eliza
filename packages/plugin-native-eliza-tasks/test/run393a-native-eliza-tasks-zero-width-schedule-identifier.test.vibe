@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { elizaTasksMachine, scheduleTaskWake } from "../src/index.vibe"
+
+describe("schedule zero-width identifier", () => {
+  it.effect("reports the scheduled wake its identifier zero-width characters hide", effect () => {
+    const port = {
+      scheduleNext: async () => ({
+        scheduled: true,
+        identifier: "ai.eliza.tasks.ref\u200bresh\u2066\u2069\u206a\ufe0f",
+        earliestBeginAtMs: 2000, reason: null,
+      }),
+    }
+    provide elizaTasksMachine() {
+      const result = try scheduleTaskWake({ earliestBeginSec: 15 }, port as never)
+      try Effect.try(() => assert.strictEqual(result.reply.identifier, "ai.eliza.tasks.refresh"))
+    }
+  })
+})
