@@ -252,6 +252,15 @@ export function handleCloudTextLarge(runtime: IAgentRuntime, params: GenerateTex
   return runPromise(runChatCompletion(runtime, models.large.modelId, params))
 }
 
+export function validCloudEmbeddingVector(
+  embedding: readonly number[],
+  dimensions: number | undefined,
+): boolean {
+  return embedding.length > 0
+    && (dimensions === undefined || embedding.length === dimensions)
+    && embedding.every((value) => Number.isFinite(value))
+}
+
 export function handleCloudTextEmbedding(runtime: IAgentRuntime, params: TextEmbeddingParams | string | null): Promise<number[]> {
   return runPromise(effect {
     const text = params === null ? "" : typeof params === "string" ? params : params.text
@@ -278,8 +287,8 @@ export function handleCloudTextEmbedding(runtime: IAgentRuntime, params: TextEmb
       throw new CloudModelFailed({ stage: "embedding", status: 502, detail: "Cloud embedding response did not match schema." })
     }
     const first = decoded.data[0]
-    if (first === undefined || first.embedding.length === 0) {
-      throw new CloudModelFailed({ stage: "embedding", status: 502, detail: "Cloud embedding response returned no vector." })
+    if (first === undefined || !validCloudEmbeddingVector(first.embedding, dims)) {
+      throw new CloudModelFailed({ stage: "embedding", status: 502, detail: "Cloud embedding response returned no usable vector." })
     }
     return [...first.embedding]
   })
