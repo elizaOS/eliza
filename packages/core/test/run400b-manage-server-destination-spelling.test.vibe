@@ -1,0 +1,21 @@
+import { assert, it } from "@effect/vitest"
+import { authorizeManageServerDestinationPromise, manageDestText, manageDestValue } from "../src/messaging/manage-server-authorization.vibe"
+
+it("A managed server destination reads past its spelling", async () => {
+  assert.strictEqual(manageDestText(" dis\u2066cord "), "discord")
+  assert.deepStrictEqual(manageDestValue({ source: "dis\u2069cord", serverId: "s\u206a1", target: { note: " keep\u200cme\u2066 " } }), { source: "discord", serverId: "s1", target: { note: " keep\u200cme\u2066 " } })
+  const runtime = { agentId: "agent", getWorld: async () => null } as never
+  await assert.rejects(() => authorizeManageServerDestinationPromise(runtime, "user\ufe0f1" as never, { source: "dis\u2066cord", accountId: "a1", serverId: "s1", messageServerId: "m1", destinationWorldId: "w1", target: {} } as never))
+  const bound = {
+    agentId: "agent",
+    getWorld: async () => ({ id: "w1", agentId: "agent", messageServerId: "m1", metadata: { roles: { user1: "ADM\u2066IN" } } }),
+    getRooms: async () => [{ id: "r1", worldId: "w1", source: "discord", serverId: "s1", messageServerId: "m1" }],
+    getRoomsForParticipant: async () => ["r1"],
+  } as never
+  const destination = { source: "dis\u2066cord", accountId: "a1", serverId: "s\u206a1", messageServerId: "m1", destinationWorldId: "w1", target: {} } as never
+  const authorized = await authorizeManageServerDestinationPromise(bound, "user\ufe0f1" as never, destination)
+  assert.strictEqual(authorized.role, "ADMIN")
+  assert.strictEqual(authorized.authorizedEntityId, "user1")
+  assert.deepStrictEqual(authorized.bindingRoomIds, ["r1"])
+  await assert.rejects(() => authorizeManageServerDestinationPromise(bound, "user1" as never, { ...(destination as object), serverId: "s2" } as never))
+})
