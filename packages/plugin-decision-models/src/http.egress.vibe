@@ -250,18 +250,26 @@ export function decisionHttpHeaders(headers: Readonly<Record<string, unknown>> |
     const lower = key.trim().toLowerCase()
     if (lower !== "" && seen.has(lower)) return undefined
     seen.add(lower)
-    const visibleKey = decisionHttpValue(key)
-    const visibleValue = decisionHttpValue(value)
+    // Exact-id check, so an interior blank-rendering character in a header
+    // name or value is refused, not only blank edges.
+    const visibleKey = decisionHttpExactId(key)
+    const visibleValue = decisionHttpExactId(value)
     if (visibleKey === undefined || /\s/u.test(visibleKey) || visibleValue === undefined || lower === "authorization") return undefined
     out[visibleKey] = visibleValue
   }
   return out
 }
 export function decisionHttpPayload(payload: Record<string, unknown>): boolean {
-  return Object.keys(payload).every((key) => decisionHttpValue(key) !== undefined)
+  return Object.keys(payload).every((key) => decisionHttpExactId(key) !== undefined)
 }
 export function decisionHttpTimeout(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.trunc(value) : undefined
+  if (typeof value !== "number" || !Number.isFinite(value)) return undefined
+  const truncated = Math.trunc(value)
+  return truncated > 0 ? Math.min(truncated, 600_000) : undefined
+}
+export function decisionHttpToken(value: unknown): string | undefined {
+  const token = decisionHttpExactId(value)
+  return token !== undefined && !/\s/u.test(token) ? token : undefined
 }
 export function decisionHttpSettingKey(value: unknown): string | undefined {
   const key = decisionHttpExactId(value)
@@ -293,6 +301,14 @@ module node {
   import { fetchWithConfidentialInference } from "@elizaos/core"
 
   export type DecisionFetch = typeof globalThis.fetch
+
+  /** @throws {never} */
+  export function decisionTokenVisible(
+    token: Redacted.Redacted<string>,
+    check: (value: string) => string | undefined,
+  ): boolean {
+    return check(Redacted.value(token)) !== undefined
+  }
 
   /** @throws {unknown} */
   export function postDecisionJson(
@@ -353,7 +369,7 @@ module node {
   }
 }
 
-import { isAbortOrTimeout, postDecisionJson, readDecisionResponse, type DecisionFetch } from node
+import { decisionTokenVisible, isAbortOrTimeout, postDecisionJson, readDecisionResponse, type DecisionFetch } from node
 export type { DecisionFetch }
 
 export effect function requestDecision(input: {
@@ -371,7 +387,7 @@ export effect function requestDecision(input: {
   const visibleEndpoint = decisionHttpEndpoint(endpoint)
   const visibleHeaders = decisionHttpHeaders(extraHeaders)
   const visibleTimeout = decisionHttpTimeout(timeoutMs)
-  if (visibleProvider === undefined || visibleEndpoint === undefined || visibleHeaders === undefined || visibleTimeout === undefined || !decisionHttpPayload(payload)) {
+  if (visibleProvider === undefined || visibleEndpoint === undefined || visibleHeaders === undefined || visibleTimeout === undefined || !decisionHttpPayload(payload) || !decisionTokenVisible(token, decisionHttpToken)) {
     throw new DecisionModelFailed({ provider: visibleProvider ?? "decision", stage: "network", status: 0, detail: "Decision request names nothing visible.", retryable: false })
   }
   const failure = (cause: unknown) => new DecisionModelFailed({

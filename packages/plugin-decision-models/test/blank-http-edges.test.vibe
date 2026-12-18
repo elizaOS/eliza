@@ -1,6 +1,6 @@
 // spec/core/models.md, "Admission checks the complete request without changing its source bytes"; spec/core/models.md, "An aborted active dispatch eventually settles as cancelled"
 import { assert, it } from "@effect/vitest"
-import { decisionHttpId, decisionHttpText, decisionHttpEndpoint, decisionHttpHeaders, decisionHttpPayload, decisionHttpProvider, decisionHttpSettingKey, decisionHttpTimeout, decisionHttpValue } from "../src/http.egress.vibe"
+import { decisionHttpId, decisionHttpText, decisionHttpEndpoint, decisionHttpHeaders, decisionHttpPayload, decisionHttpProvider, decisionHttpSettingKey, decisionHttpTimeout, decisionHttpToken, decisionHttpValue } from "../src/http.egress.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(decisionHttpText("\u200b"), undefined)
@@ -92,4 +92,18 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(decisionHttpId("\u0628\u200C\u0627"), "\u0628\u200C\u0627")
   assert.strictEqual(decisionHttpId("a\u200Bb"), undefined)
   assert.strictEqual(decisionHttpId("\uFE0F"), undefined)
+})
+
+it("timeout, token and interior blank characters are refused", () => {
+  assert.strictEqual(decisionHttpTimeout(0.5), undefined)
+  assert.strictEqual(decisionHttpTimeout(1.9), 1)
+  assert.strictEqual(decisionHttpTimeout(9_999_999), 600_000)
+  assert.strictEqual(decisionHttpToken("\u200b"), undefined)
+  assert.strictEqual(decisionHttpToken("token with spaces"), undefined)
+  assert.strictEqual(decisionHttpToken(" token-1 "), "token-1")
+  assert.strictEqual(decisionHttpHeaders({ "x-key": "a\u200bb" }), undefined)
+  assert.strictEqual(decisionHttpHeaders({ "x\u200bkey": "value" }), undefined)
+  assert.deepStrictEqual(decisionHttpHeaders({ "x-key": "a b" }), { "x-key": "a b" })
+  assert.strictEqual(decisionHttpPayload({ "a\u200bb": 1 }), false)
+  assert.strictEqual(decisionHttpPayload({ prompt: "hi" }), true)
 })
