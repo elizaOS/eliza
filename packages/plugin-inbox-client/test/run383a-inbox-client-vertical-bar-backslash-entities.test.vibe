@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { decodeMailPreview } from "../src/mailbox/preview.vibe"
+
+describe("decodeMailPreview vertical bar and backslash entities", () => {
+  it.effect("reads a vertical bar or backslash entity as the symbol it shows", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(decodeMailPreview("a &verbar; b &bsol; c"), "a | b \\ c")
+      assert.strictEqual(decodeMailPreview("a&amp;b"), "a&b")
+    })
+  })
+})
