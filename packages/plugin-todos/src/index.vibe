@@ -437,6 +437,13 @@ export const todosAction = defineAction(todoActionInstance, {
     Clear: (input, tools) =>
       withOwnerTodos(tools.runtime, async (service, ownerId) => {
         const before = await runPromise(service.getState(ownerId))
+        const previewKey = `${tools.message.id ?? "msg"}:clear:preview`
+        if (before.clearPreviewed && tools.message.id !== undefined && before.mutations.some((m) => m.key === previewKey)) {
+          return {
+            asked: `This clears ${before.previewIds.length} to-dos. Reply yes to confirm.`,
+            data: { outcome: "preview", count: before.previewIds.length },
+          }
+        }
         const key = `${tools.message.id ?? "msg"}:clear:${before.clearPreviewed ? "confirm" : "preview"}`
         if (!before.clearPreviewed) {
           const previewed = await service.previewClear(ownerId, key)
