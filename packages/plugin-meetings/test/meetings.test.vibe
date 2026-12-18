@@ -524,7 +524,7 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
           res.setHeader("x-zm-trackingid", "req-zoom-1")
           if (url.startsWith("/past_meetings/123456789/participants")) {
             res.writeHead(200, { "content-type": "application/json" })
-            res.end(JSON.stringify({ participants: [{ id: "u1", name: "Alice" }, { id: "u2", name: "Bob" }] }))
+            res.end(JSON.stringify({ participants: [{ id: " u1 ", name: "" }, { id: "u1", name: "Alice" }, { id: "u2", name: "Bob" }] }))
             return
           }
           if (url === "/past_meetings/123456789") {
@@ -571,6 +571,10 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
         )
         try Effect.try(() => assert.strictEqual(imported.artifact.transcriptSpans.length, 2))
         try Effect.try(() => assert.notStrictEqual(imported.artifact.transcriptSpans[0]?.id, imported.artifact.transcriptSpans[1]?.id))
+        try Effect.try(() => assert.strictEqual(imported.artifact.platformParticipants.length, 2))
+        try Effect.try(() => assert.strictEqual(imported.artifact.platformParticipants[0]?.id, "u1"))
+        try Effect.try(() => assert.strictEqual(imported.artifact.platformParticipants[0]?.displayName, "Alice"))
+        try Effect.try(() => assert.strictEqual(imported.artifact.transcriptSpans[0]?.platformParticipantId, "u1"))
         const mediaFiles = try Effect.try(() => listMediaFiles(stateDir))
         try Effect.try(() => assert.strictEqual(mediaFiles.length, 2))
 

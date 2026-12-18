@@ -540,7 +540,7 @@ function mergeParticipants(participants: readonly ZoomParticipantResponse[]): Me
       `zoom-participant-${index + 1}`
     const row: MeetingArtifactPlatformParticipant = {
       id,
-      displayName: participant.name,
+      displayName: nonBlank(participant.name),
       joinedAtMs: epochMs(participant.join_time),
       leftAtMs: epochMs(participant.leave_time),
     }
@@ -557,7 +557,8 @@ function mergeParticipants(participants: readonly ZoomParticipantResponse[]): Me
 }
 
 function nonBlank(value: string | undefined): string | undefined {
-  return value?.trim() ? value : undefined
+  const trimmed = value?.trim()
+  return trimmed ? trimmed : undefined
 }
 
 function boundMs(current: number | undefined, next: number | undefined, pick: (a: number, b: number) => number): number | undefined {
