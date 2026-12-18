@@ -57,7 +57,7 @@ const leading: [RegExp, string] = [/^\d*\.?\d+(?:rem|px)?$/, "a line height: a n
 const tracking: [RegExp, string] = [/^(?:0|-?\d*\.?\d+em)$/, "a letter spacing in em"]
 /** What each token path holds; `*` is a name the project chooses, `#` one that may also start with a digit (`2xl`, `10`). */
 const kinds: [path: string, [RegExp, string]][] = [
-  ["color.(?:light|dark).*", [/^oklch\((?:0|1|0?\.\d+) (?:0|0?\.\d+) \d{1,3}(?:\.\d+)?\)$/, "oklch(L C H), opaque, with L from 0 to 1"]],
+  ["color.(?:light|dark).*", [/^oklch\((?:0|1|0?\.\d+) (?:0|0?\.\d+) 0*(?:(?:[0-9]|[1-9][0-9]|[12][0-9][0-9]|3[0-5][0-9])(?:\.\d+)?|360(?:\.0+)?)\)$/, "oklch(L C H), opaque, with L from 0 to 1 and H on the circle"]],
   ["radius", length], ["font.*", text], ["shadow.*", text], ["dropShadow.*", text],
   ["motion.duration.*", [/^\d+ms$/, "a duration in ms"]], ["motion.ease.*", text], ["breakpoint.*", length],
   ["rounded.*", length], ["gradient.*", text], ["text.#", length], ["blur.*", length],
