@@ -154,3 +154,18 @@ it.effect(`Serialize concurrent database graph mutations so neither update is lo
     assert.strictEqual(snap.revision, 2)
   })
 })
+
+it.effect(`Resolve an identity and read relationships past padding on tenant, source and value (spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person")`, effect () => {
+  provide makeMemoryGraphStoreLayer() {
+    try addGraphEntity("owner", "ada", "Ada Lovelace")
+    try addGraphEntity("owner", "grace", "Grace Hopper")
+    try addGraphRelationship({ edgeSpace: "owner", fromId: "ada", toId: "grace", relation: "knows" })
+    try recordGraphIdentity({ tenant: "owner", entity: "ada", identitySource: "email", identityValue: "ada@example.com" })
+    const resolved = try resolveIdentity(" owner ", " email ", " ada@example.com ")
+    const edges = try readRelationships(" owner ")
+    try Effect.try(() => {
+      assert.strictEqual(resolved, "ada")
+      assert.deepStrictEqual(edges, [{ edgeSpace: "owner", fromId: "ada", toId: "grace", relation: "knows" }])
+    })
+  }
+})
