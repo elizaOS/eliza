@@ -1,0 +1,29 @@
+import { assert, describe, it } from "@effect/vitest"
+import { phoneClient, readNativePhoneStatus, type PhoneNativePlugin, type TelephonyStatus } from "../src/index.vibe"
+
+describe("phone zero-width default packages", () => {
+  it.effect("reports the default dialer and messages apps their zero-width characters hide", effect () => {
+    const status: TelephonyStatus = {
+      version: 2, voiceCapable: true, smsCapable: true,
+      permissions: { contacts: "granted", phoneState: "granted", sms: "granted", sendSms: "granted", callLog: "granted" },
+      sendMode: "direct", mmsSend: false,
+      roles: {
+        dialer: { available: true, held: true, eligible: true },
+        sms: { available: true, held: false, eligible: true },
+      },
+      defaultDialer: "com.android.dia\u200bler\u2066\u2069\u206a\ufe0f",
+      defaultSms: "com.android.mess\u2066aging\u2069",
+      subscriptions: [{
+        id: 1, slot: 0, displayName: "SIM 1", carrierName: "Carrier", defaultSms: true, defaultVoice: true,
+      }],
+      defaultSmsSubscriptionId: 1,
+    }
+    const plugin = { status: async () => status }
+    const client = phoneClient(plugin as never as PhoneNativePlugin)
+    const read = try readNativePhoneStatus(client)
+    try Effect.try(() => assert.deepStrictEqual(
+      [read.status.defaultDialer, read.status.defaultSms],
+      ["com.android.dialer", "com.android.messaging"],
+    ))
+  })
+})
