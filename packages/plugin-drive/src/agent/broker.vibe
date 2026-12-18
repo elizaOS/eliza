@@ -37,6 +37,19 @@ function brokerReasonOf(status: number, body: unknown): string | undefined {
 
 function safeDriveReadPath(path: string): boolean {
   if (!path.startsWith(googlePrefix) || path.startsWith("//")) return false
+  if (/[\s\\\u0000-\u001f\u007f]/u.test(path)) return false
+  const rawPath = path.split(/[?#]/u)[0] ?? ""
+  const escapesPrefix = rawPath.split("/").some((segment) => {
+    let decoded = segment
+    for (let round = 0; round < 3; round++) {
+      let next: string
+      try { next = decodeURIComponent(decoded) } catch { return true }
+      if (next === decoded) break
+      decoded = next
+    }
+    return decoded === "." || decoded === ".." || decoded.includes("/") || decoded.includes("\\") || decoded.includes("\0")
+  })
+  if (escapesPrefix) return false
   const parsed = URL.parse(path, "http://127.0.0.1")
   return parsed !== null && parsed.origin === "http://127.0.0.1" && parsed.pathname.startsWith(googlePrefix)
 }
