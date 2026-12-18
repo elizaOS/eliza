@@ -233,11 +233,12 @@ export function meetingsVerdictInput(input: unknown): boolean {
   if (typeof input !== "object" || input === null || Array.isArray(input)) return false
   const row = input as Record<string, unknown>
   const scopes = ["user-private", "agent-private", "global", "owner-private"]
+  const grants = ["NoGrant", "RedactedGrant", "FullGrant"]
   return typeof row.hasAccessContext === "boolean" && typeof row.rowExists === "boolean"
     && typeof row.rowValid === "boolean" && typeof row.isOwner === "boolean"
     && typeof row.isScopedEntity === "boolean"
     && typeof row.scope === "string" && scopes.includes(row.scope)
-    && meetingsVerdictExactId(row.grant) !== undefined && meetingsVerdictExactId(row.grant) === row.grant
+    && typeof row.grant === "string" && grants.includes(row.grant)
 }
 export function meetingsVerdictAuditLimit(value: unknown): number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 1 && value <= 10000 ? value : 500

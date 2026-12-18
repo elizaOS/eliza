@@ -28,6 +28,9 @@ it("disclose no transcript by a blank-rendering verdict grant or scope", () => {
   const input = { hasAccessContext: true, rowExists: true, rowValid: true, scope: "owner-private", isOwner: true, isScopedEntity: false, grant: "NoGrant" }
   assert.strictEqual(meetingsVerdictInput(input), true)
   assert.strictEqual(meetingsVerdictInput({ ...input, grant: "\u200b" }), false)
+  assert.strictEqual(meetingsVerdictInput({ ...input, grant: "FullGrantXYZ" }), false)
+  assert.strictEqual(meetingsVerdictInput({ ...input, grant: "FullGrant" }), true)
+  assert.strictEqual(evaluateDisclosureVerdict({ ...input, grant: "FullGrantXYZ" } as never), "NoDisclosure")
   assert.strictEqual(meetingsVerdictInput({ ...input, scope: "\u200b" }), false)
   assert.strictEqual(meetingsVerdictInput({ ...input, isOwner: "yes" }), false)
   assert.strictEqual(evaluateDisclosureVerdict({ ...input, grant: "\u200b" } as never), "NoDisclosure")
