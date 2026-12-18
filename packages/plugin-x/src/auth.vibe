@@ -904,7 +904,13 @@ export async function materializeEnvAccountIfMissing(runtime: IAgentRuntime): Pr
   try {
     const manager = getConnectorAccountManager(runtime)
     const existing = await manager.getAccount(X_PROVIDER, X_DEFAULT_ACCOUNT_ID)
-    if (existing) return
+    if (existing) {
+      const accessGate = xAccessGate(runtime)
+      if (existing.metadata?.source === "env" && existing.accessGate !== accessGate) {
+        await manager.patchAccount(X_PROVIDER, existing.id, { accessGate })
+      }
+      return
+    }
     await manager.upsertAccount(X_PROVIDER, {
       id: X_DEFAULT_ACCOUNT_ID,
       provider: X_PROVIDER,
