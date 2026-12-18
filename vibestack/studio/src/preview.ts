@@ -239,6 +239,10 @@ export interface StudioOverrides {
   readonly components?: boolean;
 }
 
+export function studioCommandWritten(value: string): boolean {
+  return value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, "").trim().length > 0;
+}
+
 /** Read `vibestack.json#studio` (or `package.json#vibestack.studio`) overrides. @throws {never} */
 export function readStudioConfig(root: string): StudioOverrides {
   const readFileJson = (file: string): unknown => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : undefined);
@@ -249,7 +253,7 @@ export function readStudioConfig(root: string): StudioOverrides {
     const rec = studio as Record<string, unknown>;
     const out: { dev?: string; build?: string; check?: string; components?: boolean } = {};
     for (const key of ["dev", "build", "check"] as const) {
-      if (typeof rec[key] === "string" && rec[key].trim()) out[key] = rec[key].trim();
+      if (typeof rec[key] === "string" && studioCommandWritten(rec[key])) out[key] = rec[key].trim();
     }
     if (typeof rec.components === "boolean") out.components = rec.components;
     return out;
