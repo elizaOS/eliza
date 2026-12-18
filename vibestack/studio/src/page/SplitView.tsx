@@ -12,7 +12,59 @@ import { StateGraphCanvas } from "./StateGraph.tsx";
 import { graphOf, openComponent, openStateFocus, type Working } from "./studio.ts";
 import { IconButton } from "./text.tsx";
 
-function pickLayoutRoot(spec: Working | undefined, index: ComponentIndex, hierarchy: Hierarchy): Component | undefined {
+// eslint-disable-next-line no-control-regex
+export function splitNameText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function splitNameSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const splitNameValueIdFields = new Set(["name", "id", "kind", "type", "source"])
+const splitNameValueSourceFields = new Set([])
+export function splitNameValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (splitNameValueIdFields.has(field)) return splitNameText(value)
+    if (splitNameValueSourceFields.has(field)) return splitNameSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(splitNameValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = splitNameText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (splitNameValueIdFields.has(field) || splitNameValueSourceFields.has(field)) ? field : clean
+      const cleaned = splitNameValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function splitNameName(value: unknown): string {
+  return typeof value === "string" ? splitNameText(value) : ""
+}
+
+function pickLayoutRoot(rawSpec: Working | undefined, rawIndex: ComponentIndex, hierarchy: Hierarchy): Component | undefined {
+  const spec = splitNameValue(rawSpec) as Working | undefined;
+  const index = splitNameValue(rawIndex) as ComponentIndex;
   const isRoot = (c: Component) => !c.part && !hierarchy.parentOf.has(c.name);
   if (spec) {
     const exactRootWithChildren = index.components.find((c) => c.model?.spec === spec.file && isRoot(c) && Boolean(c.children?.length));
@@ -29,14 +81,17 @@ function pickLayoutRoot(spec: Working | undefined, index: ComponentIndex, hierar
 }
 
 export function SplitView({
-  spec,
-  graph,
-  index,
+  spec: rawSpec,
+  graph: rawGraph,
+  index: rawIndex,
 }: {
   spec: Working | undefined;
   graph: SpecModelGraph | undefined;
   index: ComponentIndex | undefined;
 }) {
+  const spec = splitNameValue(rawSpec) as Working | undefined;
+  const graph = splitNameValue(rawGraph) as SpecModelGraph | undefined;
+  const index = splitNameValue(rawIndex) as ComponentIndex | undefined;
   const preview = usePreviewHost();
   const hierarchy = useMemo(() => (index ? buildHierarchy(index) : undefined), [index]);
   const layoutRoot = useMemo(
