@@ -32,14 +32,15 @@ export function actorFromAccessContext(
   if (ctx.requesterEntityId === agentId) {
     return { entityId: agentId, role: "AGENT" }
   }
-  if (ctx.isOwner || ctx.role === "OWNER") {
+  const role = typeof ctx.role === "string" ? ctx.role.trim().toUpperCase() : ctx.role
+  if (ctx.isOwner || role === "OWNER") {
     return { entityId: ctx.requesterEntityId, role: "OWNER" }
   }
-  switch (ctx.role) {
+  switch (role) {
     case "ADMIN":
     case "USER":
     case "GUEST":
-      return { entityId: ctx.requesterEntityId, role: ctx.role }
+      return { entityId: ctx.requesterEntityId, role }
     default:
       return { entityId: ctx.requesterEntityId, role: "UNRESOLVED" }
   }
