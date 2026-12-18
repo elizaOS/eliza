@@ -9,4 +9,8 @@ it("A sign-in method reads past its spelling", async () => {
   const client = signInClient({ startEmail: async () => ({ request: 1, attempt: 1, verdict: "signed-in-\u206aas", credentialId: "cred-1", google: "con\u2069nected" }) } as never)
   assert.deepStrictEqual(await client.start({ method: "Email", environment: "production", email: "a@example.com" } as never), { request: 1, attempt: 1, verdict: { kind: "SignedInAs", credentialId: "cred-1", google: "GoogleConnected" } })
   await assert.rejects(() => client.start({ method: "carrier-pigeon", environment: "production" } as never))
+  const asked: unknown[] = []
+  const service = signInClient({ serviceInfo: async (options: unknown) => { asked.push(options); return { outcome: "service_unavailable" } } } as never)
+  assert.deepStrictEqual(await service.serviceDocument({ environment: " Prod\u2066uction " } as never), { kind: "ServiceUnavailable", environment: "production" })
+  assert.deepStrictEqual(asked, [{ environment: "production" }])
 })

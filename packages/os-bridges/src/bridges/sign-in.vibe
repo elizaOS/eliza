@@ -255,7 +255,8 @@ effect function reauthenticated(plugin: ElizaSignInPlugin, options: SignInOption
   return try receipt("reauthenticate", () => plugin.reauthenticate(start))
 }
 
-effect function readinessAnswer(plugin: ElizaSignInPlugin, environment: EnvironmentName, retry: boolean | undefined) {
+effect function readinessAnswer(plugin: ElizaSignInPlugin, rawEnvironment: EnvironmentName, retry: boolean | undefined) {
+  const environment = signInText(rawEnvironment).toLowerCase() as EnvironmentName
   const status = try answer("status", Status, () => plugin.status(retry === undefined ? { environment } : { environment, retry }))
   return { readiness: readinessOf(status), account: accountOf(status.account) }
 }
@@ -275,8 +276,10 @@ export function signInClient(plugin: ElizaSignInPlugin = nativeSignIn()): SignIn
     signOut: (options) => settled(map(answer("signOut", SignedOut, () => signOut(options)), (reply) => accountOf(reply.account))),
     status: ({ environment, retry }) => settled(readinessAnswer(plugin, environment, retry)),
     readiness: ({ environment, retry }) => settled(map(readinessAnswer(plugin, environment, retry), (status) => status.readiness)),
-    serviceDocument: ({ environment }) =>
-      settled(map(answer("serviceInfo", Service, () => plugin.serviceInfo({ environment })), (reply) => serviceOf(environment, reply))),
+    serviceDocument: ({ environment: rawEnvironment }) => {
+      const environment = signInText(rawEnvironment).toLowerCase() as EnvironmentName
+      return settled(map(answer("serviceInfo", Service, () => plugin.serviceInfo({ environment })), (reply) => serviceOf(environment, reply)))
+    },
     addListener: async (eventName, listener) =>
       (await settled(nativeCall(PLUGIN, "addListener", () => plugin.addListener(signInText(eventName) as typeof eventName, (event) => runFork(listened(signInText(eventName) as typeof eventName, listener, event)))))) as PluginListenerHandle,
   }
