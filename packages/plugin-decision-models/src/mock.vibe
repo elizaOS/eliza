@@ -161,29 +161,39 @@ export function createCalibratedMockDecisionModel(options: CalibratedMockOptions
         retryable: true,
       })
     }
-    try validateDecisionParams(params, provider)
-    const encodedImages = try encodeDecisionImages(params.images, provider, MAX_CLEF2_IMAGES, MAX_CLEF2_IMAGE_BYTES)
+    // Normalise the question type before admission validation, which
+    // compares it exactly against choice/score/noul.
+    const questions = Object.fromEntries(Object.entries(params.questions).map(([id, question]) => [id, {
+      ...question,
+      // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+      type: question.type.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim(),
+    }])) as DecisionParams["questions"]
+    const normalized: DecisionParams = { ...params, questions }
+    try validateDecisionParams(normalized, provider)
+    const encodedImages = try encodeDecisionImages(normalized.images, provider, MAX_CLEF2_IMAGES, MAX_CLEF2_IMAGE_BYTES)
     const stateTokens = new Set(tokenize(params.state))
     const answers: Record<string, DecisionAnswer> = Object.create(null)
-    for (const [id, question] of Object.entries(params.questions)) {
-      const custom = options.resolver?.(id, question, params)
+    for (const [id, question] of Object.entries(normalized.questions)) {
+      const custom = options.resolver?.(id, question, normalized)
       if (custom !== undefined) {
         answers[id] = custom
         continue
       }
-      if (question.type === "noul") {
+      // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+      const questionType = question.type.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+      if (questionType === "noul") {
         answers[id] = scoreNoul(stateTokens, question)
-      } else if (question.type === "choice") {
+      } else if (questionType === "choice") {
         answers[id] = scoreChoice(stateTokens, question, temperature)
       } else {
         answers[id] = scoreRubric(stateTokens, question, temperature)
       }
     }
-    const serializedLen = JSON.stringify(params.state).length + JSON.stringify(params.questions).length
+    const serializedLen = JSON.stringify(normalized.state).length + JSON.stringify(normalized.questions).length
     const imageTokens = encodedImages.length * 256
     return {
       provider,
-      model: params.model ?? defaultModel,
+      model: normalized.model ?? defaultModel,
       answers,
       usage: {
         inputTokens: Math.max(1, Math.ceil(serializedLen / 4) + imageTokens),
