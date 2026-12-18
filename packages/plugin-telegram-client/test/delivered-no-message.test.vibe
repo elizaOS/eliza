@@ -1,0 +1,39 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { conversationScreen, telegramAccountClient } from "../src/index.vibe"
+
+const msgOne = {
+  id: 102, chat: "user:2001", from: "user:2001", fromName: "Bo Chen", date: 1730001060,
+  text: "See you at noon", out: false, mentioned: false, reactions: [],
+}
+
+it.effect("an edit answered delivered with no message back is unknown, and the shown row stays honestly stale", effect () => {
+  const client = telegramAccountClient({
+    effect request(_method, path, body) {
+      if (path.endsWith("/front")) {
+        const chat = typeof body === "object" && body !== null && "chat" in body && typeof body.chat === "string" ? body.chat : ""
+        return { status: 200, body: { chat } }
+      }
+      if (path.includes("/history")) {
+        return { status: 200, body: { messages: [msgOne], cursor: "", unread: 0, readUpTo: 102 } }
+      }
+      if (path.endsWith("/send")) {
+        return { status: 200, body: { outcome: "delivered", message: { ...msgOne, id: 105, from: "user:1001", fromName: "Ana Silva", text: "On my way", out: true } } }
+      }
+      if (path.endsWith("/edit")) {
+        return { status: 200, body: { outcome: "delivered" } }
+      }
+      return { status: 200, body: {} }
+    },
+  })
+  const screen = try conversationScreen(client)
+  assert.isTrue(try screen.send({ type: "sessionChanged", signedIn: true }))
+  assert.isTrue(try screen.send({ type: "openChat", chat: "user:2001", kind: "DirectMessage", canPost: true, front: false }))
+  assert.isTrue(try screen.send({ type: "send", text: "On my way" }))
+  assert.isTrue(try screen.send({ type: "edit", msg: 105, text: "On my way now" }))
+  const view = try screen.view()
+  try Effect.try(() => {
+    assert.strictEqual(view.told?.outcome, "unknown")
+    assert.strictEqual(view.messages[0]?.text, "On my way")
+  })
+})
