@@ -21,9 +21,30 @@ export const VITEST_CONFIG_NAMES = [
   "vite.config.mjs",
 ];
 
+// Text is the source normaliser plus trim: one shared implementation,
+// so the two can never drift apart.
+export function typescriptEvidenceText(value: string): string {
+  return typescriptEvidenceSource(value).trim();
+}
+
+// eslint-disable-next-line no-control-regex
+export function typescriptEvidenceSource(value: string): string {
+  // NFKC folds fullwidth/mathematical letters and combining marks strip,
+  // so an identifier disguised either way still reads as the word it is;
+  // tab/newline/CR in token text are preserved.
+  return value.normalize("NFKC")
+    .replace(/[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]/gu, "")
+    .replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^H\u000b\^L\^N-\^_\u007f-\^_]/gu, "")
+}
+
+export function typescriptEvidenceTokens<T extends { text: string }>(tokens: readonly T[]): T[] {
+  return tokens.map((token) => ({ ...token, text: typescriptEvidenceSource(token.text) }))
+}
+
 type Tokens = NonNullable<ReturnType<typeof tokenize>>;
 
-export function scriptTests(tokens: Tokens) {
+export function scriptTests(rawTokens: Tokens) {
+  const tokens = typescriptEvidenceTokens(rawTokens) as Tokens;
   const word = (i: number) => /^[A-Za-z_$][\w$]*$/.test(tokens[i]?.text ?? "");
   const closing = new Int32Array(tokens.length).fill(-1);
   const openAt: number[] = [];
