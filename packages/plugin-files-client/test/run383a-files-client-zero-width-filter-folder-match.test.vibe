@@ -10,4 +10,13 @@ describe("decodeFilesFilter zero-width folder", () => {
       assert.isTrue(filterMatches(filter, entry))
     })
   })
+
+  it.effect("keeps a folder name whose ZWNJ is part of the name", effect () => {
+    const filter = try decodeFilesFilter({ folder: "می\u200cخواهم" })
+    const entry = { path: "می\u200cخواهم/notes.txt", name: "notes.txt", directory: false, mimeType: "text/plain", size: 1, modified: 1 }
+    try Effect.try(() => {
+      assert.strictEqual(filter.folder, "می\u200cخواهم")
+      assert.isTrue(filterMatches(filter, entry))
+    })
+  })
 })
