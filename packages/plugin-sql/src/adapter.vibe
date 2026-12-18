@@ -639,14 +639,8 @@ export function sqlEntityExactId(value: unknown): string | undefined {
 }
 
 export function sqlEntityIds(values: readonly unknown[]): string[] | undefined {
-  const seen = new Set<string>()
-  for (const value of values) {
-    const key = typeof value === "string" ? value.trim() : ""
-    if (key !== "" && seen.has(key)) return undefined
-    seen.add(key)
-  }
-  return values.every((value) => sqlEntityExactId(value) !== undefined)
-    ? values.map((value) => sqlEntityExactId(value) ?? "") : undefined
+  if (!values.every((value) => sqlEntityExactId(value) !== undefined)) return undefined
+  return [...new Set(values.map((value) => sqlEntityExactId(value) ?? ""))]
 }
 export function sqlEntityNames(values: readonly unknown[] | undefined): string[] | undefined {
   if (values === undefined) return []
@@ -891,6 +885,8 @@ export function sqlEntityRelationship(row: { readonly id?: unknown; readonly sou
       this.requireOpen()
     }
 
+    // Rows whose identity names nothing visible are silently dropped, so
+    // the returned ids can be fewer than the inputs and do not align by index.
     async createEntities(entities: Entity[]): Promise<UUID[]> {
       entities = entities.filter((entity) => sqlEntityRow(entity))
       const client = this.requireOpen()
@@ -1033,6 +1029,8 @@ export function sqlEntityRelationship(row: { readonly id?: unknown; readonly sou
       }))
     }
 
+    // Rows whose identity names nothing visible are silently dropped, so
+    // the returned ids can be fewer than the inputs and do not align by index.
     async createComponents(components: Component[]): Promise<UUID[]> {
       components = components.filter((comp) => sqlEntityComponent(comp))
       const client = this.requireOpen()
@@ -1159,6 +1157,8 @@ export function sqlEntityRelationship(row: { readonly id?: unknown; readonly sou
       return this.filterVisible(res.rows)
     }
 
+    // Rows whose identity names nothing visible are silently dropped, so
+    // the returned ids can be fewer than the inputs and do not align by index.
     async createWorlds(worlds: World[]): Promise<UUID[]> {
       worlds = worlds.filter((world) => sqlEntityWorld(world))
       const client = this.requireOpen()
@@ -1228,6 +1228,8 @@ export function sqlEntityRelationship(row: { readonly id?: unknown; readonly sou
       return this.filterVisible(res.rows).slice(offset, limit === undefined ? undefined : offset + limit)
     }
 
+    // Rows whose identity names nothing visible are silently dropped, so
+    // the returned ids can be fewer than the inputs and do not align by index.
     async createRooms(rooms: Room[]): Promise<UUID[]> {
       rooms = rooms.filter((room) => sqlEntityRoom(room))
       const client = this.requireOpen()
@@ -1380,10 +1382,14 @@ export function sqlEntityRelationship(row: { readonly id?: unknown; readonly sou
     }
 
     async areRoomParticipants(pairs: Array<{ roomId: UUID; entityId: UUID }>): Promise<boolean[]> {
-      if (pairs.some((pair) => !sqlEntityParticipant(pair))) return pairs.map(() => false)
-      const client = this.requireOpen()
       const results: boolean[] = []
+      let client: SqlQueryClient | undefined
       for (const p of pairs) {
+        if (!sqlEntityParticipant(p)) {
+          results.push(false)
+          continue
+        }
+        client ??= this.requireOpen()
         const res = await client.query<{ id: UUID }>(
           "SELECT id FROM eliza_participants WHERE tenant_id = $1 AND agent_id = $2 AND room_id = $3 AND entity_id = $4",
           [this.actor.tenantId, this.actor.agentId, p.roomId, p.entityId],
@@ -1456,6 +1462,8 @@ export function sqlEntityRelationship(row: { readonly id?: unknown; readonly sou
       }
     }
 
+    // Rows whose identity names nothing visible are silently dropped, so
+    // the returned ids can be fewer than the inputs and do not align by index.
     async createMemories(memories: Array<{ memory: Memory; tableName: string; unique?: boolean }>): Promise<UUID[]> {
       memories = memories.filter((entry) => sqlEntityMemory(entry.memory, entry.tableName))
       const client = this.requireOpen()

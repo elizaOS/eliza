@@ -26,7 +26,8 @@ it("blank-rendering text reads as unset", () => {
 
 it("store no SQL entity, component, world or room by a blank-rendering identity", () => {
   assert.deepStrictEqual(sqlEntityIds(["entity-1", "entity-2"]), ["entity-1", "entity-2"])
-  assert.strictEqual(sqlEntityIds(["entity-1", "entity-1"]), undefined)
+  assert.deepStrictEqual(sqlEntityIds(["entity-1", "entity-1"]), ["entity-1"])
+  assert.deepStrictEqual(sqlEntityIds(["entity-2", "entity-1", "entity-2"]), ["entity-2", "entity-1"])
   assert.strictEqual(sqlEntityIds(["entity-1", "\u200b"]), undefined)
   assert.deepStrictEqual(sqlEntityNames(["Ana", "Bo"]), ["Ana", "Bo"])
   assert.strictEqual(sqlEntityRow({ id: "entity-1", names: ["Ana"] }), true)
