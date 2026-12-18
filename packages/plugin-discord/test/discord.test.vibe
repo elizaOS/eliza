@@ -23,8 +23,7 @@ import {
   createStatusReactionController,
   createTurnDrainRegistry,
   deterministicDiscordNonce,
-  DISCORD_ACCOUNT_POLICY_CACHE_KEY,
-  DISCORD_CAPABILITY_MATRIX,
+  DISCORD_PARITY_MATRIX,
   discordAccountsProvider,
   discordCapabilitiesProvider,
   discordChannelStateProvider,
@@ -1041,6 +1040,19 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
     const policy = try promise(() => readDiscordAccountPolicy(runtime))
     const disabledOld = isDiscordAccountDisabledByPolicy(policy, { accountId: "default", token: "tok-alpha" })
     const disabledNew = isDiscordAccountDisabledByPolicy(policy, { accountId: "default", token: "tok-beta" })
+    const malformedRuntime = try makeRuntime({ DISCORD_API_TOKEN: "tok-alpha" })
+    try promise(() => malformedRuntime.setCache("discord/connector-account-policy/v1", {
+      default: { tokenFingerprint: 123, disabledAt: 1000 },
+    }))
+    const malformedProvider = createDiscordConnectorAccountProvider(malformedRuntime)
+    const listOutcome = try promise(() => malformedProvider.listAccounts().then(
+      () => "resolved",
+      (error) => error instanceof Error ? error.message : String(error),
+    ))
+    const startOutcome = try promise(() => DiscordService.start(malformedRuntime).then(
+      () => "resolved",
+      (error) => error instanceof Error ? error.message : String(error),
+    ))
 
     try Effect.try(() => {
       assert.isTrue(join1.ok)
@@ -1075,10 +1087,12 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.strictEqual(deterministicDiscordNonce("seed").length, 24)
       assert.isTrue(disabledOld)
       assert.isFalse(disabledNew)
+      assert.include(listOutcome, "malformed")
+      assert.include(startOutcome, "malformed")
     })
   })
 
-  it.effect("Verifies wire-strict actions, promoted virtuals, providers, routes, and evaluator (spec/discord/index.md, \"Story: Route Discord messages and commands through the account that received them\")", () => effect {
+  it.effect("Verifies consolidated wire-strict actions, promoted virtuals, providers, routes, and evaluator (spec/discord/index.md, \"Story: Route Discord messages and commands through the account that received them\")", () => effect {
     const localService = new DiscordLocalService()
     localService.seedInventory(
       [{ id: "900000000000000001", name: "HQ" }],
@@ -1193,7 +1207,7 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.strictEqual(oauthBlankRefusal, "DISCORD_APPLICATION_ID is not set.")
       assert.isTrue(Array.isArray(facts))
       assert.isFalse(dmDeliver.delivered)
-      assert.strictEqual(DISCORD_CAPABILITY_MATRIX.length, 14)
+      assert.strictEqual(DISCORD_PARITY_MATRIX.length, 14)
     })
   })
 
@@ -1246,26 +1260,6 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       const asciiSummary = discordMessageAction.summarize?.({ success: true, text: "a".repeat(300) } as never, { action: "send", channelId: "1" } as never)
       assert.strictEqual(asciiSummary?.length, 160)
       assert.strictEqual(asciiSummary, `DISCORD_MESSAGE(send ch=1): ${"a".repeat(132)}`)
-    })
-  })
-
-  it.effect("Refuses to start or list accounts when the stored disable policy is malformed (spec/discord/coordination.md, \"Disconnecting an account disables only the fingerprinted token\")", () => effect {
-    const runtime = try makeRuntime({ DISCORD_API_TOKEN: "tok-alpha" })
-    try promise(() => runtime.setCache(DISCORD_ACCOUNT_POLICY_CACHE_KEY, {
-      default: { tokenFingerprint: 123, disabledAt: 1000 },
-    }))
-    const provider = createDiscordConnectorAccountProvider(runtime)
-    const listOutcome = try promise(() => provider.listAccounts().then(
-      () => "resolved",
-      (error) => error instanceof Error ? error.message : String(error),
-    ))
-    const startOutcome = try promise(() => DiscordService.start(runtime).then(
-      () => "resolved",
-      (error) => error instanceof Error ? error.message : String(error),
-    ))
-    try Effect.try(() => {
-      assert.include(listOutcome, "malformed")
-      assert.include(startOutcome, "malformed")
     })
   })
 })
