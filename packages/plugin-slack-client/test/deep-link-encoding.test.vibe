@@ -1,0 +1,11 @@
+// spec/slack/screen.md, "Story: Browse my Slack workspaces from the device"
+import { assert, it } from "@effect/vitest"
+import { slackConversationDeepLink, slackDraftDeepLink } from "../src/client.vibe"
+
+it.effect('keeps each deep-link id inside its own path segment (spec/slack/screen.md, "Story: Browse my Slack workspaces from the device")', () => effect {
+  try Effect.try(() => {
+    assert.strictEqual(slackConversationDeepLink("acct/1", "chan?x=1#frag", "123.456"), "/slack/conversations/acct%2F1/chan%3Fx%3D1%23frag/123.456")
+    assert.strictEqual(slackDraftDeepLink("draft/1?x"), "/slack/drafts/draft%2F1%3Fx")
+    assert.strictEqual(slackConversationDeepLink("acct1", "C123"), "/slack/conversations/acct1/C123")
+  })
+})
