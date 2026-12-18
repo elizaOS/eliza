@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { railNameText, railNameValue } from "../src/page/Rail.tsx"
+
+it("reads past its spelling", () => {
+  assert.strictEqual(railNameText(" comp\u2066onents "), "components")
+  assert.strictEqual(railNameText("Gre\u2069en"), "Green")
+  assert.strictEqual(railNameText("sto\u206ary"), "story")
+  assert.deepStrictEqual(railNameValue({ view: "a\ufe0f", note: " keep\u200cme\u2069 " }), { view: "a", note: " keep\u200cme\u2069 " })
+})
