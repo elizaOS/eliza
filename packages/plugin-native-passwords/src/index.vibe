@@ -78,7 +78,7 @@ export effect function removeVaultEntry(
   const status = try tryPromise(() => device.status())
   const authority = vaultAuthorityFromStatus(status, {
     appOwner: options.appOwner,
-    expectedRevisionMatches: options.expectedRevision === options.currentRevision,
+    expectedRevisionMatches: Number.isSafeInteger(options.expectedRevision) && Number.isSafeInteger(options.currentRevision) && options.expectedRevision >= 0 && options.currentRevision >= 0 && options.expectedRevision === options.currentRevision,
   })
   try requireVaultAuthority(authority, "RemoveVaultEntry")
   try tryPromise(() => device.remove(options.id, options.expectedRevision))
