@@ -10,8 +10,8 @@ on:
 permissions: {}
 
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' && (github.event.number || github.event.pull_request.number) > 0 && format('ci-pr-{0}', github.event.number || github.event.pull_request.number) || format('ci-retire-{0}-{1}', github.run_id, github.run_attempt) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' && (github.event.number || github.event.pull_request.number) > 0 }}
+  group: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' && (github.event.number || github.event.pull_request.number) > 0 && format('ci-pr-{0}', github.event.number || github.event.pull_request.number) || (github.event_name == 'schedule' && 'ci-retire-schedule' || format('ci-retire-{0}-{1}', github.run_id, github.run_attempt)) }}
+  cancel-in-progress: ${{ (github.event_name == 'pull_request' && github.run_attempt == '1' && (github.event.number || github.event.pull_request.number) > 0) || github.event_name == 'schedule' }}
 
 jobs:
   retire-verification:
