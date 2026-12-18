@@ -27,6 +27,7 @@ it("blank-rendering text reads as unset", () => {
 it("schedule no workflow host task by a blank-rendering key or cron", () => {
   assert.strictEqual(workflowsScheduleKey("schedule-1"), "schedule-1")
   assert.strictEqual(workflowsScheduleKey("\u200b"), undefined)
+  assert.strictEqual(workflowsScheduleKey(" schedule-1 "), "schedule-1")
   assert.strictEqual(workflowsScheduleDue(0), true)
   assert.strictEqual(workflowsScheduleDue(Number.NaN), false)
   assert.strictEqual(workflowsScheduleCron("0 9 * * *", 0, "Asia/Jakarta", undefined), true)

@@ -494,11 +494,12 @@ export function runtimeWorkflowHost(runtime: IAgentRuntime): WorkflowHost {
     },
     scheduler: {
       effect set(key, dueAt, metadata) {
-        if (workflowsScheduleKey(key) === undefined || !workflowsScheduleDue(dueAt)) return
-        const held = (try scheduled()).filter((task) => taskKey(task) === key && task.id !== undefined)
+        const normalized = workflowsScheduleKey(key)
+        if (normalized === undefined || !workflowsScheduleDue(dueAt)) return
+        const held = (try scheduled()).filter((task) => taskKey(task) === normalized && task.id !== undefined)
         const [kept, ...surplus] = held
         if (surplus.length > 0) try tasks(() => runtime.deleteTasks(surplus.flatMap((task) => task.id === undefined ? [] : [task.id])))
-        const fields = { dueAt, metadata: { ...metadata, workflowScheduleKey: key } }
+        const fields = { dueAt, metadata: { ...metadata, workflowScheduleKey: normalized } }
         if (kept?.id === undefined) {
           try tasks(() => runtime.createTasks([{ name: WORKFLOW_SCHEDULE_TASK, description: "Admit the next occurrence of a reviewed workflow schedule", tags: ["queue", scheduleTag], ...fields }]))
         } else {
@@ -507,8 +508,9 @@ export function runtimeWorkflowHost(runtime: IAgentRuntime): WorkflowHost {
         }
       },
       effect clear(key) {
-        if (workflowsScheduleKey(key) === undefined) return
-        const ids = (try scheduled()).flatMap((task) => taskKey(task) === key && task.id !== undefined ? [task.id] : [])
+        const normalized = workflowsScheduleKey(key)
+        if (normalized === undefined) return
+        const ids = (try scheduled()).flatMap((task) => taskKey(task) === normalized && task.id !== undefined ? [task.id] : [])
         if (ids.length > 0) try tasks(() => runtime.deleteTasks(ids))
       },
       keys: map(scheduled(), (found) => found.flatMap((task) => taskKey(task) ?? [])),
