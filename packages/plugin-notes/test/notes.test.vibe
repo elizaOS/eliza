@@ -530,6 +530,8 @@ it.effect('Import saved Notes documents once, exactly, and never over the collec
     trashRecordingCleanup: [{ operationId: turnId(1), noteId: "erased-voice", audioId: "audio-retained", deletedAt: sourceDoc.persistedAt }],
   })
   assert.equal(try code(notesOver(broken, { savedImport: true }).snapshot()), "NOTES_STORE_UNAVAILABLE")
+  broken.savedImport.raw = JSON.stringify({ ...sourceDoc, noteCreations: { "workflow-step": "no-such-note" } })
+  assert.equal(try code(notesOver(broken, { savedImport: true }).snapshot()), "NOTES_STORE_UNAVAILABLE")
   broken.savedImport.raw = "{"
   assert.equal(try code(notesOver(broken, { savedImport: true }).snapshot()), "NOTES_STORE_UNAVAILABLE")
   assert.isUndefined(broken.kept.value)
