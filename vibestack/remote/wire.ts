@@ -262,7 +262,7 @@ export const MAX_LINE_BYTES = 16 * 1024 * 1024;
 
 /** Splits a byte stream into lines and hands each complete one to `onLine`. */
 export function lineReader(onLine: (line: string) => void, options: { maxLength?: number; onOverflow?: (error: Error) => void } = {}): (chunk: Buffer | string) => void {
-  const maxLength = options.maxLength ?? MAX_LINE_BYTES;
+  const maxLength = options.maxLength !== undefined && Number.isSafeInteger(options.maxLength) && options.maxLength > 0 ? options.maxLength : MAX_LINE_BYTES;
   const decoder = new StringDecoder("utf8");
   let pending = "";
   let overflowed = false;
