@@ -44,13 +44,25 @@ export effect function reserveJournalEntry(
     })
   }
   if (client !== undefined) {
-    try tryPromise(() => client.reserve({
+    const stored = try tryPromise(() => client.reserve({
       scope: held.ownerScope,
       proposalId: held.proposalId,
       operationId: held.operationId,
       operationHash: held.operationHash,
       record,
     }))
+    const entry = stored.entry
+    if (
+      entry.phase !== "reserved" ||
+      entry.scope !== held.ownerScope ||
+      entry.proposalId !== held.proposalId ||
+      entry.operationId !== held.operationId ||
+      entry.operationHash !== held.operationHash
+    ) {
+      throw new ActionJournalRefused({
+        reason: `Durable journal entry for proposal "${held.proposalId}" in scope "${held.ownerScope}" does not hold this reservation.`,
+      })
+    }
   }
   return next
 }
