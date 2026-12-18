@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { assetFingerprint, assetLinkTarget } from "../src/native-clients/asset-links.vibe"
+it("Asset links read past their spelling", () => {
+  const spelled = "ab12\u2066cd34".repeat(8)
+  const plain = "AB:12:CD:34:".repeat(8).slice(0, -1)
+  assert.strictEqual(assetFingerprint(spelled), plain)
+  assert.strictEqual(assetFingerprint(" ab12\u2066cd34 "), "")
+  assert.strictEqual(assetFingerprint("zz".repeat(32)), "")
+  const target = assetLinkTarget(" Com.Example.App\u2069 ", [spelled, plain.toLowerCase()+"\u206a", "ef56\ufe0f"])
+  assert.strictEqual(target.package_name, "com.example.app")
+  assert.deepStrictEqual(target.sha256_cert_fingerprints, [plain])
+})
