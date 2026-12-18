@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { secureStoreClient } from "../src/bridges/secure-store.vibe"
+
+it("No secure store write confirms by a removal outcome", async () => {
+  const swapped = secureStoreClient({ set: async () => ({ ok: true, outcome: "Removed" }), remove: async () => ({ ok: true, outcome: "Written" }) } as never)
+  let writeRefused = false
+  try { await swapped.set({} as never) } catch { writeRefused = true }
+  assert.strictEqual(writeRefused, true)
+  let removeRefused = false
+  try { await swapped.remove({} as never) } catch { removeRefused = true }
+  assert.strictEqual(removeRefused, true)
+  const honest = secureStoreClient({ set: async () => ({ ok: true, outcome: "Written" }), remove: async () => ({ ok: true, outcome: "Removed" }) } as never)
+  assert.deepStrictEqual(await honest.set({} as never), { ok: true, outcome: "Written" })
+  assert.deepStrictEqual(await honest.remove({} as never), { ok: true, outcome: "Removed" })
+})
