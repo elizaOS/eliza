@@ -1,0 +1,35 @@
+import { assert, describe, it } from "@effect/vitest"
+import { inspectSmsSendStatus, sendNativeMms, sendNativeSms } from "../src/index.vibe"
+
+describe("messages zero-width send status", () => {
+  it.effect("reports the send status its zero-width characters hide", effect () => {
+    const device = {
+      status: async () => ({
+        smsCapable: true,
+        permissions: { sms: "granted", sendSms: "granted", phoneState: "granted" },
+        roles: { sms: { held: true } },
+      }),
+      sendSms: async () => ({ status: "sen\u200bt\u2066\u2069\u206a\ufe0f", parts: [{ sent: "succ\u2066ess" }, { sent: "fai\u2069led" }] }),
+      sendMms: async () => ({ status: "sen\u2066t\u2069" }),
+      smsSendResult: async () => ({ status: "cancel\u2066led\u2069", parts: [] }),
+    }
+    const sent = try sendNativeSms({
+      review: {} as never, operationId: "op-123" as never, confirmedExactContent: true,
+    }, device as never)
+    const inspected = try inspectSmsSendStatus({
+      review: {} as never, operationId: "op-123" as never,
+    }, device as never)
+    const mms = try sendNativeMms({
+      review: {} as never, operationId: "op-123" as never, confirmedExactContent: true,
+    }, device as never)
+    try Effect.try(() => {
+      assert.strictEqual(sent.parts.providerAccepted, true)
+      assert.strictEqual(sent.parts.appliedParts, 1)
+      assert.strictEqual(sent.parts.rejectedParts, 1)
+      assert.strictEqual(inspected.parts.providerAccepted, false)
+      assert.strictEqual(inspected.parts.rejectedParts, 1)
+      assert.strictEqual(mms.parts.providerAccepted, true)
+      assert.strictEqual(mms.parts.appliedParts, 1)
+    })
+  })
+})
