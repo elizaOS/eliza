@@ -1,0 +1,13 @@
+// spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits"
+import { assert, it } from "@effect/vitest"
+import { readProviderOptions } from "../src/provider-options.vibe"
+
+it.effect('provider options carrying a number JSON cannot hold are not read as options (spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits")', effect () => {
+  assert.isUndefined(readProviderOptions({ anthropic: { thinking: { type: "enabled", budgetTokens: Number.NaN } } }))
+  assert.isUndefined(readProviderOptions({ anthropic: { maxBreakpoints: Number.POSITIVE_INFINITY } }))
+  assert.isUndefined(readProviderOptions({ anthropic: { cacheBreakpoints: [{ segmentIndex: Number.NEGATIVE_INFINITY }] } }))
+  assert.deepStrictEqual(
+    readProviderOptions({ anthropic: { thinking: { type: "enabled", budgetTokens: 4096 }, maxBreakpoints: 2 } }),
+    { anthropic: { thinking: { type: "enabled", budgetTokens: 4096 }, maxBreakpoints: 2 } },
+  )
+})
