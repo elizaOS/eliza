@@ -82,8 +82,8 @@ export function truncateBounded(
   maxLines = DEFAULT_MAX_OUTPUT_LINES,
   maxBytes = DEFAULT_MAX_OUTPUT_BYTES,
 ): TruncatedOutput {
-  const clampedLines = Math.max(1, Math.min(maxLines, PI_HARD_MAX_LINES))
-  const clampedBytes = Math.max(0, Math.min(Math.trunc(maxBytes), PI_HARD_MAX_BYTES))
+  const clampedLines = Math.max(1, Math.min(Number.isNaN(maxLines) ? DEFAULT_MAX_OUTPUT_LINES : Math.trunc(maxLines), PI_HARD_MAX_LINES))
+  const clampedBytes = Math.max(0, Math.min(Number.isNaN(maxBytes) ? DEFAULT_MAX_OUTPUT_BYTES : Math.trunc(maxBytes), PI_HARD_MAX_BYTES))
   const encoder = new TextEncoder()
   const totalBytes = encoder.encode(raw).byteLength
   const allLines = raw.length === 0 ? [] : raw.split("\n")
