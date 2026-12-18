@@ -211,9 +211,9 @@ function parseTarget(target: string, state: Todos): { readonly content: string; 
 }
 
 function statusFilterOf(raw: string): TodoListFilter {
-  const normalized = raw.trim().toLowerCase()
+  const normalized = raw.trim().toLowerCase().replace(/[\s-]+/gu, "_")
   if (normalized === "pending") return { tag: "SelectedTodoStatus", wantedStatus: "TodoPending" }
-  if (normalized === "in_progress" || normalized === "in-progress") return { tag: "SelectedTodoStatus", wantedStatus: "TodoInProgress" }
+  if (normalized === "in_progress") return { tag: "SelectedTodoStatus", wantedStatus: "TodoInProgress" }
   if (normalized === "completed" || normalized === "done") return { tag: "SelectedTodoStatus", wantedStatus: "TodoCompleted" }
   if (normalized === "cancelled" || normalized === "canceled") return { tag: "SelectedTodoStatus", wantedStatus: "TodoCancelled" }
   return { tag: "EveryTodo" }

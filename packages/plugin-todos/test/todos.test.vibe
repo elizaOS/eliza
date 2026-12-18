@@ -205,3 +205,25 @@ it.effect(`Keep symbols significant in to-do text matching (spec/assistant/todos
     assert.strictEqual(normalizeTodoText("Upgrade to C#11"), normalizeTodoText("Upgrade to C 11"))
   })
 })
+
+it.effect(`Read an in-progress status filter however its separator is typed (spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status")`, effect () => {
+  const runtime = makeRuntime("owner-in-progress")
+  const service = new TodosService(runtime)
+  void service
+  const msg = (n: number, text: string): Memory => ({
+    id: `00000000-0000-0000-0000-0000000007${String(n).padStart(2, "0")}` as UUID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text },
+  })
+  try tryPromise(async () => {
+    await todosAction.handler(runtime, msg(30, "add"), undefined, { parameters: { action: "create", content: "Started task" } })
+    await todosAction.handler(runtime, msg(31, "add"), undefined, { parameters: { action: "create", content: "Waiting task" } })
+    await todosAction.handler(runtime, msg(32, "start"), undefined, { parameters: { action: "start", target: "t-1" } })
+    for (const status of ["in progress", "in-progress", "in_progress"]) {
+      const listed = await todosAction.handler(runtime, msg(33, "list"), undefined, { parameters: { action: "list_todos", status } })
+      assert.include(listed?.text ?? "", "Started task")
+      assert.notInclude(listed?.text ?? "", "Waiting task")
+    }
+  })
+})
