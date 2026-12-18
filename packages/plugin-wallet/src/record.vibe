@@ -54,8 +54,10 @@ module node {
           published = false
         } else {
           const entry = await lstat(file).catch(() => undefined)
-          if (entry === undefined || !entry.isSymbolicLink()) throw error
-          await rm(file, { force: true })
+          // A payload-less directory reads absent above, so it must not block
+          // publishing either: clear it like a dangling symlink and retry.
+          if (entry === undefined || (!entry.isSymbolicLink() && !entry.isDirectory())) throw error
+          await rm(file, { recursive: true, force: true })
           try {
             await rename(staged, file)
           } catch (retryError) {

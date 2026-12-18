@@ -17,7 +17,12 @@ module node {
       const publishedOverDangling = await publishWalletRecord(join(root, "dangling.sealed"), "sealed", "custody")
       const kept = await readWalletRecord(join(root, "dangling.sealed"))
       const republished = await publishWalletRecord(join(root, "dangling.sealed"), "other", "custody")
-      return [emptyDir, publishedOverEmptyDir, dangling, publishedOverDangling, kept, republished].join("|")
+      await mkdir(join(root, "damaged.sealed"))
+      await writeFile(join(root, "damaged.sealed", "stray"), "not a payload")
+      const damagedDir = await readWalletRecord(join(root, "damaged.sealed"))
+      const publishedOverDamagedDir = await publishWalletRecord(join(root, "damaged.sealed"), "sealed", "custody")
+      const keptDamaged = await readWalletRecord(join(root, "damaged.sealed"))
+      return [emptyDir, publishedOverEmptyDir, dangling, publishedOverDangling, kept, republished, damagedDir, publishedOverDamagedDir, keptDamaged].join("|")
     } finally {
       await rm(root, { recursive: true, force: true })
     }
@@ -69,7 +74,7 @@ import { absentRecordReadsAbsent, damagedRowDoesNotHideJournal, openJournalRefus
 describe("wallet journal records", () => {
   it.effect("an absent record reads absent however it presents, and publishing over it keeps one winner", effect () => {
     const summary = try Effect.promise(() => absentRecordReadsAbsent())
-    assert.strictEqual(summary, "|true||true|sealed|false")
+    assert.strictEqual(summary, "|true||true|sealed|false||true|sealed")
   })
 
   it.effect("one damaged journal row does not hide the operations beside it", effect () => {
