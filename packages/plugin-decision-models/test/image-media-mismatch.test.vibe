@@ -1,0 +1,17 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"
+import { assert, it } from "@effect/vitest"
+import { DecisionModelFailed, encodeDecisionImages } from "../src/index.vibe"
+
+it.effect('refuses an image whose data URL names a different media type than declared (spec/core/models.md, "Admission checks the complete request without changing its source bytes")', () => effect {
+  const refused = try Effect.flip(encodeDecisionImages([{ mediaType: "image/png", data: "data:image/jpeg;base64,QUJD" }], "test", 4, 1024))
+  const kept = try encodeDecisionImages([
+    { mediaType: "image/jpeg", data: "data:image/jpg;base64,QUJD" },
+    { mediaType: "image/png", data: "QUJD" },
+  ], "test", 4, 1024)
+  try Effect.try(() => {
+    assert.instanceOf(refused, DecisionModelFailed)
+    assert.strictEqual(refused.status, 400)
+    assert.strictEqual(kept.length, 2)
+    assert.strictEqual(kept[0]?.mediaType, "image/jpeg")
+  })
+})
