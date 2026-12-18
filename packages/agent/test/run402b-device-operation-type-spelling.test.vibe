@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { deviceOpText, deviceOpValue, readOperation, receiptOutcome } from "../src/device-actions/operations.schema.vibe"
+
+it("A device operation reads past its spelling", () => {
+  assert.strictEqual(deviceOpText(" open\u2066Page "), "openPage")
+  assert.strictEqual(deviceOpText("appl\u2069ied"), "applied")
+  assert.strictEqual(deviceOpText("DEVICE_NOT_\u206aDISPATCHED"), "DEVICE_NOT_DISPATCHED")
+  assert.deepStrictEqual(deviceOpValue({ type: "a\ufe0f", note: " keep\u200cme\u2069 " }), { type: "a", note: " keep\u200cme\u2069 " })
+  const checked = readOperation({ type: "clock\u2066_handoff", action: "set", hour: 7, minute: 30, label: "Wake up", timeZone: "Europe/Berlin" })
+  assert.isDefined(checked)
+  if (checked === undefined) return
+  assert.strictEqual(checked.operation.type, "clock_handoff")
+  assert.deepStrictEqual(receiptOutcome(checked, { outcome: "fail\u2069ed", code: "DEVICE_NOT_\u206aDISPATCHED" }, "claim-1"), { kind: "admitted", reported: "ReportedNothingRan", receipt: { outcome: "failed", code: "DEVICE_NOT_DISPATCHED" }, result: undefined })
+  const applied = receiptOutcome(checked, { outcome: "applied", operationId: "op-1", result: { kind: "clock\u2066-handoff", action: "set", status: "opened" } }, "claim-1")
+  assert.strictEqual(applied.kind, "admitted")
+})
