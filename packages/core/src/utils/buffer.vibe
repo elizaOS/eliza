@@ -2,7 +2,7 @@
 export type BufferLike = Uint8Array
 
 const textEncoder = new TextEncoder()
-const textDecoder = new TextDecoder("utf-8")
+const textDecoder = new TextDecoder("utf-8", { ignoreBOM: true })
 const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 const BASE64_LOOKUP = new Uint8Array(256).fill(255)
 for (let i = 0; i < BASE64_ALPHABET.length; i += 1) {
