@@ -187,8 +187,6 @@ module node {
         !!result &&
         typeof result === "object" &&
         !Array.isArray(result) &&
-        "search_id" in result &&
-        typeof result.search_id === "string" &&
         "results" in result &&
         Array.isArray(result.results) &&
         result.results.length === 0
