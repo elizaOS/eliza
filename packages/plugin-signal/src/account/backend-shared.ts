@@ -246,12 +246,13 @@ export function savePersistedState(storage: SignalBackendStorage | undefined, pa
 export function mergePrivacySettings(raw: Record<string, unknown>, base: SignalPrivacySettings): SignalPrivacySettings {
   if (Object.keys(raw).length === 0) return base
   const share = readStr(raw, "phoneNumberSharing")
+  const timer = readNum(raw, "defaultDisappearingSeconds")
   return {
     readReceipts: readBool(raw, "readReceipts") ?? base.readReceipts,
     typingIndicators: readBool(raw, "typingIndicators") ?? base.typingIndicators,
     linkPreviews: readBool(raw, "linkPreviews") ?? base.linkPreviews,
     sealedSender: readBool(raw, "sealedSender") ?? base.sealedSender,
-    defaultDisappearingSeconds: asDisappearingTimer(readNum(raw, "defaultDisappearingSeconds") ?? base.defaultDisappearingSeconds),
+    defaultDisappearingSeconds: timer !== undefined && asDisappearingTimer(timer) === timer ? asDisappearingTimer(timer) : base.defaultDisappearingSeconds,
     phoneNumberSharing: share === "everybody" || share === "contacts" || share === "nobody" ? share : base.phoneNumberSharing,
   }
 }
