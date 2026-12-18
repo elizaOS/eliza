@@ -1,0 +1,22 @@
+// spec/cloud/index.md, "Story: Ask for a bounded decision about a browser page"
+import { assert, it } from "@effect/vitest"
+import { clefDecisionRequestProblem } from "../src/clef-decisions.vibe"
+
+it("names no clef request problem by an untrusted kind", () => {
+  assert.strictEqual(
+    clefDecisionRequestProblem({ kind: "mode", action: "send the reply" }),
+    null,
+  )
+  assert.strictEqual(clefDecisionRequestProblem({ kind: "choice" }), "choice")
+  assert.strictEqual(clefDecisionRequestProblem({ kind: "turn" }), "turn")
+  assert.strictEqual(
+    clefDecisionRequestProblem({ kind: "x".repeat(10_000) }),
+    "kind",
+  )
+  assert.strictEqual(
+    clefDecisionRequestProblem({ kind: "mode\nforged log line" }),
+    "kind",
+  )
+  assert.strictEqual(clefDecisionRequestProblem(null), "kind")
+  assert.strictEqual(clefDecisionRequestProblem({}), "kind")
+})
