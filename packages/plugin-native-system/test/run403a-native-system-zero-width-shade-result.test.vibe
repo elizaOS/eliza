@@ -10,6 +10,10 @@ describe("system zero-width notification shade result", () => {
       openNotificationShade: async () => ({ status: "ope\u200b\u2066\u2069\u206a\ufe0fned" }),
     }
     const opened = try showNativeNotificationShade(authority as never, device as never)
-    try Effect.try(() => assert.strictEqual(opened.result.status, "opened"))
+    const unknown = try showNativeNotificationShade(authority as never, { openNotificationShade: async () => ({ status: "\u2066\u200b" }) } as never)
+    try Effect.try(() => {
+      assert.strictEqual(opened.result.status, "opened")
+      assert.strictEqual(unknown.result.status, "unsupported")
+    })
   })
 })
