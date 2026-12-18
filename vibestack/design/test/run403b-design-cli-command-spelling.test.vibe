@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest";
+import { designCmdText, designCmdValue } from "../cli.ts";
+
+it("A design command reads past its spelling", () => {
+  assert.strictEqual(designCmdText(" bu\u2066ild "), "build");
+  assert.strictEqual(designCmdText("--wr\u2069ite"), "--write");
+  assert.strictEqual(designCmdText("ap\u206aply"), "apply");
+  assert.deepStrictEqual(designCmdValue({ command: "a\ufe0f", note: " keep\u200cme\u2069 " }), { command: "a", note: " keep\u200cme\u2069 " });
+});
