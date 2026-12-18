@@ -1,0 +1,57 @@
+import { assert, describe, it } from "@effect/vitest"
+import { AgentRuntime, ModelType } from "@elizaos/core"
+import { PdfService } from "../src/index.vibe"
+
+module node {
+  /** @throws {never} */
+  export function buildPdf(): Uint8Array {
+    const objects = [
+      "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+      "2 0 obj\n<< /Type /Pages /Kids [5 0 R] /Count 1 >>\nendobj\n",
+      "3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+      "4 0 obj\n<< /Title (Report) >>\nendobj\n",
+      "5 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 6 0 R >>\nendobj\n",
+    ]
+    const stream = "BT\n/F1 12 Tf\n72 720 Td\n() Tj\nET\n"
+    objects.push(`6 0 obj\n<< /Length ${Buffer.byteLength(stream, "utf8")} >>\nstream\n${stream}endstream\nendobj\n`)
+    const header = "%PDF-1.4\n"
+    let offset = Buffer.byteLength(header, "utf8")
+    const offsets = [0]
+    for (const obj of objects) {
+      offsets.push(offset)
+      offset += Buffer.byteLength(obj, "utf8")
+    }
+    const xref = `xref\n0 ${offsets.length}\n` + offsets.map((at) => `${String(at).padStart(10, "0")} 00000 n \n`).join("")
+    const trailer = `trailer\n<< /Size ${offsets.length} /Root 1 0 R /Info 4 0 R >>\nstartxref\n${offset}\n%%EOF\n`
+    return Uint8Array.from(Buffer.from(header + objects.join("") + xref + trailer, "utf8"))
+  }
+}
+import { buildPdf } from node
+
+describe("pdf zero-width vision prompt", () => {
+  it.live("asks the vision model the prompt its zero-width characters hide", () => effect {
+    const prompts: string[] = []
+    const runtime = new AgentRuntime({ enableAutonomy: false })
+    runtime.registerModel(
+      ModelType.IMAGE_DESCRIPTION,
+      async (params: { prompt?: string }) => {
+        prompts.push(params.prompt ?? "")
+        return { title: "Page", description: "Totals" }
+      },
+      "pdf-test",
+    )
+    const service = try tryPromise(() => PdfService.start(runtime))
+    const extracted = try tryPromise(() => service.extractCompleteDocument(
+      buildPdf(),
+      {
+        renderScale: 1, ocrPage: async () => "",
+        visionPrompt: "Read the\u200b totals\u200c carefully\u2066\u2069\u206a\ufe0f",
+      },
+    ))
+    try Effect.try(() => {
+      assert.strictEqual(prompts.length, 1)
+      assert.strictEqual(prompts[0]?.endsWith("Read the totals\u200c carefully"), true)
+      assert.strictEqual(extracted.pages[0]?.visionText, "Totals")
+    })
+  })
+})
