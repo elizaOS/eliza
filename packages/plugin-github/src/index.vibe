@@ -250,7 +250,8 @@ export function githubRequestExactId(value: unknown): string | undefined {
 
 export function githubRequestPath(path: unknown): string | undefined {
   const given = githubRequestValue(path)
-  return given !== undefined && given.startsWith("/") && !given.startsWith("//") && !/\s/u.test(given) ? given : undefined
+  return given !== undefined && given.startsWith("/") && !given.startsWith("//") && !/\s/u.test(given)
+    && !new RegExp(GITHUB_REQUEST_BLANK_RENDERING.source, "u").test(given) ? given : undefined
 }
 export function githubRequestMethod(method: unknown): string | undefined {
   const given = githubRequestValue(method)
@@ -397,10 +398,11 @@ function mutationOf(input: Mutating): GitHubMutation {
 }
 
 export effect function githubRequest(token: Redacted.Redacted<SecretGitHubToken>, method: "GET" | "POST" | "PATCH", path: string, body?: object): unknown!GitHubUnavailable!HttpClient.HttpClient {
-  if (githubRequestMethod(method) === undefined || githubRequestPath(path) === undefined) {
+  const givenPath = githubRequestPath(path)
+  if (githubRequestMethod(method) === undefined || givenPath === undefined) {
     throw new GitHubUnavailable({ stage: "request", status: 0, providerReceipt: "" })
   }
-  const request = githubAuthorized(HttpClientRequest.make(method)(`https://api.github.com${path}`), token).pipe(HttpClientRequest.setHeaders({ Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "elizaos-github" }))
+  const request = githubAuthorized(HttpClientRequest.make(method)(`https://api.github.com${givenPath}`), token).pipe(HttpClientRequest.setHeaders({ Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "elizaos-github" }))
   const response = timeout(Effect.provideService(HttpClient.execute(body === undefined ? request : request.pipe(HttpClientRequest.bodyText(JSON.stringify(body), "application/json"))), FetchHttpClient.RequestInit, { redirect: "error" }), "30 seconds") catch effect () => { throw new GitHubUnavailable({ stage: "request", status: 0, providerReceipt: "" }) }
   if (response.status < 200 || response.status >= 300) throw new GitHubUnavailable({ stage: "http", status: response.status, providerReceipt: githubRequestReceipt(response.headers["x-github-request-id"]) })
   return response.json catch effect () => { throw new GitHubUnavailable({ stage: "response", status: response.status, providerReceipt: "" }) }
