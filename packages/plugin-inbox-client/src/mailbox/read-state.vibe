@@ -25,18 +25,28 @@ export type MailReadStateOutcome =
 
 const mismatch = () => new MailProtocolFailed({ code: "invalid-response", status: 0, reason: "" })
 
+const sha = /^[a-f0-9]{64}$/
+
 export effect function setGmailReadState(client: GmailReadStateClient, grantId: string, input: ReadStateChange) {
+  if (grantId.trim() === "" || input.messageId.trim() === "" || input.expectedHistoryId.trim() === "") throw mismatch()
   const requestId = try freshRequestId()
   const kind = input.unread ? "mark-unread" : "mark-read"
   const proposal = { kind, messageId: input.messageId, expectedHistoryId: input.expectedHistoryId }
   const prepared = try client.gmailPrepareOperation(grantId, requestId, proposal)
   const review = prepared.review
   if (prepared.receipt.requestId !== requestId || prepared.receipt.kind !== kind || prepared.receipt.state !== "prepared" ||
+    !sha.test(prepared.receipt.reviewDigest) || prepared.receipt.providerResult !== null || prepared.receipt.rejectionCode !== null ||
+    Object.keys(review).sort().join(",") !== "expectedHistoryId,kind,messageId" ||
     review.kind !== kind || review.messageId !== input.messageId || review.expectedHistoryId !== input.expectedHistoryId) throw mismatch()
   const receipt = try client.gmailDispatchOperation(grantId, requestId, prepared.receipt.reviewDigest, proposal)
-  if (receipt.requestId !== requestId || receipt.kind !== kind) throw mismatch()
+  if (receipt.requestId !== requestId || receipt.kind !== kind || receipt.reviewDigest !== prepared.receipt.reviewDigest) throw mismatch()
   const result = receipt.providerResult
   if (receipt.state !== "succeeded" || result === null || result.messageId !== input.messageId || result.unread !== input.unread) return null
+  const resultKeys = Object.keys(result).sort().join(",")
+  const historyOk = result.historyId === null || result.historyId === undefined ||
+    (typeof result.historyId === "string" && result.historyId.trim() !== "")
+  if (receipt.rejectionCode !== null || !historyOk ||
+    (resultKeys !== "historyId,messageId,unread" && resultKeys !== "messageId,unread")) throw mismatch()
   return { unread: input.unread, historyId: typeof result.historyId === "string" ? result.historyId : null }
 }
 

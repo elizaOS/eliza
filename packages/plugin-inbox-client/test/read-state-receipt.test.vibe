@@ -1,0 +1,72 @@
+// spec/inbox/readState.md, "Story: Change a message's read state once, and never repeat a change I did not ask for"; spec/inbox/readState.md, "One change per message is in flight, and an unconfirmed automatic change is not sent again"
+import { assert, it } from "@effect/vitest"
+import { setGmailReadState, type GmailReadStateClient } from "../src/mailbox/read-state.vibe"
+
+const digest = "a".repeat(64)
+const input = { messageId: "m1", expectedHistoryId: "41", unread: false }
+
+function fixture(over: {
+  review?: Readonly<Record<string, unknown>>
+  prepared?: Readonly<Record<string, unknown>>
+  dispatched?: Readonly<Record<string, unknown>>
+} = {}) {
+  const calls: string[] = []
+  const client: GmailReadStateClient = {
+    effect gmailPrepareOperation(_grantId, requestId, proposal) {
+      calls.push("prepare")
+      return {
+        receipt: {
+          requestId, kind: "mark-read" as const, reviewDigest: digest, state: "prepared" as const,
+          providerResult: null, rejectionCode: null, ...over.prepared,
+        },
+        review: over.review ?? proposal,
+      }
+    },
+    effect gmailDispatchOperation(_grantId, requestId) {
+      calls.push("dispatch")
+      return {
+        requestId, kind: "mark-read" as const, reviewDigest: digest, state: "succeeded" as const,
+        providerResult: { messageId: "m1", unread: false, historyId: "55" }, rejectionCode: null, ...over.dispatched,
+      }
+    },
+  }
+  return { calls, client }
+}
+
+it.effect('Dispatch a read-state change only for the exact review prepared, and report only its exact result (spec/inbox/readState.md, "Story: Change a message\'s read state once, and never repeat a change I did not ask for")', effect () => {
+  const extra = fixture({ review: { kind: "mark-read", messageId: "m1", expectedHistoryId: "41", alsoTrash: true } })
+  assert.equal((try Effect.flip(setGmailReadState(extra.client, "g1", input)))._tag, "MailProtocolFailed")
+  assert.deepEqual(extra.calls, ["prepare"])
+
+  for (const reviewDigest of ["", "xyz"]) {
+    const bad = fixture({ prepared: { reviewDigest } })
+    assert.equal((try Effect.flip(setGmailReadState(bad.client, "g1", input)))._tag, "MailProtocolFailed")
+    assert.deepEqual(bad.calls, ["prepare"])
+  }
+
+  const foreign = fixture({ dispatched: { reviewDigest: "b".repeat(64) } })
+  assert.equal((try Effect.flip(setGmailReadState(foreign.client, "g1", input)))._tag, "MailProtocolFailed")
+
+  for (const dispatched of [
+    { rejectionCode: "stale_revision" },
+    { providerResult: { messageId: "m1", unread: false, historyId: "55", trashed: true } },
+    { providerResult: { messageId: "m1", unread: false, historyId: "" } },
+    { providerResult: { messageId: "m1", unread: false, historyId: 55 } },
+  ]) {
+    const bad = fixture({ dispatched })
+    assert.equal((try Effect.flip(setGmailReadState(bad.client, "g1", input)))._tag, "MailProtocolFailed")
+  }
+
+  for (const [grantId, change] of [["", input], ["g1", { ...input, messageId: " " }], ["g1", { ...input, expectedHistoryId: "" }]] as const) {
+    const blank = fixture()
+    assert.equal((try Effect.flip(setGmailReadState(blank.client, grantId, change)))._tag, "MailProtocolFailed")
+    assert.deepEqual(blank.calls, [])
+  }
+
+  const good = fixture()
+  assert.deepEqual(try setGmailReadState(good.client, "g1", input), { unread: false, historyId: "55" })
+  assert.deepEqual(good.calls, ["prepare", "dispatch"])
+
+  const unconfirmed = fixture({ dispatched: { state: "prepared", providerResult: null } })
+  assert.isNull(try setGmailReadState(unconfirmed.client, "g1", input))
+})
