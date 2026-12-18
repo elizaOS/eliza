@@ -75,8 +75,19 @@ export function withoutDetails(spot: Spot): Spot {
   return kept
 }
 
+function identified(spot: Spot): Spot {
+  const providerId = spot.providerId.trim()
+  const id = spot.id.trim()
+  return providerId === spot.providerId && id === spot.id ? spot : { ...spot, providerId, id }
+}
+
 function keyOf(spot: Spot): string {
-  return spot.id !== "" && spot.providerId !== "" ? `${spot.providerId}/${spot.id}` : `@${spot.at.lat},${spot.at.lng}`
+  const providerId = spot.providerId.trim()
+  const id = spot.id.trim()
+  if (providerId !== "" && id !== "") return JSON.stringify(["provider", providerId, id])
+  const lat = spot.at.lat || 0
+  const lng = Math.abs(lat) === 90_000_000 ? 0 : spot.at.lng === -180_000_000 ? 180_000_000 : spot.at.lng || 0
+  return JSON.stringify(["at", providerId, id, lat, lng])
 }
 
 function mergeSpot(prior: Spot | undefined, next: Spot): Spot {
@@ -157,13 +168,15 @@ export function createAtlas(): AtlasStore {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
     },
-    numberOf: (spot) => {
+    numberOf: (raw) => {
+      const spot = identified(raw)
       const place = number(spot)
       update((current) => ({ ...current, spots: new Map(current.spots).set(place, mergeSpot(current.spots.get(place), spot)) }))
       return place
     },
-    numberAll: (spots) => {
-      if (spots.length === 0) return []
+    numberAll: (raw) => {
+      if (raw.length === 0) return []
+      const spots = raw.map(identified)
       const numbers = spots.map(number)
       update((current) => {
         const nextSpots = new Map(current.spots)
