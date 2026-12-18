@@ -6,8 +6,9 @@ describe("decision-models zero-width question type", () => {
     const model = createCalibratedMockDecisionModel()
     const result = try tryPromise(() => model.decide({
       state: "the ferry leaves at dawn",
-      questions: { pick: { type: "cho\u200b\u2066\u2069\u206a\ufe0fice", criteria: ["ferry", "train"] } },
+      questions: { pick: { type: "cho\u200b\u2066\u2069\u206a\ufe0fice", criteria: { ferry: "the ferry leaves at dawn", train: "the train leaves at noon" } } },
     } as never))
-    try Effect.try(() => assert.strictEqual((result.answers.pick as { type: string }).type, "choice"))
+    try Effect.try(() => assert.strictEqual((result.answers.pick as { type: string }).type, "choice")
+      assert.strictEqual((result.answers.pick as { choice: string }).choice, "ferry"))
   })
 })
