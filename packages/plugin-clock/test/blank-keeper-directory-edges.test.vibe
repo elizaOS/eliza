@@ -1,0 +1,98 @@
+// spec/clock/index.md, "Story: Hear and prioritize ringing alerts"; spec/clock/alarms.md, "Story: Ring, snooze, dismiss, and recover alarms"; spec/clock/alarms.md, "The agent wakes when an alarm comes due, when a ring times out, and when a held deletion's Undo window ends"; spec/clock/alarms.md, "A ringing alarm that goes unanswered for ten minutes auto-silences and is marked missed"; spec/clock/timers.md, "Reopening after a restart finishes elapsed running timers and updates live remaining times"; spec/clock/alarms.md, "An alarm waiting to ring moves to its wall time in the agent's new time zone"
+import { assert, it } from "@effect/vitest"
+import { clockKeeperId, clockKeeperText, clockKeeperDirectory, clockKeeperImportSnapshot, clockKeeperLabel, clockKeeperSnapshot, clockKeeperZone, openClockKeeper } from "../src/keeper.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(clockKeeperText("\u200b"), undefined)
+  assert.strictEqual(clockKeeperText("\u2800"), undefined)
+  assert.strictEqual(clockKeeperText("\uFFFC"), undefined)
+  assert.strictEqual(clockKeeperText("\u{16FE4}"), undefined)
+  assert.strictEqual(clockKeeperText("\u11A7"), undefined)
+  assert.strictEqual(clockKeeperText("\u11FF"), undefined)
+  assert.strictEqual(clockKeeperText("\u0301"), undefined)
+  assert.strictEqual(clockKeeperText("\uFFFF"), undefined)
+  assert.strictEqual(clockKeeperText("\uD800"), undefined)
+  assert.strictEqual(clockKeeperText("\uE000"), undefined)
+  assert.strictEqual(clockKeeperText("\u0378"), undefined)
+  assert.strictEqual(clockKeeperText("e\u0301"), "e\u0301")
+  assert.strictEqual(clockKeeperText("report\u200b"), "report")
+  assert.strictEqual(clockKeeperText("Ana \u0301"), "Ana")
+  assert.strictEqual(clockKeeperText("status"), "status")
+  assert.strictEqual(clockKeeperText("class"), "class")
+  assert.strictEqual(clockKeeperText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(clockKeeperText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(clockKeeperText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("open no clock keeper under a blank-rendering state directory", () => {
+  assert.strictEqual(clockKeeperDirectory(" /tmp/clock "), "/tmp/clock")
+  assert.strictEqual(clockKeeperDirectory("\u200b/tmp/clock"), undefined)
+  assert.strictEqual(clockKeeperDirectory("/tmp/\u200b"), undefined)
+  assert.strictEqual(clockKeeperDirectory("\u200b"), undefined)
+  assert.strictEqual(clockKeeperImportSnapshot(" /tmp/snapshot.json "), "/tmp/snapshot.json")
+  assert.strictEqual(clockKeeperImportSnapshot("\u200b/tmp/snapshot.json"), undefined)
+  assert.strictEqual(clockKeeperZone("Europe/London"), "Europe/London")
+  assert.strictEqual(clockKeeperZone("\u200bEurope/London"), "UTC")
+  assert.strictEqual(clockKeeperLabel("\u200bWake up\u200b", "Alarm"), "Wake up")
+  assert.strictEqual(clockKeeperLabel("\u200b", "Alarm"), "Alarm")
+  const snapshot = { now: 0, zone: "\u200bEurope/London", alarms: { items: [{ id: 1, label: "\u200bWake up\u200b" }] }, timers: { items: [{ id: 2, label: "\u200b" }] }, world: { items: [] } }
+  assert.strictEqual(clockKeeperSnapshot(snapshot as never).zone, "UTC")
+  assert.deepStrictEqual(clockKeeperSnapshot(snapshot as never).alarms.items.map((item: { label?: string }) => item.label), ["Wake up"])
+  assert.deepStrictEqual(clockKeeperSnapshot(snapshot as never).timers.items.map((item: { label?: string }) => item.label), [""])
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(clockKeeperText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(clockKeeperText("hello \u{E0100}"), "hello")
+  assert.strictEqual(clockKeeperText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(clockKeeperText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(clockKeeperText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(clockKeeperText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(clockKeeperText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(clockKeeperText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(clockKeeperText("1\u20E3\u0301"), "1\u20E3")
+  assert.strictEqual(clockKeeperText("#\u20E3\u0301"), "#\u20E3")
+  assert.strictEqual(clockKeeperText("*\u20E3\u0301"), "*\u20E3")
+  assert.strictEqual(clockKeeperText("x1\u20E3\u0301"), "x1\u20E3")
+  assert.strictEqual(clockKeeperText("1\u20E3"), "1\u20E3")
+  assert.strictEqual(clockKeeperText("1\u20E3\u20E3"), "1\u20E3")
+  assert.strictEqual(clockKeeperText("#\u20E3\u20E3"), "#\u20E3")
+  assert.strictEqual(clockKeeperText("x1\u20E3\u20E3"), "x1\u20E3")
+  assert.strictEqual(clockKeeperText("1\u20E3\u0301\u20E3"), "1\u20E3")
+  assert.strictEqual(clockKeeperText("1\uFE0F\uFE0F\u20E3"), "1\uFE0F\uFE0F\u20E3")
+  assert.strictEqual(clockKeeperText("#\uFE0F\uFE0F\u20E3"), "#\uFE0F\uFE0F\u20E3")
+  assert.strictEqual(clockKeeperText("1\uFE0E\u20E3"), "1\uFE0E\u20E3")
+  assert.strictEqual(clockKeeperText("1\u{E0100}\u20E3"), "1\u{E0100}\u20E3")
+  assert.strictEqual(clockKeeperText("1\u034F\u20E3"), "1\u034F\u20E3")
+  assert.strictEqual(clockKeeperText("1\u20E3\u20DD"), "1\u20E3\u20DD")
+  assert.strictEqual(clockKeeperText("x1\u20E3\u20DD"), "x1\u20E3\u20DD")
+  assert.strictEqual(clockKeeperText("1\uFE0F\u20E3\u20DD"), "1\uFE0F\u20E3\u20DD")
+  assert.strictEqual(clockKeeperText("1\u20E3\u20DD\u0301"), "1\u20E3\u20DD\u0301")
+  assert.strictEqual(clockKeeperText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(clockKeeperText("\u2764\uFE0F\uFE0F"), "\u2764\uFE0F\uFE0F")
+  assert.strictEqual(clockKeeperText("x\u034F\u034F"), "x\u034F\u034F")
+  assert.strictEqual(clockKeeperText("1\uFE0F\u20E3\uFE0F"), "1\uFE0F\u20E3\uFE0F")
+  assert.strictEqual(clockKeeperText("x1\uFE0F\u20E3"), "x1\uFE0F\u20E3")
+  assert.strictEqual(clockKeeperText("hello 1\uFE0F\u20E3"), "hello 1\uFE0F\u20E3")
+  assert.strictEqual(clockKeeperText("Ship" + "\u200b\u0301".repeat(4000)), "Ship")
+  assert.strictEqual(clockKeeperText("\u180B"), undefined)
+  assert.strictEqual(clockKeeperText("\u034F"), undefined)
+  assert.strictEqual(clockKeeperText("Buy milk \u0301\uFE0F"), "Buy milk")
+  assert.strictEqual(clockKeeperText("\u2764 \u0301\uFE0F"), "\u2764")
+  assert.strictEqual(clockKeeperText("a\u200B\u0301\u034F"), "a")
+  assert.strictEqual(clockKeeperText("a\uFE0F\u0301\u034F"), "a\uFE0F")
+  assert.strictEqual(clockKeeperText("e\u0301\uFE0F"), "e\u0301\uFE0F")
+})
+clockKeeperDirectory, clockKeeperImportSnapshot, clockKeeperLabel, clockKeeperSnapshot, clockKeeperZone
+;it("review follow-up: keeper open refuses a blank-segment directory before touching the store", async () => {
+  let notices = 0
+  let refused = false
+  try {
+    await runPromise(openClockKeeper({
+      directory: "/tmp/\u200b/clock",
+      notices: { post: () => { notices += 1 }, withdraw: () => { notices += 1 } },
+    } as never))
+  } catch { refused = true }
+  assert.strictEqual(refused, true)
+  assert.strictEqual(notices, 0)
+})
