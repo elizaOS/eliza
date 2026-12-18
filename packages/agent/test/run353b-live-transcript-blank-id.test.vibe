@@ -1,0 +1,11 @@
+// spec/agent/voice/session.md, "A session owns one microphone capture, and a half-duplex session reopens it only after the turn"
+import { assert, it } from "@effect/vitest"
+import { parseVoiceTranscriptEnvelope } from "../src/voice/live-session.vibe"
+
+const envelope = (sessionId: string, turnId: string) => ({ type: "event", event: { type: "agent_event", stream: "voice-transcript", payload: { type: "voice-transcript", sessionId, turnId, phase: "final", text: "hi" } } })
+
+it("No live transcript hears for a session or turn named only by spaces", () => {
+  assert.strictEqual(parseVoiceTranscriptEnvelope(envelope("s1", " "), "s1"), undefined)
+  assert.strictEqual(parseVoiceTranscriptEnvelope(envelope(" ", "t1"), " "), undefined)
+  assert.deepStrictEqual(parseVoiceTranscriptEnvelope(envelope("s1", "t1"), "s1"), { kind: "final", turnId: "t1", text: "hi" })
+})
