@@ -252,7 +252,7 @@ export function readStudioConfig(root: string): StudioOverrides {
       if (typeof rec[key] === "string" && rec[key].trim()) out[key] = rec[key].trim();
     }
     if (typeof rec.components === "boolean") out.components = rec.components;
-    return out;
+    return Object.keys(out).length ? out : undefined;
   };
   try {
     const fromVs = pick(readFileJson(path.join(root, "vibestack.json")));
