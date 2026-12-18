@@ -27,7 +27,7 @@ effect function handoffSettingsTarget(target: ProtectedSettingsTarget, device: S
 
 export effect function openProtectedSettings(target: ProtectedSettingsTarget, device: SystemClient = System) {
   const handoff = try handoffSettingsTarget(target, device)
-  const openedNativeSettings = handoff.outcome === "Opened"
+  const openedNativeSettings = handoff.outcome.trim().toLowerCase() === "opened"
   return {
     handoff,
     outcome: settingsOutcome({ maxLevel: 0, canWrite: false }, 0, false, openedNativeSettings),
@@ -42,7 +42,7 @@ export effect function applyBrightness(requestedLevel: number, device: SystemCli
   }
   const changed = try tryPromise(() => device.setScreenBrightness({ brightness: requestedLevel / limits.maxLevel }))
   const openedNativeSettings = changed.reading.kind === "not-allowed"
-    ? (try tryPromise(() => device.openWriteSettings())).outcome === "Opened"
+    ? (try tryPromise(() => device.openWriteSettings())).outcome.trim().toLowerCase() === "opened"
     : false
   return settingsOutcome(limits, requestedLevel, observedLevel(changed.reading, requestedLevel), openedNativeSettings)
 }
@@ -56,7 +56,7 @@ export effect function applyVolume(stream: SystemVolumeStream, requestedLevel: n
   }
   const changed = try tryPromise(() => device.setVolume({ stream, volume: requestedLevel }))
   const openedNativeSettings = changed.reading.kind === "not-allowed"
-    ? (try tryPromise(() => device.openSoundSettings())).outcome === "Opened"
+    ? (try tryPromise(() => device.openSoundSettings())).outcome.trim().toLowerCase() === "opened"
     : false
   return settingsOutcome(limits, requestedLevel, observedLevel(changed.reading, requestedLevel), openedNativeSettings)
 }
