@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { computeNextCronRunAtMs, parseCronExpression, parseScheduledAtIso, recordsMissedScheduledOccurrences, triggerText } from "../src/services/trigger-scheduling.vibe"
+
+it("A trigger schedule reads past its spelling", () => {
+  assert.strictEqual(triggerText(" MON\u2066 "), "MON")
+  assert.deepStrictEqual([...(parseCronExpression("0\u2066 9 * * MON\u2069")?.dayOfWeek ?? [])], [1])
+  assert.strictEqual(computeNextCronRunAtMs("0 9 * * *\u206a", Date.UTC(2026, 0, 1), "UTC\ufe0f"), Date.UTC(2026, 0, 1, 9))
+  assert.strictEqual(parseScheduledAtIso("2026-01-01T09:00:00Z\u2066"), Date.UTC(2026, 0, 1, 9))
+  assert.strictEqual(recordsMissedScheduledOccurrences({ getSetting: () => "record\u2069" }), true)
+  assert.strictEqual(parseCronExpression("nope\u2066"), null)
+  assert.deepStrictEqual([...(parseCronExpression("0\t9 * * MON")?.dayOfWeek ?? [])], [1])
+  assert.deepStrictEqual([...(parseCronExpression("0\n9 * * MON")?.hour ?? [])], [9])
+  assert.strictEqual(triggerText("rate\tlimit"), "rate limit")
+})
