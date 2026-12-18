@@ -91,7 +91,7 @@ export const shellQuote = (args: readonly string[]) => args.map(quote).join(" ")
 export const gitSshCommand = (target: SshTarget) => shellQuote(["ssh", ...sshOptions(target)]);
 
 export function repoUrl(target: SshTarget, repoKey: string): string {
-  const host = target.host.includes(":") ? `[${target.host}]` : target.host;
+  const host = target.host.startsWith("[") && target.host.endsWith("]") ? target.host : target.host.includes(":") ? `[${target.host}]` : target.host;
   return `ssh://${target.user ? `${target.user}@` : ""}${host}${target.port ? `:${target.port}` : ""}/~/.vibestack/repos/${repoKey}.git`;
 }
 
