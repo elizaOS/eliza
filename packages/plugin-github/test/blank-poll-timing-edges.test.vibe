@@ -32,6 +32,8 @@ it("poll no device flow by a blank-rendering challenge timing", () => {
   assert.strictEqual(githubPollRetry(6000, 1000, 5), 5)
   assert.strictEqual(githubPollRetry(Number.NaN, 1000, 5), 5)
   assert.strictEqual(githubPollRetry(Number.NaN, 1000, Number.NaN), 5)
+  assert.strictEqual(githubPollRetry(1000 + 86_400_000, 1000, 5), 900)
+  assert.strictEqual(githubPollRetry(Number.NaN, 1000, 86_400), 900)
   assert.strictEqual(githubPollTimingValue(" owner "), "owner")
 })
 
