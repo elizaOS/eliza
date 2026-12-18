@@ -242,10 +242,15 @@ export function videoIndexExactId(value: unknown): string | undefined {
 }
 
 export function videoIndexMetadata(metadata: { readonly id: unknown; readonly title: unknown; readonly description?: unknown; readonly channel?: unknown; readonly thumbnail?: unknown }): boolean {
+  // Optional fields a video site reports as "" (or all-blank) are absent,
+  // not corrupt; only id and title must be strictly visible.
+  const absentOrVisible = (value: unknown): boolean => value === undefined
+    || (typeof value === "string" && videoIndexText(value) === undefined)
+    || videoIndexValue(value) !== undefined
   return videoIndexExactId(metadata.id) !== undefined && videoIndexValue(metadata.title) !== undefined
-    && (metadata.description === undefined || videoIndexValue(metadata.description) !== undefined)
-    && (metadata.channel === undefined || videoIndexValue(metadata.channel) !== undefined)
-    && (metadata.thumbnail === undefined || videoIndexValue(metadata.thumbnail) !== undefined)
+    && absentOrVisible(metadata.description)
+    && absentOrVisible(metadata.channel)
+    && absentOrVisible(metadata.thumbnail)
 }
 export function videoIndexCaptionUrl(value: unknown): string | undefined {
   const visible = videoIndexValue(value)
