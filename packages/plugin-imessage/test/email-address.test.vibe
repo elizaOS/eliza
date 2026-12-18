@@ -1,0 +1,18 @@
+import { assert, it } from "@effect/vitest"
+import { isEmail } from "../src/types.vibe"
+
+it("isEmail accepts padded, fullwidth and compatibility spellings through the shared reader", () => {
+  assert.isTrue(isEmail("ana@example.com"))
+  assert.isTrue(isEmail("ANA@Example.COM"))
+  assert.isTrue(isEmail(" ana@example.com "))
+  assert.isTrue(isEmail("ａｎａ＠example.com"))
+  assert.isTrue(isEmail("\uFB01@example.com"))
+})
+
+it("isEmail refuses spellings that name no address", () => {
+  assert.isFalse(isEmail("ana..lee@example.com"))
+  assert.isFalse(isEmail("ana@-example-.com"))
+  assert.isFalse(isEmail("ana@example.c"))
+  assert.isFalse(isEmail("ana lee@example.com"))
+  assert.isFalse(isEmail("ana\u200B@example.com"))
+})

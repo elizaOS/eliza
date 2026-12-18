@@ -1095,7 +1095,12 @@ export {
   type TrajectoryUsageRollup,
   type TrajectoryUsageTotals,
 } from "./runtime/trajectory-usage-rollup.vibe"
-export { basicEmailValid, findBasicEmailSpans, redactBasicEmails } from "./security/basic-email.vibe"
+export {
+  basicEmailValid,
+  findBasicEmailSpans,
+  normalizeEmailAddressValue,
+  redactBasicEmails,
+} from "./security/basic-email.vibe"
 export { isLoopbackBindHost, isWildcardBindHost, stripOptionalHostPort } from "./security/bind-host.vibe"
 export {
   CachingEntityRecognizer,

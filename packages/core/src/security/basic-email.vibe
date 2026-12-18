@@ -1,26 +1,66 @@
 // spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
-function isValidEmailDomain(domain: string): boolean {
-  if (domain.length < 3 || domain.startsWith(".") || domain.endsWith(".")) return false
+
+// Blank-rendering, format and control characters are refused, never
+// stripped: an address is an identity, so removing a character that
+// renders as nothing would silently retarget it at a different mailbox.
+const BLANK_RENDERING_EMAIL_CHARACTERS =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u180E\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Cc}]/u
+const ORPHAN_EMAIL_MARK = /(?<![\p{L}\p{N}])\p{M}/u
+const EMAIL_LOCAL_ATOM = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+$/
+const EMAIL_DOMAIN_LABEL = /^[A-Za-z0-9-]+$/
+
+/**
+ * Read an email address named in any of its spellings through one reader:
+ * padded, upper-case or fullwidth spellings read as the canonical
+ * lower-case address. Returns undefined when the value names no address:
+ * blank or blank-rendering, a local part over 64 characters or holding a
+ * character an atom cannot hold, a leading, trailing or doubled dot, a
+ * domain that is not at least two hyphen-safe labels of at most 63
+ * characters, a final label under two characters or all digits, or a
+ * whole address over 254 characters, so each caller keeps its own
+ * fallback.
+ */
+export function normalizeEmailAddressValue(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const plain = value.normalize("NFKC").trim()
+  if (plain.length === 0 || plain.length > 254) return undefined
+  if (BLANK_RENDERING_EMAIL_CHARACTERS.test(plain) || ORPHAN_EMAIL_MARK.test(plain)) {
+    return undefined
+  }
+  const at = plain.indexOf("@")
+  if (at <= 0 || at !== plain.lastIndexOf("@")) return undefined
+  const local = plain.slice(0, at)
+  const domain = plain.slice(at + 1)
+  if (
+    local.length > 64
+    || local.startsWith(".")
+    || local.endsWith(".")
+    || local.includes("..")
+    || !EMAIL_LOCAL_ATOM.test(local)
+  ) {
+    return undefined
+  }
+  if (domain.length < 4 || domain.length > 253) return undefined
   const labels = domain.split(".")
-  if (labels.length < 2) return false
+  if (labels.length < 2) return undefined
   for (const label of labels) {
-    if (label.length === 0 || label.startsWith("-") || label.endsWith("-")) return false
-    for (let i = 0; i < label.length; i += 1) {
-      const code = label.charCodeAt(i)
-      if (!isDomainChar(code) || code === 46) return false
+    if (
+      label.length === 0
+      || label.length > 63
+      || label.startsWith("-")
+      || label.endsWith("-")
+      || !EMAIL_DOMAIN_LABEL.test(label)
+    ) {
+      return undefined
     }
   }
-  return true
+  const finalLabel = labels[labels.length - 1] ?? ""
+  if (finalLabel.length < 2 || /^[0-9]+$/.test(finalLabel)) return undefined
+  return plain.toLowerCase()
 }
 
 export function basicEmailValid(value: string): boolean {
-  const at = value.indexOf("@")
-  if (at <= 0 || at !== value.lastIndexOf("@")) return false
-  if (containsAsciiWhitespace(value)) return false
-  const local = value.slice(0, at)
-  if (local.startsWith(".") || local.endsWith(".") || local.includes("..")) return false
-  const domain = value.slice(at + 1)
-  return isValidEmailDomain(domain)
+  return normalizeEmailAddressValue(value) !== undefined
 }
 
 export function findBasicEmailSpans(
@@ -90,23 +130,6 @@ function afterUriScheme(text: string, start: number): boolean {
   }
   const initial = text.charCodeAt(schemeStart + 1)
   return (initial >= 65 && initial <= 90) || (initial >= 97 && initial <= 122)
-}
-
-function containsAsciiWhitespace(value: string): boolean {
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i)
-    if (
-      code === 9
-      || code === 10
-      || code === 11
-      || code === 12
-      || code === 13
-      || code === 32
-    ) {
-      return true
-    }
-  }
-  return false
 }
 
 function isEmailAtomChar(code: number): boolean {
