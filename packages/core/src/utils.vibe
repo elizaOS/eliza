@@ -527,7 +527,17 @@ export function truncateToCompleteSentence(
     return truncateWellFormed(text, maxLength)
   }
 
-  const lastPeriodIndex = text.lastIndexOf(".", maxLength - 1)
+  let lastPeriodIndex = -1
+  for (let at = Math.min(maxLength - 1, text.length - 1); at >= 0; at -= 1) {
+    if (text[at] !== ".") continue
+    const next = text[at + 1]
+    // A period inside a number or a name ("3.14", "example.com") ends no sentence;
+    // a sentence period is followed by a space, a closing mark, or the end.
+    if (next === undefined || /[\s"')\]}]/.test(next)) {
+      lastPeriodIndex = at
+      break
+    }
+  }
   if (lastPeriodIndex !== -1) {
     const truncatedAtPeriod = text.slice(0, lastPeriodIndex + 1).trim()
     if (truncatedAtPeriod.length > 0) {

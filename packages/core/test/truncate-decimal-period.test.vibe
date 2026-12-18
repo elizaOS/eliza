@@ -1,0 +1,17 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { truncateToCompleteSentence } from "../src/utils.vibe"
+
+it('truncateToCompleteSentence does not end a sentence at a decimal point (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  // The only period inside the budget is the decimal point in 3.14159; the
+  // truncation must fall back to a word boundary, not return "Pi is 3.".
+  assert.strictEqual(
+    truncateToCompleteSentence("Pi is 3.14159 and it keeps going on", 12),
+    "Pi is...",
+  )
+  // A real sentence period still ends the truncation there.
+  assert.strictEqual(
+    truncateToCompleteSentence("Pi is round. And it keeps going on", 16),
+    "Pi is round.",
+  )
+})
