@@ -4,8 +4,10 @@ export function inflectionTermKeys(term: string): string[] {
   const keys = new Set<string>([lower])
   let base = lower
   if (base.length >= 5 && base.endsWith("ies")) {
+    keys.add(base.slice(0, -1))
     base = `${base.slice(0, -3)}y`
   } else if (base.length >= 5 && base.endsWith("sses")) {
+    keys.add(base.slice(0, -1))
     base = base.slice(0, -2)
   } else if (base.length >= 4 && base.endsWith("s") && !base.endsWith("ss")) {
     base = base.slice(0, -1)
