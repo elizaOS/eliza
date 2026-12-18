@@ -45,7 +45,7 @@ export function createVoiceCancellationToken(
   opts: CreateVoiceCancellationTokenOptions,
 ): VoiceCancellationToken {
   const controller = new AbortController()
-  const listeners = new Set<VoiceCancellationListener>()
+  const listeners: { listener: VoiceCancellationListener }[] = []
 
   let abortReason: VoiceCancellationReason | null = null
   let unlinkSignal: (() => void) | null = null
@@ -56,9 +56,9 @@ export function createVoiceCancellationToken(
     unlinkSignal?.()
     unlinkSignal = null
 
-    for (const listener of Array.from(listeners)) notify(listener, reason)
+    for (const entry of [...listeners]) notify(entry.listener, reason)
 
-    listeners.clear()
+    listeners.length = 0
     controller.abort()
   }
 
@@ -89,9 +89,11 @@ export function createVoiceCancellationToken(
         notify(listener, abortReason)
         return () => undefined
       }
-      listeners.add(listener)
+      const entry = { listener }
+      listeners.push(entry)
       return () => {
-        listeners.delete(listener)
+        const at = listeners.indexOf(entry)
+        if (at >= 0) listeners.splice(at, 1)
       }
     },
   }
