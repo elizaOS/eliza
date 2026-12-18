@@ -3,13 +3,57 @@ import { z } from "zod"
 import { Foreign, thrown } from "../edge.vibe"
 import { type RegistryKind, registryEntrySchema } from "./schema.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function registryText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim()
+}
+
+export function registryValue(value: unknown, seen: WeakSet<object> = new WeakSet()): unknown {
+  if (typeof value === "string") return registryText(value)
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return null
+    seen.add(value)
+    try { return value.map((item) => registryValue(item, seen)) } finally { seen.delete(value) }
+  }
+  if (typeof value === "object" && value !== null) {
+    if (seen.has(value)) return null
+    seen.add(value)
+    try {
+      const plain: Record<string, unknown> = {}
+      for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+        const normalized = registryText(key)
+        // Exact spelling wins over a decorated twin, in either order.
+        if (key !== normalized && Object.prototype.hasOwnProperty.call(plain, normalized)) continue
+        Object.defineProperty(plain, normalized, { value: registryValue(item, seen), enumerable: true, writable: true, configurable: true })
+      }
+      return plain
+    } finally { seen.delete(value) }
+  }
+  return value
+}
+
+export function registryName(value: unknown): string {
+  return typeof value === "string" ? registryText(value) : ""
+}
+
+export function registryString(value: unknown): string | undefined {
+  return typeof value === "string" ? registryText(value) : undefined
+}
+
+export function registryNullable(value: unknown): string | null {
+  return typeof value === "string" ? registryText(value) : null
+}
+
 const PACKAGE_NAME_RE = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/
 
+// Validation answers the normalised identity: a decorated spelling of a
+// valid name validates, and callers must use registryText(value) as the
+// canonical name afterwards, never the raw decorated string.
 export function isValidRegistryPackageName(value: unknown): value is string {
   return (
     typeof value === "string"
-    && value.length <= 214
-    && PACKAGE_NAME_RE.test(value)
+    && registryText(value).length <= 214
+    && PACKAGE_NAME_RE.test(registryText(value))
   )
 }
 
@@ -110,51 +154,53 @@ export interface NormalizedRegistryEntry {
 }
 
 function normalizeEntry(
-  name: string,
-  entry: RuntimeRegistryWireEntry,
+  rawName: string,
+  rawEntry: RuntimeRegistryWireEntry,
 ): NormalizedRegistryEntry {
+  const name = registryText(rawName)
+  const entry = registryValue(rawEntry) as RuntimeRegistryWireEntry
   return {
     name,
-    gitRepo: entry.git.repo,
-    gitUrl: `https://github.com/${entry.git.repo}.git`,
-    directory: entry.directory ?? null,
-    description: entry.description || "",
-    homepage: entry.homepage ?? null,
-    topics: entry.topics ?? [],
+    gitRepo: registryText(entry.git.repo),
+    gitUrl: `https://github.com/${registryText(entry.git.repo)}.git`,
+    directory: registryNullable(entry.directory),
+    description: registryText(entry.description || ""),
+    homepage: registryNullable(entry.homepage),
+    topics: [...new Set((entry.topics ?? []).map((topic) => registryText(topic)))],
     stars: entry.stargazers_count ?? 0,
-    language: entry.language || "TypeScript",
+    language: registryText(entry.language || "TypeScript"),
     npm: {
-      package: entry.npm.repo,
-      v0Version: entry.npm.v0 ?? null,
-      v1Version: entry.npm.v1 ?? null,
-      v2Version: entry.npm.v2 ?? null,
-      v0CoreRange: entry.npm.v0CoreRange ?? null,
-      v1CoreRange: entry.npm.v1CoreRange ?? null,
-      v2CoreRange: entry.npm.v2CoreRange ?? null,
+      package: registryText(entry.npm.repo),
+      v0Version: registryNullable(entry.npm.v0),
+      v1Version: registryNullable(entry.npm.v1),
+      v2Version: registryNullable(entry.npm.v2),
+      v0CoreRange: registryNullable(entry.npm.v0CoreRange),
+      v1CoreRange: registryNullable(entry.npm.v1CoreRange),
+      v2CoreRange: registryNullable(entry.npm.v2CoreRange),
     },
     git: {
-      v0Branch: entry.git.v0.branch ?? null,
-      v1Branch: entry.git.v1.branch ?? null,
-      v2Branch: entry.git.v2.branch ?? null,
+      v0Branch: registryNullable(entry.git.v0.branch),
+      v1Branch: registryNullable(entry.git.v1.branch),
+      v2Branch: registryNullable(entry.git.v2.branch),
     },
     supports: entry.supports,
-    kind: entry.kind,
-    registryKind: entry.registryKind,
-    origin: entry.origin,
-    source: entry.source,
-    support: entry.support,
+    kind: registryString(entry.kind) as RegistryKind | undefined,
+    registryKind: registryString(entry.registryKind) as RegistryKind | undefined,
+    origin: registryString(entry.origin),
+    source: registryString(entry.source),
+    support: registryString(entry.support),
     builtIn: entry.builtIn,
     firstParty: entry.firstParty,
     thirdParty: entry.thirdParty,
-    status: entry.status,
+    status: registryString(entry.status),
   }
 }
 
 effect function decodeRuntimeRegistry(input: unknown) {
-  const decoded = try Effect.try({ try: () => runtimeRegistryFileSchema.parse(input), catch: (cause) => new Foreign({ cause }) })
+  const decoded = try Effect.try({ try: () => runtimeRegistryFileSchema.parse(registryValue(input)), catch: (cause) => new Foreign({ cause }) })
   const result = new Map<string, NormalizedRegistryEntry>()
   for (const [name, entry] of Object.entries(decoded.registry)) {
-    result.set(name, normalizeEntry(name, entry))
+    result.set(registryText(name), normalizeEntry(name, entry))
   }
   return result
 }
@@ -175,15 +221,15 @@ export function searchRegistryEntries<T extends RegistrySearchable>(
   extraNames: (entry: T) => string[] = () => [],
   extraTerms: (entry: T) => string[] = () => [],
 ): Array<{ entry: T; score: number }> {
-  const normalizedQuery = query.trim().toLowerCase()
+  const normalizedQuery = registryText(query).toLowerCase()
   if (!normalizedQuery || limit <= 0) return []
   const terms = normalizedQuery.split(/\s+/).filter((term) => term.length > 1)
   const results: Array<{ entry: T; score: number }> = []
   for (const entry of entries) {
-    const name = entry.name.toLowerCase()
-    const description = entry.description.toLowerCase()
-    const aliases = extraNames(entry).map((value) => value.toLowerCase())
-    const topics = entry.topics.map((topic) => topic.toLowerCase())
+    const name = registryText(entry.name).toLowerCase()
+    const description = registryText(entry.description).toLowerCase()
+    const aliases = [...new Set(extraNames(entry).map((value) => registryText(value).toLowerCase()))]
+    const topics = [...new Set(entry.topics.map((topic) => registryText(topic).toLowerCase()))]
     let score = 0
     if (
       name === normalizedQuery
@@ -202,7 +248,7 @@ export function searchRegistryEntries<T extends RegistrySearchable>(
       if (topic.includes(normalizedQuery)) score += 25
     }
     for (const term of extraTerms(entry)) {
-      if (term.toLowerCase().includes(normalizedQuery)) score += 25
+      if (registryText(term).toLowerCase().includes(normalizedQuery)) score += 25
     }
     for (const term of terms) {
       if (name.includes(term) || aliases.some((alias) => alias.includes(term))) {
@@ -229,7 +275,7 @@ export function searchRegistryEntries<T extends RegistrySearchable>(
       return (
         right.score - left.score
         || rightStars - leftStars
-        || left.entry.name.localeCompare(right.entry.name)
+        || registryText(left.entry.name).localeCompare(registryText(right.entry.name))
       )
     })
     .slice(0, limit)
