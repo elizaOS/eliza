@@ -104,9 +104,14 @@ function flatRow(event: CalendarEvent): CalendarRow | undefined {
   const begin = Date.parse(event.startAt)
   const end = Date.parse(event.endAt)
   const revision = eventVersion(event)
-  if ((event.recurrence?.length ?? 0) > 0 || (event.recurringEventId ?? null) !== null || !Number.isSafeInteger(begin) || !Number.isSafeInteger(end) || revision === "") return undefined
+  const emails = event.attendees.flatMap((attendee) => attendee.email === null || attendee.email === "" ? [] : [attendee.email])
+  if ((event.recurrence?.length ?? 0) > 0 || (event.recurringEventId ?? null) !== null || !Number.isSafeInteger(begin) || !Number.isSafeInteger(end) || revision === ""
+    || event.status !== "confirmed" || emails.length !== event.attendees.length || new Set(emails).size !== emails.length
+    || event.attendees.some((attendee) => attendee.self || attendee.organizer || attendee.optional || attendee.displayName !== null)) return undefined
+  const responses = Object.fromEntries(event.attendees.flatMap((attendee) => attendee.responseStatus === null ? [] : [[attendee.email, attendee.responseStatus]]))
   return { id: event.id, calendarId: "primary", title: event.title, body: event.description, location: event.location, begin, end, revision,
-    allDay: event.isAllDay, ...(event.timezone === null ? {} : { timeZone: event.timezone }) }
+    allDay: event.isAllDay, ...(event.timezone === null ? {} : { timeZone: event.timezone }),
+    ...(emails.length === 0 ? {} : { who: emails, ...(Object.keys(responses).length === 0 ? {} : { responses }) }) }
 }
 
 export function importResidentDocument(raw: string): ResidentDocument | undefined {

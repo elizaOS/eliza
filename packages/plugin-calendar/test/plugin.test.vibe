@@ -3,7 +3,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { activityLabel, cloudServiceType } from "@elizaos/agent-host"
 import { AgentRuntime, attestAuthenticatedApiDeliveryAudience, canActionRun, disclosureGateFailure, resolveActionContexts, type IAgentRuntime, type Memory, type ServiceTypeName, type UUID } from "@elizaos/core"
 import {
-  calendarAction, calendarAsk, calendarHost, calendarPlugin, calendarProvider, calendarRoutes, CalendarService, calendarServiceType, CalendarWriteNotAccepted, runCalendarAction,
+  calendarAction, calendarAsk, calendarHost, calendarPlugin, calendarProvider, calendarRoutes, CalendarService, calendarServiceType, CalendarWriteNotAccepted, importResidentDocument, runCalendarAction,
   type CalendarAccount, type CalendarApprovalRow, type CalendarCache, type CalendarEvent, type CalendarProviderPort, type CalendarRouteInput,
   cacheKeyValueStore,
 } from "../src/index.vibe"
@@ -1220,7 +1220,8 @@ it.effect(`Import saved flat resident calendar events (spec/calendar/residentSto
   const saved: CalendarEvent = {
     id: "resident-1", externalId: "resident-1", agentId: "agent", provider: "eliza", side: "owner", calendarId: "primary",
     title: "Dentist", description: "Bring forms", location: "Main St", status: "confirmed", startAt: "2030-03-04T17:00:00.000Z", endAt: "2030-03-04T18:00:00.000Z",
-    isAllDay: false, timezone: "America/Los_Angeles", htmlLink: null, conferenceLink: null, organizer: null, attendees: [],
+    isAllDay: false, timezone: "America/Los_Angeles", htmlLink: null, conferenceLink: null, organizer: null,
+    attendees: [{ email: "sam@example.com", displayName: null, responseStatus: "accepted", self: false, organizer: false, optional: false }],
     metadata: { etag: "r3", createdAt: "2030-01-01T00:00:00.000Z" }, syncedAt: "2030-01-02T00:00:00.000Z", updatedAt: "2030-01-02T00:00:00.000Z",
     calendarSummary: "Calendar", connectorAccountId: "resident:agent", grantId: "resident",
   }
@@ -1235,8 +1236,10 @@ it.effect(`Import saved flat resident calendar events (spec/calendar/residentSto
   refused.clear()
   const first = try calendarHost({ cache: memoryCache(rows, refused), agentId: "agent", approvals: () => undefined })
   const found = try first.search(window)
-  assert.deepStrictEqual(found?.events.map((event) => [event.id, event.title, event.description, event.startAt, event.timezone, event.metadata.etag]),
-    [["resident-1", "Dentist", "Bring forms", "2030-03-04T17:00:00.000Z", "America/Los_Angeles", "r3"]])
+  assert.deepStrictEqual(found?.events.map((event) => [event.id, event.title, event.description, event.startAt, event.timezone, event.metadata.etag,
+    event.attendees.map((attendee) => [attendee.email, attendee.responseStatus])]),
+    [["resident-1", "Dentist", "Bring forms", "2030-03-04T17:00:00.000Z", "America/Los_Angeles", "r3", [["sam@example.com", "accepted"]]]])
+  assert.strictEqual(importResidentDocument(JSON.stringify({ revision: 3, events: [{ ...saved, status: "cancelled" }], replays: {} })), undefined)
   const receipt = at(try Effect.try(() => JSON.parse(String(rows.get(rowsKey)))), "imported")
   assert.deepStrictEqual([at(receipt, "format"), at(receipt, "revision"), at(receipt, "events")], ["resident-events-1", 3, 1])
   const moved = try runCalendarAction(first, { by: "owner-entity", conversation: "room:owner", id: "message-1", text: "" }, { subaction: "update_event", eventId: "resident-1", title: "Dentist moved" })
