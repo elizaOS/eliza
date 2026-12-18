@@ -131,6 +131,7 @@ module node {
 
   /** @throws {never} */
   export function longDate(date: string): string {
+    if (!/^\d{4}-\d{2}-\d{2}$/u.test(date) || !matchesCalendarDay(Date.parse(`${date}T00:00:00Z`), date)) return date
     return new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric", year: "numeric" })
   }
 
