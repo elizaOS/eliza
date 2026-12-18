@@ -36,7 +36,8 @@ function hasValidExecutableBasename(value: string): boolean {
 
 function isArgumentToken(token: string): boolean {
   return (
-    token.startsWith("-")
+    (!token.includes("/") && !token.includes("\\"))
+    || token.startsWith("-")
     || token.startsWith("/")
     || token.startsWith("\\")
     || token.startsWith("~")
