@@ -10,6 +10,56 @@ module browser {
   import { speechSegmentsWithSource, type SpeechSegmentSource } from "./playback.vibe"
   import type { RecognizerPort, VoiceReply, VoiceSessionPorts } from "./ports.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function voiceModeText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function voiceModeSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const voiceModeValueIdFields = new Set(["mode", "duplex", "type", "answer", "kind", "source"])
+const voiceModeValueSourceFields = new Set([])
+export function voiceModeValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (voiceModeValueIdFields.has(field)) return voiceModeText(value)
+    if (voiceModeValueSourceFields.has(field)) return voiceModeSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(voiceModeValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = voiceModeText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (voiceModeValueIdFields.has(field) || voiceModeValueSourceFields.has(field)) ? field : clean
+      const cleaned = voiceModeValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function voiceModeName(value: unknown): string {
+  return typeof value === "string" ? voiceModeText(value) : ""
+}
+
   interface Capture {
     echoCancelled: boolean
   }
@@ -35,9 +85,10 @@ module browser {
   }
 
   export function advanceVoiceMachine(held: VoiceMachine, event: Event): SessionState | undefined {
+    const plainEvent = voiceModeValue(event) as Event
     const before = Effect.runSync(held.get())
-    if (!enabled(before, event)) return undefined
-    return Effect.runSync(held.send(event))
+    if (!enabled(before, plainEvent)) return undefined
+    return Effect.runSync(held.send(plainEvent))
   }
 
   export class VoiceSession implements RecognizerPort {
@@ -60,7 +111,7 @@ module browser {
     get phase() { return shownPhase(this.state) }
 
     start(mode: InputMode, duplex: Duplex, profile: VoiceProfile = defaultVoiceProfile): void {
-      this.#send({ type: "start", mode, duplex, profile })
+      this.#send({ type: "start", mode: voiceModeText(mode) as InputMode, duplex: voiceModeText(duplex) as Duplex, profile: voiceModeValue(profile) as VoiceProfile })
     }
 
     stop(): void {
@@ -177,8 +228,9 @@ module browser {
       const answer = (answer: EndOfTurnReply) => {
         if (this.#score !== score) return
         this.#score = undefined
-        if (answer === "ReplyLate") score.abort()
-        this.#send({ type: "endOfTurnAnswered", epoch, answer })
+        const plainAnswer = voiceModeText(answer) as EndOfTurnReply
+        if (plainAnswer === "ReplyLate") score.abort()
+        this.#send({ type: "endOfTurnAnswered", epoch, answer: plainAnswer })
       }
       this.ports.clock.after(endOfTurnDeadlineMs, () => answer("ReplyLate"))
       try { void this.ports.endOfTurn(text, score.signal).then(answer, () => answer("ScoringFailed")) }
@@ -256,4 +308,4 @@ module browser {
     }
   }
 }
-export { VoiceSession, advanceVoiceMachine, openVoiceMachine, type VoiceMachine } from browser
+export { VoiceSession, advanceVoiceMachine, openVoiceMachine, voiceModeName, voiceModeSource, voiceModeText, voiceModeValue, type VoiceMachine } from browser

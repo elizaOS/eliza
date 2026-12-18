@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { voiceModeText, voiceModeValue } from "../src/voice/session.vibe"
+
+it("A voice session reads past its spelling", () => {
+  assert.strictEqual(voiceModeText(" Conversation\u2066Mode "), "ConversationMode")
+  assert.strictEqual(voiceModeText("Reply\u2069Late"), "ReplyLate")
+  assert.strictEqual(voiceModeText("st\u206aart"), "start")
+  assert.deepStrictEqual(voiceModeValue({ mode: "a\ufe0f", note: " keep\u200cme\u2069 " }), { mode: "a", note: " keep\u200cme\u2069 " })
+})
