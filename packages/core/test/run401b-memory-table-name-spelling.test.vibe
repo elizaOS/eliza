@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { memoryTableText } from "../src/runtime/data-mutations.vibe"
+
+it("A memory table reads past its spelling", () => {
+  assert.strictEqual(memoryTableText(" mes\u2066sages "), "messages")
+  assert.strictEqual(memoryTableText("fa\u2069cts"), "facts")
+  assert.strictEqual(memoryTableText("mem\u206aories"), "memories")
+  assert.strictEqual(memoryTableText("mes\u2066sages"), memoryTableText("messages"))
+})
