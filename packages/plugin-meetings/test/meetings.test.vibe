@@ -39,7 +39,7 @@ import {
   keepTranscriptSegment,
   leaveMeetingAction,
   meetingCapabilitiesProvider,
-  MEETINGS_CAPABILITY_MATRIX,
+  MEETINGS_PARITY_MATRIX,
   meetingsAction,
   meetingsPlugin,
   meetingsRoutes,
@@ -217,7 +217,7 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       }
       const fakeAsr: AsrBackend = {
         transcribe: async () => ({
-          text: "Hello everyone I'm Mina Chen and we are shipping meetings updates today.",
+          text: "Hello everyone I'm Mina Chen and we are shipping meetings parity today.",
           words: [
             { text: "Hello", startMs: 0, endMs: 200 },
             { text: "everyone", startMs: 250, endMs: 600 },
@@ -330,7 +330,7 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
         repeated.push({ text: ev.text, startMs: ev.startMs })
       }
       repeatManager.addSpeaker("s1", "Alice")
-      const repeatedText = "We agreed to review the meetings rollout."
+      const repeatedText = "We agreed to migrate meetings onto Vibestack."
       repeatManager.feedAudio("s1", new Float32Array(2500))
       repeatManager.tickSpeaker("s1")
       repeatManager.handleTranscriptionResult("s1", repeatedText, undefined, undefined, 0)
@@ -348,7 +348,7 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       try Effect.try(() => assert.strictEqual(isHallucination("Thanks for watching!"), true))
       try Effect.try(() => assert.strictEqual(isHallucination("ok"), true))
       try Effect.try(() => assert.strictEqual(isHallucination("we ship now we ship now we ship now"), true))
-      try Effect.try(() => assert.strictEqual(isHallucination("We agreed to review the meetings rollout."), false))
+      try Effect.try(() => assert.strictEqual(isHallucination("We agreed to migrate meetings onto Vibestack."), false))
 
       const raw = try Effect.try(() => concatFloat32([new Float32Array([0.25, -0.5]), new Float32Array([0.75])]))
       const wav = try Effect.try(() => float32ToWav(raw, 16000))
@@ -468,7 +468,18 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
 
       const ownerView = try Effect.tryPromise(() => selectSessionForViewer(runtime, ownerCtx, session, audit))
       try Effect.try(() => assert.strictEqual(ownerView.transcriptId, transcriptId))
-      try Effect.try(() => assert.strictEqual(audit.getState(session.id).totalReads, 4))
+
+      memories.set(transcriptId, {
+        id: transcriptId,
+        entityId: OWNER_ID,
+        roomId: AGENT_ID,
+        agentId: AGENT_ID,
+        content: { text: "ok", transcript: JSON.stringify({ id: transcriptId, scope: "user-private", segments: [] }) },
+        metadata: { type: "custom", source: "transcript", scopedToEntityId: "   " },
+      })
+      const blankScopedView = try Effect.tryPromise(() => selectSessionForViewer(runtime, ownerCtx, session, audit))
+      try Effect.try(() => assert.strictEqual(blankScopedView.transcriptId, transcriptId))
+      try Effect.try(() => assert.strictEqual(audit.getState(session.id).totalReads, 5))
 
       const service = new MeetingService(runtime, {
         adapters: new Map(),
@@ -766,7 +777,7 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       try Effect.try(() => assert.strictEqual(mobileSupport.supported, false))
       try Effect.try(() => assert.strictEqual(meetingsPlugin.autoEnable?.shouldEnable?.({}, { features: { meetings: true } }), true))
       try Effect.try(() => assert.strictEqual(meetingsPlugin.autoEnable?.shouldEnable?.({ CAPACITOR_PLATFORM: "android" }, { features: { meetings: true } }), false))
-      try Effect.try(() => assert.ok(MEETINGS_CAPABILITY_MATRIX.routes.length === 5))
+      try Effect.try(() => assert.ok(MEETINGS_PARITY_MATRIX.routes.length === 5))
 
       const emitter = new MeetingEventEmitter(runtime)
       emitter.disposeAll()
