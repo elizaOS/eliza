@@ -1,6 +1,6 @@
 // spec/meetings/disclosure.md, "Story: Enforce fail-closed transcript disclosure on session reads"
 import { assert, it } from "@effect/vitest"
-import { meetingsTrustedId, meetingsTrustedText, canViewerReadTranscriptRow, meetingsTrustedRow, meetingsTrustedSession, meetingsTrustedValue } from "../src/disclosure.vibe"
+import { meetingsTrustedId, meetingsTrustedText, canViewerReadTranscriptRow, meetingsTrustedRow, meetingsTrustedSession, meetingsTrustedValue, selectSessionForViewer } from "../src/disclosure.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(meetingsTrustedText("\u200b"), undefined)
@@ -94,4 +94,12 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(meetingsTrustedId("\u0628\u200C\u0627"), "\u0628\u200C\u0627")
   assert.strictEqual(meetingsTrustedId("a\u200Bb"), undefined)
   assert.strictEqual(meetingsTrustedId("\uFE0F"), undefined)
+})
+
+it("selectSessionForViewer withholds a blank-rendering transcript id even with an access context", async () => {
+  let reads = 0
+  const runtime = { agentId: "agent-1", getMemoryById: async () => { reads += 1; return null } }
+  const shown = await selectSessionForViewer(runtime as never, {} as never, { id: "session-1", transcriptId: "\u200b" } as never)
+  assert.strictEqual("transcriptId" in shown, false)
+  assert.strictEqual(reads, 0)
 })

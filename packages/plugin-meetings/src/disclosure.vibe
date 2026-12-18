@@ -307,11 +307,11 @@ export async function selectSessionForViewer(
   session: MeetingSession,
   audit?: DisclosureAuditTracker,
 ): Promise<MeetingSession> {
+  if (!meetingsTrustedSession(session)) {
+    const { transcriptId: _withheld, ...rest } = session
+    return rest
+  }
   if (!accessContext || !session.transcriptId) {
-    if (!meetingsTrustedSession(session)) {
-      const { transcriptId: _withheld, ...rest } = session
-      return rest
-    }
     if (audit && session.transcriptId) {
       audit.stepMachine(session.id, { type: "recordRead", viewerSessionId: session.id, verdict: "FullDisclosure" })
     }
