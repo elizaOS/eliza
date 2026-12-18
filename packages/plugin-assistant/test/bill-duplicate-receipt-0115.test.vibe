@@ -1,0 +1,34 @@
+// spec/assistant/billEvidence.md, "Story: Keep the evidence of an owner-submitted bill payment"
+import { assert, it } from "@effect/vitest"
+import { BillEvidencePort, findBillReceipt, keepObservedBill, type BillLookup } from "../src/bill-evidence.vibe"
+
+it.effect("the same receipt listed twice is still the one receipt (spec/assistant/billEvidence.md, \"Story: Keep the evidence of an owner-submitted bill payment\")", () => effect {
+  let row: BillLookup = {
+    evidence: { billOwner: "ana", billKey: "water", sourceRef: "statement", progress: "SubmissionUnknown", outcomeRef: "" },
+    revision: 1, attempts: 0, lastAttemptAt: 0,
+  }
+  const storage = Layer.succeed(BillEvidencePort, {
+    get: () => Effect.succeed(row),
+    effect replace(_owner, _bill, revision, evidence) {
+      if (revision !== row.revision) return false
+      row = { ...row, revision: revision + 1, evidence }
+      return true
+    },
+    effect reserveReceiptAttempt(_owner, _bill, revision, at) {
+      if (revision !== row.revision) return false
+      row = { ...row, revision: revision + 1, attempts: row.attempts + 1, lastAttemptAt: at }
+      return true
+    },
+    effect matchingReceipts() {
+      return ["receipt-1", "receipt-1"]
+    },
+  })
+  provide storage {
+    const kept = try keepObservedBill({ observedOwner: "ana", observedBill: "water", observedSource: "statement", observedReference: "payment-7" })
+    const found = try findBillReceipt("ana", "water")
+    try Effect.try(() => {
+      assert.strictEqual(kept, true)
+      assert.strictEqual(found, "receipt-1")
+    })
+  }
+})

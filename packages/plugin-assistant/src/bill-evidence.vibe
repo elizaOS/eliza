@@ -32,6 +32,6 @@ export effect function findBillReceipt(ownerId: string, billKey: string) {
   if (current === undefined || current.evidence.billOwner !== ownerId || current.evidence.billKey !== billKey ||
     !mayLookUpBillReceipt(current.evidence, current.attempts, current.lastAttemptAt, at)) return undefined
   if (!(try port.reserveReceiptAttempt(ownerId, billKey, current.revision, at))) return undefined
-  const matches = try port.matchingReceipts(ownerId, current.evidence.outcomeRef)
+  const matches = [...new Set(try port.matchingReceipts(ownerId, current.evidence.outcomeRef))]
   return matches.length === 1 ? matches[0] : undefined
 }
