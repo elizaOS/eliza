@@ -1,0 +1,28 @@
+// spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime, Memory, UUID } from "@elizaos/core"
+import { currentTodosProvider, todosAction, TodosService } from "../src/index.vibe"
+
+it.effect(`The current to-dos provider counts only the open to-dos it offers (spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them")`, effect () => {
+  const runtime = Object.assign(Object.create(null) as object, {
+    agentId: "00000000-0000-0000-0000-000000000601" as UUID,
+    getSetting: (key: string) => (key === "ELIZA_OWNER_ID" ? "owner-1" : null),
+  }) as IAgentRuntime
+  const service = new TodosService(runtime)
+  void service
+  const msg = (n: number): Memory => ({
+    id: `00000000-0000-0000-0000-0000000006${String(n).padStart(2, "0")}` as UUID,
+    entityId: "00000000-0000-0000-0000-000000000603" as UUID,
+    roomId: "00000000-0000-0000-0000-000000000602" as UUID,
+    content: { text: "todos" },
+  })
+  try tryPromise(async () => {
+    await todosAction.handler(runtime, msg(31), undefined, { parameters: { action: "create", content: "Buy milk" } })
+    await todosAction.handler(runtime, msg(32), undefined, { parameters: { action: "create", content: "Call mom" } })
+    await todosAction.handler(runtime, msg(33), undefined, { parameters: { action: "complete", target: "t-1" } })
+    const ctx = await currentTodosProvider.get(runtime, msg(34), { values: {}, data: {}, text: "" })
+    assert.include(ctx.text ?? "", "Call mom (t-2)")
+    assert.notInclude(ctx.text ?? "", "Buy milk")
+    assert.strictEqual(ctx.data?.count, 1)
+  })
+})

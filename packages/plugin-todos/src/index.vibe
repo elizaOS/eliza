@@ -466,7 +466,8 @@ export const currentTodosProvider = defineProvider(currentTodosProviderInstance,
     const ownerId = ownerOf(runtime)
     const rows = await service.list(ownerId, { tag: "EveryTodo" })
     const todos = rows.map((r) => r.value)
-    return { text: renderTodos(todos, false), data: { count: todos.length } }
+    const shown = todos.filter((todo) => todo.todoStatus === "TodoPending" || todo.todoStatus === "TodoInProgress")
+    return { text: renderTodos(todos, false), data: { count: shown.length } }
   },
 })
 
