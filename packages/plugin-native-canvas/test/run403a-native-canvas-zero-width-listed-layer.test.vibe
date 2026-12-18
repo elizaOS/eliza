@@ -1,0 +1,27 @@
+import { assert, describe, it } from "@effect/vitest"
+import { clearCanvas } from "../src/index.vibe"
+
+describe("canvas zero-width listed layer", () => {
+  it.effect("uses the canvas layer the device lists past its zero-width characters", effect () => {
+    const cleared: unknown[] = []
+    const port = {
+      getLayers: async () => ({ layers: [{ id: "lay\u200b\u2066\u2069\u206a\ufe0fer-1" }] }),
+      clear: async (input: unknown) => { cleared.push(input) },
+    }
+    try clearCanvas({
+      frame: { widthPx: 800, heightPx: 600 }, canvasId: "canvas-1", layerId: "layer-1",
+    } as never, port as never)
+    const colliding = {
+      getLayers: async () => ({ layers: [{ id: "lay\u200ber-1" }, { id: "layer-1" }] }),
+      clear: async (input: unknown) => { cleared.push(input) },
+    }
+    const refused = try Effect.exit(clearCanvas({
+      frame: { widthPx: 800, heightPx: 600 }, canvasId: "canvas-1", layerId: "layer-1",
+    } as never, colliding as never))
+    try Effect.try(() => {
+      assert.strictEqual(cleared.length, 1)
+      assert.strictEqual((cleared[0] as { layerId: string }).layerId, "lay\u200b\u2066\u2069\u206a\ufe0fer-1")
+      assert.strictEqual(refused._tag, "Failure")
+    })
+  })
+})
