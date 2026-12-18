@@ -623,7 +623,7 @@ module node {
     return prev[n]
   }
 
-  function applyPatchOps(base: Record<string, unknown>, ops: readonly PatchOp[]): Record<string, unknown> {
+  export function applyPatchOps(base: Record<string, unknown>, ops: readonly PatchOp[]): Record<string, unknown> {
     const next: Record<string, unknown> = structuredClone(base)
     for (const op of ops) {
       const segments = sqlClientPatchPath(op.path)
@@ -2157,5 +2157,5 @@ module node {
   }
 }
 
-import { createPgliteClient, createPostgresClient, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, sqlClientConnection, sqlClientExactId, sqlClientId, sqlClientPatchPath, sqlClientStatement, sqlClientText, sqlClientValue, type SqlQueryClient, type SqlQueryResult } from node
-export { createPgliteClient, createPostgresClient, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, sqlClientConnection, sqlClientExactId, sqlClientId, sqlClientPatchPath, sqlClientStatement, sqlClientText, sqlClientValue, type SqlQueryClient, type SqlQueryResult }
+import { applyPatchOps, createPgliteClient, createPostgresClient, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, sqlClientConnection, sqlClientExactId, sqlClientId, sqlClientPatchPath, sqlClientStatement, sqlClientText, sqlClientValue, type SqlQueryClient, type SqlQueryResult } from node
+export { applyPatchOps, createPgliteClient, createPostgresClient, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, sqlClientConnection, sqlClientExactId, sqlClientId, sqlClientPatchPath, sqlClientStatement, sqlClientText, sqlClientValue, type SqlQueryClient, type SqlQueryResult }
