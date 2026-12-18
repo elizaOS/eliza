@@ -1,9 +1,16 @@
 import { assert, it } from "@effect/vitest"
-import { voiceModeText, voiceModeValue } from "../src/voice/session.vibe"
+import { voiceModeRecord, voiceModeText } from "../src/voice/session.vibe"
 
 it("A voice session reads past its spelling", () => {
   assert.strictEqual(voiceModeText(" Conversation\u2066Mode "), "ConversationMode")
   assert.strictEqual(voiceModeText("Reply\u2069Late"), "ReplyLate")
   assert.strictEqual(voiceModeText("st\u206aart"), "start")
-  assert.deepStrictEqual(voiceModeValue({ mode: "a\ufe0f", note: " keep\u200cme\u2069 " }), { mode: "a", note: " keep\u200cme\u2069 " })
+  const profile = { type: "keep\u200cme", kind: "keep\u2069me" }
+  const event = voiceModeRecord({ type: "st\u206aart", mode: "Conversation\u2066Mode", duplex: "Half\u200bDuplex", profile, note: " keep\u200cme\u2069 " }) as Record<string, unknown>
+  assert.strictEqual(event.type, "start")
+  assert.strictEqual(event.mode, "ConversationMode")
+  assert.strictEqual(event.duplex, "HalfDuplex")
+  assert.strictEqual(event.profile, profile)
+  assert.strictEqual(event.note, " keep\u200cme\u2069 ")
+  assert.throws(() => voiceModeRecord({ type: "a", "ty\u200bpe": "b" }))
 })
