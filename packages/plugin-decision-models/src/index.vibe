@@ -371,8 +371,7 @@ export function createDecisionModelsPlugin(options: DecisionModelsPluginOptions 
       const cfConfig = options.cloudflare ?? resolveCloudflareClefOptions(runtime)
       if (cfConfig !== undefined) {
         const adapter: DecisionModel = createCloudflareClefAdapter(cfConfig)
-        if (!decisionIndexRegistration(adapter.provider, adapter.model)) return
-        runtime.registerModel(
+        if (decisionIndexRegistration(adapter.provider, adapter.model)) runtime.registerModel(
           ModelType.DECISION,
           async (_rt, params) => adapter.decide(params as unknown as DecisionParams),
           adapter.provider,
@@ -384,8 +383,7 @@ export function createDecisionModelsPlugin(options: DecisionModelsPluginOptions 
       const tsConfig = options.typesafe ?? resolveTypeSafeJevOptions(runtime)
       if (tsConfig !== undefined) {
         const adapter: DecisionModel = createTypeSafeJevAdapter(tsConfig)
-        if (!decisionIndexRegistration(adapter.provider, adapter.model)) return
-        runtime.registerModel(
+        if (decisionIndexRegistration(adapter.provider, adapter.model)) runtime.registerModel(
           ModelType.DECISION,
           async (_rt, params) => adapter.decide(params as unknown as DecisionParams),
           adapter.provider,
@@ -397,8 +395,7 @@ export function createDecisionModelsPlugin(options: DecisionModelsPluginOptions 
       if (options.mock !== undefined && options.mock !== false) {
         const mockOpts = options.mock === true ? {} : options.mock
         const adapter: DecisionModel = createCalibratedMockDecisionModel(mockOpts)
-        if (!decisionIndexRegistration(adapter.provider, adapter.model)) return
-        runtime.registerModel(
+        if (decisionIndexRegistration(adapter.provider, adapter.model)) runtime.registerModel(
           ModelType.DECISION,
           async (_rt, params) => adapter.decide(params as unknown as DecisionParams),
           adapter.provider,

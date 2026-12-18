@@ -1,6 +1,6 @@
 // spec/core/registries.md, "Model registration preserves every handler and its provider identity"; spec/core/models.md, "Story: Dispatch a complete admitted request"
 import { assert, it } from "@effect/vitest"
-import { decisionIndexId, decisionIndexText, decisionIndexPriority, decisionIndexProvider, decisionIndexRegistration, decisionIndexValue } from "../src/index.vibe"
+import { createDecisionModelsPlugin, decisionIndexId, decisionIndexText, decisionIndexPriority, decisionIndexProvider, decisionIndexRegistration, decisionIndexValue } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(decisionIndexText("\u200b"), undefined)
@@ -33,6 +33,17 @@ it("fail open on no blank-rendering decision provider", () => {
   assert.strictEqual(decisionIndexPriority(42, 100), 42)
   assert.strictEqual(decisionIndexPriority(Number.NaN, 100), 100)
   assert.strictEqual(decisionIndexValue(" provider "), "provider")
+})
+
+it("a blank-rendering Cloudflare model skips only that adapter", async () => {
+  const registered: unknown[][] = []
+  const plugin = createDecisionModelsPlugin({
+    cloudflare: { accountId: "acct-1", apiToken: "token", model: "\u200b" },
+    typesafe: { apiKey: "key", model: "\u200b" },
+    mock: true,
+  })
+  await plugin.init?.({} as never, { registerModel: (...args: unknown[]) => { registered.push(args) } } as never)
+  assert.deepStrictEqual(registered.map((args) => args[2]), ["typesafe-ai", "mock-decision-model"])
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
