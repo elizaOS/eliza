@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { PageTemplates, pageTemplateText } from "../src/pages/templates.vibe"
+
+it("A page template reads past its spelling", async () => {
+  assert.strictEqual(pageTemplateText(" ./Return-To-App.HTML\u2066 "), "return-to-app.html")
+  assert.strictEqual(pageTemplateText("checkout-outcome.paid.html\u2069"), "checkout-outcome.paid.html")
+  assert.strictEqual(pageTemplateText(".\\return-to-app.connected.html\u206a"), "return-to-app.connected.html")
+  assert.strictEqual(pageTemplateText("checkout-outcome.canceled.html\ufe0f"), "checkout-outcome.canceled.html")
+  const page = await PageTemplates.defaultValue().read("./RETURN-TO-APP.HTML\u2066")
+  assert.isTrue(typeof page === "string" && page.includes("<!doctype html>"))
+  assert.strictEqual(pageTemplateText("//return-to-app.html"), "return-to-app.html")
+  assert.strictEqual(pageTemplateText("return-to-app.html/"), "return-to-app.html")
+  assert.strictEqual(pageTemplateText("././return-to-app.html"), "return-to-app.html")
+  assert.strictEqual(await PageTemplates.defaultValue().read("../return-to-app.html"), undefined)
+  assert.strictEqual(await PageTemplates.defaultValue().read(".\\..\\return-to-app.html"), undefined)
+})
