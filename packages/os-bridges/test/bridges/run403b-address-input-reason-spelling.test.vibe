@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest";
+import { addressNameText, addressNameValue, browserAddressInput, refusalReason } from "../../src/browser/address-input.ts";
+import { addressFacts } from "../../src/browser/address.ts";
+
+it("An address verdict reads past its spelling", () => {
+  assert.strictEqual(addressNameText(" Empty\u2066Address "), "EmptyAddress");
+  assert.strictEqual(addressNameText("Address\u2069Url"), "AddressUrl");
+  assert.strictEqual(addressNameText("Other\u206aScheme"), "OtherScheme");
+  assert.deepStrictEqual(addressNameValue({ tag: "a\ufe0f", note: " keep\u200cme\u2069 " }), { tag: "a", note: " keep\u200cme\u2069 " });
+  assert.throws(() => addressNameValue({ tag: "a", "ta\u200bg": "b" }));
+  assert.strictEqual(refusalReason(" Empty\u2066Address " as never), "empty");
+  assert.strictEqual(refusalReason("Unsupported\u2069Protocol" as never), "unsupported-protocol");
+  const facts = { ...addressFacts("https://example.com", "DefaultHttps"), typedScheme: "Other\u206aScheme" };
+  const refused = browserAddressInput(facts as never, "DefaultHttps");
+  assert.strictEqual(refused.kind, "rejected");
+});
