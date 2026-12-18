@@ -157,10 +157,11 @@ interface HttpServiceCtx {
   readonly hydrate: () => Promise<void>
 }
 
-function wsUrlOf(origin: string, path: string): string {
+export function wsUrlOf(origin: string, path: string): string {
   const parsed = new URL(origin)
   const proto = parsed.protocol === "https:" ? "wss:" : "ws:"
-  return `${proto}//${parsed.host}${path}`
+  const basePath = parsed.pathname.replace(/\/+$/, "")
+  return `${proto}//${parsed.host}${basePath}${path}`
 }
 
 function errorFromStatus(status: number, data: Record<string, unknown>, fallbackCode: string, fallbackMessage: string): SignalWireError {
