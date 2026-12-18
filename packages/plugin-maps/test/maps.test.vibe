@@ -13,6 +13,7 @@ import { addressArea, createMapsPlugin, phonePositionProvider } from "../src/plu
 import { mapsNavigationRelay, type MapsDeviceNavigation } from "../src/relay.vibe"
 import { AgentSavedPlace, type AgentSavedPlaceStore } from "../src/saves.vibe"
 import { mapsService, type MapsCloudLink } from "../src/service.vibe"
+import { placeKey } from "../src/routing.vibe"
 
 const ferry = { latitude: 37.7955, longitude: -122.3937 }
 const tower = { latitude: 37.8024, longitude: -122.4058 }
@@ -1669,4 +1670,10 @@ it.live(`Hear Maps answer in its own words and isolate navigation relays per run
     rerouteDisconnected: [false, "MAPS_DEVICE_UNAVAILABLE"],
     isolated: [200, 409],
   }))
+})
+
+it("Matches a place name written with letters that do not decompose, however the owner spells them (spec/maps/routing.md, \"A place named with its locality is taken only from that locality, and otherwise Maps asks which one\")", () => {
+  assert.strictEqual(placeKey("Straße"), placeKey("Strasse"))
+  assert.strictEqual(placeKey("Ærø"), placeKey("Aero"))
+  assert.strictEqual(placeKey("Łódź"), placeKey("Lodz"))
 })
