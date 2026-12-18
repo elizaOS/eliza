@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { tripEvents } from "../src/plugin/lookup.vibe"
+
+describe("tripEvents invisible place", () => {
+  it.effect("shows the trip to the place its invisible characters hide", effect () => {
+    const events = [
+      { title: "Flight", description: "", location: "Paris", attendees: [], startAt: "2026-12-20T09:00:00.000Z", endAt: "2026-12-20T11:00:00.000Z" },
+      { title: "Museum", description: "", location: "Paris", attendees: [], startAt: "2026-12-21T09:00:00.000Z", endAt: "2026-12-21T11:00:00.000Z" },
+      { title: "Dentist", description: "", location: "Home", attendees: [], startAt: "2026-12-28T09:00:00.000Z", endAt: "2026-12-28T10:00:00.000Z" },
+    ]
+    try Effect.try(() => {
+      assert.deepStrictEqual(
+        tripEvents(events as never, "Par\u2066is\u2069\u206a\ufe0f\u200b").map((event) => event.title),
+        ["Flight", "Museum"],
+      )
+    })
+  })
+})

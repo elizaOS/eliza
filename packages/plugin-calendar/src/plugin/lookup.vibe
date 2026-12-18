@@ -5,8 +5,10 @@ import type { CalendarEvent } from "@elizaos/plugin-calendar-client"
 const unasked = new Set(["a", "an", "the", "my", "our", "your", "his", "her", "their", "with", "and", "at", "in", "on", "of", "for", "to", "from", "about", "me", "i", "is", "are",
   "was", "what", "what's", "whats", "when", "where", "which", "any", "event", "events", "calendar"])
 const denseScript = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
-const folded = (text: string) => text.normalize("NFKC").toLowerCase().trim()
-const latinFolded = (text: string) => text.normalize("NFKC").normalize("NFD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFKC").toLowerCase().trim()
+// eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+const folded = (text: string) => text.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").normalize("NFKC").toLowerCase().trim()
+// eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+const latinFolded = (text: string) => text.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").normalize("NFKC").normalize("NFD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFKC").toLowerCase().trim()
 const words = (text: string, norm: (s: string) => string) => norm(text).split(/[^\p{L}\p{N}'’]+/u).map((word) => word.replace(/^['’]+|['’]+$/gu, "")).filter((word) => word !== "")
 
 function forms(word: string): readonly string[] {
