@@ -10,8 +10,12 @@ const DRIVERS = "test/drivers";
 const COUNTEREXAMPLES = "test/counterexamples";
 const decimalInt = (_key: string, value: unknown) => typeof value === "bigint" ? value.toString() : value;
 
-function problemText(text: string): string {
-  return text.trim() ? text : "the driver failed without an error message";
+export function problemWritten(text: string): boolean {
+  return text.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff\u2800\u3164]/g, "").trim().length > 0;
+}
+
+export function problemText(text: string): string {
+  return problemWritten(text) ? text : "the driver failed without an error message";
 }
 
 function errorDetail(value: unknown): string {
@@ -27,8 +31,8 @@ function errorDetail(value: unknown): string {
 
 function errorText(error: unknown): string {
   if (error instanceof Error) {
-    if (error.message.trim()) return error.message;
-    const tag = "_tag" in error && typeof error._tag === "string" && error._tag.trim() ? error._tag.trim() : "";
+    if (problemWritten(error.message)) return error.message;
+    const tag = "_tag" in error && typeof error._tag === "string" && problemWritten(error._tag) ? error._tag.trim() : "";
     const label = tag || (error.name && error.name !== "Error" ? error.name : "");
     if (!label) return "";
     const details = Object.entries(error)

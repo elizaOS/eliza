@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { problemWritten } from "../../conform-worker.ts"
+
+it("No driver error renders as nothing", () => {
+  assert.isFalse(problemWritten("\u200b"))
+  assert.isFalse(problemWritten("  "))
+  assert.isTrue(problemWritten("driver exploded"))
+})
