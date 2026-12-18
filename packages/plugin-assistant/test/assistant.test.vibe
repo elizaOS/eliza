@@ -997,6 +997,18 @@ it.effect('A return day whose zone skips midnight still ends the trip when that 
   }
 })
 
+it.effect('A return spelled compact, month-first or with a named month ends the trip on the day it names (spec/assistant/travel.md, "Story: Keep my trip to the day I said I am back")', effect () => {
+  const seen = ports(Date.UTC(2026, 10, 14, 20, 0))
+  provide portsLayer(seen) {
+    const ends: Array<number | undefined> = []
+    for (const until of ["2026-12-03", "12/03/2026", "20261203", "Dec 3, 2026"]) {
+      const kept = try stateTravel({ signal: "SaysAway", until })
+      ends.push(kept?.trip.endAt)
+    }
+    try equal(ends, [Date.UTC(2026, 11, 3, 5, 0), Date.UTC(2026, 11, 3, 5, 0), Date.UTC(2026, 11, 3, 5, 0), Date.UTC(2026, 11, 3, 5, 0)])
+  }
+})
+
 it.effect('A day whose zone skips midnight is briefed from its first instant, so the evening before is left out of that day (spec/assistant/checkin.md, "Story: Brief me on my morning, evening or week when I ask")', effect () => {
   const seen = ports(Date.UTC(2026, 8, 6, 1, 0))
   const event = (title: string, startAt: number) => ({ title, startAt, synced: false, metadataValid: true, providerEditedAt: undefined, providerCreatedAt: undefined, copyUpdatedAt: seen.now })

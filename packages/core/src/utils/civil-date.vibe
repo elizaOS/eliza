@@ -1,0 +1,129 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+
+export interface CivilDateValue {
+  readonly year: number
+  readonly month: number
+  readonly day: number
+}
+
+const MONTHS: Readonly<Record<string, number>> = {
+  jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3,
+  apr: 4, april: 4, may: 5, jun: 6, june: 6, jul: 7, july: 7,
+  aug: 8, august: 8, sep: 9, sept: 9, september: 9, oct: 10,
+  october: 10, nov: 11, november: 11, dec: 12, december: 12,
+}
+
+const WEEKDAYS: Readonly<Record<string, number>> = {
+  sun: 0, sunday: 0, mon: 1, monday: 1, tue: 2, tues: 2, tuesday: 2,
+  wed: 3, weds: 3, wednesday: 3, thu: 4, thur: 4, thurs: 4, thursday: 4,
+  fri: 5, friday: 5, sat: 6, saturday: 6,
+}
+
+const INVISIBLE = /[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0]/gu
+const UNICODE_DASH = /[\u2010-\u2015\u2212]/gu
+const WEEKDAY_PREFIX = /^([a-z]+)\.?,?\s+/iu
+const COMPACT = /^(\d{4})(\d{2})(\d{2})$/u
+const YEAR_FIRST = /^(\d{4})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{1,2})$/u
+const MONTH_FIRST = /^(\d{1,2})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{4})$/u
+const NAMED_MONTH_FIRST = /^([a-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})$/iu
+const NAMED_DAY_FIRST = /^(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]+)\.?,?\s+(\d{4})$/iu
+const NAMED_YEAR_FIRST = /^(\d{4})\s+([a-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?$/iu
+
+function cleaned(value: string): string {
+  return value
+    .normalize("NFKC")
+    .replace(INVISIBLE, "")
+    .replace(UNICODE_DASH, "-")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .replace(/^(["'])(.*)\1$/u, "$2")
+    .trim()
+    .replace(/[.,;]$/u, "")
+    .trim()
+}
+
+function own(table: Readonly<Record<string, number>>, key: string): number | undefined {
+  const lowered = key.toLowerCase()
+  return Object.hasOwn(table, lowered) ? table[lowered] : undefined
+}
+
+function daysInMonth(year: number, month: number): number {
+  if (month === 2) return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28
+  return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31
+}
+
+function weekdayOf(date: CivilDateValue): number {
+  const at = new Date(0)
+  at.setUTCFullYear(date.year, date.month - 1, date.day)
+  at.setUTCHours(0, 0, 0, 0)
+  return at.getUTCDay()
+}
+
+function readParts(text: string): CivilDateValue | undefined {
+  const compact = COMPACT.exec(text)
+  if (compact !== null) return { year: Number(compact[1]), month: Number(compact[2]), day: Number(compact[3]) }
+  const yearFirst = YEAR_FIRST.exec(text)
+  if (yearFirst !== null) return { year: Number(yearFirst[1]), month: Number(yearFirst[2]), day: Number(yearFirst[3]) }
+  const monthFirst = MONTH_FIRST.exec(text)
+  if (monthFirst !== null) return { year: Number(monthFirst[3]), month: Number(monthFirst[1]), day: Number(monthFirst[2]) }
+  const namedMonthFirst = NAMED_MONTH_FIRST.exec(text)
+  if (namedMonthFirst !== null) {
+    const month = own(MONTHS, namedMonthFirst[1])
+    return month === undefined ? undefined : { year: Number(namedMonthFirst[3]), month, day: Number(namedMonthFirst[2]) }
+  }
+  const namedDayFirst = NAMED_DAY_FIRST.exec(text)
+  if (namedDayFirst !== null) {
+    const month = own(MONTHS, namedDayFirst[2])
+    return month === undefined ? undefined : { year: Number(namedDayFirst[3]), month, day: Number(namedDayFirst[1]) }
+  }
+  const namedYearFirst = NAMED_YEAR_FIRST.exec(text)
+  if (namedYearFirst !== null) {
+    const month = own(MONTHS, namedYearFirst[2])
+    return month === undefined ? undefined : { year: Number(namedYearFirst[1]), month, day: Number(namedYearFirst[3]) }
+  }
+  return undefined
+}
+
+export function parseCivilDateValue(value: string | undefined | null): CivilDateValue | undefined {
+  if (typeof value !== "string") return undefined
+  let text = cleaned(value)
+  if (text === "") return undefined
+  let weekday: number | undefined
+  const prefix = WEEKDAY_PREFIX.exec(text)
+  if (prefix !== null) {
+    const named = own(WEEKDAYS, prefix[1])
+    if (named !== undefined) {
+      weekday = named
+      text = text.slice(prefix[0].length)
+    }
+  }
+  const date = readParts(text)
+  if (date === undefined) return undefined
+  if (date.year < 1 || date.year > 9999 || date.month < 1 || date.month > 12) return undefined
+  if (date.day < 1 || date.day > daysInMonth(date.year, date.month)) return undefined
+  if (weekday !== undefined && weekdayOf(date) !== weekday) return undefined
+  return date
+}
+
+export function normalizeCivilDateValue(value: string | undefined | null): string | undefined {
+  const date = parseCivilDateValue(value)
+  if (date === undefined) return undefined
+  const year = String(date.year).padStart(4, "0")
+  const month = String(date.month).padStart(2, "0")
+  const day = String(date.day).padStart(2, "0")
+  return `${year}-${month}-${day}`
+}
+
+export function isCivilDateSpelling(value: string | undefined | null): boolean {
+  if (typeof value !== "string") return false
+  let text = cleaned(value)
+  if (text === "") return false
+  const prefix = WEEKDAY_PREFIX.exec(text)
+  if (prefix !== null && own(WEEKDAYS, prefix[1]) !== undefined) text = text.slice(prefix[0].length)
+  return COMPACT.test(text)
+    || /^([+-]\d{6}|\d{4})\s*[-/.]\s*\d{1,2}\s*[-/.]\s*\d{1,2}$/u.test(text)
+    || MONTH_FIRST.test(text)
+    || NAMED_MONTH_FIRST.test(text)
+    || NAMED_DAY_FIRST.test(text)
+    || NAMED_YEAR_FIRST.test(text)
+}

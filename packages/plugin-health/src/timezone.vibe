@@ -1,4 +1,5 @@
 // spec/health/index.md, "Story: Review recorded sleep and device activity"; spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"
+import { parseCivilDateValue } from "@elizaos/core"
 import { earlierInstant, laterInstant, validHealthWindow, type HealthObservation, type HealthWindow } from "../gen/health.effect.vibe"
 
 export interface LocalDaySlice {
@@ -72,18 +73,18 @@ function formatCivilDay(year: number, month: number, day: number): string {
 }
 
 function parseCivilDay(day: string): { readonly year: number; readonly month: number; readonly day: number } | undefined {
-  const matched = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day.trim())
-  if (matched === null) return undefined
-  const year = Number.parseInt(matched[1], 10)
-  const month = Number.parseInt(matched[2], 10)
-  const date = Number.parseInt(matched[3], 10)
-  const check = new Date(Date.UTC(year, month - 1, date))
-  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== date) return undefined
-  return { year, month, day: date }
+  return parseCivilDateValue(day)
+}
+
+function utcMs(year: number, month: number, day: number): number {
+  const at = new Date(0)
+  at.setUTCFullYear(year, month - 1, day)
+  at.setUTCHours(0, 0, 0, 0)
+  return at.getTime()
 }
 
 function nextCivilDay(year: number, month: number, day: number): { readonly year: number; readonly month: number; readonly day: number } {
-  const next = new Date(Date.UTC(year, month - 1, day + 1))
+  const next = new Date(utcMs(year, month, day + 1))
   return { year: next.getUTCFullYear(), month: next.getUTCMonth() + 1, day: next.getUTCDate() }
 }
 
@@ -96,7 +97,7 @@ function zoneOffsetMs(instantMs: number, timeZone: string): number | undefined {
 }
 
 function localMidnightUtcMs(year: number, month: number, day: number, timeZone: string): number | undefined {
-  const wallUtc = Date.UTC(year, month - 1, day, 0, 0, 0, 0)
+  const wallUtc = utcMs(year, month, day)
   const firstOffset = zoneOffsetMs(wallUtc, timeZone)
   if (firstOffset === undefined) return undefined
   let candidate = wallUtc - firstOffset
