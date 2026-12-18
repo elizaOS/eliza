@@ -85,10 +85,10 @@ export effect function readDriveRecentContext(runtime: IAgentRuntime): ProviderR
     }
   }
   const items = bounded.map((file) => ({
-    id: file.id,
+    id: sanitizeDriveLabel(file.id, 160),
     name: sanitizeDriveLabel(file.name, 120),
-    mimeType: file.mimeType,
-    modifiedTime: file.modifiedTime,
+    mimeType: sanitizeDriveLabel(file.mimeType, 120),
+    modifiedTime: file.modifiedTime == null ? file.modifiedTime : sanitizeDriveLabel(file.modifiedTime, 80),
   }))
   const lines = items.map((item) => `- "${item.name}" (${item.mimeType}, modified ${item.modifiedTime ?? "unknown"}) [id ${item.id}]`)
   const framed = wrapUntrustedDriveData("drive:recent_context", lines.join("\n"))
