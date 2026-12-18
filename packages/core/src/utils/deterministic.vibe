@@ -97,7 +97,7 @@ export function getDeterministicNames(
 }
 
 export function stableStringify(value: unknown): string {
-  return JSON.stringify(sortStable(value))
+  return JSON.stringify(sortStable(value)) ?? "null"
 }
 
 function sortStable(value: unknown): unknown {
