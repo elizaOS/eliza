@@ -561,6 +561,15 @@ describe("Validation, fail-open, origin safety, and calibrated mock", () => {
     const credsOriginExit = try Effect.exit(validateOriginUrl("https://user:pass@api.typesafe.ai", "test"))
     assert.isTrue(Exit.isFailure(credsOriginExit))
 
+    const bareQueryOriginExit = try Effect.exit(validateOriginUrl("https://api.typesafe.ai?", "test"))
+    assert.isTrue(Exit.isFailure(bareQueryOriginExit))
+
+    const bareFragmentOriginExit = try Effect.exit(validateOriginUrl("https://api.typesafe.ai#", "test"))
+    assert.isTrue(Exit.isFailure(bareFragmentOriginExit))
+
+    const bareQueryFragmentOriginExit = try Effect.exit(validateOriginUrl("https://api.typesafe.ai/api?#", "test"))
+    assert.isTrue(Exit.isFailure(bareQueryFragmentOriginExit))
+
     const loopbackOrigin = try validateOriginUrl("http://127.0.0.1:8787/", "test")
     assert.strictEqual(loopbackOrigin, "http://127.0.0.1:8787")
   })
