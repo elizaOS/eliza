@@ -1150,4 +1150,38 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       try Effect.tryPromise(() => service.stop())
     },
   )
+
+  it.effect('Release the meeting slot when pipeline setup fails so the join can be retried (spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle")', () =>
+    effect {
+      const { runtime } = try makeRuntime()
+      let pipelineAttempts = 0
+      const service = new MeetingService(runtime, {
+        adapters: new Map<MeetingPlatform, MeetingPlatformAdapter>([
+          ["google_meet", { platform: "google_meet", run: async () => "requested_stop" as MeetingEndReason }],
+        ]),
+        createPipeline: () => {
+          pipelineAttempts += 1
+          if (pipelineAttempts === 1) throw new Error("pipeline setup failed")
+          return {
+            onUpdate: () => () => undefined,
+            finalize: async () => [],
+            speakerNames: () => [],
+            pushSpeakerAudio: () => undefined,
+            setSpeakerName: () => undefined,
+            flushSpeaker: () => undefined,
+            participantJoined: () => undefined,
+            participantLeft: () => undefined,
+          } as never
+        },
+      })
+      const request = { platform: "google_meet" as const, meetingUrl: "https://meet.google.com/abc-defg-hij" }
+      const firstErr = try Effect.tryPromise(() => service.requestJoin(request).then(() => null, (err: unknown) => err))
+      try Effect.try(() => assert.ok(firstErr instanceof Error && firstErr.message === "pipeline setup failed"))
+      const session = try Effect.tryPromise(() => service.requestJoin(request))
+      try Effect.try(() => assert.strictEqual(session.nativeMeetingId, "abc-defg-hij"))
+      const completed = try Effect.tryPromise(() => service.waitForSessionCompletion(session.id as UUID))
+      try Effect.try(() => assert.strictEqual(completed.status, "ended"))
+      try Effect.tryPromise(() => service.stop())
+    },
+  )
 })
