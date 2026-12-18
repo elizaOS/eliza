@@ -17,8 +17,8 @@ import {
   type Refused,
 } from "@elizaos/core"
 import { clipboardTool, computerUse, computerUseAgent, windowTool, type ImagePolicy } from "../gen/computerUse.effect.vibe"
-import type { BatchStep, MaybeButton, MaybeModifiers } from "../gen/computerUse__batching.effect.vibe"
-import type { MaybePoint, MaybeScrollDirection } from "../gen/computerUse__observation.effect.vibe"
+import type { BatchStep, MaybeButton, MaybeModifiers, MouseButton } from "../gen/computerUse__batching.effect.vibe"
+import type { MaybePoint, MaybeScrollDirection, ScrollDirection } from "../gen/computerUse__observation.effect.vibe"
 import type { MaybeInt, MaybeText } from "../gen/core__actionInput.effect.vibe"
 import {
   Brain,
@@ -35,10 +35,8 @@ import {
 import { utf8ByteLength } from "./platform-native.vibe"
 import { type DisplayCapture } from "./platform.vibe"
 import { computerUseServiceKey, type ComputerUseService } from "./service.vibe"
-import {
-  readMouseButton,
-  readScrollDirection,
-  type ApprovalSnapshot,
+import type {
+  ApprovalSnapshot,
   type ComputerActionResult,
   type DesktopActionParams,
   type DesktopBatchStep,
@@ -262,6 +260,10 @@ async function desktop(params: DesktopActionParams, tools: ActionTools<undefined
   return result.success ? { ...shown, text, filed: [] } : { ...shown, refused: text }
 }
 
+const BUTTON: { readonly [B in MouseButton]: NonNullable<DesktopActionParams["button"]> } = { Left: "left", Middle: "middle", Right: "right" }
+
+const SCROLL: { readonly [S in ScrollDirection]: NonNullable<DesktopActionParams["scrollDirection"]> } = { Down: "down", Left: "left", Right: "right", Up: "up" }
+
 function point(xy: readonly number[]): readonly [number, number] {
   const [x = Number.NaN, y = Number.NaN] = xy
   return [x, y]
@@ -278,7 +280,7 @@ function at(coordinate: readonly number[], displayId: MaybeInt): Pick<DesktopAct
 
 function pressing(button: MaybeButton): Pick<DesktopActionParams, "button"> {
   const chosen = given(button)
-  return { button: chosen === undefined ? undefined : readMouseButton(chosen) }
+  return { button: chosen === undefined ? undefined : BUTTON[chosen] }
 }
 
 function modifiersOf(modifiers: MaybeModifiers): readonly string[] | undefined {
@@ -287,7 +289,7 @@ function modifiersOf(modifiers: MaybeModifiers): readonly string[] | undefined {
 
 function scrolling(direction: MaybeScrollDirection): NonNullable<DesktopActionParams["scrollDirection"]> | undefined {
   const chosen = given(direction)
-  return chosen === undefined ? undefined : readScrollDirection(chosen)
+  return chosen === undefined ? undefined : SCROLL[chosen]
 }
 
 function stepParams(step: BatchStep): DesktopBatchStep {

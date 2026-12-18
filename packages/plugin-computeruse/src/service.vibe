@@ -114,24 +114,32 @@ import {
   type WindowInfo,
 } from "./types.vibe"
 
+function blankPointerWord(value: unknown): boolean {
+  return value == null || (typeof value === "string" && value.replace(/[\u200b-\u200d\ufeff]/g, "").trim() === "")
+}
+
 function readDesktopPointer(params: DesktopActionParams): { readonly params: DesktopActionParams } | { readonly error: string } {
   const readStep = (step: DesktopActionParams | DesktopBatchStep): { readonly step: DesktopBatchStep } | { readonly error: string } => {
     let next: DesktopBatchStep = step as DesktopBatchStep
-    if (step.button !== undefined) {
+    if (!blankPointerWord(step.button)) {
       const button = readMouseButton(step.button)
       if (button === undefined) return { error: `button must name a mouse button (left, middle, or right), not ${JSON.stringify(step.button)}` }
       next = { ...next, button }
+    } else if (step.button !== undefined) {
+      next = { ...next, button: undefined }
     }
-    if (step.scrollDirection !== undefined) {
+    if (!blankPointerWord(step.scrollDirection)) {
       const scrollDirection = readScrollDirection(step.scrollDirection)
       if (scrollDirection === undefined) return { error: `scrollDirection must name a scroll direction (up, down, left, or right), not ${JSON.stringify(step.scrollDirection)}` }
       next = { ...next, scrollDirection }
+    } else if (step.scrollDirection !== undefined) {
+      next = { ...next, scrollDirection: undefined }
     }
     return { step: next }
   }
   const own = readStep(params)
   if ("error" in own) return own
-  if (params.steps === undefined) return { params: { ...params, ...own.step } }
+  if (params.steps == null) return { params: { ...params, ...own.step } }
   const steps: DesktopBatchStep[] = []
   for (const step of params.steps) {
     const read = readStep(step)
@@ -142,7 +150,7 @@ function readDesktopPointer(params: DesktopActionParams): { readonly params: Des
 }
 
 function readBrowserPointer(params: BrowserActionParams): { readonly params: BrowserActionParams } | { readonly error: string } {
-  if (params.direction === undefined) return { params }
+  if (blankPointerWord(params.direction)) return { params: { ...params, direction: undefined } }
   const direction = readScrollDirection(params.direction)
   if (direction !== "up" && direction !== "down") {
     return { error: `direction must name a browser scroll direction (up or down), not ${JSON.stringify(params.direction)}` }

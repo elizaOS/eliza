@@ -521,6 +521,41 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
         assert.strictEqual(abortBatchRes.stepsExecuted, 2)
       })
 
+      const pointerDown = try promise(() => service.executeDesktopAction({ action: "mouse_down", coordinate: [30, 40], button: "Right" as never }))
+      const pointerScroll = try promise(() => service.executeDesktopAction({ action: "scroll", coordinate: [30, 40], scrollDirection: "Up" as never }))
+      const blankButton = try promise(() => service.executeDesktopAction({ action: "mouse_down", coordinate: [30, 40], button: "" as never }))
+      const blankScroll = try promise(() => service.executeDesktopAction({ action: "scroll", coordinate: [30, 40], scrollDirection: "  " as never }))
+      const logBeforeRefusals = [...log]
+      const unreadButton = try promise(() => service.executeDesktopAction({ action: "mouse_down", coordinate: [30, 40], button: "back" as never }))
+      const unreadBatchStep = try promise(() =>
+        service.executeDesktopAction({
+          action: "batch",
+          screenshotAfter: false,
+          steps: [{ action: "click", coordinate: [10, 10], button: "back" as never }],
+        }),
+      )
+      const nullSteps = try promise(() => service.executeDesktopAction({ action: "batch", steps: null as never }))
+      const unreadBrowserDirection = try promise(() => service.executeBrowserAction({ action: "scroll", direction: "left" as never }))
+      try Effect.try(() => {
+        assert.strictEqual(pointerDown.success, true)
+        assert.strictEqual(pointerScroll.success, true)
+        assert.strictEqual(blankButton.success, true)
+        assert.strictEqual(blankScroll.success, true)
+        assert.strictEqual(log.includes("mouse_down:right:30,40"), true)
+        assert.strictEqual(log.includes("scroll:up:3@30,40"), true)
+        assert.strictEqual(log.includes("mouse_down:left:30,40"), true)
+        assert.strictEqual(log.includes("scroll:down:3@30,40"), true)
+        assert.strictEqual(unreadButton.success, false)
+        assert.strictEqual(unreadButton.errorCode, "invalid_pointer")
+        assert.strictEqual(unreadBatchStep.success, false)
+        assert.strictEqual(unreadBatchStep.errorCode, "invalid_pointer")
+        assert.strictEqual(nullSteps.success, false)
+        assert.strictEqual(nullSteps.errorCode, "invalid_batch")
+        assert.strictEqual(unreadBrowserDirection.success, false)
+        assert.strictEqual(unreadBrowserDirection.errorCode, "invalid_pointer")
+        assert.deepStrictEqual(log, logBeforeRefusals)
+      })
+
       const winRes = try promise(() => windowAction.handler(runtime, makeMessage("list windows"), {} as State, { parameters: { action: "list" } }))
       const winFocus = try promise(() => windowAction.handler(runtime, makeMessage("focus"), {} as State, { parameters: { action: "focus", windowId: "win-2" } }))
       const winMove = try promise(() => windowAction.handler(runtime, makeMessage("move"), {} as State, { parameters: { action: "move", windowId: "win-2", x: 10, y: 20 } }))
