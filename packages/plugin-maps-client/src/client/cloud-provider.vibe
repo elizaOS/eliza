@@ -123,7 +123,7 @@ function pauseOf(failure: CloudFailure, now: number): number {
   switch (failure.tag) {
     case "CloudRateLimited": return failure.retryAt > now && failure.retryAt - now <= 400 * dayMs ? Math.ceil(failure.retryAt - now) : 0
     case "CloudAllowanceExhausted": return failure.resetsAt > now && failure.resetsAt - now <= 400 * dayMs ? Math.ceil(failure.resetsAt - now) : 0
-    case "CloudUnavailable": return failure.retryAfter > now ? Math.ceil(failure.retryAfter - now) : 0
+    case "CloudUnavailable": return failure.retryAfter > now && failure.retryAfter - now <= 400 * dayMs ? Math.ceil(failure.retryAfter - now) : 0
     default: return 0
   }
 }
