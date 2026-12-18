@@ -97,6 +97,14 @@ type EventHandlers = (( params: EventPayloadMap[keyof EventPayloadMap] | EventPa
 
 const KIND_LABEL: Record<ComponentKind, string> = { action: "Action", provider: "Provider", evaluator: "Evaluator" }
 
+const componentNameStrip = /[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu
+export function componentNameText(value: string): string {
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  return value.replace(componentNameStrip, "").trim()
+}
+
+
+
 function resolveComponentCollision(runtime: AgentRuntime, kind: ComponentKind, name: string, override: boolean | undefined): boolean {
   if (override === true) {
     runtime.logger.info(
@@ -117,7 +125,7 @@ function addComponent<T extends NamedComponent>(runtime: AgentRuntime, kind: Com
     runtime.logger.debug({ src: "agent", agentId: runtime.agentId, [kind]: component.name }, `${KIND_LABEL[kind]} instance already registered, skipping`)
     return
   }
-  const existingIndex = list.findIndex((item) => item.name === component.name)
+  const existingIndex = list.findIndex((item) => componentNameText(item.name) === componentNameText(component.name))
   if (existingIndex !== -1) {
     if (resolveComponentCollision(runtime, kind, component.name, component.override)) list[existingIndex] = component
     return
@@ -127,9 +135,9 @@ function addComponent<T extends NamedComponent>(runtime: AgentRuntime, kind: Com
 }
 
 function removeNamed(runtime: AgentRuntime, list: { readonly name: string }[], name: string, field: "action" | "evaluator", label: string, removed?: (name: string) => void): boolean {
-  const normalized = typeof name === "string" ? name.trim() : ""
+  const normalized = typeof name === "string" ? componentNameText(name) : ""
   if (!normalized) return false
-  const index = list.findIndex((item) => item.name === normalized)
+  const index = list.findIndex((item) => componentNameText(item.name) === normalized)
   if (index === -1) return false
   list.splice(index, 1)
   removed?.(normalized)
@@ -137,14 +145,23 @@ function removeNamed(runtime: AgentRuntime, list: { readonly name: string }[], n
   return true
 }
 
-function hasNamed(runtime: AgentRuntime, list: readonly { readonly name: string }[], name: string, label: string): boolean {
-  if (!list.find((item) => item.name === name)) return false
+export function hasNamed(runtime: AgentRuntime, list: readonly { readonly name: string }[], name: string, label: string): boolean {
+  const normalized = typeof name === "string" ? componentNameText(name) : ""
+  if (!normalized || !list.find((item) => componentNameText(item.name) === normalized)) return false
   runtime.logger.debug({ src: "agent", agentId: runtime.agentId, evaluator: name }, `${label} already registered, skipping`)
   return true
 }
 
-function getSearchCategoryKey(category: string): string {
-  return category.trim().toLowerCase()
+// Display labels keep ZWNJ/ZWJ and variation selectors (legitimate in
+// labels and emoji sequences); identity fields use componentNameText.
+const componentLabelStrip = /[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu
+export function componentLabelText(value: string): string {
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  return value.replace(componentLabelStrip, "").trim()
+}
+
+export function getSearchCategoryKey(category: string): string {
+  return componentNameText(category).toLowerCase()
 }
 
 function cloneSearchCategoryRegistration(registration: SearchCategoryRegistration): SearchCategoryRegistration {
@@ -160,8 +177,8 @@ function cloneSearchCategoryRegistration(registration: SearchCategoryRegistratio
 }
 
 effect function normalizeSearchCategoryRegistration(registration: SearchCategoryRegistration): SearchCategoryRegistration!SearchCategoryInvalid {
-  const category = typeof registration.category === "string" ? registration.category.trim() : ""
-  const label = typeof registration.label === "string" ? registration.label.trim() : ""
+  const category = typeof registration.category === "string" ? componentNameText(registration.category) : ""
+  const label = typeof registration.label === "string" ? componentLabelText(registration.label) : ""
   if (!category) throw new SearchCategoryInvalid({ message: "Search category registration requires a category" })
   if (!label) throw new SearchCategoryInvalid({ message: "Search category registration requires a label" })
   return cloneSearchCategoryRegistration({ ...registration, category, label, enabled: registration.enabled ?? true })

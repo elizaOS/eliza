@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { componentLabelText, componentNameText, getSearchCategoryKey, hasNamed } from "../src/runtime/components.vibe"
+
+it("A search category reads past its spelling", () => {
+  assert.strictEqual(componentNameText(" We\u2066b "), "Web")
+  assert.strictEqual(componentNameText("we\u2069b").toLowerCase(), "web")
+  assert.strictEqual(componentNameText("act\u206aion"), "action")
+  assert.strictEqual(componentLabelText("a\u200cb \u2764\ufe0f"), "a\u200cb \u2764\ufe0f")
+  assert.strictEqual(componentLabelText("Web\u2066"), "Web")
+  const runtime = { agentId: "a", logger: { debug: () => undefined } } as never
+  const evaluators = [{ name: "eval\u2066x" }]
+  assert.strictEqual(hasNamed(runtime, evaluators, "evalx", "Response-handler evaluator"), true)
+  assert.strictEqual(hasNamed(runtime, evaluators, "eval\u2069y", "Response-handler evaluator"), false)
+  assert.strictEqual(hasNamed(runtime, evaluators, "\u2066", "Response-handler evaluator"), false)
+  assert.strictEqual(getSearchCategoryKey(" We\u2066b "), "web")
+  assert.strictEqual(getSearchCategoryKey("web"), getSearchCategoryKey("we\u2069b"))
+})
