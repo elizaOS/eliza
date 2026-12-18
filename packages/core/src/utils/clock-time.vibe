@@ -1,0 +1,98 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+
+export interface ClockTimeValue {
+  readonly hour: number
+  readonly minute: number
+  readonly second: number
+  readonly minuteOfDay: number
+}
+
+const INVISIBLE = /[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0]/gu
+const WORD = /^(?:12(?::00)?\s+)?(noon|midday|midnight)$/iu
+const COMPACT = /^(\d{2})(\d{2})(?:\s*(a\.?m\.?|p\.?m\.?))?$/iu
+const NUMERIC = /^(\d{1,2})(?:[:.](\d{1,2})(?::(\d{1,2}))?)?(?:\s*(o['\u2019]?clock))?(?:\s*(a\.?m\.?|p\.?m\.?))?$/iu
+const MERIDIEM = /^(?:a\.?m\.?|p\.?m\.?)$/iu
+const DIGITS = /^\d{1,2}$/u
+
+function cleaned(value: string): string {
+  return value
+    .normalize("NFKC")
+    .replace(INVISIBLE, "")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .replace(/^(["'])(.*)\1$/u, "$2")
+    .trim()
+    .replace(/[,;]$/u, "")
+    .trim()
+}
+
+function parts(
+  hour: number,
+  minute: number,
+  second: number,
+  half: string | undefined,
+): ClockTimeValue | undefined {
+  if (!Number.isInteger(hour) || !Number.isInteger(minute) || !Number.isInteger(second)) return undefined
+  if (minute < 0 || minute > 59 || second !== 0) return undefined
+  let read: number
+  if (half === undefined) {
+    if (hour < 0 || hour > 23) return undefined
+    read = hour
+  } else {
+    if (hour < 1 || hour > 12) return undefined
+    read = (hour % 12) + (/^p/iu.test(half) ? 12 : 0)
+  }
+  return { hour: read, minute, second, minuteOfDay: read * 60 + minute }
+}
+
+function partNumber(value: string | number): number | undefined {
+  if (typeof value !== "string") return value
+  const text = value.trim()
+  return DIGITS.test(text) ? Number(text) : undefined
+}
+
+export function parseClockTimeParts(
+  hour: string | number | undefined,
+  minute: string | number | undefined,
+  half: string | undefined,
+): ClockTimeValue | undefined {
+  if (hour === undefined) return undefined
+  const meridiem = half === undefined ? undefined : half.trim()
+  if (meridiem !== undefined && !MERIDIEM.test(meridiem)) return undefined
+  const hourValue = partNumber(hour)
+  const minuteValue = minute === undefined ? 0 : partNumber(minute)
+  if (hourValue === undefined || minuteValue === undefined) return undefined
+  return parts(hourValue, minuteValue, 0, meridiem)
+}
+
+export function parseClockTimeValue(value: unknown): ClockTimeValue | undefined {
+  if (typeof value !== "string") return undefined
+  const text = cleaned(value)
+  if (text === "") return undefined
+  const word = WORD.exec(text)
+  if (word !== null) return parts(word[1].toLowerCase() === "midnight" ? 0 : 12, 0, 0, undefined)
+  const compact = COMPACT.exec(text)
+  if (compact !== null) return parts(Number(compact[1]), Number(compact[2]), 0, compact[3])
+  const numeric = NUMERIC.exec(text)
+  if (numeric === null) return undefined
+  if (numeric[4] !== undefined && numeric[2] !== undefined && Number(numeric[2]) !== 0) return undefined
+  return parts(
+    Number(numeric[1]),
+    numeric[2] === undefined ? 0 : Number(numeric[2]),
+    numeric[3] === undefined ? 0 : Number(numeric[3]),
+    numeric[5],
+  )
+}
+
+export function normalizeClockTimeValue(value: unknown): string | undefined {
+  const time = parseClockTimeValue(value)
+  if (time === undefined) return undefined
+  return `${String(time.hour).padStart(2, "0")}:${String(time.minute).padStart(2, "0")}`
+}
+
+export function isClockTimeSpelling(value: unknown): boolean {
+  if (typeof value !== "string") return false
+  const text = cleaned(value)
+  if (text === "") return false
+  return WORD.test(text) || COMPACT.test(text) || NUMERIC.test(text)
+}

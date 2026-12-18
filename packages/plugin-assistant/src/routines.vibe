@@ -1,5 +1,5 @@
 // spec/assistant/routines.md, "Story: Keep my habits on their cadence"; spec/assistant/routines.md, "A starter routine is created at most once for each template"; spec/assistant/routines.md, "An occurrence is answered only after it was shown"; spec/assistant/routines.md, "An unanswered occurrence expires when its window ends"; spec/assistant/routines.md, "A muted routine shows nothing until it is unmuted"; spec/assistant/routines.md, "Story: Create, change and delete a routine from my own client"; spec/assistant/routines.md, "A creation with an idempotency key creates at most one definition"; spec/assistant/routines.md, "A change answers with the definition as saved, and a deletion answers deleted"; spec/assistant/routines.md, "Story: Keep my habits from the conversation"; spec/assistant/routines.md, "A request from the conversation changes the one routine it names, and none when it names none or several"; spec/assistant/reminderEscalation.md, "Intensity shapes only the follow-ups: minimal drops them, persistent adds one, and high priority only keeps them for a high-priority reminder"; spec/assistant/reminderEscalation.md, "A quiet owner is chased one notch less"; spec/assistant/routines.md, "The owner's routines are offered to a turn that asks for them"; spec/assistant/routines.md, "OWNER_ROUTINES manages the owner's recurring habits and routines for the owner alone"
-import { defineAction, defineProvider, stringToUuid, type Action, type ActionResult, type IAgentRuntime } from "@elizaos/core"
+import { defineAction, defineProvider, normalizeClockTimeValue, stringToUuid, type Action, type ActionResult, type IAgentRuntime } from "@elizaos/core"
 import type { AgentPlugin } from "@elizaos/agent-host"
 import { Machine, Rejected, canSnoozeOccurrence, routineNamed, snoozeOccurrence, stored, type DefinitionStatus, type Event, type MaybeRoutineActionDays, type MaybeRoutineActionWindows, type RoutineActionDay, type RoutineActionWindow, type Routines, ownerRoutinesAction as ownerRoutinesActionInstance, ownerRoutinesProvider as ownerRoutinesProviderInstance } from "../gen/assistant__routines.effect.vibe"
 import type { MaybeText, MaybeTexts } from "../gen/core__actionInput.effect.vibe"
@@ -111,7 +111,7 @@ export effect function createRoutine(input: RoutineCreate) {
     const [taskId = "", ...moreTaskIds] = taskIds
     const record: RoutineRecord = {
       routineId, title: input.title, windows: input.windows ?? [], taskId,
-      ...(input.times === undefined ? {} : { times: input.times }), ...(input.days === undefined ? {} : { days: input.days }), ...(moreTaskIds.length === 0 ? {} : { moreTaskIds }),
+      ...(input.times === undefined ? {} : { times: input.times.map((time) => normalizeClockTimeValue(time) ?? time) }), ...(input.days === undefined ? {} : { days: input.days }), ...(moreTaskIds.length === 0 ? {} : { moreTaskIds }),
     }
     try writeRecord(indexKey, { routines: [...index.routines, record], keys: { ...index.keys, [input.idempotencyKey]: routineId } })
   }
