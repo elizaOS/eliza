@@ -1,0 +1,30 @@
+import { assert, describe, it } from "@effect/vitest"
+import { confirmGatewayHandshake, connectGatewayEndpoint, gatewayMachine, observeGatewayEvents } from "../src/index.vibe"
+
+describe("gateway zero-width event name", () => {
+  it.effect("delivers the gateway event its zero-width characters hide", effect () => {
+    const received: unknown[] = []
+    let handler: ((raw: unknown) => void) | undefined
+    const port = {
+      addListener: async (_name: string, next: (raw: unknown) => void) => {
+        handler = next
+        return { remove: async () => undefined }
+      },
+    }
+    provide gatewayMachine() {
+      const pending = try connectGatewayEndpoint("gw-1")
+      try confirmGatewayHandshake("gw-1", pending.connectionGeneration, true)
+      try Effect.scoped(effect {
+        try observeGatewayEvents("gw-1", pending.connectionGeneration, (event) => {
+          received.push(event)
+        }, port as never)
+        try Effect.try(() => handler?.({
+          event: "ti\u200bck\u2066\u2069\u206a\ufe0f", seq: 1, payload: { note: "a\u200bb" },
+        }))
+      })
+      try Effect.try(() => assert.deepStrictEqual(received, [
+        { event: "tick", seq: 1, payload: { note: "a\u200bb" } },
+      ]))
+    }
+  })
+})
