@@ -206,6 +206,15 @@ export effect function observeTalkTranscript(session: () => TalkSession, forward
   }
 }
 
+function pcm16MatchesSamples(pcm16: string, samples: number, channels: number): boolean {
+  const bytes = samples * channels * 2
+  if (!Number.isSafeInteger(bytes) || bytes <= 0) return false
+  if (pcm16.length !== 4 * Math.ceil(bytes / 3)) return false
+  const padding = bytes % 3 === 0 ? 0 : 3 - (bytes % 3)
+  const body = padding === 0 ? pcm16 : pcm16.slice(0, -padding)
+  return pcm16.endsWith("=".repeat(padding)) && /^[A-Za-z0-9+/]+$/.test(body)
+}
+
 export effect function observeTalkAudio(session: () => TalkSession, forward: EventCallback<TalkModeAudioFrameEvent>, port: TalkModePlugin = TalkMode) {
   const id = session().conversationId
   let retired = false
@@ -215,7 +224,7 @@ export effect function observeTalkAudio(session: () => TalkSession, forward: Eve
       const parsed = Schema.decodeUnknownOption(AudioFrame)(raw)
       if (Option.isNone(parsed)) return
       const frame = parsed.value
-      if (frame.pcm16 === "" || frame.samples <= 0 || frame.sampleRate <= 0 ||
+      if (!pcm16MatchesSamples(frame.pcm16, frame.samples, frame.channels) || frame.samples <= 0 || frame.sampleRate <= 0 ||
           frame.frameIndex < 0 || !Number.isFinite(frame.timestamp) || frame.timestamp < 0 ||
           !Number.isFinite(frame.rms) || frame.rms < 0 || frame.rms > 1) return
       forward(frame)
@@ -238,7 +247,7 @@ export effect function observeTalkPlaybackFrames(session: () => TalkSession, for
       const parsed = Schema.decodeUnknownOption(PlaybackFrame)(raw)
       if (Option.isNone(parsed)) return
       const frame = parsed.value
-      if (frame.pcm16 === "" || frame.samples <= 0 || frame.sampleRate <= 0 ||
+      if (!pcm16MatchesSamples(frame.pcm16, frame.samples, frame.channels) || frame.samples <= 0 || frame.sampleRate <= 0 ||
           frame.channels <= 0 || frame.frameIndex < 0 || !Number.isFinite(frame.timestamp) || frame.timestamp < 0) return
       forward(frame)
     })), (listener) => effect {
