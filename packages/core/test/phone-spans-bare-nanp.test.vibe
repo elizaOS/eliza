@@ -1,0 +1,17 @@
+// spec/core/secretSession.md, "A map coordinate never becomes a contact reference"
+import { assert, describe, it } from "@effect/vitest"
+import { findPhoneSpans } from "../src/security/phone-spans.vibe"
+
+describe("bare NANP phone spans", () => {
+  it("finds a ten-digit NANP number written without separators", () => {
+    assert.deepStrictEqual(findPhoneSpans("call 4155550132 now").map((span) => span.value), ["4155550132"])
+    assert.deepStrictEqual(findPhoneSpans("call +1 4155550132 now").map((span) => span.value), ["+1 4155550132"])
+    assert.deepStrictEqual(findPhoneSpans("call 14155550132 now").map((span) => span.value), ["14155550132"])
+  })
+
+  it("still rejects digit runs no NANP number can be", () => {
+    assert.deepStrictEqual(findPhoneSpans("order 1234567890 shipped"), [])
+    assert.deepStrictEqual(findPhoneSpans("at 1797528105 epoch"), [])
+    assert.deepStrictEqual(findPhoneSpans("id 415555013299 here"), [])
+  })
+})
