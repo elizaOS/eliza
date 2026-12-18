@@ -1,0 +1,40 @@
+// spec/nativeElizaTasks/index.md, "Refresh and processing have separate pending slots"
+import { assert, it } from "@effect/vitest"
+import {
+  elizaTasksMachine,
+  scheduleTaskWake,
+  type ElizaTasksScheduleOptions,
+  type ElizaTasksPlugin,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+function port(seen: { options?: ElizaTasksScheduleOptions }) {
+  return {
+    scheduleNext: async (options?: ElizaTasksScheduleOptions) => {
+      seen.options = options
+      return {
+        scheduled: true,
+        identifier: "ai.eliza.tasks.refresh",
+        earliestBeginAtMs: null,
+        reason: null,
+        ...(options?.alsoProcessing === true ? { processingScheduled: true, processingReason: null } : {}),
+      }
+    },
+  } as unknown as ElizaTasksPlugin
+}
+
+it.effect('the platform is asked for the default and rounded delays the scheduler records (spec/nativeElizaTasks/index.md, "Refresh and processing have separate pending slots")', effect () => {
+  const defaulted: { options?: ElizaTasksScheduleOptions } = {}
+  provide elizaTasksMachine() {
+    try scheduleTaskWake(undefined, port(defaulted))
+  }
+  const fractional: { options?: ElizaTasksScheduleOptions } = {}
+  provide elizaTasksMachine() {
+    try scheduleTaskWake({ earliestBeginSec: 1.2345, alsoProcessing: true }, port(fractional))
+  }
+  try equal({ defaulted: defaulted.options, fractional: fractional.options }, {
+    defaulted: { earliestBeginSec: 900 },
+    fractional: { earliestBeginSec: 1.235, alsoProcessing: true },
+  })
+})
