@@ -225,7 +225,7 @@ export function githubStatusExactId(value: unknown): string | undefined {
   return typeof value === "string" && githubStatusId(value) === value.trim() ? value.trim() : undefined
 }
 
-export function githubStatusRecord(agentKey: unknown, userCode: unknown, verificationUri: unknown, state: unknown): boolean {
+export function githubStatusRecord(agentKey: unknown, userCode: unknown, verificationUri: unknown, state: unknown, nowMs: unknown = Date.now()): boolean {
   const exact = (value: unknown) => githubStatusExactId(value) !== undefined && githubStatusExactId(value) === value
   if (!exact(agentKey) || !exact(userCode) || !exact(verificationUri)) return false
   if (typeof state !== "object" || state === null || Array.isArray(state)) return false
@@ -234,7 +234,8 @@ export function githubStatusRecord(agentKey: unknown, userCode: unknown, verific
   const binding = typeof row.binding === "object" && row.binding !== null && !Array.isArray(row.binding)
     ? row.binding as Record<string, unknown> : undefined
   if (binding === undefined || !exact(binding.flowId) || binding.agentKey !== agentKey) return false
-  return typeof row.expiresAt === "number" && Number.isFinite(row.expiresAt)
+  return typeof nowMs === "number" && Number.isFinite(nowMs)
+    && typeof row.expiresAt === "number" && Number.isFinite(row.expiresAt) && row.expiresAt > nowMs
     && typeof row.nextPollAt === "number" && Number.isFinite(row.nextPollAt)
     && row.nextPollAt <= row.expiresAt
     && typeof row.intervalSeconds === "number" && Number.isSafeInteger(row.intervalSeconds)
@@ -243,7 +244,13 @@ export function githubStatusRecord(agentKey: unknown, userCode: unknown, verific
 const activeFlows = new Map<string, GitHubDeviceFlowPublicStatus>()
 
 export function getGitHubDeviceFlowStatus(agentKey: string): GitHubDeviceFlowPublicStatus | undefined {
-  return githubStatusExactId(agentKey) === agentKey ? activeFlows.get(agentKey) : undefined
+  if (githubStatusExactId(agentKey) !== agentKey) return undefined
+  const status = activeFlows.get(agentKey)
+  if (status !== undefined && status.expiresAt <= Date.now()) {
+    activeFlows.delete(agentKey)
+    return undefined
+  }
+  return status
 }
 
 function verificationPage(uri: string): boolean {

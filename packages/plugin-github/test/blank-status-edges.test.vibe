@@ -26,10 +26,11 @@ it("blank-rendering text reads as unset", () => {
 
 it("present no GitHub device status by a blank-rendering agent or stale timing", () => {
   const state = { phase: "GitHubDevicePending", binding: { flowId: "flow-1", agentKey: "agent-1" }, expiresAt: 10000, nextPollAt: 5000, intervalSeconds: 5 }
-  assert.strictEqual(githubStatusRecord("agent-1", "WDJB-MJHT", "https://github.com/login/device", state), true)
-  assert.strictEqual(githubStatusRecord("\u200b", "WDJB-MJHT", "https://github.com/login/device", state), false)
-  assert.strictEqual(githubStatusRecord("agent-1", "WDJB-MJHT", "https://github.com/login/device", { ...state, nextPollAt: 20000 }), false)
-  assert.strictEqual(githubStatusRecord("agent-1", "WDJB-MJHT", "https://github.com/login/device", { ...state, intervalSeconds: Number.NaN }), false)
+  assert.strictEqual(githubStatusRecord("agent-1", "WDJB-MJHT", "https://github.com/login/device", state, 0), true)
+  assert.strictEqual(githubStatusRecord("\u200b", "WDJB-MJHT", "https://github.com/login/device", state, 0), false)
+  assert.strictEqual(githubStatusRecord("agent-1", "WDJB-MJHT", "https://github.com/login/device", { ...state, nextPollAt: 20000 }, 0), false)
+  assert.strictEqual(githubStatusRecord("agent-1", "WDJB-MJHT", "https://github.com/login/device", state, 20000), false)
+  assert.strictEqual(githubStatusRecord("agent-1", "WDJB-MJHT", "https://github.com/login/device", { ...state, intervalSeconds: Number.NaN }, 0), false)
   assert.strictEqual(getGitHubDeviceFlowStatus("\u200b"), undefined)
   assert.strictEqual(githubStatusValue(" owner "), "owner")
 })
