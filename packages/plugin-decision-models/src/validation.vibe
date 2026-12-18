@@ -250,20 +250,33 @@ export function decisionCheckKeys(record: Readonly<Record<string, unknown>>): bo
   return Object.keys(record).every((key) => decisionCheckValue(key) === key)
 }
 
+function decisionCheckNested(value: unknown, allowEmpty: boolean): boolean {
+  if (typeof value === "string") return (allowEmpty && value === "") || decisionCheckValue(value) !== undefined
+  if (Array.isArray(value)) return value.every((entry) => decisionCheckNested(entry, allowEmpty))
+  if (typeof value === "object" && value !== null) {
+    const record = value as Record<string, unknown>
+    return decisionCheckKeys(record) && Object.values(record).every((entry) => decisionCheckNested(entry, allowEmpty))
+  }
+  return true
+}
 export function decisionCheckInstructions(value: unknown): boolean {
   if (typeof value === "string") return decisionCheckValue(value) !== undefined
   if (Array.isArray(value)) return value.length > 0 && value.every((entry) =>
-    typeof entry !== "string" || decisionCheckValue(entry) !== undefined)
+    typeof entry !== "string" ? decisionCheckNested(entry, false) : decisionCheckValue(entry) !== undefined)
   if (typeof value === "object" && value !== null) {
     const record = value as Record<string, unknown>
-    return Object.keys(record).length > 0 && decisionCheckKeys(record)
+    return Object.keys(record).length > 0 && decisionCheckNested(record, false)
   }
   return value !== undefined && value !== null
 }
 export function decisionCheckState(value: unknown): boolean {
   if (typeof value === "string") return decisionCheckValue(value) !== undefined
-  if (Array.isArray(value)) return value.every((entry) => typeof entry !== "string" || decisionCheckValue(entry) !== undefined)
-  if (typeof value === "object" && value !== null) return decisionCheckKeys(value as Record<string, unknown>)
+  if (Array.isArray(value)) return value.length > 0 && value.every((entry) =>
+    typeof entry !== "string" ? decisionCheckNested(entry, true) : decisionCheckValue(entry) !== undefined)
+  if (typeof value === "object" && value !== null) {
+    const record = value as Record<string, unknown>
+    return Object.keys(record).length > 0 && decisionCheckNested(record, true)
+  }
   return value !== undefined
 }
 export function decisionCheckCriteria(type: unknown, criteria: unknown): boolean {
