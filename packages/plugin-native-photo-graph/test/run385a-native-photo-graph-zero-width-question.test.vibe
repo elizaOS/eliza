@@ -1,0 +1,19 @@
+import { assert, describe, it } from "@effect/vitest"
+import { askPhotoGraph } from "../src/index.vibe"
+
+describe("askPhotoGraph zero-width question", () => {
+  it.effect("asks the photo graph the question its zero-width characters hide", effect () => {
+    const asked: string[] = []
+    const port = {
+      askMemory: async (input: { question: string }) => {
+        asked.push(input.question)
+        return { answer: "At the pier", engine: "test" }
+      },
+    }
+    const reply = try askPhotoGraph("where is the fer\u200bry\u2066\u2069\u206a\ufe0f", port as never)
+    try Effect.try(() => {
+      assert.deepStrictEqual(asked, ["where is the ferry"])
+      assert.strictEqual(reply.answer, "At the pier")
+    })
+  })
+})
