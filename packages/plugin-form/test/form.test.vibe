@@ -357,3 +357,13 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
     })
   })
 })
+
+describe("Answered field padding (spec/form/index.md, "Composite controls normalize nested field paths and require an acyclic dependency graph")", () => {
+  it.effect("shows a dependent field when its answered dependency is named past its padding", () => effect {
+    const resolved = try resolveFormDefinition({ formId: "padded-answer", controls: [{ name: "name", required: true }, { name: "country", required: true, dependsOn: ["name"] }] })
+    try Effect.try(() => assert.deepStrictEqual(
+      evaluateFormVisibility(resolved, [{ question: " name ", answerText: "Ada", certainty: "ConfirmedAnswer" }]),
+      { visible: ["name", "country"], required: ["name", "country"] },
+    ))
+  })
+})
