@@ -43,8 +43,12 @@ module node {
   const SOURCE_TEXT_ARRAY_KEYS = new Set(["excerpts"])
   const SEARCH_CONTROL_PATHS = new Set(["/search", "/preferences", "/advanced_search", "/url"])
 
+  // Google serves the same search controls from its country domains
+  // (google.de, google.co.uk, google.com.au, ...), not only google.com.
+  const GOOGLE_SEARCH_HOST = /^(?:www\.)?google\.(?:[a-z]{2}|com|co\.[a-z]{2}|com\.[a-z]{2})\.?$/
+
   function isGoogleSearchControl(parsed: URL): boolean {
-    return (parsed.hostname === "www.google.com" || parsed.hostname === "google.com") && SEARCH_CONTROL_PATHS.has(parsed.pathname)
+    return GOOGLE_SEARCH_HOST.test(parsed.hostname) && SEARCH_CONTROL_PATHS.has(parsed.pathname)
   }
 
   function stripTrailingProsePunctuation(value: string): string {
