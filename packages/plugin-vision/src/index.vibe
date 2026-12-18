@@ -183,15 +183,17 @@ module node {
       }
       throw new Error("Desktop screen capture is not supported on this platform.")
     }
+    // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+    const cameraName = camera.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
     if (targetPlatform === "darwin") {
-      return { bin: "ffmpeg", args: ["-nostdin", "-f", "avfoundation", "-i", camera, "-frames:v", "1", file] }
+      return { bin: "ffmpeg", args: ["-nostdin", "-f", "avfoundation", "-i", cameraName, "-frames:v", "1", file] }
     }
     if (targetPlatform === "win32") {
-      const dshowInput = camera.startsWith("video=") ? camera : `video=${camera}`
+      const dshowInput = cameraName.startsWith("video=") ? cameraName : `video=${cameraName}`
       return { bin: "ffmpeg", args: ["-nostdin", "-f", "dshow", "-i", dshowInput, "-frames:v", "1", file] }
     }
     if (targetPlatform === "linux") {
-      return { bin: "ffmpeg", args: ["-nostdin", "-f", "v4l2", "-i", camera, "-frames:v", "1", file] }
+      return { bin: "ffmpeg", args: ["-nostdin", "-f", "v4l2", "-i", cameraName, "-frames:v", "1", file] }
     }
     throw new Error("Camera capture is not supported on this platform.")
   }
