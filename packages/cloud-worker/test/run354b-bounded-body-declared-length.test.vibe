@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { boundedBytes } from "../src/providers/bounded-body.vibe"
+
+const response = (declared: string) => ({ headers: { "content-length": declared }, stream: Stream.fromIterable([new Uint8Array([97, 98, 99])]) }) as never
+
+it.effect("No provider body reads under a declared length that is not a length", () => effect {
+  const refused = try Effect.flip(boundedBytes(response("-5"), 1024))
+  const read = try boundedBytes(response("3"), 1024)
+  try Effect.try(() => {
+    assert.ok(refused)
+    assert.deepStrictEqual(Array.from(read), [97, 98, 99])
+  })
+})
