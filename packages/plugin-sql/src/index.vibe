@@ -210,6 +210,10 @@ export function sqlTxExactId(value: unknown): string | undefined {
   return typeof value === "string" && sqlTxId(value) === value.trim() ? value.trim() : undefined
 }
 
+const SQL_TX_EVENT_TYPES: Record<Event["type"], true> = {
+  attachAdapter: true, writeScopedRow: true, beginSqlTx: true,
+  commitSqlTx: true, rollbackSqlTx: true, closeAdapter: true,
+}
 export function sqlTxEvent(event: unknown): boolean {
   if (typeof event !== "object" || event === null || Array.isArray(event)) return false
   const row = event as Record<string, unknown>
@@ -218,9 +222,13 @@ export function sqlTxEvent(event: unknown): boolean {
     && exact((value as Record<string, unknown>).tenantId)
     && exact((value as Record<string, unknown>).agentId)
   if (row.type === "attachAdapter") return actor(row.actor)
-  if (row.type === "writeScopedRow") return actor(row.row)
-  return row.type === "beginSqlTx" || row.type === "commitSqlTx"
-    || row.type === "rollbackSqlTx" || row.type === "closeAdapter"
+  if (row.type === "writeScopedRow") {
+    const scope = row.row
+    return typeof scope === "object" && scope !== null && !Array.isArray(scope)
+      && exact((scope as Record<string, unknown>).rowTenant)
+      && exact((scope as Record<string, unknown>).rowAgent)
+  }
+  return typeof row.type === "string" && Object.hasOwn(SQL_TX_EVENT_TYPES, row.type)
 }
 export error SqlMigrationFailed { reason: string }
 
