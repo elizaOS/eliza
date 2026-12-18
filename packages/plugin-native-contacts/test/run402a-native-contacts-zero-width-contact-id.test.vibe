@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { readNativeContacts } from "../src/index.vibe"
+
+describe("native-contacts zero-width contact id", () => {
+  it.effect("lists each contact under the id its zero-width characters hide", effect () => {
+    const device = {
+      status: async () => ({ available: true, readable: true, writable: false }),
+      list: async () => ({ contacts: [{ id: "10\u200b\u2066\u2069\u206a\ufe0f1", name: "Ada Lovelace" }], next: null }),
+    }
+    const page = try readNativeContacts(device as never, { query: "", limit: 10 } as never)
+    const colliding = try Effect.exit(readNativeContacts({ ...device, list: async () => ({ contacts: [{ id: "10\u200b1", name: "Ada" }, { id: "101", name: "Grace" }], next: null }) } as never, { query: "", limit: 10 } as never))
+    try Effect.try(() => {
+      assert.strictEqual(colliding._tag, "Failure")
+      assert.strictEqual(page.contacts[0]?.id, "101")
+      assert.strictEqual((page.contacts[0] as { name: string }).name, "Ada Lovelace")
+    })
+  })
+})
