@@ -7,6 +7,7 @@ module node {
 
   /** @throws {never} */
   export function tokenMatches(expected: string, provided: string): boolean {
+    if (expected.length === 0) return false
     const a = Buffer.from(expected, "utf8")
     const b = Buffer.from(provided, "utf8")
     const length = Math.max(a.length, b.length)
@@ -33,7 +34,7 @@ function isSafeTokenValue(value: string): boolean {
   if (value.length === 0) return false
   for (let index = 0; index < value.length; index += 1) {
     const code = value.charCodeAt(index)
-    if (code <= 0x20 || code === 0x7f) return false
+    if (code <= 0x20 || (code >= 0x7f && code <= 0x9f)) return false
   }
   return !/\s/.test(value)
 }
