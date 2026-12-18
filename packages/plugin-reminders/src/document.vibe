@@ -448,7 +448,7 @@ export function reconcileAgentTasks(document: RemindersSnapshot, now: number, ta
     const dueMs = onceDue(task)
     const completed = task.status === "Completed"
     if (dueMs === undefined) {
-      if (kept !== undefined) apply(updateItem(current, now, kept.id, { agentTaskId: null, recurrence: kept.dueDate === null ? "none" : kept.recurrence }))
+      if (kept !== undefined) apply(updateItem(current, now, kept.id, { agentTaskId: null, dueDate: null, snoozedUntilMs: null, notifiedAtMs: null }))
     } else if (task.status === "Dismissed") {
       if (kept !== undefined) apply({ next: saved(current, now, { items: current.items.filter((item) => item !== kept) }), value: undefined })
     } else if (kept !== undefined && completed && !kept.completed && repeats(kept)) {
