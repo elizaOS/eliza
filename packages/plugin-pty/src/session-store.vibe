@@ -619,7 +619,7 @@ module node {
             finish(true, false)
             return
           }
-          if (!matcher) resetIdle()
+          resetIdle()
         }
         const onExit = (evt: unknown) => {
           const payload = evt as SessionExitEvent
@@ -631,9 +631,7 @@ module node {
         deadlineTimer = this.scheduleTimer(waitMs, () => {
           finish(matcher ? matcher.test(readDelta()) : false, true)
         })
-        if (!matcher && session.totalOutputChars > startCursor) {
-          resetIdle()
-        }
+        resetIdle()
       })
       const snapshot = this.readBoundedOutput(sessionId, {
         cursor: startCursor,
