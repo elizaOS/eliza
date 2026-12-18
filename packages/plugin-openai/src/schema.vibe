@@ -962,7 +962,7 @@ export effect function normalizeWireTools(
     const wellFormedName = toWellFormedUnicode(tool.name)
     const wireName = cerebrasMode ? sanitizeFunctionNameForCerebras(wellFormedName) : wellFormedName
     const existingOriginal = reverseToolNameMap.get(wireName)
-    if (existingOriginal !== undefined && existingOriginal !== tool.name) {
+    if (existingOriginal !== undefined) {
       throw new ElizaError("[OpenAI] Native tool names collide after provider normalization.", {
         code: "OPENAI_TOOL_NAME_COLLISION",
         context: { registeredName: wireName, toolNames: [existingOriginal, tool.name] },
