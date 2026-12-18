@@ -1,6 +1,6 @@
 // spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "The default list always exists and is never deleted, and deleting another list moves its reminders to the default list or deletes them with it"; spec/reminders/lists.md, "Completing a repeating reminder moves it to its next occurrence whose alert has not passed, and completing a one-off marks it completed"; spec/reminders/recurrence.md, "Story: Repeat reminders cleanly across months and leap years"
 import { assert, it } from "@effect/vitest"
-import { remindersDocumentId, remindersDocumentText, remindersDocumentItem, remindersDocumentList, remindersDocumentSubtasks, remindersDocumentTask, remindersDocumentValue } from "../src/document.vibe"
+import { createItem, createList, deleteItem, emptyReminders, remindersDocumentId, remindersDocumentText, remindersDocumentItem, remindersDocumentList, remindersDocumentSubtasks, remindersDocumentTask, remindersDocumentValue, updateList } from "../src/document.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(remindersDocumentText("\u200b"), undefined)
@@ -87,4 +87,31 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(remindersDocumentId("\u0628\u200C\u0627"), "\u0628\u200C\u0627")
   assert.strictEqual(remindersDocumentId("a\u200Bb"), undefined)
   assert.strictEqual(remindersDocumentId("\uFE0F"), undefined)
+})
+
+it("document writes use the trimmed id and keep valid records", () => {
+  const empty = emptyReminders(1000)
+  const listed = createList(empty, 1000, { id: "list-1", name: "Home", color: "neon" as never, icon: "rocket" as never })
+  assert.strictEqual(listed.value.color, "accent")
+  assert.strictEqual(listed.value.icon, "list")
+  const document = listed.next ?? empty
+  const renamed = updateList(document, 2000, " list-1 ", { name: "House" })
+  assert.strictEqual(renamed.next?.lists.find((entry) => entry.id === "list-1")?.name, "House")
+  const orphan = createItem(document, 3000, { id: "item-1", listId: "deleted-list", title: "Milk" })
+  assert.strictEqual(orphan.next?.items[0]?.title, "Milk")
+  assert.notStrictEqual(orphan.next?.items[0]?.listId, "deleted-list")
+  const mixed = createItem(document, 3000, {
+    id: "item-2", title: "Trip",
+    subtasks: [
+      { id: "sub-a", title: "Pack", done: false },
+      { id: "sub-b", title: "\u200b", done: false },
+      { id: "sub-a", title: "Again", done: true },
+      { id: "sub-c", title: "Book", done: false },
+    ] as never,
+  })
+  assert.deepStrictEqual(mixed.next?.items[0]?.subtasks.map((sub) => sub.id), ["sub-a", "sub-c"])
+  const withItem = mixed.next ?? document
+  const deleted = deleteItem(withItem, 4000, " item-2 ")
+  assert.strictEqual(deleted.value?.id, "item-2")
+  assert.strictEqual(deleted.next?.items.length, 0)
 })

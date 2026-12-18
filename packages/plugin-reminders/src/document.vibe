@@ -456,9 +456,9 @@ export interface NewList {
 }
 
 export function createList(document: RemindersSnapshot, now: number, input: NewList): Changed<ReminderList> {
-  if (!remindersDocumentList(input)) return unchanged({ id: input.id, name: input.name, color: input.color ?? "accent", icon: input.icon ?? "list", isDefault: false, order: document.lists.length, createdAtMs: now, updatedAtMs: now })
+  if (remindersDocumentExactId(input.id) === undefined || remindersDocumentValue(input.name) === undefined) return unchanged({ id: input.id, name: input.name, color: listColorOf(input.color) ?? "accent", icon: listIconOf(input.icon) ?? "list", isDefault: false, order: document.lists.length, createdAtMs: now, updatedAtMs: now })
   const list: ReminderList = {
-    id: remindersDocumentExactId(input.id) ?? input.id, name: capped((remindersDocumentValue(input.name) ?? "").trim(), 80), color: input.color ?? "accent", icon: input.icon ?? "list",
+    id: remindersDocumentExactId(input.id) ?? input.id, name: capped((remindersDocumentValue(input.name) ?? "").trim(), 80), color: listColorOf(input.color) ?? "accent", icon: listIconOf(input.icon) ?? "list",
     isDefault: false, order: document.lists.length, createdAtMs: now, updatedAtMs: now,
   }
   const lists = withDefaultList([...document.lists.filter((entry) => entry.id !== list.id), list], now)
@@ -478,20 +478,20 @@ export function updateList(document: RemindersSnapshot, now: number, id: string,
     icon: patch.icon !== undefined && remindersDocumentList({ id: existing.id, name: existing.name, icon: patch.icon }) ? patch.icon : existing.icon,
     updatedAtMs: now,
   }
-  return { next: saved(document, now, { lists: document.lists.map((entry) => entry.id === id ? updated : entry) }), value: updated }
+  return { next: saved(document, now, { lists: document.lists.map((entry) => entry.id === existing.id ? updated : entry) }), value: updated }
 }
 
 export function deleteList(document: RemindersSnapshot, now: number, id: string, removal: ListRemoval): Changed<ReminderList | undefined> {
   if (remindersDocumentExactId(id) === undefined) return unchanged(undefined)
   const existing = document.lists.find((entry) => entry.id === id.trim())
-  if (!mayDeleteList(id, existing !== undefined) || existing === undefined) return unchanged(undefined)
-  const leaving = document.items.filter((item) => !itemKept(item.listId, id, removal))
-  const items = document.items.filter((item) => itemKept(item.listId, id, removal)).map((item) => {
-    const listId = listAfterDelete(item.listId, id)
+  if (!mayDeleteList(id.trim(), existing !== undefined) || existing === undefined) return unchanged(undefined)
+  const leaving = document.items.filter((item) => !itemKept(item.listId, existing.id, removal))
+  const items = document.items.filter((item) => itemKept(item.listId, existing.id, removal)).map((item) => {
+    const listId = listAfterDelete(item.listId, existing.id)
     return listId === item.listId ? item : { ...item, listId, revision: item.revision + 1, updatedAtMs: now }
   })
   const deletedAgentTaskIds = leaving.reduce((ids, item) => item.agentTaskId === null ? ids : tombstoned(ids, item.agentTaskId), [...(document.deletedAgentTaskIds ?? [])])
-  return { next: saved(document, now, { lists: withDefaultList(document.lists.filter((entry) => entry.id !== id), now), items, deletedAgentTaskIds }), value: existing }
+  return { next: saved(document, now, { lists: withDefaultList(document.lists.filter((entry) => entry.id !== existing.id), now), items, deletedAgentTaskIds }), value: existing }
 }
 
 export interface NewItem {
@@ -514,12 +514,22 @@ function knownList(document: RemindersSnapshot, listId: string | undefined): str
 }
 
 function subtasksOf(subtasks: readonly ReminderSubtask[]): ReminderSubtask[] {
-  if (!remindersDocumentSubtasks(subtasks)) return []
-  return subtasks.map((sub, index) => ({ id: remindersDocumentExactId(sub.id) ?? `sub-${index + 1}`, title: (remindersDocumentValue(sub.title) ?? "").trim(), done: sub.done }))
+  // Drop only the offending entry: one blank-rendering or duplicate
+  // subtask must not erase the rest.
+  const seen = new Set<string>()
+  const kept: ReminderSubtask[] = []
+  subtasks.forEach((sub, index) => {
+    const id = remindersDocumentExactId(sub.id) ?? (typeof sub.id === "string" && sub.id.trim() === "" ? `sub-${index + 1}` : undefined)
+    const title = typeof sub.title === "string" && sub.title.trim() === "" ? "" : remindersDocumentValue(sub.title)
+    if (id === undefined || title === undefined || seen.has(id)) return
+    seen.add(id)
+    kept.push({ id, title: title.trim(), done: sub.done })
+  })
+  return kept
 }
 
 export function createItem(document: RemindersSnapshot, now: number, input: NewItem): Changed<ReminderItem> {
-  if (!remindersDocumentItem(input) || (input.listId !== undefined && knownList(document, input.listId) === undefined)) {
+  if (!remindersDocumentItem(input)) {
     return unchanged({ id: input.id, listId: defaultListId, title: input.title, notes: "", dueDate: null, dueMinute: null, alertMinutes: null, recurrence: "none", priority: "none", flagged: false, subtasks: [], completed: false, completedAtMs: null, snoozedUntilMs: null, notifiedAtMs: null, agentTaskId: null, revision: 1, createdAtMs: now, updatedAtMs: now })
   }
   const dueDate = input.dueDate != null && parseCivilDate(input.dueDate) !== undefined ? input.dueDate.trim() : null
@@ -582,7 +592,7 @@ export function updateItem(document: RemindersSnapshot, now: number, id: string,
   const deletedAgentTaskIds = existing.agentTaskId !== null && patch.agentTaskId !== undefined && patch.agentTaskId !== existing.agentTaskId
     ? tombstoned(document.deletedAgentTaskIds, existing.agentTaskId)
     : document.deletedAgentTaskIds ?? []
-  return { next: saved(document, now, { items: document.items.map((entry) => entry.id === id ? updated : entry), deletedAgentTaskIds }), value: updated }
+  return { next: saved(document, now, { items: document.items.map((entry) => entry.id === existing.id ? updated : entry), deletedAgentTaskIds }), value: updated }
 }
 
 export interface Completed {
@@ -601,7 +611,7 @@ export function completeItem(document: RemindersSnapshot, now: number, id: strin
     ...(existing.history ?? []), { revision: existing.revision, dueAtMs, completedAtMs: now, ...(next !== undefined && next.skippedDates > 0 ? { skippedDates: next.skippedDates } : {}) },
   ].slice(-historyLimit)
   const settled = (item: ReminderItem, nextItem: ReminderItem | null): Changed<Completed> => ({
-    next: saved(document, now, { items: document.items.map((entry) => entry.id === id ? item : entry) }), value: { item, nextItem },
+    next: saved(document, now, { items: document.items.map((entry) => entry.id === existing.id ? item : entry) }), value: { item, nextItem },
   })
   switch (completion(existing.completed, repeats, next !== undefined)) {
     case "AlreadyCompleted":
@@ -627,7 +637,7 @@ export function deleteItem(document: RemindersSnapshot, now: number, id: string)
   const existing = document.items.find((entry) => entry.id === id.trim())
   if (existing === undefined) return unchanged(undefined)
   const deletedAgentTaskIds = existing.agentTaskId === null ? document.deletedAgentTaskIds ?? [] : tombstoned(document.deletedAgentTaskIds, existing.agentTaskId)
-  return { next: saved(document, now, { items: document.items.filter((entry) => entry.id !== id), deletedAgentTaskIds }), value: existing }
+  return { next: saved(document, now, { items: document.items.filter((entry) => entry.id !== existing.id), deletedAgentTaskIds }), value: existing }
 }
 
 export function restoreItem(document: RemindersSnapshot, now: number, prior: ReminderItem): Changed<ReminderItem> {
