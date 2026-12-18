@@ -11,6 +11,7 @@ describe("native-wifi zero-width requested ssid", () => {
       openInternetPanel: async () => "Opened",
     }
     try joinNativeWifi({ ssid: "Home\u200b\u2066\u2069\u206a\ufe0fWifi" } as never, device as never)
-    try Effect.try(() => assert.deepStrictEqual(asked, ["HomeWifi"]))
+    try joinNativeWifi({ ssid: " Home\u200bWifi " } as never, device as never)
+    try Effect.try(() => assert.deepStrictEqual(asked, ["HomeWifi", " HomeWifi "]))
   })
 })
