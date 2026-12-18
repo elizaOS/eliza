@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { calendarAsk } from "../src/plugin/actions.vibe"
+
+describe("calendar zero-width selected event", () => {
+  it.effect("points at the selected event its zero-width characters hide", effect () => {
+    const ask = calendarAsk({
+      id: "message-1", entityId: "owner", agentId: "agent",
+      roomId: "00000000-0000-4000-8000-000000000004",
+      content: { text: "delete this", metadata: { observation: {
+        view: "calendar", revision: 1, sensitive: false,
+        selectedObject: { kind: "calendar-\u200bevent\u2066\u2069\u206a\ufe0f", id: "evt-\u20661\u2069" },
+      } } },
+    } as never, "UTC")
+    try Effect.try(() => assert.strictEqual(ask.selected, "evt-1"))
+  })
+})
