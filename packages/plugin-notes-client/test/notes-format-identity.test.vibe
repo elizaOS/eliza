@@ -35,11 +35,31 @@ it.effect("Blank authored share fields neither hide nor emit content (spec/notes
     kind: "voice",
     data: { audio: { transcript: "real transcript" }, lines: [{ t: "line" }] },
   })
+  const blankVoice = note({
+    kind: "voice",
+    data: {
+      audio: { transcript: "   " },
+      lines: [{ t: "   " }, { t: "" }],
+      actions: [{ t: "  ", done: false }, { t: "" }],
+    },
+  })
+  const mixedVoice = note({
+    kind: "voice",
+    data: {
+      lines: [{ t: " " }, { t: "real line" }],
+      actions: [{ t: "" }, { t: "book", done: true }],
+    },
+  })
   try Effect.try(() => {
     assert.ok(noteShareText(voice).text.includes("Transcript\nhello world"))
     assert.ok(noteShareText(voice).text.includes("Summary\nreal summary"))
     assert.strictEqual(noteShareText(link).text, "Trip\n\nhttps://a.example")
     assert.ok(noteShareText(control).text.includes("Transcript\nreal transcript"))
+    assert.ok(noteShareText(blankVoice).text.endsWith("No transcript saved."))
+    assert.ok(!noteShareText(blankVoice).text.includes("Action items"))
+    assert.ok(noteShareText(mixedVoice).text.includes("Transcript\nreal line"))
+    assert.ok(noteShareText(mixedVoice).text.includes("Action items\n[x] book"))
+    assert.ok(!noteShareText(mixedVoice).text.includes("[ ]"))
   })
 })
 
@@ -56,20 +76,22 @@ it.effect("An authored replace carrying neither text nor done is refused (spec/n
     expectedText: "tent",
     done: true,
   })
+  const refusal = Exit.isFailure(noop) ? Option.getOrUndefined(Cause.findErrorOption(noop.cause)) : undefined
   try Effect.try(() => {
     assert.strictEqual(Exit.isFailure(noop), true)
+    assert.strictEqual(refusal?.reason, "Authored note edit carries neither replacement text nor checklist state; nothing was edited.")
     assert.deepStrictEqual(edited.data.items, [{ t: "tent", done: true }])
   })
 })
 
-it.effect("Truthy non-boolean done encodings project as done (spec/notes/read.md, \"Wire and authored content have different boundaries\")", () => effect {
+it.effect("Only boolean done is checklist state, copied without coercion (spec/notes/read.md, \"Wire and authored content have different boundaries\")", () => effect {
   const list = note({
     kind: "list",
     data: {
       items: [
-        { t: "tent", done: "true" },
-        { t: "stove", done: 1 },
-        { t: "lamp", done: "false" },
+        { t: "tent", done: true },
+        { t: "stove", done: "true" },
+        { t: "lamp", done: 1 },
         { t: "rope", done: false },
       ],
     },
@@ -77,9 +99,9 @@ it.effect("Truthy non-boolean done encodings project as done (spec/notes/read.md
   try Effect.try(() => {
     assert.deepStrictEqual(
       projectAuthoredNoteContent(list.format)?.items?.map((item) => item.done),
-      [true, true, false, false],
+      [true, undefined, undefined, false],
     )
     assert.ok(noteShareText(list).text.includes("[x] tent"))
-    assert.ok(noteShareText(list).text.includes("[ ] lamp"))
+    assert.ok(noteShareText(list).text.includes("[ ] stove"))
   })
 })
