@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { schemaKeyText, wellFormedUnicodeSchemaStructure } from "../src/utils/unicode.vibe"
+
+it.effect("A schema keyword reads past its spelling", effect () => {
+  assert.strictEqual(schemaKeyText(" prop\u2066erties "), "properties")
+  assert.strictEqual(schemaKeyText("any\u206aOf"), "anyOf")
+  const walked = try wellFormedUnicodeSchemaStructure({
+    type: "array",
+    ["prefix\u2066Items"]: [{ type: "string", title: "\ud800" }],
+    ["it\u200bems"]: { type: "string", title: "\ud801" },
+  }) as Record<string, unknown>
+  try Effect.try(() => {
+    const prefix = Object.values(walked).find((value) => Array.isArray(value)) as { title: string }[]
+    assert.strictEqual(prefix[0]?.title, "\ufffd")
+  })
+})
