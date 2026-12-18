@@ -334,6 +334,7 @@ export effect function changeReminder<R>(book: Book, target: ReminderTarget, cha
     case "toggle_subtask": {
       const title = givenText(change.subtaskTitle)?.toLowerCase()
       if (title === undefined) return refused("Please specify a subtask to toggle.")
+      if (item.subtasks.length > maxSubtasks) return refused(`"${item.title}" holds ${item.subtasks.length} subtasks, more than the ${maxSubtasks} a reminder can hold, so nothing was changed.`)
       const chosen = item.subtasks.find((sub) => sub.title.toLowerCase() === title) ?? item.subtasks.find((sub) => sub.title.toLowerCase().includes(title))
       if (chosen === undefined) return refused("No matching subtask found.")
       return done(`Updated subtask on "${item.title}".`, try patchItem(book, item.id, { subtasks: item.subtasks.map((sub) => sub === chosen ? { ...sub, done: !sub.done } : sub) }))
