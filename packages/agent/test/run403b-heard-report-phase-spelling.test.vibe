@@ -1,9 +1,19 @@
 import { assert, it } from "@effect/vitest"
-import { heardPhaseText, heardPhaseValue } from "../src/voice/heard-reports.vibe"
+import { createHeardReports, heardPhaseText } from "../src/voice/heard-reports.vibe"
 
-it("A heard report reads past its spelling", () => {
+it("A heard report reads past its spelling", async () => {
   assert.strictEqual(heardPhaseText(" Report\u2066Due "), "ReportDue")
   assert.strictEqual(heardPhaseText("Report\u2069Settled"), "ReportSettled")
   assert.strictEqual(heardPhaseText("nothing\u206aHeard"), "nothingHeard")
-  assert.deepStrictEqual(heardPhaseValue({ tag: "a\ufe0f", note: " keep\u200cme\u2069 " }), { tag: "a", note: " keep\u200cme\u2069 " })
+  const outcome = { status: "settled", note: " keep\u200cme\u2069 " }
+  const reports = createHeardReports({
+    heard: async () => ({ status: 200, body: { ok: true } }),
+    clock: { now: () => 0, after: () => {} },
+    machine: {
+      read: () => ({ receipts: [{ reply: 1, attempts: 0, nothingHeard: false, phase: { tag: "Report\u2066Settled", outcome } }] }),
+      send: () => true,
+    },
+  } as never)
+  const settled = await reports.report({ reply: 1, conversationId: "c1", messageId: "m1", heardText: " keep\u200cme\u2069 ", nothingHeard: false })
+  assert.strictEqual(settled, outcome)
 })
