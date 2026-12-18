@@ -119,7 +119,7 @@ export function getMultiAccountConfig(runtime: IAgentRuntime): IMessageMultiAcco
 export function listIMessageAccountIds(runtime: IAgentRuntime): string[] {
   const accounts = getMultiAccountConfig(runtime).accounts
   if (!accounts || typeof accounts !== "object") return [DEFAULT_ACCOUNT_ID]
-  const ids = Object.keys(accounts).filter(Boolean)
+  const ids = [...new Set(Object.keys(accounts).filter((id) => id.trim() !== "").map((id) => normalizeAccountId(id)))]
   if (ids.length === 0) return [DEFAULT_ACCOUNT_ID]
   return ids.slice().sort((a, b) => a.localeCompare(b))
 }
@@ -131,7 +131,8 @@ export function resolveDefaultIMessageAccountId(runtime: IAgentRuntime): string 
 function getAccountConfig(runtime: IAgentRuntime, accountId: string): IMessageAccountConfig | undefined {
   const accounts = getMultiAccountConfig(runtime).accounts
   if (!accounts || typeof accounts !== "object") return undefined
-  return accounts[accountId]
+  const key = Object.keys(accounts).find((candidate) => normalizeAccountId(candidate) === normalizeAccountId(accountId))
+  return key === undefined ? undefined : accounts[key]
 }
 
 function filterDefined<T extends object>(obj: T): Partial<T> {
