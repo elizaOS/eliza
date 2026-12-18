@@ -1,6 +1,6 @@
 // spec/sql/index.md, "Story: Attach a SQL adapter only after its schema is ready"; spec/sql/index.md, "A scoped read or mutation must name the active tenant and agent"; spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open"
 import { assert, it } from "@effect/vitest"
-import { sqlStatementId, sqlStatementText, sqlStatementQuery, sqlStatementRequired, sqlStatementValue } from "../src/adapter.vibe"
+import { createPgliteClient, sqlStatementId, sqlStatementText, sqlStatementQuery, sqlStatementRequired } from "../src/adapter.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(sqlStatementText("\u200b"), undefined)
@@ -30,7 +30,10 @@ it("execute no SQL statement by a blank-rendering query", () => {
   assert.strictEqual(sqlStatementQuery("   "), false)
   assert.strictEqual(sqlStatementQuery("123"), false)
   assert.strictEqual(sqlStatementRequired("SELECT 1"), "SELECT 1")
-  assert.strictEqual(sqlStatementValue(" owner "), "owner")
+  assert.strictEqual(sqlStatementQuery(";"), true)
+  assert.strictEqual(sqlStatementQuery("-- migration\\n"), true)
+  assert.strictEqual(sqlStatementQuery("/* migration */;"), true)
+  assert.strictEqual(sqlStatementRequired(";"), ";")
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
@@ -93,4 +96,15 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(sqlStatementId("\u0628\u200C\u0627"), "\u0628\u200C\u0627")
   assert.strictEqual(sqlStatementId("a\u200Bb"), undefined)
   assert.strictEqual(sqlStatementId("\uFE0F"), undefined)
+})
+
+it("a wrapped client rejects a blank-rendering statement without calling the driver", async () => {
+  let calls = 0
+  const client = createPgliteClient({ query: async () => { calls += 1; return { rows: [] } }, exec: async () => { calls += 1 } } as never)
+  let refused = false
+  try { await client.query("\u200b") } catch { refused = true }
+  assert.strictEqual(refused, true)
+  assert.strictEqual(calls, 0)
+  await client.query("SELECT 1")
+  assert.strictEqual(calls, 1)
 })

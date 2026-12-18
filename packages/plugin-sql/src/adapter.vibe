@@ -224,7 +224,10 @@ module node {
   }
 
   export function sqlStatementQuery(sql: unknown): boolean {
-    return typeof sql === "string" && sqlStatementText(sql) !== undefined && /[A-Za-z]/u.test(sql)
+    if (typeof sql !== "string" || sqlStatementText(sql) === undefined) return false
+    if (/[A-Za-z]/u.test(sql)) return true
+    const uncommented = sql.replace(/\/\*[\s\S]*?\*\//gu, "").replace(/--[^\n]*/gu, "")
+    return /^[\s;]+$/u.test(uncommented) && (sql.includes(";") || sql.includes("--") || sql.includes("/*"))
   }
   export function sqlStatementRequired(sql: string): string {
     if (!sqlStatementQuery(sql)) throw new Error("SQL statement names nothing visible")
@@ -2097,5 +2100,5 @@ module node {
   }
 }
 
-import { createPgliteClient, createPostgresClient, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, sqlStatementExactId, sqlStatementId, sqlStatementQuery, sqlStatementRequired, sqlStatementText, sqlStatementValue, type SqlQueryClient, type SqlQueryResult } from node
-export { createPgliteClient, createPostgresClient, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, sqlStatementExactId, sqlStatementId, sqlStatementQuery, sqlStatementRequired, sqlStatementText, sqlStatementValue, type SqlQueryClient, type SqlQueryResult }
+import { createPgliteClient, createPostgresClient, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, sqlStatementId, sqlStatementQuery, sqlStatementRequired, sqlStatementText, type SqlQueryClient, type SqlQueryResult } from node
+export { createPgliteClient, createPostgresClient, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, sqlStatementId, sqlStatementQuery, sqlStatementRequired, sqlStatementText, type SqlQueryClient, type SqlQueryResult }
