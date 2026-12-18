@@ -757,13 +757,11 @@ export class Tokenizer {
         .normalize("NFKD")
         .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200D\uFEFF]/g, "")
         .replace(/[\u0300-\u036f]/g, "")
+        .normalize("NFC")
         .replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}]/gu, "")
         .replace(/[™®©℠‼]/g, "")
         .replace(/[\p{P}]/gu, " ")
-        .replace(
-          /[^a-z0-9\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\s]/gu,
-          " ",
-        )
+        .replace(/[^\p{L}\p{N}\p{M}\s]/gu, " ")
         .replace(/\s+/g, " ")
         .trim()
     )
