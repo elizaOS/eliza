@@ -1,0 +1,26 @@
+import { assert, describe, it } from "@effect/vitest"
+import { mapsService, type MapsCloudLink } from "../src/service.vibe"
+
+describe("mapsService search duplicate places", () => {
+  it.effect("shows each searched place once however often Cloud lists it", effect () => {
+    const at = Date.now()
+    const place = (id: string, name: string) => ({
+      providerId: "google", id, name,
+      coordinate: { latitude: 37.7955, longitude: -122.3937 },
+      attribution: "Google", fetchedAt: at,
+    })
+    const link: MapsCloudLink = {
+      async request() {
+        return {
+          kind: "answered", status: 200,
+          body: {
+            providerId: "google", attribution: "Google",
+            places: [place("ferry", "Ferry Building"), place("ferry", "Ferry Building"), place("tower", "Coit Tower")],
+          },
+        } as never
+      },
+    }
+    const found = try mapsService(link).search("ferry")
+    try Effect.try(() => assert.deepStrictEqual(found.places.map((one) => one.id), ["ferry", "tower"]))
+  })
+})

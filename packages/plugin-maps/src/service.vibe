@@ -157,7 +157,14 @@ export function mapsService(link: MapsCloudLink) {
       },
     }, Places, true)
     const places: Place[] = []
-    for (const item of answer.places) places.push(try mapError(place(item, answer.providerId), unusable))
+    const seenPlaces = new Set<string>()
+    for (const item of answer.places) {
+      const found = try mapError(place(item, answer.providerId), unusable)
+      const identity = `${found.providerId}:${found.id}`
+      if (seenPlaces.has(identity)) continue
+      seenPlaces.add(identity)
+      places.push(found)
+    }
     return { providerId: answer.providerId, attribution: answer.attribution, places }
   }
 
