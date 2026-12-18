@@ -73,4 +73,13 @@ describe("zoneNamedIn", () => {
     expect(zoneNamedIn("Meet 9am UTC-12")).toEqual({ kind: "zone", zone: "Etc/GMT+12"})
     expect(zoneNamedIn("Meet 9am UTC+14")).toEqual({ kind: "zone", zone: "Etc/GMT-14"})
   })
+
+  it("names a stated UTC offset that carries minutes instead of refusing it", () => {
+    expect(zoneNamedIn("Meet 9am UTC+5:30")).toEqual({ kind: "zone", zone: "+05:30" })
+    expect(zoneNamedIn("Meet 9am UTC+5:45")).toEqual({ kind: "zone", zone: "+05:45" })
+    expect(zoneNamedIn("Meet 9am UTC-3:30")).toEqual({ kind: "zone", zone: "-03:30" })
+    expect(zoneNamedIn("Meet 9am UTC+5:60")).toEqual({ kind: "unknown" })
+    expect(zoneNamedIn("Meet 9am UTC+14:30")).toEqual({ kind: "unknown" })
+    expect(zoneNamedIn("Meet 9am UTC-12:30")).toEqual({ kind: "unknown" })
+  })
 })
