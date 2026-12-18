@@ -1,0 +1,27 @@
+// spec/core/retrieval.md, "Story: Ranked retrieval"
+import { assert, describe, it } from "@effect/vitest"
+import { BM25 } from "../src/retrieval.vibe"
+
+describe("BM25 field boosts", () => {
+  it("indexes no field whose boost is zero (spec/core/retrieval.md, \"Story: Ranked retrieval\")", () => {
+    const index = new BM25(
+      [
+        { title: "zebra", body: "apple orchard" },
+        { title: "plain", body: "banana split" },
+      ],
+      { fieldBoosts: { title: 0 } },
+    )
+    assert.deepStrictEqual(index.search("zebra"), [])
+    assert.deepStrictEqual(index.searchPhrase("zebra"), [])
+    assert.deepStrictEqual(index.search("apple").map((result) => result.index), [0])
+  })
+
+  it("indexes no field whose boost cannot weight it (spec/core/retrieval.md, \"Story: Ranked retrieval\")", () => {
+    const index = new BM25(
+      [{ title: "zebra", body: "apple orchard" }],
+      { fieldBoosts: { title: -2 } },
+    )
+    assert.deepStrictEqual(index.search("zebra"), [])
+    assert.deepStrictEqual(index.search("apple").map((result) => result.index), [0])
+  })
+})
