@@ -255,4 +255,38 @@ describe("manual activity journal records only the submit the person made", () =
     expect(recordResult.recorded).toBe(true);
     expect(readResult.events).toHaveLength(1);
   });
+
+  it("one activation journals one submit, and a focus click does not arm", async () => {
+    const sent: Record<string, unknown>[] = [];
+    const harness = setupPageHarness(async (payload) => {
+      sent.push(payload as Record<string, unknown>);
+      return { recorded: true };
+    });
+    cleanup = harness.cleanup;
+    installManualActivity("rev-1", Date.now() + 60_000);
+    const form = harness.makeForm([{ type: "text", name: "q" }]);
+    const field = (form.elements as unknown[])[0];
+    const button = new harness.FakeHTMLInputElement({
+      type: "submit",
+      form,
+    });
+
+    // A click that only focuses a field does not arm the journal for a
+    // script submit.
+    harness.dispatch("click", { isTrusted: true, target: field });
+    harness.dispatch("submit", { isTrusted: true, target: form });
+    expect(sent).toHaveLength(0);
+
+    // The person's submit is journaled once; a second script submit of
+    // the same form inside the window is not.
+    harness.dispatch("click", { isTrusted: true, target: button });
+    harness.dispatch("submit", { isTrusted: true, target: form });
+    harness.dispatch("submit", { isTrusted: true, target: form });
+    expect(sent).toHaveLength(1);
+
+    // A fresh activation journals the next real submit again.
+    harness.dispatch("click", { isTrusted: true, target: button });
+    harness.dispatch("submit", { isTrusted: true, target: form });
+    expect(sent).toHaveLength(2);
+  });
 });

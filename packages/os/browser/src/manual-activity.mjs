@@ -154,8 +154,38 @@ export function installManualActivity(bindingRevision, expiresAt) {
     activatedForm = form;
     activatedAt = performance.now();
   };
+  // Only a control that actually submits arms the journal on click: a
+  // click that merely focuses a field is not submit intent, and a script
+  // submit after it is not the person's submit. (Enter in a field is
+  // submit intent and keeps its own path below.)
+  const submitControl = (target) => {
+    if (!target || typeof target !== "object") return false;
+    if (
+      target instanceof HTMLInputElement &&
+      ["submit", "image"].includes(target.type)
+    )
+      return true;
+    if (
+      target.tagName === "BUTTON" &&
+      !["button", "reset"].includes(target.type)
+    )
+      return true;
+    const button =
+      typeof target.closest === "function"
+        ? target.closest("button")
+        : null;
+    return (
+      !!button && !["button", "reset"].includes(button.type)
+    );
+  };
   const options = { capture: true, signal: controller.signal };
-  document.addEventListener("click", activated, options);
+  document.addEventListener(
+    "click",
+    (event) => {
+      if (submitControl(event.target)) activated(event);
+    },
+    options,
+  );
   document.addEventListener(
     "keydown",
     (event) => {
@@ -169,14 +199,9 @@ export function installManualActivity(bindingRevision, expiresAt) {
           return;
         activated(event);
       } else if (event.key === " ") {
-        // Space submits only from a button-like control; in a text field it
+        // Space submits only from a submit control; in a text field it
         // is just a character the person typed.
-        const buttonLike =
-          target &&
-          (target.tagName === "BUTTON" ||
-            (target instanceof HTMLInputElement &&
-              ["submit", "button", "image"].includes(target.type)));
-        if (buttonLike) activated(event);
+        if (submitControl(target)) activated(event);
       }
     },
     options,
@@ -191,6 +216,11 @@ export function installManualActivity(bindingRevision, expiresAt) {
         Date.now() >= expiresAt
       )
         return;
+      // One activation journals one submit: consume it, so a second
+      // script-driven submit of the same form inside the window is not
+      // also recorded as the person's.
+      activatedForm = null;
+      activatedAt = -Infinity;
       // This proves only a form submit event associated with recent human input.
       // The website may preventDefault, fail its request, or submit different data.
       // A form with a password, code or user-name field is marked as a sign-in
