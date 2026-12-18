@@ -889,7 +889,15 @@ export function repairToolMessagePairing(messages: WireMessage[]): WireMessage[]
     }
     nodes.push({ kind: "plain", message })
   }
-  return nodes.flatMap((node) => (node.kind === "plain" ? [node.message] : [node.message, ...node.responses]))
+  return nodes.flatMap((node) => {
+    if (node.kind === "plain") return [node.message]
+    const answered = new Set(node.responses.map((response) => response.tool_call_id))
+    const missing = (node.message.tool_calls ?? [])
+      .map((call) => call.id)
+      .filter((id, index, ids) => typeof id === "string" && id.length > 0 && !answered.has(id) && ids.indexOf(id) === index)
+      .map((id): WireMessage => ({ role: "tool", tool_call_id: id, content: "[tool result unavailable]" }))
+    return [node.message, ...node.responses, ...missing]
+  })
 }
 
 export function buildWireMessages(
