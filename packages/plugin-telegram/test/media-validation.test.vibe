@@ -27,4 +27,5 @@ it.effect("upload file names with an unassigned Meetei Mayek code point are refu
   assert.isUndefined(sanitizeUploadFileName("report\uabfasecret.pdf"))
   assert.isUndefined(sanitizeUploadFileName("a\uabeeb.pdf"))
   assert.strictEqual(sanitizeUploadFileName("report.pdf"), "report.pdf")
+  assert.strictEqual(sanitizeUploadFileName("a\uabf9b.pdf"), "a\uabf9b.pdf")
 })
