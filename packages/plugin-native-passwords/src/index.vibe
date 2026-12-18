@@ -75,14 +75,16 @@ export effect function removeVaultEntry(
   options: { readonly appOwner: boolean; readonly id: string; readonly expectedRevision: number; readonly currentRevision: number },
   device: PasswordsClient = createPasswordsClient(),
 ) {
+  const id = options.id.trim()
+  if (id.replace(/[\s\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0]+/gu, "") === "") throw new VaultOperationRefused({ operation: "RemoveVaultEntry", reason: "authority" })
   const status = try tryPromise(() => device.status())
   const authority = vaultAuthorityFromStatus(status, {
     appOwner: options.appOwner,
     expectedRevisionMatches: options.expectedRevision === options.currentRevision,
   })
   try requireVaultAuthority(authority, "RemoveVaultEntry")
-  try tryPromise(() => device.remove(options.id, options.expectedRevision))
-  return { removed: true as const, id: options.id, revision: options.expectedRevision }
+  try tryPromise(() => device.remove(id, options.expectedRevision))
+  return { removed: true as const, id, revision: options.expectedRevision }
 }
 
 export effect function resetVault(
@@ -108,6 +110,7 @@ effect function runNativeAffordance<R>(
   device: PasswordsClient,
   invoke: () => Promise<R>,
 ) {
+  if (options.id.replace(/[\s\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0]+/gu, "") === "") throw new VaultOperationRefused({ operation, reason: "authority" })
   const status = try tryPromise(() => device.status())
   const authority = vaultAuthorityFromStatus(status, { appOwner: options.appOwner, nativeAffordance: options.nativeAffordance })
   try requireVaultAuthority(authority, operation)
@@ -119,14 +122,14 @@ export effect function revealVaultPassword(
   options: VaultAffordanceRequest,
   device: PasswordsClient = createPasswordsClient(),
 ) {
-  return try runNativeAffordance("OpenNativeReveal", options, device, () => device.reveal(options.id, options.expectedRevision))
+  return try runNativeAffordance("OpenNativeReveal", options, device, () => device.reveal(options.id.trim(), options.expectedRevision))
 }
 
 export effect function copyVaultPassword(
   options: VaultAffordanceRequest,
   device: PasswordsClient = createPasswordsClient(),
 ) {
-  return try runNativeAffordance("OpenNativeCopy", options, device, () => device.copy(options.id, options.expectedRevision))
+  return try runNativeAffordance("OpenNativeCopy", options, device, () => device.copy(options.id.trim(), options.expectedRevision))
 }
 
 export effect function openVaultAutofillSettings(
