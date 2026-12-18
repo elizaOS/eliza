@@ -25,9 +25,19 @@ describe("reminder zero-width recurrence and priority", () => {
       kind: "updateItem", id: "item-1",
       item: { recurrence: "dai\u2066ly\u2069", priority: "lo\u200bw" } as never,
     }, "idem-2"))
+    const cleared = bodyOf(reminderWriteRequest({
+      kind: "updateItem", id: "item-1",
+      item: { recurrence: "\u200b\u2066\u2069", priority: "  " } as never,
+    }, "idem-3"))
+    const unknown = bodyOf(reminderWriteRequest({
+      kind: "updateItem", id: "item-1",
+      item: { recurrence: "fort\u200bnightly", priority: "urg\u2066ent\u2069" } as never,
+    }, "idem-4"))
     try Effect.try(() => {
       assert.deepStrictEqual(created, { title: "Water plants", recurrence: "weekly", priority: "high", idempotencyKey: "idem-1" })
       assert.deepStrictEqual(updated, { recurrence: "daily", priority: "low", idempotencyKey: "idem-2" })
+      assert.deepStrictEqual(cleared, { recurrence: "none", priority: "none", idempotencyKey: "idem-3" })
+      assert.deepStrictEqual(unknown, { idempotencyKey: "idem-4" })
     })
   })
 })
