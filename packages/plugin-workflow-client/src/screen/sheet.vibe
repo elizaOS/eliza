@@ -60,17 +60,26 @@ export const workflowHistory = Layer.sync(WorkflowHistory, () => {
     store: (owner: number, row: number, newest: RemoteWorkflow | undefined, runs: readonly Omit<RunWords, "number">[]) => sync(() => {
       const words = kept.snapshot()
       if (owner !== words.owner || row !== words.row) numbers.clear()
-      const all = runs.map((run) => {
+      // One run id is one run: a repeated id in one history keeps its first
+      // row, so no two rows ever share the number a run is opened by.
+      const seen = new Set<string>()
+      const all = runs.filter((run) => !seen.has(run.id) && seen.add(run.id)).map((run) => {
         const number = numbers.get(run.id) ?? ++next
         numbers.set(run.id, number)
         return { ...run, number }
       })
-      kept.set({ owner, row, all, ...(newest === undefined ? {} : { workflow: newest }), ...(words.owner === owner && words.row === row && words.opened ? { opened: words.opened } : {}) })
+      // An opened run survives a refresh only while the refreshed history
+      // still holds it.
+      const opened = words.owner === owner && words.row === row && words.opened && all.some((run) => run.id === words.opened?.raw.id) ? words.opened : undefined
+      kept.set({ owner, row, all, ...(newest === undefined ? {} : { workflow: newest }), ...(opened ? { opened } : {}) })
       return all
     }),
     output: (owner: number, row: number, opened: OpenedRun) => sync(() => {
       const words = kept.snapshot()
-      if (words.owner === owner && words.row === row) kept.set({ ...words, opened })
+      // The same guard as store, on this write path too: a stale in-flight
+      // output read landing after a refresh must not reopen a run the
+      // refreshed history no longer holds.
+      if (words.owner === owner && words.row === row && words.all.some((run) => run.id === opened.raw.id)) kept.set({ ...words, opened })
     }),
     clear: () => sync(() => { kept.set(empty); numbers.clear() }),
   }

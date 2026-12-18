@@ -1,0 +1,57 @@
+// spec/workflow/screen/list.md, "Story: Keep the list to its owner"; spec/workflow/screen/sheet.md, "Story: See a workflow's history"; spec/workflow/screen/runs.md, "Story: Stop a run"
+import { assert, it } from "@effect/vitest"
+import type { WorkflowRun } from "../src/client/workflow-client.vibe"
+import {
+  WorkflowHistory, WorkflowRows, WorkflowRunRefs,
+  workflowHistory, workflowRows, workflowRunRefs,
+} from "../src/screen/index.vibe"
+
+const run = (id: string, workflowId: string): WorkflowRun => ({
+  id, workflowId, versionId: "version-1", status: "finished",
+  startedAt: "2026-12-01T08:00:00.000Z", finished: true, events: [],
+})
+
+it.effect("A cleared list stays cleared, one run id keeps one number, a gone run is not kept open, and owners do not alias", effect () => {
+  provide Layer.mergeAll(workflowRows, workflowHistory, workflowRunRefs) {
+    const rows = try WorkflowRows
+    const history = try WorkflowHistory
+    const refs = try WorkflowRunRefs
+
+    const owner = try rows.owner("alice", "v1")
+    try rows.store(owner, [{ kind: "Routine", record: undefined as never, id: "w1", title: "One", summary: "", line: "automation", on: true, removed: false }], [])
+    assert.strictEqual((try rows.view(owner)).rows.length, 1)
+    try rows.clear()
+    // A stale in-flight read for the cleared owner lands after the clear.
+    try rows.store(owner, [{ kind: "Routine", record: undefined as never, id: "w1", title: "One", summary: "", line: "automation", on: true, removed: false }], [])
+    assert.strictEqual((try rows.view(owner)).rows.length, 0)
+    assert.strictEqual(try rows.sameOwner("alice", owner), false)
+
+    const all = try history.store(1, 1, undefined, [
+      { id: "r1", startedAt: 1, status: "Done" },
+      { id: "r1", startedAt: 2, status: "Failed" },
+      { id: "r2", startedAt: 3, status: "Done" },
+    ])
+    assert.deepStrictEqual(all.map((listed) => [listed.id, listed.status, listed.number]),
+      [["r1", "Done", 1], ["r2", "Done", 2]])
+    try history.output(1, 1, { number: all[0].number, raw: run("r1", "w1"), approvals: [] })
+    try history.store(1, 1, undefined, [{ id: "r9", startedAt: 4, status: "Done" }])
+    assert.strictEqual((try history.view(1, 1)).opened, undefined)
+    // The stale in-flight output read for the gone run lands after the
+    // refresh: output must not put it back either.
+    try history.output(1, 1, { number: all[0].number, raw: run("r1", "w1"), approvals: [] })
+    assert.strictEqual((try history.view(1, 1)).opened, undefined)
+    // A run the history still holds still opens.
+    const held = (try history.view(1, 1)).all[0]
+    try history.output(1, 1, { number: held.number, raw: run("r9", "w1"), approvals: [] })
+    assert.strictEqual((try history.view(1, 1)).opened?.raw.id, "r9")
+
+    const first = try refs.number("a/b", run("c", "w1"))
+    const second = try refs.number("a", run("b/c", "w2"))
+    assert.notStrictEqual(first, second)
+    assert.deepStrictEqual(
+      [(try refs.read(first))?.owner, (try refs.read(first))?.run.id,
+       (try refs.read(second))?.owner, (try refs.read(second))?.run.id],
+      ["a/b", "c", "a", "b/c"])
+    assert.strictEqual(try refs.number("a/b", run("c", "w1")), first)
+  }
+})
