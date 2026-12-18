@@ -175,3 +175,39 @@ it.effect('Discovery stays separate from connection, RPCs isolate per-generation
     })
   }
 })
+
+it.effect('Observing gateway events under no connected session is refused instead of registering a listener that can never deliver (spec/nativeGateway/index.md, "Discovery does not create a connected gateway")', effect () => {
+  const { port, emitGatewayEvent, getListenerRemoved } = makeFakeGatewayPort()
+  const received: string[] = []
+
+  provide gatewayMachine() {
+    const beforeConnect = Effect.scoped(observeGatewayEvents("wss://gw-a.local", 1, (ev) => {
+      received.push(ev.event)
+    }, port)) catch (error) => error instanceof GatewaySessionRefused ? "refused" : "other"
+
+    let staleAfterDisconnect = ""
+    try Effect.scoped(effect {
+      const session = try openManagedGatewaySession({ url: "wss://gw-a.local" }, port)
+      try observeGatewayEvents("wss://gw-a.local", session.generation, (ev) => {
+        received.push(ev.event)
+      }, port)
+      emitGatewayEvent({ event: "tick", seq: 1 })
+    })
+    staleAfterDisconnect = Effect.scoped(observeGatewayEvents("wss://gw-a.local", 1, (ev) => {
+      received.push(ev.event)
+    }, port)) catch (error) => error instanceof GatewaySessionRefused ? "refused" : "other"
+    emitGatewayEvent({ event: "stale", seq: 2 })
+
+    try equal({
+      beforeConnect,
+      staleAfterDisconnect,
+      received,
+      listenerRemoved: getListenerRemoved(),
+    }, {
+      beforeConnect: "refused",
+      staleAfterDisconnect: "refused",
+      received: ["tick"],
+      listenerRemoved: 1,
+    })
+  }
+})
