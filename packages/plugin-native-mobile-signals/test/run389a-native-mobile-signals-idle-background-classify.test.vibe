@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { classifyMobileSignal } from "../src/index.vibe"
+
+describe("classifyMobileSignal idle and background device", () => {
+  it.effect("classifies no idle or background device signal as a wake", effect () => {
+    const base = {
+      source: "mobile_device", platform: "ios", observedAt: 1000,
+      idleState: "idle", idleTimeSeconds: 120, onBattery: null, metadata: {},
+    }
+    try Effect.try(() => {
+      assert.strictEqual(classifyMobileSignal({ ...base, state: "idle" } as never), "HealthSignal")
+      assert.strictEqual(classifyMobileSignal({ ...base, state: "background", idleState: "unknown" } as never), "HealthSignal")
+      assert.strictEqual(classifyMobileSignal({ ...base, state: "active", idleState: "active", idleTimeSeconds: 0 } as never), "DeviceWake")
+      assert.strictEqual(classifyMobileSignal({ ...base, state: "locked", idleState: "locked" } as never), "DeviceLock")
+    })
+  })
+})
