@@ -1,0 +1,38 @@
+import { assert, describe, it } from "@effect/vitest"
+import { createCloudflareClefAdapter } from "../src/index.vibe"
+
+module node {
+  /** @throws {never} */
+  export function jsonResponse(body: object): Response {
+    return Response.json(body)
+  }
+}
+import { jsonResponse } from node
+
+describe("Clef zero-width model", () => {
+  it.live("decides with the Clef model its zero-width characters hide", () => effect {
+    const sent: string[] = []
+    const fetchFn = async (input: string | URL | Request, init?: RequestInit) => {
+      sent.push(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url)
+      const body = JSON.parse(String(init?.body ?? "{}")) as { model?: string }
+      sent.push(String(body.model))
+      return jsonResponse({ model: "clef-flash", answers: { q1: { type: "noul", noul: 0.5 } } })
+    }
+    const adapter = createCloudflareClefAdapter({
+      accountId: "acct_123", apiToken: "cf-tok",
+      model: "clef\u200b-flash\u2066\u2069\u206a\ufe0f", fetchFn: fetchFn as never,
+    })
+    const result = try tryPromise(() => adapter.decide({
+      state: { msg: "ok" },
+      questions: { q1: { type: "noul", instructions: "Ok?" } },
+    }))
+    try Effect.try(() => {
+      assert.strictEqual(adapter.model, "@cf/cloudflare/clef-flash")
+      assert.deepStrictEqual(sent, [
+        "https://api.cloudflare.com/client/v4/accounts/acct_123/ai/run/@cf/cloudflare/clef-flash",
+        "clef-flash",
+      ])
+      assert.strictEqual(result.model, "@cf/cloudflare/clef-flash")
+    })
+  })
+})
