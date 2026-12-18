@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseKeylessSearchResponse } from "../src/actions/web-ops.vibe"
+
+describe("coding tools zero-width search content type", () => {
+  it.effect("reads the search response its zero-width content type hides", effect () => {
+    const parsed = parseKeylessSearchResponse(
+      JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "found it" }] } }),
+      "application/j\u200bson\u2066\u2069\u206a\ufe0f; charset=utf-8",
+    )
+    try Effect.try(() => assert.deepStrictEqual(parsed, { kind: "ok", text: "found it" }))
+  })
+})
