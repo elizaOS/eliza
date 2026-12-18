@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { TaskView } from "../src/client/task-lifecycle.vibe"
+
+const decode = Schema.decodeUnknownOption(TaskView)
+const view = (revision: number, epoch: number) => ({ schemaVersion: 1, id: "task-1", revision, epoch, status: "active", hasUnknownOutcome: false })
+
+it("No task view shows at a revision or epoch below zero", () => {
+  assert.strictEqual(decode(view(-1, 0))._tag, "None")
+  assert.strictEqual(decode(view(0, -1))._tag, "None")
+  assert.strictEqual(decode(view(0, 0))._tag, "Some")
+})
