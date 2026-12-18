@@ -1,6 +1,6 @@
 // spec/sql/index.md, "Story: Attach a SQL adapter only after its schema is ready"; spec/sql/index.md, "A scoped read or mutation must name the active tenant and agent"; spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open"
 import { assert, it } from "@effect/vitest"
-import { sqlRecordId, sqlRecordText, sqlRecordIds, sqlRecordLog, sqlRecordPairing, sqlRecordTags, sqlRecordTask, sqlRecordValue } from "../src/adapter.vibe"
+import { SqlDatabaseAdapter, sqlRecordId, sqlRecordText, sqlRecordIds, sqlRecordLog, sqlRecordPairing, sqlRecordTags, sqlRecordTask, sqlRecordValue } from "../src/adapter.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(sqlRecordText("\u200b"), undefined)
@@ -87,4 +87,24 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(sqlRecordId("\u0628\u200C\u0627"), "\u0628\u200C\u0627")
   assert.strictEqual(sqlRecordId("a\u200Bb"), undefined)
   assert.strictEqual(sqlRecordId("\uFE0F"), undefined)
+})
+
+it("duplicates deduplicate and invalid writes fail visibly", async () => {
+  assert.deepStrictEqual(sqlRecordIds(["task-1", "task-1", " task-2 "]), ["task-1", "task-2"])
+  assert.strictEqual(sqlRecordIds(["task-1", "\u200b"]), undefined)
+  assert.deepStrictEqual(sqlRecordTags(["Work", "work", "home"]), ["Work", "home"])
+  const queries: unknown[][] = []
+  const client = {
+    kind: "postgres",
+    query: async (_sql: string, params?: readonly unknown[]) => { queries.push([...(params ?? [])]); return { rows: [] } },
+    exec: async () => undefined,
+    transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(client),
+    close: async () => undefined,
+  }
+  const adapter = new SqlDatabaseAdapter(client as never, { tenantId: "tenant-1", agentId: "agent-1" } as never, false)
+  await adapter.deleteTasks(["task-1", "task-1"] as never)
+  assert.deepStrictEqual(queries[0]?.[2], ["task-1"])
+  const invalid = (error: unknown) => (error as { code?: unknown }).code === "SQL_INVALID_RECORD"
+  await assert.rejects(adapter.createTasks([{ name: "\u200b" }] as never), invalid)
+  await assert.rejects(adapter.createLogs([{ type: "\u200b" }] as never), invalid)
 })

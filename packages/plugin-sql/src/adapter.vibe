@@ -264,23 +264,25 @@ export function sqlRecordExactId(value: unknown): string | undefined {
 }
 
 export function sqlRecordIds(values: readonly unknown[]): string[] | undefined {
-  const seen = new Set<string>()
+  // Duplicates deduplicate (idempotent reads/deletes); only a
+  // blank-rendering entry refuses the batch.
+  const ids: string[] = []
   for (const value of values) {
-    const key = typeof value === "string" ? value.trim() : ""
-    if (seen.has(key)) return undefined
-    seen.add(key)
+    const id = sqlRecordExactId(value)
+    if (id === undefined) return undefined
+    if (!ids.includes(id)) ids.push(id)
   }
-  return values.every((value) => sqlRecordExactId(value) !== undefined) ? values.map((value) => sqlRecordExactId(value) ?? "") : undefined
+  return ids
 }
 export function sqlRecordTags(values: readonly unknown[] | undefined): string[] | undefined {
   if (values === undefined) return []
-  const seen = new Set<string>()
+  const tags: string[] = []
   for (const value of values) {
-    const key = typeof value === "string" ? value.trim().toLowerCase() : ""
-    if (seen.has(key)) return undefined
-    seen.add(key)
+    const tag = sqlRecordValue(value)
+    if (tag === undefined) return undefined
+    if (!tags.some((entry) => entry.toLowerCase() === tag.toLowerCase())) tags.push(tag)
   }
-  return values.every((value) => sqlRecordValue(value) !== undefined) ? values.map((value) => sqlRecordValue(value) ?? "") : undefined
+  return tags
 }
 export function sqlRecordTask(task: { readonly id?: unknown; readonly name: unknown; readonly roomId?: unknown; readonly worldId?: unknown; readonly entityId?: unknown; readonly tags?: readonly unknown[] }): boolean {
   return (task.id === undefined || sqlRecordExactId(task.id) !== undefined) && sqlRecordValue(task.name) !== undefined
@@ -1817,7 +1819,7 @@ export function sqlRecordPairing(row: { readonly id: unknown; readonly channel: 
       const client = this.requireOpen()
       const ids: UUID[] = []
       for (const task of tasks) {
-        if (!sqlRecordTask(task)) continue
+        if (!sqlRecordTask(task)) throw new ElizaError("SQL task names nothing visible", { code: "SQL_INVALID_RECORD" })
         const agentId = this.own(task.agentId)
         const id = task.id ?? (randomUUID() as UUID)
         const createdAt = Number(task.createdAt ?? Date.now())
@@ -1903,7 +1905,7 @@ export function sqlRecordPairing(row: { readonly id: unknown; readonly channel: 
     async createLogs(params: Parameters<IDatabaseAdapter["createLogs"]>[0]): Promise<void> {
       const client = this.requireOpen()
       for (const entry of params) {
-        if (!sqlRecordLog(entry) || sqlRecordValue(entry.type) === undefined) continue
+        if (!sqlRecordLog(entry) || sqlRecordValue(entry.type) === undefined) throw new ElizaError("SQL log names nothing visible", { code: "SQL_INVALID_RECORD" })
         const id = randomUUID() as UUID
         const at = entry.createdAt ?? new Date()
         const stored = { id, entityId: entry.entityId, roomId: entry.roomId, type: entry.type, body: entry.body, createdAt: at.toISOString() }
@@ -1958,9 +1960,11 @@ export function sqlRecordPairing(row: { readonly id: unknown; readonly channel: 
           const [existing] = await this.getLogsByIds([item.id])
         if (!existing) continue
         const nextCreatedAt = (item.updates.createdAt ?? existing.createdAt).toISOString()
+        const merged = { ...existing, ...item.updates, id: item.id, createdAt: nextCreatedAt }
+        if (!sqlRecordLog(merged) || sqlRecordValue(merged.type) === undefined) continue
         await client.query(
           "UPDATE eliza_logs SET data = $1::jsonb WHERE tenant_id = $2 AND agent_id = $3 AND id = $4",
-          [JSON.stringify({ ...existing, ...item.updates, id: item.id, createdAt: nextCreatedAt }), this.actor.tenantId, this.actor.agentId, item.id],
+          [JSON.stringify(merged), this.actor.tenantId, this.actor.agentId, item.id],
         )
       }
     }
@@ -1996,7 +2000,9 @@ export function sqlRecordPairing(row: { readonly id: unknown; readonly channel: 
       if (sqlRecordIds(entries.map((entry) => entry.key)) === undefined) return false
       const client = this.requireOpen()
       const now = Date.now()
-      for (const entry of entries) {
+      // A repeated key is last-wins under its trimmed form.
+      const deduped = [...new Map(entries.map((entry) => [entry.key.trim(), { ...entry, key: entry.key.trim() }])).values()]
+      for (const entry of deduped) {
         await client.query(
           `INSERT INTO eliza_caches (tenant_id, agent_id, key, value, updated_at)
            VALUES ($1, $2, $3, $4::jsonb, $5)
@@ -2097,7 +2103,7 @@ export function sqlRecordPairing(row: { readonly id: unknown; readonly channel: 
       const client = this.requireOpen()
       const ids: UUID[] = []
       for (const item of rows) {
-        if (!sqlRecordPairing(item)) continue
+        if (!sqlRecordPairing(item)) throw new ElizaError("SQL pairing record names nothing visible", { code: "SQL_INVALID_RECORD" })
         const agentId = this.own(item.agentId)
         const res = await client.query<{ id: UUID }>(
           `INSERT INTO ${table} (tenant_id, agent_id, id, channel, sender_id, created_at, data)
