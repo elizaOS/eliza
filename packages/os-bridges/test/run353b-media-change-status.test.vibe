@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { photosClient } from "../src/bridges/media.vibe"
+
+const item = { id: "m1", revision: "r1" }
+const changed = (status: string) => ({ id: "m1", kind: "image", width: 1, height: 1, date: 0, size: 1, revision: "r2", status })
+
+it("No media change confirms by a status for another change", async () => {
+  const swapped = photosClient({ setFavorite: async () => changed("trashed") } as never)
+  let refused = false
+  try { await swapped.setFavorite(item as never, true) } catch { refused = true }
+  assert.strictEqual(refused, true)
+  const honest = photosClient({ setFavorite: async () => changed("favorited") } as never)
+  assert.strictEqual((await honest.setFavorite(item as never, true)).status, "favorited")
+})
