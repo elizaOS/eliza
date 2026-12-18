@@ -268,11 +268,14 @@ export function videoSourceJob(job: unknown): string | undefined {
   const given = videoSourceValue(job)
   return given !== undefined && ["InspectMetadata", "DownloadOriginal", "ConvertMedia", "BuildTranscript"].includes(given) ? given : undefined
 }
+export function videoSourceOption(value: unknown): string | undefined {
+  return typeof value === "string" && videoSourceValue(value) !== undefined ? value : undefined
+}
 export function videoSourceOptions(options: {
   readonly cacheDir?: unknown; readonly allowedLocalRoot?: unknown
 }): boolean {
-  return (options.cacheDir === undefined || videoSourceValue(options.cacheDir) !== undefined)
-    && (options.allowedLocalRoot === undefined || videoSourceValue(options.allowedLocalRoot) !== undefined)
+  return (options.cacheDir === undefined || videoSourceOption(options.cacheDir) !== undefined)
+    && (options.allowedLocalRoot === undefined || videoSourceOption(options.allowedLocalRoot) !== undefined)
 }
 
   import { execFile } from "node:child_process"
@@ -415,6 +418,7 @@ export function videoSourceOptions(options: {
 import {
   videoSourceFormat,
   videoSourceJob,
+  videoSourceOption,
   videoSourceOptions,
   videoSourceSpelling,
   approvedVideoSource,
@@ -717,9 +721,8 @@ export class VideoService extends Service {
 
   constructor(runtime?: IAgentRuntime, options: VideoServiceOptions = {}) {
     super(runtime)
-    const visible = videoSourceOptions(options)
-    this.#configuredCacheDir = visible ? options.cacheDir : undefined
-    this.#allowedLocalRoot = visible ? options.allowedLocalRoot : undefined
+    this.#configuredCacheDir = videoSourceOption(options.cacheDir)
+    this.#allowedLocalRoot = videoSourceOption(options.allowedLocalRoot)
   }
 
   static override start(runtime: IAgentRuntime, options?: VideoServiceOptions): Promise<VideoService> {
@@ -921,4 +924,4 @@ export const plugin: Plugin = {
   services: [VideoService],
 }
 export default plugin
-export { videoSourceFormat, videoSourceId, videoSourceJob, videoSourceOptions, videoSourceSpelling, videoSourceText, videoSourceValue } from node
+export { videoSourceFormat, videoSourceId, videoSourceJob, videoSourceOption, videoSourceOptions, videoSourceSpelling, videoSourceText, videoSourceValue } from node

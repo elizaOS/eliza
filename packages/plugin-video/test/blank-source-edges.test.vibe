@@ -1,6 +1,6 @@
 // spec/video/index.md, "Story: Read metadata and captions from a video"; spec/video/index.md, "Manual English captions outrank automatic English captions and audio"; spec/video/index.md, "Story: Transcribe a video and reuse only completed work"
 import { assert, it } from "@effect/vitest"
-import { videoSourceId, videoSourceText, videoSourceFormat, videoSourceJob, videoSourceOptions, videoSourceSpelling, videoSourceValue } from "../src/index.vibe"
+import { videoSourceId, videoSourceText, videoSourceFormat, videoSourceJob, videoSourceOption, videoSourceOptions, videoSourceSpelling, videoSourceValue } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(videoSourceText("\u200b"), undefined)
@@ -34,6 +34,9 @@ it("download or convert no video by a blank-rendering source", () => {
   assert.strictEqual(videoSourceJob("DownloadOriginal\u200b"), undefined)
   assert.strictEqual(videoSourceOptions({ cacheDir: "/tmp/cache", allowedLocalRoot: "/tmp/media" }), true)
   assert.strictEqual(videoSourceOptions({ cacheDir: "\u200b" }), false)
+  assert.strictEqual(videoSourceOption("\u200b"), undefined)
+  assert.strictEqual(videoSourceOption("/tmp/media"), "/tmp/media")
+  assert.strictEqual(videoSourceOption(undefined), undefined)
   assert.strictEqual(videoSourceValue(" owner "), "owner")
 })
 
