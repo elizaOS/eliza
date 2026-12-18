@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { nextPageCursor } from "../src/billing/invoices.vibe"
+
+it("a page that claims more rows must advance the cursor", () => {
+  // Normal advance and last page.
+  assert.strictEqual(nextPageCursor(["in_2", "in_3"], true, "in_1"), "in_3")
+  assert.strictEqual(nextPageCursor(["in_2"], false, "in_1"), null)
+  assert.strictEqual(nextPageCursor([], false, "in_1"), null)
+  // has_more with no row to advance from used to end the walk silently.
+  assert.strictEqual(nextPageCursor([], true, "in_1"), undefined)
+  // A repeated page used to be requested again forever.
+  assert.strictEqual(nextPageCursor(["in_1"], true, "in_1"), undefined)
+  // A cursor cycle (in_2 -> in_3 -> in_2) is refused once it repeats.
+  assert.strictEqual(nextPageCursor(["in_2"], true, "in_3", new Set(["in_1", "in_2", "in_3"])), undefined)
+  assert.strictEqual(nextPageCursor(["in_4"], true, "in_3", new Set(["in_1", "in_2", "in_3"])), "in_4")
+})
