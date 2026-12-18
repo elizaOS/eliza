@@ -1,0 +1,38 @@
+import { assert, describe, it } from "@effect/vitest"
+import { reminderWriteRequest } from "../src/requests.vibe"
+
+module node {
+  /** @throws {never} */
+  export function decodedJson(bytes: Uint8Array): unknown {
+    try {
+      return JSON.parse(new TextDecoder().decode(bytes))
+    } catch {
+      return undefined
+    }
+  }
+}
+import { decodedJson } from node
+
+describe("reminder list zero-width colour and icon", () => {
+  it.effect("writes each list in the colour and icon their zero-width characters hide", effect () => {
+    const bodyOf = (request: ReturnType<typeof reminderWriteRequest>) =>
+      request.body._tag === "Uint8Array" ? decodedJson(request.body.body) : undefined
+    const created = bodyOf(reminderWriteRequest({
+      kind: "createList",
+      list: { name: "Trips", color: "bl\u200bue\u2066\u2069\u206a\ufe0f", icon: "sta\u2066r\u2069" } as never,
+    }, "idem-1"))
+    const updated = bodyOf(reminderWriteRequest({
+      kind: "updateList", id: "list-1",
+      list: { color: "ro\u2066se\u2069", icon: "he\u200bart" } as never,
+    }, "idem-2"))
+    try Effect.try(() => {
+      assert.deepStrictEqual(created, { name: "Trips", color: "blue", icon: "star", idempotencyKey: "idem-1" })
+      assert.deepStrictEqual(updated, { color: "rose", icon: "heart", idempotencyKey: "idem-2" })
+      const noClear = bodyOf(reminderWriteRequest({
+        kind: "updateList", id: "list-1",
+        list: { color: "\u2066\u200b", icon: "\ufe0f" } as never,
+      }, "idem-3"))
+      assert.deepStrictEqual(noClear, { idempotencyKey: "idem-3" })
+    })
+  })
+})
