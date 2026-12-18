@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { agentBridgeText, agentBridgeValue } from "../../src/bridges/agent.vibe"
+
+it("An agent event reads past its spelling", () => {
+  assert.strictEqual(agentBridgeText(" stream\u2066Data "), "streamData")
+  assert.strictEqual(agentBridgeText("run\u2069ning"), "running")
+  assert.strictEqual(agentBridgeText("sol\u206aana"), "solana")
+  assert.deepStrictEqual(agentBridgeValue({ kind: "a\ufe0f", note: " keep\u200cme\u2069 " }), { kind: "a", note: " keep\u200cme\u2069 " })
+})
