@@ -1,0 +1,23 @@
+// spec/blocker/index.md, "Story: Block distractions for a chosen interval"
+import { assert, it } from "@effect/vitest"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { enableFocus, FocusBackend } from "../src/index.vibe"
+import { owner } from "../src/senders.auth.vibe"
+
+it.effect('A website block stores a leading-dot domain under the bare host the device reports (spec/blocker/index.md, "Story: Block distractions for a chosen interval")', effect () => {
+  const asked: string[] = []
+  const backend: FocusBackend.Shape = {
+    effect apply(block) { asked.push(`apply:${block.targets.join(",")}`); return true },
+    effect read() { return true },
+    effect clear() { return true },
+    effect installedApps() { return [] },
+  }
+  provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, backend) {
+    const block = try enableFocus({ ownerId: owner("owner-1"), blockKind: "WebsiteBlock", targets: [".Social.Example", "social.example", "https://..Video.Example/watch"], deadline: 30 * 60_000 })
+    try Effect.try(() => assert.deepStrictEqual({ phase: block.phase, targets: block.targets, asked }, {
+      phase: "Blocking",
+      targets: ["social.example", "video.example"],
+      asked: ["apply:social.example,video.example"],
+    }))
+  }
+})
