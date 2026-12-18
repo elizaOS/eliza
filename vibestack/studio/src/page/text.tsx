@@ -3,6 +3,56 @@ import { memo, useId, useState, type ReactNode } from "react";
 import { Button, cn, focusRing } from "@repo/ui";
 import { S, select, structureVersion, useStudioSelector } from "./studio.ts";
 
+// eslint-disable-next-line no-control-regex
+export function studioTextText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function studioTextSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const studioTextValueIdFields = new Set(["name", "side", "align", "mark", "viewport", "kind", "source"])
+const studioTextValueSourceFields = new Set([])
+export function studioTextValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (studioTextValueIdFields.has(field)) return studioTextText(value)
+    if (studioTextValueSourceFields.has(field)) return studioTextSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(studioTextValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = studioTextText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (studioTextValueIdFields.has(field) || studioTextValueSourceFields.has(field)) ? field : clean
+      const cleaned = studioTextValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function studioTextName(value: unknown): string {
+  return typeof value === "string" ? studioTextText(value) : ""
+}
+
 const ICONS = {
   grip: "M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01",
   chev: "M6 4l4 4-4 4",
@@ -42,11 +92,11 @@ const ICONS = {
 } as const;
 export type IconName = keyof typeof ICONS;
 
-export const Icon = ({ name, className }: { name: IconName; className?: string }) => (
+export const Icon = ({ name: rawName, className }: { name: IconName; className?: string }) => { const name = studioTextText(rawName) as IconName; return (
   <svg viewBox="0 0 16 16" aria-hidden className={cn("size-4 flex-none", className)}>
     <path d={ICONS[name]} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
-);
+); };
 
 const TIP_SIDE = { top: "bottom-full mb-1.5", bottom: "top-full mt-1.5" } as const;
 const TIP_ALIGN = { left: "left-0", center: "left-1/2 -translate-x-1/2", right: "right-0" } as const;
@@ -55,8 +105,8 @@ const TIP_ALIGN = { left: "left-0", center: "left-1/2 -translate-x-1/2", right: 
 export function Tooltip({
   label,
   shortcut,
-  side = "bottom",
-  align = "center",
+  side: rawSide = "bottom",
+  align: rawAlign = "center",
   children,
 }: {
   label: string;
@@ -65,6 +115,8 @@ export function Tooltip({
   align?: "left" | "center" | "right";
   children: ReactNode;
 }) {
+  const side = studioTextText(rawSide) as "top" | "bottom";
+  const align = studioTextText(rawAlign) as "left" | "center" | "right";
   const [shown, setShown] = useState(false);
   const tipId = useId();
   return (
@@ -147,8 +199,8 @@ export const IconButton = ({
 /** Where a spec, story or rule stands: failing a check, waiting for review, unpublished, or in step (no dot). */
 export type Mark = "bad" | "review" | "dirty" | "ok" | "";
 const DOT: Record<Mark, string> = { bad: "bg-destructive", review: "bg-warn", dirty: "bg-primary", ok: "bg-ok", "": "" };
-export const Dot = ({ mark, label }: { mark: Mark; label: string }) => (
-  <span role="img" aria-label={label || "in step"} title={label} className={cn("size-2 flex-none rounded-full", DOT[mark])} />
+export const Dot = ({ mark: rawMark, label }: { mark: Mark; label: string }) => (
+  <span role="img" aria-label={label || "in step"} title={label} className={cn("size-2 flex-none rounded-full", DOT[studioTextText(rawMark) as Mark])} />
 );
 
 /** Inline Markdown: code, links (to another spec, or out), strong and emphasis. */
@@ -296,12 +348,13 @@ export function CollapsibleSection({
 }
 
 export function ViewportToggle({
-  viewport,
+  viewport: rawViewport,
   onChange,
 }: {
   viewport: "desktop" | "mobile";
   onChange: (vp: "desktop" | "mobile") => void;
 }) {
+  const viewport = studioTextText(rawViewport) as "desktop" | "mobile";
   return (
     <div role="group" aria-label="Viewport" className="flex items-center rounded-md border border-border bg-background p-0.5">
       {(["desktop", "mobile"] as const).map((vp) => (
