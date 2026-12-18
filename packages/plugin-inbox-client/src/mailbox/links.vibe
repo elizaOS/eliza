@@ -40,6 +40,7 @@ function trimmed(raw: string): string {
     else if (char === "}") curlyClose++
   }
   let end = raw.length
+  while (end >= 2 && (raw.slice(end - 2, end) === "**" || raw.slice(end - 2, end) === "~~")) end -= 2
   while (end > 0 && closing.includes(raw[end - 1] ?? "")) {
     const last = raw[end - 1]
     if (last === ")") {
@@ -54,6 +55,7 @@ function trimmed(raw: string): string {
     }
     end--
   }
+  while (end >= 2 && (raw.slice(end - 2, end) === "**" || raw.slice(end - 2, end) === "~~")) end -= 2
   return raw.slice(0, end)
 }
 
