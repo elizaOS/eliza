@@ -1,0 +1,14 @@
+// spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
+import { assert, it } from "@effect/vitest"
+import { tailWellFormed, truncateWellFormed } from "../src/utils/unicode.vibe"
+
+it("keeps the whole text when the well-formed limit is unbounded", () => {
+  assert.strictEqual(truncateWellFormed("hello", Number.POSITIVE_INFINITY), "hello")
+  assert.strictEqual(tailWellFormed("hello", Number.POSITIVE_INFINITY), "hello")
+  assert.strictEqual(truncateWellFormed("hello", Number.NaN), "")
+  assert.strictEqual(tailWellFormed("hello", Number.NaN), "")
+  assert.strictEqual(truncateWellFormed("hello", 3), "hel")
+  assert.strictEqual(tailWellFormed("hello", 3), "llo")
+  assert.strictEqual(truncateWellFormed("a\u{1F600}b", 2), "a")
+  assert.strictEqual(tailWellFormed("a\u{1F600}b", 2), "b")
+})
