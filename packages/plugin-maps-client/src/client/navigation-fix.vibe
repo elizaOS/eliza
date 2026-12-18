@@ -2,6 +2,7 @@
 import { usableFix, type Fix } from "../../gen/maps__navigation.effect.vibe"
 import { guidesFix, reportableFix, type LocationFix } from "../../gen/maps__navigationService.effect.vibe"
 import type { Position } from "./location.vibe"
+import { parseCoordinateValue } from "./coordinate.vibe"
 
 function finiteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value)
@@ -19,10 +20,9 @@ export function usableNavigationFix(position: Position | undefined, now: number)
 }
 
 function watchFix(position: Position, exactCallback: boolean, now: number): LocationFix {
-  const { latitude, longitude } = position.coordinate
   return {
     exactCallback,
-    coordinateValid: finiteNumber(latitude) && finiteNumber(longitude) && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180,
+    coordinateValid: parseCoordinateValue(position.coordinate) !== undefined,
     finiteAccuracy: finiteNumber(position.accuracyMeters),
     finiteTime: finiteNumber(position.timestamp),
     reportedAccuracy: finiteNumber(position.accuracyMeters) ? Math.ceil(position.accuracyMeters) : -1,

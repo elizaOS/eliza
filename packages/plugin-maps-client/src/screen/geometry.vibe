@@ -1,4 +1,5 @@
 // spec/maps/screen/navigation.md, "A fix moves guidance only when it is precise, fresh and close: arrival within 25 meters, a turn passed within 40 meters or after two fixes beyond 60, the route left beyond 75"; spec/maps/screen/index.md, "Coordinates typed into Search drop a pin"
+import { parseCoordinateValue } from "../client/coordinate.vibe"
 
 export interface Point {
   readonly lat: number
@@ -73,12 +74,12 @@ export function measured(p: Point, shape: RouteShape, step: number): Measured {
 }
 
 export function pointIn(text: string): Point | undefined {
-  const found = /^\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*,\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*$/.exec(text)
-  if (found === null) return undefined
-  const lat = Number(found[1])
-  const lng = Number(found[2])
-  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return undefined
-  return { lat: Math.round(lat * 1e6) || 0, lng: Math.round(lng * 1e6) || 0 }
+  const coordinate = parseCoordinateValue(text)
+  if (coordinate === undefined) return undefined
+  return {
+    lat: Math.round(coordinate.latitude * 1e6) || 0,
+    lng: Math.round(coordinate.longitude * 1e6) || 0,
+  }
 }
 
 export function coordinateOf(p: Point): { readonly latitude: number; readonly longitude: number } {

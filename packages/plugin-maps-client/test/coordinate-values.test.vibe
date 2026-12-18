@@ -1,0 +1,105 @@
+// spec/maps/screen/index.md, "Coordinates typed into Search drop a pin"
+import { assert, it } from "@effect/vitest"
+import {
+  parseCoordinateValue,
+  sameCoordinateValue,
+} from "../src/client/coordinate.vibe"
+import { pointIn } from "../src/screen/geometry.vibe"
+
+it("coordinates read as the point they name, however spelled", () => {
+  assert.deepStrictEqual(parseCoordinateValue("37.7749,-122.4194"), {
+    latitude: 37.7749,
+    longitude: -122.4194,
+  })
+  assert.deepStrictEqual(parseCoordinateValue("geo:37.7749,-122.4194?z=12"), {
+    latitude: 37.7749,
+    longitude: -122.4194,
+  })
+  assert.deepStrictEqual(
+    parseCoordinateValue("geo:0,0?q=37.7749,-122.4194(Ferry%20Building)"),
+    { latitude: 37.7749, longitude: -122.4194 },
+  )
+  assert.deepStrictEqual(
+    parseCoordinateValue("geo:0.0,0.0?q=37.7749,-122.4194(Ferry%20Building)"),
+    { latitude: 37.7749, longitude: -122.4194 },
+  )
+  assert.deepStrictEqual(
+    parseCoordinateValue("geo:00,00?q=37.7749,-122.4194"),
+    { latitude: 37.7749, longitude: -122.4194 },
+  )
+  assert.deepStrictEqual(
+    parseCoordinateValue("geo:+0,+0?q=37.7749,-122.4194"),
+    { latitude: 37.7749, longitude: -122.4194 },
+  )
+  assert.deepStrictEqual(parseCoordinateValue("37.7749 N, 122.4194 W"), {
+    latitude: 37.7749,
+    longitude: -122.4194,
+  })
+  assert.deepStrictEqual(parseCoordinateValue("lng: -122.4194, lat: 37.7749"), {
+    latitude: 37.7749,
+    longitude: -122.4194,
+  })
+  assert.deepStrictEqual(
+    parseCoordinateValue("37\u00b046'29.64\"N, 122\u00b025'9.84\"W"),
+    { latitude: 37.7749, longitude: -122.4194 },
+  )
+  assert.deepStrictEqual(parseCoordinateValue("37,7749; -122,4194"), {
+    latitude: 37.7749,
+    longitude: -122.4194,
+  })
+  assert.deepStrictEqual(parseCoordinateValue("(37.7749; -122.4194)"), {
+    latitude: 37.7749,
+    longitude: -122.4194,
+  })
+  assert.deepStrictEqual(
+    parseCoordinateValue({ latitude: "37.7749", longitude: "-122.4194" }),
+    { latitude: 37.7749, longitude: -122.4194 },
+  )
+  assert.deepStrictEqual(parseCoordinateValue({ lat: 37.7749, lng: -122.4194 }), {
+    latitude: 37.7749,
+    longitude: -122.4194,
+  })
+  assert.deepStrictEqual(pointIn("37.7749,-122.4194"), {
+    lat: 37_774_900,
+    lng: -122_419_400,
+  })
+  assert.deepStrictEqual(pointIn("geo:37.7749,-122.4194"), {
+    lat: 37_774_900,
+    lng: -122_419_400,
+  })
+})
+
+it("a spelling that names no point, or two, is refused", () => {
+  assert.strictEqual(parseCoordinateValue("91,0"), undefined)
+  assert.strictEqual(parseCoordinateValue("0,181"), undefined)
+  assert.strictEqual(parseCoordinateValue("-122.4194,37.7749"), undefined)
+  assert.strictEqual(parseCoordinateValue("37.7749 N, 122.4194 N"), undefined)
+  assert.strictEqual(parseCoordinateValue("-37.7749 N, -122.4194"), undefined)
+  assert.strictEqual(parseCoordinateValue("37\u00b060'N, 122\u00b0W"), undefined)
+  assert.strictEqual(parseCoordinateValue("37.7749,-122.4194 junk"), undefined)
+  assert.strictEqual(parseCoordinateValue("geo:999,999"), undefined)
+  assert.strictEqual(parseCoordinateValue("geo:1junk"), undefined)
+  assert.strictEqual(
+    parseCoordinateValue({ latitude: 37.7749, lat: 37.8, longitude: -122.4194 }),
+    undefined,
+  )
+  assert.strictEqual(pointIn("91,0"), undefined)
+})
+
+it("the same point matches across spellings at microdegree precision", () => {
+  assert.strictEqual(
+    sameCoordinateValue("37.7749,-122.4194", "geo:0,0?q=37.7749,-122.4194(Ferry)"),
+    true,
+  )
+  assert.strictEqual(
+    sameCoordinateValue(
+      { latitude: 37.7749001, longitude: -122.4194 },
+      { latitude: 37.7749, longitude: -122.4194 },
+    ),
+    true,
+  )
+  assert.strictEqual(
+    sameCoordinateValue("37.7749,-122.4194", "37.775,-122.4194"),
+    false,
+  )
+})

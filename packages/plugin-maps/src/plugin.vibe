@@ -9,7 +9,7 @@ import {
 import { destinationSource, mapsSavedRemove, removeCourse, type MapsSavedRemoveInput } from "../gen/maps__savedPlaces.effect.vibe"
 import { appendInteractionBlock, ChannelType, defineAction, defineProvider, requireConfirmation, unwrapUserMessageText, type Action, type ActionResult, type ContextDefinition, type Handled, type IAgentRuntime, type Memory, type Refused } from "@elizaos/core"
 import {
-  appendMapsCard, recognizedMapsCards, serializeMapsCard, type MapsCard, type MapsCardPlace, type MapsCardRouteOption, MapsFailure, TravelMode, travelModes, type Coordinate, type Place, type AgentPlaceRef, type DeviceNavigationFailure, type MapsDeviceNavigationStatus,
+  appendMapsCard, parseCoordinateValue, recognizedMapsCards, serializeMapsCard, type MapsCard, type MapsCardPlace, type MapsCardRouteOption, MapsFailure, TravelMode, travelModes, type Coordinate, type Place, type AgentPlaceRef, type DeviceNavigationFailure, type MapsDeviceNavigationStatus,
 } from "@elizaos/plugin-maps-client"
 import type { MapsDeviceNavigation } from "./relay.vibe"
 import {
@@ -170,8 +170,10 @@ effect function estimateHere(message: Memory): (Coordinate | undefined)!! {
 }
 
 function coordinatesOf(params: Params): Coordinate | undefined {
-  const { latitude, longitude } = params
-  return typeof latitude === "number" && typeof longitude === "number" && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180 ? { latitude, longitude } : undefined
+  return parseCoordinateValue({
+    latitude: params.latitude,
+    longitude: params.longitude,
+  })
 }
 
 export function addressArea(address: string | undefined): string | undefined {
