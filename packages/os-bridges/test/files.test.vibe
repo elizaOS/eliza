@@ -206,3 +206,14 @@ it.live("Move only what I reviewed, trash and restore it, erase Trash only when 
     },
   ))
 })
+
+it.live("Confirm no trash emptying counted beyond the confirmed items (spec/os/android/files/storage.md, \"Erasing forever takes the owner's confirmation and is counted only when both data and record are gone\")", () => effect {
+  const phone = device(["a.txt"])
+  const honest = androidFiles(phone)
+  const inflated = filesClient({ ...honest, storageEmptyTrash: async () => ({ status: "ready", count: 2 }) })
+  const negative = filesClient({ ...honest, storageEmptyTrash: async () => ({ status: "ready", count: -1 }) })
+  const refusedInflated = try refusal(() => inflated.storageEmptyTrash({ ids: ["id-1"], confirmed: true }))
+  const refusedNegative = try refusal(() => negative.storageEmptyTrash({ ids: ["id-1"], confirmed: true }))
+  const missing = try promise(() => filesClient(honest).storageEmptyTrash({ ids: ["id-1"], confirmed: true }))
+  try Effect.try(() => assert.deepStrictEqual([refusedInflated, refusedNegative, missing], ["malformed storageEmptyTrash", "malformed storageEmptyTrash", { status: "ready", count: 0 }]))
+})
