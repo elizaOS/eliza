@@ -121,11 +121,16 @@ export effect function listDeviceFiles(
     return { outcome: deviceFileOutcome(fence, "DeviceList", "FileDenied"), entries: emptyEntries, truncated: false }
   }
   const reply = tryPromise(() => device.storageList({ path: input.path, ...(input.volume === undefined ? {} : { volume: input.volume }) })) catch () => undefined
-  const observed: FileEffect = reply === undefined ? "FileUnavailable" : filesStatusToEffect(reply.status)
+  const listed = reply?.entries ?? emptyEntries
+  const observed: FileEffect = reply === undefined
+    ? "FileUnavailable"
+    : reply.status === "ready" && listed.some((entry) => !isPathStrictlyWithinRoot(input.path, entry.path))
+      ? "FileUncertain"
+      : filesStatusToEffect(reply.status)
   const outcome = deviceFileOutcome(fence, "DeviceList", observed)
   return {
     outcome,
-    entries: outcome === "FileApplied" ? (reply?.entries ?? emptyEntries) : emptyEntries,
+    entries: outcome === "FileApplied" ? listed : emptyEntries,
     truncated: outcome === "FileApplied" && reply?.truncated === true,
   }
 }
