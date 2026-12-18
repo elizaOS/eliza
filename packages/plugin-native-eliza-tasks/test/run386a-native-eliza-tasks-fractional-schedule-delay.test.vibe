@@ -1,0 +1,28 @@
+import { assert, describe, it } from "@effect/vitest"
+import { InvalidWakeDelay, elizaTasksMachine, scheduleTaskWake } from "../src/index.vibe"
+
+describe("eliza tasks fractional schedule delay", () => {
+  it.effect("schedules no wake a fraction of a second out", effect () => {
+    const asked: unknown[] = []
+    const port = {
+      scheduleNext: async (opts: unknown) => {
+        asked.push(opts)
+        return { scheduled: true, identifier: "ai.eliza.tasks.refresh", earliestBeginAtMs: 2000, reason: null }
+      },
+      getStatus: async () => ({ supported: true, platform: "ios", refreshScheduled: true, processingScheduled: false, lastWakeFiredAtMs: null, lastWakeKind: null, reason: null }),
+      cancelAll: async () => ({ cancelled: true }),
+      addListener: async () => ({ remove: async () => undefined }),
+      removeAllListeners: async () => undefined,
+    }
+    provide elizaTasksMachine() {
+      const fractional = scheduleTaskWake({ earliestBeginSec: 1.5 }, port as never) catch (error) =>
+        error instanceof InvalidWakeDelay ? "fractional" : "other"
+      const whole = try scheduleTaskWake({ earliestBeginSec: 15 }, port as never)
+      try Effect.try(() => {
+        assert.strictEqual(fractional, "fractional")
+        assert.strictEqual(whole.reply.scheduled, true)
+        assert.deepStrictEqual(asked, [{ earliestBeginSec: 15 }])
+      })
+    }
+  })
+})
