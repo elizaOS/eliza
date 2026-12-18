@@ -1,0 +1,52 @@
+// spec/cloud/services/google/drive.md, "Identifiers are strictly validated, Drive queries use one audited escaper, and listing stays bounded without looping"; spec/cloud/services/google/drive.md, "Multipart uploads are bounded to 5 MiB, and resumable sessions advance monotonically by 256 KiB-aligned non-final chunks"; spec/cloud/services/google/drive.md, "Binary downloads enforce streaming Range bounds, preview size caps, and default-false owner-only abuse acknowledgement"
+import { assert, it } from "@effect/vitest"
+import {
+  DRIVE_AGENT_TEXT_MAX_BYTES,
+  DRIVE_RESUMABLE_CHUNK_QUANTUM,
+  chooseDriveUploadMode,
+  isByteRangeValid,
+  isPreviewSizeAllowed,
+  isResumableChunkValid,
+  validateDriveListPagination,
+} from "../src/index.vibe"
+
+it.effect("a Drive page is sized by a whole page count", effect () => {
+  const nanPage = Effect.flip(validateDriveListPagination(Number.NaN, undefined)) catch () => null
+  assert.equal(nanPage?._tag, "DriveValidationFailed")
+  const fractionalPage = Effect.flip(validateDriveListPagination(2.5, undefined)) catch () => null
+  assert.equal(fractionalPage?._tag, "DriveValidationFailed")
+  const infinitePage = Effect.flip(validateDriveListPagination(Number.POSITIVE_INFINITY, undefined)) catch () => null
+  assert.equal(infinitePage?._tag, "DriveValidationFailed")
+  const page = try validateDriveListPagination(10, "tok")
+  assert.equal(page.pageSize, 10)
+  const defaulted = try validateDriveListPagination(undefined, undefined)
+  assert.equal(defaulted.pageSize, 25)
+})
+
+it("an upload mode is chosen by a whole byte count", () => {
+  assert.equal(chooseDriveUploadMode(Number.NaN), "refused")
+  assert.equal(chooseDriveUploadMode(0.5), "refused")
+  assert.equal(chooseDriveUploadMode(5 * 1024 * 1024 + 0.5), "refused")
+  assert.equal(chooseDriveUploadMode(0), "refused")
+  assert.equal(chooseDriveUploadMode(1024), "multipart")
+  assert.equal(chooseDriveUploadMode(5 * 1024 * 1024), "multipart")
+  assert.equal(chooseDriveUploadMode(5 * 1024 * 1024 + 1), "resumable")
+})
+
+it("a resumable chunk advances by whole bytes", () => {
+  assert.isFalse(isResumableChunkValid(0.5, 599999.5, 600000))
+  assert.isFalse(isResumableChunkValid(0, 100.5, 100.5))
+  assert.isTrue(isResumableChunkValid(0, DRIVE_RESUMABLE_CHUNK_QUANTUM, 600000))
+  assert.isTrue(isResumableChunkValid(2 * DRIVE_RESUMABLE_CHUNK_QUANTUM, 600000 - 2 * DRIVE_RESUMABLE_CHUNK_QUANTUM, 600000))
+  assert.isFalse(isResumableChunkValid(0, 100000, 600000))
+})
+
+it("a byte range and a preview size name whole bytes", () => {
+  assert.isFalse(isByteRangeValid(0.5, 1023.5, 2048))
+  assert.isTrue(isByteRangeValid(0, 1023, 2048))
+  assert.isFalse(isByteRangeValid(500, 100, 2048))
+  assert.isFalse(isPreviewSizeAllowed("PreviewAgentText", 100.5))
+  assert.isTrue(isPreviewSizeAllowed("PreviewAgentText", DRIVE_AGENT_TEXT_MAX_BYTES))
+  assert.isFalse(isPreviewSizeAllowed("PreviewAgentText", DRIVE_AGENT_TEXT_MAX_BYTES + 1))
+  assert.isFalse(isPreviewSizeAllowed("PreviewAgentText", Number.NaN))
+})

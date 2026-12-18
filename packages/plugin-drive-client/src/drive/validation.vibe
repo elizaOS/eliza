@@ -26,6 +26,10 @@ export const DRIVE_SHEET_MAX_PAYLOAD_BYTES = sheetPayloadMaxBytes
 export const DRIVE_SLIDE_THUMBNAIL_TTL_MS = slideThumbTtlMs
 export const DRIVE_AGENT_TEXT_MAX_BYTES = previewCapBytes("PreviewAgentText")
 
+function isWholeCount(value: number): boolean {
+  return Number.isInteger(value)
+}
+
 export function isValidDriveId(value: string): boolean {
   return validDriveId({ idUnits: value.length, idValidAlphabet: DRIVE_ID_PATTERN.test(value) })
 }
@@ -86,6 +90,9 @@ export function buildDriveQuery(filter: DriveListFilter): string {
 }
 
 export effect function validateDriveListPagination(pageSize: number | undefined, pageToken: string | undefined): { readonly pageSize: number; readonly pageToken: string | undefined }!DriveValidationFailed {
+  if (pageSize !== undefined && !isWholeCount(pageSize)) {
+    throw new DriveValidationFailed({ field: "pagination", detail: "pageSize must be 1..50 and pageToken 1..4096 characters" })
+  }
   const outcome = driveListAdmission({
     pageSizeGiven: pageSize !== undefined,
     pageSize: pageSize ?? 0,
@@ -150,6 +157,7 @@ export function supportedExportMimesFor(sourceMimeType: string): readonly string
 }
 
 export function chooseDriveUploadMode(totalBytes: number): "multipart" | "resumable" | "refused" {
+  if (!isWholeCount(totalBytes)) return "refused"
   switch (uploadModeFor(totalBytes)) {
     case "ModeMultipart": return "multipart"
     case "ModeResumable": return "resumable"
@@ -158,15 +166,17 @@ export function chooseDriveUploadMode(totalBytes: number): "multipart" | "resuma
 }
 
 export function isResumableChunkValid(uploadedBytes: number, chunkBytes: number, totalBytes: number): boolean {
-  return validResumableChunk(uploadedBytes, chunkBytes, totalBytes)
+  return isWholeCount(uploadedBytes) && isWholeCount(chunkBytes) && isWholeCount(totalBytes)
+    && validResumableChunk(uploadedBytes, chunkBytes, totalBytes)
 }
 
 export function isByteRangeValid(rangeStart: number, rangeEnd: number, totalBytes: number): boolean {
-  return rangeValid({ rangeStart, rangeEnd, totalBytes })
+  return isWholeCount(rangeStart) && isWholeCount(rangeEnd) && isWholeCount(totalBytes)
+    && rangeValid({ rangeStart, rangeEnd, totalBytes })
 }
 
 export function isPreviewSizeAllowed(kind: PreviewKind, bytes: number): boolean {
-  return previewFits(kind, bytes)
+  return isWholeCount(bytes) && previewFits(kind, bytes)
 }
 
 const a1CellPattern = /^(?:(?:'(?:[^']|'')+'|[A-Za-z0-9_ ]+)!)?\$?([A-Za-z]{1,4})\$?(\d{1,7})(?::\$?([A-Za-z]{1,4})\$?(\d{1,7}))?$/
