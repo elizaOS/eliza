@@ -33,6 +33,8 @@ it("open no workflow worker by a blank-rendering run or notice route", () => {
   assert.strictEqual(workflowsHostNotice({ ...notice, title: "\u200b" }), false)
   assert.strictEqual(workflowsHostNotice({ ...notice, route: { ...notice.route, runId: "\u200b" } }), false)
   assert.strictEqual(workflowsHostValue(" owner "), "owner")
+  assert.strictEqual(workflowsHostNotice({ ...notice, route: { ...notice.route, proposalId: "\u200b" } }), false)
+  assert.strictEqual(workflowsHostNotice({ ...notice, kind: "other" }), false)
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {

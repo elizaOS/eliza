@@ -20,7 +20,7 @@ import { workflowRunDeepLink } from "@elizaos/plugin-workflow-client"
 import { TYPED_STEPS_NODE, type ParentMessage, type WorkerDraftBatchAnswer, type WorkerMessage, type WorkerResume } from "../worker/protocol.vibe"
 import type { GeneratedEntry, GeneratedWait } from "../worker/engine.vibe"
 import { workflowStore, type WorkflowStoreUnavailable, type ApprovalRow, type DefinitionRow, type ReceiptRow, type RunEvent, type RunRow, type StoredDefinition, type StoredRunEvent } from "./store.vibe"
-import type { WorkflowDraftOptions, WorkflowHost, WorkflowWorkerConnection } from "./host.vibe"
+import { workflowsHostNotice, type WorkflowDraftOptions, type WorkflowHost, type WorkflowWorkerConnection } from "./host.vibe"
 import type { TokenUsage } from "@elizaos/core"
 import type { Sender } from "../../gen/_machine.ts"
 import { importSavedWorkflows } from "./import.vibe"
@@ -607,7 +607,8 @@ function workflowWorkerTurns(
     const parked = try executed({ ...row, approvals: [...row.approvals, approval], events: [...row.events, try event("ApprovalRequested", stepId)] },
       { type: "parkWorker", parked: "WaitingApproval", deadline: 0, hasDeadline: false })
     const route = { workflowId: row.workflowId, runId: row.id, versionId: versionId(row.version), proposalId: `${stepId}:${iteration}`, expiresAt: approval.expiresAt }
-    try host.notify({ kind: "approval", title: shown.title, body: "Review this workflow step on your phone.", deepLink: workflowRunDeepLink(route), groupKey: `workflow-approval:${row.id}:${stepId}:${iteration}`, route })
+    const notice = { kind: "approval" as const, title: shown.title, body: "Review this workflow step on your phone.", deepLink: workflowRunDeepLink(route), groupKey: `workflow-approval:${row.id}:${stepId}:${iteration}`, route }
+    if (workflowsHostNotice(notice)) try host.notify(notice)
     return parked
   }
 
@@ -615,7 +616,8 @@ function workflowWorkerTurns(
     if (row.hostedDigest !== undefined) return
     const route = { workflowId: row.workflowId, runId: row.id, versionId: versionId(row.version) }
     const title = row.status === "finished" ? `${row.spec.name} finished` : row.status === "cancelled" ? `${row.spec.name} was cancelled` : `${row.spec.name} stopped with an error`
-    try host.notify({ kind: "result", title: title.slice(0, 200), body: "Open the run to see what it did.", deepLink: workflowRunDeepLink(route), groupKey: `workflow-run:${row.id}`, route })
+    const notice = { kind: "result" as const, title: title.slice(0, 200), body: "Open the run to see what it did.", deepLink: workflowRunDeepLink(route), groupKey: `workflow-run:${row.id}`, route }
+    if (workflowsHostNotice(notice)) try host.notify(notice)
   }
 
   effect function handle(
@@ -702,7 +704,8 @@ function workflowWorkerTurns(
       const waiting = try executed({ ...clocked, approvals: [...clocked.approvals, approval], events: [...clocked.events, try event("ApprovalRequested", call)] },
         { type: "parkWorker", parked: "WaitingApproval", deadline: 0, hasDeadline: false })
       const route = { workflowId: row.workflowId, runId: row.id, versionId: versionId(row.version), proposalId: `${call}:0`, expiresAt: approval.expiresAt }
-      try host.notify({ kind: "approval", title: request.title.slice(0, 200) || "Workflow approval", body: "Review this workflow step.", deepLink: workflowRunDeepLink(route), groupKey: `workflow-approval:${row.id}:${call}:0`, route })
+      const notice = { kind: "approval" as const, title: request.title.slice(0, 200) || "Workflow approval", body: "Review this workflow step.", deepLink: workflowRunDeepLink(route), groupKey: `workflow-approval:${row.id}:${call}:0`, route }
+      if (workflowsHostNotice(notice)) try host.notify(notice)
       return waiting
     }
     const deadline = wait.kind === "timer" ? at + wait.ms : wait.timeoutMs === undefined ? 0 : at + wait.timeoutMs
