@@ -43,6 +43,23 @@ import { collectHeaders, fetchAudioMedia, isFormDataBody, preconnectUrl, readErr
 
 export { fetchAudioMedia }
 
+export function openAiRequestHeaders(
+  extraHeaders: Record<string, string> | undefined,
+  isFormData: boolean,
+): Record<string, string> {
+  const headers: Record<string, string> = isFormData ? {} : { "Content-Type": "application/json" }
+  for (const [name, value] of Object.entries(extraHeaders ?? {})) {
+    const lower = name.trim().toLowerCase()
+    if (lower === "authorization") continue
+    if (isFormData && lower === "content-type") continue
+    for (const existing of Object.keys(headers)) {
+      if (existing.toLowerCase() === lower) delete headers[existing]
+    }
+    headers[name] = value
+  }
+  return headers
+}
+
 export interface PostOptions {
   readonly baseURL: string
   readonly path: string
@@ -64,10 +81,7 @@ export effect function openAiPost(options: PostOptions) {
     })
   }
   const isFormData = isFormDataBody(options.body)
-  const headers: Record<string, string> = {
-    ...(isFormData ? {} : { "Content-Type": "application/json" }),
-    ...(options.extraHeaders ?? {}),
-  }
+  const headers = openAiRequestHeaders(options.extraHeaders, isFormData)
   const serialized: string | FormData = isFormData || typeof options.body === "string"
     ? options.body
     : try Effect.try({

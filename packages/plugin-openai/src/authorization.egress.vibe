@@ -23,7 +23,7 @@ module node {
         method: "POST",
         redirect: "error",
         signal: combinedSignal,
-        headers: { ...(credential === undefined ? {} : { Authorization: `Bearer ${declassifyToOpenAiAuthorization(Redacted.value(credential.key))}` }), ...headers },
+        headers: { ...headers, ...(credential === undefined ? {} : { Authorization: `Bearer ${declassifyToOpenAiAuthorization(Redacted.value(credential.key))}` }) },
         body,
       },
       globalThis.fetch,
