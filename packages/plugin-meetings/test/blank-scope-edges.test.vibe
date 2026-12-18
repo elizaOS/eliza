@@ -26,7 +26,9 @@ it("blank-rendering text reads as unset", () => {
 
 it("disclose no transcript by a blank-rendering scoped entity or grant", () => {
   assert.strictEqual(meetingsScopeEntity("entity-1", "entity-2"), "entity-1")
-  assert.strictEqual(meetingsScopeEntity("\u200b", "entity-2"), "entity-2")
+  assert.strictEqual(meetingsScopeEntity("\u200b", "entity-2"), undefined)
+  assert.strictEqual(meetingsScopeEntity(undefined, "entity-2"), "entity-2")
+  assert.strictEqual(meetingsScopeEntity("", "entity-2"), undefined)
   assert.strictEqual(meetingsScopeInput({ hasAccessContext: true, rowExists: true, rowValid: true, isOwner: false, isScopedEntity: true, grant: "grant-1" }), true)
   assert.strictEqual(meetingsScopeInput({ hasAccessContext: true, rowExists: true, rowValid: true, isOwner: false, isScopedEntity: true, grant: "\u200b" }), false)
   assert.strictEqual(meetingsScopeInput({ hasAccessContext: "yes", rowExists: true, rowValid: true, isOwner: false, isScopedEntity: true, grant: "grant-1" }), false)

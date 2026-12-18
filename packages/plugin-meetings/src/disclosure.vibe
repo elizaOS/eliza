@@ -266,7 +266,7 @@ export function meetingsScopeExactId(value: unknown): string | undefined {
 }
 
 export function meetingsScopeEntity(scopedTo: unknown, fallback: unknown): string | undefined {
-  return meetingsScopeExactId(scopedTo) ?? meetingsScopeExactId(fallback)
+  return scopedTo === undefined ? meetingsScopeExactId(fallback) : meetingsScopeExactId(scopedTo)
 }
 export function meetingsScopeInput(input: {
   readonly hasAccessContext: unknown; readonly rowExists: unknown; readonly rowValid: unknown
@@ -323,6 +323,7 @@ function resolveRowVerdict(
 ): DisclosureVerdict {
   const metadata = row.metadata as Record<string, unknown> | undefined
   const scopedTo = metadata?.scopedToEntityId
+  if (scopedTo !== undefined && meetingsScopeEntity(scopedTo, row.entityId) === undefined) return "NoDisclosure"
   const parsedScope = transcriptScopeFromRow(row)
   const coreDisclosure = resolveArtifactDisclosure(
     {
