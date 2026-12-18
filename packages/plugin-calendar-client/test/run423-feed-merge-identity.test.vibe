@@ -1,0 +1,130 @@
+// spec/calendar/aggregateMerge.md, "Story: See one occurrence with its precise source evidence"
+import { describe, expect, it } from "@effect/vitest"
+import { assembleFeed, mergeFeedEvents, portableOccurrence, type CalendarEvent, type CalendarFeed, type CalendarLinkRecord, type CalendarSummary, type FeedComponent } from "../src/index.vibe"
+
+const event = (patch: Partial<CalendarEvent> = {}): CalendarEvent => ({
+  id: "evt-1",
+  externalId: "ext-1",
+  agentId: "agent-1",
+  provider: "google",
+  side: "owner",
+  calendarId: "cal-1",
+  title: "Dentist",
+  description: "",
+  location: "",
+  status: "confirmed",
+  startAt: "2026-12-20T03:00:00.000Z",
+  endAt: "2026-12-20T04:00:00.000Z",
+  isAllDay: false,
+  timezone: "Asia/Jakarta",
+  htmlLink: null,
+  conferenceLink: null,
+  organizer: null,
+  attendees: [],
+  metadata: { iCalUID: "uid-1" },
+  syncedAt: "2026-12-18T04:00:00.000Z",
+  updatedAt: "2026-12-18T04:00:00.000Z",
+  connectorAccountId: "acct-1",
+  grantId: "grant-1",
+  ...patch,
+})
+
+const calendar = (patch: Partial<CalendarSummary> = {}): CalendarSummary => ({
+  provider: "google",
+  side: "owner",
+  grantId: "grant-1",
+  connectorAccountId: "acct-1",
+  calendarId: "cal-1",
+  accountEmail: null,
+  summary: "Calendar",
+  description: null,
+  primary: true,
+  accessRole: "owner",
+  timeZone: "Asia/Jakarta",
+  selected: true,
+  includeInFeed: true,
+  ...patch,
+})
+
+const component = (events: readonly CalendarEvent[], syncedAt: string | null, cal: CalendarSummary = calendar()): FeedComponent => ({
+  calendar: cal,
+  feed: {
+    calendarId: cal.calendarId,
+    events,
+    source: "synced",
+    state: "complete",
+    sources: [],
+    timeMin: "2026-12-20T00:00:00.000Z",
+    timeMax: "2026-12-21T00:00:00.000Z",
+    syncedAt,
+  } satisfies CalendarFeed,
+})
+
+const window = { timeMin: "2026-12-20T00:00:00.000Z", timeMax: "2026-12-21T00:00:00.000Z" }
+
+describe("feed merge identity", () => {
+  it("reads the occurrence from the first spelling that names a time", () => {
+    const found = portableOccurrence(event({
+      metadata: { iCalUID: "uid-1", originalStartTime: "not-a-time", icsRecurrenceId: "2026-12-20T10:00:00+07:00" },
+    }))
+    expect(found).toEqual({ uid: "uid-1", occurrenceKey: "2026-12-20T03:00:00.000Z", allDay: false, conversionSucceeded: true })
+    const control = portableOccurrence(event({
+      metadata: { iCalUID: "uid-1", originalStartTime: "2026-12-19T03:00:00.000Z", icsRecurrenceId: "2026-12-20T03:00:00.000Z" },
+    }))
+    expect(control.occurrenceKey).toBe("2026-12-19T03:00:00.000Z")
+  })
+
+  it("reports the oldest sync instant, however each copy spells it", () => {
+    const feed = assembleFeed([
+      component([], "2026-12-18T10:00:00+07:00"),
+      component([], "2026-12-18T04:00:00.000Z", calendar({ calendarId: "cal-2" })),
+    ], [], window)
+    expect(feed.syncedAt).toBe("2026-12-18T10:00:00+07:00")
+    const unknown = assembleFeed([component([], ""), component([], "2026-12-18T04:00:00.000Z")], [], window)
+    expect(unknown.syncedAt).toBeNull()
+  })
+
+  it("does not call the same start and end a conflict for their offset spelling", () => {
+    const merged = mergeFeedEvents([
+      component([event({ startAt: "2026-12-20T10:00:00+07:00", endAt: "2026-12-20T11:00:00+07:00" })], "2026-12-18T04:00:00.000Z"),
+      component([event({ id: "evt-2", calendarId: "cal-2" })], "2026-12-18T04:00:00.000Z", calendar({ calendarId: "cal-2" })),
+    ], [])
+    expect(merged).toHaveLength(1)
+    const deduplication = merged[0]?.metadata.deduplication as { conflictingFields: readonly string[] } | undefined
+    expect(deduplication?.conflictingFields).toEqual([])
+  })
+
+  it("applies a link pairing only to the exact copies it names", () => {
+    const local = event({ id: "local-1", provider: "eliza", externalId: "local-1", metadata: { version: "3" } })
+    const remote = event({ metadata: { iCalUID: "uid-1", etag: "etag-1" } })
+    const unrelated = event({
+      id: "evt-1",
+      externalId: "ext-other",
+      calendarId: "cal-other",
+      connectorAccountId: "acct-other",
+      grantId: "grant-other",
+      title: "Unrelated",
+      startAt: "2026-12-20T06:00:00.000Z",
+      endAt: "2026-12-20T07:00:00.000Z",
+      metadata: { iCalUID: "uid-other" },
+    })
+    const link: CalendarLinkRecord = {
+      id: "link-1",
+      agentId: "agent-1",
+      localEventId: "local-1",
+      localRevision: "3",
+      connectorAccountId: "acct-1",
+      providerCalendarId: "cal-1",
+      providerEventId: "ext-1",
+      providerEtag: "etag-1",
+      state: "clean",
+      pendingOperation: null,
+    }
+    const merged = mergeFeedEvents([
+      component([local], "2026-12-18T04:00:00.000Z", calendar({ provider: "eliza", calendarId: "primary", grantId: "resident" })),
+      component([remote], "2026-12-18T04:00:00.000Z"),
+      component([unrelated], "2026-12-18T04:00:00.000Z", calendar({ calendarId: "cal-other", connectorAccountId: "acct-other", grantId: "grant-other" })),
+    ], [link])
+    expect(merged.map((row) => row.title).sort()).toEqual(["Dentist", "Unrelated"])
+  })
+})
