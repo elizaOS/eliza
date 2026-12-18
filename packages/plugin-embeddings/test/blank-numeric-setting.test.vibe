@@ -1,0 +1,31 @@
+// spec/embeddings/index.md, "An endpoint attempt uses the configured representation and count"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
+import { assert, it } from "@effect/vitest"
+import { embeddingNumericSettingId, embeddingNumericSettingText, embeddingNumericSettingValue } from "../src/config.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(embeddingNumericSettingText("\u200b"), undefined)
+  assert.strictEqual(embeddingNumericSettingText("\u2800"), undefined)
+  assert.strictEqual(embeddingNumericSettingText("\uFFFC"), undefined)
+  assert.strictEqual(embeddingNumericSettingText("\u{16FE4}"), undefined)
+  assert.strictEqual(embeddingNumericSettingText("\u11A7"), undefined)
+  assert.strictEqual(embeddingNumericSettingText("\u11FF"), undefined)
+  assert.strictEqual(embeddingNumericSettingText("\u0301"), undefined)
+  assert.strictEqual(embeddingNumericSettingText("\uFFFF"), undefined)
+  assert.strictEqual(embeddingNumericSettingText("\uD800"), undefined)
+  assert.strictEqual(embeddingNumericSettingText("\uE000"), undefined)
+  assert.strictEqual(embeddingNumericSettingText("\u0378"), undefined)
+  assert.strictEqual(embeddingNumericSettingText("e\u0301"), "e\u0301")
+  assert.strictEqual(embeddingNumericSettingText("report\u200b"), "report")
+  assert.strictEqual(embeddingNumericSettingText("Ana \u0301"), "Ana")
+})
+
+it("treat no blank-rendering numeric setting as set", () => {
+  assert.strictEqual(embeddingNumericSettingText("42"), "42")
+  assert.strictEqual(embeddingNumericSettingText("\u200b"), undefined)
+  assert.strictEqual(embeddingNumericSettingId("setting-1"), "setting-1")
+  assert.strictEqual(embeddingNumericSettingId("setting\u200b-1"), undefined)
+  assert.strictEqual(embeddingNumericSettingValue("\u200b"), undefined)
+  assert.strictEqual(embeddingNumericSettingValue("4\u200b2"), "42")
+  assert.strictEqual(embeddingNumericSettingValue("42"), "42")
+  assert.strictEqual(embeddingNumericSettingValue("abc"), "abc")
+})
