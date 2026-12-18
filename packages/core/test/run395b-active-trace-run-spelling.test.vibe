@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { ActivePromptTraces, traceText } from "../src/runtime/active-prompt-traces.vibe"
+
+it("A trace run reads past its spelling", () => {
+  assert.strictEqual(traceText(" run\u2066-1 "), "run-1")
+  const traces = new ActivePromptTraces()
+  traces.record({ id: "trace\u2069-1", runId: "run\u206a-1", createdAt: Date.now(), scoreCard: { signals: [], compositeScore: 0 } } as never)
+  assert.strictEqual(traces.getActiveTracesForRun("run\ufe0f-1").length, 1)
+  assert.strictEqual(traces.getActiveTracesForRun(" run-1 ").length, 1)
+  traces.enrichTrace("run-1\u2066", { traceId: "trace-1", source: "act\u2069ion", kind: "action\u206aSuccess", value: 1 } as never)
+  assert.strictEqual(traces.getActiveTrace("run-1")?.scoreCard.compositeScore, 1)
+  traces.deleteActiveTraceById("trace\ufe0f-1")
+  assert.strictEqual(traces.getActiveTracesForRun("run-1").length, 0)
+})
