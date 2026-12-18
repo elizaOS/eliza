@@ -93,8 +93,10 @@ export const ChangedItem = Schema.Struct({ ...itemFields, status: RowStatus })
 
 const PageItems = Schema.Array(MediaItem).check(Schema.isMaxLength(maxCatalogPage))
 const Next = Schema.Union([Schema.Literal(""), Text.pipe(Schema.brand("MediaCursor"))])
-export const MediaPage = Schema.Struct({ items: PageItems, next: Next, access: Schema.optionalKey(LibraryAccess) })
-export const LibraryPage = Schema.Struct({ ...scopeFields, items: PageItems, next: Next })
+const cursorNeedsRows = Schema.makeFilter((page: { readonly items: readonly unknown[]; readonly next: string }) =>
+  page.next === "" || page.items.length > 0)
+export const MediaPage = Schema.Struct({ items: PageItems, next: Next, access: Schema.optionalKey(LibraryAccess) }).check(cursorNeedsRows)
+export const LibraryPage = Schema.Struct({ ...scopeFields, items: PageItems, next: Next }).check(cursorNeedsRows)
 
 export const Validated = Schema.Struct({
   items: Schema.Array(Schema.Union([
