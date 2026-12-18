@@ -1,0 +1,29 @@
+// spec/wallet/index.md, "Story: Preview an exact wallet operation before executing it"
+import { assert, it } from "@effect/vitest"
+import { HttpClient, HttpClientResponse } from "effect/http"
+import { WalletClientMalformed, createWalletClient } from "../src/index.vibe"
+
+module node {
+  /** @throws {never} */
+  export function jsonResponse(body: object, status: number): Response {
+    return Response.json(body, { status })
+  }
+}
+import { jsonResponse } from node
+
+function clientAnswering(payload: object) {
+  const fakeHttp = HttpClient.make((req) => effect {
+    return HttpClientResponse.fromWeb(req, jsonResponse(payload, 200))
+  })
+  return { client: createWalletClient({ baseUrl: "https://agent.local" }), layer: Layer.succeed(HttpClient.HttpClient, fakeHttp) }
+}
+
+it.effect("a native export answer naming another account is refused whole", effect () => {
+  const { client, layer } = clientAnswering({ family: "evm", address: "0xOTHER", privateKey: "secret-for-other" })
+  provide layer {
+    const failure = try Effect.flip(client.nativeExport({ family: "evm", address: "0xA1", requestId: "req-1", expiresAt: 10, proof: "p" }))
+    try Effect.try(() => {
+      assert.instanceOf(failure, WalletClientMalformed)
+    })
+  }
+})
