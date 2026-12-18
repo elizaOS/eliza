@@ -1,0 +1,30 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { captureModelLookupCaller } from "../src/utils/model-lookup-caller.vibe"
+
+module node {
+  export function withStack<A>(stack: string, run: () => A): A {
+    const prior = Error.prepareStackTrace
+    Error.prepareStackTrace = () => stack
+    try {
+      return run()
+    } finally {
+      Error.prepareStackTrace = prior
+    }
+  }
+}
+import { withStack } from node
+
+describe("model lookup caller trace", () => {
+  it("skips internal .vibe frames so the plugin caller is named", () => {
+    const stack = [
+      "Error: model lookup",
+      "    at captureModelLookupCaller (/repo/packages/core/src/utils/model-lookup-caller.vibe:83:10)",
+      "    at AgentRuntime.useModel (/repo/packages/core/src/runtime/model-dispatch.vibe:1154:7)",
+      "    at summarize (/repo/packages/plugin-calendar/src/actions/list.vibe:20:3)",
+    ].join("\n")
+    const trace = withStack(stack, () => captureModelLookupCaller())
+    assert.strictEqual(trace?.caller, "plugin-calendar")
+    assert.deepStrictEqual(trace?.callerStack, ["plugin-calendar"])
+  })
+})
