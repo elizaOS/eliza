@@ -297,7 +297,7 @@ module mtproto {
       const doc = media.document
       if (doc === undefined || doc._ !== "document") return undefined
       const id = doc.id.toString()
-      const mime = doc.mimeType.trim().toLowerCase()
+      const mime = doc.mimeType.split(";")[0]?.trim().toLowerCase() ?? ""
       const fileAttr = doc.attributes.find((attr): attr is tl.RawDocumentAttributeFilename => attr._ === "documentAttributeFilename")
       const name = fileAttr?.fileName.trim() || undefined
       const dims = doc.attributes.find((attr): attr is tl.RawDocumentAttributeImageSize | tl.RawDocumentAttributeVideo =>
