@@ -1,0 +1,13 @@
+// spec/core/canonicalJson.md, "Story: Hash the same snapshot safely and deterministically"
+import { assert, it } from "@effect/vitest"
+import { stableStringify } from "../src/utils/deterministic.vibe"
+
+it.effect("stableStringify refuses non-finite numbers instead of writing them as null (spec/core/canonicalJson.md, \"Story: Hash the same snapshot safely and deterministically\")", () =>
+  effect {
+    for (const value of [{ a: Number.NaN }, { a: Number.POSITIVE_INFINITY }, [Number.NEGATIVE_INFINITY], Number.NaN]) {
+      const outcome = (Effect.try(() => stableStringify(value))) catch () => "refused"
+      assert.strictEqual(outcome, "refused")
+    }
+    assert.strictEqual(stableStringify({ a: null }), "{\"a\":null}")
+    assert.strictEqual(stableStringify({ b: 1, a: [1.5, null, "x"] }), "{\"a\":[1.5,null,\"x\"],\"b\":1}")
+  })
