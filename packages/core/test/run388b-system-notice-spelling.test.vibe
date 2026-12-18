@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { noticeText, readSystemNotice, systemNoticeText } from "../src/types/system-notice.vibe"
+
+it("A system notice reads past its spelling", () => {
+  assert.strictEqual(noticeText(" Model-Unavailable\u2066 "), "model-unavailable")
+  assert.strictEqual(readSystemNotice("runtime-error\u2069"), "runtime-error")
+  assert.strictEqual(readSystemNotice("model-and-runtime-error\u206a"), "model-and-runtime-error")
+  assert.include(systemNoticeText("model-unavailable\ufe0f" as never), "Configure a model provider")
+  assert.strictEqual(readSystemNotice("later\u2066"), undefined)
+})
