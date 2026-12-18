@@ -6,7 +6,7 @@
 
 ### Change detection, image attachment policy, pixel budgets, and coordinate bounds obey pure safety laws
 
-A frame is treated as changed only when its dHash Hamming distance meets or exceeds the configured threshold. Under `AttachOnEscalation`, pixels are attached only when text/OCR/AX grounding fails or a strict retry is triggered. Coordinates are checked against display dimensions and clamped cleanly inside bounds.
+A frame is treated as changed only when its dHash Hamming distance meets or exceeds the configured threshold. Under `AttachOnEscalation`, pixels are attached only when text/OCR/AX grounding fails or a strict retry is triggered. Coordinates are checked against display dimensions and clamped cleanly inside bounds. When no reference resolves, grounding reads the accessibility or OCR label the action rationale names inside its sentence, preferring the longest such label, so "Click the Save button" grounds the Save control instead of falling through to a region of interest.
 
 ```quint
 type ImageAttachPolicy = AttachAlways | AttachOnEscalation | AttachNever
