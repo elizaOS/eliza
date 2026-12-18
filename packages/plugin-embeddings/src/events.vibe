@@ -1,5 +1,5 @@
 // spec/embeddings/index.md, "Vectors cover every index exactly once and share one width"
-import { EventType, type IAgentRuntime, type ModelEventPayload, type ModelTypeName } from "@elizaos/core"
+import { EventType, normalizeProviderUsage, type IAgentRuntime, type ModelEventPayload, type ModelTypeName } from "@elizaos/core"
 
 export interface EmbeddingUsage {
   readonly promptTokens?: number
@@ -14,8 +14,9 @@ export function emitModelUsageEvent(
   usage: EmbeddingUsage,
 ): void {
   if (typeof runtime.emitEvent !== "function") return
-  const promptTokens = usage.promptTokens ?? 0
-  const completionTokens = usage.completionTokens ?? 0
+  const normalized = normalizeProviderUsage(usage)
+  const promptTokens = normalized.promptTokens
+  const completionTokens = normalized.completionTokens
   const payload: ModelEventPayload & { readonly prompt: string } = {
     runtime,
     source: "embeddings",
@@ -25,7 +26,7 @@ export function emitModelUsageEvent(
     tokens: {
       prompt: promptTokens,
       completion: completionTokens,
-      total: usage.totalTokens ?? promptTokens + completionTokens,
+      total: normalized.totalTokens,
     },
   }
   void Promise.resolve()
