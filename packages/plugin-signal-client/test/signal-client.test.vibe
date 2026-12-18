@@ -1,6 +1,7 @@
 // spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests"; spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"
 import { assert, it } from "@effect/vitest"
 import {
+  SignalAccountRefused,
   readSignalAccountEvent,
   signalAccountClient,
   signalAccountEvent,
@@ -245,4 +246,23 @@ it.effect("mark-read from the chat list sends the last message id (spec/signal/c
     assert.strictEqual(marked, true)
     assert.deepStrictEqual(readBodies, [{ chat: "aci:alice", upTo: 42 }])
 })
+})
+
+it.effect("Signal client names a refusal whose body carries no code or message", effect () => {
+  const blank = signalAccountClient({
+    request: () => Effect.succeed<SignalAccountReply>({ status: 502, body: { error: { code: " ", message: "" } } }),
+  })
+  const bare = signalAccountClient({
+    request: () => Effect.succeed<SignalAccountReply>({ status: 503, body: "down" }),
+  })
+  const blankRefusal = try Effect.flip(blank.status())
+  const bareRefusal = try Effect.flip(bare.status())
+  try Effect.try(() => {
+    assert.instanceOf(blankRefusal, SignalAccountRefused)
+    assert.strictEqual(blankRefusal.code, "SIGNAL_REFUSED")
+    assert.strictEqual(blankRefusal.message, "Signal refused the request.")
+    assert.instanceOf(bareRefusal, SignalAccountRefused)
+    assert.strictEqual(bareRefusal.code, "SIGNAL_REFUSED")
+    assert.strictEqual(bareRefusal.message, "Signal refused the request.")
+  })
 })
