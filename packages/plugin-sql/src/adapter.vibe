@@ -413,6 +413,286 @@ module node {
     readonly data: T
   }
 
+const SQL_ENTITY_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, lone surrogates, private-use or
+// unassigned code points, noncharacters) name nothing here: a value made only
+// of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; blank edges are stripped and a
+// visible value is otherwise returned unmutated. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible. A lone mark
+// dangling after whitespace at the trailing edge is stripped with it.
+export function sqlEntityText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  const chars = [...trimmed]
+  const blankOnly = new RegExp(`^(?:${SQL_ENTITY_BLANK_RENDERING.source})$`, "u")
+  const isMark = (char: string) => /\p{M}/u.test(char)
+  const isSpace = (char: string) => /\s/u.test(char)
+  const isBlankTail = (char: string) => blankOnly.test(char) || isMark(char) || isSpace(char)
+  // Edge strip in one pass each way: leading blank/mark/space and trailing
+  // blank/space characters are filler, interior characters are untouched.
+  // Scanning code points directly keeps the strip linear even for a long
+  // selector or mark run that does not reach the end of the string, where
+  // overlapping restore regexes backtracked catastrophically.
+  let start = 0
+  let end = chars.length
+  while (start < end && isBlankTail(chars[start])) start += 1
+  while (end > start && (blankOnly.test(chars[end - 1]) || isSpace(chars[end - 1]))) end -= 1
+  // A trailing blank edge followed by dangling marks blocks the edge
+  // strip; cut the tail at its first blank or space in one pass. Marks
+  // before that blank belong to the preceding visible base and stay.
+  let tailStart = end
+  while (tailStart > start && isBlankTail(chars[tailStart - 1])) tailStart -= 1
+  let cut = end
+  for (let index = tailStart; index < end; index += 1) {
+    if (blankOnly.test(chars[index]) || isSpace(chars[index])) { cut = index; break }
+  }
+  let cleaned = chars.slice(start, cut).join("")
+  // Grapheme extenders stripped above are restored only when they sit in
+  // the trailing blank tail directly after a visible base, with nothing
+  // but non-blank marks in between: a dangling mark, blank or space in
+  // front of an extender does not anchor it, so the strip is idempotent.
+  let suffixStart = chars.length
+  while (suffixStart > 0 && isBlankTail(chars[suffixStart - 1])) suffixStart -= 1
+  const base = suffixStart > 0 ? chars[suffixStart - 1] : undefined
+  const anchored = (index: number) => {
+    if (base === undefined || cleaned === "") return false
+    for (let i = suffixStart; i < index; i += 1) {
+      if (!isMark(chars[i]) || blankOnly.test(chars[i])) return false
+    }
+    return true
+  }
+  // A variation selector after a visible base is part of the grapheme
+  // ("❤️"), not blank edge filler; a lone selector still reads as unset.
+  const isSelector = (char: string) => /^[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]$/u.test(char)
+  let selectorIndex = -1
+  for (let i = suffixStart; i < chars.length; i += 1) {
+    if (isSelector(chars[i])) { selectorIndex = i; break }
+  }
+  if (selectorIndex >= 0 && anchored(selectorIndex)) {
+    let selectorEnd = selectorIndex
+    while (selectorEnd < chars.length && isSelector(chars[selectorEnd])) selectorEnd += 1
+    const run = chars.slice(selectorIndex, selectorEnd).join("")
+    if (!cleaned.endsWith(run)) cleaned += run
+    // Enclosing marks after an anchored selector are part of the same
+    // grapheme, like the keycap branch preserves: keep them and their
+    // trailing marks, while a dangling mark with no enclosing mark
+    // before it still strips.
+    let keptEnclosing = false
+    for (let i = selectorEnd; i < chars.length; i += 1) {
+      const char = chars[i]
+      if (isSpace(char) || (blankOnly.test(char) && !isMark(char))) break
+      if (/^\p{Me}$/u.test(char)) { cleaned += char; keptEnclosing = true; continue }
+      if (isMark(char)) { if (keptEnclosing) cleaned += char; continue }
+      break
+    }
+  }
+  // Keycap sequences ("1️⃣") and tag-sequence flags (black flag plus tag
+  // characters) are visible graphemes too: restore them after the
+  // trailing strip like the selector, by suffix overlap so a selector
+  // already restored is not appended twice.
+  let graphemeEnd = -1
+  if (base !== undefined && cleaned !== "") {
+    let grapheme: string | undefined
+    let preserved = ""
+    if (/^[#*0-9]$/u.test(base)) {
+      let i = suffixStart
+      // Skip the whole mark run before the enclosing keycap mark, not
+      // just one U+FE0F: a second selector, VS15, a supplementary
+      // selector or a grapheme joiner before U+20E3 is still part of
+      // the visible keycap grapheme, and stopping after one selector
+      // dropped the U+20E3 and returned a plain digit.
+      while (i < chars.length && isMark(chars[i]) && chars[i] !== "\u20E3") i += 1
+      if (chars[i] === "\u20E3") {
+        i += 1
+        while (i < chars.length && isSelector(chars[i])) i += 1
+        grapheme = base + chars.slice(suffixStart, i).join("")
+        graphemeEnd = i
+      }
+    } else if (base === "\u{1F3F4}") {
+      let i = suffixStart
+      while (i < chars.length && /^[\u{E0020}-\u{E007F}]$/u.test(chars[i])) i += 1
+      if (i > suffixStart) { grapheme = base + chars.slice(suffixStart, i).join(""); graphemeEnd = i }
+    }
+    if (grapheme !== undefined) {
+      // A keycap without VS16 is already in cleaned with any dangling
+      // marks after it (the combining enclosing mark is not blank), so
+      // drop every trailing mark before the overlap test or the whole
+      // grapheme is appended a second time. Dropping only marks that
+      // differ from the grapheme's last character stops at a second
+      // U+20E3 and still duplicates ("1\u20E3\u20E3"); the base is
+      // never a mark, so dropping all trailing marks cannot eat it,
+      // and the overlap append below restores the grapheme itself.
+      const cleanedChars = [...cleaned]
+      let markEnd = cleanedChars.length
+      while (markEnd > 0 && isMark(cleanedChars[markEnd - 1])) markEnd -= 1
+      cleaned = cleanedChars.slice(0, markEnd).join("")
+      // Further trailing enclosing marks after the grapheme are visible
+      // too ("1\u20E3\u20DD" keeps both marks, like "a\u20DD\u0301"
+      // keeps its marks), so preserve them and the marks that follow
+      // them instead of letting the trailing-mark drop above eat them.
+      // A repeated U+20E3 with no other enclosing mark before it is
+      // still deduplicated, dangling marks before the first enclosing
+      // mark still strip, and anything after a blank or space is
+      // dangling and stops the preservation.
+      let keptEnclosing = false
+      for (let i = graphemeEnd; i < chars.length; i += 1) {
+        const char = chars[i]
+        if (isSpace(char) || (blankOnly.test(char) && !isMark(char))) break
+        if (/^\p{Me}$/u.test(char)) {
+          if (char === "\u20E3" && !keptEnclosing) continue
+          preserved += char
+          keptEnclosing = true
+          continue
+        }
+        if (keptEnclosing && isMark(char)) { preserved += char; continue }
+        if (isSelector(char) || /^[\u180B-\u180D\u180F\u034F]$/u.test(char)) {
+          let next = i
+          while (next < chars.length && (isSelector(chars[next]) || /^[\u180B-\u180D\u180F\u034F]$/u.test(chars[next]))) next += 1
+          if (next < chars.length && /^\p{Me}$/u.test(chars[next]) && chars[next] !== "\u20E3") preserved += char
+        }
+      }
+    }
+    if (grapheme !== undefined && !cleaned.endsWith(grapheme)) {
+      let overlap = 0
+      for (let length = Math.min(cleaned.length, grapheme.length); length > 0; length -= 1) {
+        if (cleaned.endsWith(grapheme.slice(0, length))) { overlap = length; break }
+      }
+      cleaned += grapheme.slice(overlap)
+    }
+    if (grapheme !== undefined) cleaned += preserved
+  }
+  // Other trailing grapheme extenders are visible too: Mongolian free
+  // variation selectors, the combining grapheme joiner, and a ZWJ/ZWNJ
+  // directly after an Indic virama select the rendered form, so restore
+  // them like the selector when they directly follow a visible base; a
+  // lone or whitespace-dangling extender still reads as unset/stripped.
+  const isExtender = (char: string) => /^[\u180B-\u180D\u180F\u034F]$/u.test(char)
+  let extenderIndex = -1
+  let extenderEnd = -1
+  for (let i = suffixStart; i < chars.length; i += 1) {
+    if (isExtender(chars[i])) {
+      extenderIndex = i
+      extenderEnd = i
+      while (extenderEnd < chars.length && isExtender(chars[extenderEnd])) extenderEnd += 1
+      break
+    }
+    if (/^[\u094D\u09CD\u0A4D\u0ACD\u0BCD\u0C4D\u0CCD\u0D4D\u0DCA\u17D1\u17D3\u1B45\uA98B\uA9C0\uAAF6]$/u.test(chars[i]) && (chars[i + 1] === "\u200C" || chars[i + 1] === "\u200D")) {
+      extenderIndex = i
+      extenderEnd = i + 2
+      while (extenderEnd < chars.length && isExtender(chars[extenderEnd])) extenderEnd += 1
+      break
+    }
+  }
+  if (extenderIndex >= 0 && extenderIndex >= graphemeEnd && anchored(extenderIndex)) {
+    const extender = chars.slice(extenderIndex, extenderEnd).join("")
+    if (!cleaned.endsWith(extender)) {
+      const first = chars[extenderIndex]
+      cleaned += cleaned.endsWith(first) ? extender.slice(first.length) : extender
+    }
+  }
+  return cleaned.replace(SQL_ENTITY_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+export function sqlEntityId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (sqlEntityText(trimmed) !== trimmed) return undefined
+  // Blank-class characters anchored inside a visible grapheme (selector
+  // or extender after a base, keycap/tag sequence, ZWJ/ZWNJ between
+  // letters or after a virama) are part of the visible spelling and
+  // stay; an unanchored blank-rendering character disqualifies the id.
+  const chars = [...trimmed]
+  const blankOnly = new RegExp(`^(?:${SQL_ENTITY_BLANK_RENDERING.source})$`, "u")
+  const isSelectorOrExtender = (char: string) => /^[\uFE00-\uFE0F\u{E0100}-\u{E01EF}\u180B-\u180D\u180F\u034F]$/u.test(char)
+  const isVirama = (char: string) => /^[\u094D\u09CD\u0A4D\u0ACD\u0BCD\u0C4D\u0CCD\u0D4D\u0DCA\u17D1\u17D3\u1B45\uA98B\uA9C0\uAAF6]$/u.test(char)
+  const visibleAt = (index: number) => index >= 0 && index < chars.length && !blankOnly.test(chars[index]) && !/\s/u.test(chars[index])
+  for (let i = 0; i < chars.length; i += 1) {
+    const char = chars[i]
+    if (!blankOnly.test(char)) continue
+    if (isSelectorOrExtender(char) && (visibleAt(i - 1) || /^\p{M}$/u.test(chars[i - 1] ?? ""))) continue
+    if (char === "\u20E3") {
+      let j = i - 1
+      while (j >= 0 && /^\p{M}$/u.test(chars[j])) j -= 1
+      if (j >= 0 && /^[#*0-9]$/u.test(chars[j])) continue
+      return undefined
+    }
+    if (/^[\u{E0020}-\u{E007F}]$/u.test(char) && (chars[i - 1] === "\u{1F3F4}" || /^[\u{E0020}-\u{E007F}]$/u.test(chars[i - 1] ?? ""))) continue
+    if ((char === "\u200C" || char === "\u200D")
+      && ((visibleAt(i - 1) && visibleAt(i + 1)) || (isVirama(chars[i - 1] ?? "") && visibleAt(i - 2)))) continue
+    return undefined
+  }
+  return trimmed
+}
+
+export function sqlEntityValue(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  return trimmed !== "" && sqlEntityText(trimmed) === trimmed ? trimmed : undefined
+}
+
+export function sqlEntityExactId(value: unknown): string | undefined {
+  return typeof value === "string" && sqlEntityId(value) === value.trim() ? value.trim() : undefined
+}
+
+export function sqlEntityIds(values: readonly unknown[]): string[] | undefined {
+  if (!values.every((value) => sqlEntityExactId(value) !== undefined)) return undefined
+  return [...new Set(values.map((value) => sqlEntityExactId(value) ?? ""))]
+}
+export function sqlEntityNames(values: readonly unknown[] | undefined): string[] | undefined {
+  if (values === undefined) return []
+  const seen = new Set<string>()
+  for (const value of values) {
+    const key = typeof value === "string" ? value.trim().toLowerCase() : ""
+    if (key !== "" && seen.has(key)) return undefined
+    seen.add(key)
+  }
+  return values.every((value) => sqlEntityValue(value) !== undefined)
+    ? values.map((value) => sqlEntityValue(value) ?? "") : undefined
+}
+export function sqlEntityRow(row: { readonly id?: unknown; readonly agentId?: unknown; readonly names?: readonly unknown[] }): boolean {
+  return (row.id === undefined || sqlEntityExactId(row.id) !== undefined)
+    && (row.agentId === undefined || sqlEntityExactId(row.agentId) !== undefined)
+    && sqlEntityNames(row.names) !== undefined
+}
+export function sqlEntityComponent(row: { readonly id?: unknown; readonly entityId: unknown; readonly roomId?: unknown; readonly worldId?: unknown; readonly sourceEntityId?: unknown; readonly type: unknown }): boolean {
+  return (row.id === undefined || sqlEntityExactId(row.id) !== undefined)
+    && sqlEntityExactId(row.entityId) !== undefined
+    && (row.roomId === undefined || row.roomId === null || sqlEntityExactId(row.roomId) !== undefined)
+    && (row.worldId === undefined || row.worldId === null || sqlEntityExactId(row.worldId) !== undefined)
+    && (row.sourceEntityId === undefined || row.sourceEntityId === null || sqlEntityExactId(row.sourceEntityId) !== undefined)
+    && sqlEntityValue(row.type) !== undefined
+}
+export function sqlEntityWorld(row: { readonly id: unknown; readonly agentId?: unknown; readonly name?: unknown }): boolean {
+  return sqlEntityExactId(row.id) !== undefined
+    && (row.agentId === undefined || sqlEntityExactId(row.agentId) !== undefined)
+    && (row.name === undefined || sqlEntityValue(row.name) !== undefined)
+}
+export function sqlEntityRoom(row: { readonly id: unknown; readonly agentId?: unknown; readonly worldId?: unknown; readonly name?: unknown; readonly source?: unknown }): boolean {
+  return sqlEntityExactId(row.id) !== undefined
+    && (row.agentId === undefined || sqlEntityExactId(row.agentId) !== undefined)
+    && (row.worldId === undefined || row.worldId === null || sqlEntityExactId(row.worldId) !== undefined)
+    && (row.name === undefined || sqlEntityValue(row.name) !== undefined)
+    && (row.source === undefined || sqlEntityValue(row.source) !== undefined)
+}
+export function sqlEntityParticipant(row: { readonly entityId: unknown; readonly roomId: unknown }): boolean {
+  return sqlEntityExactId(row.entityId) !== undefined && sqlEntityExactId(row.roomId) !== undefined
+}
+export function sqlEntityMemory(row: { readonly id?: unknown; readonly entityId: unknown; readonly roomId: unknown; readonly worldId?: unknown; readonly agentId?: unknown }, tableName: unknown): boolean {
+  return (row.id === undefined || sqlEntityExactId(row.id) !== undefined)
+    && sqlEntityExactId(row.entityId) !== undefined && sqlEntityExactId(row.roomId) !== undefined
+    && (row.worldId === undefined || row.worldId === null || sqlEntityExactId(row.worldId) !== undefined)
+    && (row.agentId === undefined || sqlEntityExactId(row.agentId) !== undefined)
+    && sqlEntityValue(tableName) !== undefined
+}
+export function sqlEntityRelationship(row: { readonly id?: unknown; readonly sourceEntityId: unknown; readonly targetEntityId: unknown; readonly tags?: readonly unknown[] }): boolean {
+  return (row.id === undefined || sqlEntityExactId(row.id) !== undefined)
+    && sqlEntityExactId(row.sourceEntityId) !== undefined && sqlEntityExactId(row.targetEntityId) !== undefined
+    && sqlEntityNames(row.tags) !== undefined
+}
   export class SqlDatabaseAdapter extends DatabaseAdapter<SqlQueryClient> {
     readonly messageContentSegmentCapability = 1 as const
     readonly documentListQueryCapability = 4 as const
@@ -605,7 +885,10 @@ module node {
       this.requireOpen()
     }
 
+    // Rows whose identity names nothing visible are silently dropped, so
+    // the returned ids can be fewer than the inputs and do not align by index.
     async createEntities(entities: Entity[]): Promise<UUID[]> {
+      entities = entities.filter((entity) => sqlEntityRow(entity))
       const client = this.requireOpen()
       const ids: UUID[] = []
       for (const entity of entities) {
@@ -621,6 +904,7 @@ module node {
     }
 
     async upsertEntities(entities: Entity[]): Promise<void> {
+      entities = entities.filter((entity) => sqlEntityRow(entity))
       const client = this.requireOpen()
       for (const entity of entities) {
         const agentId = this.own(entity.agentId)
@@ -635,7 +919,9 @@ module node {
     }
 
     async getEntitiesByIds(entityIds: UUID[]): Promise<Entity[]> {
-      if (entityIds.length === 0) return []
+      const visibleIds = sqlEntityIds(entityIds)
+      if (visibleIds === undefined || visibleIds.length === 0) return []
+      entityIds = visibleIds as UUID[]
       const res = await this.requireOpen().query<ScopedDataRow<Entity>>(
         "SELECT tenant_id, agent_id, data FROM eliza_entities WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
         [this.actor.tenantId, this.actor.agentId, entityIds],
@@ -644,6 +930,7 @@ module node {
     }
 
     async updateEntities(entities: Entity[]): Promise<void> {
+      entities = entities.filter((entity) => sqlEntityRow(entity) && entity.id !== undefined)
       const client = this.requireOpen()
       for (const entity of entities) {
         if (!entity.id) continue
@@ -656,7 +943,9 @@ module node {
     }
 
     async deleteEntities(entityIds: UUID[]): Promise<void> {
-      if (entityIds.length === 0) return
+      const visibleIds = sqlEntityIds(entityIds)
+      if (visibleIds === undefined || visibleIds.length === 0) return
+      entityIds = visibleIds as UUID[]
       await this.requireOpen().query(
         "DELETE FROM eliza_entities WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
         [this.actor.tenantId, this.actor.agentId, entityIds],
@@ -740,7 +1029,10 @@ module node {
       }))
     }
 
+    // Rows whose identity names nothing visible are silently dropped, so
+    // the returned ids can be fewer than the inputs and do not align by index.
     async createComponents(components: Component[]): Promise<UUID[]> {
+      components = components.filter((comp) => sqlEntityComponent(comp))
       const client = this.requireOpen()
       const ids: UUID[] = []
       for (const comp of components) {
@@ -757,7 +1049,9 @@ module node {
     }
 
     async getComponentsByIds(componentIds: UUID[]): Promise<Component[]> {
-      if (componentIds.length === 0) return []
+      const visibleIds = sqlEntityIds(componentIds)
+      if (visibleIds === undefined || visibleIds.length === 0) return []
+      componentIds = visibleIds as UUID[]
       const res = await this.requireOpen().query<ScopedDataRow<Component>>(
         "SELECT tenant_id, agent_id, data FROM eliza_components WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
         [this.actor.tenantId, this.actor.agentId, componentIds],
@@ -798,6 +1092,7 @@ module node {
     }
 
     async updateComponents(components: Component[]): Promise<void> {
+      components = components.filter((comp) => sqlEntityComponent(comp) && comp.id !== undefined)
       const client = this.requireOpen()
       for (const comp of components) {
         const agentId = this.own(comp.agentId)
@@ -809,6 +1104,7 @@ module node {
     }
 
     async upsertComponents(components: Component[]): Promise<void> {
+      components = components.filter((comp) => sqlEntityComponent(comp))
       const client = this.requireOpen()
       for (const comp of components) {
         const agentId = this.own(comp.agentId)
@@ -850,6 +1146,9 @@ module node {
     }
 
     async getWorldsByIds(worldIds: UUID[]): Promise<World[]> {
+      const visibleIds = sqlEntityIds(worldIds)
+      if (visibleIds === undefined) return []
+      worldIds = visibleIds as UUID[]
       if (worldIds.length === 0) return []
       const res = await this.requireOpen().query<ScopedDataRow<World>>(
         "SELECT tenant_id, agent_id, data FROM eliza_worlds WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
@@ -858,7 +1157,10 @@ module node {
       return this.filterVisible(res.rows)
     }
 
+    // Rows whose identity names nothing visible are silently dropped, so
+    // the returned ids can be fewer than the inputs and do not align by index.
     async createWorlds(worlds: World[]): Promise<UUID[]> {
+      worlds = worlds.filter((world) => sqlEntityWorld(world))
       const client = this.requireOpen()
       const ids: UUID[] = []
       for (const world of worlds) {
@@ -873,6 +1175,7 @@ module node {
     }
 
     async upsertWorlds(worlds: World[]): Promise<void> {
+      worlds = worlds.filter((world) => sqlEntityWorld(world))
       const client = this.requireOpen()
       for (const world of worlds) {
         const agentId = this.own(world.agentId)
@@ -886,6 +1189,7 @@ module node {
     }
 
     async updateWorlds(worlds: World[]): Promise<void> {
+      worlds = worlds.filter((world) => sqlEntityWorld(world))
       const client = this.requireOpen()
       for (const world of worlds) {
         const agentId = this.own(world.agentId)
@@ -905,7 +1209,9 @@ module node {
     }
 
     async getRoomsByIds(roomIds: UUID[]): Promise<Room[]> {
-      if (roomIds.length === 0) return []
+      const visibleIds = sqlEntityIds(roomIds)
+      if (visibleIds === undefined || visibleIds.length === 0) return []
+      roomIds = visibleIds as UUID[]
       const res = await this.requireOpen().query<ScopedDataRow<Room>>(
         "SELECT tenant_id, agent_id, data FROM eliza_rooms WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
         [this.actor.tenantId, this.actor.agentId, roomIds],
@@ -922,7 +1228,10 @@ module node {
       return this.filterVisible(res.rows).slice(offset, limit === undefined ? undefined : offset + limit)
     }
 
+    // Rows whose identity names nothing visible are silently dropped, so
+    // the returned ids can be fewer than the inputs and do not align by index.
     async createRooms(rooms: Room[]): Promise<UUID[]> {
+      rooms = rooms.filter((room) => sqlEntityRoom(room))
       const client = this.requireOpen()
       const ids: UUID[] = []
       for (const room of rooms) {
@@ -937,6 +1246,7 @@ module node {
     }
 
     async upsertRooms(rooms: Room[]): Promise<void> {
+      rooms = rooms.filter((room) => sqlEntityRoom(room))
       const client = this.requireOpen()
       for (const room of rooms) {
         const agentId = this.own(room.agentId)
@@ -950,6 +1260,7 @@ module node {
     }
 
     async updateRooms(rooms: Room[]): Promise<void> {
+      rooms = rooms.filter((room) => sqlEntityRoom(room))
       const client = this.requireOpen()
       for (const room of rooms) {
         const agentId = this.own(room.agentId)
@@ -977,6 +1288,9 @@ module node {
     }
 
     async createRoomParticipants(entityIds: UUID[], roomId: UUID): Promise<UUID[]> {
+      const visibleIds = sqlEntityIds(entityIds)
+      if (visibleIds === undefined || sqlEntityExactId(roomId) === undefined) return []
+      entityIds = visibleIds as UUID[]
       const client = this.requireOpen()
       const ids: UUID[] = []
       for (const entityId of entityIds) {
@@ -1068,9 +1382,14 @@ module node {
     }
 
     async areRoomParticipants(pairs: Array<{ roomId: UUID; entityId: UUID }>): Promise<boolean[]> {
-      const client = this.requireOpen()
       const results: boolean[] = []
+      let client: SqlQueryClient | undefined
       for (const p of pairs) {
+        if (!sqlEntityParticipant(p)) {
+          results.push(false)
+          continue
+        }
+        client ??= this.requireOpen()
         const res = await client.query<{ id: UUID }>(
           "SELECT id FROM eliza_participants WHERE tenant_id = $1 AND agent_id = $2 AND room_id = $3 AND entity_id = $4",
           [this.actor.tenantId, this.actor.agentId, p.roomId, p.entityId],
@@ -1143,7 +1462,10 @@ module node {
       }
     }
 
+    // Rows whose identity names nothing visible are silently dropped, so
+    // the returned ids can be fewer than the inputs and do not align by index.
     async createMemories(memories: Array<{ memory: Memory; tableName: string; unique?: boolean }>): Promise<UUID[]> {
+      memories = memories.filter((entry) => sqlEntityMemory(entry.memory, entry.tableName))
       const client = this.requireOpen()
       const ids: UUID[] = []
       for (const item of memories) {
@@ -1159,6 +1481,7 @@ module node {
     }
 
     async upsertMemories(memories: Array<{ memory: Memory; tableName: string }>): Promise<void> {
+      memories = memories.filter((entry) => sqlEntityMemory(entry.memory, entry.tableName))
       const client = this.requireOpen()
       for (const item of memories) {
         const { values } = this.memoryRowParams(item)
@@ -1221,6 +1544,9 @@ module node {
     }
 
     async getMemoriesByIds(memoryIds: UUID[], tableName?: string): Promise<Memory[]> {
+      const visibleIds = sqlEntityIds(memoryIds)
+      if (visibleIds === undefined || (tableName !== undefined && sqlEntityValue(tableName) === undefined)) return []
+      memoryIds = visibleIds as UUID[]
       if (memoryIds.length === 0) return []
       const res = await this.requireOpen().query<ScopedDataRow<Memory> & { id: UUID }>(
         `SELECT tenant_id, agent_id, id, data FROM eliza_memories
@@ -1477,6 +1803,7 @@ module node {
     ): Promise<UUID[]> {
       const client = this.requireOpen()
       const ids: UUID[] = []
+      relationships = relationships.filter((rel) => sqlEntityRelationship(rel))
       for (const rel of relationships) {
         const id = randomUUID() as UUID
         const now = Date.now()
@@ -1536,6 +1863,7 @@ module node {
     }
 
     async updateRelationships(relationships: Relationship[]): Promise<void> {
+      relationships = relationships.filter((rel) => sqlEntityRelationship(rel))
       const client = this.requireOpen()
       for (const rel of relationships) {
         const agentId = this.own(rel.agentId)
@@ -1905,5 +2233,5 @@ module node {
   }
 }
 
-import { createPgliteClient, createPostgresClient, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, type SqlQueryClient, type SqlQueryResult } from node
-export { createPgliteClient, createPostgresClient, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, type SqlQueryClient, type SqlQueryResult }
+import { createPgliteClient, createPostgresClient, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, sqlEntityComponent, sqlEntityId, sqlEntityIds, sqlEntityMemory, sqlEntityNames, sqlEntityParticipant, sqlEntityRelationship, sqlEntityRoom, sqlEntityRow, sqlEntityText, sqlEntityValue, sqlEntityWorld, type SqlQueryClient, type SqlQueryResult } from node
+export { createPgliteClient, createPostgresClient, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, sqlEntityComponent, sqlEntityId, sqlEntityIds, sqlEntityMemory, sqlEntityNames, sqlEntityParticipant, sqlEntityRelationship, sqlEntityRoom, sqlEntityRow, sqlEntityText, sqlEntityValue, sqlEntityWorld, type SqlQueryClient, type SqlQueryResult }
