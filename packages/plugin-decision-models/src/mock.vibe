@@ -146,6 +146,57 @@ function scoreRubric(stateTokens: ReadonlySet<string>, question: DecisionScoreQu
   }
 }
 
+
+function isProbability(value: unknown): boolean {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1
+}
+
+function probabilitiesCover(probabilities: unknown, keys: readonly string[]): boolean {
+  if (typeof probabilities !== "object" || probabilities === null || Array.isArray(probabilities)) return false
+  const record = probabilities as Record<string, unknown>
+  const given = Object.keys(record)
+  return given.length === keys.length && keys.every((key) => Object.hasOwn(record, key) && isProbability(record[key]))
+}
+
+effect function validateResolverAnswer(questionId: string, question: DecisionQuestion, answer: DecisionAnswer, provider: string) {
+  const refuse = (detail: string) => new DecisionModelFailed({
+    provider,
+    stage: "validation",
+    status: 400,
+    detail: `Mock resolver answer for "${questionId}" ${detail}`,
+    retryable: false,
+  })
+  if (answer.type !== question.type) {
+    throw refuse(`has type "${answer.type}" instead of "${question.type}".`)
+  }
+  if (question.type === "noul" && answer.type === "noul" && !isProbability(answer.noul)) {
+    throw refuse("must carry a noul probability in [0, 1].")
+  }
+  if (question.type === "choice" && answer.type === "choice") {
+    if (!Object.hasOwn(question.criteria, answer.choice)) {
+      throw refuse(`selected option "${answer.choice}", which the question never offered.`)
+    }
+    if (!probabilitiesCover(answer.probabilities, Object.keys(question.criteria))) {
+      throw refuse("must carry one probability in [0, 1] for every offered option and no other key.")
+    }
+    if (!isProbability(answer.confidence)) {
+      throw refuse("must carry a confidence in [0, 1].")
+    }
+  }
+  if (question.type === "score" && answer.type === "score") {
+    const levels = question.criteria.map((_level, index) => String(index))
+    if (typeof answer.score !== "number" || !Number.isFinite(answer.score) || answer.score < 0 || answer.score > question.criteria.length - 1) {
+      throw refuse("must carry a score inside its rating scale.")
+    }
+    if (!probabilitiesCover(answer.probabilities, levels)) {
+      throw refuse("must carry one probability in [0, 1] for every score level and no other key.")
+    }
+    if (!isProbability(answer.confidence)) {
+      throw refuse("must carry a confidence in [0, 1].")
+    }
+  }
+}
+
 export function createCalibratedMockDecisionModel(options: CalibratedMockOptions = {}): DecisionModel {
   const provider = options.provider ?? MOCK_DECISION_PROVIDER
   const defaultModel = options.model ?? DEFAULT_MOCK_DECISION_MODEL
@@ -168,6 +219,7 @@ export function createCalibratedMockDecisionModel(options: CalibratedMockOptions
     for (const [id, question] of Object.entries(params.questions)) {
       const custom = options.resolver?.(id, question, params)
       if (custom !== undefined) {
+        try validateResolverAnswer(id, question, custom, provider)
         answers[id] = custom
         continue
       }
