@@ -1480,14 +1480,27 @@ export function classifyZoomPage(snapshot: ZoomPageSnapshot): ZoomPageState {
 }
 
 const ZOOM_AUDIO_INIT_URL_PATTERNS = [/\/wc\/\d+\/join/, /\/wc\/\d+\/start/, /\/wc-loading\//, /\/wc\/\d+\/videomeeting/]
-const ZOOM_DOMAIN_RE = /zoom\.(us|com|eu|com\.cn|com\.br|com\.au|de|fr|jp|ca|co\.uk)\b/
+const ZOOM_HOST_RE = /(?:^|\.)zoom\.(us|com|eu|com\.cn|com\.br|com\.au|de|fr|jp|ca|co\.uk)$/
+
+function parsedZoomUrl(url: string): URL | undefined {
+  try {
+    return new URL(url)
+  } catch {
+    return undefined
+  }
+}
 
 export function isZoomAudioInitUrl(url: string): boolean {
-  return ZOOM_AUDIO_INIT_URL_PATTERNS.some((pattern) => pattern.test(url))
+  const parsed = parsedZoomUrl(url)
+  const path = parsed === undefined
+    ? (url.startsWith("/") ? url.split(/[?#]/)[0] ?? "" : "")
+    : (ZOOM_HOST_RE.test(parsed.hostname.replace(/\.+$/, "")) ? parsed.pathname : "")
+  return ZOOM_AUDIO_INIT_URL_PATTERNS.some((pattern) => pattern.test(path))
 }
 
 export function isZoomDomainUrl(url: string): boolean {
-  return ZOOM_DOMAIN_RE.test(url)
+  const parsed = parsedZoomUrl(url)
+  return parsed !== undefined && ZOOM_HOST_RE.test(parsed.hostname.replace(/\.+$/, ""))
 }
 
 export interface NullSink {

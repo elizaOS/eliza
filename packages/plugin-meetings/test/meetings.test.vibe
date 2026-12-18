@@ -35,6 +35,8 @@ import {
   GoogleSpeakerIdentity,
   importZoomCloudMeeting,
   isHallucination,
+  isZoomAudioInitUrl,
+  isZoomDomainUrl,
   joinMeetingAction,
   keepTranscriptSegment,
   leaveMeetingAction,
@@ -1150,4 +1152,17 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       try Effect.tryPromise(() => service.stop())
     },
   )
+})
+
+it.effect('Zoom URL checks read the host, not any zoom-looking text in the URL (spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle")', () => effect {
+  try Effect.try(() => {
+    assert.isTrue(isZoomDomainUrl("https://us02web.zoom.us/j/123"))
+    assert.isTrue(isZoomDomainUrl("https://zoom.com.cn/j/123"))
+    assert.isFalse(isZoomDomainUrl("https://zoom.us.evil.example/j/123"))
+    assert.isFalse(isZoomDomainUrl("https://evil.example/zoom.us/j/123"))
+    assert.isFalse(isZoomDomainUrl("https://notzoom.us/j/123"))
+    assert.isTrue(isZoomAudioInitUrl("https://us02web.zoom.us/wc/123/join"))
+    assert.isFalse(isZoomAudioInitUrl("https://evil.example/wc/123/join"))
+    assert.isFalse(isZoomAudioInitUrl("https://us02web.zoom.us/j/123?next=/wc/123/join"))
+  })
 })
