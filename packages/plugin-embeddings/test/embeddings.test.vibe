@@ -748,6 +748,25 @@ describe('Confidential inference, bounded fallback, HTTP diagnostics, and cancel
       abortOnPrimary = undefined
       assert.strictEqual((afterPrimaryErr as { code?: string }).code, "ABORT_ERR")
       assert.deepStrictEqual(server.requests.map((r) => r.path), ["/embeddings"])
+
+      server.requests.length = 0
+      const preAbortedBatch = new AbortController()
+      preAbortedBatch.abort(new Error("already aborted"))
+      const preAbortBatchErr = await expectRejects(() =>
+        handleBatchTextEmbedding(withFallback, ["hello"], preAbortedBatch.signal),
+      )
+      assert.strictEqual((preAbortBatchErr as { code?: string }).code, "ABORT_ERR")
+      assert.deepStrictEqual(server.requests, [])
+
+      server.requests.length = 0
+      const cancelBatchAfterPrimary = new AbortController()
+      abortOnPrimary = cancelBatchAfterPrimary
+      const afterPrimaryBatchErr = await expectRejects(() =>
+        handleBatchTextEmbedding(withFallback, ["hello"], cancelBatchAfterPrimary.signal),
+      )
+      abortOnPrimary = undefined
+      assert.strictEqual((afterPrimaryBatchErr as { code?: string }).code, "ABORT_ERR")
+      assert.deepStrictEqual(server.requests.map((r) => r.path), ["/embeddings"])
     } finally {
       await server.close()
     }
