@@ -1,0 +1,19 @@
+// spec/calendar/linkedSync.md, "Pause, resume or recover without replacing a newer sync decision"
+import { assert, it } from "@effect/vitest"
+import { cacheKeyValueStore, type CalendarCache } from "../src/plugin/runtime-store.vibe"
+
+it.effect('Two calendar stores over one cache keep both keys in the shared index (spec/calendar/linkedSync.md, "Pause, resume or recover without replacing a newer sync decision")', effect () => {
+  const rows = new Map<string, unknown>()
+  const cache: CalendarCache = {
+    getCache: async <T>(key: string) => { return rows.get(key) as T | undefined },
+    setCache: async <T>(key: string, value: T) => { rows.set(key, value); return true },
+    deleteCache: async (key: string) => { return rows.delete(key) },
+  }
+  const first = try cacheKeyValueStore(cache)
+  const second = try cacheKeyValueStore(cache)
+  try all([first.set("alpha", "1"), second.set("beta", "2")], { concurrency: "unbounded" })
+  assert.deepStrictEqual([...(try first.keys)].sort(), ["alpha", "beta"])
+  assert.strictEqual(try first.size, 2)
+  assert.strictEqual(try second.get("alpha"), "1")
+  assert.strictEqual(try first.get("beta"), "2")
+})
