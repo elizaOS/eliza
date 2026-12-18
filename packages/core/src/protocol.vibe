@@ -1286,6 +1286,7 @@ export {
   MIN_TRIGGER_INTERVAL_MS,
   MISSED_SCHEDULED_OCCURRENCE_TEXT,
   MISSED_SCHEDULED_OCCURRENCES_SETTING,
+  normalizeCronExpressionValue,
   normalizeTriggerIntervalMs,
   parseCronExpression,
   parseScheduledAtIso,

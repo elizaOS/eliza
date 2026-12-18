@@ -1,6 +1,6 @@
 // spec/agent/schedule/scheduledTasks.md, "Story: Keep a recurring task exact through retries, races and restarts"; spec/agent/schedule/scheduledTasks.md, "Every change commits against the revision it read"; spec/agent/schedule/scheduledTasks.md, "An occurrence is delivered at most once"; spec/agent/schedule/scheduledTasks.md, "The owner's run delivers once more and leaves the schedule as it was"; spec/agent/schedule/scheduledTasks.md, "A delivery that cannot happen now is retried at most three times, then the occurrence fails"; spec/agent/schedule/scheduledTasks.md, "An occurrence of a recurring task that came due before the agent started is recorded once as missed and never runs"; spec/agent/schedule/scheduledTasks.md, "A keyed verb applies once per key"; spec/agent/schedule/scheduledTasks.md, "Each verb does only what it names, and only to a row it applies to"; spec/agent/schedule/scheduledTasks.md, "A verb's reply says whether it was applied, refused, or reached no task"; spec/agent/schedule/scheduledTasks.md, "Fire now reports fired, skipped, failed or raced"; spec/core/taskServiceOwners.md, "Exclusive tasks observe every active invocation of the same task"; spec/core/taskServiceOwners.md, "Stop joins scheduler drain, current tick, and then its pending-operation snapshot"; spec/core/scheduling.md, "Story: Execute due work within its owning agent"; spec/workflow/schedule.md, "Story: An automation runs at its reviewed local time or records why it skipped"
 import {
-  agentProcessStartedAtMs, computeNextCronRunAtMs, notificationServiceKey, parseCronExpression, serviceOf,
+  agentProcessStartedAtMs, computeNextCronRunAtMs, normalizeCronExpressionValue, notificationServiceKey, parseCronExpression, serviceOf,
   type IAgentRuntime, type IDatabaseAdapter, type TaskWorker,
 } from "@elizaos/core"
 import {
@@ -83,6 +83,12 @@ function view(row: StoredTask): ScheduledTaskView {
     promptInstructions: details.promptInstructions, trigger: details.trigger, metadata: details.metadata,
     status: state.status, firedAt: details.firedAt, lastDecisionLog: details.lastDecisionLog,
   }
+}
+
+function canonicalTrigger(trigger: TaskTrigger): TaskTrigger {
+  if (trigger.kind !== "cron") return trigger
+  const expression = normalizeCronExpressionValue(trigger.expression)
+  return expression === undefined ? trigger : { ...trigger, expression }
 }
 
 function usable(trigger: TaskTrigger): string | undefined {
@@ -269,7 +275,8 @@ export function scheduledTaskService(host: ScheduledTaskHost) {
     const task = row.state
     const seen = seenRevision ?? task.revision
     const now = try Clock.currentTimeMillis
-    const edit = request.kind === "edit" ? request.edit : undefined
+    const rawEdit = request.kind === "edit" ? request.edit : undefined
+    const edit = rawEdit?.trigger === undefined ? rawEdit : { ...rawEdit, trigger: canonicalTrigger(rawEdit.trigger) }
     const verb = verbOf(request)
     if (edit?.trigger !== undefined && usable(edit.trigger) !== undefined) return { kind: "refused", reason: "Malformed" } satisfies VerbResult
     const following = edit?.trigger !== undefined ? firstDue(edit.trigger, now) : nextDue(row.details.trigger, dueInstant(task.due))
@@ -294,6 +301,7 @@ export function scheduledTaskService(host: ScheduledTaskHost) {
 
   return {
     effect create(task: NewTask) {
+      task = { ...task, trigger: canonicalTrigger(task.trigger) }
       const refusal = usable(task.trigger)
       if (refusal !== undefined) throw new TaskRefused({ reason: refusal })
       if (task.delivery !== undefined) deliveries.set(task.kind, task.delivery)
