@@ -166,3 +166,9 @@ it.effect(`Mirror withholds rows when paused or locked and refuses partial outpu
     atLimitReturnedRows: 100,
   })
 })
+
+it.effect('A preview-enabled app is matched by the label its case and padding spell (spec/nativeNotifications/index.md, "Story: View and act on permitted notifications while the screen is current")', effect () => {
+  const { client } = createFakeNotificationsBridge({ rows: [makeRow(1, { appLabel: " chatapp ", text: "See you at 5" })] })
+  const listed = try listMirroredNotifications({ unlocked: true, foreground: true }, client)
+  try equal(listed.items.map((item) => item.text), ["See you at 5"])
+})
