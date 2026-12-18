@@ -22,6 +22,18 @@ module words {
       if (minutes <= 0 || 60 % minutes !== 0) return undefined
       return minutes === 1 ? "Every minute" : `Every ${String(minutes)} minutes`
     }
+    const minuteList3Days = /^(\d+),(\d+),(\d+)$/.exec(minute)
+    const dayListThree = /^(\d),(\d),(\d)$/.exec(weekday)
+    if (minuteList3Days && dayListThree && /^\d+$/.test(hour) && Number(hour) <= 23 && date === "*") {
+      const first = Number(minuteList3Days[1])
+      const second = Number(minuteList3Days[2])
+      const third = Number(minuteList3Days[3])
+      const dayFirst = Number(dayListThree[1])
+      const daySecond = Number(dayListThree[2])
+      const dayThird = Number(dayListThree[3])
+      if (first > 59 || second > 59 || third > 59 || first >= second || second >= third || dayFirst > 6 || daySecond > 6 || dayThird > 6 || dayFirst >= daySecond || daySecond >= dayThird) return undefined
+      return `Every ${dayNames[dayFirst] ?? ""}, ${dayNames[daySecond] ?? ""} and ${dayNames[dayThird] ?? ""} at ${clockWords(Number(hour), first)}, ${clockWords(Number(hour), second)} and ${clockWords(Number(hour), third)}`
+    }
     if (minute === "0" && hour === "*" && date === "*" && weekday === "*") return "Every hour"
     if (!/^\d+$/.test(minute) || !/^\d+$/.test(hour) || date !== "*" || Number(minute) > 59 || Number(hour) > 23) return undefined
     const time = clockWords(Number(hour), Number(minute))
