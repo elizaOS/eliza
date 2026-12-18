@@ -1,0 +1,14 @@
+// spec/reminders/editor.md, "Due time and recurrence always require a due date, due minutes stay in range, list id is valid and subtasks stay bounded"
+import { assert, it } from "@effect/vitest"
+import { createItem, emptyReminders } from "../src/document.vibe"
+
+const start = Date.parse("2026-11-30T14:00:00.000Z")
+
+it.effect("A stored reminder keeps at most fifty subtasks with bounded titles (spec/reminders/editor.md, \"Due time and recurrence always require a due date, due minutes stay in range, list id is valid and subtasks stay bounded\")", () => effect {
+  const subtasks = Array.from({ length: 60 }, (_, index) => ({ id: `sub-${index + 1}`, title: index === 0 ? "x".repeat(300) : `Step ${index + 1}`, done: false }))
+  const made = createItem(emptyReminders(start), start, { id: "rem-many", title: "Many steps", subtasks })
+  try Effect.try(() => assert.deepStrictEqual(
+    { count: made.value.subtasks.length, firstTitleLength: made.value.subtasks[0]?.title.length, last: made.value.subtasks.at(-1)?.title },
+    { count: 50, firstTitleLength: 240, last: "Step 50" },
+  ))
+})

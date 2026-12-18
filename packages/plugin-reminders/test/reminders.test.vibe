@@ -333,17 +333,21 @@ it.effect("REMINDERS_MANAGE refuses an unknown list on create and toggles only t
     await run({ op: "add_subtask", title: "Shop", subtaskTitle: "Milk" })
     const toggled = await run({ op: "toggle_subtask", title: "Shop", subtaskTitle: "Milk" })
     const subtasks = ((toggled.data as { readonly item?: ReminderItem })?.item?.subtasks ?? []).map((sub) => ({ title: sub.title, done: sub.done }))
+    for (let step = 3; step <= 50; step += 1) await run({ op: "add_subtask", title: "Shop", subtaskTitle: `Step ${step}` })
+    const fiftyFirst = await run({ op: "add_subtask", title: "Shop", subtaskTitle: "Step 51" })
     return {
       missingList: { success: missingList.success, text: missingList.text, receipts: missingList.effectReceipts },
       afterMissingCount: ((afterMissing.data as { readonly items: readonly ReminderItem[] }).items).length,
       created: created.success,
       toggled: { success: toggled.success, subtasks },
+      fiftyFirst: { success: fiftyFirst.success, text: fiftyFirst.text },
     }
   })
   try Effect.try(() => assert.deepStrictEqual(said, {
     missingList: { success: false, text: "Reminder list not found.", receipts: undefined },
     afterMissingCount: 0,
     created: true,
+    fiftyFirst: { success: false, text: "\"Shop\" already has 50 subtasks, the most a reminder can hold." },
     toggled: {
       success: true,
       subtasks: [
