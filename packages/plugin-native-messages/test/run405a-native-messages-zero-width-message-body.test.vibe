@@ -1,0 +1,24 @@
+import { assert, describe, it } from "@effect/vitest"
+import { sendNativeSms } from "../src/index.vibe"
+
+describe("native-messages zero-width message body", () => {
+  it.effect("sends the message in the words its zero-width characters hide", effect () => {
+    const sent: unknown[] = []
+    const device = {
+      status: async () => ({
+        smsCapable: true,
+        permissions: { sms: "granted", sendSms: "granted", phoneState: "granted" },
+        roles: { sms: { held: true } },
+      }),
+      sendSms: async (review: unknown) => { sent.push(review); return { status: "sent", parts: [{ sent: "success" }] } },
+    }
+    try sendNativeSms({
+      review: { recipients: ["+14155550101"], body: "Hel\u200b\u2066\u2069\u206a\ufe0flo there", subscriptionId: 1 },
+      operationId: "op-1", confirmedExactContent: true,
+    } as never, device as never)
+    try Effect.try(() => {
+      const review = sent[0] as { body: string }
+      assert.strictEqual(review.body, "Hello there")
+    })
+  })
+})
