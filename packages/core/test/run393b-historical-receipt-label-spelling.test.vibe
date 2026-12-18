@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { compactHistoricalReceiptSegmentsOrThrow, receiptText } from "../src/runtime/historical-receipt-wire.vibe"
+
+it("A historical receipt reads past its spelling", () => {
+  assert.strictEqual(receiptText(" label\u2066 "), "label")
+  const content = JSON.stringify({ ["requestSourceEventId\u2069"]: "req\u206a", navigation: [{ ["success\ufe0f"]: true, receipt: JSON.stringify({ ["status\u2066"]: "ok\u2069", path: "/x\u206a" }) }] })
+  const out = compactHistoricalReceiptSegmentsOrThrow([{ label: "runtime:historical_navigation\ufe0f", content, stable: false } as never])
+  assert.strictEqual(out.length, 2)
+  assert.strictEqual(out[0].label, "runtime:historical_receipt_encoding")
+  assert.strictEqual(out[1].content.includes("req"), true)
+  assert.strictEqual(compactHistoricalReceiptSegmentsOrThrow([{ label: "other\u2066", content: "plain", stable: false } as never]).length, 1)
+  const padded = JSON.stringify({ requestSourceEventId: "req", navigation: [{ success: true, receipt: JSON.stringify({ status: "ok", path: " /x " }) }] })
+  assert.strictEqual(compactHistoricalReceiptSegmentsOrThrow([{ label: "runtime:historical_navigation", content: padded, stable: false } as never]).length, 2)
+  const untouched = compactHistoricalReceiptSegmentsOrThrow([{ label: "other", content: "keep\u2066 me\u200c\n", stable: false } as never])
+  assert.strictEqual(untouched[0].content, "keep\u2066 me\u200c\n")
+})
