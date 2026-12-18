@@ -248,6 +248,14 @@ export class RelationshipsService extends Service {
   }
 }
 
+function oneLine(value: string): string {
+  return value.replace(/\s+/gu, " ").trim()
+}
+
+function edgeLine(edge: GraphEdge): string {
+  return `- ${oneLine(edge.fromId)} -[${oneLine(edge.relation)}]-> ${oneLine(edge.toId)}`
+}
+
 function getService(runtime: IAgentRuntime): RelationshipsService | undefined {
   return runtimeServices.get(runtime)
 }
@@ -316,7 +324,7 @@ export const relationshipsAction = defineAction(relationshipsActionInstance, {
         const edges = await service.listRelationships(tenant)
         const filterId = input.entityId.tag === "SomeText" ? input.entityId.given.trim() : ""
         const filtered = filterId === "" ? edges : edges.filter((e) => e.fromId === filterId || e.toId === filterId)
-        const lines = filtered.map((e) => `- ${e.fromId} -[${e.relation}]-> ${e.toId}`)
+        const lines = filtered.map(edgeLine)
         return {
           filed: [] as const,
           text: lines.length === 0 ? "No relationships recorded." : lines.join("\n"),
@@ -345,7 +353,7 @@ export const relationshipsContextProvider = defineProvider(relationshipsContextP
     const edges = await service.listRelationships(tenant)
     const text = edges.length === 0
       ? ""
-      : ["# Relationships", ...edges.map((e) => `- ${e.fromId} -[${e.relation}]-> ${e.toId}`)].join("\n")
+      : ["# Relationships", ...edges.map(edgeLine)].join("\n")
     return { text, data: { count: edges.length } }
   },
 })
