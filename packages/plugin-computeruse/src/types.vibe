@@ -13,21 +13,20 @@ export type ApprovalMode = "full_control" | "smart_approve" | "approve_all" | "o
 
 export type BrainImagePolicy = "always" | "on-escalation" | "never"
 
+// Only the canonical and spec spellings read, folded for case, padding and
+// separators: a safety gate does not guess a mode from a loose synonym, so
+// "unrestricted", "autoapprove", "deny all" and their kin stay unread.
 const approvalModeAliases: Readonly<Record<string, ApprovalMode>> = {
-  fullcontrol: "full_control", full: "full_control", allowall: "full_control",
-  autoapprove: "full_control", autoapproveall: "full_control", unrestricted: "full_control",
-  smartapprove: "smart_approve", smart: "smart_approve", smartapproval: "smart_approve",
-  approveall: "approve_all", approve: "approve_all", askall: "approve_all",
-  alwaysask: "approve_all", confirmall: "approve_all", manual: "approve_all",
-  manualapprove: "approve_all",
-  off: "off", disabled: "off", disable: "off", denyall: "off", deny: "off",
+  fullcontrol: "full_control",
+  smartapprove: "smart_approve",
+  approveall: "approve_all",
+  off: "off",
 }
 
 const brainImagePolicyAliases: Readonly<Record<string, BrainImagePolicy>> = {
-  always: "always", attachalways: "always", every: "always", everytime: "always",
-  onescalation: "on-escalation", attachonescalation: "on-escalation", escalation: "on-escalation",
-  never: "never", attachnever: "never", none: "never", off: "never",
-  noimage: "never", noimages: "never",
+  always: "always", attachalways: "always",
+  onescalation: "on-escalation", attachonescalation: "on-escalation",
+  never: "never", attachnever: "never",
 }
 
 function foldPolicyWord(value: unknown): string | undefined {
