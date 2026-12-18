@@ -34,7 +34,9 @@ export const BundleFacts = Schema.Struct({
   workflowWorkerSha256: Schema.optionalKey(Digest),
 })
 
+const PayloadPath = NonBlank.check(Schema.makeFilter((path) => !path.startsWith("/") && !path.includes("\\") && !/^[A-Za-z]:/.test(path) && path.split("/").every((part) => part !== "" && part !== "." && part !== "..")))
+
 export const PayloadInventory = Schema.Struct({
   schema: Schema.Literal(1),
-  files: Schema.Array(Schema.Struct({ path: NonBlank, sha256: Digest, size: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) })),
-})
+  files: Schema.Array(Schema.Struct({ path: PayloadPath, sha256: Digest, size: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) })),
+}).check(Schema.makeFilter((inventory) => new Set(inventory.files.map((file) => file.path)).size === inventory.files.length))
