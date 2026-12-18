@@ -1,7 +1,31 @@
 import { describe, expect, it } from "vitest";
 import { profile, type TestProfile } from "./profile.ts";
 
-const mode: TestProfile = (import.meta as ImportMeta & { env?: { MODE?: string } }).env?.MODE === "nightly" ? "nightly" : "normal";
+// eslint-disable-next-line no-control-regex
+export function propertyText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function propertyValue(value: unknown): unknown {
+  if (typeof value === "string") return propertyText(value)
+  if (Array.isArray(value)) return value.map((item) => propertyValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[propertyText(key)] = propertyValue(item)
+    return plain
+  }
+  return value
+}
+
+export function propertyName(value: unknown): string {
+  return typeof value === "string" ? propertyText(value) : ""
+}
+
+export function propertyMode(value: unknown): TestProfile {
+  return propertyName(value) === "nightly" ? "nightly" : "normal";
+}
+
+const mode: TestProfile = propertyMode((import.meta as ImportMeta & { env?: { MODE?: string } }).env?.MODE);
 
 export type PlainResult<A, E = unknown> =
   | { readonly ok: true; readonly value: A }
@@ -66,23 +90,25 @@ class SeededRng {
   }
 }
 
-function wireValue(value: unknown): unknown {
+export function wireValue(value: unknown): unknown {
   if (typeof value === "bigint") return value.toString();
+  if (typeof value === "string") return propertyText(value);
   if (value === null || typeof value !== "object") return value;
   if (value instanceof Set) return [...value].map(wireValue);
   if (value instanceof Map) {
     const out: Record<string, unknown> = {};
-    for (const [k, v] of value.entries()) out[String(k)] = wireValue(v);
+    for (const [k, v] of value.entries()) out[propertyText(String(k))] = wireValue(v);
     return out;
   }
   if (Array.isArray(value)) return value.map(wireValue);
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(value)) out[k] = wireValue(v);
+  for (const [k, v] of Object.entries(value)) out[propertyText(k)] = wireValue(v);
   return out;
 }
 
-function deepEqual(a: unknown, b: unknown): boolean {
+export function deepEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
+  if (typeof a === "string" && typeof b === "string") return propertyText(a) === propertyText(b);
   if (typeof a !== typeof b || a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
   if (Array.isArray(a) || Array.isArray(b)) {
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
@@ -96,21 +122,28 @@ function deepEqual(a: unknown, b: unknown): boolean {
   }
   if (a instanceof Map || b instanceof Map) {
     if (!(a instanceof Map) || !(b instanceof Map) || a.size !== b.size) return false;
+    const plainB = new Map([...b.entries()].map(([k, v]) => [typeof k === "string" ? propertyText(k) : k, v]));
     for (const [k, v] of a.entries()) {
-      if (!b.has(k) || !deepEqual(v, b.get(k))) return false;
+      const key = typeof k === "string" ? propertyText(k) : k;
+      if (!plainB.has(key) || !deepEqual(v, plainB.get(key))) return false;
     }
     return true;
   }
-  const keysA = Object.keys(a).sort();
-  const keysB = Object.keys(b).sort();
+  const plainA = propertyValue(a) as Record<string, unknown>;
+  const plainB = propertyValue(b) as Record<string, unknown>;
+  const keysA = Object.keys(plainA).sort();
+  const keysB = Object.keys(plainB).sort();
   if (keysA.length !== keysB.length) return false;
-  return keysA.every((k, i) => k === keysB[i] && deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+  return keysA.every((k, i) => k === keysB[i] && deepEqual(plainA[k], plainB[k]));
 }
 
 function isStandardValid(schema: StandardSchemaLike, input: unknown): { ok: true; value: unknown } | { ok: false } {
-  const res = schema["~standard"].validate(input);
-  if ("issues" in res) return { ok: false };
-  return { ok: true, value: res.value };
+  const standard = (propertyValue(schema) as StandardSchemaLike)["~standard"];
+  const validate = standard?.validate ?? schema["~standard"].validate;
+  const res = validate(propertyValue(input));
+  const plainRes = propertyValue(res) as { value?: unknown; issues?: unknown };
+  if ("issues" in plainRes) return { ok: false };
+  return { ok: true, value: plainRes.value };
 }
 
 function generateMalformedPayloads(rng: SeededRng, template: unknown, count: number): unknown[] {
@@ -133,7 +166,7 @@ function generateMalformedPayloads(rng: SeededRng, template: unknown, count: num
 
   const out: unknown[] = [...base];
   const wrongValues: unknown[] = [null, undefined, true, "bad", -1, 3.14159, {}, [null, "bad"]];
-  const wired = wireValue(template);
+  const wired = wireValue(propertyValue(template));
 
   for (let i = 0; i < count; i += 1) {
     if (wired && typeof wired === "object" && !Array.isArray(wired)) {
@@ -151,7 +184,7 @@ function generateMalformedPayloads(rng: SeededRng, template: unknown, count: num
           const replacement = rng.pick(wrongValues.filter((v) => typeof v !== typeof original));
           copy[targetKey] = replacement;
           out.push(copy);
-        } else if (modePick === 2 && "type" in copy) {
+        } else if (modePick === 2 && Object.keys(copy).some((key) => propertyText(key) === "type")) {
           copy.type = `__invalid_${rng.int(1, 9999)}`;
           out.push(copy);
         } else {
@@ -169,7 +202,7 @@ function collectParsedUnique(candidates: readonly unknown[], parse: (input: unkn
   const found: unknown[] = [];
   const seen = new Set<string>();
   for (const candidate of candidates) {
-    const parsed = parse(candidate);
+    const parsed = parse(propertyValue(candidate));
     if (parsed === undefined) continue;
     const key = JSON.stringify(wireValue(parsed));
     if (seen.has(key)) continue;
@@ -180,9 +213,10 @@ function collectParsedUnique(candidates: readonly unknown[], parse: (input: unkn
 }
 
 function discoverCandidateEvents(store: PlainStoreModule, sampleEvents?: readonly unknown[]): unknown[] {
-  const candidates: unknown[] = [...(sampleEvents ?? [])];
+  const candidates: unknown[] = [...(sampleEvents ?? [])].map((event) => propertyValue(event));
   if (store.admits) {
-    for (const eventType of Object.keys(store.admits)) {
+    for (const rawEventType of Object.keys(store.admits)) {
+      const eventType = propertyText(rawEventType);
       candidates.push({ type: eventType });
       for (const n of [0, 1, 2, 5]) {
         candidates.push({ type: eventType, amount: n }, { type: eventType, value: n }, { type: eventType, delta: n });
@@ -194,16 +228,17 @@ function discoverCandidateEvents(store: PlainStoreModule, sampleEvents?: readonl
 
 function discoverCandidateSenders(store: PlainStoreModule, sampleSenders?: readonly unknown[]): unknown[] {
   if (!store.parseSender) return [];
-  const candidates: unknown[] = [...(sampleSenders ?? [])];
+  const candidates: unknown[] = [...(sampleSenders ?? [])].map((sender) => propertyValue(sender));
   if (store.admits) {
     for (const roles of Object.values(store.admits)) {
-      for (const role of roles) candidates.push(role, { tag: role }, { type: role });
+      for (const rawRole of roles) { const role = propertyValue(rawRole); candidates.push(role, { tag: role }, { type: role }); }
     }
   }
   return collectParsedUnique(candidates, (c) => store.parseSender!(c));
 }
 
-function unwrapNextState(store: PlainStoreModule, stepped: unknown): unknown {
+function unwrapNextState(store: PlainStoreModule, rawStepped: unknown): unknown {
+  const stepped = propertyValue(rawStepped);
   if (stepped && typeof stepped === "object" && "state" in stepped && "out" in stepped) {
     const candidate = (stepped as { state: unknown }).state;
     if (store.parseState(wireValue(candidate)) !== undefined) return candidate;
@@ -217,10 +252,13 @@ function unwrapNextState(store: PlainStoreModule, stepped: unknown): unknown {
  * `StandardSchemas` roundtrips, invalid-input rejection, and `inv(step(s, e))` preservation.
  */
 export function describeStoreProperties(
-  name: string,
-  store: PlainStoreModule,
-  options: StorePropertyOptions = {},
+  rawName: string,
+  rawStore: PlainStoreModule,
+  rawOptions: StorePropertyOptions = {},
 ): void {
+  const name = propertyText(rawName);
+  const store = propertyValue(rawStore) as PlainStoreModule;
+  const options = propertyValue(rawOptions) as StorePropertyOptions;
   const fuzz = profile(mode);
   const runs = options.runs ?? Math.min(fuzz.runs, 200);
   const seed = options.seed ?? fuzz.seed;
