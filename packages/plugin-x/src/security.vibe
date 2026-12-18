@@ -209,18 +209,24 @@ export async function assertPublicXEndpoint(
   return resolved.url
 }
 
+const twitterDmPolicyAliases: Readonly<Record<string, TwitterDmPolicy>> = {
+  open: "open",
+  pairing: "pairing", pair: "pairing", paired: "pairing",
+  allowlist: "allowlist", allowlisted: "allowlist", allowlistonly: "allowlist", whitelist: "allowlist",
+  disabled: "disabled", disable: "disabled", off: "disabled", closed: "disabled", none: "disabled",
+}
+
+export function readTwitterDmPolicy(value: unknown): TwitterDmPolicy | undefined {
+  if (typeof value !== "string") return undefined
+  const folded = value.normalize("NFKC").replace(/[\u200b-\u200d\ufeff]/g, "")
+    .trim().toLowerCase().replace(/[-_\s'.]+/g, "")
+  return Object.hasOwn(twitterDmPolicyAliases, folded) ? twitterDmPolicyAliases[folded] : undefined
+}
+
 export function resolveTwitterDmPolicy(raw: unknown): TwitterDmPolicy {
-  if (typeof raw !== "string") return DEFAULT_TWITTER_DM_POLICY
-  const normalized = raw.trim().toLowerCase()
-  if (normalized === "") return DEFAULT_TWITTER_DM_POLICY
-  if (
-    normalized === "open" ||
-    normalized === "pairing" ||
-    normalized === "allowlist" ||
-    normalized === "disabled"
-  ) {
-    return normalized
-  }
+  if (typeof raw !== "string" || raw.trim() === "") return DEFAULT_TWITTER_DM_POLICY
+  const read = readTwitterDmPolicy(raw)
+  if (read !== undefined) return read
   logger.warn(
     { src: "plugin:x", value: raw },
     "Unrecognized TWITTER_DM_POLICY value; failing closed to pairing",

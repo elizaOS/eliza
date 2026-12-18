@@ -80,11 +80,28 @@ export function modelClassForXOp(op: XOp): ActionModelClass {
   return xOpModelClass(toSpecOp(op)) === "XTextSmall" ? "TEXT_SMALL" : "TEXT_LARGE"
 }
 
+const xOpAliases: Readonly<Record<string, XOp>> = {
+  post: "post", tweet: "post", publish: "post", createpost: "post", newpost: "post", thread: "post",
+  reply: "reply", replyto: "reply",
+  quote: "quote", quotepost: "quote", quotetweet: "quote",
+  dm: "dm", directmessage: "dm", senddm: "dm", senddirectmessage: "dm",
+  engage: "engage", like: "engage", unlike: "engage", repost: "engage", retweet: "engage",
+  unrepost: "engage", delete: "engage", follow: "engage",
+  read: "read", timeline: "read", feed: "read", mentions: "read", mention: "read",
+  search: "read", profile: "read", dms: "read",
+  status: "status", accountstatus: "status", checkstatus: "status", account: "status",
+}
+
+export function readXOp(value: unknown): XOp | undefined {
+  if (typeof value !== "string") return undefined
+  const folded = value.normalize("NFKC").replace(/[\u200b-\u200d\ufeff]/g, "")
+    .trim().toLowerCase().replace(/[-_\s'.]+/g, "")
+  return Object.hasOwn(xOpAliases, folded) ? xOpAliases[folded] : undefined
+}
+
 function normalizeXOp(params: Record<string, unknown>): XOp {
   const candidate = typeof params.action === "string" ? params.action : params.op
-  const raw = typeof candidate === "string" ? candidate.trim().toLowerCase() : ""
-  const found = X_SUPPORTED_OPS.find((item) => item === raw)
-  return found ?? "status"
+  return readXOp(candidate) ?? "status"
 }
 
 function maybeText(value: MaybeText): string | undefined {

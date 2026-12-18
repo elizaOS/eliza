@@ -1,0 +1,48 @@
+// spec/x/engagement.md, "Fast read/engage/status subactions route to TEXT_SMALL while generation writes route to TEXT_LARGE"; spec/x/index.md, "Direct requests, discovered items and autonomous actions use their own policy gates"
+import { assert, describe, it } from "@effect/vitest"
+import { readTwitterDmPolicy, readXOp, resolveTwitterDmPolicy } from "../src/index.vibe"
+
+describe("One reader for an X operation and a DM policy, however they are spelled", () => {
+  it("reads the canonical operations", () => {
+    assert.deepStrictEqual(
+      ["post", "reply", "quote", "dm", "engage", "read", "status"].map(readXOp),
+      ["post", "reply", "quote", "dm", "engage", "read", "status"],
+    )
+  })
+
+  it("reads the words a model writes for them", () => {
+    assert.deepStrictEqual(
+      ["tweet", "publish", "quote post", "direct message", "direct-message", "like", "retweet", "timeline", "mentions", "account status"].map(readXOp),
+      ["post", "post", "quote", "dm", "dm", "engage", "engage", "read", "read", "status"],
+    )
+    assert.strictEqual(readXOp("dm\u200b"), "dm")
+    assert.strictEqual(readXOp("ｄｍ"), "dm")
+  })
+
+  it("reads the canonical DM policies and their words", () => {
+    assert.deepStrictEqual(
+      ["open", "pairing", "allowlist", "disabled"].map(readTwitterDmPolicy),
+      ["open", "pairing", "allowlist", "disabled"],
+    )
+    assert.deepStrictEqual(
+      ["allow-list", "allow list", "AllowList", "off", "closed", "pair"].map(readTwitterDmPolicy),
+      ["allowlist", "allowlist", "allowlist", "disabled", "disabled", "pairing"],
+    )
+    assert.strictEqual(resolveTwitterDmPolicy("allow-list"), "allowlist")
+  })
+
+  it("leaves an unread operation or policy unread", () => {
+    assert.deepStrictEqual(
+      ["", "  ", "block", "mute", "post reply"].map(readXOp),
+      [undefined, undefined, undefined, undefined, undefined],
+    )
+    assert.deepStrictEqual(
+      ["", "public", "everyone", "friends"].map(readTwitterDmPolicy),
+      [undefined, undefined, undefined, undefined],
+    )
+    assert.strictEqual(readXOp(undefined), undefined)
+    assert.strictEqual(readTwitterDmPolicy(3), undefined)
+    assert.strictEqual(resolveTwitterDmPolicy("friends"), "pairing")
+    assert.strictEqual(resolveTwitterDmPolicy(undefined), "pairing")
+  })
+})
