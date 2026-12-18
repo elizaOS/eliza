@@ -1,0 +1,15 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { inflectionTermKeys } from "../src/utils/inflection-term-keys.vibe"
+
+it('inflectionTermKeys keys the singular of an irregular plural (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  assert.deepStrictEqual(inflectionTermKeys("children"), ["children", "child"])
+  assert.deepStrictEqual(inflectionTermKeys("Women"), ["women", "woman"])
+  assert.deepStrictEqual(inflectionTermKeys("people"), ["people", "person"])
+  assert.deepStrictEqual(inflectionTermKeys("feet"), ["feet", "foot"])
+  assert.deepStrictEqual(inflectionTermKeys("teeth"), ["teeth", "tooth"])
+  assert.deepStrictEqual(inflectionTermKeys("geese"), ["geese", "goose"])
+  assert.deepStrictEqual(inflectionTermKeys("mice"), ["mice", "mouse"])
+  assert.deepStrictEqual(inflectionTermKeys("oxen"), ["oxen", "ox"])
+  assert.deepStrictEqual(inflectionTermKeys("cats"), ["cats", "cat"])
+})
