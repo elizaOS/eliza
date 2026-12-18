@@ -172,11 +172,13 @@ export effect function recordGraphIdentity(claim: GraphIdentity) {
 
 export effect function mergeEntities(tenant: string, targetId: string, sourceIds: readonly string[]) {
   const store = try GraphStore
-  const graph = try store.snapshot(tenant)
-  const sources = [...new Set(sourceIds)]
-  if (!mayMergeEntities(graph.entities, tenant, targetId, sources)) throw new InvalidEntityMerge({ tenant, targetId })
-  const cleaned = cleanMergedEdges(graph.edges, tenant, targetId, sources)
-  return try store.merge(tenant, graph.revision, targetId, sources, cleaned)
+  const wantedTenant = tenant.trim()
+  const wantedTarget = targetId.trim()
+  const graph = try store.snapshot(wantedTenant)
+  const sources = [...new Set(sourceIds.map((sourceId) => sourceId.trim()))]
+  if (!mayMergeEntities(graph.entities, wantedTenant, wantedTarget, sources)) throw new InvalidEntityMerge({ tenant: wantedTenant, targetId: wantedTarget })
+  const cleaned = cleanMergedEdges(graph.edges, wantedTenant, wantedTarget, sources)
+  return try store.merge(wantedTenant, graph.revision, wantedTarget, sources, cleaned)
 }
 
 const runtimeServices = new WeakMap<IAgentRuntime, RelationshipsService>()
