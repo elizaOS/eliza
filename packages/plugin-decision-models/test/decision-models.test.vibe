@@ -19,6 +19,7 @@ import {
   createDecisionModelsPlugin,
   createTypeSafeJevAdapter,
   decideWithFailOpen,
+  parseSystemOneResult,
   resolveCloudflareClefOptions,
   resolveTypeSafeJevOptions,
   validateDecisionParams,
@@ -563,6 +564,26 @@ describe("Validation, fail-open, origin safety, and calibrated mock", () => {
 
     const loopbackOrigin = try validateOriginUrl("http://127.0.0.1:8787/", "test")
     assert.strictEqual(loopbackOrigin, "http://127.0.0.1:8787")
+  })
+
+  it.live("completes a partial score legend from the question's own levels", () => effect {
+    const questions: Readonly<Record<string, DecisionQuestion>> = {
+      urgency: { type: "score", instructions: "rate", criteria: ["low", "medium", "high"] },
+    }
+    const partial = try parseSystemOneResult(
+      { answers: { urgency: { type: "score", score: 2, legend: { "2": "high urgency" }, probabilities: { "0": 0.05, "1": 0.15, "2": 0.8 }, confidence: 0.81 } } },
+      questions,
+      "test",
+      "fallback",
+      1,
+    )
+    if (partial.answers.urgency?.type === "score") {
+      assert.strictEqual(partial.answers.urgency.legend["0"], "low")
+      assert.strictEqual(partial.answers.urgency.legend["1"], "medium")
+      assert.strictEqual(partial.answers.urgency.legend["2"], "high urgency")
+    } else {
+      assert.fail("expected score answer")
+    }
   })
 
   it.live("calibrated mock is deterministic and supports custom resolver overrides", () => effect {
