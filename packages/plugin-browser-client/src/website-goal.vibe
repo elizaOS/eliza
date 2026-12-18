@@ -128,8 +128,8 @@ export function parseGoalContract(originalRedactedRequest: string, rawModelOutpu
       specEntries.push({
         exactKeys,
         textNonempty: textStr.length > 0,
-        conditionNonblank: condStr.trim().length > 0,
-        conditionUnits: condStr.length,
+        conditionNonblank: condStr.replace(/[\p{Default_Ignorable_Code_Point}\u115f\u1160\u17b4\u17b5\u180e\u180f\u2800\u3164\uffa0\ufffc]/gu, "").trim().length > 0,
+        conditionUnits: condStr.replace(/[\p{Default_Ignorable_Code_Point}\u115f\u1160\u17b4\u17b5\u180e\u180f\u2800\u3164\uffa0\ufffc]/gu, "").trim().length,
         role: roleStr,
         kind: kindStr,
       })
