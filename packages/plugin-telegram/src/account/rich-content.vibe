@@ -83,9 +83,11 @@ export function extractEntities(raw: tl.RawMessage): readonly TelegramMessageEnt
       case "messageEntityBlockquote":
         out.push({ type: "blockquote", ...span, ...(entity.collapsed === true ? { collapsed: true } : {}) })
         break
-      case "messageEntityCustomEmoji":
-        out.push({ type: "customEmoji", ...span, documentId: entity.documentId.toString() })
+      case "messageEntityCustomEmoji": {
+        const documentId = entity.documentId.toString()
+        if (/^[1-9]\d*$/.test(documentId)) out.push({ type: "customEmoji", ...span, documentId })
         break
+      }
       default:
         break
     }
