@@ -133,11 +133,19 @@ export const ANDROID_VOICE_PROBES = Object.freeze([
 const PROLOGUE_EPILOGUE =
   /^(bti\b|endbr64\b|nop\b|hint\b|paciasp\b|autiasp\b|pacibsp\b|autibsp\b|stp\s+x29, x30|ldp\s+x29, x30|mov\s+x29, sp|pushq?\s+%rbp|popq?\s+%rbp|movq?\s+%rsp, %rbp)/;
 
+// eslint-disable-next-line no-control-regex
+export function symbolText(value) {
+  // Whitespace controls become a space first, so lines/tabs never join
+  // two tokens into one; the remaining controls and invisibles strip.
+  return value.replace(/[\t\n\r\v\f]/g, " ").replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim();
+}
+
 /** Split `llvm-objdump -d` output into {symbol: [instruction text]}. */
 export function splitDisassembly(text) {
   const out = {};
   let current = null;
-  for (const line of text.split("\n")) {
+  for (const rawLine of text.split("\n")) {
+    const line = symbolText(rawLine);
     const header = line.match(/^[0-9a-f]+ <([^>]+)>:$/);
     if (header) {
       current = header[1];
@@ -161,7 +169,8 @@ export function splitDisassembly(text) {
 // setup and without the alignment padding the linker puts after it.
 function bodyUntilReturn(instructions) {
   const body = [];
-  for (const insn of instructions) {
+  for (const rawInsn of instructions) {
+    const insn = symbolText(rawInsn);
     if (!insn || PROLOGUE_EPILOGUE.test(insn)) continue;
     body.push(insn);
     if (/^retq?$/.test(insn)) break;
@@ -327,6 +336,7 @@ export function assertAndroidVoiceLibrary({ lib, objdump, nm }) {
   return { abiVersion, probes, loadAlignment: alignment };
 }
 
-function hasExportedSymbol(symbols, name) {
-  return new RegExp(`\\b_?${name}\\b`).test(symbols);
+export function hasExportedSymbol(symbols, name) {
+  const escaped = symbolText(name).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`\\b_?${escaped}\\b`).test(symbolText(symbols));
 }
