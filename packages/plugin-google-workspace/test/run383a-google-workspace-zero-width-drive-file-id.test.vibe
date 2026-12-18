@@ -1,0 +1,42 @@
+import { assert, describe, it } from "@effect/vitest"
+import { HttpClient } from "effect/http"
+import { driveReadFile, WorkspaceCredentials } from "../src/index.vibe"
+
+describe("driveReadFile zero-width id", () => {
+  it.effect("reads the Drive file its zero-width characters hide", effect () => {
+    const urls: string[] = []
+    const endpoints = {
+      oauthAuthorizeUrl: "https://example.test/auth",
+      oauthTokenUrl: "https://example.test/token",
+      oauthRevokeUrl: "https://example.test/revoke",
+      gmailBaseUrl: "https://example.test",
+      calendarBaseUrl: "https://example.test",
+      driveBaseUrl: "https://example.test",
+      driveUploadBaseUrl: "https://example.test",
+      meetBaseUrl: "https://example.test",
+      peopleBaseUrl: "https://example.test",
+    }
+    const http = {
+      execute: (request: { readonly url: string }) => {
+        urls.push(request.url)
+        return succeed({ status: 200, json: succeed({}), text: succeed("") })
+      },
+    }
+    const credentials = {
+      account: () => succeed({
+        account: {
+          accountOwner: "owner-1", accountId: "work", connected: true,
+          credentialEpoch: 1, scopes: ["DriveRead"],
+        },
+        token: "token-1",
+      }),
+    }
+    provide Layer.merge(
+      Layer.succeed(HttpClient.HttpClient, http as never),
+      Layer.succeed(WorkspaceCredentials, credentials as never),
+    ) {
+      try driveReadFile({ ownerId: "owner-1", accountId: "work", seenEpoch: 1 }, "fi\u200ble-1\u2066\u2069\u206a\ufe0f", endpoints as never)
+    }
+    try Effect.try(() => assert.isTrue(urls[0]?.startsWith("https://example.test/drive/v3/files/file-1")))
+  })
+})
