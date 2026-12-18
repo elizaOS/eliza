@@ -11,7 +11,7 @@ import {
 import { mapsModule, mapsPlugin } from "../src/index.vibe"
 import { addressArea, createMapsPlugin, phonePositionProvider } from "../src/plugin.vibe"
 import { mapsNavigationRelay, type MapsDeviceNavigation } from "../src/relay.vibe"
-import { AgentSavedPlace, type AgentSavedPlaceStore } from "../src/saves.vibe"
+import { agentSaves, AgentSavedPlace, type AgentSavedPlaceStore } from "../src/saves.vibe"
 import { mapsService, type MapsCloudLink } from "../src/service.vibe"
 
 const ferry = { latitude: 37.7955, longitude: -122.3937 }
@@ -765,6 +765,15 @@ it.effect('Keep my saved places safe on this phone: saving the same place again 
     try Effect.try(() => assert.deepStrictEqual({ sameId: first.id === again.id, labels: listed.map((item) => item.label), refused: refused.code, kept },
       { sameId: true, labels: ["Ferry Building", "Pin"], refused: "storage", kept: "{\"version\":2}" }))
   }
+})
+
+it.effect('Keep my saved places safe on this phone: a saved-place history whose commit time cannot be read is refused as storage, never written over (spec/maps/savedPlaces.md, "Story: Keep my saved places safe on this phone")', effect () => {
+  const place = { provider: "google", providerPlaceId: "ferry", name: "Ferry Building", coordinates: ferry, categories: [] }
+  const savedPlace = { id: "maps-place:ferry", ownerEntityId: "owner", place, label: "Ferry", createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z" }
+  const text = JSON.stringify({ version: 1, ownerEntityId: "owner", savedPlaces: [savedPlace], changes: [{ key: "k", digest: "d", mutationId: "m", committedAt: "not-a-date", result: savedPlace }] })
+  const store: AgentSavedPlaceStore = { read: () => sync(() => ({ revision: 1, text })), write: () => sync(() => false) }
+  const refused = try Effect.flip(agentSaves(store).list("owner"))
+  try Effect.try(() => assert.strictEqual(refused.code, "storage"))
 })
 
 function linkFake(offered: unknown = offer) {
