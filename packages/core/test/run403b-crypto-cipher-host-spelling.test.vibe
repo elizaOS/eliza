@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { cipherHostText, cipherHostValue } from "../src/utils/crypto-primitives.vibe"
+
+it("A secret cipher host reads past its spelling", () => {
+  assert.strictEqual(cipherHostText(" create\u2066Cipheriv "), "createCipheriv")
+  assert.strictEqual(cipherHostText("getBuiltin\u2069Module"), "getBuiltinModule")
+  assert.strictEqual(cipherHostText("pro\u206acess"), "process")
+  assert.deepStrictEqual(cipherHostValue({ method: "a\ufe0f", note: " keep\u200cme\u2069 " }), { method: "a", note: " keep\u200cme\u2069 " })
+})
