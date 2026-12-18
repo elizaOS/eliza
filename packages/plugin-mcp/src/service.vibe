@@ -41,7 +41,8 @@ function parseServerConfig(raw: unknown): McpServerConfig | undefined {
   if (!isSchemaNode(raw)) return undefined
   const enabled = typeof raw.enabled === "boolean" ? raw.enabled : true
   const serverEpoch = typeof raw.serverEpoch === "number" && Number.isSafeInteger(raw.serverEpoch) && raw.serverEpoch > 0 ? raw.serverEpoch : 1
-  if (raw.transport === "StdioTransport" || raw.type === "stdio") {
+  const declared = raw.transport ?? raw.type
+  if (declared === "StdioTransport" || declared === "stdio" || (declared === undefined && typeof raw.command === "string")) {
     if (typeof raw.command !== "string" || raw.command.trim() === "") return undefined
     const args = Array.isArray(raw.args) && raw.args.every((item): item is string => typeof item === "string") ? raw.args : []
     const env: Record<string, string> = {}
@@ -52,7 +53,7 @@ function parseServerConfig(raw: unknown): McpServerConfig | undefined {
     }
     return { transport: "StdioTransport", command: raw.command, args, env, enabled, serverEpoch }
   }
-  if (raw.transport === "HttpTransport" || raw.type === "http" || raw.type === "streamable-http") {
+  if (declared === "HttpTransport" || declared === "http" || declared === "streamable-http" || (declared === undefined && typeof raw.url === "string")) {
     if (typeof raw.url !== "string" || raw.url.trim() === "") return undefined
     return { transport: "HttpTransport", url: raw.url, enabled, serverEpoch }
   }
@@ -71,7 +72,7 @@ export function parseMcpServersSetting(raw: unknown): Record<string, McpServerCo
     }
   }
   if (!isSchemaNode(value)) return {}
-  const container = isSchemaNode(value.servers) ? value.servers : value
+  const container = isSchemaNode(value.mcpServers) ? value.mcpServers : isSchemaNode(value.servers) ? value.servers : value
   const servers: Record<string, McpServerConfig> = {}
   for (const [serverId, entry] of Object.entries(container)) {
     const parsed = parseServerConfig(entry)

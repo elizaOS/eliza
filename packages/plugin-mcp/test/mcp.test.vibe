@@ -15,6 +15,7 @@ import defaultMcpPlugin, {
   mcpServiceKey,
   mcpToolActions,
   mcpToolParameters,
+  parseMcpServersSetting,
   projectMcpSchema,
   validateMcpHttpUrl,
 } from "../src/index.vibe"
@@ -604,3 +605,17 @@ it.live('projectMcpSchema partitions wire and instruction constraints and McpSer
     assert.strictEqual(afterStop[0]?.status, "disconnected")
   })
 }), 30_000)
+
+it.effect('MCP_SERVERS accepts the standard mcpServers shape with command/url entries (spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider")', effect () => {
+  try Effect.try(() => {
+    const parsed = parseMcpServersSetting(JSON.stringify({
+      mcpServers: {
+        files: { command: "npx", args: ["-y", "server-files"], env: { ROOT: "/tmp" } },
+        remote: { url: "https://mcp.example.com/mcp" },
+      },
+    }))
+    assert.deepStrictEqual(Object.keys(parsed).sort(), ["files", "remote"])
+    assert.strictEqual(parsed.files?.transport, "StdioTransport")
+    assert.strictEqual(parsed.remote?.transport, "HttpTransport")
+  })
+})
