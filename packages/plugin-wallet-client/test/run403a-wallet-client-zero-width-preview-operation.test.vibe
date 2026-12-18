@@ -25,6 +25,8 @@ describe("wallet zero-width preview operation", () => {
       assert.strictEqual(preview.operation, "AssetTransfer")
       assert.strictEqual(sent[0]?.includes("AssetTransfer"), true)
       assert.strictEqual(sent[0]?.includes("LocalSigner"), true)
+      assert.strictEqual(sent[0]?.includes("WalletQuote"), true)
+      assert.strictEqual(sent[0]?.includes("\"evm\""), true)
     })
   })
 })
