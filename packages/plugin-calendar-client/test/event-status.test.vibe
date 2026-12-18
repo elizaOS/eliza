@@ -1,0 +1,51 @@
+// spec/calendar/actions.md, "A period is free only when no blocking event overlaps it"; spec/calendar/linkedSync.md, "A link writes only to a verified owner destination, and a saved destination never switches"
+import { describe, expect, it } from "@effect/vitest"
+import { calendarEventCancelled, calendarEventMarkedFree, readCalendarEventStatus, readCalendarTransparency } from "../src/index.vibe"
+
+describe("One reader for an event status and transparency, however a provider spells it", () => {
+  it("reads the canonical statuses and the spellings each surface used to miss", () => {
+    expect(["confirmed", "tentative", "cancelled"].map(readCalendarEventStatus))
+      .toEqual(["confirmed", "tentative", "cancelled"])
+    expect(["Canceled", "CANCELLED", " cancelled ", "provisional", "CONFIRMED"].map(readCalendarEventStatus))
+      .toEqual(["cancelled", "cancelled", "cancelled", "tentative", "confirmed"])
+    expect(readCalendarEventStatus("cancelled\u200b")).toBe("cancelled")
+    expect(["cancel\u2060led", "cancel\u00adled", "cancel\u034fled"].map(calendarEventCancelled))
+      .toEqual([true, true, true])
+    expect(readCalendarEventStatus("ｃａｎｃｅｌｅｄ")).toBe("cancelled")
+  })
+
+  it("cancels only for a cancelled status, however spelled", () => {
+    expect(["cancelled", "canceled", " Cancelled "].map(calendarEventCancelled))
+      .toEqual([true, true, true])
+    expect(["confirmed", "tentative", "", "moved"].map(calendarEventCancelled))
+      .toEqual([false, false, false, false])
+    expect(calendarEventCancelled(undefined)).toBe(false)
+    expect(calendarEventCancelled(null)).toBe(false)
+  })
+
+  it("reads transparency and show-as words through the one table", () => {
+    expect(["opaque", "transparent", "busy", "free"].map(readCalendarTransparency))
+      .toEqual(["opaque", "transparent", "opaque", "transparent"])
+    expect(["TRANSPARENT", " Free ", "workingElsewhere", "oof", "tentative", "out of office"].map(readCalendarTransparency))
+      .toEqual(["transparent", "transparent", "opaque", "opaque", "opaque", "opaque"])
+    expect(readCalendarTransparency("transparent\u200b")).toBe("transparent")
+  })
+
+  it("marks free only for a transparent showing, however spelled", () => {
+    expect(["transparent", "free", " Available "].map(calendarEventMarkedFree))
+      .toEqual([true, true, true])
+    expect(["opaque", "busy", "tentative", "oof", "", "private"].map(calendarEventMarkedFree))
+      .toEqual([false, false, false, false, false, false])
+    expect(calendarEventMarkedFree(undefined)).toBe(false)
+    expect(calendarEventMarkedFree(null)).toBe(false)
+  })
+
+  it("leaves an unread status or transparency unread", () => {
+    expect(["", "  ", "moved", "confirmed tentative", "organizer"].map(readCalendarEventStatus))
+      .toEqual([undefined, undefined, undefined, undefined, undefined])
+    expect(["", "private", "public", "default"].map(readCalendarTransparency))
+      .toEqual([undefined, undefined, undefined, undefined])
+    expect(readCalendarEventStatus(undefined)).toBeUndefined()
+    expect(readCalendarTransparency(null)).toBeUndefined()
+  })
+})
