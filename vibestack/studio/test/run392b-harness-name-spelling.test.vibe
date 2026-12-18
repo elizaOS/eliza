@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { harnessText, positiveGuardEvaluation, refusalFile, witnessAction, witnessFile } from "../../gen/harness.ts"
+
+it("A harness name reads past its spelling", () => {
+  assert.strictEqual(harnessText(" goal\u2066 "), "goal")
+  assert.strictEqual(witnessAction("reach\u2069"), "eval_witnessStep_reach")
+  assert.strictEqual(witnessFile("model\u206a"), "model.witness.qnt")
+  assert.strictEqual(positiveGuardEvaluation("guard\ufe0f"), "eval_guard__0")
+  assert.strictEqual(refusalFile("model\u2066"), "model.refusal.run.qnt")
+})
