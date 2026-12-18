@@ -22,12 +22,14 @@ export function isActiveMemoryEvidence(memory: {
   metadata?: unknown
   content?: unknown
 }): boolean {
-  if (isProtectedMemoryEvidence(memory)) return true
   const metadata = isObjectRecord(memory.metadata) ? memory.metadata : {}
-  return (
-    metadata.extractionStatus !== "source_invalidated"
-    && metadata.extractionReviewRequired !== true
-  )
+  if (
+    metadata.extractionStatus === "source_invalidated"
+    || metadata.extractionReviewRequired === true
+  ) {
+    return false
+  }
+  return true
 }
 
 export function hasNoPersonalExtractionSources({
