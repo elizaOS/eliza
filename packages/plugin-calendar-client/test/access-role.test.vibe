@@ -1,0 +1,42 @@
+// spec/calendar/actions.md, "A write goes to the active account's writable calendar, at once only for the resident calendar"; spec/calendar/linkedSync.md, "A link writes only to a verified owner destination, and a saved destination never switches"
+import { describe, expect, it } from "@effect/vitest"
+import { calendarAccessRank, calendarAccessRoleWritable, readCalendarAccessRole } from "../src/index.vibe"
+
+describe("One reader for a calendar access role, however a provider spells it", () => {
+  it("reads the canonical roles and the spellings each surface used to miss", () => {
+    expect(["none", "freeBusyReader", "reader", "writer", "owner"].map(readCalendarAccessRole))
+      .toEqual(["none", "freeBusyReader", "reader", "writer", "owner"])
+    expect(["OWNER", " owner ", "Writer", "writerWithoutPrivateAccess", "editor", "can edit"].map(readCalendarAccessRole))
+      .toEqual(["owner", "owner", "writer", "writer", "writer", "writer"])
+    expect(["Reader", "read-only", "viewer", "free-busy-reader", "freeBusyRead", "NoAccess"].map(readCalendarAccessRole))
+      .toEqual(["reader", "reader", "reader", "freeBusyReader", "freeBusyReader", "none"])
+    expect(readCalendarAccessRole("writer\u200b")).toBe("writer")
+    expect(readCalendarAccessRole("ｏｗｎｅｒ")).toBe("owner")
+  })
+
+  it("writes only for a writer or owner role, however spelled", () => {
+    expect(["owner", "OWNER", " writer ", "editor", "delegateWithPrivateEventAccess"].map(calendarAccessRoleWritable))
+      .toEqual([true, true, true, true, true])
+    expect(["reader", "freeBusyReader", "none", "viewer", "", "sometimes"].map(calendarAccessRoleWritable))
+      .toEqual([false, false, false, false, false, false])
+    expect(calendarAccessRoleWritable(undefined)).toBe(false)
+    expect(calendarAccessRoleWritable(null)).toBe(false)
+  })
+
+  it("ranks copies by the role each spelling names, unread above none", () => {
+    expect(["owner", "writer", "reader", "freeBusyReader", "none"].map(calendarAccessRank))
+      .toEqual([5, 4, 3, 2, 0])
+    expect(["OWNER", " writer ", "read-only", "free-busy-reader", "NoAccess"].map(calendarAccessRank))
+      .toEqual([5, 4, 3, 2, 0])
+    expect(calendarAccessRank("sometimes")).toBe(1)
+    expect(calendarAccessRank("")).toBe(1)
+    expect(calendarAccessRank(undefined)).toBe(1)
+  })
+
+  it("leaves an unread role unread", () => {
+    expect(["", "  ", "sometimes", "owner reader", "organizer"].map(readCalendarAccessRole))
+      .toEqual([undefined, undefined, undefined, undefined, undefined])
+    expect(readCalendarAccessRole(undefined)).toBeUndefined()
+    expect(readCalendarAccessRole(null)).toBeUndefined()
+  })
+})
