@@ -95,10 +95,17 @@ function findBlockedFlag(args: readonly string[], blockedFlags: ReadonlySet<stri
   return undefined
 }
 
+const VALUE_FLAGS_BEFORE_SUBCOMMAND = new Set(["-c", "--config", "--import-map", "--lock", "--cert", "--env-file"])
+
 function firstPositionalArg(args: readonly string[]): string | undefined {
-  for (const arg of args) {
-    const trimmed = arg.trim()
-    if (trimmed !== "" && !trimmed.startsWith("-")) return trimmed.toLowerCase()
+  for (let index = 0; index < args.length; index += 1) {
+    const trimmed = (args[index] ?? "").trim()
+    if (trimmed === "") continue
+    if (VALUE_FLAGS_BEFORE_SUBCOMMAND.has(trimmed)) {
+      index += 1
+      continue
+    }
+    if (!trimmed.startsWith("-")) return trimmed.toLowerCase()
   }
   return undefined
 }
