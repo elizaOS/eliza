@@ -87,7 +87,11 @@ export effect function trashReviewedMedia(
   const access = try tryPromise(() => device.libraryAccess())
   const stillPermitted = input.item.id === input.reviewed.itemId && libraryPermits(access)
   try requireMediaFence(input.reviewed, input.observed, "TrashMedia", stillPermitted, false)
-  return try tryPromise(() => device.setTrashed(input.item, true))
+  const changed = try tryPromise(() => device.setTrashed(input.item, true))
+  if (changed.id !== input.item.id || changed.trashed !== true) {
+    throw new MediaSelectionRefused({ operation: "TrashMedia", itemId: input.reviewed.itemId })
+  }
+  return changed
 }
 
 export effect function permanentlyDeleteReviewedMedia(
