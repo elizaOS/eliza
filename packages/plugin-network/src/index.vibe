@@ -74,6 +74,17 @@ export function confirmedReceiptState(receipt: { readonly previous: string; read
   const previous = readable(receipt.previous)
   if (current !== sent) return undefined
   if (!Object.values(stateName).includes(previous)) return undefined
+  // committedAt must be a strict offset-bearing ISO instant naming a real
+  // calendar day: bare Date.parse accepts non-ISO strings and rolls
+  // impossible dates (2026-02-30) into the next month.
+  const instant = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|([+-])(\d{2}):(\d{2}))$/.exec(receipt.committedAt)
+  if (instant === null) return undefined
+  const [year, month, day, hour, minute, second] = instant.slice(1, 7).map(Number)
+  const offsetHour = instant[8] === undefined ? 0 : Number(instant[8])
+  const offsetMinute = instant[9] === undefined ? 0 : Number(instant[9])
+  if (hour > 23 || minute > 59 || second > 59 || offsetHour > 23 || offsetMinute > 59) return undefined
+  const calendarDay = new Date(Date.UTC(year, month - 1, day))
+  if (calendarDay.getUTCFullYear() !== year || calendarDay.getUTCMonth() !== month - 1 || calendarDay.getUTCDate() !== day) return undefined
   if (!Number.isFinite(Date.parse(receipt.committedAt))) return undefined
   return current
 }
