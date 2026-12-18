@@ -165,6 +165,7 @@ const GoogleFitSession = Schema.Struct({
   startTimeMillis: Schema.Union([Schema.String, Schema.Number]),
   endTimeMillis: Schema.Union([Schema.String, Schema.Number]),
   activityType: Schema.optionalKey(Schema.Number),
+  deleted: Schema.optionalKey(Schema.Boolean),
   name: Schema.optionalKey(Schema.String),
   application: Schema.optionalKey(Schema.Struct({ packageName: Schema.optionalKey(Schema.String), name: Schema.optionalKey(Schema.String) })),
 })
@@ -414,6 +415,7 @@ export effect function decodeGoogleFitPayload(ownerId: string, payload: unknown)
     }
   }
   for (const session of decoded.value.session ?? []) {
+    if (session.deleted === true) continue
     const span = makeSpan(parseTimestampMs(session.startTimeMillis), parseTimestampMs(session.endTimeMillis))
     if (span === undefined) continue
     const sourceId = googleFitSourceId(session.application?.packageName ?? session.application?.name ?? session.name)
