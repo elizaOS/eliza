@@ -128,7 +128,7 @@ export effect function fenceSqliteLease(path: string, nextLease: SqliteLease) {
       open: false,
       inTransaction: false,
     }
-    if (!canAcquireLease(state, nextLease.processKey, nextLease.leaseGeneration)) {
+    if (!Number.isSafeInteger(nextLease.leaseGeneration) || !canAcquireLease(state, nextLease.processKey, nextLease.leaseGeneration)) {
       throw new SqliteFailure({ reason: "lease generation must strictly increase for a non-empty process key" })
     }
     try Effect.try({
@@ -164,7 +164,7 @@ export effect function openSqlite(path: string, agentId: string, lease: SqliteLe
       observedGeneration: lease.leaseGeneration,
       absolutePath: absolute,
     }
-    if (!mayOpenSqlite(owner, authoritativeLease, request)) {
+    if (!Number.isSafeInteger(lease.leaseGeneration) || !mayOpenSqlite(owner, authoritativeLease, request)) {
       throw new SqliteFailure({ reason: "database belongs to another agent or the process lease is stale or invalid" })
     }
     try Effect.try({
