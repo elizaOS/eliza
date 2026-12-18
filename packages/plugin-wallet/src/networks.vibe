@@ -88,7 +88,7 @@ export function networkPlan(setting: Setting, family: WalletFamily): NetworkPlan
   const evm = family === "EvmWallet"
   const prefix = evm ? "WALLET_EVM" : "WALLET_SOLANA"
   const rpc = setting(`${prefix}_RPC_URL`)
-  const chainId = setting(`${prefix}_CHAIN_ID`)
+  const chainId = setting(`${prefix}_CHAIN_ID`).replace(/[\p{Default_Ignorable_Code_Point}\u2800\u3164\uffa0\ufffc]/gu, "")
   if (rpc === "" || chainId === "") return undefined
   const feeCap = setting(`${prefix}_MAX_FEE_ATOMIC`)
   return {
