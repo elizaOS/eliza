@@ -44,7 +44,7 @@ const repeatOf: Readonly<Record<ReminderRecurrence, Repeat>> = {
   none: "NoRepeat", daily: "Daily", weekdays: "Weekdays", weekly: "Weekly", monthly: "Monthly", yearly: "Yearly",
 }
 
-const oneOf = <T extends string>(choices: readonly T[]) => (value: unknown): T | undefined => choices.find((choice) => choice === value)
+const oneOf = <T extends string>(choices: readonly T[]) => (value: unknown): T | undefined => typeof value === "string" ? choices.find((choice) => choice === value.trim().toLowerCase()) : undefined
 
 export const listColorOf = oneOf(listColors)
 export const listIconOf = oneOf(listIcons)
