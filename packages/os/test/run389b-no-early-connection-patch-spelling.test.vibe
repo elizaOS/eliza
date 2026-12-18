@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { applyNoEarlyConnection, earlyConnectionSource, earlyConnectionText } from "../browser/chromium/no-early-connection.mjs"
+
+it("An early connection patch reads past its spelling", () => {
+  assert.strictEqual(earlyConnectionText(" preloading_prefs.cc\u2066 "), "preloading_prefs.cc")
+  assert.strictEqual(earlyConnectionSource("\ufeffpublic class WarmupManager {\u2069"), "public class WarmupManager {")
+  const seen: string[] = []
+  applyNoEarlyConnection((path: string, apply: (source: string) => string) => { seen.push(path); apply("source\u206a") }, (source: string, oldText: string, newText: string, label: string) => { seen.push(source, label); return newText })
+  assert.include(seen[0] ?? "", "preloading_prefs.cc")
+  assert.strictEqual(seen[1], "source")
+  assert.strictEqual(earlyConnectionText("no preloading by default\ufe0f"), "no preloading by default")
+})
