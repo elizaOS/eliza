@@ -11,50 +11,7 @@ export function tsGenNameText(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
 }
 
-// eslint-disable-next-line no-control-regex
-export function tsGenNameSource(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
-}
 
-const tsGenNameValueIdFields = new Set(["name", "predicate", "type", "kind", "source"])
-const tsGenNameValueSourceFields = new Set([])
-export function tsGenNameValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
-  if (typeof value === "string") {
-    if (tsGenNameValueIdFields.has(field)) return tsGenNameText(value)
-    if (tsGenNameValueSourceFields.has(field)) return tsGenNameSource(value)
-    return value
-  }
-  if (Array.isArray(value)) {
-    if (depth >= 32) return value
-    if (seen.has(value)) return seen.get(value)
-    const items: unknown[] = []
-    seen.set(value, items)
-    for (const item of value) items.push(tsGenNameValue(item, depth + 1, seen, field))
-    return items
-  }
-  if (typeof value === "object" && value !== null) {
-    const proto = Object.getPrototypeOf(value)
-    if (proto !== Object.prototype && proto !== null) return value
-    if (depth >= 32) return value
-    if (seen.has(value)) return seen.get(value)
-    const plain: Record<string, unknown> = {}
-    seen.set(value, plain)
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      const clean = tsGenNameText(key)
-      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
-      const childField = typeof item === "string" && (tsGenNameValueIdFields.has(field) || tsGenNameValueSourceFields.has(field)) ? field : clean
-      const cleaned = tsGenNameValue(item, depth + 1, seen, childField)
-      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
-      else plain[clean] = cleaned
-    }
-    return plain
-  }
-  return value
-}
-
-export function tsGenNameName(value: unknown): string {
-  return typeof value === "string" ? tsGenNameText(value) : ""
-}
 
 export const EMITTED = ["Event", "opaque", "inv", "enabled", "step", "parseEvent", "parseState", "parseLegacyState", "parseStoredState", "encodeStoredState", "parseSender", "toWireJson", "encodeState", "admits", "initialHolds", "current", "event", "raw", "Secret", "Plain", "Checked"];
 /** Prefixes reserved for the helpers a module may carry for itself, each named `<helper>_<module>`, and for local bindings. */
@@ -102,8 +59,8 @@ export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, loc
   const refined = (t: Transition, before: string, after: string) => {
     const [from, to] = [before, after].map((s) => `${L(refines!.fn)}(${s})`);
     const u = refines!.of.transitions.find((u) => tsGenNameText(u.name) === tsGenNameText(t.name));
-    const guard = u?.guard ? `${abstract(u.guard)}(${[from, ...u.guardParams].join(", ")}) && ` : "";
-    return `${to} === ${from}${u ? ` || (${guard}${to} === ${abstract(u.name)}(${[from, ...u.params.map((p) => p.name)].join(", ")})${u.emits ? ".state" : ""})` : ""}`;
+    const guard = u?.guard ? `${abstract(tsGenNameText(u.guard))}(${[from, ...u.guardParams].join(", ")}) && ` : "";
+    return `${to} === ${from}${u ? ` || (${guard}${to} === ${abstract(tsGenNameText(u.name))}(${[from, ...u.params.map((p) => tsGenNameText(p.name))].join(", ")})${u.emits ? ".state" : ""})` : ""}`;
   };
   // Who sent an event is never part of it: the program passes it to `enabled` and `step` from what it trusts.
   const carried = (t: Transition) => t.params.filter((p) => tsGenNameText(p.name) !== SENDER);
@@ -118,7 +75,7 @@ export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, loc
     ``,
     `/** One variant per transition in the spec${sender ? `, without \`${SENDER}\`: who sent it is passed beside it` : ""}. */`,
     `export type ${L("Event")} =`,
-    ...transitions.map((t) => `  | { type: ${JSON.stringify(t.name)}${carried(t).map((p) => `; ${p.name}: ${carriedType(p.type)}`).join("")} }`).map((l, i, all) => (i === all.length - 1 ? l + ";" : l)),
+    ...transitions.map((t) => `  | { type: ${JSON.stringify(tsGenNameText(t.name))}${carried(t).map((p) => `; ${tsGenNameText(p.name)}: ${carriedType(p.type)}`).join("")} }`).map((l, i, all) => (i === all.length - 1 ? l + ";" : l)),
   );
   // The program gives each opaque function, and replay the table a trace chose (simulate.ts, `standIn`). The proof
   // knows one only by its type and the laws assumed of it: LemmaScript declares an extern without its body.
@@ -162,7 +119,7 @@ export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, loc
     const contract = t ? [
       ...(refines ? [`  //@ ensures ${given}(${refined(t, params[0].name, after)})`] : []),
       ...always.map((a) => `  //@ ensures ${given}${L(a)}(${after})`),
-      ...steps.map((r) => `  //@ ensures ${given}${L(r.name)}(${[params[0].name, ...(r.via ? [JSON.stringify(t.name)] : []), after, ...(r.out ? [t.emits ? "\\result.out" : "[]"] : [])].join(", ")})`),
+      ...steps.map((r) => `  //@ ensures ${given}${L(r.name)}(${[params[0].name, ...(r.via ? [JSON.stringify(tsGenNameText(t.name))] : []), after, ...(r.out ? [t.emits ? "\\result.out" : "[]"] : [])].join(", ")})`),
     ] : laws.some((l) => tsGenNameText(l.name) === tsGenNameText(d.name)) ? [`  //@ ensures \\result === true`] : [];
     out.push(
       ``,
@@ -173,24 +130,24 @@ export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, loc
       `}`,
     );
   }
-  const call = (fn: string, params: string[]) => `${L(fn)}(${["current", ...params.map((p) => (tsGenNameText(p) === SENDER ? p : `event.${p}`))].join(", ")})`;
+  const call = (fn: string, params: string[]) => `${L(tsGenNameText(fn))}(${["current", ...params.map((p) => (tsGenNameText(p) === SENDER ? SENDER : `event.${tsGenNameText(p)}`))].join(", ")})`;
   const admits = (t: Transition) => call(t.guard!, t.guardParams);
   const applies = (t: Transition) => call(t.name, t.params.map((p) => p.name));
-  const when = (t: Transition) => `event.type === ${JSON.stringify(t.name)}`;
+  const when = (t: Transition) => `event.type === ${JSON.stringify(tsGenNameText(t.name))}`;
   // An event may carry more than its type names, which `parseEvent` drops; a state or a sender is exactly its type.
   const carries = parsers();
   const events = transitions.map((t) => {
     const ps = carried(t);
-    if (!ps.length) return `    if (type === ${JSON.stringify(t.name)}) return { type: ${JSON.stringify(t.name)} };`;
+    if (!ps.length) return `    if (type === ${JSON.stringify(tsGenNameText(t.name))}) return { type: ${JSON.stringify(tsGenNameText(t.name))} };`;
     const steps = ps.flatMap((p, i) => {
-      const keyLit = JSON.stringify(p.name);
+      const keyLit = JSON.stringify(tsGenNameText(p.name));
       return [
         `const r${i} = Object.hasOwn(raw, ${keyLit}) ? raw[${keyLit}] : undefined;`,
         `const p${i} = ${carries.parse(`r${i}`, p.type)};`,
         `if (p${i} === undefined) return undefined;`,
       ];
     });
-    return `    if (type === ${JSON.stringify(t.name)}) { ${steps.join(" ")} return { ${[`type: ${JSON.stringify(t.name)}`, ...ps.map((p, i) => `${p.name}: p${i}`)].join(", ")} }; }`;
+    return `    if (type === ${JSON.stringify(tsGenNameText(t.name))}) { ${steps.join(" ")} return { ${[`type: ${JSON.stringify(tsGenNameText(t.name))}`, ...ps.map((p, i) => `${tsGenNameText(p.name)}: p${i}`)].join(", ")} }; }`;
   });
   // As the spec declares the type, whose fields keep the names of their types, a secret's too: an inferred type may not.
   const whole = (t: Json, supportLegacyMapKeys = false) => {
