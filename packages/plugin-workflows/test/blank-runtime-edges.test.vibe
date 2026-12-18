@@ -1,6 +1,6 @@
 // spec/agent/plugins/profile.md, "The worker never receives the credential, the launch token or the storage key"; spec/workflow/execution.md, "A wakeup reserves the earliest due attempt for a persisted run"; spec/core/occurrenceWindow.md, "An occurrence more than thirty minutes past its scheduled instant is missed, and stays missed"; spec/workflow/execution.md, "A worker that overruns its run, its check or its line is stopped"
 import { assert, it } from "@effect/vitest"
-import { workflowsRuntimeId, workflowsRuntimeText, workflowsRuntimeDraft, workflowsRuntimeIds, workflowsRuntimeNotice, workflowsRuntimeService, workflowsRuntimeValue } from "../src/runtime.vibe"
+import { workflowsRuntimeId, workflowsRuntimeText, workflowsRuntimeBlankScheduleKey, workflowsRuntimeDraft, workflowsRuntimeIds, workflowsRuntimeNotice, workflowsRuntimeService, workflowsRuntimeValue } from "../src/runtime.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(workflowsRuntimeText("\u200b"), undefined)
@@ -36,6 +36,13 @@ it("run no workflow host by a blank-rendering service, key or notice", () => {
   assert.strictEqual(workflowsRuntimeDraft("Summarise this", "TEXT_SMALL"), true)
   assert.strictEqual(workflowsRuntimeDraft("\u200b", "TEXT_SMALL"), false)
   assert.strictEqual(workflowsRuntimeDraft("Summarise this", "TEXT_SMALL\u200b"), false)
+  assert.strictEqual(workflowsRuntimeDraft("Summarise this", "TEXT_LARGE"), true)
+  assert.strictEqual(workflowsRuntimeDraft("Summarise this", "TEXT_MEDIUM"), true)
+  assert.strictEqual(workflowsRuntimeDraft("Summarise this", undefined), true)
+  assert.strictEqual(workflowsRuntimeBlankScheduleKey("\u200b"), true)
+  assert.strictEqual(workflowsRuntimeBlankScheduleKey(""), true)
+  assert.strictEqual(workflowsRuntimeBlankScheduleKey("schedule-1"), false)
+  assert.strictEqual(workflowsRuntimeBlankScheduleKey("schedule\u200b-1"), false)
   assert.strictEqual(workflowsRuntimeValue(" owner "), "owner")
 })
 
