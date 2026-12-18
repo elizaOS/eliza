@@ -117,7 +117,11 @@ export effect function createRoutine(input: RoutineCreate) {
   }
   const state = try stepRoutine(routineId, { type: "createDefinition", idempotencyKey: input.idempotencyKey })
   const record = (try routineIndex()).routines.find((routine) => routine.routineId === routineId)
-  return { created: known === undefined, routine: record === undefined ? undefined : wireRoutine(record, state) }
+  // A replay after deletion finds no record (deleteRoutine removes it) but the
+  // key still names the definition, so answer with its current status
+  // (deleted) instead of no routine at all.
+  const replayed = { id: routineId, title: input.title, windows: input.windows ?? [], times: input.times ?? [], days: input.days ?? [], status: wireStatus[state.definition], occurrence: state.occurrence, muted: state.muted, done: [] }
+  return { created: known === undefined, routine: record === undefined ? replayed : wireRoutine(record, state) }
 }
 
 effect function offerTemplate(templateKey: string) {
