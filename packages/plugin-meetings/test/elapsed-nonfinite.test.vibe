@@ -1,0 +1,13 @@
+// spec/meetings/index.md, "Meetings actions and providers serve owner-only meeting capture and bounded transcripts"
+import { assert, it } from "@effect/vitest"
+import { formatDuration } from "../src/providers.vibe"
+
+it.effect('a meeting elapsed time that cannot be read renders as no elapsed time (spec/meetings/index.md, "Meetings actions and providers serve owner-only meeting capture and bounded transcripts")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(formatDuration(Number.NaN), "0m")
+    assert.strictEqual(formatDuration(Number.POSITIVE_INFINITY), "0m")
+    assert.strictEqual(formatDuration(Number.NEGATIVE_INFINITY), "0m")
+    assert.strictEqual(formatDuration(-5_000), "0m")
+    assert.strictEqual(formatDuration(90 * 60_000), "1h 30m")
+  })
+})
