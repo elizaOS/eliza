@@ -180,17 +180,24 @@ module node {
     return bound === undefined ? undefined : readResponse(JSON.parse(bound) as JsonRpcResponse)
   }
 
-  function isEmptyParallelResult(text: string): boolean {
+  function hasErrorReport(value: unknown): boolean {
+    if (typeof value === "string") return value.trim() !== ""
+    if (Array.isArray(value)) return value.length > 0
+    if (value && typeof value === "object") return Object.keys(value).length > 0
+    return value !== undefined && value !== null && value !== false && value !== 0
+  }
+
+  function emptyParallelOutcome(text: string): "zero-hit" | "provider-error" | undefined {
     const payload = text.replace(/^\uFEFF/, "")
-    if (payload.trim() === "") return true
+    if (payload.trim() === "") return "zero-hit"
     try {
       const result: unknown = JSON.parse(payload)
-      if (!result || typeof result !== "object" || Array.isArray(result)) return false
+      if (!result || typeof result !== "object" || Array.isArray(result)) return undefined
       const record = result as Record<string, unknown>
-      const hasErrors = Array.isArray(record.errors) && record.errors.length > 0
-      return !hasErrors && Array.isArray(record.results) && record.results.length === 0
+      if (!Array.isArray(record.results) || record.results.length !== 0) return undefined
+      return hasErrorReport(record.errors) || hasErrorReport(record.error) ? "provider-error" : "zero-hit"
     } catch {
-      return false
+      return undefined
     }
   }
 
@@ -339,7 +346,12 @@ module node {
       },
       transport,
     )
-    if (text === undefined || isEmptyParallelResult(text)) return undefined
+    if (text === undefined) return undefined
+    const emptyOutcome = emptyParallelOutcome(text)
+    if (emptyOutcome === "provider-error") {
+      throw new KeylessWebSearchUnavailableError({ provider: "parallel", reason: "provider_error" })
+    }
+    if (emptyOutcome === "zero-hit") return undefined
     void options.maxResultChars
     return {
       provider: "parallel",

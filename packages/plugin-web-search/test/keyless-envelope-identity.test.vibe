@@ -37,9 +37,21 @@ describe("keyless MCP envelope identity", () => {
       const fetchImpl = vi.fn(async () => envelope({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: payload }] } }))
       await expect(searchKeylessWeb("q", { fetchImpl })).resolves.toBeUndefined()
     }
-    const withErrors = vi.fn(async () =>
-      envelope({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: '{"results":[],"errors":["boom"]}' }] } }),
-    )
-    await expect(searchKeylessWeb("q", { fetchImpl: withErrors })).resolves.toMatchObject({ provider: "parallel" })
+    for (const payload of ['{"results":[],"errors":[]}', '{"results":[],"errors":""}', '{"results":[],"error":null}']) {
+      const fetchImpl = vi.fn(async () => envelope({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: payload }] } }))
+      await expect(searchKeylessWeb("q", { fetchImpl })).resolves.toBeUndefined()
+    }
+  })
+
+  it("surfaces an empty Parallel payload carrying any error shape as a typed outage, not zero-hit or raw success", async () => {
+    for (const payload of [
+      '{"results":[],"errors":["boom"]}',
+      '{"results":[],"errors":"rate limited"}',
+      '{"results":[],"error":"boom"}',
+      '{"results":[],"errors":{"code":429}}',
+    ]) {
+      const fetchImpl = vi.fn(async () => envelope({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: payload }] } }))
+      await expect(searchKeylessWeb("q", { fetchImpl })).rejects.toMatchObject({ reason: "provider_error" })
+    }
   })
 })
