@@ -408,7 +408,13 @@ export effect function decodeGoogleFitPayload(ownerId: string, payload: unknown)
         screenEvents.push(event)
         const active = screenEventToObservation(event)
         if (active !== undefined) observations.push(active)
-      } else {
+      } else if (
+        dataType.includes("activity")
+        || dataType.includes("step_count")
+        || dataType.includes("move_minutes")
+        || dataType.includes("active_minutes")
+        || dataType.includes("distance")
+      ) {
         observations.push({ subjectId, sourceId, kind: "ActivityInterval", span })
       }
     }

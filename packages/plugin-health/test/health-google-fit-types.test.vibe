@@ -1,0 +1,32 @@
+// spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"
+import { assert, it } from "@effect/vitest"
+import { decodeGoogleFitPayload } from "../src/index.vibe"
+
+it.effect('Decode only activity Google Fit data types as activity intervals (spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range")', () => effect {
+  const t0 = Date.UTC(2026, 2, 10, 0, 0, 0)
+  const hour = 3_600_000
+  const point = (dataTypeName: string, startHour: number) => ({
+    startTimeMillis: t0 + startHour * hour,
+    endTimeMillis: t0 + (startHour + 1) * hour,
+    dataTypeName,
+  })
+  const decoded = try decodeGoogleFitPayload("owner-1", {
+    dataset: [{
+      dataSourceId: "derived:com.google.activity.segment:com.google.android.gms:merge_activity_segments",
+      point: [
+        point("com.google.activity.segment", 0),
+        point("com.google.step_count.delta", 1),
+        point("com.google.heart_rate.bpm", 2),
+        point("com.google.weight", 3),
+        point("com.google.calories.expended", 4),
+        point("com.google.oxygen_saturation", 5),
+      ],
+    }],
+  })
+  try Effect.try(() => {
+    assert.deepStrictEqual(
+      decoded.observations.map((item) => [item.kind, item.span.fromMs]),
+      [["ActivityInterval", t0], ["ActivityInterval", t0 + hour]],
+    )
+  })
+})
