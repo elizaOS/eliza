@@ -1077,6 +1077,21 @@ console.log("pyright 1.1.400");
     expect(mutated.killed).toBe(2);
     expect(mutated.survived).toBe(0);
   });
+
+  it("refuses to stage a same-path local import whose content differs between the two compared specs", () => {
+    const root = makeProject({
+      "v1/limits.md": "# Limits\n\n```quint\npure val MAX = 3\n```\n",
+      "v2/limits.md": "# Limits\n\n```quint\npure val MAX = 5\n```\n",
+    });
+    const scratchSpec = path.join(temps.makeTempDir("vs-copy-imports-conflict-"), "spec");
+    fs.mkdirSync(scratchSpec, { recursive: true });
+    const specText = 'import limits.* from "./limits"\n';
+    copyLocalImports(specText, path.join(root, "v1"), scratchSpec);
+    expect(fs.readFileSync(path.join(scratchSpec, "limits.md"), "utf8")).toContain("MAX = 3");
+    copyLocalImports(specText, path.join(root, "v1"), scratchSpec);
+    expect(() => copyLocalImports(specText, path.join(root, "v2"), scratchSpec)).toThrow(/conflicting local import/);
+    expect(fs.readFileSync(path.join(scratchSpec, "limits.md"), "utf8")).toContain("MAX = 3");
+  });
 });
 
 describe("runtime lazy-loading, manifest scoping, and zero-oracle TS debloat", () => {

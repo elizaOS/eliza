@@ -92,7 +92,16 @@ export function copyLocalImports(
     seen.add(from);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     const importedText = fs.readFileSync(from, "utf8");
-    if (!fs.existsSync(dest)) fs.writeFileSync(dest, importedText);
+    if (fs.existsSync(dest)) {
+      if (fs.readFileSync(dest, "utf8") !== importedText) {
+        throw new Error(
+          `conflicting local import ${matchedRel}: ${from} differs from the copy already staged at ${dest}; ` +
+            `both specs' imports are staged in one tree, so a same-path import must have the same content in both`,
+        );
+      }
+    } else {
+      fs.writeFileSync(dest, importedText);
+    }
     copyLocalImports(importedText, path.dirname(from), path.dirname(dest), seen, resolvedBound);
   }
 }
