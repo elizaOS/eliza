@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { billedFromUsage } from "../src/services/models.vibe"
+
+it.effect("provider usage reported as input and output tokens is billed", () =>
+  effect {
+    assert.deepStrictEqual(
+      try billedFromUsage({ input_tokens: 10, output_tokens: 3, input_tokens_details: { cached_tokens: 4 }, output_tokens_details: { reasoning_tokens: 2 } }),
+      { tag: "Reported", counts: { inputTokens: 6, cachedTokens: 4, outputTokens: 3 } },
+    )
+    assert.deepStrictEqual(
+      try billedFromUsage({ prompt_tokens: 10, completion_tokens: 3 }),
+      { tag: "Reported", counts: { inputTokens: 10, cachedTokens: 0, outputTokens: 3 } },
+    )
+  })
