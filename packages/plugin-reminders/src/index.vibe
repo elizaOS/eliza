@@ -231,14 +231,8 @@ export function remindersIndexOwner(value: unknown): string | undefined {
   return remindersIndexExactId(value)
 }
 export function remindersIndexIds(values: readonly unknown[]): string[] | undefined {
-  const seen = new Set<string>()
-  for (const value of values) {
-    const key = typeof value === "string" ? value.trim() : ""
-    if (key !== "" && seen.has(key)) return undefined
-    seen.add(key)
-  }
-  return values.every((value) => remindersIndexExactId(value) !== undefined)
-    ? values.map((value) => remindersIndexExactId(value) ?? "") : undefined
+  if (!values.every((value) => remindersIndexExactId(value) !== undefined)) return undefined
+  return [...new Set(values.map((value) => remindersIndexExactId(value) ?? ""))]
 }
 export function remindersIndexRow(row: { readonly ownerId: unknown; readonly id?: unknown }, ownerId: unknown): boolean {
   const owner = remindersIndexOwner(ownerId)

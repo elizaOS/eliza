@@ -1,6 +1,6 @@
 // spec/reminders/index.md, "Story: Preserve a reminder and its escalation policy"; spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"
 import { assert, it } from "@effect/vitest"
-import { remindersIndexId, remindersIndexText, remindersIndexIds, remindersIndexOwner, remindersIndexRow, remindersIndexValue } from "../src/index.vibe"
+import { importReminder, ReminderRecords, remindersIndexId, remindersIndexText, remindersIndexIds, remindersIndexOwner, remindersIndexRow, remindersIndexValue } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(remindersIndexText("\u200b"), undefined)
@@ -29,11 +29,26 @@ it("import or escalate no reminder by a blank-rendering owner", () => {
   assert.strictEqual(remindersIndexOwner("own\u200ber-1"), undefined)
   assert.strictEqual(remindersIndexOwner("\u200b"), undefined)
   assert.deepStrictEqual(remindersIndexIds(["rem-1", "rem-2"]), ["rem-1", "rem-2"])
-  assert.strictEqual(remindersIndexIds(["rem-1", "rem-1"]), undefined)
+  assert.deepStrictEqual(remindersIndexIds(["rem-1", "rem-1"]), ["rem-1"])
   assert.strictEqual(remindersIndexIds(["rem-1", "\u200b"]), undefined)
   assert.strictEqual(remindersIndexRow({ ownerId: "owner-1", id: "rem-1" }, "owner-1"), true)
   assert.strictEqual(remindersIndexRow({ ownerId: "owner\u200b-1" }, "owner-1"), false)
   assert.strictEqual(remindersIndexValue(" owner "), "owner")
+})
+
+it.effect("import still succeeds when the owner's stored ids contain a duplicate", () => effect {
+  const row = { ownerId: "owner-1", reminderId: "rem-new", scheduledAt: 1000, escalationAt: 2000, deliveryStatus: "ReminderPending" as const, attempt: 0 }
+  const records = Layer.succeed(ReminderRecords, {
+    idsForOwner: () => Effect.succeed(["rem-1", "rem-1"]),
+    insertMissing: () => Effect.succeed(true),
+    pendingForOwner: () => Effect.succeed([]),
+  })
+  const imported = try effect {
+    provide records {
+      return try importReminder("owner-1", row)
+    }
+  }
+  assert.strictEqual(imported, true)
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
