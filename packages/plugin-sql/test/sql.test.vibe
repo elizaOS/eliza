@@ -58,6 +58,17 @@ it.effect(`Attach an embedded PGlite adapter and keep it open across CRUD, vecto
     assert.strictEqual(ranked.length, 1)
     assert.strictEqual(ranked[0]?.id, MEM_1)
 
+    const embeddingUpdate = { id: MEM_1, expected: { agentId: AGENT_A, roomId: ROOM_1, entityId: ENTITY_1, text: "pgvector alpha" } }
+    assert.isTrue(await adapter.updateMemoryEmbedding({ ...embeddingUpdate, embedding: [0.5, 0.5, 0] }))
+    let nonFiniteErr: unknown
+    try {
+      await adapter.updateMemoryEmbedding({ ...embeddingUpdate, embedding: [0.1, Number.NaN, Number.POSITIVE_INFINITY] })
+    } catch (err) {
+      nonFiniteErr = err
+    }
+    assert.strictEqual((nonFiniteErr as { readonly code?: string } | undefined)?.code, "SQL_INVALID_EMBEDDING")
+    assert.deepStrictEqual((await adapter.getMemoriesByIds([MEM_1], "messages"))[0]?.embedding, [0.5, 0.5, 0])
+
     await adapter.createTasks([{ id: TASK_1, agentId: AGENT_A, roomId: ROOM_1, worldId: WORLD_1, entityId: ENTITY_1, name: "sync", tags: ["sql"], createdAt: 100 }])
     assert.strictEqual((await adapter.getTasksByName("sync")).length, 1)
 
