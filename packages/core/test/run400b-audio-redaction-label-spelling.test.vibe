@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { audioSpanText, audioSpanValue, matchPiiSpansToWordsOrThrow, mergeRedactionSpansOrThrow } from "../src/audio-redaction.vibe"
+
+it("A redaction label reads past its spelling", () => {
+  assert.strictEqual(audioSpanText(" em\u2066ail "), "email")
+  const matched = matchPiiSpansToWordsOrThrow([{ text: "secret", startMs: 0, endMs: 10 } as never], [{ text: "sec\u2069ret", label: "em\u206aail" }])
+  assert.deepStrictEqual(matched.matches[0]?.labels, ["email"])
+  const merged = mergeRedactionSpansOrThrow([{ startMs: 0, endMs: 10, labels: ["em\ufe0fail"] }, { startMs: 5, endMs: 15, labels: ["email", "ph\u2066one"] }], { durationMs: 100, padMs: 0 })
+  assert.deepStrictEqual(merged[0]?.labels, ["email", "phone"])
+  assert.deepStrictEqual(audioSpanValue({ label: "a\u2066", note: " keep\u200cme\u2069 " }), { label: "a", note: " keep\u200cme\u2069 " })
+})
