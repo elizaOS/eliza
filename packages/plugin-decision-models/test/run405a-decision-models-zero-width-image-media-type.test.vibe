@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { encodeDecisionImages } from "../src/validation.vibe"
+
+describe("decision-models zero-width image media type", () => {
+  it.effect("encodes the decision image in the media type its zero-width characters hide", effect () => {
+    const encoded = try encodeDecisionImages([
+      { mediaType: "image/\u200b\u2066\u2069\u206a\ufe0fpng", data: new Uint8Array([137, 80, 78, 71]), refId: "shot-a" },
+    ] as never, "mock-decision-model", 4, 1024)
+    try Effect.try(() => {
+      assert.strictEqual(encoded[0]?.mediaType, "image/png")
+      assert.strictEqual(encoded[0]?.refId, "shot-a")
+    })
+  })
+})
