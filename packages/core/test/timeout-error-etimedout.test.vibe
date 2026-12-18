@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { isTimeoutError } from "../src/utils/errors.vibe"
+
+it('isTimeoutError recognises a Node ETIMEDOUT network error (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  assert.strictEqual(isTimeoutError({ code: "ETIMEDOUT", message: "connect ETIMEDOUT 203.0.113.1:443" }), true)
+  assert.strictEqual(isTimeoutError(new Error("connect ETIMEDOUT 203.0.113.1:443")), true)
+  assert.strictEqual(isTimeoutError({ code: "ECONNREFUSED", message: "connect ECONNREFUSED 203.0.113.1:443" }), false)
+  assert.strictEqual(isTimeoutError(new Error("request timed out")), true)
+  assert.strictEqual(isTimeoutError(new Error("connection refused")), false)
+})
