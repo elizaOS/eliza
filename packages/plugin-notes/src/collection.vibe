@@ -173,7 +173,11 @@ function listItemSuffix(body: string, item: string): string {
     : marker?.[4] !== undefined || marker?.[5] !== undefined ? `${marker[1] ?? ""}${marker[4] ?? ""}${marker[5]?.replace(/[xX]/, " ") ?? ""}`
     : ""
   const delimiter = prefix === "" && !atLineStart && lines.length === 1 ? lastListDelimiter.exec(last) : null
-  if (delimiter !== null) return `${delimiter[1] ?? ""}${delimiter[2] ?? ""}${item.trim()}`
+  if (delimiter !== null) {
+    const tail = last.slice((delimiter.index ?? 0) + (delimiter[1] ?? "").length + (delimiter[2] ?? "").length)
+    if (tail.trim() === "") return `${/\s$/u.test(body) || !",;،؛".includes(delimiter[1] ?? "") ? "" : " "}${item.trim()}`
+    return `${delimiter[1] ?? ""}${delimiter[2] ?? ""}${item.trim()}`
+  }
   return `${atLineStart && body !== "" ? "" : newline}${prefix}${item.trim()}`
 }
 
