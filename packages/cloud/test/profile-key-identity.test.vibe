@@ -1,0 +1,20 @@
+// spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile"
+import { assert, it } from "@effect/vitest"
+import { EntitlementSettings, SealingSettings } from "../src/profile/profile.schema.ts"
+
+it.effect('A profile whose sealing or entitlement key id names no listed key, or lists one twice, is refused (spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile")', effect () => {
+  const sealing = Schema.decodeUnknownOption(SealingSettings, { onExcessProperty: "error" })
+  const entitlement = Schema.decodeUnknownOption(EntitlementSettings, { onExcessProperty: "error" })
+  const point = "A".repeat(43)
+  const key = (kid: string) => ({ kid, kty: "EC", crv: "P-256", x: point, y: point })
+  const sealBase = { currentKeyId: "seal-1", keys: [{ keyId: "seal-1", env: "SEALING_KEY" }, { keyId: "seal-2", env: "SEALING_KEY_OLD" }] }
+  const entBase = { keyId: "ent-1", signingKeyEnv: "ENTITLEMENT_KEY", publicKeys: [key("ent-1"), key("ent-2")] }
+  try Effect.try(() => assert.deepStrictEqual([
+    sealing(sealBase)._tag,
+    sealing({ ...sealBase, currentKeyId: "seal-3" })._tag,
+    sealing({ ...sealBase, keys: [...sealBase.keys, { keyId: "seal-1", env: "SEALING_KEY_DUP" }] })._tag,
+    entitlement(entBase)._tag,
+    entitlement({ ...entBase, keyId: "ent-3" })._tag,
+    entitlement({ ...entBase, publicKeys: [...entBase.publicKeys, key("ent-1")] })._tag,
+  ], ["Some", "None", "None", "Some", "None", "None"]))
+})
