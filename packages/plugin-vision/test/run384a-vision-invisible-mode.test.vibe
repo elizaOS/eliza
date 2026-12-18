@@ -1,0 +1,24 @@
+import { assert, describe, it } from "@effect/vitest"
+import { AgentRuntime } from "@elizaos/core"
+import { VisionService } from "../src/index.vibe"
+
+describe("VISION_MODE invisible mode", () => {
+  it("reads the vision mode its invisible characters hide", async () => {
+    const runtime = new AgentRuntime({
+      enableAutonomy: false, logLevel: "fatal",
+      settings: { VISION_MODE: "cam\u200bera\u2066\u2069\u206a\ufe0f", VISION_CAMERA_INPUT: "0" },
+    })
+    runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+    const service = await VisionService.start(runtime, {
+      screenAvailable: true,
+      captureProvider: async () => ({ dataUrl: "data:image/png;base64,iVBORw0KGgo=", width: 640, height: 480, controlTable: "" }),
+    })
+    try {
+      const read = await service.observe("CameraSource", "CameraStill", false)
+      assert.strictEqual(read.width, 640)
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+})
