@@ -88,3 +88,11 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(meetingsPipelineId("a\u200Bb"), undefined)
   assert.strictEqual(meetingsPipelineId("\uFE0F"), undefined)
 })
+
+it("visible free text is cleaned instead of dropped", () => {
+  assert.strictEqual(meetingsPipelineValue("hello\u200b"), "hello")
+  assert.strictEqual(meetingsPipelineValue("hello there\u200b"), "hello there")
+  assert.strictEqual(meetingsPipelineValue("\u200b"), undefined)
+  assert.strictEqual(meetingsPipelineSegment({ text: "Hello\u200b", words: [{ text: "Hello\u200b" }] }), true)
+  assert.strictEqual(meetingsPipelineSpeaker("speaker-1", "Ana\u200b"), true)
+})

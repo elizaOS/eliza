@@ -415,9 +415,10 @@ export function meetingsPipelineId(value: string | undefined): string | undefine
 }
 
 export function meetingsPipelineValue(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined
-  const trimmed = value.trim()
-  return trimmed !== "" && meetingsPipelineText(trimmed) === trimmed ? trimmed : undefined
+  // Free text (transcripts, names) is cleaned, not rejected wholesale: a
+  // trailing blank-rendering character from ASR must not drop real speech.
+  // Exact-match rejection stays with meetingsPipelineKey/ExactId.
+  return typeof value === "string" ? meetingsPipelineText(value) : undefined
 }
 
 export function meetingsPipelineExactId(value: unknown): string | undefined {
@@ -809,10 +810,12 @@ export class SpeakerStreamManager {
 
   private segmentWords(baseWindowMs: number, seg: AsrSegment): TranscriptWord[] {
     if (!seg.words || seg.words.length === 0) return []
-    return seg.words.filter((w) => meetingsPipelineValue(w.text) !== undefined).map((w) => {
+    return seg.words.flatMap((w) => {
+      const text = meetingsPipelineValue(w.text)
+      if (text === undefined) return []
       const startMs = Math.max(0, baseWindowMs + Math.floor(Math.max(0, w.startSec) * 1000))
       const endMs = Math.max(startMs, baseWindowMs + Math.floor(Math.max(0, w.endSec) * 1000))
-      return { text: w.text, startMs, endMs }
+      return [{ text, startMs, endMs }]
     })
   }
 
@@ -1313,7 +1316,10 @@ class MeetingPipeline implements MeetingPipelineInstance {
 
   private addSpeakerNameEvidence(speakerKey: string, evidence: SpeakerNameEvidence): void {
     const existing = this.speakerNameEvidence.get(speakerKey) ?? []
-    if (meetingsPipelineKey(speakerKey) === undefined || meetingsPipelineValue(evidence.source) === undefined || meetingsPipelineExactId(evidence.evidenceId) === undefined) return
+    // Both in-file producers set a visible evidenceId; gate on it only when
+    // present so a source without one is deduplicated, not discarded.
+    if (meetingsPipelineKey(speakerKey) === undefined || meetingsPipelineValue(evidence.source) === undefined
+      || (evidence.evidenceId !== undefined && evidence.evidenceId !== "" && meetingsPipelineExactId(evidence.evidenceId) === undefined)) return
     const normalizedName = meetingsPipelineValue(evidence.name)?.toLocaleLowerCase() ?? ""
     if (
       existing.some(
