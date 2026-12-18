@@ -58,7 +58,6 @@
     "nativeTalkmode": "packages/plugin-native-talkmode",
     "nativeWebsiteblocker": "packages/plugin-native-websiteblocker",
     "nativeWifi": "packages/plugin-native-wifi",
-    "network": "packages/plugin-network",
     "openai": "packages/plugin-openai",
     "pdf": "packages/plugin-pdf",
     "pty": "packages/plugin-pty",

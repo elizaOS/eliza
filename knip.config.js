@@ -17,7 +17,6 @@
 //   entry *.schema, *.contract              imported by the tests vibestack/testing/generate.ts writes under .cache/
 //   design-system eslint, eslint-plugin-better-tailwindcss, typescript-eslint  loaded by name in vibestack/design/test/design.test.ts
 //   plugin root duplicate exports          named and default entry points for the same factory
-//   network @mockoon/cli                   spawned in the VibeLang relay test
 //   entry vibestack/remote/box.ts          run over ssh and spawned by path by the remote client and tests, never imported
 //   entry vibestack/machine.ts             read as text by vibestack/units.ts, which copies it into each gen/ as _machine.ts
 //   entry vibestack/{lsc,conform}-worker.ts  spawned by path as worker processes by action.ts and conform.ts, never imported
@@ -271,9 +270,6 @@ export default {
     },
     "packages/plugin-maps-client": {
       "entry": ["gen/maps__screen{,__credits}.react.ts", "src/**/*.{schema,contract}.{ts,vibe}"]
-    },
-    "packages/plugin-network": {
-      "ignoreDependencies": ["@mockoon/cli"]
     },
     "packages/plugin-native-photo-graph": {
       "ignoreDependencies": ["@elizaos/os"]
