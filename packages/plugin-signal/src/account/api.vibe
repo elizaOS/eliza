@@ -171,5 +171,7 @@ export const revokedCodes: ReadonlySet<string> = new Set([
 ])
 
 export function modeOf(raw: string | undefined): AccountMode {
-  return raw === "PrimaryDevice" ? "PrimaryDevice" : raw === "LinkedDevice" ? "LinkedDevice" : "NoMode"
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const mode = raw?.replace(/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u115f\u1160\u17b4\u17b5\u180e\u180f\u2800\u3164\uffa0\ufffc]/gu, "").trim()
+  return mode === "PrimaryDevice" ? "PrimaryDevice" : mode === "LinkedDevice" ? "LinkedDevice" : "NoMode"
 }
