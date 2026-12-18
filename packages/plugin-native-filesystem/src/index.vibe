@@ -34,6 +34,13 @@ function isPathStrictlyWithinRoot(rootPath: string, targetPath: string): boolean
   return root !== undefined && target !== undefined && target.length > root.length && isPathWithinRoot(rootPath, targetPath)
 }
 
+function isSameOrWithinPath(ancestorPath: string, targetPath: string): boolean {
+  const ancestor = cleanSegments(ancestorPath)
+  const target = cleanSegments(targetPath)
+  return ancestor !== undefined && target !== undefined && target.length >= ancestor.length &&
+    ancestor.every((segment, index) => target[index] === segment)
+}
+
 function isSafeChildName(name: string): boolean {
   return name.length > 0 && name !== "." && name !== ".." && !name.includes("/") && !name.includes("\\") && !name.includes("\0")
 }
@@ -178,7 +185,8 @@ export effect function moveDeviceFiles(
   device: ElizaFilesPlugin = filesClient(),
 ) {
   const op: FilesystemOperation = input.copy === true ? "DeviceWrite" : "DeviceMove"
-  const withinRoot = input.paths.length > 0 && input.paths.every((path) => isPathStrictlyWithinRoot(input.rootPath, path)) && isPathWithinRoot(input.rootPath, input.dest)
+  const withinRoot = input.paths.length > 0 && input.paths.every((path) => isPathStrictlyWithinRoot(input.rootPath, path)) &&
+    isPathWithinRoot(input.rootPath, input.dest) && !input.paths.some((path) => isSameOrWithinPath(path, input.dest))
   return try runDeviceRowOperation(op, input, withinRoot, device, () =>
     device.storageTransfer({ ...batchRequest(input), dest: input.dest, copy: input.copy === true }),
   )
