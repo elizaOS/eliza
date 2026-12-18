@@ -68,6 +68,8 @@ module words {
         if (!allowed.includes(new Date(local).getUTCDay())) continue
         const wall = local + (Number(hour) * 60 + Number(minute)) * 60000
         const at = wall - offsetMinutes(wall, zone) * 60000
+        const seen = new Date(at + offsetMinutes(at, zone) * 60000)
+        if (seen.getUTCHours() !== Number(hour) || seen.getUTCMinutes() !== Number(minute)) continue
         if (at >= now) return at
       }
     } catch {
