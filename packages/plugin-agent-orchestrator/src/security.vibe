@@ -433,6 +433,24 @@ const ALLOWED_REPO_HOSTS: ReadonlySet<string> = new Set([
   "bitbucket.org",
 ])
 
+function isRepositoryOwner(owner: string, host = "github.com"): boolean {
+  if (host === "github.com") {
+    return /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/u.test(owner)
+  }
+  return /^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$/u.test(owner) && !owner.endsWith(".") && !owner.includes("..")
+}
+
+function isRepositoryName(repo: string): boolean {
+  return repo.length >= 1 && repo.length <= 100
+    && /^[A-Za-z0-9._-]+$/u.test(repo)
+    && !/^\.+$/u.test(repo) && !repo.endsWith(".")
+    && repo.toLowerCase() !== ".git"
+}
+
+function cleanRepoSegment(repo: string): string {
+  return repo.replace(/\.+$/u, "").replace(/\.git$/iu, "").replace(/\.+$/u, "")
+}
+
 function hasControlChar(value: string): boolean {
   return [...value].some((ch) => {
     const code = ch.charCodeAt(0)
@@ -449,7 +467,7 @@ export effect function assertSafeGitRemote(remote: string): string!UnsafeGitRemo
   if (slugMatch) {
     const owner = slugMatch[1]
     const repo = slugMatch[2]
-    if (owner === "." || owner === ".." || repo === "." || repo === "..") {
+    if (!isRepositoryOwner(owner) || !isRepositoryName(cleanRepoSegment(repo))) {
       throw new UnsafeGitRemoteError({ remote, reason: "invalid_remote_slug" })
     }
     return `https://github.com/${trimmed}`
@@ -461,7 +479,8 @@ export effect function assertSafeGitRemote(remote: string): string!UnsafeGitRemo
   if (parsed.protocol !== "https:") {
     throw new UnsafeGitRemoteError({ remote, reason: "https_required" })
   }
-  if (!ALLOWED_REPO_HOSTS.has(parsed.hostname.toLowerCase())) {
+  const host = parsed.hostname.toLowerCase()
+  if (!ALLOWED_REPO_HOSTS.has(host)) {
     throw new UnsafeGitRemoteError({ remote, reason: `disallowed_host_${parsed.hostname}` })
   }
   if (parsed.username !== "" || parsed.password !== "") {
@@ -471,7 +490,13 @@ export effect function assertSafeGitRemote(remote: string): string!UnsafeGitRemo
     throw new UnsafeGitRemoteError({ remote, reason: "disallowed_port" })
   }
   const pathSegments = parsed.pathname.split("/").filter(Boolean)
-  if (pathSegments.length < 2 || pathSegments.some((segment) => segment === "." || segment === "..")) {
+  const exactPair = host !== "gitlab.com"
+  if (
+    parsed.search !== "" || parsed.hash !== ""
+    || (exactPair ? pathSegments.length !== 2 : pathSegments.length < 2)
+    || !isRepositoryOwner(pathSegments[0] ?? "", host)
+    || !pathSegments.slice(1).every((segment) => isRepositoryName(cleanRepoSegment(segment)))
+  ) {
     throw new UnsafeGitRemoteError({ remote, reason: "invalid_remote_path" })
   }
   return parsed.toString()
@@ -500,21 +525,45 @@ export effect function assertSafeGitRef(ref: string): string!UnsafeGitRefError {
   return trimmed
 }
 
+const PROSE_OWNERS: ReadonlySet<string> = new Set([
+  "and", "or", "yes", "no", "src", "packages", "spec", "test", "tests", "apps", "docs", "lib",
+])
+
 export function extractRepositoryUrlFromText(text: string): string | undefined {
-  const urlMatch = text.match(/https?:\/\/(?:github\.com|gitlab\.com|bitbucket\.org)\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/u)
-  if (urlMatch) return urlMatch[0].replace(/\.git$/u, "")
-  const slugMatch = text.match(/\b([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\b/u)
-  return slugMatch ? slugMatch[1] : undefined
+  for (const match of text.matchAll(/https?:\/\/(github\.com|gitlab\.com|bitbucket\.org)\/([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+)/gu)) {
+    const segments = match[2].split("/")
+    const separatorIndex = segments.indexOf("-")
+    const repoSegments = match[1] === "gitlab.com"
+      ? segments.slice(0, separatorIndex === -1 ? segments.length : separatorIndex)
+      : segments.slice(0, 2)
+    if (repoSegments.length < 2) continue
+    const cleaned = [...repoSegments.slice(0, -1), cleanRepoSegment(repoSegments[repoSegments.length - 1])]
+    if (isRepositoryOwner(cleaned[0], match[1]) && cleaned.slice(1).every((segment) => isRepositoryName(segment))) {
+      return `https://${match[1]}/${cleaned.join("/")}`
+    }
+  }
+  for (const match of text.matchAll(/\b([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\b/gu)) {
+    const index = match.index ?? 0
+    const before = index > 0 ? text[index - 1] ?? "" : ""
+    const after = text[index + match[0].length] ?? ""
+    if (/[/A-Za-z0-9_.-]/u.test(before) || after === "/") continue
+    const owner = match[1]
+    const repo = cleanRepoSegment(match[2])
+    if (PROSE_OWNERS.has(owner.toLowerCase())) continue
+    if (/^\d+$/u.test(owner) && /^\d+$/u.test(repo)) continue
+    if (isRepositoryOwner(owner) && isRepositoryName(repo)) return `${owner}/${repo}`
+  }
+  return undefined
 }
 
 export function normalizeRepositoryInput(raw: string): { readonly owner: string; readonly repo: string; readonly url: string } | undefined {
-  const cleaned = raw.trim().replace(/\.git$/u, "").replace(/\/+$/u, "")
+  const cleaned = raw.trim().replace(/\/+$/u, "").replace(/\.git$/iu, "").replace(/\/+$/u, "")
   const direct = cleaned.match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/u)
-  if (direct) {
+  if (direct && isRepositoryOwner(direct[1]) && isRepositoryName(direct[2])) {
     return { owner: direct[1], repo: direct[2], url: `https://github.com/${direct[1]}/${direct[2]}` }
   }
   const hosted = cleaned.match(/^https?:\/\/(github\.com|gitlab\.com|bitbucket\.org)\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/u)
-  if (hosted) {
+  if (hosted && isRepositoryOwner(hosted[2], hosted[1]) && isRepositoryName(hosted[3])) {
     return { owner: hosted[2], repo: hosted[3], url: `https://${hosted[1]}/${hosted[2]}/${hosted[3]}` }
   }
   return undefined
