@@ -1,0 +1,24 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseTweetPayload } from "../src/client.vibe"
+
+describe("parseTweetPayload zero-width media key", () => {
+  it.effect("carries the photo its media key zero-width characters hide", effect () => {
+    const tweet = parseTweetPayload(
+      {
+        id: "1", text: "look at this", author_id: "2",
+        attachments: { media_keys: ["3_1\u200b23\u2066\u2069\u206a\ufe0f", "7_4\u206656"] },
+      } as never,
+      {
+        users: [{ id: "2", username: "ada", name: "Ada Lovelace" }],
+        media: [
+          { media_key: "3_123", type: "photo", url: "https://example.test/photo.jpg" },
+          { media_key: "7_456", type: "video", preview_image_url: "https://example.test/poster.jpg", url: "https://example.test/clip.mp4" },
+        ],
+      } as never,
+    )
+    try Effect.try(() => {
+      assert.deepStrictEqual(tweet.photos.map((photo) => photo.id), ["3_123"])
+      assert.deepStrictEqual(tweet.videos.map((video) => video.id), ["7_456"])
+    })
+  })
+})

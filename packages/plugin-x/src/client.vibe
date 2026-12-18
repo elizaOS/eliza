@@ -129,22 +129,25 @@ export function fullTweetText(tweet: Pick<RawTweetV2, "text" | "note_tweet">): s
 
 export function parseTweetPayload(tweetV2: RawTweetV2, includes?: RawIncludesV2): Tweet {
   const user = includes?.users?.find((u) => u.id === tweetV2.author_id)
-  const mediaKeys = tweetV2.attachments?.media_keys ?? []
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const mediaKeys = (tweetV2.attachments?.media_keys ?? []).map((key) => key.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()).filter((key) => key !== "")
   const photos: Photo[] = []
   const videos: Video[] = []
   if (mediaKeys.length > 0 && includes?.media) {
     const keySet = new Set(mediaKeys)
     for (const item of includes.media) {
-      if (!keySet.has(item.media_key)) continue
+      // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+      const mediaKey = item.media_key.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+      if (!keySet.has(mediaKey)) continue
       if (item.type === "photo" && item.url) {
         photos.push({
-          id: item.media_key,
+          id: mediaKey,
           url: item.url,
           ...(item.alt_text ? { alt_text: item.alt_text } : {}),
         })
       } else if (item.type === "video" || item.type === "animated_gif") {
         videos.push({
-          id: item.media_key,
+          id: mediaKey,
           preview: item.preview_image_url ?? "",
           ...(item.url ? { url: item.url } : {}),
         })
