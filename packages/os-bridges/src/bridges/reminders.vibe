@@ -63,7 +63,7 @@ const Row = Schema.Union([
     undated: Schema.Literal(true),
     status: Schema.Literals(["todo", "completed", "cancelled"]),
     mode: Schema.Literal("none"),
-    history: Schema.mutable(Schema.Array(Schema.Struct({ occurrenceId: Schema.String, completedAt: Instant }))),
+    history: Schema.mutable(Schema.Array(Schema.Struct({ occurrenceId: Schema.String, completedAt: Instant }))).check(Schema.isMaxLength(32)),
   }),
   Schema.Struct({
     ...Base,
@@ -73,10 +73,10 @@ const Row = Schema.Union([
     alertMinutes: Schema.optionalKey(Alert),
     status: Schema.Literals(["scheduled", "pending", "posted", "permission-denied", "scheduling-failed", "completed", "cancelled"]),
     mode: Schema.Literals(["inexact", "none"]),
-    history: Schema.mutable(Schema.Array(Schema.Struct({ occurrenceId: Schema.String, dueAt: Instant, completedAt: Instant, skippedDates: Schema.Int }))),
+    history: Schema.mutable(Schema.Array(Schema.Struct({ occurrenceId: Schema.String, dueAt: Instant, completedAt: Instant, skippedDates: Schema.Int }))).check(Schema.isMaxLength(32)),
   }),
 ])
-schema Listing { reminders: Row[]; notificationsEnabled: boolean }
+const Listing = Schema.Struct({ reminders: Schema.mutable(Schema.Array(Row)).check(Schema.isMaxLength(250)), notificationsEnabled: Schema.Boolean })
 schema Refusal { id: string; status: "failed" | "past" | "permission-denied" | "storage-full"; mode: "inexact"; message: string }
 const Scheduled = Schema.Union([
   Refusal,
