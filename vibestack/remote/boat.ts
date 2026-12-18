@@ -26,11 +26,14 @@ export function boatTypeFor(memoryBytes: number, cpus: number, maxType: BoatType
 /**
  * The types `boat new` tries, largest first: `preferred` capped at the largest
  * type the plan makes available, then each smaller available one down to
- * `default`. An empty `available` means the plan did not say: try them all.
+ * `default`; never a type larger than `preferred`, so none when the plan
+ * makes only larger types available. An empty `available` means the plan did
+ * not say: try them all.
  */
 export function boatTypesToTry(preferred: BoatType, available: readonly BoatType[]): BoatType[] {
   const types = BOAT_TYPES.map((t) => t.type).filter((type) => !available.length || available.includes(type));
-  const top = types.findLast((type) => rank(type) <= rank(preferred)) ?? types[0]!;
+  const top = types.findLast((type) => rank(type) <= rank(preferred));
+  if (!top) return [];
   return types.filter((type) => type === top || (rank(type) < rank(top) && rank(type) >= rank("default"))).reverse();
 }
 
@@ -207,7 +210,7 @@ export function boatProvider(name: string, config: Extract<ProviderConfig, { kin
   const on = async (sandbox: Sandbox) => Date.now() - sandbox.extendedAt < ttlMs || BOAT_ON.test(stateOf(await info(sandbox.id).catch(() => ({ state: "running" }))));
   const typeOf = (value: unknown) => BOAT_TYPES.find((t) => t.type === findKey(value, "type"))?.type ?? null;
   /** The type this project wants, capped by `maxType` and by what the plan allows. */
-  const wantedType = async (want: BoxWant) => boatTypeFor(want.memoryBytes, want.cpus, boatTypesToTry(config.maxType ?? "xlarge", (await boatPlan()).available)[0]!);
+  const wantedType = async (want: BoxWant) => boatTypeFor(want.memoryBytes, want.cpus, boatTypesToTry(config.maxType ?? "xlarge", (await boatPlan()).available)[0] ?? config.maxType ?? "xlarge");
 
   /** `boat info` of a sandbox `boat new` just made, which boat may not answer for at first. */
   async function infoOfNew(id: string): Promise<unknown> {
