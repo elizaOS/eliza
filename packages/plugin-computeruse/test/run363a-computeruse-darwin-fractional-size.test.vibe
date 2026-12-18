@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseDarwinDisplays } from "../src/platform.vibe"
+
+describe("parseDarwinDisplays fractional size", () => {
+  it.effect("reads no Darwin display size from a fraction of a dimension", effect () => {
+    const report = (resolution: string) => JSON.stringify({
+      SPDisplaysDataType: [{ spdisplays_ndrvs: [{ _name: "Built-in", _spdisplays_resolution: resolution }] }],
+    })
+    const displays = parseDarwinDisplays(report("2560.5 x 1440"))
+    const real = parseDarwinDisplays(report("2560 x 1440"))
+    try Effect.try(() => {
+      assert.strictEqual(displays[0]?.bounds.width, 1440)
+      assert.strictEqual(displays[0]?.bounds.height, 900)
+      assert.strictEqual(real[0]?.bounds.width, 2560)
+    })
+  })
+})

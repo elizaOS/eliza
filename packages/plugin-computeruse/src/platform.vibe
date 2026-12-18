@@ -436,7 +436,7 @@ export function parseDarwinDisplays(jsonText: string): DisplayDescriptor[] {
     for (const raw of ndrvs) {
       const disp = raw as Record<string, unknown>
       const resStr = String(disp._spdisplays_resolution ?? disp.spdisplays_resolution ?? "")
-      const match = /(\d+)\s*x\s*(\d+)/i.exec(resStr)
+      const match = /(?<![\d.])(\d+)\s*x\s*(\d+)(?![\d.])/i.exec(resStr)
       const width = match ? Number(match[1]) : 1440
       const height = match ? Number(match[2]) : 900
       const isRetina = resStr.toLowerCase().includes("retina")
