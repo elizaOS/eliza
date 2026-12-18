@@ -1,0 +1,42 @@
+import { assert, describe, it } from "@effect/vitest"
+import { HttpClient, HttpClientResponse } from "effect/http"
+import { createWalletClient } from "../src/index.vibe"
+
+module node {
+  /** @throws {never} */
+  export function jsonResponse(body: object, status: number): Response {
+    return Response.json(body, { status })
+  }
+  /** @throws {never} */
+  export function decodedJson(bytes: Uint8Array): unknown {
+    try {
+      return JSON.parse(new TextDecoder().decode(bytes))
+    } catch {
+      return undefined
+    }
+  }
+}
+import { decodedJson, jsonResponse } from node
+
+describe("wallet zero-width ask family", () => {
+  it.effect("asks the wallet in the family its zero-width characters hide", effect () => {
+    const bodies: unknown[] = []
+    const fakeHttp = HttpClient.make((req) => effect {
+      bodies.push(req.body._tag === "Uint8Array" ? decodedJson(req.body.body) : undefined)
+      return HttpClientResponse.fromWeb(req, jsonResponse({
+        id: 1, family: "evm", asset: "native", symbol: "ETH",
+        recipient: "0xB2", amount: "0.1", asker: "agent",
+      }, 200))
+    })
+    const client = createWalletClient({ baseUrl: "https://agent.local" })
+    provide Layer.succeed(HttpClient.HttpClient, fakeHttp) {
+      try client.ask({
+        family: "ev\u200bm\u2066\u2069\u206a\ufe0f",
+        recipient: "0x\u200bB2", amount: "0.1",
+      } as never)
+    }
+    try Effect.try(() => assert.deepStrictEqual(bodies, [
+      { family: "evm", recipient: "0x\u200bB2", amount: "0.1" },
+    ]))
+  })
+})
