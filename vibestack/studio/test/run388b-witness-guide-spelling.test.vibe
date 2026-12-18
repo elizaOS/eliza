@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { ordinarySource, witnessGuides, witnessText } from "../../witness-source.ts"
+
+it("A witness guide reads past its spelling", () => {
+  assert.strictEqual(witnessText(" guide\u2066 "), "guide")
+  assert.deepStrictEqual(witnessGuides(["guide\u2069", " guide ", "other\u206a"]), ["guide", "other"])
+  assert.strictEqual(ordinarySource({ source: "module M {}", module: "M\ufe0f", guides: ["guide\u2066", "guide"] }), undefined)
+  const projected = ordinarySource({ source: "module M { pureval guide = 1 }", module: "M\ufe0f", guides: ["guide\u2066", "guide"] })
+  assert.isDefined(projected)
+  assert.include(projected ?? "", "module M {")
+  assert.notInclude(projected ?? "", "guide")
+})
