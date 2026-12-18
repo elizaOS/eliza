@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { consoleLinkText, consoleLinkValue } from "../src/agent.vibe"
+
+it("reads past its spelling", () => {
+  assert.strictEqual(consoleLinkText(" rece\u2066ive "), "receive")
+  assert.strictEqual(consoleLinkText("g\u2069et"), "get")
+  assert.strictEqual(consoleLinkText("con\u206asole"), "console")
+  assert.deepStrictEqual(consoleLinkValue({ kind: "a\ufe0f", note: " keep\u200cme\u2069 " }), { kind: "a", note: " keep\u200cme\u2069 " })
+})
