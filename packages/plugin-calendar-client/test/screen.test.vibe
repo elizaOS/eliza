@@ -77,6 +77,7 @@ describe("The phone's days and the numbers its events keep", () => {
     const next = store.keep("Phone", day + 1, [event(day + 1, "gym", "Gym", 7, weekly)])
     expect([rows[0]?.repeat, rows[0]?.id === next[0]?.id]).toEqual(["Repeats every weekday", false])
     expect([repeatText(["RRULE:FREQ=MONTHLY;INTERVAL=2"], true), repeatText(["RRULE:FREQ=__proto__"], true), repeatText([], false)]).toEqual(["Repeats every 2 months", "Repeats", ""])
+    expect([repeatText(["RRULE:FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR"], true), repeatText(["RRULE:FREQ=MONTHLY;BYDAY=1MO"], true), repeatText(["RRULE:FREQ=YEARLY;BYMONTH=1;BYMONTHDAY=15"], true), repeatText(["RRULE:FREQ=DAILY;FREQ=WEEKLY"], true), repeatText(["RRULE:FREQ=WEEKLY;BYDAY=MO,WE"], true)]).toEqual(["Repeats", "Repeats", "Repeats", "Repeats", "Repeats weekly on Mon, Wed"])
   })
 })
 
