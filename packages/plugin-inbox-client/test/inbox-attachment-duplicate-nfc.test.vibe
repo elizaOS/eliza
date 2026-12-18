@@ -1,0 +1,24 @@
+// spec/inbox/outgoing.md, "Outgoing attachments fit both the account's policy and the shared limits"
+import { assert, it } from "@effect/vitest"
+import { checkOutgoingAttachments } from "../src/index.vibe"
+
+it.effect("refuses two attachments whose names differ only in unicode composition", effect () => {
+  const composed = "caf\u00e9.txt"
+  const decomposed = "cafe\u0301.txt"
+  const duplicate = Effect.as(
+    checkOutgoingAttachments([
+      { name: composed, dataBase64: "QUJD" },
+      { name: decomposed, dataBase64: "QUJD" },
+    ]),
+    "ok",
+  ) catch (err) => err.check
+  assert.equal(duplicate, "DuplicateNames")
+  const distinct = Effect.as(
+    checkOutgoingAttachments([
+      { name: composed, dataBase64: "QUJD" },
+      { name: "notes.txt", dataBase64: "QUJD" },
+    ]),
+    "ok",
+  ) catch (err) => err.check
+  assert.equal(distinct, "ok")
+})

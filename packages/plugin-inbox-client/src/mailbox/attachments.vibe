@@ -69,9 +69,9 @@ export effect function checkOutgoingAttachments(
     })
   }
   const originals = "partIds" in forwarded ? { count: forwarded.partIds.length, names: [], bytes: 0 } : {
-    count: forwarded.length, names: forwarded.map((file) => file.name.trim().toLowerCase()), bytes: forwarded.reduce((sum, file) => sum + file.size, 0),
+    count: forwarded.length, names: forwarded.map((file) => file.name.trim().normalize("NFC").toLowerCase()), bytes: forwarded.reduce((sum, file) => sum + file.size, 0),
   }
-  const names = [...files.map((file) => file.name.trim().toLowerCase()), ...originals.names]
+  const names = [...files.map((file) => file.name.trim().normalize("NFC").toLowerCase()), ...originals.names]
   const total = files.reduce((sum, file) => sum + attachmentBytes(file), 0) + originals.bytes
   const check = outgoingCheck(files.length + originals.count, new Set(names).size === names.length, total, policy.maximumOutgoing, policy.maximumTotalBytes)
   if (check !== "OutgoingFits") {
