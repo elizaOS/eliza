@@ -1045,3 +1045,55 @@ it.effect(`Drive read_file falls back to Drive export when Docs/Sheets/Slides AP
   assert.equal(missing?.data?.reason, "not-found")
   assert.isTrue(missing?.verifiedUserFacing)
 })
+
+it.effect(`Drive sharing synonyms are confirmed under their canonical role and audience before any write (spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action")`, effect () => {
+  const server = createFakeDriveServer()
+  const cloud = new FakeCloudLinkService(server.handler, true)
+  const runtime = try createDriveRuntime("drive-alias-agent", cloud)
+  const msg = ownerMessage("drive-alias-agent")
+
+  const publicCard = try promise(() => Promise.resolve(driveShareAction.handler(runtime, msg, undefined, {
+    parameters: { action: "share_file", fileId: "file_1", permType: "public", role: "viewer" },
+  })))
+  assert.equal(publicCard?.data?.approvalRequired, true)
+  assert.equal(publicCard?.data?.role, "reader")
+  assert.equal(publicCard?.data?.publicBadge, true)
+  assert.equal(publicCard?.data?.targetLabel, "Anyone with the link")
+  assert.include(publicCard?.userFacingText ?? "", "Anyone with the link as reader")
+  assert.include(publicCard?.userFacingText ?? "", "Audience: [PUBLIC LINK - ANYONE WITH THE LINK]")
+  assert.include(publicCard?.userFacingText ?? "", "Role: reader")
+
+  const managerCard = try promise(() => Promise.resolve(driveShareAction.handler(runtime, msg, undefined, {
+    parameters: { action: "share_file", fileId: "file_1", permType: "user", emailAddress: "reviewer@example.com", role: "manager" },
+  })))
+  assert.equal(managerCard?.data?.approvalRequired, true)
+  assert.equal(managerCard?.data?.role, "organizer")
+  assert.isUndefined(managerCard?.data?.publicBadge)
+  assert.include(managerCard?.userFacingText ?? "", "as organizer")
+  assert.include(managerCard?.userFacingText ?? "", "Role: organizer")
+  assert.notInclude(managerCard?.userFacingText ?? "", "Role: manager")
+
+  const publicManager = try promise(() => Promise.resolve(driveShareAction.handler(runtime, msg, undefined, {
+    parameters: { action: "share_file", fileId: "file_1", permType: "public", role: "manager" },
+  })))
+  assert.isFalse(publicManager?.success)
+  assert.isUndefined(publicManager?.data?.approvalRequired)
+
+  const updateCard = try promise(() => Promise.resolve(driveShareAction.handler(runtime, msg, undefined, {
+    parameters: { action: "update_permission", fileId: "file_1", permissionId: "perm_1", role: "manager" },
+  })))
+  assert.equal(updateCard?.data?.approvalRequired, true)
+  assert.equal(updateCard?.data?.role, "organizer")
+  assert.include(updateCard?.userFacingText ?? "", "to organizer")
+  assert.include(updateCard?.userFacingText ?? "", "Role: organizer")
+
+  const proposalCard = try promise(() => Promise.resolve(driveShareAction.handler(runtime, msg, undefined, {
+    parameters: { action: "resolve_access_proposal", fileId: "file_1", proposalId: "prop_1", accept: true, role: "editor" },
+  })))
+  assert.equal(proposalCard?.data?.approvalRequired, true)
+  assert.equal(proposalCard?.data?.role, "writer")
+  assert.include(proposalCard?.userFacingText ?? "", "as writer")
+  assert.include(proposalCard?.userFacingText ?? "", "Role: writer")
+
+  assert.isFalse(server.state.calls.some((c) => c.method === "POST" || c.method === "PATCH"))
+})
