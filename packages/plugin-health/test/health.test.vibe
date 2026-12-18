@@ -250,6 +250,8 @@ describe("Health connectors, interval summaries, and screen-time classification 
       androidLauncher: classifyScreenSignal({ platform: "android", appId: "com.android.launcher" }),
       unconfirmed: classifyScreenSignal({ platform: "ios", appId: "com.example.notes" }),
       foreground: classifyScreenSignal({ platform: "ios", appId: "com.example.notes", foreground: true }),
+      windowsLockPath: classifyScreenSignal({ platform: "windows", processName: "C:\\Windows\\System32\\LogonUI.exe", foreground: true }),
+      posixScreensaverPath: classifyScreenSignal({ platform: "macos", processName: "/usr/libexec/screensaverengine", foreground: true }),
     }
     const breakdown = screenBreakdown(ownerId, window, [
       { subjectId: ownerId, sourceId: "ios", fromMs: 1000, untilMs: 4000, appId: "com.example.notes", foreground: true },
@@ -271,6 +273,8 @@ describe("Health connectors, interval summaries, and screen-time classification 
       assert.strictEqual(classified.androidLauncher, "InactivityPlaceholder")
       assert.strictEqual(classified.unconfirmed, "UnconfirmedUse")
       assert.strictEqual(classified.foreground, "ForegroundUse")
+      assert.strictEqual(classified.windowsLockPath, "DeviceLocked")
+      assert.strictEqual(classified.posixScreensaverPath, "ScreenBlank")
       assert.strictEqual(screenSignalIsActive("ForegroundUse"), true)
       assert.strictEqual(screenSignalIsActive("DeviceLocked"), false)
       assert.strictEqual(screenSignalIsActive("ScreenBlank"), false)
