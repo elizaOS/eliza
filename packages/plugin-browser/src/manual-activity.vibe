@@ -68,7 +68,7 @@ export function makeManualActivityGuide(): ManualActivityGuide {
   }
 
   function acceptPersonAnswer(questionKey: string, answerEpoch: number, currentEpoch: number): boolean {
-    if (!Number.isSafeInteger(answerEpoch) || answerEpoch < currentEpoch) return false
+    if (questionKey.trim() === "" || !Number.isSafeInteger(answerEpoch) || !Number.isSafeInteger(currentEpoch) || answerEpoch < currentEpoch) return false
     personAnswers.add(questionKey)
     return true
   }
