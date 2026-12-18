@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest";
+import { designCmdText, designCmdValue } from "../cli.ts";
+
+it("A design command reads past its spelling", () => {
+  assert.strictEqual(designCmdText(" bu\u2066ild "), "build");
+  assert.strictEqual(designCmdText("--wr\u2069ite"), "--write");
+  assert.strictEqual(designCmdText("ap\u206aply"), "apply");
+  assert.deepStrictEqual(designCmdValue({ command: "a\ufe0f", note: " keep\u200cme\u2069 " }), { command: "a", note: " keep\u200cme\u2069 " });
+  assert.deepStrictEqual(designCmdValue([{ path: "radi\u200bus", value: "1\u2066rem", reason: "keep\u200cme" }]), [{ path: "radius", value: "1rem", reason: "keep\u200cme" }]);
+  assert.throws(() => designCmdValue({ path: "a", "pa\u200bth": "b" }));
+  let deep: Record<string, unknown> = { command: "bu\u2066ild" };
+  for (let i = 0; i < 40; i++) deep = { nested: deep };
+  assert.strictEqual(JSON.stringify(designCmdValue(deep)).includes("\u2066"), false);
+});
