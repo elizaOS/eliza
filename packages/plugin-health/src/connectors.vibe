@@ -265,7 +265,7 @@ function deduplicateScreenEvents(events: readonly RecordedScreenEvent[]): Record
   const seen = new Set<string>()
   const unique: RecordedScreenEvent[] = []
   for (const event of events) {
-    const key = `${event.subjectId}|${event.sourceId}|${event.fromMs}|${event.untilMs}|${event.appId ?? ""}|${event.bundleId ?? ""}|${event.classification ?? ""}|${String(event.deviceLocked)}|${String(event.screenOn)}|${String(event.foreground)}`
+    const key = `${event.subjectId}|${event.sourceId}|${event.fromMs}|${event.untilMs}|${event.platform ?? ""}|${event.appId ?? ""}|${event.bundleId ?? ""}|${event.processName ?? ""}|${event.classification ?? ""}|${String(event.deviceLocked)}|${String(event.screenOn)}|${String(event.foreground)}`
     if (!seen.has(key)) {
       seen.add(key)
       unique.push(event)
