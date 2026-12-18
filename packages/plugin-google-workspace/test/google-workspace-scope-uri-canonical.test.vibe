@@ -1,0 +1,13 @@
+// spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes"
+import { assert, it } from "@effect/vitest"
+import { parseGoogleScopes } from "../src/index.vibe"
+
+it.effect('granted Google scopes are read however their URI scheme, host, and trailing slash spell them (spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes")', effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(
+      parseGoogleScopes("https://mail.google.com https://www.googleapis.com/auth/drive.readonly/ HTTPS://WWW.GOOGLEAPIS.COM/auth/calendar.readonly"),
+      ["GmailRead", "GmailWrite", "DriveRead", "CalendarRead"],
+    )
+    assert.deepStrictEqual(parseGoogleScopes("openid email profile"), [])
+  })
+})
