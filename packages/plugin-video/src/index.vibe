@@ -297,14 +297,22 @@ export function normalizeCaptionText(text: string): string {
     for (const line of payload) {
       const clean = line
         .replace(/<\/?[A-Za-z][^>]*>/g, "")
-        .replace(/<\d{2}:\d{2}:\d{2}\.\d{3}>/g, "")
+        .replace(/<(?:\d{2}:)?\d{2}:\d{2}\.\d{3}>/g, "")
         .replace(/\{\\[^}]*\}/g, "")
-        .replace(/&nbsp;/g, " ")
-        .replace(/&lt;/g, "<")
-        .replace(/&gt;/g, ">")
-        .replace(/&quot;/g, "\"")
-        .replace(/&(?:apos|#39);/g, "'")
-        .replace(/&amp;/g, "&")
+        .replace(/&(nbsp|lt|gt|quot|apos|amp|#\d+|#[xX][0-9a-fA-F]+);/g, (entity, name: string) => {
+          switch (name) {
+            case "nbsp": return " "
+            case "lt": return "<"
+            case "gt": return ">"
+            case "quot": return "\""
+            case "apos": return "'"
+            case "amp": return "&"
+            default: {
+              const code = name[1] === "x" || name[1] === "X" ? Number.parseInt(name.slice(2), 16) : Number.parseInt(name.slice(1), 10)
+              return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : entity
+            }
+          }
+        })
         .trim()
       if (clean !== "") spoken.push(clean)
     }
