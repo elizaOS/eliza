@@ -1,0 +1,22 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { findBasicEmailSpans, redactBasicEmails } from "../src/security/basic-email.vibe"
+
+it('redacts an email after a double-dot prose break (spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work")', () => {
+  assert.deepStrictEqual(
+    findBasicEmailSpans("wait..alice@example.com end").map((span) => span.value),
+    ["alice@example.com"],
+  )
+  assert.strictEqual(
+    redactBasicEmails("wait..alice@example.com end"),
+    "wait..[EMAIL] end",
+  )
+  assert.strictEqual(
+    redactBasicEmails("wait...alice@example.com end"),
+    "wait...[EMAIL] end",
+  )
+  assert.strictEqual(
+    redactBasicEmails("keep alice@a..b but hide real@example.com"),
+    "keep alice@a..b but hide [EMAIL]",
+  )
+})
