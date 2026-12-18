@@ -10,21 +10,14 @@ export function designCmdText(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
 }
 
-// eslint-disable-next-line no-control-regex
-export function designCmdSource(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
-}
 
-const designCmdValueIdFields = new Set(["command", "flag", "kind", "type", "source"])
-const designCmdValueSourceFields = new Set([])
+const designCmdValueIdFields = new Set(["command", "flag", "kind", "type", "source", "path", "value"])
 export function designCmdValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
   if (typeof value === "string") {
     if (designCmdValueIdFields.has(field)) return designCmdText(value)
-    if (designCmdValueSourceFields.has(field)) return designCmdSource(value)
     return value
   }
   if (Array.isArray(value)) {
-    if (depth >= 32) return value
     if (seen.has(value)) return seen.get(value)
     const items: unknown[] = []
     seen.set(value, items)
@@ -34,14 +27,13 @@ export function designCmdValue(value: unknown, depth = 0, seen: WeakMap<object, 
   if (typeof value === "object" && value !== null) {
     const proto = Object.getPrototypeOf(value)
     if (proto !== Object.prototype && proto !== null) return value
-    if (depth >= 32) return value
     if (seen.has(value)) return seen.get(value)
     const plain: Record<string, unknown> = {}
     seen.set(value, plain)
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
       const clean = designCmdText(key)
-      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
-      const childField = typeof item === "string" && (designCmdValueIdFields.has(field) || designCmdValueSourceFields.has(field)) ? field : clean
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) throw new Error(`Two fields clean to the same name: ${clean}`)
+      const childField = typeof item === "string" && designCmdValueIdFields.has(field) ? field : clean
       const cleaned = designCmdValue(item, depth + 1, seen, childField)
       if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
       else plain[clean] = cleaned
@@ -51,9 +43,6 @@ export function designCmdValue(value: unknown, depth = 0, seen: WeakMap<object, 
   return value
 }
 
-export function designCmdName(value: unknown): string {
-  return typeof value === "string" ? designCmdText(value) : ""
-}
 
 const read = (file: string) => readFileSync(file, "utf8")
 const directory = process.cwd()
