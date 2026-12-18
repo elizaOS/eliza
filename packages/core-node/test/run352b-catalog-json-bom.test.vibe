@@ -8,5 +8,10 @@ it.effect("A catalog reads past its byte order mark", () => effect {
   const file = join(mkdtempSync(join(tmpdir(), "run352b-")), "generated.json")
   writeFileSync(file, "\uFEFF{\"entries\":[]}")
   const parsed = try readJson(file)
-  try Effect.try(() => assert.deepStrictEqual(parsed, { entries: [] }))
+  writeFileSync(file, "\uFEFF\uFEFF{\"entries\":[]}")
+  const doubled = try readJson(file)
+  try Effect.try(() => {
+    assert.deepStrictEqual(parsed, { entries: [] })
+    assert.deepStrictEqual(doubled, { entries: [] })
+  })
 })
