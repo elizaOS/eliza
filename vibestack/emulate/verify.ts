@@ -567,7 +567,7 @@ export function parseSseStream(text: string): readonly ParsedSseFrame[] {
     dataLines = [];
   };
 
-  for (const rawLine of text.split(/\r?\n/)) {
+  for (const rawLine of text.split(/\r\n|\r|\n/)) {
     if (rawLine === "") {
       flush();
       continue;
