@@ -1,6 +1,6 @@
 // spec/meetings/disclosure.md, "Story: Enforce fail-closed transcript disclosure on session reads"
 import { assert, it } from "@effect/vitest"
-import { meetingsDisclosureId, meetingsDisclosureText, meetingsDisclosureRow, meetingsDisclosureScope, meetingsDisclosureSession, meetingsDisclosureValue, meetingsDisclosureVerdict } from "../src/disclosure.vibe"
+import { canViewerReadTranscriptRow, meetingsDisclosureId, meetingsDisclosureText, meetingsDisclosureRow, meetingsDisclosureScope, meetingsDisclosureSession, meetingsDisclosureValue, meetingsDisclosureVerdict } from "../src/disclosure.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(meetingsDisclosureText("\u200b"), undefined)
@@ -35,6 +35,20 @@ it("disclose no transcript by a blank-rendering scope, session or agent", () => 
   assert.strictEqual(meetingsDisclosureRow({ entityId: "owner-1" }), true)
   assert.strictEqual(meetingsDisclosureRow({ entityId: "\u200b" }), false)
   assert.strictEqual(meetingsDisclosureValue(" grant "), "grant")
+})
+
+it("a blank-rendering scopedToEntityId fails closed instead of re-scoping to the owner", () => {
+  const row = (scopedToEntityId: unknown) => ({
+    id: "row-1", entityId: "owner-1",
+    content: { transcript: JSON.stringify({ scope: "user-private" }) },
+    metadata: { scopedToEntityId },
+  })
+  for (const scopedTo of ["\u200b", "owner\u200b-1", ""]) {
+    assert.strictEqual(
+      canViewerReadTranscriptRow({ agentId: "agent-1" } as never, {} as never, row(scopedTo) as never),
+      "NoDisclosure",
+    )
+  }
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {

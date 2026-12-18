@@ -312,6 +312,9 @@ function resolveRowVerdict(
   if (!meetingsDisclosureRow(row) || meetingsDisclosureExactId(runtime.agentId) === undefined) return "NoDisclosure"
   const metadata = row.metadata as Record<string, unknown> | undefined
   const scopedTo = metadata?.scopedToEntityId
+  // A present but blank-rendering scoping entity is corrupt, not absent:
+  // fail closed instead of silently re-scoping the row to its owner.
+  if (scopedTo !== undefined && meetingsDisclosureExactId(scopedTo) === undefined) return "NoDisclosure"
   const parsedScope = transcriptScopeFromRow(row)
   const coreDisclosure = resolveArtifactDisclosure(
     {
