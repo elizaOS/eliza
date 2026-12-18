@@ -1,0 +1,20 @@
+// spec/assistant/routines.md, "Story: Create, change and delete a routine from my own client"; spec/assistant/routines.md, "A creation with an idempotency key creates at most one definition"
+import { assert, it } from "@effect/vitest"
+import { createRoutine, deleteRoutine, listRoutines, routineKind } from "../src/routines.vibe"
+import { ports, portsLayer, rowsOf } from "./support/ports.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+it.effect('Replaying a routine creation after it was deleted answers the deleted definition and creates nothing (spec/assistant/routines.md, "A creation with an idempotency key creates at most one definition")', effect () => {
+  const seen = ports()
+  provide portsLayer(seen) {
+    const first = try createRoutine({ idempotencyKey: "replay:stretch", title: "Stretch", windows: ["afternoon"] })
+    const id = first.routine?.id ?? ""
+    const deleted = try deleteRoutine(id)
+    const replay = try createRoutine({ idempotencyKey: "replay:stretch", title: "Stretch", windows: ["afternoon"] })
+    try equal(
+      [first.created, deleted, replay.created, replay.routine?.id, replay.routine?.status, (try listRoutines()).length, rowsOf(seen, routineKind).length],
+      [true, true, false, id, "deleted", 0, 1],
+    )
+  }
+})
