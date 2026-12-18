@@ -1,0 +1,32 @@
+// spec/discord/guildManagement.md, "Structural guild writes fail closed and Administrator permission is never granted"
+import { assert, it } from "@effect/vitest"
+import { DiscordService } from "../src/service.vibe"
+
+it("Applying a guild template requires both channel and role management permission (spec/discord/guildManagement.md, \"Structural guild writes fail closed and Administrator permission is never granted\")", async () => {
+  const service = new DiscordService()
+  const held = new Set<string>(["ManageChannels"])
+  const fakeGuild = {
+    members: { me: { permissions: { has: (permission: string) => held.has(permission) } } },
+  }
+  const fakeClient = { guilds: { fetch: async (_id: string) => fakeGuild } }
+  service.pool.set(service.getDefaultAccountId(), {
+    accountId: service.getDefaultAccountId(),
+    account: {} as never,
+    client: fakeClient as never,
+    settings: {} as never,
+    dynamicChannelIds: new Set(),
+    clientReadyPromise: null,
+    loginFailed: false,
+    connected: true,
+    epoch: 0,
+  } as never)
+  const guildId = "900000000000000001"
+  assert.isFalse(await service.hasLiveGuildPermission(service.getDefaultAccountId(), guildId, "apply_template"))
+  held.clear()
+  held.add("ManageRoles")
+  assert.isFalse(await service.hasLiveGuildPermission(service.getDefaultAccountId(), guildId, "apply_template"))
+  held.add("ManageChannels")
+  assert.isTrue(await service.hasLiveGuildPermission(service.getDefaultAccountId(), guildId, "apply_template"))
+  assert.isTrue(await service.hasLiveGuildPermission(service.getDefaultAccountId(), guildId, "create_channel"))
+  assert.isTrue(await service.hasLiveGuildPermission(service.getDefaultAccountId(), guildId, "list_templates"))
+})

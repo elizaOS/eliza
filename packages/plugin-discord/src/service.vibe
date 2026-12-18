@@ -82,7 +82,7 @@ import {
 import { DiscordGroupCoordinator } from "./coordination.vibe"
 import {
   executeGuildManagement,
-  requiredDiscordPermissionForOperation,
+  requiredDiscordPermissionsForOperation,
   resolveDiscordManageServerDestination,
   resolveGuildManagementGates,
   type GuildManagementExecutionInput,
@@ -796,15 +796,15 @@ export class DiscordService extends Service {
     guildId: string,
     operation: GuildManagementOperation,
   ): Promise<boolean> {
-    const needed = requiredDiscordPermissionForOperation(operation)
-    if (needed === null) return true
+    const needed = requiredDiscordPermissionsForOperation(operation)
+    if (needed.length === 0) return true
     const client = this.getClient(accountId)
     if (!client) return false
     const guild = await client.guilds.fetch(guildId).catch(() => null)
     if (!guild) return false
     const me = guild.members.me ?? await guild.members.fetchMe().catch(() => null)
     if (!me) return false
-    return me.permissions.has(needed as never)
+    return needed.every((permission) => me.permissions.has(permission as never))
   }
 
   attachClientForAccount(accountId: string, client: Client, settings?: DiscordSettings): void {
