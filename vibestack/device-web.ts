@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { loadConfig, type ResolvedVibestackConfig } from "./config.ts";
@@ -452,6 +453,7 @@ async function defaultStartServer(
   let announcedUrl: string | undefined;
   let stderrBuf = "";
   let exited: { code: number | null; signal: NodeJS.Signals | null } | undefined;
+  let spawnError: Error | undefined;
 
   const onChunk = (chunk: Buffer) => {
     const text = chunk.toString("utf8");
@@ -464,10 +466,28 @@ async function defaultStartServer(
     onChunk(chunk);
   });
   child.once("exit", (code, signal) => { exited = { code, signal }; });
+  child.once("error", (error) => { spawnError = error; });
+
+  // Wait for the spawn itself before probing the port: otherwise a missing
+  // executable can look successful when another process already listens on
+  // the candidate port and the first probe returns true.
+  await once(child, "spawn").catch((error: Error) => { spawnError = error; });
+  if (spawnError) {
+    throw new NativeDeviceError(
+      "COMMAND_FAILED",
+      `Web server could not be started (${step.command}): ${spawnError.message}`,
+    );
+  }
 
   const deadline = Date.now() + READY_TIMEOUT_MS;
   while (Date.now() < deadline) {
     if (announcedUrl) return { localUrl: announcedUrl, child };
+    if (spawnError) {
+      throw new NativeDeviceError(
+        "COMMAND_FAILED",
+        `Web server could not be started (${step.command}): ${spawnError.message}`,
+      );
+    }
     if (exited) {
       throw new NativeDeviceError(
         "COMMAND_FAILED",
