@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest";
+import { bundledProfileText, cloudBuildText, cloudBuildValue } from "./build-worker.ts";
+
+it("A cloud build reads past its spelling", () => {
+  assert.strictEqual(cloudBuildText(" infer\u2066ence "), "inference");
+  assert.strictEqual(cloudBuildText("CARTESIA\u2069_API_KEY"), "CARTESIA_API_KEY");
+  assert.strictEqual(cloudBuildText("pg-\u206anative"), "pg-native");
+  assert.deepStrictEqual(cloudBuildValue({ provider: "a\ufe0f", note: " keep\u200cme\u2069 " }), { provider: "a", note: " keep\u200cme\u2069 " });
+  assert.throws(() => cloudBuildValue({ provider: "a", "prov\u200bider": "b" }));
+  const bundled = bundledProfileText({ environments: { prod: { capabilities: ["infer\u2066ence", "spe\u200bech"], speech: { apiKeyEnv: "CARTESIA\u2069_API_KEY" } } } });
+  assert.strictEqual(bundled.includes("\u2066"), false);
+  assert.strictEqual(bundled.includes("\"inference\""), true);
+  assert.strictEqual(bundled.includes("CARTESIA_API_KEY"), true);
+});

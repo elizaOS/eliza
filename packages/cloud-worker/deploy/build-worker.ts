@@ -7,6 +7,45 @@ import { builtinModules } from "node:module"
 import path from "node:path"
 import { build, type Plugin } from "esbuild"
 
+// eslint-disable-next-line no-control-regex
+export function cloudBuildText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+
+const cloudBuildValueIdFields = new Set(["capability", "capabilities", "provider", "apiKeyEnv", "upstreamModel", "stage", "kind", "source", "id"])
+export function cloudBuildValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (cloudBuildValueIdFields.has(field)) return cloudBuildText(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(cloudBuildValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = cloudBuildText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) throw new Error(`Two fields clean to the same name: ${clean}`)
+      const childField = typeof item === "string" && cloudBuildValueIdFields.has(field) ? field : clean
+      const cleaned = cloudBuildValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+
 const packageDir = path.resolve(import.meta.dirname, "..")
 const outDir = path.join(packageDir, "dist/worker")
 const compiledWorker = path.join(packageDir, "dist/src/worker.js")
@@ -21,11 +60,11 @@ function cloudWorkerBuildPlugins(): Plugin[] {
           path: compiledWorker,
         }))
         pluginBuild.onResolve({ filter: /^[^./]/ }, (args) => {
-          if (args.path === "pg-native") {
+          if (cloudBuildText(args.path) === "pg-native") {
             return { path: "pg-native", namespace: "empty-stub" }
           }
-          if (bareBuiltins.has(args.path)) {
-            return { path: `node:${args.path}`, external: true }
+          if (bareBuiltins.has(cloudBuildText(args.path))) {
+            return { path: `node:${cloudBuildText(args.path)}`, external: true }
           }
           return undefined
         })
@@ -38,9 +77,18 @@ function cloudWorkerBuildPlugins(): Plugin[] {
   ]
 }
 
+export function bundledProfileText(input: unknown): string {
+  return JSON.stringify(cloudBuildValue(input))
+}
+
+function envValue(name: string): string | undefined {
+  for (const [key, value] of Object.entries(process.env)) if (cloudBuildText(key) === name) return value
+  return undefined
+}
+
 function readBundledProfile(): string | undefined {
-  const profileFile = process.env.ELIZA_CLOUD_PROFILE_FILE?.trim()
-  const raw = process.env.ELIZA_CLOUD_V4_PROFILE?.trim() || (profileFile ? fs.readFileSync(profileFile, "utf8").trim() : undefined)
+  const profileFile = envValue("ELIZA_CLOUD_PROFILE_FILE")?.trim()
+  const raw = envValue("ELIZA_CLOUD_V4_PROFILE")?.trim() || (profileFile ? fs.readFileSync(profileFile, "utf8").trim() : undefined)
   if (raw === undefined) return undefined
   let input: unknown
   try {
@@ -49,20 +97,23 @@ function readBundledProfile(): string | undefined {
     throw new Error("The reviewed Eliza Cloud profile must contain valid JSON")
   }
   const { environments } = Effect.runSync(parseProfile(input))
-  for (const [stage, settings] of Object.entries(environments)) {
+  for (const [rawStage, rawSettings] of Object.entries(environments)) {
+    const stage = cloudBuildText(rawStage)
+    const settings = cloudBuildValue(rawSettings) as typeof rawSettings
     const { inference, speech } = settings
-    if (!settings.capabilities.includes("inference") || !settings.capabilities.includes("speech") ||
-      !inference?.models.length || speech?.apiKeyEnv !== "CARTESIA_API_KEY") {
+    const capabilities = settings.capabilities.map((capability: string) => cloudBuildText(capability))
+    if (!capabilities.includes("inference") || !capabilities.includes("speech") ||
+      !inference?.models.length || speech?.apiKeyEnv === undefined || cloudBuildText(speech.apiKeyEnv) !== "CARTESIA_API_KEY") {
       throw new Error(`Eliza Cloud ${stage} requires a chat catalog and its Cartesia speech binding`)
     }
-    const providers = inference.providers.map(({ id }) => id)
+    const providers = inference.providers.map(({ id }: { id: string }) => cloudBuildText(id))
     for (const model of inference.models) {
-      if (!publicChatRoute(providers, model.provider, model.upstreamModel)) {
-        throw new Error(`Eliza Cloud ${stage} model ${model.id} has no configured upstream route`)
+      if (!publicChatRoute(providers, cloudBuildText(model.provider), cloudBuildText(model.upstreamModel))) {
+        throw new Error(`Eliza Cloud ${stage} model ${cloudBuildText(model.id)} has no configured upstream route`)
       }
     }
   }
-  return raw
+  return bundledProfileText(input)
 }
 
 async function main(): Promise<void> {
@@ -104,4 +155,4 @@ async function main(): Promise<void> {
   ])
 }
 
-await main()
+if (import.meta.main) await main()
