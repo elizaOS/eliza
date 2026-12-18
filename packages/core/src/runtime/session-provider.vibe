@@ -13,17 +13,23 @@ interface SessionContext {
 }
 
 export function extractSessionContext(memory: Memory): SessionContext | null {
-  const directSessionId = memory.sessionId || undefined
-  const directSessionKey = memory.sessionKey || undefined
+  const textOrUndefined = (value: unknown): string | undefined =>
+    typeof value === "string" && value !== "" ? value : undefined
+  const directSessionId = textOrUndefined(memory.sessionId)
+  const directSessionKey = textOrUndefined(memory.sessionKey)
 
   const metadata = memory.metadata as
     | (MemoryMetadata & Record<string, unknown>)
     | undefined
-  const metaSessionId = metadata?.sessionId as string | undefined
-  const metaSessionKey = metadata?.sessionKey as string | undefined
-  const metaSession = metadata?.session as SessionEntry | undefined
+  const metaSessionId = textOrUndefined(metadata?.sessionId)
+  const metaSessionKey = textOrUndefined(metadata?.sessionKey)
+  const metaSession = metadata?.session !== null
+      && typeof metadata?.session === "object"
+    ? metadata.session as SessionEntry
+    : undefined
 
-  const sessionId = directSessionId ?? metaSessionId ?? metaSession?.sessionId
+  const sessionId = directSessionId ?? metaSessionId
+    ?? textOrUndefined(metaSession?.sessionId)
   const sessionKey = directSessionKey ?? metaSessionKey
 
   if (!sessionId && !sessionKey) {
@@ -33,7 +39,9 @@ export function extractSessionContext(memory: Memory): SessionContext | null {
   return {
     sessionId,
     sessionKey,
-    entry: metaSession,
+    entry: metaSession !== undefined && metaSession.sessionId === sessionId
+      ? metaSession
+      : undefined,
   }
 }
 
