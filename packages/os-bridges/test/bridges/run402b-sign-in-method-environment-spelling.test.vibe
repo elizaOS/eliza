@@ -1,9 +1,12 @@
 import { assert, it } from "@effect/vitest"
-import { signInText, signInValue } from "../../src/bridges/sign-in.vibe"
+import { signInClient, signInText, signInValue } from "../../src/bridges/sign-in.vibe"
 
-it("A sign-in method reads past its spelling", () => {
+it("A sign-in method reads past its spelling", async () => {
   assert.strictEqual(signInText(" em\u2066ail "), "email")
   assert.strictEqual(signInText("prod\u2069uction"), "production")
   assert.strictEqual(signInText("signed-in-\u206aas"), "signed-in-as")
   assert.deepStrictEqual(signInValue({ method: "a\ufe0f", note: " keep\u200cme\u2069 " }), { method: "a", note: " keep\u200cme\u2069 " })
+  const client = signInClient({ startEmail: async () => ({ request: 1, attempt: 1, verdict: "signed-in-\u206aas", credentialId: "cred-1", google: "con\u2069nected" }) } as never)
+  assert.deepStrictEqual(await client.start({ method: "Email", environment: "production", email: "a@example.com" } as never), { request: 1, attempt: 1, verdict: { kind: "SignedInAs", credentialId: "cred-1", google: "GoogleConnected" } })
+  await assert.rejects(() => client.start({ method: "carrier-pigeon", environment: "production" } as never))
 })

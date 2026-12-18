@@ -41,11 +41,12 @@ export function signInSource(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
 }
 
-const signInValueIdFields = new Set(["method", "environment", "verdict", "google", "code", "type", "kind", "source"])
+const signInValueIdFields = new Set(["method", "environment", "verdict", "google", "code", "type", "kind", "source", "retry", "problem", "googleMode", "outcome", "factors"])
 const signInValueSourceFields = new Set([])
 export function signInValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
   if (typeof value === "string") {
-    if (signInValueIdFields.has(field)) return signInText(value)
+    // Id fields are literal vocabularies, so case folds with the spelling.
+    if (signInValueIdFields.has(field)) return signInText(value).toLowerCase()
     if (signInValueSourceFields.has(field)) return signInSource(value)
     return value
   }
@@ -190,13 +191,16 @@ function serviceOf(environment: EnvironmentName, service: Wire<typeof Service>):
 function refused(method: string) {
   return <F>(failure: F): F | SignInRefused => {
     if (!(failure instanceof NativeRejection)) return failure
-    const rejected = Schema.decodeUnknownOption(Rejected)(failure.cause)
+    const rejected = Schema.decodeUnknownOption(Rejected)(signInValue(failure.cause))
     return Option.isSome(rejected) ? new SignInRefused({ method, code: FAILURES[rejected.value.code] }) : failure
   }
 }
 
 effect function parsed<A, I>(method: string, shape: Schema.Codec<A, I>, raw: unknown) {
-  return try mapError(Schema.decodeUnknownEffect(shape)(raw), (refusal) => new MalformedReply({ plugin: PLUGIN, method, issue: refusal.message }))
+  // Clean before decoding: the shapes constrain verdict/google/retry/
+  // problem/googleMode/outcome to exact literals, so a spelling-variant
+  // reply or event must be normalised before the schema sees it.
+  return try mapError(Schema.decodeUnknownEffect(shape)(signInValue(raw)), (refusal) => new MalformedReply({ plugin: PLUGIN, method, issue: refusal.message }))
 }
 
 effect function answer<A, I>(method: string, shape: Schema.Codec<A, I>, run: () => Promise<unknown>) {
@@ -225,21 +229,28 @@ effect function listened<Name extends keyof SignInEvents>(name: Name, listener: 
 }
 
 effect function started(plugin: ElizaSignInPlugin, options: SignInOptions) {
-  const environment = signInText(options.environment) as EnvironmentName
-  switch (signInText(options.method)) {
+  const environment = signInText(options.environment).toLowerCase() as EnvironmentName
+  const method = signInText(options.method).toLowerCase()
+  switch (method) {
     case "email":
       return try receipt("startEmail", () => plugin.startEmail({ environment, email: options.email }))
     case "sms":
       return try receipt("startPhone", () => plugin.startPhone({ environment, phone: options.phone }))
     case "google":
       return try receipt("startGoogle", () => plugin.startGoogle({ environment }))
+    default:
+      throw new SignInRefused({ method, code: "InvalidInput" })
   }
 }
 
 effect function reauthenticated(plugin: ElizaSignInPlugin, options: SignInOptions) {
-  const environment = signInText(options.environment) as EnvironmentName
-  const start: SignInOptions = signInText(options.method) === "email" ? { method: "email", environment, email: options.email }
-    : signInText(options.method) === "sms" ? { method: "sms", environment, phone: options.phone }
+  const environment = signInText(options.environment).toLowerCase() as EnvironmentName
+  const method = signInText(options.method).toLowerCase()
+  if (method !== "email" && method !== "sms" && method !== "google") {
+    throw new SignInRefused({ method, code: "InvalidInput" })
+  }
+  const start: SignInOptions = method === "email" ? { method: "email", environment, email: options.email }
+    : method === "sms" ? { method: "sms", environment, phone: options.phone }
     : { method: "google", environment }
   return try receipt("reauthenticate", () => plugin.reauthenticate(start))
 }
