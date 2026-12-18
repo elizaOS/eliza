@@ -199,12 +199,250 @@ const HALLUCINATION_CORPUS = [
   "Субтитры делал DimaTorzok",
 ] as const
 
+const MEETINGS_PIPELINE_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, lone surrogates, private-use or
+// unassigned code points, noncharacters) name nothing here: a value made only
+// of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; blank edges are stripped and a
+// visible value is otherwise returned unmutated. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible. A lone mark
+// dangling after whitespace at the trailing edge is stripped with it.
+export function meetingsPipelineText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  const chars = [...trimmed]
+  const blankOnly = new RegExp(`^(?:${MEETINGS_PIPELINE_BLANK_RENDERING.source})$`, "u")
+  const isMark = (char: string) => /\p{M}/u.test(char)
+  const isSpace = (char: string) => /\s/u.test(char)
+  const isBlankTail = (char: string) => blankOnly.test(char) || isMark(char) || isSpace(char)
+  // Edge strip in one pass each way: leading blank/mark/space and trailing
+  // blank/space characters are filler, interior characters are untouched.
+  // Scanning code points directly keeps the strip linear even for a long
+  // selector or mark run that does not reach the end of the string, where
+  // overlapping restore regexes backtracked catastrophically.
+  let start = 0
+  let end = chars.length
+  while (start < end && isBlankTail(chars[start])) start += 1
+  while (end > start && (blankOnly.test(chars[end - 1]) || isSpace(chars[end - 1]))) end -= 1
+  // A trailing blank edge followed by dangling marks blocks the edge
+  // strip; cut the tail at its first blank or space in one pass. Marks
+  // before that blank belong to the preceding visible base and stay.
+  let tailStart = end
+  while (tailStart > start && isBlankTail(chars[tailStart - 1])) tailStart -= 1
+  let cut = end
+  for (let index = tailStart; index < end; index += 1) {
+    if (blankOnly.test(chars[index]) || isSpace(chars[index])) { cut = index; break }
+  }
+  let cleaned = chars.slice(start, cut).join("")
+  // Grapheme extenders stripped above are restored only when they sit in
+  // the trailing blank tail directly after a visible base, with nothing
+  // but non-blank marks in between: a dangling mark, blank or space in
+  // front of an extender does not anchor it, so the strip is idempotent.
+  let suffixStart = chars.length
+  while (suffixStart > 0 && isBlankTail(chars[suffixStart - 1])) suffixStart -= 1
+  const base = suffixStart > 0 ? chars[suffixStart - 1] : undefined
+  const anchored = (index: number) => {
+    if (base === undefined || cleaned === "") return false
+    for (let i = suffixStart; i < index; i += 1) {
+      if (!isMark(chars[i]) || blankOnly.test(chars[i])) return false
+    }
+    return true
+  }
+  // A variation selector after a visible base is part of the grapheme
+  // ("❤️"), not blank edge filler; a lone selector still reads as unset.
+  const isSelector = (char: string) => /^[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]$/u.test(char)
+  let selectorIndex = -1
+  for (let i = suffixStart; i < chars.length; i += 1) {
+    if (isSelector(chars[i])) { selectorIndex = i; break }
+  }
+  if (selectorIndex >= 0 && anchored(selectorIndex)) {
+    let selectorEnd = selectorIndex
+    while (selectorEnd < chars.length && isSelector(chars[selectorEnd])) selectorEnd += 1
+    const run = chars.slice(selectorIndex, selectorEnd).join("")
+    if (!cleaned.endsWith(run)) cleaned += run
+    // Enclosing marks after an anchored selector are part of the same
+    // grapheme, like the keycap branch preserves: keep them and their
+    // trailing marks, while a dangling mark with no enclosing mark
+    // before it still strips.
+    let keptEnclosing = false
+    for (let i = selectorEnd; i < chars.length; i += 1) {
+      const char = chars[i]
+      if (isSpace(char) || (blankOnly.test(char) && !isMark(char))) break
+      if (/^\p{Me}$/u.test(char)) { cleaned += char; keptEnclosing = true; continue }
+      if (isMark(char)) { if (keptEnclosing) cleaned += char; continue }
+      break
+    }
+  }
+  // Keycap sequences ("1️⃣") and tag-sequence flags (black flag plus tag
+  // characters) are visible graphemes too: restore them after the
+  // trailing strip like the selector, by suffix overlap so a selector
+  // already restored is not appended twice.
+  let graphemeEnd = -1
+  if (base !== undefined && cleaned !== "") {
+    let grapheme: string | undefined
+    let preserved = ""
+    if (/^[#*0-9]$/u.test(base)) {
+      let i = suffixStart
+      // Skip the whole mark run before the enclosing keycap mark, not
+      // just one U+FE0F: a second selector, VS15, a supplementary
+      // selector or a grapheme joiner before U+20E3 is still part of
+      // the visible keycap grapheme, and stopping after one selector
+      // dropped the U+20E3 and returned a plain digit.
+      while (i < chars.length && isMark(chars[i]) && chars[i] !== "\u20E3") i += 1
+      if (chars[i] === "\u20E3") {
+        i += 1
+        while (i < chars.length && isSelector(chars[i])) i += 1
+        grapheme = base + chars.slice(suffixStart, i).join("")
+        graphemeEnd = i
+      }
+    } else if (base === "\u{1F3F4}") {
+      let i = suffixStart
+      while (i < chars.length && /^[\u{E0020}-\u{E007F}]$/u.test(chars[i])) i += 1
+      if (i > suffixStart) { grapheme = base + chars.slice(suffixStart, i).join(""); graphemeEnd = i }
+    }
+    if (grapheme !== undefined) {
+      // A keycap without VS16 is already in cleaned with any dangling
+      // marks after it (the combining enclosing mark is not blank), so
+      // drop every trailing mark before the overlap test or the whole
+      // grapheme is appended a second time. Dropping only marks that
+      // differ from the grapheme's last character stops at a second
+      // U+20E3 and still duplicates ("1\u20E3\u20E3"); the base is
+      // never a mark, so dropping all trailing marks cannot eat it,
+      // and the overlap append below restores the grapheme itself.
+      const cleanedChars = [...cleaned]
+      let markEnd = cleanedChars.length
+      while (markEnd > 0 && isMark(cleanedChars[markEnd - 1])) markEnd -= 1
+      cleaned = cleanedChars.slice(0, markEnd).join("")
+      // Further trailing enclosing marks after the grapheme are visible
+      // too ("1\u20E3\u20DD" keeps both marks, like "a\u20DD\u0301"
+      // keeps its marks), so preserve them and the marks that follow
+      // them instead of letting the trailing-mark drop above eat them.
+      // A repeated U+20E3 with no other enclosing mark before it is
+      // still deduplicated, dangling marks before the first enclosing
+      // mark still strip, and anything after a blank or space is
+      // dangling and stops the preservation.
+      let keptEnclosing = false
+      for (let i = graphemeEnd; i < chars.length; i += 1) {
+        const char = chars[i]
+        if (isSpace(char) || (blankOnly.test(char) && !isMark(char))) break
+        if (/^\p{Me}$/u.test(char)) {
+          if (char === "\u20E3" && !keptEnclosing) continue
+          preserved += char
+          keptEnclosing = true
+          continue
+        }
+        if (keptEnclosing && isMark(char)) { preserved += char; continue }
+        if (isSelector(char) || /^[\u180B-\u180D\u180F\u034F]$/u.test(char)) {
+          let next = i
+          while (next < chars.length && (isSelector(chars[next]) || /^[\u180B-\u180D\u180F\u034F]$/u.test(chars[next]))) next += 1
+          if (next < chars.length && /^\p{Me}$/u.test(chars[next]) && chars[next] !== "\u20E3") preserved += char
+        }
+      }
+    }
+    if (grapheme !== undefined && !cleaned.endsWith(grapheme)) {
+      let overlap = 0
+      for (let length = Math.min(cleaned.length, grapheme.length); length > 0; length -= 1) {
+        if (cleaned.endsWith(grapheme.slice(0, length))) { overlap = length; break }
+      }
+      cleaned += grapheme.slice(overlap)
+    }
+    if (grapheme !== undefined) cleaned += preserved
+  }
+  // Other trailing grapheme extenders are visible too: Mongolian free
+  // variation selectors, the combining grapheme joiner, and a ZWJ/ZWNJ
+  // directly after an Indic virama select the rendered form, so restore
+  // them like the selector when they directly follow a visible base; a
+  // lone or whitespace-dangling extender still reads as unset/stripped.
+  const isExtender = (char: string) => /^[\u180B-\u180D\u180F\u034F]$/u.test(char)
+  let extenderIndex = -1
+  let extenderEnd = -1
+  for (let i = suffixStart; i < chars.length; i += 1) {
+    if (isExtender(chars[i])) {
+      extenderIndex = i
+      extenderEnd = i
+      while (extenderEnd < chars.length && isExtender(chars[extenderEnd])) extenderEnd += 1
+      break
+    }
+    if (/^[\u094D\u09CD\u0A4D\u0ACD\u0BCD\u0C4D\u0CCD\u0D4D\u0DCA\u17D1\u17D3\u1B45\uA98B\uA9C0\uAAF6]$/u.test(chars[i]) && (chars[i + 1] === "\u200C" || chars[i + 1] === "\u200D")) {
+      extenderIndex = i
+      extenderEnd = i + 2
+      while (extenderEnd < chars.length && isExtender(chars[extenderEnd])) extenderEnd += 1
+      break
+    }
+  }
+  if (extenderIndex >= 0 && extenderIndex >= graphemeEnd && anchored(extenderIndex)) {
+    const extender = chars.slice(extenderIndex, extenderEnd).join("")
+    if (!cleaned.endsWith(extender)) {
+      const first = chars[extenderIndex]
+      cleaned += cleaned.endsWith(first) ? extender.slice(first.length) : extender
+    }
+  }
+  return cleaned.replace(MEETINGS_PIPELINE_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+export function meetingsPipelineId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (meetingsPipelineText(trimmed) !== trimmed) return undefined
+  // Blank-class characters anchored inside a visible grapheme (selector
+  // or extender after a base, keycap/tag sequence, ZWJ/ZWNJ between
+  // letters or after a virama) are part of the visible spelling and
+  // stay; an unanchored blank-rendering character disqualifies the id.
+  const chars = [...trimmed]
+  const blankOnly = new RegExp(`^(?:${MEETINGS_PIPELINE_BLANK_RENDERING.source})$`, "u")
+  const isSelectorOrExtender = (char: string) => /^[\uFE00-\uFE0F\u{E0100}-\u{E01EF}\u180B-\u180D\u180F\u034F]$/u.test(char)
+  const isVirama = (char: string) => /^[\u094D\u09CD\u0A4D\u0ACD\u0BCD\u0C4D\u0CCD\u0D4D\u0DCA\u17D1\u17D3\u1B45\uA98B\uA9C0\uAAF6]$/u.test(char)
+  const visibleAt = (index: number) => index >= 0 && index < chars.length && !blankOnly.test(chars[index]) && !/\s/u.test(chars[index])
+  for (let i = 0; i < chars.length; i += 1) {
+    const char = chars[i]
+    if (!blankOnly.test(char)) continue
+    if (isSelectorOrExtender(char) && (visibleAt(i - 1) || /^\p{M}$/u.test(chars[i - 1] ?? ""))) continue
+    if (char === "\u20E3") {
+      let j = i - 1
+      while (j >= 0 && /^\p{M}$/u.test(chars[j])) j -= 1
+      if (j >= 0 && /^[#*0-9]$/u.test(chars[j])) continue
+      return undefined
+    }
+    if (/^[\u{E0020}-\u{E007F}]$/u.test(char) && (chars[i - 1] === "\u{1F3F4}" || /^[\u{E0020}-\u{E007F}]$/u.test(chars[i - 1] ?? ""))) continue
+    if ((char === "\u200C" || char === "\u200D")
+      && ((visibleAt(i - 1) && visibleAt(i + 1)) || (isVirama(chars[i - 1] ?? "") && visibleAt(i - 2)))) continue
+    return undefined
+  }
+  return trimmed
+}
+
+export function meetingsPipelineValue(value: unknown): string | undefined {
+  // Free text (transcripts, names) is cleaned, not rejected wholesale: a
+  // trailing blank-rendering character from ASR must not drop real speech.
+  // Exact-match rejection stays with meetingsPipelineKey/ExactId.
+  return typeof value === "string" ? meetingsPipelineText(value) : undefined
+}
+
+export function meetingsPipelineExactId(value: unknown): string | undefined {
+  return typeof value === "string" && meetingsPipelineId(value) === value.trim() ? value.trim() : undefined
+}
+
+export function meetingsPipelineKey(value: unknown): string | undefined {
+  return typeof value === "string" && meetingsPipelineExactId(value) === value ? value : undefined
+}
+export function meetingsPipelineSpeaker(key: unknown, name: unknown): boolean {
+  return meetingsPipelineKey(key) !== undefined && meetingsPipelineValue(name) !== undefined
+}
+export function meetingsPipelineSegment(segment: { readonly text: unknown; readonly words?: readonly { readonly text: unknown }[] }): boolean {
+  return meetingsPipelineValue(segment.text) !== undefined && (segment.words ?? []).every((word) => meetingsPipelineValue(word.text) !== undefined)
+}
+export function meetingsPipelinePurpose(value: unknown): "interim" | "final" | undefined {
+  return value === "interim" || value === "final" ? value : undefined
+}
 export const HALLUCINATION_PHRASES: ReadonlySet<string> = new Set(
   HALLUCINATION_CORPUS.map((phrase) => phrase.trim().toLowerCase()).filter((phrase) => phrase.length > 0),
 )
 
 export function isHallucination(text: string): boolean {
-  if (!text?.trim()) return true
+  if (!text?.trim() || meetingsPipelineText(text) === undefined) return true
   const trimmed = text.trim()
   const lower = trimmed.toLowerCase()
   if (HALLUCINATION_PHRASES.has(lower)) return true
@@ -332,7 +570,8 @@ export class SpeakerStreamManager {
   }
 
   addSpeaker(speakerKey: string, speakerName: string): void {
-    if (this.buffers.has(speakerKey)) return
+    if (!meetingsPipelineSpeaker(speakerKey, speakerName) || this.buffers.has(speakerKey)) return
+    speakerName = meetingsPipelineValue(speakerName) ?? speakerName
     const now = this.now()
     this.buffers.set(speakerKey, {
       speakerKey,
@@ -360,6 +599,7 @@ export class SpeakerStreamManager {
   }
 
   feedAudio(speakerKey: string, audio: Float32Array): void {
+    if (meetingsPipelineKey(speakerKey) === undefined) return
     const buffer = this.buffers.get(speakerKey)
     if (!buffer || audio.length === 0) return
     if (buffer.totalSamples === 0) {
@@ -372,7 +612,7 @@ export class SpeakerStreamManager {
   }
 
   tickSpeaker(speakerKey: string): void {
-    this.trySubmit(speakerKey)
+    if (meetingsPipelineKey(speakerKey) !== undefined) this.trySubmit(speakerKey)
   }
 
   handleTranscriptionResult(
@@ -382,6 +622,7 @@ export class SpeakerStreamManager {
     segments?: readonly AsrSegment[],
     generation?: number,
   ): void {
+    if (meetingsPipelineKey(speakerKey) === undefined) return
     const buffer = this.buffers.get(speakerKey)
     if (!buffer) return
     const submitGen = generation ?? this.submitGeneration.get(speakerKey)
@@ -390,7 +631,7 @@ export class SpeakerStreamManager {
     if (buffer.capSubmittedSamples > 0) {
       const submitted = Math.min(buffer.capSubmittedSamples, buffer.totalSamples)
       buffer.capSubmittedSamples = 0
-      const text = transcript?.trim() ?? ""
+      const text = meetingsPipelineValue(transcript) ?? ""
       if (text) this.emitSegment(buffer, text, this.absoluteWords(buffer, segments))
       buffer.windowStartMs += Math.floor((submitted / this.sampleRate) * 1000)
       buffer.confirmedSamples = submitted
@@ -404,11 +645,11 @@ export class SpeakerStreamManager {
       }
       return
     }
-    if (!transcript || transcript.trim().length === 0) {
+    if (!transcript || meetingsPipelineValue(transcript) === undefined) {
       if (buffer.idleSubmitted) this.fullReset(buffer)
       return
     }
-    const trimmed = transcript.trim()
+    const trimmed = meetingsPipelineValue(transcript) ?? ""
     if (isHallucination(trimmed)) {
       logger.debug(`[MeetingPipeline] Filtered hallucination for "${buffer.speakerName}": "${trimmed.substring(0, 60)}"`)
       if (buffer.idleSubmitted) this.fullReset(buffer)
@@ -495,10 +736,12 @@ export class SpeakerStreamManager {
   }
 
   hasSpeaker(speakerKey: string): boolean {
-    return this.buffers.has(speakerKey)
+    return meetingsPipelineKey(speakerKey) !== undefined && this.buffers.has(speakerKey)
   }
 
   updateSpeakerName(speakerKey: string, newName: string): boolean {
+    if (!meetingsPipelineSpeaker(speakerKey, newName)) return false
+    newName = meetingsPipelineValue(newName) ?? newName
     const buffer = this.buffers.get(speakerKey)
     if (!buffer || buffer.speakerName === newName) return false
     buffer.speakerName = newName
@@ -506,7 +749,7 @@ export class SpeakerStreamManager {
   }
 
   getSpeakerName(speakerKey: string): string | undefined {
-    return this.buffers.get(speakerKey)?.speakerName
+    return meetingsPipelineKey(speakerKey) === undefined ? undefined : this.buffers.get(speakerKey)?.speakerName
   }
 
   getActiveSpeakers(): string[] {
@@ -526,6 +769,7 @@ export class SpeakerStreamManager {
   }
 
   removeSpeaker(speakerKey: string): void {
+    if (meetingsPipelineKey(speakerKey) === undefined) return
     const handle = this.handles.get(speakerKey)
     if (handle) handle.cancel()
     this.handles.delete(speakerKey)
@@ -544,6 +788,7 @@ export class SpeakerStreamManager {
   }
 
   async flushSpeaker(speakerKey: string): Promise<void> {
+    if (meetingsPipelineKey(speakerKey) === undefined) return
     const buffer = this.buffers.get(speakerKey)
     if (!buffer) return
     if (buffer.inFlight && buffer.capSubmittedSamples > 0) {
@@ -565,10 +810,12 @@ export class SpeakerStreamManager {
 
   private segmentWords(baseWindowMs: number, seg: AsrSegment): TranscriptWord[] {
     if (!seg.words || seg.words.length === 0) return []
-    return seg.words.map((w) => {
+    return seg.words.flatMap((w) => {
+      const text = meetingsPipelineValue(w.text)
+      if (text === undefined) return []
       const startMs = Math.max(0, baseWindowMs + Math.floor(Math.max(0, w.startSec) * 1000))
       const endMs = Math.max(startMs, baseWindowMs + Math.floor(Math.max(0, w.endSec) * 1000))
-      return { text: w.text, startMs, endMs }
+      return [{ text, startMs, endMs }]
     })
   }
 
@@ -746,7 +993,7 @@ const NON_SPEECH_PATTERN = /^[\s[(]*(?:blank[\s_]*audio|silence|no[\s_]*speech|i
 const LOCAL_INFERENCE_PROVIDER = "eliza-local-inference"
 
 function isNonSpeech(text: string): boolean {
-  return text.length === 0 || NON_SPEECH_PATTERN.test(text)
+  return meetingsPipelineText(text) === undefined || NON_SPEECH_PATTERN.test(text.trim())
 }
 
 function localTranscriptionProvider(runtime: IAgentRuntime): string | undefined {
@@ -754,7 +1001,7 @@ function localTranscriptionProvider(runtime: IAgentRuntime): string | undefined 
   const localReg = registrations.find(
     (reg) => reg.modelType === ModelType.TRANSCRIPTION && reg.metadata?.local === true,
   )
-  if (localReg) return localReg.provider
+  if (localReg) return meetingsPipelineExactId(localReg.provider)
   return registrations.find(
     (reg) =>
       reg.modelType === ModelType.TRANSCRIPTION &&
@@ -775,12 +1022,15 @@ export class RuntimeModelAsrBackend implements AsrBackend {
   }
 
   async transcribe(wav: Uint8Array, opts: AsrTranscribeOptions): Promise<AsrTranscribeResult> {
+    if (opts.purpose !== undefined && meetingsPipelinePurpose(opts.purpose) === undefined) throw new Error("[MeetingPipeline] TRANSCRIPTION purpose must be interim or final")
+    const language = meetingsPipelineExactId(opts.language)
+    const prompt = opts.prompt === undefined || meetingsPipelineText(opts.prompt) === undefined ? undefined : opts.prompt
     const params = {
       audio: wav,
       mimeType: "audio/wav",
       audioUrl: `data:audio/wav;base64,${bytesToBase64(wav)}`,
-      ...(opts.language ? { language: opts.language } : {}),
-      ...(opts.prompt ? { prompt: opts.prompt } : {}),
+      ...(language ? { language } : {}),
+      ...(prompt ? { prompt } : {}),
       transcriptionPurpose: opts.purpose ?? "final",
       billing: {
         billable: opts.purpose !== "interim",
@@ -813,8 +1063,8 @@ export class RuntimeModelAsrBackend implements AsrBackend {
       try {
         if (useTimedAsr && timedAsr) {
           const timed = await timedAsr.transcribeWav(wav, opts.signal)
-          const text = timed.text.trim()
-          const words = timed.words ?? []
+          const text = meetingsPipelineValue(timed.text) ?? ""
+          const words = (timed.words ?? []).filter((word) => meetingsPipelineValue(word.text) !== undefined)
           const validation = validateAsrWordTimings(words)
           if (!validation.ok) {
             throw new Error(
@@ -828,7 +1078,7 @@ export class RuntimeModelAsrBackend implements AsrBackend {
           params as never,
           provider,
         )
-        const text = typeof raw === "string" ? raw.trim() : ""
+        const text = typeof raw === "string" ? meetingsPipelineValue(raw) ?? "" : ""
         return isNonSpeech(text) ? { text: "" } : { text }
       } catch (err) {
         if (opts.signal?.aborted) throw err
@@ -887,13 +1137,13 @@ function wordsToAsrSegments(
     }
     group = []
   }
-  for (const word of words) {
+  for (const word of words.filter((entry) => meetingsPipelineValue(entry.text) !== undefined)) {
     const prev = group[group.length - 1]
     if (prev && word.startMs - prev.endMs > WORD_GAP_SEGMENT_SPLIT_MS) flush()
     group.push(word)
   }
   flush()
-  return segments.filter((s) => s.text.length > 0)
+  return segments.filter((s) => meetingsPipelineSegment(s))
 }
 
 class MeetingPipeline implements MeetingPipelineInstance {
@@ -914,6 +1164,7 @@ class MeetingPipeline implements MeetingPipelineInstance {
   private finalized = false
 
   constructor(options: MeetingPipelineOptions, backend?: AsrBackend) {
+    if (meetingsPipelineKey(options.sessionId) === undefined) throw new Error("Meeting pipeline session id must be visible")
     this.options = options
     this.backend = backend ?? new RuntimeModelAsrBackend(options.runtime)
     this.idPrefix = options.sessionId
@@ -943,7 +1194,7 @@ class MeetingPipeline implements MeetingPipelineInstance {
   }
 
   pushSpeakerAudio(speakerKey: string, samples: Float32Array): void {
-    if (this.finalized || samples.length === 0) return
+    if (meetingsPipelineKey(speakerKey) === undefined || this.finalized || samples.length === 0) return
     const chunk = samples.slice()
     if (!this.manager.hasSpeaker(speakerKey)) {
       this.manager.addSpeaker(speakerKey, this.labelFor(speakerKey))
@@ -962,8 +1213,8 @@ class MeetingPipeline implements MeetingPipelineInstance {
   }
 
   setSpeakerName(speakerKey: string, displayName: string): void {
-    const name = displayName.trim()
-    if (!name) return
+    const name = meetingsPipelineValue(displayName)
+    if (meetingsPipelineKey(speakerKey) === undefined || name === undefined) return
     this.names.set(speakerKey, name)
     this.addSpeakerNameEvidence(speakerKey, {
       source: "platform_roster",
@@ -979,10 +1230,12 @@ class MeetingPipeline implements MeetingPipelineInstance {
   }
 
   participantJoined(participant: MeetingParticipant): void {
+    if (meetingsPipelineKey(participant.id) === undefined) return
     this.participants.set(participant.id, participant)
   }
 
   participantLeft(participantId: string, atMs: number): void {
+    if (meetingsPipelineKey(participantId) === undefined) return
     const participant = this.participants.get(participantId)
     if (participant) {
       this.participants.set(participantId, { ...participant, leftAtMs: atMs })
@@ -1063,12 +1316,16 @@ class MeetingPipeline implements MeetingPipelineInstance {
 
   private addSpeakerNameEvidence(speakerKey: string, evidence: SpeakerNameEvidence): void {
     const existing = this.speakerNameEvidence.get(speakerKey) ?? []
-    const normalizedName = evidence.name?.trim().toLocaleLowerCase() ?? ""
+    // Both in-file producers set a visible evidenceId; gate on it only when
+    // present so a source without one is deduplicated, not discarded.
+    if (meetingsPipelineKey(speakerKey) === undefined || meetingsPipelineValue(evidence.source) === undefined
+      || (evidence.evidenceId !== undefined && evidence.evidenceId !== "" && meetingsPipelineExactId(evidence.evidenceId) === undefined)) return
+    const normalizedName = meetingsPipelineValue(evidence.name)?.toLocaleLowerCase() ?? ""
     if (
       existing.some(
         (item) =>
           item.source === evidence.source &&
-          (item.name?.trim().toLocaleLowerCase() ?? "") === normalizedName &&
+          (meetingsPipelineValue(item.name)?.toLocaleLowerCase() ?? "") === normalizedName &&
           item.evidenceId === evidence.evidenceId,
       )
     ) {
@@ -1080,11 +1337,11 @@ class MeetingPipeline implements MeetingPipelineInstance {
   private relevantCalendarEvidence(speakerKey: string): readonly SpeakerNameEvidence[] {
     const calendar = this.options.calendarSpeakerEvidence ?? []
     if (calendar.length <= 1) return calendar
-    const rosterName = this.names.get(speakerKey)?.trim().toLocaleLowerCase()
+    const rosterName = meetingsPipelineValue(this.names.get(speakerKey))?.toLocaleLowerCase()
     if (!rosterName) return calendar
     const rosterFirstName = rosterName.split(/\s+/)[0]
     return calendar.filter((item) => {
-      const calendarName = item.name?.trim().toLocaleLowerCase()
+      const calendarName = meetingsPipelineValue(item.name)?.toLocaleLowerCase()
       if (!calendarName) return false
       return calendarName === rosterName || calendarName.split(/\s+/)[0] === rosterFirstName
     })
@@ -1150,8 +1407,8 @@ class MeetingPipeline implements MeetingPipelineInstance {
           }
         }
         const result = await this.backend.transcribe(wav, {
-          ...(this.options.language ? { language: this.options.language } : {}),
-          ...(prompt ? { prompt } : {}),
+          ...(meetingsPipelineExactId(this.options.language) ? { language: meetingsPipelineExactId(this.options.language) } : {}),
+          ...(meetingsPipelineText(prompt) !== undefined && prompt ? { prompt } : {}),
           purpose,
         })
         const segments = result.words && result.words.length > 0 ? wordsToAsrSegments(result.words) : undefined
