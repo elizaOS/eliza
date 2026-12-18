@@ -220,13 +220,21 @@ export function decisionJevOptionExactId(value: unknown): string | undefined {
 export function decisionJevOptions(options: unknown): boolean {
   if (typeof options !== "object" || options === null || Array.isArray(options)) return false
   const row = options as Record<string, unknown>
-  const key = typeof row.apiKey === "string"
-    ? decisionJevOptionText(row.apiKey.trim()) !== undefined && !/\s/u.test(row.apiKey.trim())
-    : typeof row.apiKey === "object" && row.apiKey !== null
+  const keyText = (value: unknown) => typeof value === "string"
+    && decisionJevOptionText(value.trim()) !== undefined && !/\s/u.test(value.trim())
+  const key = keyText(row.apiKey)
+    || (Redacted.isRedacted(row.apiKey) && keyText(Redacted.value(row.apiKey as never)))
   const visible = (value: unknown) => value === undefined
-    || (typeof value === "string" && value.trim() !== "" && decisionJevOptionText(value.trim()) !== undefined)
+    || (typeof value === "string" && value === value.trim() && decisionJevOptionText(value) === value)
+  const baseUrl = row.baseUrl === undefined || (visible(row.baseUrl) && (() => {
+    try {
+      const url = new URL(row.baseUrl as string)
+      return (url.protocol === "https:" || url.protocol === "http:") && url.username === "" && url.password === ""
+        && decisionJevOptionText(url.hostname) !== undefined
+    } catch { return false }
+  })())
   const flag = (value: unknown) => value === undefined || typeof value === "boolean"
-  return key && visible(row.model) && visible(row.baseUrl)
+  return key && visible(row.model) && baseUrl
     && flag(row.allowBetaImages) && flag(row.allowLongContext)
     && (row.defaultTimeoutMs === undefined || decisionJevTimeoutMs(row.defaultTimeoutMs) !== undefined)
     && (row.fetchFn === undefined || typeof row.fetchFn === "function")
