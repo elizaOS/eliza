@@ -1,0 +1,18 @@
+// spec/core/embeddingSpace.md, "Story: Keep stored vectors in their verified representation"
+import { assert, describe, it } from "@effect/vitest"
+import { identifyEmbeddingVectorOrThrow } from "../src/embedding-vector-space.vibe"
+
+describe("embedding vector space identity", () => {
+  it("refuses a frozen vector with the typed error instead of a raw TypeError", () => {
+    const vector = Object.freeze([0.1, 0.2]) as number[]
+    assert.throws(
+      () => identifyEmbeddingVectorOrThrow(vector, "space-a"),
+      /non-extensible vector/,
+    )
+  })
+
+  it("still labels an extensible vector", () => {
+    const vector = [0.1, 0.2]
+    assert.strictEqual(identifyEmbeddingVectorOrThrow(vector, "space-a"), vector)
+  })
+})
