@@ -1551,6 +1551,8 @@ it.effect('Backend routing, Pi credential isolation, multi-lane waves, real git 
   const bigLog = Array.from({ length: 400 }, (_, i) => `line-${i + 1}: payload-${"x".repeat(40)}`).join("\n")
   const oneByte = truncateHead("🧪 test", 1, 1)
   assert.deepStrictEqual([oneByte.shownBytes, oneByte.shownLines], [0, 0])
+  const nanLimits = truncateHead("one\ntwo\nthree", Number.NaN, Number.NaN)
+  assert.deepStrictEqual([nanLimits.truncated, nanLimits.shownLines, nanLimits.text], [false, 3, "one\ntwo\nthree"])
   const tiny = compactContextWindow({ turns: ["A".repeat(2_000), "B".repeat(2_000)], windowTokens: 64, retainTailTurns: 1, taskGoal: "Fix".repeat(100) })
   const headTrunc = truncateHead(bigLog, 50, 2_048)
   const tailTrunc = truncateTail(bigLog, 50, 2_048)
