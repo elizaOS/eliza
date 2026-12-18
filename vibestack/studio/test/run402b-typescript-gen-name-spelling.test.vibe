@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { tsGenNameText } from "../../gen/typescript.ts"
+
+it("A generated name reads past its spelling", () => {
+  assert.strictEqual(tsGenNameText(" ste\u2066p "), "step")
+  assert.strictEqual(tsGenNameText("inv\u2069ariant"), "invariant")
+  assert.strictEqual(tsGenNameText("sen\u206ader"), "sender")
+  // The emission sites interpolate the cleaned name, so the generated
+  // event-type literal equals the name the lookups matched on.
+  assert.strictEqual(JSON.stringify(tsGenNameText("ste\u2066p")), '"step"')
+  assert.strictEqual(`event.${tsGenNameText("sen\u206ader")}`, "event.sender")
+})
