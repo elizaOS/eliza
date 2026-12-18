@@ -469,12 +469,16 @@ function writeAtomic(file: string, text: string): void {
   }
 }
 
+export function noteIdWritten(value: string): boolean {
+  return value.replace(/(?:\p{Cc}|\p{Cf}|\p{Cs}|\p{Co}|\p{Cn}|\p{M}|\p{Default_Ignorable_Code_Point}|[\u11a7\u11ff\u{16fe4}]|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}])/gu, "").trim().length > 0;
+}
+
 function parseStoredNote(raw: unknown): PrototypeNote {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
     throw new PrototypeError(409, "invalid prototype/.notes.json: note entry must be an object");
   }
   const rec = raw as Record<string, unknown>;
-  if (typeof rec.id !== "string" || rec.id.trim().length === 0) {
+  if (typeof rec.id !== "string" || !noteIdWritten(rec.id)) {
     throw new PrototypeError(409, "invalid prototype/.notes.json: note id is required");
   }
   let file: string;
@@ -645,7 +649,7 @@ export function mutateProtoNotes(root: string, rawBody: unknown, slot: number, t
   }
 
   if (body.op === "edit") {
-    if (typeof body.id !== "string" || body.id.trim().length === 0) {
+    if (typeof body.id !== "string" || !noteIdWritten(body.id)) {
       throw new PrototypeError(400, "note id is required");
     }
     const id = body.id.trim();
@@ -658,7 +662,7 @@ export function mutateProtoNotes(root: string, rawBody: unknown, slot: number, t
   }
 
   if (body.op === "delete") {
-    if (typeof body.id !== "string" || body.id.trim().length === 0) {
+    if (typeof body.id !== "string" || !noteIdWritten(body.id)) {
       throw new PrototypeError(400, "note id is required");
     }
     const id = body.id.trim();
