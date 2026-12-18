@@ -1,0 +1,31 @@
+// spec/telegram/chats.md, "Story: Browse and search my Telegram chats"
+import { assert, it } from "@effect/vitest"
+import { chatListScreen, telegramAccountClient, type ChatPage, type TelegramChat } from "../src/index.vibe"
+
+const chatBo: TelegramChat = {
+  chat: "user:2001", title: "Bo Chen", kind: "DirectMessage", username: "bochen", unread: 2,
+  mentions: 0, pinned: true, archived: false, muteUntil: 0, canPost: true, readInboxMaxId: 10,
+}
+
+it.effect("a mute answer naming another chat confirms nothing for the chat that was asked about", effect () => {
+  const client = telegramAccountClient({
+    effect request(_method, path) {
+      if (path.includes("/chats")) {
+        const page: ChatPage = { chats: [chatBo], folders: [], cursor: "", found: 1, unread: 2, mentions: 0, now: 100 }
+        return { status: 200, body: page }
+      }
+      if (path.includes("/mute")) {
+        return { status: 200, body: { outcome: "delivered", chat: "chat:9999", muteUntil: 2147483647 } }
+      }
+      return { status: 200, body: {} }
+    },
+  })
+  const screen = try chatListScreen(client, 10)
+  assert.isTrue(try screen.send({ type: "sessionChanged", credentialRev: 1, signedIn: true }))
+  assert.isTrue(try screen.send({ type: "toggleMute", chat: "user:2001", muted: true }))
+  const view = try screen.view()
+  try Effect.try(() => {
+    assert.deepStrictEqual(view.state.mutedChats, [])
+    assert.strictEqual(view.chats[0]?.muteUntil, 0)
+  })
+})
