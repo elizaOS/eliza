@@ -409,7 +409,9 @@ export effect function decodeGoogleFitPayload(ownerId: string, payload: unknown)
         const active = screenEventToObservation(event)
         if (active !== undefined) observations.push(active)
       } else {
-        observations.push({ subjectId, sourceId, kind: "ActivityInterval", span })
+        const activityCode = dataType.includes("activity") ? point.value?.[0]?.intVal : undefined
+        const kind = activityCode !== undefined && googleFitSleepActivities.has(activityCode) ? "SleepInterval" : "ActivityInterval"
+        observations.push({ subjectId, sourceId, kind, span })
       }
     }
   }
