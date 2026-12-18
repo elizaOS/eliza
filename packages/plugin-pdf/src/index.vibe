@@ -105,6 +105,14 @@ function joinRuns(runs: readonly TextRun[]): string {
   return runs.map((run) => run.letters + (run.hardBreak ? "\n" : "")).join("")
 }
 
+// pdf.js OPS codes 82-90 are the image-paint operators, from
+// paintJpegXObject (82) through paintSolidColorImageMask (90); a page whose
+// only image paint is a JPEG, a grouped/repeated image mask, or a solid-color
+// image mask still has visual content.
+export function pageHasVisualContent(fnArray: readonly number[]): boolean {
+  return fnArray.some((code) => code >= 82 && code <= 90)
+}
+
 function hasHeader(input: Uint8Array): boolean {
   const header = [37, 80, 68, 70, 45]
   return input.subarray(0, 1024).some((_byte, offset) => header.every((byte, i) => input[offset + i] === byte))
@@ -170,7 +178,7 @@ effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, o
             try: () => page.getOperatorList(),
             catch: (cause) => new PdfExtractionFailed({ reason: "PDF page operations could not be read.", cause }),
           })
-          hasVisualContent = operations.fnArray.some((code) => code === 83 || code === 85 || code === 86 || code === 87 || code === 88)
+          hasVisualContent = pageHasVisualContent(operations.fnArray)
           const image = try tryPromise({
             try: () => renderPdfPage(document, pageNumber, scale),
             catch: (cause) => new PdfExtractionFailed({ reason: "PDF page rendering failed.", cause }),

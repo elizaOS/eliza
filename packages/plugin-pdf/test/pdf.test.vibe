@@ -1,7 +1,7 @@
 // spec/pdf/index.md, "Story: Read text and metadata from a PDF"; spec/pdf/index.md, "Story: Extract a complete document while my request is active"
 import { assert, describe, it } from "@effect/vitest"
 import { AgentRuntime, ModelType } from "@elizaos/core"
-import { PdfExtractionFailed, PdfReadSession, PdfService, plugin, type PdfReadPage } from "../src/index.vibe"
+import { pageHasVisualContent, PdfExtractionFailed, PdfReadSession, PdfService, plugin, type PdfReadPage } from "../src/index.vibe"
 
 module node {
   interface PdfFixtureSpec {
@@ -150,6 +150,19 @@ describe('Read text and metadata from a PDF (spec/pdf/index.md, "Story: Read tex
       await service.stop()
       await runtime.stop()
     }
+  })
+})
+
+describe('Visual content detection (spec/pdf/index.md, "Story: Extract a complete document while my request is active")', () => {
+  it('counts every pdf.js image-paint operator as visual content (spec/pdf/index.md, "Complete extraction visits every selected page in order")', () => {
+    // 82 paintJpegXObject, 83 paintImageMaskXObject, 84 paintImageMaskXObjectGroup,
+    // 85 paintImageXObject, 86 paintInlineImageXObject, 87 paintInlineImageXObjectGroup,
+    // 88 paintImageXObjectRepeat, 89 paintImageMaskXObjectRepeat, 90 paintSolidColorImageMask
+    for (const code of [82, 83, 84, 85, 86, 87, 88, 89, 90]) {
+      assert.strictEqual(pageHasVisualContent([10, 12, code, 11]), true)
+    }
+    assert.strictEqual(pageHasVisualContent([31, 37, 44, 32]), false)
+    assert.strictEqual(pageHasVisualContent([]), false)
   })
 })
 
