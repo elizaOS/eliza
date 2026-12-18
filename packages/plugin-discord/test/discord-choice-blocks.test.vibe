@@ -1,0 +1,12 @@
+// spec/discord/index.md, "Outbound payload limits enforce message length and attachment bounds"
+import { assert, it } from "@effect/vitest"
+import { renderDiscordInteractions } from "../src/commands.vibe"
+
+it("keeps a sixth choice block in the text when no action row is left (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => {
+  const block = (n: number) => `[CHOICE:pick${n}]\nyes${n}=Yes ${n}\n[/CHOICE]`
+  const rendered = renderDiscordInteractions(["Pick", block(1), block(2), block(3), block(4), block(5), block(6)].join("\n"))
+  assert.strictEqual(rendered.blocks.length, 5)
+  assert.strictEqual(rendered.components.length, 5)
+  assert.include(rendered.text, "[CHOICE:pick6]")
+  assert.include(rendered.text, "yes6=Yes 6")
+})

@@ -283,7 +283,7 @@ const CHOICE_BLOCK_RE = /\[CHOICE:([a-zA-Z0-9_-]+)(?:\s+id=([a-zA-Z0-9_:-]+))?\]
 
 export function renderDiscordInteractions(rawText: string): DiscordInteractionRender {
   const blocks: DiscordInteractionBlock[] = []
-  const cleaned = rawText.replace(CHOICE_BLOCK_RE, (_m, kind: string, id: string | undefined, body: string) => {
+  const cleaned = rawText.replace(CHOICE_BLOCK_RE, (match, kind: string, id: string | undefined, body: string) => {
     const choices: DiscordInteractionChoice[] = []
     for (const line of body.split("\n")) {
       const trimmed = line.trim()
@@ -296,9 +296,12 @@ export function renderDiscordInteractions(rawText: string): DiscordInteractionRe
         choices.push({ value, label })
       }
     }
-    if (choices.length > 0) {
-      blocks.push({ id: id ?? `${kind}-${blocks.length + 1}`, kind, choices })
-    }
+    if (choices.length === 0) return ""
+    // Discord carries at most five action rows. A sixth valid block has no
+    // row to render into, so keep its text instead of stripping the choices
+    // from the message and dropping them entirely.
+    if (blocks.length >= 5) return match
+    blocks.push({ id: id ?? `${kind}-${blocks.length + 1}`, kind, choices })
     return ""
   }).trim()
 
