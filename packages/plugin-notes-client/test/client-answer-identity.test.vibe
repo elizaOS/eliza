@@ -74,10 +74,13 @@ it.effect('A Trash erase answer is adopted only when it erased what was reviewed
     [entry, eraseAnswer(1, [{ ...receipt, deletedAt: "2026-12-03T00:00:00.000Z" }], empty)],
     [entry, eraseAnswer(1, [receipt, receipt], empty)],
     [entry, eraseAnswer(1, [{ ...receipt, operationId: "x", audioId: "", deletedAt: "whenever" }], empty)],
-    [{ scope: "all", expectedRevision: 1 }, eraseAnswer(1, [], stillTrashed)],
-    [{ scope: "all", expectedRevision: 1 }, eraseAnswer(1, [receipt], { notes: [milk], revision: 2, trash: [] })],
-    [{ scope: "all", expectedRevision: 1 }, eraseAnswer(1, [receipt, { ...receipt, operationId: "123e4567-e89b-42d3-a456-426614174001", noteId: "note-2" }], empty)],
-    [{ scope: "all", expectedRevision: 1 }, eraseAnswer(1, [receipt], empty)],
+    [{ scope: "all", expectedRevision: 1, entries: [{ id: "note-1", deletedAt }] }, eraseAnswer(1, [], stillTrashed)],
+    [{ scope: "all", expectedRevision: 1, entries: [{ id: "note-1", deletedAt }] }, eraseAnswer(1, [receipt], { notes: [milk], revision: 2, trash: [] })],
+    [{ scope: "all", expectedRevision: 1, entries: [{ id: "note-1", deletedAt }] }, eraseAnswer(1, [receipt, { ...receipt, operationId: "123e4567-e89b-42d3-a456-426614174001", noteId: "note-2" }], empty)],
+    [{ scope: "all", expectedRevision: 1, entries: [{ id: "note-1", deletedAt }] }, eraseAnswer(999, [], empty)],
+    [{ scope: "all", expectedRevision: 1, entries: [] }, eraseAnswer(1, [], empty)],
+    [{ scope: "all", expectedRevision: 1 } as unknown as NotesTrashErase, eraseAnswer(999, [], empty)],
+    [{ scope: "all", expectedRevision: 1 } as unknown as NotesTrashErase, eraseAnswer(1, [receipt], empty)],
     [{ scope: "all", expectedRevision: 1, entries: [{ id: "note-1", deletedAt }] }, eraseAnswer(1, [{ ...receipt, noteId: "note-999" }], empty)],
     [{ scope: "all", expectedRevision: 1, entries: [{ id: "note-1", deletedAt }] }, eraseAnswer(1, [{ ...receipt, noteId: "note-999", audioId: "audio-2" }], { notes: [eggs], revision: 2, trash: [] })],
     [{ scope: "all", expectedRevision: 1, entries: [{ id: "note-1", deletedAt }] }, eraseAnswer(1, [{ ...receipt, deletedAt: "2026-12-03T00:00:00.000Z" }], empty)],
@@ -88,7 +91,11 @@ it.effect('A Trash erase answer is adopted only when it erased what was reviewed
     assert.strictEqual(try Effect.promise(() => outcome(() => answering(answer).eraseTrash(review))), "refused")
   }
   const erasedEntry = try Effect.promise(() => answering(eraseAnswer(1, [receipt], empty)).eraseTrash(entry))
-  const erasedAll = try Effect.promise(() => answering(eraseAnswer(0, [], empty)).eraseTrash({ scope: "all", expectedRevision: 1 }))
+  const erasedAll = try Effect.promise(() => answering(eraseAnswer(0, [], empty)).eraseTrash({ scope: "all", expectedRevision: 1, entries: [] }))
+  const erasedReviewedOne = try Effect.promise(() => answering(eraseAnswer(1, [receipt], empty)).eraseTrash({
+    scope: "all", expectedRevision: 1, entries: [{ id: "note-1", deletedAt }],
+  }))
+  assert.deepStrictEqual(erasedReviewedOne.recordingCleanup, [receipt])
   const secondReceipt = { ...receipt, operationId: "123e4567-e89b-42d3-a456-426614174001", noteId: "note-2", audioId: "audio-2" }
   const erasedReviewedAll = try Effect.promise(() => answering(eraseAnswer(2, [receipt, secondReceipt], empty)).eraseTrash({
     scope: "all", expectedRevision: 1, entries: [{ id: "note-1", deletedAt }, { id: "note-2", deletedAt }],

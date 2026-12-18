@@ -145,16 +145,17 @@ export function createNotesClient(api: NotesTransport) {
       const cleanup = result.recordingCleanup
       const operationIds = cleanup.map((entry) => entry.operationId)
       const present = new Set([...state.notes.map((note) => note.id), ...trash.map((entry) => entry.note.id)])
-      const reviewed = review.scope === "all" ? review.entries : undefined
+      // `entries` is required for scope "all"; an untyped caller that omits it
+      // reviewed nothing, so only an erased count of zero with no receipts can
+      // match — a claimed count is never adopted unverified.
+      const reviewed = review.scope === "all" && Array.isArray(review.entries) ? review.entries : []
       const matchesReview = review.scope === "entry"
         ? result.erased === 1 && !present.has(review.id)
           && cleanup.every((entry) => entry.noteId === review.id && entry.deletedAt === review.deletedAt)
-        : trash.length === 0 && (reviewed === undefined
-          ? cleanup.length === 0
-          : result.erased === reviewed.length
-            && new Set(reviewed.map((entry) => entry.id)).size === reviewed.length
-            && new Set(cleanup.map((entry) => entry.noteId)).size === cleanup.length
-            && cleanup.every((entry) => reviewed.some((seen) => seen.id === entry.noteId && seen.deletedAt === entry.deletedAt)))
+        : trash.length === 0 && result.erased === reviewed.length
+          && new Set(reviewed.map((entry) => entry.id)).size === reviewed.length
+          && new Set(cleanup.map((entry) => entry.noteId)).size === cleanup.length
+          && cleanup.every((entry) => reviewed.some((seen) => seen.id === entry.noteId && seen.deletedAt === entry.deletedAt))
       if (!matchesReview || cleanup.length > result.erased || new Set(operationIds).size !== operationIds.length
         || cleanup.some((entry) => present.has(entry.noteId))) {
         throw new NotesClientRefused({ message: "Notes Trash erase result does not match the reviewed erase." })
