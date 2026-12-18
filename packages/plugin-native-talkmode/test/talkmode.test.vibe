@@ -141,14 +141,16 @@ it.effect('Active talk conversation runs start, audio frames, transcripts, playb
     try observeTalkPlaybackFrames(() => session, (event) => { playbackFrames.push(event) }, port)
 
     emitTranscript({ transcript: "what time is it", isFinal: true })
-    emitAudio({ pcm16: "AAAA", sampleRate: 16000, channels: 1, samples: 320, rms: 0.25, timestamp: 1000, frameIndex: 0 })
-    emitPlayback({ provider: "elevenlabs", pcm16: "BBBB", sampleRate: 24000, channels: 1, samples: 480, timestamp: 1020, frameIndex: 0 })
+    emitAudio({ pcm16: "AAAA", sampleRate: 16000, channels: 1, samples: 320, rms: 0.25, timestamp: 999, frameIndex: 0 })
+    emitPlayback({ provider: "elevenlabs", pcm16: "BBBB", sampleRate: 24000, channels: 1, samples: 480, timestamp: 999, frameIndex: 0 })
+    emitAudio({ pcm16: "A".repeat(854) + "==", sampleRate: 16000, channels: 1, samples: 320, rms: 0.25, timestamp: 1000, frameIndex: 0 })
+    emitPlayback({ provider: "elevenlabs", pcm16: "B".repeat(1280), sampleRate: 24000, channels: 1, samples: 480, timestamp: 1020, frameIndex: 0 })
 
     session = { ...session, conversationId: "talk-2" }
 
     emitTranscript({ transcript: "stale session", isFinal: true })
-    emitAudio({ pcm16: "CCCC", sampleRate: 16000, channels: 1, samples: 320, rms: 0.2, timestamp: 1040, frameIndex: 1 })
-    emitPlayback({ provider: "elevenlabs", pcm16: "DDDD", sampleRate: 24000, channels: 1, samples: 480, timestamp: 1060, frameIndex: 1 })
+    emitAudio({ pcm16: "C".repeat(854) + "==", sampleRate: 16000, channels: 1, samples: 320, rms: 0.2, timestamp: 1040, frameIndex: 1 })
+    emitPlayback({ provider: "elevenlabs", pcm16: "D".repeat(1280), sampleRate: 24000, channels: 1, samples: 480, timestamp: 1060, frameIndex: 1 })
   })
 
   try stopTalkAudioFrames(port)
