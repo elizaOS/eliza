@@ -1,16 +1,13 @@
 // spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/security.md, "Story: Trust only a request from this machine"
 import { parseIpv4 } from "../network/ssrf.vibe"
+import { normalizePortValue } from "../utils/port.vibe"
 
 const BRACKETED_HOST = /^\[([^\]]+)\](?::(\d+))?$/
 const HOST_PORT = /^([^:]+):(\d+)$/
 const IPV6_LITERAL = /^[0-9a-f:.]+$/
 const MAPPED_LOOPBACK = /^::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}$/
-const DECIMAL_PORT = /^(?:0|[1-9]\d*)$/
-
 function isValidPort(raw: string): boolean {
-  if (!DECIMAL_PORT.test(raw)) return false
-  const port = Number(raw)
-  return Number.isInteger(port) && port >= 0 && port <= 65535
+  return normalizePortValue(raw, { allowZero: true, canonical: true }) !== undefined
 }
 
 function urlHostname(raw: string): string | null {

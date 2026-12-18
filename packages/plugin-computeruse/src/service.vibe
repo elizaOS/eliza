@@ -1,5 +1,5 @@
 // spec/computerUse/index.md, "Story: Control an authorized computer session"; spec/computerUse/batching.md, "Story: Execute a bounded sequence of desktop actions in a single LLM turn"; spec/computerUse/approvals.md, "Story: Gate computer-use commands by approval mode and operator decisions"; spec/computerUse/index.md, "A session grants only the operations its bound target can carry out, and each command is its own operation"
-import { ElizaError, Service, serviceContractKey, serviceOf, type IAgentRuntime } from "@elizaos/core"
+import { ElizaError, normalizePortValue, Service, serviceContractKey, serviceOf, type IAgentRuntime } from "@elizaos/core"
 import {
   apply as applyBatch,
   initial as initialBatchMachine,
@@ -117,10 +117,7 @@ export const MAX_FILE_OP_BYTES = 10 * 1024 * 1024
 const COMPUTER_USE_ACTION_TIMEOUT_MS = 10_000
 
 export function parseSandboxRpcPort(raw?: string): number {
-  const candidate = raw ?? getEnvValue("COMPUTERUSE_SANDBOX_RPC_PORT")
-  const parsed = candidate ? Number(candidate) : 8765
-  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 65535) return 8765
-  return parsed
+  return normalizePortValue(raw ?? getEnvValue("COMPUTERUSE_SANDBOX_RPC_PORT")) ?? 8765
 }
 
 export type MutatingWindowAction =

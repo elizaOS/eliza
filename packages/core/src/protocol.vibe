@@ -2479,6 +2479,7 @@ export {
   type ParsePositiveNumberOptions,
 } from "./utils/number-parsing.vibe"
 export { decodeUrlPathComponent, type PathComponentDecodeResult } from "./utils/path-component.vibe"
+export { normalizePortValue, type PortValueOptions } from "./utils/port.vibe"
 export { completeUserReferenceView, describeUserReference, userReferenceLogView } from "./utils/reference-echo.vibe"
 export {
   buildAcpSessionKey,

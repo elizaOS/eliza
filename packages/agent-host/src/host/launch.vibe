@@ -5,6 +5,7 @@ import { ownKeyMaxUnits, type Backend, type LaunchDocument as LaunchModel, type 
 export { exitClass, exitCode, type BootFailure, type ExitClass } from "../../gen/agent__host__launch.effect.vibe"
 import { Stdio } from "effect/Stdio"
 import { decodeLaunchDocument, decodeLaunchFrame, LaunchDocumentRejected, LaunchFrameRejected, type LaunchDocument } from "@elizaos/agent"
+import { normalizePortValue } from "@elizaos/core"
 
 export error LaunchCredentialMissing { oversized: boolean }
 
@@ -15,13 +16,15 @@ export const AGENT_EXIT_CODES = {
 
 const frameLimit = 16 * 1024
 const documentLimit = 256 * 1024
-const ipv4Loopback = /^127\.0\.0\.1:(\d{1,5})$/
+const ipv4Loopback = /^127\.0\.0\.1:([\s\S]+)$/
 export type Endpoint = { kind: "http"; port: number } | { kind: "socket"; path: string }
 
 function endpoint(mode: string, address: string): Endpoint | undefined {
   if (mode === "--socket" && address.startsWith("/") && !address.includes("\u0000")) return { kind: "socket", path: address }
-  const port = mode === "--http" ? Number(ipv4Loopback.exec(address)?.[1]) : 0
-  return port >= 1 && port <= 65535 ? { kind: "http", port } : undefined
+  const port = mode === "--http"
+    ? normalizePortValue(ipv4Loopback.exec(address)?.[1])
+    : undefined
+  return port === undefined ? undefined : { kind: "http", port }
 }
 
 export effect function readLaunch() {
