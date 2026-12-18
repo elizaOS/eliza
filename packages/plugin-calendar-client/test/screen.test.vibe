@@ -169,10 +169,12 @@ describe("The agent's calendar as the phone shows it", () => {
     inZone("UTC")
     const invited = feedRow(feedEvent({ attendees: [person("owner@example.com", true, false, "needsAction"), person("host@example.com", false, true, "accepted", "Host")], htmlLink: "https://calendar.google.com/event?eid=1" }))
     const managed = feedRow(feedEvent({ metadata: { managed: true, etag: "\"e2\"" }, attendees: [person("owner@example.com", true, false, "needsAction")], htmlLink: "https://user:pw@calendar.google.com/x" }))
+    const disguised = feedRow(feedEvent({ htmlLink: "https://calendar.google.com\t.evil.example/event" }))
+    const padded = feedRow(feedEvent({ htmlLink: " https://calendar.google.com/event?eid=1 " }))
     const unversioned = feedRow(feedEvent({ provider: "microsoft", metadata: {}, updatedAt: "" }))
     expect([invited.answer, invited.answerable, invited.cancel, invited.link !== "", invited.version, invited.people.map((one) => one.name), invited.changedAt])
       .toEqual(["AnswerAwaited", true, "DeclineInvitation", true, "\"e1\"", ["Host"], Date.parse("2026-11-24T08:00:00.123Z")])
-    expect([managed.answerable, managed.managed, managed.link, unversioned.editable]).toEqual([false, true, "", false])
+    expect([managed.answerable, managed.managed, managed.link, unversioned.editable, disguised.link, padded.link]).toEqual([false, true, "", false, "", ""])
     const asked = feedParams(civilDay(Date.UTC(2026, 10, 24)))
     const whole = feedRows({
       state: "partial", timeMin: asked.timeMin, timeMax: asked.timeMax,
