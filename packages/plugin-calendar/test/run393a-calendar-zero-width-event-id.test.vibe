@@ -1,0 +1,35 @@
+import { assert, describe, it } from "@effect/vitest"
+import { calendarHost } from "../src/plugin/host.vibe"
+import { memoryCache } from "./support/memory-cache.ts"
+
+describe("calendar zero-width event id", () => {
+  it.effect("finds the event its zero-width characters hide", effect () => {
+    const owner = { agentId: "agent", ownerId: "owner", accountId: "google-account" }
+    const row = {
+      provider: "google", side: "owner", grantId: "grant-work", connectorAccountId: owner.accountId,
+      calendarId: "primary", accountEmail: "owner@example.com", summary: "Work", description: null,
+      primary: true, accessRole: "owner", timeZone: "UTC", selected: true, includeInFeed: true,
+    }
+    const event = {
+      id: "evt-1", calendarId: "primary", provider: "google", grantId: "grant-work",
+      connectorAccountId: owner.accountId, title: "Lunch", description: "", location: "",
+      attendees: [], startAt: "2026-12-20T09:00:00.000Z", endAt: "2026-12-20T10:00:00.000Z",
+    }
+    const port = {
+      provider: "google", recurrenceLines: false, notifies: false,
+      effect sources() { return [row] },
+      effect read() { return { events: [], complete: true } },
+      effect get(_account: unknown, _source: unknown, eventId: string) {
+        return eventId === event.id ? event : undefined
+      },
+      effect create() { return try die("never writes") },
+      effect update() { return try die("never writes") },
+      effect remove() { try die("never writes") },
+    }
+    const host = try calendarHost({ cache: memoryCache(), agentId: "agent", approvals: () => undefined })
+    try host.register(port as never)
+    try host.bindAccount(owner as never)
+    const found = try host.find("evt\u200b-1\u2066\u2069\u206a\ufe0f")
+    try Effect.try(() => assert.strictEqual(found?.event.id, "evt-1"))
+  })
+})
