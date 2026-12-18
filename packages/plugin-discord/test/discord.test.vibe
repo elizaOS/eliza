@@ -1248,3 +1248,9 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
     })
   })
 })
+
+it("names an avatar cache file for the id and image it holds", () => {
+  const file = buildDiscordAvatarCacheFileName(" 123456789012345678 ", "https://cdn.discordapp.com/avatars/1/a.gif#x")
+  assert.isTrue(file.startsWith("123456789012345678-"))
+  assert.isTrue(file.endsWith(".gif"))
+})
