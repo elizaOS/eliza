@@ -31,6 +31,7 @@ it("delete no reminder list by a blank-rendering identity or removal mode", () =
   assert.strictEqual(remindersDeleteList(" list-1 ", "reassign"), false)
   assert.strictEqual(remindersDeleteList("list-1", "\u200b"), false)
   assert.strictEqual(remindersDeleteList("list-1", "purge"), false)
+  assert.strictEqual(remindersDeleteList("", "cascade"), false)
   assert.strictEqual(remindersDeleteValue(" owner "), "owner")
 })
 
