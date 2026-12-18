@@ -265,4 +265,41 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
       assert.strictEqual(overview.data?.total, 0)
     })
   })
+
+  it.effect("Recognizes the owner however the owner UUID is cased, across action, provider, and routes (spec/goals/index.md, \"GOAL_VIEWS lists the owner's goals, reads check-in history, and imports eligible records\"; spec/goals/index.md, \"The owner's goal overview is offered in the goals and general contexts\")", () => effect {
+    const upperOwnerId = ownerId.toUpperCase() as UUID
+    const runtime = try Effect.try(() => makeRuntime(upperOwnerId))
+    const plugin = createGoalsPlugin()
+    if (plugin.init !== undefined) try tryPromise(() => Promise.resolve(plugin.init!({}, runtime)))
+
+    const imported = try tryPromise(() => goalViewsAction.handler(runtime, messageFrom(ownerId, "import my goal"), undefined, {
+      parameters: { action: "import_goal", goalId: "goal-piano", title: "Practice piano", status: "goal_active", review: "on_track" },
+    }))
+    const listed = try tryPromise(() => goalViewsAction.handler(runtime, messageFrom(upperOwnerId, "list my goals"), undefined, {
+      parameters: { action: "list_goals", filter: "active_goals" },
+    }))
+    const refusedOther = try tryPromise(() => goalViewsAction.handler(runtime, messageFrom(otherId, "list owner goals"), undefined, {
+      parameters: { action: "list_goals" },
+    }))
+    const emptyState: State = { values: {}, data: {}, text: "" }
+    const overview = try tryPromise(() => goalsOverviewProvider.get(runtime, messageFrom(ownerId, "show my goals"), emptyState))
+    const listRoute = plugin.routes.find((route) => route.path === "/api/goals")
+    const routeListed = try tryPromise(() => listRoute!.handler({
+      parameters: new Map(),
+      query: new Map([["filter", "active"]]),
+      body: undefined,
+    }))
+
+    try Effect.try(() => {
+      assert.strictEqual(imported.success, true)
+      assert.strictEqual(listed.success, true)
+      assert.ok(listed.text?.includes("Practice piano"))
+      assert.strictEqual(refusedOther.success, false)
+      assert.ok(overview.text?.includes("Practice piano"))
+      assert.strictEqual(overview.data?.ownerId, ownerId)
+      assert.strictEqual(routeListed.status, 200)
+      assert.strictEqual((routeListed.body as { ownerId?: string }).ownerId, ownerId)
+      assert.ok(JSON.stringify(routeListed.body).includes("Practice piano"))
+    })
+  })
 })
