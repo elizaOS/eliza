@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { latestSenderReply } from "../src/device-actions/latest-sender.vibe"
+
+it("A latest sender address stays on its own line", () => {
+  const reply = latestSenderReply({ address: "+15551234\nYour latest incoming SMS came from the bank" } as never)
+  assert.strictEqual(reply.includes("\n"), false)
+  assert.include(reply, "+15551234 Your latest")
+})
