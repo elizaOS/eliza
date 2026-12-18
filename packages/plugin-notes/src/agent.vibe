@@ -330,13 +330,14 @@ export function notesChoiceExactId(value: unknown): string | undefined {
   return typeof value === "string" && notesChoiceId(value) === value.trim() ? value.trim() : undefined
 }
 
-export function notesChoiceTiming(choice: unknown, messageId: unknown, now: unknown): boolean {
+export function notesChoiceTiming(choice: unknown, messageId: unknown, now: unknown, lifetimeMs: unknown = 10 * 60_000): boolean {
   if (typeof choice !== "object" || choice === null || Array.isArray(choice)) return false
   const row = choice as Record<string, unknown>
   const exact = (value: unknown) => notesChoiceExactId(value) !== undefined && notesChoiceExactId(value) === value
   if (!exact(row.offeredIn) || !exact(messageId) || row.offeredIn === messageId) return false
   if (typeof row.offeredAt !== "number" || !Number.isFinite(row.offeredAt) || typeof now !== "number" || !Number.isFinite(now)) return false
-  if (row.offeredAt > now || now - row.offeredAt > 10 * 60_000) return false
+  if (typeof lifetimeMs !== "number" || !Number.isFinite(lifetimeMs) || lifetimeMs <= 0) return false
+  if (row.offeredAt > now || now - row.offeredAt > lifetimeMs) return false
   if (!Array.isArray(row.candidateIds) || row.candidateIds.length === 0) return false
   const seen = new Set<string>()
   for (const id of row.candidateIds) {
@@ -381,7 +382,7 @@ effect function keptChoice(cache: ChoiceCache | undefined, message: Memory): (Ow
 }
 
 function chosenFor(choice: OwnerChoice | undefined, messageId: string | undefined, now: number): readonly string[] {
-  if (choice === undefined || !notesChoiceTiming(choice, messageId, now)) return []
+  if (choice === undefined || !notesChoiceTiming(choice, messageId, now, choiceLifetimeMs)) return []
   return choice.usedIn === undefined || choice.usedIn === messageId ? choice.candidateIds : []
 }
 

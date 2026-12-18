@@ -33,6 +33,9 @@ it("honour no owner choice by a blank-rendering room or stale timing", () => {
   assert.strictEqual(notesChoiceTiming({ ...choice, candidateIds: [] }, "message-2", 2000), false)
   assert.strictEqual(notesChoiceRoom("room-1", "message-2"), true)
   assert.strictEqual(notesChoiceRoom("\u200b", "message-2"), false)
+  assert.strictEqual(notesChoiceTiming(choice, "message-2", 2000, 500), false)
+  assert.strictEqual(notesChoiceTiming(choice, "message-2", 2000, 5000), true)
+  assert.strictEqual(notesChoiceTiming(choice, "message-2", 2000, Number.NaN), false)
   assert.strictEqual(notesChoiceValue(" owner "), "owner")
 })
 
