@@ -212,7 +212,7 @@ export function remindersVerbExactId(value: unknown): string | undefined {
   return typeof value === "string" && remindersVerbId(value) === value.trim() ? value.trim() : undefined
 }
 
-export function remindersVerbRequest(request: unknown): boolean {
+export function remindersVerbRequest(request: unknown, nowMs: unknown = Date.now()): boolean {
   if (typeof request !== "object" || request === null || Array.isArray(request)) return false
   const row = request as Record<string, unknown>
   if (row.kind === "verb") {
@@ -220,7 +220,7 @@ export function remindersVerbRequest(request: unknown): boolean {
     const verb = row.verb as Record<string, unknown>
     if (verb.tag === "Dismiss" || verb.tag === "Complete" || verb.tag === "Reopen") return true
     return verb.tag === "SnoozeUntil" && typeof verb.until === "number"
-      && Number.isSafeInteger(verb.until) && verb.until > 0
+      && Number.isSafeInteger(verb.until) && typeof nowMs === "number" && Number.isFinite(nowMs) && verb.until > nowMs
   }
   if (row.kind !== "edit" || typeof row.edit !== "object" || row.edit === null || Array.isArray(row.edit)) return false
   const edit = row.edit as Record<string, unknown>
@@ -230,15 +230,18 @@ export function remindersVerbRequest(request: unknown): boolean {
   if (typeof edit.trigger !== "object" || edit.trigger === null || Array.isArray(edit.trigger)) return false
   const trigger = edit.trigger as Record<string, unknown>
   return trigger.kind === "once" && typeof trigger.atIso === "string"
-    && remindersVerbExactId(trigger.atIso) === trigger.atIso && Number.isFinite(Date.parse(trigger.atIso))
+    && remindersVerbExactId(trigger.atIso) === trigger.atIso
+    && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/u.test(trigger.atIso)
+    && typeof nowMs === "number" && Number.isFinite(nowMs) && Date.parse(trigger.atIso) > nowMs
 }
-export function remindersVerbSnooze(item: unknown, untilMs: unknown): boolean {
+export function remindersVerbSnooze(item: unknown, untilMs: unknown, nowMs: unknown = Date.now()): boolean {
   if (typeof item !== "object" || item === null || Array.isArray(item)) return false
   const row = item as Record<string, unknown>
   const exact = (value: unknown) => remindersVerbExactId(value) !== undefined && remindersVerbExactId(value) === value
   return exact(row.id) && typeof row.title === "string" && remindersVerbText(row.title) !== undefined
     && (row.agentTaskId === null || row.agentTaskId === undefined || exact(row.agentTaskId))
-    && typeof untilMs === "number" && Number.isSafeInteger(untilMs) && untilMs > 0
+    && typeof untilMs === "number" && Number.isSafeInteger(untilMs)
+    && typeof nowMs === "number" && Number.isFinite(nowMs) && untilMs > nowMs
 }
 type Answer = "applied" | "gone" | "refused"
 
