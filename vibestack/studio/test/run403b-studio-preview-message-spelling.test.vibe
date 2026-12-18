@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest";
+import { previewNameText, previewNameValue } from "../src/page/Components.tsx";
+
+it("A studio preview reads past its spelling", () => {
+  assert.strictEqual(previewNameText(" studio:\u2066ready "), "studio:ready");
+  assert.strictEqual(previewNameText("embe\u2069dded"), "embedded");
+  assert.strictEqual(previewNameText("story\u206abook"), "storybook");
+  assert.deepStrictEqual(previewNameValue({ type: "a\ufe0f", note: " keep\u200cme\u2069 " }), { type: "a", note: " keep\u200cme\u2069 " });
+});
