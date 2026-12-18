@@ -1,0 +1,30 @@
+import { assert, describe, it } from "@effect/vitest"
+import { listSavedPlaces, listUpcomingDeadlines, searchPhotoGraph } from "../src/bridge.vibe"
+
+describe("photo graph zero-width record kind and source", () => {
+  it.effect("shows each photo record under the kind and source their zero-width characters hide", effect () => {
+    const record = {
+      id: "place-1", source: "screen\u200b\u2066\u2069\u206a\ufe0fshot", kind: "pla\u200bce",
+      title: "Ferry Pier", summary: "Boats daily",
+      url: null, placeName: "Ferry Building", merchant: null, amountText: null,
+      latitude: 37.7955, longitude: -122.3937, deadlineAt: null,
+      capturedAt: "2026-11-29T12:00:00Z",
+    }
+    const port = {
+      searchMemory: async () => ({ records: [record] }),
+      getSavedPlaces: async () => ({ places: [record] }),
+      getUpcomingDeadlines: async () => ({ deadlines: [{ ...record, kind: "\u2066", source: "cal\u200bendar" }] }),
+    }
+    const found = try searchPhotoGraph("ferry", 5, port as never)
+    const saved = try listSavedPlaces(port as never)
+    const deadlines = try listUpcomingDeadlines(45, port as never)
+    try Effect.try(() => {
+      assert.strictEqual(found.records[0]?.kind, "place")
+      assert.strictEqual(found.records[0]?.source, "screenshot")
+      assert.strictEqual(saved.places[0]?.kind, "place")
+      assert.strictEqual(saved.places[0]?.title, "Ferry Pier")
+      assert.strictEqual(deadlines.deadlines[0]?.source, "calendar")
+      assert.strictEqual(deadlines.deadlines[0]?.kind, "unknown")
+    })
+  })
+})
