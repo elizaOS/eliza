@@ -27,8 +27,12 @@ export function readRemindersRequest(): HttpClientRequest.HttpClientRequest {
 }
 
 function keyed(request: HttpClientRequest.HttpClientRequest, key: string, body?: object): HttpClientRequest.HttpClientRequest {
-  const marked = HttpClientRequest.setHeader(request, "idempotency-key", key)
-  return body === undefined ? marked : HttpClientRequest.bodyJsonUnsafe(marked, { ...body, idempotencyKey: key })
+  const trimmed = key.trim()
+  // A blank key names no write: send no key at all rather than an empty
+  // header/body value distinct writes would collide on.
+  if (trimmed === "") return body === undefined ? request : HttpClientRequest.bodyJsonUnsafe(request, body)
+  const marked = HttpClientRequest.setHeader(request, "idempotency-key", trimmed)
+  return body === undefined ? marked : HttpClientRequest.bodyJsonUnsafe(marked, { ...body, idempotencyKey: trimmed })
 }
 
 export function reminderWriteRequest(write: ReminderWrite, key: string): HttpClientRequest.HttpClientRequest {
