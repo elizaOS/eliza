@@ -1,0 +1,26 @@
+import { assert, describe, it } from "@effect/vitest"
+import { resolveIMessageAccount } from "../src/accounts.vibe"
+
+describe("iMessage zero-width service and region", () => {
+  it.effect("reads the iMessage service and region their zero-width characters hide", effect () => {
+    const runtime = {
+      character: { settings: { imessage: { service: "iMes\u200bsage\u2066\u2069\u206a\ufe0f", region: "en\u2066-US" } } },
+      getSetting: () => undefined,
+    } as never
+    try Effect.try(() => {
+      const resolved = resolveIMessageAccount(runtime)
+      assert.strictEqual(resolved.config.service, "iMessage")
+      assert.strictEqual(resolved.config.region, "en-US")
+      assert.isTrue(resolved.configured)
+      const sms = resolveIMessageAccount({ character: { settings: { imessage: { service: "S\u{13437}MS", region: "en\u{1bca0}-US" } } }, getSetting: () => undefined } as never)
+      assert.strictEqual(sms.config.service, "SMS")
+      assert.strictEqual(sms.config.region, "en-US")
+      const musical = resolveIMessageAccount({ character: { settings: { imessage: { service: "iMes\u{1d173}sage", region: "en\u08e2-US" } } }, getSetting: () => undefined } as never)
+      assert.strictEqual(musical.config.service, "iMessage")
+      assert.strictEqual(musical.config.region, "en-US")
+      const unknown = resolveIMessageAccount({ character: { settings: { imessage: { service: "carrier-pigeon", region: 42 } } }, getSetting: () => undefined } as never)
+      assert.strictEqual(unknown.config.service, undefined)
+      assert.strictEqual(unknown.config.region, undefined)
+    })
+  })
+})
