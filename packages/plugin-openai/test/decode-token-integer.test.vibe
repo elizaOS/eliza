@@ -1,0 +1,19 @@
+// spec/openai/index.md, "Tokenizer cache keys distinguish concrete model encodings"
+import { assert, it } from "@effect/vitest"
+import { ModelType, type IAgentRuntime } from "@elizaos/core"
+import { handleTokenizerDecode } from "../src/tokenizer.vibe"
+
+it('detokenization refuses a token id no encoding can hold (spec/openai/index.md, "Tokenizer cache keys distinguish concrete model encodings")', async () => {
+  const runtime = {} as IAgentRuntime
+  for (const tokens of [[1.5], [-1], [Number.NaN], [Number.POSITIVE_INFINITY]]) {
+    let refused: unknown
+    try {
+      await handleTokenizerDecode(runtime, { tokens, modelType: ModelType.TEXT_SMALL })
+    } catch (error) {
+      refused = error
+    }
+    assert.strictEqual(refused instanceof Error, true)
+    assert.strictEqual(String((refused as Error).message).includes("non-negative integer token id"), true)
+  }
+  assert.strictEqual(await handleTokenizerDecode(runtime, { tokens: [], modelType: ModelType.TEXT_SMALL }), "")
+})
