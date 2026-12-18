@@ -96,7 +96,7 @@ export function decodeValidatedProfilePhoto(mime: TelegramProfilePhotoMime, base
   return decodeValidatedMedia(mime, base64)
 }
 
-const unsafeUploadFileNameChars = /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u
+const unsafeUploadFileNameChars = /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u0d80\u0d84\u0d97-\u0d99\u0db2\u0dbc\u0dbe-\u0dbf\u0dc7-\u0dc9\u0dcb-\u0dce\u0dd5\u0dd7\u0de0-\u0de5\u0df0-\u0df1\u0df5-\u0dff]/u
 
 export function sanitizeUploadFileName(fileName: string | undefined): string | undefined {
   if (fileName === undefined) return undefined
