@@ -60,7 +60,10 @@ const decodeUnavailable = Schema.decodeUnknownOption(Unavailable)
 
 export function clefDecisionRequestProblem(request: unknown): string | null {
   if (Option.isSome(decodeClefRequest(request))) return null
-  return typeof request === "object" && request !== null && "kind" in request && typeof request.kind === "string" ? request.kind : "kind"
+  const kind = typeof request === "object" && request !== null && "kind" in request
+    ? request.kind
+    : undefined
+  return kind === "choice" || kind === "mode" || kind === "turn" ? kind : "kind"
 }
 
 export function combineActionMode(floor: ActionMode, suggestion: ActionMode | null | undefined): ActionMode {
