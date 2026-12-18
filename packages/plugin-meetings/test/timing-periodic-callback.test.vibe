@@ -1,0 +1,17 @@
+// spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"
+import { assert, it } from "@effect/vitest"
+import { delayMs, schedulePeriodic } from "../src/timing.vibe"
+
+it("a periodic meeting timer keeps ticking after its callback throws once", async () => {
+  let calls = 0
+  const periodic = schedulePeriodic(5, () => {
+    calls += 1
+    if (calls === 1) throw new Error("first tick failed")
+  })
+  try {
+    await delayMs(80)
+  } finally {
+    periodic.cancel()
+  }
+  assert.isTrue(calls >= 3)
+})
