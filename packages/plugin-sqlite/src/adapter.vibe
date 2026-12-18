@@ -524,28 +524,69 @@ module node {
       const ids: Core.UUID[] = []
       for (const world of worlds) {
         const agentId = this.assertAgent(world.agentId)
-        const res = stmt.run(world.id, agentId, Date.now(), JSON.stringify({ ...world, agentId }))
-        if (Number(res.changes) > 0) ids.push(world.id)
+        const metadata = Core.initializeWorldMetadataRevision(world.metadata as Core.Metadata | undefined)
+        const res = stmt.run(world.id, agentId, Date.now(), JSON.stringify({ ...world, agentId, metadata }))
+        if (Number(res.changes) > 0) {
+          world.metadata = structuredClone(metadata) as Core.World["metadata"]
+          ids.push(world.id)
+        }
       }
       return ids
     }
 
-    async upsertWorlds(worlds: Core.World[]): Promise<void> {
-      const stmt = this.openDb().prepare(
-        "INSERT INTO eliza_worlds (id, agent_id, created_at, data) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data",
+    // Whole-world writes are revision-checked (spec/core/storage.md): a stale
+    // or malformed metadata revision fails before mutation, and a fresh write
+    // advances the revision so the next stale copy is refused instead of
+    // silently reverting newer metadata.
+    private writeWorld(world: Core.World, insertIfMissing: boolean, pending: Map<Core.World, Core.Metadata>): void {
+      const agentId = this.assertAgent(world.agentId)
+      const db = this.openDb()
+      const row = db.prepare("SELECT agent_id, data FROM eliza_worlds WHERE id = ?").get(world.id)
+      if (!row) {
+        if (!insertIfMissing) return
+        const metadata = Core.initializeWorldMetadataRevision(world.metadata as Core.Metadata | undefined)
+        db.prepare("INSERT INTO eliza_worlds (id, agent_id, created_at, data) VALUES (?, ?, ?, ?)")
+          .run(world.id, agentId, Date.now(), JSON.stringify({ ...world, agentId, metadata }))
+        pending.set(world, metadata)
+        return
+      }
+      if (row.agent_id !== agentId) {
+        throw new Core.ElizaError("Record belongs to another agent", { code: "SQLITE_AGENT_MISMATCH" })
+      }
+      const stored = decodeJson<Core.World>(row.data)
+      // A repeated object in the same batch checks against its pending
+      // (not yet applied) metadata, preserving sequential-write semantics.
+      const incoming = pending.get(world) ?? (world.metadata as Core.Metadata | undefined)
+      const storedRevision = Core.requireFreshWorldMetadataRevision(
+        stored.metadata as Core.Metadata | undefined,
+        incoming,
+        world.id,
       )
-      for (const world of worlds) {
-        const agentId = this.assertAgent(world.agentId)
-        stmt.run(world.id, agentId, Date.now(), JSON.stringify({ ...world, agentId }))
+      const metadata = Core.advanceWorldMetadataRevision(incoming, storedRevision)
+      db.prepare("UPDATE eliza_worlds SET data = ? WHERE id = ? AND agent_id = ?")
+        .run(JSON.stringify({ ...stored, ...world, agentId, metadata }), world.id, agentId)
+      pending.set(world, metadata)
+    }
+
+    // Caller objects receive the advanced metadata only after the batch
+    // transaction commits; a rollback leaves every object untouched, so the
+    // same batch can be retried without looking stale.
+    private async writeWorlds(worlds: Core.World[], insertIfMissing: boolean): Promise<void> {
+      const pending = new Map<Core.World, Core.Metadata>()
+      await this.transaction(async () => {
+        for (const world of worlds) this.writeWorld(world, insertIfMissing, pending)
+      })
+      for (const [world, metadata] of pending) {
+        world.metadata = structuredClone(metadata) as Core.World["metadata"]
       }
     }
 
+    async upsertWorlds(worlds: Core.World[]): Promise<void> {
+      await this.writeWorlds(worlds, true)
+    }
+
     async updateWorlds(worlds: Core.World[]): Promise<void> {
-      const stmt = this.openDb().prepare("UPDATE eliza_worlds SET data = ? WHERE id = ? AND agent_id = ?")
-      for (const world of worlds) {
-        const agentId = this.assertAgent(world.agentId)
-        stmt.run(JSON.stringify({ ...world, agentId }), world.id, agentId)
-      }
+      await this.writeWorlds(worlds, false)
     }
 
     async deleteWorlds(worldIds: Core.UUID[]): Promise<void> {
