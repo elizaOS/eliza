@@ -1,0 +1,23 @@
+// spec/wallet/index.md, "A chain amount compares exactly at every digit"
+import { assert, describe, it } from "@effect/vitest"
+import { atomicOf, shownUnits } from "../src/units.vibe"
+
+describe("wallet unit decimals", () => {
+  it.effect("scales an amount only by a whole decimals count the asset can have", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(shownUnits("123", 2), "1.23")
+      assert.strictEqual(shownUnits("123", 36), `0.${"0".repeat(33)}123`)
+      assert.strictEqual(shownUnits("123", -2), "123")
+      assert.strictEqual(shownUnits("123", 2.5), "123")
+      assert.strictEqual(shownUnits("123", Number.NaN), "123")
+      assert.strictEqual(shownUnits("123", Number.POSITIVE_INFINITY), "123")
+      assert.strictEqual(shownUnits("123", 37), "123")
+      assert.strictEqual(atomicOf("1.23", 2), "123")
+      assert.strictEqual(atomicOf("1.23", -2), undefined)
+      assert.strictEqual(atomicOf("1.25", 2.5), undefined)
+      assert.strictEqual(atomicOf("1", Number.NaN), undefined)
+      assert.strictEqual(atomicOf("1", Number.POSITIVE_INFINITY), undefined)
+      assert.strictEqual(atomicOf("1", 37), undefined)
+    })
+  })
+})
