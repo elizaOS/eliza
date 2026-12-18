@@ -53,7 +53,13 @@ export const embeddingsPlugin: Plugin = {
   models: {
     [ModelType.TEXT_EMBEDDING]: handleTextEmbedding,
     [ModelType.TEXT_EMBEDDING_BATCH]: (runtime, params) =>
-      handleBatchTextEmbedding(runtime, params.texts),
+      handleBatchTextEmbedding(
+        runtime,
+        params.texts,
+        (params as { signal?: unknown }).signal instanceof AbortSignal
+          ? (params as { signal: AbortSignal }).signal
+          : undefined,
+      ),
   },
 }
 
