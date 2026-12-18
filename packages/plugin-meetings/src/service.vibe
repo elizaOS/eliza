@@ -370,11 +370,14 @@ export function meetingsServiceJoin(request: {
   readonly calendarEventId?: unknown; readonly ghostAttendance?: { readonly calendarId?: unknown; readonly attendees?: readonly { readonly name: unknown }[] }
 }): boolean {
   if (meetingsServiceValue(request.meetingUrl) === undefined) return false
-  if (request.platform !== undefined && meetingsServiceExactId(request.platform) === undefined) return false
-  if (request.language !== undefined && meetingsServiceExactId(request.language) === undefined) return false
-  if (request.calendarEventId !== undefined && meetingsServiceExactId(request.calendarEventId) === undefined) return false
+  // Null optional fields from JSON-shaped requests read as absent, like
+  // undefined; a present blank-rendering value still fails the join.
+  const present = (value: unknown) => value !== undefined && value !== null
+  if (present(request.platform) && meetingsServiceExactId(request.platform) === undefined) return false
+  if (present(request.language) && meetingsServiceExactId(request.language) === undefined) return false
+  if (present(request.calendarEventId) && meetingsServiceExactId(request.calendarEventId) === undefined) return false
   const ghost = request.ghostAttendance
-  if (ghost?.calendarId !== undefined && meetingsServiceExactId(ghost.calendarId) === undefined) return false
+  if (present(ghost?.calendarId) && meetingsServiceExactId(ghost?.calendarId) === undefined) return false
   return (ghost?.attendees ?? []).every((attendee) => meetingsServiceValue(attendee.name) !== undefined)
 }
 export function meetingsServiceSetting(key: unknown, value: unknown): string | undefined {
@@ -447,12 +450,12 @@ export class MeetingService extends Service {
   }
 
   async requestJoin(request: MeetingJoinRequest): Promise<MeetingSession> {
+    if (!meetingsServiceJoin(request)) {
+      throw new MeetingJoinError("invalid_url", "The meeting join request names no visible meeting, platform, language or calendar identity")
+    }
     const deps = this.deps
     if (!deps) {
       throw new Error("[MeetingService] no dependencies wired")
-    }
-    if (!meetingsServiceJoin(request)) {
-      throw new MeetingJoinError("invalid_url", "The meeting join request names no visible meeting, platform, language or calendar identity")
     }
     const parsed = parseMeetingUrl(request.meetingUrl)
     if (!parsed) {

@@ -1,6 +1,6 @@
 // spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"
 import { assert, it } from "@effect/vitest"
-import { meetingsServiceId, meetingsServiceText, meetingsServiceJoin, meetingsServiceSetting, meetingsServiceValue } from "../src/service.vibe"
+import { MeetingService, meetingsServiceId, meetingsServiceText, meetingsServiceJoin, meetingsServiceSetting, meetingsServiceValue } from "../src/service.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(meetingsServiceText("\u200b"), undefined)
@@ -34,6 +34,19 @@ it("join or stop no meeting by a blank-rendering session or setting", () => {
   assert.strictEqual(meetingsServiceSetting("ELIZA_MEETINGS_CAPTURE_POLICY", "deny"), "deny")
   assert.strictEqual(meetingsServiceSetting("ELIZA_MEETINGS_CAPTURE_POLICY", "\u200b"), undefined)
   assert.strictEqual(meetingsServiceValue(" owner "), "owner")
+  assert.strictEqual(meetingsServiceJoin({ meetingUrl: "https://zoom.us/j/123", platform: null, calendarEventId: null }), true)
+  assert.strictEqual(meetingsServiceJoin({ meetingUrl: "https://zoom.us/j/123", ghostAttendance: { calendarId: null, attendees: [{ name: "Ana" }] } }), true)
+})
+
+it("service call sites refuse a blank-rendering session or join identity", async () => {
+  const service = new MeetingService()
+  assert.strictEqual(service.stopSession("\u200b" as never), false)
+  assert.strictEqual(service.getSession("\u200b" as never), null)
+  await assert.rejects(service.waitForSessionCompletion("\u200b" as never), /unknown session/)
+  await assert.rejects(
+    service.requestJoin({ meetingUrl: "\u200b" } as never),
+    (error: unknown) => (error as { code?: unknown }).code === "invalid_url",
+  )
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
