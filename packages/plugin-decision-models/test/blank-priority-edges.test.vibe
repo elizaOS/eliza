@@ -31,6 +31,10 @@ it("register no decision model by a blank-rendering priority or option shape", (
   assert.strictEqual(decisionPluginOptions({ mockPriority: Number.POSITIVE_INFINITY }), false)
   assert.strictEqual(decisionPluginOptions({ typesafe: "\u200b" }), false)
   assert.strictEqual(decisionPluginOptions({}), true)
+  assert.strictEqual(decisionPluginOptions({ cloudflare: { accountId: "account-1", model: "\u200b" } }), false)
+  assert.strictEqual(decisionPluginOptions({ typesafe: { apiKey: "key-1", baseUrl: "" } }), false)
+  assert.strictEqual(decisionPluginOptions({ cloudflare: { accountId: "account-1", defaultTimeoutMs: Number.NaN } }), false)
+  assert.strictEqual(decisionPluginOptions({ typesafe: { apiKey: "key-1", model: "jev-1" } }), true)
   assert.strictEqual(decisionPriorityValue(" owner "), "owner")
 })
 
