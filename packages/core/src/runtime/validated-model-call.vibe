@@ -7,6 +7,51 @@ import type { IAgentRuntime } from "../types/runtime.vibe"
 import { isLocalHandler, isLocalProvider } from "./action-model-routing.vibe"
 import { parseJsonObject } from "./json-output.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function modelText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function modelSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+}
+
+const MODEL_FIELDS = new Set(["type", "format", "required"])
+
+export function modelValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys read however they are spelled; only the identifier fields above
+  // are canonicalised as values, every other string round-trips verbatim
+  // (whitespace, line breaks, ZWNJ/ZWJ included). Non-plain values pass
+  // through, cycles/shared references stay shared via the memo, colliding
+  // keys keep the first value, and __proto__ lands as an own property.
+  if (typeof value === "string") return field !== undefined && MODEL_FIELDS.has(field) ? modelText(value) : value
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(modelValue(item, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const name = modelText(key)
+      if (Object.hasOwn(plain, name)) continue
+      Object.defineProperty(plain, name, { value: modelValue(item, seen, name), enumerable: true, writable: true, configurable: true })
+    }
+    return plain
+  }
+  return value
+}
+
+export function modelName(value: unknown): string {
+  return typeof value === "string" ? modelText(value) : ""
+}
+
 export const DEFAULT_REMOTE_REROLL_BUDGET = 2
 
 export interface ParseAndValidateResult {
@@ -21,7 +66,9 @@ export function parseAndValidate(
   raw: string,
   schema: JsonSchema,
 ): ParseAndValidateResult {
-  const parsed = parseJsonObject<Record<string, unknown>>(raw)
+  schema = modelValue(schema) as JsonSchema
+  const rawParsed = parseJsonObject<Record<string, unknown>>(raw) ?? parseJsonObject<Record<string, unknown>>(modelSource(raw))
+  const parsed = rawParsed ? modelValue(rawParsed) as Record<string, unknown> : rawParsed
   if (!parsed) {
     return {
       valid: false,
@@ -82,8 +129,10 @@ export function getProviderForModelType(
 ): string | undefined {
   const models = (runtime as { models?: Map<string, ModelHandler[]> }).models
   if (!models || typeof models.get !== "function") return undefined
-
-  return models.get(String(modelType))?.[0]?.provider
+  const plainType = modelText(String(modelType))
+  const handlers = models.get(plainType) ?? [...models.entries()].find(([key]) => modelText(key) === plainType)?.[1]
+  const provider = handlers?.[0]?.provider
+  return provider === undefined ? undefined : modelText(provider)
 }
 
 function shouldValidate(
@@ -91,7 +140,7 @@ function shouldValidate(
   options: CallModelWithValidationOptions,
 ): boolean {
   if (options.validateBeforeReturn !== undefined) return options.validateBeforeReturn
-  const provider = options.provider ?? getProviderForModelType(runtime, options.modelType)
+  const provider = options.provider === undefined ? getProviderForModelType(runtime, options.modelType) : modelText(options.provider)
   if (provider && isLocalProvider(provider)) return false
   return true
 }
@@ -103,7 +152,7 @@ export function rerollBudgetCeilingFromSetting(
     runtime as { getSetting?: (key: string) => unknown }
   ).getSetting?.("VALIDATION_LEVEL")
   if (typeof raw !== "string") return undefined
-  switch (raw.toLowerCase()) {
+  switch (modelText(raw).toLowerCase()) {
     case "trusted":
     case "fast":
       return 0
@@ -136,6 +185,12 @@ effect function callModelWithValidation(
   runtime: IAgentRuntime,
   options: CallModelWithValidationOptions,
 ): CallModelWithValidationResult!(SchemaValidationFailedError | Foreign) {
+  // Keep the caller's modelType/provider spelling for dispatch, which
+  // resolves handlers by exact key/provider match; normalised forms are
+  // used only for the validation-side comparisons (shouldValidate /
+  // getProviderForModelType), so a variant-spelled registration that
+  // resolved before still resolves.
+  options = { ...options, schema: modelValue(options.schema) as JsonSchema }
   let validate = shouldValidate(runtime, options)
   const prepare = options.params.prepareModelAttempt
   const params: GenerateTextParams = options.validateBeforeReturn === undefined
@@ -212,6 +267,7 @@ export const callModelWithValidationPromise = promised(callModelWithValidation)
 
 function extractFirstPath(error: string | undefined): string | undefined {
   if (!error) return undefined
+  error = modelSource(error)
   const argMatch = error.match(/Argument '([^']+)'/)
   if (argMatch) return argMatch[1]
   const missingMatch = error.match(/Missing required argument '([^']+)'/)
