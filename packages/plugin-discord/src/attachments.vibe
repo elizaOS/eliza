@@ -103,10 +103,15 @@ interface CachedAttachmentEntry {
   readonly cachedAt: number
 }
 
+export type AttachmentFetcher = (options: { readonly url: string; readonly maxBytes: number }) => Promise<{ readonly buffer: Buffer }>
+
 export class AttachmentManager {
   private readonly attachmentCache = new Map<string, CachedAttachmentEntry>()
 
-  constructor(private readonly runtime: IAgentRuntime) {}
+  constructor(
+    private readonly runtime: IAgentRuntime,
+    private readonly fetchMedia: AttachmentFetcher = fetchRemoteMedia,
+  ) {}
 
   private sweepCache(now = Date.now()): void {
     for (const [id, entry] of this.attachmentCache) {
@@ -207,7 +212,7 @@ export class AttachmentManager {
 
   private async processAudioAttachment(attachment: Attachment, mime: string): Promise<Media> {
     try {
-      const fetched = await fetchRemoteMedia({ url: attachment.url, maxBytes: MAX_ATTACHMENT_BYTES })
+      const fetched = await this.fetchMedia({ url: attachment.url, maxBytes: MAX_ATTACHMENT_BYTES })
       const transcribed = await this.runtime.useModel(ModelType.TRANSCRIPTION, fetched.buffer).catch(() => "")
       const text = typeof transcribed === "string" ? transcribed.trim() : ""
       return {
@@ -235,8 +240,8 @@ export class AttachmentManager {
 
   private async processPlaintextAttachment(attachment: Attachment, mime: string): Promise<Media> {
     try {
-      const fetched = await fetchRemoteMedia({ url: attachment.url, maxBytes: 256 * 1024 })
-      const preview = truncateWellFormed(new TextDecoder("utf-8", { fatal: false }).decode(fetched.buffer), 4000)
+      const fetched = await this.fetchMedia({ url: attachment.url, maxBytes: MAX_ATTACHMENT_BYTES })
+      const preview = truncateWellFormed(new TextDecoder("utf-8", { fatal: false }).decode(fetched.buffer.subarray(0, 256 * 1024)), 4000)
       return {
         id: attachment.id,
         url: attachment.url,

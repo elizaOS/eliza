@@ -1,0 +1,28 @@
+// spec/discord/index.md, "Outbound payload limits enforce message length and attachment bounds"
+import { assert, it } from "@effect/vitest"
+import { AttachmentManager } from "../src/attachments.vibe"
+
+module node {
+  export function textBody(text: string): Buffer {
+    return Buffer.from(text)
+  }
+}
+import { textBody } from node
+
+it("A text attachment past the preview window still previews its head (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", async () => {
+  const body = textBody(`first line\n${"x".repeat(300_000)}`)
+  const fetchMedia = async ({ maxBytes }: { readonly url: string; readonly maxBytes: number }) => {
+    if (body.byteLength > maxBytes) throw new Error(`content length ${body.byteLength} exceeds maxBytes ${maxBytes}`)
+    return { buffer: body }
+  }
+  const manager = new AttachmentManager({} as never, fetchMedia)
+  const media = await manager.processAttachment({
+    id: "att-text-large",
+    url: "https://cdn.discordapp.com/attachments/123456789012345678/123456789012345679/log.txt",
+    size: body.byteLength,
+    contentType: "text/plain",
+    name: "log.txt",
+  } as never)
+  assert.isTrue(media?.text?.startsWith("first line\n") === true)
+  assert.isTrue((media?.text?.length ?? 0) <= 4000)
+})
