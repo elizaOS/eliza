@@ -793,6 +793,12 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
     expect(bounded.truncated).toBe(true)
     expect(bounded.text.endsWith("TAIL_MARKER")).toBe(true)
     expect(bounded.text.length).toBeLessThan(1_100)
+    const fractionalLines = formatBoundedTail(Array.from({ length: 10 }, (_, i) => `line-${i}`).join("\n"), 1_000, 2.9)
+    expect(fractionalLines.text.endsWith("line-8\nline-9")).toBe(true)
+    expect(fractionalLines.text.includes("line-7")).toBe(false)
+    const unreadableLines = formatBoundedTail(Array.from({ length: 300 }, (_, i) => `row-${i}`).join("\n"), 100_000, Number.NaN)
+    expect(unreadableLines.text.includes("row-49")).toBe(false)
+    expect(unreadableLines.text.endsWith("row-299")).toBe(true)
 
     const firstRead = await ptySessionAction.handler(h.runtime, owner, undefined, {
       parameters: { action: "read", sessionId: info.sessionId, maxChars: 500 },
