@@ -109,7 +109,7 @@ export function findNoteFolder(folders: readonly NoteFolder[], name: string): No
 
 export function noteFolderId(format: NoteFormat | undefined): string | undefined {
   const id = format?.data.folderId
-  return typeof id === "string" ? id : undefined
+  return typeof id === "string" && folderIdPattern.test(id) ? id : undefined
 }
 
 effect function filterText(value: unknown): (string | undefined)!NotesOrganizeRefused {
