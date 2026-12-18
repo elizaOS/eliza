@@ -139,6 +139,24 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
     }
   })
 
+  it.effect("Refuses a malformed check-in at write time instead of poisoning history reads (spec/goals/index.md, "A goal's history is scoped to the exact owner and goal identifier")", () => effect {
+    const layer = inMemoryGoalDirectoryLayer({
+      goals: sampleGoals,
+      checkins: [
+        { reviewOwner: ownerId, reviewGoal: "goal-piano", recordedAt: 1000, reviewText: "Started chord drills" },
+        { reviewOwner: ownerId, reviewGoal: "goal-piano", recordedAt: 1000.5, reviewText: "Fractional timestamp" },
+      ],
+    })
+    provide layer {
+      const pianoHistory = try listGoalHistory(ownerId, "goal-piano")
+      try Effect.try(() => {
+        assert.deepStrictEqual(pianoHistory.map((entry) => [entry.recordedAt, entry.reviewText]), [
+          [1000, "Started chord drills"],
+        ])
+      })
+    }
+  })
+
   it.effect("Runs GOAL_VIEWS action, goals-overview provider, and HTTP routes over runtime cache (spec/goals/index.md, \"GOAL_VIEWS lists the owner's goals, reads check-in history, and imports eligible records\"; spec/goals/index.md, \"The owner's goal overview is offered in the goals and general contexts\")", () => effect {
     const runtime = try Effect.try(() => makeRuntime(ownerId))
     const plugin = createGoalsPlugin()
