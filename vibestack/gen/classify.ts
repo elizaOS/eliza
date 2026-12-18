@@ -48,9 +48,30 @@ export interface Refinement {
 }
 
 /** The abstract transition a concrete transition maps to, or undefined when it stutters. */
+// eslint-disable-next-line no-control-regex
+export function classifyText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function classifyValue(value: unknown): unknown {
+  if (typeof value === "string") return classifyText(value)
+  if (Array.isArray(value)) return value.map((item) => classifyValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[classifyText(key)] = classifyValue(item)
+    return plain
+  }
+  return value
+}
+
+export function classifyName(value: unknown): string {
+  return typeof value === "string" ? classifyText(value) : ""
+}
+
 export function refinedTarget(refines: Refinement, transitionName: string): Transition | undefined {
-  const target = refines.actionMap ? refines.actionMap.get(transitionName) : transitionName;
-  return target ? refines.of.transitions.find((u) => u.name === target) : undefined;
+  const plainMap = refines.actionMap ? new Map([...refines.actionMap].map(([name, target]) => [classifyText(name), classifyText(target)])) : undefined;
+  const target = plainMap ? plainMap.get(classifyText(transitionName)) : classifyText(transitionName);
+  return target ? refines.of.transitions.find((u) => classifyText(u.name) === target) : undefined;
 }
 
 /** The parameter that names who sent an event (SPEC.md, "What goes in the Quint blocks"). */
@@ -63,7 +84,7 @@ const OUT = "out";
 const STATE_ROLES = ["always", "sometimes", "step", "leadsTo"];
 export const ROLES = [...STATE_ROLES, "law", "refines"];
 
-const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+const cap = (raw: string) => { const s = classifyText(raw); return s[0].toUpperCase() + s.slice(1); };
 
 /**
  * `funs` are the spec's `pure def`s in the order it gives them; `sig` gives a definition's parameters and result.
@@ -73,7 +94,15 @@ const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
  * `leadsToX(from, to)` and `sometimesX(state)` are rules; `lawX(...)` is a law. `refines<Alias>(state)` maps the state
  * onto a machine in `machines`, those the spec imports under a name.
  */
-export function classify(funs: Json[], stateType: Json | undefined, sig: (d: Json) => { params: Param[]; result: Json }, { shape, resolve, fields, holdsSet }: Types, machines: ImportedMachine[]): Roles {
+export function classify(rawFuns: Json[], rawStateType: Json | undefined, rawSig: (d: Json) => { params: Param[]; result: Json }, { shape: rawShape, resolve: rawResolve, fields: rawFields, holdsSet: rawHoldsSet }: Types, rawMachines: ImportedMachine[]): Roles {
+  const funs = classifyValue(rawFuns) as Json[];
+  const stateType = classifyValue(rawStateType) as Json | undefined;
+  const machines = classifyValue(rawMachines) as ImportedMachine[];
+  const sig = (d: Json) => classifyValue(rawSig(d)) as { params: Param[]; result: Json };
+  const shape = (t: Json) => classifyName(rawShape(t));
+  const resolve = (t: Json) => classifyValue(rawResolve(t)) as Json;
+  const fields = (t: Json) => classifyValue(rawFields(t)) as ReturnType<Types["fields"]>;
+  const holdsSet = (t: Json) => rawHoldsSet(classifyValue(t) as Json);
   const stateShape = stateType && shape(stateType);
   const isState = (t: Json) => shape(t) === stateShape;
   const onState = (d: Json, at = 0) => sig(d).params.length > at && isState(sig(d).params[at].type);
@@ -81,14 +110,14 @@ export function classify(funs: Json[], stateType: Json | undefined, sig: (d: Jso
   /** The `{ state, out }` a transition with output returns, or undefined if `t` is not that. */
   const outputOf = (t: Json): Roles["output"] => {
     const r = resolve(t);
-    const [state, out] = ["state", "out"].map((n) => (r.kind === "rec" ? fields(r).find((f) => f.fieldName === n)?.fieldType : undefined));
-    return state && out && fields(r).length === 2 && isState(state) && resolve(out).kind === "list" ? { type: t, out } : undefined;
+    const [state, out] = ["state", "out"].map((n) => (classifyName(r.kind) === "rec" ? fields(r).find((f) => classifyText(f.fieldName) === n)?.fieldType : undefined));
+    return state && out && fields(r).length === 2 && isState(state) && classifyName(resolve(out).kind) === "list" ? { type: t, out } : undefined;
   };
   // A rule whose name is nearly right would otherwise be an unchecked helper.
   for (const d of funs) {
-    const role = ROLES.find((r) => d.name.toLowerCase().startsWith(r.toLowerCase()));
-    if (role && !new RegExp(`^${role}[A-Z]`).test(d.name) && d.name.toLowerCase() !== role.toLowerCase()) fail(`${d.name}: write \`${role}\` rules as ${role}Something`);
-    if (/^Can[A-Z]/.test(d.name)) fail(`${d.name}: write guards as can${d.name.slice(3)}`);
+    const role = ROLES.find((r) => classifyText(d.name).toLowerCase().startsWith(r.toLowerCase()));
+    if (role && !new RegExp(`^${role}[A-Z]`).test(classifyText(d.name)) && classifyText(d.name).toLowerCase() !== role.toLowerCase()) fail(`${classifyText(d.name)}: write \`${role}\` rules as ${role}Something`);
+    if (/^Can[A-Z]/.test(classifyText(d.name))) fail(`${classifyText(d.name)}: write guards as can${classifyText(d.name).slice(3)}`);
   }
   const named = (prefix: string) => funs.filter((d) => new RegExp(`^${prefix}[A-Z]`).test(d.name));
   const stateRole = `(${STATE_ROLES.join("|")})`;
@@ -105,15 +134,15 @@ export function classify(funs: Json[], stateType: Json | undefined, sig: (d: Jso
     .filter((d) => !rules.has(d.name) && onState(d) && (isState(sig(d).result) || outputOf(sig(d).result)))
     .map((d) => {
       const params = sig(d).params.slice(1);
-      const guard = funs.find((g) => g.name === `can${cap(d.name)}`);
+      const guard = funs.find((g) => classifyText(g.name) === `can${cap(d.name)}`);
       if (guard && !onState(guard)) fail(`${guard.name} must take the state first, as ${d.name} does`);
       if (guard && !isBool(guard)) fail(`${guard.name}: a guard returns bool`);
       // A guard takes the state, then any of its transition's parameters, by the same names and types.
       const guardParams = guard ? sig(guard).params.slice(1).map((g) => {
-        const p = params.find((p) => p.name === g.name);
-        return p && shape(p.type) === shape(g.type) ? g.name : fail(`${guard.name}: \`${g.name}\` must be a parameter of ${d.name}, of the same type`);
+        const p = params.find((p) => classifyText(p.name) === classifyText(g.name));
+        return p && shape(p.type) === shape(g.type) ? classifyText(g.name) : fail(`${classifyText(guard.name)}: \`${classifyText(g.name)}\` must be a parameter of ${classifyText(d.name)}, of the same type`);
       }) : [];
-      return { name: d.name, params, guard: guard?.name, guardParams, emits: !isState(sig(d).result) };
+      return { name: classifyText(d.name), params: classifyValue(params) as Param[], guard: guard === undefined ? undefined : classifyText(guard.name), guardParams, emits: !isState(sig(d).result) };
     });
   // Every transition with output outputs the same kind of effect, so that `step` can return it.
   const outputs = funs.filter((d) => transitions.some((t) => t.name === d.name && t.emits)).map((d) => outputOf(sig(d).result)!);
@@ -121,10 +150,10 @@ export function classify(funs: Json[], stateType: Json | undefined, sig: (d: Jso
   const output = outputs[0];
   const steps: StepRule[] = named("step").map((d) => {
     const all = sig(d).params;
-    const out = all.at(-1)?.name === OUT;
+    const out = classifyName(all.at(-1)?.name) === OUT;
     const ps = out ? all.slice(0, -1) : all;
     if (out && !(output && shape(all.at(-1)!.type) === shape(output.out))) fail(`${d.name}: \`${OUT}\` is what the transition output, ${output ? "so it has the type of `out` in what transitions return" : "but no transition returns `{ state, out }`"}`);
-    const via = ps.length === 3 && ps[1].name === VIA && resolve(ps[1].type).kind === "str";
+    const via = ps.length === 3 && classifyText(ps[1].name) === VIA && classifyName(resolve(ps[1].type).kind) === "str";
     const ok = isBool(d) && ps.length > 1 && isState(ps[0].type) && isState(ps.at(-1)!.type) && (ps.length === 2 || via);
     return ok ? { name: d.name, via, out } : fail(`${d.name}: a \`step\` rule takes the state before, optionally \`${VIA}: str\` (the transition taken), the state after, optionally \`${OUT}\` (what the transition output), and returns bool`);
   });
@@ -132,27 +161,27 @@ export function classify(funs: Json[], stateType: Json | undefined, sig: (d: Jso
   if (stateType && !transitions.length) fail("the spec defines `initial` but no transition: add a `pure def` from the state to the state, or drop `initial` to make it a library");
   // In a library, `withdraw` and `canWithdraw` are a component's functions for a machine elsewhere to build on.
   for (const g of stateType ? funs.filter((d) => /^can[A-Z]/.test(d.name)) : [])
-    if (!transitions.some((t) => t.guard === g.name)) fail(`${g.name}: no transition named ${g.name[3].toLowerCase()}${g.name.slice(4)}`);
-  const senders = transitions.flatMap((t) => t.params.filter((p) => p.name === SENDER));
+    if (!transitions.some((t) => t.guard === classifyText(g.name))) fail(`${classifyText(g.name)}: no transition named ${classifyText(g.name)[3].toLowerCase()}${classifyText(g.name).slice(4)}`);
+  const senders = transitions.flatMap((t) => t.params.filter((p) => classifyText(p.name) === SENDER));
   if (senders.some((p) => shape(p.type) !== shape(senders[0].type))) fail(`\`${SENDER}\` names who sent an event, so every transition that takes it takes the same type`);
   return { stateType, transitions, always, sometimes, steps, leadsTo, laws, opaques: [], sender: senders[0]?.type, output, refines: refinement(), admits: undefined, subsets: [], checks: [] };
 
   function evalActionTarget(fn: Json, viaValue: string): string {
-    const defined = new Map(funs.map((f) => [f.name as string, f]));
+    const defined = new Map(funs.map((f) => [classifyText(f.name as string), f]));
     const evaluate = (e: Json, env: ReadonlyMap<string, unknown>, depth = 0): unknown => {
       if (depth > 32) fail(`${fn.name}: action mapping recursion too deep`);
-      if (e.kind === "bool" || e.kind === "str") return e.value;
-      if (e.kind === "int") return Number(e.value);
-      if (e.kind === "name") {
-        if (env.has(e.name)) return env.get(e.name);
-        fail(`${fn.name}: cannot statically evaluate \`${e.name}\` in action mapping`);
+      if (classifyName(e.kind) === "bool" || classifyName(e.kind) === "str") return typeof e.value === "string" ? classifyText(e.value) : e.value;
+      if (classifyName(e.kind) === "int") return Number(e.value);
+      if (classifyName(e.kind) === "name") {
+        if (env.has(classifyText(e.name))) return env.get(classifyText(e.name));
+        fail(`${classifyText(fn.name)}: cannot statically evaluate \`${classifyText(e.name)}\` in action mapping`);
       }
-      if (e.kind === "let" && e.opdef.qualifier?.endsWith("val")) {
-        return evaluate(e.expr, new Map([...env, [e.opdef.name, evaluate(e.opdef.expr, env, depth)]]), depth);
+      if (classifyName(e.kind) === "let" && classifyName(e.opdef.qualifier).endsWith("val")) {
+        return evaluate(e.expr, new Map([...env, [classifyText(e.opdef.name), evaluate(e.opdef.expr, env, depth)]]), depth);
       }
-      if (e.kind !== "app") fail(`${fn.name}: unsupported expression \`${e.kind}\` in action mapping`);
+      if (classifyName(e.kind) !== "app") fail(`${classifyText(fn.name)}: unsupported expression \`${classifyName(e.kind)}\` in action mapping`);
       const a: Json[] = e.args;
-      switch (e.opcode) {
+      switch (classifyName(e.opcode)) {
         case "eq": return evaluate(a[0], env, depth) === evaluate(a[1], env, depth);
         case "neq": return evaluate(a[0], env, depth) !== evaluate(a[1], env, depth);
         case "not": return !evaluate(a[0], env, depth);
@@ -162,23 +191,23 @@ export function classify(funs: Json[], stateType: Json | undefined, sig: (d: Jso
         case "iff": return Boolean(evaluate(a[0], env, depth)) === Boolean(evaluate(a[1], env, depth));
         case "ite": return evaluate(a[0], env, depth) ? evaluate(a[1], env, depth) : evaluate(a[2], env, depth);
       }
-      const callee = defined.get(e.opcode);
-      if (callee?.expr.kind !== "lambda" || callee.expr.params.length !== a.length) {
-        fail(`${fn.name}: cannot statically evaluate \`${e.opcode}\` in action mapping`);
+      const callee = defined.get(classifyName(e.opcode));
+      if (classifyName(callee?.expr.kind) !== "lambda" || callee.expr.params.length !== a.length) {
+        fail(`${classifyText(fn.name)}: cannot statically evaluate \`${classifyName(e.opcode)}\` in action mapping`);
       }
-      const next = new Map<string, unknown>(callee.expr.params.map((p: Json, i: number) => [p.name as string, evaluate(a[i], env, depth)]));
+      const next = new Map<string, unknown>(callee.expr.params.map((p: Json, i: number) => [classifyText(p.name as string), evaluate(a[i], env, depth)]));
       return evaluate(callee.expr.expr, next, depth + 1);
     };
-    const param = sig(fn).params[0].name;
-    const value = evaluate(fn.expr.expr, new Map([[param, viaValue]]));
-    if (typeof value !== "string") return fail(`${fn.name}: must evaluate to a transition name string for \`${viaValue}\``);
-    return value;
+    const param = classifyText(sig(fn).params[0].name);
+    const value = evaluate(fn.expr.expr, new Map([[param, classifyText(viaValue)]]));
+    if (typeof value !== "string") return fail(`${classifyText(fn.name)}: must evaluate to a transition name string for \`${classifyText(viaValue)}\``);
+    return classifyText(value);
   }
 
   function refinement(): Refinement | undefined {
     const allRefines = named("refines");
     const isActionMapping = (d: Json) =>
-      /^refinesAction[A-Z]/.test(d.name) && !machines.some((m) => m.alias === d.name.slice("refines".length));
+      /^refinesAction[A-Z]/.test(classifyText(d.name)) && !machines.some((m) => classifyText(m.alias) === classifyText(d.name).slice("refines".length));
     const actionDefs = allRefines.filter(isActionMapping);
     const stateDefs = allRefines.filter((d) => !isActionMapping(d));
     const [d, twice] = stateDefs;
@@ -187,8 +216,8 @@ export function classify(funs: Json[], stateType: Json | undefined, sig: (d: Jso
       return undefined;
     }
     if (twice) fail(`${twice.name}: a spec refines one machine, and ${d.name} already names it`);
-    const alias = d.name.slice("refines".length);
-    const of = machines.find((m) => m.alias === alias) ?? fail(`${d.name}: \`refines${alias}\` maps the state onto the machine imported as ${alias} (\`import <spec> as ${alias} from "./<spec>"\`), and no machine is imported as ${alias}`);
+    const alias = classifyText(d.name).slice("refines".length);
+    const of = machines.find((m) => classifyText(m.alias) === alias) ?? fail(`${classifyText(d.name)}: \`refines${alias}\` maps the state onto the machine imported as ${alias} (\`import <spec> as ${alias} from "./<spec>"\`), and no machine is imported as ${alias}`);
     if (!stateType || sig(d).params.length !== 1 || !onState(d) || shape(sig(d).result) !== shape(of.stateType)) fail(`${d.name}: takes the state and returns the state of ${alias}`);
     // Abstract states are compared with ==, which the proof would do in order for a set (gen/print.ts, `comparable`).
     if (holdsSet(of.stateType)) fail(`${d.name}: the state of ${alias} holds a set, which a refinement cannot compare yet`);
@@ -197,16 +226,16 @@ export function classify(funs: Json[], stateType: Json | undefined, sig: (d: Jso
     let actionMap: Map<string, string> | undefined;
     if (actionDefs.length === 1) {
       const ad = actionDefs[0];
-      if (ad.name !== `refinesAction${alias}`) fail(`${ad.name}: expected \`refinesAction${alias}\` to match \`${d.name}\``);
+      if (classifyText(ad.name) !== `refinesAction${alias}`) fail(`${classifyText(ad.name)}: expected \`refinesAction${alias}\` to match \`${classifyText(d.name)}\``);
       const asig = sig(ad);
-      if (asig.params.length !== 1 || resolve(asig.params[0].type).kind !== "str" || resolve(asig.result).kind !== "str") {
+      if (asig.params.length !== 1 || classifyName(resolve(asig.params[0].type).kind) !== "str" || classifyName(resolve(asig.result).kind) !== "str") {
         fail(`${ad.name}: takes a concrete transition name (\`via: str\`) and returns an abstract transition name of ${alias} (or "" for stutter)`);
       }
       actionFn = ad.name;
       actionMap = new Map<string, string>();
       for (const t of transitions) {
         const target = evalActionTarget(ad, t.name);
-        if (target && !of.transitions.some((u) => u.name === target)) {
+        if (target && !of.transitions.some((u) => classifyText(u.name) === target)) {
           fail(`${ad.name}: maps \`${t.name}\` to ${alias}::${target}, which is not a transition of ${alias}`);
         }
         actionMap.set(t.name, target);
@@ -217,7 +246,7 @@ export function classify(funs: Json[], stateType: Json | undefined, sig: (d: Jso
     for (const t of transitions) {
       const u = refinedTarget(result, t.name);
       for (const p of u?.params ?? []) {
-        if (!t.params.some((q) => q.name === p.name && shape(q.type) === shape(p.type))) {
+        if (!t.params.some((q) => classifyText(q.name) === classifyText(p.name) && shape(q.type) === shape(p.type))) {
           fail(`${t.name} corresponds to ${alias}::${u!.name}, which takes \`${p.name}\`: give ${t.name} a parameter \`${p.name}\` of the same type, or another name if it is not that step of ${alias}`);
         }
       }
