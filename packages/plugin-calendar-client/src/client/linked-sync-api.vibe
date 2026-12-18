@@ -46,6 +46,7 @@ export interface LinkedSyncApi {
 
 const base = "/api/calendar"
 const post = (body: unknown) => ({ method: "POST", body: JSON.stringify(body) })
+const routeLinkId = (linkId: string) => linkId.replace(/^linked-calendar:/, "linked-calendar-")
 
 export function createLinkedSyncApi(fetch: CalendarFetch): LinkedSyncApi {
   return {
@@ -57,8 +58,8 @@ export function createLinkedSyncApi(fetch: CalendarFetch): LinkedSyncApi {
     listLinkedCalendarEventViews: () => fetch(`${base}/links?view=events`),
     linkCalendarEvent: (request) => fetch(`${base}/links`, post(request)),
     disconnectLinkedCalendar: (reviewed, expectedRevision) =>
-      fetch<LinkedCalendarControlView>(`${base}/links/${encodeURIComponent(reviewed.linkId)}/disconnect`, post({ expectedRevision, reviewed })),
+      fetch<LinkedCalendarControlView>(`${base}/links/${encodeURIComponent(routeLinkId(reviewed.linkId))}/disconnect`, post({ expectedRevision, reviewed })),
     rebindLinkedCalendar: (reviewed, expectedRevision, destination) =>
-      fetch<LinkedCalendarControlView>(`${base}/links/${encodeURIComponent(reviewed.linkId)}/rebind`, post({ expectedRevision, reviewed, destination })),
+      fetch<LinkedCalendarControlView>(`${base}/links/${encodeURIComponent(routeLinkId(reviewed.linkId))}/rebind`, post({ expectedRevision, reviewed, destination })),
   }
 }
