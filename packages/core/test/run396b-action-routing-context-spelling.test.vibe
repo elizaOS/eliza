@@ -1,0 +1,22 @@
+import { assert, it } from "@effect/vitest"
+import { getActionRoutingContext, routingText, routingValue, runWithActionRoutingContext } from "../src/runtime/action-routing-context.vibe"
+
+it("A routing context reads past its spelling", () => {
+  assert.strictEqual(routingText(" SEND\u2066_MESSAGE "), "SEND_MESSAGE")
+  const message = { content: { text: " keep\u200cme\u2066 " } }
+  runWithActionRoutingContext({ actionName: "SEND\u2069_MESSAGE", modelClass: "TEXT\u206a_LARGE", replyOwner: "plan\ufe0fner", messageId: "msg\u2066-1", hostAttemptId: "try\u2069-1", requestMessage: message } as never, () => {
+    const ctx = getActionRoutingContext()
+    assert.strictEqual(ctx?.actionName, "SEND_MESSAGE")
+    assert.strictEqual(ctx?.modelClass, "TEXT_LARGE")
+    assert.strictEqual(ctx?.replyOwner, "planner")
+    assert.strictEqual(ctx?.messageId, "msg-1")
+    assert.strictEqual(ctx?.hostAttemptId, "try-1")
+    assert.strictEqual(ctx?.requestMessage, message as never)
+  })
+  assert.deepStrictEqual(routingValue({ actionName: "A\u2066", note: " keep\u200cme\u2069 " }), { actionName: "A", note: " keep\u200cme\u2069 " })
+  runWithActionRoutingContext({ actionName: "SEND", messageId: "\u2066\ufe0f", hostAttemptId: "\u200b" } as never, () => {
+    const ctx = getActionRoutingContext()
+    assert.strictEqual(ctx?.messageId, undefined)
+    assert.strictEqual(ctx?.hostAttemptId, undefined)
+  })
+})
