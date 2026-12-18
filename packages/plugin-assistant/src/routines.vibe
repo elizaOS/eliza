@@ -1,5 +1,5 @@
 // spec/assistant/routines.md, "Story: Keep my habits on their cadence"; spec/assistant/routines.md, "A starter routine is created at most once for each template"; spec/assistant/routines.md, "An occurrence is answered only after it was shown"; spec/assistant/routines.md, "An unanswered occurrence expires when its window ends"; spec/assistant/routines.md, "A muted routine shows nothing until it is unmuted"; spec/assistant/routines.md, "Story: Create, change and delete a routine from my own client"; spec/assistant/routines.md, "A creation with an idempotency key creates at most one definition"; spec/assistant/routines.md, "A change answers with the definition as saved, and a deletion answers deleted"; spec/assistant/routines.md, "Story: Keep my habits from the conversation"; spec/assistant/routines.md, "A request from the conversation changes the one routine it names, and none when it names none or several"; spec/assistant/reminderEscalation.md, "Intensity shapes only the follow-ups: minimal drops them, persistent adds one, and high priority only keeps them for a high-priority reminder"; spec/assistant/reminderEscalation.md, "A quiet owner is chased one notch less"; spec/assistant/routines.md, "The owner's routines are offered to a turn that asks for them"; spec/assistant/routines.md, "OWNER_ROUTINES manages the owner's recurring habits and routines for the owner alone"
-import { defineAction, defineProvider, stringToUuid, type Action, type ActionResult, type IAgentRuntime } from "@elizaos/core"
+import { defineAction, defineProvider, parseWeekdayValue, stringToUuid, WEEKDAY_CODES, type Action, type ActionResult, type IAgentRuntime } from "@elizaos/core"
 import type { AgentPlugin } from "@elizaos/agent-host"
 import { Machine, Rejected, canSnoozeOccurrence, routineNamed, snoozeOccurrence, stored, type DefinitionStatus, type Event, type MaybeRoutineActionDays, type MaybeRoutineActionWindows, type RoutineActionDay, type RoutineActionWindow, type Routines, ownerRoutinesAction as ownerRoutinesActionInstance, ownerRoutinesProvider as ownerRoutinesProviderInstance } from "../gen/assistant__routines.effect.vibe"
 import type { MaybeText, MaybeTexts } from "../gen/core__actionInput.effect.vibe"
@@ -17,8 +17,12 @@ type Window = NonNullable<RoutineCreate["windows"]>[number]
 type Weekday = NonNullable<RoutineCreate["days"]>[number]
 type RoutineWhen = Pick<RoutineCreate, "windows" | "times" | "days">
 const windowHours: Readonly<Record<Window, number>> = { morning: 9, afternoon: 15, evening: 18, night: 21 }
-const weekdayNumbers: Readonly<Record<Weekday, number>> = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 }
-const weekdayWords: Readonly<Record<Weekday, string>> = { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun" }
+const weekdayNumbers: Readonly<Record<Weekday, number>> = Object.fromEntries(
+  WEEKDAY_CODES.map((code) => [code, parseWeekdayValue(code)?.weekday ?? 0]),
+) as Record<Weekday, number>
+const weekdayWords: Readonly<Record<Weekday, string>> = Object.fromEntries(
+  WEEKDAY_CODES.map((code) => [code, (parseWeekdayValue(code)?.name ?? code).slice(0, 3)]),
+) as Record<Weekday, string>
 const doneLogLimit = 50
 
 function routineCrons(when: RoutineWhen): readonly string[] | undefined {

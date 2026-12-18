@@ -2466,6 +2466,18 @@ export {
   readProviderRateLimit,
 } from "./utils/model-retry.vibe"
 export {
+  normalizeWeekdayValue,
+  parseRelativeDayValue,
+  parseWeekdaySetValue,
+  parseWeekdayValue,
+  type RelativeDayValue,
+  type WeekdayCode,
+  type WeekdayValue,
+  WEEKDAY_CODES,
+  WEEKDAY_NAMES,
+  WEEKDAY_WORD_PATTERN,
+} from "./utils/named-day.vibe"
+export {
   type CanonicalIntegerResult,
   parseCanonicalIntegerOrThrow as parseCanonicalInteger,
   type ParseCanonicalIntegerOptions,
