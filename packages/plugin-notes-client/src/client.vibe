@@ -138,16 +138,23 @@ export function createNotesClient(api: NotesTransport) {
       return run(brokerResult(value, capability, params))
     },
     async eraseTrash(review: NotesTrashErase, signal?: AbortSignal): Promise<{ erased: number; recordingCleanup: NotesTrashRecordingCleanup[]; state: NotesSnapshot }> {
-      const result = await run(erasedOf(await data("/api/notes/trash/erase", review, signal)))
+      const wire = review.scope === "all" ? { scope: "all" as const, expectedRevision: review.expectedRevision } : review
+      const result = await run(erasedOf(await data("/api/notes/trash/erase", wire, signal)))
       const state = snapshot(await run(snapshotOf(result.state)))
       const trash = state.trash ?? []
       const cleanup = result.recordingCleanup
       const operationIds = cleanup.map((entry) => entry.operationId)
       const present = new Set([...state.notes.map((note) => note.id), ...trash.map((entry) => entry.note.id)])
+      const reviewed = review.scope === "all" ? review.entries : undefined
       const matchesReview = review.scope === "entry"
         ? result.erased === 1 && !present.has(review.id)
           && cleanup.every((entry) => entry.noteId === review.id && entry.deletedAt === review.deletedAt)
-        : trash.length === 0
+        : trash.length === 0 && (reviewed === undefined
+          ? cleanup.length === 0
+          : result.erased === reviewed.length
+            && new Set(reviewed.map((entry) => entry.id)).size === reviewed.length
+            && new Set(cleanup.map((entry) => entry.noteId)).size === cleanup.length
+            && cleanup.every((entry) => reviewed.some((seen) => seen.id === entry.noteId && seen.deletedAt === entry.deletedAt)))
       if (!matchesReview || cleanup.length > result.erased || new Set(operationIds).size !== operationIds.length
         || cleanup.some((entry) => present.has(entry.noteId))) {
         throw new NotesClientRefused({ message: "Notes Trash erase result does not match the reviewed erase." })
