@@ -32,6 +32,13 @@ it("confirm no GitHub mutation by a blank-rendering operation or request identit
   assert.strictEqual(githubMutationOp({ tag: "CloseIssue", issue: 42 }), true)
   assert.strictEqual(githubMutationRequestId("request-1"), true)
   assert.strictEqual(githubMutationRequestId("\u200b"), false)
+  assert.strictEqual(githubMutationOp({ tag: "AssignIssue", issue: 42, assignees: ["octocat"] }), true)
+  assert.strictEqual(githubMutationOp({ tag: "AssignIssue", issue: 42, assignees: ["\u200b"] }), false)
+  assert.strictEqual(githubMutationOp({ tag: "ReopenIssue", issue: 42 }), true)
+  assert.strictEqual(githubMutationOp({ tag: "ReviewPr", pullRequest: 7, reviewKind: "ApproveReview", reviewBody: "" }), true)
+  assert.strictEqual(githubMutationOp({ tag: "ReviewPr", pullRequest: 7, reviewKind: "\u200b" }), false)
+  assert.strictEqual(githubMutationOp({ tag: "CreateIssue", title: "Fix bug" }), true)
+  assert.strictEqual(githubMutationOp({ tag: "UnknownOp", issue: 42 }), false)
   assert.strictEqual(githubMutationValue(" owner "), "owner")
 })
 

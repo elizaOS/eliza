@@ -214,7 +214,8 @@ export function githubMutationOp(op: unknown): boolean {
   switch (row.tag) {
     case "CreateIssue":
       return visible(row.title) && optionalVisible(row.body)
-        && githubMutationNames(row.labels) && githubMutationNames(row.assignees)
+        && (row.labels === undefined || githubMutationNames(row.labels))
+        && (row.assignees === undefined || githubMutationNames(row.assignees))
     case "AssignIssue":
       return number(row.issue) && githubMutationNames(row.assignees) && (row.assignees as unknown[]).length > 0
     case "CloseIssue":
