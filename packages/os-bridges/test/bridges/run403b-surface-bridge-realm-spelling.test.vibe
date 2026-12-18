@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { surfaceBridgeText, surfaceBridgeValue } from "../../src/bridges/surface.vibe"
+
+it("A surface notice reads past its spelling", () => {
+  assert.strictEqual(surfaceBridgeText(" Eliza\u2066SurfaceManager "), "ElizaSurfaceManager")
+  assert.strictEqual(surfaceBridgeText("iso\u2069lated"), "isolated")
+  assert.strictEqual(surfaceBridgeText("profile-\u206apurged"), "profile-purged")
+  assert.deepStrictEqual(surfaceBridgeValue({ owner: "a\ufe0f", note: " keep\u200cme\u2069 " }), { owner: "a", note: " keep\u200cme\u2069 " })
+})
