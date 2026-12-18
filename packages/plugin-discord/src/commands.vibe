@@ -26,8 +26,8 @@ import {
   asRecord,
   DISCORD_OWNER_PAIRING_SERVICE_TYPE,
   DISCORD_SERVICE_NAME,
-  isValidSnowflake,
   lookupRuntimeServices,
+  normalizeSnowflake,
   type DiscordSettings,
 } from "./types.vibe"
 
@@ -382,7 +382,8 @@ export async function handleElizaPairCommand(params: {
   readonly now?: number
 }): Promise<{ readonly success: boolean; readonly message: string }> {
   const now = params.now ?? Date.now()
-  if (!isValidSnowflake(params.userId)) {
+  const userId = normalizeSnowflake(params.userId)
+  if (!userId) {
     return { success: false, message: "Invalid Discord user identifier." }
   }
   const cleanCode = params.code.trim()
@@ -391,15 +392,15 @@ export async function handleElizaPairCommand(params: {
   }
 
   const windowStart = now - RATE_LIMIT_WINDOW_MS
-  const existingAttempts = (pairAttemptsByUser.get(params.userId) ?? []).filter((ts) => ts >= windowStart)
+  const existingAttempts = (pairAttemptsByUser.get(userId) ?? []).filter((ts) => ts >= windowStart)
   if (existingAttempts.length === 0) {
-    stepPairingGateMachine(params.userId, { type: "resetPairWindow" })
+    stepPairingGateMachine(userId, { type: "resetPairWindow" })
   }
   if (existingAttempts.length >= RATE_LIMIT_MAX_ATTEMPTS) {
     return { success: false, message: "Too many pairing attempts. Please wait a minute and try again." }
   }
   existingAttempts.push(now)
-  pairAttemptsByUser.set(params.userId, existingAttempts)
+  pairAttemptsByUser.set(userId, existingAttempts)
   if (pairAttemptsByUser.size > MAX_TRACKED_PAIR_USERS) {
     const oldest = pairAttemptsByUser.keys().next().value
     if (oldest !== undefined) pairAttemptsByUser.delete(oldest)
@@ -411,21 +412,21 @@ export async function handleElizaPairCommand(params: {
     ? (candidate as OwnerBindVerifyService)
     : null
   const verifierReady = verifier !== null
-  stepPairingGateMachine(params.userId, { type: "setVerifierReady", ready: verifierReady })
+  stepPairingGateMachine(userId, { type: "setVerifierReady", ready: verifierReady })
 
   if (!verifier) {
-    stepPairingGateMachine(params.userId, { type: "attemptPair", codeValid: false })
+    stepPairingGateMachine(userId, { type: "attemptPair", codeValid: false })
     return { success: false, message: "Owner pairing verification service is unavailable." }
   }
 
   const result = await verifier.verifyOwnerBindFromConnector({
     connector: "discord",
-    externalId: params.userId,
+    externalId: userId,
     displayHandle: params.displayHandle,
     code: cleanCode,
   }).catch(() => ({ success: false as const, error: "Verification failed." }))
 
-  stepPairingGateMachine(params.userId, { type: "attemptPair", codeValid: result.success })
+  stepPairingGateMachine(userId, { type: "attemptPair", codeValid: result.success })
   return result.success
     ? { success: true, message: "Owner account paired successfully." }
     : { success: false, message: result.error ?? "Invalid or expired pairing code." }

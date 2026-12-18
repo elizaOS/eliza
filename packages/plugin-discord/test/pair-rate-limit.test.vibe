@@ -1,0 +1,43 @@
+// spec/discord/guildManagement.md, "Owner pairing is rate limited and fails closed without a backend verifier"
+import { assert, it } from "@effect/vitest"
+import { handleElizaPairCommand, resetPairRateLimitStateForTesting } from "../src/commands.vibe"
+
+const USER_ID = "123456789012345678"
+
+function runtimeWithVerifier(seenExternalIds: string[]) {
+  const verifier = {
+    verifyOwnerBindFromConnector: async (params: { externalId: string }) => {
+      seenExternalIds.push(params.externalId)
+      return { success: false, error: "Invalid or expired pairing code." }
+    },
+  }
+  return { services: new Map([["owner-bind-verify", [verifier]]]) } as never
+}
+
+it.effect("Owner pairing rate limit counts padded spellings of one Discord user id together (spec/discord/guildManagement.md, \"Owner pairing is rate limited and fails closed without a backend verifier\")", () => effect {
+  resetPairRateLimitStateForTesting()
+  const seenExternalIds: string[] = []
+  const runtime = runtimeWithVerifier(seenExternalIds)
+  const spellings = [USER_ID, ` ${USER_ID}`, `${USER_ID} `, `  ${USER_ID}  `, `\t${USER_ID}\n`]
+  for (let i = 0; i < spellings.length; i += 1) {
+    const res = try promise(() => handleElizaPairCommand({
+      runtime,
+      userId: spellings[i],
+      displayHandle: "alice",
+      code: "PAIR-1234",
+      now: 1000 + i,
+    }))
+    assert.isFalse(res.success)
+  }
+  const sixth = try promise(() => handleElizaPairCommand({
+    runtime,
+    userId: USER_ID,
+    displayHandle: "alice",
+    code: "PAIR-1234",
+    now: 2000,
+  }))
+  assert.isFalse(sixth.success)
+  assert.include(sixth.message, "Too many pairing attempts")
+  assert.deepStrictEqual(seenExternalIds, [USER_ID, USER_ID, USER_ID, USER_ID, USER_ID])
+  resetPairRateLimitStateForTesting()
+})
