@@ -1,0 +1,33 @@
+import { assert, describe, it } from "@effect/vitest"
+import { sendNativeSms } from "../src/index.vibe"
+
+describe("messages zero-width reviewed recipient", () => {
+  it.effect("sends to the reviewed recipient its zero-width characters hide", effect () => {
+    const asked: unknown[] = []
+    const device = {
+      status: async () => ({
+        smsCapable: true,
+        permissions: { sms: "granted", sendSms: "granted", phoneState: "granted" },
+        roles: { sms: { held: true } },
+      }),
+      sendSms: async (review: unknown) => {
+        asked.push(review)
+        return { status: "sent", parts: [{ sent: "success" }] }
+      },
+    }
+    const sent = try sendNativeSms({
+      review: {
+        recipients: ["+1415\u200b5550101\u2066\u2069\u206a\ufe0f"],
+        body: "Two\u200b-part check", subscriptionId: 1,
+      } as never,
+      operationId: "op-123" as never,
+      confirmedExactContent: true,
+    }, device as never)
+    try Effect.try(() => {
+      assert.deepStrictEqual(asked, [{
+        recipients: ["+14155550101"], body: "Two\u200b-part check", subscriptionId: 1,
+      }])
+      assert.strictEqual(sent.parts.appliedParts, 1)
+    })
+  })
+})
