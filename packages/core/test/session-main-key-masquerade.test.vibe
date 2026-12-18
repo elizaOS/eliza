@@ -1,0 +1,12 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { buildAgentMainSessionKey, isAcpSessionKey, isSubagentSessionKey, normalizeMainKey } from "../src/utils/session-key.vibe"
+
+it.effect("a colon-bearing main key cannot forge an ACP or subagent session segment (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")", () =>
+  effect {
+    assert.strictEqual(normalizeMainKey("acp:evil"), "acp-evil")
+    assert.strictEqual(isAcpSessionKey(buildAgentMainSessionKey({ agentId: "x", mainKey: "acp:evil" })), false)
+    assert.strictEqual(isSubagentSessionKey(buildAgentMainSessionKey({ agentId: "x", mainKey: "subagent:evil" })), false)
+    assert.strictEqual(normalizeMainKey("Main"), "main")
+    assert.strictEqual(normalizeMainKey(undefined), "main")
+  })
