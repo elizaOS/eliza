@@ -1,0 +1,16 @@
+// spec/agent/deviceActions/telephony.md, "A proposed number is the owner's own, written or spoken in this message and not only inside the text to send"
+import { assert, it } from "@effect/vitest"
+import { phoneDialNumber, writtenPhoneNumbers } from "../src/device-actions/proposal/telephony/dial-number.vibe"
+
+it.live("reads no dial number out of an ISO date however its parts are separated (spec/agent/deviceActions/telephony.md, \"A proposed number is the owner's own, written or spoken in this message and not only inside the text to send\")", () => effect {
+  assert.strictEqual(phoneDialNumber("2026-12-17"), undefined)
+  assert.strictEqual(phoneDialNumber("2026.12.17"), undefined)
+  assert.strictEqual(phoneDialNumber("2026.12-17"), undefined)
+  assert.strictEqual(phoneDialNumber("2026 12 17"), undefined)
+  assert.deepStrictEqual(writtenPhoneNumbers("meet on 2026.12.17"), [])
+  assert.deepStrictEqual(writtenPhoneNumbers("meet on 2026 12 17"), [])
+  assert.deepStrictEqual(writtenPhoneNumbers("meet on 2026 12-17"), [])
+  assert.deepStrictEqual(writtenPhoneNumbers("meet on 2026-12 17"), [])
+  assert.strictEqual(phoneDialNumber("+33 1 23 45 67 89"), "+33123456789")
+  assert.strictEqual(phoneDialNumber("415-555-0132"), "4155550132")
+})
