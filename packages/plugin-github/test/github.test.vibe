@@ -185,6 +185,20 @@ describe(`List pull requests and triage notifications under the selected account
       ],
     }))
   })
+  it.effect(`A repository address copied with its tab or fragment still names that repository (spec/github/index.md, "Pull request listing requires an explicit repository or author, and me uses the selected account's login")`, () => effect {
+    const api = try Effect.try(() => githubApi({
+      "GET /repos/octo/projects/pulls": [{ number: 7, title: "Fix the build", html_url: "https://github.com/octo/projects/pull/7", state: "closed" }],
+    }))
+    const runtime = try ownerRuntime()
+    const message = turn("00000000-0000-4000-8000-000000000011", "list closed pull requests")
+    const tabbed = try run(runtime, message, { parameters: { action: "pr_list", repo: "https://github.com/octo/projects?tab=readme-ov-file", state: "closed" } }, api.layer)
+    const fragmented = try run(runtime, message, { parameters: { action: "pr_list", repo: "https://github.com/octo/projects#readme", state: "closed" } }, api.layer)
+    try Effect.try(() => assert.deepStrictEqual([outcome(tabbed), outcome(fragmented), api.sent.map(({ url }) => url)], [
+      { success: true, text: "- #7 Fix the build (closed) https://github.com/octo/projects/pull/7" },
+      { success: true, text: "- #7 Fix the build (closed) https://github.com/octo/projects/pull/7" },
+      ["https://api.github.com/repos/octo/projects/pulls?state=closed&per_page=100&page=1", "https://api.github.com/repos/octo/projects/pulls?state=closed&per_page=100&page=1"],
+    ]))
+  })
 })
 
 describe(`Review the exact GitHub operation before it changes a repository (spec/github/index.md, "Story: Review the exact GitHub operation before it changes a repository")`, () => {
