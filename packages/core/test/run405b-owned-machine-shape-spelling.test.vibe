@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { ownedMachineText, ownedMachineValue } from "../src/owned.vibe"
+
+it("reads past its spelling", () => {
+  assert.strictEqual(ownedMachineText(" g\u2066et "), "get")
+  assert.strictEqual(ownedMachineText("se\u2069nd"), "send")
+  assert.strictEqual(ownedMachineText("mac\u206ahine"), "machine")
+  assert.deepStrictEqual(ownedMachineValue({ kind: "a\ufe0f", note: " keep\u200cme\u2069 " }), { kind: "a", note: " keep\u200cme\u2069 " })
+})
