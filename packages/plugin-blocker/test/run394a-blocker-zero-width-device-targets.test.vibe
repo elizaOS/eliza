@@ -1,0 +1,44 @@
+import { assert, describe, it } from "@effect/vitest"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { clearFocus, createNativeFocusBackend, enableFocus, FocusBackend } from "../src/index.vibe"
+import { owner } from "../src/senders.auth.vibe"
+
+describe("blocker zero-width device targets", () => {
+  it.effect("matches the device targets their zero-width characters hide", effect () => {
+    let reported: string[] = ["social.example"]
+    let stops = 0
+    const status = () => ({
+      status: "active", available: true, active: true, hostsFilePath: null, endsAt: null,
+      websites: reported, requestedWebsites: reported, blockedWebsites: reported,
+      allowedWebsites: [], matchMode: "exact", canUnblockEarly: true, requiresElevation: false,
+      engine: "vpn-dns", platform: "android",
+      supportsElevationPrompt: false, elevationPromptMethod: "vpn-consent", permissionStatus: "granted",
+    })
+    const website = {
+      checkPermissions: async () => ({ status: "granted", canRequest: false, canOpenSettings: false, settingsTarget: null, engine: "vpn-dns" }),
+      requestPermissions: async () => ({ status: "granted", canRequest: false, canOpenSettings: false, settingsTarget: null, engine: "vpn-dns" }),
+      openSettings: async () => ({ opened: false, target: "vpn", actualTarget: "vpn", reason: null }),
+      getStatus: async () => status(),
+      startBlock: async (options: { websites?: readonly string[]; durationMinutes?: number | null }) => ({
+        success: true, endsAt: null,
+        request: { websites: [...(options.websites ?? [])], durationMinutes: options.durationMinutes ?? null },
+      }),
+      stopBlock: async () => {
+        stops += 1
+        return { success: true, removed: true, status: { active: false, endsAt: null, websites: [], canUnblockEarly: true, requiresElevation: false } }
+      },
+    }
+    provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, createNativeFocusBackend({} as never, website as never)) {
+      const block = try enableFocus({
+        ownerId: owner("owner-device"), blockKind: "WebsiteBlock",
+        targets: ["social.example"], deadline: 30 * 60_000,
+      })
+      reported = ["social\u200b.example\u2066\u2069\u206a\ufe0f"]
+      const cleared = try clearFocus(owner("owner-device"), "WebsiteBlock", block.generation, false)
+      try Effect.try(() => {
+        assert.strictEqual(cleared.phase, "BlockIdle")
+        assert.strictEqual(stops, 1)
+      })
+    }
+  })
+})
