@@ -22,6 +22,20 @@ module words {
       if (minutes <= 0 || 60 % minutes !== 0) return undefined
       return minutes === 1 ? "Every minute" : `Every ${String(minutes)} minutes`
     }
+    const minuteList = /^(\d+(?:,\d+)+)$/.exec(minute)
+    if (minuteList && /^\d+$/.test(hour) && Number(hour) <= 23 && date === "*" && /^[0-6]$/.test(weekday)) {
+      const minutes = (minuteList[1] ?? "").split(",").map((value) => Number(value))
+      const namedDay = Number(weekday)
+      const covered = (minutes.length === 24 && (namedDay === 0 || namedDay >= 4)) || (minutes.length === 25 && namedDay >= 1 && namedDay <= 3)
+      if (covered) {
+        for (let index = 0; index < minutes.length; index++) {
+          const value = minutes[index] ?? 60
+          if (value > 59 || (index > 0 && value <= (minutes[index - 1] ?? 60))) return undefined
+        }
+        const times = minutes.map((value) => clockWords(Number(hour), value))
+        return `Every ${dayNames[namedDay] ?? ""} at ${times.slice(0, -1).join(", ")} and ${times[times.length - 1] ?? ""}`
+      }
+    }
     if (minute === "0" && hour === "*" && date === "*" && weekday === "*") return "Every hour"
     if (!/^\d+$/.test(minute) || !/^\d+$/.test(hour) || date !== "*" || Number(minute) > 59 || Number(hour) > 23) return undefined
     const time = clockWords(Number(hour), Number(minute))
