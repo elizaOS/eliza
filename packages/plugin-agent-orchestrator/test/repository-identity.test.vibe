@@ -30,6 +30,33 @@ describe("repository identity parsing", () => {
     )
   })
 
+  it("extracts the full GitLab subgroup path but only owner and repo elsewhere", () => {
+    assert.strictEqual(
+      extractRepositoryUrlFromText("see https://gitlab.com/group/sub/project"),
+      "https://gitlab.com/group/sub/project",
+    )
+    assert.strictEqual(
+      extractRepositoryUrlFromText("see https://gitlab.com/group/sub/deeper/project"),
+      "https://gitlab.com/group/sub/deeper/project",
+    )
+    assert.strictEqual(
+      extractRepositoryUrlFromText("see https://gitlab.com/group/sub/project/-/issues/123"),
+      "https://gitlab.com/group/sub/project",
+    )
+    assert.strictEqual(
+      extractRepositoryUrlFromText("see https://gitlab.com/group/sub/project.git"),
+      "https://gitlab.com/group/sub/project",
+    )
+    assert.strictEqual(
+      extractRepositoryUrlFromText("see https://github.com/elizaOS/eliza/issues/123"),
+      "https://github.com/elizaOS/eliza",
+    )
+    assert.strictEqual(
+      extractRepositoryUrlFromText("see https://bitbucket.org/workspace/repo/issues/1"),
+      "https://bitbucket.org/workspace/repo",
+    )
+  })
+
   it("normalizes a .git suffix before a trailing slash", () => {
     assert.strictEqual(normalizeRepositoryInput("elizaOS/eliza.git/")?.repo, "eliza")
     assert.strictEqual(normalizeRepositoryInput("https://github.com/elizaOS/eliza.git/")?.repo, "eliza")

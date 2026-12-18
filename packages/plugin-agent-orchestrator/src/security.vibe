@@ -530,10 +530,16 @@ const PROSE_OWNERS: ReadonlySet<string> = new Set([
 ])
 
 export function extractRepositoryUrlFromText(text: string): string | undefined {
-  for (const match of text.matchAll(/https?:\/\/(github\.com|gitlab\.com|bitbucket\.org)\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/gu)) {
-    const repo = cleanRepoSegment(match[3])
-    if (isRepositoryOwner(match[2], match[1]) && isRepositoryName(repo)) {
-      return `https://${match[1]}/${match[2]}/${repo}`
+  for (const match of text.matchAll(/https?:\/\/(github\.com|gitlab\.com|bitbucket\.org)\/([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+)/gu)) {
+    const segments = match[2].split("/")
+    const separatorIndex = segments.indexOf("-")
+    const repoSegments = match[1] === "gitlab.com"
+      ? segments.slice(0, separatorIndex === -1 ? segments.length : separatorIndex)
+      : segments.slice(0, 2)
+    if (repoSegments.length < 2) continue
+    const cleaned = [...repoSegments.slice(0, -1), cleanRepoSegment(repoSegments[repoSegments.length - 1])]
+    if (isRepositoryOwner(cleaned[0], match[1]) && cleaned.slice(1).every((segment) => isRepositoryName(segment))) {
+      return `https://${match[1]}/${cleaned.join("/")}`
     }
   }
   for (const match of text.matchAll(/\b([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\b/gu)) {
