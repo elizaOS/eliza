@@ -69,7 +69,10 @@ export class WebFrames {
 
   restore(id: string, url: string, title: string): void {
     if (this.tabs.has(id) || !isWebAddress(url)) return
-    this.tabs.set(id, { privateTab: false, restoredTitle: { url, title }, addresses: [url], position: 0, frame: null })
+    // Store the address the way navigate does, so the restored page and a
+    // later navigate to it are the same history entry (title included).
+    const address = new URL(url).href
+    this.tabs.set(id, { privateTab: false, restoredTitle: { url: address, title }, addresses: [address], position: 0, frame: null })
   }
 
   private request(tab: WebTab, id: string, load: number, position: number): boolean {
@@ -85,7 +88,10 @@ export class WebFrames {
     const tab = this.tabs.get(id)
     if (tab === undefined || !isWebAddress(url)) return false
     const destination = new URL(url).href
-    if (tab.frame === null && tab.addresses[tab.position] === destination) return this.request(tab, id, load, tab.position)
+    // Navigating to the page already shown reloads it in place: no
+    // duplicate history entry for Back to land on, and the forward
+    // history survives.
+    if (tab.addresses[tab.position] === destination) return this.request(tab, id, load, tab.position)
     tab.addresses = [...tab.addresses.slice(0, tab.position + 1), destination]
     return this.request(tab, id, load, tab.addresses.length - 1)
   }
@@ -138,6 +144,9 @@ export class WebFrames {
   }
 
   present(placement: FramePlacement | null): void {
+    // A placement names a tab that exists, as close/clear already enforce;
+    // never publish a ghost placement with no tab behind it.
+    if (placement !== null && !this.tabs.has(placement.id)) return
     const previous = this.placement
     if (previous === placement || (previous !== null && placement !== null
       && previous.id === placement.id && previous.x === placement.x && previous.y === placement.y
