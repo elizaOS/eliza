@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { createNetworkEdgePlugin } from "../src/index.vibe"
+import { createNetworkEdgePlugin, networkTurnChannel } from "../src/index.vibe"
 
 describe("network zero-width turn channel", () => {
   it.effect("acts on the turn channel its zero-width characters hide", effect () => {
@@ -11,5 +11,8 @@ describe("network zero-width turn channel", () => {
       },
     } as never)
     try Effect.try(() => assert.strictEqual(typeof plugin, "object"))
+    try Effect.try(() => assert.strictEqual(networkTurnChannel("blo\u200b\u2066\u2069\u206a\ufe0foio"), "blooio"))
+    try Effect.try(() => assert.strictEqual(networkTurnChannel("twi\u200blio"), "twilio"))
+    try Effect.try(() => assert.strictEqual(networkTurnChannel("carrier-pigeon"), "carrier-pigeon"))
   })
 })
