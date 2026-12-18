@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { decodeMailPreview } from "../src/mailbox/preview.vibe"
+
+describe("decodeMailPreview period and slash entities", () => {
+  it.effect("reads a period or slash entity as the punctuation it shows", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(decodeMailPreview("a&period;b&sol;c"), "a.b/c")
+      assert.strictEqual(decodeMailPreview("a&amp;b"), "a&b")
+    })
+  })
+})
