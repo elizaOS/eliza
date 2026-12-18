@@ -166,12 +166,17 @@ export function createDeterministicLanePlan(input: {
   readonly dependencies?: Readonly<Record<string, readonly string[]>>
   readonly maxParallel?: number
 }): LanePlan {
+  const declared: Record<string, string[]> = {}
+  for (const [key, deps] of Object.entries(input.dependencies ?? {})) {
+    const lane = key.trim().toLowerCase()
+    declared[lane] = [...new Set([...(declared[lane] ?? []), ...deps.map((dep) => dep.trim().toLowerCase())])]
+  }
   const lanes: LaneSpec[] = input.parts.map((part, idx) => {
     const id = `lane-${idx + 1}`
     return {
       id,
       task: part.trim(),
-      dependencies: [...(input.dependencies?.[id] ?? [])],
+      dependencies: [...(declared[id] ?? [])],
       scopePaths: extractScopePaths(part),
       branchName: sanitizeLaneBranchName(`orch/${id}`),
       estimatedCostCents: 1,
