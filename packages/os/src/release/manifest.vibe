@@ -180,7 +180,7 @@ export function validateApkReleaseManifest(
   if (minSdk !== undefined && (!Number.isInteger(minSdk) || minSdk < 21 || minSdk > 100)) {
     problems.push("minSdk must be an integer between 21 and 100")
   }
-  const publishedAt = raw.publishedAt === undefined ? undefined : typeof raw.publishedAt === "string" ? raw.publishedAt : ""
+  const publishedAt = raw.publishedAt === undefined ? undefined : typeof raw.publishedAt === "string" ? raw.publishedAt.trim() : ""
   if (raw.publishedAt !== undefined && (publishedAt === undefined || publishedAt.length === 0)) {
     problems.push("publishedAt must be a non-empty string when provided")
   }
