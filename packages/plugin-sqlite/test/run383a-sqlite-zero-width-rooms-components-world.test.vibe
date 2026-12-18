@@ -17,13 +17,15 @@ describe("getRoomsByWorlds and getComponentsForEntities zero-width world id", ()
         const adapter = try openSqliteAdapter({ path: path.join(folder, "world.sqlite"), agentId: AGENT })
         const found = try tryPromise(async () => {
           await adapter.createRooms([{ id: ROOM, agentId: AGENT, worldId: AGENT, name: "General" } as never])
-          await adapter.createComponents([{ id: COMP, entityId: AGENT, agentId: AGENT, roomId: ROOM, worldId: AGENT, type: "profile", createdAt: 1000, data: {} } as never])
+          await adapter.createComponents([{ id: COMP, entityId: AGENT, agentId: AGENT, roomId: ROOM, worldId: AGENT, sourceEntityId: AGENT, type: "profile", createdAt: 1000, data: {} } as never])
           const rooms = await adapter.getRoomsByWorlds(["00000000-\u200b0000\u2066-0000\u2069-0000\u206a-000000000001\ufe0f" as never])
           const components = await adapter.getComponentsForEntities([AGENT], "00000000-\u200b0000-0000-0000-000000000001" as never)
+          const byEntity = await adapter.getComponentsForEntities(["00000000-\u200b0000-0000-0000-000000000001" as never], undefined, "00000000-\u20660000\u2069-0000-0000-000000000001" as never)
+          const invisibleWorld = await adapter.getComponentsForEntities([AGENT], "\u200b\ufe0f" as never)
           await adapter.close()
-          return [rooms.map((row) => row.id), components.map((row) => row.id)]
+          return [rooms.map((row) => row.id), components.map((row) => row.id), byEntity.map((row) => row.id), invisibleWorld.map((row) => row.id)]
         })
-        try Effect.try(() => assert.deepStrictEqual(found, [[ROOM], [COMP]]))
+        try Effect.try(() => assert.deepStrictEqual(found, [[ROOM], [COMP], [COMP], []]))
       })
     }
   })
