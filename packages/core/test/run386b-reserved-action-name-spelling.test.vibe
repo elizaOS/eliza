@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { actionNameText, isReservedNonToolActionName } from "../src/action-names.vibe"
+
+it("A reserved action reads past its spelling", () => {
+  assert.strictEqual(actionNameText(" Re-ply\u2066 "), "REPLY")
+  assert.isTrue(isReservedNonToolActionName(" none\u2069 "))
+  assert.isTrue(isReservedNonToolActionName("IG NORE\u206a"))
+  assert.isTrue(isReservedNonToolActionName("stop\ufe0f"))
+  assert.isFalse(isReservedNonToolActionName("send_message"))
+})
