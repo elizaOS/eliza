@@ -1,0 +1,17 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { formatLocationText, toLocationContext } from "../src/utils/channel-utils.vibe"
+
+it("reads a live-sourced location as live in the context as well as the text (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  const live = { latitude: 37.7749, longitude: -122.4194, source: "live" as const, isLive: false }
+  assert.strictEqual(formatLocationText(live), "🛰 Live location: 37.774900, -122.419400")
+  const ctx = toLocationContext(live)
+  assert.strictEqual(ctx.LocationSource, "live")
+  assert.strictEqual(ctx.LocationIsLive, true)
+
+  const pin = { latitude: 37.7749, longitude: -122.4194, source: "pin" as const, isLive: false }
+  assert.strictEqual(toLocationContext(pin).LocationIsLive, false)
+  const flagged = { latitude: 37.7749, longitude: -122.4194, isLive: true }
+  assert.strictEqual(toLocationContext(flagged).LocationSource, "live")
+  assert.strictEqual(toLocationContext(flagged).LocationIsLive, true)
+})

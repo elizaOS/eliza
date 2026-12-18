@@ -328,7 +328,7 @@ function resolveLocation(location: NormalizedLocation): ResolvedLocation {
       : name || address
       ? "place"
       : "pin")
-  const isLive = Boolean(location.isLive ?? source === "live")
+  const isLive = source === "live" || Boolean(location.isLive)
   return { ...location, name, address, source, isLive }
 }
 
