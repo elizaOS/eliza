@@ -1,0 +1,11 @@
+// spec/inbox/outgoing.md, "Outgoing attachments fit both the account's policy and the shared limits"
+import { assert, it } from "@effect/vitest"
+import { attachmentBytes } from "../src/mailbox/attachments.vibe"
+
+it("sizes a wrapped-base64 attachment by its bytes", () => {
+  assert.strictEqual(attachmentBytes({ dataBase64: "QQ==\n" }), 1)
+  assert.strictEqual(attachmentBytes({ dataBase64: "QUI=\r\n" }), 2)
+  assert.strictEqual(attachmentBytes({ dataBase64: "QUJD\nREVG" }), 6)
+  assert.strictEqual(attachmentBytes({ dataBase64: "QQ==" }), 1)
+  assert.strictEqual(attachmentBytes({ dataBase64: "QUJD" }), 3)
+})
