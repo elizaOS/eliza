@@ -585,6 +585,14 @@ export {
 } from "./inference-timing.vibe"
 export type { FetchLike } from "./types/fetch.vibe"
 export {
+  hasDataUrlScheme,
+  normalizeBase64Value,
+  normalizeDataUrlValue,
+  type Base64Value,
+  type DataUrlValue,
+  type DataUrlValueOptions,
+} from "./media/data-url.vibe"
+export {
   detectMime as detectMimeEffect,
   detectMimePromise as detectMime,
   extensionForMime,

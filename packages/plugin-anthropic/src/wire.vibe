@@ -5,6 +5,8 @@ import {
   deepToWellFormedUnicode,
   dropDuplicateLeadingSystemMessage,
   isPlainObject,
+  normalizeBase64Value,
+  normalizeDataUrlValue,
   resolveEffectiveSystemPrompt,
   toWellFormedUnicode,
   type GenerateTextAttachment,
@@ -25,9 +27,7 @@ export interface AnthropicWireMessage {
   readonly content: string | AnthropicWireContentBlock[]
 }
 
-const DATA_IMAGE_RE = /^data:(image\/(?:png|jpeg|jpg|gif|webp))(?:;[^;,]+)*;base64,([\s\S]+)$/i
-const DATA_PDF_RE = /^data:(application\/pdf)(?:;[^;,]+)*;base64,([\s\S]+)$/i
-const DATA_TEXT_RE = /^data:(text\/plain)(?:;[^;,]+)*;base64,([\s\S]+)$/i
+const DATA_IMAGE_MEDIA_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"]
 const TRAJECTORY_CACHEABLE_TYPES = new Set(["text", "tool_use", "tool_result"])
 
 function normalizeImageMediaType(mediaType: string | undefined): string {
@@ -37,7 +37,7 @@ function normalizeImageMediaType(mediaType: string | undefined): string {
 }
 
 function stripBase64Whitespace(data: string): string {
-  return data.replace(/[ \t\r\n\f]+/g, "")
+  return normalizeBase64Value(data)?.data ?? data.replace(/[ \t\r\n\f]+/g, "")
 }
 
 function normalizeToolUseInput(raw: unknown): Record<string, unknown> {
@@ -95,12 +95,15 @@ export function imageSourceForWire(
       data: uint8ToBase64(input),
     }
   }
-  const match = DATA_IMAGE_RE.exec(input)
-  if (match) {
+  const match = normalizeDataUrlValue(input, {
+    mediaTypes: DATA_IMAGE_MEDIA_TYPES,
+    requireBase64: true,
+  })
+  if (match?.data) {
     return {
       type: "base64",
-      media_type: normalizeImageMediaType(match[1]),
-      data: stripBase64Whitespace(match[2]),
+      media_type: normalizeImageMediaType(match.mediaType),
+      data: match.data,
     }
   }
   if (isHttpUrl(input)) {
@@ -128,9 +131,12 @@ function attachmentToWireBlock(attachment: GenerateTextAttachment): AnthropicWir
     } else if (attachment.data instanceof Uint8Array) {
       source = { type: "base64", media_type: "application/pdf", data: uint8ToBase64(attachment.data) }
     } else {
-      const pdfMatch = DATA_PDF_RE.exec(attachment.data)
-      if (pdfMatch) {
-        source = { type: "base64", media_type: "application/pdf", data: stripBase64Whitespace(pdfMatch[2]) }
+      const pdfMatch = normalizeDataUrlValue(attachment.data, {
+        mediaTypes: ["application/pdf"],
+        requireBase64: true,
+      })
+      if (pdfMatch?.data) {
+        source = { type: "base64", media_type: "application/pdf", data: pdfMatch.data }
       } else if (isHttpUrl(attachment.data)) {
         source = { type: "url", url: attachment.data }
       } else {
@@ -152,11 +158,14 @@ function attachmentToWireBlock(attachment: GenerateTextAttachment): AnthropicWir
     }
   }
   const str = attachment.data instanceof URL ? attachment.data.toString() : attachment.data
-  const textMatch = DATA_TEXT_RE.exec(str)
-  if (textMatch) {
+  const textMatch = normalizeDataUrlValue(str, {
+    mediaTypes: ["text/plain"],
+    requireBase64: true,
+  })
+  if (textMatch?.data) {
     return {
       type: "document",
-      source: { type: "text", media_type: "text/plain", data: toWellFormedUnicode(decodeBase64Utf8(textMatch[2])) },
+      source: { type: "text", media_type: "text/plain", data: toWellFormedUnicode(decodeBase64Utf8(textMatch.data)) },
       ...(attachment.filename ? { title: toWellFormedUnicode(attachment.filename) } : {}),
     }
   }

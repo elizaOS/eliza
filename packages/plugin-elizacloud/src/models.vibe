@@ -1,13 +1,14 @@
 // spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request"; spec/elizaCloud/index.md, "Story: Read account state and use Cloud under my current connection"; spec/elizaCloud/index.md, "An Eliza Cloud API key leaves only to Cloud authorization and credential fingerprinting"
 import type { ChatMessage as CloudChatMessage, ChatRequest, ContentPart } from "@elizaos/cloud"
-import type {
-  GenerateTextParams,
-  IAgentRuntime,
-  ImageGenerationParams,
-  ImageGenerationResult,
-  TextEmbeddingParams,
-  TextToSpeechParams,
-  TranscriptionParams,
+import {
+  normalizeDataUrlValue,
+  type GenerateTextParams,
+  type IAgentRuntime,
+  type ImageGenerationParams,
+  type ImageGenerationResult,
+  type TextEmbeddingParams,
+  type TextToSpeechParams,
+  type TranscriptionParams,
 } from "@elizaos/core"
 import { FetchHttpClient, HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
 import { elizaCloudApiKey, elizaCloudEmbeddingApiKey, Schemas, type SecretElizaCloudKey } from "../gen/elizaCloud.effect.vibe"
@@ -87,7 +88,12 @@ function imageUrlOf(part: { readonly type: string }): string | undefined {
   if (part.type !== "image" || !("image" in part)) return undefined
   const image: unknown = part.image
   if (typeof image === "string") {
-    return /^(?:https?:\/\/\S+|data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+)$/.test(image) ? image : undefined
+    if (/^https?:\/\/\S+$/.test(image)) return image
+    const parsed = normalizeDataUrlValue(image, {
+      mediaTypePrefixes: ["image/"],
+      requireBase64: true,
+    })
+    return parsed?.data ? `data:${parsed.mediaType};base64,${parsed.data}` : undefined
   }
   if (image instanceof Uint8Array) {
     if (image.byteLength === 0) return undefined
