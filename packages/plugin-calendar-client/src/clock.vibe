@@ -140,8 +140,8 @@ export function displayDay(event: { readonly startAt: string; readonly isAllDay:
   return new Date(utcDay + shift * dayMs).toISOString().slice(0, 10)
 }
 
-const nextYearWord = /\bnext\s+year\b|(?<![\p{L}\p{M}\p{N}_])내년|明年/u
-const thisYearWord = /\bthis year\b|(?<![\p{L}\p{M}\p{N}_])올해|今年/u
+const nextYearWord = /\bnext[\s-]year\b|(?<![\p{L}\p{M}\p{N}_])내년|明年/u
+const thisYearWord = /\bthis[\s-]year\b|(?<![\p{L}\p{M}\p{N}_])올해|今年/u
 const monthWord = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
 const dayWord = "(\\d{1,2})(?:st|nd|rd|th)?"
 const monthNames = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
@@ -150,9 +150,18 @@ const datePatterns = [
   new RegExp(`\\b${dayWord}\\s+(?:of\\s+)?${monthWord}\\b`, "u"),
   /\b\d{4}-\d{1,2}-\d{1,2}\b/u,
   /\b(?:1[0-2]|0?[1-9])[/-](?:3[01]|[12]\d|0?[1-9])(?:[/-]\d{2,4})?\b/u,
+  /\b(?:3[01]|[12]\d|0?[1-9])[/-](?:1[0-2]|0?[1-9])(?:[/-]\d{2,4})?\b/u,
   /(?<!\p{N})\d{1,2}\s*월\s*\d{1,2}\s*일|(?<!\p{N})\d{1,2}\s*月\s*\d{1,2}\s*[日号]/u,
 ]
-const nextDate = new RegExp(`\\bnext\\s+(?:${monthWord}\\b\\.?(?:\\s+${dayWord}\\b)?|(1[0-2]|0?[1-9])[/-](3[01]|[12]\\d|0?[1-9])\\b)`, "u")
+const nextDate = new RegExp(`\\bnext\\s+(?:${monthWord}\\b\\.?(?:\\s+${dayWord}\\b)?|${dayWord}\\s+(?:of\\s+)?${monthWord}\\b\\.?|(1[0-2]|0?[1-9])[/-](3[01]|[12]\\d|0?[1-9])\\b|(3[01]|[12]\\d|0?[1-9])[/-](1[0-2]|0?[1-9])\\b|(3[01]|[12]\\d|1[3-9])\\.(1[0-2]|0?[1-9])\\b)`, "u")
+
+function yearNamesDate(folded: string, at: number): boolean {
+  const before = folded.slice(0, at)
+  const after = folded.slice(at + 4)
+  return /^(?:년|年)/u.test(after)
+    || /^[-/]\d{1,2}[-/]\d{1,2}\b/u.test(after)
+    || new RegExp(`(?:\\b${monthWord}\\.?\\s+${dayWord},?\\s*|\\b${dayWord}\\s+(?:of\\s+)?${monthWord}\\.?\\s+|\\b\\d{1,2}[/.-]\\d{1,2}[/.-])$`, "u").test(before)
+}
 
 function namesCalendarDate(text: string): boolean {
   const folded = text.normalize("NFKC").toLowerCase()
@@ -166,12 +175,16 @@ export function notLaterThanToday(month: number, day: number | undefined, today:
 export function yearCueOf(text: string, today: LocalDate, sentClocks: readonly string[] = []): { readonly cue: YearCue; readonly statedYear: number; readonly trailingYear: number; readonly namesDate: boolean } {
   const folded = text.normalize("NFKC").toLowerCase()
   const lastDigits = /\b(\d{4})\s*[.!?]?\s*$/.exec(folded)
-  const trailing = lastDigits !== null && sentClocks.includes(lastDigits[1] ?? "") ? null : lastDigits
-  const stated = [...folded.matchAll(/\b(?:19|20|21)\d{2}\b/g)].find((found) => !sentClocks.includes(found[0])) ?? null
+  const trailing = lastDigits !== null && sentClocks.includes(lastDigits[1] ?? "") && !yearNamesDate(folded, lastDigits.index) ? null : lastDigits
+  const stated = [...folded.matchAll(/\b(?:19|20|21)\d{2}\b/g)].find((found) => !sentClocks.includes(found[0]) || yearNamesDate(folded, found.index)) ?? null
   const next = nextDate.exec(folded)
-  const named = next?.[1]
-  const month = next === null ? 0 : named !== undefined ? monthNames.indexOf(named.slice(0, 3)) + 1 : Number(next[3])
-  const day = next === null ? undefined : named !== undefined ? (next[2] === undefined ? undefined : Number(next[2])) : Number(next[4])
+  const named = next?.[1] ?? next?.[4]
+  const month = next === null ? 0 : named !== undefined ? monthNames.indexOf(named.slice(0, 3)) + 1 : Number(next[5] ?? next[8] ?? next[10])
+  const day = next === null ? undefined
+    : next[2] !== undefined ? Number(next[2])
+    : next[3] !== undefined ? Number(next[3])
+    : next[6] !== undefined || next[7] !== undefined || next[9] !== undefined ? Number(next[6] ?? next[7] ?? next[9])
+    : undefined
   const saysNextYear = nextMeansNextYear(nextYearWord.test(folded), next !== null, next !== null && notLaterThanToday(month, day, today))
   return {
     cue: yearCueFrom(saysNextYear, stated !== null, thisYearWord.test(folded)),
