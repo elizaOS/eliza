@@ -1,5 +1,5 @@
 // spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/security.md, "Story: Trust only a request from this machine"
-import { parseIpv4 } from "../network/ssrf.vibe"
+import { parseIpv4, parseIpv4Loose } from "../network/ssrf.vibe"
 
 const BRACKETED_HOST = /^\[([^\]]+)\](?::(\d+))?$/
 const HOST_PORT = /^([^:]+):(\d+)$/
@@ -66,5 +66,7 @@ export function isLoopbackBindHost(host: string): boolean {
 
 export function isWildcardBindHost(host: string): boolean {
   const address = stripOptionalHostPort(host)
-  return address === "" || address === "0.0.0.0" || address === "::" || address === "::ffff:0:0"
+  const ipv4 = parseIpv4(address) ?? parseIpv4Loose(address)
+  return address === "" || address === "::" || address === "::ffff:0:0"
+    || (ipv4 !== null && ipv4.every((octet) => octet === 0))
 }

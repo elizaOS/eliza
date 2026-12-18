@@ -20,8 +20,12 @@ it('bind-host rejects credentialed, non-origin, and backslash URLs as well as le
       isWildcardBindHost("[::ffff:0:0]:0"),
       isWildcardBindHost(""),
       isWildcardBindHost("  "),
+      isWildcardBindHost("0"),
+      isWildcardBindHost("0.0"),
+      isWildcardBindHost("0:8080"),
+      isWildcardBindHost("00.0.0.0"),
     ],
-    [true, true, true, true, true, true, true, true, true, true, true],
+    [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true],
   )
 
   assert.deepStrictEqual(
@@ -41,10 +45,12 @@ it('bind-host rejects credentialed, non-origin, and backslash URLs as well as le
       isWildcardBindHost("http://user@0.0.0.0:8080"),
       isWildcardBindHost("http://0.0.0.0:8080/path"),
       isWildcardBindHost("0.0.0.0:00080"),
+      isWildcardBindHost("0.0.0.1"),
       stripOptionalHostPort("localhost:00080"),
       stripOptionalHostPort("http://attacker@localhost:3000"),
     ],
     [
+      false,
       false,
       false,
       false,
