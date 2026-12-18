@@ -1,0 +1,27 @@
+// spec/assistant/routines.md, "Story: Create, change and delete a routine from my own client"; spec/assistant/routines.md, "A creation with an idempotency key creates at most one definition"
+import { assert, it } from "@effect/vitest"
+import { createRoutine, deleteRoutine, listRoutines, routineKind } from "../src/routines.vibe"
+import { ports, portsLayer, rowsOf } from "./support/ports.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+it.effect('Replaying a routine creation after it was deleted answers the deleted definition and creates nothing (spec/assistant/routines.md, "A creation with an idempotency key creates at most one definition")', effect () => {
+  const seen = ports()
+  provide portsLayer(seen) {
+    const first = try createRoutine({ idempotencyKey: "replay:stretch", title: "Stretch", windows: ["afternoon"], times: ["07:30"], days: ["mon"] })
+    const id = first.routine?.id ?? ""
+    const deleted = try deleteRoutine(id)
+    const replay = try createRoutine({ idempotencyKey: "replay:stretch", title: "Stretch", windows: ["afternoon"] })
+    // A retry carrying an edited draft under the same key still answers the
+    // definition the key created, not the retry's title/schedule.
+    const edited = try createRoutine({ idempotencyKey: "replay:stretch", title: "Run", windows: ["morning"], times: ["08:00"], days: ["tue"] })
+    try equal(
+      [first.created, deleted, replay.created, replay.routine?.id, replay.routine?.status, (try listRoutines()).length, rowsOf(seen, routineKind).length],
+      [true, true, false, id, "deleted", 0, 2],
+    )
+    try equal(
+      [edited.created, edited.routine?.id, edited.routine?.title, edited.routine?.windows, edited.routine?.times, edited.routine?.days, edited.routine?.status, (try listRoutines()).length, rowsOf(seen, routineKind).length],
+      [false, id, "Stretch", ["afternoon"], ["07:30"], ["mon"], "deleted", 0, 2],
+    )
+  }
+})

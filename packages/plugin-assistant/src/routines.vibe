@@ -47,7 +47,7 @@ const RoutineRecord = Schema.Struct({
   done: Schema.optionalKey(Schema.Array(Schema.Number)),
 })
 export type RoutineRecord = typeof RoutineRecord.Type
-const decodeIndex = Schema.decodeUnknownOption(Schema.Struct({ routines: Schema.Array(RoutineRecord), keys: Schema.Record(Schema.String, Schema.String) }))
+const decodeIndex = Schema.decodeUnknownOption(Schema.Struct({ routines: Schema.Array(RoutineRecord), keys: Schema.Record(Schema.String, Schema.String), deleted: Schema.optionalKey(Schema.Array(RoutineRecord)) }))
 const indexKey = "routines"
 const offeredKey = "routines:offered"
 const stateKey = (routineId: string) => `routine:${routineId}`
@@ -113,10 +113,15 @@ export effect function createRoutine(input: RoutineCreate) {
       routineId, title: input.title, windows: input.windows ?? [], taskId,
       ...(input.times === undefined ? {} : { times: input.times }), ...(input.days === undefined ? {} : { days: input.days }), ...(moreTaskIds.length === 0 ? {} : { moreTaskIds }),
     }
-    try writeRecord(indexKey, { routines: [...index.routines, record], keys: { ...index.keys, [input.idempotencyKey]: routineId } })
+    try writeRecord(indexKey, { ...index, routines: [...index.routines, record], keys: { ...index.keys, [input.idempotencyKey]: routineId } })
   }
   const state = try stepRoutine(routineId, { type: "createDefinition", idempotencyKey: input.idempotencyKey })
-  const record = (try routineIndex()).routines.find((routine) => routine.routineId === routineId)
+  const latest = try routineIndex()
+  // A replay after deletion answers from the tombstone deleteRoutine kept,
+  // so it names the definition the key created (status "deleted"), never
+  // whatever title/schedule the retry happens to carry.
+  const record = latest.routines.find((routine) => routine.routineId === routineId)
+    ?? latest.deleted?.find((routine) => routine.routineId === routineId)
   return { created: known === undefined, routine: record === undefined ? undefined : wireRoutine(record, state) }
 }
 
@@ -154,7 +159,7 @@ export effect function deleteRoutine(routineId: string) {
   if (state === undefined) return false
   const scheduler = try Scheduler
   for (const taskId of taskIdsOf(record)) scheduler.answer(taskId, { tag: "Dismiss" }, `routine:${routineId}:${taskId}:delete`) catch () => undefined
-  try writeRecord(indexKey, { ...index, routines: index.routines.filter((routine) => routine.routineId !== routineId) })
+  try writeRecord(indexKey, { ...index, routines: index.routines.filter((routine) => routine.routineId !== routineId), deleted: [...(index.deleted ?? []).filter((routine) => routine.routineId !== routineId), record] })
   return true
 }
 
