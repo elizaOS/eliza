@@ -73,6 +73,10 @@ export function blockingSpans(events: readonly CalendarEvent[], timeZone: string
 }
 
 export function openings(window: TimeWindow, durationMs: number, busy: TimeWindow[]): TimeWindow[] {
+  // A zero, negative, or non-finite length is not an opening anyone can
+  // take, and an inverted or non-finite window contains none either.
+  if (!Number.isFinite(durationMs) || durationMs <= 0) return []
+  if (!Number.isFinite(window.begin) || !Number.isFinite(window.finish) || window.finish <= window.begin) return []
   const found: TimeWindow[] = []
   let start = alignedStart(window.begin)
   while (found.length < 2 && start + durationMs <= window.finish) {
