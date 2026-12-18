@@ -1,0 +1,30 @@
+import { assert, describe, it } from "@effect/vitest"
+import { clockActions } from "../src/agent.vibe"
+
+describe("clock zero-width world query", () => {
+  it.effect("tells the time in the city its zero-width characters hide", effect () => {
+    const snapshot = {
+      now: 1700000000000, zone: "UTC",
+      alarms: { issued: 0, items: [] },
+      timers: { issued: 0, items: [] },
+      world: { cities: [] },
+    }
+    const keeper = {
+      moment: () => ({ now: snapshot.now, zone: "UTC" }),
+      snapshot: effect () => snapshot,
+      alarm: effect () => snapshot,
+      timer: effect () => snapshot,
+      world: effect () => snapshot,
+      wake: () => {},
+      close: () => {},
+    }
+    const actions = clockActions(keeper as never)
+    const told = try tryPromise(() => actions[2]!.handler({} as never, { content: { text: "" } } as never, undefined, {
+      parameters: { action: "time_in", city: "Lon\u200b\u2066\u2069\u206a\ufe0fdon" },
+    } as never)) as { success?: boolean; text?: string }
+    try Effect.try(() => {
+      assert.strictEqual(told.success, true)
+      assert.include(told.text ?? "", "in London")
+    })
+  })
+})
