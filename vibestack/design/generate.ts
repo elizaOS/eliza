@@ -1,5 +1,28 @@
 import { type Tokens, contrastIssues, leaves } from "./tokens.ts"
 
+export function designText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
+export function designTokens<T>(value: T): T {
+  if (typeof value === "string") return designText(value) as T
+  if (Array.isArray(value)) return value.map((entry) => designTokens(entry)) as T
+  if (value !== null && typeof value === "object") {
+    const plain: Record<string, unknown> = {}
+    const rawOf = new Map<string, string>()
+    for (const [key, entry] of Object.entries(value)) {
+      const canonical = designText(key)
+      const existing = rawOf.get(canonical)
+      if (existing === undefined || (existing !== canonical && (key === canonical || key < existing))) {
+        plain[canonical] = designTokens(entry)
+        rawOf.set(canonical, key)
+      }
+    }
+    return plain as T
+  }
+  return value
+}
+
 const block = (selector: string, lines: string[], indent = "") =>
   `${indent}${selector} {\n${lines.map((line) => `${indent}  ${line}\n`).join("")}${indent}}\n`
 const vars = (prefix: string, values: Record<string, string>) => Object.entries(values).map(([name, value]) => `--${prefix}${name}: ${value};`)
@@ -27,14 +50,14 @@ const fixed = (tokens: Tokens, duration: string) => [
 ]
 
 /** Plain custom properties, usable without Tailwind. */
-export const tokensCss = (tokens: Tokens) =>
+export const tokensCss = (rawTokens: Tokens) => { const tokens = designTokens(rawTokens); return (
   block(":root", [...scheme(tokens, "light"), `--radius: ${tokens.radius};`, ...fixed(tokens, "duration-"), ...vars("gradient-", tokens.gradient), ...vars("safe-", safe(tokens))]) +
   block(".light", scheme(tokens, "light")) +
   block(".dark", scheme(tokens, "dark")) +
-  `@media (prefers-color-scheme: dark) {\n${block(":root:not(.light)", scheme(tokens, "dark"), "  ")}}\n`
+  `@media (prefers-color-scheme: dark) {\n${block(":root:not(.light)", scheme(tokens, "dark"), "  ")}}\n`) }
 
 /** The Tailwind v4 entry: utilities named after the tokens. */
-export const themeCss = (tokens: Tokens) =>
+export const themeCss = (rawTokens: Tokens) => { const tokens = designTokens(rawTokens); return (
   `@import "tailwindcss";\n@import "./tokens.css";\n` +
   // As tokens.css chooses the dark values: under `.dark`, or on a dark system outside `.light`.
   `@custom-variant dark {\n  &:is(.dark, .dark *) {\n    @slot;\n  }\n  @media (prefers-color-scheme: dark) {\n    &:not(:is(.light, .light *)) {\n      @slot;\n    }\n  }\n}\n` +
@@ -56,7 +79,7 @@ export const themeCss = (tokens: Tokens) =>
   Object.keys(tokens.gradient).map((name) => block(`@utility bg-gradient-${name}`, [`background-image: var(--gradient-${name});`])).join("") +
   `@layer base {\n${block("*", ["border-color: var(--border);"], "  ")}${
     block("body", ["background: var(--background);", "color: var(--foreground);", "font-family: var(--font-sans);"], "  ")}${
-    block(":focus-visible", [`outline: ${focus(tokens).width} solid var(--ring);`, `outline-offset: ${focus(tokens).offset};`], "  ")}}\n`
+    block(":focus-visible", [`outline: ${focus(tokens).width} solid var(--ring);`, `outline-offset: ${focus(tokens).offset};`], "  ")}}\n`) }
 
 const [start, end] = ["<!-- tokens:start -->", "<!-- tokens:end -->"]
 const cell = (value: string) => value.replace(/\r?\n|\r/g, " ").replaceAll("|", "\\|")
@@ -64,8 +87,17 @@ const table = (head: string[], rows: string[][]) =>
   [head, head.map(() => "---"), ...rows].map((row) => `| ${row.map(cell).join(" | ")} |`).join("\n")
 
 /** `design.md` with its token table regenerated; prose outside the markers is kept. */
-export function syncDoc(doc: string, tokens: Tokens): string {
-  const [from, to] = [doc.indexOf(start), doc.indexOf(end)]
+export function syncDoc(rawDoc: string, rawTokens: Tokens): string {
+  const doc = rawDoc
+  const tokens = designTokens(rawTokens)
+  let from = -1
+  let to = -1
+  let offset = 0
+  for (const line of doc.split("\n")) {
+    if (from < 0 && designText(line) === start) from = offset
+    else if (from >= 0 && to < 0 && designText(line) === end) to = offset
+    offset += line.length + 1
+  }
   if (from < 0 || to < from) throw new Error(`design.md needs ${start} and ${end}`)
   const { color, motion, ...rest } = tokens
   const flat = leaves({ ...rest, ...motion }).map(([path, value]) => [`\`${path}\``, String(value)])
@@ -77,7 +109,7 @@ export function syncDoc(doc: string, tokens: Tokens): string {
 }
 
 /** What `check` reports beyond the token shapes: contrast below AA and a stale design.md. */
-export const check = (tokens: Tokens, doc: string) => [
+export const check = (rawTokens: Tokens, doc: string) => { const tokens = designTokens(rawTokens); return [
   ...contrastIssues(tokens),
   ...(syncDoc(doc, tokens) === doc ? [] : ["design.md: the token table is stale; run the design CLI's `build`"]),
-]
+] }

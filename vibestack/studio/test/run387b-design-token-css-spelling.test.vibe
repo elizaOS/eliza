@@ -1,0 +1,24 @@
+import { assert, it } from "@effect/vitest"
+import { designText, designTokens, syncDoc, tokensCss } from "../../design/generate.ts"
+
+const tokens = {
+  color: { light: { "brand\u2066": " #fff\u2069 " }, dark: { brand: "#000\u206a" } }, radius: " 8px\ufe0f ",
+  font: {}, shadow: {}, motion: { duration: {}, ease: {} }, gradient: {}, safe: {}, text: {}, breakpoint: {},
+  rounded: {}, blur: {}, animate: {}, weight: {}, leading: {}, tracking: {}, z: {}, focus: {}, keyframes: {},
+} as never
+
+it("A design token reads past its spelling", () => {
+  assert.strictEqual(designText(" brand\u2066 "), "brand")
+  assert.deepStrictEqual(designTokens({ "brand\u2069": " #fff\u206a " }), { brand: "#fff" })
+  const css = tokensCss(tokens)
+  assert.include(css, "--brand: #fff;")
+  assert.include(css, "--brand: #000;")
+  assert.notInclude(css, "\u2066")
+  assert.include(syncDoc("<!-- tokens:start\u2066 -->\nold\n<!-- tokens:end -->", tokens), "`brand`")
+  const prose = "Family \u{1f468}\u200d\u{1f469}\u200d\u{1f467} prose\n<!-- tokens:start -->\nold\n<!-- tokens:end -->\ntail \u200d end"
+  const synced = syncDoc(prose, tokens)
+  assert.include(synced, "Family \u{1f468}\u200d\u{1f469}\u200d\u{1f467} prose")
+  assert.include(synced, "tail \u200d end")
+  assert.strictEqual(syncDoc(synced, tokens), synced)
+  assert.deepStrictEqual(designTokens({ brand: "#111", ["brand\u2066"]: "#222" }), { brand: "#111" })
+})
