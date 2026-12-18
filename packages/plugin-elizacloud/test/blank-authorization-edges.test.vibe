@@ -1,6 +1,7 @@
 // spec/elizaCloud/index.md, "An Eliza Cloud API key leaves only to Cloud authorization and credential fingerprinting"
 import { assert, it } from "@effect/vitest"
-import { elizaCloudAuthId, elizaCloudAuthText, elizaCloudAuthBaseUrl, elizaCloudAuthHeader, elizaCloudAuthKey, elizaCloudAuthValue } from "../src/authorization.egress.vibe"
+import { Redacted } from "effect"
+import { createElizaCloudClient, elizaCloudAuthId, elizaCloudAuthText, elizaCloudAuthBaseUrl, elizaCloudAuthHeader, elizaCloudAuthKey, elizaCloudAuthValue, elizaCloudKeyFingerprint } from "../src/authorization.egress.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(elizaCloudAuthText("\u200b"), undefined)
@@ -87,4 +88,18 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(elizaCloudAuthId("\u0628\u200C\u0627"), "\u0628\u200C\u0627")
   assert.strictEqual(elizaCloudAuthId("a\u200Bb"), undefined)
   assert.strictEqual(elizaCloudAuthId("\uFE0F"), undefined)
+})
+
+it("base policy, fingerprint and padded key are pinned at the client level", () => {
+  assert.strictEqual(elizaCloudAuthBaseUrl("http://127.0.0.1:8080"), "http://127.0.0.1:8080")
+  assert.strictEqual(elizaCloudAuthBaseUrl("http://127.999.999.999"), undefined)
+  assert.strictEqual(elizaCloudAuthBaseUrl("http://example.com"), undefined)
+  assert.strictEqual(elizaCloudAuthBaseUrl("https://example.com/?x=1"), undefined)
+  assert.throws(() => elizaCloudKeyFingerprint(Redacted.make("\u200b") as never), /must be visible/)
+  assert.strictEqual(
+    elizaCloudKeyFingerprint(Redacted.make("  key-1  ") as never),
+    elizaCloudKeyFingerprint(Redacted.make("key-1") as never),
+  )
+  assert.throws(() => createElizaCloudClient("http://example.com", Redacted.make("key-1") as never), /base URL/)
+  assert.throws(() => createElizaCloudClient("https://example.com", Redacted.make("\u200b") as never), /API key/)
 })
