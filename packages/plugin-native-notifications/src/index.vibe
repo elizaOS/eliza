@@ -36,7 +36,7 @@ function noticeFenceFromStatus(status: MirrorStatus, context: MirrorDisplayConte
 
 function defaultRowAccess(row: NoticeRow): NoticeRowAccess {
   return {
-    liveHandle: row.id.length > 0 && row.revision.length > 0,
+    liveHandle: row.id.trim().length > 0 && row.revision.trim().length > 0,
     sameUser: true,
     signerMatches: true,
     ownPostingUid: true,
@@ -84,7 +84,9 @@ export effect function actOnMirroredNotification(
 ) {
   const status = try tryPromise(() => device.mirrorStatus())
   const fence = noticeFenceFromStatus(status, input.context)
-  if (mirrorListOutcome(fence, 1) !== "MirrorRows") {
+  const liveHandle = input.row.id.trim().length > 0 && input.row.revision.trim().length > 0
+  const actionable = input.action === "open" ? input.row.canOpen : input.row.clearable
+  if (mirrorListOutcome(fence, 1) !== "MirrorRows" || !liveHandle || !actionable) {
     throw new MirrorActionRefused({ action: input.action, rowId: input.row.id })
   }
   const ref = { id: input.row.id, revision: input.row.revision, source: input.row.source }
