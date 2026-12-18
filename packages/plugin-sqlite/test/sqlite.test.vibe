@@ -195,6 +195,21 @@ it.effect(`Component identity columns follow update and upsert (spec/core/storag
           )
           assert.strictEqual((await adapter.getComponentsForEntities([ENTITY_1])).length, 0)
           assert.strictEqual((await adapter.getComponentsForEntities([ENTITY_2])).length, 1)
+          const AGENT_B = "00000000-0000-0000-0000-000000000002" as UUID
+          const FOREIGN_COMP = "00000000-0000-0000-0000-000000000041" as UUID
+          const foreign = { ...original, id: FOREIGN_COMP, agentId: AGENT_B }
+          const db = await adapter.getConnection()
+          db.prepare(
+            "INSERT INTO eliza_components (id, entity_id, agent_id, room_id, world_id, source_entity_id, type, created_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          ).run(foreign.id, foreign.entityId, foreign.agentId, foreign.roomId, foreign.worldId, foreign.sourceEntityId, foreign.type, foreign.createdAt, JSON.stringify(foreign))
+          await assert.rejects(
+            adapter.upsertComponents([{ ...moved, id: FOREIGN_COMP }]),
+            (error: unknown) => error instanceof Error && error.message === "Record belongs to another agent",
+          )
+          const [survivor] = await adapter.getComponentsByIds([FOREIGN_COMP])
+          assert.strictEqual(survivor?.agentId, AGENT_B)
+          assert.strictEqual(survivor?.type, "address")
+          assert.strictEqual(survivor?.entityId, ENTITY_1)
         })
       }, orDie(Effect.tryPromise(() => adapter.close())))
     })
