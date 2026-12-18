@@ -397,7 +397,7 @@ export function resolveTargetSession(
   return sessions.length === 0 ? null : "ambiguous"
 }
 
-function normalizeMeetingOp(options: unknown, message?: Memory): MeetingOp {
+export function normalizeMeetingOp(options: unknown, message?: Memory): MeetingOp {
   const givenOp = optionString(options, "action") ?? optionString(options, "subaction")
   const raw = meetingsActionsOp(givenOp)
   if (raw !== undefined) return raw as MeetingOp

@@ -1,6 +1,6 @@
 // spec/meetings/index.md, "Meetings actions and providers serve owner-only meeting capture and bounded transcripts"; spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"; spec/meetings/import.md, "Transcript retrieval windows stay strictly bounded in segment count and character budget"; spec/meetings/disclosure.md, "Story: Enforce fail-closed transcript disclosure on session reads"
 import { assert, it } from "@effect/vitest"
-import { meetingsActionsId, meetingsActionsText, meetingsActionsOp, meetingsActionsOption, meetingsActionsSession, meetingsActionsValue } from "../src/actions.vibe"
+import { meetingsActionsId, meetingsActionsText, meetingsActionsOp, meetingsActionsOption, meetingsActionsSession, meetingsActionsValue, normalizeMeetingOp, optionString, resolveTargetSession } from "../src/actions.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(meetingsActionsText("\u200b"), undefined)
@@ -36,6 +36,15 @@ it("run no meeting action by a blank-rendering option or operation", () => {
   assert.strictEqual(meetingsActionsSession({ id: "session-1", platform: "zoom", nativeMeetingId: "123" }), true)
   assert.strictEqual(meetingsActionsSession({ id: "session\u200b-1", platform: "zoom", nativeMeetingId: "123" }), false)
   assert.strictEqual(meetingsActionsValue(" owner "), "owner")
+  assert.strictEqual(normalizeMeetingOp({ action: "join" }), "join")
+  assert.strictEqual(normalizeMeetingOp({ action: "dance" }), "status")
+  assert.strictEqual(normalizeMeetingOp({ action: "join\u200b" }), "join")
+  assert.strictEqual(optionString({ sessionId: "session-1\u200b" }, "sessionId"), null)
+  assert.strictEqual(optionString({ sessionId: "session-1" }, "sessionId"), "session-1")
+  const stored = [{ id: "session-1", platform: "\u200b", nativeMeetingId: "123" }]
+  assert.strictEqual(resolveTargetSession(stored as never, {} as never, { sessionId: "session-1" }, "most-recent"), null)
+  const visible = [{ id: "session-1", platform: "zoom", nativeMeetingId: "123" }]
+  assert.strictEqual(resolveTargetSession(visible as never, {} as never, { sessionId: "session-1" }, "most-recent"), visible[0])
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
