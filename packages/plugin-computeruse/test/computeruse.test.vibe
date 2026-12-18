@@ -466,6 +466,30 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
         assert.deepStrictEqual(clipboardQueued, ["clipboard_read"])
         assert.strictEqual(clipboardResult.success, false)
       })
+      service.setApprovalMode("approve_all")
+      const shotsBeforeBatch = log.filter((entry) => entry === "screenshot").length
+      const pendingBatch = fork promise((signal) =>
+        service.executeDesktopAction({ action: "batch", steps: [{ action: "get_cursor_position" }] }, signal),
+      )
+      try yieldNow
+      const batchStepQueued = service.getApprovalSnapshot().pendingApprovals
+      try Effect.try(() => assert.deepStrictEqual(batchStepQueued.map((a) => a.command), ["get_cursor_position"]))
+      service.resolveApproval(batchStepQueued[0]?.id ?? "", true)
+      try yieldNow
+      try yieldNow
+      try yieldNow
+      const batchShotQueued = service.getApprovalSnapshot().pendingApprovals
+      try Effect.try(() => {
+        assert.deepStrictEqual(batchShotQueued.map((a) => a.command), ["screenshot"])
+        assert.strictEqual(log.filter((entry) => entry === "screenshot").length, shotsBeforeBatch)
+      })
+      service.resolveApproval(batchShotQueued[0]?.id ?? "", false)
+      const batchResult = join pendingBatch
+      try Effect.try(() => {
+        assert.strictEqual(batchResult.success, true)
+        assert.strictEqual(batchResult.screenshot, undefined)
+        assert.strictEqual(log.filter((entry) => entry === "screenshot").length, shotsBeforeBatch)
+      })
     },
   )
 

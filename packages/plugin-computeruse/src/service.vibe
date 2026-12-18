@@ -667,11 +667,14 @@ export class ComputerUseService extends Service {
     const allSucceeded = finalState.status === "BatchCompleted" && finalState.failedSteps === 0
     let screenshot: string | undefined
     if (params.screenshotAfter ?? this.computerConfig.screenshotAfterAction) {
-      try {
-        const cap = await this.captureScreen()
-        screenshot = cap.pngBase64
-      } catch {
-        screenshot = undefined
+      const screenshotDenied = await this.awaitApproval("screenshot", { action: "batch", screenshotAfter: true }, signal)
+      if (!screenshotDenied) {
+        try {
+          const cap = await this.captureScreen()
+          screenshot = cap.pngBase64
+        } catch {
+          screenshot = undefined
+        }
       }
     }
     const summary = `Batch executed ${finalState.completedSteps}/${finalState.totalSteps} step(s) (${finalState.failedSteps} failed)`
