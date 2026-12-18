@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { cloneConnectorJsonObjectOrThrow, connectorText, redactConnectorJsonAuditOrThrow } from "../src/database/connector-json.vibe"
+
+it("Connector JSON reads past its spelling", () => {
+  assert.strictEqual(connectorText(" token\u2066 "), "token")
+  assert.deepStrictEqual(cloneConnectorJsonObjectOrThrow({ ["name\u2069"]: "eliza\u206a" }), { name: "eliza" })
+  assert.deepStrictEqual(redactConnectorJsonAuditOrThrow({ ["token\ufe0f"]: "secret" }, (key) => key === "token"), { token: "[REDACTED]" })
+  assert.deepStrictEqual(cloneConnectorJsonObjectOrThrow({ ["pem\u2069"]: "-----BEGIN-----\nabc\n-----END----- ", ["spaced\u206a"]: " keep " }), { pem: "-----BEGIN-----\nabc\n-----END----- ", spaced: " keep " })
+  assert.deepStrictEqual(cloneConnectorJsonObjectOrThrow({ ["token\ufe0f"]: "first", token: "second" }), { token: "first" })
+})
