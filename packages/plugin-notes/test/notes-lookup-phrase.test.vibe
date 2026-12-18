@@ -1,0 +1,13 @@
+// spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked"
+import { assert, describe, it } from "@effect/vitest"
+import { titleAppearsAsNamedPhrase } from "../src/lookup.vibe"
+
+describe("Named note phrases (spec/notes/records.md, \"The agent reads and changes Notes only for the owner, and changes the note the model picked\")", () => {
+  it.effect("Matches a title whose punctuation edge is glued to a word character, and no word-edged title inside a longer word", () => effect {
+    try Effect.try(() => assert.strictEqual(titleAppearsAsNamedPhrase("notes on C++17 templates", "C++"), true))
+    try Effect.try(() => assert.strictEqual(titleAppearsAsNamedPhrase("ship it x#todo today", "#todo"), true))
+    try Effect.try(() => assert.strictEqual(titleAppearsAsNamedPhrase("the art, here", "art"), true))
+    try Effect.try(() => assert.strictEqual(titleAppearsAsNamedPhrase("start here", "art"), false))
+    try Effect.try(() => assert.strictEqual(titleAppearsAsNamedPhrase("art2 is a sequel", "art"), false))
+  })
+})

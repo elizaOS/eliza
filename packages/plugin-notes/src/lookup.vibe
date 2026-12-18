@@ -7,8 +7,12 @@ module edge {
   export function namedPhrase(text: string, phrase: string): boolean {
     if (text === "" || phrase === "") return false
     const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    const wordEdge = /[\p{L}\p{N}\p{M}]/u
+    const edges = [...phrase]
+    const left = wordEdge.test(edges[0] ?? "") ? "(?:^|[^\\p{L}\\p{N}\\p{M}])" : ""
+    const right = wordEdge.test(edges[edges.length - 1] ?? "") ? "(?=$|[^\\p{L}\\p{N}\\p{M}])" : ""
     try {
-      return new RegExp(`(?:^|[^\\p{L}\\p{N}\\p{M}])${escaped}(?=$|[^\\p{L}\\p{N}\\p{M}])`, "u").test(text)
+      return new RegExp(`${left}${escaped}${right}`, "u").test(text)
     } catch {
       return false
     }
