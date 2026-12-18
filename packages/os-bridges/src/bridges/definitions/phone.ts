@@ -363,6 +363,10 @@ export function normalizePhoneNumber(value: unknown): PhoneNumber | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   if (!DIAL_SHAPE.test(trimmed)) return null;
-  const digits = trimmed.replace(OPTIONAL_TRUNK_ZERO, "$1").replace(SEPARATORS, "");
+  const digitCount = trimmed.replace(/\D/g, "").length;
+  const international = /^00[\s().-]*[1-9]/.test(trimmed) && digitCount >= 10 && digitCount <= 17
+    ? trimmed.replace(/^00[\s().-]*/, "+")
+    : trimmed;
+  const digits = international.replace(OPTIONAL_TRUNK_ZERO, "$1").replace(SEPARATORS, "");
   return DIGITS.test(digits) ? (digits as PhoneNumber) : null;
 }
