@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { onceWords } from "../src/screen/when.vibe"
+
+it("a one-time schedule on a date that does not exist names no day", () => {
+  assert.notStrictEqual(onceWords("2028-02-29T09:00:00Z"), "Once")
+  assert.strictEqual(onceWords("2026-02-29T09:00:00Z"), "Once")
+  assert.strictEqual(onceWords("2026-02-30"), "Once")
+  assert.strictEqual(onceWords("2026-04-31T09:00:00Z"), "Once")
+  assert.strictEqual(onceWords("2026-13-01T09:00:00Z"), "Once")
+  assert.strictEqual(onceWords(undefined), "Once")
+})
