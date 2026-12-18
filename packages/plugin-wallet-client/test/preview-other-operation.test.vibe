@@ -1,0 +1,38 @@
+// spec/wallet/index.md, "Story: Preview an exact wallet operation before executing it"
+import { assert, it } from "@effect/vitest"
+import { HttpClient, HttpClientResponse } from "effect/http"
+import { WalletClientMalformed, createWalletClient } from "../src/index.vibe"
+
+module node {
+  /** @throws {never} */
+  export function jsonResponse(body: object, status: number): Response {
+    return Response.json(body, { status })
+  }
+}
+import { jsonResponse } from node
+
+function clientAnswering(payload: object) {
+  const fakeHttp = HttpClient.make((req) => effect {
+    return HttpClientResponse.fromWeb(req, jsonResponse(payload, 200))
+  })
+  return { client: createWalletClient({ baseUrl: "https://agent.local" }), layer: Layer.succeed(HttpClient.HttpClient, fakeHttp) }
+}
+
+it.effect("a preview answer naming another operation is refused whole", effect () => {
+  const { client, layer } = clientAnswering({
+    intentId: "intent-op-1", commitment: "commit-op-1", family: "evm", chainId: "1",
+    backend: "LocalSigner", operation: "TokenSwap", intentMode: "WalletSimulation",
+    account: "0xA1", recipient: "0xOTHER", asset: "native", atomicUnits: "1000",
+    venueId: "dex-sim", observedAt: 5000, quoteUntil: 65000, maximumFee: "21000",
+    simulationOk: true, requiresReview: false,
+  })
+  provide layer {
+    const failure = try Effect.flip(client.previewOperation({
+      family: "evm", chainId: "1", backend: "LocalSigner", operation: "TokenSwap", intentMode: "WalletSimulation",
+      account: "0xA1", recipient: "0xB2", asset: "native", atomicUnits: "1000",
+    }))
+    try Effect.try(() => {
+      assert.instanceOf(failure, WalletClientMalformed)
+    })
+  }
+})
