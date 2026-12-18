@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { canonicalKind, entityText, isSecretEntityKind, shouldBypassNeuralPii } from "../src/security/entity-recognizer.vibe"
+
+it("An entity kind reads past its spelling", () => {
+  assert.strictEqual(entityText(" api_key\u2066 "), "api_key")
+  assert.strictEqual(isSecretEntityKind("api\u2069_key"), true)
+  assert.strictEqual(isSecretEntityKind("pass\u206aword"), true)
+  assert.strictEqual(canonicalKind("B-per\ufe0fson"), "person")
+  assert.strictEqual(canonicalKind("org\u2066anization"), "org")
+  assert.strictEqual(shouldBypassNeuralPii("my pass\u2069word is here"), false)
+})
