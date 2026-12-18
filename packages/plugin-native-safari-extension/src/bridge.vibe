@@ -187,6 +187,19 @@ export effect function proposeManagedSafariAction(action: SafariActionPayload, p
       domain: access.domain || action.targetDomain,
     })
   }
+  if (action.url !== undefined && action.url.trim() !== "") {
+    const destination = evaluateSafariDomainAccess(action.url, status)
+    const onTarget = domainMatchesPolicyList(destination.domain, [access.domain]) ||
+      domainMatchesPolicyList(access.domain, [destination.domain])
+    if (!destination.permitted || !onTarget) {
+      throw new SafariActionRefused({
+        reason: destination.blocked
+          ? `Destination domain "${destination.domain || action.url}" is on the Safari privacy blocklist and cannot be targeted.`
+          : `Destination domain "${destination.domain || action.url}" is not the permitted target domain "${access.domain}".`,
+        domain: destination.domain || action.url,
+      })
+    }
+  }
   if (action.id !== undefined && action.id.trim() === "") {
     throw new SafariActionRefused({
       reason: "A non-empty Safari action identifier is required when provided.",
