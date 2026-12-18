@@ -1,9 +1,15 @@
 import { assert, it } from "@effect/vitest"
-import { runtimeEventText, runtimeEventValue } from "../src/runtime.vibe"
+import { AgentRuntime, runtimeEventText } from "../src/runtime.vibe"
+import { host } from "./support/kernel.vibe"
 
-it("A runtime event reads past its spelling", () => {
+it.effect("A runtime event reads past its spelling", effect () => {
   assert.strictEqual(runtimeEventText(" message\u2066Received "), "messageReceived")
   assert.strictEqual(runtimeEventText("act\u2069ion"), "action")
-  assert.strictEqual(runtimeEventText("wor\u206ald"), "world")
-  assert.deepStrictEqual(runtimeEventValue({ event: "a\ufe0f", note: " keep\u200cme\u2069 " }), { event: "a", note: " keep\u200cme\u2069 " })
+  const runtime = new AgentRuntime({ character: { name: "EventSpelling", bio: ["b"] } } as never)
+  const heard: string[] = []
+  runtime.registerEvent("messageReceived", async () => { heard.push("clean") })
+  runtime.registerEvent("act\u2069ion", async () => { heard.push("decorated") })
+  try host(() => runtime.emitEvent("message\u2066Received", {}))
+  try host(() => runtime.emitEvent("action", {}))
+  try Effect.try(() => assert.deepStrictEqual(heard, ["clean", "decorated"]))
 })
