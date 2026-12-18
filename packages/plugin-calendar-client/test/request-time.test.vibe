@@ -67,6 +67,14 @@ describe("windowWordsOf", () => {
 })
 
 describe("zoneNamedIn", () => {
+  it("reads an IANA zone however its case is spelled, and no zone in a slash phrase", () => {
+    expect(zoneNamedIn("Meet 9am america/new_york")).toEqual({ kind: "zone", zone: "America/New_York" })
+    expect(zoneNamedIn("Meet 9am AMERICA/NEW_YORK")).toEqual({ kind: "zone", zone: "America/New_York" })
+    expect(zoneNamedIn("Meet 9am america/argentina/buenos_aires")).toEqual({ kind: "zone", zone: "America/Buenos_Aires" })
+    expect(zoneNamedIn("Meet 9am and/or noon")).toEqual({ kind: "none" })
+    expect(zoneNamedIn("Meet 9am Foo/Bar time zone")).toEqual({ kind: "unknown" })
+  })
+
   it("refuses UTC offsets with no Etc/GMT zone instead of naming an unknown zone", () => {
     expect(zoneNamedIn("Meet 9am UTC-13")).toEqual({ kind: "unknown"})
     expect(zoneNamedIn("Meet 9am UTC-14")).toEqual({ kind: "unknown"})
