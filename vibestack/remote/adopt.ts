@@ -50,7 +50,7 @@ export interface BoxFacts {
 }
 
 export const isBoxFacts = (value: unknown): value is BoxFacts => isRecord(value) && typeof value.setup === "string" && typeof value.provision === "string"
-  && typeof value.node === "string" && typeof value.specResults === "number" && typeof value.depot === "string";
+  && typeof value.node === "string" && Number.isSafeInteger(value.specResults) && (value.specResults as number) >= 0 && typeof value.depot === "string";
 
 /** The tool homes of a provision record, without the package database's size and time: an unattended upgrade is not a new provision. */
 function provisionDigest(file: string): string {
