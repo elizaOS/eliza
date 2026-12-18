@@ -130,9 +130,15 @@ export const PreparedTrash = Schema.Struct({ confirmation: TrashConfirmation, co
 const Ids = Schema.Array(MediaId).check(Schema.isMaxLength(trashLimit))
 export const TrashReceipt = Schema.Struct({ status: Schema.Literals(["deleted", "partial"]), deletedIds: Ids, skippedIds: Ids, failedIds: Ids })
 
+const AlbumName = Schema.String.check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(80),
+  Schema.isTrimmed(),
+  Schema.isPattern(/^[^\u0000-\u001f\u007f-\u009f]*$/),
+)
 const OwnedAlbum = Schema.Struct({
   id: AlbumId,
-  name: Schema.String,
+  name: AlbumName,
   revision: AlbumRevision,
   count: Count.check(Schema.isLessThanOrEqualTo(memberCapacity)),
   memberIds: Schema.Array(MediaId).check(Schema.isMaxLength(memberCapacity)),
