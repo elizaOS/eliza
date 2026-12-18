@@ -18,13 +18,16 @@ export function flattenRuntimeSettings(
   for (const [key, value] of Object.entries(settings)) {
     if (value === undefined || value === null) continue
     if (key === "secrets" && typeof value === "object") continue
+    if (typeof value === "string" && value.trim() === "") continue
     out[key] = String(value)
   }
 
   for (const secrets of [settings.secrets, character.secrets]) {
     if (!secrets || typeof secrets !== "object") continue
     for (const [key, value] of Object.entries(secrets)) {
-      if (value !== undefined && value !== null) out[key] = String(value)
+      if (value === undefined || value === null) continue
+      if (typeof value === "string" && value.trim() === "") continue
+      out[key] = String(value)
     }
   }
 
