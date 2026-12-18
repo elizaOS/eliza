@@ -274,6 +274,7 @@ it.live('blockerPlugin exposes owner-gated focus actions and status provider bac
   }
   const ownerMessage = { entityId: ownerId, roomId, content: { text: "block social.example" } }
   const guestMessage = { entityId: guestId, roomId, content: { text: "block social.example" } }
+  const anonymousMessage = { roomId, content: { text: "block social.example" } }
   const emptyState = { values: {}, data: {}, text: "" }
 
   const enabledResult = try tryPromise(() => enableAction.handler(runtime, ownerMessage, emptyState, {
@@ -287,6 +288,10 @@ it.live('blockerPlugin exposes owner-gated focus actions and status provider bac
     parameters: { blockKind: "website_block" },
   }))
   const statusAfter = try tryPromise(() => statusProvider.get(runtime, ownerMessage, emptyState))
+  const anonymousRefused = try tryPromise(() => enableAction.handler(runtime, anonymousMessage, emptyState, {
+    parameters: { blockKind: "website_block", targets: ["Social.Example"], durationMinutes: 15 },
+  }))
+  const anonymousStatus = try tryPromise(() => statusProvider.get(runtime, anonymousMessage, emptyState))
 
   try Effect.try(() => {
     assert.strictEqual(defaultBlockerPlugin, blockerPlugin)
@@ -303,5 +308,8 @@ it.live('blockerPlugin exposes owner-gated focus actions and status provider bac
     assert.strictEqual(clearedResult?.success, true)
     assert.ok((clearedResult?.effectReceipts?.length ?? 0) === 1)
     assert.strictEqual(statusAfter.values?.websitePhase, "BlockIdle")
+    assert.strictEqual(anonymousRefused?.success, false)
+    assert.strictEqual(anonymousStatus.values?.websitePhase, "BlockIdle")
+    assert.strictEqual(anonymousStatus.text, "")
   })
 })
