@@ -15,6 +15,7 @@ import {
 } from "@elizaos/core"
 import {
   BrokerAuthProvider,
+  EnvAuthProvider,
   NO_REQUEST_RETRY,
   OAuth2PKCEAuthProvider,
   RETRY_TRANSIENT_X_READ,
@@ -465,6 +466,41 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
             const unknownAcct = try promise(() =>
               resolveTwitterAccountConfig(runtime, { accountId: "unrecognized-account" }),
             )
+            const { runtime: envRuntime } = makeRuntime({
+              TWITTER_AUTH_MODE: "env",
+              TWITTER_API_KEY: "default-app-key",
+              TWITTER_API_SECRET_KEY: "default-app-secret",
+              TWITTER_ACCESS_TOKEN: "default-access-token",
+              TWITTER_ACCESS_TOKEN_SECRET: "default-access-secret",
+              TWITTER_ACCOUNTS: JSON.stringify({ "acct-b": { accessToken: "acct-b-access-token" } }),
+            })
+            const envService = new XService(envRuntime, { allowLoopback: true })
+            const unknownStatus = try promise(() => envService.getAccountStatus("unrecognized-account"))
+            const partialStatus = try promise(() => envService.getAccountStatus("acct-b"))
+            const defaultStatus = try promise(() => envService.getAccountStatus())
+            const unknownHandleErr = try promise(() =>
+              envService.getAccountHandle("unrecognized-account").catch((e: unknown) => e),
+            )
+            const literalDefaultConfig = try promise(() =>
+              resolveTwitterAccountConfig(envRuntime, {
+                accountId: "default",
+                state: { TWITTER_DEFAULT_ACCOUNT_ID: "main" },
+              }),
+            )
+            const stateMainConfig = try promise(() =>
+              resolveTwitterAccountConfig(envRuntime, {
+                accountId: "main",
+                state: { TWITTER_DEFAULT_ACCOUNT_ID: "main" },
+              }),
+            )
+            const literalDefaultErr = try promise(() =>
+              new EnvAuthProvider(envRuntime, literalDefaultConfig)
+                .getOAuth1Credentials()
+                .catch((e: unknown) => e),
+            )
+            const stateMainCreds = try promise(() =>
+              new EnvAuthProvider(envRuntime, stateMainConfig).getOAuth1Credentials(),
+            )
 
             try Effect.try(() => {
               assert.ok(stateErr instanceof Error)
@@ -473,6 +509,25 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(media.length, 1)
               assert.strictEqual(media[0]?.mediaType, "image/png")
               assert.strictEqual(unknownAcct.TWITTER_API_KEY, "")
+              assert.strictEqual(unknownStatus.configured, false)
+              assert.deepStrictEqual(unknownStatus.missingSettings, [
+                "TWITTER_API_KEY",
+                "TWITTER_API_SECRET_KEY",
+                "TWITTER_ACCESS_TOKEN",
+                "TWITTER_ACCESS_TOKEN_SECRET",
+              ])
+              assert.strictEqual(partialStatus.configured, false)
+              assert.deepStrictEqual(partialStatus.missingSettings, [
+                "TWITTER_API_KEY",
+                "TWITTER_API_SECRET_KEY",
+                "TWITTER_ACCESS_TOKEN_SECRET",
+              ])
+              assert.strictEqual(defaultStatus.configured, true)
+              assert.deepStrictEqual(defaultStatus.missingSettings, [])
+              assert.ok(unknownHandleErr instanceof Error)
+              assert.strictEqual(literalDefaultConfig.TWITTER_API_KEY, "")
+              assert.ok(literalDefaultErr instanceof Error)
+              assert.ok(stateMainCreds.appKey)
               assert.strictEqual(
                 resolveCloudApiKeyForXEndpoint("https://evil.example/api/v1/x", "secret-cloud-key"),
                 undefined,
