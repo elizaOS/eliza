@@ -1,0 +1,23 @@
+import { assert, describe, it } from "@effect/vitest"
+import { configuredProvider, unavailableCapabilities } from "../src/client/contracts.vibe"
+
+describe("maps zero-width configured identity", () => {
+  it.effect("uses the configured maps connection its zero-width characters hide", effect () => {
+    const provider = {
+      providerId: "cloud", connectionId: "conn_1234567890abcdef",
+      search: effect () => [], detail: effect () => null,
+      route: effect () => { throw new Error("unused") },
+      routes: effect () => [],
+    }
+    const ready = try configuredProvider({
+      status: "configured",
+      providerId: "clo\u200b\u2066\u2069\u206a\ufe0fud",
+      connectionId: "conn_1234567890abc\u2066def\u2069",
+      revision: "r1", capabilities: unavailableCapabilities,
+    }, provider as never)
+    try Effect.try(() => {
+      assert.strictEqual(ready.providerId, "cloud")
+      assert.strictEqual(ready.connectionId, "conn_1234567890abcdef")
+    })
+  })
+})
