@@ -479,6 +479,7 @@ export effect function encodeDecisionImages(
   maxImages: number,
   maxTotalBytes: number,
 ) {
+  if (images === undefined || images.length === 0) return [] as readonly EncodedDecisionImage[]
   if (!decisionImageLimits(maxImages, maxTotalBytes) || !decisionImageRefs(images)) {
     throw new DecisionModelFailed({
       provider,
@@ -488,7 +489,6 @@ export effect function encodeDecisionImages(
       retryable: false,
     })
   }
-  if (images === undefined || images.length === 0) return [] as readonly EncodedDecisionImage[]
   if (images.length > maxImages) {
     throw new DecisionModelFailed({
       provider,
