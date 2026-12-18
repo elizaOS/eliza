@@ -650,3 +650,50 @@ it.effect('Managed Safari action machine enforces propose, approve, execute, dis
     })
   }
 })
+
+it.effect('A Safari enqueue reply that refuses or names another action frees the pending slot (spec/nativeSafariExtension/index.md, "A Safari action starts pending on an allowed domain and executes only after owner approval")', effect () => {
+  const { port } = createFakeSafariPort()
+  const refusingPort: SafariExtensionPlugin = {
+    ...port,
+    enqueueAction: async (payload) => ({ ok: false, id: payload.id ?? "queued-1" }),
+  }
+  const renamingPort: SafariExtensionPlugin = {
+    ...port,
+    enqueueAction: async () => ({ ok: true, id: "someone-elses-action" }),
+  }
+  provide safariExtensionMachine() {
+    const refused = proposeManagedSafariAction({
+      id: "act-refused-queue",
+      kind: "click",
+      targetDomain: "amazon.com",
+      reason: "Queue will refuse",
+    }, refusingPort) catch (error) => error instanceof SafariActionRefused ? "refused" : "other"
+    const afterRefusal = try currentSafariActionState()
+    const renamed = proposeManagedSafariAction({
+      id: "act-renamed-queue",
+      kind: "click",
+      targetDomain: "amazon.com",
+      reason: "Queue will rename",
+    }, renamingPort) catch (error) => error instanceof SafariActionRefused ? "refused" : "other"
+    const afterRename = try currentSafariActionState()
+    const queued = try proposeManagedSafariAction({
+      id: "act-queued-after",
+      kind: "click",
+      targetDomain: "amazon.com",
+      reason: "Slot is free again",
+    }, port)
+    try equal({
+      refused,
+      phaseAfterRefusal: afterRefusal.phase,
+      renamed,
+      phaseAfterRename: afterRename.phase,
+      queuedId: queued.id,
+    }, {
+      refused: "refused",
+      phaseAfterRefusal: "ActionEmpty",
+      renamed: "refused",
+      phaseAfterRename: "ActionEmpty",
+      queuedId: "act-queued-after",
+    })
+  }
+})
