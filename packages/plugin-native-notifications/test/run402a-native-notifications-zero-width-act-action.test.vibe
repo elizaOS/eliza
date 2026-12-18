@@ -14,9 +14,15 @@ describe("native-notifications zero-width act action", () => {
       action: "op\u200b\u2066\u2069\u206a\ufe0fen",
       context: { unlocked: true, foreground: true },
     } as never, device as never)
+    const dismissed = try actOnMirroredNotification({
+      row: { id: "row-1", revision: "rev-1", source: "own" },
+      action: "dis\u200b\u2066miss",
+      context: { unlocked: true, foreground: true },
+    } as never, device as never)
     try Effect.try(() => {
-      assert.deepStrictEqual(acted, ["open"])
+      assert.deepStrictEqual(acted, ["open", "dismiss"])
       assert.strictEqual(result.action, "open")
+      assert.strictEqual(dismissed.action, "dismiss")
     })
   })
 })
