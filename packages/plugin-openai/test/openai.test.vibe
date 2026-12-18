@@ -451,6 +451,20 @@ it('Streaming tool call deltas, tool-message pairing repair, lone surrogate sani
     ])
     assert.deepStrictEqual(repaired.map((m) => m.role), ["assistant", "tool", "user", "user"])
 
+    const unanswered = repairToolMessagePairing([
+      { role: "assistant", content: null, tool_calls: [
+        { id: "c1", type: "function", function: { name: "a", arguments: "{}" } },
+        { id: "c2", type: "function", function: { name: "b", arguments: "{}" } },
+      ] },
+      { role: "tool", tool_call_id: "c1", content: "result-1" },
+      { role: "user", content: "next" },
+    ])
+    assert.deepStrictEqual(
+      unanswered.map((m) => `${m.role}:${m.tool_call_id ?? m.content ?? ""}`),
+      ["assistant:", "tool:c1", "tool:c2", "user:next"],
+    )
+    assert.strictEqual(unanswered[2]?.content, "[tool result unavailable]")
+
     const brokenSurrogate = `bad-\uD800-text`
     await handler(runtime, { prompt: brokenSurrogate })
     assert.strictEqual(/\\ud800/i.test(srv.requests[2]?.rawBody ?? ""), false)
