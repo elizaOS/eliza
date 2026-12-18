@@ -735,8 +735,15 @@ function hashStringSet(values: ReadonlyArray<string>): string {
 function deriveFieldSignature(
   fields: ReadonlyArray<ResponseHandlerFieldShape>,
 ): string {
-  return fields.map((f) => `${f.name}:${JSON.stringify(f.schema)}`).join("|")
+  return fields.map((f) => `${responseSchemaText(f.name)}:${JSON.stringify(f.schema, (key, value) => typeof value === "string" && (key === "type" || key === "name") ? responseSchemaText(value) : value)}`).join("|")
 }
+
+// eslint-disable-next-line no-control-regex
+export function responseSchemaText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+
 
 function sortFields(
   fields: ReadonlyArray<ResponseHandlerFieldShape>,
@@ -753,7 +760,7 @@ function normalizeContextIds(contexts: ReadonlyArray<string>): string[] {
   const seen = new Set<string>()
   const out: string[] = []
   for (const id of contexts) {
-    const trimmed = String(id).trim()
+    const trimmed = responseSchemaText(String(id))
     if (!trimmed || seen.has(trimmed)) continue
     seen.add(trimmed)
     out.push(trimmed)
@@ -770,7 +777,8 @@ function normalizeContextIds(contexts: ReadonlyArray<string>): string[] {
 function spanKindForFieldSchema(
   schema: JSONSchema,
 ): ResponseSkeletonSpan["kind"] {
-  const type = (schema as { type?: unknown }).type
+  const rawType = (schema as { type?: unknown }).type
+  const type = typeof rawType === "string" ? responseSchemaText(rawType) : rawType
   if (type === "string") {
     const enumValues = (schema as { enum?: unknown }).enum
     if (Array.isArray(enumValues) && enumValues.length === 1) return "literal"
@@ -800,7 +808,8 @@ function gbnfRefForFieldSchema(
   builder: GbnfBuilder,
   schema: JSONSchema,
 ): string {
-  const type = (schema as { type?: unknown }).type
+  const rawType = (schema as { type?: unknown }).type
+  const type = typeof rawType === "string" ? responseSchemaText(rawType) : rawType
   if (type === "string") {
     const enumValues = (schema as { enum?: unknown }).enum
     if (
@@ -870,18 +879,18 @@ effect function buildResponseGrammar(
   if (!firstField) {
     throw new ResponseHandlerFieldsMissing({ message: "buildResponseGrammar requires response-handler fields" })
   }
-  const open = `{"${firstField.name}":`
+  const open = `{"${responseSchemaText(firstField.name)}":`
   spans.push({ kind: "literal", value: open })
   rootParts.push(gbnfLiteral(open))
 
   for (let i = 0; i < fields.length; i += 1) {
     const field = fields[i]
     if (i > 0) {
-      const glue = `,"${field.name}":`
+      const glue = `,"${responseSchemaText(field.name)}":`
       spans.push({ kind: "literal", value: glue })
       rootParts.push(gbnfLiteral(glue))
     }
-    if (field.name === "contexts") {
+    if (responseSchemaText(field.name) === "contexts") {
       spans.push({ kind: "free-json", key: "contexts", rule: "contextsarray" })
       if (contextIds.length === 0) {
         builder.useShared("jsonstringarray")
@@ -905,7 +914,7 @@ effect function buildResponseGrammar(
     if (kind === "literal") {
       const enumValues = (field.schema as { enum?: unknown[] }).enum ?? []
       const value = JSON.stringify(String(enumValues[0] ?? ""))
-      spans.push({ kind: "literal", key: field.name, value })
+      spans.push({ kind: "literal", key: responseSchemaText(field.name), value })
       rootParts.push(gbnfLiteral(value))
     } else if (kind === "enum") {
       spans.push({
@@ -915,7 +924,7 @@ effect function buildResponseGrammar(
       })
       rootParts.push(gbnfRefForFieldSchema(builder, field.schema))
     } else {
-      spans.push({ kind, key: field.name })
+      spans.push({ kind, key: responseSchemaText(field.name) })
       rootParts.push(gbnfRefForFieldSchema(builder, field.schema))
     }
   }
