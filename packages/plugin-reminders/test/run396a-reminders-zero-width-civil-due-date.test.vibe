@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { civilDayNumber, isWeekend, parseCivilDate } from "../src/document.vibe"
+
+describe("reminders zero-width civil due date", () => {
+  it.effect("reads the reminder due date its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.deepStrictEqual(
+        parseCivilDate("2027-01-\u200b04\u2066\u2069\u206a\ufe0f"),
+        { year: 2027, month: 1, day: 4 },
+      )
+      assert.strictEqual(civilDayNumber("2027-01-\u206604\u2069"), 20270104)
+      assert.strictEqual(isWeekend("2027-01-\u200b04"), isWeekend("2027-01-04"))
+    })
+  })
+})
