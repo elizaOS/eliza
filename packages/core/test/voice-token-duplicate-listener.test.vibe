@@ -1,0 +1,24 @@
+// spec/core/voice.md, "Reason ownership precedes unlinking and signal abortion follows callbacks"
+import { assert, it } from "@effect/vitest"
+import { createVoiceCancellationToken } from "../src/voice-cancellation-token.vibe"
+
+it("keeps each voice cancellation listener registration its own", () => {
+  let calls = 0
+  const listener = () => {
+    calls += 1
+  }
+
+  const both = createVoiceCancellationToken({ runId: "both" })
+  both.onAbort(listener)
+  both.onAbort(listener)
+  both.abort("user-cancel")
+  assert.strictEqual(calls, 2)
+
+  calls = 0
+  const oneLeft = createVoiceCancellationToken({ runId: "one-left" })
+  const unsubscribe = oneLeft.onAbort(listener)
+  oneLeft.onAbort(listener)
+  unsubscribe()
+  oneLeft.abort("timeout")
+  assert.strictEqual(calls, 1)
+})
