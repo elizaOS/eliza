@@ -42,7 +42,7 @@ export function unrestorable(id: string, read: TrashRecordRead, resident: boolea
   return answer === "ItemRestorable" ? undefined : { path: id, status: answer === "ItemUnreadable" ? "failed" : "missing" }
 }
 
-const trashedAt = (item: TrashEntry): number => item.unreadable === true ? Number.NEGATIVE_INFINITY : item.deletedAt
+const trashedAt = (item: TrashEntry): number => item.unreadable === true || !Number.isFinite(item.deletedAt) ? Number.NEGATIVE_INFINITY : item.deletedAt
 
 export function newerFirst(a: TrashEntry, b: TrashEntry): number {
   return trashedAt(a) === trashedAt(b) ? 0 : trashedAt(b) > trashedAt(a) ? 1 : -1
