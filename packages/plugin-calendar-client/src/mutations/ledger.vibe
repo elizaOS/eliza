@@ -179,15 +179,18 @@ export effect function calendarMutationLedger() {
 
   effect function attempt(request: CalendarMutationRequest, port: CalendarMutationPort, machine: Machine.Shape): CalendarMutationOutcome!CalendarLedgerUnavailable!Rows {
     const id = request.id
-    const known = try storedOutcome(id, try machine.get())
-    if (known !== undefined) return known
     const first = try readRow(id, "request", RequestRow)
-    if (first === undefined) try writeRow(id, "request", { digest: request.digest, payload: request.payload })
-    else if (first.digest !== request.digest) {
-      try writeRow(id, "failure", changedRequest)
-      try orDie(machine.send({ type: "invalidateBeforeClaim" }))
+    if (first !== undefined && first.digest !== request.digest) {
+      const state = try machine.get()
+      if (state.attempt === "Absent" || state.attempt === "FailedRetryable") {
+        try writeRow(id, "failure", changedRequest)
+        try orDie(machine.send({ type: "invalidateBeforeClaim" }))
+      }
       return { kind: "invalidated", failure: changedRequest }
     }
+    const known = try storedOutcome(id, try machine.get())
+    if (known !== undefined) return known
+    if (first === undefined) try writeRow(id, "request", { digest: request.digest, payload: request.payload })
     const preflight = port.preflight(request) catch effect (refused) => {
       try writeRow(id, "failure", refused.failure)
       if (!refused.failure.retryable) try orDie(machine.send({ type: "invalidateBeforeClaim" }))
