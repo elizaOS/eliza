@@ -9,10 +9,15 @@ const HERE = import.meta.dirname;
 /** box.ts from source, box.js from the published dist. */
 export const AGENT_ENTRY = fs.existsSync(path.join(HERE, "box.ts")) ? "box.ts" : "box.js";
 
+/** Whether a file in this directory ships with the agent: a module or bootstrap.sh, never a test or a declaration. */
+export function isAgentFile(name: string): boolean {
+  return /\.(?:ts|js|sh)$/.test(name) && !name.endsWith(".d.ts") && !/\.(?:test|spec)\.(?:ts|js)$/.test(name) && name !== "shim.sh";
+}
+
 /** Absolute paths of the agent's files: this directory's modules and bootstrap.sh, without tests or declarations. */
 export function agentFiles(): string[] {
   return fs.readdirSync(HERE)
-    .filter((name) => /\.(?:ts|js|sh)$/.test(name) && !name.endsWith(".d.ts") && name !== "shim.sh")
+    .filter(isAgentFile)
     .sort()
     .map((name) => path.join(HERE, name));
 }
