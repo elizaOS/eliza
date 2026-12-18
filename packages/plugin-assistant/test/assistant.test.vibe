@@ -1495,6 +1495,11 @@ it.effect('Follow-ups wait for open approvals, stop once answered, and retire on
     const resumed = try followupTick()
     seen.approvals = [{ id: "a2", state: "rejected", action: "sms.send", reason: "" }]
     const second = try followupTick()
+    try writeRecord("followups", { nextId: 1, followups: [{ followupId: 1, approvalId: "a1", title: "Move the dentist", seenResolved: false, completed: false, prompt: true, sent: false, nextAt: seen.now + hour }] })
+    seen.approvals = [{ id: "a1", state: "pending", action: "calendar.update", reason: "Move the dentist" }, { id: "a2", state: "pending", action: "sms.send", reason: "Text Sam" }]
+    try followupTick()
+    const repaired = try followupIndex()
+    assert.deepStrictEqual([repaired.followups.map((record) => record.followupId), repaired.nextId], [[1, 2], 3])
     try equal({
       opened: opened.delivered, reminded: reminded.delivered, unread: [unread.readFailed, unread.delivered],
       first: [first.retired, first.delivered, first.held], resumed: [resumed.delivered, resumed.held], second: second.retired, left: (try followupIndex()).followups.length,
