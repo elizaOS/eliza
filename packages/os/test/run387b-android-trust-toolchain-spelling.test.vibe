@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { buildAndroidTrust, trustApi, trustBuildEnv, trustEnv, trustTarget, trustText, trustVersion } from "../native/ota-trust/scripts/build-android.mjs"
+
+it("An Android trust toolchain reads past its spelling", () => {
+  assert.strictEqual(trustText(" 1.24.1\u2066 "), "1.24.1")
+  assert.strictEqual(trustVersion(" go1.24.1\u2069 "), "1.24.1")
+  assert.strictEqual(trustTarget(" android/arm64\u206a, android/arm64 "), "android/arm64")
+  assert.strictEqual(trustApi(" 34\ufe0f "), 34)
+  assert.strictEqual(trustEnv({ ["ANDROID_HOME\u2066"]: " /sdk\u2069 " }, "ANDROID_HOME"), "/sdk")
+  const built = trustBuildEnv({ ["ANDROID_HOME\u2066"]: "/sdk", ["JAVA_HOME\u2069"]: "/jdk", ["PATH\u206a"]: "/bin", HOME: "/home" }, "/sdk", "/jdk", "/sdk/ndk/27")
+  assert.strictEqual(built.ANDROID_HOME, "/sdk")
+  assert.strictEqual(built.JAVA_HOME, "/jdk")
+  assert.strictEqual(built.PATH, "/bin")
+  assert.strictEqual(Object.keys(built).some((key) => key.includes("\u2066")), false)
+  assert.throws(() => buildAndroidTrust({ source: "src", output: "out.aar", toolchain: { go: "1.24.1\u2066", ndk: "27.0.1", target: "android/arm64", androidApi: "34", javaPackage: "ai.eliza.trust" }, ldflags: "-s", env: {} }), /Android SDK and JDK paths are required/)
+})
