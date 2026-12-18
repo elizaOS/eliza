@@ -11,6 +11,10 @@ describe("native-location zero-width reading kind", () => {
       checkPermissions: async () => ({ location: "granted", accuracy: "precise" }),
     }
     const reading = try readCurrentDeviceLocation(client as never)
-    try Effect.try(() => assert.strictEqual(reading.kind, "fix"))
+    const unavailable = try readCurrentDeviceLocation({ ...client, getCurrentPosition: async () => ({ kind: "unavailable\u200b\u2066" }) } as never)
+    try Effect.try(() => {
+      assert.strictEqual(reading.kind, "fix")
+      assert.strictEqual(unavailable.kind, "unavailable")
+    })
   })
 })
