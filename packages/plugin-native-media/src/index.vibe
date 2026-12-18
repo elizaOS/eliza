@@ -56,7 +56,7 @@ export effect function readReviewedMedia(
       ...(input.edge === undefined ? {} : { edge: input.edge }),
     }),
   )
-  try requireMediaFence(input.reviewed, input.observed, operation, item.id === input.id && libraryPermits(access, item.kind), false)
+  try requireMediaFence(input.reviewed, input.observed, operation, item.id === input.id && (input.revision === undefined || item.revision === input.revision) && libraryPermits(access, item.kind), false)
   return item
 }
 
