@@ -117,6 +117,9 @@ export async function handleXRoute(
       if (!receivedState) {
         return { status: 400, body: { ok: false, code: "X_OAUTH_FLOW_INVALID", error: "Missing OAuth state." } }
       }
+      if (!code) {
+        return { status: 400, body: { ok: false, code: "X_OAUTH_FLOW_INVALID", error: "Missing OAuth code." } }
+      }
       const cacheKey = `twitter/oauth_flow/${receivedState}`
       const storedFlow = await runtime.getCache<{
         readonly id: string
