@@ -1,0 +1,56 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import { factorResponseSchema, prepareResponseFormat } from "../src/schema.vibe"
+
+module node {
+  export function parseJson(text: string): Record<string, unknown> {
+    return JSON.parse(text) as Record<string, unknown>
+  }
+
+  export function cloneJson(value: unknown): Record<string, unknown> {
+    return JSON.parse(JSON.stringify(value)) as Record<string, unknown>
+  }
+}
+import { cloneJson, parseJson } from node
+
+it('A response schema keeps a property named __proto__ on the wire (spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability")', () => {
+  const schema = parseJson(
+    '{"type":"object","properties":{"__proto__":{"type":"string"},"name":{"type":"string"}},"required":["__proto__","name"],"additionalProperties":false}',
+  )
+  const prepared = prepareResponseFormat({ responseSchema: schema } as never, false)
+  const wireSchema = (prepared.wireFormat as { json_schema: { schema: Record<string, unknown> } }).json_schema.schema
+  const properties = wireSchema.properties as Record<string, unknown>
+  assert.isTrue(Object.prototype.hasOwnProperty.call(properties, "__proto__"))
+  assert.deepStrictEqual(properties["__proto__"], { type: "string" })
+  assert.isTrue(JSON.stringify(wireSchema).includes('"__proto__":{"type":"string"}'))
+})
+
+it('Factoring a repeated response subschema keeps a property named __proto__ (spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability")', () => {
+  const repeated = {
+    type: "object",
+    properties: {
+      alpha: { type: "string", description: "alpha field with a long description to pass the factoring threshold" },
+      beta: { type: "string", description: "beta field with a long description to pass the factoring threshold" },
+      gamma: { type: "string", description: "gamma field with a long description to pass the factoring threshold" },
+    },
+    required: ["alpha", "beta", "gamma"],
+    additionalProperties: false,
+  }
+  const schema = cloneJson({
+    type: "object",
+    properties: { first: repeated, second: repeated, third: repeated },
+    required: ["first", "second", "third"],
+    additionalProperties: false,
+  })
+  const properties = schema.properties as Record<string, unknown>
+  Object.defineProperty(properties, "__proto__", {
+    value: { type: "string" },
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  })
+  const factored = factorResponseSchema(schema)
+  const factoredProperties = factored.properties as Record<string, unknown>
+  assert.isTrue(Object.prototype.hasOwnProperty.call(factoredProperties, "__proto__"))
+  assert.isTrue(JSON.stringify(factored).includes('"__proto__":{"type":"string"}'))
+})
