@@ -10,7 +10,7 @@ export type DeliveryContext = Deployment | Store | HttpClient.HttpClient
 
 const deliveryBudget = 10_000
 
-const loopbackAddress = /^(?:127(?:\.\d{1,3}){3}|::1|::ffff:127(?:\.\d{1,3}){3})$/
+export const loopbackAddress = /^(?:127(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|::1|::ffff:127(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3})$/
 
 export effect function handed<A, E, R>(delivery: A!E!R): A!Refused!R {
   const delivered = timeoutOrElse(delivery, { duration: deliveryBudget, orElse: () => fail(refused("ProviderUnavailable")) }) catch effect () => { throw refused("ProviderUnavailable") }

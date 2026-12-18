@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { loopbackAddress } from "../src/providers/delivery.vibe"
+
+it("No address past an octet opens the loopback inbox", () => {
+  assert.strictEqual(loopbackAddress.test("127.999.999.999"), false)
+  assert.strictEqual(loopbackAddress.test("::ffff:127.256.0.1"), false)
+  assert.strictEqual(loopbackAddress.test("127.0.0.1"), true)
+  assert.strictEqual(loopbackAddress.test("::1"), true)
+  assert.strictEqual(loopbackAddress.test("127.00.0.01"), false)
+  assert.strictEqual(loopbackAddress.test("::ffff:127.01.0.1"), false)
+  assert.strictEqual(loopbackAddress.test("127.255.0.1"), true)
+})
