@@ -3,6 +3,7 @@ import {
   apply, decodeState, editedMapping, initial, linkChoice, mappingEditAllowed, mappingReplay, mayWriteDestination, replayControl, syncReport,
   type ControlLedger, type ControlOp, type DestinationChoice, type DestinationEvidence, type LinkMapping, type MappingEditOp, type MappingReceipt,
 } from "../../gen/calendar__linkedSync.effect.vibe"
+import { calendarAccessRoleWritable } from "../model.vibe"
 import { digestText, randomId, type CalendarSyncRefused, type LinkedCalendarState } from "./linked.vibe"
 import type { LinkedCalendarRecoveryOutcome } from "./reconcile.vibe"
 import type { CalendarLinkStorage } from "./linked-store.vibe"
@@ -136,7 +137,7 @@ function lexical(request: LinkedCalendarControlRequest): boolean {
 }
 
 export function eligibleDestination(candidate: LinkedCalendarCandidate): boolean {
-  return candidate.side === "owner" && (candidate.accessRole === "owner" || candidate.accessRole === "writer")
+  return candidate.side === "owner" && calendarAccessRoleWritable(candidate.accessRole)
 }
 
 export function chooseLinkDestination(saved: LinkedCalendarDestination | null, candidates: readonly LinkedCalendarCandidate[], approvedEmail: string | readonly string[] | null):
