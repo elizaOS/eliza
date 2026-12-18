@@ -1678,9 +1678,10 @@ module node {
         const [existing] = await this.getLogsByIds([item.id])
         if (!existing) continue
         const nextCreatedAt = (item.updates.createdAt ?? existing.createdAt).toISOString()
+        const merged = { ...existing, ...item.updates, id: item.id, createdAt: nextCreatedAt, entityId: item.updates.entityId ?? existing.entityId, roomId: item.updates.roomId ?? existing.roomId, type: item.updates.type ?? existing.type }
         await client.query(
-          "UPDATE eliza_logs SET data = $1::jsonb WHERE tenant_id = $2 AND agent_id = $3 AND id = $4",
-          [JSON.stringify({ ...existing, ...item.updates, id: item.id, createdAt: nextCreatedAt }), this.actor.tenantId, this.actor.agentId, item.id],
+          "UPDATE eliza_logs SET entity_id = $1, room_id = $2, type = $3, created_at = $4, data = $5::jsonb WHERE tenant_id = $6 AND agent_id = $7 AND id = $8",
+          [merged.entityId, merged.roomId, merged.type, Date.parse(nextCreatedAt), JSON.stringify(merged), this.actor.tenantId, this.actor.agentId, item.id],
         )
       }
     }
