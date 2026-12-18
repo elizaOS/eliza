@@ -7,7 +7,8 @@ const named = "(?:aliceblue|antiquewhite|aqua|aquamarine|azure|beige|bisque|blac
 // In a style, a color anywhere in a value; elsewhere a whole hex or a color function, so "#orders" and "Order #1042" pass.
 const inStyle = new RegExp(`(?<![\\w&-])(?:${hex}\\b|${functional}|${named}(?![\\w-]))`, "i")
 const namedOnly = new RegExp(`(?<![\\w&-])(?:${named})(?![\\w-])`, "i")
-const anywhere = new RegExp(`^${hex}$|(?<![\\w&[/-])${functional}`, "i")
+const gradient = `(?:repeating-)?(?:linear|radial|conic)-gradient\\([^)]*(?:${hex}\\b|${functional}|(?<![\\w&-])${named}(?![\\w-]))`
+const anywhere = new RegExp(`^${hex}$|(?<![\\w&[/-])${functional}|(?<![\\w&[/-])${gradient}`, "i")
 // A style object's property that holds a color, wherever the object is declared.
 const colored = /color$|^(?:background|border|outline|boxShadow|textShadow|textDecoration|columnRule|fill|stroke)/i
 
