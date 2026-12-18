@@ -33,9 +33,9 @@ module node {
       throw new Error("claude interactive session requires a resolved binPath (the claude launcher).")
     }
     return {
-      command: opts.binPath,
+      command: opts.binPath.trim(),
       args: [],
-      cwd: path.resolve(opts.cwd),
+      cwd: path.resolve(opts.cwd.trim()),
       env: { ...(opts.extraEnv ?? {}) },
       credentials: opts.oauthToken === undefined ? {} : { CLAUDE_CODE_OAUTH_TOKEN: opts.oauthToken },
       label: "claude · interactive",
@@ -51,10 +51,10 @@ module node {
     if (!opts.binPath?.trim()) {
       throw new Error("codex interactive session requires a resolved binPath (the codex launcher).")
     }
-    const cwd = path.resolve(opts.cwd)
+    const cwd = path.resolve(opts.cwd.trim())
     const codexHome = opts.codexHome?.trim()
     return {
-      command: opts.binPath,
+      command: opts.binPath.trim(),
       args: [],
       cwd,
       env: {
