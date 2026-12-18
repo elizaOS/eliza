@@ -125,7 +125,22 @@ function staleness(lock: string, staleMs: number): () => boolean | null {
       if (Date.now() - mtimeMs <= staleMs) { untouched = null; return false; }
       if (untouched?.mtimeMs !== mtimeMs) untouched = { mtimeMs, since: performance.now() };
       return performance.now() - untouched.since > 2 * refreshMsOf(staleMs);
-    } catch { return null; }
+    } catch (error) {
+      // A lock becomes visible only by renaming a scratch directory that already
+      // holds its pid, so a directory at the lock path with no pid file is not a
+      // lock and will never name a holder: refuse it instead of waiting forever.
+      // A lock that vanished under us is the retry the caller already handles.
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "ENOTDIR") {
+        let present = true;
+        try { fs.statSync(lock); } catch (statError) {
+          if ((statError as NodeJS.ErrnoException).code !== "ENOENT") throw statError;
+          present = false;
+        }
+        if (present) throw new Error(`${lock} is not a lock: it names no holder`);
+      }
+      return null;
+    }
   };
 }
 
