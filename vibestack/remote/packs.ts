@@ -212,10 +212,18 @@ export function poolPath(item: string): { slug: string; name: string } | null {
 /** What a box's copy of turbo-cache.json grants: its box token when it has one, never the write token beside it. */
 export function boxCache(home: string): BoxCache | null {
   let cache: unknown;
-  try { cache = JSON.parse(fs.readFileSync(path.join(home, ".config", "vibestack", "turbo-cache.json"), "utf8")); } catch { return null; }
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  try { cache = JSON.parse(fs.readFileSync(path.join(home, ".config", "vibestack", "turbo-cache.json"), "utf8").replace(/^[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]+/gu, "").trim()); } catch { return null; }
   if (!isRecord(cache) || typeof cache.apiUrl !== "string") return null;
-  if (typeof cache.boxToken === "string") return { apiUrl: cache.apiUrl, token: cache.boxToken, role: "box" };
-  return typeof cache.writeToken === "string" ? { apiUrl: cache.apiUrl, token: cache.writeToken, role: "write" } : null;
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const apiUrl = cache.apiUrl.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().replace(/\/+$/, "");
+  if (!apiUrl) return null;
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const tokenText = (token: unknown): string => typeof token === "string" ? token.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim() : "";
+  const boxToken = tokenText(cache.boxToken);
+  if (boxToken) return { apiUrl, token: boxToken, role: "box" };
+  const writeToken = tokenText(cache.writeToken);
+  return writeToken ? { apiUrl, token: writeToken, role: "write" } : null;
 }
 
 /** Whether the cache worker turns this token away: true only when /v8/artifacts/status answers 401 or 403, so a worker that cannot be reached refuses nothing. */

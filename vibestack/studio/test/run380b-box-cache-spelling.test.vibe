@@ -1,0 +1,20 @@
+import { assert, it } from "@effect/vitest"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { boxCache } from "../../remote/packs.ts"
+
+it("A box cache reads past its spelling", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "run380b-"))
+  fs.mkdirSync(path.join(home, ".config", "vibestack"), { recursive: true })
+  fs.writeFileSync(path.join(home, ".config", "vibestack", "turbo-cache.json"), "\ufeff" + JSON.stringify({ apiUrl: " https://cache.example/\u2066 ", boxToken: "\u2069", writeToken: " write\u206a-token\ufe0f " }))
+  assert.deepStrictEqual(boxCache(home), { apiUrl: "https://cache.example", token: "write-token", role: "write" })
+  fs.writeFileSync(path.join(home, ".config", "vibestack", "turbo-cache.json"), JSON.stringify({ apiUrl: "https://cache.example/", boxToken: " box\u2066-token ", writeToken: "write-token" }))
+  assert.deepStrictEqual(boxCache(home), { apiUrl: "https://cache.example", token: "box-token", role: "box" })
+  fs.writeFileSync(path.join(home, ".config", "vibestack", "turbo-cache.json"), JSON.stringify({ apiUrl: " \u2066\ufe0f ", boxToken: "box-token", writeToken: "write-token" }))
+  assert.strictEqual(boxCache(home), null)
+  fs.writeFileSync(path.join(home, ".config", "vibestack", "turbo-cache.json"), JSON.stringify({ apiUrl: "https://Cache.Example/", boxToken: "Write_Token@Home", writeToken: "write-token" }))
+  assert.deepStrictEqual(boxCache(home), { apiUrl: "https://Cache.Example", token: "Write_Token@Home", role: "box" })
+  fs.writeFileSync(path.join(home, ".config", "vibestack", "turbo-cache.json"), "not json")
+  assert.strictEqual(boxCache(home), null)
+})
