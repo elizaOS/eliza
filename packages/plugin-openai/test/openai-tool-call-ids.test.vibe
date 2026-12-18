@@ -1,0 +1,15 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, describe, it } from "@effect/vitest"
+import { parseWireToolCalls } from "../src/schema.vibe"
+
+describe("openai wire tool calls", () => {
+  it("gives every parsed call an id no other parsed call carries", () => {
+    const calls = parseWireToolCalls([
+      { id: "call_1", function: { name: "first", arguments: "{}" } },
+      { function: { name: "second", arguments: "{}" } },
+      { id: "call_1", function: { name: "third", arguments: "{}" } },
+      { id: "call_1_2", function: { name: "fourth", arguments: "{}" } },
+    ], new Map())
+    assert.deepStrictEqual(calls.map((call) => call.id), ["call_1", "call_1_2", "call_1_3", "call_1_2_2"])
+  })
+})
