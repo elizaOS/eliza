@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { readForegroundReviewOperation } from "../src/index.vibe"
+
+describe("readForegroundReviewOperation zero-width type", () => {
+  it.effect("reads the foreground review operation its zero-width type hides", effect () => {
+    const parsed = readForegroundReviewOperation({
+      type: "notes\u200b_search\u2066\u2069\u206a\ufe0f",
+      query: { kind: "content", text: "groceries" },
+    })
+    try Effect.try(() => assert.strictEqual(parsed?.type, "notes_search"))
+  })
+})
