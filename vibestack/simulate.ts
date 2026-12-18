@@ -50,21 +50,31 @@ interface ModelLookup {
   refusalEvals: Map<string, Model["evals"][number]>;
   laws: Map<string, Model["laws"][number]>;
 }
+// eslint-disable-next-line no-control-regex
+export function traceActionText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+
+export function traceActionName(value: unknown): string {
+  return typeof value === "string" ? traceActionText(value) : ""
+}
+
 const modelLookups = new WeakMap<Model, ModelLookup>();
 function lookupFor(model: Model): ModelLookup {
   let found = modelLookups.get(model);
   if (!found) {
-    const transitions = new Map(model.transitions.map((t) => [t.name, t]));
+    const transitions = new Map(model.transitions.map((t) => [traceActionText(t.name), t]));
     const evals = new Map<string, Model["evals"][number]>();
     const evalsByName = new Map<string, Model["evals"][number]>();
     const refusalEvals = new Map<string, Model["evals"][number]>();
     for (const v of model.evals) {
-      evals.set(`eval_${v.name}`, v);
-      evals.set(positiveGuardEvaluation(v.name), v);
-      evalsByName.set(v.name, v);
-      refusalEvals.set(refusalEvaluation(v.name), v);
+      evals.set(`eval_${traceActionText(v.name)}`, v);
+      evals.set(positiveGuardEvaluation(traceActionText(v.name)), v);
+      evalsByName.set(traceActionText(v.name), v);
+      refusalEvals.set(refusalEvaluation(traceActionText(v.name)), v);
     }
-    const laws = new Map(model.laws.map((l) => [l.name, l]));
+    const laws = new Map(model.laws.map((l) => [traceActionText(l.name), l]));
     modelLookups.set(model, found = { transitions, evals, evalsByName, refusalEvals, laws });
   }
   return found;
@@ -88,7 +98,8 @@ function readTraceObject(parsed: { states: any[] }, model: Model, witness: boole
   };
   return states.map((st: any, i: number): Step => {
     const action: string = st["mbt::actionTaken"];
-    const taken: string = witness && action?.startsWith(witnessAction("")) ? st.last : action;
+    const rawAction = traceActionName(action);
+    const taken: string = witness && rawAction.startsWith(traceActionText(witnessAction(""))) ? traceActionName(st.last) : rawAction;
     const t = transitions.get(taken);
     const v = evals.get(taken) ?? (refusal ? refusalEvals.get(taken) : undefined);
     const l = laws.get(taken);
