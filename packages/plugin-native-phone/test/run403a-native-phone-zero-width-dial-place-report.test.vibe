@@ -1,0 +1,31 @@
+import { assert, describe, it } from "@effect/vitest"
+import { openNativePhoneDialer, placeNativePhoneCall } from "../src/index.vibe"
+
+describe("phone zero-width dial and call report", () => {
+  it.effect("reports the dial and call outcome their zero-width characters hide", effect () => {
+    const status = {
+      voiceCapable: true,
+      permissions: { phoneState: "granted", callLog: "granted" },
+      roles: { dialer: { available: true, held: true } },
+      defaultDialer: "com.android.dialer",
+    }
+    const device = {
+      status: async () => status,
+      dial: async () => ({
+        dialStatus: "Dial\u200b\u2066\u2069\u206a\ufe0fHandedOff",
+        handler: "com.android.\u200bdialer", message: "Dialer opened",
+      }),
+      placeCall: async () => ({ placeStatus: "Call\u200bPlaced", message: "Call placed" }),
+    }
+    const dialled = try openNativePhoneDialer("+14155550199", device as never)
+    const placed = try placeNativePhoneCall("+14155550199", device as never)
+    const unknown = try openNativePhoneDialer("+14155550199", { ...device, dial: async () => ({ dialStatus: "\u2066\u200b", handler: null, message: "?" }) } as never)
+    try Effect.try(() => {
+      assert.strictEqual(dialled.dialStatus, "DialHandedOff")
+      assert.strictEqual(dialled.handler, "com.android.dialer")
+      assert.strictEqual(placed.placeStatus, "CallPlaced")
+      assert.strictEqual(unknown.dialStatus, "DialFailed")
+      assert.strictEqual(unknown.handler, null)
+    })
+  })
+})
