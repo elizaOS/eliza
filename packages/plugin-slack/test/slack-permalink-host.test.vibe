@@ -1,0 +1,18 @@
+// spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
+import { assert, it } from "@effect/vitest"
+import { slackMessagePermalink } from "../src/user/rich.vibe"
+
+it("keeps only a Slack-host permalink (spec/slack/rich.md, \"Story: Show rich Slack messages and run built-in workspace commands\")", () => {
+  assert.strictEqual(
+    slackMessagePermalink("T1", "C1", "https://acme.slack.com/archives/C1/p123"),
+    "https://acme.slack.com/archives/C1/p123",
+  )
+  assert.strictEqual(
+    slackMessagePermalink("T1", "C1", "https://evil.example/archives/C1/p123"),
+    "https://app.slack.com/client/T1/C1",
+  )
+  assert.strictEqual(
+    slackMessagePermalink("T1", "C1", "https://slack.com.evil.example/archives/C1/p123"),
+    "https://app.slack.com/client/T1/C1",
+  )
+})

@@ -397,5 +397,13 @@ export function normalizeSlackFiles(rawFiles: readonly SlackRawFileRecord[] | nu
 }
 
 export function slackMessagePermalink(accountId: string, channel: string, rawPermalink: string | null | undefined): string {
-  return safeSlackHttpsUrl(rawPermalink) ?? `https://app.slack.com/client/${encodeURIComponent(accountId)}/${encodeURIComponent(channel)}`
+  const safe = safeSlackHttpsUrl(rawPermalink)
+  if (safe !== undefined) {
+    const parsed = URL.parse(safe)
+    // A permalink is presented as the Slack link for this message, so a
+    // verified-HTTPS link on some other host is not one: fall back to the
+    // canonical client link instead of passing the foreign host through.
+    if (parsed !== null && (parsed.hostname === "slack.com" || parsed.hostname.endsWith(".slack.com"))) return safe
+  }
+  return `https://app.slack.com/client/${encodeURIComponent(accountId)}/${encodeURIComponent(channel)}`
 }
