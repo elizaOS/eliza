@@ -14,6 +14,7 @@ import defaultBlockerPlugin, {
   reconcileFocus,
 } from "../src/index.vibe"
 import { owner } from "../src/senders.auth.vibe"
+import type { FocusBlock } from "../gen/blocker.effect.vibe"
 
 interface Device {
   installed: readonly InstalledApp[] | undefined
@@ -89,6 +90,26 @@ it.effect('A website block lowercases its domains and never reads the installed 
     const bareScheme = try enableFocus({ ownerId: owner("owner-3"), blockKind: "WebsiteBlock", targets: ["https:News.Example/story"], deadline: 30 * 60_000 })
     try equal({ phase: block.phase, targets: block.targets, relativeTargets: relative.targets, bareSchemeTargets: bareScheme.targets, asked }, { phase: "Blocking", targets: ["social.example"], relativeTargets: ["video.example"], bareSchemeTargets: ["news.example"], asked: ["apply:social.example", "apply:video.example", "apply:news.example"] })
   }
+})
+
+it.effect('A website block the device reports back as a URL still reads as applied and can be cleared (spec/blocker/index.md, "Story: Block distractions for a chosen interval")', effect () => {
+  let stopped = 0
+  const websites = {
+    getStatus: async () => ({ active: true, blockedWebsites: ["https://Social.Example./"] }),
+    stopBlock: async () => { stopped += 1; return { success: true } },
+  } as WebsiteBlockerPlugin
+  const backend = createNativeFocusBackend({} as AppBlockerPlugin, websites)
+  const block: FocusBlock = {
+    phase: "Blocking",
+    ownerId: "owner-1",
+    blockKind: "WebsiteBlock",
+    targets: ["social.example"],
+    generation: 1,
+    expiry: 60_000,
+  }
+  const read = try backend.read(block)
+  const cleared = try backend.clear(block)
+  try equal({ read, cleared, stopped }, { read: true, cleared: true, stopped: 1 })
 })
 
 it.effect('A short or one-minute focus block still applies when time advances before native apply (spec/blocker/index.md, "Story: Block distractions for a chosen interval")', effect () => {
