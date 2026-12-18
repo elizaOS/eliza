@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { mcpToolParameters } from "../src/schema.vibe"
+
+describe("mcpToolParameters duplicate union branches", () => {
+  it.effect("projects a repeated bare union branch once", effect () => {
+    const [parameter] = mcpToolParameters({
+      type: "object",
+      properties: {
+        value: { anyOf: [{ type: "string" }, { type: ["string", "null"] }, { type: "null" }] },
+      },
+    })
+    try Effect.try(() => assert.deepStrictEqual(parameter.schema, { anyOf: [{ type: "string" }, { type: "null" }] }))
+  })
+})
