@@ -1,0 +1,24 @@
+// spec/core/retrieval.md, "Story: Ranked retrieval"
+import { assert, describe, it } from "@effect/vitest"
+import { BM25 } from "../src/retrieval.vibe"
+
+describe("BM25 result limit", () => {
+  const index = new BM25([
+    { content: "zebra apple" },
+    { content: "zebra apple banana" },
+    { content: "zebra apple cherry" },
+  ])
+
+  it("returns no results for a limit that names none (spec/core/retrieval.md, \"Story: Ranked retrieval\")", () => {
+    assert.deepStrictEqual(index.search("zebra", -1), [])
+    assert.deepStrictEqual(index.search("zebra", Number.NaN), [])
+    assert.deepStrictEqual(index.searchPhrase("zebra apple", -1), [])
+    assert.deepStrictEqual(index.searchPhrase("zebra apple", Number.NaN), [])
+  })
+
+  it("returns at most the whole results a fractional limit names (spec/core/retrieval.md, \"Story: Ranked retrieval\")", () => {
+    assert.strictEqual(index.search("zebra", 1.5).length, 1)
+    assert.strictEqual(index.searchPhrase("zebra apple", 1.5).length, 1)
+    assert.strictEqual(index.search("zebra", 2).length, 2)
+  })
+})

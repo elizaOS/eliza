@@ -881,6 +881,11 @@ module edge {
     doc?: Record<string, unknown>
   }
 
+  function normalizeTopK(topK: number): number {
+    if (Number.isNaN(topK)) return 0
+    return topK === Number.POSITIVE_INFINITY ? topK : Math.floor(topK)
+  }
+
   export class BM25 {
     readonly termFrequencySaturation: number
     readonly lengthNormalizationFactor: number
@@ -996,7 +1001,8 @@ module edge {
 
     /** @throws {never} */
     search(query: string, topK = 10): SearchResult[] {
-      if (topK <= 0) return []
+      const limit = normalizeTopK(topK)
+      if (limit <= 0) return []
       const { tokens: queryTokens } = this.tokenizer.tokenize(query)
       const scores = new Float32Array(this.documentLengths.length)
       queryTokens.forEach((term) => {
@@ -1015,9 +1021,9 @@ module edge {
         const score = scores[i]
         if (score <= 0) continue
         const result = { index: i, score }
-        if (results.length < topK) {
+        if (results.length < limit) {
           results.push(result)
-          if (results.length === topK) results.sort((a, b) => b.score - a.score)
+          if (results.length === limit) results.sort((a, b) => b.score - a.score)
           continue
         }
         if (score <= results[results.length - 1].score) continue
@@ -1026,12 +1032,14 @@ module edge {
         results.splice(insertAt, 0, result)
         results.pop()
       }
-      if (results.length < topK) results.sort((a, b) => b.score - a.score)
+      if (results.length < limit) results.sort((a, b) => b.score - a.score)
       return results
     }
 
     /** @throws {Error} */
     searchPhrase(phrase: string, topK = 10): SearchResult[] {
+      const limit = normalizeTopK(topK)
+      if (limit <= 0) return []
       const { tokens: phraseTokens } = this.tokenizer.tokenize(phrase)
       if (phraseTokens.length === 0) return []
       let candidateDocs: Set<number> | null = null
@@ -1069,7 +1077,7 @@ module edge {
       return Array.from(scores.entries())
         .map(([index, score]) => ({ index, score }))
         .sort((a, b) => b.score - a.score)
-        .slice(0, topK)
+        .slice(0, limit)
     }
 
     /** @throws {never} */
