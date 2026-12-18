@@ -1,0 +1,9 @@
+// spec/files/images.md, "A decoded image is scaled down to its longer-side bound, never up"
+import { assert, it } from "@effect/vitest"
+import { fittedSize } from "../src/documents/images.vibe"
+
+it('keeps a fitted image inside its bound when the minimum names more (spec/files/images.md, "A decoded image is scaled down to its longer-side bound, never up")', () => {
+  assert.deepStrictEqual(fittedSize(100, 50, 10, 20), { width: 10, height: 10 })
+  assert.deepStrictEqual(fittedSize(4096, 2048), { width: 2048, height: 1024 })
+  assert.deepStrictEqual(fittedSize(40, 20), { width: 40, height: 20 })
+})
