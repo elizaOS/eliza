@@ -284,9 +284,12 @@ export effect function updateIn(document: NotesDocument, target: NoteTarget, pat
   const byName = !("id" in target)
   const before = noteContentKey(existing)
   const after = noteContentKey(updated)
-  const notes = document.notes.flatMap((note, position) => position === index ? [updated]
-    : copyFate("EditsNote", byName, noteContentKey(note) === before, noteContentKey(note) === after) === "CopyDropped" ? [] : [note])
-  return { next: { ...document, notes }, value: updated, mutation: "note:updated" }
+  const dropped = new Set(document.notes.flatMap((note, position) => position !== index
+    && copyFate("EditsNote", byName, noteContentKey(note) === before, noteContentKey(note) === after) === "CopyDropped" ? [note.id] : []))
+  const notes = document.notes.flatMap((note, position) => position === index ? [updated] : dropped.has(note.id) ? [] : [note])
+  const creations = dropped.size === 0 ? document.creations
+    : Object.fromEntries(Object.entries(document.creations).filter(([, id]) => !dropped.has(id)))
+  return { next: { ...document, notes, creations }, value: updated, mutation: "note:updated" }
 }
 
 export effect function deleteIn(document: NotesDocument, target: DeleteTarget<number>, at: Instant, pick?: ModelPick): Change<StickyNote>!NotesRefused {
