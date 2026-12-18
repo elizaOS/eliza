@@ -1,0 +1,29 @@
+import { assert, describe, it } from "@effect/vitest"
+import { readNativePhoneStatus } from "../src/index.vibe"
+
+describe("phone zero-width reported permissions", () => {
+  it.effect("reports the phone permissions their zero-width characters hide", effect () => {
+    const device = {
+      status: async () => ({
+        voiceCapable: true,
+        sendMode: "direct",
+        roles: { dialer: { available: true, held: true } },
+        defaultDialer: "com.android.dialer",
+        permissions: {
+          contacts: "gran\u200bted\u2066\u2069\u206a\ufe0f",
+          phoneState: "granted",
+          sms: "gran\u2066ted\u2069",
+          sendSms: "grant\u200bed",
+          callLog: "granted",
+        },
+      }),
+    }
+    const read = try readNativePhoneStatus(device as never)
+    try Effect.try(() => {
+      assert.strictEqual(read.status.permissions.contacts, "granted")
+      assert.strictEqual(read.status.permissions.sms, "granted")
+      assert.strictEqual(read.status.permissions.sendSms, "granted")
+      assert.strictEqual(read.status.permissions.phoneState, "granted")
+    })
+  })
+})
