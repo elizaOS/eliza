@@ -6,6 +6,7 @@ export type { Logger } from "./logging.vibe"
 import { Machine, machine, type Rejected } from "../gen/core__logging__files.effect.vibe"
 import { own } from "./owned.vibe"
 import { rawEnv } from "./utils/environment.vibe"
+import { parseEnvironmentValue } from "./utils/environment-name.vibe"
 import adze, {
   type ConsoleStyle,
   type Level,
@@ -806,7 +807,8 @@ function sealAdze(base: Record<string, unknown>): ReturnType<typeof adze.seal> {
   }
 
   if (!metaBase.environment) {
-    metaBase.environment = rawEnv("NODE_ENV") || "development"
+    const nodeEnv = rawEnv("NODE_ENV")
+    metaBase.environment = (parseEnvironmentValue(nodeEnv) ?? nodeEnv?.trim()) || "development"
   }
 
   if (!metaBase.serverId) {

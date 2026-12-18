@@ -2437,6 +2437,12 @@ export {
   normalizeEnvValue,
   normalizeEnvValueOrNull,
 } from "./utils/env.vibe"
+export {
+  ENVIRONMENT_VALUES,
+  type EnvironmentValue,
+  normalizeEnvironmentValue,
+  parseEnvironmentValue,
+} from "./utils/environment-name.vibe"
 export { EXAMPLE_NAMES } from "./utils/example-names.vibe"
 export { isSafeExecutableValue } from "./utils/exec-safety.vibe"
 export {
