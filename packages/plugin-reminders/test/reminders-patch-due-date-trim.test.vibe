@@ -1,0 +1,13 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"
+import { assert, it } from "@effect/vitest"
+import { createItem, emptyReminders, updateItem } from "../src/document.vibe"
+
+it.effect('a reminder patched to a padded due date is stored under the plain civil date, as creation stores it (spec/reminders/lists.md, "Story: Keep my reminder lists on the agent")', effect () => {
+  const created = createItem(emptyReminders(0), 0, { id: "rem-1", title: "Water plants", dueDate: " 2026-12-01 ", dueMinute: 9 * 60 })
+  assert.equal(created.value.dueDate, "2026-12-01")
+  const document = created.next ?? emptyReminders(0)
+  const patched = updateItem(document, 1, "rem-1", { dueDate: " 2026-12-02 " })
+  assert.equal(patched.value?.dueDate, "2026-12-02")
+  const cleared = updateItem(document, 2, "rem-1", { dueDate: " not-a-date " })
+  assert.equal(cleared.value?.dueDate, null)
+})

@@ -288,7 +288,7 @@ export function createItem(document: RemindersSnapshot, now: number, input: NewI
 export type ItemPatch = Partial<Omit<ReminderItem, "id" | "createdAtMs" | "revision" | "updatedAtMs" | "history">>
 
 function patchedItem(document: RemindersSnapshot, existing: ReminderItem, patch: ItemPatch, now: number): ReminderItem {
-  const dueDate = patch.dueDate === undefined ? existing.dueDate : patch.dueDate !== null && parseCivilDate(patch.dueDate) !== undefined ? patch.dueDate : null
+  const dueDate = patch.dueDate === undefined ? existing.dueDate : patch.dueDate !== null && parseCivilDate(patch.dueDate) !== undefined ? patch.dueDate.trim() : null
   const kept = <K extends keyof ItemPatch>(key: K, fallback: ReminderItem[K]): ReminderItem[K] => patch[key] === undefined ? fallback : patch[key] as ReminderItem[K]
   return {
     ...existing,
