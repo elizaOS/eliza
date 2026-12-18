@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { capRouterText, RuntimeBrokerCapabilityRouter, UnavailableCapabilityRouter } from "../src/capabilities/router.vibe"
+
+it("A capability router reads past its spelling", async () => {
+  assert.strictEqual(capRouterText(" desk\u2066top "), "desktop")
+  const router = new UnavailableCapabilityRouter("unk\u2069nown" as never)
+  assert.strictEqual(router.environment, "unknown")
+  assert.strictEqual((await router.availability()).environment, "unknown")
+  assert.strictEqual(new UnavailableCapabilityRouter("\u2066" as never).environment, "unknown")
+  assert.strictEqual(new UnavailableCapabilityRouter("mars" as never).environment, "unknown")
+  const broker = new RuntimeBrokerCapabilityRouter({ environment: "desk\u2066top", invokeRuntime: async () => undefined } as never)
+  assert.strictEqual(broker.environment, "desktop")
+  assert.strictEqual(capRouterText("mo\ufe0fbile"), "mobile")
+})
