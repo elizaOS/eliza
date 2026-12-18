@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { changedSpeechResults } from "../src/index.vibe"
+
+describe("changedSpeechResults missing event", () => {
+  it.effect("forwards no speech segment from an event that is not there", effect () => {
+    try Effect.try(() => {
+      assert.deepStrictEqual(changedSpeechResults(null as never), [])
+      assert.deepStrictEqual(changedSpeechResults(undefined as never), [])
+      assert.deepStrictEqual(changedSpeechResults({ resultIndex: 0, results: null } as never), [])
+    })
+  })
+})
