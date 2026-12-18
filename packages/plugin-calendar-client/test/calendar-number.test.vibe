@@ -1,0 +1,35 @@
+// spec/calendar/screen/index.md, "A switch of the Calendars sheet hides or shows one calendar"; spec/calendar/screen/presentation.md, "A hidden calendar's rows show neither in Calendar nor on Home"
+import { describe, expect, it } from "@effect/vitest"
+import { createShownStore, type ShownRead } from "../src/index.vibe"
+
+const row = (key: string, calendarId: string, hour: number): ShownRead => ({
+  key, calendarId, title: key, place: "", notes: "",
+  begin: Date.UTC(2026, 10, 24, hour), end: Date.UTC(2026, 10, 24, hour + 1),
+  allDay: false, recurring: false, repeat: "", link: "", video: "", people: [],
+  answer: "NotInvited", answerable: false, managed: false, series: "",
+  editable: true, cancel: "OrganizerCancel", version: "1",
+})
+
+describe("phone calendar numbers", () => {
+  it(`Hiding one phone calendar hides no other calendar (spec/calendar/screen/index.md, "A switch of the Calendars sheet hides or shows one calendar")`, () => {
+    const day = Math.floor(Date.UTC(2026, 10, 24) / 86_400_000)
+    const store = createShownStore()
+    const rows = store.keep("Phone", day, [
+      row("million", "1000000", 7),
+      row("work", "work", 8),
+      row("padded", " 2 ", 9),
+      row("two", "2", 10),
+      row("hex", "0x10", 11),
+      row("sixteen", "16", 12),
+    ])
+    const numbers = rows.map((one) => one.calendar)
+    expect(new Set(numbers).size).toBe(numbers.length)
+    const work = rows.find((one) => one.key === "work")
+    expect(store.visible([work?.calendar ?? -1], true, false).map((one) => one.key))
+      .toEqual(["million", "padded", "two", "hex", "sixteen"])
+
+    store.drop("Phone")
+    const again = store.keep("Phone", day, [row("work", "work", 8), row("million", "1000000", 7)])
+    expect(again.find((one) => one.key === "work")?.calendar).toBe(work?.calendar)
+  })
+})
