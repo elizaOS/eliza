@@ -32,6 +32,7 @@ import { EmbeddingProviderFailed, providerFailure } from "./errors.vibe"
 import { emitModelUsageEvent } from "./events.vibe"
 
 const EMBEDDING_TIMEOUT_MS = 30_000
+const EMBEDDING_ERROR_TEXT_MAX_CHARS = 8192
 const MISSING_ENDPOINT_MESSAGE = "No embedding endpoint configured. Set EMBEDDING_BASE_URL."
 
 schema EmbeddingUsageWire {
@@ -187,7 +188,10 @@ effect function requestEndpoint(
     },
   })
   if (!response.ok) {
-    const errorText = tryPromise(() => response.text()) catch () => "Unknown error"
+    const rawErrorText = tryPromise(() => response.text()) catch () => "Unknown error"
+    const errorText = rawErrorText.length > EMBEDDING_ERROR_TEXT_MAX_CHARS
+      ? `${toWellFormedUnicode(rawErrorText.slice(0, EMBEDDING_ERROR_TEXT_MAX_CHARS))}…[truncated]`
+      : rawErrorText
     throw providerFailure({
       reason: `${endpoint.role} embedding API HTTP ${response.status} ${response.statusText} - ${errorText}`,
       status: response.status,
