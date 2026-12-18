@@ -247,6 +247,8 @@ export function meetingsViewerExactId(value: unknown): string | undefined {
 }
 
 export function meetingsViewerAccess(ctx: unknown): boolean {
+  // No context at all is the local/trusted call path and keeps the prior
+  // owner behavior; a present-but-blank viewer context below is denied.
   if (ctx === undefined || ctx === null) return true
   if (typeof ctx !== "object") return false
   const record = ctx as Record<string, unknown>
@@ -314,8 +316,7 @@ function sessionForViewer(
   audit: DisclosureAuditTracker,
 ): Promise<MeetingSession> {
   if (!meetingsViewerSession(session)) {
-    const { transcriptId: _withheld, ...rest } = session
-    return { ...rest, transcriptRedacted: true }
+    return selectSessionForViewer(runtimeOf(service), {} as AccessContext, session, audit)
   }
   return selectSessionForViewer(runtimeOf(service), accessContextOf(input), session, audit)
 }

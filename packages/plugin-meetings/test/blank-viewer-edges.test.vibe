@@ -34,6 +34,8 @@ it("disclose no meeting to a blank-rendering viewer or session", () => {
   assert.deepStrictEqual(meetingsViewerContext({ role: "OWNER", entityId: "user-1" }), { role: "OWNER", entityId: "user-1" })
   assert.strictEqual(meetingsViewerSession({ id: "session-1", transcriptId: "transcript-1" }), true)
   assert.strictEqual(meetingsViewerSession({ id: "session\u200b-1" }), false)
+  assert.strictEqual(meetingsViewerSession({ id: "session-1", transcriptId: "transcript\u200b-1" }), false)
+  assert.strictEqual(meetingsViewerAccess({}), false)
   assert.strictEqual(meetingsViewerValue(" owner "), "owner")
 })
 
