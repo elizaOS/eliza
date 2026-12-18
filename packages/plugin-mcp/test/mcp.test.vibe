@@ -17,6 +17,7 @@ import defaultMcpPlugin, {
   mcpToolParameters,
   projectMcpSchema,
   validateMcpHttpUrl,
+  validateStdioArgs,
 } from "../src/index.vibe"
 
 module node {
@@ -446,6 +447,14 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
   const loopbackHttpResult = try attempt("loopbackHttp", "HttpTransport")
   const safeHttpsResult = try attempt("safeHttps", "HttpTransport")
   const localOptIn = validateMcpHttpUrl("http://127.0.0.1:9999/mcp", true)
+  assert.strictEqual(validateStdioArgs("node", ["server.js", "-e"]), undefined)
+  assert.strictEqual(validateStdioArgs("python3", ["server.py", "-c"]), undefined)
+  assert.strictEqual(validateStdioArgs("python3", ["-m", "mcp_server", "-c"]), undefined)
+  assert.isDefined(validateStdioArgs("node", ["--env-file=prod.js", "-e", "process.exit(0)"]))
+  assert.isDefined(validateStdioArgs("node", ["--env-file", "prod.js", "-e", "process.exit(0)"]))
+  assert.strictEqual(validateStdioArgs("node", ["--env-file", "prod.env", "server.js", "-e"]), undefined)
+  assert.isDefined(validateStdioArgs("node", ["--max-old-space-size", "4096", "-e", "process.exit(0)"]))
+  assert.isDefined(validateStdioArgs("python3", ["-W", "ignore", "-c", "print(1)"]))
 
   try Effect.try(() => {
     assert.strictEqual(shellResult.admitted, false)
