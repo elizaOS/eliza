@@ -36,7 +36,7 @@ effect function ensureSymlink(target: string, linkPath: string, type?: SymlinkTy
   const fs = try FileSystem.FileSystem
   const path = try Path.Path
   try fs.makeDirectory(path.dirname(linkPath), { recursive: true })
-  try foreign(() => symlink(target, linkPath, type))
+  try foreign(() => symlinkIfAbsent(target, linkPath, type))
 }
 
 module edge {
@@ -70,6 +70,7 @@ export const ensureSymlinkPromise = promised((target: string, linkPath: string, 
 
 module node {
   import { promises as fsp } from "node:fs"
+  import { dirname, resolve } from "node:path"
 
   export const readFile = fsp.readFile.bind(fsp)
   export const readdir = fsp.readdir.bind(fsp)
@@ -77,6 +78,19 @@ module node {
   export const unlink = fsp.unlink.bind(fsp)
   export const rmdir = fsp.rmdir.bind(fsp)
   export const symlink = fsp.symlink.bind(fsp)
+
+  /** Create the link, or keep the one already there when it already names this target. */
+  export async function symlinkIfAbsent(target: string, linkPath: string, type?: SymlinkType): Promise<void> {
+    try {
+      await fsp.symlink(target, linkPath, type)
+    } catch (error) {
+      if (typeof error !== "object" || error === null || !("code" in error) || error.code !== "EEXIST") throw error
+      const existing = await fsp.readlink(linkPath).catch(() => undefined)
+      if (existing === undefined) throw error
+      const at = dirname(resolve(linkPath))
+      if (resolve(at, existing) !== resolve(at, target)) throw error
+    }
+  }
 }
-import { readdir, readFile, rmdir, stat, symlink, unlink } from node
+import { readdir, readFile, rmdir, stat, symlinkIfAbsent, unlink } from node
 export { readdir, readFile, rmdir, stat, unlink }
