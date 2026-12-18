@@ -6,8 +6,11 @@ import {
   createAddressBookClient,
   createNativeContact,
   readNativeContacts,
+  type AddressBookClient,
   type AddressBookNativePlugin,
   type AddressBookStatus,
+  type ContactCursor,
+  type ContactId,
   type ContactDraft,
 } from "../src/index.vibe"
 
@@ -126,5 +129,47 @@ it.effect('Read-only grants refuse contact creation and write-only or unavailabl
     readOnlyCalls: { list: 1, save: 0 },
     noGrantsCalls: { list: 0, save: 0 },
     unavailableCalls: { list: 0, save: 0 },
+  })
+})
+
+it.effect('A visible page emptied by hidden queued deletions still hands over its continuation, while an over-limit page is refused (spec/nativeContacts/index.md, "A contacts read needs a read grant and a write needs a write grant")', effect () => {
+  const status: AddressBookStatus = { available: true, readable: true, writable: false }
+  const row = {
+    id: "101" as ContactId,
+    lookup: "lookup-101",
+    name: "Ada Lovelace",
+    revision: "rev-1",
+    starred: false,
+    phones: ["+14155550101"],
+    emails: ["ada@example.com"],
+  }
+  const stub = (contacts: (typeof row)[]): AddressBookClient => ({
+    open: async () => status,
+    close: async () => undefined,
+    retire: async () => undefined,
+    state: async () => { throw new Error("unused") },
+    status: async () => status,
+    requestPermissions: async () => status,
+    list: async () => ({ contacts, next: "v1.1.101." as ContactCursor }),
+    get: async () => { throw new Error("unused") },
+    create: async () => { throw new Error("unused") },
+    edit: async () => { throw new Error("unused") },
+    createContact: async () => { throw new Error("unused") },
+    updateContact: async () => { throw new Error("unused") },
+    remove: async () => { throw new Error("unused") },
+  })
+
+  const emptied = try readNativeContacts(stub([]), { query: "", limit: 1 })
+  const overLimit = readNativeContacts(stub([row, { ...row, id: "102" as ContactId }]), { query: "", limit: 1 }) catch (error) =>
+    error instanceof NativeContactsUnavailable ? "unavailable" : "unexpected"
+
+  try equal({
+    emptiedRows: emptied.contacts.length,
+    emptiedNext: emptied.next,
+    overLimit,
+  }, {
+    emptiedRows: 0,
+    emptiedNext: "v1.1.101.",
+    overLimit: "unavailable",
   })
 })
