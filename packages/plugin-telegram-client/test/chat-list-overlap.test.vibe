@@ -1,0 +1,41 @@
+// spec/telegram/chats.md, "Story: Browse and search my Telegram chats"
+import { assert, it } from "@effect/vitest"
+import {
+  chatListScreen,
+  telegramAccountClient,
+  type ChatPage,
+  type TelegramChat,
+} from "../src/index.vibe"
+
+const chatBo: TelegramChat = {
+  chat: "user:2001", title: "Bo Chen", kind: "DirectMessage", username: "bochen",
+  unread: 2, mentions: 0, pinned: true, archived: false, muteUntil: 0, canPost: true, readInboxMaxId: 10,
+}
+const chatFamily: TelegramChat = {
+  chat: "chat:3001", title: "Family", kind: "GroupChat",
+  unread: 1, mentions: 1, pinned: false, archived: false, muteUntil: 0, canPost: true, readInboxMaxId: 20,
+}
+
+it.effect('A later chat page that overlaps the rows shown lists each chat once, with its newer row (spec/telegram/chats.md, "Story: Browse and search my Telegram chats")', effect () => {
+  const client = telegramAccountClient({
+    effect request(_method, path) {
+      if (path.includes("cursor=p1")) {
+        const second: ChatPage = {
+          chats: [{ ...chatBo, unread: 5 }, chatFamily],
+          folders: [], cursor: "p1", found: 2, unread: 6, mentions: 1, now: 200,
+        }
+        return { status: 200, body: second }
+      }
+      const first: ChatPage = { chats: [chatBo], folders: [], cursor: "p1", found: 1, unread: 2, mentions: 0, now: 100 }
+      return { status: 200, body: first }
+    },
+  })
+  const screen = try chatListScreen(client, 10)
+  assert.isTrue(try screen.send({ type: "sessionChanged", credentialRev: 1, signedIn: true }))
+  assert.isTrue(try screen.send({ type: "loadMore" }))
+  const view = try screen.view()
+  try Effect.try(() => {
+    assert.deepStrictEqual(view.chats.map((chat) => chat.chat), ["user:2001", "chat:3001"])
+    assert.strictEqual(view.chats[0]?.unread, 5)
+  })
+})
