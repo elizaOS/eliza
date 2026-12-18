@@ -459,8 +459,16 @@ export function visionPrompt(value: unknown): string {
 export function visionSubject(subject: { readonly subjectId: unknown; readonly frameRef: unknown; readonly label?: unknown }): boolean {
   return visionExactId(subject.subjectId) !== undefined && visionExactId(subject.frameRef) !== undefined && (subject.label === undefined || visionValue(subject.label) !== undefined)
 }
+export const VISION_CAPTURE_PURPOSES = ["CameraStill", "ReadControls", "ReadText", "DescribeScene", "TrackScene"] as const satisfies readonly CapturePurpose[]
 export function visionCapture(source: unknown, purpose: unknown): boolean {
-  return (source === "CameraSource" || source === "ScreenSource") && ["CameraStill", "ReadControls", "ReadText", "DescribeScene", "TrackScene"].includes(purpose as string)
+  return (source === "CameraSource" || source === "ScreenSource") && (VISION_CAPTURE_PURPOSES as readonly string[]).includes(purpose as string)
+}
+export function visionDataUrl(value: unknown): boolean {
+  // Cheap prefix check only: a data URL is megabytes of visible ASCII, so
+  // do not run the blank-rendering scan over the whole payload per frame.
+  if (typeof value !== "string" || !value.startsWith("data:")) return false
+  const comma = value.indexOf(",")
+  return comma > 5 && comma < 128 && value.length > comma + 1 && /[A-Za-z0-9+/=]/.test(value[comma + 1])
 }
 export error VisionRefused { reason: string }
 
@@ -741,7 +749,7 @@ export class VisionService extends Service {
         throw new VisionRefused({ reason: "The capture authorization changed while the device was processing it." })
       }
 
-      if (visionValue(captured.dataUrl) === undefined) throw new VisionRefused({ reason: "The device returned no visible capture." })
+      if (!visionDataUrl(captured.dataUrl)) throw new VisionRefused({ reason: "The device returned no visible capture." })
       const elements = words(captured.controlTable, captureScale(captured.width, captured.sourceWidth), captureScale(captured.height, captured.sourceHeight))
       const ocr = elements.map((word) => word.text).join(" ")
 
@@ -858,13 +866,14 @@ export class VisionService extends Service {
     if (!subjectNamingAllowed(current, subject, trimmed, ownerRequested)) {
       throw new VisionRefused({ reason: "A stale, hidden, empty, or unauthorized subject cannot be named." })
     }
+    const subjectId = subject.subjectId.trim()
     const named: NamedSubject = {
-      subjectId: subject.subjectId,
+      subjectId,
       label: trimmed,
       frameRef: subject.frameRef,
       revision: subject.revision,
     }
-    this.#namedSubjects.set(subject.subjectId, named)
+    this.#namedSubjects.set(subjectId, named)
     return named
   }
 
@@ -874,13 +883,14 @@ export class VisionService extends Service {
     if (!subjectIsCurrent(current, subject)) {
       throw new VisionRefused({ reason: "A stale, hidden, or empty subject cannot be selected for tracking." })
     }
+    const subjectId = subject.subjectId.trim()
     const tracked: TrackedSubject = {
-      subjectId: subject.subjectId,
+      subjectId,
       frameRef: subject.frameRef,
       revision: subject.revision,
-      label: this.#namedSubjects.get(subject.subjectId)?.label,
+      label: this.#namedSubjects.get(subjectId)?.label,
     }
-    this.#trackedSubjects.set(subject.subjectId, tracked)
+    this.#trackedSubjects.set(subjectId, tracked)
     return tracked
   }
 

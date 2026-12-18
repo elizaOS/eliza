@@ -1,6 +1,6 @@
 // spec/vision/index.md, "Story: Control which of my visual sources the assistant can use"; spec/vision/index.md, "Returning a grounded screen description excludes unrequested images"; spec/vision/index.md, "VISION captures a still, reads the screen or describes a scene"; spec/vision/index.md, "Story: Name and track an observed subject with current evidence"
 import { assert, it } from "@effect/vitest"
-import { visionId, visionText, visionCapture, visionOcrWord, visionPrompt, visionSubject, visionValue } from "../src/index.vibe"
+import { VISION_CAPTURE_PURPOSES, visionDataUrl, visionId, visionText, visionCapture, visionOcrWord, visionPrompt, visionSubject, visionValue } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(visionText("\u200b"), undefined)
@@ -87,4 +87,18 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(visionId("\u0628\u200C\u0627"), "\u0628\u200C\u0627")
   assert.strictEqual(visionId("a\u200Bb"), undefined)
   assert.strictEqual(visionId("\uFE0F"), undefined)
+})
+
+it("capture purposes, data URL prefix and subject filter are pinned", () => {
+  for (const purpose of VISION_CAPTURE_PURPOSES) {
+    assert.strictEqual(visionCapture("CameraSource", purpose), true)
+    assert.strictEqual(visionCapture("ScreenSource", purpose), true)
+  }
+  assert.strictEqual(visionCapture("CameraSource", "\u200b"), false)
+  assert.strictEqual(visionDataUrl("data:image/png;base64,iVBORw0KGgo="), true)
+  assert.strictEqual(visionDataUrl("data:image/png;base64,\u200b"), false)
+  assert.strictEqual(visionDataUrl("data:image/png;base64,"), false)
+  assert.strictEqual(visionDataUrl("\u200b"), false)
+  assert.strictEqual(visionSubject({ subjectId: "subject-1", frameRef: "frame-1", label: "\u200b" }), false)
+  assert.strictEqual(visionSubject({ subjectId: "subject-1", frameRef: "frame-1", label: "Ana" }), true)
 })
