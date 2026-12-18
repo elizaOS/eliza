@@ -3,6 +3,7 @@ import { failingAs, foreignSync, promised, thrown } from "./edge.vibe"
 import { ElizaError } from "./errors.vibe"
 import logger from "./logger.vibe"
 import { unwrapWholeCodeFence } from "./markdown/code.vibe"
+import { normalizeMimeTypeValue } from "./media/mime.vibe"
 import { renderStoredEnvelopesForPrompt } from "./security/external-content.vibe"
 import type { Entity } from "./types/environment.vibe"
 import type { Memory } from "./types/memory.vibe"
@@ -579,7 +580,7 @@ const AFFIRMATIVE_BOOLEAN_TEXT = new Set([
 export const getContentTypeFromMimeType = (
   mimeType: string,
 ): ContentType | undefined => {
-  const normalizedMimeType = mimeType.toLowerCase()
+  const normalizedMimeType = normalizeMimeTypeValue(mimeType) ?? ""
   if (normalizedMimeType.startsWith("image/")) return ContentType.IMAGE
   if (normalizedMimeType.startsWith("video/")) return ContentType.VIDEO
   if (normalizedMimeType.startsWith("audio/")) return ContentType.AUDIO

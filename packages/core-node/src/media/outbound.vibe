@@ -5,7 +5,7 @@ import type { LookupFn } from "@elizaos/core"
 import { DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES, type ResolvedAttachmentBytes } from "./attachments.vibe"
 import { type FetchLike, fetchRemoteMedia, MediaFetchError, readResponseWithLimit } from "./fetch.vibe"
 import { trustedLocalMediaUrl } from "./local-store.vibe"
-import { extensionForMime } from "@elizaos/core"
+import { extensionForMime, normalizeMimeTypeValue } from "@elizaos/core"
 
 export type ResolveOutboundAttachmentOptions = {
   maxBytes?: number
@@ -72,7 +72,7 @@ function parseDataUrlHeader(header: string): { isBase64: boolean; mediaType: str
   const withoutFlag = isBase64
     ? trimmed.replace(DATA_URL_BASE64_SUFFIX_RE, "")
     : trimmed
-  const mediaType = withoutFlag.split(";")[0]?.trim() || undefined
+  const mediaType = normalizeMimeTypeValue(withoutFlag)
   return { isBase64, mediaType }
 }
 
@@ -110,7 +110,7 @@ effect function decodeDataUrl(
   const header = url.slice(5, comma)
   const payload = url.slice(comma + 1)
   const { isBase64, mediaType } = parseDataUrlHeader(header)
-  const mime = mediaType?.toLowerCase() || "application/octet-stream"
+  const mime = mediaType || "application/octet-stream"
 
   const buffer = foreign(() => dataUrlBytes(url, payload, isBase64, maxBytes)) catch effect (failure) => {
     throw failure.cause instanceof DataUrlMaxBytesError
@@ -166,8 +166,9 @@ effect function fetchLocalMediaStoreBytes(
   const buffer = try ensuring(inspected, effect {
     foreign(() => response.body?.cancel()) catch () => undefined
   })
-  const contentType = response.headers.get("content-type")?.split(";")[0]?.trim()
-    || "application/octet-stream"
+  const contentType = normalizeMimeTypeValue(
+    response.headers.get("content-type"),
+  ) || "application/octet-stream"
   const fileName = localUrl.pathname.split("/").pop()
   return {
     buffer,

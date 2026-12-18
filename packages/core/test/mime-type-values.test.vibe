@@ -1,0 +1,78 @@
+// spec/core/media.md, "Story: Infer media type with the established precedence"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  ContentType,
+  extensionForMime,
+  getContentTypeFromMimeType,
+  normalizeMimeTypeValue,
+} from "../src/index.vibe"
+
+describe('Shared MIME type reader (spec/core/media.md, "Story: Infer media type with the established precedence")', () => {
+  it("reads every spelling of a declared type as that type", () => {
+    for (const value of [
+      "image/png",
+      "IMAGE/PNG",
+      " image/png ",
+      "image/png; charset=utf-8",
+      "image/png ; charset=utf-8",
+      "\u200bimage/png",
+      "image/\u200bpng",
+      "image/png\u200b",
+      "\ufeffimage/png",
+      "ｉｍａｇｅ／ｐｎｇ",
+      "\u00a0image/png\u00a0",
+      "image / png",
+      "image\t/\tpng",
+      "image/png\u00ad",
+      "image/png\ufe0f",
+      "  IMAGE/PNG;CHARSET=UTF-8  ",
+    ]) {
+      assert.strictEqual(normalizeMimeTypeValue(value), "image/png", `${JSON.stringify(value)} must read as image/png`)
+    }
+  })
+
+  it("keeps ordinary and long vendor types unchanged (positive controls)", () => {
+    for (const value of [
+      "application/pdf",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "audio/x-m4a",
+      "image/svg+xml",
+      "text/plain",
+      "application/octet-stream",
+      "image/*",
+      "*/*",
+    ]) {
+      assert.strictEqual(normalizeMimeTypeValue(value), value)
+    }
+    assert.strictEqual(extensionForMime("image/png; charset=utf-8"), ".png")
+    assert.strictEqual(extensionForMime("ｉｍａｇｅ／ｐｎｇ"), ".png")
+    assert.strictEqual(getContentTypeFromMimeType(" image/png; charset=utf-8 "), ContentType.IMAGE)
+    assert.strictEqual(getContentTypeFromMimeType("AUDIO/MPEG"), ContentType.AUDIO)
+    assert.strictEqual(getContentTypeFromMimeType("application/pdf"), ContentType.DOCUMENT)
+  })
+
+  it("treats blank, blank-rendering and malformed values as absent", () => {
+    for (const value of [
+      undefined,
+      null,
+      "",
+      "   ",
+      "\u200b",
+      "\ufeff\u200b",
+      "image",
+      "image/",
+      "/png",
+      "image/png/extra",
+      "image//png",
+      "image/png x",
+      "not a mime",
+      "image/png\r\nX-Injected: 1",
+      "toString",
+      "__proto__",
+    ]) {
+      assert.strictEqual(normalizeMimeTypeValue(value), undefined, `${JSON.stringify(value)} must be absent`)
+    }
+    assert.strictEqual(getContentTypeFromMimeType("image"), undefined)
+    assert.strictEqual(extensionForMime("image/png\r\nX-Injected: 1"), undefined)
+  })
+})

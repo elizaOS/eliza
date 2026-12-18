@@ -1,12 +1,12 @@
 // spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"
-import { promised } from "@elizaos/core"
+import { normalizeMimeTypeValue, promised } from "@elizaos/core"
 import type { ContentType, Media } from "@elizaos/core"
 import { DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES, fetchRemoteMedia } from "./fetch.vibe"
 
 export { DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES }
 
 export function contentTypeForMime(mime?: string | null): ContentType {
-  const m = (mime ?? "").split(";")[0].trim().toLowerCase()
+  const m = normalizeMimeTypeValue(mime) ?? ""
   if (m.startsWith("image/")) return "image"
   if (m.startsWith("video/")) return "video"
   if (m.startsWith("audio/")) return "audio"
@@ -61,7 +61,7 @@ export function toMedia(
   if (typeof raw.size === "number" && Number.isFinite(raw.size) && raw.size >= 0) {
     media.size = raw.size
   }
-  const normalizedMime = raw.mimeType?.split(";")[0]?.trim().toLowerCase()
+  const normalizedMime = normalizeMimeTypeValue(raw.mimeType)
   if (normalizedMime) media.mimeType = normalizedMime
   return media
 }
