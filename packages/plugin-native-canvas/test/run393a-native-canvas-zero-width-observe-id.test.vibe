@@ -1,0 +1,28 @@
+import { assert, describe, it } from "@effect/vitest"
+import { observeCanvasRender, observeCanvasTouch, type CanvasFrame, type CanvasRenderEvent, type CanvasTouchEvent } from "../src/index.vibe"
+
+describe("canvas zero-width observe identity", () => {
+  it.effect("observes touch and render on the canvas its zero-width characters hide", effect () => {
+    const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+    const listeners = new Map<string, (raw: unknown) => void>()
+    const port = {
+      addListener: async (name: string, fn: (raw: unknown) => void) => {
+        listeners.set(name, fn)
+        return { remove: async () => undefined }
+      },
+    }
+    const touches: CanvasTouchEvent[] = []
+    const rendered: CanvasRenderEvent[] = []
+    const asked = "draw\u200bing\u2066\u2069\u206a\ufe0f"
+    try scoped(effect {
+      try observeCanvasTouch(() => frame, asked, (event) => { touches.push(event) }, port as never)
+      try observeCanvasRender(() => frame, asked, (event) => { rendered.push(event) }, port as never)
+      listeners.get("touch")?.({ type: "start", touches: [{ id: 1, x: 10, y: 20 }], timestamp: 500 })
+      listeners.get("render")?.({ timestamp: 1000, frameNumber: 1, fps: 60 })
+    })
+    try Effect.try(() => {
+      assert.deepStrictEqual(touches.map((event) => event.type), ["start"])
+      assert.deepStrictEqual(rendered.map((event) => event.frameNumber), [1])
+    })
+  })
+})
