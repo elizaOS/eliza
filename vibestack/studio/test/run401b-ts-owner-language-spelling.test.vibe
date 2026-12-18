@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { tsOwnerText, tsTarget, vibelangTarget } from "../../targets/ts.ts"
+
+it("A TypeScript owner reads past its spelling", () => {
+  assert.strictEqual(tsOwnerText(" vibe\u2066lang "), "vibelang")
+  assert.strictEqual(tsOwnerText("ts\u2069c"), "tsc")
+  assert.strictEqual(vibelangTarget.id, "vibelang")
+  assert.strictEqual(tsTarget.id, "ts")
+  assert.strictEqual(tsOwnerText("ow\u2066ner"), tsOwnerText("owner"))
+  assert.strictEqual(tsOwnerText("au\ufe0fto"), "auto")
+})
