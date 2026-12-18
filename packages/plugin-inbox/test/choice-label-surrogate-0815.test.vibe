@@ -1,0 +1,17 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import { assert, it } from "@effect/vitest"
+import { appendInboxTriageChoiceMarkers } from "../src/agent/choice-markers.vibe"
+import type { TriageEntry } from "../src/inbox/types.vibe"
+
+const entry = (senderName: string): TriageEntry =>
+  ({ id: "entry-1", senderName, channelName: "inbox" }) as unknown as TriageEntry
+
+it.effect("a choice label cut to length never splits a character (spec/inbox/triage.md, \"Story: Triage cross-channel messages once and never double-send a reply\")", effect () => {
+  const cut = appendInboxTriageChoiceMarkers("triage", [entry(`${"a".repeat(59)}\u{1f600}`)])
+  const kept = appendInboxTriageChoiceMarkers("triage", [entry(`${"a".repeat(58)}\u{1f600}`)])
+  try Effect.try(() => {
+    assert.isTrue(cut.isWellFormed())
+    assert.include(cut, `Reply to ${"a".repeat(59)}\n`)
+    assert.include(kept, `Reply to ${"a".repeat(58)}\u{1f600}\n`)
+  })
+})
