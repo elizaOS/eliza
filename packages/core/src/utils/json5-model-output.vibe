@@ -99,28 +99,16 @@ function repairJson5JsNumericLiterals(raw: string): string {
     return { end, text, empty: false }
   }
 
-  // Exact decimal form of a binary or octal digit string, by
-  // repeated multiply-and-add on decimal digits, so magnitudes
-  // past the safe-integer range keep every digit (the JSON5
-  // parse then rounds exactly like the JavaScript literal).
-  const radixDigitsToDecimal = (digits: string, radix: number): string => {
-    const decimal = [0]
-    for (let i = 0; i < digits.length; i++) {
-      let carry = digits.charCodeAt(i) - 48
-      for (let j = 0; j < decimal.length; j++) {
-        const value = (decimal[j] ?? 0) * radix + carry
-        decimal[j] = value % 10
-        carry = Math.floor(value / 10)
-      }
-      while (carry > 0) {
-        decimal.push(carry % 10)
-        carry = Math.floor(carry / 10)
-      }
-    }
-    let text = ""
-    for (let i = decimal.length - 1; i >= 0; i--) text += String(decimal[i] ?? 0)
-    return text
-  }
+  // Exact decimal form of a binary or octal digit string, so
+  // magnitudes past the safe-integer range keep every digit
+  // (the JSON5 parse then rounds exactly like the JavaScript
+  // literal). Converted through BigInt, whose parser is not
+  // quadratic in the digit count: this runs on model output,
+  // and a hand-rolled multiply-and-add over decimal digits
+  // would spend seconds on a literal with tens of thousands
+  // of digits that JSON5.parse previously refused fast.
+  const radixDigitsToDecimal = (digits: string, radix: number): string =>
+    BigInt(radix === 2 ? "0b" + digits : "0o" + digits).toString()
 
   // After a complete number token, a glued identifier
   // character, digit, underscore, dollar sign or decimal point
