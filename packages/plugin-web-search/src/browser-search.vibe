@@ -104,7 +104,7 @@ export function canSearchInBrowser(options?: SearchOptions): boolean {
   return Object.entries(options).every(
     ([name, value]) =>
       value === undefined ||
-      name === "limit" ||
+      (name === "limit" && typeof value === "number" && Number.isFinite(value) && value >= 0) ||
       name === "includeAnswer" ||
       (name === "offset" && value === 0) ||
       ((name === "type" || name === "topic") && value === "general") ||
@@ -452,7 +452,7 @@ effect function searchAuthorizedBrowserOnMachine(
       throw makeUnavailable("The browser search completion transition was refused.", { targetId, tabId })
     }
     const text = pageFrames.map((frame) => frame.text).join("\n\n")
-    const selected = options?.limit === undefined ? links : links.slice(0, options.limit)
+    const selected = options?.limit === undefined ? links : links.slice(0, Math.max(0, Math.floor(options.limit)))
     return {
       query: normalizedQuery,
       answer: options?.includeAnswer === false ? undefined : text,

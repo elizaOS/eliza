@@ -401,6 +401,10 @@ describe("Keyless search and public article fetch transport", () => {
 describe("Authorized browser-first web search", () => {
   it('routes provider-specific filters to keyless and honors saved profile precedence (spec/webSearch/index.md, "Story: Search the web through my selected profile")', async () => {
     expect(canSearchInBrowser({ limit: 5, includeAnswer: true })).toBe(true)
+    expect(canSearchInBrowser({ limit: 0 })).toBe(true)
+    expect(canSearchInBrowser({ limit: -1 })).toBe(false)
+    expect(canSearchInBrowser({ limit: Number.NaN })).toBe(false)
+    expect(canSearchInBrowser({ limit: Number.POSITIVE_INFINITY })).toBe(false)
     expect(canSearchInBrowser({ type: "news" })).toBe(false)
     expect(canSearchInBrowser({ searchDepth: "advanced" })).toBe(false)
 
