@@ -1,0 +1,37 @@
+// spec/workflow/hostedDigest.md, "Source freshness and newer results determine whether a retry offer is visible"
+import { assert, it } from "@effect/vitest"
+import { hostedDigests } from "../src/service/digests.vibe"
+
+it.live("re-saving a revoked digest source with confirmation revives it instead of reporting success while it stays revoked", effect () => {
+  const rows: { readonly id: string; readonly revoked: boolean }[] = []
+  const service = {
+    host: {},
+    owner: "owner",
+    lock: (try Semaphore.make(1)).withPermits(1),
+    now: Clock.currentTimeMillis,
+    db: (call: unknown) => call,
+    store: {
+      sources: effect () => rows,
+      saveSource: effect (_owner: string, source: { readonly id: string; readonly revoked: boolean }) => {
+        rows.splice(0, rows.length, source)
+      },
+    },
+  }
+  const digests = hostedDigests(service as never)
+  const input = {
+    id: "snapshot-revoke",
+    kind: "tasks",
+    label: "Tasks",
+    text: "Ship the release",
+    observedAt: new Date(Date.now() - 60_000).toISOString(),
+    expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+    confirmed: true,
+  }
+  const saved = try digests.saveSource(input)
+  assert.strictEqual((saved.source as { readonly revoked: boolean }).revoked, false)
+  try digests.revokeSource({ id: input.id, confirmed: true })
+  assert.strictEqual(rows[0]?.revoked, true)
+  const resaved = try digests.saveSource(input)
+  assert.strictEqual((resaved.source as { readonly revoked: boolean }).revoked, false)
+  assert.strictEqual(rows[0]?.revoked, false)
+})

@@ -70,8 +70,14 @@ function digestSources(service: WorkflowService) {
       const prior = (try db(store.sources(owner))).find((candidate) => candidate.id === id)
       if (prior !== undefined) {
         if (prior.revision !== source.revision) throw new WorkflowRefused({ status: 409, message: "Snapshot identity conflict" })
-        const { text: _text, ...metadata } = prior
-        return { source: metadata }
+        if (prior.revoked !== true) {
+          const { text: _text, ...metadata } = prior
+          return { source: metadata }
+        }
+        // A revoked source re-saved with confirmed: true is a fresh review,
+        // not an idempotent replay: fall through so freshness and live-grant
+        // checks run again and the save below clears the revocation instead
+        // of reporting success for a source that stays revoked.
       }
       const at = try now
       const observed = parseDigestTimestamp(observedAt)
