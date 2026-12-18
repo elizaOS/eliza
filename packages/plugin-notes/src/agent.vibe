@@ -349,9 +349,10 @@ export function notesKeepReturned(result: unknown): string[] {
   const seen = new Set<string>()
   return ids.filter((id): id is string => exact(id) && !seen.has(id as string) && (seen.add(id as string), true))
 }
-export function notesKeepRequest(messageId: unknown, now: unknown): boolean {
+export function notesKeepRequest(messageId: unknown, now: unknown, wallNow: unknown = Date.now()): boolean {
   return notesKeepExactId(messageId) !== undefined && notesKeepExactId(messageId) === messageId
     && typeof now === "number" && Number.isFinite(now) && now >= 0
+    && typeof wallNow === "number" && Number.isFinite(wallNow) && now <= wallNow + 10 * 60_000
 }
 type OwnerChoice = { readonly offeredIn: string; readonly offeredAt: number; readonly candidateIds: readonly string[]; readonly usedIn?: string }
 type ChoiceCache = Pick<IAgentRuntime, "getCache" | "setCache">

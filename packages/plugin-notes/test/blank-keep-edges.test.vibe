@@ -31,6 +31,8 @@ it("keep no owner choice by a blank-rendering returned note or clock", () => {
   assert.strictEqual(notesKeepRequest("message-1", 1000), true)
   assert.strictEqual(notesKeepRequest("\u200b", 1000), false)
   assert.strictEqual(notesKeepRequest("message-1", Number.NaN), false)
+  assert.strictEqual(notesKeepRequest("message-1", 1000 + 86_400_000, 1000), false)
+  assert.strictEqual(notesKeepRequest("message-1", Number.MAX_SAFE_INTEGER, 1000), false)
   assert.strictEqual(notesKeepValue(" owner "), "owner")
 })
 
