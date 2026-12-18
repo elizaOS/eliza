@@ -63,8 +63,9 @@ export effect function checkNativeSystemRole(
   device: SystemClient = System,
 ) {
   try requireSystemSurface(authority, "CheckSystemRole")
+  const askedRole = role.trim().toLowerCase() as typeof role
   const status = try tryPromise(() => device.getStatus())
-  const entry = status.roles.find((candidate) => candidate.role === role)
+  const entry = status.roles.find((candidate) => candidate.role === askedRole)
   return { status, role: entry, handoff: isSystemHandoff("CheckSystemRole") }
 }
 
@@ -74,7 +75,7 @@ export effect function requestNativeSystemRole(
   device: SystemClient = System,
 ) {
   try requireSystemSurface(authority, "RequestSystemRole")
-  const report = try tryPromise(() => device.requestRole({ role }))
+  const report = try tryPromise(() => device.requestRole({ role: role.trim().toLowerCase() as typeof role }))
   return { report, handoff: isSystemHandoff("RequestSystemRole") }
 }
 
@@ -103,7 +104,7 @@ export effect function openNativeSystemSettings(
   device: SystemClient = System,
 ) {
   try requireSystemSurface(authority, "OpenSystemSettings")
-  const result = try tryPromise(() => device.openSettingsPage({ page }))
+  const result = try tryPromise(() => device.openSettingsPage({ page: page.trim().toLowerCase() as typeof page }))
   return { result, handoff: isSystemHandoff("OpenSystemSettings") }
 }
 

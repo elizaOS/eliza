@@ -1,0 +1,24 @@
+import { assert, describe, it } from "@effect/vitest"
+import { checkNativeSystemRole, openNativeSystemSettings, requestNativeSystemRole } from "../src/index.vibe"
+
+describe("system capitalised role and page", () => {
+  it.effect("checks, requests and opens the role and page their capital letters name", effect () => {
+    const authority = { registered: true, foregroundOwner: true, capabilityAllowed: true, confirmedReset: true }
+    const asked: string[] = []
+    const device = {
+      getStatus: async () => ({
+        packageName: "ai.eliza.app",
+        roles: [{ role: "dialer", androidRole: "android.app.role.DIALER", held: false, available: true, holders: [] }],
+      }),
+      requestRole: async (input: { role: string }) => { asked.push(input.role); return { role: input.role, held: true, resultCode: -1 } },
+      openSettingsPage: async (input: { page: string }) => { asked.push(input.page); return { status: "opened", page: input.page, specific: true } },
+    }
+    const checked = try checkNativeSystemRole("Dialer" as never, authority, device as never)
+    try requestNativeSystemRole("Dialer" as never, authority, device as never)
+    try openNativeSystemSettings("Display" as never, authority, device as never)
+    try Effect.try(() => {
+      assert.strictEqual(checked.role?.role, "dialer")
+      assert.deepStrictEqual(asked, ["dialer", "display"])
+    })
+  })
+})
