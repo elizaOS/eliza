@@ -46,6 +46,14 @@ export function newIMessageEffectId(): string {
   return `imessage-effect:${randomId()}`
 }
 
+function firstNonBlankId(...values: ReadonlyArray<string | null | undefined>): string {
+  for (const value of values) {
+    const trimmed = value?.trim() ?? ""
+    if (trimmed !== "") return trimmed
+  }
+  return ""
+}
+
 export function verifyBlooioSignature(
   secret: Redacted.Redacted<SecretBlooioCredential>,
   signatureHeader: string | undefined,
@@ -136,7 +144,7 @@ export effect function parseBlooioInboundEffect(
   const data = envelope.data
   const channelId = data.channel_id.trim()
   if (!expectedChannelId.trim() || channelId !== expectedChannelId) return null
-  const messageId = (data.message_id ?? data.id ?? "").trim()
+  const messageId = firstNonBlankId(data.message_id, data.id)
   const sender = data.sender.trim()
   if (!messageId || !sender) return null
   const attachments: Array<{ readonly url: string; readonly name?: string }> = []
@@ -309,11 +317,20 @@ export effect function sendBlooioMessageEffect(
   input: SendBlooioMessageInput,
 ): IMessageSendResult!IMessageUnavailable {
   const baseUrl = (input.apiBaseUrl ?? BLOOIO_API_DEFAULT_BASE).replace(/\/+$/, "")
-  const chat = input.to.startsWith("chat_id:") ? input.to.slice("chat_id:".length) : ""
+  const chatTarget = input.to.trim().startsWith("chat_id:")
+  const chat = chatTarget ? input.to.trim().slice("chat_id:".length).trim() : ""
+  if (chatTarget && chat === "") {
+    return {
+      success: false,
+      chatId: input.to,
+      error: "Blooio chat target is blank; nothing was sent",
+    }
+  }
   const url = chat === ""
     ? `${baseUrl}/v4/messages`
     : `${baseUrl}/v4/chats/${encodeURIComponent(chat)}/messages`
-  const key = input.idempotencyKey ?? `imessage-${try Effect.try({ try: () => randomId(), catch: () => new IMessageUnavailable({ stage: "id" }) })}`
+  const givenKey = input.idempotencyKey?.trim() ?? ""
+  const key = givenKey !== "" ? givenKey : `imessage-${try Effect.try({ try: () => randomId(), catch: () => new IMessageUnavailable({ stage: "id" }) })}`
   const body = JSON.stringify(
     chat === "" ? { to: input.to, from: input.from, text: input.text } : { text: input.text },
   )
@@ -340,7 +357,7 @@ export effect function sendBlooioMessageEffect(
   const receipt = Schema.decodeUnknownEffect(BlooioSendReceiptSchema)(receiptBody) catch effect () => {
     throw new IMessageUnavailable({ stage: "delivery-unknown" })
   }
-  const id = (receipt.id ?? receipt.message_id ?? "").trim()
+  const id = firstNonBlankId(receipt.id, receipt.message_id)
   if (
     id === "" ||
     id.length > 256 ||

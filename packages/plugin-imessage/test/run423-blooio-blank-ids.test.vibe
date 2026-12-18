@@ -1,0 +1,124 @@
+// spec/imessage/index.md, "Blooio needs the signed raw body, exact configured channel and a dispatchable receipt state"
+import { assert, it } from "@effect/vitest"
+import { Schemas } from "../gen/imessage.effect.vibe"
+import { parseBlooioInbound, sendBlooioMessage } from "../src/index.vibe"
+
+module node {
+  import { Buffer } from "node:buffer"
+  import { createServer, type Server } from "node:http"
+
+  export interface BlooioCapture {
+    readonly baseUrl: string
+    readonly requests: Array<{ readonly path: string; readonly idempotencyKey: string }>
+    close(): Promise<void>
+  }
+
+  export async function startBlooioCapture(): Promise<BlooioCapture> {
+    const requests: Array<{ readonly path: string; readonly idempotencyKey: string }> = []
+    const server: Server = createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on("data", (chunk: Buffer) => chunks.push(chunk))
+      req.on("end", () => {
+        requests.push({
+          path: req.url ?? "",
+          idempotencyKey: String(req.headers["idempotency-key"] ?? ""),
+        })
+        res.writeHead(200, { "content-type": "application/json" })
+        // Blank primary id, real fallback id: the send did land.
+        res.end(JSON.stringify({ id: "", message_id: "blooio-msg-9", success: true }))
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+    const addr = server.address()
+    const port = typeof addr === "object" && addr ? addr.port : 0
+    return {
+      baseUrl: `http://127.0.0.1:${port}`,
+      requests,
+      close: () =>
+        new Promise<void>((resolve) => {
+          server.close(() => resolve())
+          server.closeAllConnections()
+        }),
+    }
+  }
+}
+import { startBlooioCapture } from node
+
+async function runBlankIdJourney(): Promise<void> {
+  const channelId = "chan_run423"
+  const body = (data: Record<string, unknown>) =>
+    JSON.stringify({ id: "evt-9", type: "message.received", created_at: 1_700_000_000, data })
+
+  // A blank message_id must not hide the id the envelope also carries.
+  const inbound = parseBlooioInbound(
+    body({ message_id: "", id: "bm-9", channel_id: channelId, sender: "+15552223333", text: "hi" }),
+    channelId,
+  )
+  assert.strictEqual(inbound?.messageId, "bm-9")
+  // Controls: a real message_id still wins; both blank still drops.
+  assert.strictEqual(
+    parseBlooioInbound(
+      body({ message_id: "bm-1", id: "bm-9", channel_id: channelId, sender: "+15552223333", text: "hi" }),
+      channelId,
+    )?.messageId,
+    "bm-1",
+  )
+  assert.strictEqual(
+    parseBlooioInbound(
+      body({ message_id: " ", id: "", channel_id: channelId, sender: "+15552223333", text: "hi" }),
+      channelId,
+    ),
+    null,
+  )
+
+  const server = await startBlooioCapture()
+  try {
+    const apiKey = Redacted.make(
+      Schema.decodeUnknownSync(Schemas.SecretBlooioCredential)("blooio_live_token"),
+    )
+    // Blank receipt id falls through to message_id instead of delivery-unknown,
+    // and a blank idempotency key is replaced with a fresh one.
+    const sent = await sendBlooioMessage({
+      apiKey,
+      from: "+15550001111",
+      to: "+15552223333",
+      text: "hello",
+      idempotencyKey: "   ",
+      apiBaseUrl: server.baseUrl,
+    })
+    assert.strictEqual(sent.success, true)
+    assert.strictEqual(sent.messageId, "blooio-msg-9")
+    assert.isTrue(server.requests[0]!.idempotencyKey.startsWith("imessage-"))
+
+    // A blank chat target is refused locally; no request leaves.
+    const blankChat = await sendBlooioMessage({
+      apiKey,
+      from: "+15550001111",
+      to: "chat_id: ",
+      text: "hello",
+      apiBaseUrl: server.baseUrl,
+    })
+    assert.strictEqual(blankChat.success, false)
+    assert.strictEqual(server.requests.length, 1)
+
+    // Control: a named chat still routes to that chat, key kept as given.
+    const chatSent = await sendBlooioMessage({
+      apiKey,
+      from: "+15550001111",
+      to: "chat_id: c9",
+      text: "hello",
+      idempotencyKey: "k-1",
+      apiBaseUrl: server.baseUrl,
+    })
+    assert.strictEqual(chatSent.success, true)
+    assert.strictEqual(server.requests[1]!.path, "/v4/chats/c9/messages")
+    assert.strictEqual(server.requests[1]!.idempotencyKey, "k-1")
+  } finally {
+    await server.close()
+  }
+}
+
+it.live(
+  'Blooio blank identifiers fall through to the real id and a blank chat sends nothing (spec/imessage/index.md, "Blooio needs the signed raw body, exact configured channel and a dispatchable receipt state")',
+  () => tryPromise(() => runBlankIdJourney()),
+)
