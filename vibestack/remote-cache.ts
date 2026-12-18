@@ -120,7 +120,8 @@ async function authorize(request: Request, env: CacheEnvironment): Promise<Role>
   if (!TOKEN.test(env.CACHE_READ_TOKEN ?? "") || !TOKEN.test(env.CACHE_WRITE_TOKEN ?? "")
     || env.CACHE_READ_TOKEN === env.CACHE_WRITE_TOKEN) throw new RequestError(503, "Cache credentials are not configured");
   const box = TOKEN.test(env.CACHE_BOX_TOKEN ?? "") && env.CACHE_BOX_TOKEN !== env.CACHE_READ_TOKEN && env.CACHE_BOX_TOKEN !== env.CACHE_WRITE_TOKEN ? env.CACHE_BOX_TOKEN : undefined;
-  const token = request.headers.get("Authorization")?.match(/^Bearer ([!-~]{32,512})$/)?.[1];
+  // The auth scheme is case-insensitive (RFC 7235): `bearer` names the same scheme as `Bearer`.
+  const token = request.headers.get("Authorization")?.match(/^Bearer ([!-~]{32,512})$/i)?.[1];
   if (!token) throw new RequestError(401, "Unauthorized");
   const [provided, read, write, boxed] = await Promise.all([
     digestToken(token),
