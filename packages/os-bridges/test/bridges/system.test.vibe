@@ -427,3 +427,19 @@ it.live("Show my apps and open the one I chose (spec/os/android/home.md, \"Story
     },
   ))
 })
+
+it.live("Report no location accuracy or background grant without a location grant (spec/os/android/system.md, \"A location fix needs a grant at the time of the read, and a cached fix is never older than asked\")", () => effect {
+  const phone = device({ grant: "denied", accuracy: "precise" })
+  const located = androidLocation(phone)
+  const location = locationClient(located.plugin, located.name)
+  const deniedPrecise = try refusal(() => location.checkPermissions())
+  phone.accuracy = "none"
+  const denied = try promise(() => location.checkPermissions())
+  phone.grant = "granted"
+  phone.accuracy = "precise"
+  const granted = try promise(() => location.checkPermissions())
+  try Effect.try(() => assert.deepStrictEqual(
+    [deniedPrecise, denied, granted],
+    ["MalformedReply", { location: "denied", accuracy: "none" }, { location: "granted", accuracy: "precise" }],
+  ))
+})

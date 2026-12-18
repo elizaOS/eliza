@@ -32,7 +32,11 @@ schema Coords {
   timestamp: number
 }
 schema Position { coords: Coords; cached: boolean }
-schema Grant { location: "granted" | "denied" | "prompt"; accuracy?: "precise" | "approximate" | "none"; background?: "granted" | "denied" | "prompt" }
+const Grant = Schema.Struct({
+  location: Schema.Literals(["granted", "denied", "prompt"]),
+  accuracy: Schema.optionalKey(Schema.Literals(["precise", "approximate", "none"])),
+  background: Schema.optionalKey(Schema.Literals(["granted", "denied", "prompt"])),
+}).check(Schema.makeFilter((grant) => grant.location === "granted" || ((grant.accuracy === undefined || grant.accuracy === "none") && grant.background !== "granted")))
 schema Failure { code: "PERMISSION_DENIED" | "POSITION_UNAVAILABLE" | "TIMEOUT" | "UNKNOWN"; message: string }
 
 export function accessOf(grant: LocationPermissionStatus): LocationAccess {
