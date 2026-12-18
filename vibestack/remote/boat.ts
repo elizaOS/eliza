@@ -178,7 +178,8 @@ export function addressOf(info: unknown): { host: string; port: number | null } 
   const endpoint = findKey(info, "sshEndpoint");
   if (typeof endpoint === "string" && endpoint) {
     const match = endpoint.match(/^\[?([^\]]+?)\]?:(\d+)$/);
-    if (match) return { host: match[1]!, port: Number(match[2]) };
+    if (match && Number(match[2]) >= 1 && Number(match[2]) <= 65535) return { host: match[1]!, port: Number(match[2]) };
+    if (match) { const ip = findKey(info, "ip"); return typeof ip === "string" && ip ? { host: ip, port: null } : null; }
     return { host: endpoint, port: null };
   }
   const ip = findKey(info, "ip");
