@@ -1670,3 +1670,14 @@ it.live(`Hear Maps answer in its own words and isolate navigation relays per run
     isolated: [200, 409],
   }))
 })
+
+it.effect('A Maps search returns no more places than the limit it asked for (spec/maps/routing.md, "A place named with its locality is taken only from that locality, and otherwise Maps asks which one")', effect () => {
+  const { link, bodies } = linkFake()
+  const limited = try mapsService(link).search("the Ferry Plaza", undefined, 2)
+  const unbounded = try mapsService(link).search("the Ferry Plaza", undefined, Number.NaN)
+  try Effect.try(() => {
+    assert.deepStrictEqual(limited.places.map((found) => found.id), ["plaza", "plaza-market"])
+    assert.strictEqual(unbounded.places.length, 3)
+    assert.deepStrictEqual(bodies.map((entry) => (entry.body as { readonly limit?: number }).limit), [2, undefined])
+  })
+})
