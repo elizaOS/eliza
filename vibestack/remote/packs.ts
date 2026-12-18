@@ -121,8 +121,11 @@ export function unpack(bytes: Uint8Array): PackEntry[] {
     return buffer.subarray(at - length, at);
   };
   const entries: PackEntry[] = [];
+  const names = new Set<string>();
   while (at < buffer.length) {
     const name = decoder.decode(field(field(4).readUInt32BE()));
+    if (names.has(name)) throw new Error("duplicate pack entry");
+    names.add(name);
     entries.push({ name, bytes: field(field(4).readUInt32BE()) });
   }
   return entries;
