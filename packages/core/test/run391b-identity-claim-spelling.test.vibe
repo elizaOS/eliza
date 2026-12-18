@@ -1,0 +1,31 @@
+import { assert, describe, it } from "@effect/vitest"
+import { identityDeliveryClaimsAuthoritative, identityText, identityValue, orderIdentityDeliveryClaims, resolveDeliveryClaim } from "../src/types/identity.vibe"
+
+it("An identity claim reads past its spelling", () => {
+  assert.strictEqual(identityText(" active\u2066 "), "active")
+  assert.strictEqual(identityDeliveryClaimsAuthoritative("yes\u2069"), true)
+  assert.deepStrictEqual(identityValue({ ["status\u206a"]: "active\ufe0f", connectorId: "discord\u2066" }), { status: "active", connectorId: "discord" })
+  const ordered = orderIdentityDeliveryClaims([{ connectorId: "b\u2066", connectorAccountId: "2", externalSubjectId: "s", id: "2" }, { connectorId: "a\u2069", connectorAccountId: "1", externalSubjectId: "s", id: "1" }] as never)
+  assert.deepStrictEqual(ordered.map((claim) => claim.id), ["1", "2"])
+  assert.strictEqual(identityDeliveryClaimsAuthoritative("no\u2066"), false)
+})
+
+describe("specified-but-empty connector selection", () => {
+  it.effect("matches nothing for an invisible-only connector or account", effect () => {
+    const cluster = {
+      canonicalPrincipalId: "principal-1", generation: 1,
+      claims: [{ id: "claim-1", connectorId: "discord", connectorAccountId: "account-1", externalSubjectId: "subject-1", handle: null, status: "active", verification: "verified" }],
+    }
+    const resolve = (request: object) => resolveDeliveryClaim(
+      { agentId: "agent-1", principalId: "principal-1", ...request } as never,
+      async () => cluster as never,
+      async (_agentId: string, claims: readonly unknown[]) => claims as never,
+    )
+    const invisibleConnector = try resolve({ connectorId: "\u2066" })
+    const invisibleAccount = try resolve({ connectorId: "discord", connectorAccountId: "\u2066" })
+    try Effect.try(() => {
+      assert.strictEqual(invisibleConnector.decision, "no_claim")
+      assert.strictEqual(invisibleAccount.decision, "no_claim")
+    })
+  })
+})

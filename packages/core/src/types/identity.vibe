@@ -96,12 +96,45 @@ export interface IdentityCluster {
   readAt: string
 }
 
+// eslint-disable-next-line no-control-regex
+export function identityText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim()
+}
+
+export function identityValue(value: unknown, seen: WeakSet<object> = new WeakSet()): unknown {
+  if (typeof value === "string") return identityText(value)
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return null
+    seen.add(value)
+    try { return value.map((item) => identityValue(item, seen)) } finally { seen.delete(value) }
+  }
+  if (typeof value === "object" && value !== null) {
+    if (seen.has(value)) return null
+    seen.add(value)
+    try {
+      const plain: Record<string, unknown> = {}
+      for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+        const normalized = identityText(key)
+        // Exact spelling wins over a decorated twin, in either order.
+        if (key !== normalized && Object.prototype.hasOwnProperty.call(plain, normalized)) continue
+        Object.defineProperty(plain, normalized, { value: identityValue(item, seen), enumerable: true, writable: true, configurable: true })
+      }
+      return plain
+    } finally { seen.delete(value) }
+  }
+  return value
+}
+
+export function identityName(value: unknown): string {
+  return typeof value === "string" ? identityText(value) : ""
+}
+
 export const IDENTITY_DELIVERY_CLAIMS_AUTHORITATIVE_SETTING = "IDENTITY_DELIVERY_CLAIMS_AUTHORITATIVE" as const
 
 export function identityDeliveryClaimsAuthoritative(value: unknown): boolean {
   if (value === true) return true
   if (typeof value !== "string") return false
-  const normalized = value.trim().toLowerCase()
+  const normalized = identityText(value).toLowerCase()
   return (
     normalized === "true"
     || normalized === "1"
@@ -122,9 +155,9 @@ export function orderIdentityDeliveryClaims(
 ): IdentityClaim[] {
   const keyed = claims.map((claim) => ({
     claim,
-    key: `${claim.connectorId}\u0000${claim.connectorAccountId}\u0000${
-      claim.handle ?? ""
-    }\u0000${claim.externalSubjectId}\u0000${claim.id}`,
+    key: `${identityText(claim.connectorId)}\^@${identityText(claim.connectorAccountId)}\^@${
+      identityText(claim.handle ?? "")
+    }\^@${identityText(claim.externalSubjectId)}\^@${identityText(claim.id)}`,
   }))
   keyed.sort((left, right) => left.key.localeCompare(right.key))
   return keyed.map((entry) => entry.claim)
@@ -377,7 +410,7 @@ export type IdentityPersonLinkVerification =
     reason: "no_attestation"
   }
 
-effect function resolveDeliveryClaim(
+export effect function resolveDeliveryClaim(
   request: ResolveIdentityDeliveryClaimRequest,
   getCluster: (agentId: UUID, principalId: UUID) => Promise<IdentityCluster | null>,
   filterEligible: (agentId: UUID, claims: readonly IdentityClaim[]) => Promise<readonly IdentityClaim[]>,
@@ -388,37 +421,42 @@ effect function resolveDeliveryClaim(
     reason: Extract<IdentityDeliveryClaimResolution, { decision: "no_claim" }>["reason"],
   ): IdentityDeliveryClaimResolution => ({
     decision: "no_claim",
-    requestedPrincipalId: request.principalId,
-    canonicalPrincipalId,
+    requestedPrincipalId: identityText(request.principalId) as UUID,
+    canonicalPrincipalId: canonicalPrincipalId === null ? null : identityText(canonicalPrincipalId) as UUID,
     generation,
     reason,
   })
-  const cluster = try foreign(() => getCluster(request.agentId, request.principalId))
+  const cluster = try foreign(() => getCluster(identityText(request.agentId) as UUID, identityText(request.principalId) as UUID))
   if (!cluster) return noClaim(null, null, "principal_not_found")
-  const { canonicalPrincipalId, generation } = cluster
-  const verified = cluster.claims.filter(
+  const canonicalPrincipalId = identityText(cluster.canonicalPrincipalId) as UUID
+  const generation = cluster.generation
+  const claims = cluster.claims.map((claim) => identityValue(claim) as IdentityClaim)
+  const verified = claims.filter(
     (claim) =>
-      claim.status === "active"
-      && (claim.verification === "verified" || claim.verification === "owner_bound"),
+      identityName(claim.status) === "active"
+      && (identityName(claim.verification) === "verified" || identityName(claim.verification) === "owner_bound"),
   )
   if (verified.length === 0) return noClaim(canonicalPrincipalId, generation, "no_active_verified_claim")
-  const connectorId = request.connectorId?.trim().toLowerCase()
-  const connectorClaims = connectorId
-    ? verified.filter((claim) => claim.connectorId.trim().toLowerCase() === connectorId)
-    : verified
+  // Absent is unspecified; specified-but-empty after normalisation
+  // matches nothing instead of widening to every verified claim.
+  const connectorId = request.connectorId === undefined ? undefined : identityText(request.connectorId).toLowerCase()
+  const connectorClaims = connectorId === undefined
+    ? verified
+    : verified.filter((claim) => connectorId !== "" && identityText(claim.connectorId).toLowerCase() === connectorId)
   if (connectorClaims.length === 0) return noClaim(canonicalPrincipalId, generation, "no_connector_claim")
-  const accountClaims = request.connectorAccountId
-    ? connectorClaims.filter((claim) => claim.connectorAccountId === request.connectorAccountId)
-    : connectorClaims
+  const accountId = request.connectorAccountId === undefined ? undefined : identityText(request.connectorAccountId)
+  const accountClaims = accountId === undefined
+    ? connectorClaims
+    : connectorClaims.filter((claim) => accountId !== "" && identityText(claim.connectorAccountId) === accountId)
   if (accountClaims.length === 0) return noClaim(canonicalPrincipalId, generation, "no_account_claim")
-  const eligibleClaims = try foreign(() => filterEligible(request.agentId, accountClaims))
+  const eligibleClaims = (try foreign(() => filterEligible(identityText(request.agentId) as UUID, accountClaims))).map((claim) => identityValue(claim) as IdentityClaim)
   if (eligibleClaims.length === 0) return noClaim(canonicalPrincipalId, generation, "connector_account_ineligible")
   const ordered = orderIdentityDeliveryClaims(eligibleClaims)
   const claim = ordered[0]
   if (ordered.length === 1 && claim) {
     return {
       decision: "resolved",
-      requestedPrincipalId: request.principalId,
+      requestedPrincipalId: identityText(request.principalId) as UUID,
       canonicalPrincipalId,
       claim,
       generation,
@@ -426,7 +464,7 @@ effect function resolveDeliveryClaim(
   }
   return {
     decision: "ambiguous",
-    requestedPrincipalId: request.principalId,
+    requestedPrincipalId: identityText(request.principalId) as UUID,
     canonicalPrincipalId,
     claims: ordered,
     generation,
