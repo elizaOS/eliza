@@ -1,6 +1,6 @@
 // spec/meetings/index.md, "Meetings actions and providers serve owner-only meeting capture and bounded transcripts"; spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"; spec/meetings/import.md, "Transcript retrieval windows stay strictly bounded in segment count and character budget"; spec/meetings/disclosure.md, "Story: Enforce fail-closed transcript disclosure on session reads"
 import { assert, it } from "@effect/vitest"
-import { meetingsReplyId, meetingsReplyText, meetingsReplyContext, meetingsReplyTagged, meetingsReplyText, meetingsReplyValue } from "../src/actions.vibe"
+import { meetingsReplyId, meetingsReplyText, meetingsReplyContext, meetingsReplyTagged, meetingsReplyDisplayText, meetingsReplyValue } from "../src/actions.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(meetingsReplyText("\u200b"), undefined)
@@ -29,8 +29,8 @@ it("act on no meeting by a blank-rendering access context", () => {
   assert.deepStrictEqual(meetingsReplyContext({ role: "\u200bOWNER" }), {})
   assert.deepStrictEqual(meetingsReplyContext({ isOwner: "yes" }), {})
   assert.strictEqual(meetingsReplyContext(undefined), undefined)
-  assert.strictEqual(meetingsReplyText("Joined"), "Joined")
-  assert.strictEqual(meetingsReplyText("\u200b"), "")
+  assert.strictEqual(meetingsReplyDisplayText("Joined"), "Joined")
+  assert.strictEqual(meetingsReplyDisplayText("\u200b"), "")
   assert.strictEqual(meetingsReplyTagged({ tag: "SomeText", given: "session-1" }), "session-1")
   assert.strictEqual(meetingsReplyTagged({ tag: "SomeText", given: "\u200b" }), undefined)
   assert.strictEqual(meetingsReplyValue(" owner "), "owner")

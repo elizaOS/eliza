@@ -285,7 +285,7 @@ export function meetingsReplyContext(ctx: unknown): Record<string, unknown> | un
       record[key] !== undefined && meetingsReplyExactId(record[key]) === undefined)
   return malformed ? {} : record
 }
-export function meetingsReplyText(text: unknown): string {
+export function meetingsReplyDisplayText(text: unknown): string {
   return typeof text === "string" && meetingsReplyText2(text) ? text : ""
 }
 function meetingsReplyText2(text: string): boolean {
