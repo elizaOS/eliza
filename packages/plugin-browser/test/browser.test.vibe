@@ -662,6 +662,7 @@ it.effect('Arbitrate visible embedded and owned browsers with monotonic epoch fe
   ownedRevoke = { accepted: false, kindPresent: true, kind: "STALE_REF", code: "STALE_REF" }
   embeddedRevoke = { accepted: true, kind: "", code: "" }
   const softRevoke = try arbitrator.revokeTask("task-1", "bind-1", 2)
+  const dispatchAfterAcceptedRevoke = try arbitrator.dispatchOperation("task-1", "bind-1", { op: "click" }, { cleanup: true })
   const begun = try arbitrator.step("task-race", { type: "beginBind", epoch: 3 })
   const chosen = try arbitrator.step("task-race", { type: "choosePeer", active: "EmbeddedPeer" })
   const overtakenBy = try arbitrator.recordCompetingBind("task-race", { epoch: 4, capturedPeer: "NoPeer", settledPeer: "OwnedPeer" })
@@ -695,6 +696,7 @@ it.effect('Arbitrate visible embedded and owned browsers with monotonic epoch fe
     assert.strictEqual(staleAfterRevoke.kind, "refused")
     assert.strictEqual(softRevoke.kind, "accepted")
     assert.strictEqual(softRevoke.kind === "accepted" ? softRevoke.peer : "", "EmbeddedPeer")
+    assert.strictEqual(dispatchAfterAcceptedRevoke.kind, "stale-ref")
     assert.strictEqual(begun?.phase, "NeedPage")
     assert.strictEqual(chosen?.phase, "PeerCall")
     assert.strictEqual(overtakenBy?.boundPeer, "OwnedPeer")
