@@ -1,7 +1,7 @@
 // spec/blocker/index.md, "Story: Block distractions for a chosen interval"; spec/blocker/index.md, "A requested app is named by the id its device installed, whatever its letter case"; spec/blocker/index.md, "Observations and expiry callbacks only affect the matching generation"; spec/blocker/index.md, "Focus blocking actions and status are offered only to the owner"
 import { assert, it } from "@effect/vitest"
 import type { AppBlockerPlugin, AppBlockerStatus, BlockAppsOptions, InstalledApp } from "@elizaos/capacitor-appblocker"
-import type { WebsiteBlockerPlugin } from "@elizaos/capacitor-websiteblocker"
+import type { WebsiteBlockerPlugin, WebsiteBlockerStatus } from "@elizaos/capacitor-websiteblocker"
 import { AgentRuntime, stringToUuid } from "@elizaos/core"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import defaultBlockerPlugin, {
@@ -88,6 +88,45 @@ it.effect('A website block lowercases its domains and never reads the installed 
     const relative = try enableFocus({ ownerId: owner("owner-2"), blockKind: "WebsiteBlock", targets: ["//Video.Example/watch?v=1"], deadline: 30 * 60_000 })
     const bareScheme = try enableFocus({ ownerId: owner("owner-3"), blockKind: "WebsiteBlock", targets: ["https:News.Example/story"], deadline: 30 * 60_000 })
     try equal({ phase: block.phase, targets: block.targets, relativeTargets: relative.targets, bareSchemeTargets: bareScheme.targets, asked }, { phase: "Blocking", targets: ["social.example"], relativeTargets: ["video.example"], bareSchemeTargets: ["news.example"], asked: ["apply:social.example", "apply:video.example", "apply:news.example"] })
+  }
+})
+
+it.effect('A website block clears against the domains the owner requested, not the expanded rule list the device reports blocking (spec/blocker/index.md, "Story: Block distractions for a chosen interval"; spec/nativeWebsiteblocker/index.md, "A block is authorized only by the selected engine and its normalized domain scope")', effect () => {
+  let requested: string[] = []
+  let stops = 0
+  const status = (): WebsiteBlockerStatus => ({
+    status: requested.length > 0 ? "active" : "inactive", available: true, active: requested.length > 0, hostsFilePath: null, endsAt: null,
+    websites: requested, requestedWebsites: requested,
+    blockedWebsites: requested.flatMap((domain) => domain === "x.com" ? [domain, "www.x.com", "mobile.x.com", "twitter.com", "t.co"] : [domain, `www.${domain}`]),
+    allowedWebsites: [], matchMode: "exact", canUnblockEarly: true, requiresElevation: false, engine: "vpn-dns", platform: "android",
+    supportsElevationPrompt: false, elevationPromptMethod: "vpn-consent", permissionStatus: "granted",
+  })
+  const website: WebsiteBlockerPlugin = {
+    checkPermissions: async () => ({ status: "granted", canRequest: false, canOpenSettings: false, settingsTarget: null, engine: "vpn-dns" }),
+    requestPermissions: async () => ({ status: "granted", canRequest: false, canOpenSettings: false, settingsTarget: null, engine: "vpn-dns" }),
+    openSettings: async () => ({ opened: false, target: "vpn", actualTarget: "vpn", reason: null }),
+    getStatus: async () => status(),
+    startBlock: async (options) => {
+      requested = Array.isArray(options.websites) ? [...options.websites] : []
+      return { success: true, endsAt: null, request: { websites: requested, durationMinutes: typeof options.durationMinutes === "number" ? options.durationMinutes : null } }
+    },
+    stopBlock: async () => {
+      stops += 1
+      requested = []
+      return { success: true, removed: true, status: { active: false, endsAt: null, websites: [], canUnblockEarly: true, requiresElevation: false } }
+    },
+  }
+  provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, createNativeFocusBackend(appPort(device([])), website)) {
+    const block = try enableFocus({ ownerId: owner("owner-web"), blockKind: "WebsiteBlock", targets: ["example.com", "x.com"], deadline: 30 * 60_000 })
+    const held = requested
+    requested = ["other.example"]
+    const refused = try clearFocus(owner("owner-web"), "WebsiteBlock", block.generation, false)
+    requested = held
+    const cleared = try clearFocus(owner("owner-web"), "WebsiteBlock", block.generation, false)
+    try equal(
+      { phase: block.phase, targets: block.targets, refused: refused.phase, cleared: cleared.phase, stops },
+      { phase: "Blocking", targets: ["example.com", "x.com"], refused: "Blocking", cleared: "BlockIdle", stops: 1 },
+    )
   }
 })
 

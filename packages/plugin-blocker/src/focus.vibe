@@ -88,7 +88,7 @@ effect function nativeFocusStatus(kind: BlockKind, app: AppBlockerPlugin, websit
         return { active: status.active, targets: status.blockedPackageNames }
       }
       const status = await website.getStatus()
-      return { active: status.active, targets: status.blockedWebsites }
+      return { active: status.active, targets: status.requestedWebsites }
     },
     catch: () => new FocusBackendFailed({ operation: "read", reason: "device focus status is unavailable" }),
   })
