@@ -1,0 +1,12 @@
+// spec/assistant/reminders.md, "Propose a reminder or alarm on my phone only as I asked"
+import { assert, it } from "@effect/vitest"
+import { describeClockDays } from "../src/clock.vibe"
+
+it.effect('A repeating alarm is described by the distinct valid days it repeats on (spec/assistant/reminders.md, "Propose a reminder or alarm on my phone only as I asked")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(describeClockDays([1, 2, 3, 4, 5, 6, 7]), "every day")
+    assert.strictEqual(describeClockDays([1, 1, 2, 3, 4, 5, 6]), "Sun, Mon, Tue, Wed, Thu, Fri")
+    assert.strictEqual(describeClockDays([6, 2, 3, 4, 5, 2]), "weekdays")
+    assert.strictEqual(describeClockDays([0, 2, 8, 2.5]), "Mon")
+  })
+})
