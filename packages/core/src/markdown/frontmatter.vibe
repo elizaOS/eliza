@@ -35,6 +35,43 @@ function normalizeNewlines(value: string): string {
   return value.replace(/\r\n?/g, "\n")
 }
 
+function expandedFrontmatterWithinBound(
+  value: unknown,
+  maxDepth: number,
+): boolean {
+  const heights = new Map<object, number>()
+  const ancestors = new Set<object>()
+
+  function height(node: unknown): number | undefined {
+    if (node === null || typeof node !== "object") return 0
+    const known = heights.get(node)
+    if (known !== undefined) return known
+    if (ancestors.has(node)) return undefined
+    ancestors.add(node)
+    let tallest = 0
+    const children = Array.isArray(node) ? node : Object.values(node)
+    for (const child of children) {
+      const childHeight = height(child)
+      if (childHeight === undefined) {
+        ancestors.delete(node)
+        return undefined
+      }
+      if (childHeight > tallest) tallest = childHeight
+      if (tallest > maxDepth + 1) {
+        ancestors.delete(node)
+        return undefined
+      }
+    }
+    ancestors.delete(node)
+    const result = tallest + 1
+    heights.set(node, result)
+    return result
+  }
+
+  const expandedHeight = height(value)
+  return expandedHeight !== undefined && expandedHeight <= maxDepth + 1
+}
+
 function preflightFrontmatter(
   text: string,
   maxDepth: number,
@@ -110,6 +147,9 @@ export function parseFrontmatterDocument(
   }
   if (!isPlainObject(parsed)) {
     return { kind: "invalid", code: "invalid-root", body, raw }
+  }
+  if (!expandedFrontmatterWithinBound(parsed, maxDepth)) {
+    return { kind: "invalid", code: "nest-bound", body, raw }
   }
   return { kind: "parsed", frontmatter: parsed, body, raw }
 }
