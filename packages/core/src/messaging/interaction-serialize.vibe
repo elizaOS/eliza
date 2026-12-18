@@ -20,23 +20,38 @@ function serializeForm(block: FormInteraction): string {
   return `[FORM]\n${JSON.stringify(body)}\n[/FORM]`
 }
 
+function singleLine(value: string): string {
+  return value.replace(/[\r\n]+/g, " ").trim()
+}
+
+function optionHead(value: string, encodeColon: boolean): string {
+  const encoded = singleLine(value).replace(/%/g, "%25").replace(/=/g, "%3d")
+  return encodeColon ? encoded.replace(/:/g, "%3a") : encoded
+}
+
+function headerToken(value: string): string {
+  return value.replace(/[\s[\]]+/g, "-")
+}
+
 function serializeChoice(block: ChoiceInteraction): string {
-  const lines = block.options.map((o) => `${o.value}=${o.label}`).join("\n")
+  const lines = block.options
+    .map((o) => `${optionHead(o.value, false)}=${singleLine(o.label)}`)
+    .join("\n")
   const flags = block.allowCustom ? " allow_custom" : ""
-  return `[CHOICE:${block.scope} id=${block.id}${flags}]\n${lines}\n[/CHOICE]`
+  return `[CHOICE:${headerToken(block.scope)} id=${headerToken(block.id)}${flags}]\n${lines}\n[/CHOICE]`
 }
 
 function serializeFollowups(block: FollowupsInteraction): string {
   const lines = block.options
     .map(
-      (o) => `${o.kind === "reply" ? o.payload : `${o.kind}:${o.payload}`}=${o.label}`,
+      (o) => `${o.kind === "reply" ? optionHead(o.payload, true) : `${o.kind}:${optionHead(o.payload, true)}`}=${singleLine(o.label)}`,
     )
     .join("\n")
-  return `[FOLLOWUPS id=${block.id}]\n${lines}\n[/FOLLOWUPS]`
+  return `[FOLLOWUPS id=${headerToken(block.id)}]\n${lines}\n[/FOLLOWUPS]`
 }
 
 function serializeTask(block: TaskInteraction): string {
-  return `[TASK:${block.threadId}]${block.title}[/TASK]`
+  return `[TASK:${headerToken(block.threadId)}]${singleLine(block.title)}[/TASK]`
 }
 
 export function serializeInteractionBlock(block: InteractionBlock): string {
