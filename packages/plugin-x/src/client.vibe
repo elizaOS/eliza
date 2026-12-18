@@ -127,8 +127,14 @@ export function fullTweetText(tweet: Pick<RawTweetV2, "text" | "note_tweet">): s
   return tweet.note_tweet?.text ?? tweet.text ?? ""
 }
 
+function tweetIdText(value: string | undefined): string {
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  return value?.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() ?? ""
+}
+
 export function parseTweetPayload(tweetV2: RawTweetV2, includes?: RawIncludesV2): Tweet {
-  const user = includes?.users?.find((u) => u.id === tweetV2.author_id)
+  const authorId = tweetIdText(tweetV2.author_id)
+  const user = includes?.users?.find((u) => tweetIdText(u.id) === authorId)
   const mediaKeys = tweetV2.attachments?.media_keys ?? []
   const photos: Photo[] = []
   const videos: Video[] = []
@@ -173,25 +179,25 @@ export function parseTweetPayload(tweetV2: RawTweetV2, includes?: RawIncludesV2)
     }
   }
 
-  const repliedRef = tweetV2.referenced_tweets?.find((r) => r.type === "replied_to")
-  const quotedRef = tweetV2.referenced_tweets?.find((r) => r.type === "quoted")
-  const retweetedRef = tweetV2.referenced_tweets?.find((r) => r.type === "retweeted")
+  const repliedId = tweetIdText(tweetV2.referenced_tweets?.find((r) => r.type === "replied_to")?.id)
+  const quotedId = tweetIdText(tweetV2.referenced_tweets?.find((r) => r.type === "quoted")?.id)
+  const retweetedId = tweetIdText(tweetV2.referenced_tweets?.find((r) => r.type === "retweeted")?.id)
 
   return {
-    id: tweetV2.id,
+    id: tweetIdText(tweetV2.id),
     text: fullTweetText(tweetV2),
-    userId: tweetV2.author_id ?? "",
+    userId: authorId,
     username: user?.username ?? "",
     name: user?.name ?? "",
-    conversationId: tweetV2.conversation_id,
+    conversationId: tweetV2.conversation_id === undefined ? undefined : tweetIdText(tweetV2.conversation_id),
     timestamp:
       tweetV2.created_at !== undefined
         ? parseIsoTimestampSec(tweetV2.created_at)
         : Date.now() / 1000,
-    permanentUrl: `https://twitter.com/i/status/${tweetV2.id}`,
+    permanentUrl: `https://twitter.com/i/status/${tweetIdText(tweetV2.id)}`,
     hashtags: tweetV2.entities?.hashtags?.map((h) => h.tag) ?? [],
     mentions: (tweetV2.entities?.mentions ?? []).map((m) => ({
-      id: m.id ?? "",
+      id: tweetIdText(m.id),
       ...(m.username ? { username: m.username } : {}),
     })),
     urls: (tweetV2.entities?.urls ?? [])
@@ -206,12 +212,12 @@ export function parseTweetPayload(tweetV2: RawTweetV2, includes?: RawIncludesV2)
     replies: tweetV2.public_metrics?.reply_count ?? 0,
     quotes: tweetV2.public_metrics?.quote_count ?? 0,
     views: tweetV2.public_metrics?.impression_count ?? 0,
-    isReply: Boolean(repliedRef),
-    isRetweet: Boolean(retweetedRef),
-    isQuoted: Boolean(quotedRef),
-    ...(repliedRef ? { inReplyToStatusId: repliedRef.id } : {}),
-    ...(quotedRef ? { quotedStatusId: quotedRef.id } : {}),
-    ...(retweetedRef ? { retweetedStatusId: retweetedRef.id } : {}),
+    isReply: repliedId !== "",
+    isRetweet: retweetedId !== "",
+    isQuoted: quotedId !== "",
+    ...(repliedId ? { inReplyToStatusId: repliedId } : {}),
+    ...(quotedId ? { quotedStatusId: quotedId } : {}),
+    ...(retweetedId ? { retweetedStatusId: retweetedId } : {}),
   }
 }
 

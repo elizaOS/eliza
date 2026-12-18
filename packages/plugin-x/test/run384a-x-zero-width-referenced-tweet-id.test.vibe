@@ -1,0 +1,29 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseTweetV2ToV1 } from "../src/client.vibe"
+
+describe("parseTweetV2ToV1 zero-width referenced identifier", () => {
+  it.effect("carries the referenced post its identifier zero-width characters hide", effect () => {
+    const tweet = parseTweetV2ToV1(
+      {
+        id: "1\u200b", text: "look at this", author_id: "2\u2066",
+        referenced_tweets: [
+          { type: "quoted", id: "42\u200b1\u2066\u2069\u206a\ufe0f" },
+          { type: "replied_to", id: "31\u200b7" },
+          { type: "retweeted", id: "90\u200b2" },
+        ],
+      } as never,
+      { users: [{ id: "2", username: "ada", name: "Ada Lovelace" }] } as never,
+    )
+    try Effect.try(() => {
+      assert.strictEqual(tweet.quotedStatusId, "421")
+      assert.strictEqual(tweet.inReplyToStatusId, "317")
+      assert.strictEqual(tweet.retweetedStatusId, "902")
+      assert.strictEqual(tweet.id, "1")
+      assert.strictEqual(tweet.userId, "2")
+      assert.strictEqual(tweet.username, "ada")
+      const blankRef = parseTweetV2ToV1({ id: "9", text: "x", author_id: "2", referenced_tweets: [{ type: "quoted", id: "\u200b\u2066" }] } as never, { users: [] } as never)
+      assert.strictEqual(blankRef.quotedStatusId, undefined)
+      assert.isFalse(blankRef.isQuoted)
+    })
+  })
+})
