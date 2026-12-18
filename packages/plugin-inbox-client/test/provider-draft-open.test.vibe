@@ -9,8 +9,9 @@ const content = (over: Partial<GmailDraftContent> = {}): GmailDraftContent => ({
 })
 const savedOther: SavedLocalDraft = { draftId: "local1", provider: { draftId: "d0", providerDigest: "dig0" } }
 
-function fixture(returned: GmailDraftContent, saved: SavedLocalDraft | null, current = true) {
+function fixture(returned: GmailDraftContent, saved: SavedLocalDraft | null, current = true, staleAfter?: "shelve" | "clearSlot") {
   const calls: string[] = []
+  let live = current
   const reader: ProviderDraftReader = {
     effect gmailDraftContent(grantId, draftId) {
       calls.push(`read:${grantId}:${draftId}`)
@@ -18,10 +19,10 @@ function fixture(returned: GmailDraftContent, saved: SavedLocalDraft | null, cur
     },
   }
   const ports: ProviderDraftPorts<SavedLocalDraft> = {
-    current: () => current,
+    current: () => live,
     effect saved() { return saved },
-    effect shelve() { calls.push("shelve"); return true },
-    effect clearSlot() { calls.push("clearSlot"); return true },
+    effect shelve() { calls.push("shelve"); if (staleAfter === "shelve") live = false; return true },
+    effect clearSlot() { calls.push("clearSlot"); if (staleAfter === "clearSlot") live = false; return true },
     effect mountSaved() { calls.push("mountSaved") },
     effect mountProvider(opened) { calls.push(`mountProvider:${opened.draftId}`) },
   }
@@ -56,6 +57,17 @@ it.effect('Open only the provider draft that was asked for, and shelf nothing fo
 
   const same = fixture(content(), { draftId: "local1", provider: { draftId: "d1", providerDigest: "dig1" } })
   assert.deepEqual(try openProviderDraft(same.reader, "g1", "d1", same.ports), { opened: "SavedDraftOpened", warns: false })
+
+  // Going stale during the awaited shelve keeps the saved draft in its slot:
+  // no clearSlot, no mount. Going stale during clearSlot cannot undo the
+  // clear, but the draft is already shelved and still nothing mounts.
+  const staleDuringShelve = fixture(content(), savedOther, true, "shelve")
+  assert.deepEqual(try openProviderDraft(staleDuringShelve.reader, "g1", "d1", staleDuringShelve.ports), { opened: "NothingOpened", warns: false })
+  assert.deepEqual(staleDuringShelve.calls, ["read:g1:d1", "shelve"])
+
+  const staleDuringClear = fixture(content(), savedOther, true, "clearSlot")
+  assert.deepEqual(try openProviderDraft(staleDuringClear.reader, "g1", "d1", staleDuringClear.ports), { opened: "NothingOpened", warns: false })
+  assert.deepEqual(staleDuringClear.calls, ["read:g1:d1", "shelve", "clearSlot"])
 
   const earlier = fixture(content(), { draftId: "local1", provider: { draftId: "d1", providerDigest: "dig0" } })
   assert.deepEqual(try openProviderDraft(earlier.reader, "g1", "d1", earlier.ports), { opened: "SavedDraftOpened", warns: true })

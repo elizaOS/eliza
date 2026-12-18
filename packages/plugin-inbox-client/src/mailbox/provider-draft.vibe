@@ -38,6 +38,9 @@ export effect function openProviderDraft<S extends SavedLocalDraft>(reader: Prov
   const sameReference = saved !== null && saved.draftId.trim() !== "" && saved.provider?.draftId === draftId && saved.provider.providerDigest.trim() !== ""
   const earlier = sameReference && saved.provider?.providerDigest !== content.providerDigest
   const shelved = saved === null || sameReference ? true : try ports.shelve(saved)
+  // A flip to stale during the awaited shelve must not clear the slot: the
+  // saved draft then stays in its slot (and on the shelf), and nothing mounts.
+  if (!ports.current()) return nothing
   const slotCleared = saved === null || sameReference ? true : shelved && (try ports.clearSlot(saved))
   const facts = { current: ports.current(), sameReference, earlier, shelved: !sameReference && shelved, slotCleared: !sameReference && slotCleared }
   const opened = openedDraft(facts)
