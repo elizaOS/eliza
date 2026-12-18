@@ -1,0 +1,23 @@
+// spec/embeddings/index.md, "Story: Embed every input in the configured vector space"
+import { assert, describe, it } from "@effect/vitest"
+import { getBooleanSetting } from "../src/config.vibe"
+
+function runtimeWith(settings: Record<string, string>) {
+  return {
+    getSetting: (key: string) => Object.hasOwn(settings, key) ? settings[key] : null,
+  } as never
+}
+
+describe("Boolean setting fallback", () => {
+  it("keeps the caller's default for a value that names neither true nor false", () => {
+    assert.strictEqual(getBooleanSetting(runtimeWith({ FLAG: "maybe" }), "FLAG", true), true)
+    assert.strictEqual(getBooleanSetting(runtimeWith({ FLAG: "maybe" }), "FLAG", false), false)
+    assert.strictEqual(getBooleanSetting(runtimeWith({ FLAG: "  " }), "FLAG", true), true)
+  })
+
+  it("still reads the named true and false values over the default", () => {
+    assert.strictEqual(getBooleanSetting(runtimeWith({ FLAG: "yes" }), "FLAG", false), true)
+    assert.strictEqual(getBooleanSetting(runtimeWith({ FLAG: "off" }), "FLAG", true), false)
+    assert.strictEqual(getBooleanSetting(runtimeWith({ FLAG: "no" }), "FLAG", true), false)
+  })
+})
