@@ -1,0 +1,33 @@
+// spec/core/awareness.md, "Story: Cache each runtime independently and invalidate selected contributors"
+import { assert, describe, it } from "@effect/vitest"
+import { AwarenessRegistry } from "../src/awareness.vibe"
+
+describe("AwarenessRegistry cache TTL", () => {
+  it("does not cache a summary forever on a non-finite TTL", async () => {
+    const registry = new AwarenessRegistry()
+    let calls = 0
+    registry.register({
+      id: "status",
+      position: 1,
+      cacheTtl: Number.POSITIVE_INFINITY,
+      summary: async () => `call ${++calls}`,
+    })
+    const runtime = { reportError: () => {} } as never
+    assert.include(await registry.composeSummary(runtime), "call 1")
+    assert.include(await registry.composeSummary(runtime), "call 2")
+  })
+
+  it("still caches a summary inside a finite TTL", async () => {
+    const registry = new AwarenessRegistry()
+    let calls = 0
+    registry.register({
+      id: "status",
+      position: 1,
+      cacheTtl: 60_000,
+      summary: async () => `call ${++calls}`,
+    })
+    const runtime = { reportError: () => {} } as never
+    assert.include(await registry.composeSummary(runtime), "call 1")
+    assert.include(await registry.composeSummary(runtime), "call 1")
+  })
+})
