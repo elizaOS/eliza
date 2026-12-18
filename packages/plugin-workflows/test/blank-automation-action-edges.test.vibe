@@ -1,6 +1,6 @@
 // spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"; spec/agent/schedule/triggers.md, "A new trigger is saved disabled, for a conversation that can take it, with a future first instant or an event name"; spec/agent/schedule/triggers.md, "Run now starts one run of the saved trigger, even a disabled one, after any run in progress"; spec/agent/schedule/triggers.md, "An edit, enable or removal is refused when it names a revision that has moved on"; spec/agent/schedule/scheduledTasks.md, "Fire now reports fired, skipped, failed or raced"
 import { assert, it } from "@effect/vitest"
-import { workflowsAutomationActionId, workflowsAutomationActionText, workflowsAutomationActionDelivery, workflowsAutomationActionKind, workflowsAutomationActionProgram, workflowsAutomationActionRow, workflowsAutomationActionSaved, workflowsAutomationActionValue } from "../src/automations.vibe"
+import { changeAutomation, workflowsAutomationActionId, workflowsAutomationActionText, workflowsAutomationActionDelivery, workflowsAutomationActionKind, workflowsAutomationActionProgram, workflowsAutomationActionRow, workflowsAutomationActionSaved, workflowsAutomationActionValue } from "../src/automations.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(workflowsAutomationActionText("\u200b"), undefined)
@@ -36,6 +36,18 @@ it("change no automation by a blank-rendering delivery or program", () => {
   assert.strictEqual(workflowsAutomationActionSaved({ id: "trigger-1", revision: 1, displayName: "Morning", instructions: "Summarise", timezone: "UTC" }), true)
   assert.strictEqual(workflowsAutomationActionSaved({ id: "trigger-1", revision: 1, displayName: "\u200b", instructions: "Summarise", timezone: "UTC" }), false)
   assert.strictEqual(workflowsAutomationActionValue(" prompt "), "prompt")
+})
+
+it.effect("changeAutomation refuses an invalid change kind instead of throwing", () => effect {
+  const row = {
+    kind: "prompt", label: "scheduled prompt", id: "trigger-1", name: "Morning", on: true,
+    schedule: { kind: "cron" }, timeZone: "UTC", revision: 1, lastRan: "never",
+  }
+  for (const change of ["\u200b", "switch\u200bOn", "delete"]) {
+    const result = try changeAutomation({} as never, row as never, change as never)
+    assert.strictEqual(result.applied, false)
+    assert.strictEqual(result.code, "AUTOMATION_NOT_APPLIED")
+  }
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {

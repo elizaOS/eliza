@@ -406,9 +406,11 @@ const changeWords: Readonly<Record<AutomationChangeKind, { readonly done: string
 }
 
 export effect function changeAutomation(runtime: IAgentRuntime, row: AutomationRow, change: AutomationChangeKind): AutomationChange!! {
+  if (workflowsAutomationActionKind(change) === undefined || !workflowsAutomationActionRow(row)) {
+    return { applied: false, code: "AUTOMATION_NOT_APPLIED", text: "That change names no visible automation. Nothing was changed.", version: "" }
+  }
   const { done, verb } = changeWords[change]
   const refused = (code: string, text: string): AutomationChange => ({ applied: false, code, text: `${text} Nothing was ${done}.`, version: "" })
-  if (workflowsAutomationActionKind(change) === undefined || !workflowsAutomationActionRow(row)) return refused("AUTOMATION_NOT_APPLIED", "That change names no visible automation.")
   if (row.kind === "task") return refused("AUTOMATION_CHANGE_IN_VIEW", `“${row.name}” is a ${row.label}, which chat cannot ${verb}; ${change === "switchOn" ? "it runs on its own schedule, and Workflows shows it" : "dismiss or skip it in Workflows"}.`)
   if (change === "switchOn" && row.on) return { applied: false, code: "AUTOMATION_ALREADY_ON", text: `“${row.name}” is already on. Nothing was changed.`, version: "" }
   const prompts = promptsOf(runtime)
