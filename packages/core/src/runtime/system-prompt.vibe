@@ -4,6 +4,45 @@ import type { Character } from "../types/agent.vibe"
 import type { RoleGateRole } from "../types/contexts.vibe"
 import type { ChatMessage } from "../types/model.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function promptText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim()
+}
+
+export function promptSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+}
+
+// Keys normalise with promptText; string content passes through
+// promptSource so internal newlines/tabs survive extraction.
+export function promptValue(value: unknown, seen: WeakSet<object> = new WeakSet()): unknown {
+  if (typeof value === "string") return promptSource(value)
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return null
+    seen.add(value)
+    try { return value.map((item) => promptValue(item, seen)) } finally { seen.delete(value) }
+  }
+  if (typeof value === "object" && value !== null) {
+    if (seen.has(value)) return null
+    seen.add(value)
+    try {
+      const plain: Record<string, unknown> = {}
+      for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+        const normalized = promptText(key)
+        // Exact spelling wins over a decorated twin, in either order.
+        if (key !== normalized && Object.prototype.hasOwnProperty.call(plain, normalized)) continue
+        Object.defineProperty(plain, normalized, { value: promptValue(item, seen), enumerable: true, writable: true, configurable: true })
+      }
+      return plain
+    } finally { seen.delete(value) }
+  }
+  return value
+}
+
+export function promptName(value: unknown): string {
+  return typeof value === "string" ? promptText(value) : ""
+}
+
 type MessageLike = {
   role?: unknown
   content?: unknown
@@ -14,28 +53,28 @@ function trimmedStrings(value: unknown): string[] {
     return []
   }
   return value
-    .map((entry) => (typeof entry === "string" ? entry.trim() : ""))
+    .map((entry) => (typeof entry === "string" ? promptSource(entry).trim() : ""))
     .filter(Boolean)
 }
 
 function characterName(
   character: { name?: unknown } | null | undefined,
 ): string {
-  return typeof character?.name === "string" && character.name.trim()
-    ? character.name.trim()
+  return typeof character?.name === "string" && promptText(character.name)
+    ? promptText(character.name)
     : "the agent"
 }
 
 export function renderSystemPromptBio(value: unknown): string {
   return typeof value === "string"
-    ? value.trim()
+    ? promptSource(value).trim()
     : trimmedStrings(value).join(" ")
 }
 
 export function normalizeSystemPromptRole(
   role: RoleGateRole | string | null | undefined,
 ): string | undefined {
-  const normalized = typeof role === "string" ? role.trim().toUpperCase() : ""
+  const normalized = typeof role === "string" ? promptText(role).toUpperCase() : ""
   return normalized || undefined
 }
 
@@ -64,7 +103,7 @@ export function buildCanonicalSystemPrompt(args: {
   const character = args.character
   const name = characterName(character)
   const system = replaceNameTokens(
-    typeof character?.system === "string" ? character.system.trim() : "",
+    typeof character?.system === "string" ? promptSource(character.system).trim() : "",
     name,
   )
   const bio = replaceNameTokens(renderSystemPromptBio(character?.bio), name)
@@ -97,7 +136,7 @@ export function buildCharacterStyleDirections(args: {
 
 export function textFromChatMessageContent(content: unknown): string {
   if (typeof content === "string") {
-    return content.trim()
+    return promptSource(content).trim()
   }
   if (!Array.isArray(content)) {
     return ""
@@ -107,8 +146,8 @@ export function textFromChatMessageContent(content: unknown): string {
       if (!part || typeof part !== "object" || Array.isArray(part)) {
         return ""
       }
-      const text = (part as { text?: unknown }).text
-      return typeof text === "string" ? text.trim() : ""
+      const text = (promptValue(part) as { text?: unknown }).text
+      return typeof text === "string" ? promptSource(text).trim() : ""
     })
     .filter(Boolean)
     .join("\n")
@@ -121,8 +160,8 @@ export function extractLeadingSystemPrompt(
   if (!Array.isArray(messages) || messages.length === 0) {
     return undefined
   }
-  const first = messages[0] as MessageLike | undefined
-  if (first?.role !== "system") {
+  const first = promptValue(messages[0]) as MessageLike | undefined
+  if (promptName(first?.role) !== "system") {
     return undefined
   }
   const content = textFromChatMessageContent(first.content)
@@ -136,10 +175,10 @@ export function resolveEffectiveSystemPrompt(args: {
   const params = args.params
       && typeof args.params === "object"
       && !Array.isArray(args.params)
-    ? (args.params as Record<string, unknown>)
+    ? (promptValue(args.params) as Record<string, unknown>)
     : null
   if (params && Object.hasOwn(params, "system")) {
-    return typeof params.system === "string" ? params.system.trim() : undefined
+    return typeof params.system === "string" ? promptSource(params.system).trim() : undefined
   }
   const fromMessages = params
     ? extractLeadingSystemPrompt(params.messages)
@@ -147,7 +186,7 @@ export function resolveEffectiveSystemPrompt(args: {
   if (fromMessages) {
     return fromMessages
   }
-  const fallback = typeof args.fallback === "string" ? args.fallback.trim() : ""
+  const fallback = typeof args.fallback === "string" ? promptSource(args.fallback).trim() : ""
   return fallback || undefined
 }
 
@@ -160,8 +199,8 @@ export function dropDuplicateLeadingSystemMessage<T extends MessageLike>(
   }
   const first = messages[0]
   if (
-    first?.role === "system"
-    && textFromChatMessageContent(first.content) === systemPrompt.trim()
+    promptName(first?.role) === "system"
+    && textFromChatMessageContent(first.content) === promptSource(systemPrompt).trim()
   ) {
     return messages.slice(1)
   }
@@ -175,7 +214,7 @@ export function renderChatMessagesForPrompt(
   if (!messages?.length) {
     return undefined
   }
-  const omitSystem = options.omitDuplicateSystem?.trim()
+  const omitSystem = options.omitDuplicateSystem === undefined ? undefined : promptSource(options.omitDuplicateSystem).trim()
   const blocks: string[] = []
   for (const [index, message] of messages.entries()) {
     const content = textFromChatMessageContent(message.content)
@@ -184,13 +223,13 @@ export function renderChatMessagesForPrompt(
     }
     if (
       index === 0
-      && message.role === "system"
+      && promptName(message.role) === "system"
       && omitSystem
       && content === omitSystem
     ) {
       continue
     }
-    blocks.push(`${message.role}:\n${content}`)
+    blocks.push(`${promptName(message.role)}:\n${content}`)
   }
   return blocks.length > 0 ? blocks.join("\n\n") : undefined
 }

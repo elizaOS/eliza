@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { buildCanonicalSystemPrompt, dropDuplicateLeadingSystemMessage, extractLeadingSystemPrompt, normalizeSystemPromptRole, promptText, renderSystemPromptBio, resolveEffectiveSystemPrompt } from "../src/runtime/system-prompt.vibe"
+
+it("A system prompt reads past its spelling", () => {
+  assert.strictEqual(promptText(" OWNER\u2066 "), "OWNER")
+  assert.strictEqual(normalizeSystemPromptRole("owner\u2069"), "OWNER")
+  assert.strictEqual(buildCanonicalSystemPrompt({ character: { name: "Eliza\u206a", system: "Be kind.\ufe0f" }, userRole: "OWNER\u2066" }).includes("OWNER: The agent's owner"), true)
+  assert.strictEqual(extractLeadingSystemPrompt([{ ["role\u2069"]: "system\u2066", content: "Hello\u206a" }]), "Hello")
+  assert.deepStrictEqual(dropDuplicateLeadingSystemMessage([{ role: "system\ufe0f", content: "Hello" }, { role: "user", content: "Hi" }], "Hello\u2066"), [{ role: "user", content: "Hi" }])
+  assert.strictEqual(extractLeadingSystemPrompt([{ ["role\u2069"]: "system\u2066", content: "line1\nline2\tindented" }]), "line1\nline2\tindented")
+  assert.strictEqual(resolveEffectiveSystemPrompt({ params: { ["system\u2069"]: "line1\nline2" } }), "line1\nline2")
+  assert.strictEqual(renderSystemPromptBio(["line1\nline2"]), "line1\nline2")
+})
