@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { sanitizeTrajectoryJsonValue, trajectoryKey } from "../src/services/trajectory-json.vibe"
+
+it("A trajectory value reads past its spelling", () => {
+  assert.strictEqual(trajectoryKey(" step\u2066 "), "step")
+  assert.deepStrictEqual(sanitizeTrajectoryJsonValue({ ["step\u2069"]: "done\u206a", state: "ready\ufe0f" }), { step: "done", state: "ready\ufe0f" })
+  assert.deepStrictEqual(sanitizeTrajectoryJsonValue(new Map([["room\u2066", "open\u2069"]])), { room: "open" })
+  // Set cardinality preserved: distinct entries that clean alike both record.
+  assert.deepStrictEqual(sanitizeTrajectoryJsonValue(new Set(["a\u206a", "a"])), ["a", "a"])
+  assert.strictEqual(sanitizeTrajectoryJsonValue("family \u{1f468}\u200d\u{1f469}\u200d\u{1f467}"), "family \u{1f468}\u200d\u{1f469}\u200d\u{1f467}")
+  assert.deepStrictEqual(sanitizeTrajectoryJsonValue({ step: "plain", ["step\u2069"]: "decorated" }), { step: "plain" })
+})
