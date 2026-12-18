@@ -71,6 +71,25 @@ const wakeKinds = {
   "remote-push": "RemotePushWake",
 } as const satisfies Record<ElizaTaskKind, WakeKind>
 
+const wakeIdentifiers = {
+  refresh: "ai.eliza.tasks.refresh",
+  processing: "ai.eliza.tasks.processing",
+  "remote-push": "ai.eliza.tasks.remote-push",
+} as const satisfies Record<ElizaTaskKind, string>
+
+export function validTaskWakeEvent(wake: {
+  readonly kind: ElizaTaskKind
+  readonly identifier: string
+  readonly deadlineSec: number
+  readonly firedAtMs: number
+}): boolean {
+  return wake.identifier === wakeIdentifiers[wake.kind]
+    && Number.isFinite(wake.deadlineSec)
+    && wake.deadlineSec >= 0
+    && Number.isSafeInteger(wake.firedAtMs)
+    && wake.firedAtMs >= 0
+}
+
 export effect function currentTaskSchedule() {
   const scheduler = try Machine
   return try scheduler.get()
@@ -127,7 +146,7 @@ export effect function recordTaskWake(
 ) {
   const scheduler = try Machine
   const firedAtMs = event.firedAtMs
-  if (!Number.isSafeInteger(firedAtMs)) {
+  if (!Number.isSafeInteger(firedAtMs) || firedAtMs < 0) {
     throw new TaskScheduleRefused({ reason: "Wake firedAtMs must be a safe integer." })
   }
   return scheduler.send({
@@ -171,6 +190,7 @@ export effect function observeTaskWakes(
       const decoded = Schema.decodeUnknownOption(WakeEventSchema)(raw)
       if (Option.isNone(decoded)) return
       const wake = decoded.value
+      if (!validTaskWakeEvent(wake)) return
       const kind = wakeKinds[wake.kind]
       const updated = runSync(Effect.orElseSucceed(scheduler.send({
         type: "recordWake",
