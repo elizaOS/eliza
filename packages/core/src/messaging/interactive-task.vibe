@@ -4,6 +4,26 @@ import { ElizaError } from "../errors.vibe"
 import type { MessageInteractionAuthorizationDecision, MessageInteractionBindings } from "./interaction-sessions.vibe"
 import { type TaskEvent, type TaskOperationStatus, type TaskStatus, validateTaskEvent } from "./task-events.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function taskText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function taskValue(value: unknown): unknown {
+  if (typeof value === "string") return taskText(value)
+  if (Array.isArray(value)) return value.map((item) => taskValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[taskText(key)] = taskValue(item)
+    return plain
+  }
+  return value
+}
+
+export function taskName(value: unknown): string {
+  return typeof value === "string" ? taskText(value) : ""
+}
+
 export type TaskOwner = Pick<
   MessageInteractionBindings,
   "actorId" | "agentId" | "connector"
@@ -192,11 +212,13 @@ effect function origin(value: string): void!ElizaError {
   }
 }
 export function sameTaskOwner(a: TaskOwner, b: TaskOwner): boolean {
+  const plainA = taskValue(a) as TaskOwner
+  const plainB = taskValue(b) as TaskOwner
   return (
-    a.actorId === b.actorId
-    && a.agentId === b.agentId
-    && a.connector.source === b.connector.source
-    && a.connector.accountId === b.connector.accountId
+    plainA.actorId === plainB.actorId
+    && plainA.agentId === plainB.agentId
+    && plainA.connector.source === plainB.connector.source
+    && plainA.connector.accountId === plainB.connector.accountId
   )
 }
 effect function validateOwner(owner: TaskOwner): void!ElizaError {
@@ -332,6 +354,7 @@ effect function validateProposal(value: TaskActionProposal): void!ElizaError {
 }
 
 effect function validateInteractiveTask(value: InteractiveTask): void!ElizaError {
+  value = taskValue(value) as InteractiveTask
   try shape(
     value,
     [
@@ -468,6 +491,7 @@ effect function createInteractiveTask(input: {
   allowedCapabilities: string[]
   allowedOrigins: string[]
 }): InteractiveTask!ElizaError {
+  input = taskValue(input) as typeof input
   const task: InteractiveTask = {
     schemaVersion: 1,
     id: input.id,
@@ -655,6 +679,9 @@ effect function transitionInteractiveTask(
   context: TaskContext,
   transition: TaskTransition,
 ): { task: InteractiveTask; event: TaskEvent }!ElizaError {
+  previous = taskValue(previous) as InteractiveTask
+  context = taskValue(context) as TaskContext
+  transition = taskValue(transition) as TaskTransition
   try validateInteractiveTask(previous)
   try validateOwner(context.owner)
   try counter(context.now)
