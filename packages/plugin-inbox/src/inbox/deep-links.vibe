@@ -91,8 +91,10 @@ export function buildDeepLink(args: {
     const jidPhone = jid?.includes("@") ? jid.slice(0, jid.indexOf("@")) : jid
     const raw = str(room.phoneNumber) ?? jidPhone
     if (!raw) return null
-    const digits = raw.replace(/\D/g, "")
-    return digits.length > 0 ? `https://wa.me/${digits}` : null
+    if (!/^[+0-9][0-9\s().-]*$/u.test(raw.trim())) return null
+    const dialed = raw.replace(/\D/g, "")
+    const digits = dialed.startsWith("00") ? dialed.slice(2) : dialed
+    return digits.length >= 7 && digits.length <= 15 && !digits.startsWith("0") ? `https://wa.me/${digits}` : null
   }
 
   if (source === "slack") {
