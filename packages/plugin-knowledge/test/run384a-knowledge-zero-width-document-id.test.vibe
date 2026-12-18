@@ -1,0 +1,31 @@
+import { assert, describe, it } from "@effect/vitest"
+import type { IAgentRuntime, UUID } from "@elizaos/core"
+import { KnowledgeService } from "../src/service.vibe"
+
+describe("knowledge read zero-width document identifier", () => {
+  it.effect("reads the document its identifier zero-width characters hide", effect () => {
+    const cache = new Map<string, unknown>()
+    const runtime = {
+      agentId: "00000000-0000-4000-8000-000000000001" as UUID,
+      getCache: async <T,>(key: string) => cache.get(key) as T | undefined,
+      setCache: async <T,>(key: string, value: T) => { cache.set(key, value); return true },
+      getService: () => null,
+      getServiceLoadPromise: async () => null,
+    } as unknown as IAgentRuntime
+    const service = new KnowledgeService(runtime)
+    try service.ingestDocumentEffect({
+      docId: "doc-guide", ownerId: "owner-1", title: "Guide",
+      content: "Distributed consensus notes.", autoIndex: false,
+    })
+    const read = try service.readDocumentEffect("owner-1", "doc\u200b-guide\u2066\u2069\u206a\ufe0f")
+    try service.ingestDocumentEffect({
+      docId: "doc\u200b-notes\u2066", ownerId: "owner-1", title: "Notes",
+      content: "Ingested under a spelled identifier.", autoIndex: false,
+    })
+    const spelledIngest = try service.readDocumentEffect("owner-1", "doc-notes")
+    try Effect.try(() => {
+      assert.strictEqual(read?.doc.docId, "doc-guide")
+      assert.strictEqual(spelledIngest?.doc.docId, "doc-notes")
+    })
+  })
+})
