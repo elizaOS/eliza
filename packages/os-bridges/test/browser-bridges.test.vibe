@@ -337,3 +337,16 @@ it.live("The dock reports its state and each helper event once, and a web host r
     },
   ))
 })
+
+it.effect("A pop-up does not open past the tab limit the session was bound with (spec/os/browser/tabHost/document.md, \"A tab reserves an identity only in the session the host bound\")", () => effect {
+  const full = new BrowserTabSession({ session: S, maxTabs: 2 })
+  try tryPromise(() => full.ensure("t1", false, async () => undefined))
+  try tryPromise(() => full.ensure("t2", false, async () => undefined))
+  const room = new BrowserTabSession({ session: S, maxTabs: 2 })
+  try tryPromise(() => room.ensure("t1", false, async () => undefined))
+  const popup = room.applyOpened({ session: S, id: "p1", opener: "t1" })
+  try Effect.try(() => assert.deepStrictEqual(
+    { overLimit: full.applyOpened({ session: S, id: "p1", opener: "t1" }), fullIds: full.ids(), popup, secondPopup: room.applyOpened({ session: S, id: "p2", opener: "t1" }), roomIds: room.ids() },
+    { overLimit: undefined, fullIds: ["t1", "t2"], popup: { id: "p1", private: false }, secondPopup: undefined, roomIds: ["t1", "p1"] },
+  ))
+})
