@@ -270,14 +270,18 @@ export function normalizeDiscordMessageText(
   if (typeof input === "string") return toWellFormedUnicode(input)
   if (input === null || input === undefined) return ""
 
-  const visited = new WeakSet<object>()
+  const ancestors = new WeakSet<object>()
   const parts: string[] = []
   let nodesSeen = 0
 
-  const stack: Array<{ readonly value: unknown; readonly depth: number }> = [{ value: input, depth: 0 }]
+  const stack: Array<{ readonly value: unknown; readonly depth: number; readonly exit?: object }> = [{ value: input, depth: 0 }]
   while (stack.length > 0 && nodesSeen < maxNodes) {
     const current = stack.pop()
     if (!current) break
+    if (current.exit !== undefined) {
+      ancestors.delete(current.exit)
+      continue
+    }
     const { value, depth } = current
     if (depth > maxDepth) continue
     nodesSeen += 1
@@ -287,8 +291,9 @@ export function normalizeDiscordMessageText(
       continue
     }
     if (typeof value !== "object" || value === null) continue
-    if (visited.has(value)) continue
-    visited.add(value)
+    if (ancestors.has(value)) continue
+    ancestors.add(value)
+    stack.push({ value, depth, exit: value })
 
     if (Array.isArray(value)) {
       for (let i = value.length - 1; i >= 0; i -= 1) {
