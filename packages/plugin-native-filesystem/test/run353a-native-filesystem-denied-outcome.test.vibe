@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { deleteDeviceFiles } from "../src/index.vibe"
+
+describe("deleteDeviceFiles denied outcome row", () => {
+  it.effect("reports no batch file change as applied when a row was denied", effect () => {
+    const device = {
+      storageState: async () => ({ status: "ready", access: "granted", volumes: [] }),
+      storageTrash: async () => ({ status: "ready", outcomes: [{ path: "/Documents/notes.txt", status: "denied" }] }),
+    }
+    const deleted = try deleteDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/notes.txt"] }, device as never)
+    try Effect.try(() => assert.strictEqual(deleted.outcome, "FileDenied"))
+  })
+})
