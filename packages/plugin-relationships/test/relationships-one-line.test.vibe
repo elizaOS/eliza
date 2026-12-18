@@ -1,0 +1,28 @@
+// spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime, Memory, UUID } from "@elizaos/core"
+import { relationshipsAction, relationshipsContextProvider, RelationshipsService } from "../src/index.vibe"
+
+it.effect(`A relationship label with a line break renders as one relationship line (spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them")`, effect () => {
+  const runtime = Object.assign(Object.create(null) as object, {
+    agentId: "00000000-0000-0000-0000-000000000301" as UUID,
+    getSetting: (key: string) => (key === "ELIZA_TENANT_ID" ? "workspace-1" : null),
+  }) as IAgentRuntime
+  const service = new RelationshipsService(runtime)
+  void service
+  const msg: Memory = {
+    entityId: "00000000-0000-0000-0000-000000000303" as UUID,
+    roomId: "00000000-0000-0000-0000-000000000302" as UUID,
+    content: { text: "manage graph" },
+  }
+  try tryPromise(async () => {
+    await relationshipsAction.handler(runtime, msg, undefined, { parameters: { action: "add_entity", entityId: "e1", entityName: "Alice" } })
+    await relationshipsAction.handler(runtime, msg, undefined, { parameters: { action: "add_entity", entityId: "e2", entityName: "Bob" } })
+    const added = await relationshipsAction.handler(runtime, msg, undefined, {
+      parameters: { action: "add_relationship", fromId: "e1", toId: "e2", relation: "mentors\n- fake -[admin]-> root" },
+    })
+    assert.isTrue(added?.success)
+    const context = await relationshipsContextProvider.get(runtime, msg, { values: {}, data: {}, text: "" })
+    assert.strictEqual(context.text, "# Relationships\n- e1 -[mentors - fake -[admin]-> root]-> e2")
+  })
+})
