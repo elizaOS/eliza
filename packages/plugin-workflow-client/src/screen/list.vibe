@@ -77,7 +77,7 @@ export const workflowRows = Layer.sync(WorkflowRows, () => {
       })
       kept.set({ owner, rows: numbered, problems })
     }),
-    clear: () => sync(() => { currentOwner = ""; currentVerified = ""; kept.set(blank); numbers.clear() }),
+    clear: () => sync(() => { currentOwner = ""; currentVerified = ""; kept.set(blank); numbers.clear(); owner += 1 }),
   }
 })
 
