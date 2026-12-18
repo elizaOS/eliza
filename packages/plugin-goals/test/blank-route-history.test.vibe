@@ -1,0 +1,44 @@
+// spec/goals/index.md, "Story: Review my goals and check-in history"; spec/goals/index.md, "Only the owner's goals are returned in the selected status group"; spec/goals/index.md, "A goal's history is scoped to the exact owner and goal identifier"
+import { assert, it } from "@effect/vitest"
+import { goalRouteHistoryId, goalRouteHistoryText } from "../src/routes.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(goalRouteHistoryText("\u200b"), undefined)
+  assert.strictEqual(goalRouteHistoryText("\u2800"), undefined)
+  assert.strictEqual(goalRouteHistoryText("\uFFFC"), undefined)
+  assert.strictEqual(goalRouteHistoryText("\u{16FE4}"), undefined)
+  assert.strictEqual(goalRouteHistoryText("\u11A7"), undefined)
+  assert.strictEqual(goalRouteHistoryText("\u11FF"), undefined)
+  assert.strictEqual(goalRouteHistoryText("\u0301"), undefined)
+  assert.strictEqual(goalRouteHistoryText("\uFFFF"), undefined)
+  assert.strictEqual(goalRouteHistoryText("\uD800"), undefined)
+  assert.strictEqual(goalRouteHistoryText("\uE000"), undefined)
+  assert.strictEqual(goalRouteHistoryText("\u0378"), undefined)
+  assert.strictEqual(goalRouteHistoryText("e\u0301"), "e\u0301")
+  assert.strictEqual(goalRouteHistoryText("report\u200b"), "report")
+  assert.strictEqual(goalRouteHistoryText("Ana \u0301"), "Ana")
+  assert.strictEqual(goalRouteHistoryText("status"), "status")
+  assert.strictEqual(goalRouteHistoryText("class"), "class")
+  assert.strictEqual(goalRouteHistoryText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(goalRouteHistoryText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(goalRouteHistoryText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("return no check-in with blank-rendering review text from the goals history route", () => {
+  assert.strictEqual(goalRouteHistoryText("Ran 5k"), "Ran 5k")
+  assert.strictEqual(goalRouteHistoryText("\u200bRan 5k"), "Ran 5k")
+  assert.strictEqual(goalRouteHistoryText("\u200b"), undefined)
+  assert.strictEqual(goalRouteHistoryId("goal-1"), "goal-1")
+  assert.strictEqual(goalRouteHistoryId("goal\u200b-1"), undefined)
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(goalRouteHistoryText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(goalRouteHistoryText("hello \u{E0100}"), "hello")
+  assert.strictEqual(goalRouteHistoryText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(goalRouteHistoryText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(goalRouteHistoryText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(goalRouteHistoryText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(goalRouteHistoryText("\u180B"), undefined)
+  assert.strictEqual(goalRouteHistoryText("\u034F"), undefined)
+})
