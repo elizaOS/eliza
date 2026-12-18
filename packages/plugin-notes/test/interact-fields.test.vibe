@@ -1,0 +1,59 @@
+// spec/notes/records.md, "Story: Keep my notes as one collection the agent edits only as I asked"; spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked"
+import { assert, it } from "@effect/vitest"
+import { notesInteract } from "../src/agent.vibe"
+import { notesCollection, type NotesHost } from "../src/service.vibe"
+
+function notesFixture() {
+  let kept: unknown
+  let created = 0
+  const host: NotesHost = {
+    agentId: "agent-1",
+    storage: {
+      get: async () => kept === undefined ? undefined : structuredClone(kept),
+      set: async (document) => {
+        kept = structuredClone(document)
+        return true
+      },
+    },
+    now: sync(() => Date.parse("2026-12-01T00:00:00.000Z")),
+    threeDayTrash: false,
+    newNoteId: () => `note-${++created}`,
+    newOperationId: () => `0000000${created}-0000-4000-8000-000000000000`,
+    registeredVerifier: () => undefined,
+  }
+  return notesCollection(host)
+}
+
+it.effect('Refuse a Notes interaction carrying fields its capability does not take, instead of dropping them (spec/notes/records.md, "Story: Keep my notes as one collection the agent edits only as I asked")', effect () => {
+  const notes = notesFixture()
+  const interact = (capability: string, params: Record<string, unknown>) => promise(() => notesInteract(notes, capability, params))
+  const groceries = try interact("create-note", { content: "Groceries\nmilk" })
+  const packing = try interact("create-note", { content: "Packing\npassport" })
+  assert.isTrue(groceries.success && packing.success)
+  const groceriesId = groceries.success ? groceries.data?.note.id : undefined
+  const revision = packing.success ? packing.state.revision : -1
+  assert.isDefined(groceriesId)
+
+  const conflicting = [
+    try interact("get-note", { id: groceriesId, title: "Packing" }),
+    try interact("update-note", { id: groceriesId, title: "Packing", color: "rose", expectedRevision: revision }),
+    try interact("delete-note", { id: groceriesId, title: "Packing" }),
+    try interact("delete-note", { title: "Groceries", query: "passport" }),
+  ]
+  const dropped = [
+    try interact("update-note", { id: groceriesId, body: "eggs", color: "rose", expectedRevision: revision }),
+    try interact("create-note", { content: "Shopping", checklist: ["milk", "eggs"] }),
+    try interact("clear-notes", { confirm: true, expectedRevision: revision, id: groceriesId }),
+    try interact("get-notes", { query: "milk", id: groceriesId }),
+  ]
+  const kept = try interact("get-notes", {})
+  const updated = try interact("update-note", { id: groceriesId, color: "rose", expectedRevision: revision })
+  const read = try interact("get-note", { title: "Groceries" })
+
+  assert.deepEqual([...conflicting, ...dropped].map((result) => [result.success, result.success ? undefined : result.code]),
+    [...conflicting, ...dropped].map(() => [false, "NOTES_VALIDATION_FAILED"]))
+  assert.deepEqual(kept.success ? kept.state.notes.map((note) => [note.title, note.color]) : undefined,
+    [["Packing", "yellow"], ["Groceries", "yellow"]])
+  assert.equal(updated.success ? updated.data?.note.color : undefined, "rose")
+  assert.equal(read.success ? read.data?.note.id : undefined, groceriesId)
+})

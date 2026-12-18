@@ -569,9 +569,31 @@ function interactTarget(params: Params): NoteTarget | undefined {
 
 const interactFields = (params: Params, keys: readonly string[]) => Object.fromEntries(keys.flatMap((key) => params[key] === undefined ? [] : [[key, params[key]]]))
 
+const interactFieldNames: Readonly<Record<string, readonly string[]>> = {
+  "get-notes-trash": [],
+  "restore-note": ["id", "expectedRevision", "deletedAt"],
+  "get-notes": ["query"],
+  "get-note": ["id", "title", "query"],
+  "create-note": ["content", "format", "color", "forceNew", "creationId"],
+  "update-note": ["id", "title", "query", "content", "format", "authoredEdit", "color", "expectedRevision"],
+  "delete-note": ["id", "title", "query", "expectedRevision"],
+  "clear-notes": ["confirm", "expectedRevision"],
+}
+
+function interactRefusal(capability: string, params: Params): string | undefined {
+  const allowed = interactFieldNames[capability]
+  if (allowed === undefined) return undefined
+  const extra = Object.keys(params).filter((key) => params[key] !== undefined && !allowed.includes(key))
+  if (extra.length > 0) return `Notes ${capability} does not take ${extra.join(", ")}; nothing was changed.`
+  const selectors = ["id", "title", "query"].filter((key) => allowed.includes(key) && text(params, key) !== undefined)
+  return selectors.length > 1 ? "Identify the note by exactly one of id, title or query; nothing was changed." : undefined
+}
+
 effect function interactWith(notes: NotesCollection, capability: string, params: Params): NotesInteraction!NotesFailure {
   const done = (verb: string, note: StickyNote, state: NotesSnapshot): NotesInteraction => ({ success: true, text: `${verb} ${json(note.title)}.`, state, data: { note } })
   const noTarget: NotesInteraction = { success: false, text: "Identify the note by id, title or query.", code: "NOTES_VALIDATION_FAILED" }
+  const refusal = interactRefusal(capability, params)
+  if (refusal !== undefined) return { success: false, text: refusal, code: "NOTES_VALIDATION_FAILED" }
   switch (capability) {
     case "get-notes": {
       const query = text(params, "query")
