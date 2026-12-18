@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { projectToolDiagnosticValue, toolDiagText, toolDiagValue } from "../src/security/tool-diagnostics.vibe"
+
+it("A tool diagnostic key reads past its spelling", () => {
+  assert.strictEqual(toolDiagText(" api\u2066Key "), "apiKey")
+  const projected = projectToolDiagnosticValue({ ["api\u2069Key"]: "secret", ["chat\u206aIdempotency"]: "x", note: " keep\u200cme\u2066 " }, (text) => text) as Record<string, unknown>
+  assert.deepStrictEqual(projected, { apiKey: "[REDACTED]", chatIdempotency: "[REDACTED]", note: " keep\u200cme\u2066 " })
+  const collision = projectToolDiagnosticValue({ ["no\ufe0fte"]: "first", note: "second" }, (text) => text) as Record<string, unknown>
+  assert.deepStrictEqual(collision, { note: "first" })
+  assert.deepStrictEqual(toolDiagValue({ name: "a\u2066", note: " keep\u200cme\u2069 " }), { name: "a", note: " keep\u200cme\u2069 " })
+})
