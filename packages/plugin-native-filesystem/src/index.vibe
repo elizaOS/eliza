@@ -68,9 +68,11 @@ effect function resolveDeviceFence(
   withinRoot: boolean,
   noFollowTraversal: boolean,
   writable: boolean,
+  volume?: string,
 ): DeviceRootFence!! {
   const state = tryPromise(() => device.storageState()) catch () => undefined
-  const openedRoot = state !== undefined && state.status === "ready" && state.access === "granted"
+  const volumeKnown = volume === undefined || (state?.volumes ?? []).some((entry) => entry.id === volume)
+  const openedRoot = volumeKnown && state !== undefined && state.status === "ready" && state.access === "granted"
   return {
     openedRoot,
     withinRoot,
@@ -89,7 +91,7 @@ effect function checkDeviceFence(
   withinRoot: boolean,
   op: FilesystemOperation,
 ): { readonly fence: DeviceRootFence; readonly allowed: boolean }!! {
-  const fence = try resolveDeviceFence(device, withinRoot, input.noFollowTraversal ?? true, input.writable ?? true)
+  const fence = try resolveDeviceFence(device, withinRoot, input.noFollowTraversal ?? true, input.writable ?? true, input.volume)
   return { fence, allowed: mayUseDeviceFilesystem(fence, op) }
 }
 
