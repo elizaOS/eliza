@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { pyIdent, pythonInit, pyText } from "../../gen/python.ts"
+
+it("A Python name reads past its spelling", () => {
+  assert.strictEqual(pyText(" cl\u2066ass "), "class")
+  assert.strictEqual(pyIdent("cl\u2069ass"), "class_")
+  assert.strictEqual(pyIdent("wid\u206aget"), "widget")
+  assert.strictEqual(pyIdent("imp\ufe0fort"), "import_")
+  const init = pythonInit(["wid\u2066get"], ["ext\u2069ra"])
+  assert.strictEqual(init.includes("from . import widget"), true)
+  assert.strictEqual(init.includes("from . import extra"), true)
+  // An extras entry colliding after cleaning dedupes via the Set.
+  const deduped = pythonInit(["extra"], ["ext\u2069ra"])
+  assert.strictEqual(deduped.split("from . import extra").length - 1, 1)
+})
