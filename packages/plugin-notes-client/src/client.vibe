@@ -301,7 +301,8 @@ export function noteOriginOf(value: unknown): NoteOrigin | undefined {
   if (typeof value !== "object" || value === null || !("version" in value) || value.version !== 1) return undefined
   const noteId = "noteId" in value ? value.noteId : undefined
   const audioId = "audioId" in value ? value.audioId : undefined
-  const revision = "revision" in value ? value.revision : undefined
+  const rawRevision = "revision" in value ? value.revision : undefined
+  const revision = typeof rawRevision === "string" ? rawRevision.replace(/[\u0080-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "") : rawRevision
   return controlFree(noteId, 128) && controlFree(audioId, 128) && typeof revision === "string" && hexRevision.test(revision)
     ? { version: 1, noteId, audioId, revision } : undefined
 }
@@ -309,7 +310,8 @@ export function noteOriginOf(value: unknown): NoteOrigin | undefined {
 export function recordNoteOriginOf(value: unknown): RecordNoteOrigin | undefined {
   if (typeof value !== "object" || value === null || !("version" in value) || value.version !== 2) return undefined
   const noteId = "noteId" in value ? value.noteId : undefined
-  const revision = "revision" in value ? value.revision : undefined
+  const rawRevision = "revision" in value ? value.revision : undefined
+  const revision = typeof rawRevision === "string" ? rawRevision.replace(/[\u0080-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "") : rawRevision
   return controlFree(noteId, 128) && typeof revision === "string" && hexRevision.test(revision) ? { version: 2, noteId, revision } : undefined
 }
 

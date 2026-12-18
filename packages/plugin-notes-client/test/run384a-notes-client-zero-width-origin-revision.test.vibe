@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { noteOriginOf, recordNoteOriginOf } from "../src/client.vibe"
+
+const revision = "a".repeat(32) + "b".repeat(32)
+const disguised = "a".repeat(32) + "\u200b" + "b".repeat(32) + "\u2066\u2069\u206a\ufe0f"
+
+describe("note origin zero-width revision", () => {
+  it.effect("resolves a note origin by the revision its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(noteOriginOf({ version: 1, noteId: "note-1", audioId: "audio-1", revision: disguised })?.revision, revision)
+      assert.strictEqual(recordNoteOriginOf({ version: 2, noteId: "note-1", revision: disguised })?.revision, revision)
+      assert.isUndefined(recordNoteOriginOf({ version: 2, noteId: "note-1", revision: "not-a-revision" }))
+    })
+  })
+})
