@@ -260,37 +260,39 @@ function fromBox(frame: Record<string, unknown>): FromBox {
 
 export const MAX_LINE_BYTES = 16 * 1024 * 1024;
 
-/** Splits a byte stream into lines and hands each complete one to `onLine`. */
+/** Splits a byte stream into lines and hands each complete one to `onLine`; `maxLength` bounds a line in bytes. */
 export function lineReader(onLine: (line: string) => void, options: { maxLength?: number; onOverflow?: (error: Error) => void } = {}): (chunk: Buffer | string) => void {
   const maxLength = options.maxLength ?? MAX_LINE_BYTES;
   const decoder = new StringDecoder("utf8");
   let pending = "";
+  let pendingBytes = 0;
   let overflowed = false;
+  const overflow = () => {
+    overflowed = true;
+    pending = "";
+    pendingBytes = 0;
+    const error = new Error(`wire line exceeds ${maxLength} byte limit`);
+    if (options.onOverflow) { options.onOverflow(error); return; }
+    throw error;
+  };
   return (chunk) => {
     if (overflowed) return;
-    pending += typeof chunk === "string" ? chunk : decoder.write(chunk);
+    const text = typeof chunk === "string" ? chunk : decoder.write(chunk);
+    pending += text;
+    pendingBytes += Buffer.byteLength(text);
     let offset = 0;
+    let consumedBytes = 0;
     let newline = pending.indexOf("\n", offset);
     while (newline >= 0) {
-      if (newline - offset > maxLength) {
-        overflowed = true;
-        pending = "";
-        const error = new Error(`wire line exceeds ${maxLength} character limit`);
-        if (options.onOverflow) { options.onOverflow(error); return; }
-        throw error;
-      }
       const line = pending.slice(offset, newline);
+      const lineBytes = Buffer.byteLength(line);
+      if (lineBytes > maxLength) { overflow(); return; }
       offset = newline + 1;
+      consumedBytes += lineBytes + 1;
       if (line.trim()) onLine(line);
       newline = pending.indexOf("\n", offset);
     }
-    if (offset > 0) pending = pending.slice(offset);
-    if (pending.length > maxLength) {
-      overflowed = true;
-      pending = "";
-      const error = new Error(`wire line exceeds ${maxLength} character limit`);
-      if (options.onOverflow) { options.onOverflow(error); return; }
-      throw error;
-    }
+    if (offset > 0) { pending = pending.slice(offset); pendingBytes -= consumedBytes; }
+    if (pendingBytes > maxLength) overflow();
   };
 }
