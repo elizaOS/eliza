@@ -1,0 +1,32 @@
+// spec/slack/reviewedSend.md, "Story: Send what I approved to Slack, once, and tell me what happened"
+import { assert, it } from "@effect/vitest"
+import { HttpClient, HttpClientResponse } from "effect/http"
+import { SlackAgentFailed, slackAgent } from "../src/index.vibe"
+
+module node {
+  /** @throws {never} */
+  export function jsonResponse(body: object, status: number): Response {
+    return Response.json(body, { status })
+  }
+}
+import { jsonResponse } from node
+
+it.effect("a draft answer naming another draft is refused whole", effect () => {
+  const otherDraft = {
+    id: "d-2", accountId: "T1", teamName: "Acme", channel: "C1", destination: "#general",
+    text: "ship it", revision: 2, phase: "open",
+  }
+  const fakeHttp = HttpClient.make((req) => effect {
+    return HttpClientResponse.fromWeb(req, jsonResponse(otherDraft, 200))
+  })
+  const agent = slackAgent({ base: "https://agent.local" }, Layer.succeed(HttpClient.HttpClient, fakeHttp))
+  const revised = try Effect.flip(agent.revise("d-1", "revised"))
+  const approved = try Effect.flip(agent.approve("d-1", 1))
+  const declined = try Effect.flip(agent.decline("d-1"))
+  try Effect.try(() => {
+    assert.instanceOf(revised, SlackAgentFailed)
+    assert.instanceOf(approved, SlackAgentFailed)
+    assert.instanceOf(declined, SlackAgentFailed)
+    assert.strictEqual(revised.code, "SLACK_INVALID_ANSWER")
+  })
+})
