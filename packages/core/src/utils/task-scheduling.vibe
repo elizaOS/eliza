@@ -91,6 +91,44 @@ export class Semaphore {
   }
 }
 
+// eslint-disable-next-line no-control-regex
+export function drainText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+const DRAIN_FIELDS = new Set(["taskName", "agentId", "worldId", "name", "id", "tags", "owner"])
+
+export function drainValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys read however they are spelled; only the identifier fields above
+  // are canonicalised as values, every other string round-trips verbatim
+  // (whitespace, line breaks, ZWNJ/ZWJ included). Non-plain values pass
+  // through, cycles/shared references stay shared via the memo, colliding keys keep the first value,
+  // and __proto__ lands as an own property. No depth cap: the memo, not a
+  // depth limit, is what bounds the walk.
+  if (typeof value === "string") return field !== undefined && DRAIN_FIELDS.has(field) ? drainText(value) : value
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(drainValue(item, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const name = drainText(key)
+      if (Object.hasOwn(plain, name)) continue
+      Object.defineProperty(plain, name, { value: drainValue(item, seen, name), enumerable: true, writable: true, configurable: true })
+    }
+    return plain
+  }
+  return value
+}
+
 export interface TaskDrainOptions {
   taskName: string
 
@@ -125,11 +163,19 @@ interface DrainState {
 export error TaskDrainMisconfigured { message: string }
 
 function matchesTask(state: DrainState, t: Task, agentId: string): boolean {
-  if (t.agentId == null || String(t.agentId) !== agentId) return false
-  const tags = Array.isArray(t.tags) ? t.tags : []
+  if (t.agentId == null || drainText(String(t.agentId)) !== drainText(agentId)) return false
+  const tags = Array.isArray(t.tags) ? t.tags.map((tag) => typeof tag === "string" ? drainText(tag) : tag) : []
   if (!tags.includes("queue") || !tags.includes("repeat")) return false
+  // Metadata keys read past their spelling, but only id-like values compare
+  // cleaned; every other metadata value must match exactly, so two values
+  // differing only by invisible characters are not silently equal.
   const meta = (t.metadata ?? {}) as Record<string, unknown>
-  return Object.entries(state.taskMetadata).every(([key, value]) => meta[key] === value)
+  const byCleanKey = new Map(Object.entries(meta).map(([key, value]) => [drainText(key), value]))
+  return Object.entries(state.taskMetadata).every(([key, value]) => {
+    const cleanKey = drainText(key)
+    const held = byCleanKey.get(cleanKey)
+    return typeof held === "string" && typeof value === "string" && DRAIN_FIELDS.has(cleanKey) ? drainText(held) === drainText(value) : held === value
+  })
 }
 
 effect function drainOnce(state: DrainState, onDrain: NonNullable<TaskDrainOptions["onDrain"]>, rt: IAgentRuntime) {
@@ -152,15 +198,15 @@ export effect function startTaskDrain(drain: TaskDrain, runtime: IAgentRuntime) 
 effect function ensureTask(drain: TaskDrain, runtime: IAgentRuntime) {
   const state = drain.state
   if (typeof runtime.getTasksByName !== "function" || typeof runtime.createTask !== "function") return
-  const agentId = runtime.agentId
+  const agentId = drainText(runtime.agentId) as UUID
   const existing = try foreign(() => runtime.getTasksByName(state.taskName))
   if (state.disposed) return
   const matchingTasks = existing.filter((t) => matchesTask(state, t, String(agentId)))
   const mine = matchingTasks[0]
   if (mine?.id) {
-    state.taskId = mine.id
+    state.taskId = drainText(mine.id) as UUID
     if (matchingTasks.length > 1 && typeof runtime.deleteTask === "function") {
-      const pending = matchingTasks.slice(1).filter((task) => task.id).map((task) => runtime.deleteTask(task.id as UUID))
+      const pending = matchingTasks.slice(1).filter((task) => task.id).map((task) => runtime.deleteTask(drainText(task.id!) as UUID))
       for concurrent (const deletion of pending) foreign(() => deletion) catch () => undefined
     }
     if (typeof runtime.getTask === "function" && typeof runtime.updateTask === "function") {
@@ -168,7 +214,7 @@ effect function ensureTask(drain: TaskDrain, runtime: IAgentRuntime) {
     }
     return
   }
-  state.taskId = try foreign(() => runtime.createTask({
+  state.taskId = try foreign(async () => drainText(await runtime.createTask({
     name: state.taskName,
     description: state.description,
     tags: ["queue", "repeat"],
@@ -181,7 +227,7 @@ effect function ensureTask(drain: TaskDrain, runtime: IAgentRuntime) {
       updatedAt: Date.now(),
       maxFailures: -1,
     },
-  }))
+  })) as UUID)
   if (state.disposed) try disposeTaskDrain(drain, runtime)
 }
 
@@ -190,15 +236,17 @@ export effect function updateTaskDrainInterval(drain: TaskDrain, runtime: IAgent
   state.intervalMs = newIntervalMs
   const taskId = state.taskId
   if (!taskId || typeof runtime.getTask !== "function" || typeof runtime.updateTask !== "function") return
-  const task = try foreign(() => runtime.getTask(taskId))
+  const task = try foreign(() => runtime.getTask(drainText(taskId) as UUID))
   if (!task) {
     state.taskId = null
     return
   }
   const current = (task.metadata as Record<string, unknown> | undefined)?.updateInterval
   if (current === newIntervalMs && task.metadata?.baseInterval === newIntervalMs) return
-  try foreign(() => runtime.updateTask(taskId, {
-    metadata: { ...task.metadata, updateInterval: newIntervalMs, baseInterval: newIntervalMs },
+  try foreign(() => runtime.updateTask(drainText(taskId) as UUID, {
+    // Stored metadata round-trips verbatim on an interval write: only the
+    // two interval fields change, no key or value is rewritten or dropped.
+    metadata: { ...((task.metadata ?? {}) as Record<string, unknown>), updateInterval: newIntervalMs, baseInterval: newIntervalMs },
   }))
 }
 
@@ -209,12 +257,12 @@ export effect function disposeTaskDrain(drain: TaskDrain, runtime: IAgentRuntime
   if (!taskId || typeof runtime.deleteTask !== "function") return
   (effect {
     const pending = try Effect.try({
-      try: () => runtime.deleteTask(taskId),
+      try: () => runtime.deleteTask(drainText(taskId) as UUID),
       catch: (cause) => new Foreign({ cause }),
     })
     try foreign(() => pending)
   }) catch effect (error) => {
-    Effect.try(() => runtime.reportError("TaskDrain.dispose", error.cause, { taskId })) catch () => undefined
+    Effect.try(() => runtime.reportError("TaskDrain.dispose", error.cause, { taskId: drainText(taskId) })) catch () => undefined
   }
   state.taskId = null
 }
@@ -224,9 +272,9 @@ export class TaskDrain {
 
   constructor(options: TaskDrainOptions, initialIntervalMs?: number) {
     this.state = {
-      taskName: options.taskName,
-      description: options.description ?? `Repeat drain: ${options.taskName}`,
-      taskMetadata: { ...(options.taskMetadata ?? {}) },
+      taskName: drainText(options.taskName),
+      description: options.description ?? `Repeat drain: ${drainText(options.taskName)}`,
+      taskMetadata: drainValue(options.taskMetadata ?? {}) as Record<string, unknown>,
       skipRegisterWorker: options.skipRegisterWorker ?? false,
       onDrain: options.onDrain,
       idleIntervalMs: options.idleIntervalMs,
