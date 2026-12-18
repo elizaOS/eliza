@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { heardPhaseText, heardPhaseValue } from "../src/voice/heard-reports.vibe"
+
+it("A heard report reads past its spelling", () => {
+  assert.strictEqual(heardPhaseText(" Report\u2066Due "), "ReportDue")
+  assert.strictEqual(heardPhaseText("Report\u2069Settled"), "ReportSettled")
+  assert.strictEqual(heardPhaseText("nothing\u206aHeard"), "nothingHeard")
+  assert.deepStrictEqual(heardPhaseValue({ tag: "a\ufe0f", note: " keep\u200cme\u2069 " }), { tag: "a", note: " keep\u200cme\u2069 " })
+})
