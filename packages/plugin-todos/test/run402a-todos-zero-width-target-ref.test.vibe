@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseTarget, renderTodos } from "../src/index.vibe"
+
+describe("todos zero-width target ref", () => {
+  it.effect("changes the to-do its target reference zero-width characters hide", effect () => {
+    const rendered = renderTodos([
+      { todoId: 3, content: "Water plants", todoStatus: "TodoPending" },
+    ] as never, false)
+    try Effect.try(() => {
+      assert.include(rendered, "(t-3)")
+      assert.deepStrictEqual(parseTarget("t-\u200b\u20663", { todos: [] } as never), { content: "t-3", todoId: 3 })
+      assert.deepStrictEqual(parseTarget("water\u200b plants", { todos: [] } as never), { content: "water\u200b plants", todoId: 0 })
+    })
+  })
+})
