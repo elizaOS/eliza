@@ -208,12 +208,30 @@ function manualCaptionTrack(language: string, offered: readonly { readonly url: 
 }
 
 export function pinVideoCaption(metadata: typeof videoMetadata.Type): PinnedCaption {
-  const manual = selectManualCaptionTrack(Object.entries(metadata.subtitles ?? {}).filter(([language]) => /^en(?:-|$)/i.test(language)).map(([language, offered]) => manualCaptionTrack(language, offered)))
+  const manualTracks = Object.entries(metadata.subtitles ?? {}).filter(([language]) => /^en(?:-|$)/i.test(language))
+  const manual = selectManualCaptionTrack(manualTracks.map(([language, offered]) => manualCaptionTrack(language, offered)))
+  const manualEmpty = manual.srtUrl === "" && manual.vttUrl === "" && manual.untypedUrl === ""
+  const manualJsonUrl = manualEmpty
+    ? [...manualTracks.filter(([language]) => language.toLowerCase() === "en"), ...manualTracks.filter(([language]) => language.toLowerCase() !== "en")]
+      .map(([, offered]) => captionUrl(offered, "json3"))
+      .find((url) => url !== "") ?? ""
+    : ""
   const automaticTracks = Object.entries(metadata.automatic_captions ?? {}).filter(([language]) => /^en(?:-|$)/i.test(language))
-  const automatic = [...automaticTracks.filter(([language]) => language.toLowerCase() === "en"), ...automaticTracks.filter(([language]) => language.toLowerCase() !== "en")]
+  const orderedAutomatic = [...automaticTracks.filter(([language]) => language.toLowerCase() === "en"), ...automaticTracks.filter(([language]) => language.toLowerCase() !== "en")]
     .map(([, offered]) => offered)
-    .find((offered) => captionUrl(offered, "json3") !== "" || captionUrl(offered) !== "") ?? []
-  return selectVideoCaption(manual.srtUrl, manual.vttUrl, manual.untypedUrl, captionUrl(automatic, "json3"), captionUrl(automatic))
+  const automatic = orderedAutomatic.find((offered) => captionUrl(offered, "json3") !== "" || captionUrl(offered) !== "")
+    ?? orderedAutomatic.find((offered) => captionUrl(offered, "vtt") !== "" || captionUrl(offered, "srt") !== "")
+    ?? []
+  const automaticJsonUrl = captionUrl(automatic, "json3")
+  const automaticUntypedUrl = captionUrl(automatic)
+  const automaticTextOnly = manualEmpty && manualJsonUrl === "" && automaticJsonUrl === "" && automaticUntypedUrl === ""
+  return selectVideoCaption(
+    manual.srtUrl !== "" ? manual.srtUrl : automaticTextOnly ? captionUrl(automatic, "srt") : "",
+    manual.vttUrl !== "" ? manual.vttUrl : automaticTextOnly ? captionUrl(automatic, "vtt") : "",
+    manual.untypedUrl,
+    manualJsonUrl !== "" ? manualJsonUrl : automaticJsonUrl,
+    automaticUntypedUrl,
+  )
 }
 
 function supportedVideoPage(url: URL): boolean {

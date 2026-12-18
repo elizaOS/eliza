@@ -1,0 +1,54 @@
+// spec/video/index.md, "Manual English captions outrank automatic English captions and audio"
+import { assert, describe, it } from "@effect/vitest"
+import { pinVideoCaption } from "../src/index.vibe"
+
+const track = (ext: string, name: string) => ({ ext, url: `https://example.test/${name}.${ext}` })
+
+describe("pinVideoCaption caption format fallback", () => {
+  it("reads a manual English json3 track instead of falling back to automatic captions or audio", () => {
+    assert.deepStrictEqual(
+      pinVideoCaption({ id: "abc", title: "Fixture", subtitles: { en: [track("json3", "manual")] } }),
+      { sourceUrl: "https://example.test/manual.json3", formatKind: "JsonCaptions" },
+    )
+    assert.deepStrictEqual(
+      pinVideoCaption({
+        id: "abc",
+        title: "Fixture",
+        subtitles: { "en-GB": [track("json3", "manual-gb")] },
+        automatic_captions: { en: [track("json3", "automatic")] },
+      }),
+      { sourceUrl: "https://example.test/manual-gb.json3", formatKind: "JsonCaptions" },
+    )
+  })
+
+  it("reads an automatic English vtt or srt track when no json3 or untyped track is offered", () => {
+    assert.deepStrictEqual(
+      pinVideoCaption({ id: "abc", title: "Fixture", automatic_captions: { en: [track("vtt", "automatic")] } }),
+      { sourceUrl: "https://example.test/automatic.vtt", formatKind: "WebVtt" },
+    )
+    assert.deepStrictEqual(
+      pinVideoCaption({ id: "abc", title: "Fixture", automatic_captions: { "en-US": [track("srt", "automatic-us")] } }),
+      { sourceUrl: "https://example.test/automatic-us.srt", formatKind: "Srt" },
+    )
+  })
+
+  it("keeps the existing priority when srt, vtt, or automatic json3 tracks are offered", () => {
+    assert.deepStrictEqual(
+      pinVideoCaption({
+        id: "abc",
+        title: "Fixture",
+        subtitles: { en: [track("json3", "manual"), track("vtt", "manual")] },
+        automatic_captions: { en: [track("json3", "automatic")] },
+      }),
+      { sourceUrl: "https://example.test/manual.vtt", formatKind: "WebVtt" },
+    )
+    assert.deepStrictEqual(
+      pinVideoCaption({
+        id: "abc",
+        title: "Fixture",
+        automatic_captions: { en: [track("vtt", "automatic"), track("json3", "automatic")] },
+      }),
+      { sourceUrl: "https://example.test/automatic.json3", formatKind: "JsonCaptions" },
+    )
+  })
+})
