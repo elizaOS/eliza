@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseWebVtt } from "../src/zoom-import.vibe"
+
+describe("parseWebVtt blank-rendering cue identifier", () => {
+  it.effect("names no imported cue by an identifier that renders as nothing", effect () => {
+    const cues = parseWebVtt([
+      "WEBVTT", "",
+      "\u200b", "00:00:01.000 --> 00:00:02.000", "Dana: Hello", "",
+      "\u200c", "00:00:03.000 --> 00:00:04.000", "Dana: Again", "",
+      "\u200d\u00ad", "00:00:05.000 --> 00:00:06.000", "Dana: Once more", "",
+      "\u180b", "00:00:07.000 --> 00:00:08.000", "Dana: Mongolian", "",
+      "intro", "00:00:09.000 --> 00:00:10.000", "Dana: Last",
+    ].join("\n"))
+    try Effect.try(() => assert.deepStrictEqual(cues.map((cue) => cue.id), ["cue-1", "cue-2", "cue-3", "cue-4", "intro"]))
+  })
+})
