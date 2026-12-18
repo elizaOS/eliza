@@ -194,14 +194,14 @@ describe(`Network actions (spec/network/index.md, "Story: Ask the Network from m
     const roomId = try Effect.try(() => stringToUuid("test-network-room"))
     const now = try Clock.currentTimeMillis
     const year = new Date(now).getUTCFullYear() + 1
-    const apply = (messageId: string, text: string, until: string) => effect {
+    const apply = (messageId: string, text: string, until: string, state = "traveling") => effect {
       const plugin = createNetworkEdgePlugin({ service, authority: {
         turn: { memberId: "local-member", app: "NtwrkApp", routeGeneration: 1, messageId, activeItemIds: [], messageUnits: [] },
         channel: "blooio", text, timeZone: "UTC", singlePlayer: false,
       } })
       const action = plugin.actions?.find(({ name }) => name === "SET_STATE")
       if (action === undefined) return try Effect.die("The Network availability action is missing")
-      return try promise(() => action.handler(runtime, { entityId, roomId, content: { text } }, undefined, { state: "traveling", until }))
+      return try promise(() => action.handler(runtime, { entityId, roomId, content: { text } }, undefined, { state, until }))
     }
     const real = `${year}-02-28`
     const impossible = `${year}-02-30`
@@ -214,6 +214,24 @@ describe(`Network actions (spec/network/index.md, "Story: Ask the Network from m
     try equal([written, proposed, accepted, shifted].map(({ effectReceipts, ...result }) => ({ ...result, filed: effectReceipts?.map(({ operation, resource }) => [operation, resource.id]) })), [
       ...Array.from({ length: 2 }, () => ({ success: false, text: refused, error: refused, continueChain: false, filed: undefined })),
       ...[real, shiftedDay].map((day) => ({ success: true, text: "Your availability is now traveling.", data: { eventId: `state-${day}T00:00:00.000Z`, replayed: false }, filed: [["network.state", "local-member"]] })),
+    ])
+    const negatedBusy = try apply("state-5", `I'm not available until ${real}`, real, "busy")
+    const negatedOpen = try apply("state-6", "I'm not available", real, "open")
+    const freed = try apply("state-7", "I'm not busy anymore", real, "open")
+    const returned = try apply("state-8", "I'm not traveling anymore, I'm back", real, "open")
+    const unpaused = try apply("state-9", "don't pause my matches, I'm open", real, "open")
+    const backInTown = try apply("state-10", "I'm not out of town anymore, I'm back", real, "open")
+    const noBreak = try apply("state-11", "don't take a break, I'm open", real, "open")
+    const keepMatching = try apply("state-12", "don't stop matching, I'm open", real, "open")
+    try equal([negatedBusy, negatedOpen, freed, returned, unpaused, backInTown, noBreak, keepMatching].map(({ success, text }) => ({ success, text })), [
+      { success: true, text: "Your availability is now busy." },
+      { success: false, text: refused },
+      { success: true, text: "Your availability is now open." },
+      { success: true, text: "Your availability is now open." },
+      { success: true, text: "Your availability is now open." },
+      { success: true, text: "Your availability is now open." },
+      { success: true, text: "Your availability is now open." },
+      { success: true, text: "Your availability is now open." },
     ])
   }), 20_000)
 
