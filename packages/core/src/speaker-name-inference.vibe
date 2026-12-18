@@ -285,11 +285,13 @@ function hasStrongSource(candidate: SpeakerNameCandidate): boolean {
 function findExistingEntities(
   candidate: SpeakerNameCandidate,
   existingEntities: readonly ExistingSpeakerEntity[],
-  speakerId: string,
 ): ExistingSpeakerEntity[] {
   // An entity is the same person when the name matches OR the identifiers
-  // the evidence carries (voice profile, entity, speaker) name it — a
+  // the evidence itself carries (voice profile, entity) name it — a
   // renamed entity must not be duplicated because its display name moved.
+  // The speaker id alone never binds: it names a session/device slot, so a
+  // stale speakerIds entry on a shared device must not bind or merge an
+  // entity whose name the evidence contradicts.
   const profileIds = new Set(
     candidate.provenance.flatMap((item) => item.profileId ? [item.profileId] : []),
   )
@@ -300,8 +302,7 @@ function findExistingEntities(
     (entity) =>
       normalizeName(entity.displayName) === candidate.normalizedName
       || entityIds.has(entity.entityId)
-      || (entity.profileIds ?? []).some((id) => profileIds.has(id))
-      || (entity.speakerIds ?? []).includes(speakerId),
+      || (entity.profileIds ?? []).some((id) => profileIds.has(id)),
   )
 }
 
@@ -371,7 +372,6 @@ function buildBindingPlan(
   const existing = findExistingEntities(
     candidate,
     input.existingEntities ?? [],
-    input.speakerId,
   )
   const profileId = candidate.provenance.find(
     (item) => item.profileId,
