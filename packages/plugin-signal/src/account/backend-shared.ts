@@ -154,7 +154,7 @@ export function parseOffsetCursor(cursor: string): number {
 }
 
 export function paginateSlice<T>(items: readonly T[], cursor: string, limit: number): { readonly items: readonly T[]; readonly cursor: string } {
-  const clamped = Math.max(1, Math.trunc(limit))
+  const clamped = Number.isNaN(limit) ? 1 : Math.max(1, Math.trunc(limit))
   const start = parseOffsetCursor(cursor)
   const slice = items.slice(start, start + clamped)
   const next = start + slice.length
