@@ -1,0 +1,29 @@
+// spec/os/android/deepLinks.md, "Story: Open the link I followed exactly once, even across a cold start"; spec/os/android/deepLinks.md, "Story: Keep two links I followed apart, even when they are the same URL"
+import { assert, it } from "@effect/vitest"
+import { deepLinksClient } from "../../src/bridges/deep-links.vibe"
+import type { DeepLinksNativePlugin } from "../../src/bridges/definitions/deep-links.ts"
+
+it.live('a conflicting redelivery of one receipt never replaces the link it first named (spec/os/android/deepLinks.md, "Story: Keep two links I followed apart, even when they are the same URL")', () => effect {
+  const slot = { pending: 1, url: "https://links.example.test/open/first", heard: undefined as ((event: unknown) => void) | undefined, acks: [] as number[] }
+  const plugin: DeepLinksNativePlugin = {
+    pending: async () => ({ link: slot.pending === 0 ? null : { receipt: slot.pending, url: slot.url } }),
+    acknowledge: async ({ receipt, url }) => {
+      slot.acks.push(receipt)
+      const cleared = slot.pending === receipt && slot.url === url
+      if (cleared) { slot.pending = 0; slot.url = "" }
+      return { cleared }
+    },
+    addListener: async (_eventName, listener) => {
+      slot.heard = listener
+      return { remove: async () => { slot.heard = undefined } }
+    },
+  }
+  const opened: string[] = []
+  const links = deepLinksClient(async (url) => { opened.push(url); return "LinkApplied" }, plugin)
+  try promise(() => links.start())
+  slot.heard?.({ receipt: 1, url: "https://links.example.test/open/other" })
+  try promise(() => links.ready())
+  for (let round = 0; round < 200 && slot.pending !== 0; round += 1) try sleep("5 millis")
+  assert.deepStrictEqual([opened, slot.acks, slot.pending], [["https://links.example.test/open/first"], [1], 0])
+  try promise(() => links.stop())
+})
