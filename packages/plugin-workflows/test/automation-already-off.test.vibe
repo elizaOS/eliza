@@ -1,0 +1,19 @@
+// spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"
+import { assert, describe, it } from "@effect/vitest"
+import { changeAutomation, type AutomationRow } from "../src/automations.vibe"
+
+const offRow: AutomationRow = {
+  kind: "prompt", label: "scheduled prompt", id: "prompt-1", name: "Daily summary", on: false,
+  schedule: { kind: "cron", expression: "0 22 * * *", timeZone: "Asia/Tokyo" },
+  timeZone: "Asia/Tokyo", revision: 3, lastRan: "unknown",
+}
+
+describe("Automation switch-off", () => {
+  it.effect("writes nothing when the scheduled prompt is already off", effect () => {
+    const result = try changeAutomation(undefined as never, offRow, "switchOff")
+    try Effect.try(() => {
+      assert.strictEqual(result.applied, false)
+      assert.strictEqual(result.code, "AUTOMATION_ALREADY_OFF")
+    })
+  })
+})
