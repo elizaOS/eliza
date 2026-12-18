@@ -69,7 +69,9 @@ export function debt(image: ImageFacts | null, box: BoxFacts, now: number): Imag
   const stale = (why: Stale): ImageDebt => ({ kind: "stale", why });
   if (!image) return stale("none");
   const savedAt = Date.parse(image.savedAt);
-  if (Number.isNaN(savedAt)) return stale("unknown");
+  // A save time in the future names no age this clock can trust: without this it
+  // reads fresh until that time plus MAX_AGE_MS, however far ahead it lies.
+  if (Number.isNaN(savedAt) || savedAt > now) return stale("unknown");
   if (image.node !== box.node) return stale("node");
   if (image.setup !== box.setup) return stale("setup");
   if (image.provision !== box.provision) return stale("provision");
@@ -88,7 +90,8 @@ export function saveDue(image: ImageFacts | null, box: BoxFacts, now: number, ho
   const due = debt(image, box, now);
   if (due.kind === "fresh") return null;
   const shared = (depot: string) => depot.startsWith(`${home}${path.sep}`);
-  if (image && now - (Date.parse(image.savedAt) || 0) < SAVE_EVERY_MS) return null;
+  const savedAt = image ? Date.parse(image.savedAt) : Number.NaN;
+  if (image && savedAt <= now && now - (savedAt || 0) < SAVE_EVERY_MS) return null;
   return image && shared(image.depot) && !shared(box.depot) ? null : due.why;
 }
 
