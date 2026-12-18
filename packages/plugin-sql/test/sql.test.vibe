@@ -294,6 +294,27 @@ it.effect(`Stale whole-world writes fail before mutation (spec/core/storage.md, 
     }
     assert.strictEqual(updateStaleCode, "WORLD_METADATA_STALE_WRITE")
 
+    // A rolled-back batch leaves caller objects untouched: the first world
+    // must not keep a revision the database never stored, and the same
+    // objects retry cleanly once the stale entry is refreshed.
+    const batchId = "00000000-0000-0000-0000-000000000112" as UUID
+    await adapter.createWorlds([{ id: batchId, agentId: AGENT_A, name: "Batch", metadata: { description: "gray" } }])
+    const batchFirst = structuredClone((await adapter.getWorldsByIds([batchId]))[0]!)
+    const batchStale = { ...structuredClone((await adapter.getWorldsByIds([WORLD_1]))[0]!), metadata: { description: "red", __eliza_world_metadata_revision: 0 } }
+    batchFirst.metadata = { ...batchFirst.metadata, description: "blue" }
+    let batchCode = ""
+    try {
+      await adapter.upsertWorlds([batchFirst, batchStale])
+    } catch (error) {
+      batchCode = (error as { code?: string }).code ?? ""
+    }
+    assert.strictEqual(batchCode, "WORLD_METADATA_STALE_WRITE")
+    assert.strictEqual(batchFirst.metadata?.__eliza_world_metadata_revision, 0)
+    assert.strictEqual((await adapter.getWorldsByIds([batchId]))[0]?.metadata?.description, "gray")
+    await adapter.upsertWorlds([batchFirst])
+    assert.strictEqual(batchFirst.metadata?.__eliza_world_metadata_revision, 1)
+    assert.strictEqual((await adapter.getWorldsByIds([batchId]))[0]?.metadata?.description, "blue")
+
     // A legacy row without a stored revision starts at zero.
     const client = await adapter.getConnection()
     const legacyId = "00000000-0000-0000-0000-000000000111" as UUID

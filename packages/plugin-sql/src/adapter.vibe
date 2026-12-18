@@ -887,6 +887,10 @@ module node {
     // atomic against concurrent writers on other connections.
     private async writeWorlds(worlds: World[], insertIfMissing: boolean): Promise<void> {
       const client = this.requireOpen()
+      // Caller objects receive the advanced metadata only after the batch
+      // transaction commits; a rollback leaves every object untouched, so
+      // the same batch can be retried without looking stale.
+      const pending = new Map<World, Metadata>()
       await client.transaction(async (tx) => {
         for (const world of worlds) {
           const agentId = this.own(world.agentId)
@@ -902,7 +906,7 @@ module node {
               [this.actor.tenantId, agentId, world.id, Date.now(), JSON.stringify({ ...world, agentId, metadata })],
             )
             if (inserted.rows[0]) {
-              world.metadata = structuredClone(metadata) as World["metadata"]
+              pending.set(world, metadata)
               continue
             }
             // A concurrent writer created the world first; fall through to the
@@ -914,19 +918,25 @@ module node {
             stored = raced.rows[0]?.data
           }
           if (!stored) continue
+          // A repeated object in the same batch checks against its pending
+          // (not yet applied) metadata, preserving sequential-write semantics.
+          const incoming = pending.get(world) ?? (world.metadata as Metadata | undefined)
           const storedRevision = requireFreshWorldMetadataRevision(
             stored.metadata as Metadata | undefined,
-            world.metadata as Metadata | undefined,
+            incoming,
             world.id,
           )
-          const metadata = advanceWorldMetadataRevision(world.metadata as Metadata | undefined, storedRevision)
+          const metadata = advanceWorldMetadataRevision(incoming, storedRevision)
           await tx.query(
             "UPDATE eliza_worlds SET data = $1::jsonb WHERE tenant_id = $2 AND agent_id = $3 AND id = $4",
             [JSON.stringify({ ...stored, ...world, agentId, metadata }), this.actor.tenantId, agentId, world.id],
           )
-          world.metadata = structuredClone(metadata) as World["metadata"]
+          pending.set(world, metadata)
         }
       })
+      for (const [world, metadata] of pending) {
+        world.metadata = structuredClone(metadata) as World["metadata"]
+      }
     }
 
     async upsertWorlds(worlds: World[]): Promise<void> {
