@@ -1,6 +1,9 @@
 // spec/os/browser/chromium.md, "Story: Use the owned browser only with its expected identity"
 import { afterEach, describe, expect, it } from "vitest";
-import { installManualActivity } from "../browser/src/manual-activity.mjs";
+import {
+  createManualActivity,
+  installManualActivity,
+} from "../browser/src/manual-activity.mjs";
 
 const ACTIVITY_KEY = "__elizaManualActivityV1";
 
@@ -18,7 +21,24 @@ function setupPageHarness(
   class FakeHTMLFormElement {
     elements: unknown[] = [];
   }
-  class FakeHTMLInputElement {}
+  class FakeHTMLInputElement {
+    type = "text";
+    name = "";
+    id = "";
+    autocomplete = "";
+    inputMode = "";
+    maxLength = -1;
+    form: unknown = null;
+    constructor(props: Record<string, unknown> = {}) {
+      Object.assign(this, props);
+    }
+    getAttribute() {
+      return null;
+    }
+    closest(selector: string) {
+      return selector === "form" ? this.form : null;
+    }
+  }
 
   const fakeDocument = {
     addEventListener(
@@ -47,9 +67,19 @@ function setupPageHarness(
     for (const fn of [...(listeners.get(type) ?? [])]) fn(event);
   };
 
+  const makeForm = (fields: Record<string, unknown>[] = []) => {
+    const form = new FakeHTMLFormElement();
+    form.elements = fields.map(
+      (props) => new FakeHTMLInputElement({ ...props, form }),
+    );
+    return form;
+  };
+
   const triggerTrustedSubmit = () => {
-    dispatch("click", { isTrusted: true });
-    dispatch("submit", { isTrusted: true, target: new FakeHTMLFormElement() });
+    const form = makeForm();
+    const button = new FakeHTMLInputElement({ type: "submit", form });
+    dispatch("click", { isTrusted: true, target: button });
+    dispatch("submit", { isTrusted: true, target: form });
   };
 
   const cleanup = () => {
@@ -66,7 +96,7 @@ function setupPageHarness(
       prevHTMLInputElement;
   };
 
-  return { triggerTrustedSubmit, cleanup };
+  return { triggerTrustedSubmit, cleanup, dispatch, makeForm, FakeHTMLInputElement };
 }
 
 async function flushMicrotasks(): Promise<void> {
@@ -118,5 +148,145 @@ describe('manual activity listener reinstall tracking (spec/os/browser/chromium.
     expect(afterRefusal.unconfirmed).toEqual([]);
     expect(afterRefusal.refused).toEqual([eventId]);
     expect(afterRefusal.captureGap).toBe(true);
+  });
+});
+
+describe("manual activity journal records only the submit the person made", () => {
+  let cleanup: (() => void) | null = null;
+
+  afterEach(() => {
+    cleanup?.();
+    cleanup = null;
+  });
+
+  it("does not journal a script submit armed only by an unrelated click or a typed space, and marks a name-only sign-in form as credential", () => {
+    const sent: Record<string, unknown>[] = [];
+    const harness = setupPageHarness((payload) => {
+      sent.push(payload as Record<string, unknown>);
+      return Promise.resolve({ recorded: true });
+    });
+    cleanup = harness.cleanup;
+    installManualActivity("rev-1", Date.now() + 60_000);
+    const form = harness.makeForm([
+      { type: "text", name: "username" },
+      { type: "text", name: "otp", inputMode: "numeric" },
+    ]);
+
+    // A click outside any form, then a script-driven submit.
+    harness.dispatch("click", { isTrusted: true, target: { tagName: "DIV" } });
+    harness.dispatch("submit", { isTrusted: true, target: form });
+    expect(sent).toHaveLength(0);
+
+    // A space typed into a text field of the form itself.
+    const field = (form.elements as unknown[])[0];
+    harness.dispatch("keydown", { isTrusted: true, key: " ", target: field });
+    harness.dispatch("submit", { isTrusted: true, target: form });
+    expect(sent).toHaveLength(0);
+
+    // The person activates this form and submits it: journaled, and the
+    // username + one-time-code shape marks it credential without any
+    // password field or autocomplete attribute.
+    const button = new harness.FakeHTMLInputElement({ type: "submit", form });
+    harness.dispatch("click", { isTrusted: true, target: button });
+    harness.dispatch("submit", { isTrusted: true, target: form });
+    expect(sent).toHaveLength(1);
+    expect(sent[0].credential).toBe(true);
+    expect(sent[0].eventId).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+    );
+  });
+
+  it("refuses a non-UUID event id and reads a record that landed during the read", async () => {
+    const store: Record<string, unknown> = {};
+    const binding = {
+      tabId: "1",
+      actorId: "a",
+      accountId: "b",
+      agentId: "c",
+      taskId: "d",
+      bindingRevision: 7,
+      epoch: 1,
+      origin: "https://example.com",
+      expiresAt: Date.now() + 60_000,
+      revoked: false,
+    };
+    const api = {
+      runtime: { id: "ext" },
+      storage: {
+        local: {
+          get: async (key: string) => {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            return { [key]: store[key] };
+          },
+          set: async (obj: Record<string, unknown>) => {
+            Object.assign(store, obj);
+          },
+        },
+      },
+    };
+    const sender = {
+      tab: { id: 1 },
+      id: "ext",
+      frameId: 0,
+      documentId: "doc1",
+      url: "https://example.com/form",
+    };
+    const message = (eventId: string) => ({
+      type: "task-manual-activity",
+      kind: "form-submit",
+      eventId,
+      bindingRevision: 7,
+    });
+    const journal = createManualActivity(api, () => binding);
+
+    await expect(
+      journal.record(message("-".repeat(36)), sender),
+    ).rejects.toThrow();
+
+    const reading = journal.read(binding);
+    const recording = journal.record(
+      message("123e4567-e89b-12d3-a456-426614174000"),
+      sender,
+    );
+    const [readResult, recordResult] = await Promise.all([
+      reading,
+      recording,
+    ]);
+    expect(recordResult.recorded).toBe(true);
+    expect(readResult.events).toHaveLength(1);
+  });
+
+  it("one activation journals one submit, and a focus click does not arm", async () => {
+    const sent: Record<string, unknown>[] = [];
+    const harness = setupPageHarness(async (payload) => {
+      sent.push(payload as Record<string, unknown>);
+      return { recorded: true };
+    });
+    cleanup = harness.cleanup;
+    installManualActivity("rev-1", Date.now() + 60_000);
+    const form = harness.makeForm([{ type: "text", name: "q" }]);
+    const field = (form.elements as unknown[])[0];
+    const button = new harness.FakeHTMLInputElement({
+      type: "submit",
+      form,
+    });
+
+    // A click that only focuses a field does not arm the journal for a
+    // script submit.
+    harness.dispatch("click", { isTrusted: true, target: field });
+    harness.dispatch("submit", { isTrusted: true, target: form });
+    expect(sent).toHaveLength(0);
+
+    // The person's submit is journaled once; a second script submit of
+    // the same form inside the window is not.
+    harness.dispatch("click", { isTrusted: true, target: button });
+    harness.dispatch("submit", { isTrusted: true, target: form });
+    harness.dispatch("submit", { isTrusted: true, target: form });
+    expect(sent).toHaveLength(1);
+
+    // A fresh activation journals the next real submit again.
+    harness.dispatch("click", { isTrusted: true, target: button });
+    harness.dispatch("submit", { isTrusted: true, target: form });
+    expect(sent).toHaveLength(2);
   });
 });

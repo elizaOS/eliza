@@ -55,7 +55,9 @@ export function createManualActivity(
           (message.credential !== undefined && message.credential !== true) ||
           message.type !== "task-manual-activity" ||
           message.kind !== "form-submit" ||
-          !/^[a-f0-9-]{36}$/.test(message.eventId) ||
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+            message.eventId,
+          ) ||
           message.bindingRevision !== binding.bindingRevision ||
           // A task the host extended (a sign-in hand-off) binds each of its
           // origins; the event records the origin the form was submitted on.
@@ -100,10 +102,18 @@ export function createManualActivity(
       return work;
     },
     async read(binding) {
-      await queue;
-      const result = (await api.storage.local.get(storageKey(binding)))[
-        storageKey(binding)
-      ] || { events: [], overflow: false };
+      // Wait for the journal as it stands when the read finishes, not as it
+      // stood when the read began: a record that started while this read was
+      // in flight must not be reported missing from the journal it landed in.
+      let result;
+      let pending;
+      do {
+        pending = queue;
+        await pending;
+        result = (await api.storage.local.get(storageKey(binding)))[
+          storageKey(binding)
+        ] || { events: [], overflow: false };
+      } while (pending !== queue);
       return structuredClone(result);
     },
   };
@@ -124,16 +134,75 @@ export function installManualActivity(bindingRevision, expiresAt) {
   controller.refused = new Set(refused);
   controller.unconfirmed = new Set(unconfirmed);
   globalThis[key] = controller;
+  // The form the person's input activated, and when. Input anywhere else on
+  // the page — a banner click, a space typed into a text field — must not
+  // arm the journal for a submit the person did not make.
+  let activatedForm = null;
   let activatedAt = -Infinity;
+  const formOf = (target) => {
+    if (!target || typeof target !== "object") return null;
+    if (target instanceof HTMLFormElement) return target;
+    if (target.form instanceof HTMLFormElement) return target.form;
+    const closest =
+      typeof target.closest === "function" ? target.closest("form") : null;
+    return closest instanceof HTMLFormElement ? closest : null;
+  };
   const activated = (event) => {
-    if (event.isTrusted) activatedAt = performance.now();
+    if (!event.isTrusted) return;
+    const form = formOf(event.target);
+    if (!form) return;
+    activatedForm = form;
+    activatedAt = performance.now();
+  };
+  // Only a control that actually submits arms the journal on click: a
+  // click that merely focuses a field is not submit intent, and a script
+  // submit after it is not the person's submit. (Enter in a field is
+  // submit intent and keeps its own path below.)
+  const submitControl = (target) => {
+    if (!target || typeof target !== "object") return false;
+    if (
+      target instanceof HTMLInputElement &&
+      ["submit", "image"].includes(target.type)
+    )
+      return true;
+    if (
+      target.tagName === "BUTTON" &&
+      !["button", "reset"].includes(target.type)
+    )
+      return true;
+    const button =
+      typeof target.closest === "function"
+        ? target.closest("button")
+        : null;
+    return (
+      !!button && !["button", "reset"].includes(button.type)
+    );
   };
   const options = { capture: true, signal: controller.signal };
-  document.addEventListener("click", activated, options);
+  document.addEventListener(
+    "click",
+    (event) => {
+      if (submitControl(event.target)) activated(event);
+    },
+    options,
+  );
   document.addEventListener(
     "keydown",
     (event) => {
-      if (event.key === "Enter" || event.key === " ") activated(event);
+      const target = event.target;
+      if (event.key === "Enter") {
+        // Enter in a multi-line or editable field types; it does not submit.
+        if (
+          target &&
+          (target.tagName === "TEXTAREA" || target.isContentEditable)
+        )
+          return;
+        activated(event);
+      } else if (event.key === " ") {
+        // Space submits only from a submit control; in a text field it
+        // is just a character the person typed.
+        if (submitControl(target)) activated(event);
+      }
     },
     options,
   );
@@ -142,25 +211,55 @@ export function installManualActivity(bindingRevision, expiresAt) {
     (event) => {
       if (
         !event.isTrusted ||
+        event.target !== activatedForm ||
         performance.now() - activatedAt > 1500 ||
         Date.now() >= expiresAt
       )
         return;
+      // One activation journals one submit: consume it, so a second
+      // script-driven submit of the same form inside the window is not
+      // also recorded as the person's.
+      activatedForm = null;
+      activatedAt = -Infinity;
       // This proves only a form submit event associated with recent human input.
       // The website may preventDefault, fail its request, or submit different data.
       // A form with a password, code or user-name field is marked as a sign-in
       // form; only that fact leaves the page, never a field or its value.
       const form = event.target;
+      // Still value-free: only the field's declared shape is read — its
+      // type, autocomplete, name/id words, and numeric-code shape.
+      const credentialField = (field) => {
+        if (!(field instanceof HTMLInputElement)) return false;
+        if (field.type === "password") return true;
+        if (
+          /(?:^|\s)(?:username|current-password|new-password|one-time-code|webauthn)(?:\s|$)/i.test(
+            field.autocomplete || field.getAttribute("autocomplete") || "",
+          )
+        )
+          return true;
+        const words = `${field.name || ""} ${field.id || ""}`
+          .toLowerCase()
+          .split(/[^a-z0-9]+/)
+          .filter(Boolean);
+        if (
+          words.some((word) =>
+            ["username", "otp", "password", "passwd", "pin"].includes(word),
+          ) ||
+          words.join("-").includes("one-time-code")
+        )
+          return true;
+        // A short numeric code field named for a code, with no
+        // autocomplete to say so.
+        return (
+          (field.inputMode || field.getAttribute("inputmode")) ===
+            "numeric" &&
+          words.includes("code") &&
+          (field.maxLength === -1 || field.maxLength <= 8)
+        );
+      };
       const credential =
         form instanceof HTMLFormElement &&
-        [...form.elements].some(
-          (field) =>
-            field instanceof HTMLInputElement &&
-            (field.type === "password" ||
-              /(?:^|\s)(?:username|current-password|new-password|one-time-code|webauthn)(?:\s|$)/i.test(
-                field.autocomplete || field.getAttribute("autocomplete") || "",
-              )),
-        );
+        [...form.elements].some(credentialField);
       const eventId = crypto.randomUUID();
       try {
         // Sent while the document is still current, so the worker records it
