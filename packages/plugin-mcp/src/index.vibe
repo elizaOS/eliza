@@ -94,11 +94,17 @@ effect function toolResult(server: McpServer, toolName: string, parameters: Read
   } catch (failure) => ({ success: false, error: failure instanceof McpRefused ? failure.reason : `The ${server.serverId} MCP server could not run ${toolName}.` }) satisfies ActionResult
 }
 
+export function unambiguousMcpTools<T extends { readonly name: string }>(tools: readonly T[]): T[] {
+  const counts = new Map<string, number>()
+  for (const tool of tools) counts.set(tool.name, (counts.get(tool.name) ?? 0) + 1)
+  return tools.filter((tool) => counts.get(tool.name) === 1)
+}
+
 export effect function mcpToolActions(server: McpServer) {
   const policy = try McpConnectionPolicy
   const listed = try listMcpTools(server)
   const taken = new Set<string>()
-  return listed.tools.map((tool): Action => ({
+  return unambiguousMcpTools(listed.tools).map((tool): Action => ({
     name: actionName(server.serverId, tool.name, taken),
     description: tool.description ?? `Call ${tool.name} on the ${server.serverId} MCP server.`,
     contexts: ["connectors"],
