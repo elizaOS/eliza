@@ -29,7 +29,7 @@ function crc32(bytes: Uint8Array): number {
 }
 
 function safePath(path: string): boolean {
-  return path !== "" && !/[\\\0]/.test(path) && !/^[a-z]:/i.test(path) && path.split("/").every((part) => part.trim() !== "" && ![".", ".."].includes(part.trim()))
+  return path !== "" && !/[\u0000-\u001f\u007f\\]/.test(path) && !/^[a-z]:/i.test(path) && path.split("/").every((part) => part.trim() !== "" && ![".", ".."].includes(part.trim()))
 }
 
 export effect function fileArchive(files: readonly ArchiveFile[]): Blob!ArchiveRefused {
