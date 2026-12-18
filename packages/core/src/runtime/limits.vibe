@@ -81,12 +81,19 @@ export class TrajectoryLimitExceeded extends Data.TaggedError("TrajectoryLimitEx
 export function mergeChainingLoopConfig(
   config?: Partial<ChainingLoopConfig>,
 ): ChainingLoopConfig {
-  return {
+  const merged = {
     ...DEFAULT_CHAINING_LOOP_CONFIG,
     ...config,
     compactionReserveTokensExplicit: config?.compactionReserveTokens !== undefined
       || config?.compactionReserveTokensExplicit === true,
   }
+  for (const key of Object.keys(DEFAULT_CHAINING_LOOP_CONFIG) as Array<keyof ChainingLoopConfig>) {
+    const value = merged[key]
+    if (typeof value === "number" && Number.isNaN(value)) {
+      ;(merged as Record<string, unknown>)[key] = DEFAULT_CHAINING_LOOP_CONFIG[key]
+    }
+  }
+  return merged
 }
 
 effect function assertTrajectoryLimit(params: {
