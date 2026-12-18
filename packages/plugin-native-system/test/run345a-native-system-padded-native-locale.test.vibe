@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { readNativeLocale } from "../src/index.vibe"
+
+describe("readNativeLocale native padding", () => {
+  it.effect("reads the native locale its padding names", effect () => {
+    const device = { getLocaleInfo: async () => ({ locale: " fr-FR ", hour24: true }) }
+    const result = try readNativeLocale(device as never)
+    try Effect.try(() => {
+      assert.strictEqual(result.locale, "fr-FR")
+      assert.strictEqual(result.source, "native")
+      const blankDevice = { getLocaleInfo: async () => ({ locale: "   ", hour24: true }) }
+      const blank = try readNativeLocale(blankDevice as never)
+      assert.strictEqual(blank.source, "web-fallback")
+      assert.notStrictEqual(blank.locale.trim(), "")
+    })
+  })
+})
