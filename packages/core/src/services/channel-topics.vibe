@@ -10,6 +10,26 @@ import type { UUID } from "../types/primitives.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 import { Service } from "../types/service.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function topicText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function topicValue(value: unknown): unknown {
+  if (typeof value === "string") return topicText(value)
+  if (Array.isArray(value)) return value.map((item) => topicValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[topicText(key)] = topicValue(item)
+    return plain
+  }
+  return value
+}
+
+export function topicName(value: unknown): string {
+  return typeof value === "string" ? topicText(value) : ""
+}
+
 export const CHANNEL_TOPICS_METADATA_KEY = "currentTopics"
 
 export const CHANNEL_TOPICS_LRU_CAPACITY = 20
@@ -22,7 +42,7 @@ function coerceTopicList(value: unknown): string[] {
   const result: string[] = []
   for (const item of value) {
     if (typeof item !== "string") continue
-    const normalized = item.trim()
+    const normalized = topicText(item)
     if (!normalized) continue
     if (seen.has(normalized)) continue
     seen.add(normalized)
@@ -186,10 +206,12 @@ export function matchTopicRooms(
   query: string,
   limit?: number,
 ): TopicSearchHit[] {
-  const tokens = query.toLowerCase().split(/\s+/).filter(Boolean)
+  const tokens = topicText(query).toLowerCase().split(/\s+/).filter(Boolean)
   if (tokens.length === 0) return []
   const scored: Array<TopicSearchHit & { score: number }> = []
-  for (const [roomId, topics] of Object.entries(topicsByRoom)) {
+  for (const [rawRoomId, rawTopics] of Object.entries(topicsByRoom)) {
+    const roomId = topicText(rawRoomId)
+    const topics = [...new Set(rawTopics.map((t) => topicText(t)).filter(Boolean))]
     const matched = topics.filter((t) => {
       const lower = t.toLowerCase()
       return tokens.some((tok) => lower.includes(tok))
