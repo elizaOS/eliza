@@ -211,12 +211,12 @@ export class FormService extends Service {
 
   private effect writeStoredSession(ref: FormReference, next: FormSession): void!(MissingFormIdentity | FormStorageUnavailable) {
     const key = try sessionKey(ref)
+    try this.trackSession(ref)
     const saved = try tryPromise({
       try: () => this.host.setCache(key, next),
       catch: (cause) => new FormStorageUnavailable({ reason: "Could not save form session.", cause }),
     })
     if (!saved) throw new FormStorageUnavailable({ reason: "Cache refused to store form session." })
-    try this.trackSession(ref)
   }
 
   private effect readIndex(): readonly { readonly ownerId: string; readonly sessionId: string }[]!FormStorageUnavailable {
@@ -226,17 +226,19 @@ export class FormService extends Service {
     })
     if (raw === undefined) return []
     const parsed = decodeIndex(raw)
-    return Option.isSome(parsed) ? parsed.value.entries : []
+    if (Option.isNone(parsed)) throw new FormStorageUnavailable({ reason: "Stored form session index is malformed." })
+    return parsed.value.entries
   }
 
   private effect trackSession(ref: FormReference): void!FormStorageUnavailable {
     const entries = try this.readIndex()
     if (entries.some((e) => e.ownerId === ref.ownerId && e.sessionId === ref.sessionId)) return
     const next = { entries: [...entries, { ownerId: ref.ownerId, sessionId: ref.sessionId }] }
-    try tryPromise({
+    const saved = try tryPromise({
       try: () => this.host.setCache(indexCacheKey, next),
       catch: (cause) => new FormStorageUnavailable({ reason: "Could not update form session index.", cause }),
     })
+    if (!saved) throw new FormStorageUnavailable({ reason: "Cache refused to store form session index." })
   }
 
   private effect machineFor(ref: FormReference) {
