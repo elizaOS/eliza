@@ -280,17 +280,25 @@ export function sanitizeCompletionRelay(text: string): string {
   return stripStructuredProofLines(stripEnvelopeSummaryLines(stripToolTranscript(stripAnsi(text)))).trim()
 }
 
+function truncateWithEllipsis(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text
+  if (maxChars <= 0) return ""
+  const cut = (maxChars < 3 ? text.slice(0, maxChars) : text.slice(0, maxChars - 3).trimEnd())
+  const last = cut.charCodeAt(cut.length - 1)
+  const whole = last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut
+  return maxChars < 3 ? whole : `${whole}...`
+}
+
 export function cleanForChat(text: string, maxChars = 4_000): string {
   const cleaned = sanitizeCompletionRelay(text).replace(/\n{3,}/gu, "\n\n")
-  if (cleaned.length <= maxChars) return cleaned
-  return `${cleaned.slice(0, maxChars - 3).trimEnd()}...`
+  return truncateWithEllipsis(cleaned, maxChars)
 }
 
 export function extractCompletionSummary(text: string, maxChars = 400): string {
   const cleaned = sanitizeCompletionRelay(text)
   if (!cleaned) return ""
   const firstParagraph = cleaned.split(/\n\s*\n/u)[0] ?? cleaned
-  return firstParagraph.length <= maxChars ? firstParagraph : `${firstParagraph.slice(0, maxChars - 3).trimEnd()}...`
+  return truncateWithEllipsis(firstParagraph, maxChars)
 }
 
 export function sanitizePlannerText(text: string): string {
@@ -302,8 +310,7 @@ export function sanitizePlannerText(text: string): string {
 
 export function compactProgressText(text: string, maxChars = 160): string {
   const single = stripAnsi(text).replace(/\s+/gu, " ").trim()
-  if (single.length <= maxChars) return single
-  return `${single.slice(0, maxChars - 3).trimEnd()}...`
+  return truncateWithEllipsis(single, maxChars)
 }
 
 export function stripProgressLabelPrefix(text: string, label: string): string {
