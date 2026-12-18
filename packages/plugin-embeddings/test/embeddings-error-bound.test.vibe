@@ -1,0 +1,61 @@
+// spec/embeddings/index.md, "Story: Embed every input in the configured vector space"
+import { assert, it } from "@effect/vitest"
+import { handleTextEmbedding } from "../src/index.vibe"
+
+module node {
+  import { once } from "node:events"
+  import { createServer, type ServerResponse } from "node:http"
+  import { AgentRuntime, readSecretSetting, type IAgentRuntime, type SecretSettingInput, type SettingInstance } from "@elizaos/core"
+
+  /** @throws {never} */
+  export function makeRuntime(baseUrl: string): IAgentRuntime {
+    const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal", character: { name: "Agent", bio: [] } })
+    const settings: Record<string, string> = { EMBEDDING_BASE_URL: baseUrl, EMBEDDING_DIMENSIONS: "384", EMBEDDING_FALLBACK_BASE_URL: "" }
+    runtime.getSetting = (key: string) => (Object.hasOwn(settings, key) ? settings[key] : null)
+    runtime.getSecret = <S,>(setting: SettingInstance, input: SecretSettingInput<S>) =>
+      readSecretSetting(input, Object.hasOwn(settings, setting.key) ? settings[setting.key] : null)
+    return runtime
+  }
+
+  /** @throws {never} */
+  export async function startErrorServer(body: string): Promise<{ readonly baseUrl: string; close(): Promise<void> }> {
+    const server = createServer((req, res: ServerResponse) => {
+      req.on("data", () => undefined)
+      req.on("end", () => {
+        res.writeHead(503, { "content-type": "text/plain" })
+        res.end(body)
+      })
+    })
+    server.listen(0, "127.0.0.1")
+    await once(server, "listening")
+    const addr = server.address()
+    const port = typeof addr === "object" && addr !== null ? addr.port : 0
+    return {
+      baseUrl: `http://127.0.0.1:${port}`,
+      close: async () => {
+        server.closeAllConnections()
+        await new Promise<void>((resolve) => { server.close(() => resolve()) })
+      },
+    }
+  }
+}
+import { makeRuntime, startErrorServer } from node
+
+it('an oversized provider error body is bounded in the failure it reports (spec/embeddings/index.md, "Story: Embed every input in the configured vector space")', async () => {
+  const server = await startErrorServer("x".repeat(20_000))
+  try {
+    let failure: unknown
+    try {
+      await handleTextEmbedding(makeRuntime(server.baseUrl), "hello")
+    } catch (error) {
+      failure = error
+    }
+    assert.ok(failure instanceof Error)
+    assert.ok(failure.message.length < 9_000, `message length ${failure.message.length}`)
+    assert.ok(failure.message.includes("[truncated]"))
+    const responseBody = (failure as { responseBody?: string }).responseBody ?? ""
+    assert.ok(responseBody.length < 9_000, `responseBody length ${responseBody.length}`)
+  } finally {
+    await server.close()
+  }
+})
