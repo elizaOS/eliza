@@ -6,7 +6,7 @@ module browser {
   export function allowedMapsUri(uri: string): boolean {
     if (/^geo:-?\d/.test(uri)) return true
     const url = URL.parse(uri)
-    return url !== null && url.protocol === "https:" && (url.hostname === "maps.apple.com" || url.hostname === "www.openstreetmap.org")
+    return url !== null && url.protocol === "https:" && url.username === "" && url.password === "" && (url.hostname === "maps.apple.com" || url.hostname === "www.openstreetmap.org")
   }
 }
 import { allowedMapsUri } from browser
