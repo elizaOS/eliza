@@ -1,0 +1,24 @@
+// spec/form/index.md, "Composite controls normalize nested field paths and require an acyclic dependency graph"
+import { assert, it } from "@effect/vitest"
+import { resolveFormDefinition } from "../src/definition.vibe"
+
+it.effect("a padded field name stores the normalized segments its path names (spec/form/index.md, \"Composite controls normalize nested field paths and require an acyclic dependency graph\")", () => effect {
+  const dotted = try resolveFormDefinition({
+    formId: "padded-dotted",
+    controls: [{ name: " contact . email " }],
+  })
+  const nested = try resolveFormDefinition({
+    formId: "padded-nested",
+    controls: [{ name: " contact ", children: [{ name: " email " }] }],
+  })
+  try Effect.try(() => {
+    assert.deepStrictEqual(
+      dotted.fields.map((field) => [field.path, field.segments]),
+      [["contact.email", ["contact", "email"]]],
+    )
+    assert.deepStrictEqual(
+      nested.fields.map((field) => [field.path, field.segments]),
+      [["contact.email", ["contact", "email"]]],
+    )
+  })
+})
