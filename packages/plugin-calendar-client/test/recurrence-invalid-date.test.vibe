@@ -1,0 +1,18 @@
+// spec/calendar/actions.md, "A repeating create carries its reviewed recurrence and reads back with it"
+import { assert, it } from "@effect/vitest"
+import { reviewedGoogleRecurrenceLines } from "../src/series/recurrence-rule.vibe"
+
+it("a timed recurrence naming an unreadable date is refused, not thrown (spec/calendar/actions.md, \"A repeating create carries its reviewed recurrence and reads back with it\")", () => {
+  assert.deepStrictEqual(
+    {
+      badUntil: reviewedGoogleRecurrenceLines({ rule: "daily", until: "not-a-date" }),
+      badExcluded: reviewedGoogleRecurrenceLines({ rule: "weekly", excluded: ["2026-03-01T00:00:00Z", "whenever"] }),
+      good: reviewedGoogleRecurrenceLines({ rule: "daily", until: "2026-03-02T00:00:00Z", excluded: ["2026-03-01T00:00:00Z"] }),
+    },
+    {
+      badUntil: undefined,
+      badExcluded: undefined,
+      good: ["RRULE:FREQ=DAILY;UNTIL=20260302T000000Z", "EXDATE:20260301T000000Z"],
+    },
+  )
+})
