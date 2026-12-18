@@ -119,7 +119,7 @@ export function transformCommandToDiscordApi(command: SlashCommand): Record<stri
       description: truncateWellFormed(opt.description, 100),
       type: OPTION_TYPE_TO_DISCORD[opt.type],
       required: opt.required === true,
-      ...(opt.choices ? { choices: opt.choices.slice(0, 25) } : {}),
+      ...(opt.choices ? { choices: opt.choices.slice(0, 25).map((choice) => ({ name: truncateWellFormed(choice.name, 100), value: truncateWellFormed(choice.value, 100) })) } : {}),
     })),
   }
 }
