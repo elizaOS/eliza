@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { nativeControlBool, nativeControlHash, nativeControlId, nativeControlNumber, nativeControlProgram, nativeControlText } from "../android/browser-surface/native-control-channel.mjs"
+
+it("A native control command reads past its spelling", () => {
+  assert.strictEqual(nativeControlText(" snapshot\u2066 "), "snapshot")
+  assert.strictEqual(nativeControlId(" {AAAAAAAA-AAAA}\u2069 "), "aaaaaaaa-aaaa")
+  assert.strictEqual(nativeControlHash(" ABCDEF\u206a "), "abcdef")
+  assert.strictEqual(nativeControlNumber(" 1_000\ufe0f "), 1000)
+  assert.isTrue(nativeControlBool(" TRUE\u2066 "))
+  assert.isFalse(nativeControlBool(" FALSE\u2069 "))
+  assert.strictEqual(nativeControlBool("yes"), "yes")
+  assert.strictEqual(nativeControlBool("1"), "1")
+  assert.strictEqual(nativeControlBool(1), 1)
+  assert.include(nativeControlProgram(), "nativeControlText")
+})
