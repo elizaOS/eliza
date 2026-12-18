@@ -1,6 +1,6 @@
 // spec/core/models.md, "Admission checks the complete request without changing its source bytes"; spec/core/models.md, "An aborted active dispatch eventually settles as cancelled"
 import { assert, it } from "@effect/vitest"
-import { decisionPayloadId, decisionPayloadText, decisionPayloadSetting, decisionPayloadValue, decisionPayloadValue2 } from "../src/http.egress.vibe"
+import { decisionPayloadId, decisionPayloadText, decisionPayloadSetting, decisionPayloadValue, decisionPayloadValue2, decisionPayloadVisible } from "../src/http.egress.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(decisionPayloadText("\u200b"), undefined)
@@ -25,10 +25,12 @@ it("blank-rendering text reads as unset", () => {
 })
 
 it("send no decision payload by a blank-rendering value", () => {
-  assert.strictEqual(decisionPayloadValue({ state: "kitchen", questions: [{ id: "q1", criteria: { yes: "Go" } }] }), true)
-  assert.strictEqual(decisionPayloadValue({ state: "\u200b" }), false)
-  assert.strictEqual(decisionPayloadValue({ questions: [{ criteria: { "\u200b": "Go" } }] }), false)
-  assert.strictEqual(decisionPayloadValue({ note: "" }), true)
+  assert.strictEqual(decisionPayloadVisible({ state: "kitchen", questions: [{ id: "q1", criteria: { yes: "Go" } }] }), true)
+  assert.strictEqual(decisionPayloadVisible({ state: "\u200b" }), false)
+  assert.strictEqual(decisionPayloadVisible({ questions: [{ criteria: { "\u200b": "Go" } }] }), false)
+  assert.strictEqual(decisionPayloadValue("owner"), "owner")
+  assert.strictEqual(decisionPayloadValue("\u200b"), undefined)
+  assert.strictEqual(decisionPayloadVisible({ note: "" }), true)
   assert.strictEqual(decisionPayloadSetting("TYPESAFE_API_KEY"), "TYPESAFE_API_KEY")
   assert.strictEqual(decisionPayloadSetting("TYPESAFE_API_KEY\u200b"), undefined)
   assert.strictEqual(decisionPayloadValue2("owner"), true)

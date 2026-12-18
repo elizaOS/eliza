@@ -252,12 +252,12 @@ export function decisionPayloadKeys(record: Readonly<Record<string, unknown>>): 
   return Object.keys(record).every((key) => decisionPayloadValue(key) === key)
 }
 
-export function decisionPayloadValue(value: unknown): boolean {
+export function decisionPayloadVisible(value: unknown): boolean {
   if (typeof value === "string") return value.trim() === "" || decisionPayloadValue2(value)
-  if (Array.isArray(value)) return value.every((entry) => decisionPayloadValue(entry))
+  if (Array.isArray(value)) return value.every((entry) => decisionPayloadVisible(entry))
   if (typeof value === "object" && value !== null) {
     const record = value as Record<string, unknown>
-    return decisionPayloadKeys(record) && Object.values(record).every((entry) => decisionPayloadValue(entry))
+    return decisionPayloadKeys(record) && Object.values(record).every((entry) => decisionPayloadVisible(entry))
   }
   return true
 }
@@ -365,7 +365,7 @@ export effect function requestDecision(input: {
   readonly fetchFn?: DecisionFetch
 }) {
   const { provider, endpoint, token, extraHeaders, payload, timeoutMs, signal, fetchFn } = input
-  if (!decisionPayloadValue(payload)) {
+  if (!decisionPayloadVisible(payload)) {
     throw new DecisionModelFailed({
       provider, stage: "validation", status: 400,
       detail: "Decision payload names nothing visible.", retryable: false,
