@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { componentLabelText, componentNameText, hasNamed } from "../src/runtime/components.vibe"
+import { componentLabelText, componentNameText, getSearchCategoryKey, hasNamed } from "../src/runtime/components.vibe"
 
 it("A search category reads past its spelling", () => {
   assert.strictEqual(componentNameText(" We\u2066b "), "Web")
@@ -12,4 +12,6 @@ it("A search category reads past its spelling", () => {
   assert.strictEqual(hasNamed(runtime, evaluators, "evalx", "Response-handler evaluator"), true)
   assert.strictEqual(hasNamed(runtime, evaluators, "eval\u2069y", "Response-handler evaluator"), false)
   assert.strictEqual(hasNamed(runtime, evaluators, "\u2066", "Response-handler evaluator"), false)
+  assert.strictEqual(getSearchCategoryKey(" We\u2066b "), "web")
+  assert.strictEqual(getSearchCategoryKey("web"), getSearchCategoryKey("we\u2069b"))
 })

@@ -97,9 +97,10 @@ type EventHandlers = (( params: EventPayloadMap[keyof EventPayloadMap] | EventPa
 
 const KIND_LABEL: Record<ComponentKind, string> = { action: "Action", provider: "Provider", evaluator: "Evaluator" }
 
-// eslint-disable-next-line no-control-regex
+const componentNameStrip = /[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu
 export function componentNameText(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  return value.replace(componentNameStrip, "").trim()
 }
 
 
@@ -153,12 +154,13 @@ export function hasNamed(runtime: AgentRuntime, list: readonly { readonly name: 
 
 // Display labels keep ZWNJ/ZWJ and variation selectors (legitimate in
 // labels and emoji sequences); identity fields use componentNameText.
+const componentLabelStrip = /[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu
 export function componentLabelText(value: string): string {
   // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+  return value.replace(componentLabelStrip, "").trim()
 }
 
-function getSearchCategoryKey(category: string): string {
+export function getSearchCategoryKey(category: string): string {
   return componentNameText(category).toLowerCase()
 }
 
