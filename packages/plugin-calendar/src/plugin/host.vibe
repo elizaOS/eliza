@@ -119,14 +119,26 @@ function byStart(left: CalendarEvent, right: CalendarEvent): number {
   return Date.parse(left.startAt) - Date.parse(right.startAt) || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
 }
 
-export function ledgerOutcome(outcome: CalendarMutationOutcome): CalendarLedgerOutcome {
+export function ledgerOutcome(reported: CalendarMutationOutcome): CalendarLedgerOutcome {
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const cleanKind = reported.kind.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+  const kind = (["succeeded", "confirmed", "retryable", "invalidated", "blocked"].includes(cleanKind) ? cleanKind : "blocked") as typeof reported.kind
+  const outcome = { ...reported, kind, ...(kind === "blocked" && !("reason" in reported) ? { reason: "outcome_unknown" } : {}) } as CalendarMutationOutcome
   switch (outcome.kind) {
-    case "succeeded": return { result: "ChangeSucceeded", text: outcome.receipt.operation === "cancel_event" ? "The event was deleted." : "The calendar shows the change." }
+    case "succeeded": {
+      // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+      const operation = outcome.receipt.operation.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+      return { result: "ChangeSucceeded", text: operation === "cancel_event" ? "The event was deleted." : "The calendar shows the change." }
+    }
     case "confirmed": return { result: "ChangeSucceeded", text: "You confirmed the change landed." }
     case "retryable": return { result: "ChangeRetryable", text: outcome.failure.message, failure: { code: outcome.failure.code, retryable: true, acceptance: "not_accepted" } }
     case "invalidated": return { result: "ChangeInvalidated", text: outcome.failure.message, failure: { code: outcome.failure.code, retryable: false, acceptance: "not_accepted" } }
-    case "blocked": return { result: "ChangeUnconfirmed", text: outcome.reason === "in_flight" ? "The change is still running." : "The calendar did not confirm the change; check it before trying again.",
-      failure: { code: outcome.reason === "in_flight" ? "CALENDAR_MUTATION_IN_FLIGHT" : "CALENDAR_MUTATION_OUTCOME_UNKNOWN", retryable: false, acceptance: "unknown" } }
+    case "blocked": {
+      // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+      const reason = outcome.reason.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+      return { result: "ChangeUnconfirmed", text: reason === "in_flight" ? "The change is still running." : "The calendar did not confirm the change; check it before trying again.",
+        failure: { code: reason === "in_flight" ? "CALENDAR_MUTATION_IN_FLIGHT" : "CALENDAR_MUTATION_OUTCOME_UNKNOWN", retryable: false, acceptance: "unknown" } }
+    }
   }
 }
 
