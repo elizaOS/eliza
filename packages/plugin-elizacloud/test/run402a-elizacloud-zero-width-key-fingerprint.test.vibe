@@ -1,0 +1,10 @@
+import { assert, describe, it } from "@effect/vitest"
+import { ElizaCloudService } from "../src/connection.vibe"
+
+describe("elizacloud zero-width key fingerprint", () => {
+  it.effect("keeps the cloud key fingerprint its zero-width characters hide", effect () => {
+    const service = new ElizaCloudService({} as never)
+    service.setKeyFingerprint("abc\u200b\u2066\u2069\u206a\ufe0f123def")
+    try Effect.try(() => assert.strictEqual(service.currentFingerprint(), "abc123def"))
+  })
+})
