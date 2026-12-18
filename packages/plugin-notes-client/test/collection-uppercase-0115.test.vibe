@@ -1,0 +1,17 @@
+// spec/notes/read.md, "Local title and chronology selection is distinct from sharing"
+import { assert, it } from "@effect/vitest"
+import { decodeDocument } from "../src/document.vibe"
+
+it.effect("a saved notes document with an uppercase collection id still opens (spec/notes/read.md, \"Local title and chronology selection is distinct from sharing\")", () => effect {
+  const raw = JSON.stringify({
+    version: 2,
+    collectionId: "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE",
+    records: [],
+    deleted: [],
+  })
+  const document = try decodeDocument(raw)
+  try Effect.try(() => {
+    assert.strictEqual(document.collectionId, "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE")
+    assert.deepStrictEqual(document.records, [])
+  })
+})
