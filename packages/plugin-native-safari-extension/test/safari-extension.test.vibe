@@ -597,6 +597,8 @@ it.effect('Eliza agent plugin exposes Safari memory search, active-tab analysis,
 it.effect('Managed Safari action machine enforces propose, approve, execute, dismiss, reset lifecycle and updates normalized policy (spec/nativeSafariExtension/index.md, "A Safari action starts pending on an allowed domain and executes only after owner approval"; spec/nativeSafariExtension/index.md, "Blocked domains are never permitted or captured")', effect () => {
   const { port } = createFakeSafariPort()
   provide safariExtensionMachine() {
+    const clearedBlocklist = updateSafariPolicy({ blockedDomains: ["."] }, port) catch (error) => error instanceof SafariActionRefused ? "refused" : "other"
+    const clearedAllowlist = updateSafariPolicy({ allowedDomains: ["https://"] }, port) catch (error) => error instanceof SafariActionRefused ? "refused" : "other"
     const policyRes = try updateSafariPolicy({
       passiveCaptureEnabled: false,
       allowedDomains: ["https://www.Amazon.com/dp/1", ""],
@@ -624,6 +626,8 @@ it.effect('Managed Safari action machine enforces propose, approve, execute, dis
     const finalState = try currentSafariActionState()
 
     try equal({
+      clearedBlocklist,
+      clearedAllowlist,
       policyOk: policyRes.ok,
       proposedId: proposed.id,
       prematureExec,
@@ -636,6 +640,8 @@ it.effect('Managed Safari action machine enforces propose, approve, execute, dis
       reset2Phase: afterReset2.phase,
       finalExecutedCount: finalState.executedCount,
     }, {
+      clearedBlocklist: "refused",
+      clearedAllowlist: "refused",
       policyOk: true,
       proposedId: "act-life-1",
       prematureExec: "unapproved",
