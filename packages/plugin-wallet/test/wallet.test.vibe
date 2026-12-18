@@ -33,7 +33,7 @@ module node {
   import { Wallet as EvmWallet } from "ethers"
   import { walletPaths, type WalletFamilyName, type WalletNativeExported, type WalletNativeImportPreviewed } from "@elizaos/plugin-wallet-client"
   import { walletModule, walletModuleName } from "../src/index.vibe"
-  import { walletDigest } from "../src/journal.vibe"
+  import { readJournalRow, walletDigest, walletJournalDirectory, writeJournalRow } from "../src/journal.vibe"
   import { storageKey } from "./support/evm-chain.ts"
 
   export function rederived(key: WalletNativeExported): string | undefined {
@@ -83,6 +83,13 @@ module node {
     id: Schema.String, ok: Schema.Literal(true),
     result: Schema.Struct({ status: Schema.Number, headers: Schema.Record(Schema.String, Schema.String), body: Schema.String }),
   })
+
+  export async function rewriteJournalService(directory: string, agentId: string, intentId: string, service: string) {
+    const journal = walletJournalDirectory(directory, agentId)
+    const terms = await readJournalRow(journal, intentId, "terms")
+    if (typeof terms !== "object" || terms === null) throw new Error("Missing journal terms row.")
+    await writeJournalRow(journal, intentId, "terms", { ...terms, service })
+  }
 
   export function nativeWalletHost(directory: string, epoch: number, environment: Readonly<Record<string, string>>, userId = "wallet-owner") {
     const nativeKey = randomBytes(32)
@@ -162,7 +169,7 @@ module node {
     return { start, call, loseReply, preview, finish, revealAt, askOnTurn }
   }
 }
-import { canDenyWalletRecordRead, damageWalletRecord, denyWalletImportRead, importedFixtures, nativeWalletHost, rederived } from node
+import { canDenyWalletRecordRead, damageWalletRecord, denyWalletImportRead, importedFixtures, nativeWalletHost, rederived, rewriteJournalService } from node
 
 effect function reveal(routes: readonly WalletRoute[], body: WalletNativeExport) {
   const endpoint = routes.find((entry) => entry.method === "POST" && entry.path === walletPaths.nativeExport)
@@ -1217,6 +1224,108 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       remoteDisallowedReview: "WalletRefused",
       remoteRevokedDecision: ["WalletRefused", 0],
       remoteAllowed: [{ status: "submitted", operationRef: remoteHash }, 1],
+    }))
+  }
+}, 60_000)
+
+it.live('Aggregate per-service daily spend limits by canonical service bucket across aliases and legacy journal rows (spec/wallet/index.md, "Story: Enforce exact spend limits when making a payment"; spec/wallet/index.md, "The payment must fit each budget before it spends")', () => effect {
+  provide NodeServices.layer {
+    const files = try acquireRelease(sync(() => scratch()), (made) => sync(() => made.remove()))
+    const chain = try acquireRelease(promise(() => startChain()), (running) => promise(() => running.close()))
+    const wallet = try openWallet(hostOver(files, chain, {
+      WALLET_EVM_MAX_DAILY_ATOMIC: "5000000000000000",
+      WALLET_EVM_SERVICE_PAID_API_MAX_DAILY_ATOMIC: "1000000000000000",
+      WALLET_EVM_SERVICE_DEFAULT_MAX_DAILY_ATOMIC: "1000000000000000",
+    }))
+    const created = try wallet.create()
+    const evmAddress = created.accounts.find((account) => account.family === "evm")?.address ?? ""
+    chain.fund(evmAddress, 10n ** 20n)
+
+    const firstAsk = try wallet.ask({ family: "EvmWallet", token: "", recipient: chain.recipient, amount: "0.0006", service: "paid-api" }, "OwnerAsks")
+    const firstReview = try wallet.review(firstAsk.request.id)
+    const firstDecided = try wallet.decide(firstAsk.request.id, {
+      decision: "approve", intentId: firstReview.intentId, commitment: firstReview.commitment,
+    })
+
+    try promise(() => rewriteJournalService(files.directory, AGENT, firstReview.intentId, "paid-api"))
+
+    const aliasRooms = try Effect.forEach(["paid-api", "paid_api", "PAID-API", "paid.api", "paid:api", " paid-api "], (service) =>
+      Effect.map(wallet.spendRoom({ family: "EvmWallet", asset: "native", service }), (room) => [room.service, room.remaining.serviceDay] as const))
+
+    const quoteAliasRefused = try Effect.flip(wallet.quote({
+      family: "EvmWallet", token: "", recipient: chain.recipient, amount: "0.0005", service: "paid_api",
+    }))
+    const askAlias = try wallet.ask({
+      family: "EvmWallet", token: "", recipient: chain.recipient, amount: "0.0005", service: "PAID-API",
+    }, "OwnerAsks")
+    const reviewAliasRefused = try Effect.flip(wallet.review(askAlias.request.id))
+    try wallet.decide(askAlias.request.id, { decision: "decline" })
+
+    const now = try Clock.currentTimeMillis
+    const autoAliasRefused = try wallet.admitAutonomousTrade({
+      family: "EvmWallet", asset: "native", service: "paid.api", atomicUnits: "500000000000000", policyAllows: true, quoteObservedAt: now - 1000,
+    })
+    const autoAliasFits = try wallet.admitAutonomousTrade({
+      family: "EvmWallet", asset: "native", service: "paid:api", atomicUnits: "400000000000000", policyAllows: true, quoteObservedAt: now - 1000,
+    })
+    const previewAliasRefused = try Effect.flip(wallet.previewOperation({
+      family: "EvmWallet", chainId: "31337", backend: "LocalSigner", operation: "PayForService", intentMode: "WalletSimulation",
+      account: evmAddress, recipient: chain.recipient, asset: "native", atomicUnits: "500000000000000", service: "paid_api",
+    }))
+    const openReviewAliasRefused = try Effect.flip(wallet.openOperationReview({
+      family: "EvmWallet", chainId: "31337", backend: "LocalSigner", operation: "PayForService", intentMode: "WalletExecution",
+      account: evmAddress, recipient: chain.recipient, asset: "native", atomicUnits: "500000000000000", service: "PAID:API",
+    }))
+
+    const defaultAsk = try wallet.ask({ family: "EvmWallet", token: "", recipient: chain.recipient, amount: "0.0007" }, "OwnerAsks")
+    const defaultReview = try wallet.review(defaultAsk.request.id)
+    const defaultDecided = try wallet.decide(defaultAsk.request.id, {
+      decision: "approve", intentId: defaultReview.intentId, commitment: defaultReview.commitment,
+    })
+    const defaultAliasRooms = try Effect.forEach([undefined, "", "   ", "---", "default", "DEFAULT"], (service) =>
+      Effect.map(wallet.spendRoom({ family: "EvmWallet", asset: "native", ...(service === undefined ? {} : { service }) }), (room) => [room.service, room.remaining.serviceDay] as const))
+    const defaultAliasQuoteRefused = try Effect.flip(wallet.quote({
+      family: "EvmWallet", token: "", recipient: chain.recipient, amount: "0.0004", service: "---",
+    }))
+
+    try Effect.try(() => assert.deepStrictEqual({
+      firstStatus: firstDecided.status,
+      aliasRooms,
+      quoteAliasRefused: quoteAliasRefused._tag,
+      reviewAliasRefused: reviewAliasRefused._tag,
+      auto: [autoAliasRefused, autoAliasFits],
+      previewAliasRefused: previewAliasRefused._tag,
+      openReviewAliasRefused: openReviewAliasRefused._tag,
+      defaultStatus: defaultDecided.status,
+      defaultAliasRooms,
+      defaultAliasQuoteRefused: defaultAliasQuoteRefused._tag,
+      sentCount: chain.sent.length,
+    }, {
+      firstStatus: "submitted",
+      aliasRooms: [
+        ["PAID_API", "400000000000000"],
+        ["PAID_API", "400000000000000"],
+        ["PAID_API", "400000000000000"],
+        ["PAID_API", "400000000000000"],
+        ["PAID_API", "400000000000000"],
+        ["PAID_API", "400000000000000"],
+      ],
+      quoteAliasRefused: "WalletRefused",
+      reviewAliasRefused: "WalletRefused",
+      auto: [false, true],
+      previewAliasRefused: "WalletRefused",
+      openReviewAliasRefused: "WalletRefused",
+      defaultStatus: "submitted",
+      defaultAliasRooms: [
+        ["DEFAULT", "300000000000000"],
+        ["DEFAULT", "300000000000000"],
+        ["DEFAULT", "300000000000000"],
+        ["DEFAULT", "300000000000000"],
+        ["DEFAULT", "300000000000000"],
+        ["DEFAULT", "300000000000000"],
+      ],
+      defaultAliasQuoteRefused: "WalletRefused",
+      sentCount: 2,
     }))
   }
 }, 60_000)
