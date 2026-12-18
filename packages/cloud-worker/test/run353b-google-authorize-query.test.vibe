@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { authorizeUrl } from "../src/providers/google-identity.vibe"
+
+it("No google sign-in opens under a second question mark", () => {
+  const google = { accountsUrl: "https://accounts.example/auth?hl=en", clientId: "cid" } as never
+  const url = authorizeUrl(google, { state: "s", challenge: "c", callback: "https://app.example/cb" })
+  assert.ok(url.startsWith("https://accounts.example/auth?hl=en&client_id=cid"))
+  assert.strictEqual(url.split("?").length, 2)
+})
