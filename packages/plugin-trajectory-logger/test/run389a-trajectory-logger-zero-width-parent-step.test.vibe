@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { TrajectoryLoggerService } from "../src/index.vibe"
+
+describe("TrajectoryLoggerService zero-width parent step", () => {
+  it.effect("records a step under the parent its zero-width characters hide", effect () => {
+    const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+    const runId = service.startTrajectory("agent-1", { trajectoryId: "turn-1", source: "chat" })
+    const parentId = service.startStep(runId, { timestamp: 1000 })
+    service.startStep(runId, { timestamp: 2000, parentStepId: `${parentId.slice(0, 2)}\u200b${parentId.slice(2)}\u2066\u2069\u206a\ufe0f` })
+    const trajectory = service.getTrajectory(runId)
+    try Effect.try(() => {
+      assert.strictEqual(trajectory?.steps[1]?.parentStepId, parentId)
+    })
+  })
+})
