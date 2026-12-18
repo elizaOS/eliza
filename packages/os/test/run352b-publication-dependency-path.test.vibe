@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { copyPublicationBundle } from "../src/app-update/publication-boundary.vibe"
+
+const bundle = (name: string) => ({ timestamp: new Uint8Array([1]), dependencies: [name, "a.json", "b.json", "c.json"].map((entry) => ({ name: entry, bytes: new Uint8Array([2]) })) })
+
+it("No publication dependency stages outside its directory", () => {
+  assert.throws(() => copyPublicationBundle(bundle("../outside.json")))
+  assert.throws(() => copyPublicationBundle(bundle("nested/inside.json")))
+  assert.strictEqual(copyPublicationBundle(bundle("root.json")).dependencies.length, 4)
+})
