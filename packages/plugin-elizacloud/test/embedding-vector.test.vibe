@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { validCloudEmbeddingVector } from "../src/models.vibe"
+
+describe("Cloud embedding vector", () => {
+  it("accepts a finite vector of the requested dimensions", () => {
+    assert.strictEqual(validCloudEmbeddingVector([0.1, -0.2, 0], 3), true)
+    assert.strictEqual(validCloudEmbeddingVector([0.1], undefined), true)
+  })
+
+  it("refuses a vector that misses the dimensions or carries no finite value", () => {
+    assert.strictEqual(validCloudEmbeddingVector([0.1, 0.2], 3), false)
+    assert.strictEqual(validCloudEmbeddingVector([0.1, Number.NaN], 2), false)
+    assert.strictEqual(validCloudEmbeddingVector([Number.POSITIVE_INFINITY], 1), false)
+    assert.strictEqual(validCloudEmbeddingVector([], undefined), false)
+  })
+})
