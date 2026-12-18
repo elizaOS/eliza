@@ -136,9 +136,8 @@ export interface TelegramUserApi {
 export function troubleOf(cause: unknown): TelegramTrouble {
   if (typeof cause === "object" && cause !== null && "text" in cause && typeof cause.text === "string") {
     const seconds = "seconds" in cause && typeof cause.seconds === "number" ? cause.seconds : 0
-    const flood = /^FLOOD_WAIT_(\d+)$/.exec(cause.text)
-    if (flood !== null) return { code: "FLOOD_WAIT", seconds: Number(flood[1]) }
-    if (cause.text === "FLOOD_WAIT_%d") return { code: "FLOOD_WAIT", seconds }
+    const flood = /^(FLOOD_WAIT|FLOOD_PREMIUM_WAIT|PASSWORD_TOO_FRESH)(?:_(\d+)|_%d)?$/.exec(cause.text)
+    if (flood !== null) return { code: flood[1] ?? "FLOOD_WAIT", seconds: flood[2] !== undefined ? Number(flood[2]) : seconds }
     if (cause.text === "TIMEOUT") return { code: "UNREACHABLE", seconds: 0 }
     return { code: cause.text, seconds: 0 }
   }
