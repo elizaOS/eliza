@@ -9,6 +9,7 @@ import {
   PtySessionStore,
   defaultSpawnResolver,
   formatBoundedTail,
+  bunTruePtySpawn,
   isBunRuntime,
   ptyLocalRoutes,
   ptyPlugin,
@@ -947,5 +948,30 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
       assert.equal(probe.stubbornStopped, true)
       assert.equal(typeof isBunRuntime(), "boolean")
     })
+  })
+})
+
+describe("bunTruePtySpawn exit delivery", () => {
+  it('replays an exit that fired before onExit was registered (spec/pty/policy.md, "Sessions respect capacity, unique ids, and safe stop semantics")', async () => {
+    const holder = globalThis as { Bun?: unknown }
+    const realBun = holder.Bun
+    holder.Bun = {
+      spawn: () => ({
+        pid: 4242,
+        terminal: { write: () => {}, resize: () => {} },
+        exited: Promise.resolve(7),
+        kill: () => {},
+      }),
+    }
+    try {
+      const handle = bunTruePtySpawn("sh", ["-c", "exit 7"], { cwd: fsTools.cwd(), env: {}, cols: 80, rows: 24 })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      const seen: number[] = []
+      handle.onExit(({ exitCode }) => seen.push(exitCode))
+      expect(seen).toEqual([7])
+    } finally {
+      if (realBun === undefined) delete holder.Bun
+      else holder.Bun = realBun
+    }
   })
 })
