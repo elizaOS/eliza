@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { abiText, elizaVoiceBuildFlags, parseStageElizaVoiceArgs } from "../android/local-inference/scripts/build-helpers/elizavoice-build-flags.ts"
+
+it("Voice build flags read past their spelling", () => {
+  const parsed = parseStageElizaVoiceArgs(["--ABI=ARM64_V8A\u2066", "--out", " out\u2069 ", "--espeak_dir=espeak\u206a", "--ffi_exports_only\ufe0f"])
+  assert.strictEqual(parsed.abi, "arm64-v8a")
+  assert.isTrue(parsed.out.endsWith("/out"))
+  assert.isTrue(parsed.espeakDir.endsWith("/espeak"))
+  assert.isTrue(parsed.ffiExportsOnly)
+  assert.strictEqual(abiText(" ARM64_V8A "), "arm64-v8a")
+  const flags = elizaVoiceBuildFlags({ abi: "ARM64_V8A", ffiExportsOnly: "true", cacheRoot: "/cache" } as never)
+  assert.strictEqual(flags.buildDir, "/cache/arm64-v8a-ffi-exports")
+  assert.strictEqual(parseStageElizaVoiceArgs(["--abi", "x86_64"]).abi, "x86_64")
+  assert.strictEqual(abiText("X86_64"), "x86_64")
+  assert.strictEqual(abiText("x86-64"), "x86_64")
+  assert.throws(() => parseStageElizaVoiceArgs(["--out"]))
+  assert.throws(() => parseStageElizaVoiceArgs(["--out="]))
+  assert.throws(() => parseStageElizaVoiceArgs(["--abi"]))
+})
