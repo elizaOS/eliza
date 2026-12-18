@@ -76,7 +76,12 @@ export function reminderRecordsStore(stateDirectory: string): Layer.Layer<Remind
     if (Option.isNone(decoded)) {
       throw new ReminderRecordsUnavailable({ reason: "The saved reminder delivery records need review; nothing was read." })
     }
-    kept = [...decoded.value]
+    const firstByReminder = new Map<string, ReminderDelivery>()
+    for (const row of decoded.value) {
+      const key = JSON.stringify([row.ownerId, row.reminderId])
+      if (!firstByReminder.has(key)) firstByReminder.set(key, row)
+    }
+    kept = [...firstByReminder.values()]
     return kept
   }
 
