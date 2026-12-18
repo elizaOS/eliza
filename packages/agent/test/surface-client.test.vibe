@@ -1,0 +1,27 @@
+// spec/agent/surfaceChannel.md, "Story: Retire delivered page commands without repeating a possible effect"
+import { assert, it } from "@effect/vitest"
+import { createSurfaceClient, SurfaceProtocol, type SurfaceRequest } from "../src/client/surface-client.vibe"
+
+it.effect("Refuse a second live command reusing an active id (spec/agent/surfaceChannel.md, \"Story: Retire delivered page commands without repeating a possible effect\")", () => effect {
+  const command = (sequence: number) => ({
+    command: { id: "cmd-1", sequence, effect: true, expiresAt: Date.now() + 100, input: { sequence } },
+    cancellations: [],
+  })
+  let pulls = 0
+  const request: SurfaceRequest = (path) => {
+    if (path === "/api/surface/connect") return Promise.resolve({ connectionId: "c1" })
+    if (path === "/api/surface/pull") {
+      pulls += 1
+      return Promise.resolve(command(pulls))
+    }
+    return Promise.resolve({})
+  }
+  const client = try promise(() => createSurfaceClient({
+    request,
+    clientId: "page-1",
+    epoch: 1,
+    handleCommand: () => new Promise(() => undefined),
+  }))
+  const failure = try promise(() => client.completion.then(() => "completed", (cause: unknown) => cause))
+  assert.instanceOf(failure, SurfaceProtocol)
+})
