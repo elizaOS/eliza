@@ -23,7 +23,7 @@ const mediaRevision = Brand.nominal<MediaRevision>()
 const editSessionId = Brand.nominal<EditSessionId>()
 const editOperationId = Brand.nominal<EditOperationId>()
 
-function createFakePhotosBridge(access: LibraryAccess = { scope: "full", images: "full", videos: "full" }) {
+function createFakePhotosBridge(access: LibraryAccess = { scope: "full", images: "full", videos: "full" }, receiptPatch: { readonly saveId?: string; readonly deleteId?: string; readonly deleteStatus?: string } = {}) {
   const calls = { readPermitted: 0, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 }
   const replaceFlags: boolean[] = []
 
@@ -74,7 +74,7 @@ function createFakePhotosBridge(access: LibraryAccess = { scope: "full", images:
       return {
         status: "saved",
         operationId: edit.sessionId,
-        id: "photo42",
+        id: receiptPatch.saveId ?? "photo42",
         replaced: edit.replace === true,
         revision: "rev-4",
       }
@@ -119,7 +119,7 @@ function createFakePhotosBridge(access: LibraryAccess = { scope: "full", images:
       calls.deletePermittedTrash += 1
       return {
         status: "complete",
-        outcomes: items.map((item) => ({ id: item.id, status: "deleted" })),
+        outcomes: items.map((item) => ({ id: receiptPatch.deleteId ?? item.id, status: receiptPatch.deleteStatus ?? "deleted" })),
       }
     },
     changeMany: async ({ items }) => ({ status: "complete", outcomes: items.map((item) => ({ id: item.id, status: "unchanged" })) }),
@@ -231,4 +231,18 @@ it.effect('Provider revision drift, user scope mismatch, missing owner review, o
     calls: { readPermitted: 0, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 },
     deniedCalls: { readPermitted: 0, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 },
   })
+})
+
+it.effect('A saved replacement or permanent deletion is refused when its receipt does not confirm the reviewed item (spec/nativeMedia/index.md, "Media bytes and mutations need the same selection fence as the review")', effect () => {
+  const access: LibraryAccess = { scope: "full", images: "full", videos: "full" }
+  const id = mediaId("photo42")
+  const revision = mediaRevision("rev-3")
+  const edit = { sessionId: editSessionId("op-edit-3"), rotation: 0, filter: "none" }
+  const wrongSave = createFakePhotosBridge(access, { saveId: "photo99" })
+  const replaceOther = saveReviewedEdit({ reviewed: reviewedFence, observed: { ...reviewedFence }, edit, replaceOriginal: true, ownerReviewed: true }, wrongSave.client) catch (error) => error instanceof MediaSelectionRefused ? error.operation : "unexpected"
+  const wrongDelete = createFakePhotosBridge(access, { deleteId: "photo99" })
+  const deleteOther = permanentlyDeleteReviewedMedia({ reviewed: reviewedFence, observed: { ...reviewedFence }, item: { id, revision }, ownerReviewed: true }, wrongDelete.client) catch (error) => error instanceof MediaSelectionRefused ? error.operation : "unexpected"
+  const staleDelete = createFakePhotosBridge(access, { deleteStatus: "stale" })
+  const deleteStale = permanentlyDeleteReviewedMedia({ reviewed: reviewedFence, observed: { ...reviewedFence }, item: { id, revision }, ownerReviewed: true }, staleDelete.client) catch (error) => error instanceof MediaSelectionRefused ? error.operation : "unexpected"
+  try equal({ replaceOther, deleteOther, deleteStale }, { replaceOther: "ReplaceOriginal", deleteOther: "PermanentlyDeleteMedia", deleteStale: "PermanentlyDeleteMedia" })
 })
