@@ -57,6 +57,11 @@ function blockerEnv(options?: BlockerPluginOptions) {
   )
 }
 
+export function blockerPhase(phase: string): string {
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  return phase.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
 export function createBlockerActions(options?: BlockerPluginOptions): Action[] {
   const env = blockerEnv(options)
 
@@ -86,7 +91,8 @@ export function createBlockerActions(options?: BlockerPluginOptions): Action[] {
               targets: input.targets,
               deadline,
             })
-            if (applied.phase !== "Blocking") {
+            const appliedPhase = blockerPhase(applied.phase)
+            if (appliedPhase !== "Blocking") {
               return refused("The device refused or could not apply the focus block.")
             }
             const receipt = try Effect.orDie(Effect.try({ try: () => enableFocusBlock.receipt("focus.enable", applied), catch: (error) => error }))
@@ -119,7 +125,8 @@ export function createBlockerActions(options?: BlockerPluginOptions): Action[] {
               ? input.generation.given
               : (try reconcileFocus(owner.ownerId, input.blockKind)).generation
             const cleared = try clearFocus(From.owner(owner.ownerId), input.blockKind, requestedGeneration, false)
-            if (cleared.phase !== "BlockIdle") {
+            const clearedPhase = blockerPhase(cleared.phase)
+            if (clearedPhase !== "BlockIdle") {
               return refused("The device could not clear the active focus block.")
             }
             const receipt = try Effect.orDie(Effect.try({ try: () => clearFocusBlock.receipt("focus.clear", cleared), catch: (error) => error }))
