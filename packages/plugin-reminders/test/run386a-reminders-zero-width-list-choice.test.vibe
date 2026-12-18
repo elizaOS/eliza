@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { listColorOf, listIconOf, priorityOf, recurrenceOf } from "../src/document.vibe"
+
+describe("reminder zero-width choice", () => {
+  it.effect("reads a reminder choice past its zero-width characters", effect () => {
+    try Effect.try(() => assert.deepStrictEqual(
+      [
+        listColorOf("bl\u200bue\u2066\u2069\u206a\ufe0f"),
+        listIconOf("ho\u2066me\u2069"),
+        recurrenceOf("wee\u206akly\ufe0f"),
+        priorityOf("hi\u200bgh"),
+        listColorOf("purple"),
+        priorityOf(42),
+      ],
+      ["blue", "home", "weekly", "high", undefined, undefined],
+    ))
+  })
+})
