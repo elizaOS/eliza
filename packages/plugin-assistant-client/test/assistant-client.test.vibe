@@ -20,6 +20,7 @@ it.effect('Foreground review operations validate types, capabilities, and receip
   const ignored = readForegroundReviewOperation(nonReviewOp)
   const available = parsed !== undefined && foregroundReviewOperationAvailable(parsed, ["notes.local-record.v1", "notes.search.v1"])
   const unavailable = parsed !== undefined && foregroundReviewOperationAvailable(parsed, [])
+  const commaJoined = parsed !== undefined && foregroundReviewOperationAvailable(parsed, ["notes.local-record.v1,notes.search.v1"])
   const badReceipt = parsed === undefined ? undefined : try Effect.flip(foregroundReviewResult(parsed, { bad: true }, "claim-1"))
 
   try Effect.try(() => {
@@ -32,6 +33,7 @@ it.effect('Foreground review operations validate types, capabilities, and receip
     assert.isUndefined(ignored)
     assert.isTrue(available)
     assert.isFalse(unavailable)
+    assert.isFalse(commaJoined)
     assert.instanceOf(badReceipt, ReviewResultRefused)
   })
 })
