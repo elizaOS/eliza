@@ -64,9 +64,9 @@ export function retryWait(ms: number): string {
 }
 
 export function describeLocationRecipients(recipients: CloudMapsDisclosure["recipients"], gatewayFallback?: string): string {
-  const gateway = recipients.find((recipient) => recipient.role === "gateway")?.name ?? gatewayFallback
+  const gateways = recipients.filter((recipient) => recipient.role === "gateway").map((recipient) => recipient.name)
   const targets = [
-    ...(gateway === undefined ? [] : [gateway]),
+    ...(gateways.length > 0 ? gateways : gatewayFallback === undefined ? [] : [gatewayFallback]),
     ...recipients.filter((recipient) => recipient.role !== "gateway").map((recipient) => `${recipient.name} for ${recipient.role}, operated by ${recipient.operator}`),
   ]
   return targets.length > 0 ? `Searches, search areas and route points are sent to ${targets.join(" and ")}.` : ""
