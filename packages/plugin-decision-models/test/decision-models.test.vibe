@@ -605,6 +605,19 @@ describe("Validation, fail-open, origin safety, and calibrated mock", () => {
     }
   })
 
+  it.live("refuses a mock resolver answer the question never offered", () => effect {
+    const mock = createCalibratedMockDecisionModel({
+      resolver: (questionId) =>
+        questionId === "route"
+          ? { type: "choice", choice: "not_an_option", probabilities: {}, confidence: 2 }
+          : undefined,
+    })
+    const err = try runAsync(() =>
+      expectRejects(() => mock.decide({ state: { message: "hi" }, questions: SAMPLE_QUESTIONS })),
+    )
+    assert.isTrue(err.includes("never offered"))
+  })
+
   it.live("seals credential aliases and ignores character-controlled provider destinations", () => effect {
     const untrusted = "https://untrusted.invalid"
     const runtime = try Effect.try({
