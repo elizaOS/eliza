@@ -267,11 +267,11 @@ module fake {
       { key: "chat:3001", title: "Family", kind: "GroupChat", archived: false, pinned: false, readInboxMaxId: 103 },
       { key: "channel:4001", title: "Builders", kind: "Supergroup", username: "builders", archived: false, pinned: false, readInboxMaxId: 106 },
       { key: "channel:4002", title: "Release Notes", kind: "BroadcastChannel", username: "releases", archived: false, pinned: false, readInboxMaxId: 107 },
-      { key: "user:2002", title: "Cy", kind: "DirectMessage", username: "cyp", archived: true, pinned: false, readInboxMaxId: 108 },
+      { key: "user:2002", title: "Cy", kind: "DirectMessage", username: "cyp", archived: true, pinned: true, readInboxMaxId: 108 },
       { key: "user:777000", title: "Telegram", kind: "DirectMessage", archived: false, pinned: false, readInboxMaxId: 0 },
     ]
     const folders: tl.TypeDialogFilter[] = [
-      { _: "dialogFilter", id: 2, title: { _: "textWithEntities", text: "Work", entities: [] }, pinnedPeers: [], includePeers: [{ _: "inputPeerChat", chatId: 3001 }, { _: "inputPeerChannel", channelId: 4001, accessHash: accessHash(4001) }], excludePeers: [] },
+      { _: "dialogFilter", id: 2, title: { _: "textWithEntities", text: "Work", entities: [] }, pinnedPeers: [], includePeers: [{ _: "inputPeerChat", chatId: 3001 }, { _: "inputPeerChannel", channelId: 4001, accessHash: accessHash(4001) }, { _: "inputPeerUser", userId: 2002, accessHash: accessHash(2002) }], excludePeers: [] },
       { _: "dialogFilter", id: 3, title: { _: "textWithEntities", text: "Friends", entities: [] }, pinnedPeers: [], includePeers: [{ _: "inputPeerUser", userId: 2001, accessHash: accessHash(2001) }], excludePeers: [] },
     ]
     const base = 1730000000
