@@ -109,7 +109,7 @@ export function extractPaymentEvidence(
   const formIndex = typeof control.formIndex === "number" && Number.isInteger(control.formIndex) ? control.formIndex : undefined
   const sameForm = formIndex === undefined ? [] : pageElements.filter((el) => el.ref !== control.ref && el.formIndex === formIndex)
   const formFields = sameForm.filter(isFieldElement)
-  const formFunding = sameForm.some((el) => isFieldElement(el) && typeof el.sensitiveClassification === "string" && FUNDING_CLASSIFICATION_PATTERN.test(el.sensitiveClassification))
+  const formFunding = sameForm.some((el) => isEditableField(el) && typeof el.sensitiveClassification === "string" && FUNDING_CLASSIFICATION_PATTERN.test(el.sensitiveClassification))
   const allSelectionFields = formFields.length > 0 && formFields.every(isSelectionField)
   const formMoney = (typeof control.nearbyText === "string" && AMOUNT_PATTERN.test(control.nearbyText))
     || sameForm.some((el) => AMOUNT_PATTERN.test(rawElementName(el)) || (typeof el.nearbyText === "string" && AMOUNT_PATTERN.test(el.nearbyText)))

@@ -69,6 +69,21 @@ it("lets only a sensitive funding field fund the form", () => {
   assert.isTrue(commits(continueSubmit, [
     { ref: "cc", tag: "input", type: "text", formIndex: 0, sensitiveClassification: "card" },
   ]))
+  assert.isTrue(extractPaymentEvidence(continueSubmit, [
+    { ref: "cc", tag: "input", type: "text", formIndex: 0, sensitiveClassification: "card" },
+  ], "").formFunding)
+  assert.isFalse(extractPaymentEvidence(continueSubmit, [
+    { ref: "hcc", tag: "input", type: "hidden", formIndex: 0, sensitiveClassification: "card" },
+  ], "").formFunding)
+  assert.isFalse(commits(continueSubmit, [
+    { ref: "hcc", tag: "input", type: "hidden", formIndex: 0, sensitiveClassification: "card" },
+  ]))
+  assert.isFalse(extractPaymentEvidence(continueSubmit, [
+    { ref: "dcc", tag: "input", type: "text", formIndex: 0, sensitiveClassification: "card", disabled: true },
+  ], "").formFunding)
+  assert.isFalse(commits(continueSubmit, [
+    { ref: "dcc", tag: "input", type: "text", formIndex: 0, sensitiveClassification: "card", disabled: true },
+  ]))
   assert.isFalse(commits(
     { ref: "p", tag: "button", type: "submit", label: "Continue to Payment Information", formIndex: 0 },
     [{ ref: "cc", tag: "input", type: "text", formIndex: 0, sensitiveClassification: "card" }],
