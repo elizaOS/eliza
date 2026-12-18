@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { deadlineText, resolveAtDeadlinePromise } from "../src/utils/deadline.vibe"
+
+it("A deadline reads past its spelling", async () => {
+  assert.strictEqual(deadlineText(" 1_000\u2066 "), 1000)
+  assert.strictEqual(deadlineText("250\u2069"), 250)
+  assert.strictEqual(deadlineText("\u206a"), 0)
+  assert.strictEqual(deadlineText("50\ufe0f"), 50)
+  assert.strictEqual(deadlineText(Infinity), Infinity)
+  assert.strictEqual(deadlineText(-5), 0)
+  assert.strictEqual(deadlineText("0x10"), 0)
+  assert.strictEqual(deadlineText(true), 0)
+  assert.strictEqual(deadlineText(null), 0)
+  assert.strictEqual(deadlineText(99999999999), 2147483647)
+  const winner = await resolveAtDeadlinePromise(new Promise((resolve) => setTimeout(() => resolve("done"), 10)), { timeoutMs: "1_000\u2066" as never, onTimeout: () => "late" })
+  assert.strictEqual(winner, "done")
+})
