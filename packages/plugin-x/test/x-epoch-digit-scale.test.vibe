@@ -1,0 +1,15 @@
+// spec/x/index.md, "X cursors compare complete decimal provider IDs and stay with the selected session"
+import { assert, it } from "@effect/vitest"
+import { getEpochMs } from "../src/limits-and-text.vibe"
+
+it.effect('an epoch timestamp is read at the scale its digit count names (spec/x/index.md, "X cursors compare complete decimal provider IDs and stay with the selected session")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(getEpochMs(1_700_000_000), 1_700_000_000_000)
+    assert.strictEqual(getEpochMs(1_700_000_000_000), 1_700_000_000_000)
+    assert.strictEqual(getEpochMs(17_000_000_000_000), 1_700_000_000_000)
+    assert.strictEqual(getEpochMs(170_000_000_000_000), 1_700_000_000_000)
+    assert.strictEqual(getEpochMs(1_700_000_000_000_000), 1_700_000_000_000)
+    assert.strictEqual(getEpochMs(1_700_000_000_000_000_000), 1_700_000_000_000)
+    assert.strictEqual(getEpochMs(-5), undefined)
+  })
+})
