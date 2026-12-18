@@ -1,0 +1,20 @@
+// spec/goals/index.md, "Story: Review my goals and check-in history"
+import { assert, it } from "@effect/vitest"
+import { inMemoryGoalDirectory } from "../src/store.vibe"
+
+it.effect('updating a goal keeps it in the place the list already had it (spec/goals/index.md, "Story: Review my goals and check-in history")', effect () => {
+  const directory = try inMemoryGoalDirectory({
+    goals: [
+      { ownerId: "owner-1", goalId: "goal-piano", title: "Practice piano", goalStatus: "GoalActive", goalReview: "OnTrack" },
+      { ownerId: "owner-1", goalId: "goal-run", title: "Run half marathon", goalStatus: "GoalActive", goalReview: "ReviewIdle" },
+      { ownerId: "owner-1", goalId: "goal-read", title: "Read more", goalStatus: "GoalActive", goalReview: "ReviewIdle" },
+    ],
+  })
+  try directory.upsertGoal({ ownerId: "owner-1", goalId: "goal-piano", title: "Practice piano daily", goalStatus: "GoalActive", goalReview: "OnTrack" })
+  try directory.upsertGoal({ ownerId: "owner-1", goalId: "goal-swim", title: "Swim weekly", goalStatus: "GoalActive", goalReview: "ReviewIdle" })
+  const rows = try directory.listForOwner("owner-1")
+  try Effect.try(() => {
+    assert.deepStrictEqual(rows.map((row) => row.goalId), ["goal-piano", "goal-run", "goal-read", "goal-swim"])
+    assert.strictEqual(rows[0]?.title, "Practice piano daily")
+  })
+})
