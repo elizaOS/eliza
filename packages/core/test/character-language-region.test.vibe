@@ -1,0 +1,18 @@
+// spec/core/runtime.md, "Story: Initialize an explicit host composition"
+import { assert, it } from "@effect/vitest"
+import { addLanguageRule, normalizeCharacterLanguage } from "../src/character-language.vibe"
+
+it('normalizeCharacterLanguage keeps the script and region its tag names (spec/core/runtime.md, "Story: Initialize an explicit host composition")', () => {
+  assert.strictEqual(normalizeCharacterLanguage("zh-TW"), "zh-TW")
+  assert.strictEqual(normalizeCharacterLanguage("zh-Hant"), "zh-TW")
+  assert.strictEqual(normalizeCharacterLanguage("zh_HK"), "zh-TW")
+  assert.strictEqual(normalizeCharacterLanguage("zh-CN"), "zh-CN")
+  assert.strictEqual(normalizeCharacterLanguage("zh-Hans"), "zh-CN")
+  assert.strictEqual(normalizeCharacterLanguage("zh"), "zh-CN")
+  assert.strictEqual(normalizeCharacterLanguage("pt-PT"), "pt-PT")
+  assert.strictEqual(normalizeCharacterLanguage("pt_pt"), "pt-PT")
+  assert.strictEqual(normalizeCharacterLanguage("pt-BR"), "pt")
+  assert.strictEqual(normalizeCharacterLanguage("pt"), "pt")
+  assert.include(addLanguageRule("Be helpful.", "zh-TW"), "traditional Chinese")
+  assert.include(addLanguageRule("Be helpful.", "pt-PT"), "European Portuguese")
+})
