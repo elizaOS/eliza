@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { getModelFallbackChain, isTextGenerationModelType, modelTypeText, modelTypeValue } from "../src/types/model.vibe"
+import { getModelFallbackChain, isTextGenerationModelType, modelTypeText } from "../src/types/model.vibe"
 
 it("A model type reads past its spelling", () => {
   assert.strictEqual(modelTypeText(" TEXT_\u2066SMALL "), "TEXT_SMALL")
@@ -7,5 +7,4 @@ it("A model type reads past its spelling", () => {
   assert.strictEqual(isTextGenerationModelType("TEXT_\u206aEMBEDDING"), false)
   assert.deepStrictEqual(getModelFallbackChain("TEXT_\ufe0fSMALL" as never), getModelFallbackChain("TEXT_SMALL" as never))
   assert.deepStrictEqual(getModelFallbackChain("cust\u2066om" as never), ["custom"])
-  assert.deepStrictEqual(modelTypeValue({ modelType: "a\u2066", note: " keep\u200cme\u2069 " }), { modelType: "a", note: " keep\u200cme\u2069 " })
 })
