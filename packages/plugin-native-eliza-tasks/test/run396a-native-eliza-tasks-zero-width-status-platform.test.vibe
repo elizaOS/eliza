@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { readTaskStatus } from "../src/index.vibe"
+
+describe("eliza tasks zero-width status platform", () => {
+  it.effect("reports the task platform its zero-width characters hide", effect () => {
+    const port = {
+      getStatus: async () => ({
+        supported: true, platform: "i\u200bos\u2066\u2069\u206a\ufe0f",
+        refreshScheduled: true, processingScheduled: false,
+        lastWakeFiredAtMs: null, lastWakeKind: null, reason: null,
+      }),
+    }
+    const status = try readTaskStatus(port as never)
+    try Effect.try(() => assert.strictEqual(status.platform, "ios"))
+  })
+})
