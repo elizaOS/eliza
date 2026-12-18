@@ -1,0 +1,21 @@
+import { assert, describe, it } from "@effect/vitest"
+import { SchedulingService } from "../src/index.vibe"
+
+describe("scheduling zero-width anchor provider", () => {
+  it.effect("resolves the anchor provider its zero-width characters hide", effect () => {
+    const service = new SchedulingService()
+    const registered = service.registerAnchorProvider({
+      id: "morn\u200bing\u2066\u2069\u206a\ufe0f",
+      resolveAnchorTimeMs: () => 10_000,
+    })
+    const resolved = try tryPromise(() => service.resolveAnchorTimeMs("morning", "dossier", 15_000))
+    const hidden = try tryPromise(() => service.resolveAnchorTimeMs("morn\u2066ing\u2069", "dossier", 15_000))
+    try Effect.try(() => {
+      assert.strictEqual(registered, true)
+      assert.strictEqual(resolved, 10_000)
+      assert.strictEqual(hidden, 10_000)
+      assert.strictEqual(service.registerAnchorProvider({ id: "\u200b\u2066\ufe0f", resolveAnchorTimeMs: () => 1 }), false)
+      assert.strictEqual(service.registerAnchorProvider({ id: "morn\u2066ing", resolveAnchorTimeMs: () => 2 }), false)
+    })
+  })
+})
