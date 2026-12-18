@@ -102,9 +102,9 @@ const AppleWorkout = Schema.Struct({
 })
 
 const ApplePayload = Schema.Struct({
-  samples: Schema.optionalKey(Schema.Array(AppleSample)),
-  records: Schema.optionalKey(Schema.Array(AppleSample)),
-  workouts: Schema.optionalKey(Schema.Array(AppleWorkout)),
+  samples: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+  records: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+  workouts: Schema.optionalKey(Schema.Array(Schema.Unknown)),
 })
 
 const HealthConnectMetadata = Schema.Struct({
@@ -129,11 +129,11 @@ const HealthConnectScreenEvent = Schema.Struct({
 })
 
 const HealthConnectPayload = Schema.Struct({
-  sleepSessions: Schema.optionalKey(Schema.Array(HealthConnectSession)),
-  exerciseSessions: Schema.optionalKey(Schema.Array(HealthConnectSession)),
-  activeSessions: Schema.optionalKey(Schema.Array(HealthConnectSession)),
-  stepsRecords: Schema.optionalKey(Schema.Array(HealthConnectSession)),
-  screenEvents: Schema.optionalKey(Schema.Array(HealthConnectScreenEvent)),
+  sleepSessions: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+  exerciseSessions: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+  activeSessions: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+  stepsRecords: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+  screenEvents: Schema.optionalKey(Schema.Array(Schema.Unknown)),
 })
 
 const GoogleFitPoint = Schema.Struct({
@@ -152,13 +152,13 @@ const GoogleFitPoint = Schema.Struct({
 
 const GoogleFitDataset = Schema.Struct({
   dataSourceId: Schema.optionalKey(Schema.String),
-  point: Schema.optionalKey(Schema.Array(GoogleFitPoint)),
+  point: Schema.optionalKey(Schema.Array(Schema.Unknown)),
 })
 
 const GoogleFitBucket = Schema.Struct({
   startTimeMillis: Schema.optionalKey(Schema.Union([Schema.String, Schema.Number])),
   endTimeMillis: Schema.optionalKey(Schema.Union([Schema.String, Schema.Number])),
-  dataset: Schema.optionalKey(Schema.Array(GoogleFitDataset)),
+  dataset: Schema.optionalKey(Schema.Array(Schema.Unknown)),
 })
 
 const GoogleFitSession = Schema.Struct({
@@ -170,14 +170,14 @@ const GoogleFitSession = Schema.Struct({
 })
 
 const GoogleFitPayload = Schema.Struct({
-  bucket: Schema.optionalKey(Schema.Array(GoogleFitBucket)),
-  dataset: Schema.optionalKey(Schema.Array(GoogleFitDataset)),
-  session: Schema.optionalKey(Schema.Array(GoogleFitSession)),
+  bucket: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+  dataset: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+  session: Schema.optionalKey(Schema.Array(Schema.Unknown)),
 })
 
 const RawPayload = Schema.Struct({
-  observations: Schema.optionalKey(Schema.Array(Schemas.HealthObservation)),
-  screenEvents: Schema.optionalKey(Schema.Array(RecordedScreenEvent)),
+  observations: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+  screenEvents: Schema.optionalKey(Schema.Array(Schema.Unknown)),
 })
 
 const decodeApplePayload = Schema.decodeUnknownOption(ApplePayload)
@@ -186,6 +186,27 @@ const decodeGoogleFit = Schema.decodeUnknownOption(GoogleFitPayload)
 const decodeRawPayload = Schema.decodeUnknownOption(RawPayload)
 const decodeStoredObservations = Schema.decodeUnknownOption(Schema.Array(Schemas.HealthObservation))
 const decodeStoredScreenEvents = Schema.decodeUnknownOption(Schema.Array(RecordedScreenEvent))
+const decodeAppleSample = Schema.decodeUnknownOption(AppleSample)
+const decodeAppleWorkout = Schema.decodeUnknownOption(AppleWorkout)
+const decodeHealthConnectSession = Schema.decodeUnknownOption(HealthConnectSession)
+const decodeHealthConnectScreenEvent = Schema.decodeUnknownOption(HealthConnectScreenEvent)
+const decodeGoogleFitPoint = Schema.decodeUnknownOption(GoogleFitPoint)
+const decodeGoogleFitDataset = Schema.decodeUnknownOption(GoogleFitDataset)
+const decodeGoogleFitBucket = Schema.decodeUnknownOption(GoogleFitBucket)
+const decodeGoogleFitSession = Schema.decodeUnknownOption(GoogleFitSession)
+const decodeRawObservation = Schema.decodeUnknownOption(Schemas.HealthObservation)
+const decodeRawScreenEvent = Schema.decodeUnknownOption(RecordedScreenEvent)
+
+// One malformed record in a provider export must not reject the whole batch:
+// items that fail their schema are skipped, like samples with invalid spans.
+function decodeItems<A>(decode: (item: unknown) => Option.Option<A>, items: readonly unknown[] | undefined): A[] {
+  const decoded: A[] = []
+  for (const item of items ?? []) {
+    const result = decode(item)
+    if (Option.isSome(result)) decoded.push(result.value)
+  }
+  return decoded
+}
 
 const appleSleepValues = new Set(["asleep", "asleepcore", "asleepdeep", "asleeprem", "asleepunspecified", "hkcategoryvaluesleepanalysisasleep", "hkcategoryvaluesleepanalysisasleepcore", "hkcategoryvaluesleepanalysisasleepdeep", "hkcategoryvaluesleepanalysisasleeprem", "hkcategoryvaluesleepanalysisasleepunspecified", "1", "3", "4", "5"])
 const appleExcludedSleepValues = new Set(["awake", "inbed", "hkcategoryvaluesleepanalysisawake", "hkcategoryvaluesleepanalysisinbed", "0", "2"])
@@ -248,11 +269,15 @@ function googleFitSourceId(raw: string | undefined): string {
   return `google-fit:${normalizeSourceSegment(raw, "device")}`
 }
 
+function observationKey(item: HealthObservation): string {
+  return `${item.subjectId}|${item.sourceId}|${item.kind}|${item.span.fromMs}|${item.span.untilMs}`
+}
+
 function deduplicateObservations(items: readonly HealthObservation[]): HealthObservation[] {
   const seen = new Set<string>()
   const unique: HealthObservation[] = []
   for (const item of items) {
-    const key = `${item.subjectId}|${item.sourceId}|${item.kind}|${item.span.fromMs}|${item.span.untilMs}`
+    const key = observationKey(item)
     if (!seen.has(key)) {
       seen.add(key)
       unique.push(item)
@@ -261,11 +286,15 @@ function deduplicateObservations(items: readonly HealthObservation[]): HealthObs
   return unique
 }
 
+function screenEventKey(event: RecordedScreenEvent): string {
+  return `${event.subjectId}|${event.sourceId}|${event.fromMs}|${event.untilMs}|${event.appId ?? ""}|${event.bundleId ?? ""}|${event.classification ?? ""}|${String(event.deviceLocked)}|${String(event.screenOn)}|${String(event.foreground)}`
+}
+
 function deduplicateScreenEvents(events: readonly RecordedScreenEvent[]): RecordedScreenEvent[] {
   const seen = new Set<string>()
   const unique: RecordedScreenEvent[] = []
   for (const event of events) {
-    const key = `${event.subjectId}|${event.sourceId}|${event.fromMs}|${event.untilMs}|${event.appId ?? ""}|${event.bundleId ?? ""}|${event.classification ?? ""}|${String(event.deviceLocked)}|${String(event.screenOn)}|${String(event.foreground)}`
+    const key = screenEventKey(event)
     if (!seen.has(key)) {
       seen.add(key)
       unique.push(event)
@@ -281,7 +310,7 @@ export effect function decodeAppleHealthPayload(ownerId: string, payload: unknow
   const subjectId = ownerId.trim()
   const observations: HealthObservation[] = []
   const screenEvents: RecordedScreenEvent[] = []
-  const samples = [...(decoded.value.samples ?? []), ...(decoded.value.records ?? [])]
+  const samples = [...decodeItems(decodeAppleSample, decoded.value.samples), ...decodeItems(decodeAppleSample, decoded.value.records)]
   for (const sample of samples) {
     const span = makeSpan(parseTimestampMs(sample.startDate), parseTimestampMs(sample.endDate))
     if (span === undefined) continue
@@ -312,7 +341,7 @@ export effect function decodeAppleHealthPayload(ownerId: string, payload: unknow
       observations.push({ subjectId, sourceId, kind: "ActivityInterval", span })
     }
   }
-  for (const workout of decoded.value.workouts ?? []) {
+  for (const workout of decodeItems(decodeAppleWorkout, decoded.value.workouts)) {
     const span = makeSpan(parseTimestampMs(workout.startDate), parseTimestampMs(workout.endDate))
     if (span === undefined) continue
     observations.push({ subjectId, sourceId: appleSourceId(workout), kind: "ActivityInterval", span })
@@ -331,20 +360,20 @@ export effect function decodeHealthConnectPayload(ownerId: string, payload: unkn
   const subjectId = ownerId.trim()
   const observations: HealthObservation[] = []
   const screenEvents: RecordedScreenEvent[] = []
-  for (const sleep of decoded.value.sleepSessions ?? []) {
+  for (const sleep of decodeItems(decodeHealthConnectSession, decoded.value.sleepSessions)) {
     const span = makeSpan(parseTimestampMs(sleep.startTime), parseTimestampMs(sleep.endTime))
     if (span !== undefined) observations.push({ subjectId, sourceId: healthConnectSourceId(sleep), kind: "SleepInterval", span })
   }
   const activityItems = [
-    ...(decoded.value.exerciseSessions ?? []),
-    ...(decoded.value.activeSessions ?? []),
-    ...(decoded.value.stepsRecords ?? []),
+    ...decodeItems(decodeHealthConnectSession, decoded.value.exerciseSessions),
+    ...decodeItems(decodeHealthConnectSession, decoded.value.activeSessions),
+    ...decodeItems(decodeHealthConnectSession, decoded.value.stepsRecords),
   ]
   for (const activity of activityItems) {
     const span = makeSpan(parseTimestampMs(activity.startTime), parseTimestampMs(activity.endTime))
     if (span !== undefined) observations.push({ subjectId, sourceId: healthConnectSourceId(activity), kind: "ActivityInterval", span })
   }
-  for (const screen of decoded.value.screenEvents ?? []) {
+  for (const screen of decodeItems(decodeHealthConnectScreenEvent, decoded.value.screenEvents)) {
     const span = makeSpan(parseTimestampMs(screen.startTime), parseTimestampMs(screen.endTime))
     if (span === undefined) continue
     const appId = screen.appId ?? screen.packageName
@@ -379,12 +408,12 @@ export effect function decodeGoogleFitPayload(ownerId: string, payload: unknown)
   const observations: HealthObservation[] = []
   const screenEvents: RecordedScreenEvent[] = []
   const datasets = [
-    ...(decoded.value.dataset ?? []),
-    ...(decoded.value.bucket ?? []).flatMap((bucket) => bucket.dataset ?? []),
+    ...decodeItems(decodeGoogleFitDataset, decoded.value.dataset),
+    ...decodeItems(decodeGoogleFitBucket, decoded.value.bucket).flatMap((bucket) => decodeItems(decodeGoogleFitDataset, bucket.dataset)),
   ]
   for (const dataset of datasets) {
     const datasetSource = dataset.dataSourceId
-    for (const point of dataset.point ?? []) {
+    for (const point of decodeItems(decodeGoogleFitPoint, dataset.point)) {
       const fromMs = parseTimestampMs(point.startTimeMillis) ?? parseNanosToMs(point.startTimeNanos)
       const untilMs = parseTimestampMs(point.endTimeMillis) ?? parseNanosToMs(point.endTimeNanos)
       const span = makeSpan(fromMs, untilMs)
@@ -413,7 +442,7 @@ export effect function decodeGoogleFitPayload(ownerId: string, payload: unknown)
       }
     }
   }
-  for (const session of decoded.value.session ?? []) {
+  for (const session of decodeItems(decodeGoogleFitSession, decoded.value.session)) {
     const span = makeSpan(parseTimestampMs(session.startTimeMillis), parseTimestampMs(session.endTimeMillis))
     if (span === undefined) continue
     const sourceId = googleFitSourceId(session.application?.packageName ?? session.application?.name ?? session.name)
@@ -443,15 +472,17 @@ export effect function decodeHealthConnectorPayload(
     case "raw": {
       if (ownerId.trim() === "") throw new HealthPayloadInvalid({ provider: "raw", reason: "Owner identifier is required." })
       const decoded = decodeRawPayload(payload)
-      if (Option.isNone(decoded)) throw new HealthPayloadInvalid({ provider: "raw", reason: "Raw health payload must contain observations and/or screenEvents." })
+      if (Option.isNone(decoded) || (decoded.value.observations === undefined && decoded.value.screenEvents === undefined)) {
+        throw new HealthPayloadInvalid({ provider: "raw", reason: "Raw health payload must contain observations and/or screenEvents." })
+      }
       const subjectId = ownerId.trim()
-      const screenEvents = deduplicateScreenEvents((decoded.value.screenEvents ?? []).filter((event) => event.subjectId === subjectId))
+      const screenEvents = deduplicateScreenEvents(decodeItems(decodeRawScreenEvent, decoded.value.screenEvents).filter((event) => event.subjectId === subjectId))
       const derivedScreen = screenEvents.flatMap((event) => {
         const obs = screenEventToObservation(event)
         return obs === undefined ? [] : [obs]
       })
       const observations = deduplicateObservations([
-        ...(decoded.value.observations ?? []).filter((item) => item.subjectId === subjectId && item.sourceId !== "" && validHealthWindow(item.span)),
+        ...decodeItems(decodeRawObservation, decoded.value.observations).filter((item) => item.subjectId === subjectId && item.sourceId !== "" && validHealthWindow(item.span)),
         ...derivedScreen,
       ])
       return { provider: "raw", observations, screenEvents }
@@ -520,24 +551,40 @@ export effect function runtimeHealthStore(cache: HealthCache): RuntimeHealthStor
     if (!saved) throw new HealthReadFailed({ reason: `Cache refused to store screen events for "${ownerId}".` })
   }
 
-  effect function appendObservations(ownerId: string, items: readonly HealthObservation[]): number!HealthReadFailed {
-    if (ownerId === "" || items.length === 0) return 0
+  // Newly added records are counted by identity key, not by the stored
+  // list's length delta: a stored list that already holds duplicates
+  // (legacy or externally seeded cache) would otherwise undercount or
+  // report a negative number of ingested records.
+  effect function appendObservationsDetailed(ownerId: string, items: readonly HealthObservation[]): HealthObservation[]!HealthReadFailed {
+    if (ownerId === "" || items.length === 0) return []
     return try serialize(effect {
       const existing = try readObservations(ownerId)
-      const merged = deduplicateObservations([...existing, ...items])
-      try writeObservations(ownerId, merged)
-      return merged.length - existing.length
+      const existingKeys = new Set(existing.map(observationKey))
+      const added = deduplicateObservations(items).filter((item) => !existingKeys.has(observationKey(item)))
+      try writeObservations(ownerId, deduplicateObservations([...existing, ...added]))
+      return added
     })
   }
 
-  effect function appendScreenEvents(ownerId: string, events: readonly RecordedScreenEvent[]): number!HealthReadFailed {
-    if (ownerId === "" || events.length === 0) return 0
+  effect function appendScreenEventsDetailed(ownerId: string, events: readonly RecordedScreenEvent[]): RecordedScreenEvent[]!HealthReadFailed {
+    if (ownerId === "" || events.length === 0) return []
     return try serialize(effect {
       const existing = try readScreenEvents(ownerId)
-      const merged = deduplicateScreenEvents([...existing, ...events])
-      try writeScreenEvents(ownerId, merged)
-      return merged.length - existing.length
+      const existingKeys = new Set(existing.map(screenEventKey))
+      const added = deduplicateScreenEvents(events).filter((event) => !existingKeys.has(screenEventKey(event)))
+      try writeScreenEvents(ownerId, deduplicateScreenEvents([...existing, ...added]))
+      return added
     })
+  }
+
+  effect function appendObservations(ownerId: string, items: readonly HealthObservation[]): number!HealthReadFailed {
+    const added = try appendObservationsDetailed(ownerId, items)
+    return added.length
+  }
+
+  effect function appendScreenEvents(ownerId: string, events: readonly RecordedScreenEvent[]): number!HealthReadFailed {
+    const added = try appendScreenEventsDetailed(ownerId, events)
+    return added.length
   }
 
   return {
@@ -557,15 +604,15 @@ export effect function runtimeHealthStore(cache: HealthCache): RuntimeHealthStor
     addScreenEvents: appendScreenEvents,
     ingest: (ownerId, provider, payload) => effect {
       const batch = try decodeHealthConnectorPayload(ownerId, provider, payload)
-      const ingestedObservations = try appendObservations(ownerId, batch.observations)
-      const ingestedScreenEvents = try appendScreenEvents(ownerId, batch.screenEvents)
+      const addedObservations = try appendObservationsDetailed(ownerId, batch.observations)
+      const addedScreenEvents = try appendScreenEventsDetailed(ownerId, batch.screenEvents)
       const byKind = {
-        SleepInterval: batch.observations.filter((item) => item.kind === "SleepInterval").length,
-        ScreenInterval: batch.observations.filter((item) => item.kind === "ScreenInterval").length,
-        ActivityInterval: batch.observations.filter((item) => item.kind === "ActivityInterval").length,
+        SleepInterval: addedObservations.filter((item) => item.kind === "SleepInterval").length,
+        ScreenInterval: addedObservations.filter((item) => item.kind === "ScreenInterval").length,
+        ActivityInterval: addedObservations.filter((item) => item.kind === "ActivityInterval").length,
       }
-      const sources = [...new Set([...batch.observations.map((item) => item.sourceId), ...batch.screenEvents.map((event) => event.sourceId)])].sort()
-      return { provider, ingestedObservations, ingestedScreenEvents, sources, byKind }
+      const sources = [...new Set([...addedObservations.map((item) => item.sourceId), ...addedScreenEvents.map((event) => event.sourceId)])].sort()
+      return { provider, ingestedObservations: addedObservations.length, ingestedScreenEvents: addedScreenEvents.length, sources, byKind }
     },
   }
 }

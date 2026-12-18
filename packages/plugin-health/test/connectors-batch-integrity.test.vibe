@@ -1,0 +1,109 @@
+// spec/health/index.md, "Story: Review recorded sleep and device activity"; spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  createMemoryHealthCache,
+  decodeAppleHealthPayload,
+  decodeGoogleFitPayload,
+  decodeHealthConnectPayload,
+  decodeHealthConnectorPayload,
+  runtimeHealthStore,
+} from "../src/index.vibe"
+
+const ownerId = "owner-1"
+const t0 = Date.UTC(2026, 2, 10, 0, 0, 0)
+const t1 = Date.UTC(2026, 2, 10, 1, 0, 0)
+const t2 = Date.UTC(2026, 2, 10, 2, 0, 0)
+
+describe("Health connector batch integrity (spec/health/index.md, \"Story: Review recorded sleep and device activity\")", () => {
+  it.effect("Skips one malformed record instead of rejecting the whole provider batch (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const apple = try decodeAppleHealthPayload(ownerId, {
+      samples: [
+        { type: "HKCategoryTypeIdentifierSleepAnalysis", value: "asleepCore", startDate: t0, endDate: t1, sourceName: "Apple Watch" },
+        { type: "HKCategoryTypeIdentifierSleepAnalysis", value: true, startDate: t0, endDate: t1 },
+        { startDate: t0, endDate: t1 },
+      ],
+      workouts: [
+        { workoutActivityType: "HKWorkoutActivityTypeRunning", startDate: t1, endDate: t2 },
+        { workoutActivityType: "HKWorkoutActivityTypeRunning", startDate: t1 },
+      ],
+    })
+    const android = try decodeHealthConnectPayload(ownerId, {
+      sleepSessions: [
+        { startTime: t0, endTime: t1 },
+        { startTime: t0 },
+      ],
+    })
+    const googleFit = try decodeGoogleFitPayload(ownerId, {
+      dataset: [{
+        dataSourceId: "derived:com.google.step_count.delta:com.google.android.gms:estimated_steps",
+        point: [
+          { startTimeNanos: `${t0}000000`, endTimeNanos: `${t1}000000`, dataTypeName: "com.google.step_count.delta" },
+          { startTimeNanos: true, endTimeNanos: `${t1}000000`, dataTypeName: "com.google.step_count.delta" },
+        ],
+      }],
+      session: [
+        { startTimeMillis: t1, endTimeMillis: t2, activityType: 72, name: "Night Sleep" },
+        { startTimeMillis: t1 },
+      ],
+    })
+    const raw = try decodeHealthConnectorPayload(ownerId, "raw", {
+      observations: [
+        { subjectId: ownerId, sourceId: "watch", kind: "SleepInterval", span: { fromMs: t0, untilMs: t1 } },
+        { subjectId: ownerId },
+      ],
+    })
+    try Effect.try(() => {
+      assert.strictEqual(apple.observations.length, 2)
+      assert.strictEqual(android.observations.length, 1)
+      assert.strictEqual(googleFit.observations.length, 2)
+      assert.strictEqual(raw.observations.length, 1)
+    })
+  })
+
+  it.effect("Refuses a raw payload that contains neither observations nor screenEvents (spec/health/index.md, \"Story: Review recorded sleep and device activity\")", () => effect {
+    const emptyExit = try exit(decodeHealthConnectorPayload(ownerId, "raw", {}))
+    const emptyArrays = try decodeHealthConnectorPayload(ownerId, "raw", { observations: [] })
+    try Effect.try(() => {
+      assert.strictEqual(Exit.isFailure(emptyExit), true)
+      assert.strictEqual(emptyArrays.observations.length, 0)
+      assert.strictEqual(emptyArrays.screenEvents.length, 0)
+    })
+  })
+
+  it.effect("Reports only newly ingested records in byKind and sources on re-ingest (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const cache = createMemoryHealthCache()
+    const store = try runtimeHealthStore(cache)
+    const payload = {
+      samples: [
+        { type: "HKCategoryTypeIdentifierSleepAnalysis", value: "asleepCore", startDate: t0, endDate: t1, sourceName: "Apple Watch" },
+        { type: "HKQuantityTypeIdentifierStepCount", startDate: t1, endDate: t2, sourceName: "iPhone" },
+      ],
+    }
+    const first = try store.ingest(ownerId, "apple_health", payload)
+    const second = try store.ingest(ownerId, "apple_health", payload)
+    try Effect.try(() => {
+      assert.strictEqual(first.ingestedObservations, 2)
+      assert.deepStrictEqual(first.byKind, { SleepInterval: 1, ScreenInterval: 0, ActivityInterval: 1 })
+      assert.strictEqual(second.ingestedObservations, 0)
+      assert.deepStrictEqual(second.byKind, { SleepInterval: 0, ScreenInterval: 0, ActivityInterval: 0 })
+      assert.deepStrictEqual(second.sources, [])
+    })
+  })
+
+  it.effect("Counts appended records by identity when the stored list already holds duplicates (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const cache = createMemoryHealthCache()
+    const sleep = { subjectId: ownerId, sourceId: "apple-health:watch", kind: "SleepInterval" as const, span: { fromMs: t0, untilMs: t1 } }
+    try tryPromise(() => cache.setCache(`health:observations:${ownerId}`, [sleep, sleep, sleep]))
+    const store = try runtimeHealthStore(cache)
+    const added = try store.addObservations(ownerId, [
+      { subjectId: ownerId, sourceId: "apple-health:phone", kind: "ActivityInterval", span: { fromMs: t1, untilMs: t2 } },
+    ])
+    const reAdded = try store.addObservations(ownerId, [sleep])
+    const stored = try store.allObservations(ownerId)
+    try Effect.try(() => {
+      assert.strictEqual(added, 1)
+      assert.strictEqual(reAdded, 0)
+      assert.strictEqual(stored.length, 2)
+    })
+  })
+})
