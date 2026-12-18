@@ -226,7 +226,14 @@ export class FormService extends Service {
     })
     if (raw === undefined) return []
     const parsed = decodeIndex(raw)
-    return Option.isSome(parsed) ? parsed.value.entries : []
+    if (Option.isNone(parsed)) return []
+    const seen = new Set<string>()
+    return parsed.value.entries.filter((entry) => {
+      const key = entry.ownerId.length + ":" + entry.ownerId + ":" + entry.sessionId
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
   }
 
   private effect trackSession(ref: FormReference): void!FormStorageUnavailable {
