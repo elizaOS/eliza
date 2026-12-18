@@ -1,4 +1,4 @@
-// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"; spec/assistant/todos.md, "A change by text applies only when exactly one item matches"
+// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"; spec/assistant/todos.md, "A change by text applies only when exactly one item matches"; spec/assistant/todos.md, "A mutation is applied once per idempotency key"
 import { assert, it } from "@effect/vitest"
 import type { IAgentRuntime, Memory, UUID } from "@elizaos/core"
 import {
@@ -203,5 +203,84 @@ it.effect(`Keep symbols significant in to-do text matching (spec/assistant/todos
     assert.strictEqual(normalizeTodoText("buy milk."), normalizeTodoText("Buy milk"))
     assert.strictEqual(normalizeTodoText("#1 task"), normalizeTodoText("1 task"))
     assert.strictEqual(normalizeTodoText("Upgrade to C#11"), normalizeTodoText("Upgrade to C 11"))
+  })
+})
+
+it.effect(`Refuse an ambiguous text change and name the candidates (spec/assistant/todos.md, "A change by text applies only when exactly one item matches")`, effect () => {
+  const runtime = makeRuntime("owner-ambiguous")
+  const service = new TodosService(runtime)
+  void service
+  const msg = (n: number, text: string): Memory => ({
+    id: `00000000-0000-0000-0000-0000000007${String(n).padStart(2, "0")}` as UUID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text },
+  })
+
+  try tryPromise(async () => {
+    await todosAction.handler(runtime, msg(10, "add milk"), undefined, { parameters: { action: "create", content: "Buy milk" } })
+    await todosAction.handler(runtime, msg(11, "add bread"), undefined, { parameters: { action: "create", content: "Buy bread" } })
+    await todosAction.handler(runtime, msg(12, "rename bread"), undefined, { parameters: { action: "rename", target: "t-2", content: "buy milk." } })
+
+    const ambiguous = await todosAction.handler(runtime, msg(13, "delete milk"), undefined, { parameters: { action: "delete", target: "Buy milk" } })
+    assert.isFalse(ambiguous?.success)
+    assert.include(ambiguous?.text ?? "", "(t-1)")
+    assert.include(ambiguous?.text ?? "", "(t-2)")
+
+    const listed = await todosAction.handler(runtime, msg(14, "list"), undefined, { parameters: { action: "list_todos" } })
+    assert.include(listed?.text ?? "", "Buy milk (t-1)")
+    assert.include(listed?.text ?? "", "buy milk. (t-2)")
+
+    const byReference = await todosAction.handler(runtime, msg(15, "delete t-1"), undefined, { parameters: { action: "delete", target: "t-1" } })
+    assert.isTrue(byReference?.success)
+    const after = await todosAction.handler(runtime, msg(16, "list"), undefined, { parameters: { action: "list_todos" } })
+    assert.notInclude(after?.text ?? "", "(t-1)")
+    assert.include(after?.text ?? "", "buy milk. (t-2)")
+
+    await todosAction.handler(runtime, msg(17, "add call"), undefined, { parameters: { action: "create", content: "Call mom" } })
+    await todosAction.handler(runtime, msg(18, "yes"), undefined, { parameters: { action: "create", content: "Call mom" } })
+    const identical = await todosAction.handler(runtime, msg(19, "delete call"), undefined, { parameters: { action: "delete", target: "Call mom" } })
+    assert.isFalse(identical?.success)
+    assert.include(identical?.text ?? "", "(t-3)")
+    assert.include(identical?.text ?? "", "(t-4)")
+  })
+})
+
+it.effect(`Never re-apply a retried text change to a later item (spec/assistant/todos.md, "A mutation is applied once per idempotency key")`, effect () => {
+  const runtime = makeRuntime("owner-retry")
+  const service = new TodosService(runtime)
+  void service
+  const msg = (n: number, text: string): Memory => ({
+    id: `00000000-0000-0000-0000-0000000008${String(n).padStart(2, "0")}` as UUID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text },
+  })
+
+  try tryPromise(async () => {
+    await todosAction.handler(runtime, msg(10, "add milk"), undefined, { parameters: { action: "create", content: "Buy milk" } })
+    const deleted = await todosAction.handler(runtime, msg(11, "delete milk"), undefined, { parameters: { action: "delete", target: "buy milk." } })
+    assert.isTrue(deleted?.success)
+
+    await todosAction.handler(runtime, msg(12, "add milk again"), undefined, { parameters: { action: "create", content: "buy milk." } })
+    const retriedDelete = await todosAction.handler(runtime, msg(11, "delete milk"), undefined, { parameters: { action: "delete", target: "buy milk." } })
+    assert.isTrue(retriedDelete?.success)
+
+    const renamed = await todosAction.handler(runtime, msg(13, "rename milk"), undefined, { parameters: { action: "rename", target: "buy milk.", content: "oat milk" } })
+    assert.isTrue(renamed?.success)
+    await todosAction.handler(runtime, msg(14, "add milk once more"), undefined, { parameters: { action: "create", content: "buy milk." } })
+    const retriedRename = await todosAction.handler(runtime, msg(13, "rename milk"), undefined, { parameters: { action: "rename", target: "buy milk.", content: "oat milk" } })
+    assert.isTrue(retriedRename?.success)
+
+    const listed = await todosAction.handler(runtime, msg(15, "list"), undefined, { parameters: { action: "list_todos" } })
+    assert.include(listed?.text ?? "", "oat milk (t-2)")
+    assert.include(listed?.text ?? "", "buy milk. (t-3)")
+
+    const firstOfTurn = await todosAction.handler(runtime, msg(16, "delete both"), undefined, { parameters: { action: "delete", target: "oat milk" } })
+    const secondOfTurn = await todosAction.handler(runtime, msg(16, "delete both"), undefined, { parameters: { action: "delete", target: "buy milk." } })
+    assert.isTrue(firstOfTurn?.success)
+    assert.isTrue(secondOfTurn?.success)
+    const emptied = await todosAction.handler(runtime, msg(17, "list"), undefined, { parameters: { action: "list_todos" } })
+    assert.include(emptied?.text ?? "", "empty")
   })
 })
