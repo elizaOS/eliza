@@ -277,8 +277,58 @@ async function pushEarly(box: Box, worktree: Worktree, sha: string, upstream: st
 const HISTORY_BYTES = 50 * 1024 * 1024;
 
 /** Pure. Whether an upload of `bytes` of history the box lacks is refused: past the limit, and not when the user asked for it. */
+// eslint-disable-next-line no-control-regex
+export function remoteJobText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function remoteJobSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const remoteJobValueIdFields = new Set(["key", "script", "name", "command"])
+const remoteJobValueSourceFields = new Set([])
+export function remoteJobValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (remoteJobValueIdFields.has(field)) return remoteJobText(value)
+    if (remoteJobValueSourceFields.has(field)) return remoteJobSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(remoteJobValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = remoteJobText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (remoteJobValueIdFields.has(field) || remoteJobValueSourceFields.has(field)) ? field : clean
+      const cleaned = remoteJobValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function remoteJobName(value: unknown): string {
+  return typeof value === "string" ? remoteJobText(value) : ""
+}
+
 export const refusesUpload = (bytes: number, env: NodeJS.ProcessEnv): boolean =>
-  bytes > HISTORY_BYTES && !/^(?:1|true|yes)$/.test(env.VSR_UPLOAD_HISTORY ?? "");
+  bytes > HISTORY_BYTES && !/^(?:1|true|yes)$/.test(remoteJobText(env.VSR_UPLOAD_HISTORY ?? ""));
 
 /** What a push of `sha` takes on disk beyond the commits of `held` this clone has: the history a box holding `held` lacks. */
 async function uploadBytes(worktree: Worktree, sha: string, held: readonly string[]): Promise<number> {
@@ -1132,7 +1182,8 @@ const cwdOf = (inv: Invocation) => path.relative(inv.worktree.path, inv.cwd).spl
  * The files are the snapshot's tree, not its commit, so a `git commit` of them between two runs keeps the job.
  */
 export function jobKey(inv: Invocation, snap: Pick<Snapshot, "tree">, env: Readonly<Record<string, string>>): JobKey {
-  const key = digest(JSON.stringify([inv.worktree.key, cwdOf(inv), inv.argv, inv.script, snap.tree, Object.entries(env).sort(([a], [b]) => (a < b ? -1 : 1))]), 32);
+  const plainEnv = Object.fromEntries(Object.entries(env).map(([name, value]) => [remoteJobText(name), value]));
+  const key = digest(JSON.stringify([remoteJobText(inv.worktree.key), cwdOf(inv), inv.argv.map((arg) => remoteJobText(arg)), inv.script === null ? null : remoteJobText(inv.script), snap.tree, Object.entries(plainEnv).sort(([a], [b]) => (a < b ? -1 : 1))]), 32);
   if (!isJobKey(key)) throw new Error(`not a job key: ${key}`);
   return key;
 }

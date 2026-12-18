@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { jobKey, refusesUpload, remoteJobText, remoteJobValue } from "../../remote/client.ts"
+
+it("A remote job reads past its spelling", () => {
+  assert.strictEqual(remoteJobText(" tr\u2066ue "), "true")
+  assert.strictEqual(refusesUpload(60 * 1024 * 1024, { VSR_UPLOAD_HISTORY: "tr\u2069ue" }), false)
+  assert.strictEqual(refusesUpload(60 * 1024 * 1024, { VSR_UPLOAD_HISTORY: "no\u206a" }), true)
+  const inv = (argv: string[]) => ({ argv, script: null, worktree: { key: "wt\u2066-1", path: "/tmp" }, cwd: "/tmp", env: {} }) as never
+  assert.strictEqual(jobKey(inv(["pn\u2069pm", "check"]), { tree: "tree-1" } as never, { ["CI\u206a"]: " keep\u200cme\u2066 " }), jobKey(inv(["pnpm", "check"]), { tree: "tree-1" } as never, { CI: " keep\u200cme\u2066 " }))
+  assert.deepStrictEqual(remoteJobValue({ key: "a\ufe0f", note: " keep\u200cme\u2069 " }), { key: "a", note: " keep\u200cme\u2069 " })
+})
