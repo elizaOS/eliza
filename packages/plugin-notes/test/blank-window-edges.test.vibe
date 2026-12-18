@@ -33,6 +33,12 @@ it("list or erase no note by a blank-rendering query window or review", () => {
   assert.strictEqual(notesWindowReview({ scope: "entry\u200b", id: "note-1", deletedAt: "2026-12-01T00:00:00Z" }), false)
   assert.strictEqual(notesWindowReview({ scope: "entry", id: "note\u200b-1", deletedAt: "2026-12-01T00:00:00Z" }), false)
   assert.strictEqual(notesWindowValue(" owner "), "owner")
+  assert.strictEqual(notesWindowQuery({ latestBy: " updatedAt " }), false)
+  assert.strictEqual(notesWindowQuery({ dateRange: { field: " createdAt " } }), false)
+  assert.strictEqual(notesWindowQuery({ dateRange: { field: "createdAt", start: " 2026-12-01T00:00:00Z " } }), false)
+  assert.strictEqual(notesWindowReview({ scope: " entry ", id: "note-1", deletedAt: "2026-12-01T00:00:00Z" }), false)
+  assert.strictEqual(notesWindowReview({ scope: " all ", expectedRevision: 2 }), false)
+  assert.strictEqual(notesWindowReview({ scope: "entry", id: " note-1 ", deletedAt: "2026-12-01T00:00:00Z" }), false)
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {

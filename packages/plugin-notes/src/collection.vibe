@@ -250,19 +250,19 @@ export function notesWindowQuery(query: {
   readonly latestBy?: unknown
   readonly dateRange?: { readonly field: unknown; readonly start?: unknown; readonly end?: unknown }
 }): boolean {
-  return (query.latestBy === undefined || ["createdAt", "updatedAt"].includes(notesWindowValue(query.latestBy) ?? ""))
+  return (query.latestBy === undefined || ["createdAt", "updatedAt"].includes(query.latestBy as string))
     && (query.dateRange === undefined
-      || (["createdAt", "updatedAt"].includes(notesWindowValue(query.dateRange.field) ?? "")
-        && (query.dateRange.start === undefined || notesWindowValue(query.dateRange.start) !== undefined)
-        && (query.dateRange.end === undefined || notesWindowValue(query.dateRange.end) !== undefined)))
+      || (["createdAt", "updatedAt"].includes(query.dateRange.field as string)
+        && (query.dateRange.start === undefined || notesWindowValue(query.dateRange.start) === query.dateRange.start)
+        && (query.dateRange.end === undefined || notesWindowValue(query.dateRange.end) === query.dateRange.end)))
 }
 export function notesWindowReview(review: {
   readonly scope: unknown; readonly id?: unknown; readonly deletedAt?: unknown; readonly expectedRevision?: unknown
 }): boolean {
   const scope = notesWindowValue(review.scope)
-  return (scope === "all" || scope === "entry")
-    && (scope !== "entry" || (notesWindowExactId(review.id) !== undefined
-      && notesWindowValue(review.deletedAt) !== undefined))
+  return scope === review.scope && (scope === "all" || scope === "entry")
+    && (scope !== "entry" || (notesWindowExactId(review.id) === review.id
+      && notesWindowValue(review.deletedAt) === review.deletedAt))
     && (review.expectedRevision === undefined
       || (Number.isSafeInteger(review.expectedRevision) && (review.expectedRevision as number) >= 0))
 }
