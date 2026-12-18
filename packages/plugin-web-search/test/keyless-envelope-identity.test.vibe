@@ -1,0 +1,57 @@
+// spec/webSearch/edge.md, "Provider outages stay distinct from zero-hit searches and prompt projections stay bounded"
+import { describe, expect, it, vi } from "@effect/vitest"
+import { fetchKeylessWeb, searchKeylessWeb } from "../src/index.vibe"
+
+module node {
+  export function envelope(body: unknown): Response {
+    return Response.json(body)
+  }
+  export const textHit = { type: "text", text: "hit" }
+}
+
+import { envelope, textHit } from node
+
+describe("keyless MCP envelope identity", () => {
+  it("rejects a direct response that does not answer this request, accepts error:null", async () => {
+    const missingId = vi.fn(async () => envelope({ jsonrpc: "2.0", result: { content: [textHit] } }))
+    await expect(searchKeylessWeb("q", { fetchImpl: missingId })).rejects.toMatchObject({ reason: "malformed_response" })
+    const nullError = vi.fn(async () => envelope({ jsonrpc: "2.0", id: 1, error: null, result: { content: [textHit] } }))
+    await expect(searchKeylessWeb("q", { fetchImpl: nullError })).resolves.toMatchObject({ text: "hit" })
+  })
+
+  it("reads only text content and refuses a blank text payload", async () => {
+    const imageOnly = vi.fn(async () =>
+      envelope({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "image", text: "alt-only" }] } }),
+    )
+    await expect(fetchKeylessWeb(["https://publisher.example/a"], { fetchImpl: imageOnly })).rejects.toMatchObject({
+      reason: "malformed_response",
+    })
+    const blank = vi.fn(async () => envelope({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "  " }] } }))
+    await expect(fetchKeylessWeb(["https://publisher.example/a"], { fetchImpl: blank })).rejects.toMatchObject({
+      reason: "malformed_response",
+    })
+  })
+
+  it("keeps every empty Parallel shape a zero-hit search, not raw success text", async () => {
+    for (const payload of ['{"search_id":123,"results":[]}', '{"results":[]}', '\uFEFF{"search_id":"s","results":[]}']) {
+      const fetchImpl = vi.fn(async () => envelope({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: payload }] } }))
+      await expect(searchKeylessWeb("q", { fetchImpl })).resolves.toBeUndefined()
+    }
+    for (const payload of ['{"results":[],"errors":[]}', '{"results":[],"errors":""}', '{"results":[],"error":null}']) {
+      const fetchImpl = vi.fn(async () => envelope({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: payload }] } }))
+      await expect(searchKeylessWeb("q", { fetchImpl })).resolves.toBeUndefined()
+    }
+  })
+
+  it("surfaces an empty Parallel payload carrying any error shape as a typed outage, not zero-hit or raw success", async () => {
+    for (const payload of [
+      '{"results":[],"errors":["boom"]}',
+      '{"results":[],"errors":"rate limited"}',
+      '{"results":[],"error":"boom"}',
+      '{"results":[],"errors":{"code":429}}',
+    ]) {
+      const fetchImpl = vi.fn(async () => envelope({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: payload }] } }))
+      await expect(searchKeylessWeb("q", { fetchImpl })).rejects.toMatchObject({ reason: "provider_error" })
+    }
+  })
+})
