@@ -1,0 +1,21 @@
+// spec/network/index.md, "A stated weekday or day of the month is read on the member's own calendar"
+import { assert, it } from "@effect/vitest"
+import { isoEpochDay, statedNetworkWindow } from "../src/dates.vibe"
+
+const day = (epochDay: number) => epochDay < 0 ? null : new Date(epochDay * 86_400_000).toISOString().slice(0, 10)
+const stated = (text: string, today: string) => {
+  const window = statedNetworkWindow(text, isoEpochDay(today))
+  return [day(window.begins), day(window.ends)]
+}
+
+it("a day of the month is read only under its own ordinal suffix (spec/network/index.md, \"A stated weekday or day of the month is read on the member's own calendar\")", () => {
+  assert.deepStrictEqual(stated("I'm in Lisbon until the 21st", "2026-10-14"), [null, "2026-10-21"])
+  assert.deepStrictEqual(stated("I'm in Lisbon until the 21th", "2026-10-14"), [null, null])
+  assert.deepStrictEqual(stated("I'm in Lisbon until the 1st", "2026-10-14"), [null, "2026-11-01"])
+  assert.deepStrictEqual(stated("I'm in Lisbon until the 1nd", "2026-10-14"), [null, null])
+  assert.deepStrictEqual(stated("I'm in Lisbon until the 11th", "2026-10-14"), [null, "2026-11-11"])
+  assert.deepStrictEqual(stated("I'm in Lisbon until the 11st", "2026-10-14"), [null, null])
+  assert.deepStrictEqual(stated("I'm in Lisbon until the 23rd", "2026-10-14"), [null, "2026-10-23"])
+  assert.deepStrictEqual(stated("I'm in Lisbon until the 13rd", "2026-10-14"), [null, null])
+  assert.deepStrictEqual(stated("I'm away from the 22nd until the 24th", "2026-10-14"), ["2026-10-22", "2026-10-24"])
+})
