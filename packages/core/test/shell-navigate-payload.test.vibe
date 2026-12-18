@@ -1,0 +1,39 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { normalizeShellNavigateViewPayload } from "../src/events.vibe"
+
+it("reads a shell navigate payload past its padding", () => {
+  const padded = normalizeShellNavigateViewPayload({
+    viewId: "  chat  ",
+    viewPath: " /chat ",
+    viewLabel: " Chat ",
+    viewType: "GUI",
+    source: "Agent",
+    action: " open ",
+    subview: " thread ",
+    views: [" chat ", "chat", " ", "settings"],
+    layout: " split ",
+    placement: " main ",
+  })
+  assert.strictEqual(padded.viewId, "chat")
+  assert.strictEqual(padded.viewPath, "/chat")
+  assert.strictEqual(padded.viewLabel, "Chat")
+  assert.strictEqual(padded.viewType, "gui")
+  assert.strictEqual(padded.source, "agent")
+  assert.strictEqual(padded.action, "open")
+  assert.strictEqual(padded.subview, "thread")
+  assert.deepStrictEqual(padded.views, ["chat", "settings"])
+  assert.strictEqual(padded.layout, "split")
+  assert.strictEqual(padded.placement, "main")
+
+  const clean = normalizeShellNavigateViewPayload({
+    viewId: "chat",
+    viewType: "tui",
+    source: "user",
+    views: ["chat"],
+  })
+  assert.strictEqual(clean.viewId, "chat")
+  assert.strictEqual(clean.viewType, "tui")
+  assert.strictEqual(clean.source, "user")
+  assert.deepStrictEqual(clean.views, ["chat"])
+})
