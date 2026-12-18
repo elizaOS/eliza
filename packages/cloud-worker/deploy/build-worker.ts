@@ -12,21 +12,14 @@ export function cloudBuildText(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
 }
 
-// eslint-disable-next-line no-control-regex
-export function cloudBuildSource(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
-}
 
-const cloudBuildValueIdFields = new Set(["capability", "provider", "apiKeyEnv", "upstreamModel", "stage", "kind", "source"])
-const cloudBuildValueSourceFields = new Set([])
+const cloudBuildValueIdFields = new Set(["capability", "capabilities", "provider", "apiKeyEnv", "upstreamModel", "stage", "kind", "source", "id"])
 export function cloudBuildValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
   if (typeof value === "string") {
     if (cloudBuildValueIdFields.has(field)) return cloudBuildText(value)
-    if (cloudBuildValueSourceFields.has(field)) return cloudBuildSource(value)
     return value
   }
   if (Array.isArray(value)) {
-    if (depth >= 32) return value
     if (seen.has(value)) return seen.get(value)
     const items: unknown[] = []
     seen.set(value, items)
@@ -36,14 +29,13 @@ export function cloudBuildValue(value: unknown, depth = 0, seen: WeakMap<object,
   if (typeof value === "object" && value !== null) {
     const proto = Object.getPrototypeOf(value)
     if (proto !== Object.prototype && proto !== null) return value
-    if (depth >= 32) return value
     if (seen.has(value)) return seen.get(value)
     const plain: Record<string, unknown> = {}
     seen.set(value, plain)
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
       const clean = cloudBuildText(key)
-      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
-      const childField = typeof item === "string" && (cloudBuildValueIdFields.has(field) || cloudBuildValueSourceFields.has(field)) ? field : clean
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) throw new Error(`Two fields clean to the same name: ${clean}`)
+      const childField = typeof item === "string" && cloudBuildValueIdFields.has(field) ? field : clean
       const cleaned = cloudBuildValue(item, depth + 1, seen, childField)
       if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
       else plain[clean] = cleaned
@@ -53,9 +45,6 @@ export function cloudBuildValue(value: unknown, depth = 0, seen: WeakMap<object,
   return value
 }
 
-export function cloudBuildName(value: unknown): string {
-  return typeof value === "string" ? cloudBuildText(value) : ""
-}
 
 const packageDir = path.resolve(import.meta.dirname, "..")
 const outDir = path.join(packageDir, "dist/worker")
@@ -88,10 +77,18 @@ function cloudWorkerBuildPlugins(): Plugin[] {
   ]
 }
 
+export function bundledProfileText(input: unknown): string {
+  return JSON.stringify(cloudBuildValue(input))
+}
+
+function envValue(name: string): string | undefined {
+  for (const [key, value] of Object.entries(process.env)) if (cloudBuildText(key) === name) return value
+  return undefined
+}
+
 function readBundledProfile(): string | undefined {
-  const env = cloudBuildValue(process.env) as NodeJS.ProcessEnv
-  const profileFile = env.ELIZA_CLOUD_PROFILE_FILE?.trim()
-  const raw = env.ELIZA_CLOUD_V4_PROFILE?.trim() || (profileFile ? fs.readFileSync(profileFile, "utf8").trim() : undefined)
+  const profileFile = envValue("ELIZA_CLOUD_PROFILE_FILE")?.trim()
+  const raw = envValue("ELIZA_CLOUD_V4_PROFILE")?.trim() || (profileFile ? fs.readFileSync(profileFile, "utf8").trim() : undefined)
   if (raw === undefined) return undefined
   let input: unknown
   try {
@@ -116,7 +113,7 @@ function readBundledProfile(): string | undefined {
       }
     }
   }
-  return raw
+  return bundledProfileText(input)
 }
 
 async function main(): Promise<void> {
