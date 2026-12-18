@@ -51,6 +51,8 @@ const CREDENTIAL_PATTERNS: readonly LabelledPattern[] = [
   { pattern: /(?:^|\/)\.netrc$/i, label: "netrc credentials" },
   { pattern: /(?:^|\/)\.npmrc$/i, label: "npm credentials" },
   { pattern: /(?:^|\/)\.git-credentials$/i, label: "Git stored credentials" },
+  { pattern: /(?:^|\/)\.config\/gh\/hosts\.yml$/i, label: "GitHub CLI token store" },
+  { pattern: /(?:^|\/)GitHub CLI\/hosts\.yml$/i, label: "GitHub CLI token store" },
   { pattern: /(?:^|\/)Library\/Keychains\//i, label: "macOS Keychain" },
   { pattern: /\/(?:Google\/Chrome|Microsoft\/Edge|BraveSoftware\/Brave-Browser)\/.*\/Login Data$/i, label: "browser password database" },
   { pattern: /\/(?:Google\/Chrome|Microsoft\/Edge|BraveSoftware\/Brave-Browser)\/.*\/Cookies$/i, label: "browser cookie database" },
