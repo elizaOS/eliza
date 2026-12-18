@@ -4,6 +4,59 @@ import { headerAllowsLocalTrust, type ProxyElement } from "../../gen/core__secur
 import { isLoopbackBindHost, stripOptionalHostPort } from "@elizaos/core"
 import { firstHeaderValue } from "./request-token.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function proxyHeaderText(value: string): string {
+  // NFKD first so a combining mark is separable (and fullwidth letters
+  // fold to ASCII); interior whitespace reads as the hyphen it stands
+  // in for, so `x-forwarded\u00a0for` is the proxy header it spells.
+  return value.normalize("NFKD").trim().replace(/[\u2010\u2011]/g, "-").replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").replace(/\p{M}/gu, "").replace(/\p{White_Space}+/gu, "-")
+}
+
+// eslint-disable-next-line no-control-regex
+export function proxyHeaderSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const proxyHeaderValueIdFields = new Set(["header", "name", "parameter", "type", "kind", "source"])
+const proxyHeaderValueSourceFields = new Set([])
+export function proxyHeaderValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (proxyHeaderValueIdFields.has(field)) return proxyHeaderText(value)
+    if (proxyHeaderValueSourceFields.has(field)) return proxyHeaderSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(proxyHeaderValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = proxyHeaderText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (proxyHeaderValueIdFields.has(field) || proxyHeaderValueSourceFields.has(field)) ? field : clean
+      const cleaned = proxyHeaderValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function proxyHeaderName(value: unknown): string {
+  return typeof value === "string" ? proxyHeaderText(value) : ""
+}
+
 module node {
   import { BlockList, isIP } from "node:net"
 
@@ -108,7 +161,7 @@ function headerValues(value: string | string[] | undefined): string[] {
 }
 
 function isClientIpProxyHeaderName(name: string): boolean {
-  const normalized = name.toLowerCase()
+  const normalized = proxyHeaderText(name).toLowerCase()
   return (
     CLIENT_IP_PROXY_HEADERS.has(normalized)
     || normalized.endsWith("-client-ip")
@@ -147,7 +200,7 @@ function extractForwardedForCandidates(member: string): string[] | null {
     const pair = FORWARDED_PAIR.exec(parameter)
     if (!pair) return null
     if (pair[2] === "") return null
-    if (pair[1].toLowerCase() === "for") candidates.push(pair[2])
+    if (proxyHeaderText(pair[1]).toLowerCase() === "for") candidates.push(pair[2])
   }
   return candidates
 }
@@ -179,7 +232,7 @@ function stripMatchingQuotes(value: string): string {
 }
 
 function isNeutralProxyClientAddress(raw: string): boolean {
-  const normalized = stripMatchingQuotes(raw).trim().toLowerCase()
+  const normalized = proxyHeaderText(stripMatchingQuotes(raw)).toLowerCase()
   return (
     !normalized
     || normalized === "unknown"
@@ -228,7 +281,7 @@ export function proxyClientHeaderBlocksLocalTrust(
 ): boolean {
   const elements: ProxyElement[] = []
   for (const [rawName, rawValue] of Object.entries(headers)) {
-    const headerName = rawName.toLowerCase()
+    const headerName = proxyHeaderText(rawName).toLowerCase()
     if (!isClientIpProxyHeaderName(headerName)) continue
 
     for (const value of headerValues(rawValue)) {
