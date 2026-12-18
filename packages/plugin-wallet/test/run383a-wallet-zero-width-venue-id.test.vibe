@@ -1,0 +1,31 @@
+import { assert, describe, it } from "@effect/vitest"
+import { venueAdaptersFor, venueIdText, walletOperationCommitment } from "../src/operations.vibe"
+
+describe("walletOperationCommitment zero-width venue id", () => {
+  it.effect("binds an operation to the venue its zero-width characters hide", effect () => {
+    const terms = {
+      family: "EvmWallet", chainId: "31337", backend: "Chain", operation: "TokenSwap",
+      intentMode: "WalletSimulation", account: "0xabc", recipient: "0xdef",
+      asset: "native", atomicUnits: "1000",
+    }
+    try Effect.try(() => {
+      assert.strictEqual(
+        walletOperationCommitment({ ...terms, venueId: "ven\u200bue-1\u2066\u2069\u206a\ufe0f" } as never),
+        walletOperationCommitment({ ...terms, venueId: "venue-1" } as never),
+      )
+      const venues = [
+        { venueId: "venue-1", operations: ["TokenSwap"], quote: async () => ({ venueId: "venue-1", observedAt: 0, maximumFee: "0" }) },
+        { venueId: "ven\u200bue-2", operations: ["TokenSwap"], quote: async () => ({ venueId: "venue-2", observedAt: 0, maximumFee: "0" }) },
+        { operations: ["TokenSwap"], quote: async () => ({ venueId: "blank", observedAt: 0, maximumFee: "0" }) },
+      ] as never[]
+      assert.deepStrictEqual(venueAdaptersFor(venues as never, "ven\u200bue-1\u2066", "TokenSwap" as never).map((venue) => venue.venueId), ["venue-1"])
+      assert.strictEqual(venueAdaptersFor([...venues, { venueId: "ven\u200bue-1", operations: ["TokenSwap"], quote: async () => ({ venueId: "venue-1", observedAt: 0, maximumFee: "0" }) }] as never, "venue-1", "TokenSwap" as never).length, 2)
+      assert.deepStrictEqual(venueAdaptersFor(venues as never, "\u200b\u2066", "TokenSwap" as never), [])
+      assert.strictEqual(venueIdText("Venue_A@Home\u2069"), "Venue_A@Home")
+      assert.notStrictEqual(
+        walletOperationCommitment({ ...terms, venueId: "venue-2" } as never),
+        walletOperationCommitment({ ...terms, venueId: "venue-1" } as never),
+      )
+    })
+  })
+})
