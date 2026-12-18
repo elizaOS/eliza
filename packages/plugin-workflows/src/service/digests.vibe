@@ -74,10 +74,6 @@ function digestSources(service: WorkflowService) {
           const { text: _text, ...metadata } = prior
           return { source: metadata }
         }
-        // A revoked source re-saved with confirmed: true is a fresh review,
-        // not an idempotent replay: fall through so freshness and live-grant
-        // checks run again and the save below clears the revocation instead
-        // of reporting success for a source that stays revoked.
       }
       const at = try now
       const observed = parseDigestTimestamp(observedAt)
