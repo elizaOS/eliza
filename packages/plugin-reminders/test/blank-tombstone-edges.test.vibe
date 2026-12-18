@@ -28,6 +28,8 @@ it("tombstone no reminder task by a blank-rendering identity", () => {
   assert.deepStrictEqual(remindersTombstoneIds(["task-1"], "task-2"), ["task-1", "task-2"])
   assert.deepStrictEqual(remindersTombstoneIds(["\u200b", "task-1"], "\u200b"), ["task-1"])
   assert.deepStrictEqual(remindersTombstoneIds(["task-1", "task-1"], "task-1"), ["task-1"])
+  assert.deepStrictEqual(remindersTombstoneIds(["task-1", "\u200b", "task-1"], "task-2"), ["task-1", "task-2"])
+  assert.deepStrictEqual(remindersTombstoneIds(["task-1"], "\u200b"), ["task-1"])
   assert.strictEqual(remindersTombstoneValue(" owner "), "owner")
 })
 
