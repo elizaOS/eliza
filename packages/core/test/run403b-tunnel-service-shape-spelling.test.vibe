@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { tunnelNameText, tunnelNameValue } from "../src/tunnel-service.vibe"
+
+it("A tunnel service reads past its spelling", () => {
+  assert.strictEqual(tunnelNameText(" start\u2066Tunnel "), "startTunnel")
+  assert.strictEqual(tunnelNameText("tail\u2069scale"), "tailscale")
+  assert.strictEqual(tunnelNameText("head\u206ascale"), "headscale")
+  assert.deepStrictEqual(tunnelNameValue({ provider: "a\ufe0f", note: " keep\u200cme\u2069 " }), { provider: "a", note: " keep\u200cme\u2069 " })
+})
