@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest";
+import { addressNameText, addressNameValue } from "../../src/browser/address-input.ts";
+
+it("An address verdict reads past its spelling", () => {
+  assert.strictEqual(addressNameText(" Empty\u2066Address "), "EmptyAddress");
+  assert.strictEqual(addressNameText("Address\u2069Url"), "AddressUrl");
+  assert.strictEqual(addressNameText("Other\u206aScheme"), "OtherScheme");
+  assert.deepStrictEqual(addressNameValue({ tag: "a\ufe0f", note: " keep\u200cme\u2069 " }), { tag: "a", note: " keep\u200cme\u2069 " });
+});
