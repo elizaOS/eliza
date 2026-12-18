@@ -164,6 +164,7 @@ export class GoogleWorkspaceService extends Service {
   override capabilityDescription = "Google Workspace OAuth2 lifecycle, sealed credentials, and API endpoints."
 
   private readonly entries = new Map<string, StoredAccountEntry>()
+  private readonly refreshInFlight = new Map<string, Promise<WorkspaceConnection>>()
   private endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS
   private readonly fallbackSealKey: Redacted.Redacted<SecretGoogleToken> = makeFallbackSealKey()
 
@@ -372,14 +373,38 @@ export class GoogleWorkspaceService extends Service {
     return next
   }
 
+  async ensureFreshToken(
+    ownerId: string,
+    accountId: string,
+    nowSec: number = Math.floor(Date.now() / 1000),
+  ): Promise<WorkspaceConnection> {
+    const key = accountKey(ownerId, accountId)
+    const entry = this.entries.get(key)
+    if (entry === undefined || entry.connection.phase !== "Connected" || entry.connection.expiresAt > nowSec + 60) {
+      return this.currentConnection(ownerId, accountId)
+    }
+    if (entry.sealedRefresh === undefined) {
+      throw new WorkspaceOAuthFailed({ stage: "refresh", detail: "Access token expired and no sealed refresh token is available; reconnect the account." })
+    }
+    const inFlight = this.refreshInFlight.get(key)
+    if (inFlight !== undefined) return inFlight
+    const refreshing = this.refreshToken(ownerId, accountId).finally(() => {
+      this.refreshInFlight.delete(key)
+    })
+    this.refreshInFlight.set(key, refreshing)
+    return refreshing
+  }
+
   resolveAuthorizedToken(
     ownerId: string,
     accountId: string,
     seenEpoch: number,
     permissions: readonly GoogleScope[],
+    nowSec: number = Math.floor(Date.now() / 1000),
   ): { readonly account: WorkspaceAccount; readonly token: Redacted.Redacted<SecretGoogleToken> } | undefined {
     const entry = this.entries.get(accountKey(ownerId, accountId))
     if (entry === undefined || entry.sealedAccess === undefined) return undefined
+    if (entry.connection.expiresAt <= nowSec) return undefined
     const account = connectionAccount(entry.connection)
     if (!workspaceAllowed(account, {
       callerId: ownerId,
@@ -394,6 +419,7 @@ export class GoogleWorkspaceService extends Service {
 
   override stop(): Promise<void> {
     this.entries.clear()
+    this.refreshInFlight.clear()
     activeWorkspaceServices.delete(this.runtime)
     return Promise.resolve()
   }
