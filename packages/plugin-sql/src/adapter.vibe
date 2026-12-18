@@ -780,11 +780,14 @@ export function sqlAgentPublication(input: {
         "SELECT tenant_id, agent_id, data FROM eliza_agents WHERE tenant_id = $1 AND agent_id = $2 ORDER BY created_at, id",
         [this.actor.tenantId, this.actor.agentId],
       )
-      return this.filterVisible(res.rows).filter((agent) => sqlAgentRow(agent))
+      return this.filterVisible(res.rows)
     }
 
     async getAgentsByIds(agentIds: UUID[]): Promise<Agent[]> {
-      if (agentIds.length === 0 || sqlAgentIds(agentIds) === undefined) return []
+      if (agentIds.length === 0) return []
+      if (sqlAgentIds(agentIds) === undefined) {
+        throw new ElizaError("SQL agent ids name nothing visible or repeat", { code: "SQL_INVALID_AGENT" })
+      }
       const res = await this.requireOpen().query<ScopedDataRow<Agent>>(
         "SELECT tenant_id, agent_id, data FROM eliza_agents WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[])",
         [this.actor.tenantId, this.actor.agentId, agentIds],
@@ -793,7 +796,9 @@ export function sqlAgentPublication(input: {
     }
 
     async createAgents(agents: Partial<Agent>[]): Promise<UUID[]> {
-      agents = agents.filter((agent) => sqlAgentRow(agent))
+      if (!agents.every((agent) => sqlAgentRow(agent))) {
+        throw new ElizaError("SQL agent names nothing visible", { code: "SQL_INVALID_AGENT" })
+      }
       const client = this.requireOpen()
       const ids: UUID[] = []
       for (const agent of agents) {
@@ -810,7 +815,9 @@ export function sqlAgentPublication(input: {
     }
 
     async updateAgents(updates: Array<{ agentId: UUID; agent: Partial<Agent> }>): Promise<boolean> {
-      updates = updates.filter((entry) => sqlAgentExactId(entry.agentId) !== undefined && sqlAgentRow(entry.agent))
+      if (!updates.every((entry) => sqlAgentExactId(entry.agentId) !== undefined && sqlAgentRow(entry.agent))) {
+        throw new ElizaError("SQL agent names nothing visible", { code: "SQL_INVALID_AGENT" })
+      }
       const client = this.requireOpen()
       let updated = false
       for (const entry of updates) {
@@ -828,7 +835,9 @@ export function sqlAgentPublication(input: {
     }
 
     async upsertAgents(agents: Partial<Agent>[]): Promise<void> {
-      agents = agents.filter((agent) => sqlAgentRow(agent))
+      if (!agents.every((agent) => sqlAgentRow(agent))) {
+        throw new ElizaError("SQL agent names nothing visible", { code: "SQL_INVALID_AGENT" })
+      }
       const client = this.requireOpen()
       for (const agent of agents) {
         const id = this.own(agent.id)
@@ -844,7 +853,10 @@ export function sqlAgentPublication(input: {
     }
 
     async deleteAgents(agentIds: UUID[]): Promise<boolean> {
-      if (agentIds.length === 0 || sqlAgentIds(agentIds) === undefined) return false
+      if (agentIds.length === 0) return false
+      if (sqlAgentIds(agentIds) === undefined) {
+        throw new ElizaError("SQL agent ids name nothing visible or repeat", { code: "SQL_INVALID_AGENT" })
+      }
       const res = await this.requireOpen().query<{ id: UUID }>(
         "DELETE FROM eliza_agents WHERE tenant_id = $1 AND agent_id = $2 AND id = ANY($3::text[]) RETURNING id",
         [this.actor.tenantId, this.actor.agentId, agentIds],
@@ -2132,7 +2144,7 @@ export function sqlAgentPublication(input: {
       const removedIds = input.mode === "replace" ? input.removeSegmentIds : []
       if (!sqlAgentPublication({ mode: input.mode, parentId, agentId, segmentIds, removedIds })
         || !input.segments.every((segment) => sqlAgentSegment(segment))) {
-        return { status: "conflict" }
+        throw new ElizaError("SQL message segment names nothing visible", { code: "SQL_INVALID_SEGMENT" })
       }
       return this.transaction(async (tx) => {
         this.own(agentId)

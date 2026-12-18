@@ -1,6 +1,6 @@
 // spec/sql/index.md, "Story: Attach a SQL adapter only after its schema is ready"; spec/sql/index.md, "A scoped read or mutation must name the active tenant and agent"; spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open"
 import { assert, it } from "@effect/vitest"
-import { sqlAgentId, sqlAgentText, sqlAgentIds, sqlAgentPublication, sqlAgentRow, sqlAgentSegment, sqlAgentValue } from "../src/adapter.vibe"
+import { SqlDatabaseAdapter, sqlAgentId, sqlAgentText, sqlAgentIds, sqlAgentPublication, sqlAgentRow, sqlAgentSegment, sqlAgentValue } from "../src/adapter.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(sqlAgentText("\u200b"), undefined)
@@ -37,6 +37,26 @@ it("store no SQL agent or message segment by a blank-rendering identity", () => 
   assert.strictEqual(sqlAgentPublication({ mode: "create\u200b", parentId: "msg-1", agentId: "agent-1", segmentIds: ["seg-1"], removedIds: [] }), false)
   assert.strictEqual(sqlAgentPublication({ mode: "replace", parentId: "msg-1", agentId: "agent-1", segmentIds: ["seg-1", "seg-1"], removedIds: [] }), false)
   assert.strictEqual(sqlAgentValue(" entity "), "entity")
+})
+
+it("adapter paths fail visibly instead of dropping a blank-rendering identity", async () => {
+  const client = {
+    kind: "postgres",
+    query: async () => ({ rows: [] }),
+    exec: async () => undefined,
+    transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(client),
+    close: async () => undefined,
+  }
+  const adapter = new SqlDatabaseAdapter(client as never, { tenantId: "tenant-1", agentId: "agent-1" } as never, false)
+  const invalid = (error: unknown) => (error as { code?: unknown }).code === "SQL_INVALID_AGENT"
+  await assert.rejects(adapter.createAgents([{ id: "agent-2", name: "\u200b" }] as never), invalid)
+  await assert.rejects(adapter.upsertAgents([{ id: "agent-2", name: "\u200b" }] as never), invalid)
+  await assert.rejects(adapter.getAgentsByIds(["agent-1", "\u200b"] as never), invalid)
+  await assert.rejects(adapter.deleteAgents(["agent-1", "agent-1"] as never), invalid)
+  await assert.rejects(
+    adapter.publishMessageContentSegments({ mode: "create", parent: { id: "\u200b", agentId: "agent-1" }, segments: [] } as never),
+    (error: unknown) => (error as { code?: unknown }).code === "SQL_INVALID_SEGMENT",
+  )
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
