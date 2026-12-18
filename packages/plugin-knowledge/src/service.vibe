@@ -336,11 +336,15 @@ export class KnowledgeService extends Service {
     return try this.serial(effect {
       const seenChunkIds = new Set<string>()
       const seenIndexes = new Set<number>()
+      if (chunks.length === 0) {
+        throw new DocumentStoreUnavailable({ reason: `Chunks do not belong to document ${docId}.` })
+      }
       for (const chunk of chunks) {
         if (
           chunk.docId !== docId ||
           !Number.isInteger(chunk.index) ||
           chunk.index < 0 ||
+          chunk.index >= chunks.length ||
           seenChunkIds.has(chunk.chunkId) ||
           seenIndexes.has(chunk.index)
         ) {
