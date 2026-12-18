@@ -100,7 +100,22 @@ export function createWalletClient(options: WalletClientOptions = {}): WalletCli
       if (query.service !== undefined) params.push(`service=${encodeURIComponent(query.service)}`)
       return request("GET", `${walletPaths.spendRoom}?${params.join("&")}`, WalletSpendRoom)
     },
-    previewOperation: (input) => request("POST", walletPaths.previewOperation, WalletOperationPreviewResponse, input),
+    previewOperation: effect (input) => {
+      const cleaned = {
+        operation: input.operation.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim(),
+        backend: input.backend.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim(),
+        intentMode: input.intentMode.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim(),
+        family: input.family.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim(),
+      }
+      const operations = ["AssetTransfer", "TokenSwap", "BridgeTransfer", "GovernanceWrite", "TokenLaunch", "OpenLiquidity", "CloseLiquidity", "RepositionLiquidity", "LendAsset", "WithdrawLoan", "OpenPerpetual", "ClosePerpetual", "PredictionTrade", "PayForService", "RawWalletCall"]
+      if (!operations.includes(cleaned.operation) || !["LocalSigner", "RemoteSigner"].includes(cleaned.backend) || !["WalletQuote", "WalletSimulation"].includes(cleaned.intentMode) || !["evm", "solana"].includes(cleaned.family)) {
+        throw new WalletClientRefused({ status: 400, code: "invalid_request", reason: "A preview operation field is not a known value once its invisible characters are removed" })
+      }
+      return try request("POST", walletPaths.previewOperation, WalletOperationPreviewResponse, {
+        ...input,
+        ...cleaned,
+      })
+    },
     nativeExport: (claim) => request("POST", walletPaths.nativeExport, WalletNativeExported, claim),
     nativeImportPreview: (claim) => request("POST", walletPaths.nativeImportPreview, WalletNativeImportPreviewed, {
       ...claim,

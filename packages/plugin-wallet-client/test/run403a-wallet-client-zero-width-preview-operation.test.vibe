@@ -1,0 +1,32 @@
+import { assert, describe, it } from "@effect/vitest"
+import { HttpClient, HttpClientResponse } from "effect/http"
+import { createWalletClient } from "../src/client.vibe"
+
+describe("wallet zero-width preview operation", () => {
+  it.effect("previews the wallet operation its zero-width characters hide", effect () => {
+    const sent: string[] = []
+    const http = HttpClient.make((request) => effect {
+      sent.push(JSON.stringify(request.body))
+      return HttpClientResponse.fromWeb(request, new Response(JSON.stringify({
+        intentId: "intent-1", commitment: "commit-1", family: "evm", chainId: "1",
+        backend: "LocalSigner", operation: "AssetTransfer", intentMode: "WalletQuote",
+        account: "0xabc", recipient: "0xdef", asset: "ETH", atomicUnits: "1000",
+        venueId: "local", observedAt: 1700000000000, quoteUntil: 1700000060000,
+        maximumFee: "10", simulationOk: true, requiresReview: true,
+      }), { status: 200, headers: { "content-type": "application/json" } }))
+    })
+    const client = createWalletClient()
+    const preview = try Effect.provide(client.previewOperation({
+      family: "ev\u200b\u2066\u2069\u206a\ufe0fm", chainId: "1", backend: "Local\u200bSigner",
+      operation: "Asset\u200bTransfer", intentMode: "Wallet\u200bQuote",
+      account: "0xabc", recipient: "0xdef", asset: "ETH", atomicUnits: "1000",
+    } as never), Layer.succeed(HttpClient.HttpClient, http))
+    try Effect.try(() => {
+      assert.strictEqual(preview.operation, "AssetTransfer")
+      assert.strictEqual(sent[0]?.includes("AssetTransfer"), true)
+      assert.strictEqual(sent[0]?.includes("LocalSigner"), true)
+      assert.strictEqual(sent[0]?.includes("WalletQuote"), true)
+      assert.strictEqual(sent[0]?.includes("\"evm\""), true)
+    })
+  })
+})
