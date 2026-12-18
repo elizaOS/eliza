@@ -283,3 +283,11 @@ describe('Transcribe a video and reuse only completed work (spec/video/index.md,
     })
   })
 })
+
+describe("Caption format spelling (spec/video/index.md, \"Manual English captions outrank automatic English captions and audio\")", () => {
+  it("reads a caption format however its case or leading dot names it, and a blank format as untyped", () => {
+    assert.deepStrictEqual(pinVideoCaption(video({ en: [{ ext: "SRT", url: "https://example.com/en.srt" }] })), { sourceUrl: "https://example.com/en.srt", formatKind: "Srt" })
+    assert.deepStrictEqual(pinVideoCaption(video({ en: [{ ext: ".vtt", url: "https://example.com/en.vtt" }] })), { sourceUrl: "https://example.com/en.vtt", formatKind: "WebVtt" })
+    assert.strictEqual(pinVideoCaption(video({ en: [{ ext: "", url: "https://example.com/en" }] })).sourceUrl, "https://example.com/en")
+  })
+})
