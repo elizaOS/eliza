@@ -428,9 +428,20 @@ export const todosAction = defineAction(todoActionInstance, {
         const filter = input.status.tag === "SomeText" ? statusFilterOf(input.status.given) : { tag: "EveryTodo" as const }
         const rows = await service.list(ownerId, filter)
         const todos = rows.map((r) => r.value)
+        const selectedStatus = filter.tag === "SelectedTodoStatus" ? filter.wantedStatus : undefined
+        const emptyText =
+          selectedStatus === "TodoPending"
+            ? "No pending to-dos."
+            : selectedStatus === "TodoInProgress"
+              ? "No in-progress to-dos."
+              : selectedStatus === "TodoCompleted"
+                ? "No completed to-dos."
+                : selectedStatus === "TodoCancelled"
+                  ? "No cancelled to-dos."
+                  : "Your to-do list is empty."
         return {
           filed: [] as const,
-          text: renderTodos(todos, true) || "Your to-do list is empty.",
+          text: renderTodos(todos, true) || emptyText,
           data: { count: todos.length },
         }
       }),
