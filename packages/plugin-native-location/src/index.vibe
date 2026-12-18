@@ -138,7 +138,8 @@ export effect function watchDeviceLocation(
     Effect.uninterruptible(tryPromise(() => client.onLocation((update) => {
       const current = runSync(watch.get())
       const nowMs = runSync(Clock.currentTimeMillis)
-      const fix = toSpecFix(update.coords, update.cached)
+      // Strict boolean only: a bridge serialising booleans as strings ("true"/1) counts as not cached, never as cached.
+      const fix = toSpecFix(update.coords, update.cached === true)
       if (!mayPublishWatch(current, watchId, grant)) return
       if (!Number.isSafeInteger(fix.latitudeMillionths) || !Number.isSafeInteger(fix.longitudeMillionths) ||
           !Number.isSafeInteger(fix.accuracyMm) || !Number.isSafeInteger(fix.measuredAtMs) ||
