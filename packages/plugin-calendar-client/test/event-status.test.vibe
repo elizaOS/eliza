@@ -9,6 +9,8 @@ describe("One reader for an event status and transparency, however a provider sp
     expect(["Canceled", "CANCELLED", " cancelled ", "provisional", "CONFIRMED"].map(readCalendarEventStatus))
       .toEqual(["cancelled", "cancelled", "cancelled", "tentative", "confirmed"])
     expect(readCalendarEventStatus("cancelled\u200b")).toBe("cancelled")
+    expect(["cancel\u2060led", "cancel\u00adled", "cancel\u034fled"].map(calendarEventCancelled))
+      .toEqual([true, true, true])
     expect(readCalendarEventStatus("ｃａｎｃｅｌｅｄ")).toBe("cancelled")
   })
 
