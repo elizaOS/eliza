@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { classifyDomainRelation, matchesDomain } from "../src/index.vibe"
+
+describe("websiteblocker over-long domain", () => {
+  it.effect("blocks no domain longer than a domain can be", effect () => {
+    const longDomain = `${Array(5).fill("a".repeat(60)).join(".")}.com`
+    try Effect.try(() => {
+      assert.strictEqual(classifyDomainRelation(longDomain, longDomain), "DomainUnrelated")
+      assert.strictEqual(matchesDomain("example.com", "example.com"), true)
+      const longLabel = `${"a".repeat(100)}.com`
+      assert.strictEqual(classifyDomainRelation(longLabel, longLabel), "DomainUnrelated")
+    })
+  })
+})
