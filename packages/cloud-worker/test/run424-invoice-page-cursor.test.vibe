@@ -1,0 +1,32 @@
+import { assert, it } from "@effect/vitest"
+import { invoiceCursorHistory, nextPageCursor } from "../src/billing/invoices.vibe"
+
+it("a page that claims more rows must advance the cursor", () => {
+  // Normal advance and last page.
+  assert.strictEqual(nextPageCursor(["in_2", "in_3"], true, "in_1"), "in_3")
+  assert.strictEqual(nextPageCursor(["in_2"], false, "in_1"), null)
+  assert.strictEqual(nextPageCursor([], false, "in_1"), null)
+  // has_more with no row to advance from used to end the walk silently.
+  assert.strictEqual(nextPageCursor([], true, "in_1"), undefined)
+  // A repeated page used to be requested again forever.
+  assert.strictEqual(nextPageCursor(["in_1"], true, "in_1"), undefined)
+  // A cursor cycle (in_2 -> in_3 -> in_2) is refused once it repeats.
+  assert.strictEqual(nextPageCursor(["in_2"], true, "in_3", new Set(["in_1", "in_2", "in_3"])), undefined)
+  assert.strictEqual(nextPageCursor(["in_4"], true, "in_3", new Set(["in_1", "in_2", "in_3"])), "in_4")
+  // The embedded first page of an invoice detail walks the same way: claiming
+  // more lines with no embedded row to advance from fails instead of
+  // returning a detail with zero lines.
+  assert.strictEqual(nextPageCursor([], true, undefined), undefined)
+  assert.strictEqual(nextPageCursor(["il_1"], true, undefined), "il_1")
+  assert.strictEqual(nextPageCursor(["il_1"], false, undefined), null)
+  // The list cursor carries the walk history, so a backward step
+  // (in_2 -> in_3 -> in_2) is refused; a legacy plain-id cursor still parses.
+  assert.deepStrictEqual(invoiceCursorHistory("in_2"), ["in_2"])
+  assert.deepStrictEqual(invoiceCursorHistory("in_2.in_3"), ["in_2", "in_3"])
+  assert.strictEqual(invoiceCursorHistory("in_2..in_3"), undefined)
+  assert.strictEqual(invoiceCursorHistory("not-an-invoice"), undefined)
+  assert.strictEqual(
+    nextPageCursor(["in_2"], true, "in_3", new Set(invoiceCursorHistory("in_2.in_3"))),
+    undefined,
+  )
+})
