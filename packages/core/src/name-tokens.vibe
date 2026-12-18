@@ -23,7 +23,7 @@ export function tokenizeNameOccurrences(text: string, name: string): string {
   if (!text || !name) return text
   const trimmed = name.trim()
   if (trimmed.length < 2) return text
-  const escaped = escapeRegExp(trimmed)
+  const escaped = escapeRegExp(trimmed).replace(/\s+/gu, "\\s+")
 
   const pattern = new RegExp(
     `(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`,
