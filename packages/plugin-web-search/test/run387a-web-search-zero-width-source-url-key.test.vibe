@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { webSearchSourceUrls } from "../src/index.vibe"
+
+describe("web search zero-width source url key", () => {
+  it.effect("cites the source its zero-width url key hides", effect () => {
+    const urls = webSearchSourceUrls(JSON.stringify({
+      results: [{ ["ur\u200bl\u2066\u2069\u206a\ufe0f"]: "https://example.com/a", title: "A" }],
+    }))
+    try Effect.try(() => assert.deepStrictEqual(urls, ["https://example.com/a"]))
+  })
+})
