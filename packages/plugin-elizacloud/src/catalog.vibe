@@ -10,8 +10,6 @@ const DEFAULT_CLOUD_IMAGE_MODEL = "gpt-image-1"
 const DEFAULT_CLOUD_TTS_MODEL = "gpt-4o-mini-tts"
 const DEFAULT_CLOUD_TRANSCRIPTION_MODEL = "whisper-1"
 
-const QUALIFIED_PREFIXES = ["openai/", "anthropic/", "google/", "meta-llama/", "elizaos/", "eliza/", "deepseek/", "x-ai/"] as const
-
 export interface EffectiveCloudModels {
   readonly small: EffectiveCloudModel
   readonly large: EffectiveCloudModel
@@ -40,14 +38,12 @@ export function expandCatalogAliases(identifiers: readonly string[]): string[] {
     const normalized = normalizeCloudModelIdentifier(raw)
     if (normalized === "") continue
     expanded.add(normalized)
-    for (const prefix of QUALIFIED_PREFIXES) {
-      if (normalized.startsWith(prefix) && normalized.length > prefix.length) {
-        expanded.add(normalized.slice(prefix.length))
-      }
-    }
-    const slashAt = normalized.indexOf("/")
-    if (slashAt > 0 && slashAt + 1 < normalized.length) {
-      expanded.add(normalized.slice(slashAt + 1))
+    let rest = normalized
+    while (true) {
+      const slashAt = rest.indexOf("/")
+      if (slashAt <= 0 || slashAt + 1 >= rest.length) break
+      rest = rest.slice(slashAt + 1)
+      expanded.add(rest)
     }
   }
   return [...expanded]
