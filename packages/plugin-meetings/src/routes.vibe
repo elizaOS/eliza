@@ -223,7 +223,7 @@ export function meetingsRouteImport(body: unknown): boolean {
     && (row.retainRecordings === undefined || typeof row.retainRecordings === "boolean")
     && bytes(row.maxFileBytes) && bytes(row.maxTotalBytes)
 }
-export function meetingsRouteId(id: unknown): boolean {
+export function meetingsRouteSessionId(id: unknown): boolean {
   return meetingsRouteExactId(id) !== undefined && meetingsRouteExactId(id) === id
 }
 export type MeetingsRouteTarget = () => MeetingService | undefined
@@ -375,14 +375,14 @@ export function meetingsRoutes(target: MeetingsRouteTarget): LocalRoute[] {
       }
     }),
     route("GET", "/api/meetings/{id}", async (input, service) => {
-      const session = meetingsRouteId(param(input, "id")) ? service.getSession(param(input, "id") as UUID) : undefined
+      const session = meetingsRouteSessionId(param(input, "id")) ? service.getSession(param(input, "id") as UUID) : undefined
       if (!session) return { status: 404, body: { error: "not found" } }
       return { status: 200, body: { session: await sessionForViewer(service, input, session, audit) } }
     }),
     route("DELETE", "/api/meetings/{id}", async (input, service) => {
       if (!isOwnerAccess(accessContextOf(input))) return ownerForbidden()
       const id = param(input, "id") as UUID
-      const session = meetingsRouteId(id) ? service.getSession(id) : undefined
+      const session = meetingsRouteSessionId(id) ? service.getSession(id) : undefined
       if (!session) return { status: 404, body: { error: "not found" } }
       const stopped = service.stopSession(id)
       const stopping = service.getSession(id)

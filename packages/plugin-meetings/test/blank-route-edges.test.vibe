@@ -1,6 +1,6 @@
 // spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"; spec/meetings/disclosure.md, "Story: Enforce fail-closed transcript disclosure on session reads"; spec/meetings/import.md, "Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows"
 import { assert, it } from "@effect/vitest"
-import { meetingsRouteId, meetingsRouteText, meetingsRouteCreate, meetingsRouteId, meetingsRouteImport, meetingsRouteValue } from "../src/routes.vibe"
+import { meetingsRouteId, meetingsRouteText, meetingsRouteCreate, meetingsRouteImport, meetingsRouteSessionId, meetingsRouteValue } from "../src/routes.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(meetingsRouteText("\u200b"), undefined)
@@ -32,8 +32,8 @@ it("join or import no meeting by a blank-rendering route field or session id", (
   assert.strictEqual(meetingsRouteImport({ meetingId: "123456789", accessToken: "token-1" }), true)
   assert.strictEqual(meetingsRouteImport({ meetingId: "\u200b" }), false)
   assert.strictEqual(meetingsRouteImport({ meetingId: "123456789", accessToken: "\u200b" }), false)
-  assert.strictEqual(meetingsRouteId("session-1"), true)
-  assert.strictEqual(meetingsRouteId("\u200b"), false)
+  assert.strictEqual(meetingsRouteSessionId("session-1"), true)
+  assert.strictEqual(meetingsRouteSessionId("\u200b"), false)
   assert.strictEqual(meetingsRouteValue(" owner "), "owner")
 })
 
