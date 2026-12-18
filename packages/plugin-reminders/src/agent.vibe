@@ -238,7 +238,9 @@ export function remindersRouteId(value: string | undefined): string | undefined 
 export function remindersRouteValue(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined
   const trimmed = value.trim()
-  return trimmed !== "" && remindersRouteText(trimmed) === trimmed ? trimmed : undefined
+  const spaced = trimmed.replace(/\s+/gu, " ")
+  return trimmed !== "" && remindersRouteText(trimmed) === trimmed && remindersRouteId(spaced) === spaced
+    ? trimmed : undefined
 }
 
 export function remindersRouteExactId(value: unknown): string | undefined {

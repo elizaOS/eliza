@@ -1,6 +1,6 @@
 // spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder"; spec/reminders/lists.md, "Story: Import saved reminder lists into the agent"; spec/reminders/lists.md, "REMINDERS_MANAGE lists, finds, makes, changes and deletes my reminders and lists for me"; spec/reminders/lists.md, "The owner's reminders are offered to the owner in the general and Reminders contexts"
 import { assert, it } from "@effect/vitest"
-import { remindersRouteId, remindersRouteText, remindersRouteBody, remindersRouteField, remindersRouteValue } from "../src/agent.vibe"
+import { remindersRouteId, remindersRoutes, remindersRouteText, remindersRouteBody, remindersRouteField, remindersRouteValue } from "../src/agent.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(remindersRouteText("\u200b"), undefined)
@@ -35,6 +35,25 @@ it("create or patch no reminder by a blank-rendering route body", () => {
   assert.strictEqual(remindersRouteField({ title: "Call Sam" }, "title"), "Call Sam")
   assert.strictEqual(remindersRouteField({ title: "\u200b" }, "title"), undefined)
   assert.strictEqual(remindersRouteValue(" owner "), "owner")
+  assert.strictEqual(remindersRouteBody({ title: "Call\u200bSam" }), false)
+  assert.strictEqual(remindersRouteBody({ name: "Ho\u200bme" }), false)
+  assert.strictEqual(remindersRouteBody({ title: "Call Sam", notes: "ring\u200btwice" }), false)
+  assert.strictEqual(remindersRouteValue("Call\u200bSam"), undefined)
+  assert.strictEqual(remindersRouteValue("Call Sam"), "Call Sam")
+  assert.strictEqual(remindersRouteBody({ title: "Call Sam", notes: "ring\ntwice" }), true)
+})
+
+it("create routes refuse a blank-rendering title or list name before the store", async () => {
+  const book = { serially: (work: unknown) => work, timeZone: "UTC", tasks: () => undefined } as never
+  const routes = remindersRoutes(book)
+  const input = (body: Record<string, unknown>) => ({ body, parameters: new Map(), query: new Map() }) as never
+  const postItem = routes.find((route) => route.method === "POST" && route.path.endsWith("/items"))
+  const postList = routes.find((route) => route.method === "POST" && route.path.endsWith("/lists"))
+  assert.ok(postItem)
+  assert.ok(postList)
+  assert.deepStrictEqual(await postItem.handler(input({ title: "\u200b" })), { status: 400, body: { error: "invalid_reminder_title" } })
+  assert.deepStrictEqual(await postItem.handler(input({ title: "Call\u200bSam" })), { status: 400, body: { error: "invalid_reminder_title" } })
+  assert.deepStrictEqual(await postList.handler(input({ name: "\u200b" })), { status: 400, body: { error: "invalid_list_name" } })
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
