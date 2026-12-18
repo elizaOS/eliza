@@ -290,6 +290,9 @@ export function notesRouteFields(params: Readonly<Record<string, unknown>>): boo
     && notesRouteFormat(params.format)
     && (color === undefined || ["yellow", "green", "rose", "slate"].includes(notesRouteValue(color) ?? ""))
     && (params.forceNew === undefined || typeof params.forceNew === "boolean")
+    && (params.id === undefined || notesRouteExactId(params.id) !== undefined)
+    && (params.title === undefined || notesRouteValue(params.title) !== undefined)
+    && (params.query === undefined || notesRouteValue(params.query) !== undefined)
     && (params.creationId === undefined || notesRouteExactId(params.creationId) !== undefined)
     && (params.deletedAt === undefined || notesRouteValue(params.deletedAt) !== undefined)
     && (params.confirm === undefined || typeof params.confirm === "boolean")
@@ -879,6 +882,7 @@ effect function interactWith(notes: NotesCollection, capability: string, params:
       return done("Updated", updated.value, updated.snapshot)
     }
     case "delete-note": {
+      if (!notesRouteFields(params)) return { success: false, text: "Identify the note to delete by visible text.", code: "NOTES_VALIDATION_FAILED" }
       const target = interactTarget(params)
       if (target === undefined) return noTarget
       const revision = params.expectedRevision

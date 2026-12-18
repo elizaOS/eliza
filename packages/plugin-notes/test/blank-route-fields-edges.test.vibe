@@ -1,6 +1,6 @@
 // spec/notes/records.md, "Story: Keep my notes as one collection the agent edits only as I asked"; spec/notes/records.md, "A Notes write runs when the model calls a write action, and a read action never writes"; spec/notes/records.md, "A Notes change answers with a receipt of the note and the revision it committed, and a refusal says what it waits on"; spec/notes/records.md, "A read tells a note's times in the owner's zone when the turn knows it"; spec/notes/records.md, "Story: Import saved Notes documents into the collection"; spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked"; spec/notes/records.md, "A checklist the owner asks for is a new note holding the owner's items"; spec/notes/records.md, "A read by a title no saved note has reads nothing and offers the one note whose title holds it"; spec/notes/trash.md, "Story: Recover a deleted note"; spec/notes/trash.md, "Story: Let deleted notes expire after three days when I choose that"; spec/notes/trash.md, "The proof of erase comes from the service's own verifier, else the host's verifier found when the cleanup is acknowledged, and only a literal true is proof"; spec/notes/organize.md, "A folder is named by a bounded name that is unique in the device's list"; spec/notes/read.md, "Story: Ask about or change a phone note in my own words"; spec/notes/records.md, "The owner's notes are offered to the owner in the general, memory and Notes contexts"
 import { assert, it } from "@effect/vitest"
-import { notesRouteId, notesRouteText, notesRouteFields, notesRouteFormat, notesRouteValue } from "../src/agent.vibe"
+import { notesInteract, notesRouteId, notesRouteText, notesRouteFields, notesRouteFormat, notesRouteValue } from "../src/agent.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(notesRouteText("\u200b"), undefined)
@@ -35,6 +35,25 @@ it("interact with no note by a blank-rendering field", () => {
   assert.strictEqual(notesRouteFields({ authoredEdit: { expectedText: "\u200b" } }), false)
   assert.strictEqual(notesRouteFormat({ kind: "text", data: "milk" }), true)
   assert.strictEqual(notesRouteValue(" owner "), "owner")
+  assert.strictEqual(notesRouteFields({ id: "note-1", content: "Groceries" }), true)
+  assert.strictEqual(notesRouteFields({ id: "note\u200b-1", content: "Groceries" }), false)
+  assert.strictEqual(notesRouteFields({ id: "\u200b" }), false)
+  assert.strictEqual(notesRouteFields({ title: "\u200b", content: "Groceries" }), false)
+  assert.strictEqual(notesRouteFields({ query: "milk\u200b" }), false)
+})
+
+it("interact refuses a blank-rendering target on update, delete and restore", async () => {
+  const notes = {} as never
+  for (const [capability, params] of [
+    ["update-note", { id: "note\u200b-1", content: "Groceries" }],
+    ["delete-note", { id: "\u200b" }],
+    ["delete-note", { title: "\u200b" }],
+    ["restore-note", { id: "note\u200b-1" }],
+  ] as const) {
+    const result = await notesInteract(notes, capability, { ...params })
+    assert.strictEqual(result.success, false)
+    if (!result.success) assert.strictEqual(result.code, "NOTES_VALIDATION_FAILED")
+  }
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
