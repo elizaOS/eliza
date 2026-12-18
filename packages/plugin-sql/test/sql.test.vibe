@@ -100,6 +100,24 @@ it.effect(`Attach an embedded PGlite adapter and keep it open across CRUD, vecto
       await tx.setCaches([{ key: "tx-still-open", value: "ok" }])
     })
     assert.strictEqual((await adapter.getCaches<string>(["tx-still-open"])).get("tx-still-open"), "ok")
+
+    await adapter.transaction(async (tx) => {
+      await tx.setCaches([{ key: "outer-kept", value: "kept" }])
+      let innerAborted = false
+      try {
+        await tx.transaction(async (nested) => {
+          await nested.setCaches([{ key: "inner-rolled-back", value: "gone" }])
+          throw new Error("force nested rollback")
+        })
+      } catch {
+        innerAborted = true
+      }
+      assert.isTrue(innerAborted)
+      await tx.setCaches([{ key: "outer-after-inner", value: "ok" }])
+    })
+    assert.strictEqual((await adapter.getCaches<string>(["outer-kept"])).get("outer-kept"), "kept")
+    assert.strictEqual((await adapter.getCaches<string>(["outer-after-inner"])).get("outer-after-inner"), "ok")
+    assert.isUndefined((await adapter.getCaches<string>(["inner-rolled-back"])).get("inner-rolled-back"))
   }), orDie(tryPromise(() => adapter.close())))
 })
 

@@ -222,7 +222,16 @@ module node {
         await tx.exec(sql)
       },
       async transaction<T>(fn: (nested: SqlQueryClient) => Promise<T>): Promise<T> {
-        return fn(wrapPgliteTx(tx))
+        const savepoint = `sp_${randomUUID().replace(/-/g, "")}`
+        await tx.exec(`SAVEPOINT ${savepoint}`)
+        try {
+          const result = await fn(wrapPgliteTx(tx))
+          await tx.exec(`RELEASE SAVEPOINT ${savepoint}`)
+          return result
+        } catch (error) {
+          await tx.exec(`ROLLBACK TO SAVEPOINT ${savepoint}`)
+          throw error
+        }
       },
       async close(): Promise<void> {},
     }
