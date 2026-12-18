@@ -1,0 +1,48 @@
+// spec/files/library.md, "only at the revision the selection holds, to a valid name no other row of"
+import { assert, it } from "@effect/vitest"
+import { freeName, groupByFolder, trashDaysLeft, TRASH_RETENTION_DAYS, validName, type StorageEntry } from "../src/storage/model.vibe"
+
+const entry = (path: string, modified: number): StorageEntry =>
+  ({ path, name: path.slice(path.lastIndexOf("/") + 1), directory: false, mimeType: "", size: 1, modified })
+
+it("a free name fits the 255-byte name limit its own validation enforces", () => {
+  const long = `${"a".repeat(251)}.txt`
+  const freed = freeName(long, [long])
+  assert.isDefined(freed)
+  assert.isTrue(new TextEncoder().encode(freed).length <= 255)
+  assert.isTrue(freed.endsWith(" (1).txt"))
+  assert.equal(validName(freed), freed)
+  assert.equal(freeName("a (1).txt", ["a (1).txt"]), "a (2).txt")
+  assert.equal(freeName("a.txt", []), "a.txt")
+  const untakenLong = `${"a".repeat(252)}.txt`
+  assert.equal(freeName(untakenLong, [long]), `${"a".repeat(247)} (1).txt`)
+  assert.equal(freeName(untakenLong, []), long)
+})
+
+it("a valid name is bounded in bytes, not characters", () => {
+  assert.isUndefined(validName(`${"é".repeat(200)}.txt`))
+  assert.isDefined(validName("é".repeat(127)))
+  assert.isDefined(validName("a".repeat(255)))
+  assert.isUndefined(validName("a".repeat(256)))
+})
+
+it("folder groups derive from entries when no counted groups arrive and merge counted duplicates", () => {
+  const older = entry("Docs/a.txt", 10)
+  const newer = entry("Docs/b.txt", 20)
+  assert.deepStrictEqual(groupByFolder([older, newer], []).map((group) => [group.folder, group.count]), [["Docs", 2]])
+  const merged = groupByFolder([], [
+    { folder: "Docs", count: 2, latest: older },
+    { folder: "Docs", count: 3, latest: newer },
+  ])
+  assert.equal(merged[0]?.count, 5)
+  assert.equal(merged[0]?.latest, newer)
+  assert.deepStrictEqual(groupByFolder([older], [{ folder: "Docs", count: 7, latest: newer }]).map((group) => group.count), [7])
+})
+
+it("trash days left never exceeds the retention window", () => {
+  const now = 1_700_000_000_000
+  assert.equal(trashDaysLeft(now + 10 * 86_400_000, now), TRASH_RETENTION_DAYS)
+  assert.equal(trashDaysLeft(Number.NaN, now), 0)
+  assert.equal(trashDaysLeft(now - 86_400_000, now), TRASH_RETENTION_DAYS - 1)
+  assert.equal(trashDaysLeft(now - 31 * 86_400_000, now), 0)
+})
