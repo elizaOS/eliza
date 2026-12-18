@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { perWindow, windowKey } from "../src/shared/rate-limit.vibe"
+
+it("rate windows whose names and subjects share a separator do not share a key", () => {
+  const first = windowKey({ subject: "b|c", rule: perWindow("a", 1, 60_000) })
+  const second = windowKey({ subject: "c", rule: perWindow("a|b", 1, 60_000) })
+  assert.notStrictEqual(first, second)
+  assert.strictEqual(first, windowKey({ subject: "b|c", rule: perWindow("a", 1, 60_000) }))
+})
