@@ -1,0 +1,30 @@
+import { assert, describe, it } from "@effect/vitest"
+import { buildCodexCliSpec } from "../src/vendor-cli-spec.vibe"
+
+describe("buildCodexCliSpec explicit codexHome", () => {
+  it.effect("keeps the explicit codexHome over a CODEX_HOME in extraEnv", effect () => {
+    try Effect.try(() => {
+      const spec = buildCodexCliSpec({
+        cwd: "/tmp/work",
+        binPath: "/usr/local/bin/codex",
+        codexHome: "/accounts/c1",
+        extraEnv: { CODEX_HOME: "/other", FOO: "1" },
+      })
+      assert.strictEqual(spec.env.CODEX_HOME, "/accounts/c1")
+      assert.strictEqual(spec.env.FOO, "1")
+      const undef = buildCodexCliSpec({
+        cwd: "/tmp/work",
+        binPath: "/usr/local/bin/codex",
+        codexHome: "/accounts/c1",
+        extraEnv: { CODEX_HOME: undefined },
+      })
+      assert.strictEqual(undef.env.CODEX_HOME, "/accounts/c1")
+      const extraOnly = buildCodexCliSpec({
+        cwd: "/tmp/work",
+        binPath: "/usr/local/bin/codex",
+        extraEnv: { CODEX_HOME: "/other" },
+      })
+      assert.strictEqual(extraOnly.env.CODEX_HOME, "/other")
+    })
+  })
+})
