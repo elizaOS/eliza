@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { privacyModeText, privacyModeValue } from "../src/security/privacy-plugin.vibe"
+
+it("reads past its spelling", () => {
+  assert.strictEqual(privacyModeText(" secret\u2066Swap "), "secretSwap")
+  assert.strictEqual(privacyModeText("pii\u2069Swap"), "piiSwap")
+  assert.strictEqual(privacyModeText("localPii\u206aRedaction"), "localPiiRedaction")
+  assert.deepStrictEqual(privacyModeValue({ mode: "a\ufe0f", note: " keep\u200cme\u2069 " }), { mode: "a", note: " keep\u200cme\u2069 " })
+})
