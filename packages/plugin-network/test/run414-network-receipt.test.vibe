@@ -1,0 +1,28 @@
+// spec/network/index.md, "A successful Network action requires its own matching receipt"
+import { assert, describe, it } from "@effect/vitest"
+import { confirmedReceiptState } from "../src/index.vibe"
+
+const receipt = (over: Partial<{ previous: string; current: string; committedAt: string }>) => ({
+  previous: "open",
+  current: "traveling",
+  committedAt: "2026-01-01T00:00:00Z",
+  ...over,
+})
+
+describe("Network receipt confirmation", () => {
+  it.effect("confirms only a receipt that names the state sent, in readable words, at a readable time", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(confirmedReceiptState(receipt({}), "traveling"), "traveling")
+      assert.strictEqual(confirmedReceiptState(receipt({ current: "travel\u200bing" }), "traveling"), "traveling")
+      assert.strictEqual(confirmedReceiptState(receipt({ current: "travel\u2066ing\u2069" }), "traveling"), "traveling")
+      assert.strictEqual(confirmedReceiptState(receipt({ current: "busy" }), "traveling"), undefined)
+      assert.strictEqual(confirmedReceiptState(receipt({ current: "banana" }), "traveling"), undefined)
+      assert.strictEqual(confirmedReceiptState(receipt({ previous: "???" }), "traveling"), undefined)
+      assert.strictEqual(confirmedReceiptState(receipt({ committedAt: "not-a-date" }), "traveling"), undefined)
+      assert.strictEqual(confirmedReceiptState(receipt({ committedAt: "2026-02-30T00:00:00Z" }), "traveling"), undefined)
+      assert.strictEqual(confirmedReceiptState(receipt({ committedAt: "2026-01-01" }), "traveling"), undefined)
+      assert.strictEqual(confirmedReceiptState(receipt({ committedAt: "2026-01-01T00:00:00" }), "traveling"), undefined)
+      assert.strictEqual(confirmedReceiptState(receipt({ committedAt: "2028-02-29T12:00:00+07:00" }), "traveling"), "traveling")
+    })
+  })
+})

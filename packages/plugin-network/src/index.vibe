@@ -64,6 +64,30 @@ const application = { NtwrkApp: "ntwrk", SlopApp: "slop", PeonApp: "peon", Frien
 const stateName: Record<Availability, string> = { OpenAvailability: "open", BusyAvailability: "busy", TravelingAvailability: "traveling", PausedAvailability: "paused" }
 const availabilityOf = { Open: "OpenAvailability", Busy: "BusyAvailability", Traveling: "TravelingAvailability", Paused: "PausedAvailability" } as const
 const failed = (text: string): Refused => ({ refused: text, continueChain: false })
+// A state change is confirmed only by its own matching receipt: the receipt
+// must name the state that was sent (in readable words), a known previous
+// state, and a readable commit time. Returns the confirmed state as read.
+export function confirmedReceiptState(receipt: { readonly previous: string; readonly current: string; readonly committedAt: string }, sent: string): string | undefined {
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const readable = (value: string) => value.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+  const current = readable(receipt.current)
+  const previous = readable(receipt.previous)
+  if (current !== sent) return undefined
+  if (!Object.values(stateName).includes(previous)) return undefined
+  // committedAt must be a strict offset-bearing ISO instant naming a real
+  // calendar day: bare Date.parse accepts non-ISO strings and rolls
+  // impossible dates (2026-02-30) into the next month.
+  const instant = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|([+-])(\d{2}):(\d{2}))$/.exec(receipt.committedAt)
+  if (instant === null) return undefined
+  const [year, month, day, hour, minute, second] = instant.slice(1, 7).map(Number)
+  const offsetHour = instant[8] === undefined ? 0 : Number(instant[8])
+  const offsetMinute = instant[9] === undefined ? 0 : Number(instant[9])
+  if (hour > 23 || minute > 59 || second > 59 || offsetHour > 23 || offsetMinute > 59) return undefined
+  const calendarDay = new Date(Date.UTC(year, month - 1, day))
+  if (calendarDay.getUTCFullYear() !== year || calendarDay.getUTCMonth() !== month - 1 || calendarDay.getUTCDate() !== day) return undefined
+  if (!Number.isFinite(Date.parse(receipt.committedAt))) return undefined
+  return current
+}
 
 function safeOrigin(value: string): string | undefined {
   try {
@@ -137,11 +161,12 @@ export function createNetworkEdgePlugin(options: { readonly service: NetworkServ
     const requested = try states.requestAvailability(request, by)
     const idempotencyKey = `state:${turn.memberId}:${turn.messageId}`
     const receipt = try Schema.decodeUnknownEffect(StateReceipt)(try postNetwork(options.service, "/internal/set-state", idempotencyKey, { ...bound, idempotencyKey, state: stateName[next.availability], from: isoDay(next.window.begins), until: isoDay(next.window.ends), note: note ?? null }))
-    if (!receipt.unchanged && (receipt.eventId === null || receipt.eventId === "")) return failed("The Network service did not confirm the change.")
+    const confirmed = confirmedReceiptState(receipt, stateName[next.availability])
+    if (confirmed === undefined || (!receipt.unchanged && (receipt.eventId === null || receipt.eventId === ""))) return failed("The Network service did not confirm the change.")
     const result: NetworkOutcome = receipt.unchanged ? { tag: "AvailabilityUnchanged" } : { tag: "AvailabilityCommitted", eventId: receipt.eventId ?? "" }
     try states.observe(turn, next, result, From.service)
     return {
-      text: receipt.unchanged ? `Your availability was already ${receipt.current}.` : `Your availability is now ${receipt.current}.`,
+      text: receipt.unchanged ? `Your availability was already ${confirmed}.` : `Your availability is now ${confirmed}.`,
       data: { eventId: receipt.eventId, replayed: receipt.replayed },
       filed: [try Effect.orDie(Effect.try({ try: () => networkSetState.receipt("network.state", requested), catch: (e) => e }))],
       resourceId: turn.memberId,
