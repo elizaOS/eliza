@@ -106,6 +106,15 @@ export effect function requestDecision(input: {
     detail: isAbortOrTimeout(cause) ? "Decision request aborted or timed out." : "Decision network request failed.",
     retryable: true,
   })
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 4_294_967_295) {
+    throw new DecisionModelFailed({
+      provider,
+      stage: "validation",
+      status: 400,
+      detail: "Decision timeoutMs must be a positive finite number of milliseconds the platform timer can hold.",
+      retryable: false,
+    })
+  }
   const startedAt = Date.now()
   const response = try Effect.tryPromise({
     try: () => postDecisionJson(endpoint, token, extraHeaders ?? {}, JSON.stringify(payload), timeoutMs, signal, fetchFn),

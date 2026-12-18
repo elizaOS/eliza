@@ -605,6 +605,20 @@ describe("Validation, fail-open, origin safety, and calibrated mock", () => {
     }
   })
 
+  it.live("refuses an adapter default timeout the platform timer cannot hold before any fetch", () => effect {
+    const { calls, fetchFn } = captureFetch(() =>
+      makeJsonResponse({ model: "jev-2", answers: { q1: { type: "noul", noul: 0.4 } } }),
+    )
+    const adapter = createTypeSafeJevAdapter({ apiKey: "ts-key", defaultTimeoutMs: Number.NaN, fetchFn })
+    const err = try runAsync(() =>
+      expectRejects(() =>
+        adapter.decide({ state: { msg: "hi" }, questions: { q1: { type: "noul", instructions: "ok?" } } }),
+      ),
+    )
+    assert.isTrue(err.includes("timeoutMs"))
+    assert.strictEqual(calls.length, 0)
+  })
+
   it.live("seals credential aliases and ignores character-controlled provider destinations", () => effect {
     const untrusted = "https://untrusted.invalid"
     const runtime = try Effect.try({
