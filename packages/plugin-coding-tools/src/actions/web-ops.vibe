@@ -147,6 +147,18 @@ function hasSensitiveParam(raw: string, separators: RegExp, requireValue: boolea
   return false
 }
 
+function hasSensitivePathSegment(pathname: string): boolean {
+  return pathname.split("/").some((segment) => {
+    let decoded = segment
+    try {
+      decoded = decodeURIComponent(segment)
+    } catch {
+      decoded = segment
+    }
+    return decoded.split("/").some((part) => hasSensitiveParam(part, /[&;]/, true))
+  })
+}
+
 function validatePublicUrl(rawUrl: string, killSwitchOff: boolean, isRedirectDowngrade = false): { readonly ok: true; readonly url: URL } | { readonly ok: false; readonly message: string } {
   let parsed: URL
   try {
@@ -158,6 +170,7 @@ function validatePublicUrl(rawUrl: string, killSwitchOff: boolean, isRedirectDow
   const hasSensitiveQuery =
     hasSensitiveParam(parsed.search.slice(1), /[&;]/, false) ||
     hasSensitiveParam(parsed.hash.slice(1), /[&;?]/, true) ||
+    hasSensitivePathSegment(parsed.pathname) ||
     parsed.pathname.split(";").slice(1).some((matrix) => hasSensitiveParam(matrix, /[&]/, true))
   const privateOrBlocked = isBlockedHostname(parsed.hostname) || isPrivateIpAddress(parsed.hostname)
   const admitted = mayFetchPublicWeb({
