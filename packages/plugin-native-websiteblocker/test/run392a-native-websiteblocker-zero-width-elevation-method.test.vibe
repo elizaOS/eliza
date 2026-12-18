@@ -1,0 +1,19 @@
+import { assert, describe, it } from "@effect/vitest"
+import { getStatus } from "../src/index.vibe"
+
+describe("website blocker zero-width elevation method", () => {
+  it.effect("reports the elevation prompt method its zero-width characters hide", effect () => {
+    const port = {
+      getStatus: async () => ({
+        status: "inactive", available: true, active: false, hostsFilePath: null, endsAt: null,
+        websites: [], requestedWebsites: [], blockedWebsites: [], allowedWebsites: [],
+        matchMode: "subdomain", canUnblockEarly: true, requiresElevation: true,
+        engine: "content-blocker", platform: "ios",
+        supportsElevationPrompt: true, elevationPromptMethod: "system\u200b-settings\u2066\u2069\u206a\ufe0f",
+        settingsTarget: "systemSettings",
+      }),
+    }
+    const status = try getStatus(port as never)
+    try Effect.try(() => assert.strictEqual(status.elevationPromptMethod, "system-settings"))
+  })
+})
