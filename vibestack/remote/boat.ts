@@ -19,8 +19,11 @@ const rank = (type: BoatType) => BOAT_TYPES.findIndex((t) => t.type === type);
 
 /** The smallest type whose runs' share of its RAM holds the run limit, capped by `maxType`. */
 export function boatTypeFor(memoryBytes: number, cpus: number, maxType: BoatType = "xlarge"): BoatType {
-  const fits = BOAT_TYPES.slice(0, rank(maxType) + 1).find((t) => t.memoryGb * 1024 ** 3 * BOX_SHARE >= memoryBytes && t.cpus >= Math.min(cpus, 16));
-  return fits?.type ?? maxType;
+  const cap = BOAT_TYPES[rank(maxType)]?.type ?? "xlarge";
+  const memory = Number.isNaN(memoryBytes) ? 0 : Math.max(0, memoryBytes);
+  const cpu = Number.isNaN(cpus) ? 0 : Math.min(Math.max(0, cpus), 16);
+  const fits = BOAT_TYPES.slice(0, rank(cap) + 1).find((t) => t.memoryGb * 1024 ** 3 * BOX_SHARE >= memory && t.cpus >= cpu);
+  return fits?.type ?? cap;
 }
 
 /**
