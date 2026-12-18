@@ -1,0 +1,24 @@
+// spec/scheduling/index.md, "Every trigger kind evaluates due state and next fire time deterministically"
+import { assert, it } from "@effect/vitest"
+import { SchedulingService } from "../src/index.vibe"
+
+it.effect("an anchor provider resolves only a finite, non-negative time", effect () => {
+  const service = new SchedulingService()
+  service.registerAnchorProvider({ id: "nan", resolveAnchorTimeMs: () => Number.NaN })
+  service.registerAnchorProvider({ id: "infinite", resolveAnchorTimeMs: () => Number.POSITIVE_INFINITY })
+  service.registerAnchorProvider({ id: "negative", resolveAnchorTimeMs: () => -1 })
+  service.registerAnchorProvider({ id: "epoch", resolveAnchorTimeMs: () => 0 })
+  service.registerAnchorProvider({ id: "morning", resolveAnchorTimeMs: () => 10_000 })
+
+  const resolved = try tryPromise(async () => ({
+    nan: await service.resolveAnchorTimeMs("nan", "dossier", 15_000),
+    infinite: await service.resolveAnchorTimeMs("infinite", "dossier", 15_000),
+    negative: await service.resolveAnchorTimeMs("negative", "dossier", 15_000),
+    epoch: await service.resolveAnchorTimeMs("epoch", "dossier", 15_000),
+    morning: await service.resolveAnchorTimeMs("morning", "dossier", 15_000),
+  }))
+
+  try Effect.try(() => {
+    assert.deepStrictEqual(resolved, { nan: null, infinite: null, negative: null, epoch: 0, morning: 10_000 })
+  })
+})
