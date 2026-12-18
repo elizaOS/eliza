@@ -110,7 +110,7 @@ export effect function stampAppConversationProvenance<T extends Memory>(
     : {}
   const readMetadataString = (key: string): string | undefined => {
     const value = metadataRecord[key]
-    return typeof value === "string" && value.trim() ? value : undefined
+    return typeof value === "string" && value.trim() ? value.trim() : undefined
   }
   const provider = readMetadataString("provider") ?? "client_chat"
   const accountId = readMetadataString("accountId") ?? agentId
