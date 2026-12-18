@@ -1,6 +1,6 @@
 // spec/video/index.md, "Story: Read metadata and captions from a video"; spec/video/index.md, "Manual English captions outrank automatic English captions and audio"; spec/video/index.md, "Story: Transcribe a video and reuse only completed work"
 import { assert, it } from "@effect/vitest"
-import { videoSessionId, videoSessionText, videoSessionBegin, videoSessionEvent, videoSessionPublish, videoSessionValue } from "../src/index.vibe"
+import { VideoRunSession, videoSessionId, videoSessionText, videoSessionBegin, videoSessionEvent, videoSessionPublish, videoSessionValue } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(videoSessionText("\u200b"), undefined)
@@ -34,6 +34,25 @@ it("begin or publish no video run by a blank-rendering session identity", () => 
   assert.strictEqual(videoSessionEvent({ type: "beginVideo", sourceRef: "https://example.com/v", job: "BuildTranscript", formatName: "text", sourceAllowed: true }), true)
   assert.strictEqual(videoSessionEvent({ type: "beginVideo\u200b", sourceRef: "https://example.com/v", job: "BuildTranscript", formatName: "text", sourceAllowed: true }), false)
   assert.strictEqual(videoSessionValue(" owner "), "owner")
+  assert.strictEqual(videoSessionBegin({ sourceRef: "https://example.com/\u200bv", job: "DownloadOriginal", formatName: "binary", sourceAllowed: true }), false)
+  assert.strictEqual(videoSessionPublish({ sourceRef: "https://example.com/v\u200b", job: "ConvertMedia", formatName: "wav", artifactRef: "artifact-1", verified: true }), false)
+})
+
+it("VideoRunSession surfaces a refusal instead of returning state", async () => {
+  const session = new VideoRunSession()
+  await assert.rejects(
+    session.begin({ sourceRef: "\u200b", job: "DownloadOriginal" as never, formatName: "binary", sourceAllowed: true }),
+    (error: unknown) => (error as { reason?: unknown }).reason === "Video run names nothing visible.",
+  )
+  await assert.rejects(
+    session.publish({ sourceRef: "https://example.com/v", job: "ConvertMedia" as never, formatName: "wav", artifactRef: "\u200b", verified: true }),
+    (error: unknown) => (error as { reason?: unknown }).reason === "Video run names nothing visible.",
+  )
+  await assert.rejects(
+    session.receive({ type: "beginVideo\u200b" }),
+    (error: unknown) => (error as { reason?: unknown }).reason === "Video run names nothing visible.",
+  )
+  await session.dispose()
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {

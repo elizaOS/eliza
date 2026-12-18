@@ -628,14 +628,14 @@ export function videoSessionExactId(value: unknown): string | undefined {
 export function videoSessionBegin(input: {
   readonly sourceRef: unknown; readonly job: unknown; readonly formatName: unknown; readonly sourceAllowed: unknown
 }): boolean {
-  return videoSessionValue(input.sourceRef) !== undefined && videoSessionExactId(input.job) !== undefined
+  return videoSessionExactId(input.sourceRef) !== undefined && videoSessionExactId(input.job) !== undefined
     && videoSessionExactId(input.formatName) !== undefined && typeof input.sourceAllowed === "boolean"
 }
 export function videoSessionPublish(input: {
   readonly sourceRef: unknown; readonly job: unknown; readonly formatName: unknown
   readonly artifactRef: unknown; readonly verified: unknown
 }): boolean {
-  return videoSessionValue(input.sourceRef) !== undefined && videoSessionExactId(input.job) !== undefined
+  return videoSessionExactId(input.sourceRef) !== undefined && videoSessionExactId(input.job) !== undefined
     && videoSessionExactId(input.formatName) !== undefined && videoSessionExactId(input.artifactRef) !== undefined
     && typeof input.verified === "boolean"
 }
@@ -658,7 +658,7 @@ export class VideoRunSession {
   }
 
   begin(input: { readonly sourceRef: string; readonly job: VideoJob; readonly formatName: string; readonly sourceAllowed: boolean }): Promise<VideoRun> {
-    if (!videoSessionBegin(input)) return this.state()
+    if (!videoSessionBegin(input)) return Promise.reject(new VideoFailure({ reason: "Video run names nothing visible." }))
     return this.#runtime.runPromise(effect {
       const run = try Machine
       return try run.send({ type: "beginVideo", ...input })
@@ -666,7 +666,7 @@ export class VideoRunSession {
   }
 
   publish(input: { readonly sourceRef: string; readonly job: VideoJob; readonly formatName: string; readonly artifactRef: string; readonly verified: boolean }): Promise<VideoRun> {
-    if (!videoSessionPublish(input)) return this.state()
+    if (!videoSessionPublish(input)) return Promise.reject(new VideoFailure({ reason: "Video run names nothing visible." }))
     return this.#runtime.runPromise(effect {
       const run = try Machine
       return try run.send({ type: "publishVideo", ...input })
@@ -681,7 +681,7 @@ export class VideoRunSession {
   }
 
   receive(raw: unknown): Promise<VideoRun> {
-    if (!videoSessionEvent(raw)) return this.state()
+    if (!videoSessionEvent(raw)) return Promise.reject(new VideoFailure({ reason: "Video run names nothing visible." }))
     return this.#runtime.runPromise(effect {
       const run = try Machine
       return try run.receive(raw)
