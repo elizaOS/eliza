@@ -1,0 +1,17 @@
+// spec/wallet/index.md, "The payment must fit each budget before it spends"
+import { assert, it } from "@effect/vitest"
+import { networkPlan, type Setting } from "../src/networks.vibe"
+
+const settingOf = (values: Readonly<Record<string, string>>): Setting => (key) => values[key] ?? ""
+
+it("networkPlan refuses a fee cap that is not an atomic amount (spec/wallet/index.md, \"The payment must fit each budget before it spends\")", () => {
+  const evm = { WALLET_EVM_RPC_URL: "https://rpc.example", WALLET_EVM_CHAIN_ID: "1" }
+  assert.strictEqual(networkPlan(settingOf(evm), "EvmWallet")?.feeCap, "20000000000000000")
+  assert.strictEqual(networkPlan(settingOf({ ...evm, WALLET_EVM_MAX_FEE_ATOMIC: "5000" }), "EvmWallet")?.feeCap, "5000")
+  for (const feeCap of ["abc", "-1", "1.5", " 5000", "5_000", "0x10"]) {
+    assert.isUndefined(networkPlan(settingOf({ ...evm, WALLET_EVM_MAX_FEE_ATOMIC: feeCap }), "EvmWallet"), feeCap)
+  }
+  const solana = { WALLET_SOLANA_RPC_URL: "https://rpc.example", WALLET_SOLANA_CHAIN_ID: "cluster" }
+  assert.strictEqual(networkPlan(settingOf(solana), "SolanaWallet")?.feeCap, "1000000")
+  assert.isUndefined(networkPlan(settingOf({ ...solana, WALLET_SOLANA_MAX_FEE_ATOMIC: "many" }), "SolanaWallet"))
+})
