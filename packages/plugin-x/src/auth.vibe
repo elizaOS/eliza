@@ -254,7 +254,7 @@ export function getXAccountSecret(
   fromPlain?: string,
 ): Redacted.Redacted<SecretXCredential> | undefined {
   const accountId = typeof state?.accountId === "string" ? state.accountId.trim() : ""
-  if (accountId.length > 0 && accountId !== resolveDefaultXAccountId(runtime)) {
+  if (accountId.length > 0 && accountId !== resolveDefaultXAccountId(runtime, state)) {
     return fromState ?? sealXCredential(fromPlain)
   }
   return getXSecret(runtime, setting, fromState, fromPlain)
@@ -332,6 +332,7 @@ export async function resolveTwitterAccountConfig(
       ...options.state,
       accountId,
       TWITTER_ACCOUNT_ID: accountId,
+      TWITTER_DEFAULT_ACCOUNT_ID: defaultAccountId,
       TWITTER_AUTH_MODE: mode ?? options.state?.TWITTER_AUTH_MODE,
       secretAppKey: sealXCredential(readRecordString(merged, ["TWITTER_API_KEY", "apiKey"])),
       secretAppSecret: sealXCredential(
@@ -354,6 +355,7 @@ export async function resolveTwitterAccountConfig(
       ...options.state,
       accountId,
       TWITTER_ACCOUNT_ID: accountId,
+      TWITTER_DEFAULT_ACCOUNT_ID: defaultAccountId,
       TWITTER_AUTH_MODE:
         options.state?.TWITTER_AUTH_MODE ??
         normalizeAuthMode(getXSetting(runtime, "TWITTER_AUTH_MODE")) ??
@@ -396,6 +398,7 @@ export async function resolveTwitterAccountConfig(
     ...options.state,
     accountId,
     TWITTER_ACCOUNT_ID: accountId,
+    TWITTER_DEFAULT_ACCOUNT_ID: defaultAccountId,
     TWITTER_AUTH_MODE: options.state?.TWITTER_AUTH_MODE,
     TWITTER_API_KEY: options.state?.TWITTER_API_KEY ?? "",
     TWITTER_API_SECRET_KEY: options.state?.TWITTER_API_SECRET_KEY ?? "",
