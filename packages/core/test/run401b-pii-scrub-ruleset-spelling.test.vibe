@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { piiScrubText } from "../src/services/pii-scrub.vibe"
+
+it("A scrub ruleset reads past its spelling", () => {
+  assert.strictEqual(piiScrubText(" v\u20662 "), "v2")
+  assert.strictEqual(piiScrubText("hi\u2069gh"), "high")
+  assert.strictEqual(piiScrubText("inter\u206aactive"), "interactive")
+  assert.strictEqual(piiScrubText("nor\u2066mal"), "normal")
+  assert.strictEqual(piiScrubText("\u2066"), "")
+})
