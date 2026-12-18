@@ -479,12 +479,18 @@ export effect function acknowledgeIn(document: NotesDocument, receipt: NotesTras
   }
 }
 
-const offsetInstant = /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{1,3})?)?(?:Z|[+-]\d\d:\d\d)$/
+const offsetInstant = /^(\d{4})-(\d\d)-(\d\d)T\d\d:\d\d(?::\d\d(?:\.\d{1,3})?)?(?:Z|[+-]\d\d:\d\d)$/
 
 effect function bound(value: string | undefined): (number | undefined)!NotesRefused {
   if (value === undefined) return undefined
   const ms = Date.parse(value)
-  if (!offsetInstant.test(value) || !Number.isFinite(ms)) throw refused("NOTES_VALIDATION_FAILED", `dateRange bound "${value}" must be an instant with an offset.`)
+  const parts = offsetInstant.exec(value)
+  const year = Number(parts?.[1])
+  const month = Number(parts?.[2])
+  const day = Number(parts?.[3])
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  const daysInMonth = month === 2 ? (leap ? 29 : 28) : month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31
+  if (parts === null || month < 1 || month > 12 || day < 1 || day > daysInMonth || !Number.isFinite(ms)) throw refused("NOTES_VALIDATION_FAILED", `dateRange bound "${value}" must be an instant with an offset.`)
   return ms
 }
 
