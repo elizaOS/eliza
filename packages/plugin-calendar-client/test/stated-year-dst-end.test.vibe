@@ -1,0 +1,14 @@
+// spec/calendar/readClock.md, "A stated year wins, a wrong extracted year is corrected, and a past start asks first"
+import { assert, it } from "@effect/vitest"
+import { statedYearCreate } from "../src/clock.vibe"
+
+it("a stated-year correction keeps the end wall time across a daylight-saving change", () => {
+  const created = statedYearCreate({
+    title: "Dentist", description: "", location: "",
+    startAt: "2025-03-09T06:30:00.000Z", endAt: "2025-03-09T07:30:00.000Z",
+    isAllDay: false, timeZone: "America/New_York",
+  }, "Dentist on March 9, 2026 from 1:30 to 3:30", new Date("2025-01-01T12:00:00.000Z"))
+  assert.isDefined(created)
+  assert.strictEqual(created?.fields.startAt, "2026-03-09T05:30:00.000Z")
+  assert.strictEqual(created?.fields.endAt, "2026-03-09T07:30:00.000Z")
+})
