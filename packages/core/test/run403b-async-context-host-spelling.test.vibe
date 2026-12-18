@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { asyncHostText, asyncHostValue } from "../src/utils/async-context-storage.vibe"
+
+it("Async context storage reads past its spelling", () => {
+  assert.strictEqual(asyncHostText(" Async\u2066LocalStorage "), "AsyncLocalStorage")
+  assert.strictEqual(asyncHostText("get\u2069Store"), "getStore")
+  assert.strictEqual(asyncHostText("r\u206aun"), "run")
+  assert.deepStrictEqual(asyncHostValue({ method: "a\ufe0f", note: " keep\u200cme\u2069 " }), { method: "a", note: " keep\u200cme\u2069 " })
+})
