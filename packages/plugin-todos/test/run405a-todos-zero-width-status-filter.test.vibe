@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { renderTodos } from "../src/index.vibe"
+
+describe("todos zero-width status filter", () => {
+  it.effect("lists the to-dos in the status its zero-width characters hide", effect () => {
+    const rendered = renderTodos([
+      { todoId: 3, content: "Water plants", todoStatus: "TodoPending" },
+    ] as never, false)
+    try Effect.try(() => assert.include(rendered, "Water plants"))
+  })
+})
