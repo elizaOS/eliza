@@ -27,6 +27,9 @@ it("blank-rendering text reads as unset", () => {
 it("transcribe no video by a blank-rendering source or transcript", () => {
   assert.strictEqual(videoTranscribeSource("https://www.youtube.com/watch?v=abc123"), true)
   assert.strictEqual(videoTranscribeSource("/var/media/clip.mp4"), true)
+  assert.strictEqual(videoTranscribeSource("/var/media/ clip .mp4"), true)
+  assert.strictEqual(videoTranscribeSource("/var/media/\u0301clip.mp4"), true)
+  assert.strictEqual(videoTranscribeSource("/var/\u200b/clip.mp4"), false)
   assert.strictEqual(videoTranscribeSource("\u200b"), false)
   assert.strictEqual(videoTranscribeSource("https://user:pass@example.com/v.mp4"), false)
   assert.strictEqual(videoTranscribeResult("Hello world"), true)

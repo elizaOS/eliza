@@ -365,7 +365,7 @@ export function videoTranscribePath(value: unknown): string | undefined {
   const segments = value.trim().split(/[\\/]+/u).filter((segment) => segment !== "")
   if (segments.length === 0) return undefined
   const visible = segments.every((segment) => segment === "." || segment === ".."
-    || (segment.trim() !== "" && videoTranscribeId(segment.trim()) === segment.trim()))
+    || videoTranscribeText(segment) !== undefined)
   return visible ? value : undefined
 }
 
