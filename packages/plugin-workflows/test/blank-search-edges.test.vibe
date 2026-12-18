@@ -1,6 +1,6 @@
 // spec/workflow/lifecycle.md, "Story: Change the workflow I named in my own words"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name"; spec/workflow/lifecycle.md, "A search ranks workflows by how many of its words their name or description holds"
 import { assert, it } from "@effect/vitest"
-import { workflowsSearchId, workflowsSearchText, workflowsSearchAnswer, workflowsSearchRow, workflowsSearchValue, workflowsSearchWords } from "../src/request.vibe"
+import { searchWorkflows, workflowsSearchId, workflowsSearchText, workflowsSearchAnswer, workflowsSearchRow, workflowsSearchValue, workflowsSearchWords } from "../src/request.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(workflowsSearchText("\u200b"), undefined)
@@ -28,7 +28,15 @@ it("match or confirm no workflow by a blank-rendering search word", () => {
   assert.strictEqual(workflowsSearchWords("morning report"), "morning report")
   assert.strictEqual(workflowsSearchWords("yes\u200b"), undefined)
   assert.strictEqual(workflowsSearchRow({ id: "wf-1", name: "Morning", description: "Daily", steps: [{ id: "step-1", label: "Read" }] }), true)
-  assert.strictEqual(workflowsSearchRow({ id: "wf-1", name: "Morning", steps: [{ id: "step-1", label: "Read" }, { id: "step-1", label: "Send" }] }), false)
+  assert.strictEqual(workflowsSearchRow({ id: "wf-1", name: "Morning", steps: [{ id: "step-1", label: "Read" }, { id: "step-1", label: "Send" }] }), true)
+  assert.strictEqual(workflowsSearchRow({ id: "wf-1", name: "Morning", description: "\u200b", steps: [{ id: "step-1", label: "\u200b" }] }), true)
+  assert.strictEqual(workflowsSearchRow({ id: "wf-1", name: "\u200b" }), false)
+  const view = {
+    id: "wf-1", name: "Morning Report", description: "\u200b", active: true, versionId: "v1",
+    createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z", removed: false, origin: "owner",
+    steps: [{ id: "step-1", label: "\u200b" }, { id: "step-1", label: "Send" }],
+  }
+  assert.deepStrictEqual(searchWorkflows([view], "morning").map((workflow) => workflow.id), ["wf-1"])
   assert.strictEqual(workflowsSearchRow({ id: "wf\u200b-1", name: "Morning" }), false)
   assert.strictEqual(workflowsSearchAnswer("yes", "Morning"), true)
   assert.strictEqual(workflowsSearchAnswer("yes\u200b"), false)

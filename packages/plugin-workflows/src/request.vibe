@@ -259,10 +259,6 @@ export function workflowsSearchRow(row: {
 }): boolean {
   return workflowsSearchExactId(row.id) !== undefined
     && workflowsSearchValue(row.name) !== undefined
-    && (row.description === undefined || row.description === ""
-      || workflowsSearchValue(row.description) !== undefined)
-    && (row.steps === undefined || (workflowsSearchIds(row.steps.map((step) => step.id)) !== undefined
-      && row.steps.every((step) => workflowsSearchValue(step.label) !== undefined)))
 }
 export function workflowsSearchAnswer(words: unknown, name?: unknown): boolean {
   return workflowsSearchWords(words) !== undefined
