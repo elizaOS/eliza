@@ -28,6 +28,7 @@ module node {
   }
 
   export function processStart(pid: number, readStat?: (pid: number) => string): string | undefined {
+    if (!Number.isSafeInteger(pid) || pid <= 0) return undefined
     const read = readProcessStart(pid, readStat)
     return read.kind === "start" ? read.value : undefined
   }
@@ -41,6 +42,7 @@ module node {
       readonly readStat?: (pid: number) => string
     },
   ): boolean {
+    if (!Number.isSafeInteger(pid) || pid <= 0) return false
     const signal = probes?.signal ?? defaultSignal
     const readStat = probes?.readStat ?? defaultReadStat
     const selfPid = probes?.selfPid ?? process.pid
