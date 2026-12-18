@@ -77,9 +77,16 @@ effect function retitle(tasks: ReminderTasks, taskId: string, before: ReminderIt
   tryPromise(() => tasks.applyVerb(taskId, { kind: "edit", edit: { promptInstructions: after.title } }, unkeyed)) catch () => undefined
 }
 
+function cleanTaskId(taskId: string): string {
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  return taskId.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
 export effect function followTask(book: Book, before: ReminderItem | undefined, after: ReminderItem | undefined, schedule = true): Followed!RemindersUnavailable {
   const tasks = book.tasks()
-  const taskId = after?.agentTaskId ?? before?.agentTaskId ?? null
+  const recordedTaskId = after?.agentTaskId ?? before?.agentTaskId ?? null
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const taskId = recordedTaskId === null ? null : cleanTaskId(recordedTaskId)
   const fireAtMs = schedule ? alertInstant(after, book.timeZone) : null
   const steps = taskSteps(after !== undefined, fireAtMs !== null, after?.completed ?? false, before?.completed ?? false,
     before !== undefined && fireAtMs !== alertInstant(before, book.timeZone), taskId !== null)
@@ -118,7 +125,7 @@ export effect function detachCompletedTask(book: Book, before: ReminderItem): Fo
 export effect function snoozeFollowing(book: Book, item: ReminderItem, untilMs: number): Followed!RemindersUnavailable {
   const tasks = book.tasks()
   if (tasks === undefined || item.completed || item.dueDate === null) return { item, followed: false }
-  if (item.agentTaskId !== null && (try answered(tasks, item.agentTaskId, { kind: "verb", verb: { tag: "SnoozeUntil", until: untilMs } }, "Scheduled")) !== "applied") {
+  if (item.agentTaskId !== null && (try answered(tasks, cleanTaskId(item.agentTaskId), { kind: "verb", verb: { tag: "SnoozeUntil", until: untilMs } }, "Scheduled")) !== "applied") {
     return { item, followed: false }
   }
   const snoozed = (try patchItem(book, item.id, { snoozedUntilMs: untilMs, notifiedAtMs: null })) ?? item
