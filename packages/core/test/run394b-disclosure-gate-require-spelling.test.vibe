@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { audienceText, audienceValue, disclosureGateFailure, ownerExclusiveSuppressionNote, recordOwnerExclusiveSuppression } from "../src/security/trusted-delivery-audience.vibe"
+
+it("A disclosure gate reads past its spelling", () => {
+  assert.strictEqual(audienceText(" owner_exclusive\u2066 "), "owner_exclusive")
+  assert.strictEqual(disclosureGateFailure({ require: "owner\u2069_exclusive" } as never, undefined), "Owner-private disclosure denied: missing_attestation")
+  assert.strictEqual(disclosureGateFailure({ require: "pub\u206alic" } as never, undefined), undefined)
+  const message = {} as never
+  recordOwnerExclusiveSuppression(message, "missing\ufe0f_attestation" as never)
+  assert.strictEqual(ownerExclusiveSuppressionNote(message)?.includes("(missing_attestation)"), true)
+  assert.deepStrictEqual(audienceValue({ require: "owner\u2069_exclusive", attestationId: "att\u2066-1", note: " keep\nme " }), { require: "owner_exclusive", attestationId: "att\u2066-1", note: " keep\nme " })
+})
