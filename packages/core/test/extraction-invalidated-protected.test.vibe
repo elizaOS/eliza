@@ -1,0 +1,33 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { isActiveMemoryEvidence } from "../src/utils/extraction-evidence.vibe"
+
+it("lets an invalidated source retire even protected evidence", () => {
+  assert.strictEqual(
+    isActiveMemoryEvidence({
+      metadata: {
+        verificationStatus: "confirmed",
+        extractionStatus: "source_invalidated",
+      },
+    }),
+    false,
+  )
+  assert.strictEqual(
+    isActiveMemoryEvidence({
+      source: "MEMORY",
+      metadata: { extractionReviewRequired: true },
+    }),
+    false,
+  )
+  assert.strictEqual(
+    isActiveMemoryEvidence({ metadata: { verificationStatus: "confirmed" } }),
+    true,
+  )
+  assert.strictEqual(isActiveMemoryEvidence({ metadata: {} }), true)
+  assert.strictEqual(
+    isActiveMemoryEvidence({
+      metadata: { extractionStatus: "source_invalidated" },
+    }),
+    false,
+  )
+})
