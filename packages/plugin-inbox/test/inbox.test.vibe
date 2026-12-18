@@ -1088,6 +1088,34 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   assert.equal((listed?.data?.items as readonly unknown[])?.length, 1)
   assert.include(listed?.text ?? "", "Unchecked platforms: slack")
 
+  const manyItems = (platform: "gmail" | "discord", newestMinute: number) => Array.from({ length: 30 }, (_, index) => ({
+    id: `${platform}-${index}`,
+    platform,
+    channel: "inbox",
+    senderName: "Alice Lee",
+    snippet: `Message ${index}`,
+    receivedAt: new Date(Date.UTC(2026, 10, 25, 10, newestMinute - index)).toISOString(),
+    unread: true,
+  }))
+  setInboxFetchers(runtime, {
+    gmail: async () => manyItems("gmail", 59),
+    discord: async () => manyItems("discord", 29),
+  })
+  const summarized = try promise(() => Promise.resolve(inboxAction.handler(runtime, msg, {} as State, { parameters: { action: "summarize", platforms: ["gmail", "discord"], limit: 50 } })))
+  assert.isTrue(summarized?.success)
+  assert.include(summarized?.text ?? "", "(60 unique messages)")
+  assert.deepEqual(
+    ((summarized?.data?.summary ?? []) as ReadonlyArray<{ readonly platform: string; readonly count: number }>).map((entry) => [entry.platform, entry.count]),
+    [["gmail", 30], ["discord", 30]],
+  )
+  setInboxFetchers(runtime, {
+    gmail: async () => [
+      { id: "m1", platform: "gmail", channel: "inbox", senderName: "Alice Lee", snippet: "<b>Urgent</b> invoice due today", receivedAt: "2026-11-25T10:00:00.000Z", threadKey: "acct:th1", unread: true },
+      { id: "m1-older", platform: "gmail", channel: "inbox", senderName: "Alice Lee", snippet: "Earlier thread msg", receivedAt: "2026-11-25T09:00:00.000Z", threadKey: "acct:th1", unread: false },
+    ],
+    discord: async () => [],
+  })
+
   const triaged = try promise(() => Promise.resolve(inboxAction.handler(runtime, msg, {} as State, { parameters: { action: "triage", platforms: ["gmail"] } })))
   assert.isTrue(triaged?.success)
   assert.equal(triaged?.data?.classifiedCount, 1)
