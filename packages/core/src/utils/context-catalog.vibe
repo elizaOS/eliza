@@ -227,19 +227,18 @@ export function resolveActionContexts(action: Action): AgentContext[] {
     return declared
   }
 
-  return (
-    DEFAULT_ACTION_CONTEXT_FALLBACK[action.name.toUpperCase()] ?? ["general"]
-  )
+  return [
+    ...(DEFAULT_ACTION_CONTEXT_FALLBACK[action.name.toUpperCase()] ?? ["general"]),
+  ]
 }
 
 export function lookupProviderCatalogContexts(
   name: string,
 ): AgentContext[] | undefined {
-  return (
-    PROVIDER_CONTEXT_MAP[name]
-      ?? PROVIDER_CONTEXT_MAP[name.toLowerCase()]
-      ?? PROVIDER_CONTEXT_MAP[name.toUpperCase()]
-  )
+  const catalogContexts = PROVIDER_CONTEXT_MAP[name]
+    ?? PROVIDER_CONTEXT_MAP[name.toLowerCase()]
+    ?? PROVIDER_CONTEXT_MAP[name.toUpperCase()]
+  return catalogContexts === undefined ? undefined : [...catalogContexts]
 }
 
 export function resolveProviderContexts(
