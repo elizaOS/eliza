@@ -1,4 +1,5 @@
 // spec/signal/index.md, "The loopback Signal bridge admits only authenticated local requests"; spec/signal/account.md, "Only an authenticated Primary device can link or unlink companion devices, always behind Owner review, and device 1 can never be unlinked"
+import { parsePhoneNumberValue } from "@elizaos/core"
 import { createCipheriv, createDecipheriv, createHash, createHmac, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto"
 
 export class SignalWireError extends Error {
@@ -600,9 +601,10 @@ export function parseSignalLinkUri(raw: string): ParsedLinkDeviceUri | undefined
 }
 
 export function normalizeE164Phone(raw: string): string | undefined {
-  const digits = raw.trim().replace(/[^0-9+]/g, "")
-  if (!/^\+[1-9][0-9]{6,14}$/.test(digits)) return undefined
-  return digits
+  const parsed = parsePhoneNumberValue(raw)
+  return parsed && parsed.kind === "international" && !parsed.extension
+    ? parsed.e164
+    : undefined
 }
 
 function fingerprintHalf(identityKey: string, stableId: string): Buffer {
