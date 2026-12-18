@@ -1,6 +1,6 @@
 // spec/anthropic/index.md, "Provider errors classify retryability and failover without retrying credit or auth failures"
 import { assert, it } from "@effect/vitest"
-import { parseAnthropicHttpError } from "../src/errors.vibe"
+import { oauthRateLimitResetMs, parseAnthropicHttpError } from "../src/errors.vibe"
 import { rateLimitedResponse } from node
 
 module node {
@@ -91,4 +91,44 @@ it.effect("parseAnthropicHttpError reads RFC 850 two-digit years under the RFC 9
 
   const midMonthLeap = try failureOf({ "retry-after": "Mon, 15 Jun 2099 23:59:60 GMT" })
   assert.strictEqual(midMonthLeap.retryAfterMs, undefined, `expected no retryAfterMs for a leap second outside month end`)
+})
+
+it.effect("oauthRateLimitResetMs holds a weekly-rejected account until the weekly reset, not the 5h reset", effect () => {
+  const now = Date.UTC(2026, 11, 18, 5, 0, 0)
+  const epoch = (ms: number) => String(ms / 1000)
+  const weekly = try Effect.try(() => rateLimitedResponse({
+    "anthropic-ratelimit-unified-5h-status": "allowed",
+    "anthropic-ratelimit-unified-5h-reset": epoch(now + 3600_000),
+    "anthropic-ratelimit-unified-7d-status": "rejected",
+    "anthropic-ratelimit-unified-7d-reset": epoch(now + 3 * 24 * 3600_000),
+  }))
+  assert.strictEqual(oauthRateLimitResetMs(weekly.headers, now), now + 3 * 24 * 3600_000)
+
+  const session = try Effect.try(() => rateLimitedResponse({
+    "anthropic-ratelimit-unified-5h-status": "rejected",
+    "anthropic-ratelimit-unified-5h-reset": epoch(now + 3600_000),
+    "anthropic-ratelimit-unified-7d-status": "allowed",
+    "anthropic-ratelimit-unified-7d-reset": epoch(now + 3 * 24 * 3600_000),
+  }))
+  assert.strictEqual(oauthRateLimitResetMs(session.headers, now), now + 3600_000)
+
+  const overall = try Effect.try(() => rateLimitedResponse({
+    "anthropic-ratelimit-unified-status": "rejected",
+    "anthropic-ratelimit-unified-reset": epoch(now + 2 * 24 * 3600_000),
+    "anthropic-ratelimit-unified-5h-reset": epoch(now + 3600_000),
+  }))
+  assert.strictEqual(oauthRateLimitResetMs(overall.headers, now), now + 2 * 24 * 3600_000)
+
+  const transient = try Effect.try(() => rateLimitedResponse({
+    "anthropic-ratelimit-unified-5h-status": "allowed",
+    "anthropic-ratelimit-unified-5h-reset": epoch(now + 3600_000),
+    "anthropic-ratelimit-unified-7d-status": "allowed",
+    "anthropic-ratelimit-unified-7d-reset": epoch(now + 3 * 24 * 3600_000),
+  }))
+  assert.strictEqual(oauthRateLimitResetMs(transient.headers, now), now + 3600_000)
+
+  for (const reset of ["", "soon", epoch(now - 1000), epoch(now + 30 * 24 * 3600_000)]) {
+    const malformed = try Effect.try(() => rateLimitedResponse({ "anthropic-ratelimit-unified-5h-reset": reset }))
+    assert.strictEqual(oauthRateLimitResetMs(malformed.headers, now), now + 60_000)
+  }
 })
