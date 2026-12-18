@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { evaluateTrigger } from "../src/index.vibe"
+
+describe("scheduling zero-width cron expression", () => {
+  it.effect("fires the cron trigger its zero-width characters hide", effect () => {
+    const now = Date.UTC(2026, 0, 1, 0, 0, 0)
+    const plain = evaluateTrigger({ kind: "cron", expression: "0 12 * * *", timeZone: "UTC" }, now)
+    const hidden = evaluateTrigger({
+      kind: "cron", expression: "0\u200b 12 * * *\u2066\u2069\u206a\ufe0f", timeZone: "UTC",
+    }, now)
+    try Effect.try(() => {
+      assert.isNotNull(plain.nextFireAtMs)
+      assert.strictEqual(hidden.nextFireAtMs, plain.nextFireAtMs)
+    })
+  })
+})
