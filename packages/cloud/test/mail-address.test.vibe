@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { Schema } from "effect"
+import { MailAddress } from "../src/profile/profile.schema.ts"
+
+it("No mail address reads with a dot where no atom stands", () => {
+  const decode = Schema.decodeUnknownOption(MailAddress)
+  assert.strictEqual(decode(".ops@example.com")._tag, "None")
+  assert.strictEqual(decode("ops.@example.com")._tag, "None")
+  assert.strictEqual(decode("ops..team@example.com")._tag, "None")
+  assert.strictEqual(decode("ops@example.com")._tag, "Some")
+  assert.strictEqual(decode("first.last+tag@example.co.uk")._tag, "Some")
+})
