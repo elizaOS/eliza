@@ -14,8 +14,10 @@ export function emitModelUsageEvent(
   usage: EmbeddingUsage,
 ): void {
   if (typeof runtime.emitEvent !== "function") return
-  const promptTokens = usage.promptTokens ?? 0
-  const completionTokens = usage.completionTokens ?? 0
+  const counted = (value: number | undefined) =>
+    value !== undefined && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0
+  const promptTokens = counted(usage.promptTokens)
+  const completionTokens = counted(usage.completionTokens)
   const payload: ModelEventPayload & { readonly prompt: string } = {
     runtime,
     source: "embeddings",
@@ -25,7 +27,9 @@ export function emitModelUsageEvent(
     tokens: {
       prompt: promptTokens,
       completion: completionTokens,
-      total: usage.totalTokens ?? promptTokens + completionTokens,
+      total: usage.totalTokens !== undefined && Number.isFinite(usage.totalTokens) && usage.totalTokens > 0
+        ? Math.floor(usage.totalTokens)
+        : promptTokens + completionTokens,
     },
   }
   void Promise.resolve()
