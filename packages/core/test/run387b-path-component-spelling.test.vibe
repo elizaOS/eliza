@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { decodeUrlPathComponent, pathComponentText } from "../src/utils/path-component.vibe"
+
+it("A path component reads past its spelling", () => {
+  assert.strictEqual(pathComponentText(" report\u2066 "), "report")
+  assert.deepStrictEqual(decodeUrlPathComponent("my%20report\u2069"), { ok: true, value: "my report" })
+  assert.deepStrictEqual(decodeUrlPathComponent("%E2%81%A6report\u206a"), { ok: true, value: "report" })
+  assert.deepStrictEqual(decodeUrlPathComponent("%20report\ufe0f"), { ok: true, value: " report" })
+  assert.deepStrictEqual(decodeUrlPathComponent("%zz\u2066"), { ok: false, reason: "malformed-encoding" })
+  assert.deepStrictEqual(decodeUrlPathComponent("a%00b"), { ok: true, value: "ab" })
+  assert.deepStrictEqual(decodeUrlPathComponent("%2\u20660"), { ok: true, value: " " })
+})
