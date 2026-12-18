@@ -387,8 +387,8 @@ module node {
       if (op.op === "set") target[leaf] = op.value
       else if (op.op === "remove") delete target[leaf]
       else if (op.op === "increment") {
-        const current = typeof target[leaf] === "number" ? target[leaf] : 0
-        target[leaf] = current + (typeof op.value === "number" ? op.value : 1)
+        const current = typeof target[leaf] === "number" && Number.isFinite(target[leaf]) ? target[leaf] : 0
+        target[leaf] = current + (typeof op.value === "number" && Number.isFinite(op.value) ? op.value : 1)
       } else if (op.op === "push") {
         const existing = Array.isArray(target[leaf]) ? [...target[leaf]] : []
         existing.push(op.value)
