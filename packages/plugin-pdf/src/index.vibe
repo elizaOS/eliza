@@ -62,6 +62,11 @@ export interface PdfDocumentExtraction {
   readonly metadata: PdfDocumentMetadata
 }
 
+// Document text keeps ZWNJ/ZWJ and variation selectors (load-bearing in
+// Persian/Arabic script and emoji); only deceptive invisibles are stripped.
+// eslint-disable-next-line no-control-regex -- the class deliberately strips invisible format characters
+const pdfText = (value: string) => value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+
 function readInfoText(info: Record<string, unknown>, key: string): string | undefined {
   const value = info[key]
   if (typeof value !== "string") return undefined
@@ -155,7 +160,7 @@ effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, o
           try: () => page.getTextContent(),
           catch: (cause) => new PdfExtractionFailed({ reason: `Text on PDF page ${pageNumber} could not be read.`, cause }),
         })
-        const nativeText = joinRuns(parsed.items.flatMap(textRun))
+        const nativeText = pdfText(joinRuns(parsed.items.flatMap(textRun)))
         const viewport = try Effect.try({
           try: () => page.getViewport({ scale: 1 }),
           catch: (cause) => new PdfExtractionFailed({ reason: "PDF page geometry was invalid.", cause }),
@@ -183,7 +188,8 @@ effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, o
               try: () => ocrPage({ pageNumber, pngBytes: pngBytes(image) }),
               catch: (cause) => new PdfExtractionFailed({ reason: "PDF page OCR failed.", cause }),
             })
-            ocrText = recognized.trim() || null
+            // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+            ocrText = pdfText(recognized).trim() || null
           }
           try ensureCurrent(options)
           const observation = try tryPromise({
@@ -194,7 +200,8 @@ effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, o
             catch: (cause) => new PdfExtractionFailed({ reason: "PDF page visual transcription failed.", cause }),
           })
           try ensureCurrent(options)
-          visionText = observation.description.trim()
+          // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+          visionText = pdfText(observation.description).trim()
           if (visionText === "" || (visionText === "[BLANK PAGE]" && (nativeText.trim() !== "" || ocrText !== null || (operations.fnArray.length > 0 && ocrPage === undefined)))) {
             throw new PdfExtractionFailed({ reason: "PDF page visual transcription lacked matching evidence." })
           }
