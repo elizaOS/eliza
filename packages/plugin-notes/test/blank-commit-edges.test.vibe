@@ -30,6 +30,8 @@ it("commit no notes change by a blank-rendering mutation or import instant", () 
   assert.strictEqual(notesCommitImportAt("2026-12-01T00:00:00Z"), true)
   assert.strictEqual(notesCommitImportAt("\u200b"), false)
   assert.strictEqual(notesCommitImportAt("not-a-date"), false)
+  assert.strictEqual(notesCommitMutation(""), false)
+  assert.strictEqual(notesCommitImportAt("2026-12-01"), true)
   assert.strictEqual(notesCommitValue(" owner "), "owner")
 })
 

@@ -305,10 +305,10 @@ export function notesStore(storage: NotesStorage, sourceImport?: NoteImport): No
   effect function transact<A, E>(work: (document: NotesDocument) => Change<A>!E, hasAudio?: (value: A) => boolean): Committed<A>!(E | NotesRefused | NotesUnavailable) {
     const before = try read()
     const change = try work(before)
+    if (change.next === undefined) return { value: change.value, snapshot: snapshotOf(before), changed: false, mutation: change.mutation }
     if (!notesCommitMutation(change.mutation)) {
       throw new NotesRefused({ code: "NOTES_VALIDATION_FAILED", message: "The change names no visible mutation; nothing was saved." })
     }
-    if (change.next === undefined) return { value: change.value, snapshot: snapshotOf(before), changed: false, mutation: change.mutation }
     const next: NotesDocument = { ...change.next, revision: committedRevision(before.revision, true) }
     if (!recordingReservationsAdmit(before, next)) {
       throw new NotesRefused({ code: "NOTES_TRASH_RECORDING_UNAVAILABLE", message: "This recording is pending cleanup; nothing was saved." })
