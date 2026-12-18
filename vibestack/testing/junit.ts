@@ -8,8 +8,12 @@ export interface ParsedJunitTestCase {
 }
 
 function decodeXmlEntities(text: string): string {
-  return text
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+  const cdata: string[] = [];
+  const held = text.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, (_match, body: string) => {
+    cdata.push(body);
+    return `\u0000${cdata.length - 1}\u0000`;
+  });
+  return held
     .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) => {
       const code = Number.parseInt(hex, 16);
       return Number.isFinite(code) ? String.fromCodePoint(code) : "";
@@ -22,7 +26,8 @@ function decodeXmlEntities(text: string): string {
     .replaceAll("&gt;", ">")
     .replaceAll("&quot;", '"')
     .replaceAll("&apos;", "'")
-    .replaceAll("&amp;", "&");
+    .replaceAll("&amp;", "&")
+    .replace(/\u0000(\d+)\u0000/g, (_match, at: string) => cdata[Number(at)] ?? "");
 }
 
 function parseXmlAttributes(rawAttrs: string): Record<string, string> {
