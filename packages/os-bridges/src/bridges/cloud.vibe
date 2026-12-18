@@ -124,6 +124,7 @@ effect function granted(plugin: ElizaCloudPlugin, grant: BodyGrantId, size: numb
   while (!done) {
     const chunk = try answer("readGrant", Chunk, () => plugin.readGrant({ grant }))
     const part = decode(chunk.data)
+    if (part.length === 0 && !chunk.done) try malformed("The granted body stopped before it was complete")
     read += part.length
     if (read > size) try malformed("The granted body is longer than announced")
     parts.push(part)
