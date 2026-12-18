@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest";
+import { buttonNameText, buttonNameValue } from "../src/components/Button.tsx";
+
+it("A button reads past its spelling", () => {
+  assert.strictEqual(buttonNameText(" prim\u2066ary "), "primary");
+  assert.strictEqual(buttonNameText("but\u2069ton"), "button");
+  assert.strictEqual(buttonNameText("destruc\u206ative"), "destructive");
+  assert.deepStrictEqual(buttonNameValue({ variant: "a\ufe0f", note: " keep\u200cme\u2069 " }), { variant: "a", note: " keep\u200cme\u2069 " });
+});
