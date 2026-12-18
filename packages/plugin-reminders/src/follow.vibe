@@ -247,7 +247,7 @@ export function remindersTaskRow(row: {
   readonly taskId: unknown; readonly status?: unknown; readonly kind?: unknown
 }): boolean {
   return remindersTaskExactId(row.taskId) !== undefined
-    && (row.status === undefined || remindersTaskStatus(row.status) !== undefined)
+    && (row.status === undefined || remindersTaskValue(row.status) !== undefined)
     && (row.kind === undefined || remindersTaskValue(row.kind) !== undefined)
 }
 export function remindersTaskAnswer(result: { readonly kind: unknown }, restsAt: unknown): boolean {
@@ -256,9 +256,10 @@ export function remindersTaskAnswer(result: { readonly kind: unknown }, restsAt:
     && remindersTaskStatus(restsAt) !== undefined
 }
 export function remindersTaskMetadata(item: {
-  readonly title: unknown; readonly notes?: unknown; readonly listId: unknown; readonly priority?: unknown
+  readonly id: unknown; readonly title: unknown; readonly notes?: unknown; readonly listId: unknown; readonly priority?: unknown
 }): boolean {
-  return remindersTaskValue(item.title) !== undefined
+  return remindersTaskExactId(item.id) !== undefined
+    && remindersTaskValue(item.title) !== undefined
     && (item.notes === undefined || item.notes === null || item.notes === ""
       || remindersTaskValue(item.notes) !== undefined)
     && remindersTaskExactId(item.listId) !== undefined
