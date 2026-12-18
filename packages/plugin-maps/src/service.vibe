@@ -132,7 +132,7 @@ export function mapsService(link: MapsCloudLink) {
     const offered: MapsOffer = {
       providerId: answer.providerId, attribution: answer.attribution, modes, alternatives,
       ...(answer.revision === undefined ? {} : { revision: answer.revision }),
-      regions: (answer.regions ?? []).map((region) => region.name),
+      regions: [...new Set((answer.regions ?? []).map((region) => region.name.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()).filter((region) => region !== ""))],
       liveTraffic: traffic === "live",
       ...(reverseGeocode === undefined ? {} : { reverseGeocode }),
       ...(distanceRank === undefined ? {} : { distanceRank }),
