@@ -1,6 +1,22 @@
-// spec/slack/index.md, "The agent reads the &, < and > a Slack member typed"
+// spec/slack/index.md, "The agent reads the &, < and > a Slack member typed"; spec/slack/index.md, "Complete, partial and unconfirmed Slack sends follow distinct part receipts"
 import { slackEntityText } from "../gen/slack.effect.vibe"
 
 export function decodeSlackText(text: string): string {
   return text.replace(/&(amp|lt|gt);/g, (_entity, name: string) => slackEntityText(name))
+}
+
+const graphemeSegmenter = new Intl.Segmenter("en", { granularity: "grapheme" })
+
+export function slackTextParts(text: string, limit = 4000): string[] {
+  const parts: string[] = []
+  let block = ""
+  for (const { segment } of graphemeSegmenter.segment(text)) {
+    if (block !== "" && block.length + segment.length > limit) {
+      parts.push(block)
+      block = ""
+    }
+    block += segment
+  }
+  if (block !== "") parts.push(block)
+  return parts
 }
