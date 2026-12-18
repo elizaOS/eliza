@@ -3,6 +3,8 @@ import { assert, afterEach, beforeEach, describe, expect, it, vi } from "@effect
 import { readSecretSetting, type ElizaError, type IAgentRuntime, type Memory, type UUID } from "@elizaos/core"
 import {
   ELIZA_CLOUD_SMART_MODEL,
+  buildClaudeCliSpec,
+  buildCodexCliSpec,
   buildElizaCodeCerebrasSpec,
   PtyConsoleBridge,
   PtyService,
@@ -556,6 +558,18 @@ describe("PtySessionStore and PtyConsoleBridge", () => {
       detach()
     }
   })
+  it('resolves a relative vendor and eliza-code bin path against the caller, not the child cwd (spec/pty/policy.md, "Interactive and vendor CLI spawning fail closed")', () => {
+    setEnv("ELIZA_DEV_SOURCE", "0")
+    const claude = buildClaudeCliSpec({ cwd: "/tmp/child", binPath: "tools/claude" })
+    const codex = buildCodexCliSpec({ cwd: "/tmp/child", binPath: "tools/codex" })
+    const bare = buildClaudeCliSpec({ cwd: "/tmp/child", binPath: "claude" })
+    const coding = buildElizaCodeCerebrasSpec({ cwd: "/tmp/child", binPath: "dist/index.js", apiKey: sessionCredential("sk-child") })
+    expect(claude.command).toBe(fsTools.path.resolve("tools/claude"))
+    expect(codex.command).toBe(fsTools.path.resolve("tools/codex"))
+    expect(bare.command).toBe("claude")
+    expect(coding.args[0]).toBe(fsTools.path.resolve("dist/index.js"))
+  })
+
 })
 
 describe("PtyService idle-timeout configuration and routes", () => {
