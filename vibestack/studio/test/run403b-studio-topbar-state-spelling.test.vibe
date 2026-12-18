@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest";
+import { topBarNameText, topBarNameValue } from "../src/page/TopBar.tsx";
+
+it("A studio pipeline reads past its spelling", () => {
+  assert.strictEqual(topBarNameText(" run\u2066ning "), "running");
+  assert.strictEqual(topBarNameText("Che\u2069ck"), "Check");
+  assert.strictEqual(topBarNameText("qu\u206aint"), "quint");
+  assert.deepStrictEqual(topBarNameValue({ state: "a\ufe0f", note: " keep\u200cme\u2069 " }), { state: "a", note: " keep\u200cme\u2069 " });
+});
