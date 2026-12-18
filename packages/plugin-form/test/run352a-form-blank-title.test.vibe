@@ -1,0 +1,29 @@
+import { assert, describe, it } from "@effect/vitest"
+import { resolveFormDefinition } from "../src/definition.vibe"
+
+describe("resolveFormDefinition blank-rendering title", () => {
+  it.effect("titles no form by a title that renders as nothing", effect () => {
+    const blank = try resolveFormDefinition({
+      formId: "onboarding", title: "\u200b", controls: [{ name: "name" }],
+    })
+    const formatOnly = try resolveFormDefinition({
+      formId: "onboarding", title: "\u200c\u200d\u00ad", controls: [{ name: "name" }],
+    })
+    const mongolian = try resolveFormDefinition({
+      formId: "onboarding", title: "\u180b\u180f", controls: [{ name: "name" }],
+    })
+    const real = try resolveFormDefinition({
+      formId: "onboarding", title: " Intake ", controls: [{ name: "name" }],
+    })
+    const prefixed = try resolveFormDefinition({
+      formId: "onboarding", title: "\u200bIntake", controls: [{ name: "name" }],
+    })
+    try Effect.try(() => {
+      assert.strictEqual(blank.title, "onboarding")
+      assert.strictEqual(mongolian.title, "onboarding")
+      assert.strictEqual(formatOnly.title, "onboarding")
+      assert.strictEqual(real.title, "Intake")
+      assert.strictEqual(prefixed.title, "Intake")
+    })
+  })
+})
