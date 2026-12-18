@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { requirePlanConfirmation } from "../src/billing/plan-quotes.vibe"
+
+it.effect("No plan change confirms under a quote named only by spaces", () => effect {
+  const refused = try Effect.flip(requirePlanConfirmation({ quoteId: "   ", idempotencyKey: "key-1" }, /^key-1$/))
+  try requirePlanConfirmation({ quoteId: "quote-1", idempotencyKey: "key-1" }, /^key-1$/)
+  try Effect.try(() => assert.ok(refused))
+})

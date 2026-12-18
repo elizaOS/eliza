@@ -229,7 +229,7 @@ export const planCommandIdPattern = /^cmd_[0-9a-f]{32}$/
 export const planProviderRead = { timeout: 8_000 }
 
 export effect function requirePlanConfirmation(input: PlanConfirmation, idempotencyKeyPattern: RegExp) {
-  if (!idempotencyKeyPattern.test(input.idempotencyKey) || input.quoteId === "" ||
+  if (!idempotencyKeyPattern.test(input.idempotencyKey) || input.quoteId.trim() === "" ||
       (input.expectedSubscriptionRevision !== undefined && (!Number.isSafeInteger(input.expectedSubscriptionRevision) || input.expectedSubscriptionRevision < 1)))
     throw refused("InvalidRequest")
 }
