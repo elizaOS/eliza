@@ -10,6 +10,8 @@ describe("native-settings invisible protected target", () => {
       openSettings: async () => ({ outcome: "Opened" }),
     }
     try openProtectedSettings("dis\u200b\u2066\u2069\u206a\ufe0fplay" as never, device as never)
-    try Effect.try(() => assert.deepStrictEqual(opened, ["display"]))
+    try openProtectedSettings("wi\u200b\u2066fi" as never, device as never)
+    try openProtectedSettings("dn\u200b\u2066d" as never, device as never)
+    try Effect.try(() => assert.deepStrictEqual(opened, ["display", "page:wifi", "page:dnd"]))
   })
 })
