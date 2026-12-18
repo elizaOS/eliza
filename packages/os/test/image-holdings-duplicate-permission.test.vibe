@@ -1,0 +1,14 @@
+// spec/os/image/provisioning.md, "Story: Check that my launcher holds everything it asks for"
+import { assert, it } from "@effect/vitest"
+import { frameworkProtections } from "../src/image/holdings.vibe"
+
+it("a duplicate permission definition cannot downgrade its protection (spec/os/image/provisioning.md, \"Story: Check that my launcher holds everything it asks for\")", () => {
+  const protections = frameworkProtections([
+    '<permission android:name="example.PRIV" android:protectionLevel="signature|privileged" />',
+    '<permission android:name="example.PRIV" android:protectionLevel="normal" />',
+    '<permission android:name="example.DANGER" android:protectionLevel="normal" />',
+    '<permission android:name="example.DANGER" android:protectionLevel="dangerous" />',
+  ].join("\n"))
+  assert.strictEqual(protections.get("example.PRIV"), "PrivilegedPermission")
+  assert.strictEqual(protections.get("example.DANGER"), "DangerousPermission")
+})
