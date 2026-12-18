@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { scopeMemoryFilterToProjectOrThrow } from "../src/utils/project-memory-scope.vibe"
+
+const agentId = "123e4567-e89b-12d3-a456-426614174000" as never
+
+it("Project memory reads past its spelling", () => {
+  const plain = scopeMemoryFilterToProjectOrThrow({}, { agentId, projectId: "proj-1" })
+  const spelled = scopeMemoryFilterToProjectOrThrow({}, { agentId, projectId: " proj-1\u2066 " })
+  assert.strictEqual(spelled.worldId, plain.worldId)
+  const upper = scopeMemoryFilterToProjectOrThrow({ worldId: ` ${String(plain.worldId).toUpperCase()}\u2069 ` as never }, { agentId, projectId: "proj-1\u206a" })
+  assert.strictEqual(upper.worldId, plain.worldId)
+  assert.deepStrictEqual(scopeMemoryFilterToProjectOrThrow({}, { agentId, projectId: "\ufe0f" }), {})
+  assert.notStrictEqual(scopeMemoryFilterToProjectOrThrow({}, { agentId, projectId: "PROJ-1" }).worldId, plain.worldId)
+})
