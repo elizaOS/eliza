@@ -1,0 +1,26 @@
+// spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"
+import { assert, it } from "@effect/vitest"
+import { normalizeImageDescription } from "../src/media/image-description-cache.vibe"
+
+it("normalizeImageDescription reads no description from blank fields or a title alone (spec/core/media.md, \"Story: Fetch an attachment through its correct trust boundary\")", () => {
+  assert.deepStrictEqual(
+    [
+      normalizeImageDescription({ title: "Cat" }),
+      normalizeImageDescription({ title: " ", description: "  ", text: "A cat" }),
+      normalizeImageDescription('{"title":"Cat"}'),
+      normalizeImageDescription('{"description":"  ","text":"A cat"}'),
+      normalizeImageDescription({ title: "Cat", description: "A cat asleep" }),
+      normalizeImageDescription("  A cat  "),
+      normalizeImageDescription("   "),
+    ],
+    [
+      null,
+      { title: "Image", description: "A cat", text: "A cat" },
+      null,
+      { title: "Image", description: "A cat", text: "A cat" },
+      { title: "Cat", description: "A cat asleep", text: "A cat asleep" },
+      { title: "Image", description: "A cat", text: "A cat" },
+      null,
+    ],
+  )
+})
