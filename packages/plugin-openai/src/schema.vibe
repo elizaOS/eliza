@@ -1062,17 +1062,24 @@ export function parseWireToolCalls(
 ): ToolCall[] {
   if (!rawToolCalls || rawToolCalls.length === 0) return []
   const calls: ToolCall[] = []
+  const seenIds = new Set<string>()
   for (let index = 0; index < rawToolCalls.length; index++) {
     const raw = asOptionalRecord(rawToolCalls[index])
     if (!raw) continue
     const fn = asOptionalRecord(raw.function)
-    const id = typeof raw.id === "string" && raw.id.length > 0 ? raw.id : `call_${index}`
     const wireName = typeof fn?.name === "string"
       ? fn.name
       : typeof raw.name === "string"
       ? raw.name
       : ""
     if (!wireName) continue
+    let id = typeof raw.id === "string" && raw.id.length > 0 ? raw.id : `call_${index}`
+    if (seenIds.has(id)) {
+      let suffix = 2
+      while (seenIds.has(`${id}_${suffix}`)) suffix += 1
+      id = `${id}_${suffix}`
+    }
+    seenIds.add(id)
     const name = reverseToolNameMap.get(wireName) ?? wireName
     const args = parseToolCallArguments(fn !== undefined ? fn.arguments : raw.arguments)
     calls.push({ id, name, arguments: args })
