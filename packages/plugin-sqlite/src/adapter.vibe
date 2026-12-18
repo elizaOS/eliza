@@ -475,21 +475,26 @@ module node {
     }
 
     async updateComponents(components: Core.Component[]): Promise<void> {
-      const stmt = this.openDb().prepare("UPDATE eliza_components SET data = ? WHERE id = ? AND agent_id = ?")
+      const stmt = this.openDb().prepare(
+        "UPDATE eliza_components SET entity_id = ?, room_id = ?, world_id = ?, source_entity_id = ?, type = ?, created_at = ?, data = ? WHERE id = ? AND agent_id = ?",
+      )
       for (const comp of components) {
         const agentId = this.assertAgent(comp.agentId)
-        stmt.run(JSON.stringify({ ...comp, agentId }), comp.id, agentId)
+        stmt.run(comp.entityId, comp.roomId, comp.worldId, comp.sourceEntityId, comp.type, comp.createdAt, JSON.stringify({ ...comp, agentId }), comp.id, agentId)
       }
     }
 
     async upsertComponents(components: Core.Component[]): Promise<void> {
       const stmt = this.openDb().prepare(
-        "INSERT INTO eliza_components (id, entity_id, agent_id, room_id, world_id, source_entity_id, type, created_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data, type = excluded.type",
+        "INSERT INTO eliza_components (id, entity_id, agent_id, room_id, world_id, source_entity_id, type, created_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET entity_id = excluded.entity_id, room_id = excluded.room_id, world_id = excluded.world_id, source_entity_id = excluded.source_entity_id, type = excluded.type, created_at = excluded.created_at, data = excluded.data WHERE eliza_components.agent_id = excluded.agent_id",
       )
       for (const comp of components) {
         const agentId = this.assertAgent(comp.agentId)
         const id = comp.id ?? (randomUUID() as Core.UUID)
-        stmt.run(id, comp.entityId, agentId, comp.roomId, comp.worldId, comp.sourceEntityId, comp.type, comp.createdAt, JSON.stringify({ ...comp, id, agentId }))
+        const res = stmt.run(id, comp.entityId, agentId, comp.roomId, comp.worldId, comp.sourceEntityId, comp.type, comp.createdAt, JSON.stringify({ ...comp, id, agentId }))
+        if (Number(res.changes) === 0) {
+          throw new Core.ElizaError("Record belongs to another agent", { code: "SQLITE_AGENT_MISMATCH" })
+        }
       }
     }
 
