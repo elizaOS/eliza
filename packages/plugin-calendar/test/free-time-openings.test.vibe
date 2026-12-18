@@ -1,0 +1,11 @@
+// spec/calendar/actions.md, "Openings are at most two quarter-hour starts of the asked length inside the window"
+import { assert, it } from "@effect/vitest"
+import { openings } from "../src/plugin/free-time.vibe"
+
+it("offers no opening of zero, negative, or non-finite length (spec/calendar/actions.md, \"Openings are at most two quarter-hour starts of the asked length inside the window\")", () => {
+  const window = { begin: 0, finish: 3_600_000 }
+  assert.deepStrictEqual(openings(window, 0, []), [])
+  assert.deepStrictEqual(openings(window, -900_000, []), [])
+  assert.deepStrictEqual(openings(window, Number.NaN, []), [])
+  assert.deepStrictEqual(openings({ begin: 3_600_000, finish: 0 }, 900_000, []), [])
+})
