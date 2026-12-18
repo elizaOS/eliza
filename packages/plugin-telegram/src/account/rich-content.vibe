@@ -19,6 +19,7 @@ function validateUrlWith(raw: string | undefined, protocols: ReadonlySet<string>
   if (trimmed === "" || trimmed.length > telegramMaxUrlLength || /\s/.test(trimmed)) return undefined
   const parsed = parseTelegramUrl(trimmed)
   if (parsed === undefined || !protocols.has(parsed.protocol)) return undefined
+  if (parsed.username !== "" || parsed.password !== "") return undefined
   if (httpProtocols.has(parsed.protocol) && parsed.hostname === "") return undefined
   return trimmed
 }
@@ -26,7 +27,9 @@ function validateUrlWith(raw: string | undefined, protocols: ReadonlySet<string>
 export function validateHttpsUrl(raw: string | undefined): string | undefined {
   if (raw === undefined) return undefined
   const trimmed = raw.trim()
-  return isHttpsUrl(trimmed) ? trimmed : undefined
+  if (!isHttpsUrl(trimmed)) return undefined
+  const parsed = parseTelegramUrl(trimmed)
+  return parsed !== undefined && parsed.username === "" && parsed.password === "" ? trimmed : undefined
 }
 
 function validateHttpUrl(raw: string | undefined): string | undefined {
