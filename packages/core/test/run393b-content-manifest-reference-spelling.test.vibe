@@ -1,0 +1,25 @@
+import { assert, it } from "@effect/vitest"
+import { deriveCompactionContentManifestsOrThrow, manifestText, manifestValue } from "../src/runtime/content-access-manifest.vibe"
+
+it("A content reference reads past its spelling", () => {
+  assert.strictEqual(manifestText(" file\u2066 "), "file")
+  const reference = { ["kind\u2069"]: "file\u206a", ref: "doc-1\ufe0f", revision: "rev\u2066", resumability: "restart-safe\u2069" }
+  const manifests = deriveCompactionContentManifestsOrThrow({ archivedSteps: [], steps: [{ toolCall: { name: "read\u206a" }, result: { data: reference } }] } as never, { lastUsedAt: "2026-01-01T00:00:00.000Z\ufe0f" })
+  assert.strictEqual(manifests.length, 1)
+  assert.strictEqual(manifests[0].contentRefs[0].reference.kind, "file")
+  assert.strictEqual(manifests[0].contentRefs[0].reference.ref, "doc-1")
+  assert.strictEqual(manifests[0].contentRefs[0].reason, "tool:read")
+  const cyclicData: Record<string, unknown> = { reference: { ["kind\u2069"]: "file\u206a", ref: "doc-2", resumability: "restart-safe\u2069" } }
+  cyclicData.self = cyclicData
+  const cyclic = deriveCompactionContentManifestsOrThrow({ archivedSteps: [], steps: [{ toolCall: { name: "read" }, result: { data: cyclicData } }] } as never, { lastUsedAt: "2026-01-01T00:00:00.000Z" })
+  assert.strictEqual(cyclic[0].contentRefs[0].reference.ref, "doc-2")
+  let shared: Record<string, unknown> = { reference: { kind: "file", ref: "doc-3", resumability: "restart-safe" } }
+  for (let i = 0; i < 20; i++) shared = { a: shared, b: shared }
+  const sharedManifests = deriveCompactionContentManifestsOrThrow({ archivedSteps: [], steps: [{ toolCall: { name: "read" }, result: { data: shared } }] } as never, { lastUsedAt: "2026-01-01T00:00:00.000Z" })
+  assert.strictEqual(sharedManifests[0].contentRefs[0].reference.ref, "doc-3")
+  const table = new Map([["k", 1]])
+  const kept = manifestValue({ note: " keep\u200c me\n", table, at: new Date(0) }) as Record<string, unknown>
+  assert.strictEqual(kept.note, " keep\u200c me\n")
+  assert.strictEqual(kept.table, table)
+  assert.strictEqual((kept.at as Date).getTime(), 0)
+})
