@@ -114,7 +114,7 @@ function stagedPolicy(xml: readonly string[], packageName: string): Pick<Holding
   const values = (key: string) => uncommented.flatMap((text) => [...text.matchAll(new RegExp(`<string name="${key}"[^>]*>([^<]*)</string>`, "g"))].map(([, value = ""]) => value.trim()))
   const named = (key: string, held: LauncherHeld) => values(key).length > 0 && values(key).every((value) => defaultNamesPackage(held, value, packageName))
   const held: Readonly<Record<LauncherHeld, boolean>> = {
-    HomeHeld: uncommented.some((text) => text.includes("<preferred-activities>") && new RegExp(`<item name="${pkg}/[^"]+"`).test(text) && text.includes("android.intent.category.HOME")),
+    HomeHeld: uncommented.some((text) => [...text.matchAll(/<preferred-activities>([\s\S]*?)<\/preferred-activities>/g)].some(([, block = ""]) => new RegExp(`<item name="${pkg}/[^"]+"`).test(block) && block.includes("android.intent.category.HOME"))),
     AssistantHeld: named("config_defaultAssistant", "AssistantHeld"),
     DialerHeld: named("config_defaultDialer", "DialerHeld"),
     SmsHeld: named("config_defaultSms", "SmsHeld"),
