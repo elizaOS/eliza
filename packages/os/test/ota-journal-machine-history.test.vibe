@@ -1,0 +1,62 @@
+// spec/os/update/operator.md, "One device has one operator: every journal change and device write happens under the device's install lock"
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { openOperatorMachine, type JournalBinding } from "../src/image/ota-journal.vibe"
+import { scratch } from "./support/scratch.vibe"
+
+const binding: JournalBinding = {
+  serial: "device-a",
+  channel: "a".repeat(64),
+  installedRecord: "b".repeat(64),
+  candidateRecord: "c".repeat(64),
+  ota: "d".repeat(64),
+}
+
+it.layer(NodeServices.layer)("OTA operator machine journal", (it) => {
+  it.effect("a machine transition preserves journal history and stays private (spec/os/update/operator.md, \"One device has one operator: every journal change and device write happens under the device's install lock\")", () =>
+    effect {
+      const files = try FileSystem.FileSystem
+      const path = try Path.Path
+      const root = try scratch("ota-journal-machine")
+      const file = path.join(root, "journal.json")
+      const createdAt = "2026-12-14T00:00:00.000Z"
+      const keptEvent = { at: createdAt, phase: "AwaitingSideload", lock: "Unlocked", note: "kept" }
+      try files.writeFileString(file, `${JSON.stringify({
+        schema: 1,
+        kind: "aosp-ota-update-journal",
+        binding,
+        createdAt,
+        events: [keptEvent],
+        state: {
+          phase: "AwaitingSideload",
+          lock: { tag: "Unlocked" },
+          start: {
+            device: "frankel",
+            installedBuild: "build-1",
+            candidateBuild: "build-2",
+            candidatePatch: 202612,
+            originalSlot: "SlotA",
+            originalBoot: "Green",
+            wasLocked: true,
+            virtualAb: true,
+          },
+        },
+      }, null, 2)}\n`, { mode: 0o600 })
+      const store = try openOperatorMachine(file, binding)
+      try store.machine.send({ type: "acquireLock" })
+      const written = JSON.parse(try files.readFileString(file)) as {
+        createdAt?: string
+        events?: Array<{ phase: string; lock: string; note?: string }>
+        state: { lock: { tag: string } }
+      }
+      const info = try files.stat(file)
+      assert.strictEqual(written.createdAt, createdAt)
+      assert.deepStrictEqual(written.events?.[0], keptEvent)
+      assert.deepStrictEqual(
+        written.events?.slice(1).map(({ phase, lock }) => [phase, lock]),
+        [["AwaitingSideload", "Locked"]],
+      )
+      assert.strictEqual(written.state.lock.tag, "Locked")
+      assert.strictEqual(info.mode & 0o777, 0o600)
+    })
+})
