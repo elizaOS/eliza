@@ -6,6 +6,7 @@ import { itemsOf, ruleKey } from "../markdown.ts";
 import { cap, formatStateValue, transitionNameFromGuard, useModelSim } from "./componentsModel.ts";
 import { S, addRuleFromGraph, clip, reveal, type Working } from "./studio.ts";
 import { CollapsibleSection, Icon, IconButton, InspectorToggle, Markdown, Quint, Tooltip } from "./text.tsx";
+import { evaluateGuardClause, shortGuardSnippet, splitGuardClauses } from "./guardClauses.ts";
 
 interface GraphOverlays {
   guards?: boolean;
@@ -88,36 +89,6 @@ function edgeHighlighted(edge: GraphEdge, list: string[] | undefined): boolean {
   if (!list?.length) return false;
   const targets = new Set(list.flatMap((n) => [n, transitionNameFromGuard(n)]));
   return targets.has(edge.name) || (edge.guard !== undefined && targets.has(edge.guard));
-}
-
-function cleanExpr(expr: string): string {
-  return expr
-    .replace(/^not\s*\(\s*([^()]+?)\s*==\s*([^()]+?)\s*\)$/, "$1 != $2")
-    .replace(/\b[a-z]\./g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function escapeRegExp(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function shortGuardSnippet(edge: GraphEdge, statusField?: string): string {
-  if (edge.condition) {
-    const cond = cleanExpr(edge.condition);
-    return clip(cond, 14);
-  }
-  if (!edge.guardExpr) return "";
-  const statusRe = statusField ? new RegExp(`^\\w+\\.${escapeRegExp(statusField)}\\s*==`) : undefined;
-  const clauses = edge.guardExpr.split(/\s+and\s+/).map((c) => c.trim()).filter((c) => {
-    if (/^by\s*==/.test(c)) return false;
-    if (statusRe?.test(c)) return false;
-    if (/^(?:not\s*\(\s*)?\w+\.[A-Za-z_]\w*\s*\)?$/.test(c)) return false;
-    if (/[()]/.test(c)) return false;
-    return true;
-  });
-  const first = clauses[0] ? cleanExpr(clauses[0]) : "";
-  return clip(first, 14);
 }
 
 function formatEdgeLabel(edge: GraphEdge, showGuards: boolean, statusField?: string, compactLabel = false): string {
@@ -797,54 +768,6 @@ function formatStateCompact(state: unknown): string {
   return `{ ${entries.map(([k, v]) => `${k}: ${formatStateValue(v, true)}`).join(", ")} }`;
 }
 
-function evaluateGuardClause(
-  clause: string,
-  state: unknown,
-  sender: string | undefined,
-  overallAllowed: boolean | undefined,
-): { status: "ok" | "bad" | "unknown"; label: string } {
-  const rec = state && typeof state === "object" && !Array.isArray(state) ? (state as Record<string, unknown>) : undefined;
-  const byEq = /^by\s*==\s*([A-Z]\w*)$/.exec(clause);
-  if (byEq) {
-    if (!sender) return { status: "ok", label: `✓ ${byEq[1]}` };
-    return sender === byEq[1] ? { status: "ok", label: "✓" } : { status: "bad", label: `✗ (${sender})` };
-  }
-  if (rec) {
-    const eq = /^\w+\.([A-Za-z_]\w*)\s*==\s*([A-Za-z0-9_"-]+)$/.exec(clause);
-    if (eq && eq[1] in rec) {
-      const actual = String(rec[eq[1]]);
-      const expected = eq[2].replace(/^"|"$/g, "");
-      return actual === expected ? { status: "ok", label: "✓" } : { status: "bad", label: `✗ (${actual})` };
-    }
-    const neq = /^\w+\.([A-Za-z_]\w*)\s*!=\s*([A-Za-z0-9_"-]+)$/.exec(clause);
-    if (neq && neq[1] in rec) {
-      const actual = String(rec[neq[1]]);
-      const expected = neq[2].replace(/^"|"$/g, "");
-      return actual !== expected ? { status: "ok", label: "✓" } : { status: "bad", label: `✗ (${actual})` };
-    }
-    const cmp = /^\w+\.([A-Za-z_]\w*)\s*(>|>=|<|<=)\s*(-?\d+)$/.exec(clause);
-    if (cmp && typeof rec[cmp[1]] === "number") {
-      const val = rec[cmp[1]] as number;
-      const rhs = Number(cmp[3]);
-      const ok = cmp[2] === ">" ? val > rhs : cmp[2] === ">=" ? val >= rhs : cmp[2] === "<" ? val < rhs : val <= rhs;
-      return ok ? { status: "ok", label: `✓ (${val})` } : { status: "bad", label: `✗ (${val})` };
-    }
-    const negBool = /^not\s*\(\s*\w+\.([A-Za-z_]\w*)\s*\)$/.exec(clause);
-    if (negBool && typeof rec[negBool[1]] === "boolean") {
-      const ok = !rec[negBool[1]];
-      return ok ? { status: "ok", label: "✓" } : { status: "bad", label: "✗ (true)" };
-    }
-    const posBool = /^\w+\.([A-Za-z_]\w*)$/.exec(clause);
-    if (posBool && typeof rec[posBool[1]] === "boolean") {
-      const ok = Boolean(rec[posBool[1]]);
-      return ok ? { status: "ok", label: "✓" } : { status: "bad", label: "✗ (false)" };
-    }
-  }
-  if (overallAllowed === true) return { status: "ok", label: "✓" };
-  if (overallAllowed === false) return { status: "unknown", label: "·" };
-  return { status: "unknown", label: "" };
-}
-
 function ruleProseFor(spec: Working, key: string): string {
   for (const story of spec.outline.stories) {
     for (const rule of story.rules) {
@@ -1000,7 +923,7 @@ function EdgeInspector({ spec, graph, edge, sim }: { spec: Working; graph: SpecM
   const prose = ruleProseFor(spec, edge.ruleKey);
   const simEv = sim.kind === "ready" ? sim.data.enabledEvents?.find((e) => e.name === edge.name) : undefined;
   const clauses = edge.guardExpr
-    ? [...new Set(edge.guardExpr.split(/\s+and\s+/).map((c) => c.trim()).filter(Boolean))]
+    ? [...new Set(splitGuardClauses(edge.guardExpr))]
     : [];
   const preservedCount = graph.globalInvariants.length + graph.stepRules.length;
 
