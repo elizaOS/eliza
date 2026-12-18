@@ -693,7 +693,7 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
     const payload = try Effect.try(() => transformCommandToDiscordApi({
       name: "ask",
       description: "x".repeat(99) + "😀" + "y".repeat(50),
-      options: [{ name: "q", description: "x".repeat(99) + "😀" + "y".repeat(50), type: "string", required: true }],
+      options: [{ name: "q", description: "x".repeat(99) + "😀" + "y".repeat(50), type: "string", required: true, choices: [{ name: "n".repeat(99) + "😀" + "z".repeat(10), value: "v".repeat(99) + "😀" + "z".repeat(10) }] }],
       execute: async () => "ok",
     } as never))
     try Effect.try(() => {
@@ -702,6 +702,9 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       const opt = (payload.options as readonly { description: string }[])[0]
       assert.strictEqual(opt?.description, "x".repeat(99))
       assert.strictEqual(opt?.description, opt?.description.toWellFormed())
+      const choice = (payload.options as readonly { choices: readonly { name: string; value: string }[] }[])[0]?.choices[0]
+      assert.strictEqual(choice?.name, "n".repeat(99))
+      assert.strictEqual(choice?.value, "v".repeat(99))
     })
   })
 
