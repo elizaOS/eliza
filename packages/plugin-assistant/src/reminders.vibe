@@ -12,7 +12,7 @@ import {
   Facts, Model, Scheduler, SchedulerUnavailable, issueReminderPresentation, onAgent, presentOnce, readRecord, removeRecord, requestOf, writeRecord,
   type DeliveryAnswer, type OwnerRequest, type TaskRow, type TaskTrigger, type TaskVerb, type VerbAnswer,
 } from "./host.vibe"
-import { changeEscalation, changeIntensity, isIntensityName, noteOwnerAnswer, scheduleEscalation, type IntensityName } from "./escalation.vibe"
+import { changeEscalation, changeIntensity, noteOwnerAnswer, readReminderIntensity, scheduleEscalation, type IntensityName } from "./escalation.vibe"
 import { appliedReceipt, attributed, failedReceipt, unchangedReceipt, type Attempt } from "./replies.vibe"
 import { ReminderAnswer, ReminderCheck, ReminderDue, ReminderEscalation, ReminderPlan } from "./requests.schema.vibe"
 import { namedRoutines } from "./routines.vibe"
@@ -606,12 +606,12 @@ const intensitySystem = [
 
 effect function intensityInWords(text: string) {
   if (text.trim() === "") return undefined
-  const said = ((try Model).complete(intensitySystem, text) catch () => "").trim().toLowerCase().replace(/[^a-z_]/gu, "")
-  return isIntensityName(said) ? said : undefined
+  const said = (try Model).complete(intensitySystem, text) catch () => ""
+  return readReminderIntensity(said)
 }
 
 export effect function setReminderIntensity(intensity: unknown, target: unknown, request: Pick<OwnerRequest, "messageId" | "text">) {
-  const chosen: IntensityName | undefined = isIntensityName(intensity) ? intensity : try intensityInWords(request.text)
+  const chosen: IntensityName | undefined = readReminderIntensity(intensity) ?? try intensityInWords(request.text)
   if (chosen === undefined) {
     return { success: false, text: "I need to know whether you want reminders minimal, normal, persistent, or high priority only.", data: { outcome: "REMINDER_INTENSITY_MISSING" } } satisfies ActionResult
   }
