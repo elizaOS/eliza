@@ -576,7 +576,7 @@ describe("Authorized browser-first web search", () => {
 
       const keylessEmpty = await searchBrowserFirstWeb(runtime, "train schedules", {
         session: keylessNoHitsSession,
-        fetchImpl: async () => mcpResponse(JSON.stringify({ search_id: "empty-1", results: [] })),
+        fetchImpl: async () => mcpResponse(JSON.stringify({ results: [] })),
       })
       expect(keylessEmpty).toBeNull()
       expect(await keylessNoHitsSession.state()).toMatchObject({
