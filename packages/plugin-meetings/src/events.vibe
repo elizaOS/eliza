@@ -298,7 +298,10 @@ export class MeetingEventEmitter {
   }
 
   emitTranscript(event: MeetingTranscriptEvent): void {
-    if (!meetingsEventSegments(event.confirmed)) return
+    if (!meetingsEventSegments(event.confirmed)) {
+      logger.warn({ sessionId: event.sessionId, segments: event.confirmed.length }, "[MeetingService] transcript dropped: a confirmed segment failed validation")
+      return
+    }
     const key = event.sessionId
     const last = this.lastTranscriptEmitAt.get(key) ?? 0
     const elapsed = this.now() - last
@@ -311,6 +314,7 @@ export class MeetingEventEmitter {
     if (queued) {
       const confirmed = [...queued.event.confirmed, ...event.confirmed]
       if (meetingsEventSegments(confirmed)) queued.event = { ...event, confirmed }
+      else logger.warn({ sessionId: event.sessionId, segments: event.confirmed.length }, "[MeetingService] queued transcript update dropped: merged segments failed validation")
       return
     }
     const delay = Math.max(TRANSCRIPT_EVENT_MIN_INTERVAL_MS - elapsed, 0)

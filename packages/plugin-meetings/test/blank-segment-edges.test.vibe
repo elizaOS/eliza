@@ -1,6 +1,6 @@
 // spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"
 import { assert, it } from "@effect/vitest"
-import { meetingsEventId, meetingsEventText, meetingsEventSegment, meetingsEventSegments, meetingsEventValue } from "../src/events.vibe"
+import { MeetingEventEmitter, meetingsEventId, meetingsEventText, meetingsEventSegment, meetingsEventSegments, meetingsEventValue } from "../src/events.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(meetingsEventText("\u200b"), undefined)
@@ -34,6 +34,25 @@ it("emit no meeting transcript by a blank-rendering segment or speaker label", (
   assert.strictEqual(meetingsEventSegments([segment, { ...segment, id: "seg-2" }]), true)
   assert.strictEqual(meetingsEventSegments([segment, segment]), false)
   assert.strictEqual(meetingsEventValue(" owner "), "owner")
+})
+
+it("emitter drops an invalid transcript whole and keeps the queued one on a duplicate merge", () => {
+  const sent: unknown[] = []
+  const runtime = { services: new Map([["connector-setup", [{ broadcastWs: (data: object) => { sent.push(data) } }]]]) }
+  let now = 10_000
+  const emitter = new MeetingEventEmitter(runtime as never, () => now)
+  const event = (confirmed: unknown[]) => ({ type: "meeting-transcript", sessionId: "session-1", confirmed }) as never
+  emitter.emitTranscript(event([segment, { ...segment, id: "seg-2", text: "\u200b" }]))
+  assert.deepStrictEqual(sent, [])
+  emitter.emitTranscript(event([segment]))
+  assert.strictEqual(sent.length, 1)
+  now += 100
+  emitter.emitTranscript(event([{ ...segment, id: "seg-2", startMs: 900, endMs: 1200 }]))
+  emitter.emitTranscript(event([{ ...segment, id: "seg-2", text: "again", startMs: 900, endMs: 1200 }]))
+  emitter.dispose("session-1")
+  assert.strictEqual(sent.length, 2)
+  const flushed = sent[1] as { confirmed: { id: string }[] }
+  assert.deepStrictEqual(flushed.confirmed.map((entry) => entry.id), ["seg-1", "seg-2"])
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
