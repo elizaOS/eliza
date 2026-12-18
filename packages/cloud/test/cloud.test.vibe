@@ -374,6 +374,8 @@ it.effect('Billing snapshots, plan ordering, entitlements and grant codes decode
   const unknownKey = try checkError(token, { keys: [] })
   const malformed = try checkError("not.a.jwt.token")
   const tooLong = try checkError("a".repeat(8193))
+  const futureSigned = try Effect.promise(() => signEntitlementFixture({ alg: "ES256", typ: "eliza-entitlement+jwt", kid: "ent-k1" }, { ...baseClaims, ver: 4 }))
+  const futureVersion = try checkError(futureSigned.token, { keys: [{ kid: futureSigned.key.kid, kty: "EC", crv: "P-256", x: futureSigned.key.x, y: futureSigned.key.y }] })
 
   const fromDraws = grantCodeFromDraws([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 31])
   assert.deepStrictEqual({
@@ -381,7 +383,7 @@ it.effect('Billing snapshots, plan ordering, entitlements and grant codes decode
     planKeys: [planKeyOf("free"), planKeyOf("plus_monthly"), planKeyOf("pro_monthly")],
     view: [view.usable, accountUsable(snapshot), planFromSnapshot(snapshot).tag, planAdmission(planChecking), planAdmission(planUnavailable), view.credit.kind, staleCredit.kind, view.grant.kind, endedGrant.kind],
     entitlement: [entitlement.plan.id, entitlement.services, entitlement.allowance?.remaining, nextRefreshDelay(now, entitlement.expiresAt) > 0, parseEntitlementKeys(keyDoc)?.length],
-    entitlementChecks: [wrongSubject, wrongOrg, expired, unknownKey, malformed, tooLong],
+    entitlementChecks: [wrongSubject, wrongOrg, expired, unknownKey, malformed, tooLong, futureVersion],
     decoders: [review.review.kind, command.kind, payment.url, checkoutOpen.status, checkoutDone.status, redeemed.kind, redeemedEnded.kind],
     grantCodes: [normalizeSubscriptionCode(" i l o 0 - ß 1 2 3 4 5 6 7 8 9 a "), normalizeSubscriptionCode("short"), fromDraws, grantCodeFromDraws([1, 2])],
     redeemFailures: [
@@ -398,7 +400,7 @@ it.effect('Billing snapshots, plan ordering, entitlements and grant codes decode
     planKeys: ["Free", "PlusMonthly", "ProMonthly"],
     view: [true, true, "PlanPaid", "AdmissionUnknown", "AdmissionUnknown", "funded", "unavailable", "active", "ended"],
     entitlement: ["plus_monthly", ["inference", "speech", "maps"], 20_000_000, true, 1],
-    entitlementChecks: ["WrongSubject", "WrongOrganization", "Expired", "UnknownKey", "Malformed", "TooLong"],
+    entitlementChecks: ["WrongSubject", "WrongOrganization", "Expired", "UnknownKey", "Malformed", "TooLong", "WrongVersion"],
     decoders: ["upgrade_estimate", "upgrade", "https://billing.stripe.com/pay/1", "open", "completed", "redeemed", "ended"],
     grantCodes: ["1100SS123456789A", null, "0123456789ABCDEF".slice(0, 15) + "Z", null],
     redeemFailures: ["AlreadyRedeemed", "PaidPlanActive", "CodeInvalid", "AccountRefused", "RateLimited", undefined, "Unavailable"],
