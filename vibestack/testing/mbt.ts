@@ -174,7 +174,7 @@ export async function runModel<O extends Oracle<any, any>, Ctx>(
           if (!step.allowed && adapter.assertRefusal) {
             await adapter.assertRefusal(step.event as ModelInput<E, By>, step.before, ctx, meta);
           } else {
-            const handler = adapter.events[event.type as E["type"]] as
+            const handler = (Object.hasOwn(adapter.events, event.type) ? adapter.events[event.type as E["type"]] : undefined) as
               | ((ev: E, c: Ctx, m: ModelStepMeta<S, By>) => void | Promise<void>)
               | undefined;
             if (typeof handler !== "function") {
