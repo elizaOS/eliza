@@ -1,0 +1,20 @@
+import { assert, describe, it } from "@effect/vitest"
+import { readCurrentDeviceLocation } from "../src/index.vibe"
+
+describe("native-location zero-width reading kind", () => {
+  it.effect("uses the location fix its reading kind zero-width characters hide", effect () => {
+    const client = {
+      getCurrentPosition: async () => ({
+        kind: "fi\u200b\u2066\u2069\u206a\ufe0fx", source: "cached", precise: false,
+        coords: { latitude: 1, longitude: 2, accuracy: 3, timestamp: Date.now() },
+      }),
+      checkPermissions: async () => ({ location: "granted", accuracy: "precise" }),
+    }
+    const reading = try readCurrentDeviceLocation(client as never)
+    const unavailable = try readCurrentDeviceLocation({ ...client, getCurrentPosition: async () => ({ kind: "unavailable\u200b\u2066" }) } as never)
+    try Effect.try(() => {
+      assert.strictEqual(reading.kind, "fix")
+      assert.strictEqual(unavailable.kind, "unavailable")
+    })
+  })
+})
