@@ -1,0 +1,20 @@
+import { assert, describe, it } from "@effect/vitest"
+import { resolveClaudeCliBin } from "../src/vendor-cli-spec.vibe"
+
+describe("resolveClaudeCliBin zero-width override", () => {
+  it.effect("resolves the vendor CLI its override zero-width characters hide", effect () => {
+    const bin = resolveClaudeCliBin({
+      env: { PTY_CLAUDE_BIN: "/usr\u200b/bin/claude" },
+      exists: (candidate) => candidate === "/usr/bin/claude",
+    })
+    assert.strictEqual(resolveClaudeCliBin({
+      env: { PTY_CLAUDE_BIN: "/usr\u200c/bin/claude" },
+      exists: (candidate) => candidate === "/usr/bin/claude",
+    }), "/usr/bin/claude")
+    assert.throws(() => resolveClaudeCliBin({
+      env: { PTY_CLAUDE_BIN: "\u200b\u200c" },
+      exists: () => true,
+    }))
+    try Effect.try(() => assert.strictEqual(bin, "/usr/bin/claude"))
+  })
+})
