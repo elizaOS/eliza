@@ -1,0 +1,59 @@
+// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
+import { assert, it } from "@effect/vitest"
+import { nearMissTodos, todoNearMissId, todoNearMissText } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(todoNearMissText("\u200b"), undefined)
+  assert.strictEqual(todoNearMissText("\u2800"), undefined)
+  assert.strictEqual(todoNearMissText("\uFFFC"), undefined)
+  assert.strictEqual(todoNearMissText("\u{16FE4}"), undefined)
+  assert.strictEqual(todoNearMissText("\u11A7"), undefined)
+  assert.strictEqual(todoNearMissText("\u11FF"), undefined)
+  assert.strictEqual(todoNearMissText("\u0301"), undefined)
+  assert.strictEqual(todoNearMissText("\uFFFF"), undefined)
+  assert.strictEqual(todoNearMissText("\uD800"), undefined)
+  assert.strictEqual(todoNearMissText("\uE000"), undefined)
+  assert.strictEqual(todoNearMissText("\u0378"), undefined)
+  assert.strictEqual(todoNearMissText("e\u0301"), "e\u0301")
+  assert.strictEqual(todoNearMissText("report\u200b"), "report")
+  assert.strictEqual(todoNearMissText("Ana \u0301"), "Ana")
+})
+
+it("offer no near-miss to-do with blank-rendering content", () => {
+  assert.strictEqual(todoNearMissText("Buy milk"), "Buy milk")
+  assert.strictEqual(todoNearMissText("\u200bBuy milk"), "Buy milk")
+  assert.strictEqual(todoNearMissText("\u200b"), undefined)
+  assert.strictEqual(todoNearMissText("❤️"), "❤️")
+  assert.strictEqual(todoNearMissId("t-3"), "t-3")
+  assert.strictEqual(todoNearMissId("t-\u200b3"), undefined)
+})
+
+it("visible graphemes and s-ending text survive blank cleaning", () => {
+  assert.strictEqual(todoNearMissText("status"), "status")
+  assert.strictEqual(todoNearMissText("class"), "class")
+  assert.strictEqual(todoNearMissId("status"), "status")
+  assert.strictEqual(todoNearMissText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(todoNearMissText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoNearMissText("#\uFE0F\u20E3"), "#\uFE0F\u20E3")
+  assert.strictEqual(todoNearMissText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(todoNearMissText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(todoNearMissText("hello \u{E0100}"), "hello")
+  assert.strictEqual(todoNearMissText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(todoNearMissText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(todoNearMissText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(todoNearMissText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(todoNearMissText("\u180B"), undefined)
+  assert.strictEqual(todoNearMissText("\u034F"), undefined)
+})
+
+it("near-miss offers skip blank content and tokenize the cleaned target", () => {
+  const list = { todos: [
+    { todoId: 1, content: "\u200b", todoStatus: "TodoPending" },
+    { todoId: 2, content: "buy milk today", todoStatus: "TodoPending" },
+  ] }
+  const offered = nearMissTodos(list as never, "\u200bbuy milk")
+  assert.deepStrictEqual(offered.map((t) => t.content), ["buy milk today"])
+})
