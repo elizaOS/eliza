@@ -802,8 +802,8 @@ module node {
       for (const comp of components) {
         const agentId = this.own(comp.agentId)
         await client.query(
-          "UPDATE eliza_components SET data = $1::jsonb WHERE tenant_id = $2 AND agent_id = $3 AND id = $4",
-          [JSON.stringify({ ...comp, agentId }), this.actor.tenantId, agentId, comp.id],
+          "UPDATE eliza_components SET entity_id = $1, room_id = $2, world_id = $3, source_entity_id = $4, type = $5, created_at = $6, data = $7::jsonb WHERE tenant_id = $8 AND agent_id = $9 AND id = $10",
+          [comp.entityId, comp.roomId, comp.worldId, comp.sourceEntityId, comp.type, comp.createdAt, JSON.stringify({ ...comp, agentId }), this.actor.tenantId, agentId, comp.id],
         )
       }
     }
@@ -816,7 +816,7 @@ module node {
         await client.query(
           `INSERT INTO eliza_components (tenant_id, agent_id, id, entity_id, room_id, world_id, source_entity_id, type, created_at, data)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
-           ON CONFLICT (tenant_id, agent_id, id) DO UPDATE SET data = EXCLUDED.data, type = EXCLUDED.type`,
+           ON CONFLICT (tenant_id, agent_id, id) DO UPDATE SET entity_id = EXCLUDED.entity_id, room_id = EXCLUDED.room_id, world_id = EXCLUDED.world_id, source_entity_id = EXCLUDED.source_entity_id, type = EXCLUDED.type, created_at = EXCLUDED.created_at, data = EXCLUDED.data`,
           [this.actor.tenantId, agentId, id, comp.entityId, comp.roomId, comp.worldId, comp.sourceEntityId, comp.type, comp.createdAt, JSON.stringify({ ...comp, id, agentId })],
         )
       }
