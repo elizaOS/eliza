@@ -31,6 +31,7 @@ it("query no SQL entity by a blank-rendering component filter or name", () => {
   assert.strictEqual(sqlEntityQueryParams({ offset: -1 }), false)
   assert.strictEqual(sqlEntityQueryParams({ limit: Number.NaN }), false)
   assert.deepStrictEqual(sqlEntityQueryNames(["Ana", "\u200b", "ana", "Bo"]), ["ana", "bo"])
+  assert.deepStrictEqual(sqlEntityQueryNames([" Ana ", "Ana\u200b", "ana"]), ["ana"])
   assert.deepStrictEqual(sqlEntityQueryNames(["\u200b"]), [])
   assert.strictEqual(sqlEntityQuerySearch("ana", 5), true)
   assert.strictEqual(sqlEntityQuerySearch("\u200b", 5), false)

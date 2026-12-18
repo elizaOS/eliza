@@ -602,8 +602,10 @@ module node {
     const seen = new Set<string>()
     const out: string[] = []
     for (const name of names) {
-      if (typeof name !== "string" || sqlEntityQueryText(name) === undefined) continue
-      const key = name.toLowerCase()
+      if (typeof name !== "string") continue
+      const cleaned = sqlEntityQueryText(name)
+      if (cleaned === undefined) continue
+      const key = cleaned.toLowerCase()
       if (seen.has(key)) continue
       seen.add(key)
       out.push(key)
@@ -900,8 +902,8 @@ module node {
     async searchEntitiesByName(params: { query: string; agentId: UUID; limit?: number }): Promise<Entity[]> {
       if (!sqlEntityQuerySearch(params.query, params.limit)) return []
       this.own(params.agentId)
-      const q = params.query.trim().toLowerCase()
-      const matched = (await this.listScopedEntities()).filter((e) => e.names.some((n) => n.toLowerCase().includes(q)))
+      const q = (sqlEntityQueryText(params.query) ?? "").toLowerCase()
+      const matched = (await this.listScopedEntities()).filter((e) => e.names.some((n) => (sqlEntityQueryText(n) ?? n).toLowerCase().includes(q)))
       return params.limit === undefined ? matched : matched.slice(0, params.limit)
     }
 
@@ -909,7 +911,7 @@ module node {
       const wanted = new Set(sqlEntityQueryNames(params.names))
       if (wanted.size === 0) return []
       this.own(params.agentId)
-      return (await this.listScopedEntities()).filter((e) => e.names.some((n) => wanted.has(n.toLowerCase())))
+      return (await this.listScopedEntities()).filter((e) => e.names.some((n) => wanted.has((sqlEntityQueryText(n) ?? n).toLowerCase())))
     }
 
     async queryEntities(params: Parameters<IDatabaseAdapter["queryEntities"]>[0]): Promise<Entity[]> {
