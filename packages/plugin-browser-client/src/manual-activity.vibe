@@ -34,7 +34,7 @@ export interface ParsedBrowserActivity {
   readonly valid: boolean
 }
 
-const GAP_ID_PATTERN = /^[0-9a-f-]{36}$/
+const GAP_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 function parseSubmit(raw: unknown): ManualBrowserSubmit {
   const entry = record(raw)
