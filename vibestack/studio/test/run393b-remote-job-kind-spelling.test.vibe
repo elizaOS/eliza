@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { jobDir, jobText, jobValue, judge } from "../../remote/job.ts"
+
+it("A remote job reads past its spelling", () => {
+  assert.strictEqual(jobText(" run\u2066 "), "run")
+  const clock = { startedAt: 0, commandAt: 0, lastClientAt: 0, lastProgressAt: 0, confirmed: true, linked: false, needsClient: false, listening: false }
+  assert.deepStrictEqual(judge(clock, { kind: "service\u2069", orphanMs: 1000 } as never, 2000), { kind: "stop", reason: "orphaned" })
+  assert.deepStrictEqual(judge(clock, { kind: "result\u206a", ceilingMs: 10000, stallMs: 10000 } as never, 100), { kind: "go" })
+  assert.strictEqual(jobDir("run-1\ufe0f").endsWith("run-1"), true)
+  assert.deepStrictEqual(jobValue({ s: "live\u2069", boot: "boot\u206a", info: { argv: ["a b\u200c"], script: " /x/run.ts " } }), { s: "live", boot: "boot", info: { argv: ["a b\u200c"], script: " /x/run.ts " } })
+  assert.deepStrictEqual(jobValue({ ["s\u2066"]: "live", s: "finished" }), { s: "live" })
+  const cyclic: Record<string, unknown> = { s: "live\u2069" }; cyclic.self = cyclic
+  assert.strictEqual((jobValue(cyclic) as Record<string, unknown>).s, "live")
+})
