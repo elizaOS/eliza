@@ -1,0 +1,23 @@
+import { assert, it } from "@effect/vitest"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { buildTokenProject, loadTokens, sameTokenText, tokenText, writeTextIfChanged } from "../../design/project.ts"
+
+it("Design tokens read past their spelling", () => {
+  assert.strictEqual(tokenText("\ufeff {\"color\":{}}"), "{\"color\":{}}")
+  assert.isTrue(sameTokenText("\ufeffa\r\nb\u2066".replace("\u2066", ""), "a\nb"))
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "design-tokens-"))
+  const colors = Object.fromEntries(["background", "foreground", "card", "card-foreground", "popover", "popover-foreground", "primary", "primary-foreground", "secondary", "secondary-foreground", "muted", "muted-foreground", "accent", "accent-foreground", "destructive", "destructive-foreground", "border", "input", "ring", "ok", "warn", "info"].map((name) => [name, "oklch(1 0 0)"]))
+  fs.writeFileSync(path.join(directory, "tokens.json"), "\ufeff" + JSON.stringify({ color: { light: colors, dark: colors }, radius: "1rem", font: { sans: "Inter", mono: "Mono" } }))
+  assert.strictEqual(loadTokens(directory).radius, "1rem")
+  const generated = path.join(directory, "tokens.css")
+  fs.writeFileSync(generated, "\ufeff:root {}\r\n")
+  assert.isFalse(writeTextIfChanged(generated, ":root {}\n"))
+  assert.strictEqual(tokenText("\u2069{}"), "{}")
+  assert.strictEqual(tokenText("\u206a{}"), "{}")
+  assert.strictEqual(tokenText("\ufe0f{}"), "{}")
+  const built = buildTokenProject(directory + "\u2066")
+  assert.isTrue(built.every((file) => file.startsWith(path.join(directory, "generated"))))
+  assert.isFalse(fs.existsSync(directory + "\u2066"))
+})
