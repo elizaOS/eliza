@@ -6,6 +6,30 @@ import { parseCommandString } from "../run.ts";
 import { DEFAULT_MANIFEST_PATH, type EmulatorEntry, loadManifest } from "./registry.ts";
 import { saveJsonAtomic } from "./server.ts";
 
+// eslint-disable-next-line no-control-regex
+export function emulatorText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function emulatorSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+}
+
+export function emulatorValue(value: unknown): unknown {
+  if (typeof value === "string") return emulatorText(value)
+  if (Array.isArray(value)) return value.map((item) => emulatorValue(item))
+  if (typeof value === "object" && value !== null) {
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[emulatorText(key)] = emulatorValue(item)
+    return plain
+  }
+  return value
+}
+
+export function emulatorName(value: unknown): string {
+  return typeof value === "string" ? emulatorText(value) : ""
+}
+
 export const EMULATE_STATE_DIR = ".spec-cache/emulate";
 const DEFAULT_START_TIMEOUT_MS = 10_000;
 const DEFAULT_STOP_TIMEOUT_MS = 3_000;
@@ -68,9 +92,9 @@ export interface ListEmulatorProcessesResult {
   readonly pruned: readonly string[];
 }
 
-function sanitizeServiceSlug(service: string): string {
+export function emulatorServiceSlug(service: string): string {
   return (
-    service
+    emulatorText(service)
       .toLowerCase()
       .replace(/[^a-z0-9_-]+/g, "-")
       .replace(/^-+|-+$/g, "") || "emulator"
@@ -86,15 +110,16 @@ function logsDir(root: string): string {
 }
 
 function pidFileFor(root: string, service: string): string {
-  return path.join(pidsDir(root), `${sanitizeServiceSlug(service)}.json`);
+  return path.join(pidsDir(root), `${emulatorServiceSlug(service)}.json`);
 }
 
 function logFileFor(root: string, service: string): string {
-  return path.join(logsDir(root), `${sanitizeServiceSlug(service)}.log`);
+  return path.join(logsDir(root), `${emulatorServiceSlug(service)}.log`);
 }
 
 export function parseEmulatorStartCommand(raw: string): ParsedEmulatorCommand | undefined {
-  return parseCommandString(raw);
+  const parsed = parseCommandString(emulatorSource(raw));
+  return parsed === undefined ? undefined : emulatorValue(parsed) as ParsedEmulatorCommand;
 }
 
 export function isPidAlive(pid: number): boolean {
@@ -104,11 +129,12 @@ export function isPidAlive(pid: number): boolean {
     return true;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    return code === "EPERM";
+    return emulatorName(code) === "EPERM";
   }
 }
 
-function sendSignal(pid: number, signal: NodeJS.Signals): void {
+function sendSignal(pid: number, rawSignal: NodeJS.Signals): void {
+  const signal = emulatorText(rawSignal) as NodeJS.Signals;
   if (process.platform !== "win32") {
     try {
       process.kill(-pid, signal);
@@ -170,7 +196,8 @@ async function probeReadiness(
 ): Promise<boolean> {
   if (port === undefined) return true;
   if (healthPath) {
-    const normalized = healthPath.startsWith("/") ? healthPath : `/${healthPath}`;
+    const plainHealthPath = emulatorText(healthPath);
+    const normalized = plainHealthPath.startsWith("/") ? plainHealthPath : `/${plainHealthPath}`;
     try {
       const res = await fetchImpl(`http://127.0.0.1:${port}${normalized}`, {
         method: "GET",
@@ -184,16 +211,16 @@ async function probeReadiness(
   return probeTcpPort(port);
 }
 
-function urlForEntry(entry: Pick<EmulatorEntry, "kind" | "port">): string | undefined {
+export function emulatorUrlForEntry(entry: Pick<EmulatorEntry, "kind" | "port">): string | undefined {
   if (entry.port === undefined) return undefined;
-  if (entry.kind === "ws") return `ws://127.0.0.1:${entry.port}`;
-  if (entry.kind === "grpc") return `grpc://127.0.0.1:${entry.port}`;
+  if (emulatorName(entry.kind) === "ws") return `ws://127.0.0.1:${entry.port}`;
+  if (emulatorName(entry.kind) === "grpc") return `grpc://127.0.0.1:${entry.port}`;
   return `http://127.0.0.1:${entry.port}`;
 }
 
 function readLogTail(logPath: string, maxChars = 800): string {
   try {
-    const raw = fs.readFileSync(logPath, "utf8").trim();
+    const raw = emulatorSource(fs.readFileSync(logPath, "utf8")).trim();
     return raw.length > maxChars ? raw.slice(-maxChars) : raw;
   } catch {
     return "";
@@ -203,7 +230,7 @@ function readLogTail(logPath: string, maxChars = 800): string {
 function readProcessRecord(filePath: string): ManagedEmulatorProcess | undefined {
   if (!fs.existsSync(filePath)) return undefined;
   try {
-    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as Record<string, unknown>;
+    const parsed = emulatorValue(JSON.parse(emulatorSource(fs.readFileSync(filePath, "utf8")))) as Record<string, unknown>;
     if (
       typeof parsed.service !== "string"
       || typeof parsed.pid !== "number"
@@ -235,20 +262,21 @@ function loadAllRecords(root: string): Array<{ readonly filePath: string; readon
   if (!fs.existsSync(dir)) return [];
   const items: Array<{ readonly filePath: string; readonly record: ManagedEmulatorProcess }> = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+    if (!entry.isFile() || !emulatorText(entry.name).endsWith(".json")) continue;
     const filePath = path.join(dir, entry.name);
     const record = readProcessRecord(filePath);
     if (record) items.push({ filePath, record });
   }
-  return items.sort((a, b) => a.record.service.localeCompare(b.record.service));
+  return items.sort((a, b) => emulatorText(a.record.service).localeCompare(emulatorText(b.record.service)));
 }
 
 async function startSingleEmulator(
   resolvedRoot: string,
-  entry: EmulatorEntry,
+  rawEntry: EmulatorEntry,
   timeoutMs: number,
   fetchImpl: typeof fetch,
 ): Promise<StartedEmulatorProcess> {
+  const entry = emulatorValue(rawEntry) as EmulatorEntry;
   if (!entry.startCommand) {
     throw new Error(`Emulator "${entry.service}" has no startCommand configured in emulators/manifest.json`);
   }
@@ -341,7 +369,7 @@ async function startSingleEmulator(
   }
 
   child.unref();
-  const url = urlForEntry(entry);
+  const url = emulatorUrlForEntry(entry);
   const record: ManagedEmulatorProcess = {
     service: entry.service,
     pid,
@@ -362,20 +390,21 @@ export async function startEmulators(
   root: string,
   options?: StartEmulatorsOptions,
 ): Promise<readonly StartedEmulatorProcess[]> {
-  const resolvedRoot = path.resolve(root);
-  const manifestPath = options?.manifestPath ?? DEFAULT_MANIFEST_PATH;
-  const manifest = loadManifest(resolvedRoot, manifestPath);
+  const resolvedRoot = path.resolve(emulatorText(root));
+  const manifestPath = options?.manifestPath === undefined ? DEFAULT_MANIFEST_PATH : emulatorText(options.manifestPath);
+  const manifest = emulatorValue(loadManifest(resolvedRoot, manifestPath)) as ReturnType<typeof loadManifest>;
   const timeoutMs = options?.timeoutMs ?? DEFAULT_START_TIMEOUT_MS;
   const fetchImpl = options?.fetchImpl ?? fetch;
 
   let targets: readonly EmulatorEntry[];
-  if (options?.service) {
-    const entry = manifest.entries.find((e) => e.service === options.service);
+  if (options?.service && emulatorText(options.service)) {
+    const service = emulatorText(options.service);
+    const entry = manifest.entries.find((e) => emulatorText(e.service) === service);
     if (!entry) {
-      throw new Error(`Emulator "${options.service}" not found in ${manifestPath}`);
+      throw new Error(`Emulator "${service}" not found in ${manifestPath}`);
     }
     if (!entry.startCommand) {
-      throw new Error(`Emulator "${options.service}" has no startCommand configured in ${manifestPath}`);
+      throw new Error(`Emulator "${service}" has no startCommand configured in ${manifestPath}`);
     }
     targets = [entry];
   } else {
@@ -397,14 +426,15 @@ export async function stopEmulators(
   root: string,
   options?: StopEmulatorsOptions,
 ): Promise<readonly StoppedEmulatorProcess[]> {
-  const resolvedRoot = path.resolve(root);
+  const resolvedRoot = path.resolve(emulatorText(root));
   const timeoutMs = options?.timeoutMs ?? DEFAULT_STOP_TIMEOUT_MS;
 
-  if (options?.service) {
-    const pidPath = pidFileFor(resolvedRoot, options.service);
+  if (options?.service && emulatorText(options.service)) {
+    const service = emulatorText(options.service);
+    const pidPath = pidFileFor(resolvedRoot, service);
     const record = readProcessRecord(pidPath);
     if (!record) {
-      return [{ service: options.service, stopped: false, wasRunning: false }];
+      return [{ service, stopped: false, wasRunning: false }];
     }
     const alive = isPidAlive(record.pid);
     if (alive) await terminatePid(record.pid, timeoutMs);
@@ -428,14 +458,14 @@ export async function listEmulatorProcesses(
   root: string,
   options?: ListEmulatorProcessesOptions,
 ): Promise<ListEmulatorProcessesResult> {
-  const resolvedRoot = path.resolve(root);
+  const resolvedRoot = path.resolve(emulatorText(root));
   const fetchImpl = options?.fetchImpl ?? fetch;
   const all = loadAllRecords(resolvedRoot);
   const running: EmulatorProcessStatus[] = [];
   const pruned: string[] = [];
 
   for (const { filePath, record } of all) {
-    if (options?.service && record.service !== options.service) continue;
+    if (options?.service && emulatorText(record.service) !== emulatorText(options.service)) continue;
     if (!isPidAlive(record.pid)) {
       fs.rmSync(filePath, { force: true });
       pruned.push(record.service);
