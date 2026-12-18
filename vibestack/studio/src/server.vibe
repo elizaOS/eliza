@@ -55,22 +55,72 @@ interface Job extends JobView { fiber?: Fiber.Fiber<void> }
 error Refused { status: number; message: string; conflicts?: string[] }
 
 /** A line of an agent's JSON output, as a person would want to read it; undefined for bookkeeping. */
-function readable(line: string): string | undefined {
+// eslint-disable-next-line no-control-regex
+export function studioEvText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function studioEvSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const studioEvValueIdFields = new Set(["type", "kind", "name", "route", "method", "id", "source"])
+const studioEvValueSourceFields = new Set([])
+export function studioEvValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (studioEvValueIdFields.has(field)) return studioEvText(value)
+    if (studioEvValueSourceFields.has(field)) return studioEvSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(studioEvValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = studioEvText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (studioEvValueIdFields.has(field) || studioEvValueSourceFields.has(field)) ? field : clean
+      const cleaned = studioEvValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function studioEvName(value: unknown): string {
+  return typeof value === "string" ? studioEvText(value) : ""
+}
+
+export function readable(line: string): string | undefined {
   let e: any
   try { e = JSON.parse(line) } catch { return line }
   const clip = (s: string, n = 600) => { const chars = Array.from(s); return chars.length > n ? chars.slice(0, n).join("") + " …" : s }
   // Claude Code's stream-json
-  if (e.type === "assistant") return (e.message?.content ?? []).map((c: any) =>
-    c.type === "text" ? clip(c.text) : c.type === "tool_use" ? `▸ ${c.name} ${clip(String(c.input?.command ?? c.input?.file_path ?? c.input?.pattern ?? ""), 200)}` : "").filter(Boolean).join("\n") || undefined
+  if (studioEvText(e.type ?? "") === "assistant") return (e.message?.content ?? []).map((c: any) =>
+    studioEvText(c.type ?? "") === "text" ? clip(c.text) : studioEvText(c.type ?? "") === "tool_use" ? `▸ ${c.name} ${clip(String(c.input?.command ?? c.input?.file_path ?? c.input?.pattern ?? ""), 200)}` : "").filter(Boolean).join("\n") || undefined
   // The final message was already shown; the result says only how the run ended, and what it cost.
-  if (e.type === "result") return `${e.is_error ? "✗ failed" : "✓ done"}${e.total_cost_usd ? ` · $${Number(e.total_cost_usd).toFixed(2)}` : ""}`
+  if (studioEvText(e.type ?? "") === "result") return `${e.is_error ? "✗ failed" : "✓ done"}${e.total_cost_usd ? ` · $${Number(e.total_cost_usd).toFixed(2)}` : ""}`
   // Codex's --json events
   const item = e.item
-  if (e.type === "item.completed" && item?.type === "agent_message") return clip(item.text ?? "")
-  if (e.type === "item.started" && item?.type === "command_execution") return `▸ ${clip(item.command ?? "", 200)}`
-  if (e.type === "item.completed" && item?.type === "file_change") return `▸ edit ${(item.changes ?? []).map((c: any) => c.path).join(", ")}`
-  if (e.type === "item.completed" && item?.type === "error") return `! ${clip(item.message ?? "")}`
-  if (e.type === "turn.failed" || e.type === "error") return `✗ ${clip(e.error?.message ?? e.message ?? line)}`
+  if (studioEvText(e.type ?? "") === "item.completed" && studioEvText(item?.type ?? "") === "agent_message") return clip(item.text ?? "")
+  if (studioEvText(e.type ?? "") === "item.started" && studioEvText(item?.type ?? "") === "command_execution") return `▸ ${clip(item.command ?? "", 200)}`
+  if (studioEvText(e.type ?? "") === "item.completed" && studioEvText(item?.type ?? "") === "file_change") return `▸ edit ${(item.changes ?? []).map((c: any) => c.path).join(", ")}`
+  if (studioEvText(e.type ?? "") === "item.completed" && studioEvText(item?.type ?? "") === "error") return `! ${clip(item.message ?? "")}`
+  if (studioEvText(e.type ?? "") === "turn.failed" || studioEvText(e.type ?? "") === "error") return `✗ ${clip(e.error?.message ?? e.message ?? line)}`
   return undefined
 }
 
@@ -89,7 +139,7 @@ const protoRefused = (e: unknown) => (e instanceof PrototypeError ? new Refused(
 const DEFAULT_JSON_MAX_BYTES = 4 * 1024 * 1024
 
 effect function parseJsonBody(request: HttpServerRequest.HttpServerRequest, maxBytes: number = DEFAULT_JSON_MAX_BYTES): any!Refused {
-  if (request.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json") throw new Refused({ status: 415, message: "send application/json" })
+  if (studioEvText(request.headers["content-type"]?.split(";")[0] ?? "").toLowerCase() !== "application/json") throw new Refused({ status: 415, message: "send application/json" })
   const declared = Number(request.headers["content-length"])
   if (Number.isFinite(declared) && declared > maxBytes) throw new Refused({ status: 413, message: "request body too large" })
   const text = request.text catch effect () => { throw new Refused({ status: 400, message: "could not read request body" }) }
@@ -179,6 +229,7 @@ effect function makeSpawner(root: string) {
 
 /** Handle read-only POST endpoints that do not mutate session state. */
 effect function handleReadOnlyPost(tree: ProjectTree, simulator: Simulator, route: string, body: any) {
+  route = studioEvText(route)
   if (route === "/api/graph") {
     if (typeof body.file !== "string" || typeof body.text !== "string") throw new Refused({ status: 400, message: "file and text are required" })
     return json(200, graphOfDraft(tree, body.file, body.text))
@@ -196,6 +247,8 @@ effect function handleReadOnlyPost(tree: ProjectTree, simulator: Simulator, rout
 
 /** Handle a request other than a POST that needs no session: the Components view's catalog (./page/Components.tsx), absent when the project has none, and the preview; any other is refused. */
 effect function handleReadOnlyGet(tree: ProjectTree, slot: number, protoToken: string, method: string, route: string, allowedOrigins: readonly string[]) {
+  method = studioEvText(method)
+  route = studioEvText(route)
   if (method === "GET" && route === "/api/components") {
     const index = treeComponents(tree)
     if (!index) throw new Refused({ status: 404, message: "no component catalog: run the story generator" })
