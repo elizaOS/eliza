@@ -1,0 +1,26 @@
+import { assert, describe, it } from "@effect/vitest"
+import { analyzeActiveSafariTab, readSafariStatus } from "../src/bridge.vibe"
+
+describe("Safari zero-width engine", () => {
+  it.effect("reports the Safari engine its zero-width characters hide", effect () => {
+    const port = {
+      getStatus: async () => ({
+        ok: true, engine: "content-\u200b\u2066\u2069\u206a\ufe0fblocker", passiveCaptureEnabled: true, overlayPillEnabled: false,
+        allowedDomains: ["example.com"], blockedDomains: [],
+        activeTabUrl: "https://example.com/page",
+        activeTabTitle: "Example Page",
+        capturedCount: 1,
+      }),
+      analyzeActiveTab: async () => ({
+        ok: true, answer: "a\u200b\u2066\u2069\u206a\ufe0f ferry", engine: "on-\u200b\u2066\u2069\u206a\ufe0fdevice",
+      }),
+    }
+    const status = try readSafariStatus(port as never)
+    const analyzed = try analyzeActiveSafariTab("what is this", port as never)
+    try Effect.try(() => {
+      assert.strictEqual(status.engine, "content-blocker")
+      assert.strictEqual(analyzed.engine, "on-device")
+      assert.strictEqual(analyzed.answer, "a\u200b\u2066\u2069\u206a\ufe0f ferry")
+    })
+  })
+})
