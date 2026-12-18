@@ -1,0 +1,28 @@
+// spec/goals/index.md, "Only the owner's goals are returned in the selected status group"
+import { assert, it } from "@effect/vitest"
+import { goalRoutes, inMemoryGoalDirectory } from "../src/index.vibe"
+
+it.effect("the goals filter reads however its case is spelled (spec/goals/index.md, \"Only the owner's goals are returned in the selected status group\")", () => effect {
+  const directory = try inMemoryGoalDirectory({
+    goals: [
+      { ownerId: "owner-1", goalId: "goal-active", title: "Active", goalStatus: "GoalActive", goalReview: "ReviewIdle" },
+      { ownerId: "owner-1", goalId: "goal-archived", title: "Archived", goalStatus: "GoalArchived", goalReview: "ReviewIdle" },
+    ],
+  })
+  const routes = goalRoutes(async () => ({ ownerId: "owner-1", directory }))
+  const list = routes.find((route) => route.method === "GET" && route.path === "/api/goals")
+  const ask = (filter: string) => Effect.tryPromise(() =>
+    list!.handler({ parameters: new Map(), query: new Map([["filter", filter]]), body: undefined }))
+  const upper = try ask("ACTIVE")
+  const mixed = try ask("Active_Goals")
+  const hyphen = try ask("archived-goals")
+  const unknown = try ask("paused")
+  try Effect.try(() => {
+    assert.strictEqual(upper.status, 200)
+    assert.strictEqual((upper.body as { filter: string }).filter, "ActiveGoals")
+    assert.strictEqual(mixed.status, 200)
+    assert.strictEqual(hyphen.status, 200)
+    assert.strictEqual((hyphen.body as { filter: string }).filter, "ArchivedGoals")
+    assert.strictEqual(unknown.status, 400)
+  })
+})
