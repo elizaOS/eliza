@@ -69,6 +69,42 @@ type EmbedRequest =
   | { readonly kind: "EmbedBatch"; readonly texts: readonly string[] }
 
 module node {
+const EMBEDDING_ERROR_CODE_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+const EMBEDDING_ERROR_CODE_BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, lone surrogates, private-use or
+// unassigned code points, noncharacters) name nothing here: a value made only
+// of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; blank edges are stripped and a
+// visible value is otherwise returned unmutated. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible. A lone mark
+// dangling after whitespace at the trailing edge is stripped with it.
+export function embeddingErrorCodeText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(EMBEDDING_ERROR_CODE_BLANK_EDGE, "").replace(/\s[\p{M}\s]*$/u, "")
+  return cleaned.replace(EMBEDDING_ERROR_CODE_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+export function embeddingErrorCodeId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (embeddingErrorCodeText(trimmed) !== trimmed) return undefined
+  return trimmed.replace(EMBEDDING_ERROR_CODE_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
+// An error code is a parsed token compared against expected codes, not
+// visible text recorded as given: blank-rendering characters name nothing
+// wherever they sit, so they are stripped throughout before the code is
+// stored or compared, while an all-blank code still reads as absent.
+export function embeddingErrorCodeValue(value: string | undefined): string | undefined {
+  const cleaned = embeddingErrorCodeText(value)
+  return cleaned === undefined ? undefined : cleaned.replace(EMBEDDING_ERROR_CODE_BLANK_RENDERING, "").trim()
+}
+
   /** @throws {never} */
   export function readResponseHeaders(response: Response): Record<string, string> {
     const out: Record<string, string> = {}
@@ -90,8 +126,8 @@ module node {
     let current: unknown = cause
     for (let depth = 0; depth < 6 && typeof current === "object" && current !== null; depth += 1) {
       const record = current as { code?: unknown; status?: unknown; statusCode?: unknown; cause?: unknown }
-      if (code === undefined && typeof record.code === "string" && record.code.length > 0) {
-        code = record.code
+      if (code === undefined && typeof record.code === "string") {
+        code = embeddingErrorCodeValue(record.code)
       }
       if (status === undefined) {
         const candidate = typeof record.statusCode === "number"
@@ -108,7 +144,8 @@ module node {
     return { message, code, status }
   }
 }
-import { extractErrorInfo, readResponseHeaders } from node
+import { embeddingErrorCodeId, embeddingErrorCodeText, embeddingErrorCodeValue, extractErrorInfo, readResponseHeaders } from node
+export { embeddingErrorCodeId, embeddingErrorCodeText, embeddingErrorCodeValue }
 import { requestEmbedding } from "./request.egress.vibe"
 
 function normalizeBaseUrl(baseUrl: string): string {
