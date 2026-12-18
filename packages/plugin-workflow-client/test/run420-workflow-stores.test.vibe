@@ -36,6 +36,14 @@ it.effect("A cleared list stays cleared, one run id keeps one number, a gone run
     try history.output(1, 1, { number: all[0].number, raw: run("r1", "w1"), approvals: [] })
     try history.store(1, 1, undefined, [{ id: "r9", startedAt: 4, status: "Done" }])
     assert.strictEqual((try history.view(1, 1)).opened, undefined)
+    // The stale in-flight output read for the gone run lands after the
+    // refresh: output must not put it back either.
+    try history.output(1, 1, { number: all[0].number, raw: run("r1", "w1"), approvals: [] })
+    assert.strictEqual((try history.view(1, 1)).opened, undefined)
+    // A run the history still holds still opens.
+    const held = (try history.view(1, 1)).all[0]
+    try history.output(1, 1, { number: held.number, raw: run("r9", "w1"), approvals: [] })
+    assert.strictEqual((try history.view(1, 1)).opened?.raw.id, "r9")
 
     const first = try refs.number("a/b", run("c", "w1"))
     const second = try refs.number("a", run("b/c", "w2"))

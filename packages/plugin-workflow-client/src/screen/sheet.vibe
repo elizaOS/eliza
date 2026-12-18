@@ -76,7 +76,10 @@ export const workflowHistory = Layer.sync(WorkflowHistory, () => {
     }),
     output: (owner: number, row: number, opened: OpenedRun) => sync(() => {
       const words = kept.snapshot()
-      if (words.owner === owner && words.row === row) kept.set({ ...words, opened })
+      // The same guard as store, on this write path too: a stale in-flight
+      // output read landing after a refresh must not reopen a run the
+      // refreshed history no longer holds.
+      if (words.owner === owner && words.row === row && words.all.some((run) => run.id === opened.raw.id)) kept.set({ ...words, opened })
     }),
     clear: () => sync(() => { kept.set(empty); numbers.clear() }),
   }
