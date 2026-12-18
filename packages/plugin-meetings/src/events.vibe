@@ -224,7 +224,10 @@ export class MeetingEventEmitter {
   }
 
   emitStatus(session: MeetingSession): void {
-    if (!meetingsEventStatus(session)) return
+    if (!meetingsEventStatus(session)) {
+      logger.debug({ sessionId: session.id }, "[MeetingService] meeting status suppressed: session names nothing visible")
+      return
+    }
     this.broadcast({ type: "meeting-status", session })
   }
 

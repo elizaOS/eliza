@@ -1,6 +1,6 @@
 // spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"
 import { assert, it } from "@effect/vitest"
-import { meetingsEventId, meetingsEventText, meetingsEventStatus, meetingsEventValue } from "../src/events.vibe"
+import { MeetingEventEmitter, meetingsEventId, meetingsEventText, meetingsEventStatus, meetingsEventValue } from "../src/events.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(meetingsEventText("\u200b"), undefined)
@@ -31,6 +31,11 @@ it("emit no meeting status by a blank-rendering session or transcript identity",
   assert.strictEqual(meetingsEventStatus({ id: "session-1", title: "\u200b" }), false)
   assert.strictEqual(meetingsEventStatus({ id: "session-1" }), true)
   assert.strictEqual(meetingsEventValue(" owner "), "owner")
+  const sent: object[] = []
+  const emitter = new MeetingEventEmitter({ services: new Map([["connector-setup", [{ broadcastWs: (event: object) => { sent.push(event) } }]]]) } as never)
+  emitter.emitStatus({ id: "session-1" } as never)
+  emitter.emitStatus({ id: "\u200b" } as never)
+  assert.strictEqual(sent.length, 1)
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
