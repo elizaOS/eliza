@@ -21,6 +21,10 @@ module edge {
     return `${prefix}-${randomUUID()}`
   }
   /** @throws {never} */
+  export function copied<T>(value: T): T {
+    return JSON.parse(JSON.stringify(value)) as T
+  }
+  /** @throws {never} */
   export function parsed(text: string): unknown {
     try {
       return JSON.parse(text)
@@ -43,7 +47,7 @@ module edge {
     await rename(temporary, file)
   }
 }
-import { deliveriesFile, documentFile, newId, parsed, readText, writeAtomic } from edge
+import { copied, deliveriesFile, documentFile, newId, parsed, readText, writeAtomic } from edge
 
 export { newId }
 
@@ -101,7 +105,7 @@ export function reminderRecordsStore(stateDirectory: string): Layer.Layer<Remind
     }),
     pendingForOwner: (ownerId) => lock.withPermits(1)(effect {
       const rows = try loadDeliveries()
-      return rows.filter((row) => row.ownerId === ownerId && (row.deliveryStatus === "ReminderPending" || row.deliveryStatus === "ReminderSnoozed"))
+      return rows.filter((row) => row.ownerId === ownerId && (row.deliveryStatus === "ReminderPending" || row.deliveryStatus === "ReminderSnoozed")).map((row) => ({ ...row }))
     }),
   })
 }
@@ -199,7 +203,7 @@ export function remindersStore(options: RemindersStoreOptions): RemindersStore {
 
   return {
     now: () => sync(clock),
-    read: () => lock.withPermits(1)(load()),
+    read: () => lock.withPermits(1)(effect { return copied(try load()) }),
     change: (work) => lock.withPermits(1)(change(work)),
     stash: (item) => sync(() => stash(item)),
     stashed: (id) => sync(() => deleted.get(id)),
