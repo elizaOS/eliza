@@ -92,10 +92,12 @@ export effect function receiveLocationWatchEvent(input: unknown) {
 }
 
 export effect function readCurrentDeviceLocation(client: LocationClient, options?: LocationOptions) {
+  const permission = try tryPromise(() => client.checkPermissions())
+  if (toSpecGrant(accessOf(permission)) === "NoLocation") return { kind: "permission-denied" } as const
   const reading = try tryPromise(() => client.getCurrentPosition(options))
   if (reading.kind !== "fix") return reading
-  const permission = try tryPromise(() => client.checkPermissions())
-  const grant = toSpecGrant(accessOf(permission))
+  const currentPermission = try tryPromise(() => client.checkPermissions())
+  const grant = toSpecGrant(accessOf(currentPermission))
   const nowMs = try Clock.currentTimeMillis
   const maxAgeMs = options?.maxAge ?? 0
   const fix = toSpecFix(reading.coords, reading.source === "cached")
