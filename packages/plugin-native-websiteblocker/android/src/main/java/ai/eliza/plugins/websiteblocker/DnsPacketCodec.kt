@@ -35,6 +35,15 @@ object DnsPacketCodec {
             return null
         }
 
+        // A fragment's payload is not a whole UDP datagram: a non-first
+        // fragment carries no UDP header at headerLength, and a first
+        // fragment with MF set carries only part of the DNS message.
+        // The DF flag (0x4000) does not fragment and stays allowed.
+        val flagsAndFragmentOffset = readUInt16(packet, 6)
+        if ((flagsAndFragmentOffset and 0x3FFF) != 0) {
+            return null
+        }
+
         val destinationAddress = packet.copyOfRange(16, 20)
         if (!destinationAddress.contentEquals(expectedDnsAddress.address)) {
             return null
