@@ -83,6 +83,8 @@ export function decodeClefResult(request: ClefDecisionRequest, raw: unknown): Cl
     const { choice, probabilities } = decoded.value
     const selected: DecisionChoiceValue = choice === null ? { tag: "DecisionNoMatch" } : { tag: "DecisionCandidateId", id: choice }
     if (!decisionChoiceOffered(candidates, selected) || !decisionProbabilityKeysFit(candidates, Object.keys(probabilities))) return undefined
+    const probabilityTotal = Object.values(probabilities).reduce((total, probability) => total + probability, 0)
+    if (choice === null ? probabilityTotal > 1 + 1e-6 : Math.abs(probabilityTotal - 1) > 1e-6) return undefined
   }
   return decoded.value
 }
