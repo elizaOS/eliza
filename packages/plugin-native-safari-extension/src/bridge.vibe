@@ -146,6 +146,13 @@ export effect function readSafariStatus(port: SafariExtensionPlugin = SafariExte
 export effect function updateSafariPolicy(policy: SafariPolicyUpdate, port: SafariExtensionPlugin = SafariExtension) {
   const normalizedAllowed = policy.allowedDomains?.map(normalizeSafariDomain).filter((entry) => entry !== "")
   const normalizedBlocked = policy.blockedDomains?.map(normalizeSafariDomain).filter((entry) => entry !== "")
+  if ((policy.allowedDomains !== undefined && policy.allowedDomains.length > 0 && normalizedAllowed?.length === 0) ||
+      (policy.blockedDomains !== undefined && policy.blockedDomains.length > 0 && normalizedBlocked?.length === 0)) {
+    throw new SafariActionRefused({
+      reason: "A Safari policy list with no valid domain cannot replace the current list.",
+      domain: "",
+    })
+  }
   return try nativeReply("ElizaSafariExtension", "updatePolicy", SafariOkReplySchema, () => port.updatePolicy({
     ...(policy.passiveCaptureEnabled === undefined ? {} : { passiveCaptureEnabled: policy.passiveCaptureEnabled }),
     ...(policy.overlayPillEnabled === undefined ? {} : { overlayPillEnabled: policy.overlayPillEnabled }),
