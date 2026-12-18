@@ -1,0 +1,25 @@
+// spec/files/screen/change.md, "Story: Share what I selected"
+import { assert, it } from "@effect/vitest"
+import { sharePathsByVolume } from "../src/screen/storage.vibe"
+
+it.effect("a share selection keeps every volume, in selection order, and refuses an unsafe path", effect () => {
+  try Effect.try(() => {
+    const groups = sharePathsByVolume([
+      { volume: "sd", path: "Photos/b.jpg", kind: "Image" },
+      { volume: "primary", path: "Download/a.pdf", kind: "Document" },
+      { volume: "sd", path: "Photos/c.jpg", kind: "Image" },
+    ])
+    assert.deepStrictEqual(groups === undefined ? undefined : [...groups], [
+      ["sd", ["Photos/b.jpg", "Photos/c.jpg"]],
+      ["primary", ["Download/a.pdf"]],
+    ])
+    assert.strictEqual(sharePathsByVolume([{ volume: "primary", path: "../secret.txt", kind: "Document" }]), undefined)
+    assert.strictEqual(sharePathsByVolume([{ volume: "primary", path: "/Download/a.pdf", kind: "Document" }]), undefined)
+    assert.strictEqual(sharePathsByVolume([{ volume: "primary", path: "Download", kind: "Folder" }]), undefined)
+    assert.strictEqual(sharePathsByVolume([
+      { volume: "primary", path: "Download/a.pdf", kind: "Document" },
+      { volume: "primary", path: "Download/a.pdf", kind: "Document" },
+    ]), undefined)
+    assert.strictEqual(sharePathsByVolume([]), undefined)
+  })
+})
