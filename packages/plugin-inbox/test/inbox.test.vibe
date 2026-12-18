@@ -44,6 +44,23 @@ import {
   type InboundMessage,
 } from "../src/index.vibe"
 import { Schemas as ManagedReadSchemas } from "../gen/inbox__managedRead.effect.vibe"
+import { fetchInboxItems } from "../src/inbox/aggregate.vibe"
+
+it("keeps the newest messages when applying a per-platform limit", async () => {
+  const runtime = ownerRuntime("inbox-limit-newest")
+  const item = (id: string, receivedAt: string) =>
+    ({ id, platform: "gmail", receivedAt, sender: "a@example.com", subject: id, body: "" }) as unknown as InboundMessage
+  setInboxFetchers(runtime, {
+    gmail: async () => [
+      item("old", "2026-01-01T00:00:00.000Z"),
+      item("mid", "2026-01-02T00:00:00.000Z"),
+      item("new", "2026-01-03T00:00:00.000Z"),
+    ],
+  })
+  const result = await fetchInboxItems({ runtime, platforms: ["gmail"], limit: 2 })
+  assert.deepStrictEqual(result.merged.map((entry) => entry.id), ["new", "mid"])
+  assert.deepStrictEqual(result.capped, ["gmail"])
+})
 
 class TestCloudLinkService extends Service implements CloudLinkService {
   static override serviceType = "cloud"
