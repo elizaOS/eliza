@@ -36,21 +36,23 @@ export const formatPosts = ({
 }) => {
   const entityById = new Map(entities.map((entity) => [entity.id, entity]))
 
-  const groupedMessages: { [roomId: string]: Memory[] } = {}
+  const groupedMessages = new Map<string, Memory[]>()
   messages.forEach((message) => {
     if (message.roomId) {
-      if (!groupedMessages[message.roomId]) {
-        groupedMessages[message.roomId] = []
+      const roomMessages = groupedMessages.get(message.roomId)
+      if (roomMessages) {
+        roomMessages.push(message)
+      } else {
+        groupedMessages.set(message.roomId, [message])
       }
-      groupedMessages[message.roomId].push(message)
     }
   })
 
-  Object.values(groupedMessages).forEach((roomMessages) => {
+  groupedMessages.forEach((roomMessages) => {
     roomMessages.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))
   })
 
-  const sortedRooms = Object.entries(groupedMessages).sort(
+  const sortedRooms = [...groupedMessages.entries()].sort(
     ([, messagesA], [, messagesB]) => {
       const lastMessageB = messagesB[messagesB.length - 1]
       const lastMessageA = messagesA[messagesA.length - 1]
