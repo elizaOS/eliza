@@ -1,6 +1,7 @@
 // spec/x/index.md, "Story: Respect the X account's direct-message and autonomous publishing policy"
 import { assert, it } from "@effect/vitest"
-import { xAccessGate } from "../src/auth.vibe"
+import { getConnectorAccountManager } from "@elizaos/core"
+import { materializeEnvAccountIfMissing, xAccessGate } from "../src/auth.vibe"
 
 function runtimeWithDmPolicy(settingPolicy?: string) {
   return {
@@ -24,4 +25,18 @@ it("reports a fail-closed access gate unless the DM policy is open", () => {
       `TWITTER_DM_POLICY=${String(settingPolicy)}`,
     )
   }
+})
+
+it("reconciles the stored gate when the DM policy tightens after materialization", async () => {
+  let settingPolicy: string | undefined = "open"
+  const runtime = {
+    getSetting: (key: string) => (key === "TWITTER_DM_POLICY" ? settingPolicy : undefined),
+    getSecret: () => "test-secret",
+  } as never
+  await materializeEnvAccountIfMissing(runtime)
+  const manager = getConnectorAccountManager(runtime)
+  assert.strictEqual((await manager.getAccount("x", "default"))?.accessGate, "open")
+  settingPolicy = "allowlist"
+  await materializeEnvAccountIfMissing(runtime)
+  assert.strictEqual((await manager.getAccount("x", "default"))?.accessGate, "pairing")
 })
