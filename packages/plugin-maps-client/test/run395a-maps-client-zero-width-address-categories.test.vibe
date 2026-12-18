@@ -1,0 +1,19 @@
+import { assert, describe, it } from "@effect/vitest"
+import { place } from "../src/client/contracts.vibe"
+
+describe("place zero-width address and categories", () => {
+  it.effect("shows the address and categories their zero-width characters hide", effect () => {
+    const kept = try place({
+      providerId: "cloud", id: "place-1", name: "Ferry Building",
+      coordinate: { latitude: 37.7955, longitude: -122.3937 },
+      address: "1 Ferry\u200b\u0007 Building\u2066\u2069\u206a\ufe0f",
+      categories: ["fer\u2066ry\u001b\u2069\u200b\u206a\ufe0f", "cafe"],
+      attribution: "OpenStreetMap contributors",
+      fetchedAt: 1700000000000,
+    })
+    try Effect.try(() => {
+      assert.strictEqual(kept.address, "1 Ferry Building")
+      assert.deepStrictEqual(kept.categories, ["ferry", "cafe"])
+    })
+  })
+})
