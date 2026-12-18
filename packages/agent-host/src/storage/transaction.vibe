@@ -6,22 +6,39 @@ module node {
     query<R>(text: string, params?: unknown[]): Promise<{ rows: R[]; affectedRows?: number }>
   }
 
-  export function sqlConnection(value: object, store: string): Sql {
-    if (!("query" in value) || typeof value.query !== "function") throw new TypeError(`The ${store} needs a SQL connection`)
-    return value as Sql
+  // eslint-disable-next-line no-control-regex
+  export function storeText(value: string): string {
+    return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+  }
+
+  export function sqlConnection(value: object, rawStore: string): Sql {
+    const store = storeText(rawStore)
+    if ("query" in value && typeof value.query === "function") return value as Sql
+    const keys = new Set<string>()
+    for (let proto: object | null = value; proto !== null && proto !== Object.prototype; proto = Object.getPrototypeOf(proto)) {
+      for (const key of Object.getOwnPropertyNames(proto)) keys.add(key)
+    }
+    const matches = [...keys].filter((entry) => storeText(entry) === "query" && typeof (value as Record<string, unknown>)[entry] === "function")
+    if (matches.length > 1) throw new TypeError(`The ${store} connection has duplicate query methods`)
+    const key = matches[0]
+    if (key === undefined) throw new TypeError(`The ${store} needs a SQL connection`)
+    const query = (value as Record<string, unknown>)[key] as Sql["query"]
+    return { ...value, query: query.bind(value) } as Sql
   }
 
   export function withinTransaction<A>(adapter: IDatabaseAdapter, store: string, work: (sql: Sql) => Promise<A>): Promise<A> {
-    return adapter.transaction(async (tx) => await work(sqlConnection(await tx.getConnection(), store)))
+    return adapter.transaction(async (tx) => await work(sqlConnection(await tx.getConnection(), storeText(store))))
   }
 }
-export { sqlConnection, withinTransaction, type Sql } from node
+import { storeText } from node
+export { sqlConnection, storeText, withinTransaction, type Sql } from node
 
 export effect function currentFiber() {
   return try withFiberSucceed((fiber) => fiber.id)
 }
 
-export effect function readFirst<A>(reads: Map<number, A>, store: string) {
+export effect function readFirst<A>(reads: Map<number, A>, rawStore: string) {
+  const store = storeText(rawStore)
   const fiber = try currentFiber()
   const read = reads.get(fiber)
   reads.delete(fiber)

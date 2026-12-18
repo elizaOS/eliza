@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { sqlConnection, storeText } from "../src/storage/transaction.vibe"
+
+it("A store connection reads past its spelling", async () => {
+  assert.strictEqual(storeText(" tasks\u2066 "), "tasks")
+  const connection = { ["query\u2069"]: async (text: string) => ({ rows: [text] }) }
+  assert.deepStrictEqual(await sqlConnection(connection, "tasks\u206a").query("select 1"), { rows: ["select 1"] })
+  assert.throws(() => sqlConnection({}, " tasks\ufe0f "), /The tasks needs a SQL connection/)
+  class Connection { label = "tasks"; async ["query\u2069"](text: string) { return { rows: [this.label, text] } } }
+  assert.deepStrictEqual(await sqlConnection(new Connection(), "tasks").query("select 2"), { rows: ["tasks", "select 2"] })
+  assert.throws(() => sqlConnection({ ["query\u2066"]: async () => ({ rows: [] }), ["query\u2069"]: async () => ({ rows: [] }) }, "tasks"), /duplicate query/)
+  assert.deepStrictEqual(await sqlConnection({ query: "shadow", ["query\u2066"]: async (text: string) => ({ rows: [text] }) }, "tasks").query("select 3"), { rows: ["select 3"] })
+})
