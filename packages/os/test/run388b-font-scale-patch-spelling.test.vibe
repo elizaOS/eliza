@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { applyFontScaleOnChange, fontScaleSource, fontScaleText } from "../browser/chromium/font-scale-on-change.mjs"
+
+it("A font scale patch reads past its spelling", () => {
+  assert.strictEqual(fontScaleText(" ChromeActivitySessionTracker.java\u2066 "), "ChromeActivitySessionTracker.java")
+  assert.strictEqual(fontScaleSource("\ufeffimport android.text.TextUtils;\u2069"), "import android.text.TextUtils;")
+  const seen: string[] = []
+  applyFontScaleOnChange((path: string, apply: (source: string) => string) => { seen.push(path); apply("source\u206a") }, (source: string, oldText: string, newText: string, label: string) => { seen.push(source, label); return newText })
+  assert.include(seen[0] ?? "", "ChromeActivitySessionTracker.java")
+  assert.strictEqual(seen[1], "source")
+  assert.strictEqual(fontScaleText("configuration callback imports\ufe0f"), "configuration callback imports")
+})

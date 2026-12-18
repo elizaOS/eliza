@@ -12,7 +12,19 @@
  * during a session, for each profile the session started. The value still comes from the
  * application configuration, which Android has updated before it calls these callbacks.
  */
+export function fontScaleText(value) {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim();
+}
+
+export function fontScaleSource(value) {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "");
+}
+
 export function applyFontScaleOnChange(edit, replaceOnce) {
+  const plainReplace = (source, oldText, newText, label) => replaceOnce(fontScaleSource(source), fontScaleSource(oldText), fontScaleSource(newText), fontScaleText(label));
+  const plainEdit = (path, apply) => edit(fontScaleText(path), (source) => apply(fontScaleSource(source)));
+  edit = plainEdit;
+  replaceOnce = plainReplace;
   edit(
     "chrome/android/java/src/org/chromium/chrome/browser/ChromeActivitySessionTracker.java",
     (source) => {
