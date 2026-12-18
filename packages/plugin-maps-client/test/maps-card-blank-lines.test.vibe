@@ -1,0 +1,14 @@
+// spec/maps/attribution.md, "Only the reply to the latest request, for the current view, is shown"
+import { assert, it } from "@effect/vitest"
+import { appendMapsCard, serializeMapsCard, withoutMapsCards, type MapsCard } from "../src/cards.vibe"
+
+const card: MapsCard = { kind: "place", place: { name: "Ferry Building", latitude: 37.7955, longitude: -122.3937, provider: "openstreetmap", providerPlaceId: "node/1", categories: [] }, attribution: null }
+
+it.live(`Removing a maps card keeps the blank lines elsewhere in the reply (spec/maps/attribution.md, "Only the reply to the latest request, for the current view, is shown")`, effect () => {
+  const spaced = "First paragraph.\n\n\n\nSecond paragraph."
+  try Effect.try(() => assert.deepStrictEqual(withoutMapsCards(appendMapsCard(spaced, card)), spaced))
+  const marker = serializeMapsCard(card)
+  try Effect.try(() => assert.deepStrictEqual(withoutMapsCards(`Before.\n\n${marker}\n\nAfter.`), "Before.\n\nAfter."))
+  try Effect.try(() => assert.deepStrictEqual(withoutMapsCards(`Before.\n${marker}\nAfter.`), "Before.\nAfter."))
+  try Effect.try(() => assert.deepStrictEqual(withoutMapsCards(marker), ""))
+})
