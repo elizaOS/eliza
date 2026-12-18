@@ -58,7 +58,7 @@ schema Done {
 }
 
 export function slackAgent(connection: SlackAgentConnection, http: Layer.Layer<HttpClient.HttpClient>): SlackAgent {
-  effect function call<A, I>(method: "GET" | "POST", path: string, schema: Schema.Codec<A, I>, body?: unknown): A!SlackAgentFailed {
+  effect function call<A, I>(method: "GET" | "POST", path: string, schema: Schema.Codec<A, I>, body?: unknown, binds?: (answer: A) => boolean): A!SlackAgentFailed {
     const base = method === "GET" ? HttpClientRequest.get(connection.base + path) : HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(connection.base + path), body ?? {})
     const request = connection.authorization === undefined ? base : HttpClientRequest.setHeader(base, "authorization", Redacted.value(connection.authorization))
     const exchange = effect {
@@ -70,7 +70,9 @@ export function slackAgent(connection: SlackAgentConnection, http: Layer.Layer<H
           ? new SlackAgentFailed({ status: response.status, code: failure.value.error.code, message: failure.value.error.message })
           : unreadable(response.status)
       }
-      return Schema.decodeUnknownEffect(schema)(json) catch effect () => { throw unreadable(response.status) }
+      const answer = try Schema.decodeUnknownEffect(schema)(json) catch effect () => { throw unreadable(response.status) }
+      if (binds !== undefined && !binds(answer)) throw unreadable(response.status)
+      return answer
     }
     provide http {
       return try exchange
@@ -100,9 +102,9 @@ export function slackAgent(connection: SlackAgentConnection, http: Layer.Layer<H
     commands: (accountId) => Effect.map(call("GET", `${account(accountId)}/commands`, SlackCommandsWire), (listed) => listed.commands),
     runCommand: (accountId, request) => call("POST", `${account(accountId)}/commands`, SlackCommandResultWire, request),
     drafts: () => Effect.map(call("GET", "/api/slack/drafts", SlackDraftsWire), (listed) => listed.drafts),
-    revise: (draftId, text) => call("POST", `/api/slack/drafts/${piece(draftId)}/revise`, SlackDraftWire, { text }),
-    approve: (draftId, revision) => call("POST", `/api/slack/drafts/${piece(draftId)}/approve`, SlackDraftWire, { revision }),
-    decline: (draftId) => call("POST", `/api/slack/drafts/${piece(draftId)}/decline`, SlackDraftWire),
+    revise: (draftId, text) => call("POST", `/api/slack/drafts/${piece(draftId)}/revise`, SlackDraftWire, { text }, (answer) => answer.id === draftId),
+    approve: (draftId, revision) => call("POST", `/api/slack/drafts/${piece(draftId)}/approve`, SlackDraftWire, { revision }, (answer) => answer.id === draftId),
+    decline: (draftId) => call("POST", `/api/slack/drafts/${piece(draftId)}/decline`, SlackDraftWire, undefined, (answer) => answer.id === draftId),
     front: (accountId, channel) => Effect.asVoid(call("POST", "/api/slack/front", Done, { ...(accountId === undefined ? {} : { accountId }), ...(channel === undefined ? {} : { channel }) })),
     activity: (after, shown) => call("GET", `/api/slack/activity${query({ after: String(after), account: shown?.accountId, channel: shown?.channel })}`, SlackActivityPageWire),
   }
