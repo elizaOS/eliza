@@ -534,6 +534,9 @@ export class MeetingTranscriptWriter {
   }
 
   async start(input: StartMeetingTranscriptInput): Promise<Transcript> {
+    if (!meetingsWriterStart(input)) {
+      throw new Error("[MeetingService] transcript start names no visible writer identity")
+    }
     const createdAt = this.now()
     const transcript: Transcript = {
       id: this.transcriptId,
@@ -636,6 +639,9 @@ export class MeetingTranscriptWriter {
   }
 
   async finalize(input: FinalizeMeetingTranscriptInput): Promise<Transcript> {
+    if (!meetingsWriterFinalize(input)) {
+      throw new Error("[MeetingService] transcript finalize names no visible writer identity")
+    }
     if (!this.transcript || !this.input) {
       throw new Error("[MeetingService] finalize called before transcript start")
     }
