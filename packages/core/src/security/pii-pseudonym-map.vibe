@@ -588,15 +588,21 @@ module edge {
           state.clusterId,
           attempt,
         )
-        const lower = candidate.toLowerCase()
-        if (this.pseudonymsLower.has(lower)) continue
-        if (this.aliasOwners.has(lower)) continue
-        if (this.blocklistLower.has(lower)) continue
-        return candidate
+        if (this.pseudonymAvailable(candidate)) return candidate
       }
 
-      const fallback = `${mintSurrogate(this.salt, state.kind, state.clusterId, 0)} ${this.clusters.size.toString(36)}x`
-      return fallback
+      const base = mintSurrogate(this.salt, state.kind, state.clusterId, 0)
+      for (let tag = this.clusters.size; ; tag += 1) {
+        const fallback = `${base} ${tag.toString(36)}x`
+        if (this.pseudonymAvailable(fallback)) return fallback
+      }
+    }
+
+    private pseudonymAvailable(candidate: string): boolean {
+      const lower = candidate.toLowerCase()
+      return !this.pseudonymsLower.has(lower)
+        && !this.aliasOwners.has(lower)
+        && !this.blocklistLower.has(lower)
     }
 
     private remint(state: ClusterState): void {
