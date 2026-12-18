@@ -2,6 +2,7 @@
 import {
   DEFAULT_CONNECTOR_ACCOUNT_ID,
   normalizeConnectorAccountId,
+  parseChannelPolicyValue,
   selectDefaultConnectorAccountId,
   type IAgentRuntime,
 } from "@elizaos/core"
@@ -139,13 +140,20 @@ function filterDefined<T extends object>(obj: T): Partial<T> {
 }
 
 function parseDmPolicy(raw: unknown): IMessageAccountConfig["dmPolicy"] | undefined {
-  if (raw === "open" || raw === "allowlist" || raw === "pairing" || raw === "disabled") return raw
-  return undefined
+  return parseChannelPolicyValue(raw, [
+    "open",
+    "allowlist",
+    "pairing",
+    "disabled",
+  ]) as IMessageAccountConfig["dmPolicy"] | undefined
 }
 
 function parseGroupPolicy(raw: unknown): IMessageAccountConfig["groupPolicy"] | undefined {
-  if (raw === "open" || raw === "allowlist" || raw === "disabled") return raw
-  return undefined
+  return parseChannelPolicyValue(raw, [
+    "open",
+    "allowlist",
+    "disabled",
+  ]) as IMessageAccountConfig["groupPolicy"] | undefined
 }
 
 function mergeIMessageAccountConfig(runtime: IAgentRuntime, accountId: string): IMessageAccountConfig {

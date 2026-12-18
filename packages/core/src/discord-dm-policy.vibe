@@ -1,4 +1,6 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { parseChannelPolicyValue } from "./utils/channel-policy.vibe"
+
 export interface DiscordDmPolicyMetadata {
   dmPolicy?: "open" | "disabled" | "allowlist" | "pairing"
   ownerDiscordUserId?: string
@@ -10,7 +12,10 @@ export function isDiscordDmSenderAllowed(
   metadata: DiscordDmPolicyMetadata,
   authorId: string,
 ): boolean {
-  const dmPolicy = metadata.dmPolicy ?? "open"
+  const dmPolicy =
+    metadata.dmPolicy == null
+      ? "open"
+      : parseChannelPolicyValue(metadata.dmPolicy)
   if (dmPolicy === "open") return true
   if (dmPolicy === "disabled") return false
 

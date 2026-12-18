@@ -1,0 +1,74 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+
+const INVISIBLE = /[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0]/gu
+export const CHANNEL_POLICY_VALUES = [
+  "open",
+  "allowlist",
+  "pairing",
+  "disabled",
+] as const
+export type ChannelPolicyValue = (typeof CHANNEL_POLICY_VALUES)[number]
+const ALIASES: Readonly<Record<string, ChannelPolicyValue>> = {
+  open: "open", public: "open", unrestricted: "open",
+  anyone: "open", everyone: "open", telegramopen: "open",
+  "telegram open": "open", xdmopen: "open", "x dm open": "open",
+  allowlist: "allowlist", "allow list": "allowlist",
+  allowlisted: "allowlist", whitelist: "allowlist",
+  "white list": "allowlist", whitelisted: "allowlist",
+  telegramallowlist: "allowlist", "telegram allowlist": "allowlist",
+  xdmallowlist: "allowlist", "x dm allowlist": "allowlist",
+  pairing: "pairing", pair: "pairing",
+  telegrampairing: "pairing", "telegram pairing": "pairing",
+  xdmpairing: "pairing", "x dm pairing": "pairing",
+  disabled: "disabled", disable: "disabled", off: "disabled",
+  none: "disabled", closed: "disabled", deny: "disabled",
+  "deny all": "disabled", "no one": "disabled", nobody: "disabled",
+  telegramdisabled: "disabled", "telegram disabled": "disabled",
+  xdmdisabled: "disabled", "x dm disabled": "disabled",
+}
+function cleaned(value: string): string {
+  return value
+    .normalize("NFKC")
+    .replace(INVISIBLE, "")
+    .replace(/[’‘]/gu, "'")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .replace(/^(['"])(.*)\1$/u, "$2")
+    .trim()
+    .replace(/[,;.!]$/u, "")
+    .trim()
+    .toLowerCase()
+    .replace(/['.]/gu, "")
+    .replace(/[-_/]+/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .replace(/^(?:(?:dm|group|channel)\s+)?policy[:\s]+/u, "")
+    .replace(/^(?:dm|group)[:\s]+/u, "")
+    .trim()
+}
+function own<T>(table: Readonly<Record<string, T>>, key: string): T | undefined {
+  return Object.hasOwn(table, key) ? table[key] : undefined
+}
+export function parseChannelPolicyValue(
+  value: unknown,
+  allowed?: readonly string[],
+): string | undefined {
+  if (typeof value !== "string") return undefined
+  const key = cleaned(value)
+  let policy = own(ALIASES, key)
+  if (policy === undefined && key.endsWith(" policy")) {
+    policy = own(ALIASES, key.slice(0, -" policy".length))
+  }
+  if (policy === undefined) return undefined
+  if (allowed === undefined) return policy
+  // A policy the surface's scale does not hold is refused, not
+  // folded into a neighbour: pairing is not an allowlist, and an
+  // unreadable value never widens to open.
+  return allowed.includes(policy) ? policy : undefined
+}
+export function normalizeChannelPolicyValue(
+  value: unknown,
+  allowed?: readonly string[],
+): string | undefined {
+  return parseChannelPolicyValue(value, allowed)
+}

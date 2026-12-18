@@ -3,6 +3,7 @@ import {
   getConnectorAccountManager,
   logger,
   parseBooleanValue,
+  parseChannelPolicyValue,
   serviceOf,
   type IAgentRuntime,
 } from "@elizaos/core"
@@ -61,8 +62,7 @@ export function readXAccountConfig(runtime: IAgentRuntime): XAccount | undefined
   const appSecret = runtime.getSecret(xAppSecret.instance, Schemas.SecretXCredential)
   const accessSecret = runtime.getSecret(xAccessSecret.instance, Schemas.SecretXCredential)
   if (accessToken === undefined || appKey === undefined || appSecret === undefined || accessSecret === undefined) return undefined
-  const dmSetting = runtime.getSetting("TWITTER_DM_POLICY")
-  const dm = typeof dmSetting === "string" ? dmSetting.trim().toLowerCase() : undefined
+  const dm = parseChannelPolicyValue(runtime.getSetting("TWITTER_DM_POLICY"))
   const flag = (key: string) => parseBooleanValue(runtime.getSetting(key), explicitBoolean)
   return {
     binding: { accountId: "default", epoch: 1, auth: "XEnvironment" },

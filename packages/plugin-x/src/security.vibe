@@ -8,6 +8,7 @@ import {
   isInAllowlist,
   isPrivateIpAddress,
   logger,
+  parseChannelPolicyValue,
   type IAgentRuntime,
 } from "@elizaos/core"
 import { xMayDelegateCloudKey } from "../gen/x__auth.effect.vibe"
@@ -211,16 +212,14 @@ export async function assertPublicXEndpoint(
 
 export function resolveTwitterDmPolicy(raw: unknown): TwitterDmPolicy {
   if (typeof raw !== "string") return DEFAULT_TWITTER_DM_POLICY
-  const normalized = raw.trim().toLowerCase()
-  if (normalized === "") return DEFAULT_TWITTER_DM_POLICY
-  if (
-    normalized === "open" ||
-    normalized === "pairing" ||
-    normalized === "allowlist" ||
-    normalized === "disabled"
-  ) {
-    return normalized
-  }
+  if (raw.trim() === "") return DEFAULT_TWITTER_DM_POLICY
+  const policy = parseChannelPolicyValue(raw, [
+    "open",
+    "pairing",
+    "allowlist",
+    "disabled",
+  ]) as TwitterDmPolicy | undefined
+  if (policy !== undefined) return policy
   logger.warn(
     { src: "plugin:x", value: raw },
     "Unrecognized TWITTER_DM_POLICY value; failing closed to pairing",

@@ -3,6 +3,7 @@ import {
   DEFAULT_CONNECTOR_ACCOUNT_ID,
   ElizaError,
   normalizeConnectorAccountId,
+  parseChannelPolicyValue,
   selectDefaultConnectorAccountId,
   type IAgentRuntime,
 } from "@elizaos/core"
@@ -62,22 +63,22 @@ export function normalizeDiscordToken(raw?: string | null): string | undefined {
 }
 
 export function resolveDiscordDmPolicy(raw?: unknown): DiscordDmPolicy {
-  if (typeof raw !== "string") return DISCORD_DEFAULTS.DM_POLICY
-  const normalized = raw.trim().toLowerCase()
-  if (normalized === "open") return "open"
-  if (normalized === "disabled") return "disabled"
-  if (normalized === "allowlist") return "allowlist"
-  if (normalized === "pairing") return "pairing"
-  return DISCORD_DEFAULTS.DM_POLICY
+  const policy = parseChannelPolicyValue(raw, [
+    "open",
+    "disabled",
+    "allowlist",
+    "pairing",
+  ]) as DiscordDmPolicy | undefined
+  return policy ?? DISCORD_DEFAULTS.DM_POLICY
 }
 
 export function resolveDiscordGroupPolicy(raw?: unknown): DiscordGroupPolicy {
-  if (typeof raw !== "string") return DISCORD_DEFAULTS.GROUP_POLICY
-  const normalized = raw.trim().toLowerCase()
-  if (normalized === "open") return "open"
-  if (normalized === "disabled") return "disabled"
-  if (normalized === "allowlist") return "allowlist"
-  return DISCORD_DEFAULTS.GROUP_POLICY
+  const policy = parseChannelPolicyValue(raw, [
+    "open",
+    "disabled",
+    "allowlist",
+  ]) as DiscordGroupPolicy | undefined
+  return policy ?? DISCORD_DEFAULTS.GROUP_POLICY
 }
 
 export function resolveDiscordStalenessBehavior(raw?: unknown): DiscordStalenessBehavior {
