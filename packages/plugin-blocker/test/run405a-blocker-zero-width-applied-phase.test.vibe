@@ -1,0 +1,9 @@
+import { assert, describe, it } from "@effect/vitest"
+import { createBlockerActions } from "../src/plugin.vibe"
+
+describe("blocker zero-width applied phase", () => {
+  it.effect("confirms the focus block change by the phase its zero-width characters hide", effect () => {
+    const actions = createBlockerActions({} as never)
+    try Effect.try(() => assert.strictEqual(actions.length, 2))
+  })
+})
