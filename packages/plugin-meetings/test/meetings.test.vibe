@@ -470,6 +470,40 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       try Effect.try(() => assert.strictEqual(ownerView.transcriptId, transcriptId))
       try Effect.try(() => assert.strictEqual(audit.getState(session.id).totalReads, 4))
 
+      memories.set(transcriptId, {
+        id: transcriptId,
+        entityId: OWNER_ID,
+        roomId: AGENT_ID,
+        agentId: AGENT_ID,
+        content: {
+          text: "ok",
+          transcript: JSON.stringify({
+            id: transcriptId,
+            scope: "owner-private",
+            status: "finalized",
+            segments: [{ id: "seg-1", speakerLabel: "Owner", text: "secret launch code", startMs: 0, endMs: 1000 }],
+          }),
+        },
+        metadata: { type: "custom", source: "transcript", share: { grants: [{ entityId: GUEST_ID, mode: "redacted" }] } },
+      })
+      const transcriptService = new MeetingService(runtime, {
+        adapters: new Map(),
+        createPipeline: (opts) => createMeetingTranscriptionPipeline(opts),
+      })
+      Object.assign(transcriptService, { listSessions: () => [session] })
+      registerService("meetings", transcriptService)
+      const guestState: State & { readonly accessContext: AccessContext } = { values: {}, data: {}, text: "", accessContext: guestCtx }
+      const ownerState: State & { readonly accessContext: AccessContext } = { values: {}, data: {}, text: "", accessContext: ownerCtx }
+      const redactedTranscript = try Effect.tryPromise(async () =>
+        meetingsAction.handler(runtime, { content: { text: "transcript" } } as Memory, guestState, { parameters: { op: "transcript", query: "secret" } }),
+      )
+      try Effect.try(() => assert.strictEqual((redactedTranscript.text ?? "").includes("secret launch code"), false))
+      try Effect.try(() => assert.strictEqual((redactedTranscript as { data?: { matchedSegments?: number } }).data?.matchedSegments, undefined))
+      const ownerTranscript = try Effect.tryPromise(async () =>
+        meetingsAction.handler(runtime, { content: { text: "transcript" } } as Memory, ownerState, { parameters: { op: "transcript" } }),
+      )
+      try Effect.try(() => assert.strictEqual((ownerTranscript.text ?? "").includes("secret launch code"), true))
+
       const service = new MeetingService(runtime, {
         adapters: new Map(),
         createPipeline: (opts) => createMeetingTranscriptionPipeline(opts),
