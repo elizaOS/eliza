@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { createActionJournalClient } from "../src/bridges/action-journal.vibe"
+
+const scope = "a".repeat(64)
+const entry = (attemptId: string) => ({ scope, proposalId: "p1", operationId: "op1", operationHash: "b".repeat(64), record: {}, createdAt: 1, phase: "terminal", status: "succeeded", summary: "done", attemptId })
+const client = (attemptId: string) => createActionJournalClient({ reserve: async () => ({ created: true, entry: entry(attemptId) }) } as never)
+const input = { scope, proposalId: "p1", operationId: "op1", operationHash: "b".repeat(64), record: {} }
+
+it("No journal entry reads applying under an attempt named only by spaces", async () => {
+  await assert.rejects(client("   ").reserve(input))
+  assert.strictEqual((await client("attempt-1").reserve(input)).entry.phase, "terminal")
+})
