@@ -71,6 +71,15 @@ effect function present(field: string, value: string): string!DriveValidationFai
   return trimmed
 }
 
+effect function answeredFile(id: string, answeredId: string, reason: string): void!DriveProtocolFailed {
+  if (answeredId !== id) throw invalidResponse(reason)
+}
+
+function workspaceAnswerNamesAnother(raw: Readonly<Record<string, unknown>>, field: string, id: string): boolean {
+  const answered = raw[field]
+  return typeof answered === "string" && answered !== "" && answered !== id
+}
+
 function query(entries: Readonly<Record<string, string | undefined>>): string {
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries(entries)) {
@@ -397,6 +406,7 @@ function driveAccountAndReadMethods(call: DriveCall) {
       mimeType: target,
       sourceMimeType: options.sourceMimeType,
     })}`, { method: "GET" }))
+    try answeredFile(id, raw.fileId, "invalid_export_identity")
     return {
       fileId: raw.fileId,
       sourceMimeType: raw.sourceMimeType ?? null,
@@ -475,6 +485,7 @@ function driveAccountAndReadMethods(call: DriveCall) {
     effect getFile(fileId: string, scope?: DriveScopeContext): DriveFile!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
       const raw = try decoded(DriveFileEnvelopeWire, try call(`${driveBase}/files/${id}${query(scopeQuery(scope))}`, { method: "GET" }))
+      try answeredFile(id, raw.file.id, "invalid_file_identity")
       return fileOf(raw.file)
     },
 
@@ -487,13 +498,15 @@ function driveAccountAndReadMethods(call: DriveCall) {
       const headers = options.rangeStart !== undefined && options.rangeEnd !== undefined
         ? { Range: `bytes=${options.rangeStart}-${options.rangeEnd}` }
         : undefined
-      return try decoded(DriveBinaryPayloadWire, try call(`${driveBase}/files/${id}/content${query({
+      const raw = try decoded(DriveBinaryPayloadWire, try call(`${driveBase}/files/${id}/content${query({
         ...scopeQuery(scope),
         acknowledgeAbuse: options.acknowledgeAbuse === true ? "true" : undefined,
         rangeStart: options.rangeStart === undefined ? undefined : String(options.rangeStart),
         rangeEnd: options.rangeEnd === undefined ? undefined : String(options.rangeEnd),
         previewKind: options.previewKind,
       })}`, { method: "GET", ...(headers === undefined ? {} : { headers }) }))
+      try answeredFile(id, raw.fileId, "invalid_content_identity")
+      return raw
     },
 
     exportFile,
@@ -505,7 +518,7 @@ function driveAccountAndReadMethods(call: DriveCall) {
     ): DriveDownloadPayload!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
       if (options.revisionId !== undefined) try assertValidDriveId("revisionId", options.revisionId)
-      return try decoded(DriveDownloadPayloadWire, try call(`${driveBase}/files/${id}/download`, {
+      const raw = try decoded(DriveDownloadPayloadWire, try call(`${driveBase}/files/${id}/download`, {
         method: "POST",
         body: {
           ...scopeBody(scope),
@@ -513,6 +526,8 @@ function driveAccountAndReadMethods(call: DriveCall) {
           ...(options.revisionId === undefined ? {} : { revisionId: options.revisionId }),
         },
       }))
+      try answeredFile(id, raw.fileId, "invalid_download_identity")
+      return raw
     },
 
     effect exportWorkspaceWithFallback(
@@ -529,10 +544,12 @@ function driveAccountAndReadMethods(call: DriveCall) {
       if (!isDriveExportTooLarge(exported.failure)) throw exported.failure
       const id = try assertValidDriveId("fileId", fileId)
       const target = try present("mimeType", mimeType)
-      return try decoded(DriveDownloadPayloadWire, try call(`${driveBase}/files/${id}/download`, {
+      const raw = try decoded(DriveDownloadPayloadWire, try call(`${driveBase}/files/${id}/download`, {
         method: "POST",
         body: { ...scopeBody(scope), mimeType: target },
       }))
+      try answeredFile(id, raw.fileId, "invalid_download_identity")
+      return raw
     },
   }
 }
@@ -1021,6 +1038,7 @@ function driveWorkspaceMethods(call: DriveCall) {
     effect getDoc(fileId: string, scope?: DriveScopeContext): DriveDocDocument!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
       const raw = try decoded(DriveDocEnvelopeWire, try call(`${driveBase}/docs/${id}${query(scopeQuery(scope))}`, { method: "GET" }))
+      if (workspaceAnswerNamesAnother(raw.document, "documentId", id)) throw invalidResponse("invalid_document_identity")
       return docOf(raw.document, id)
     },
 
@@ -1061,6 +1079,7 @@ function driveWorkspaceMethods(call: DriveCall) {
       for (const r of options.ranges ?? []) params.append("ranges", r)
       if (options.includeGridData !== undefined) params.set("includeGridData", String(options.includeGridData))
       const raw = try decoded(DriveSheetEnvelopeWire, try call(`${driveBase}/sheets/${id}?${params.toString()}`, { method: "GET" }))
+      if (workspaceAnswerNamesAnother(raw.spreadsheet, "spreadsheetId", id)) throw invalidResponse("invalid_spreadsheet_identity")
       return spreadsheetOf(raw.spreadsheet, id)
     },
 
@@ -1183,6 +1202,7 @@ function driveWorkspaceMethods(call: DriveCall) {
     effect getSlide(fileId: string, scope?: DriveScopeContext): DriveSlidePresentation!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
       const raw = try decoded(DriveSlideEnvelopeWire, try call(`${driveBase}/slides/${id}${query(scopeQuery(scope))}`, { method: "GET" }))
+      if (workspaceAnswerNamesAnother(raw.presentation, "presentationId", id)) throw invalidResponse("invalid_presentation_identity")
       return presentationOf(raw.presentation, id)
     },
 

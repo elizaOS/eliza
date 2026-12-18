@@ -1,0 +1,93 @@
+// spec/drive/index.md, "Story: Connect and read Google Drive incrementally without leaking across accounts"; spec/cloud/services/google/drive.md, "Story: List, search, read, stream and export Drive files safely within bounds"
+import { assert, it } from "@effect/vitest"
+import {
+  DRIVE_MIME_TYPES,
+  DriveProtocolFailed,
+  managedDriveClient,
+  type ManagedDriveTransport,
+} from "../src/index.vibe"
+
+const story = 'spec/drive/index.md, "Story: Connect and read Google Drive incrementally without leaking across accounts"'
+
+function fixture(answers: Readonly<Record<string, unknown>>) {
+  const calls: string[] = []
+  const transport: ManagedDriveTransport = {
+    effect request(path) {
+      calls.push(path)
+      const key = Object.keys(answers).find((prefix) => path.startsWith(prefix))
+      const answer = key === undefined ? undefined : answers[key]
+      if (answer instanceof DriveProtocolFailed) throw answer
+      return answer
+    },
+  }
+  return { calls, client: managedDriveClient(transport) }
+}
+
+const payload = (fileId: string) => ({
+  fileId,
+  mimeType: DRIVE_MIME_TYPES.plainText,
+  size: 3,
+  totalBytes: 3,
+  rangeStart: 0,
+  rangeEnd: 2,
+  partial: false,
+  dataBase64: "aGk=",
+  sha256: "a".repeat(64),
+})
+
+it.effect(`Single-file Drive answers are returned only for the file that was asked for (${story})`, effect () => {
+  const wrongFile = fixture({ "/api/v1/eliza/google/drive/files/file_1": { file: { id: "file_2", name: "Other", mimeType: DRIVE_MIME_TYPES.doc } } })
+  const fileError = try Effect.flip(wrongFile.client.getFile("file_1"))
+  assert.equal(fileError._tag, "DriveProtocolFailed")
+  assert.equal((fileError as DriveProtocolFailed).reason, "invalid_file_identity")
+
+  const wrongContent = fixture({ "/api/v1/eliza/google/drive/files/file_1/content": payload("file_2") })
+  const contentError = try Effect.flip(wrongContent.client.getFileContent("file_1"))
+  assert.equal((contentError as DriveProtocolFailed).reason, "invalid_content_identity")
+
+  const blankExport = fixture({ "/api/v1/eliza/google/drive/files/file_1/export": payload("") })
+  const exportError = try Effect.flip(blankExport.client.exportFile("file_1", DRIVE_MIME_TYPES.plainText))
+  assert.equal((exportError as DriveProtocolFailed).reason, "invalid_export_identity")
+
+  const wrongDownload = fixture({ "/api/v1/eliza/google/drive/files/file_1/download": payload("file_2") })
+  const downloadError = try Effect.flip(wrongDownload.client.downloadWorkspaceFile("file_1"))
+  assert.equal((downloadError as DriveProtocolFailed).reason, "invalid_download_identity")
+
+  const fallback = fixture({
+    "/api/v1/eliza/google/drive/files/file_1/export": new DriveProtocolFailed({ code: "http", status: 413, errorCode: "content_too_large", reason: "export_size_limit_exceeded" }),
+    "/api/v1/eliza/google/drive/files/file_1/download": payload("file_2"),
+  })
+  const fallbackError = try Effect.flip(fallback.client.exportWorkspaceWithFallback("file_1", DRIVE_MIME_TYPES.pdf, { sourceMimeType: DRIVE_MIME_TYPES.doc }))
+  assert.equal((fallbackError as DriveProtocolFailed).reason, "invalid_download_identity")
+
+  const mine = fixture({
+    "/api/v1/eliza/google/drive/files/file_1/content": payload("file_1"),
+    "/api/v1/eliza/google/drive/files/file_1/export": payload("file_1"),
+    "/api/v1/eliza/google/drive/files/file_1/download": payload("file_1"),
+    "/api/v1/eliza/google/drive/files/file_1": { file: { id: "file_1", name: "Mine", mimeType: DRIVE_MIME_TYPES.doc } },
+  })
+  assert.equal((try mine.client.getFile("file_1")).id, "file_1")
+  assert.equal((try mine.client.getFileContent("file_1")).fileId, "file_1")
+  assert.equal((try mine.client.exportFile("file_1", DRIVE_MIME_TYPES.plainText)).fileId, "file_1")
+  assert.equal((try mine.client.downloadWorkspaceFile("file_1")).fileId, "file_1")
+})
+
+it.effect(`Workspace reads refuse a document, spreadsheet, or presentation that names another file (${story})`, effect () => {
+  const wrongDoc = fixture({ "/api/v1/eliza/google/drive/docs/file_1": { document: { documentId: "file_2", title: "Other", revisionId: "rev_1" } } })
+  assert.equal(((try Effect.flip(wrongDoc.client.getDoc("file_1"))) as DriveProtocolFailed).reason, "invalid_document_identity")
+
+  const wrongSheet = fixture({ "/api/v1/eliza/google/drive/sheets/file_1": { spreadsheet: { spreadsheetId: "file_2", properties: { title: "Other" }, sheets: [] } } })
+  assert.equal(((try Effect.flip(wrongSheet.client.getSheet("file_1"))) as DriveProtocolFailed).reason, "invalid_spreadsheet_identity")
+
+  const wrongSlide = fixture({ "/api/v1/eliza/google/drive/slides/file_1": { presentation: { presentationId: "file_2", title: "Other", revisionId: "rev_1", slides: [], layouts: [] } } })
+  assert.equal(((try Effect.flip(wrongSlide.client.getSlide("file_1"))) as DriveProtocolFailed).reason, "invalid_presentation_identity")
+
+  const unnamed = fixture({
+    "/api/v1/eliza/google/drive/docs/file_1": { document: { title: "Mine", revisionId: "rev_1" } },
+    "/api/v1/eliza/google/drive/sheets/file_1": { spreadsheet: { spreadsheetId: "", properties: { title: "Mine" }, sheets: [] } },
+    "/api/v1/eliza/google/drive/slides/file_1": { presentation: { presentationId: "file_1", title: "Mine", revisionId: "rev_1", slides: [], layouts: [] } },
+  })
+  assert.equal((try unnamed.client.getDoc("file_1")).documentId, "file_1")
+  assert.equal((try unnamed.client.getSheet("file_1")).spreadsheetId, "file_1")
+  assert.equal((try unnamed.client.getSlide("file_1")).presentationId, "file_1")
+})
