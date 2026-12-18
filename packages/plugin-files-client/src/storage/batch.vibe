@@ -40,6 +40,12 @@ function undoOf(change: BatchChange, rows: readonly RowOutcome[]): BatchUndo | u
 }
 
 export effect function runBatch(change: BatchChange, retired: () => boolean) {
+  const reviewed = change.kind === "copy" ? undefined : change.reviewed
+  if (change.paths.length === 0 || change.paths.some((path) => path.trim() === "") ||
+    new Set(change.paths).size !== change.paths.length ||
+    (reviewed !== undefined && reviewed.length !== change.paths.length)) {
+    throw new VolumeRefused({ status: "invalid", message: "Select distinct files, each with its reviewed identity" })
+  }
   const volume = try FilesVolume
   const chunks: ChunkReport[] = []
   const pieces = chunked(change)
@@ -47,9 +53,13 @@ export effect function runBatch(change: BatchChange, retired: () => boolean) {
     if (!mayDispatchChunk(retired(), false, false)) return { chunks, stopped: "retired" } satisfies BatchReport
     const answered = try exit(piece.kind === "trash" ? volume.trash(piece)
       : volume.transfer({ paths: piece.paths, dest: piece.dest, copy: piece.kind === "copy", ...(piece.kind === "move" && piece.reviewed !== undefined ? { reviewed: piece.reviewed } : {}) }))
-    const rows = Exit.isSuccess(answered) ? answered.value : []
+    const answeredRows = Exit.isSuccess(answered) ? answered.value : []
     const refusal = Exit.isFailure(answered) ? Cause.squash(answered.cause) : undefined
-    const outcome: ChunkOutcome = refusal !== undefined ? "ChunkRefused" : rows.some((row) => row.status === "unknown") ? "ChunkUnknown" : "ChunkConfirmed"
+    const rows: RowOutcome[] = refusal !== undefined ? [] :
+      piece.paths.map((path) => answeredRows.find((row) => row.path === path) ?? { path, status: "unknown" })
+    const exact = refusal === undefined && answeredRows.length === piece.paths.length &&
+      piece.paths.every((path, at) => answeredRows[at]?.path === path)
+    const outcome: ChunkOutcome = refusal !== undefined ? "ChunkRefused" : !exact || rows.some((row) => row.status === "unknown") ? "ChunkUnknown" : "ChunkConfirmed"
     const settled = settleChunk(outcome, retired(), index === pieces.length - 1)
     const undo = settled.undoKept ? undoOf(piece, rows) : undefined
     chunks.push({ outcome, rows, ...(undo === undefined ? {} : { undo }), ...(refusal instanceof VolumeRefused ? { refusal } : {}) })

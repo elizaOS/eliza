@@ -1,0 +1,85 @@
+// spec/files/reviewedOperations.md, "Story: Keep every batch outcome, including the ones I cannot be sure of"; spec/files/reviewedOperations.md, "A retired batch dispatches nothing new, and an unknown chunk is never confirmed"
+import { assert, it } from "@effect/vitest"
+import { runBatch } from "../src/storage/batch.vibe"
+import { FilesVolume, VolumeRefused, type RowOutcome } from "../src/storage/volume.vibe"
+
+const paths = (count: number, prefix = "f") => Array.from({ length: count }, (_, index) => `${prefix}${index}.txt`)
+
+function fixture(rowsFor?: (paths: readonly string[]) => readonly RowOutcome[]) {
+  const calls: number[] = []
+  const answer = (selected: readonly string[], status: RowOutcome["status"]) => {
+    calls.push(selected.length)
+    return rowsFor === undefined
+      ? selected.map((path) => ({ path, status, to: `dest/${path}` }))
+      : rowsFor(selected)
+  }
+  const volume = Layer.succeed(FilesVolume, {
+    effect state() { return { access: "granted" as const, volumes: [] } },
+    effect requestAccess() { return "granted" as const },
+    effect list() { throw new VolumeRefused({ status: "unavailable", message: "unused" }) },
+    effect category() { throw new VolumeRefused({ status: "unavailable", message: "unused" }) },
+    effect query() { throw new VolumeRefused({ status: "unavailable", message: "unused" }) },
+    effect reviewedIdentities(selected) { return selected.map((path) => `token-${path}`) },
+    effect transfer(input) { return answer(input.paths, "moved") },
+    effect trash(input) { return answer(input.paths, "trashed") },
+    effect trashList() { return [] },
+    effect restore() { return [] },
+    effect emptyTrash() { return 0 },
+    effect createFolder() { return "" },
+    effect rename() { return "" },
+    effect share() { return 0 },
+    effect open() { return 0 },
+  })
+  return { calls, volume }
+}
+
+it.effect('Refuse a malformed batch before its first chunk, and never confirm a chunk whose rows do not answer its paths (spec/files/reviewedOperations.md, "Story: Keep every batch outcome, including the ones I cannot be sure of"; spec/files/reviewedOperations.md, "A retired batch dispatches nothing new, and an unknown chunk is never confirmed")', effect () => {
+  const short = fixture()
+  provide short.volume {
+    const refused = try Effect.flip(runBatch({ kind: "move", paths: paths(60), dest: "dest", reviewed: paths(50, "t") }, () => false))
+    assert.equal(refused instanceof VolumeRefused ? refused.status : refused._tag, "invalid")
+  }
+  assert.deepEqual(short.calls, [])
+
+  for (const change of [
+    { kind: "move" as const, paths: [...paths(50), "f0.txt"], dest: "dest" },
+    { kind: "trash" as const, paths: [...paths(50), " "] },
+    { kind: "trash" as const, paths: [] },
+  ]) {
+    const bad = fixture()
+    provide bad.volume {
+      const refused = try Effect.flip(runBatch(change, () => false))
+      assert.equal(refused instanceof VolumeRefused ? refused.status : refused._tag, "invalid")
+    }
+    assert.deepEqual(bad.calls, [])
+  }
+
+  const missing = fixture(() => [{ path: "a.txt", status: "moved", to: "dest/a.txt" }])
+  provide missing.volume {
+    const report = try runBatch({ kind: "move", paths: ["a.txt", "b.txt"], dest: "dest" }, () => false)
+    assert.equal(report.stopped, "unknown")
+    assert.deepEqual(report.chunks[0]?.rows, [
+      { path: "a.txt", status: "moved", to: "dest/a.txt" },
+      { path: "b.txt", status: "unknown" },
+    ])
+    assert.isUndefined(report.chunks[0]?.undo)
+  }
+
+  const foreign = fixture((selected) => [
+    ...selected.map((path) => ({ path, status: "moved" as const, to: `dest/${path}` })),
+    { path: "evil.txt", status: "moved" as const, to: "dest/evil.txt" },
+  ])
+  provide foreign.volume {
+    const report = try runBatch({ kind: "move", paths: ["a.txt", "b.txt"], dest: "dest" }, () => false)
+    assert.equal(report.chunks[0]?.outcome, "ChunkUnknown")
+    assert.isUndefined(report.chunks[0]?.undo)
+  }
+
+  const good = fixture()
+  provide good.volume {
+    const report = try runBatch({ kind: "move", paths: paths(60), dest: "dest", reviewed: paths(60, "t") }, () => false)
+    assert.equal(report.stopped, "finished")
+    assert.equal(report.chunks.length, 2)
+  }
+  assert.deepEqual(good.calls, [50, 10])
+})
