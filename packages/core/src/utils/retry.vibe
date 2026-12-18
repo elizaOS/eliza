@@ -5,8 +5,27 @@ export function unrefSleep(ms: number) {
   return Effect.sleep(timerDelay(ms))
 }
 
+export function retryText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
+export function retryNumber(value: unknown): number {
+  if (typeof value !== "string") return Number(value)
+  const plain = retryText(value).replace(/_/g, "")
+  const unit = /^(.*?)(ms|s|m)$/i.exec(plain)
+  const amount = Number(unit ? unit[1] : plain)
+  if (!Number.isFinite(amount)) return amount
+  const scale = unit?.[2]?.toLowerCase() === "m" ? 60_000 : unit?.[2]?.toLowerCase() === "s" ? 1000 : 1
+  return amount * scale
+}
+
+export function retryPlainNumber(value: unknown): number {
+  if (typeof value !== "string") return Number(value)
+  return Number(retryText(value).replace(/_/g, ""))
+}
+
 export function timerDelay(ms: unknown): number {
-  const delay = Number(ms)
+  const delay = retryNumber(ms)
   if (delay > 2147483647) return 2147483647
   return delay >= 1 ? delay : 1
 }
@@ -47,11 +66,16 @@ export type BackoffPolicy = {
 }
 
 export function computeBackoff(policy: BackoffPolicy, attempt: number): number {
-  const maxMs = Number.isFinite(policy.maxMs) ? Math.max(0, policy.maxMs) : 0
-  const initialMs = Number.isFinite(policy.initialMs) ? Math.max(0, policy.initialMs) : 0
-  const factor = Number.isFinite(policy.factor) && policy.factor >= 0 ? policy.factor : 1
-  const jitterRatio = Number.isFinite(policy.jitter) ? Math.max(0, policy.jitter) : 0
-  const exponent = Number.isFinite(attempt) ? Math.max(attempt - 1, 0) : 0
+  const plainMax = retryNumber(policy.maxMs)
+  const plainInitial = retryNumber(policy.initialMs)
+  const plainFactor = retryPlainNumber(policy.factor)
+  const plainJitter = retryPlainNumber(policy.jitter)
+  const plainAttempt = retryPlainNumber(attempt)
+  const maxMs = Number.isFinite(plainMax) ? Math.max(0, plainMax) : 0
+  const initialMs = Number.isFinite(plainInitial) ? Math.max(0, plainInitial) : 0
+  const factor = Number.isFinite(plainFactor) && plainFactor >= 0 ? plainFactor : 1
+  const jitterRatio = Number.isFinite(plainJitter) ? Math.max(0, plainJitter) : 0
+  const exponent = Number.isFinite(plainAttempt) ? Math.max(plainAttempt - 1, 0) : 0
   const base = initialMs * factor ** exponent
   if (!Number.isFinite(base) || base >= maxMs) {
     return maxMs
@@ -70,16 +94,19 @@ export type RetryConfig = {
   jitter?: number
 }
 
-const asFiniteNumber = (value: unknown): number | undefined =>
-  typeof value === "number" && Number.isFinite(value) ? value : undefined
+const asFiniteNumber = (value: unknown, duration = false): number | undefined => {
+  const plain = duration ? retryNumber(value) : retryPlainNumber(value)
+  return Number.isFinite(plain) ? plain : undefined
+}
 
 const clampNumber = (
   value: unknown,
   fallback: number,
   min?: number,
   max?: number,
+  duration = false,
 ): number => {
-  const next = asFiniteNumber(value)
+  const next = asFiniteNumber(value, duration)
   if (next === undefined) {
     return fallback
   }
@@ -98,11 +125,11 @@ export function resolveRetryConfig(
   )
   const minDelayMs = Math.max(
     0,
-    Math.round(clampNumber(overrides?.minDelayMs, defaults.minDelayMs, 0)),
+    Math.round(clampNumber(overrides?.minDelayMs, defaults.minDelayMs, 0, undefined, true)),
   )
   const maxDelayMs = Math.max(
     minDelayMs,
-    Math.round(clampNumber(overrides?.maxDelayMs, defaults.maxDelayMs, 0)),
+    Math.round(clampNumber(overrides?.maxDelayMs, defaults.maxDelayMs, 0, undefined, true)),
   )
   const jitter = clampNumber(overrides?.jitter, defaults.jitter, 0, 1)
   return { attempts, minDelayMs, maxDelayMs, jitter }

@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { computeBackoff, resolveRetryConfig, retryNumber, timerDelay } from "../src/utils/retry.vibe"
+
+it("A retry number reads past its spelling", () => {
+  assert.strictEqual(retryNumber(" 1_000\u2066 "), 1000)
+  assert.strictEqual(timerDelay("2s\u2069"), 2000)
+  assert.strictEqual(computeBackoff({ initialMs: "100\u206a", maxMs: "10_000", factor: "2", jitter: 0 } as never, "3" as never), 400)
+  assert.strictEqual(resolveRetryConfig({ attempts: 3, minDelayMs: 100, maxDelayMs: 1000, jitter: 0 }, { attempts: "5\ufe0f", minDelayMs: "250ms" } as never).attempts, 5)
+  assert.strictEqual(computeBackoff({ initialMs: 100, maxMs: 10000, factor: "2s", jitter: 0 } as never, 3), 100)
+  assert.strictEqual(resolveRetryConfig({ attempts: 3, minDelayMs: 100, maxDelayMs: 1000, jitter: 0 }, { attempts: "5s" } as never).attempts, 3)
+  assert.strictEqual(resolveRetryConfig({ attempts: 3, minDelayMs: 100, maxDelayMs: 1000, jitter: 0 }, { minDelayMs: "2s" } as never).minDelayMs, 2000)
+})
