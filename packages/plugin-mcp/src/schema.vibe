@@ -86,7 +86,7 @@ function parameterShape(node: unknown, depth: number, inUnion = false, unionDept
       return {
         type,
         properties: Object.fromEntries(Object.entries(properties).map(([name, child]) => [name, parameterShape(child, depth + 1, false, unionDepth)])),
-        required: required.filter((name) => typeof name === "string" && Object.hasOwn(properties, name)),
+        required: [...new Set(required.filter((name) => typeof name === "string" && Object.hasOwn(properties, name)))],
         additionalProperties: !has("OtherNames") || node.patternProperties !== undefined || node.additionalProperties === true
           ? true
           : isSchemaNode(node.additionalProperties) ? parameterShape(node.additionalProperties, depth + 1, false, unionDepth) : false,
