@@ -22,7 +22,7 @@ const channelAliases: Readonly<Record<string, ReminderChannelName>> = {
 function foldEscalationWord(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined
   return value.normalize("NFKC").replace(/[\u200b-\u200d\ufeff]/g, "")
-    .trim().toLowerCase().replace(/[-_\s'.]+/g, "")
+    .trim().toLowerCase().replace(/[^a-z0-9]+/g, "")
 }
 
 export function readReminderChannel(value: unknown): ReminderChannelName | undefined {
@@ -104,7 +104,7 @@ const intensityAliases: Readonly<Record<string, IntensityName>> = {
   minimal: "minimal", minimum: "minimal",
   normal: "normal", standard: "normal", usual: "normal", default: "normal",
   persistent: "persistent", persistence: "persistent", nag: "persistent", nagging: "persistent",
-  highpriorityonly: "high_priority_only", highpriority: "high_priority_only",
+  highpriorityonly: "high_priority_only",
   importantonly: "high_priority_only", onlyimportant: "high_priority_only",
 }
 
