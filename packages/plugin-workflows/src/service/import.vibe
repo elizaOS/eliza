@@ -205,11 +205,11 @@ export function workflowsImportLive(live: unknown): boolean {
       && exact(row.enrollmentId) && exact(row.sourceId) && exact(row.revision)
   }
   if (row.provider === "google") {
-    const bounded = (value: unknown, maximum: number) => typeof value === "number"
-      && Number.isSafeInteger(value) && value > 0 && value <= maximum
+    const bounded = (value: unknown) => typeof value === "number"
+      && Number.isSafeInteger(value) && value > 0
     return exact(row.accountId) && exact(row.accountRevision)
       && (row.kind === "email" || row.kind === "calendar")
-      && bounded(row.windowHours, 8760) && bounded(row.maxItems, 10000)
+      && bounded(row.windowHours) && bounded(row.maxItems)
       && (row.calendarId === undefined || exact(row.calendarId))
   }
   return false

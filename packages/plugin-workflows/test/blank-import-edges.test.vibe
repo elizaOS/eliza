@@ -30,10 +30,13 @@ it("carry no imported digest source by a blank-rendering live selection or label
   assert.strictEqual(workflowsImportLive({ ...live, ownerId: "\u200b" }), false)
   assert.strictEqual(workflowsImportLive({ provider: "google", accountId: "acct-1", accountRevision: "rev-1", kind: "email", windowHours: 24, maxItems: 50 }), true)
   assert.strictEqual(workflowsImportLive({ provider: "google", accountId: "acct-1", accountRevision: "rev-1", kind: "email", windowHours: 1e308, maxItems: 50 }), false)
+  assert.strictEqual(workflowsImportLive({ provider: "google", accountId: "acct-1", accountRevision: "rev-1", kind: "calendar", windowHours: 20000, maxItems: 50000 }), true)
+  assert.strictEqual(workflowsImportLive({ provider: "google", accountId: "acct-1", accountRevision: "rev-1", kind: "email", windowHours: 0, maxItems: 50 }), false)
   const source = { id: "source-1", kind: "notes", revision: "a".repeat(64), label: "Notes", text: "Visible body", observedAt: "2026-12-01T00:00:00Z", expiresAt: "2026-12-02T00:00:00Z" }
   assert.strictEqual(workflowsImportSource(source, "source-1"), true)
   assert.strictEqual(workflowsImportSource({ ...source, label: "\u200b" }, "source-1"), false)
   assert.strictEqual(workflowsImportSource({ ...source, text: "\u200b" }, "source-1"), false)
+  assert.strictEqual(workflowsImportSource({ ...source, revision: "rev-1" }, "source-1"), false)
   assert.strictEqual(workflowsImportValue(" owner "), "owner")
 })
 
