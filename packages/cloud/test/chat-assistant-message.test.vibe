@@ -1,0 +1,18 @@
+import { assert, it } from "@effect/vitest"
+import { Schema } from "effect"
+import { ChatMessage } from "../src/services/chat-request.schema.ts"
+
+it("No assistant message reads with neither content nor a tool call", () => {
+  const decode = Schema.decodeUnknownOption(ChatMessage)
+  assert.strictEqual(decode({ role: "assistant" })._tag, "None")
+  assert.strictEqual(decode({ role: "assistant", content: null })._tag, "None")
+  assert.strictEqual(decode({ role: "assistant", content: "hi" })._tag, "Some")
+  assert.strictEqual(
+    decode({
+      role: "assistant",
+      content: null,
+      tool_calls: [{ id: "call_1", type: "function", function: { name: "lookup", arguments: "{}" } }],
+    })._tag,
+    "Some",
+  )
+})
