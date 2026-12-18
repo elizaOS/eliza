@@ -1,0 +1,44 @@
+// spec/agent/deviceActions/capabilities.md, "An open-view proposal runs only on the profile revision it bound and a view the profile enables"
+import { assert, it } from "@effect/vitest"
+import { deviceOwner } from "../src/device-actions/device-owner.auth.vibe"
+import { proposalReviewRoutes } from "../src/device-actions/proposal-review.vibe"
+import { changeEnrollment, changeViewProfile, offerRequest } from "../src/device-actions/store.vibe"
+import { closeTestStore as closed, openTestStore as open, scratch } from "./support/kernel.vibe"
+
+it.live('Reject an open-view proposal after its view profile changed, while approval stays refused (spec/agent/deviceActions/capabilities.md, "An open-view proposal runs only on the profile revision it bound and a view the profile enables")', effect () => {
+  const state = try scratch("proposal-review-reject")
+  const { adapter } = try open(state.file("state"), true)
+  const owner = deviceOwner("agent-1", "owner-1")
+  const made = try changeViewProfile(adapter, { tag: "NoRevisionRead" }, ["FilesView", "HomeView"])
+  if (made.profile.tag !== "Profile") return try die(new Error("The first profile was not kept"))
+  const read = { tag: "ReadAt" as const, revision: made.profile.revision }
+  try changeEnrollment(adapter, { type: "registerDevice", keyHash: "key-hash-1", capabilities: ["calendar.create.v1"], workflowProtocol: 1 }, owner)
+  const digest = "a".repeat(64)
+  const now = try Clock.currentTimeMillis
+  try offerRequest(adapter, {
+    type: "offer", proposalId: "p-open-view", digest, capability: "calendar.create.v1", expiresAt: now + 600_000, readBack: false,
+    origin: { requestId: "", conversationId: "", inReplyTo: "" },
+  }, owner, {
+    operation: { type: "open_view", view: "files" }, binding: "NoBinding", boundProfile: read,
+    need: { required: [], oneOf: ["CalendarCreateV1"] }, reviewed: true,
+  })
+  const changed = try changeViewProfile(adapter, read, ["HomeView"])
+  assert.strictEqual(changed.kind, "set")
+  const sender = effect () => owner
+  const routes = try Effect.try(() => proposalReviewRoutes(adapter, sender, "agenda-and-workflow"))
+  const decide = effect (decision: string) => {
+    const route = routes.find((candidate) => candidate.method === "POST" && candidate.path === "/api/client-devices/proposals/{id}/decision")
+    if (route === undefined) return try die(new Error("The decision route is missing"))
+    return try tryPromise(() => Promise.resolve(route.handler({
+      parameters: new Map([["id", "p-open-view"]]), query: new Map(),
+      headers: new Map([["x-eliza-device-capabilities", "calendar.create.v1"]]),
+      body: { digest, decision }, signal: new AbortController().signal,
+    })))
+  }
+  const approved = try decide("approve")
+  const rejected = try decide("reject")
+  assert.strictEqual(approved.status, 409)
+  assert.strictEqual(rejected.status, 200)
+  assert.include(JSON.stringify(rejected.body), '"state":"rejected"')
+  try closed(adapter)
+})
