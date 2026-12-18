@@ -129,10 +129,15 @@ export function classifyAnthropicErrorKind(error: unknown): AnthropicErrorKind {
   if (status === 402 || isInsufficientCreditsMessage(providerMessage)) return "CreditBalanceError"
   if (status === 401 || status === 403) return "AuthFailureError"
   if (status === 429) return "RateLimitError"
+  // An explicit client-error status wins over message heuristics: a 400
+  // naming a timeout field or a 404 naming an overloaded model is a
+  // refusal to fix, not a transient failure to retry.
+  if (status !== undefined && status >= 400 && status < 500 && status !== 408) {
+    return "ClientInvalidError"
+  }
   if (status === 529 || hasOverloadMessage(error)) return "OverloadedError"
   if (status === 408 || status === 504 || hasTimeoutMessage(error)) return "TimeoutError"
   if (status !== undefined && status >= 500) return "ServerRetryableError"
-  if (status !== undefined && status >= 400 && status < 500) return "ClientInvalidError"
   const shape = asShape(error)
   if (shape?.isRetryable === true) return "ServerRetryableError"
   return "StreamDisconnectedError"

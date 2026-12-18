@@ -1,0 +1,28 @@
+// spec/anthropic/index.md, "Provider errors classify retryability and failover without retrying credit or auth failures"
+import { assert, describe, it } from "@effect/vitest"
+import { classifyAnthropicErrorKind, isRetryableModelError } from "../src/errors.vibe"
+
+describe("Anthropic error classification by explicit status", () => {
+  it("keeps client refusals non-retryable even when the message names a timeout or overload", () => {
+    const refusals = [
+      { status: 400, message: "timeout_seconds must be <= 600" },
+      { status: 400, message: "max_tokens exceeds model capacity" },
+      { status: 404, message: "Overloaded model not found" },
+      { status: 413, message: "request timed out while reading the oversized body" },
+    ]
+    for (const refusal of refusals) {
+      assert.strictEqual(classifyAnthropicErrorKind(refusal), "ClientInvalidError", JSON.stringify(refusal))
+      assert.strictEqual(isRetryableModelError(refusal), false, JSON.stringify(refusal))
+    }
+  })
+
+  it("still classifies transient failures as retryable kinds", () => {
+    assert.strictEqual(classifyAnthropicErrorKind({ status: 529, message: "Overloaded" }), "OverloadedError")
+    assert.strictEqual(isRetryableModelError({ status: 529, message: "Overloaded" }), true)
+    assert.strictEqual(classifyAnthropicErrorKind({ status: 408, message: "Request Timeout" }), "TimeoutError")
+    assert.strictEqual(classifyAnthropicErrorKind({ message: "request timeout" }), "TimeoutError")
+    assert.strictEqual(classifyAnthropicErrorKind({ message: "Overloaded" }), "OverloadedError")
+    assert.strictEqual(classifyAnthropicErrorKind({ status: 429, message: "rate limited" }), "RateLimitError")
+    assert.strictEqual(classifyAnthropicErrorKind({ status: 500, message: "api error" }), "ServerRetryableError")
+  })
+})
