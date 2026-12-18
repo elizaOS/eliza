@@ -204,27 +204,23 @@ export function decisionScoringExactId(value: unknown): string | undefined {
 }
 
 export function decisionScoringState(state: unknown): boolean {
-  if (typeof state === "string") return decisionScoringText(state) !== undefined
-  if (typeof state !== "object" || state === null) return false
-  try {
-    const encoded = JSON.stringify(state)
-    return typeof encoded === "string" && decisionScoringText(encoded) !== undefined
-      && encoded !== "{}" && encoded !== "[]"
-  } catch {
-    return false
+  const visible = (value: unknown, depth: number): boolean => {
+    if (typeof value === "string") return decisionScoringText(value) !== undefined
+    if (typeof value === "number") return Number.isFinite(value)
+    if (typeof value === "boolean") return true
+    if (typeof value !== "object" || value === null || depth > 32) return false
+    return Object.values(value as Record<string, unknown>).some((entry) => visible(entry, depth + 1))
   }
+  return visible(state, 0)
 }
 export function decisionScoringQuestions(questions: unknown): boolean {
   if (typeof questions !== "object" || questions === null || Array.isArray(questions)) return false
   const entries = Object.entries(questions as Record<string, unknown>)
-  if (entries.length === 0 || entries.length > 1000) return false
+  if (entries.length === 0) return false
   return entries.every(([id, question]) => decisionScoringExactId(id) === id
     && typeof question === "object" && question !== null && !Array.isArray(question)
     && typeof (question as Record<string, unknown>).instructions === "string"
-    && decisionScoringText((question as Record<string, unknown>).instructions as string) !== undefined
-    && ((question as Record<string, unknown>).type === "noul"
-      || (question as Record<string, unknown>).type === "choice"
-      || (question as Record<string, unknown>).type === "score"))
+    && decisionScoringText((question as Record<string, unknown>).instructions as string) !== undefined)
 }
 export const MOCK_DECISION_PROVIDER = "mock-decision-model"
 export const DEFAULT_MOCK_DECISION_MODEL = "mock-calibrated-v1"
