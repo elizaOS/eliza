@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { runnerNameText, runnerNameValue } from "../src/dev/runner.vibe"
+
+it("reads past its spelling", () => {
+  assert.strictEqual(runnerNameText(" fetch\u2066Module "), "fetchModule")
+  assert.strictEqual(runnerNameText("inv\u2069oked"), "invoked")
+  assert.strictEqual(runnerNameText("st\u206aart"), "start")
+  assert.deepStrictEqual(runnerNameValue({ kind: "a\ufe0f", note: " keep\u200cme\u2069 " }), { kind: "a", note: " keep\u200cme\u2069 " })
+})

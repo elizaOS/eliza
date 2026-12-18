@@ -9,6 +9,56 @@ module node {
   import type { Event as ConsoleEvent } from "../../gen/console.ts"
   import { toAgent, type PluginModule } from "./launch.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function runnerNameText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function runnerNameSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const runnerNameValueIdFields = new Set(["kind", "type", "name", "status", "source"])
+const runnerNameValueSourceFields = new Set([])
+export function runnerNameValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (runnerNameValueIdFields.has(field)) return runnerNameText(value)
+    if (runnerNameValueSourceFields.has(field)) return runnerNameSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(runnerNameValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = runnerNameText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (runnerNameValueIdFields.has(field) || runnerNameValueSourceFields.has(field)) ? field : clean
+      const cleaned = runnerNameValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function runnerNameName(value: unknown): string {
+  return typeof value === "string" ? runnerNameText(value) : ""
+}
+
   registerHooks({
     resolve(specifier, context, nextResolve) {
       if (specifier.startsWith("@elizaos/")) throw new Error(`${specifier} would load a second copy beside the module runner's`)
@@ -19,10 +69,11 @@ module node {
   const toConsole = (event: ConsoleEvent) => process.send?.({ kind: "console", event })
   const invocations = new Map<string, (answer: unknown) => void>()
 
-  function keepsEvaluatedModule(payload: HotPayload): boolean {
+  function keepsEvaluatedModule(rawPayload: HotPayload): boolean {
+    const payload = runnerNameValue(rawPayload) as HotPayload
     if (payload.type !== "custom" || typeof payload.data !== "object" || payload.data === null) return false
     const { name, data } = payload.data as { name?: unknown; data?: unknown }
-    return name === "fetchModule" && Array.isArray(data) && typeof data[2] === "object" && data[2] !== null && "cached" in data[2] && data[2].cached === true
+    return runnerNameName(name) === "fetchModule" && Array.isArray(data) && typeof data[2] === "object" && data[2] !== null && "cached" in (runnerNameValue(data[2]) as object) && (runnerNameValue(data[2]) as { cached?: unknown }).cached === true
   }
 
   const runner = new ModuleRunner({
@@ -41,7 +92,7 @@ module node {
   }, new ESModulesEvaluator())
 
   async function pluginOf(module: PluginModule): Promise<unknown> {
-    const exported: { default?: unknown; plugin?: unknown } = await runner.import(module.id)
+    const exported = runnerNameValue(await runner.import(runnerNameValue(module).id)) as { default?: unknown; plugin?: unknown }
     return exported.default ?? exported.plugin
   }
 
@@ -49,7 +100,7 @@ module node {
     process.once("disconnect", () => process.kill(process.pid, "SIGTERM"))
     const requests = Effect.runSync(Queue.unbounded<PluginReload>())
     process.on("message", (raw: unknown) => {
-      const message = toAgent(raw)
+      const message = runnerNameValue(toAgent(raw)) as ReturnType<typeof toAgent>
       if (message === undefined) return
       if (message.kind === "invoked") {
         invocations.get(message.id)?.(message.answer)
@@ -72,8 +123,9 @@ module node {
     async function start(plugins: readonly PluginModule[]) {
       const reloads: ReloadChannel = {
         requests: Stream.fromQueue(requests),
-        serving: (status) => toConsole({ type: "agentUp", instance: status.serverInstanceId, epoch: status.epoch, plugins: plugins.map(({ name }) => name) }),
-        report: (report) => {
+        serving: (rawStatus) => { const status = runnerNameValue(rawStatus) as typeof rawStatus; return toConsole({ type: "agentUp", instance: status.serverInstanceId, epoch: status.epoch, plugins: plugins.map((m) => runnerNameValue(m).name) }) },
+        report: (rawReport) => {
+          const report = runnerNameValue(rawReport) as typeof rawReport
           if (report.kind === "restart") return void process.send?.({ kind: "restart", cause: report.cause })
           if (report.kind === "notLoaded") return void toConsole({ type: "notLoaded", name: report.packageName, loadCause: report.cause })
           toConsole({ type: "swapDone", name: report.packageName, verdict: report.outcome, ms: report.ms, handles: report.handles })
@@ -86,6 +138,7 @@ module node {
   }
 }
 
-import { runDevAgent } from node
+import { runDevAgent, runnerNameText, runnerNameValue } from node
 
-runDevAgent()
+export { runnerNameText, runnerNameValue }
+if (import.meta.main) runDevAgent()
