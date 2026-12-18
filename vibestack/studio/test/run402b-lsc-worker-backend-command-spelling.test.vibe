@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { lscBackendDirective, lscCmdText, lscConfigPath } from "../../lsc-worker.ts"
+
+it("An lsc command reads past its spelling", () => {
+  assert.strictEqual(lscCmdText(" daf\u2066ny "), "dafny")
+  assert.strictEqual(lscCmdText("gen-\u2069check"), "gen-check")
+  assert.strictEqual(lscCmdText("--back\u206aend=dafny"), "--backend=dafny")
+  assert.strictEqual(lscConfigPath("--con\u2066fig=/tmp/lsc.json"), "/tmp/lsc.json")
+  assert.strictEqual(lscBackendDirective("//@ backend daf\u2066ny\n"), "dafny")
+  assert.strictEqual(lscBackendDirective("//@ backend lean\n"), "lean")
+})
