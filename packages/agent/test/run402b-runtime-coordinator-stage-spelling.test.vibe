@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { coordStageText, pollStartup } from "../src/client/coordination.vibe"
+
+it.effect("A runtime stage reads past its spelling", effect () => {
+  assert.strictEqual(coordStageText(" Prob\u2066ing "), "Probing")
+  assert.strictEqual(coordStageText("Stream\u2069ing"), "Streaming")
+  let probes = 0
+  const found = try pollStartup(
+    { report: { tag: "Avail\u2066able", phase: "Start\u200bing" } } as never,
+    1,
+    () => { probes += 1; return Effect.succeed({ report: { tag: "Available", phase: "Ready" } } as never) },
+  )
+  try Effect.try(() => {
+    assert.strictEqual(probes, 1)
+    assert.strictEqual((found as { report: { phase: string } }).report.phase, "Ready")
+  })
+})

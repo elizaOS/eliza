@@ -5,6 +5,11 @@ import {
 } from "../../gen/agent__client__runtimeClient.effect.vibe"
 import type { Proven } from "../../gen/_machine.ts"
 
+// eslint-disable-next-line no-control-regex
+export function coordStageText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
 export type ClientStepped = Proven<ClientStep, "agent__client__runtimeClient", Event>
 
 type Command = BridgeCall
@@ -23,12 +28,12 @@ export effect function createRuntimeCoordinator() {
     const commands: Command[] = [...update.out]
     for (const request of update.state.requests) {
       const before = previous.requests.find((entry) => entry.id === request.id)?.stage.tag
-      switch (request.stage.tag) {
+      switch (coordStageText(request.stage.tag)) {
         case "Probing":
-          if (before !== "Probing") commands.push({ tag: "Probe", id: request.id, generation: request.gen })
+          if (before === undefined || coordStageText(before) !== "Probing") commands.push({ tag: "Probe", id: request.id, generation: request.gen })
           break
         case "Streaming":
-          if (before !== "Streaming") commands.push({ tag: "Open", id: request.id })
+          if (before === undefined || coordStageText(before) !== "Streaming") commands.push({ tag: "Open", id: request.id })
           break
         case "Failed":
         case "Refused":
@@ -47,7 +52,7 @@ export effect function pollStartup<I extends { report: StatusReport }, E>(
   observation: I | undefined, pollMs: number, probe: () => I!E,
 ) {
   let found = observation
-  while (found === undefined || (found.report.tag === "Available" && found.report.phase === "Starting")) {
+  while (found === undefined || (coordStageText(found.report.tag) === "Available" && coordStageText(found.report.phase) === "Starting")) {
     try Effect.sleep(pollMs)
     found = try probe()
   }
