@@ -31,6 +31,13 @@ it("probe no video by a blank-rendering page identity", () => {
   assert.strictEqual(videoProbeSource("https://www.youtube.com/watch?v=%E2%80%8B"), false)
   assert.strictEqual(videoProbeSource("https://www.youtube.com/"), false)
   assert.strictEqual(videoProbeSource("https://example.com/watch?v=abc123"), false)
+  assert.strictEqual(videoProbeSource("https://www.youtube.com/watch"), false)
+  assert.strictEqual(videoProbeSource("https://www.youtube.com/feed"), false)
+  assert.strictEqual(videoProbeSource("https://vimeo.com/about"), false)
+  assert.strictEqual(videoProbeSource("https://www.youtube.com/shorts/abc123"), true)
+  assert.strictEqual(videoProbeSource("https://www.youtube.com/embed/abc123"), true)
+  assert.strictEqual(videoProbeSource("https://music.youtube.com/watch?v=abc123"), true)
+  assert.strictEqual(videoProbeSource("https://player.vimeo.com/video/123456"), true)
   assert.strictEqual(videoProbeValue(" owner "), "owner")
 })
 

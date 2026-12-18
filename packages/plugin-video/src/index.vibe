@@ -369,18 +369,27 @@ export function videoProbeSource(source: unknown): boolean {
     return false
   }
   if (url.protocol !== "https:" || url.username !== "" || url.password !== "") return false
-  const hosts = ["www.youtube.com", "youtube.com", "m.youtube.com", "youtu.be", "www.vimeo.com", "vimeo.com"]
+  const hosts = ["www.youtube.com", "youtube.com", "m.youtube.com", "music.youtube.com", "www.youtube-nocookie.com", "youtube-nocookie.com", "youtu.be", "www.vimeo.com", "vimeo.com", "player.vimeo.com"]
   if (!hosts.includes(url.hostname)) return false
   const segments = url.pathname.split("/").filter((segment) => segment !== "")
-  const visibleSegment = segments.some((segment) => {
+  const exactSegment = (segment: string | undefined) => {
+    if (segment === undefined) return false
     try {
       return videoProbeExactId(decodeURIComponent(segment)) !== undefined
     } catch {
       return false
     }
-  })
-  const videoParam = url.searchParams.get("v")
-  return visibleSegment || (videoParam !== null && videoProbeExactId(videoParam) !== undefined)
+  }
+  if (url.hostname === "youtu.be") return exactSegment(segments[0])
+  if (url.hostname.endsWith("vimeo.com")) {
+    return /^\d+$/u.test(segments[0] ?? "") || (segments[0] === "video" && /^\d+$/u.test(segments[1] ?? ""))
+  }
+  if (segments[0] === "watch") {
+    const videoParam = url.searchParams.get("v")
+    return videoParam !== null && videoProbeExactId(videoParam) !== undefined
+  }
+  return (segments[0] === "shorts" || segments[0] === "embed" || segments[0] === "live" || segments[0] === "clip" || segments[0] === "v")
+    && exactSegment(segments[1])
 }
 export error VideoFailure { reason: string; cause?: unknown }
 
@@ -424,7 +433,7 @@ export function pinVideoCaption(metadata: typeof videoMetadata.Type): PinnedCapt
 }
 
 function supportedVideoPage(url: URL): boolean {
-  return ["www.youtube.com", "youtube.com", "m.youtube.com", "youtu.be", "www.vimeo.com", "vimeo.com"].includes(url.hostname)
+  return ["www.youtube.com", "youtube.com", "m.youtube.com", "music.youtube.com", "www.youtube-nocookie.com", "youtube-nocookie.com", "youtu.be", "www.vimeo.com", "vimeo.com", "player.vimeo.com"].includes(url.hostname)
 }
 
 function directAudio(raw: unknown): URL | undefined {
