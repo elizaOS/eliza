@@ -12,18 +12,22 @@ const accessRoleAliases: Readonly<Record<string, CalendarAccessRole>> = {
   freebusyread: "freeBusyReader", busyreader: "freeBusyReader",
   reader: "reader", read: "reader", readonly: "reader", viewer: "reader",
   view: "reader", canview: "reader", limitedread: "reader",
+  // Writable spellings stay narrow: writer/write/editor/edit name the
+  // permission itself, and writerWithoutPrivateAccess is Google
+  // Calendar's writer role without private-event visibility. Aliases
+  // with no provider evidence that they grant writes (contributor,
+  // canEdit, delegate*) stay unread rather than widening every gate.
   writer: "writer", write: "writer", editor: "writer", edit: "writer",
-  canedit: "writer", contributor: "writer",
   writerwithoutprivateaccess: "writer",
-  delegatewithoutprivateeventaccess: "writer",
-  delegatewithprivateeventaccess: "writer",
   owner: "owner", own: "owner", calendarowner: "owner",
 }
 
 function foldAccessRole(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined
-  return value.normalize("NFKC").replace(/[\u200b-\u200d\ufeff]/g, "")
-    .trim().toLowerCase().replace(/[-_\s']+/g, "")
+  // No NFKC or invisible-character folding: a role string padded with
+  // zero-width characters or spelled full-width is not evidence of a
+  // provider role, so it stays unread instead of granting writes.
+  return value.trim().toLowerCase().replace(/[-_\s']+/g, "")
 }
 
 export function readCalendarAccessRole(value: unknown): CalendarAccessRole | undefined {
