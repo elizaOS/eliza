@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { pageSourceExcerpt } from "../src/bridges/page-source.vibe"
+import { MAX_READING_EXCERPT } from "../src/bridges/page-reading.vibe"
+
+it("No page excerpt cuts through a character it shows", () => {
+  const excerpt = pageSourceExcerpt(`${"a".repeat(MAX_READING_EXCERPT - 1)}\u{1F600}b`)
+  assert.ok(excerpt && !("blocked" in excerpt))
+  assert.strictEqual(excerpt.text.isWellFormed(), true)
+  assert.strictEqual(excerpt.truncated, true)
+  const combining = pageSourceExcerpt(`${"a".repeat(MAX_READING_EXCERPT - 1)}e\u0301zzz`)
+  assert.ok(combining && !("blocked" in combining))
+  assert.strictEqual(combining.text, "a".repeat(MAX_READING_EXCERPT - 1))
+  assert.strictEqual(combining.truncated, true)
+  const flag = pageSourceExcerpt(`${"a".repeat(MAX_READING_EXCERPT - 2)}\u{1F1EE}\u{1F1E9}zzz`)
+  assert.ok(flag && !("blocked" in flag))
+  assert.strictEqual(flag.text, "a".repeat(MAX_READING_EXCERPT - 2))
+  assert.strictEqual(flag.truncated, true)
+  assert.deepStrictEqual(pageSourceExcerpt("hello"), { text: "hello", truncated: false })
+})
