@@ -3,18 +3,22 @@ import { proposeManagedSafariAction } from "../src/bridge.vibe"
 
 describe("safari zero-width enqueue id", () => {
   it.effect("queues the Safari action under the id its zero-width characters hide", effect () => {
+    const asked: string[] = []
     const port = {
       getStatus: async () => ({
         ok: true, engine: "safari", passiveCaptureEnabled: true, overlayPillEnabled: false,
         allowedDomains: ["example.com"], blockedDomains: [], activeTabUrl: null,
         activeTabTitle: null, capturedCount: 0,
       }),
-      enqueueAction: async () => ({ ok: true, id: "safari-\u200b\u2066\u2069\u206a\ufe0faction-1" }),
+      enqueueAction: async (input: { id: string }) => { asked.push(input.id); return { ok: true, id: "safari-\u200b\u2066\u2069\u206a\ufe0faction-1" } },
     }
     const queued = try proposeManagedSafariAction({
-      id: "safari-action-1", kind: "navigate", targetDomain: "example.com",
+      id: "safari-\u2066action-1", kind: "navigate", targetDomain: "example.com",
       reason: "Open the example page", approvedByOwner: false,
     } as never, port as never)
-    try Effect.try(() => assert.strictEqual(queued.id, "safari-action-1"))
+    try Effect.try(() => {
+      assert.strictEqual(queued.id, "safari-action-1")
+      assert.deepStrictEqual(asked, ["safari-action-1"])
+    })
   })
 })
