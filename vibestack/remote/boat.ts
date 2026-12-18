@@ -39,14 +39,15 @@ export interface BoatPlan { plan: string | null; available: BoatType[]; remainin
 /** The account's plan in `boat limits --json` output; every type counts as available when it lists none. */
 export function parseBoatLimits(value: unknown): BoatPlan {
   const top = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
-  const numberOf = (...values: unknown[]) => values.find((v): v is number => typeof v === "number") ?? null;
+  const numberOf = (...values: unknown[]) => values.find((v): v is number => typeof v === "number" && Number.isFinite(v)) ?? null;
+  const countOf = (...values: unknown[]) => values.find((v): v is number => Number.isSafeInteger(v) && (v as number) >= 0) ?? null;
   const machineTypes = Array.isArray(top.machineTypes) ? (top.machineTypes as unknown[]) : null;
   return {
     plan: [top.sandboxPlanKey, top.planName, top.plan].find((v): v is string => typeof v === "string") ?? null,
     available: BOAT_TYPES.map((t) => t.type).filter((type) => !machineTypes || machineTypes.some((m) => findKey(m, "type") === type && findKey(m, "available") === true)),
     remainingHours: numberOf(top.creditBalanceHours, findKey(top.planIncluded, "vmHoursRemaining")),
-    activeSandboxes: numberOf(top.activeSandboxes),
-    maxActiveSandboxes: numberOf(top.maxActiveSandboxes, findKey(top.currentLimits, "activeSandboxes")),
+    activeSandboxes: countOf(top.activeSandboxes),
+    maxActiveSandboxes: countOf(top.maxActiveSandboxes, findKey(top.currentLimits, "activeSandboxes")),
   };
 }
 
