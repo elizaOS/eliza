@@ -281,37 +281,43 @@ export class SchedulingService extends Service {
   }
 
   registerGate(gate: ScheduleGate): boolean {
-    if (!this.stepSync({ type: "registerPort", registry: "GateRegistry" })) return false
+    if (this.spine.tickRunning) return false
+    if (!this.gates.has(gate.id) && !this.stepSync({ type: "registerPort", registry: "GateRegistry" })) return false
     this.gates.set(gate.id, gate)
     return true
   }
 
   registerCompletionCheck(check: CompletionCheck): boolean {
-    if (!this.stepSync({ type: "registerPort", registry: "CompletionCheckRegistry" })) return false
+    if (this.spine.tickRunning) return false
+    if (!this.completionChecks.has(check.id) && !this.stepSync({ type: "registerPort", registry: "CompletionCheckRegistry" })) return false
     this.completionChecks.set(check.id, check)
     return true
   }
 
   registerEscalationLadder(ladder: EscalationLadder): boolean {
-    if (!this.stepSync({ type: "registerPort", registry: "EscalationLadderRegistry" })) return false
+    if (this.spine.tickRunning) return false
+    if (!this.escalationLadders.has(ladder.id) && !this.stepSync({ type: "registerPort", registry: "EscalationLadderRegistry" })) return false
     this.escalationLadders.set(ladder.id, ladder)
     return true
   }
 
   registerAnchorProvider(provider: AnchorProvider): boolean {
-    if (!this.stepSync({ type: "registerPort", registry: "AnchorRegistry" })) return false
+    if (this.spine.tickRunning) return false
+    if (!this.anchorProviders.has(provider.id) && !this.stepSync({ type: "registerPort", registry: "AnchorRegistry" })) return false
     this.anchorProviders.set(provider.id, provider)
     return true
   }
 
   registerConsolidationPolicy(policy: ConsolidationPolicy): boolean {
-    if (!this.stepSync({ type: "registerPort", registry: "ConsolidationRegistry" })) return false
+    if (this.spine.tickRunning) return false
+    if (!this.consolidationPolicies.has(policy.id) && !this.stepSync({ type: "registerPort", registry: "ConsolidationRegistry" })) return false
     this.consolidationPolicies.set(policy.id, policy)
     return true
   }
 
   registerTickHook(hook: TickHook): boolean {
-    if (!this.stepSync({ type: "registerTickHook" })) return false
+    if (this.spine.tickRunning) return false
+    if (!this.tickHooks.has(hook.id) && !this.stepSync({ type: "registerTickHook" })) return false
     this.tickHooks.set(hook.id, hook)
     return true
   }
