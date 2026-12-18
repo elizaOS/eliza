@@ -44,11 +44,11 @@ export service GraphStore {
 const GRAPH_CACHE_KEY = "eliza:relationships:graph"
 const decodeGraph = Schema.decodeUnknownOption(Schemas.RelationshipGraph)
 
-function snapshotFromGraph(graph: RelationshipGraph): GraphSnapshot {
+function snapshotFromGraph(graph: RelationshipGraph, tenant: string): GraphSnapshot {
   return {
-    entities: [...graph.entities],
-    edges: [...graph.edges],
-    identities: [...graph.identities],
+    entities: graph.entities.filter((entity) => entity.space === tenant),
+    edges: graph.edges.filter((edge) => edge.edgeSpace === tenant),
+    identities: graph.identities.filter((identity) => identity.tenant === tenant),
     revision: graph.revision,
   }
 }
@@ -56,8 +56,8 @@ function snapshotFromGraph(graph: RelationshipGraph): GraphSnapshot {
 export function makeMemoryGraphStore(start: RelationshipGraph = initial): GraphStore.Shape {
   let state: RelationshipGraph = start
   return {
-    effect snapshot(_tenant: string) {
-      return snapshotFromGraph(state)
+    effect snapshot(tenant: string) {
+      return snapshotFromGraph(state, tenant)
     },
     effect mutate(event: Event) {
       const next = apply(state, event) catch effect () => {
@@ -111,8 +111,8 @@ export function makeDatabaseGraphStore(adapter: GraphCacheAdapter, cacheKey = GR
   }
 
   return {
-    effect snapshot(_tenant: string) {
-      return snapshotFromGraph(try load)
+    effect snapshot(tenant: string) {
+      return snapshotFromGraph(try load, tenant)
     },
     mutate: (event) => lock.withPermits(1)(effect {
       const current = try load
@@ -359,3 +359,4 @@ export const relationshipsPlugin: Plugin = {
 }
 
 export default relationshipsPlugin
+
