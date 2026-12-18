@@ -252,9 +252,12 @@ export function lookupMatches(notes: readonly StickyNote[], selector: NoteSelect
   if (selector === "read-text") {
     return notes.flatMap((note, index) => normalizedLookup(searchable(note)).includes(target) ? [{ index, note }] : [])
   }
-  return selector === "title"
-    ? notes.flatMap((note, index) => normalizedLookup(note.title) === target ? [{ index, note }] : [])
-    : queryMatches(notes, value)
+  if (selector === "title") {
+    return notes.flatMap((note, index) => normalizedLookup(note.title) === target ? [{ index, note }] : [])
+  }
+  if (selector === "query") return queryMatches(notes, value)
+  const exhaustive: never = selector
+  return exhaustive
 }
 
 function textDataKey(note: StickyNote): string {
