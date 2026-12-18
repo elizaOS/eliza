@@ -1,6 +1,6 @@
 // spec/x/index.md, "The app and account credentials leave only to the X client and broker the connector opens"; spec/x/auth.md, "Writes never retry and credentials stay confined to verified endpoints and matching OAuth state"; spec/x/engagement.md, "Pagination tracks seen cursors and refuses cycles while engagement barriers prevent duplicate writes"; spec/x/threads.md, "Duplicate detection catches exact repeats and 90% word-overlap posts while page limits stay within endpoint bounds"
 import { ApiResponseError, type TwitterApi } from "twitter-api-v2"
-import { ElizaError, logger } from "@elizaos/core"
+import { ElizaError, joinBaseUrlPath, logger, normalizeBaseUrlValue } from "@elizaos/core"
 import { xMayRetryRequest } from "../gen/x__auth.effect.vibe"
 import { sameXCredentials, xClient } from "./client.egress.vibe"
 import {
@@ -412,11 +412,11 @@ export class XApiClient {
     this.onRequestSuccess = options.onRequestSuccess
     this.activeCredentials = options.credentials
     if (options.apiBaseUrl) {
-      const checked = validatePublicXEndpoint(options.apiBaseUrl, {
+      const checked = validatePublicXEndpoint(normalizeBaseUrlValue(options.apiBaseUrl), {
         allowLoopback: this.allowLoopback,
       })
       if (checked.ok) {
-        this.apiBaseUrl = checked.url.toString().replace(/\/+$/u, "")
+        this.apiBaseUrl = normalizeBaseUrlValue(checked.url.toString())
         this.endpointValidationError = null
       } else {
         this.apiBaseUrl = options.apiBaseUrl
@@ -479,7 +479,7 @@ export class XApiClient {
         code: this.endpointValidationError.code,
       })
     }
-    const url = `${this.apiBaseUrl!}${pathWithQuery}`
+    const url = joinBaseUrlPath(this.apiBaseUrl, pathWithQuery)
     await assertPublicXEndpoint(url, { allowLoopback: this.allowLoopback })
     const credentials = await this.currentCredentials()
     const res = await xHttpRequest(

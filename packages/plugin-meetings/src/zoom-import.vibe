@@ -1,6 +1,8 @@
 // spec/meetings/import.md, "Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows"
 import {
+  joinBaseUrlPath,
   MEETING_ARTIFACT_SCHEMA_VERSION,
+  normalizeBaseUrlValue,
   toWellFormedUnicode,
   truncateWellFormed,
   validateMeetingArtifact,
@@ -146,13 +148,13 @@ export async function importZoomCloudMeeting(input: ZoomCloudImportInput): Promi
   const tracker = new CloudImportTracker()
   const trackKey = meetingId
   tracker.stepMachine(trackKey, { type: "beginImport", maxFile: effectiveMaxFile, maxTotal: maxTotalBytes })
-  const apiBase = (input.apiBaseUrl ?? ZOOM_API_BASE).replace(/\/+$/, "")
+  const apiBase = normalizeBaseUrlValue(input.apiBaseUrl ?? ZOOM_API_BASE)
   const encodedId = encodeZoomMeetingId(meetingId)
   const requestIds: string[] = []
   const fetchOptions = { accessToken, fetchImpl: input.fetchImpl, requestIds }
-  const meeting = await requestJson<ZoomMeetingResponse>(`${apiBase}/past_meetings/${encodedId}`, fetchOptions)
+  const meeting = await requestJson<ZoomMeetingResponse>(joinBaseUrlPath(apiBase, `/past_meetings/${encodedId}`), fetchOptions)
   const participants = await requestAllParticipants(apiBase, encodedId, fetchOptions)
-  const recordings = await requestJson<ZoomRecordingsResponse>(`${apiBase}/meetings/${encodedId}/recordings`, fetchOptions)
+  const recordings = await requestJson<ZoomRecordingsResponse>(joinBaseUrlPath(apiBase, `/meetings/${encodedId}/recordings`), fetchOptions)
   const recordingRowsRes = checkProviderRows<ZoomRecordingFileResponse>(recordings.recording_files, "recording_files")
   if (!recordingRowsRes.ok) {
     throw new ZoomCloudImportError("invalid_response", recordingRowsRes.message, 502)
@@ -232,7 +234,7 @@ async function requestAllParticipants(
   const seenTokens = new Set<string>()
   let token: string | undefined
   do {
-    const url = new URL(`${apiBase}/past_meetings/${encodedId}/participants`)
+    const url = new URL(joinBaseUrlPath(apiBase, `/past_meetings/${encodedId}/participants`))
     url.searchParams.set("page_size", "300")
     if (token) url.searchParams.set("next_page_token", token)
     const page = await requestJson<{ participants?: ZoomParticipantResponse[]; next_page_token?: string }>(

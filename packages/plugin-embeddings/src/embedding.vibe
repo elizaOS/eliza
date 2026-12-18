@@ -1,7 +1,9 @@
 // spec/embeddings/index.md, "Story: Embed every input in the configured vector space"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
 import {
+  joinBaseUrlPath,
   logger,
   ModelType,
+  normalizeBaseUrlValue,
   toWellFormedUnicode,
   type IAgentRuntime,
   type TextEmbeddingParams,
@@ -111,10 +113,6 @@ module node {
 import { extractErrorInfo, readResponseHeaders } from node
 import { requestEmbedding } from "./request.egress.vibe"
 
-function normalizeBaseUrl(baseUrl: string): string {
-  return baseUrl.replace(/\/+$/, "")
-}
-
 function isConfidentialDenial(code: string | undefined): boolean {
   return code !== undefined && code.startsWith("CONFIDENTIAL_INFERENCE_")
 }
@@ -125,7 +123,7 @@ function resolveEndpoint(runtime: IAgentRuntime, attempt: EmbeddingAttempt): End
     if (baseUrl === undefined) return undefined
     return {
       role: "primary",
-      baseUrl: normalizeBaseUrl(baseUrl),
+      baseUrl: normalizeBaseUrlValue(baseUrl),
       apiKey: getEmbeddingApiKey(runtime),
       model: getEmbeddingModel(runtime),
     }
@@ -134,7 +132,7 @@ function resolveEndpoint(runtime: IAgentRuntime, attempt: EmbeddingAttempt): End
   if (fallbackBaseUrl === undefined) return undefined
   return {
     role: "fallback",
-    baseUrl: normalizeBaseUrl(fallbackBaseUrl),
+    baseUrl: normalizeBaseUrlValue(fallbackBaseUrl),
     apiKey: getEmbeddingFallbackApiKey(runtime),
     model: getEmbeddingFallbackModel(runtime),
   }
@@ -160,7 +158,7 @@ effect function requestEndpoint(
   explicitWidth: boolean,
   callerSignal: AbortSignal | undefined,
 ): EndpointReply!EmbeddingProviderFailed {
-  const url = `${endpoint.baseUrl}/embeddings`
+  const url = joinBaseUrlPath(endpoint.baseUrl, "/embeddings")
   logger.debug(`[Embeddings] POST ${url} model=${endpoint.model} role=${endpoint.role}`)
   const response = try tryPromise({
     try: (signal) =>
@@ -419,7 +417,7 @@ effect function embed(
         }) catch effect () => {
           throw providerFailure({
             reason: `${endpoint.role} embedding response did not match expected vector layout.`,
-            url: `${endpoint.baseUrl}/embeddings`,
+            url: joinBaseUrlPath(endpoint.baseUrl, "/embeddings"),
           })
         }
         return reply
@@ -446,7 +444,7 @@ effect function embed(
         ? squashed
         : providerFailure({
             reason: squashed instanceof Error ? squashed.message : String(squashed),
-            url: `${endpoint.baseUrl}/embeddings`,
+            url: joinBaseUrlPath(endpoint.baseUrl, "/embeddings"),
             cause: squashed,
           })
       failures.push(`${endpoint.role} ${endpoint.baseUrl}: ${failure.reason}`)
