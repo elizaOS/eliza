@@ -116,6 +116,7 @@ export function registerAdapterRoomHistoryCache(
 ): void {
   adapterCaches.set(adapter, cache)
   if (patchContentFields !== undefined) adapterContentPatchers.set(adapter, patchContentFields)
+  else adapterContentPatchers.delete(adapter)
 }
 
 export function adapterRoomHistoryCache(adapter: IDatabaseAdapter | undefined): AdapterRoomHistoryCache | undefined {

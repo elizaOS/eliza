@@ -1,0 +1,20 @@
+// spec/agent/conversation/planning.md, "The model reads what was said in the conversation, in a window taken once for the whole turn"
+import { assert, describe, it } from "@effect/vitest"
+import type { IDatabaseAdapter } from "@elizaos/core"
+import { AdapterRoomHistoryCache, adapterContentPatcher, adapterRoomHistoryCache, registerAdapterRoomHistoryCache } from "../src/conversation/room-history-cache.vibe"
+
+describe("AdapterRoomHistoryCache registration", () => {
+  it.effect("registering a cache without a content patcher drops the patcher an earlier registration left", effect () => {
+    const adapter = {} as IDatabaseAdapter
+    const first = new AdapterRoomHistoryCache()
+    const second = new AdapterRoomHistoryCache()
+    const patcher = async () => {}
+    registerAdapterRoomHistoryCache(adapter, first, patcher)
+    try Effect.try(() => assert.strictEqual(adapterContentPatcher(adapter), patcher))
+    registerAdapterRoomHistoryCache(adapter, second)
+    try Effect.try(() => {
+      assert.strictEqual(adapterRoomHistoryCache(adapter), second)
+      assert.strictEqual(adapterContentPatcher(adapter), undefined)
+    })
+  })
+})
