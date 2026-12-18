@@ -29,8 +29,12 @@ const Count = Schema.optionalKey(Schema.NullOr(Schema.Int))
 const Usage = Schema.Struct({
   prompt_tokens: Count,
   completion_tokens: Count,
+  input_tokens: Count,
+  output_tokens: Count,
   prompt_tokens_details: Schema.optionalKey(Schema.NullOr(Schema.Struct({ cached_tokens: Count }))),
-  completion_tokens_details: Schema.optionalKey(Schema.NullOr(Schema.Struct({ reasoning_tokens: Count })))
+  completion_tokens_details: Schema.optionalKey(Schema.NullOr(Schema.Struct({ reasoning_tokens: Count }))),
+  input_tokens_details: Schema.optionalKey(Schema.NullOr(Schema.Struct({ cached_tokens: Count }))),
+  output_tokens_details: Schema.optionalKey(Schema.NullOr(Schema.Struct({ reasoning_tokens: Count })))
 })
 
 function profiledModels(settings: InferenceSettings): ProfiledModel[] {
@@ -95,12 +99,12 @@ export effect function callCostFor(model: Model, counts: TokenCounts): number!! 
 
 export effect function billedFromUsage(usage: unknown): BilledUsage!! {
   const read = Schema.decodeUnknownEffect(Usage)(usage) catch () => undefined
-  if (read === undefined || (read.prompt_tokens == null && read.completion_tokens == null)) return { tag: "Unreadable" }
+  if (read === undefined || (read.prompt_tokens == null && read.completion_tokens == null && read.input_tokens == null && read.output_tokens == null)) return { tag: "Unreadable" }
   const reported: ProviderUsage = {
-    promptTokens: read.prompt_tokens ?? 0,
-    cachedTokens: read.prompt_tokens_details?.cached_tokens ?? 0,
-    completionTokens: read.completion_tokens ?? 0,
-    reasoningTokens: read.completion_tokens_details?.reasoning_tokens ?? 0
+    promptTokens: read.prompt_tokens ?? read.input_tokens ?? 0,
+    cachedTokens: read.prompt_tokens_details?.cached_tokens ?? read.input_tokens_details?.cached_tokens ?? 0,
+    completionTokens: read.completion_tokens ?? read.output_tokens ?? 0,
+    reasoningTokens: read.completion_tokens_details?.reasoning_tokens ?? read.output_tokens_details?.reasoning_tokens ?? 0
   }
   if (usageCapped(reported)) try annotateLogs(logError("provider usage is past the bound and is billed at the bound"), { ...reported })
   return billedUsage(reported)
