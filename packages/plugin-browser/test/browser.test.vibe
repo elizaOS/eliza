@@ -899,6 +899,7 @@ it.effect(`Validate manual activity evidence, explain pointed gaps once, attribu
   const overflowAsk = guide.refresh(overflowInput)
   const staleAccepted = overflowAsk.decision === "manual-activity" ? guide.acceptPersonAnswer(overflowAsk.questionKey, 1, 2) : false
   const freshAccepted = overflowAsk.decision === "manual-activity" ? guide.acceptPersonAnswer(overflowAsk.questionKey, 2, 2) : false
+  const unreadableEpochAccepted = guide.acceptPersonAnswer("unreadable-epoch", 2, Number.NaN) || guide.acceptPersonAnswer("unreadable-epoch", 2, 1.5) || guide.acceptPersonAnswer("  ", 2, 2)
   const afterPersonAnswer = guide.refresh(overflowInput)
 
   const landingCovered = guide.refresh({
@@ -937,6 +938,7 @@ it.effect(`Validate manual activity evidence, explain pointed gaps once, attribu
     assert.strictEqual(overflowAsk.decision, "manual-activity")
     assert.isFalse(staleAccepted)
     assert.isTrue(freshAccepted)
+    assert.isFalse(unreadableEpochAccepted)
     assert.strictEqual(afterPersonAnswer.decision, "continue")
     assert.strictEqual(landingCovered.decision, "continue")
     assert.strictEqual(landingCovered.decision === "continue" ? landingCovered.hostCoveredLanding : false, true)
