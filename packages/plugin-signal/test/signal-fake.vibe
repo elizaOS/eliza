@@ -10,6 +10,7 @@ import type {
   SignalPrivacySettings,
   SignalSafetyNumber,
 } from "@elizaos/plugin-signal-client"
+import { parseRecipientChatId } from "../src/account/backend-shared.ts"
 import {
   computeBackupMac,
   computeSafetyNumber60,
@@ -279,7 +280,7 @@ export function createSignalFake(options: SignalFakeOptions = {}): SignalFakeHan
       return chats.get(chat)
     },
     async createChat(recipient, title) {
-      const id = recipient.startsWith("aci:") || recipient.startsWith("group:") || recipient === "note:self" ? recipient : `aci:${recipient.replace(/[^A-Za-z0-9_-]/g, "")}`
+      const id = parseRecipientChatId(recipient)
       const created: SignalChat = {
         chat: id,
         title: title ?? recipient,
