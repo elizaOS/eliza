@@ -1,0 +1,35 @@
+import { assert, describe, it } from "@effect/vitest"
+import { phoneClient, readNativePhoneStatus, type PhoneNativePlugin, type TelephonyStatus } from "../src/index.vibe"
+
+describe("phone zero-width carrier and display name", () => {
+  it.effect("reports the carrier and line name their zero-width characters hide", effect () => {
+    const status: TelephonyStatus = {
+      version: 2, voiceCapable: true, smsCapable: true,
+      permissions: { contacts: "granted", phoneState: "granted", sms: "granted", sendSms: "granted", callLog: "granted" },
+      sendMode: "direct", mmsSend: false,
+      roles: {
+        dialer: { available: true, held: true, eligible: true },
+        sms: { available: true, held: false, eligible: true },
+      },
+      defaultDialer: "com.android.dialer", defaultSms: "com.android.messaging",
+      subscriptions: [{
+        id: 1, slot: 0, displayName: "SIM\u200b 1\u2066\u2069\u206a\ufe0f\u0007\u001b",
+        carrierName: "Car\u2066rier\u2069\u0085", defaultSms: true, defaultVoice: true,
+      }],
+      defaultSmsSubscriptionId: 1,
+    }
+    const plugin = { status: async () => status }
+    const client = phoneClient(plugin as never as PhoneNativePlugin)
+    const read = try readNativePhoneStatus(client)
+    const bare = try readNativePhoneStatus(phoneClient({
+      status: async () => ({ ...status, subscriptions: undefined }),
+    } as never as PhoneNativePlugin))
+    try Effect.try(() => {
+      assert.deepStrictEqual(
+        read.status.subscriptions?.map((subscription) => [subscription.displayName, subscription.carrierName]),
+        [["SIM 1", "Carrier"]],
+      )
+      assert.strictEqual("subscriptions" in bare.status, false)
+    })
+  })
+})
