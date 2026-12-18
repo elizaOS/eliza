@@ -1,0 +1,33 @@
+// spec/goals/index.md, "Only the owner's goals are returned in the selected status group"
+import { assert, it } from "@effect/vitest"
+import { goalRoutes, inMemoryGoalDirectory } from "../src/index.vibe"
+
+it.effect('The goals list reads its filter in any case it is written (spec/goals/index.md, "Only the owner\'s goals are returned in the selected status group")', effect () => {
+  const directory = try inMemoryGoalDirectory({
+    goals: [
+      { ownerId: "owner-1", goalId: "goal-piano", title: "Practice piano", goalStatus: "GoalActive", goalReview: "OnTrack" },
+      { ownerId: "owner-1", goalId: "goal-run", title: "Run half marathon", goalStatus: "GoalArchived", goalReview: "ReviewIdle" },
+    ],
+  })
+  const routes = goalRoutes(async () => ({ ownerId: "owner-1", directory }))
+  const list = routes.find((route) => route.path === "/api/goals")
+  const replies = []
+  for (const filter of ["ACTIVE", "Archived_Goals", "AllGoals", "invalid"]) {
+    replies.push(try tryPromise(() => list!.handler({
+      parameters: new Map(),
+      query: new Map([["filter", filter]]),
+      body: undefined,
+    })))
+  }
+  try Effect.try(() => {
+    assert.deepStrictEqual(replies.map((reply) => reply.status), [200, 200, 200, 400])
+    assert.deepStrictEqual(
+      replies.slice(0, 3).map((reply) => (reply.body as { readonly filter?: string }).filter),
+      ["ActiveGoals", "ArchivedGoals", "AllGoals"],
+    )
+    assert.deepStrictEqual(
+      ((replies[0]?.body as { readonly goals?: readonly { readonly goalId: string }[] }).goals ?? []).map((goal) => goal.goalId),
+      ["goal-piano"],
+    )
+  })
+})
