@@ -1,0 +1,35 @@
+// spec/core/storage.md, "Story: Enforce storage contracts without hiding unsupported operations"
+import { assert, it } from "@effect/vitest"
+import { stampAppConversationProvenanceOrThrow } from "../src/memory.vibe"
+
+it("stamps conversation provenance without its padding", () => {
+  const stamped = stampAppConversationProvenanceOrThrow(
+    "agent-1" as never,
+    {
+      id: "memory-1",
+      roomId: "room-1",
+      content: { text: "hello" },
+      metadata: {
+        provider: " discord ",
+        accountId: " acct-1 ",
+        platformMessageId: " msg-1 ",
+        sourceId: " src-1 ",
+      },
+    } as never,
+  ) as unknown as { metadata: Record<string, string> }
+  assert.strictEqual(stamped.metadata.provider, "discord")
+  assert.strictEqual(stamped.metadata.accountId, "acct-1")
+  assert.strictEqual(stamped.metadata.platformMessageId, "msg-1")
+  assert.strictEqual(stamped.metadata.sourceId, "src-1")
+
+  const blank = stampAppConversationProvenanceOrThrow(
+    "agent-1" as never,
+    {
+      id: "memory-2",
+      roomId: "room-1",
+      content: { text: "hello" },
+      metadata: { provider: "   " },
+    } as never,
+  ) as unknown as { metadata: Record<string, string> }
+  assert.strictEqual(blank.metadata.provider, "client_chat")
+})
