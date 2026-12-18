@@ -459,6 +459,24 @@ effect function performed(ticket: number, work: string, items: ReadonlyArray<Ite
   } catch () => unknown
 }
 
+export function sharePathsByVolume(
+  selection: ReadonlyArray<{ readonly volume: string; readonly path: string; readonly kind: Kind }>,
+): Map<string, string[]> | undefined {
+  if (selection.length === 0 || selection.length > 100) return undefined
+  const groups = new Map<string, string[]>()
+  const seen = new Set<string>()
+  for (const entry of selection) {
+    if (entry.kind === "Folder" || entry.volume === "" || validPath(entry.path) !== entry.path) return undefined
+    const key = JSON.stringify([entry.volume, entry.path])
+    if (seen.has(key)) return undefined
+    seen.add(key)
+    const paths = groups.get(entry.volume) ?? []
+    paths.push(entry.path)
+    groups.set(entry.volume, paths)
+  }
+  return groups
+}
+
 // spec/files/screen/index.md, "The owner opens the share sheet for a selection of one to a hundred files and no folder while none is open, shares from it, and Android says whether it could open it"; spec/files/screen/index.md, "A reviewed batch runs once for the paths shown in the review, as one move, Trash job or Android share"
 effect function shared(ticket: number, channel: string, items: ReadonlyArray<Item>, approval: number): Event!!Needs {
   return effect {
@@ -484,11 +502,23 @@ effect function shared(ticket: number, channel: string, items: ReadonlyArray<Ite
       return { type: "shareEnded", ticket, opened: try (try FilesScreenHost).copyText(lines.join("\n")), known: true }
     }
     if (channel !== "Chooser") return { type: "shareEnded", ticket, opened: false, known: true }
-    for (const [volume, paths] of try pathsOf(items)) {
-      const reply = try storageCall("storageShare", (plugin) => plugin.storageShare({ volume, paths: [...paths.keys()] }))
-      return { type: "shareEnded", ticket, opened: reply.status === "opened", known: true }
+    const selection: { volume: string; path: string; kind: Kind }[] = []
+    for (const item of items) {
+      const spot = try spotOf(item.id)
+      if (Option.isNone(spot)) return { type: "shareEnded", ticket, opened: false, known: true }
+      selection.push({ volume: spot.value.volume, path: spot.value.path, kind: item.kind })
     }
-    return { type: "shareEnded", ticket, opened: false, known: true }
+    const groups = sharePathsByVolume(selection)
+    if (groups === undefined) return { type: "shareEnded", ticket, opened: false, known: true }
+    let openedVolumes = 0
+    for (const [volume, paths] of groups) {
+      const reply = try storageCall("storageShare", (plugin) => plugin.storageShare({ volume, paths }))
+      const whole = "count" in reply && reply.count === paths.length
+      if (reply.status === "opened" && whole) openedVolumes += 1
+      else if (reply.status === "opened") return { type: "shareEnded", ticket, opened: false, known: false }
+      else return { type: "shareEnded", ticket, opened: false, known: openedVolumes === 0 }
+    }
+    return { type: "shareEnded", ticket, opened: true, known: true }
   } catch () => ({ type: "shareEnded", ticket, opened: false, known: false })
 }
 
