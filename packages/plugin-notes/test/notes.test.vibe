@@ -1249,3 +1249,50 @@ it.effect('Decode a list filter only by text and kind, and refuse the rest (spec
     try refusedReason({ type: "notes_list_filter", text: "g".repeat(200) + " " }),
   ], ["Unexpected Notes field", "Invalid note kind", "Empty Notes filter", "Invalid Notes text"])
 })
+
+it.effect('List notes with the revision of the snapshot they came from (spec/notes/records.md, "Every commit advances the revision once, and a replacement needs the revision it was read at")', effect () => {
+  const f = fixture()
+  const notes = notesOver(f)
+  const created = try promise(() => notesInteract(notes, "create-note", { content: "Trip\nTent" }))
+  assert.isTrue(created.success)
+  const noteId = created.success ? created.data?.note.id ?? "" : ""
+  let pause = true
+  const started = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const read = f.storage.get.bind(f.storage)
+  Object.assign(f.storage, {
+    get: async () => {
+      if (pause) {
+        pause = false
+        started.resolve()
+        await release.promise
+      }
+      return read()
+    },
+  })
+  const outcome = try promise(async () => {
+    const reading = notesInteract(notes, "get-notes", {})
+    await started.promise
+    const saving = notesInteract(notes, "update-note", { id: noteId, content: "Trip\nTent and boots", expectedRevision: 1 })
+    release.resolve()
+    const [list, edit] = await Promise.all([reading, saving])
+    const seen = list.success ? list.state.notes[0] : undefined
+    const stale = seen === undefined || !list.success ? undefined
+      : await notesInteract(notes, "update-note", { id: seen.id, content: `${seen.title}${seen.body} and socks`, expectedRevision: list.state.revision })
+    const reread = await notesInteract(notes, "get-note", { id: noteId })
+    return { list, edit, stale, reread }
+  })
+  assert.deepEqual([
+    outcome.edit.success && [outcome.edit.state.revision, outcome.edit.state.notes[0]?.body],
+    outcome.list.success && [outcome.list.state.revision, outcome.list.state.notes[0]?.body],
+    outcome.stale?.success,
+    outcome.stale !== undefined && !outcome.stale.success ? outcome.stale.code : undefined,
+    outcome.reread.success && [outcome.reread.state.revision, outcome.reread.state.notes[0]?.body],
+  ], [
+    [2, "\nTent and boots"],
+    [1, "\nTent"],
+    false,
+    "NOTES_EDIT_CONFLICT",
+    [2, "\nTent and boots"],
+  ])
+})
