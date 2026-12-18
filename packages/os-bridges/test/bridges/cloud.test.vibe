@@ -1,0 +1,26 @@
+// spec/os/signIn/cloudRequests.md, "A reply body up to 8 MiB returns inline, up to 64 MiB through a one-use cache grant, and a larger one is refused"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../../src/bridges/bridge.vibe"
+import { cloudClient } from "../../src/bridges/cloud.vibe"
+import type { CloudPath, ElizaCloudPlugin } from "../../src/bridges/definitions/cloud.ts"
+
+effect function failure(call: () => Promise<unknown>) {
+  const { cause } = try flip(tryPromise(() => call()))
+  return cause instanceof MalformedReply ? `malformed ${cause.method}` : cause
+}
+
+it.live("Refuse a granted cloud body whose chunks stop making progress (spec/os/signIn/cloudRequests.md, \"A reply body up to 8 MiB returns inline, up to 64 MiB through a one-use cache grant, and a larger one is refused\")", () => effect {
+  let reads = 0
+  const plugin: ElizaCloudPlugin = {
+    request: async () => ({ status: 200, grant: { id: "grant-1", size: 3, sha256: "0".repeat(64) } }),
+    readGrant: async () => {
+      reads += 1
+      return reads === 1 ? { data: "YQ==", done: false } : { data: "", done: false }
+    },
+    cancel: async () => ({}),
+    openExternal: async () => ({ opened: true }),
+  }
+  const client = cloudClient(plugin)
+  assert.strictEqual(try failure(() => client.request({ method: "GET", path: "/api/test" as CloudPath })), "malformed readGrant")
+  assert.strictEqual(reads, 2)
+})
