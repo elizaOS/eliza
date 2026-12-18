@@ -1,0 +1,50 @@
+// spec/assistant/todos.md, "An item is added unless an open item already says the same, unless the owner confirms the duplicate"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime, Memory, UUID } from "@elizaos/core"
+import { todosAction, TodosService } from "../src/index.vibe"
+
+const AGENT_ID = "00000000-0000-0000-0000-000000000701" as UUID
+const ROOM_ID = "00000000-0000-0000-0000-000000000702" as UUID
+const ENTITY_ID = "00000000-0000-0000-0000-000000000703" as UUID
+
+it.effect('Ask before adding a to-do an open item already says in other case or punctuation (spec/assistant/todos.md, "An item is added unless an open item already says the same, unless the owner confirms the duplicate")', effect () => {
+  const runtime = Object.assign(Object.create(null) as object, {
+    agentId: AGENT_ID,
+    getSetting: (key: string) => (key === "ELIZA_OWNER_ID" ? "owner-dup" : null),
+  }) as IAgentRuntime
+  const service = new TodosService(runtime)
+  void service
+  const msg = (n: number, text: string): Memory => ({
+    id: `00000000-0000-0000-0000-0000000007${String(n).padStart(2, "0")}` as UUID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text },
+  })
+  const create = (n: number, text: string, content: string) =>
+    todosAction.handler(runtime, msg(n, text), undefined, {
+      parameters: { action: "create", content },
+    })
+
+  try tryPromise(async () => {
+    const first = await create(10, "add milk", "Buy milk")
+    assert.isTrue(first?.success)
+
+    const duplicate = await create(11, "add milk again", "buy milk.")
+    assert.include(duplicate?.text ?? "", '"Buy milk" is already on your list')
+
+    const listed = await todosAction.handler(runtime, msg(12, "list"), undefined, {
+      parameters: { action: "list_todos" },
+    })
+    assert.include(listed?.text ?? "", "Buy milk (t-1)")
+    assert.notInclude(listed?.text ?? "", "buy milk.")
+
+    const distinct = await create(13, "add c sharp", "Learn C#")
+    assert.isTrue(distinct?.success)
+    const distinctBase = await create(14, "add c", "Learn C")
+    assert.isTrue(distinctBase?.success)
+
+    const confirmed = await create(15, "yes", "buy milk.")
+    assert.isTrue(confirmed?.success)
+    assert.include(confirmed?.text ?? "", 'Added "buy milk.".')
+  })
+})
