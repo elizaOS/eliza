@@ -1,0 +1,22 @@
+import { assert, describe, it } from "@effect/vitest"
+import { pushCanvasUi, resetCanvasUi, snapshotCanvas, type CanvasFrame } from "../src/index.vibe"
+
+describe("canvas zero-width snapshot push reset identity", () => {
+  it.effect("snapshots, pushes and resets the canvas its zero-width characters hide", effect () => {
+    const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+    const calls: string[] = []
+    const port = {
+      snapshot: async () => { calls.push("snapshot"); return { base64: "iVBORw0KGgo=", width: 800, height: 600, format: "png" } },
+      a2uiPush: async () => { calls.push("push") },
+      a2uiReset: async () => { calls.push("reset") },
+    }
+    const asked = "draw\u200bing\u2066\u2069\u206a\ufe0f"
+    const shot = try snapshotCanvas({ frame, canvasId: asked }, port as never)
+    try pushCanvasUi({ frame, canvasId: asked, options: {} as never }, port as never)
+    try resetCanvasUi({ frame, canvasId: asked }, port as never)
+    try Effect.try(() => {
+      assert.strictEqual(shot.width, 800)
+      assert.deepStrictEqual(calls, ["snapshot", "push", "reset"])
+    })
+  })
+})
