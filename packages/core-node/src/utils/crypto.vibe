@@ -1,7 +1,15 @@
 // spec/core/settingsKeys.md, "Recognized ciphertext fails explicitly when authentication or decryption fails"; spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
 import { failingAs, Foreign, thrown } from "@elizaos/core"
 
+// eslint-disable-next-line no-control-regex
+export function cryptoNameText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+
+
 module node {
+  import { cryptoNameText } from "./crypto.vibe"
   import { Buffer } from "node:buffer"
   import { createCipheriv, createDecipheriv, createHash } from "node:crypto"
 
@@ -9,7 +17,7 @@ module node {
 
   /** @throws {Error} */
   function normalizeEncoding(value: string): Encoding {
-    const encoding = value.toLowerCase()
+    const encoding = cryptoNameText(value).toLowerCase()
     if (encoding === "utf8" || encoding === "utf-8" || encoding === "base64" || encoding === "hex") return encoding
     throw new Error(`Unsupported encoding: ${value}. Supported: utf8, utf-8, base64, hex.`)
   }
@@ -74,10 +82,10 @@ export error InvalidKeyMaterial { message: string }
 const HASH_ALGORITHMS = new Set(["md5", "ripemd160", "sha1", "sha224", "sha256", "sha384", "sha512"])
 
 effect function createHash(algorithm: string) {
-  if (!HASH_ALGORITHMS.has(algorithm.toLowerCase())) {
+  if (!HASH_ALGORITHMS.has(cryptoNameText(algorithm).toLowerCase())) {
     throw new UnsupportedAlgorithm({ message: `Unsupported algorithm: ${algorithm}. Supported: ${[...HASH_ALGORITHMS].join(", ")}` })
   }
-  return hashBuilder(algorithm)
+  return hashBuilder(cryptoNameText(algorithm).toLowerCase())
 }
 
 export const createHashOrThrow = thrown(failingAs(Error, createHash))
@@ -103,7 +111,8 @@ effect function validateKeyAndGcmIv(key: Uint8Array, iv: Uint8Array) {
 }
 
 export effect function createDecipheriv(algorithm: string, key: Uint8Array, iv: Uint8Array) {
-  if (algorithm !== "aes-256-cbc") {
+  const cleaned = cryptoNameText(algorithm).toLowerCase()
+  if (cleaned !== "aes-256-cbc") {
     throw new UnsupportedAlgorithm({ message: `Unsupported algorithm: ${algorithm}. Only 'aes-256-cbc' is supported.` })
   }
   try validateKeyAndIv(key, iv)

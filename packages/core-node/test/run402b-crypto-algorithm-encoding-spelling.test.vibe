@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { createDecipheriv, createHashOrThrow, cryptoNameText } from "../src/utils/crypto.vibe"
+
+describe("crypto algorithm encoding spelling", () => {
+  it.effect("hashes and deciphers however the algorithm is spelled", effect () => {
+    assert.strictEqual(cryptoNameText(" sha\u2066256 "), "sha256")
+    assert.strictEqual(createHashOrThrow("sha\u2066256").update("abc").digest("he\u2069x"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    const decipher = try createDecipheriv("AES-256-\u206acbc", new Uint8Array(32), new Uint8Array(16))
+    try Effect.try(() => assert.strictEqual(typeof decipher.update, "function"))
+  })
+})
