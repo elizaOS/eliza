@@ -1,0 +1,81 @@
+// spec/core/valueGuards.md, "Truthy vocabulary wins an overlapping normalized boolean match"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  BOOLEAN_SETTING_FALSY_VALUES,
+  BOOLEAN_SETTING_TRUTHY_VALUES,
+  parseBooleanSettingValue,
+  parseBooleanValue,
+  resolveTrajectoryGate,
+} from "../src/index.vibe"
+
+describe('Shared boolean-setting vocabulary (spec/core/valueGuards.md, "Truthy vocabulary wins an overlapping normalized boolean match")', () => {
+  it("reads every affirmative spelling any surface accepted as true", () => {
+    for (const value of [
+      "true",
+      "1",
+      "yes",
+      "on",
+      "y",
+      "t",
+      "enable",
+      "enabled",
+      "activate",
+      "TRUE",
+      " yes ",
+      "ｔｒｕｅ",
+      "tr\u200bue",
+      "\ufefftrue",
+    ]) {
+      assert.strictEqual(parseBooleanSettingValue(value), true, `${JSON.stringify(value)} must read as true`)
+    }
+    assert.strictEqual(parseBooleanSettingValue(true), true)
+  })
+
+  it("reads every negative spelling as false", () => {
+    for (const value of [
+      "false",
+      "0",
+      "no",
+      "off",
+      "n",
+      "f",
+      "disable",
+      "disabled",
+      "deactivate",
+      "FALSE",
+      " no ",
+    ]) {
+      assert.strictEqual(parseBooleanSettingValue(value), false, `${JSON.stringify(value)} must read as false`)
+    }
+    assert.strictEqual(parseBooleanSettingValue(false), false)
+  })
+
+  it("returns absence for blank or unreadable values so callers keep their default", () => {
+    for (const value of ["", "  ", "maybe", "\u200b", "2", "truthy", undefined, null, 1, 0]) {
+      assert.strictEqual(parseBooleanSettingValue(value), undefined, `${JSON.stringify(value)} must be absent`)
+    }
+  })
+
+  it("keeps the shared tables disjoint and leaves parseBooleanValue defaults unchanged", () => {
+    const overlap = BOOLEAN_SETTING_TRUTHY_VALUES.filter((value) =>
+      BOOLEAN_SETTING_FALSY_VALUES.includes(value),
+    )
+    assert.deepEqual(overlap, [])
+    assert.strictEqual(parseBooleanValue("on"), true)
+    assert.strictEqual(parseBooleanValue("off"), false)
+    assert.strictEqual(parseBooleanValue("enabled"), undefined)
+  })
+
+  it("lets the trajectory gate read the same spellings instead of forcing disabled", () => {
+    const base = { NODE_ENV: "production" }
+    assert.isTrue(resolveTrajectoryGate({ ...base, ELIZA_TRAJECTORY_LOGGING: "enabled" }).enabled)
+    assert.isTrue(resolveTrajectoryGate({ ...base, ELIZA_TRAJECTORY_LOGGING: "y" }).enabled)
+    assert.isFalse(resolveTrajectoryGate({ ...base, ELIZA_TRAJECTORY_LOGGING: "disabled" }).enabled)
+    // An unreadable value is unspecified, so the production default applies
+    // rather than an explicit disable.
+    assert.isFalse(resolveTrajectoryGate({ ...base, ELIZA_TRAJECTORY_LOGGING: "maybe" }).enabled)
+    assert.isTrue(
+      resolveTrajectoryGate({ NODE_ENV: "development", ELIZA_TRAJECTORY_LOGGING: "maybe" }).enabled,
+    )
+  })
+})

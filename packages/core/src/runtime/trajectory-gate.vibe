@@ -1,8 +1,7 @@
 // spec/core/trajectories.md, "Trajectory persistence follows the existing precedence order"
 import { trajectoryEnabled, type LoggingChoice } from "../../gen/core__trajectories.effect.vibe"
+import { parseBooleanSettingValue } from "../utils/boolean.vibe"
 import { processEnv } from "../utils/environment.vibe"
-
-const TRUTHY = new Set(["1", "true", "yes", "on"])
 
 export interface TrajectoryGateDecision {
   enabled: boolean
@@ -11,9 +10,9 @@ export interface TrajectoryGateDecision {
 }
 
 function loggingChoice(raw: string | undefined): LoggingChoice {
-  const trimmed = raw?.trim()
-  if (!trimmed) return "Unspecified"
-  return TRUTHY.has(trimmed.toLowerCase()) ? "Enabled" : "Disabled"
+  const parsed = parseBooleanSettingValue(raw)
+  if (parsed === undefined) return "Unspecified"
+  return parsed ? "Enabled" : "Disabled"
 }
 
 function decisionReason(

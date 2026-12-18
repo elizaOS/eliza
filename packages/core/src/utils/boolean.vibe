@@ -22,3 +22,58 @@ export function parseBooleanValue(
   )
   return result === "BooleanAbsent" ? undefined : result === "BooleanTrue"
 }
+
+// One shared vocabulary for boolean *settings*. The plugin config readers
+// (embeddings, OpenAI, Anthropic) and the trajectory gate each kept a
+// divergent partial copy -- true/1/yes in two places, 1/true in another,
+// 1/true/yes/on in a fourth -- while core itself spells the same idea three
+// more ways (parseBooleanValue defaults, isTruthyEnvValue,
+// parseBooleanFromText). A setting written "on", "enabled" or "y" therefore
+// switched a feature on in one place and silently off in another, and a
+// blank or unreadable value clobbered a true default instead of falling
+// back to it. This table is the union of every spelling those surfaces
+// already accepted, plus activate/deactivate; parseBooleanSettingValue is
+// the single reader, returning undefined for blank/unreadable input so the
+// caller keeps its default. parseBooleanValue's own defaults stay as the
+// valueGuards spec defines them.
+export const BOOLEAN_SETTING_TRUTHY_VALUES: readonly string[] = [
+  "true",
+  "1",
+  "yes",
+  "y",
+  "t",
+  "on",
+  "enable",
+  "enabled",
+  "activate",
+]
+
+export const BOOLEAN_SETTING_FALSY_VALUES: readonly string[] = [
+  "false",
+  "0",
+  "no",
+  "n",
+  "f",
+  "off",
+  "disable",
+  "disabled",
+  "deactivate",
+]
+
+const INVISIBLE_SETTING_CHARACTERS = /\p{Default_Ignorable_Code_Point}/gu
+
+export function parseBooleanSettingValue(
+  value: unknown,
+): boolean | undefined {
+  if (typeof value === "boolean") return value
+  if (typeof value !== "string") return undefined
+  // Fold compatibility spellings (fullwidth letters) and drop characters
+  // that render as nothing, so "tr\u200bue" reads as the word it displays.
+  const cleaned = value
+    .normalize("NFKC")
+    .replace(INVISIBLE_SETTING_CHARACTERS, "")
+  return parseBooleanValue(cleaned, {
+    truthy: [...BOOLEAN_SETTING_TRUTHY_VALUES],
+    falsy: [...BOOLEAN_SETTING_FALSY_VALUES],
+  })
+}
