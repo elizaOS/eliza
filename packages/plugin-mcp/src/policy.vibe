@@ -84,9 +84,14 @@ export function isAllowedStdioCommand(command: string, allowedCommands: readonly
   return allowedCommands.some((allowed) => normalizeMcpCommand(allowed) === normalized)
 }
 
-function findBlockedFlag(args: readonly string[], blockedFlags: ReadonlySet<string>): string | undefined {
+function findBlockedFlag(args: readonly string[], blockedFlags: ReadonlySet<string>, scriptEntry: boolean): string | undefined {
+  let entrySeen = false
+  let previous = ""
   for (const arg of args) {
     const trimmed = arg.trim()
+    if (entrySeen) break
+    if (scriptEntry && (trimmed === "--" || previous === "-m" || /\.(?:[cm]?[jt]s|py)$/iu.test(trimmed))) entrySeen = true
+    previous = trimmed
     for (const flag of blockedFlags) {
       if (trimmed === flag || trimmed.startsWith(`${flag}=`)) return flag
       if (/^-[A-Za-z]$/.test(flag) && trimmed.startsWith(flag) && trimmed.length > flag.length) return flag
@@ -110,7 +115,7 @@ export function validateStdioArgs(command: string, args: readonly string[]): str
   const normalized = normalizeMcpCommand(command)
   const blockedFlags = BLOCKED_FLAGS_BY_COMMAND[normalized]
   if (blockedFlags !== undefined) {
-    const matched = findBlockedFlag(args, blockedFlags)
+    const matched = findBlockedFlag(args, blockedFlags, normalized === "node" || normalized === "python" || normalized === "python3")
     if (matched !== undefined) return `stdio argument flag "${matched}" is blocked for "${normalized}"`
   }
   const blockedPositional = BLOCKED_FIRST_POSITIONAL_BY_COMMAND[normalized]
