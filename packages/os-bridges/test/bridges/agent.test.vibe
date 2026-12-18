@@ -203,3 +203,13 @@ it.live("Stream a reply in order, stop it once, and hear my screen's live events
     },
   ))
 })
+
+it.live("Confirm no recovery count below zero (spec/os/agentService/channel.md, \"Story: Ask the agent only on the routes my app allows\")", () => effect {
+  const honest = androidAgent(device())
+  const negativeRetained = agentClient({ ...honest, reviewRecovery: async () => ({ kind: "reviewable" as const, reviewToken: "token", retainedCount: -1 }) })
+  const negativeArchived = agentClient({ ...honest, archiveRecovery: async () => ({ kind: "archived" as const, archivedCount: -2 }) })
+  const refusedRetained = try refusal(() => negativeRetained.reviewRecovery())
+  const refusedArchived = try refusal(() => negativeArchived.archiveRecovery({ reviewToken: "token" }))
+  const kept = try promise(() => agentClient(honest).reviewRecovery())
+  try Effect.try(() => assert.deepStrictEqual([refusedRetained, refusedArchived, kept], ["malformed reviewRecovery", "malformed archiveRecovery", { kind: "unavailable" }]))
+})
