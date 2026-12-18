@@ -129,6 +129,7 @@ const Done = Schema.Void
 
 const STORED: Readonly<Partial<Record<AndroidReminderRecord["status"], StoredStatus>>> = {
   scheduled: "StoredScheduled",
+  pending: "StoredScheduled",
   "scheduling-failed": "StoredScheduled",
   posted: "StoredPosted",
   "permission-denied": "StoredPermissionDenied",
