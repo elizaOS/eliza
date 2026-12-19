@@ -1,0 +1,35 @@
+import { assert, describe, it } from "@effect/vitest"
+import { listMirroredNotifications } from "../src/index.vibe"
+
+describe("native-notifications invisible app label", () => {
+  it.effect("shows the preview of the app its label invisible characters hide", effect () => {
+    const device = {
+      mirrorStatus: async () => ({
+        enabled: true, accessGranted: true, connected: true, paused: false,
+        apps: [{ packageName: "com.chat", label: "Chat\u200b\u2066\u2069\u206a\ufe0f\u2800\u3164App", preview: true, available: true }],
+      }),
+      list: async () => ({
+        scope: "mirror-1",
+        items: [{ id: "row-1", revision: "rev-1", source: "app", appLabel: "ChatApp", title: "Hello", text: "Ferry at dawn", redacted: false }],
+      }),
+    }
+    const listed = try listMirroredNotifications({ unlocked: true, foreground: true }, device as never)
+    try Effect.try(() => assert.strictEqual(listed.items[0]?.title, "Hello"))
+  })
+
+  it.effect("withholds the preview when the row label is only invisible characters", effect () => {
+    const device = {
+      mirrorStatus: async () => ({
+        enabled: true, accessGranted: true, connected: true, paused: false,
+        apps: [{ packageName: "com.chat", label: "\u200b", preview: true, available: true }],
+      }),
+      list: async () => ({
+        scope: "mirror-1",
+        items: [{ id: "row-1", revision: "rev-1", source: "app", appLabel: "\u2066", title: "Hello", text: "Ferry at dawn", redacted: false }],
+      }),
+    }
+    const listed = try listMirroredNotifications({ unlocked: true, foreground: true }, device as never)
+    try Effect.try(() => assert.strictEqual(listed.items[0]?.title, ""))
+    try Effect.try(() => assert.strictEqual(listed.items[0]?.redacted, true))
+  })
+})
