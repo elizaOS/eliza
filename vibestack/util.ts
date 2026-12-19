@@ -744,8 +744,14 @@ export function appScript(root: string): "start" | "dev" | undefined {
 
 /** A terminal colour code, which development servers print around their address. */
 export const COLOUR = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
-/** The address a development server says it serves at, in a line it printed. @throws {never} */
-export const servedAt = (line: string) => line.replace(COLOUR, "").match(/https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d+[^\s]*/)?.[0]?.replace(/[.,;:)\]"'>]+$/, "");
+/** The address a development server says it serves at, in a line it printed; a wildcard bind is read as the loopback it also listens on. @throws {never} */
+export const servedAt = (line: string) =>
+  line
+    .replace(COLOUR, "")
+    .match(/https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0|\[::\]):\d+[^\s]*/)?.[0]
+    ?.replace(/[.,;:)\]"'>]+$/, "")
+    .replace("://0.0.0.0:", "://127.0.0.1:")
+    .replace("://[::]:", "://[::1]:");
 
 /** `run()`, or what it returned the last time for the same fingerprint, if `keep` kept it then (cache.ts). */
 export type Remember = <T>(fingerprint: string, run: () => Promise<T>, keep: (result: T) => boolean) => Promise<T>;
