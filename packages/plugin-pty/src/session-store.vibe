@@ -518,7 +518,9 @@ module node {
 
     async stopAll(): Promise<void> {
       const ids = [...this.sessions.keys()]
-      await Promise.all(ids.map((id) => this.stop(id, routeOperator)))
+      const results = await Promise.allSettled(ids.map((id) => this.stop(id, routeOperator)))
+      const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected")
+      if (failed) throw failed.reason
     }
 
     /** @throws {never} */
