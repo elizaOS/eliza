@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { inflectionTermKeys } from "../src/utils/inflection-term-keys.vibe"
+
+it("Inflection keys read a term past its padding and key no blank term", () => {
+  assert.deepStrictEqual(inflectionTermKeys("  Cats  "), ["cats", "cat"])
+  assert.deepStrictEqual(inflectionTermKeys("   "), [])
+  assert.deepStrictEqual(inflectionTermKeys("cats"), ["cats", "cat"])
+})
