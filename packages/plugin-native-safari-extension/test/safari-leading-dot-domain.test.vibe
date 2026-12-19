@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { domainMatchesPolicyList, normalizeSafariDomain } from "../src/bridge.vibe"
+
+describe("Safari leading-dot and wildcard policy domains", () => {
+  it.effect("matches the domain a leading dot or wildcard prefixes", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(normalizeSafariDomain(".example.com"), "example.com")
+      assert.strictEqual(normalizeSafariDomain("*.example.com"), "example.com")
+      assert.strictEqual(normalizeSafariDomain("..example.com"), "example.com")
+      assert.strictEqual(domainMatchesPolicyList("example.com", [".example.com"]), true)
+      assert.strictEqual(domainMatchesPolicyList("sub.example.com", ["*.example.com"]), true)
+      assert.strictEqual(domainMatchesPolicyList("other.com", [".example.com"]), false)
+    })
+  })
+})
