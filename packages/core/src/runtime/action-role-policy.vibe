@@ -1,5 +1,5 @@
 // spec/core/execution.md, "Story: Settle an action before publishing its callback"; spec/core/authorization.md, "Role gates combine exclusions, minimum rank and all required memberships"
-import { thrown } from "../edge.vibe"
+import { foreignSync, thrown } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
 import { logger } from "../logger.vibe"
 import type { RoleGateRole } from "../types/contexts.vibe"
@@ -8,13 +8,19 @@ import { normalizeGateRole, roleRank } from "./context-gates.vibe"
 
 let cachedActionRolePolicy: { raw: string | undefined; policy: ReadonlyMap<string, RoleGateRole> } | undefined
 
-const ACTION_ROLE_POLICY_ROLES = new Set<RoleGateRole>([
+const ORDERED_ACTION_ROLE_POLICY_ROLES: readonly RoleGateRole[] = [
   "NONE",
   "GUEST",
   "MEMBER",
   "ADMIN",
   "OWNER",
-])
+]
+
+const ACTION_ROLE_POLICY_ROLES = new Set<RoleGateRole>(ORDERED_ACTION_ROLE_POLICY_ROLES)
+
+const MAX_DECLARED_ROLE: RoleGateRole = "OWNER"
+
+const CONTROL_CHAR_PATTERN = /[\r\n\u0000-\u001f\u007f-\u009f]/g
 
 function parseActionRolePolicyRole(value: unknown): RoleGateRole | undefined {
   if (typeof value !== "string") {
@@ -22,6 +28,103 @@ function parseActionRolePolicyRole(value: unknown): RoleGateRole | undefined {
   }
   const normalized = normalizeGateRole(value as RoleGateRole)
   return ACTION_ROLE_POLICY_ROLES.has(normalized) ? normalized : undefined
+}
+
+function decodeJsonStringLiteral(literal: string): string {
+  let out = ""
+  for (let i = 1; i < literal.length - 1; i++) {
+    const ch = literal[i]
+    if (ch !== "\\") {
+      out += ch
+      continue
+    }
+    const next = literal[++i]
+    switch (next) {
+      case '"':
+      case "\\":
+      case "/":
+        out += next
+        break
+      case "b":
+        out += "\b"
+        break
+      case "f":
+        out += "\f"
+        break
+      case "n":
+        out += "\n"
+        break
+      case "r":
+        out += "\r"
+        break
+      case "t":
+        out += "\t"
+        break
+      case "u": {
+        const hex = literal.slice(i + 1, i + 5)
+        out += String.fromCharCode(Number.parseInt(hex, 16))
+        i += 4
+        break
+      }
+      default:
+        out += next ?? ""
+    }
+  }
+  return out
+}
+
+function findDuplicateTopLevelJsonKey(raw: string): string | undefined {
+  const seen = new Set<string>()
+  let depth = 0
+  let expectingKey = false
+
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
+      continue
+    }
+    if (ch === '"') {
+      const start = i
+      i++
+      while (i < raw.length) {
+        if (raw[i] === "\\") {
+          i += 2
+          continue
+        }
+        if (raw[i] === '"') {
+          break
+        }
+        i++
+      }
+      if (depth === 1 && expectingKey) {
+        const key = decodeJsonStringLiteral(raw.slice(start, i + 1))
+        if (seen.has(key)) {
+          return key
+        }
+        seen.add(key)
+        expectingKey = false
+      }
+      continue
+    }
+    if (ch === "{") {
+      depth++
+      if (depth === 1) {
+        expectingKey = true
+      }
+    } else if (ch === "}") {
+      depth--
+    } else if (ch === "[") {
+      depth++
+    } else if (ch === "]") {
+      depth--
+    } else if (depth === 1 && ch === ":") {
+      expectingKey = false
+    } else if (depth === 1 && ch === ",") {
+      expectingKey = true
+    }
+  }
+
+  return undefined
 }
 
 effect function readActionRolePolicy(): ReadonlyMap<string, RoleGateRole>!ElizaError {
@@ -44,8 +147,20 @@ effect function readActionRolePolicy(): ReadonlyMap<string, RoleGateRole>!ElizaE
       code: "INVALID_ACTION_ROLE_POLICY",
     })
   }
+  const duplicateKey = findDuplicateTopLevelJsonKey(raw)
+  if (duplicateKey !== undefined) {
+    throw new ElizaError("ACTION_ROLE_POLICY contains a duplicate action key", {
+      code: "INVALID_ACTION_ROLE_POLICY",
+      context: { actionName: duplicateKey },
+    })
+  }
   const policy = new Map<string, RoleGateRole>()
   for (const [actionName, value] of Object.entries(parsed)) {
+    if (actionName.trim().length === 0) {
+      throw new ElizaError("ACTION_ROLE_POLICY contains an empty action name", {
+        code: "INVALID_ACTION_ROLE_POLICY",
+      })
+    }
     const role = parseActionRolePolicyRole(value)
     if (!role) {
       throw new ElizaError("ACTION_ROLE_POLICY contains an invalid role", {
@@ -59,16 +174,20 @@ effect function readActionRolePolicy(): ReadonlyMap<string, RoleGateRole>!ElizaE
   return policy
 }
 
+type PolicyRoleGate = {
+  minRole?: RoleGateRole
+  roles?: readonly RoleGateRole[]
+  anyOf?: readonly RoleGateRole[]
+  allOf?: readonly RoleGateRole[]
+  noneOf?: readonly RoleGateRole[]
+}
+
 type PolicyAddressableAction = {
   name: string
   contextGate?: {
-    roleGate?: {
-      minRole?: RoleGateRole
-    }
+    roleGate?: PolicyRoleGate
   }
-  roleGate?: {
-    minRole?: RoleGateRole
-  }
+  roleGate?: PolicyRoleGate
 }
 
 export type ActionRolePolicyWarning =
@@ -84,41 +203,152 @@ export type ActionRolePolicyWarning =
     declaredRole: RoleGateRole
   }
 
+function extractActionName(action: unknown): string | undefined {
+  if (typeof action === "string") {
+    return action.length > 0 ? action : undefined
+  }
+  if (!action || typeof action !== "object") {
+    return undefined
+  }
+  const name = (action as { name?: unknown }).name
+  return typeof name === "string" && name.length > 0 ? name : undefined
+}
+
 export effect function resolveActionRolePolicyRole(
   action: string | PolicyAddressableAction,
 ): (RoleGateRole | undefined)!ElizaError {
-  return (try readActionRolePolicy()).get(
-    typeof action === "string" ? action : action.name,
-  )
+  const policy = try readActionRolePolicy()
+  const actionName = extractActionName(action)
+  return actionName ? policy.get(actionName) : undefined
 }
 export const resolveActionRolePolicyRoleOrThrow = thrown(resolveActionRolePolicyRole)
+
+function higherRole(
+  a: RoleGateRole | undefined,
+  b: RoleGateRole | undefined,
+): RoleGateRole | undefined {
+  if (!a) return b
+  if (!b) return a
+  return roleRank(b) > roleRank(a) ? b : a
+}
+
+function parseDeclaredRoleList(values: unknown): { roles: RoleGateRole[]; hasInvalid: boolean } {
+  if (values === undefined) {
+    return { roles: [], hasInvalid: false }
+  }
+  if (!Array.isArray(values)) {
+    return { roles: [], hasInvalid: true }
+  }
+  const roles: RoleGateRole[] = []
+  let hasInvalid = false
+  for (const value of values) {
+    const parsed = parseActionRolePolicyRole(value)
+    if (parsed) {
+      roles.push(parsed)
+    } else {
+      hasInvalid = true
+    }
+  }
+  return { roles, hasInvalid }
+}
+
+function roleStrictlyAbove(role: RoleGateRole): RoleGateRole {
+  const rank = roleRank(role)
+  for (const candidate of ORDERED_ACTION_ROLE_POLICY_ROLES) {
+    if (roleRank(candidate) > rank) {
+      return candidate
+    }
+  }
+  return MAX_DECLARED_ROLE
+}
+
+function declaredGateMinimumRole(gate: PolicyRoleGate | undefined): RoleGateRole | undefined {
+  if (gate === undefined || gate === null) {
+    return undefined
+  }
+  if (typeof gate !== "object" || Array.isArray(gate)) {
+    return MAX_DECLARED_ROLE
+  }
+  let minimum: RoleGateRole | undefined
+  if (gate.minRole !== undefined) {
+    const parsedMin = parseActionRolePolicyRole(gate.minRole)
+    if (!parsedMin) {
+      return MAX_DECLARED_ROLE
+    }
+    minimum = parsedMin
+  }
+  const allOf = parseDeclaredRoleList(gate.allOf)
+  const rolesList = parseDeclaredRoleList(gate.roles)
+  const anyOfList = parseDeclaredRoleList(gate.anyOf)
+  const noneOf = parseDeclaredRoleList(gate.noneOf)
+  if (allOf.hasInvalid || rolesList.hasInvalid || anyOfList.hasInvalid || noneOf.hasInvalid) {
+    return MAX_DECLARED_ROLE
+  }
+  const denied = new Set(noneOf.roles)
+  for (const deniedRole of denied) {
+    minimum = higherRole(minimum, roleStrictlyAbove(deniedRole))
+  }
+  for (const required of allOf.roles) {
+    if (denied.has(required)) {
+      return MAX_DECLARED_ROLE
+    }
+    minimum = higherRole(minimum, required)
+  }
+  const combinedAnyOf = [...rolesList.roles, ...anyOfList.roles]
+  if (combinedAnyOf.length > 0) {
+    const allowed = combinedAnyOf.filter((role) => !denied.has(role))
+    if (allowed.length === 0) {
+      return MAX_DECLARED_ROLE
+    }
+    let anyOfFloor = allowed[0]
+    for (let i = 1; i < allowed.length; i++) {
+      if (roleRank(allowed[i]) < roleRank(anyOfFloor)) {
+        anyOfFloor = allowed[i]
+      }
+    }
+    minimum = higherRole(minimum, anyOfFloor)
+  }
+  return minimum
+}
 
 function declaredMinimumRole(
   action: PolicyAddressableAction,
 ): RoleGateRole | undefined {
-  const contextRole = action.contextGate?.roleGate?.minRole
-  const topLevelRole = action.roleGate?.minRole
-  if (!contextRole) return topLevelRole
-  if (!topLevelRole) return contextRole
-  return roleRank(topLevelRole) > roleRank(contextRole)
-    ? topLevelRole
-    : contextRole
+  if (!action || typeof action !== "object") {
+    return undefined
+  }
+  const contextRole = declaredGateMinimumRole(action.contextGate?.roleGate)
+  const topLevelRole = declaredGateMinimumRole(action.roleGate)
+  return higherRole(contextRole, topLevelRole)
 }
 
 export effect function getActionRolePolicyWarnings(
   actions: readonly PolicyAddressableAction[],
 ): ActionRolePolicyWarning[]!ElizaError {
   const policy = try readActionRolePolicy()
-  const byName = new Map(actions.map((action) => [action.name, action]))
+  const declaredByName = new Map<string, RoleGateRole | undefined>()
+  if (Array.isArray(actions)) {
+    for (const action of actions) {
+      const actionName = extractActionName(action)
+      if (!actionName || typeof action !== "object" || action === null) {
+        continue
+      }
+      const declaredRole = declaredMinimumRole(action)
+      if (!declaredByName.has(actionName)) {
+        declaredByName.set(actionName, declaredRole)
+      } else {
+        declaredByName.set(actionName, higherRole(declaredByName.get(actionName), declaredRole))
+      }
+    }
+  }
   const warnings: ActionRolePolicyWarning[] = []
 
   for (const [actionName, policyRole] of policy) {
-    const action = byName.get(actionName)
-    if (!action) {
+    if (!declaredByName.has(actionName)) {
       warnings.push({ type: "unmatched", actionName, policyRole })
       continue
     }
-    const declaredRole = declaredMinimumRole(action)
+    const declaredRole = declaredByName.get(actionName)
     if (declaredRole && roleRank(policyRole) < roleRank(declaredRole)) {
       warnings.push({
         type: "loosens",
@@ -132,6 +362,10 @@ export effect function getActionRolePolicyWarnings(
   return warnings
 }
 
+function sanitizePolicyLogToken(value: string): string {
+  return value.replace(CONTROL_CHAR_PATTERN, " ")
+}
+
 effect function warnOnUnmatchedActionRolePolicyKeys(
   actions: readonly PolicyAddressableAction[],
 ): string[]!ElizaError {
@@ -140,11 +374,14 @@ effect function warnOnUnmatchedActionRolePolicyKeys(
     .filter((warning) => warning.type === "unmatched")
     .map((warning) => warning.actionName)
   if (unmatched.length > 0) {
-    logger.warn(
-      `[action-role-policy] ACTION_ROLE_POLICY key(s) match no registered action name and are inert: ${
-        unmatched.join(", ")
-      }`,
-    )
+    const safeKeys = unmatched.map(sanitizePolicyLogToken).join(", ")
+    effect {
+      try foreignSync(() => {
+        logger.warn(
+          `[action-role-policy] ACTION_ROLE_POLICY key(s) match no registered action name and are inert: ${safeKeys}`,
+        )
+      })
+    } catch () => {}
   }
   return unmatched
 }
