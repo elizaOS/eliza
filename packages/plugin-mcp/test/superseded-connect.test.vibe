@@ -1,0 +1,65 @@
+// spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
+import { assert, it } from "@effect/vitest"
+import { McpRefused, McpService } from "../src/index.vibe"
+
+function deferred() {
+  let release: () => void = () => undefined
+  const promise = new Promise<void>((resolve) => { release = resolve })
+  return { promise, release }
+}
+
+function gatedService(gates: ReturnType<typeof deferred>[]) {
+  let calls = 0
+  return McpService.create({
+    servers: { peer: { transport: "HttpTransport", url: "https://mcp.example.com/v1" } },
+    policy: {
+      admit: (server) => {
+        calls += 1
+        const gate = gates[calls - 1]
+        const reason = `down-${calls}`
+        return effect {
+          if (gate !== undefined) try promise(() => gate.promise)
+          throw new McpRefused({ serverId: server.serverId, reason })
+        }
+      },
+    },
+  })
+}
+
+it.live('A connect answer superseded by disconnect is not adopted when it settles (spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider")', () => effect {
+  const gates = [deferred()]
+  const service = gatedService(gates)
+  const pending = service.connect("peer")
+  service.disconnect("peer")
+  gates[0]?.release()
+  const snapshot = try promise(() => pending)
+  assert.strictEqual(snapshot?.status, "disconnected")
+  assert.strictEqual(snapshot?.lastError, undefined)
+  assert.deepStrictEqual(snapshot?.tools, [])
+})
+
+it.live('A stale connect answer does not overwrite the reconnected generation (spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider")', () => effect {
+  const gates = [deferred(), deferred()]
+  const service = gatedService(gates)
+  const stale = service.connect("peer")
+  const fresh = service.reconnect("peer")
+  gates[1]?.release()
+  const reconnected = try promise(() => fresh)
+  assert.strictEqual(reconnected?.server.serverEpoch, 2)
+  assert.strictEqual(reconnected?.status, "error")
+  assert.strictEqual(reconnected?.lastError, "down-2")
+  gates[0]?.release()
+  const settled = try promise(() => stale)
+  assert.strictEqual(settled?.server.serverEpoch, 2)
+  assert.strictEqual(settled?.lastError, "down-2")
+})
+
+it.live('An unsuperseded connect error is still adopted (spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider")', () => effect {
+  const gates = [deferred()]
+  const service = gatedService(gates)
+  const pending = service.connect("peer")
+  gates[0]?.release()
+  const snapshot = try promise(() => pending)
+  assert.strictEqual(snapshot?.status, "error")
+  assert.strictEqual(snapshot?.lastError, "down-1")
+})

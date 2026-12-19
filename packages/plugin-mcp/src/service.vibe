@@ -35,6 +35,7 @@ interface ManagedServerEntry {
   tools: McpDiscoveredTool[]
   reconnectAttempts: number
   lastError?: string
+  connectSequence: number
 }
 
 function parseServerConfig(raw: unknown): McpServerConfig | undefined {
@@ -126,6 +127,7 @@ export class McpService extends Service {
         status: "disconnected",
         tools: [],
         reconnectAttempts: prior?.reconnectAttempts ?? 0,
+        connectSequence: 0,
       })
     }
   }
@@ -158,6 +160,12 @@ export class McpService extends Service {
       delete entry.lastError
       return this.getServers().find((item) => item.server.serverId === serverId)
     }
+    // Capture this attempt's identity: if a disconnect, stop, reconnect, or
+    // reconfigure supersedes it while tools/list is in flight, the answer
+    // must not resurrect or overwrite the newer state when it settles.
+    const capturedEpoch = entry.server.serverEpoch
+    entry.connectSequence += 1
+    const capturedSequence = entry.connectSequence
     const activePolicy = this.policy()
     const outcome = await runPromise(effect {
       return (effect {
@@ -170,6 +178,9 @@ export class McpService extends Service {
         reason: failure instanceof McpRefused ? failure.reason : failure instanceof McpUnavailable ? `${failure.operation} failed` : "connection failed",
       })
     })
+    if (this.entries.get(serverId) !== entry || entry.server.serverEpoch !== capturedEpoch || entry.connectSequence !== capturedSequence) {
+      return this.getServers().find((item) => item.server.serverId === serverId)
+    }
     if (outcome.ok) {
       entry.status = "connected"
       entry.tools = outcome.tools.map((tool) => ({
@@ -205,6 +216,7 @@ export class McpService extends Service {
   disconnect(serverId: string): void {
     const entry = this.entries.get(serverId)
     if (entry === undefined) return
+    entry.connectSequence += 1
     entry.status = "disconnected"
     entry.tools = []
     delete entry.lastError
