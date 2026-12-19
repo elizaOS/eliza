@@ -135,8 +135,7 @@ export effect function applyAppBlock(options: Parameters<AppBlockerPlugin["block
 export effect function unblockApps(port: AppBlockerPlugin = AppBlocker) {
   const status = try getStatus(port)
   const engine = toAppBlockEngine(status.engine)
-  const grant = toBlockGrant(status)
-  if (!hasAppBlockGrant(engine, grant) || (status.active && !status.capabilities.canUnblockEarly)) {
+  if (engine === "NoAppBlock" || (status.active && !status.capabilities.canUnblockEarly)) {
     throw new AppBlockSelectionRefused()
   }
   return try nativeReply("ElizaAppBlocker", "unblockApps", UnblockResult, () => port.unblockApps())
