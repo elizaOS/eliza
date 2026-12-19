@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { SchedulingService } from "../src/index.vibe"
+
+it.effect("escalation resolves only on a whole followup count, never to an undefined delay", effect () => {
+  const service = new SchedulingService()
+  service.registerEscalationLadder({ id: "urgent", delaysMs: [60_000, 300_000], maxSteps: 2 })
+  assert.strictEqual(service.resolveEscalationDelayMs("urgent", Number.NaN), null)
+  assert.strictEqual(service.resolveEscalationDelayMs("urgent", 1.5), null)
+  assert.strictEqual(service.resolveEscalationDelayMs("urgent", -1), null)
+  assert.strictEqual(service.resolveEscalationDelayMs("urgent", Number.POSITIVE_INFINITY), null)
+  assert.strictEqual(service.resolveEscalationDelayMs("urgent", 0), 60_000)
+  assert.strictEqual(service.resolveEscalationDelayMs("urgent", 1), 300_000)
+  assert.strictEqual(service.resolveEscalationDelayMs("urgent", 2), null)
+})
