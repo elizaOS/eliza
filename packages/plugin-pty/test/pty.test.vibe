@@ -463,6 +463,37 @@ describe("PtySessionStore and PtyConsoleBridge", () => {
     await store.stopAll()
   })
 
+  it('start leaves no session behind when handler registration fails (spec/pty/policy.md, "Sessions respect capacity, unique ids, and safe stop semantics")', async () => {
+    let killed = false
+    let failRegistration = true
+    const handle = {
+      pid: 4242,
+      write: () => void 0,
+      resize: () => void 0,
+      kill: () => {
+        killed = true
+      },
+      onData: () => ({ dispose: () => void 0 }),
+      onExit: () => {
+        if (failRegistration) throw new Error("onExit unavailable")
+        return { dispose: () => void 0 }
+      },
+    }
+    const bridge = new PtyConsoleBridge()
+    const store = new PtySessionStore(bridge, () => Promise.resolve(handle as never), {
+      allowedRoot: fsTools.cwd(),
+      idleTimeoutMs: 0,
+    })
+    await expect(store.start(makeSpec())).rejects.toThrow("onExit unavailable")
+    expect(killed).toBe(true)
+    expect(store.size).toBe(0)
+    expect(store.getPoolState().entries).toHaveLength(0)
+    failRegistration = false
+    const info = await store.start(makeSpec())
+    expect(store.has(info.sessionId)).toBe(true)
+    await store.stopAll()
+  })
+
   it('holds capacity cap across concurrent start races (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
     const { store, fake } = makeStore({ maxSessions: 1, idleTimeoutMs: 0 })
     const results = await Promise.allSettled([
