@@ -1,0 +1,33 @@
+import { assert, it } from "@effect/vitest"
+import { meetingsRoutes, type MeetingService } from "../src/index.vibe"
+import { makeRouteInput } from "./support/zoom-server.ts"
+
+it("a retain_audio spelling the route does not read is refused instead of retaining audio anyway", async () => {
+  let joins = 0
+  let imports = 0
+  let seenActive: boolean | undefined
+  const service = {
+    requestJoin: async () => { joins += 1; throw new Error("must not join") },
+    importZoomMeeting: async () => { imports += 1; throw new Error("must not import") },
+    listSessions: (options?: { active?: boolean }) => { seenActive = options?.active; return [] },
+    getRuntime: () => ({ agentId: "agent", getMemoryById: async () => null }),
+  } as unknown as MeetingService
+  const routes = meetingsRoutes(() => service)
+  const create = routes.find((r) => r.method === "POST" && r.path === "/api/meetings")!
+  const refused = await create.handler(makeRouteInput({ body: { meetingUrl: "https://meet.google.com/abc-defg-hij", retain_audio: false } }))
+  assert.strictEqual((refused as { status: number }).status, 400)
+  assert.strictEqual(joins, 0)
+  const zoom = routes.find((r) => r.method === "POST" && r.path === "/api/meetings/import/zoom")!
+  const refusedImport = await zoom.handler(makeRouteInput({ body: { meetingId: "123", retain_recordings: false } }))
+  assert.strictEqual((refusedImport as { status: number }).status, 400)
+  assert.strictEqual(imports, 0)
+  const list = routes.find((r) => r.method === "GET" && r.path === "/api/meetings")!
+  const badActive = await list.handler(makeRouteInput({ query: { active: "yes" } }))
+  assert.strictEqual((badActive as { status: number }).status, 400)
+  const upperActive = await list.handler(makeRouteInput({ query: { active: "TRUE" } }))
+  assert.strictEqual((upperActive as { status: number }).status, 200)
+  assert.strictEqual(seenActive, true)
+  const falseActive = await list.handler(makeRouteInput({ query: { active: "false" } }))
+  assert.strictEqual((falseActive as { status: number }).status, 200)
+  assert.strictEqual(seenActive, false)
+})
