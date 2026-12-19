@@ -235,27 +235,51 @@ export effect function journalModel(): JournalModel!! {
   }
 }
 
-function interned() {
-  const names = new Map<string, number>()
-  function intern(text: string): number {
-    const known = names.get(text)
-    if (known !== undefined) return known
-    names.set(text, names.size + 1)
-    return names.size
-  }
+export const mailNameLimit = 512
 
+export function internedMailNames(names: Map<string, number>): (text: string) => number {
+  let next = 1
+  return (text) => {
+    const known = names.get(text)
+    if (known !== undefined) {
+      names.delete(text)
+      names.set(text, known)
+      return known
+    }
+    const assigned = next
+    next += 1
+    names.set(text, assigned)
+    while (names.size > mailNameLimit) {
+      const oldest = names.keys().next().value
+      if (oldest === undefined) break
+      names.delete(oldest)
+    }
+    return assigned
+  }
+}
+
+export effect function mailContentName(proposal: Bag): string!! {
+  return `content:${try sha256Hex(composerContent(proposal))}`
+}
+
+effect function composerCopyWith(intern: (text: string) => number, draftId: string, proposal: Bag): Copy!! {
+  return { id: intern(`draft:${draftId}`), content: intern(try mailContentName(proposal)), revision: 0 }
+}
+
+function interned() {
+  const intern = internedMailNames(new Map<string, number>())
   const digestOf = (digest: string) => intern(`digest:${digest}`)
   const messageOf = (receipt: GmailInboxReceipt | null) => {
     const id = sentMessageId(receipt)
     return id === undefined ? 0 : intern(`message:${id}`)
   }
-  const composerCopy = (draftId: string, proposal: Bag): Copy => ({ id: intern(`draft:${draftId}`), content: intern(`content:${composerContent(proposal)}`), revision: 0 })
+  const composerCopy = (draftId: string, proposal: Bag) => composerCopyWith(intern, draftId, proposal)
   return { intern, digestOf, messageOf, composerCopy }
 }
 
 type Interned = ReturnType<typeof interned>
 
-function projectRecord(names: Interned, saved: InboxOperationRecord | null, state: MailState): MailState {
+effect function projectRecord(names: Interned, saved: InboxOperationRecord | null, state: MailState): MailState!! {
   const { intern, digestOf, composerCopy } = names
   if (saved === null) return emptyJournal(emptyCopy, state)
   const kind = operationKind(saved.proposal) ?? "send"
@@ -270,7 +294,7 @@ function projectRecord(names: Interned, saved: InboxOperationRecord | null, stat
     lastRequest: request,
     review: saved.receipt === null || phase === "PreparingMail" ? 0 : digestOf(saved.receipt.reviewDigest),
     remoteRevision: typeof saved.proposal.expectedDigest === "string" ? digestOf(saved.proposal.expectedDigest) : 0,
-    captured: composerKind(kind) ? composerCopy(saved.composer?.draftId ?? `request:${saved.requestId}`, saved.proposal) : emptyCopy,
+    captured: composerKind(kind) ? try composerCopy(saved.composer?.draftId ?? `request:${saved.requestId}`, saved.proposal) : emptyCopy,
     forwarded: saved.proposal.forwardAttachments !== undefined,
     dispatchEpoch: 0,
     dispatches: 0,
@@ -443,7 +467,7 @@ export effect function inboxOperation(deps: InboxOperationDependencies): InboxOp
         saved = decoded.value
       }
       if (saved !== null && (saved.owner !== deps.owner || saved.grantId !== deps.grantId || operationKind(saved.proposal) === undefined)) throw refused("invalid-record")
-      const projected = projectRecord(names, saved, try model.state())
+      const projected = try projectRecord(names, saved, try model.state())
       const restored = decodeState(projected) catch effect () => { throw refused("invalid-record") }
       try model.restore(restored)
       record = saved
@@ -477,7 +501,7 @@ export effect function inboxOperation(deps: InboxOperationDependencies): InboxOp
         ...(draftId !== null && composerKind(kind) ? { composer: { draftId } } : {}),
       }
       const state = try model.state()
-      const shown: Event[] = composerKind(kind) ? [{ type: "showComposer", copy: composerCopy(draftId ?? `request:${requestId}`, clean) }] : []
+      const shown: Event[] = composerKind(kind) ? [{ type: "showComposer", copy: try composerCopy(draftId ?? `request:${requestId}`, clean) }] : []
       try save(next, [...shown, {
         type: "prepareMail", mailKind: kindOf[kind], requestId: state.lastRequest + 1,
         revision: typeof expected === "string" && expected !== "" ? digestOf(expected) : 0,
@@ -502,10 +526,10 @@ export effect function inboxOperation(deps: InboxOperationDependencies): InboxOp
         const currentComposer = current ?? null
         const binding = reviewBinding(saved, currentComposer)
         if (binding !== "bound") {
-          if (currentComposer !== null) try save(null, [{ type: "showComposer", copy: composerCopy(currentComposer.draftId, currentComposer.proposal) }, { type: "discardStaleReview" }])
+          if (currentComposer !== null) try save(null, [{ type: "showComposer", copy: try composerCopy(currentComposer.draftId, currentComposer.proposal) }, { type: "discardStaleReview" }])
           throw new ReviewNotBound({ binding })
         }
-        if (currentComposer !== null) shown.push({ type: "showComposer", copy: composerCopy(currentComposer.draftId, currentComposer.proposal) })
+        if (currentComposer !== null) shown.push({ type: "showComposer", copy: try composerCopy(currentComposer.draftId, currentComposer.proposal) })
       }
       const caps = deps.capabilities()
       try save({ ...saved, phase: "dispatching" }, [...shown, {
