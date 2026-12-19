@@ -100,7 +100,12 @@ module edge {
     const cached = memo.get(key)
     if (cached) return cached as Promise<T>
 
-    const promise = work()
+    let promise: Promise<T>
+    try {
+      promise = work()
+    } catch (cause) {
+      promise = Promise.reject(cause)
+    }
     memo.set(key, promise)
 
     void promise.catch(() => {
