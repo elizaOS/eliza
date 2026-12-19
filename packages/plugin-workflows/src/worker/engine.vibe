@@ -131,7 +131,7 @@ module node {
           }
           case "approval": {
             const shown = { title: request.title.slice(0, 500), summary: request.summary.slice(0, 4000), operation: request.operation.slice(0, 500), target: request.target.slice(0, 1000), account: request.account.slice(0, 500) }
-            const { digest, entry } = await enter(call, ["approval", call, shown])
+            const { digest, entry } = await enter(call, ["approval", call, { title: request.title, summary: request.summary, operation: request.operation, target: request.target, account: request.account }])
             if (entry !== undefined) return value(entry.value === true)
             return park(call, digest, { kind: "approval", request: shown })
           }
