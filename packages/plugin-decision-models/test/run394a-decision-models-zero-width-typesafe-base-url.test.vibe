@@ -1,0 +1,33 @@
+import { assert, describe, it } from "@effect/vitest"
+import { createTypeSafeJevAdapter } from "../src/index.vibe"
+
+module node {
+  /** @throws {never} */
+  export function jsonResponse(body: object): Response {
+    return Response.json(body)
+  }
+}
+import { jsonResponse } from node
+
+describe("TypeSafe zero-width base url", () => {
+  it.live("calls TypeSafe at the base url its zero-width characters hide", () => effect {
+    const sent: string[] = []
+    const fetchFn = async (input: string | URL | Request, _init?: RequestInit) => {
+      sent.push(String(input))
+      return jsonResponse({ model: "jev-latest", answers: { q1: { type: "noul", noul: 0.5 } } })
+    }
+    const adapter = createTypeSafeJevAdapter({
+      apiKey: "test-key",
+      baseUrl: "https://api\u200b.typesafe.ai\u2066\u2069\u206a\ufe0f",
+      fetchFn: fetchFn as never,
+    })
+    const result = try tryPromise(() => adapter.decide({
+      state: { msg: "ok" },
+      questions: { q1: { type: "noul", instructions: "Ok?" } },
+    }))
+    try Effect.try(() => {
+      assert.deepStrictEqual(sent, ["https://api.typesafe.ai/v1/systemone"])
+      assert.strictEqual(result.model, "jev-latest")
+    })
+  })
+})
