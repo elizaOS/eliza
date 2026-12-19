@@ -1,0 +1,65 @@
+// spec/localInference/textAndEmbeddings.md, "The operator's embedding endpoint wins, then the hosted service when chosen, then the device"; spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, describe, it } from "@effect/vitest"
+import { namesLocalEmbeddingProvider, readLocalSwitch } from "../src/config-words.vibe"
+
+describe("One reader for the config words local inference is switched and routed by", () => {
+  it("reads the canonical switch spellings", () => {
+    assert.strictEqual(readLocalSwitch(true), true)
+    assert.strictEqual(readLocalSwitch(false), false)
+    assert.strictEqual(readLocalSwitch("true"), true)
+    assert.strictEqual(readLocalSwitch("1"), true)
+    assert.strictEqual(readLocalSwitch("yes"), true)
+    assert.strictEqual(readLocalSwitch("false"), false)
+    assert.strictEqual(readLocalSwitch("0"), false)
+    assert.strictEqual(readLocalSwitch("no"), false)
+  })
+
+  it("reads the plain names for each side of a switch", () => {
+    assert.strictEqual(readLocalSwitch("on"), true)
+    assert.strictEqual(readLocalSwitch("enable"), true)
+    assert.strictEqual(readLocalSwitch("enabled"), true)
+    assert.strictEqual(readLocalSwitch("activate"), true)
+    assert.strictEqual(readLocalSwitch("active"), true)
+    assert.strictEqual(readLocalSwitch("off"), false)
+    assert.strictEqual(readLocalSwitch("disable"), false)
+    assert.strictEqual(readLocalSwitch("disabled"), false)
+    assert.strictEqual(readLocalSwitch("deactivate"), false)
+    assert.strictEqual(readLocalSwitch("inactive"), false)
+  })
+
+  it("folds padding, case, separators, trailing stops and fullwidth spellings", () => {
+    assert.strictEqual(readLocalSwitch(" ON "), true)
+    assert.strictEqual(readLocalSwitch("Enabled."), true)
+    assert.strictEqual(readLocalSwitch("ｏｆｆ"), false)
+    assert.strictEqual(namesLocalEmbeddingProvider(" on-device "), true)
+    assert.strictEqual(namesLocalEmbeddingProvider("eliza_local_inference"), true)
+  })
+
+  it("names neither side for a word that is no switch", () => {
+    assert.strictEqual(readLocalSwitch("maybe"), undefined)
+    assert.strictEqual(readLocalSwitch("constructor"), undefined)
+    assert.strictEqual(readLocalSwitch("o\u200bn"), undefined)
+    assert.strictEqual(readLocalSwitch(""), undefined)
+    assert.strictEqual(readLocalSwitch(undefined), undefined)
+    assert.strictEqual(readLocalSwitch(1), undefined)
+  })
+
+  it("reads the words that name this device as the embedding provider", () => {
+    assert.strictEqual(namesLocalEmbeddingProvider(""), true)
+    assert.strictEqual(namesLocalEmbeddingProvider(undefined), true)
+    assert.strictEqual(namesLocalEmbeddingProvider("local"), true)
+    assert.strictEqual(namesLocalEmbeddingProvider("LOCAL"), true)
+    assert.strictEqual(namesLocalEmbeddingProvider("on-device"), true)
+    assert.strictEqual(namesLocalEmbeddingProvider("device"), true)
+    assert.strictEqual(namesLocalEmbeddingProvider("local inference"), true)
+    assert.strictEqual(namesLocalEmbeddingProvider("eliza-local-inference"), true)
+  })
+
+  it("still names an operator's provider as an operator's", () => {
+    assert.strictEqual(namesLocalEmbeddingProvider("openai"), false)
+    assert.strictEqual(namesLocalEmbeddingProvider("openrouter"), false)
+    assert.strictEqual(namesLocalEmbeddingProvider("cloud"), false)
+    assert.strictEqual(namesLocalEmbeddingProvider("constructor"), false)
+    assert.strictEqual(namesLocalEmbeddingProvider("loc\u200bal"), false)
+  })
+})

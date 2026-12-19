@@ -4,6 +4,7 @@ import { ModuleRefused, type AgentModule, type AgentPlugin, type LaunchDocument,
 import { ModelType, type IAgentRuntime, type PiiScrubParams } from "@elizaos/core"
 import { FetchHttpClient } from "effect/http"
 import { curatedModels, type Catalog } from "./catalog.vibe"
+import { namesLocalEmbeddingProvider, readLocalSwitch } from "./config-words.vibe"
 import { EmbeddingRefused, embedText, embeddingsOwnedBy } from "./embeddings.vibe"
 import { InferenceEngine, type InstalledModel } from "./engine.vibe"
 import { openLocalModels, type LocalModelsApi } from "./models.vibe"
@@ -18,8 +19,7 @@ export const localInferenceProvider = "eliza-local-inference"
 const localPriority = -100
 
 function settingOn(runtime: IAgentRuntime, key: string): boolean {
-  const value = runtime.getSetting(key)
-  return typeof value === "string" ? ["1", "true", "yes"].includes(value.trim().toLowerCase()) : value === true
+  return readLocalSwitch(runtime.getSetting(key)) === true
 }
 
 function settingText(runtime: IAgentRuntime, key: string): string {
@@ -55,7 +55,7 @@ function scrubParamsOf(params: unknown): PiiScrubParams | undefined {
 function registerHandlers(runtime: IAgentRuntime, launch: LaunchDocument, models: LocalModelsApi, engine: InferenceEngine.Shape, pii: LocalPiiController): void {
   const serve = <A, E>(work: A!E!InferenceEngine, params: unknown) => runPromise(Effect.provideService(work, InferenceEngine, engine), { signal: signalOf(params) })
   const owner = embeddingsOwnedBy({
-    operatorEndpoint: settingText(runtime, "EMBEDDING_BASE_URL") !== "" || !["", "local"].includes(settingText(runtime, "EMBEDDING_PROVIDER").toLowerCase()),
+    operatorEndpoint: settingText(runtime, "EMBEDDING_BASE_URL") !== "" || !namesLocalEmbeddingProvider(settingText(runtime, "EMBEDDING_PROVIDER")),
     hostedConnected: launch.model.backend === "cloud",
     hostedChosen: settingOn(runtime, "ELIZAOS_CLOUD_USE_EMBEDDINGS"),
   })
