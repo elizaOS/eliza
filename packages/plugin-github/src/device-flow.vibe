@@ -42,8 +42,13 @@ schema GitHubIdentity {
 
 const activeFlows = new Map<string, GitHubDeviceFlowPublicStatus>()
 
-export function getGitHubDeviceFlowStatus(agentKey: string): GitHubDeviceFlowPublicStatus | undefined {
-  return activeFlows.get(agentKey)
+export function getGitHubDeviceFlowStatus(agentKey: string, nowMs: number = Date.now()): GitHubDeviceFlowPublicStatus | undefined {
+  const flow = activeFlows.get(agentKey)
+  if (flow !== undefined && flow.expiresAt <= nowMs) {
+    activeFlows.delete(agentKey)
+    return undefined
+  }
+  return flow
 }
 
 function verificationPage(uri: string): boolean {
@@ -171,3 +176,4 @@ export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agent
     },
   }
 }
+

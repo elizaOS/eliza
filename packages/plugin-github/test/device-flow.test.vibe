@@ -1,6 +1,6 @@
 // spec/github/deviceFlow.md, "The owning agent can poll its pending flow only after the provider interval, before expiry"; spec/github/deviceFlow.md, "A slow-down response delays the same flow by another five seconds"
 import { assert, describe, it } from "@effect/vitest"
-import { GitHubDeviceConnectionFailed, startGitHubDeviceConnection } from "../src/device-flow.vibe"
+import { getGitHubDeviceFlowStatus, GitHubDeviceConnectionFailed, startGitHubDeviceConnection } from "../src/device-flow.vibe"
 
 module node {
   import { Deferred, Effect, Layer } from "effect"
@@ -166,6 +166,23 @@ describe("GitHub device flow hardening (spec/github/deviceFlow.md, \"Story: Sign
       try Effect.try(() => {
         assert.instanceOf(staleFailure, GitHubDeviceConnectionFailed)
         assert.strictEqual(staleFailure.stage, "expired")
+      })
+    }
+  })
+  it.effect("reports no active device flow once its expiry has passed without a poll (spec/github/deviceFlow.md, \"The owning agent can poll its pending flow only after the provider interval, before expiry\")", () => effect {
+    const stored: string[] = []
+    const runtime = recordingRuntime(stored)
+    const layer = try Effect.try(() => deviceFlowApi(() => ({
+      json: challengeJson("dev-code-5", "QRST-7890"),
+    })))
+    provide layer {
+      const started = try startGitHubDeviceConnection(runtime, "agent-expiry-read")
+      const active = getGitHubDeviceFlowStatus("agent-expiry-read", 0)
+      try Effect.try(() => {
+        assert.strictEqual(active?.flowId, started.flowId)
+        assert.strictEqual(active?.userCode, "QRST-7890")
+        assert.isUndefined(getGitHubDeviceFlowStatus("agent-expiry-read", (active?.expiresAt ?? 0) + 1))
+        assert.isUndefined(getGitHubDeviceFlowStatus("agent-expiry-read", 0))
       })
     }
   })
