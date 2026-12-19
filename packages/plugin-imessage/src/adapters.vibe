@@ -29,8 +29,8 @@ const SENSITIVE_REQUEST_DISPATCH_REGISTRY_SERVICE_NAME = "SensitiveRequestDispat
 function accessGateForAccount(account: ResolvedIMessageAccount): "disabled" | "pairing" | "open" {
   const dmPolicy = account.config.dmPolicy
   if (dmPolicy === "disabled") return "disabled"
-  if (dmPolicy === "pairing") return "pairing"
-  return "open"
+  if (dmPolicy === "open") return "open"
+  return "pairing"
 }
 
 function toConnectorAccount(
@@ -96,12 +96,21 @@ export function createIMessageConnectorAccountProvider(
 type IMessageDispatchRequest = DispatchSensitiveRequest & Partial<SensitiveRequest>
 
 function resolveTargetHandle(request: IMessageDispatchRequest, channelId?: string): string | undefined {
-  const candidate = channelId ?? request.requesterEntityId ?? request.originUserId
-  return typeof candidate === "string" && candidate.trim().length > 0 ? candidate.trim() : undefined
+  for (const candidate of [channelId, request.requesterEntityId, request.originUserId]) {
+    if (typeof candidate === "string" && candidate.trim().length > 0) {
+      return candidate.trim()
+    }
+  }
+  return undefined
 }
 
 function resolveLink(request: IMessageDispatchRequest): string | undefined {
-  return request.callback?.url ?? request.delivery?.linkBaseUrl ?? undefined
+  for (const candidate of [request.callback?.url, request.delivery?.linkBaseUrl]) {
+    if (typeof candidate === "string" && candidate.trim().length > 0) {
+      return candidate.trim()
+    }
+  }
+  return undefined
 }
 
 function buildSensitiveRequestText(request: IMessageDispatchRequest): string {
