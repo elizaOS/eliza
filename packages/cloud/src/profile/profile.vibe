@@ -34,7 +34,19 @@ const wireCapability: Readonly<Record<SpecCapability, Capability>> = {
 }
 
 function isLoopback(origin: string): boolean {
-  return /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(origin)
+    let host = URL.parse(origin)?.hostname ?? ""
+  if (host.endsWith(".")) host = host.slice(0, -1)
+  return (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host === "[::1]" ||
+    host === "::1" ||
+    host === "[::]" ||
+    host === "0.0.0.0" ||
+    host === "[::ffff:0:0]" ||
+    /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/.test(host) ||
+    /^127\.(?:\d{1,3}\.){2}\d{1,3}$/.test(host)
+  )
 }
 
 function signInSetup(settings: EnvironmentProfile): SignInSetup {
