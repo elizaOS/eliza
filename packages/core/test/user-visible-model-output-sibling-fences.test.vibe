@@ -1,0 +1,45 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { sanitizeUserVisibleModelOutput } from "../src/runtime/user-visible-model-output.vibe"
+
+it('sanitizeUserVisibleModelOutput keeps a reply made of two sibling json code blocks instead of unwrapping across both fences (spec/core/execution.md, "Story: Settle an action before publishing its callback")', () => {
+  const reply = [
+    "```json",
+    '{ "text": "set an alarm for 7am", "intents": [{ "name": "wake_up", "confidence": 0.98 }], "entities": {} }',
+    "```",
+    "is what `GET /message` returns; the matching `POST /utterances` body is:",
+    "```json",
+    '[{ "text": "set an alarm for 7am", "intent": "wake_up", "entities": [], "traits": [] }]',
+    "```",
+  ].join("\n")
+
+  const output = sanitizeUserVisibleModelOutput(reply)
+
+  assert.deepStrictEqual(output, { kind: "text", text: reply, format: "plain", fieldPath: [] })
+})
+
+it('sanitizeUserVisibleModelOutput still unwraps a single whole json fence around a reply envelope (spec/core/execution.md, "Story: Settle an action before publishing its callback")', () => {
+  const output = sanitizeUserVisibleModelOutput(
+    ["```json", '{ "messageToUser": "Your alarm is set for 7am." }', "```"].join("\n"),
+  )
+
+  assert.deepStrictEqual(output, {
+    kind: "text",
+    text: "Your alarm is set for 7am.",
+    format: "plain",
+    fieldPath: ["messageToUser"],
+  })
+})
+
+it('sanitizeUserVisibleModelOutput still unwraps a single bare ``` fence around a reply envelope (spec/core/execution.md, "Story: Settle an action before publishing its callback")', () => {
+  const output = sanitizeUserVisibleModelOutput(
+    ["```", '{ "messageToUser": "Your alarm is set for 7am." }', "```"].join("\n"),
+  )
+
+  assert.deepStrictEqual(output, {
+    kind: "text",
+    text: "Your alarm is set for 7am.",
+    format: "plain",
+    fieldPath: ["messageToUser"],
+  })
+})
