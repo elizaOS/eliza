@@ -356,4 +356,22 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
       assert.strictEqual(formPlugin.evaluators?.length, 1)
     })
   })
+
+  it.effect("Fails a session write when the cache refuses the session index (spec/form/index.md, \"Form sessions are managed by one form service, exposed in turn context, updated by the evaluator, and controlled by form actions\")", () => effect {
+    const entries = new Map<string, unknown>()
+    const service = new FormService(undefined, {
+      getCache: async <T,>(key: string) => entries.get(key) as T | undefined,
+      setCache: async <T,>(key: string, value: T) => {
+        if (key === "form:sessions:index") return false
+        entries.set(key, value)
+        return true
+      },
+      now: sync(() => 500),
+    })
+    const started = try exit(service.startSessionEffect(
+      { ownerId: "owner-index", sessionId: "s-index" },
+      { formId: "survey", visible: ["q1"], required: ["q1"], deadline: 2_000 },
+    ))
+    try Effect.try(() => assert.strictEqual(Exit.isFailure(started), true))
+  })
 })
