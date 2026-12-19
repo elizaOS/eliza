@@ -18,9 +18,21 @@ it.effect(`Capture a full turn across HANDLE, PLAN, ACTION, and EVALUATE phases 
     stepId,
     providerName: "CURRENT_TODOS",
     purpose: "compose_state",
-    data: { count: 2 },
+    startedAt: 900,
+    endedAt: 912,
     durationMs: 12,
+    overlapsWith: [{ providerName: "WALLET", overlapMs: 4 }],
+    data: { count: 2, outcome: "success", cacheHit: false },
+    sha256: "abc123",
+    tokenCount: 42,
+    position: 3,
+    spanStart: 10,
+    spanEnd: 58,
+    query: { message: "what is due?" },
     runId,
+    roomId: "room-1",
+    messageId: "message-1",
+    executionTraceId: "trace-1",
   })
   service.logLlmCall({
     stepId,
@@ -54,7 +66,31 @@ it.effect(`Capture a full turn across HANDLE, PLAN, ACTION, and EVALUATE phases 
   const detailResp = handleTrajectoryInspectorRequest(service, { method: "GET", path: "/api/trajectories/turn-1" })
   try Effect.try(() => {
     assert.strictEqual(detailResp.status, 200)
-    const payload = detailResp.body as { inspection: TrajectoryInspection }
+    const payload = detailResp.body as { inspection: TrajectoryInspection; detail: { steps?: readonly { providerAccesses?: readonly Record<string, unknown>[] }[] } }
+    assert.deepStrictEqual(
+      payload.detail.steps?.[0]?.providerAccesses?.map(({ timestamp: _timestamp, ...access }) => access),
+      [{
+        stepId,
+        trajectoryId: runId,
+        providerName: "CURRENT_TODOS",
+        purpose: "compose_state",
+        startedAt: 900,
+        endedAt: 912,
+        durationMs: 12,
+        overlapsWith: [{ providerName: "WALLET", overlapMs: 4 }],
+        data: { count: 2, outcome: "success", cacheHit: false },
+        sha256: "abc123",
+        tokenCount: 42,
+        position: 3,
+        spanStart: 10,
+        spanEnd: 58,
+        query: { message: "what is due?" },
+        runId,
+        roomId: "room-1",
+        messageId: "message-1",
+        executionTraceId: "trace-1",
+      }],
+    )
     assert.strictEqual(payload.inspection.status.handling, "PhaseDone")
     assert.strictEqual(payload.inspection.status.planning, "PhaseDone")
     assert.strictEqual(payload.inspection.status.acting, "PhaseDone")
