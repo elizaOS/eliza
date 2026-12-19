@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedSlackConnectorLimit } from "../src/user/module.vibe"
+
+it("boundedSlackConnectorLimit reads a NaN limit as the default instead of widening or emptying the read", () => {
+  assert.strictEqual(boundedSlackConnectorLimit(Number.NaN), 20)
+  assert.strictEqual(boundedSlackConnectorLimit(undefined), 20)
+  assert.strictEqual(boundedSlackConnectorLimit(999), 50)
+  assert.strictEqual(boundedSlackConnectorLimit(0), 1)
+})
