@@ -1,0 +1,19 @@
+// spec/imessage/context.md, "Setup status, pagination limits, and contact identifiers fail closed"
+import { assert, it } from "@effect/vitest"
+import { isEmail, isValidIMessageTarget } from "../src/types.vibe"
+
+it("an email handle with an empty local part or domain label is not a valid iMessage target, while an ordinary address still is", () => {
+  assert.isFalse(isEmail("a@b..co"))
+  assert.isFalse(isEmail("a@b.co."))
+  assert.isFalse(isEmail("a@.b.co"))
+  assert.isFalse(isEmail(".a@b.co"))
+  assert.isFalse(isEmail("a.@b.co"))
+  assert.isFalse(isEmail("a..b@c.co"))
+  assert.isFalse(isEmail("a@-b.co"))
+  assert.isFalse(isEmail("a@b-.co"))
+  assert.isFalse(isValidIMessageTarget("a@b..co"))
+  assert.isTrue(isEmail("Alice@Example.com"))
+  assert.isTrue(isEmail("first.last@mail.example.co.uk"))
+  assert.isTrue(isEmail("alice+tag@my-mail.example.com"))
+  assert.isTrue(isValidIMessageTarget("alice@example.com"))
+})
