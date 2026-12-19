@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
+import { htmlBindings, type StoryMarkup } from "../../qa/markup.ts";
 import path from "node:path";
 import type {
   PctPoint,
@@ -220,19 +221,24 @@ export function matchesProtoToken(candidate: string, expected: string): boolean 
 }
 
 const TITLE_CACHE_LIMIT = 256;
-const titleCache = new Map<string, { readonly stamp: string; readonly title: string }>();
+const titleCache = new Map<string, { stamp: string; info: Pick<PrototypeFile, "title" | "stories"> }>();
 
-function extractTitleCached(realFile: string, relPosix: string, stat: fs.BigIntStats): string {
+function prototypeInfo(realFile: string, relPosix: string, stat: fs.BigIntStats) {
   const stamp = `${stat.ino}\0${stat.mtimeNs}\0${stat.ctimeNs}\0${stat.size}`;
   const hit = titleCache.get(realFile);
-  if (hit && hit.stamp === stamp) return hit.title;
+  if (hit && hit.stamp === stamp) return hit.info;
   const title = extractTitle(realFile, relPosix);
+  const markup: StoryMarkup = { bindings: [], errors: [] };
+  const html = fs.readFileSync(realFile, "utf8");
+  if (/data-story/i.test(html)) htmlBindings(relPosix, html, markup);
+  const stories = [...new Set(markup.bindings.map((link) => link.id).filter(Boolean))];
+  const info = { title, ...(stories.length ? { stories } : {}) };
   if (titleCache.size >= TITLE_CACHE_LIMIT) {
     const oldest = titleCache.keys().next().value;
     if (oldest !== undefined) titleCache.delete(oldest);
   }
-  titleCache.set(realFile, { stamp, title });
-  return title;
+  titleCache.set(realFile, { stamp, info });
+  return info;
 }
 
 function stampsFromScan(realRoot: string, files: readonly ScannedFile[]): PrototypeStamps {
@@ -589,7 +595,7 @@ export function listPrototypes(root: string, slot: number, token = ""): Prototyp
   }
   const files: PrototypeFile[] = htmlFiles.map((f) => ({
     file: f.rel,
-    title: extractTitleCached(f.real, f.rel, f.stat),
+    ...prototypeInfo(f.real, f.rel, f.stat),
     openNotes: counts.get(f.rel) ?? 0,
   }));
   return {

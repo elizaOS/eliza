@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "service": "cloudflare-ai",
+      "kind": "llm",
+      "provider": "canned-fixture",
+      "baseUrlEnv": "CLOUDFLARE_AI_BASE_URL",
+      "docsUrl": "https://developers.cloudflare.com/workers-ai/models/clef-2/",
+      "files": [
+        "packages/plugin-decision-models/test/decision-models.test.vibe"
+      ],
+      "status": "unverified",
+      "contractHash": "f93f21f864839d78b1328734e45bfb0bcd30f8a03521c863ef1f73b43d85579f",
+      "notes": "Covers only the Cloudflare Workers AI Clef endpoints. Per-test request log with scripted success, HTTP errors and malformed replies."
+    },
+    {
+      "service": "jev",
+      "kind": "llm",
+      "provider": "canned-fixture",
+      "baseUrlEnv": "TYPESAFE_BASE_URL",
+      "docsUrl": "https://docs.typesafe.ai/images",
+      "files": [
+        "packages/plugin-decision-models/test/decision-models.test.vibe"
+      ],
+      "status": "unverified",
+      "contractHash": "f93f21f864839d78b1328734e45bfb0bcd30f8a03521c863ef1f73b43d85579f",
+      "notes": "Covers only the TypeSafe Jev System One endpoint. Per-test request log with scripted answers, image assets and HTTP errors."
+    }
+  ]
+}

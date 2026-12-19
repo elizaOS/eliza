@@ -29,6 +29,7 @@
  * A crashed or killed page renderer closes only its surface (`surfaceCrashed`),
  * never the host activity.
  */
+// spec/os/browser/surface/lifecycle.md, "Story: Let the page take input only where and when I can see it"; spec/os/index.md, "Protected sign-in opens in a new temporary browser profile"
 package ai.eliza.plugins.browsersurface
 
 import android.app.Activity

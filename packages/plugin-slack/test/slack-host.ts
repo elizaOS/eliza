@@ -128,10 +128,10 @@ export const ownerTurn: Memory = {
   content: { text: "", source: "device" },
 };
 
-export async function act(actions: readonly Action[], name: string, runtime: IAgentRuntime, parameters: Record<string, unknown>) {
+export async function act(actions: readonly Action[], name: string, runtime: IAgentRuntime, parameters: Record<string, unknown>, signal?: AbortSignal) {
   const action = actions.find((candidate) => candidate.name === name);
   if (action === undefined) throw new Error(`no action ${name}`);
-  return action.handler(runtime, ownerTurn, undefined, { parameters } as never);
+  return action.handler(runtime, ownerTurn, undefined, { parameters, ...(signal === undefined ? {} : { abortSignal: signal }) } as never);
 }
 
 const ownerConversation = ["general"];

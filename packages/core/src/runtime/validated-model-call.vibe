@@ -1,9 +1,10 @@
+// spec/core/models.md, "Story: Dispatch a complete admitted request"
 // spec/core/execution.md, "Story: Settle an action before publishing its callback"
 import { type JsonSchema, validateSchema } from "../actions/validate-tool-args.vibe"
 import { type Foreign, foreign, promised } from "../edge.vibe"
 import type { GenerateTextParams, ModelHandler, ModelTypeName, TextGenerationModelType } from "../types/model.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
-import { isLocalProvider } from "./action-model-routing.vibe"
+import { isLocalHandler, isLocalProvider } from "./action-model-routing.vibe"
 import { parseJsonObject } from "./json-output.vibe"
 
 export const DEFAULT_REMOTE_REROLL_BUDGET = 2
@@ -135,8 +136,19 @@ effect function callModelWithValidation(
   runtime: IAgentRuntime,
   options: CallModelWithValidationOptions,
 ): CallModelWithValidationResult!(SchemaValidationFailedError | Foreign) {
-  const validate = shouldValidate(runtime, options)
-  const requestedBudget = options.maxRerolls ?? DEFAULT_REMOTE_REROLL_BUDGET
+  let validate = shouldValidate(runtime, options)
+  const prepare = options.params.prepareModelAttempt
+  const params: GenerateTextParams = options.validateBeforeReturn === undefined
+    ? {
+      ...options.params,
+      prepareModelAttempt: (attempt, request) => {
+        validate = !isLocalHandler(attempt)
+        return prepare?.(attempt, request)
+      },
+    }
+    : options.params
+  const rerolls = options.maxRerolls ?? DEFAULT_REMOTE_REROLL_BUDGET
+  const requestedBudget = Number.isSafeInteger(rerolls) && rerolls >= 0 ? rerolls : 0
   const ceiling = rerollBudgetCeilingFromSetting(runtime)
   const effectiveBudget = ceiling !== undefined
     ? Math.min(requestedBudget, ceiling)
@@ -159,7 +171,7 @@ effect function callModelWithValidation(
           params: GenerateTextParams,
           provider?: string,
         ) => Promise<unknown>
-      )(String(options.modelType), options.params, options.provider)
+      )(String(options.modelType), params, options.provider)
     )
     lastRaw = typeof result === "string" ? result : String(result ?? "")
 

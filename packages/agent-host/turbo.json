@@ -4,9 +4,11 @@
     "test": {
       "dependsOn": [
         "gen", "//#gen", "^build",
+        "@elizaos/capacitor-appblocker#build", "@elizaos/capacitor-websiteblocker#build",
         "@elizaos/plugin-personal-assistant#build", "@elizaos/plugin-browser#build", "@elizaos/plugin-calendar#build", "@elizaos/plugin-github#build",
         "@elizaos/plugin-clock-client#build", "@elizaos/plugin-drive#build", "@elizaos/plugin-inbox#build", "@elizaos/plugin-maps#build", "@elizaos/plugin-notes#build",
-        "@elizaos/plugin-slack-client#build", "@elizaos/plugin-telegram-client#build", "@elizaos/plugin-vision#build",
+        "@elizaos/plugin-openai#build", "@elizaos/plugin-signal-client#build", "@elizaos/plugin-slack-client#build",
+        "@elizaos/plugin-telegram-client#build", "@elizaos/plugin-vision#build",
         "@elizaos/plugin-wallet#build", "@elizaos/plugin-web-search#build", "@elizaos/plugin-workflow#build"
       ],
       "inputs": [

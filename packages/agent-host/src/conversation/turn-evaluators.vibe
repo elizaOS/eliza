@@ -32,7 +32,8 @@ function outputOf(value: unknown): unknown {
   return value
 }
 
-const mergedEvaluatorSystem = "Evaluate every section below independently and reply with one JSON object whose keys are the exact section names and whose values match each section's schema, and nothing else."
+const evaluatorSystem = "Evaluate the request below and reply with valid JSON matching the requested schema, and nothing else."
+const mergedEvaluatorPromptLead = "Evaluate every section below independently and reply with one JSON object whose keys are the exact section names and whose values match each section's schema."
 
 interface PreparedEvaluator {
   readonly evaluator: RegisteredEvaluator
@@ -67,7 +68,7 @@ async function runSingleModel(runtime: AgentRuntime, entry: PreparedEvaluator, s
     throw new Error(`Unsupported evaluator model type: ${evaluator.modelType}`)
   }
   const raw = outputOf(await sentAtMostTwice((bind) => runtime.useModel(modelType, bind({
-    prompt: promptText, responseSchema: evaluator.schema, reasoning: "off", signal, providerOptions: agentCache(runtime, "evaluator"),
+    system: evaluatorSystem, prompt: promptText, responseSchema: evaluator.schema, reasoning: "off", signal, providerOptions: agentCache(runtime, "evaluator"),
   })), signal))
   await applyEvaluatorOutput(entry, raw, "model", signal)
 }
@@ -130,13 +131,14 @@ export async function runTurnEvaluators(runtime: AgentRuntime, message: Memory, 
         allShareOwnerLine = false
       }
     }
-    const mergedPrompt = allShareOwnerLine && sharedOwnerLine !== undefined
+    const mergedBody = allShareOwnerLine && sharedOwnerLine !== undefined
       ? `${strippedSections.join("\n\n")}\n\n${sharedOwnerLine}`
       : sections.join("\n\n")
+    const mergedPrompt = `${mergedEvaluatorPromptLead}\n\n${mergedBody}`
     const mergedSchema: JSONSchema = { type: "object", additionalProperties: false, properties, required }
     try {
       const answered = outputOf(await sentAtMostTwice((bind) => runtime.useModel(modelType, bind({
-        system: mergedEvaluatorSystem,
+        system: evaluatorSystem,
         prompt: mergedPrompt,
         responseSchema: mergedSchema,
         reasoning: "off",

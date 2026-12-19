@@ -5,8 +5,7 @@ A consumer builds its generated [Android host](./androidHost.md) with
 `@elizaos/os`). The call runs the consumer's prepare steps, one Gradle
 run for the selected variants, and the consumer's verify command, then
 publishes the APK set, and on request an archive of it, by
-[atomic publication](../../core/atomicPublication.md). The source is
-develop's `packages/app/scripts/mobile/android/build-consumer.mjs`.
+[atomic publication](../../core/atomicPublication.md).
 
 The shell parses the call: variant names against `[a-z][A-Za-z0-9]*`, paths
 as explicit relative segments, Gradle arguments (`-Pname=value` and

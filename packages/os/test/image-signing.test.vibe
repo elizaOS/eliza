@@ -482,12 +482,32 @@ it.live("Package field and historical updates together and retain each exact sig
         try files.remove(privateKey)
       }
       try files.copyFile(originalKey, privateKey)
+      const log = path.join(otaTools, "calls.jsonl")
+      const invalid = try Effect.flip(packageRetainedIncremental({ ...pair, incrementalFec: "--extra" }))
+      assert.strictEqual(invalid._tag, "SigningRefused")
+      assert.strictEqual(try files.exists(log), false)
       const only = try packageRetainedIncremental(pair)
       const originalOnly = (try loadReleaseRecord(only.record, channel, "release")).record
       assert.deepStrictEqual((try files.readDirectory(pair.out)).sort(), [path.basename(only.record), path.basename(only.ota)].sort())
       assert.strictEqual(originalOnly.artifacts.signedTargetFiles.sha256, original.signedTarget.sha256)
       assert.strictEqual(originalOnly.artifacts.ota.incrementalFrom?.sha256, old.signedTarget.sha256)
       assert.deepStrictEqual(originalOnly.macPermissions, original.record.macPermissions)
+      const explicit = { ...pair, incrementalFec: "device", out: path.join(fixture.root, "device-fec") }
+      const device = try packageRetainedIncremental(explicit)
+      const updated = (try loadReleaseRecord(device.record, channel, "release")).record
+      assert.deepStrictEqual(updated.artifacts.signedTargetFiles, originalOnly.artifacts.signedTargetFiles)
+      assert.deepStrictEqual(updated.artifacts.ota.incrementalFrom, originalOnly.artifacts.ota.incrementalFrom)
+      const calls = try files.readFileString(log)
+      const commands = try Effect.try(() => calls.trim().split("\n").map((line) => (JSON.parse(line) as string[]).slice(0, -1)))
+      const common = ["ota_from_target_files", "-p", path.dirname(try files.realPath(otaTools)), "-k", path.join(try files.realPath(otaKeys), "releasekey")]
+      const archives = ["-i", path.resolve(old.signedTarget.file), path.resolve(original.signedTarget.file)]
+      assert.deepStrictEqual(commands, [[...common, ...archives], [...common, "--enable_fec_computation", ...archives]])
+      try files.writeFileString(path.join(otaTools, "mock.json"), JSON.stringify({ rejectDeviceFec: true }))
+      const refusedOut = path.join(fixture.root, "unsupported-fec")
+      const refused = try Effect.flip(packageRetainedIncremental({ ...explicit, out: refusedOut }))
+      assert.strictEqual(refused._tag, "SigningRefused")
+      assert.strictEqual((try files.readFileString(log)).trim().split("\n").length, 3)
+      assert.strictEqual(try files.exists(refusedOut), false)
       const crossed = (packageRetainedIncremental({ ...pair, source: { ...pair.source, record: pair.target.record } }) |> map(%, () => "")) catch (error) => error._tag === "SigningRefused" ? error.reason : error._tag
       assert.include(crossed, "original full release")
       const out = request.out

@@ -28,7 +28,7 @@ type Capabilities = { mail: boolean; calendar: boolean; send_mail: boolean; tras
 type Connection = Capabilities & {
   id: string; account_id: string; subject: string; email: string; refresh_cipher: string; linked_at: Date; last_used_at: Date | null
 }
-export type LegacyGoogleCustody = Pick<Connection, "account_id" | "subject" | "refresh_cipher" | keyof Capabilities>
+export type DirectGoogleCustody = Pick<Connection, "account_id" | "subject" | "refresh_cipher" | keyof Capabilities>
 type Authorization = Capabilities & { expected_email: string | null; provider: string; provider_subject: string }
 type User = { provider: string; provider_subject: string; email: string | null }
 
@@ -198,7 +198,7 @@ effect function unseal(key: Aead.Key, encoded: string, aad: Uint8Array) {
   return decoder.decode(plain)
 }
 
-export effect function openLegacyRefreshToken(origin: string, rawKey: string | undefined, connection: LegacyGoogleCustody) {
+export effect function openDirectRefreshToken(origin: string, rawKey: string | undefined, connection: DirectGoogleCustody) {
   const key = try tokenKey(rawKey)
   provide providerLayer {
     return try unseal(key, connection.refresh_cipher, credentialContext({ PUBLIC_API_ORIGIN: origin }, connection.account_id, connection.subject, connection))

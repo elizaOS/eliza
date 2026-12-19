@@ -13,6 +13,8 @@
 
 > As the owner, I can let an agent read and edit a project tree through scoped tools. A concurrent edit to a previously read file requires a new read before an existing edit can be applied.
 
+The coding session record accepts a positive iteration budget and orders iterations from zero. Reaching the budget closes the session to new iterations. Durations and file sizes cannot be negative, and an iteration cannot complete before it starts. Feedback may refer to a recorded iteration, and a retried feedback ID is recorded only once.
+
 ### File actions use the canonical workspace and path identity supplied by the host
 
 The boundary canonicalizes the root and target, handles links and platform path rules, and classifies the action before opening the file. A protected target is refused independently of its displayed path.
@@ -33,6 +35,10 @@ pure def lawProtectedFileCannotBeRead(access: WorkspaceAccess, file: WorkspaceFi
 ### A command uses the current authorized workspace and a bound approval when required
 
 The shell executes the submitted command in the canonical directory under the host's isolation and process policy. The command's workspace is the authorized root that contains that directory; with no authorized root the command is refused. A command that needs approval runs only after the owner confirms it, and the approval covers that command digest alone. The result is redacted and structured.
+
+Foreground commands report observed workspace changes. If a directory scan could not finish within its entry limit or encountered an unreadable path, the summary marks it as partial. An unseen file in a partial scan does not establish that the command created or deleted it.
+
+Ordinary shell, Git and search processes receive the build and locale settings needed for their work, with the core process policy applied. Their search path uses the running Node installation, system tools and configured toolchain locations. The host's provider keys, tokens and other unrelated environment settings stay out of these child processes.
 
 ```quint
 type WorkspaceCommand = { inWorkspace: str, commandKey: str, needsApproval: bool }
@@ -122,12 +128,14 @@ pure def lawSpillRequiredWhenTruncated(totalLines: int, totalBytes: int, maxLine
 
 ### The coding tool catalog and the conversation's shell history are offered in the code, terminal and automation contexts
 
-The catalog of native coding tools and the recent redacted shell commands of
-the conversation are offered in the code, terminal and automation contexts.
-Neither names a role, so each is offered to guests.
+Guests can see the catalog of registered coding tools in the code, terminal
+and automation contexts. The catalog omits disabled web capabilities and
+actions excluded by the host. Recent shell commands and working directories
+are private to the conversation and require the same admin access as SHELL,
+even after redaction.
 
 ```quint
 import agent.* from "../kinds/agent"
 pure val availableToolsProvider: Provider = { name: "AVAILABLE_CODING_TOOLS", contexts: Set(C::Code, C::Terminal, C::Automation), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
-pure val shellHistoryProvider: Provider = { name: "SHELL_HISTORY", contexts: Set(C::Code, C::Terminal, C::Automation), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
+pure val shellHistoryProvider: Provider = { name: "SHELL_HISTORY", contexts: Set(C::Code, C::Terminal, C::Automation), ownContexts: Set(), role: Z::Admin, ownerOnly: false }
 ```

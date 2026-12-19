@@ -247,19 +247,19 @@ describe("memory & process safety", () => {
   });
 
   it("names a task by where it runs, and keeps a task's processes from loading the preload again", () => {
-    expect(taskKey({ repo: "/w/eliza", within: "packages/a" }, ["node", "pnpm", "run", "test", "--", "-x"])).toBe("/w/eliza:packages/a#test");
+    expect(taskKey({ repo: "/w/workspace", within: "packages/a" }, ["node", "pnpm", "run", "test", "--", "-x"])).toBe("/w/workspace:packages/a#test");
     const files: Record<string, string> = {
-      "/w/eliza/.git": "",
-      "/w/eliza/.worktrees/x/.git": "gitdir: /w/eliza/.git/worktrees/x\n",
-      "/w/eliza/.git/worktrees/x/commondir": "../..\n",
-      "/b/eliza-copy/.worktrees/y/.git": "gitdir: /w/eliza/.git/worktrees/y\n",
-      "/w/eliza/.git/worktrees/y/commondir": "../..\n",
+      "/w/workspace/.git": "",
+      "/w/workspace/.worktrees/x/.git": "gitdir: /w/workspace/.git/worktrees/x\n",
+      "/w/workspace/.git/worktrees/x/commondir": "../..\n",
+      "/b/workspace-copy/.worktrees/y/.git": "gitdir: /w/workspace/.git/worktrees/y\n",
+      "/w/workspace/.git/worktrees/y/commondir": "../..\n",
       "/w/other/.git": "",
     };
     const place = (dir: string) => placeOf(dir, (file) => files[file] || undefined, (file) => file in files);
-    expect([place("/w/eliza/packages/a"), place("/w/eliza/.worktrees/x/packages/a"), place("/b/eliza-copy/.worktrees/y/packages/a"), place("/w/other/packages/a"), place("/tmp/loose")])
+    expect([place("/w/workspace/packages/a"), place("/w/workspace/.worktrees/x/packages/a"), place("/b/workspace-copy/.worktrees/y/packages/a"), place("/w/other/packages/a"), place("/tmp/loose")])
       .toEqual([
-        { repo: "/w/eliza", within: "packages/a" }, { repo: "/w/eliza", within: "packages/a" }, { repo: "/w/eliza", within: "packages/a" },
+        { repo: "/w/workspace", within: "packages/a" }, { repo: "/w/workspace", within: "packages/a" }, { repo: "/w/workspace", within: "packages/a" },
         { repo: "/w/other", within: "packages/a" }, { repo: "~", within: "." },
       ]);
     expect(taskKey({ repo: "~", within: "." }, ["node", "pnpm", "run", "console.log(\"x\")"])).toBe("~:.#");
@@ -441,9 +441,9 @@ describe("installed, toolchain, gen-fast, and cache fixes", () => {
     const prevCi = process.env.CI;
     process.env.CI = "true";
     try {
-      const rec = "1:100:42:1700000000123456789:1700000000123456789 1:101:84:1700000001999999999:1700000001999999999";
-      const cur = "2:200:42:1700000000000000000:1700000009000000000 2:201:84:1700000001000000000:1700000009000000000";
-      const sameInodeMutated = "1:100:42:1700000000123456789:1700000009000000000 1:101:84:1700000001999999999:1700000009000000000";
+      const rec = "1:100:42:1700000000123456789:1700000000123456789:384 1:101:84:1700000001999999999:1700000001999999999:384";
+      const cur = "2:200:42:1700000000000000000:1700000009000000000:384 2:201:84:1700000001000000000:1700000009000000000:384";
+      const sameInodeMutated = "1:100:42:1700000000123456789:1700000009000000000:384 1:101:84:1700000001999999999:1700000009000000000:384";
       expect(stampsMatchRestored(rec, cur)).toBe(true);
       expect(stampsMatchRestored(rec, sameInodeMutated)).toBe(false);
     } finally {
@@ -453,8 +453,8 @@ describe("installed, toolchain, gen-fast, and cache fixes", () => {
   });
 
   it("handles malformed BigInt fields in parseStamps without throwing", () => {
-    const parsed = parseStamps([["/tmp/x", "abc:1:2:3:4"]]);
-    expect(parsed).toEqual([["/tmp/x", false, -1n, -1n, -1n, -1n, -1n]]);
+    const parsed = parseStamps([["/tmp/x", "abc:1:2:3:4:384"]]);
+    expect(parsed).toEqual([["/tmp/x", false, -1n, -1n, -1n, -1n, -1n, -1n]]);
   });
 
   it("preserves fresh transient .tmp/.seed files in collectGarbage and prunes stale ones", () => {

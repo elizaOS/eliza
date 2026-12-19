@@ -46,7 +46,7 @@ module edge {
   import { RoomHandlerQueue } from "./runtime/room-handler-queue.vibe"
   import { TurnControllerRegistry } from "./runtime/turn-controller.vibe"
   import { Kernel, runDetachedSync } from "./edge.vibe"
-  import { forward, forwardAsync, helpers, kernelLayer, legacy, type RuntimeHelpers, type RuntimeKernel } from "./runtime/kernel.vibe"
+  import { forward, forwardAsync, helpers, kernelLayer, toPublicError, type RuntimeHelpers, type RuntimeKernel } from "./runtime/kernel.vibe"
   import type { AgentRuntimeOptions } from "./runtime/host.vibe"
   import { AGENT_SCOPED, DELEGATED, MUTATIONS, type GetMemoriesParams } from "./runtime/store.vibe"
   import { CONNECTOR_FORWARDS, PIPELINE_FORWARDS } from "./runtime/components.vibe"
@@ -138,7 +138,7 @@ module edge {
     /** @throws {unknown} */
     constructor(opts: AgentRuntimeOptions) {
       runDetachedSync(lifecycle.adoptProcessingPolicy(this, opts))
-      const identity = runDetachedSync(legacy(lifecycle.resolveIdentity(opts), TypeError))
+      const identity = runDetachedSync(toPublicError(lifecycle.resolveIdentity(opts), TypeError))
       this.agentId = identity.agentId
       this.runtimeInstanceId = identity.runtimeInstanceId
       this.character = identity.character
@@ -148,7 +148,7 @@ module edge {
       this.#kernel = new Kernel(kernelLayer(this, opts, () => this.#kernel))
       this.#helpers = this.#kernel.runSync(helpers())
       this.initPromise = this.#kernel.run(lifecycle.initialized())
-      this.#kernel.runSync(legacy(lifecycle.attach()))
+      this.#kernel.runSync(toPublicError(lifecycle.attach()))
       installRuntimePluginLifecycle(this)
     }
 
@@ -174,7 +174,7 @@ module edge {
 
     /** @throws {never} */
     registerPlugin<T extends Plugin>(plugin: T): Promise<void> {
-      return this.#kernel.run(legacy(components.registerPlugin<T>(plugin)))
+      return this.#kernel.run(toPublicError(components.registerPlugin<T>(plugin)))
     }
 
     /** @throws {never} */
@@ -184,17 +184,17 @@ module edge {
 
     /** @throws {never} */
     stop(options?: RuntimeStopOptions): Promise<void> {
-      if (!options?.requireQuiescence) return this.#kernel.run(legacy(lifecycle.stop(options)))
+      if (!options?.requireQuiescence) return this.#kernel.run(toPublicError(lifecycle.stop(options)))
       if (this.#strictStop) return this.#strictStop
       const strict = Promise.withResolvers<void>()
       this.#strictStop = strict.promise
-      void this.#kernel.run(legacy(lifecycle.stop(options))).then(strict.resolve, strict.reject)
+      void this.#kernel.run(toPublicError(lifecycle.stop(options))).then(strict.resolve, strict.reject)
       return strict.promise
     }
 
     /** @throws {never} */
     initialize(options?: { skipMigrations?: boolean }): Promise<void> {
-      return this.#kernel.run(legacy(lifecycle.initialize(options)))
+      return this.#kernel.run(toPublicError(lifecycle.initialize(options)))
     }
 
     /** @throws {never} */
@@ -214,7 +214,7 @@ module edge {
 
     /** @throws {never} */
     getConnection(): Promise<object> {
-      return this.#kernel.run(legacy(lifecycle.getConnection()))
+      return this.#kernel.run(toPublicError(lifecycle.getConnection()))
     }
 
     /** @throws {never} */
@@ -224,12 +224,12 @@ module edge {
 
     /** @throws {unknown} */
     getSetting(key: string): string | boolean | number | null {
-      return this.#kernel.runSync(legacy(getSetting(key)))
+      return this.#kernel.runSync(toPublicError(getSetting(key)))
     }
 
     /** @throws {unknown} */
     getSecret<S>(setting: SecretSettingInstance, input: SecretSettingInput<S>): Redacted.Redacted<S> | undefined {
-      return this.#kernel.runSync(legacy(getSecret(setting, input)))
+      return this.#kernel.runSync(toPublicError(getSecret(setting, input)))
     }
 
     /** @throws {never} */
@@ -249,22 +249,22 @@ module edge {
 
     /** @throws {unknown} */
     isActionPlanningEnabled(): boolean {
-      return this.#kernel.runSync(legacy(isActionPlanningEnabled()))
+      return this.#kernel.runSync(toPublicError(isActionPlanningEnabled()))
     }
 
     /** @throws {unknown} */
     getLLMMode(): LLMModeType {
-      return this.#kernel.runSync(legacy(getLLMMode()))
+      return this.#kernel.runSync(toPublicError(getLLMMode()))
     }
 
     /** @throws {unknown} */
     isCheckShouldRespondEnabled(): boolean {
-      return this.#kernel.runSync(legacy(isCheckShouldRespondEnabled()))
+      return this.#kernel.runSync(toPublicError(isCheckShouldRespondEnabled()))
     }
 
     /** @throws {unknown} */
     getOptimizationDir(): string {
-      return this.#kernel.runSync(legacy(getOptimizationDir()))
+      return this.#kernel.runSync(toPublicError(getOptimizationDir()))
     }
 
     /** @throws {never} */
@@ -379,57 +379,57 @@ module edge {
 
     /** @throws {never} */
     runActionsByMode(mode: ActionMode, message: Memory, state?: State, options?: { didRespond?: boolean; callback?: HandlerCallback; responses?: Memory[]; selectedContexts?: readonly AgentContext[]; }): Promise<Action[]> {
-      return this.#kernel.run(legacy(dispatch.runActionsByMode(mode, message, state, options)))
+      return this.#kernel.run(toPublicError(dispatch.runActionsByMode(mode, message, state, options)))
     }
 
     /** @throws {never} */
     ensureConnections(entities: Entity[], rooms: Room[], source: string, world: World): Promise<void> {
-      return this.#kernel.run(legacy(store.ensureConnections(entities, rooms, source, world)))
+      return this.#kernel.run(toPublicError(store.ensureConnections(entities, rooms, source, world)))
     }
 
     /** @throws {never} */
     ensureConnection(params: { entityId: UUID; roomId: UUID; roomName?: string; worldId?: UUID; worldName?: string; userName?: string; name?: string; source?: string; type?: ChannelType | string; channelId?: string; serverId?: string; messageServerId?: UUID; userId?: UUID; metadata?: Record<string, JsonValue>; }) {
-      return this.#kernel.run(legacy(store.ensureConnection(params)))
+      return this.#kernel.run(toPublicError(store.ensureConnection(params)))
     }
 
     /** @throws {never} */
     ensureParticipantInRoom(entityId: UUID, roomId: UUID) {
-      return this.#kernel.run(legacy(store.ensureParticipantInRoom(entityId, roomId)))
+      return this.#kernel.run(toPublicError(store.ensureParticipantInRoom(entityId, roomId)))
     }
 
     /** @throws {never} */
     getParticipantsForEntity(entityId: UUID): Promise<Participant[]> {
-      return this.#kernel.run(legacy(store.getParticipantsForEntity(entityId)))
+      return this.#kernel.run(toPublicError(store.getParticipantsForEntity(entityId)))
     }
 
     /** @throws {never} */
     getParticipantsForRoom(roomId: UUID): Promise<UUID[]> {
-      return this.#kernel.run(legacy(store.getParticipantsForRoom(roomId)))
+      return this.#kernel.run(toPublicError(store.getParticipantsForRoom(roomId)))
     }
 
     /** @throws {never} */
     isRoomParticipant(roomId: UUID, entityId: UUID): Promise<boolean> {
-      return this.#kernel.run(legacy(store.isRoomParticipant(roomId, entityId)))
+      return this.#kernel.run(toPublicError(store.isRoomParticipant(roomId, entityId)))
     }
 
     /** @throws {never} */
     addParticipant(entityId: UUID, roomId: UUID): Promise<boolean> {
-      return this.#kernel.run(legacy(store.addParticipant(entityId, roomId)))
+      return this.#kernel.run(toPublicError(store.addParticipant(entityId, roomId)))
     }
 
     /** @throws {never} */
     createRoomParticipants(entityIds: UUID[], roomId: UUID): Promise<UUID[]> {
-      return this.#kernel.run(legacy(store.createRoomParticipants(entityIds, roomId)))
+      return this.#kernel.run(toPublicError(store.createRoomParticipants(entityIds, roomId)))
     }
 
     /** @throws {never} */
     ensureWorldExists(world: World) {
-      return this.#kernel.run(legacy(store.ensureWorldExists(world)))
+      return this.#kernel.run(toPublicError(store.ensureWorldExists(world)))
     }
 
     /** @throws {never} */
     ensureRoomExists(room: Room) {
-      return this.#kernel.run(legacy(store.ensureRoomExists(room)))
+      return this.#kernel.run(toPublicError(store.ensureRoomExists(room)))
     }
 
     /** @throws {never} */
@@ -439,7 +439,7 @@ module edge {
 
     /** @throws {never} */
     _runServiceStart(key: ServiceTypeName, serviceType: string, serviceDef: ServiceClass): Promise<Service | null> {
-      return this.#kernel.run(legacy(services.runServiceStart(key, serviceType, serviceDef)))
+      return this.#kernel.run(toPublicError(services.runServiceStart(key, serviceType, serviceDef)))
     }
 
     /** @throws {never} */
@@ -499,12 +499,12 @@ module edge {
 
     /** @throws {never} */
     registerService(serviceDef: ServiceClass): Promise<void> {
-      return this.#kernel.run(legacy(services.registerService(serviceDef)))
+      return this.#kernel.run(toPublicError(services.registerService(serviceDef)))
     }
 
     /** @throws {never} */
     getServiceLoadPromise(serviceType: ServiceTypeName | string): Promise<Service> {
-      return this.#kernel.run(legacy(lookupServiceLoadPromise(serviceType)))
+      return this.#kernel.run(toPublicError(lookupServiceLoadPromise(serviceType)))
     }
 
     /** @throws {never} */
@@ -514,12 +514,12 @@ module edge {
 
     /** @throws {never} */
     generateText(input: string, options?: GenerateTextOptions): Promise<GenerateTextResult> {
-      return this.#kernel.run(legacy(dispatch.generateText(input, options)))
+      return this.#kernel.run(toPublicError(dispatch.generateText(input, options)))
     }
 
     /** @throws {never} */
     dynamicPromptExecFromState(args: Parameters<IAgentRuntime["dynamicPromptExecFromState"]>[0]): Promise<Record<string, unknown> | null> {
-      return this.#kernel.run(legacy(dispatch.dynamicPromptExecFromState(args)))
+      return this.#kernel.run(toPublicError(dispatch.dynamicPromptExecFromState(args)))
     }
 
     registerEvent<T extends keyof EventPayloadMap>(event: T, handler: EventHandler<T>): void
@@ -543,7 +543,7 @@ module edge {
 
     /** @throws {never} */
     emitEvent(event: string | string[], params: JsonValue | object) {
-      return this.#kernel.run(legacy(dispatch.emitEvent(event, params)))
+      return this.#kernel.run(toPublicError(dispatch.emitEvent(event, params)))
     }
 
     /** @throws {never} */
@@ -583,7 +583,7 @@ module edge {
 
     /** @throws {never} */
     close(): Promise<void> {
-      return this.#kernel.run(legacy(lifecycle.close()))
+      return this.#kernel.run(toPublicError(lifecycle.close()))
     }
 
     /** @throws {never} */
@@ -593,67 +593,67 @@ module edge {
 
     /** @throws {never} */
     getAgent(agentId: UUID): Promise<Agent | null> {
-      return this.#kernel.run(legacy(store.getAgent(agentId)))
+      return this.#kernel.run(toPublicError(store.getAgent(agentId)))
     }
 
     /** @throws {never} */
     createAgent(agent: Partial<Agent>): Promise<boolean> {
-      return this.#kernel.run(legacy(store.createAgent(agent)))
+      return this.#kernel.run(toPublicError(store.createAgent(agent)))
     }
 
     /** @throws {never} */
     updateAgent(agentId: UUID, agent: Partial<Agent>): Promise<boolean> {
-      return this.#kernel.run(legacy(store.updateAgent(agentId, agent)))
+      return this.#kernel.run(toPublicError(store.updateAgent(agentId, agent)))
     }
 
     /** @throws {never} */
     deleteAgent(agentId: UUID): Promise<boolean> {
-      return this.#kernel.run(legacy(store.deleteAgent(agentId)))
+      return this.#kernel.run(toPublicError(store.deleteAgent(agentId)))
     }
 
     /** @throws {never} */
     ensureAgentExists(agent: Partial<Agent>): Promise<Agent> {
-      return this.#kernel.run(legacy(store.ensureAgentExists(agent)))
+      return this.#kernel.run(toPublicError(store.ensureAgentExists(agent)))
     }
 
     /** @throws {never} */
     getEntityById(entityId: UUID): Promise<Entity | null> {
-      return this.#kernel.run(legacy(store.getEntityById(entityId)))
+      return this.#kernel.run(toPublicError(store.getEntityById(entityId)))
     }
 
     /** @throws {never} */
     getEntitiesForRoom(roomId: UUID, includeComponents?: boolean): Promise<Entity[]> {
-      return this.#kernel.run(legacy(store.getEntitiesForRoom(roomId, includeComponents)))
+      return this.#kernel.run(toPublicError(store.getEntitiesForRoom(roomId, includeComponents)))
     }
 
     /** @throws {never} */
     createEntity(entity: Entity): Promise<boolean> {
-      return this.#kernel.run(legacy(store.createEntity(entity)))
+      return this.#kernel.run(toPublicError(store.createEntity(entity)))
     }
 
     /** @throws {never} */
     createEntities(entities: Entity[]): Promise<UUID[]> {
-      return this.#kernel.run(legacy(store.createEntities(entities)))
+      return this.#kernel.run(toPublicError(store.createEntities(entities)))
     }
 
     /** @throws {never} */
     upsertEntities(entities: Entity[]): Promise<void> {
-      return this.#kernel.run(legacy(store.upsertEntities(entities)))
+      return this.#kernel.run(toPublicError(store.upsertEntities(entities)))
     }
 
     /** @throws {never} */
     getComponents(entityId: UUID, worldId?: UUID, sourceEntityId?: UUID): Promise<Component[]> {
-      return this.#kernel.run(legacy(store.getComponents(entityId, worldId, sourceEntityId)))
+      return this.#kernel.run(toPublicError(store.getComponents(entityId, worldId, sourceEntityId)))
     }
 
     /** @throws {never} */
     getMemories(params: GetMemoriesParams): Promise<Memory[]> {
-      return this.#kernel.run(legacy(store.getMemories(params)))
+      return this.#kernel.run(toPublicError(store.getMemories(params)))
     }
 
     /** @throws {never} */
     getAllMemories(): Promise<Memory[]> {
-      return this.#kernel.run(legacy(store.getAllMemories()))
+      return this.#kernel.run(toPublicError(store.getAllMemories()))
     }
 
     /** @throws {never} */
@@ -668,202 +668,202 @@ module edge {
 
     /** @throws {never} */
     clearAllAgentMemories(): Promise<void> {
-      return this.#kernel.run(legacy(store.clearAllAgentMemories()))
+      return this.#kernel.run(toPublicError(store.clearAllAgentMemories()))
     }
 
     /** @throws {never} */
     deleteAllMemories(roomIds: UUID[], tableName: string): Promise<void> {
-      return this.#kernel.run(legacy(store.deleteAllMemories(roomIds, tableName)))
+      return this.#kernel.run(toPublicError(store.deleteAllMemories(roomIds, tableName)))
     }
 
     /** @throws {never} */
     countMemories(roomIdOrParams: | UUID | { roomId?: UUID; roomIds?: UUID[]; unique?: boolean; tableName?: string; entityId?: UUID; agentId?: UUID; metadata?: Record<string, unknown>; }, unique?: boolean, tableName?: string): Promise<number> {
-      return this.#kernel.run(legacy(store.countMemories(roomIdOrParams, unique, tableName)))
+      return this.#kernel.run(toPublicError(store.countMemories(roomIdOrParams, unique, tableName)))
     }
 
     /** @throws {never} */
     createWorld(world: World): Promise<UUID> {
-      return this.#kernel.run(legacy(store.createWorld(world)))
+      return this.#kernel.run(toPublicError(store.createWorld(world)))
     }
 
     /** @throws {never} */
     getWorld(id: UUID): Promise<World | null> {
-      return this.#kernel.run(legacy(store.getWorld(id)))
+      return this.#kernel.run(toPublicError(store.getWorld(id)))
     }
 
     /** @throws {never} */
     deleteWorld(worldId: UUID): Promise<void> {
-      return this.#kernel.run(legacy(store.deleteWorld(worldId)))
+      return this.#kernel.run(toPublicError(store.deleteWorld(worldId)))
     }
 
     /** @throws {never} */
     updateWorld(world: World): Promise<void> {
-      return this.#kernel.run(legacy(store.updateWorld(world)))
+      return this.#kernel.run(toPublicError(store.updateWorld(world)))
     }
 
     /** @throws {never} */
     getRoom(roomId: UUID): Promise<Room | null> {
-      return this.#kernel.run(legacy(store.getRoom(roomId)))
+      return this.#kernel.run(toPublicError(store.getRoom(roomId)))
     }
 
     /** @throws {never} */
     createRoom(room: Room): Promise<UUID> {
-      return this.#kernel.run(legacy(store.createRoom(room)))
+      return this.#kernel.run(toPublicError(store.createRoom(room)))
     }
 
     /** @throws {never} */
     createRooms(rooms: Room[]): Promise<UUID[]> {
-      return this.#kernel.run(legacy(store.createRooms(rooms)))
+      return this.#kernel.run(toPublicError(store.createRooms(rooms)))
     }
 
     /** @throws {never} */
     upsertRooms(rooms: Room[]): Promise<void> {
-      return this.#kernel.run(legacy(store.upsertRooms(rooms)))
+      return this.#kernel.run(toPublicError(store.upsertRooms(rooms)))
     }
 
     /** @throws {never} */
     deleteRoomsByWorldId(worldId: UUID): Promise<void> {
-      return this.#kernel.run(legacy(store.deleteRoomsByWorldId(worldId)))
+      return this.#kernel.run(toPublicError(store.deleteRoomsByWorldId(worldId)))
     }
 
     /** @throws {never} */
     getRoomsForParticipant(entityId: UUID): Promise<UUID[]> {
-      return this.#kernel.run(legacy(store.getRoomsForParticipant(entityId)))
+      return this.#kernel.run(toPublicError(store.getRoomsForParticipant(entityId)))
     }
 
     /** @throws {never} */
     getRooms(worldId: UUID): Promise<Room[]> {
-      return this.#kernel.run(legacy(store.getRooms(worldId)))
+      return this.#kernel.run(toPublicError(store.getRooms(worldId)))
     }
 
     /** @throws {never} */
     getRoomsByWorld(worldId: UUID): Promise<Room[]> {
-      return this.#kernel.run(legacy(store.getRoomsByWorld(worldId)))
+      return this.#kernel.run(toPublicError(store.getRoomsByWorld(worldId)))
     }
 
     /** @throws {never} */
     getParticipantUserState(roomId: UUID, entityId: UUID): Promise<"FOLLOWED" | "MUTED" | null> {
-      return this.#kernel.run(legacy(store.getParticipantUserState(roomId, entityId)))
+      return this.#kernel.run(toPublicError(store.getParticipantUserState(roomId, entityId)))
     }
 
     /** @throws {never} */
     updateParticipantUserState(roomId: UUID, entityId: UUID, state: "FOLLOWED" | "MUTED" | null): Promise<void> {
-      return this.#kernel.run(legacy(store.updateParticipantUserState(roomId, entityId, state)))
+      return this.#kernel.run(toPublicError(store.updateParticipantUserState(roomId, entityId, state)))
     }
 
     /** @throws {never} */
     getRelationships(params: { entityIds?: UUID[]; entityId?: UUID; tags?: string[]; limit?: number; offset?: number; }): Promise<Relationship[]> {
-      return this.#kernel.run(legacy(store.getRelationships(params)))
+      return this.#kernel.run(toPublicError(store.getRelationships(params)))
     }
 
     /** @throws {never} */
     getTasks(params: { roomId?: UUID; worldId?: UUID; tags?: string[]; entityId?: UUID; limit?: number; offset?: number; }): Promise<Task[]> {
-      return this.#kernel.run(legacy(store.getTasks(params), RangeError))
+      return this.#kernel.run(toPublicError(store.getTasks(params), RangeError))
     }
 
     /** @throws {never} */
     createTask(task: Task): Promise<UUID> {
-      return this.#kernel.run(legacy(store.createTask(task)))
+      return this.#kernel.run(toPublicError(store.createTask(task)))
     }
 
     /** @throws {never} */
     getTask(id: UUID): Promise<Task | null> {
-      return this.#kernel.run(legacy(store.getTask(id)))
+      return this.#kernel.run(toPublicError(store.getTask(id)))
     }
 
     /** @throws {never} */
     updatePendingTask(id: UUID, task: Partial<Task>): Promise<boolean> {
-      return this.#kernel.run(legacy(store.updatePendingTask(id, task)))
+      return this.#kernel.run(toPublicError(store.updatePendingTask(id, task)))
     }
 
     /** @throws {never} */
     patchTaskMetadata(id: UUID, patch: TaskMetadataPatch): Promise<TaskMetadataPatchOutcome> {
-      return this.#kernel.run(legacy(store.patchTaskMetadata(id, patch)))
+      return this.#kernel.run(toPublicError(store.patchTaskMetadata(id, patch)))
     }
 
     /** @throws {never} */
     updateTask(id: UUID, task: Partial<Task>): Promise<void> {
-      return this.#kernel.run(legacy(store.updateTask(id, task)))
+      return this.#kernel.run(toPublicError(store.updateTask(id, task)))
     }
 
     /** @throws {never} */
     deleteTask(id: UUID): Promise<void> {
-      return this.#kernel.run(legacy(store.deleteTask(id)))
+      return this.#kernel.run(toPublicError(store.deleteTask(id)))
     }
 
     /** @throws {never} */
     log(params: { body: LogBody; entityId: UUID; roomId: UUID; type: string; }): Promise<void> {
-      return this.#kernel.run(legacy(store.log(params)))
+      return this.#kernel.run(toPublicError(store.log(params)))
     }
 
     /** @throws {never} */
     deleteLog(logId: UUID): Promise<void> {
-      return this.#kernel.run(legacy(store.deleteLog(logId)))
+      return this.#kernel.run(toPublicError(store.deleteLog(logId)))
     }
 
     /** @throws {never} */
     getCache<T>(key: string): Promise<T | undefined> {
-      return this.#kernel.run(legacy(store.getCache<T>(key)))
+      return this.#kernel.run(toPublicError(store.getCache<T>(key)))
     }
 
     /** @throws {never} */
     setCache<T>(key: string, value: T): Promise<boolean> {
-      return this.#kernel.run(legacy(store.setCache<T>(key, value)))
+      return this.#kernel.run(toPublicError(store.setCache<T>(key, value)))
     }
 
     /** @throws {never} */
     deleteCache(key: string): Promise<boolean> {
-      return this.#kernel.run(legacy(store.deleteCache(key)))
+      return this.#kernel.run(toPublicError(store.deleteCache(key)))
     }
 
     /** @throws {never} */
     createTasks(tasks: Task[]): Promise<UUID[]> {
-      return this.#kernel.run(legacy(store.createTasks(tasks)))
+      return this.#kernel.run(toPublicError(store.createTasks(tasks)))
     }
 
     /** @throws {never} */
     updateTasks(updates: Array<{ id: UUID; task: Partial<Task> }>): Promise<void> {
-      return this.#kernel.run(legacy(store.updateTasks(updates)))
+      return this.#kernel.run(toPublicError(store.updateTasks(updates)))
     }
 
     /** @throws {never} */
     deleteTasks(taskIds: UUID[]): Promise<void> {
-      return this.#kernel.run(legacy(store.deleteTasks(taskIds)))
+      return this.#kernel.run(toPublicError(store.deleteTasks(taskIds)))
     }
 
     /** @throws {never} */
     queryEntities(params: { componentType?: string; componentDataFilter?: Record<string, unknown>; agentId?: UUID; entityIds?: UUID[]; worldId?: UUID; limit?: number; offset?: number; includeAllComponents?: boolean; entityContext?: UUID; }): Promise<Entity[]> {
-      return this.#kernel.run(legacy(store.queryEntities(params), RangeError))
+      return this.#kernel.run(toPublicError(store.queryEntities(params), RangeError))
     }
 
     /** @throws {never} */
     searchEntitiesByName(params: { query: string; agentId?: UUID; limit?: number; }): Promise<Entity[]> {
-      return this.#kernel.run(legacy(store.searchEntitiesByName(params)))
+      return this.#kernel.run(toPublicError(store.searchEntitiesByName(params)))
     }
 
     /** @throws {never} */
     getEntitiesByNames(params: { names: string[]; agentId?: UUID; }): Promise<Entity[]> {
-      return this.#kernel.run(legacy(store.getEntitiesByNames(params)))
+      return this.#kernel.run(toPublicError(store.getEntitiesByNames(params)))
     }
 
     /** @throws {never} */
     getComponent(entityId: UUID, type: string, worldId?: UUID, sourceEntityId?: UUID): Promise<Component | null> {
-      return this.#kernel.run(legacy(store.getComponent(entityId, type, worldId, sourceEntityId)))
+      return this.#kernel.run(toPublicError(store.getComponent(entityId, type, worldId, sourceEntityId)))
     }
 
     /** @throws {never} */
     getComponentsByType(type: string, agentId?: UUID, options?: { entityContext?: UUID }): Promise<Component[]> {
-      return this.#kernel.run(legacy(store.getComponentsByType(type, agentId, options)))
+      return this.#kernel.run(toPublicError(store.getComponentsByType(type, agentId, options)))
     }
 
     /** @throws {never} */
     getRelationship(params: { sourceEntityId: UUID; targetEntityId: UUID; }): Promise<Relationship | null> {
-      return this.#kernel.run(legacy(store.getRelationship(params)))
+      return this.#kernel.run(toPublicError(store.getRelationship(params)))
     }
 
     /** @throws {never} */
     getMemoryById(id: UUID): Promise<Memory | null> {
-      return this.#kernel.run(legacy(store.getMemoryById(id)))
+      return this.#kernel.run(toPublicError(store.getMemoryById(id)))
     }
 
     /** @throws {never} */
@@ -878,17 +878,17 @@ module edge {
 
     /** @throws {unknown} */
     emit(event: string, data: EventPayload): void {
-      return this.#kernel.runSync(legacy(dispatch.emit(event, data)))
+      return this.#kernel.runSync(toPublicError(dispatch.emit(event, data)))
     }
 
     /** @throws {never} */
     sendControlMessage(params: { roomId: UUID; action: "enable_input" | "disable_input"; target?: string; }): Promise<void> {
-      return this.#kernel.run(legacy(dispatch.sendControlMessage(params)))
+      return this.#kernel.run(toPublicError(dispatch.sendControlMessage(params)))
     }
 
     /** @throws {unknown} */
     registerSearchCategory(registration: SearchCategoryRegistration): void {
-      return this.#kernel.runSync(legacy(components.registerSearchCategory(registration)))
+      return this.#kernel.runSync(toPublicError(components.registerSearchCategory(registration)))
     }
 
     /** @throws {never} */
@@ -898,7 +898,7 @@ module edge {
 
     /** @throws {unknown} */
     getSearchCategory(category: string, options: SearchCategoryLookupOptions = {}): SearchCategoryRegistration {
-      return this.#kernel.runSync(legacy(components.getSearchCategory(category, options)))
+      return this.#kernel.runSync(toPublicError(components.getSearchCategory(category, options)))
     }
 
     /** @throws {never} */
@@ -908,62 +908,62 @@ module edge {
 
     /** @throws {never} */
     isReady(): Promise<boolean> {
-      return this.#kernel.run(legacy(lifecycle.isReady()))
+      return this.#kernel.run(toPublicError(lifecycle.isReady()))
     }
 
     /** @throws {never} */
     getPairingRequestsForChannel(channel: PairingChannel, agentId: UUID): Promise<PairingRequest[]> {
-      return this.#kernel.run(legacy(store.getPairingRequestsForChannel(channel, agentId)))
+      return this.#kernel.run(toPublicError(store.getPairingRequestsForChannel(channel, agentId)))
     }
 
     /** @throws {never} */
     getPairingAllowlistForChannel(channel: PairingChannel, agentId: UUID): Promise<PairingAllowlistEntry[]> {
-      return this.#kernel.run(legacy(store.getPairingAllowlistForChannel(channel, agentId)))
+      return this.#kernel.run(toPublicError(store.getPairingAllowlistForChannel(channel, agentId)))
     }
 
     /** @throws {never} */
     createPairingRequest(request: PairingRequest): Promise<UUID> {
-      return this.#kernel.run(legacy(store.createPairingRequest(request)))
+      return this.#kernel.run(toPublicError(store.createPairingRequest(request)))
     }
 
     /** @throws {never} */
     updatePairingRequest(request: PairingRequest): Promise<void> {
-      return this.#kernel.run(legacy(store.updatePairingRequest(request)))
+      return this.#kernel.run(toPublicError(store.updatePairingRequest(request)))
     }
 
     /** @throws {never} */
     deletePairingRequest(id: UUID): Promise<void> {
-      return this.#kernel.run(legacy(store.deletePairingRequest(id)))
+      return this.#kernel.run(toPublicError(store.deletePairingRequest(id)))
     }
 
     /** @throws {never} */
     createPairingAllowlistEntry(entry: PairingAllowlistEntry): Promise<UUID> {
-      return this.#kernel.run(legacy(store.createPairingAllowlistEntry(entry)))
+      return this.#kernel.run(toPublicError(store.createPairingAllowlistEntry(entry)))
     }
 
     /** @throws {never} */
     deletePairingAllowlistEntry(id: UUID): Promise<void> {
-      return this.#kernel.run(legacy(store.deletePairingAllowlistEntry(id)))
+      return this.#kernel.run(toPublicError(store.deletePairingAllowlistEntry(id)))
     }
 
     /** @throws {never} */
     listConnectorAccounts(params: ListConnectorAccountsParams = {}): Promise<ConnectorAccountRecord[]> {
-      return this.#kernel.run(legacy(store.listConnectorAccounts(params)))
+      return this.#kernel.run(toPublicError(store.listConnectorAccounts(params)))
     }
 
     /** @throws {never} */
     getConnectorAccount(params: GetConnectorAccountParams): Promise<ConnectorAccountRecord | null> {
-      return this.#kernel.run(legacy(store.getConnectorAccount(params)))
+      return this.#kernel.run(toPublicError(store.getConnectorAccount(params)))
     }
 
     /** @throws {never} */
     deleteConnectorAccount(params: DeleteConnectorAccountParams): Promise<boolean> {
-      return this.#kernel.run(legacy(store.deleteConnectorAccount(params)))
+      return this.#kernel.run(toPublicError(store.deleteConnectorAccount(params)))
     }
 
     /** @throws {never} */
     installRemotePlugin(_plugin: Plugin, _options?: RemotePluginInstallOptions): Promise<RemotePluginInstanceHandle> {
-      return this.#kernel.run(legacy(lifecycle.installRemotePlugin(_plugin, _options)))
+      return this.#kernel.run(toPublicError(lifecycle.installRemotePlugin(_plugin, _options)))
     }
   }
 }

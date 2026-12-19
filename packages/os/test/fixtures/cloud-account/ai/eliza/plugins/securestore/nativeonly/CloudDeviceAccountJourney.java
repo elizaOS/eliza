@@ -408,14 +408,14 @@ public final class CloudDeviceAccountJourney {
     }, "https://app.example.test", "https://cloud.example.test", "/android/auth/callback");
   }
 
-  private static void upgradeLegacyAccount(CloudDeviceAccount account, Cloud cloud, File home, boolean googleEnrollment) throws Exception {
+  private static void upgradeUnleasedAccount(CloudDeviceAccount account, Cloud cloud, File home, boolean googleEnrollment) throws Exception {
     cloud.keySeconds = 60;
     cloud.offerLease = false;
     boolean enrolled = googleEnrollment
         ? account.finishNativeGoogle(account.prepareNativeGoogle(CLIENT_ID, "staging"), "header.payload.signature", null)
         : signIn(account);
     if (!enrolled || account.leaseUpgradeStatus() != CloudDeviceAccount.LeaseUpgradeStatus.REQUIRED) {
-      throw new AssertionError("Legacy sign-in did not request a mail lease upgrade");
+      throw new AssertionError("Unleased sign-in did not request a mail lease upgrade");
     }
     String original = account.session().token();
     for (Object priorConfig : new Object[] { null, false, "true" }) {
@@ -490,10 +490,10 @@ public final class CloudDeviceAccountJourney {
     account.retryRevocation();
   }
 
-  private static void upgradeLegacyAccountWithNativeGoogle(CloudDeviceAccount account, Cloud cloud) throws Exception {
+  private static void upgradeUnleasedAccountWithNativeGoogle(CloudDeviceAccount account, Cloud cloud) throws Exception {
     cloud.keySeconds = 60;
     cloud.offerLease = false;
-    if (!signIn(account)) throw new AssertionError("The legacy account could not sign in");
+    if (!signIn(account)) throw new AssertionError("The unleased account could not sign in");
     String original = account.session().token();
     String proof = "header.payload.signature";
     String challenge = "POST /api/v1/auth/google/native/challenge";
@@ -707,9 +707,9 @@ public final class CloudDeviceAccountJourney {
     seen.put("signedIn", signIn(account));
     long signedInAt = System.currentTimeMillis();
     String firstKey = account.session().token();
-    String legacyBinding = Base64.getUrlEncoder().withoutPadding().encodeToString(
+    String derivedBinding = Base64.getUrlEncoder().withoutPadding().encodeToString(
       MessageDigest.getInstance("SHA-256").digest(firstKey.getBytes(StandardCharsets.UTF_8)));
-    seen.put("legacyVaultBindingMatches", legacyBinding.equals(account.accountBinding(firstKey)));
+    seen.put("derivedVaultBindingMatches", derivedBinding.equals(account.accountBinding(firstKey)));
     seen.put("renewedBeforeHalfLife", account.renewIfDue());
 
     cloud.leaseDelayMs = 300;
@@ -777,7 +777,7 @@ public final class CloudDeviceAccountJourney {
     seen.put("renewedAfterHalfLife", account.renewIfDue());
     String secondKey = account.session().token();
     CloudDeviceAccount reopened = deviceAccount(home);
-    seen.put("vaultBindingAfterRenewalRestart", legacyBinding.equals(reopened.accountBinding(secondKey))
+    seen.put("vaultBindingAfterRenewalRestart", derivedBinding.equals(reopened.accountBinding(secondKey))
         && reopened.accountBinding(firstKey) == null && !authority.epoch().equals(reopened.mailAuthority().epoch()));
     Grant first = cloud.grant(firstKey);
     seen.put("renewal", new JSONArray().put(!secondKey.equals(firstKey)).put(first.ended).put(first.family.grant.key.equals(secondKey)).put(duties(slots)));
@@ -821,9 +821,9 @@ public final class CloudDeviceAccountJourney {
     seen.put("nativeSignedOut", new JSONArray().put(nativeLast.ended).put(nativeLast.family.ended).put(duties(slots)));
     seen.put("nativeNeverUsedWorkerRoutes", cloud.paths.subList(nativeFrom, cloud.paths.size()).stream().noneMatch((item) -> item.contains(" /api/auth/")));
     seen.put("cookieOrOrigin", cloud.cookieOrOrigin);
-    upgradeLegacyAccount(account, cloud, home, false);
-    upgradeLegacyAccount(account, cloud, home, true);
-    upgradeLegacyAccountWithNativeGoogle(account, cloud);
+    upgradeUnleasedAccount(account, cloud, home, false);
+    upgradeUnleasedAccount(account, cloud, home, true);
+    upgradeUnleasedAccountWithNativeGoogle(account, cloud);
     signInWithEmail(account, cloud);
     seen.put("newEnrollmentSurvivedLateRefreshRefusal", reEnrollDuringRefusal(account, cloud, slots, false));
     seen.put("newEnrollmentSurvivedLateRenewalRefusal", reEnrollDuringRefusal(account, cloud, slots, true));

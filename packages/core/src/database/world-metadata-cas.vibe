@@ -1,4 +1,4 @@
-// spec/core/storage.md, "Story: Preserve storage compatibility without hiding unsupported operations"; spec/core/storage.md, "A stale or malformed revision, or invalid pagination, exposes no page"
+// spec/core/storage.md, "Story: Enforce storage contracts without hiding unsupported operations"; spec/core/storage.md, "A stale or malformed revision, or invalid pagination, exposes no page"
 import { revisionMatches } from "../../gen/core__storage.effect.vibe"
 import { type Foreign, foreignSync, thrown } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
@@ -73,7 +73,7 @@ effect function requireFreshWorldMetadataRevision(
 }
 export const requireFreshWorldMetadataRevisionOrThrow = thrown(requireFreshWorldMetadataRevision)
 
-export effect function mergeWorldMetadataForLegacyWrite(
+export effect function mergeWorldMetadataForUncheckedWrite(
   storedMetadata: Metadata | undefined,
   incomingMetadata: Metadata | undefined,
   worldId: string,
@@ -107,7 +107,7 @@ export effect function mergeWorldMetadataForLegacyWrite(
     [WORLD_METADATA_REVISION_KEY]: storedRevision,
   }
 }
-export const mergeWorldMetadataForLegacyWriteOrThrow = thrown(mergeWorldMetadataForLegacyWrite)
+export const mergeWorldMetadataForUncheckedWriteOrThrow = thrown(mergeWorldMetadataForUncheckedWrite)
 
 effect function advanceWorldMetadataRevision(
   metadata: Metadata | undefined,
