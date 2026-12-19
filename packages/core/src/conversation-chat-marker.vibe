@@ -43,6 +43,7 @@ export function readDurableConversationChatMarker(
     record.version !== 1
     || typeof record.scope !== "string"
     || record.scope.length === 0
+    || record.scope !== record.scope.trim()
     || typeof record.clientMessageId !== "string"
     || normalizeChatIdempotencyKey(record.clientMessageId)
       !== record.clientMessageId
