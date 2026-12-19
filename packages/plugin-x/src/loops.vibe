@@ -236,6 +236,7 @@ effect function dispatchJournaledDm(
   target: TargetInfo,
   content: Content,
   runtimeKey?: string,
+  inConversation?: boolean,
 ): SendHandlerOutcome!XRequestFailed {
   const text = content.text?.trim() ?? ""
   const recipient = target.channelId
@@ -274,7 +275,7 @@ effect function dispatchJournaledDm(
     if (journal.phase !== "XAwaitingPart") break
     const outcome = try exit(
       tryPromise(() =>
-        recipient.includes("-")
+        (inConversation ?? recipient.includes("-"))
           ? api.sendDmInConversation(recipient, textPart)
           : api.sendDmToParticipant(recipient, textPart),
       ),
@@ -340,7 +341,7 @@ effect function handleInboundDmEvent(
   ownId: string,
   cache: string,
   active: Ref.Ref<boolean>,
-  send: (target: TargetInfo, content: Content, runtimeKey?: string) => SendHandlerOutcome!XRequestFailed,
+  send: (target: TargetInfo, content: Content, runtimeKey?: string, inConversation?: boolean) => SendHandlerOutcome!XRequestFailed,
   event: typeof ProviderDmEventSchema.Type,
 ) {
   const sender = event.sender_id
@@ -363,7 +364,7 @@ effect function handleInboundDmEvent(
   if (decision === "XPairDm") {
     const pairing = try tryPromise(() => checkPairingAllowed(runtime, { channel: "x", senderId: sender }))
     if (pairing.replyMessage) {
-      send({ source: "twitter", channelId: sender }, { text: pairing.replyMessage }) catch () => undefined
+      send({ source: "twitter", channelId: sender }, { text: pairing.replyMessage }, undefined, false) catch () => undefined
     }
     decision = xDmDecision(scope, config.dmMode, allowlisted, pairing.allowed, conversation)
   }
@@ -411,6 +412,7 @@ effect function handleInboundDmEvent(
             { source: "twitter", accountId: config.binding.accountId, channelId },
             reply,
             settledKey,
+            group,
           ),
         ),
       )
@@ -461,8 +463,8 @@ export effect function connectXAccount(
     try poller.send({ type: "bindX", binding: config.binding }, From.adapter)
   }
 
-  const send = (target: TargetInfo, content: Content, runtimeKey?: string) =>
-    dispatchJournaledDm(runtime, api, config, active, target, content, runtimeKey)
+  const send = (target: TargetInfo, content: Content, runtimeKey?: string, inConversation?: boolean) =>
+    dispatchJournaledDm(runtime, api, config, active, target, content, runtimeKey, inConversation)
 
   effect function poll() {
     const before = try poller.get()
