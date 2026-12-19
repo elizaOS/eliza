@@ -3,20 +3,30 @@ import { boundedText, TravelMode } from "./client/contracts.vibe"
 
 module browser {
   /** @throws {never} */
-  export function allowedMapsUri(uri: string): boolean {
-    if (/^geo:-?\d/.test(uri)) return true
+  export function allowedGeoUri(uri: string): boolean {
+    return /^geo:-?\d/.test(uri)
+  }
+
+  export function allowedAppleMapsUri(uri: string): boolean {
     const url = URL.parse(uri)
-    return url !== null && url.protocol === "https:" && (url.hostname === "maps.apple.com" || url.hostname === "www.openstreetmap.org")
+    return url !== null && url.protocol === "https:" && url.hostname === "maps.apple.com"
+  }
+
+  export function allowedWebMapsUri(uri: string): boolean {
+    const url = URL.parse(uri)
+    return url !== null && url.protocol === "https:" && url.hostname === "www.openstreetmap.org"
   }
 }
-import { allowedMapsUri } from browser
+import { allowedAppleMapsUri, allowedGeoUri, allowedWebMapsUri } from browser
 
 export const mapsCardMarker = "MAPSCARD"
 
 export const mapsCardMaxPlaces = 10
 
 const Text = (limit: number) => Schema.String.check(Schema.makeFilter((value: string) => boundedText(value, limit)))
-const Uri = Schema.String.check(Schema.makeFilter(allowedMapsUri))
+const GeoUri = Schema.String.check(Schema.makeFilter(allowedGeoUri))
+const AppleMapsUri = Schema.String.check(Schema.makeFilter(allowedAppleMapsUri))
+const WebMapsUri = Schema.String.check(Schema.makeFilter(allowedWebMapsUri))
 const Nonnegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
 
 export const MapsCardPlace = Schema.Struct({
@@ -47,7 +57,7 @@ export const MapsCard = Schema.Union([
   }),
   Schema.Struct({
     kind: Schema.Literal("handoff"), handoffKind: Schema.Literals(["share", "navigate"]), place: MapsCardPlace,
-    geoUri: Uri, appleMapsUri: Uri, webUri: Uri, sharedAt: Schema.optionalKey(Text(40)),
+    geoUri: GeoUri, appleMapsUri: AppleMapsUri, webUri: WebMapsUri, sharedAt: Schema.optionalKey(Text(40)),
   }),
   Schema.Struct({
     kind: Schema.Literal("locate"), intent: Schema.Literals(["place-near", "route-origin"]), prompt: Text(500),
