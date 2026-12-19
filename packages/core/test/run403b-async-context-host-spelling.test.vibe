@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { asyncContextStorageFactoryFor, asyncHostText, createAsyncContextStorage, registerAsyncContextStorageFactory } from "../src/utils/async-context-storage.vibe"
+import { AsyncContextUnavailableError, asyncContextStorageFactoryFor, asyncHostText, createAsyncContextStorage, registerAsyncContextStorageFactory } from "../src/utils/async-context-storage.vibe"
 
 it("Async context storage reads past its spelling", () => {
   assert.strictEqual(asyncHostText(" Async\u2066LocalStorage "), "AsyncLocalStorage")
@@ -18,4 +18,8 @@ it("Async context storage reads past its spelling", () => {
   } finally {
     registerAsyncContextStorageFactory(asyncContextStorageFactoryFor(globalThis))
   }
+  const colliding = { process: { getBuiltinModule: () => ({ AsyncLocalStorage: FakeStorage }) }, "pro\u2066cess": {} }
+  const refusing = asyncContextStorageFactoryFor(colliding)<string>()
+  assert.strictEqual(refusing.getStore(), undefined)
+  assert.throws(() => refusing.run("ctx", () => 1), AsyncContextUnavailableError)
 })
