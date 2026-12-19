@@ -1,0 +1,123 @@
+// spec/notes/organize.md, "Story: Organize my notes only where I can see it"; spec/notes/organize.md, "Moving, creating a folder or restoring is reviewed first; filtering and recording may run directly"; spec/notes/listFilter.md, "Story: Let the agent narrow my Notes list only after I review it"; spec/notes/read.md, "Wire and authored content have different boundaries"
+import { assert, describe, it } from "@effect/vitest"
+import { readNoteKind, readNotesOrganizeType, readNotesRecordAction } from "../src/words.vibe"
+
+describe("One reader for Notes filter, kind and record words", () => {
+  it("reads a filter type however it is written", () => {
+    for (const [value, expected] of [
+      ["notes_filter", "notes_filter"],
+      ["Notes_Filter", "notes_filter"],
+      ["notes-filter", "notes_filter"],
+      ["notesFilter", "notes_filter"],
+      ["notes filter", "notes_filter"],
+      [" NOTES_FILTER ", "notes_filter"],
+      ["notes_filter.", "notes_filter"],
+      ["\"notes_filter\"", "notes_filter"],
+      ["ｎｏｔｅｓ＿ｆｉｌｔｅｒ", "notes_filter"],
+      ["notes​_filter", "notes_filter"],
+      ["notes_list_filter", "notes_list_filter"],
+      ["Notes_List_Filter", "notes_list_filter"],
+      ["notes-list-filter", "notes_list_filter"],
+      ["notesListFilter", "notes_list_filter"],
+      ["notes list filter", "notes_list_filter"],
+      ["NOTES_LIST_FILTER", "notes_list_filter"],
+      ["notes_list_filter.", "notes_list_filter"],
+      ["“notes_list_filter”", "notes_list_filter"],
+      ["ｎｏｔｅｓ＿ｌｉｓｔ＿ｆｉｌｔｅｒ", "notes_list_filter"],
+      ["notes​_list_filter", "notes_list_filter"],
+    ] as const) {
+      assert.strictEqual(readNotesOrganizeType(value), expected, value)
+    }
+    // No synonym or plural is widened in and a negated or
+    // unknown type still names nothing, so it is refused
+    // exactly as before.
+    for (const value of [
+      "filter",
+      "notes_search",
+      "notes_filters",
+      "not-notes-filter",
+      "non_notes_filter",
+      "notes",
+      "constructor",
+      "",
+      " ",
+      undefined,
+      null,
+      3,
+    ]) {
+      assert.strictEqual(readNotesOrganizeType(value), null, String(value))
+    }
+  })
+
+  it("keeps reviewed and consent types exact", () => {
+    for (const value of ["notes_move", "notes_folder_create", "notes_restore", "notes_record"] as const) {
+      assert.strictEqual(readNotesOrganizeType(value), value, value)
+    }
+    // A mangled spelling of a reviewed or consent operation is
+    // still refused: folding never makes a move, a folder
+    // creation, a restore or a recording reachable.
+    for (const value of [
+      "Notes_Move",
+      "notes-move",
+      "notesMove",
+      "Notes_Folder_Create",
+      "notes-folder-create",
+      "notesFolderCreate",
+      "Notes_Restore",
+      "notes-restore",
+      "notesRestore",
+      "Notes_Record",
+      "notes-record",
+      "notesRecord",
+      "ｎｏｔｅｓ＿ｍｏｖｅ",
+    ]) {
+      assert.strictEqual(readNotesOrganizeType(value), null, value)
+    }
+  })
+
+  it("reads a note kind however it is written", () => {
+    for (const [value, expected] of [
+      ["text", "text"],
+      ["Text", "text"],
+      ["TEXT", "text"],
+      [" text ", "text"],
+      ["text.", "text"],
+      ["\"text\"", "text"],
+      ["ｔｅｘｔ", "text"],
+      ["te​xt", "text"],
+      ["list", "list"],
+      ["List", "list"],
+      ["LIST", "list"],
+      [" list ", "list"],
+      ["list.", "list"],
+      ["ｌｉｓｔ", "list"],
+      ["voice", "voice"],
+      ["Voice", "voice"],
+      ["VOICE", "voice"],
+      [" voice ", "voice"],
+      ["voice.", "voice"],
+      ["ｖｏｉｃｅ", "voice"],
+      ["link", "link"],
+      ["Link", "link"],
+      ["LINK", "link"],
+      [" link ", "link"],
+      ["link.", "link"],
+      ["ｌｉｎｋ", "link"],
+    ] as const) {
+      assert.strictEqual(readNoteKind(value), expected, value)
+    }
+    for (const value of ["checklist", "voice-note", "links", "texts", "not-text", "constructor", "", " ", undefined, null, 3]) {
+      assert.strictEqual(readNoteKind(value), null, String(value))
+    }
+  })
+
+  it("keeps the recording action exact", () => {
+    assert.strictEqual(readNotesRecordAction("start"), "start")
+    assert.strictEqual(readNotesRecordAction("stop"), "stop")
+    // Recording is a consent: a mangled action still names no
+    // action, so it is refused exactly as before.
+    for (const value of ["Start", "START", " start ", "start.", "Stop", "STOP", "stop.", "ｓｔａｒｔ", "begin", "end", "", undefined, null, 3]) {
+      assert.strictEqual(readNotesRecordAction(value), null, String(value))
+    }
+  })
+})

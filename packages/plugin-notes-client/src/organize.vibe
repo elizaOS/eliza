@@ -3,7 +3,7 @@ import {
   filterTextAdmitted, folderListAdmitted, folderNameAdmitted, organizeChangesSavedNotes, organizeContextAllowed, organizeOffered,
   organizeRunsDirectly, type OrganizeKind, type OrganizeScreen,
 } from "../gen/notes__organize.effect.vibe"
-import { isNoteKind } from "./format.vibe"
+import { readNoteKind, readNotesOrganizeType, readNotesRecordAction } from "./words.vibe"
 import { NotesTargetSchema, type NotesTarget } from "./selected-read.vibe"
 import type { NoteFormat } from "./types.vibe"
 
@@ -133,13 +133,14 @@ const decodeTarget = Schema.decodeUnknownEffect(NotesTargetSchema, { onExcessPro
 export effect function decodeNotesOrganizeOperation(value: unknown): NotesOrganizeOperation!NotesOrganizeRefused {
   if (typeof value !== "object" || value === null || Array.isArray(value) || !("type" in value)) throw new NotesOrganizeRefused({ reason: "Invalid Notes operation" })
   const field = (key: string): unknown => key in value ? Reflect.get(value, key) : undefined
-  switch (value.type) {
+  const type = readNotesOrganizeType(value.type)
+  switch (type) {
     case "notes_filter":
     case "notes_list_filter": {
-      const listFilter = value.type === "notes_list_filter"
+      const listFilter = type === "notes_list_filter"
       try only(value, listFilter ? ["type", "text", "kind"] : ["type", "text", "folder", "kind"])
-      const kind = field("kind")
-      if (kind !== undefined && !isNoteKind(kind)) throw new NotesOrganizeRefused({ reason: "Invalid note kind" })
+      const kind = field("kind") === undefined ? undefined : readNoteKind(field("kind")) ?? undefined
+      if (field("kind") !== undefined && kind === undefined) throw new NotesOrganizeRefused({ reason: "Invalid note kind" })
       const text = try filterText(field("text"))
       const folder = listFilter || field("folder") === undefined ? undefined : try folderName(field("folder"))
       if (text === undefined && folder === undefined && kind === undefined) throw new NotesOrganizeRefused({ reason: "Empty Notes filter" })
@@ -163,8 +164,8 @@ export effect function decodeNotesOrganizeOperation(value: unknown): NotesOrgani
     }
     case "notes_record": {
       try only(value, ["type", "action"])
-      const action = field("action")
-      if (action !== "start" && action !== "stop") throw new NotesOrganizeRefused({ reason: "Invalid recording action" })
+      const action = readNotesRecordAction(field("action"))
+      if (action === null) throw new NotesOrganizeRefused({ reason: "Invalid recording action" })
       return { type: "notes_record", action }
     }
     default:
