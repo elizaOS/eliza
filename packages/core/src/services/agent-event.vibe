@@ -19,10 +19,51 @@ import type { UUID } from "../types/primitives.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 import { Service, ServiceType } from "../types/service.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function eventText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+const EVENT_FIELDS = new Set(["runId", "stream", "type", "status", "sessionKey", "agentId", "roomId", "verboseLevel"])
+
+export function eventValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys read however they are spelled; only the identifier fields above
+  // are canonicalised as values, every other string round-trips verbatim
+  // (whitespace, line breaks, ZWNJ/ZWJ included). Non-plain values pass
+  // through, cycles/shared references stay shared via the memo, colliding
+  // keys keep the first value, and __proto__ lands as an own property.
+  if (typeof value === "string") return field !== undefined && EVENT_FIELDS.has(field) ? eventText(value) : value
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(eventValue(item, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const name = eventText(key)
+      if (Object.hasOwn(plain, name)) continue
+      Object.defineProperty(plain, name, { value: eventValue(item, seen, name), enumerable: true, writable: true, configurable: true })
+    }
+    return plain
+  }
+  return value
+}
+
+export function eventName(value: unknown): string {
+  return typeof value === "string" ? eventText(value) : ""
+}
+
 export function resolveHeartbeatIndicator(
   status: HeartbeatStatus,
 ): HeartbeatIndicatorType | undefined {
-  switch (status) {
+  switch (eventText(status)) {
     case "ok-empty":
     case "ok-token":
       return "ok"
@@ -81,6 +122,16 @@ export class AgentEventService extends Service {
   }
 
   registerRunContext(runId: string, context: AgentRunContext): void {
+    runId = eventText(runId)
+    // Only identity fields are canonicalised; the rest of the context is
+    // carried by reference, exactly as registered.
+    context = {
+      ...context,
+      ...(typeof context.sessionKey === "string" ? { sessionKey: eventText(context.sessionKey) } : {}),
+      ...(typeof context.agentId === "string" ? { agentId: eventText(context.agentId) as AgentRunContext["agentId"] } : {}),
+      ...(typeof context.roomId === "string" ? { roomId: eventText(context.roomId) as AgentRunContext["roomId"] } : {}),
+      ...(typeof context.verboseLevel === "string" ? { verboseLevel: eventText(context.verboseLevel) as AgentRunContext["verboseLevel"] } : {}),
+    }
     if (!runId) {
       return
     }
@@ -115,15 +166,27 @@ export class AgentEventService extends Service {
   }
 
   getRunContext(runId: string): AgentRunContext | undefined {
-    return this.runContextById.get(runId)
+    return this.runContextById.get(eventText(runId))
   }
 
   clearRunContext(runId: string): void {
+    runId = eventText(runId)
     this.runContextById.delete(runId)
     this.seqByRun.delete(runId)
   }
 
   emit(event: AgentEventInput, observed?: AgentEventObserver): void {
+    // Identity/enum fields canonicalised; `data` payload passes through
+    // by reference apart from its `type` spelling.
+    event = {
+      ...event,
+      runId: eventText(event.runId),
+      stream: eventText(event.stream) as AgentEventInput["stream"],
+      ...(typeof event.sessionKey === "string" ? { sessionKey: eventText(event.sessionKey) } : {}),
+      ...(event.data !== null && typeof event.data === "object" && typeof (event.data as { type?: unknown }).type === "string"
+        ? { data: { ...event.data, type: eventText((event.data as { type: string }).type) } }
+        : {}),
+    } as AgentEventInput
     const nextSeq = (this.seqByRun.get(event.runId) ?? 0) + 1
     this.seqByRun.set(event.runId, nextSeq)
 
@@ -187,6 +250,10 @@ export class AgentEventService extends Service {
   }
 
   emitHeartbeat(event: HeartbeatEventInput): void {
+    event = {
+      ...event,
+      ...(typeof event.status === "string" ? { status: eventText(event.status) as HeartbeatEventInput["status"] } : {}),
+    }
     const enriched: HeartbeatEventPayload = {
       ts: Date.now(),
       ...event,
@@ -228,7 +295,7 @@ export class AgentEventService extends Service {
   }
 
   getCurrentSeq(runId: string): number {
-    return this.seqByRun.get(runId) ?? 0
+    return this.seqByRun.get(eventText(runId)) ?? 0
   }
 
   emitLifecycle(
