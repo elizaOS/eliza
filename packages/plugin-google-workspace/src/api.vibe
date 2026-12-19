@@ -103,7 +103,9 @@ export function confirmedMailRecipient(
   contactAddress: string,
   exactAddresses: readonly string[],
 ): AddressDecision {
-  return selectRecipient(claim, contactAddress, [...new Set(exactAddresses)])
+  const decision = selectRecipient(claim, contactAddress, [...new Set(exactAddresses)])
+  if (decision.tag === "ChosenAddress" && /[,;\s]/u.test(decision.email)) return { tag: "AddressConflict" }
+  return decision
 }
 
 export effect function queryWorkspace(
