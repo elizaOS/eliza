@@ -1,0 +1,15 @@
+// spec/calendar/screen/presentation.md, "A read for a day covers the month before it through the month after next"
+import { assert, it } from "@effect/vitest"
+import { shiftDays } from "../src/screen/time.vibe"
+
+it("shifting a moment by days keeps its seconds and milliseconds", () => {
+  const at = new Date(2026, 0, 15, 10, 30, 45, 123)
+  const shifted = new Date(shiftDays(at.getTime(), 2).ms)
+  assert.deepStrictEqual({
+    day: shifted.getDate(),
+    clock: [shifted.getHours(), shifted.getMinutes(), shifted.getSeconds(), shifted.getMilliseconds()],
+  }, {
+    day: 17,
+    clock: [10, 30, 45, 123],
+  })
+})
