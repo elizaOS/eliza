@@ -36,7 +36,7 @@ function knowledgeRuntime(refuse?: (key: string) => boolean) {
   const runtime: IAgentRuntime = runtimeStub as IAgentRuntime
   const knowledgeService = new KnowledgeService(runtime)
   services.set(KnowledgeService.serviceType, knowledgeService)
-  return { runtime, knowledgeService }
+  return { runtime, knowledgeService, cache }
 }
 
 const viewerMessage = (entityId: string, text: string): Memory => ({
@@ -307,6 +307,104 @@ describe("Document lifecycle, audience enforcement, and runtime KnowledgeStore L
     try Effect.try(() => {
       assert.strictEqual(detail?.lifecycle.chunkCount, firstChunks.length)
       assert.deepStrictEqual(detail?.chunks.map((chunk) => chunk.text), firstChunks.map((chunk) => chunk.text))
+    })
+  })
+
+  it.effect("A refused payload write leaves ingest, fail, and remove retryable instead of stranding the document (spec/knowledge/index.md, \"A document begins indexing on ingest, transitions to ready with indexed chunks or failed, and can be pinned, shared, or removed only by its owner\")", () => effect {
+    let ingestPayloadWrites = 0
+    const refusingFirstPayload = knowledgeRuntime((key) => {
+      if (!key.startsWith("knowledge:payload:")) return false
+      ingestPayloadWrites += 1
+      return ingestPayloadWrites === 1
+    })
+    const refusedIngest = try Effect.flip(refusingFirstPayload.knowledgeService.ingestDocumentEffect({
+      docId: "doc-retry-ingest",
+      ownerId: "owner-1",
+      title: "Retry ingest",
+      content: "Architecture notes about distributed consensus.",
+    }))
+    try Effect.try(() => assert.ok(refusedIngest instanceof DocumentStoreUnavailable))
+    const retriedIngest = try refusingFirstPayload.knowledgeService.ingestDocumentEffect({
+      docId: "doc-retry-ingest",
+      ownerId: "owner-1",
+      title: "Retry ingest",
+      content: "Architecture notes about distributed consensus.",
+    })
+    try Effect.try(() => assert.strictEqual(retriedIngest.doc.documentState, "ReadyDocument"))
+
+    let removePayloadWrites = 0
+    const refusingRemoveClear = knowledgeRuntime((key) => {
+      if (!key.startsWith("knowledge:payload:")) return false
+      removePayloadWrites += 1
+      return removePayloadWrites === 3
+    })
+    try refusingRemoveClear.knowledgeService.ingestDocumentEffect({
+      docId: "doc-retry-remove",
+      ownerId: "owner-1",
+      title: "Retry remove",
+      content: "Architecture notes about distributed consensus.",
+    })
+    const unauthorizedRemove = try exit(refusingRemoveClear.knowledgeService.removeDocumentEffect("viewer-2", "doc-retry-remove"))
+    const hitsAfterUnauthorizedRemove = try refusingRemoveClear.knowledgeService.searchDocumentsEffect("owner-1", "consensus")
+    try Effect.try(() => {
+      assert.strictEqual(Exit.isFailure(unauthorizedRemove), true)
+      assert.strictEqual(hitsAfterUnauthorizedRemove.length, 1)
+    })
+    const refusedRemove = try Effect.flip(refusingRemoveClear.knowledgeService.removeDocumentEffect("owner-1", "doc-retry-remove"))
+    try Effect.try(() => assert.ok(refusedRemove instanceof DocumentStoreUnavailable))
+    const lifecycleAfterRefusedRemove = try refusingRemoveClear.knowledgeService.getLifecycleEffect("doc-retry-remove")
+    const hitsAfterRefusedRemove = try refusingRemoveClear.knowledgeService.searchDocumentsEffect("owner-1", "consensus")
+    try Effect.try(() => {
+      assert.strictEqual(lifecycleAfterRefusedRemove.doc.documentState, "ReadyDocument")
+      assert.strictEqual(hitsAfterRefusedRemove.length, 1)
+    })
+    try refusingRemoveClear.knowledgeService.removeDocumentEffect("owner-1", "doc-retry-remove")
+    const hitsAfterRemove = try refusingRemoveClear.knowledgeService.searchDocumentsEffect("owner-1", "consensus")
+    try Effect.try(() => assert.strictEqual(hitsAfterRemove.length, 0))
+
+    let failPayloadWrites = 0
+    const refusingFailClear = knowledgeRuntime((key) => {
+      if (!key.startsWith("knowledge:payload:")) return false
+      failPayloadWrites += 1
+      return failPayloadWrites === 2
+    })
+    try refusingFailClear.knowledgeService.ingestDocumentEffect({
+      docId: "doc-retry-fail",
+      ownerId: "owner-1",
+      title: "Retry fail",
+      content: "Architecture notes about distributed consensus.",
+      autoIndex: false,
+    })
+    const refusedFail = try Effect.flip(refusingFailClear.knowledgeService.failDocumentIndexEffect("doc-retry-fail"))
+    try Effect.try(() => assert.ok(refusedFail instanceof DocumentStoreUnavailable))
+    const lifecycleAfterRefusedFail = try refusingFailClear.knowledgeService.getLifecycleEffect("doc-retry-fail")
+    try Effect.try(() => assert.strictEqual(lifecycleAfterRefusedFail.doc.documentState, "IndexingDocument"))
+    const failed = try refusingFailClear.knowledgeService.failDocumentIndexEffect("doc-retry-fail")
+    const failedDetail = try refusingFailClear.knowledgeService.readDocumentEffect("owner-1", "doc-retry-fail")
+    try Effect.try(() => {
+      assert.strictEqual(failed.doc.documentState, "FailedDocument")
+      assert.strictEqual(failedDetail?.content, "Architecture notes about distributed consensus.")
+      assert.strictEqual(failedDetail?.chunks.length, 0)
+    })
+
+    const seeded = knowledgeRuntime()
+    try seeded.knowledgeService.ingestDocumentEffect({
+      docId: "doc-empty-complete",
+      ownerId: "owner-1",
+      title: "Empty complete",
+      content: "Architecture notes about distributed consensus.",
+      autoIndex: false,
+    })
+    const storedChunks = chunkText("doc-empty-complete", "Architecture notes about distributed consensus.")
+    seeded.cache.set("knowledge:payload:doc-empty-complete", {
+      content: "Architecture notes about distributed consensus.",
+      chunks: storedChunks,
+    })
+    const emptyComplete = try exit(seeded.knowledgeService.completeDocumentIndexEffect("doc-empty-complete", []))
+    const detailAfterEmptyComplete = try seeded.knowledgeService.readDocumentEffect("owner-1", "doc-empty-complete")
+    try Effect.try(() => {
+      assert.strictEqual(Exit.isFailure(emptyComplete), true)
+      assert.deepStrictEqual(detailAfterEmptyComplete?.chunks.map((chunk) => chunk.text), storedChunks.map((chunk) => chunk.text))
     })
   })
 })
