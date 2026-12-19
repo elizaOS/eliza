@@ -1,0 +1,12 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { formatTimestamp } from "../src/utils/time-format.vibe"
+
+describe("formatTimestamp", () => {
+  it("does not call an unreadable timestamp just now", () => {
+    assert.strictEqual(formatTimestamp(Number.NaN), "unknown time")
+    assert.strictEqual(formatTimestamp(Number.POSITIVE_INFINITY), "unknown time")
+    assert.strictEqual(formatTimestamp(9_000_000_000_000_000), "unknown time")
+    assert.strictEqual(formatTimestamp(Date.now()), "just now")
+  })
+})
