@@ -1,0 +1,20 @@
+// spec/core/authorization.md, "Role gates combine exclusions, minimum rank and all required memberships"
+import { assert, describe, it } from "@effect/vitest"
+import { filterByContextGate } from "../src/runtime/context-gates.vibe"
+
+describe("context gate filtering", () => {
+  it("gates an item by its own contexts when its explicit gate names no context terms", () => {
+    const item = { contexts: ["wallet"], contextGate: { contexts: [] } }
+    assert.deepStrictEqual(filterByContextGate([item], []), [])
+    assert.deepStrictEqual(filterByContextGate([item], ["wallet"]), [item])
+  })
+
+  it("keeps explicit context terms ahead of the item contexts", () => {
+    const item = {
+      contexts: ["wallet"],
+      contextGate: { contexts: [], anyOf: ["finance"] },
+    }
+    assert.deepStrictEqual(filterByContextGate([item], ["wallet"]), [])
+    assert.deepStrictEqual(filterByContextGate([item], ["finance"]), [item])
+  })
+})
