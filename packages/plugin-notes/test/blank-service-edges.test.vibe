@@ -33,6 +33,9 @@ it("assert no notes source by a blank-rendering reference or saved path", () => 
   assert.strictEqual(notesServiceSavedPath("/tmp/state", "agent-1"), true)
   assert.strictEqual(notesServiceSavedPath("/tmp/\u200b", "agent-1"), false)
   assert.strictEqual(notesServiceSavedPath("/tmp/state", "../agent"), false)
+  assert.strictEqual(notesServiceSavedPath("/tmp/state/", "agent-1"), true)
+  assert.strictEqual(notesServiceSavedPath("/", "agent-1"), false)
+  assert.strictEqual(notesServiceSavedPath("/tmp/state", "agent.1"), false)
   assert.strictEqual(notesServiceValue(" owner "), "owner")
 })
 

@@ -132,7 +132,10 @@ export function notesServiceText(value: string | undefined): string | undefined 
       break
     }
   }
-  if (extenderIndex >= 0 && extenderIndex >= graphemeEnd && anchored(extenderIndex)) {
+  if (extenderIndex >= 0 && extenderIndex >= graphemeEnd && (anchored(extenderIndex)
+    || (base !== undefined && cleaned !== "" && extenderIndex > suffixStart
+      && chars.slice(suffixStart, extenderIndex).every(isSelector)
+      && /^\p{Me}$/u.test(chars[extenderEnd] ?? "")))) {
     const extender = chars.slice(extenderIndex, extenderEnd).join("")
     let enclosing = ""
     let keptEnclosing = false
@@ -199,8 +202,8 @@ export function notesServiceExactId(value: unknown): string | undefined {
 
 export function notesServicePath(value: unknown): string | undefined {
   if (typeof value !== "string" || notesServiceText(value) === undefined) return undefined
-  const segments = value.trim().split(/[\\/]+/u)
-  const visible = segments.every((segment) => segment === "." || segment === ".."
+  const segments = value.trim().split(/[\\/]+/u).filter((segment) => segment !== "")
+  const visible = segments.length > 0 && segments.every((segment) => segment === "." || segment === ".."
     || (segment.trim() !== "" && notesServiceId(segment.trim()) === segment.trim()))
   return visible ? value : undefined
 }
