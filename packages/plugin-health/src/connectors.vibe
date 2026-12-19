@@ -261,7 +261,35 @@ function deduplicateObservations(items: readonly HealthObservation[]): HealthObs
   return unique
 }
 
-function deduplicateScreenEvents(events: readonly RecordedScreenEvent[]): RecordedScreenEvent[] {
+function normalizedIdentityField(raw: string | undefined): string | undefined {
+  const cleaned = (raw ?? "").trim()
+  return cleaned === "" ? undefined : cleaned
+}
+
+function withNormalizedIdentity(event: RecordedScreenEvent): RecordedScreenEvent {
+  const platform = normalizedIdentityField(event.platform)
+  const appId = normalizedIdentityField(event.appId)
+  const bundleId = normalizedIdentityField(event.bundleId)
+  const processName = normalizedIdentityField(event.processName)
+  const classification = normalizedIdentityField(event.classification)
+  return {
+    subjectId: event.subjectId,
+    sourceId: event.sourceId,
+    fromMs: event.fromMs,
+    untilMs: event.untilMs,
+    ...(platform === undefined ? {} : { platform }),
+    ...(appId === undefined ? {} : { appId }),
+    ...(bundleId === undefined ? {} : { bundleId }),
+    ...(processName === undefined ? {} : { processName }),
+    ...(classification === undefined ? {} : { classification }),
+    ...(event.screenOn === undefined ? {} : { screenOn: event.screenOn }),
+    ...(event.deviceLocked === undefined ? {} : { deviceLocked: event.deviceLocked }),
+    ...(event.foreground === undefined ? {} : { foreground: event.foreground }),
+  }
+}
+
+function deduplicateScreenEvents(recorded: readonly RecordedScreenEvent[]): RecordedScreenEvent[] {
+  const events = recorded.map(withNormalizedIdentity)
   const seen = new Set<string>()
   const unique: RecordedScreenEvent[] = []
   for (const event of events) {

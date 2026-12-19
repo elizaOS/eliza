@@ -1,0 +1,49 @@
+import { assert, describe, it } from "@effect/vitest"
+import { decodeHealthConnectorPayload, screenBreakdown } from "../src/index.vibe"
+
+describe("raw screen event app identity (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => {
+  it.effect("counts a raw screen event once however its app identity is padded", () => effect {
+    const ownerId = "owner-1"
+    const batch = try decodeHealthConnectorPayload(ownerId, "raw", {
+      screenEvents: [
+        { subjectId: ownerId, sourceId: "ios", fromMs: 1000, untilMs: 4000, appId: "com.example.notes", foreground: true },
+        { subjectId: ownerId, sourceId: "ios", fromMs: 1000, untilMs: 4000, appId: " com.example.notes ", foreground: true },
+        { subjectId: ownerId, sourceId: "ios", fromMs: 5000, untilMs: 6000, bundleId: "com.apple.springboard.lockscreen", foreground: true },
+        { subjectId: ownerId, sourceId: "ios", fromMs: 5000, untilMs: 6000, bundleId: " com.apple.springboard.lockscreen ", foreground: true },
+        { subjectId: ownerId, sourceId: "ios", fromMs: 7000, untilMs: 8000, appId: "com.example.editor", classification: "foreground" },
+        { subjectId: ownerId, sourceId: "ios", fromMs: 7000, untilMs: 8000, appId: "com.example.editor", classification: " foreground " },
+        { subjectId: ownerId, sourceId: "ios", fromMs: 9000, untilMs: 10_000, foreground: true },
+        { subjectId: ownerId, sourceId: "ios", fromMs: 9000, untilMs: 10_000, appId: "   ", foreground: true },
+      ],
+    })
+    assert.strictEqual(batch.screenEvents.length, 4)
+    assert.strictEqual(batch.screenEvents[0]?.appId, "com.example.notes")
+    assert.strictEqual(batch.screenEvents[1]?.bundleId, "com.apple.springboard.lockscreen")
+    assert.strictEqual(batch.screenEvents[2]?.classification, "foreground")
+    assert.strictEqual(batch.screenEvents[3]?.appId, undefined)
+    const breakdown = screenBreakdown(ownerId, { fromMs: 0, untilMs: 20_000 }, batch.screenEvents)
+    assert.strictEqual(breakdown.signalCounts.ForegroundUse, 3)
+    assert.strictEqual(breakdown.signalCounts.DeviceLocked, 1)
+    assert.strictEqual(breakdown.activeMs, 5000)
+    assert.strictEqual(breakdown.activeObservations.length, 3)
+  })
+
+  it.effect("leaves distinct app identities and spans as they were", () => effect {
+    const ownerId = "owner-1"
+    const batch = try decodeHealthConnectorPayload(ownerId, "raw", {
+      screenEvents: [
+        { subjectId: ownerId, sourceId: "ios", fromMs: 1000, untilMs: 4000, appId: "com.example.notes", foreground: true },
+        { subjectId: ownerId, sourceId: "ios", fromMs: 1000, untilMs: 4000, appId: " com.example.editor ", foreground: true },
+        { subjectId: ownerId, sourceId: "ios", fromMs: 1000, untilMs: 4000, appId: "Com.Example.Notes", foreground: true },
+        { subjectId: ownerId, sourceId: "ios", fromMs: 5000, untilMs: 6000, appId: " com.example.notes ", foreground: true },
+      ],
+    })
+    assert.strictEqual(batch.screenEvents.length, 4)
+    assert.strictEqual(batch.screenEvents[1]?.appId, "com.example.editor")
+    assert.strictEqual(batch.screenEvents[3]?.appId, "com.example.notes")
+    const breakdown = screenBreakdown(ownerId, { fromMs: 0, untilMs: 20_000 }, batch.screenEvents)
+    assert.strictEqual(breakdown.signalCounts.ForegroundUse, 4)
+    assert.strictEqual(breakdown.activeMs, 4000)
+    assert.strictEqual(breakdown.activeObservations.length, 2)
+  })
+})
