@@ -92,7 +92,7 @@ function given(value: MaybeText): string | undefined { return value.tag === "Som
 function cue(text: string): AvailabilityCue {
   if (/\b(?:travel(?:ing|ling)?|out of town|away)\b/i.test(text)) return "TravelCue"
   if (/\b(?:pause|stop matching|take a break)\b/i.test(text)) return "PauseCue"
-  if (/\b(?:busy|swamped|booked|unavailable)\b/i.test(text)) return "BusyCue"
+  if (/\b(?:busy|swamped|booked|unavailable)\b/i.test(text) || /(?:\bnot|\bnever|\bno longer|n't)(?:\s+(?!(?:only|just|merely|but|and)\b)[a-z']+){0,2}?\s+(?:available|open)\b/i.test(text)) return "BusyCue"
   if (/\b(?:open|available|resume|back)\b/i.test(text)) return "OpenCue"
   return "NoCue"
 }
