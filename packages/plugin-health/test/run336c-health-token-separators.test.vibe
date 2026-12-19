@@ -1,0 +1,25 @@
+import { assert, describe, it } from "@effect/vitest"
+import { classifyScreenSignal, screenBreakdown } from "../src/signals.vibe"
+
+describe("screen signal token separators", () => {
+  it.effect("classifies the spaced process name it names", effect () => {
+    const breakdown = screenBreakdown("owner-1", { fromMs: 0, untilMs: 10_000 }, [
+      { subjectId: "owner-1", sourceId: "windows", fromMs: 1000, untilMs: 4000, processName: "System Idle Process", foreground: true },
+      { subjectId: "owner-1", sourceId: "windows", fromMs: 5000, untilMs: 8000, appId: "com.example.notes", foreground: true },
+    ])
+    try Effect.try(() => {
+      assert.strictEqual(classifyScreenSignal({ processName: "System Idle Process" }), "InactivityPlaceholder")
+      assert.strictEqual(classifyScreenSignal({ processName: "System Idle Process", foreground: true }), "InactivityPlaceholder")
+      assert.strictEqual(classifyScreenSignal({ processName: "Desktop Window Manager", foreground: true }), "InactivityPlaceholder")
+      assert.strictEqual(classifyScreenSignal({ appId: "display sleep" }), "ScreenBlank")
+      assert.strictEqual(classifyScreenSignal({ processName: "display-sleep" }), "ScreenBlank")
+      assert.strictEqual(classifyScreenSignal({ processName: "LockApp.exe" }), "DeviceLocked")
+      assert.strictEqual(classifyScreenSignal({ appId: "com.example.my-app", foreground: true }), "ForegroundUse")
+      assert.strictEqual(classifyScreenSignal({ processName: "notes app" }), "UnconfirmedUse")
+      assert.strictEqual(breakdown.activeMs, 3000)
+      assert.strictEqual(breakdown.signalCounts.InactivityPlaceholder, 1)
+      assert.strictEqual(breakdown.signalCounts.ForegroundUse, 1)
+      assert.strictEqual(breakdown.excludedCount, 1)
+    })
+  })
+})
