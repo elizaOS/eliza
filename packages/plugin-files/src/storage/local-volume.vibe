@@ -59,12 +59,12 @@ effect function walk(children: (folder: string) => { readonly entries: readonly 
     const folder = queue.shift() ?? ""
     const listed = try children(folder)
     known &&= listed.known
-    for (const child of listed.entries) {
+    for (const [index, child] of listed.entries.entries()) {
       visited++
       if (keep(child)) found.push(child)
       if (child.directory) queue.push(child.path)
+      if (visited >= WALK_LIMIT) return { found, known, partial: queue.length > 0 || index < listed.entries.length - 1 }
     }
-    if (visited >= WALK_LIMIT) return { found, known, partial: true }
   }
   return { found, known, partial: false }
 }
