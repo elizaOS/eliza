@@ -59,6 +59,7 @@ import {
   type StoredOAuth2Tokens,
 } from "../src/index.vibe"
 import { startLoopbackXServer, type RecordedXRequest } from "./support/x-loopback.ts"
+import { XThreadController } from "../src/loops.vibe"
 
 module node {
   import { ApiResponseError, type TwitterApiErrorData } from "twitter-api-v2"
@@ -374,6 +375,28 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
             try Effect.try(() => {
               assert.ok(partialErr instanceof Error)
               assert.strictEqual((partialErr as { code?: string }).code, "X_THREAD_PARTIALLY_POSTED")
+            })
+
+            const threadController = new XThreadController()
+            let releaseFirstChunk: () => void = () => undefined
+            const firstChunkGate = new Promise<void>((resolve) => { releaseFirstChunk = resolve })
+            let gatedCalls = 0
+            const gatedSend = async (chunk: string) => {
+              gatedCalls += 1
+              const call = gatedCalls
+              if (call === 1) await firstChunkGate
+              return { id: `gated-${call}`, text: chunk }
+            }
+            const concurrent = try promise(() => {
+              const first = sendTextAsTweetThread("y".repeat(300), gatedSend, { controller: threadController, threadKey: "same" })
+              const second = sendTextAsTweetThread("z".repeat(300), gatedSend, { controller: threadController, threadKey: "same" })
+              releaseFirstChunk()
+              return Promise.all([first, second])
+            })
+            try Effect.try(() => {
+              assert.strictEqual(concurrent[0].length, 2)
+              assert.strictEqual(concurrent[1].length, 2)
+              assert.strictEqual(threadController.getState("same").status, "XThreadIdle")
             })
           },
           promise(() => server.close()),
