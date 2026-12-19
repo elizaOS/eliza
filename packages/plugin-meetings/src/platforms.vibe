@@ -854,8 +854,9 @@ export class GoogleSpeakerIdentity {
   }
 
   async observeAudio(streamKey: string): Promise<void> {
+    if (!/^\d+$/.test(streamKey)) return
     const track = Number(streamKey)
-    if (!Number.isInteger(track)) return
+    if (!Number.isSafeInteger(track)) return
     const now = this.now()
     this.lastAudioMs.set(track, now)
     if (this.table.isLocked(track)) return
