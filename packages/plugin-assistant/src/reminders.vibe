@@ -700,7 +700,8 @@ export const ownerRemindersProvider = defineProvider(ownerRemindersProviderInsta
   dynamic: true,
   private: true,
   get: async (runtime) => {
-    const tasks = await onAgent(runtime, Effect.orElseSucceed(liveReminders(), () => []))
+    const tasks = await onAgent(runtime, Effect.orElseSucceed(liveReminders(), () => undefined))
+    if (tasks === undefined) return { text: "# Owner reminders\nUnavailable: the scheduled reminders could not be read. Do not infer that the owner has no reminders.", values: { ownerRemindersAvailable: false }, data: { reminders: [], unavailable: true } }
     const lines = tasks.map((task) => `- "${task.promptInstructions}" (${task.status.toLowerCase()}${task.trigger.kind === "once" ? `, due ${task.trigger.atIso}` : task.trigger.kind === "cron" ? `, repeating ${task.trigger.expression} ${task.trigger.tz}` : ""}) id ${task.taskId}`)
     return { text: lines.length === 0 ? "" : ["# Owner reminders", ...lines].join("\n"), data: { reminders: tasks.map(({ taskId, promptInstructions, status }) => ({ taskId, title: promptInstructions, status })) } }
   },

@@ -387,7 +387,8 @@ export const ownerGoalsProvider = defineProvider(ownerGoalsProviderInstance, {
   dynamic: true,
   private: true,
   get: async (runtime) => {
-    const goals = await onAgent(runtime, Effect.orElseSucceed(listGoals(), () => []))
+    const goals = await onAgent(runtime, Effect.orElseSucceed(listGoals(), () => undefined))
+    if (goals === undefined) return { text: "# Owner goals\nUnavailable: goal storage could not be read. Do not infer that the owner has no goals.", values: { ownerGoalsAvailable: false }, data: { goals: [], unavailable: true } }
     const lines = goals.map(({ record, goal }) => `- "${record.title}" (${statusWord(goal.status)}, ${record.cadence} check-ins, ${goal.reviewState})`)
     return { text: lines.length === 0 ? "" : ["# Owner goals", ...lines].join("\n"), data: { goals: goals.map(({ record, goal }) => ({ goalId: record.goalId, title: record.title, status: goal.status, reviewState: goal.reviewState })) } }
   },
