@@ -538,6 +538,15 @@ export function decodeSignalContent(paddedBytes: Uint8Array): DecodedSignalConte
           else if (rf.fieldNumber === 2) {
             const ts = numberOf(rf)
             if (ts !== undefined) timestamps.push(ts)
+            const packed = bytesOf(rf)
+            if (packed !== undefined) {
+              let offset = 0
+              while (offset < packed.length) {
+                const entry = readVarint(packed, offset)
+                timestamps.push(Number(entry.value))
+                offset = entry.next
+              }
+            }
           }
         }
         receiptMessage = { type, timestamps }
