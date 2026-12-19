@@ -1,0 +1,41 @@
+// spec/agent/conversation/planning.md, "A reply that says it opened, started or created something while nothing ran in this turn is asked to do it, and a sentence that it was not done is the last resort"; spec/agent/conversation/planning.md, "A reply that says a text was sent or delivered past the phone's newest text receipt is asked for again, and that receipt's own status is the last resort"
+import { assert, it } from "@effect/vitest"
+import { claimsWork, sendClaimOf } from "../src/conversation/claims.vibe"
+
+it("A work claim is heard with successfully, quickly or finally, after went ahead and, for scheduled, added and saved, and in the passive, while a future or negated sentence claims nothing", () => {
+  const replies: ReadonlyArray<readonly [string, boolean]> = [
+    ["I successfully created the note.", true],
+    ["I quickly opened the draft.", true],
+    ["I finally created the reminder.", true],
+    ["I went ahead and created the note.", true],
+    ["I scheduled the event.", true],
+    ["I added the contact.", true],
+    ["I saved the note.", true],
+    ["The note has been created.", true],
+    ["Your reminder has been set up.", true],
+    ["The draft was created.", true],
+    ["Your event has been scheduled.", true],
+    ["I will successfully create the note.", false],
+    ["The note will be created.", false],
+    ["The note has not been created.", false],
+    ["I have not created the note.", false],
+  ]
+  assert.deepStrictEqual(
+    replies.map(([reply]) => [reply, claimsWork(reply)]),
+    replies.map(([reply, claimed]) => [reply, claimed]),
+  )
+})
+
+it("A reply that says it messaged someone claims a send, while a negated one claims nothing", () => {
+  const replies: ReadonlyArray<readonly [string, string]> = [
+    ["I messaged Sam.", "ClaimsSent"],
+    ["I have messaged her.", "ClaimsSent"],
+    ["Messaged Sam.", "ClaimsSent"],
+    ["I have not messaged Sam.", "ClaimsNoSend"],
+    ["Got it!", "ClaimsNoSend"],
+  ]
+  assert.deepStrictEqual(
+    replies.map(([reply]) => [reply, sendClaimOf(reply)]),
+    replies.map(([reply, claimed]) => [reply, claimed]),
+  )
+})
