@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { isInternalBridgeMessage } from "../src/messaging/automated-turns.vibe"
+
+it("An internal bridge message hears however its source is cased", () => {
+  assert.strictEqual(isInternalBridgeMessage({ content: { source: " ACPX:SUB-AGENT-ROUTER " } } as never), true)
+  assert.strictEqual(isInternalBridgeMessage({ content: { source: "Swarm_Synthesis" } } as never), true)
+  assert.strictEqual(isInternalBridgeMessage({ content: { source: "telegram" } } as never), false)
+})
