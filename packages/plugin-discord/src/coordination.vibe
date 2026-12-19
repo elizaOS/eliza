@@ -126,6 +126,7 @@ export class DiscordGroupCoordinator {
   }
 
   claimLease(slotKey: string, contender: string, leaseMs = DEFAULT_SPEAKER_LEASE_MS, now = Date.now()): SpeakerLeaseClaimResult {
+    const heldFor = Number.isFinite(leaseMs) && leaseMs > 0 ? leaseMs : DEFAULT_SPEAKER_LEASE_MS
     const existingLease = this.leases.get(slotKey)
     if (existingLease && existingLease.expiresAt <= now) {
       this.stepMachine(slotKey, { type: "expireLease" })
@@ -138,7 +139,7 @@ export class DiscordGroupCoordinator {
         holder: contender,
         generation: current.generation,
         claimedAt: existingLease?.claimedAt ?? now,
-        expiresAt: now + leaseMs,
+        expiresAt: now + heldFor,
       }
       this.leases.set(slotKey, renewed)
       this.emit({ kind: "renew", slotKey, contender, generation: renewed.generation, at: now })
@@ -147,7 +148,7 @@ export class DiscordGroupCoordinator {
     if (current.status === "LeaseExpired") {
       const res = this.stepMachine(slotKey, { type: "reclaimLease", contender })
       if (res.accepted) {
-        const reclaimed: SpeakerLease = { slotKey, holder: contender, generation: res.state.generation, claimedAt: now, expiresAt: now + leaseMs }
+        const reclaimed: SpeakerLease = { slotKey, holder: contender, generation: res.state.generation, claimedAt: now, expiresAt: now + heldFor }
         this.leases.set(slotKey, reclaimed)
         this.emit({ kind: "reclaim", slotKey, contender, generation: reclaimed.generation, at: now })
         return { outcome: "reclaimed", lease: reclaimed, state: res.state }
@@ -155,7 +156,7 @@ export class DiscordGroupCoordinator {
     }
     const res = this.stepMachine(slotKey, { type: "claimLease", contender })
     if (res.accepted) {
-      const lease: SpeakerLease = { slotKey, holder: contender, generation: res.state.generation, claimedAt: now, expiresAt: now + leaseMs }
+      const lease: SpeakerLease = { slotKey, holder: contender, generation: res.state.generation, claimedAt: now, expiresAt: now + heldFor }
       this.leases.set(slotKey, lease)
       this.emit({ kind: "claim", slotKey, contender, generation: lease.generation, at: now })
       return { outcome: "won", lease, state: res.state }
