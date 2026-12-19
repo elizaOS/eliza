@@ -34,8 +34,10 @@ export function truncateUtf8(text: string, maxBytes = DRIVE_MAX_TEXT_BYTES): { r
 }
 
 export function sanitizeDriveLabel(value: string, maxChars = 160): string {
+  const limit = Math.floor(maxChars)
+  if (!(limit > 0)) return ""
   const cleaned = value.replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim()
-  return cleaned.length <= maxChars ? cleaned : `${cleaned.slice(0, maxChars - 1)}…`
+  return cleaned.length <= limit ? cleaned : `${cleaned.slice(0, limit - 1)}…`
 }
 
 export function wrapUntrustedDriveData(source: string, content: string, maxBytes = DRIVE_MAX_TEXT_BYTES): { readonly text: string; readonly truncated: boolean } {
