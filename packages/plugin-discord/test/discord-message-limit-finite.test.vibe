@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { boundedDiscordMessageLimit } from "../src/service.vibe"
+
+describe("boundedDiscordMessageLimit", () => {
+  it("falls back on a non-finite connector message limit", () => {
+    assert.strictEqual(boundedDiscordMessageLimit(undefined, 20, 50), 20)
+    assert.strictEqual(boundedDiscordMessageLimit(5, 20, 50), 5)
+    assert.strictEqual(boundedDiscordMessageLimit(5.9, 20, 50), 5)
+    assert.strictEqual(boundedDiscordMessageLimit(0, 20, 50), 1)
+    assert.strictEqual(boundedDiscordMessageLimit(999, 20, 50), 50)
+    assert.strictEqual(boundedDiscordMessageLimit(Number.NaN, 20, 50), 20)
+    assert.strictEqual(boundedDiscordMessageLimit(Number.POSITIVE_INFINITY, 10, 25), 10)
+    assert.strictEqual(boundedDiscordMessageLimit(Number.NEGATIVE_INFINITY, 10, 25), 10)
+  })
+})
