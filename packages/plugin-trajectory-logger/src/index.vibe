@@ -172,12 +172,14 @@ export class TrajectoryLoggerService extends Service {
   static override start(runtime: IAgentRuntime): Promise<TrajectoryLoggerService> {
     const existing = runtimeLoggers.get(runtime)
     if (existing) return Promise.resolve(existing)
-    const rawMaxActive = Number(runtime.getSetting?.("TRAJECTORY_MAX_ACTIVE") ?? "")
-    const rawMaxCompleted = Number(runtime.getSetting?.("TRAJECTORY_MAX_COMPLETED") ?? "")
+    const sized = (value: unknown, fallback: number) => {
+      const parsed = typeof value === "number" ? value : typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value.trim()) : Number.NaN
+      return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback
+    }
     return Promise.resolve(
       new TrajectoryLoggerService(runtime, {
-        maxActive: Number.isSafeInteger(rawMaxActive) && rawMaxActive > 0 ? rawMaxActive : 16,
-        maxCompleted: Number.isSafeInteger(rawMaxCompleted) && rawMaxCompleted > 0 ? rawMaxCompleted : 64,
+        maxActive: sized(runtime.getSetting?.("TRAJECTORY_MAX_ACTIVE"), 16),
+        maxCompleted: sized(runtime.getSetting?.("TRAJECTORY_MAX_COMPLETED"), 64),
       }),
     )
   }
