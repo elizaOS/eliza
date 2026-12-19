@@ -131,6 +131,14 @@ effect function executeWorkspaceAction(
   if (svc === undefined) {
     return refused("Google Workspace service is not running.")
   }
+  const connected = svc.currentAccount(ownerId, input.accountId)
+  if (connected === undefined || !connected.connected) {
+    return refused(`Google Workspace account "${input.accountId}" is not connected.`)
+  }
+  const fresh = (tryPromise(() => svc.ensureFreshToken(ownerId, input.accountId))) catch () => undefined
+  if (fresh === undefined) {
+    return refused(`Google Workspace account "${input.accountId}" could not refresh its expired access token; reconnect it.`)
+  }
   const account = svc.currentAccount(ownerId, input.accountId)
   if (account === undefined || !account.connected) {
     return refused(`Google Workspace account "${input.accountId}" is not connected.`)

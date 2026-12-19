@@ -25,6 +25,8 @@ module node {
 
   export interface LoopbackGoogleState {
     tokenCounter: number
+    refreshDelayMs: number
+    failRefresh: boolean
     revokedTokens: string[]
     seenAuthHeaders: string[]
     sentMessages: Array<{ readonly raw: string }>
@@ -52,7 +54,7 @@ module node {
   /** @throws {never} */
   export async function startLoopbackGoogle(): Promise<LoopbackGoogleServer> {
     const state: LoopbackGoogleState = {
-      tokenCounter: 0, revokedTokens: [], seenAuthHeaders: [], sentMessages: [], createdEvents: [], uploadedFiles: [],
+      tokenCounter: 0, refreshDelayMs: 0, failRefresh: false, revokedTokens: [], seenAuthHeaders: [], sentMessages: [], createdEvents: [], uploadedFiles: [],
     }
     const server = createServer((req, res) => {
       void (async () => {
@@ -67,6 +69,13 @@ module node {
           }
           state.tokenCounter += 1
           const grantType = params.get("grant_type")
+          if (grantType === "refresh_token" && state.refreshDelayMs > 0) {
+            await new Promise<void>((resolve) => { setTimeout(() => resolve(), state.refreshDelayMs) })
+          }
+          if (grantType === "refresh_token" && state.failRefresh) {
+            sendJson(res, 500, { error: "temporarily_unavailable" })
+            return
+          }
           sendJson(res, 200, {
             access_token: `ya29.access_${state.tokenCounter}`,
             refresh_token: grantType === "authorization_code" ? "1//refresh_token_1" : "1//refresh_token_2",
@@ -299,13 +308,65 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
       try Effect.try(() => assert.strictEqual(staleRead, "WorkspaceAccessRefused"))
       const guestValid = try tryPromise(() => googleWorkspaceAction.validate(runtime, makeMessage(OTHER_ID, "gmail")))
       try Effect.try(() => assert.isFalse(guestValid))
+      const tokenCallsBefore = server.state.tokenCounter
+      const ensured = try tryPromise(() => svc.ensureFreshToken(OWNER_ID, "work", Math.floor(Date.now() / 1000) + 7200))
+      const notDue = try tryPromise(() => svc.ensureFreshToken(OWNER_ID, "work"))
+      try Effect.try(() => {
+        assert.strictEqual(ensured.phase, "Connected")
+        assert.strictEqual(ensured.credentialEpoch, 4)
+        assert.strictEqual(notDue.credentialEpoch, 4)
+        assert.strictEqual(server.state.tokenCounter, tokenCallsBefore + 1)
+        assert.strictEqual(svc.resolveAuthorizedToken(OWNER_ID, "work", 4, ["GmailRead"], Math.floor(Date.now() / 1000) + 7200), undefined)
+        assert.isDefined(svc.resolveAuthorizedToken(OWNER_ID, "work", 4, ["GmailRead"]))
+      })
       const revoked = try tryPromise(() => svc.revokeConnection(OWNER_ID, "work"))
       try Effect.try(() => {
         assert.strictEqual(revoked.phase, "Revoked")
-        assert.strictEqual(revoked.credentialEpoch, 4)
+        assert.strictEqual(revoked.credentialEpoch, 5)
         assert.deepStrictEqual(revoked.scopes, [])
         assert.strictEqual(server.state.revokedTokens.length, 1)
         assert.strictEqual(svc.listConnectedAccounts(OWNER_ID).length, 0)
+      })
+  }))
+
+  it.live('logs and tolerates a transient refresh failure before expiry, refuses after expiry, dedupes concurrent refreshes, and discards a refresh that lands after stop (spec/googleWorkspace/index.md, "An OAuth connection advances monotonically through connect, callback, refresh and revocation")', () => withLoopbackWorkspace(({ server, svc }) => effect {
+      const started = try tryPromise(() => svc.beginConnect(OWNER_ID, "work", { redirectUri: "http://127.0.0.1/cb", scopes: ["GmailRead"] }))
+      const connected = try tryPromise(() => svc.completeConnect(OWNER_ID, "work", { state: started.state, code: "c", redirectUri: "http://127.0.0.1/cb" }))
+      const expiresAt = connected.expiresAt
+      server.state.failRefresh = true
+      const tolerated = try tryPromise(() => svc.ensureFreshToken(OWNER_ID, "work", expiresAt - 30))
+      const expiredOutcome = (tryPromise({
+        try: () => svc.ensureFreshToken(OWNER_ID, "work", expiresAt + 10),
+        catch: () => "refused",
+      })) catch (tag) => tag
+      try Effect.try(() => {
+        assert.strictEqual(tolerated.phase, "Connected")
+        assert.strictEqual(tolerated.credentialEpoch, 2)
+        assert.strictEqual(expiredOutcome, "refused")
+      })
+      server.state.failRefresh = false
+      server.state.refreshDelayMs = 100
+      const callsBeforeConcurrent = server.state.tokenCounter
+      const first = svc.ensureFreshToken(OWNER_ID, "work", expiresAt + 10)
+      const second = svc.ensureFreshToken(OWNER_ID, "work", expiresAt + 10)
+      const concurrent = try tryPromise(() => Promise.all([first, second]))
+      try Effect.try(() => {
+        assert.strictEqual(concurrent[0]!.credentialEpoch, 3)
+        assert.strictEqual(concurrent[1]!.credentialEpoch, 3)
+        assert.strictEqual(server.state.tokenCounter, callsBeforeConcurrent + 1)
+      })
+      const nextExpiresAt = concurrent[0]!.expiresAt
+      const landingAfterStop = svc.ensureFreshToken(OWNER_ID, "work", nextExpiresAt + 10)
+      try tryPromise(() => svc.stop())
+      const stopOutcome = (tryPromise({
+        try: () => landingAfterStop,
+        catch: () => "discarded",
+      })) catch (tag) => tag
+      try Effect.try(() => {
+        assert.strictEqual(stopOutcome, "discarded")
+        assert.strictEqual(svc.currentAccount(OWNER_ID, "work"), undefined)
+        assert.deepStrictEqual(svc.listConnectedAccounts(OWNER_ID), [])
+        assert.strictEqual(svc.resolveAuthorizedToken(OWNER_ID, "work", 3, ["GmailRead"]), undefined)
       })
   }))
 
