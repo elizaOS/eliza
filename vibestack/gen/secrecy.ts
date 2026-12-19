@@ -46,7 +46,7 @@ export function checkSecrets({ funs, vals, sig, inferred, where, variants }: Flo
     let result = secret(t);
     if (!result) {
       const r = safeResolve(t);
-      if (r.kind === "rec") result = fields(r).some((f) => containsSecret(f.fieldType));
+      if (r.kind === "rec" || r.kind === "tup") result = fields(r).some((f) => containsSecret(f.fieldType));
       else if (r.kind === "sum") result = fields(r).some((f) => { const p = payload(f); return p !== undefined && containsSecret(p); });
       else if (r.kind === "list" || r.kind === "set") result = containsSecret(r.elem);
       else if (r.kind === "fun") result = containsSecret(r.arg) || containsSecret(r.res);
@@ -243,7 +243,7 @@ export function sealedSig(d: Json, sig: Flow["sig"], { isSecret, resolve, fields
     const r = resolve(t);
     if (r.kind === "list" || r.kind === "set") return mentions(r.elem, depth + 1);
     if (r.kind === "fun") return mentions(r.arg, depth + 1) || mentions(r.res, depth + 1);
-    if (r.kind === "rec") return fields(r).some((f: Json) => mentions(f.fieldType, depth + 1));
+    if (r.kind === "rec" || r.kind === "tup") return fields(r).some((f: Json) => mentions(f.fieldType, depth + 1));
     return r.kind === "sum" && fields(r).some((f: Json) => mentions(payload(f), depth + 1));
   };
   const { params, result } = sig(d);
