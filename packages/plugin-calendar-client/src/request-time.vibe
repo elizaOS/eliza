@@ -135,7 +135,7 @@ function realDay(year: number, month: number, day: number): boolean {
 function leadingYear(before: string, thisYear: number): number | undefined {
   const explicit = /(?<!\p{N})(\d{4})[년年]\s*$/u.exec(before)
   if (explicit !== null) return Number(explicit[1])
-  if (/(?:(?<![\p{L}\p{M}\p{N}_])(?:next\s+year|내년)|明年)\s*$/u.test(before)) return thisYear + 1
+  if (/(?:(?<![\p{L}\p{M}\p{N}_])(?:next\s+year|내년)|明年|(?<!再)来年)\s*$/u.test(before)) return thisYear + 1
   if (/(?:(?<![\p{L}\p{M}\p{N}_])(?:this\s+year|올해)|今年)\s*$/u.test(before)) return thisYear
   return undefined
 }
@@ -143,7 +143,7 @@ function leadingYear(before: string, thisYear: number): number | undefined {
 const nextBeforeDate = /(?<![\p{L}\p{M}\p{N}_])next\s*$/u
 
 function trailingYear(after: string, thisYear: number): number | undefined {
-  if (/^\s*,?\s*(?:[일日]\s*)?(?:next\s+year|내년|明年)(?![\p{L}\p{M}\p{N}_])/u.test(after)) return thisYear + 1
+  if (/^\s*,?\s*(?:[일日]\s*)?(?:next\s+year|내년|明年|(?<!再)来年)(?![\p{L}\p{M}\p{N}_])/u.test(after)) return thisYear + 1
   if (/^\s*,?\s*(?:[일日]\s*)?(?:this\s+year|올해|今年)(?![\p{L}\p{M}\p{N}_])/u.test(after)) return thisYear
   return undefined
 }
