@@ -1,0 +1,84 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import {
+  ModelType,
+  readSecretSetting,
+  type IAgentRuntime,
+  type SecretSettingInput,
+  type SettingInstance,
+} from "@elizaos/core"
+import { plugin } from "../src/index.vibe"
+
+module node {
+  import { createServer, type ServerResponse } from "node:http"
+  import { AgentRuntime as CoreAgentRuntime, type IAgentRuntime as CoreIAgentRuntime } from "@elizaos/core"
+
+  export interface Captured { readonly json: Record<string, unknown> | undefined }
+  export interface TestServer { readonly endpoint: string; readonly requests: Captured[]; stop(): Promise<void> }
+
+  export async function startServer(onRequest: (res: ServerResponse) => void): Promise<TestServer> {
+    const requests: Captured[] = []
+    const httpServer = createServer((incoming, outgoing) => {
+      const parts: Buffer[] = []
+      incoming.on("data", (buf: Buffer) => { parts.push(buf) })
+      incoming.on("end", () => {
+        let json: Record<string, unknown> | undefined
+        try {
+          const parsed: unknown = JSON.parse(Buffer.concat(parts).toString("utf8"))
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) json = parsed as Record<string, unknown>
+        } catch { json = undefined }
+        requests.push({ json })
+        onRequest(outgoing)
+      })
+    })
+    httpServer.listen(0, "127.0.0.1")
+    await new Promise<void>((ready) => { httpServer.once("listening", ready) })
+    const addr = httpServer.address()
+    const port = addr && typeof addr === "object" ? addr.port : 0
+    return {
+      endpoint: `http://127.0.0.1:${port}/v1`,
+      requests,
+      stop: async () => { await new Promise<void>((closed) => { httpServer.close(() => closed()) }) },
+    }
+  }
+
+  export function makeBaseRuntime(): CoreIAgentRuntime {
+    return new CoreAgentRuntime({ enableAutonomy: false, character: { name: "Ada", bio: [] }, logLevel: "fatal" })
+  }
+}
+import { makeBaseRuntime, startServer } from node
+
+it("invalid numeric generation params stay off the wire (spec/openai/index.md)", async () => {
+  const server = await startServer((res) => {
+    res.writeHead(200, { "content-type": "application/json" })
+    res.end(JSON.stringify({
+      choices: [{ message: { content: "Done." }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 7, completion_tokens: 11, total_tokens: 18 },
+    }))
+  })
+  try {
+    const settings: Record<string, string> = { OPENAI_API_KEY: "sk-test", OPENAI_BASE_URL: server.endpoint }
+    const runtime = makeBaseRuntime()
+    runtime.getSetting = (key: string) => settings[key] ?? null
+    runtime.getSecret = <S,>(setting: SettingInstance, input: SecretSettingInput<S>) =>
+      readSecretSetting(input, settings[setting.key])
+    const handler = plugin.models?.[ModelType.TEXT_SMALL] as (runtime: IAgentRuntime, params: unknown) => Promise<unknown>
+    await handler(runtime, {
+      prompt: "Read.", temperature: Number.NaN, topP: 1.5, frequencyPenalty: Number.POSITIVE_INFINITY,
+      presencePenalty: -3, maxTokens: -5, seed: 1.5,
+    })
+    const bad = server.requests[0]?.json ?? {}
+    for (const key of ["temperature", "top_p", "frequency_penalty", "presence_penalty", "max_completion_tokens", "max_tokens", "seed"]) {
+      assert.isFalse(key in bad, key)
+    }
+    await handler(runtime, { prompt: "Read.", temperature: 0.7, topP: 0.9, frequencyPenalty: 0.5, maxTokens: 100, seed: 42 })
+    const good = server.requests[1]?.json ?? {}
+    assert.strictEqual(good.temperature, 0.7)
+    assert.strictEqual(good.top_p, 0.9)
+    assert.strictEqual(good.frequency_penalty, 0.5)
+    assert.strictEqual(good.max_completion_tokens ?? good.max_tokens, 100)
+    assert.strictEqual(good.seed, 42)
+  } finally {
+    await server.stop()
+  }
+})
