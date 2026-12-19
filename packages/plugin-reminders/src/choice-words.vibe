@@ -64,11 +64,15 @@ export const priorityOf = choiceReader(priorities)
 
 // Deleting a list reassigns its reminders unless the word naming
 // the removal is "cascade"; any other word keeps the safer
-// reassignment, exactly as an unrecognised mode did before.
-const removalModes = choiceReader(["reassign", "cascade"] as const)
-
+// reassignment, exactly as an unrecognised mode did before. This
+// reader is the single authority for the mode on both the query and
+// body paths (the route accepts any value), and it folds more
+// strictly than the other choice words: case, padding, one quote
+// pair and fullwidth spellings read as written, but separators are
+// not removed, so a separator-split "cas-cade" never deletes items.
 export function readRemovalMode(value: unknown): "reassign" | "cascade" {
-  return removalModes(value) ?? "reassign"
+  if (typeof value !== "string") return "reassign"
+  return cleanWord(value).toLowerCase() === "cascade" ? "cascade" : "reassign"
 }
 
 const relativeDueWords = choiceReader(["today", "tomorrow", "next week"] as const)
