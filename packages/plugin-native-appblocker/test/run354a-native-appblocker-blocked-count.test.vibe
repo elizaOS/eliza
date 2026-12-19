@@ -17,6 +17,17 @@ describe("getStatus blocked count mismatch", () => {
       }),
     }
     const status = try getStatus(port as never)
-    try Effect.try(() => assert.strictEqual(status.blockedCount, 1))
+    const activePort = {
+      getStatus: async () => ({
+        ...(await port.getStatus()), active: true, status: "active",
+        endsAt: new Date(Date.now() + 3_600_000).toISOString(),
+        blockedCount: 9, blockedPackageNames: ["com.example.social", "com.example.social", "\u200b", "  "],
+      }),
+    }
+    const active = try getStatus(activePort as never)
+    try Effect.try(() => {
+      assert.strictEqual(status.blockedCount, 1)
+      assert.strictEqual(active.blockedCount, 1)
+    })
   })
 })
