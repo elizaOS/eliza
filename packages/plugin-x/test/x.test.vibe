@@ -644,6 +644,7 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
 
             const adapter = new XDmAdapter()
             const inbox = try promise(() => adapter.listMessages(runtime, { channelIds: ["888-500"] }))
+            const inboxZeroLimit = try promise(() => adapter.listMessages(runtime, { limit: 0 }))
             const draft = try promise(() =>
               adapter.createDraft({ to: [{ identifier: "888" }], body: "Hi from Eliza" }),
             )
@@ -683,6 +684,7 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(like1.ok, true)
               assert.strictEqual(like2.alreadyEngaged, true)
               assert.strictEqual(inbox.length, 1)
+              assert.strictEqual(inboxZeroLimit.length, 0)
               assert.strictEqual(sentDraft.externalId, "dm-sent-1")
               assert.strictEqual(metrics.umbrellaPrivate, true)
               assert.strictEqual(metrics.publicActionCount, 7)
@@ -927,6 +929,7 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               service.createDirectMessageGroupForAccount(undefined, { participantIds: ["700", "701"], text: "hello group" }),
             )
             const recentTargets = try promise(() => service.listRecentConnectorTargets())
+            const recentTargetsZeroLimit = try promise(() => service.listRecentConnectorTargets(undefined, 0))
             const userCtx = try promise(() => service.getConnectorUserContext("alice"))
 
             const boundedPost = try promise(() =>
@@ -1023,6 +1026,7 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(uploadedBase64, "AQIDBA==")
               assert.strictEqual(groupDm.conversationId, "grp-1")
               assert.strictEqual(recentTargets.length, 1)
+              assert.strictEqual(recentTargetsZeroLimit.length, 0)
               assert.strictEqual(userCtx?.profile.username, "alice")
               assert.strictEqual(userCtx?.recentTweets.length, 1)
               assert.strictEqual(boundedPost?.success, true)
