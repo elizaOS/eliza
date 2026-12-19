@@ -126,13 +126,15 @@ export interface TelegramAccountClient {
 }
 
 export function telegramAccountClient(transport: TelegramAccountTransport): TelegramAccountClient {
-  effect function call<A, I>(schema: Schema.Codec<A, I>, method: "GET" | "POST", path: string, body?: unknown): A!TelegramAccountFailure {
+  effect function call<A, I>(schema: Schema.Codec<A, I>, method: "GET" | "POST", path: string, body?: unknown, answers?: (value: A) => boolean): A!TelegramAccountFailure {
     const reply = try transport.request(method, `${telegramAccountRoot}${path}`, body)
     if (reply.status < 200 || reply.status >= 300) {
       const refusal = decodeRefusal(reply.body)
       throw new TelegramAccountRefused({ status: reply.status, code: Option.isSome(refusal) ? refusal.value.error.code : "TELEGRAM_REFUSED", message: Option.isSome(refusal) ? refusal.value.error.message : "" })
     }
-    return (Schema.decodeUnknownEffect(schema)(reply.body) catch effect () => { throw new TelegramAccountInvalid({ path }) })
+    const value = try (Schema.decodeUnknownEffect(schema)(reply.body) catch effect () => { throw new TelegramAccountInvalid({ path }) })
+    if (answers !== undefined && !answers(value)) throw new TelegramAccountInvalid({ path })
+    return value
   }
   const status = (path: string, body: unknown = {}) => call(StatusWire, "POST", path, body)
   return {
@@ -147,7 +149,7 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
     chats: (asked) => call(ChatPageWire, "GET", `/chats${query({ filter: asked.filter, folder: asked.folderId, query: asked.query, cursor: asked.cursor, limit: asked.limit })}`),
     chatPhoto: (chat, revision) => Effect.map(call(ChatPhotoReplyWire, "GET", `/photo${query({ chat, revision })}`), (reply) => reply.photo),
     messageMedia: (chat, message, id) => Effect.map(call(MessageMediaReplyWire, "GET", `/media${query({ chat, message, id })}`), (reply) => reply.media),
-    history: (chat, cursor, limit) => call(MessagePageWire, "GET", `/history${query({ chat, cursor, limit })}`),
+    history: (chat, cursor, limit) => call(MessagePageWire, "GET", `/history${query({ chat, cursor, limit })}`, undefined, (page) => page.messages.every((message) => message.chat === chat)),
     search: (text, chat, cursor, limit) => call(SearchPageWire, "GET", `/search${query({ query: text, chat, cursor, limit })}`),
     send: (chat, text, key, replyTo) => call(ChangeWire, "POST", "/send", { chat, text, key, ...(replyTo === undefined ? {} : { replyTo }) }),
     sendMedia: (input) => call(ChangeWire, "POST", "/send-media", input),
@@ -155,20 +157,20 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
     remove: (chat, messages) => call(ChangeWire, "POST", "/delete", { chat, messages }),
     react: (chat, message, emoji) => call(ChangeWire, "POST", "/react", { chat, message, emoji }),
     forward: (input) => call(ForwardResultWire, "POST", "/forward", input),
-    pin: (input) => call(PinResultWire, "POST", "/pin", input),
+    pin: (input) => call(PinResultWire, "POST", "/pin", input, (result) => result.chat === input.chat && result.message === input.message),
     botCallback: (input) => call(BotCallbackAnswerWire, "POST", "/bot-callback", input),
     botCommands: (chat) => call(BotCommandsWire, "GET", `/bot-commands${query({ chat })}`),
     requestWebApp: (input) => call(WebAppWire, "POST", "/web-app", input),
-    markRead: (chat, upTo) => call(ReadWire, "POST", "/read", { chat, upTo }),
+    markRead: (chat, upTo) => call(ReadWire, "POST", "/read", { chat, upTo }, (marked) => marked.chat === chat),
     mute: (chat, muted) => call(MuteWire, "POST", "/mute", { chat, muted }),
-    profile: (chat, offset, limit) => call(PeerProfileWire, "GET", `/profile${query({ chat, offset, limit })}`),
+    profile: (chat, offset, limit) => call(PeerProfileWire, "GET", `/profile${query({ chat, offset, limit })}`, undefined, (profile) => profile.chat === chat),
     updateMeProfile: (input) => call(MeProfileWire, "POST", "/me/profile", input),
     resolve: (name) => call(PersonWire, "GET", `/resolve${query({ name })}`),
     contacts: () => call(Schema.Array(PersonWire), "GET", "/contacts"),
     effect front(chat) { try call(Schema.Struct({ chat: Schema.String }), "POST", "/front", { chat }) },
     proposals: () => call(ProposalsWire, "GET", "/proposals"),
-    approve: (id, revision) => call(DecisionWire, "POST", "/proposals/approve", { id, revision }),
-    decline: (id) => call(DecisionWire, "POST", "/proposals/decline", { id }),
+    approve: (id, revision) => call(DecisionWire, "POST", "/proposals/approve", { id, revision }, (decision) => decision.id === id),
+    decline: (id) => call(DecisionWire, "POST", "/proposals/decline", { id }, (decision) => decision.id === id),
   }
 }
 

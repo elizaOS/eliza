@@ -1,0 +1,59 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/agent.md, "Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing"
+import { assert, it } from "@effect/vitest"
+import { telegramAccountClient, TelegramAccountInvalid } from "../src/index.vibe"
+
+const message = (chat: string) => ({ id: 102, chat, date: 1730001060, text: "hi", out: false, mentioned: false, reactions: [] })
+
+it.effect(`telegramAccountClient uses an answer only for the chat, message or proposal it answers`, () => effect {
+  let body: unknown = {}
+  const client = telegramAccountClient({
+    effect request(_method, _path, _body) {
+      return { status: 200, body }
+    },
+  })
+
+  body = { messages: [message("user:2001")], cursor: "", unread: 0, readUpTo: 102 }
+  const history = try client.history("user:2001")
+  body = { messages: [message("chat:3001")], cursor: "", unread: 0, readUpTo: 102 }
+  const foreignHistory = try Effect.flip(client.history("user:2001"))
+  body = { messages: [], cursor: "", unread: 0, readUpTo: 0 }
+  const emptyHistory = try client.history("user:2001")
+
+  body = { outcome: "delivered", chat: "user:2001", message: 102, pinned: true }
+  const pin = try client.pin({ chat: "user:2001", message: 102 })
+  body = { outcome: "delivered", chat: "chat:3001", message: 102, pinned: true }
+  const foreignPinChat = try Effect.flip(client.pin({ chat: "user:2001", message: 102 }))
+  body = { outcome: "delivered", chat: "user:2001", message: 999, pinned: true }
+  const foreignPinMessage = try Effect.flip(client.pin({ chat: "user:2001", message: 102 }))
+
+  body = { chat: "user:2001", unread: 0, readUpTo: 102 }
+  const marked = try client.markRead("user:2001", 102)
+  body = { chat: "chat:3001", unread: 0, readUpTo: 102 }
+  const foreignMarked = try Effect.flip(client.markRead("user:2001", 102))
+
+  body = { chat: "user:2001", kind: "DirectMessage", title: "Bo Chen" }
+  const profile = try client.profile("user:2001")
+  body = { chat: "chat:3001", kind: "GroupChat", title: "Family" }
+  const foreignProfile = try Effect.flip(client.profile("user:2001"))
+
+  body = { id: 7, told: "Delivered" }
+  const approved = try client.approve(7, 1)
+  body = { id: 8, told: "Delivered" }
+  const foreignApproved = try Effect.flip(client.approve(7, 1))
+  body = { id: 7, told: "NotDelivered" }
+  const declined = try client.decline(7)
+  body = { id: 8, told: "NotDelivered" }
+  const foreignDeclined = try Effect.flip(client.decline(7))
+
+  try Effect.try(() => {
+    assert.strictEqual(history.messages[0]?.chat, "user:2001")
+    assert.deepStrictEqual(emptyHistory.messages, [])
+    assert.strictEqual(pin.pinned, true)
+    assert.strictEqual(marked.readUpTo, 102)
+    assert.strictEqual(profile.title, "Bo Chen")
+    assert.deepStrictEqual([approved.id, declined.id], [7, 7])
+    for (const failure of [foreignHistory, foreignPinChat, foreignPinMessage, foreignMarked, foreignProfile, foreignApproved, foreignDeclined]) {
+      assert.instanceOf(failure, TelegramAccountInvalid)
+    }
+  })
+})
