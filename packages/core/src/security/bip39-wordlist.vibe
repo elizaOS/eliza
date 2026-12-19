@@ -2109,7 +2109,7 @@ function findSpans(text: string): MnemonicSpan[] {
     if (j > 0) {
       const prev = tokens[j - 1]
       const gapStart = prev.index + prev[0].length
-      if (!/^\s+$/.test(text.slice(gapStart, token.index))) broken = 1
+      if (!/^\s*(?:[,;-]\s*)?(?:\d{1,2}[.)]?\s*)?$/.test(text.slice(gapStart, token.index))) broken = 1
     }
     brokenLinks[j + 1] = brokenLinks[j] + broken
   }
