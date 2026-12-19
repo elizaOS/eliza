@@ -20,7 +20,7 @@ export function newNativePopup(host: BrowserTabHost.Shape, raw: unknown) {
 
 export function claimNativePopup(host: BrowserTabHost.Shape, tab: number, popup: NonNullable<ReturnType<typeof newNativePopup>>, limit: number): boolean {
   const tabs = popupTabs.get(host) ?? new Map<number, string>()
-  if (tabs.size >= limit || tabs.has(tab) || host.session.applyOpened(popup) === undefined) return false
+  if (!Number.isFinite(limit) || tabs.size >= limit || tabs.has(tab) || [...tabs.values()].includes(popup.id) || host.session.applyOpened(popup) === undefined) return false
   tabs.set(tab, popup.id)
   popupTabs.set(host, tabs)
   return true
