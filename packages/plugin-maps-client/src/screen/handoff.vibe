@@ -29,7 +29,7 @@ export const mapsHandoff = Layer.sync(MapsHandoff, () => {
       wakeAll()
     }),
     settle: (query, taken) => sync(() => {
-      opening = undefined
+      if (opening === query) opening = undefined
       if (taken && pending === query) pending = undefined
       wakeAll()
     }),
