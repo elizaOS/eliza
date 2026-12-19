@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { decodePolyline } from "../src/providers/maps.vibe"
+
+it("No route polyline decodes past the edge of the map", () => {
+  assert.deepStrictEqual(decodePolyline("_p~iF~ps|U"), [{ latitude: 38.5, longitude: -120.2 }])
+  assert.strictEqual(decodePolyline("_mljP?"), undefined)
+  assert.strictEqual(decodePolyline("?_qvoa@"), undefined)
+})
