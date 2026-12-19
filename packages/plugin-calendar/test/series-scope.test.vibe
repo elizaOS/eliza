@@ -37,6 +37,10 @@ it.effect('Edit one occurrence, delete another and move the series (spec/calenda
     { ...standup, id: second, title: "Standup, later", begin: begin + day + 3_600_000, end: begin + day + 5_400_000, revision: "m1", repeat: "none", seriesId: "standup", occurrenceBegin: begin + day },
   ])
   assert.equal(findRow(edited, third)?.title, "Standup")
+  const instant: CalendarRow = { ...standup, id: "instant", end: begin }
+  const instantSecond = occurrenceId("instant", begin + day)
+  assert.deepStrictEqual(findRow([instant], instantSecond), { ...instant, id: instantSecond, begin: begin + day, end: begin + day, seriesId: "instant", occurrenceBegin: begin + day })
+  assert.equal(findRow([instant], occurrenceId("instant", begin + 3_600_000)), undefined)
   const removed = try removeRow(edited, findRow(edited, third)!, mint())
   assert.deepStrictEqual(removed[0], { ...standup, revision: "m2", excluded: [begin + 2 * day] })
   assert.equal(findRow(removed, third), undefined)
