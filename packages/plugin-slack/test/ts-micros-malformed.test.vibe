@@ -1,0 +1,17 @@
+// spec/slack/accounts.md, "Signing out revokes the token, and a revoked or expired token ends its account"; spec/slack/index.md, "A Slack post is sent again only after a rate limit, never after a lost answer"
+import { assert, it } from "@effect/vitest"
+import { slackTsMicros } from "../src/user/web.vibe"
+
+it("a Slack timestamp that is not plain decimal seconds and fraction reads as no timestamp, while an ordinary ts keeps its microseconds", () => {
+  assert.strictEqual(slackTsMicros("0x10.5"), 0)
+  assert.strictEqual(slackTsMicros("1e3.5"), 0)
+  assert.strictEqual(slackTsMicros("-5.500000"), 0)
+  assert.strictEqual(slackTsMicros("12.34.56"), 0)
+  assert.strictEqual(slackTsMicros(".5"), 0)
+  assert.strictEqual(slackTsMicros("9007199254740991.999999"), 0)
+  assert.strictEqual(slackTsMicros("not-a-ts"), 0)
+  assert.strictEqual(slackTsMicros("1700000000.123456"), 1_700_000_000_123_456)
+  assert.strictEqual(slackTsMicros("1700000000"), 1_700_000_000_000_000)
+  assert.strictEqual(slackTsMicros("1.5"), 1_500_000)
+  assert.strictEqual(slackTsMicros("0.000000"), 0)
+})
