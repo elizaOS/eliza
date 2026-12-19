@@ -585,17 +585,21 @@ export function decodeSignalContent(paddedBytes: Uint8Array): DecodedSignalConte
 
 export function parseSignalLinkUri(raw: string): ParsedLinkDeviceUri | undefined {
   const trimmed = raw.trim()
-  if (!trimmed.startsWith("sgnl://linkdevice?")) return undefined
   let parsed: URL
   try {
     parsed = new URL(trimmed)
   } catch {
     return undefined
   }
-  if (parsed.protocol !== "sgnl:" || parsed.hostname !== "linkdevice") return undefined
-  const uuid = parsed.searchParams.get("uuid")?.trim() ?? ""
-  const pubKey = parsed.searchParams.get("pub_key")?.trim() ?? ""
+  if (parsed.protocol !== "sgnl:" || parsed.hostname.toLowerCase() !== "linkdevice") return undefined
+  if (parsed.username !== "" || parsed.password !== "" || parsed.port !== "" || parsed.pathname !== "" || parsed.hash !== "") return undefined
+  const uuids = parsed.searchParams.getAll("uuid")
+  const pubKeys = parsed.searchParams.getAll("pub_key")
+  if (uuids.length !== 1 || pubKeys.length !== 1) return undefined
+  const uuid = uuids[0]?.trim() ?? ""
+  const pubKey = pubKeys[0]?.trim() ?? ""
   if (uuid === "" || pubKey === "" || uuid.length > 128 || pubKey.length > 256) return undefined
+  if (/[\s\u0000-\u001f\u007f]/.test(uuid) || /[\s\u0000-\u001f\u007f]/.test(pubKey)) return undefined
   return { uuid, pubKey }
 }
 
