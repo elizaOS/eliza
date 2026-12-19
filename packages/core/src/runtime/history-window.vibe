@@ -41,7 +41,33 @@ export interface HistorySearch<S extends HistorySource> {
   readonly byWords: boolean
 }
 
-const wordsOf = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? []
+const CJK_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
+
+const foldHistoryText = (text: string): string =>
+  text.normalize("NFKC").replace(/İ/gu, "i").toLowerCase().replace(/ß/gu, "ss").replace(/ς/gu, "σ")
+
+const wordsOf = (text: string): string[] => {
+  const compounds = text
+    .normalize("NFKC")
+    .replace(/İ/gu, "I")
+    .replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, "$1-$2")
+    .replace(/(\p{Lu}+)(\p{Lu}\p{Ll})/gu, "$1-$2")
+    .match(/[\p{L}\p{M}\p{N}]+(?:[-'’_][\p{L}\p{M}\p{N}]+)*/gu) ?? []
+  const words: string[] = []
+  for (const compound of compounds) {
+    const parts = compound.split(/[-'’_]/u).map((part) => foldHistoryText(part)).filter(Boolean)
+    words.push(...parts)
+    if (parts.length > 1) words.push(parts.join(""))
+    for (const part of parts) {
+      const chars = [...part]
+      for (let index = 0; index + 1 < chars.length; index += 1) {
+        if (CJK_CHAR.test(chars[index]) && CJK_CHAR.test(chars[index + 1]))
+          words.push(chars[index] + chars[index + 1])
+      }
+    }
+  }
+  return words
+}
 
 const hasWord = (message: readonly string[], word: string): boolean =>
   message.some((own) => {
@@ -50,7 +76,8 @@ const hasWord = (message: readonly string[], word: string): boolean =>
     return short.length >= 4 && long.length - short.length <= 3 && long.startsWith(short)
   })
 
-const queryWords = (text: string): string[] => [...new Set(wordsOf(text).filter((word) => word.length >= 3))]
+const queryWords = (text: string): string[] => [...new Set(wordsOf(text).filter((word) =>
+  word.length >= 3 || /^\d{2}$/u.test(word) || (word.length === 2 && CJK_CHAR.test(word))))]
 
 function validReview(sources: readonly HistorySource[], review: HistoryReview | undefined): HistoryReview {
   if (review === undefined || !Number.isSafeInteger(review.reviewedCount) || review.reviewedCount < 0 || review.reviewedCount > sources.length)
@@ -144,8 +171,8 @@ export function windowHistory<S extends HistorySource>(sources: readonly S[], re
 }
 
 export function searchHistory<S extends HistorySource>(candidates: readonly S[], query: string, inView: (source: S) => boolean): HistorySearch<S> {
-  const needle = query.trim().toLowerCase()
-  const literal = needle ? candidates.filter(({ text }) => text.toLowerCase().includes(needle)) : []
+  const needle = foldHistoryText(query.trim())
+  const literal = needle ? candidates.filter(({ text }) => foldHistoryText(text).includes(needle)) : []
   if (literal.length > 0) return { matches: literal, byWords: false }
   const words = queryWords(query)
   if (words.length < 2) return { matches: [], byWords: false }
@@ -250,7 +277,10 @@ export interface CompactionResult<S extends HistorySource> {
 const speakerEnvelopePattern = /\[t=[^|\]]+\|\s*speaker=([^|\]]+)\|\s*role=([^|\]]+)\|\s*id=([^\]]+)\]/gu
 
 export function estimateTokens(text: string): number {
-  return Math.ceil(text.length / 4)
+  let tokens = 0
+  for (const char of text)
+    tokens += CJK_CHAR.test(char) || /\p{Extended_Pictographic}/u.test(char) ? 1 : 0.25
+  return Math.ceil(tokens)
 }
 
 function sourceTokens(source: HistorySource): number {
@@ -355,7 +385,7 @@ export function compactHistory<S extends HistorySource>(sources: readonly S[], o
     const participants = participantBindings(newlyDeferred, previousCheckpoint.participants)
     const freshHighlights = newlyDeferred
       .slice(-6)
-      .map((source) => `${source.fromUser ? "user" : "assistant"}: ${source.text.replace(/\s+/gu, " ").trim().slice(0, 180)}`)
+      .map((source) => `${source.fromUser ? "user" : "assistant"}: ${[...source.text.replace(/\s+/gu, " ").trim()].slice(0, 180).join("")}`)
     const highlights = [...previousCheckpoint.highlights.slice(-3), ...freshHighlights].slice(-8)
     const compactedCount = previousCheckpoint.compactedCount + newlyDeferred.length
     const summary = renderCompactionSummary(compactedCount, standingInstructions, participants, highlights)
@@ -397,7 +427,7 @@ export function compactHistory<S extends HistorySource>(sources: readonly S[], o
   const participants = participantBindings(deferred)
   const highlights = deferred
     .slice(-6)
-    .map((source) => `${source.fromUser ? "user" : "assistant"}: ${source.text.replace(/\s+/gu, " ").trim().slice(0, 180)}`)
+    .map((source) => `${source.fromUser ? "user" : "assistant"}: ${[...source.text.replace(/\s+/gu, " ").trim()].slice(0, 180).join("")}`)
   const summary = renderCompactionSummary(deferred.length, standingInstructions, participants, highlights)
   const checkpoint: CompactionCheckpoint = {
     version: 1,

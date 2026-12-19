@@ -1,0 +1,37 @@
+// spec/core/context.md, "Story: Keep a long conversation within reach on a host with no reviewer"
+import { assert, it } from "@effect/vitest"
+import { estimateTokens, searchHistory } from "../src/index.vibe"
+
+interface Row {
+  readonly id: string
+  readonly fromUser: boolean
+  readonly text: string
+}
+
+const candidates: Row[] = [
+  { id: "camel", fromUser: true, text: "Use sendEmail for the locker notice." },
+  { id: "compound", fromUser: true, text: "The well-known locker is by the gym." },
+  { id: "apostrophe", fromUser: true, text: "Don't forget the locker code." },
+  { id: "accent", fromUser: true, text: "The cafe\u0301 locker holds the spare key." },
+  { id: "cjk", fromUser: true, text: "昨日東京の天気は晴れでした" },
+  { id: "number", fromUser: true, text: "42 is the locker code for today." },
+  { id: "other", fromUser: false, text: "Errands are done for today." },
+]
+
+const search = (query: string) =>
+  searchHistory(candidates, query, () => false).matches.map(({ id }) => id)
+
+it('A history search reads a word by the parts it is written with (spec/core/context.md, "Story: Keep a long conversation within reach on a host with no reviewer")', () => {
+  assert.deepStrictEqual(search("send email locker"), ["camel"])
+  assert.deepStrictEqual(search("wellknown locker"), ["compound"])
+  assert.deepStrictEqual(search("dont forget locker"), ["apostrophe"])
+  assert.deepStrictEqual(search("café locker"), ["accent"])
+  assert.deepStrictEqual(search("天気 東京"), ["cjk"])
+  assert.deepStrictEqual(search("locker 42"), ["number"])
+})
+
+it('Compaction token estimates count a CJK character as a token, not a quarter of one (spec/core/context.md, "A host compacts old history in token-budgeted blocks while keeping standing instructions and recent messages verbatim")', () => {
+  assert.strictEqual(estimateTokens(""), 0)
+  assert.strictEqual(estimateTokens("abcd"), 1)
+  assert.strictEqual(estimateTokens("東".repeat(24_000)), 24_000)
+})
