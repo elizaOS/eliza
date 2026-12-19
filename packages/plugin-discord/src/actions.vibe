@@ -199,7 +199,9 @@ export const discordServerAction: Action = defineAction(discordServer, {
     }),
     ListChannels: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
       const channels = await service.listConnectorRooms(maybeText(input.guildId), accountId)
-      const text = channels.slice(0, 40).map((c) => `#${c.name} (${c.id})`).join("\n") || "No cached channels."
+      const shown = channels.slice(0, 40).map((c) => `#${c.name} (${c.id})`)
+      if (channels.length > shown.length) shown.push(`…and ${channels.length - shown.length} more channel(s) not shown.`)
+      const text = shown.join("\n") || "No cached channels."
       return { text, data: { count: channels.length }, filed: [] }
     }),
     GetUser: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
