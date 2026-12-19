@@ -9,6 +9,7 @@ export function fsNameText(value: string): string {
 
 const fsNameValueIdFields = new Set(["type", "kind", "name", "source"])
 export function fsNameValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (depth > 100) throw new Error("Value nested too deeply to clean")
   if (typeof value === "string") {
     if (fsNameValueIdFields.has(field)) return fsNameText(value)
     return value
@@ -48,9 +49,11 @@ effect function pathExists(target: string) {
   return as((try FileSystem.FileSystem).access(target), true) catch () => false
 }
 
-export effect function readJson<T = unknown>(file: string) {
+export effect function readJson<T = unknown>(file: string, options?: { readonly cleanNames?: boolean }) {
   const contents = try (try FileSystem.FileSystem).readFileString(file, "utf8")
-  return try Effect.try({ try: () => fsNameValue(JSON.parse(contents.replace(/^\uFEFF/, ""))) as T, catch: (cause) => new Foreign({ cause }) })
+  // Faithful by default: a generic reader returns the document as written.
+  // Identifier-shaped documents opt in to name cleaning explicitly.
+  return try Effect.try({ try: () => (options?.cleanNames === true ? fsNameValue(JSON.parse(contents.replace(/^\uFEFF/, ""))) : JSON.parse(contents.replace(/^\uFEFF/, ""))) as T, catch: (cause) => new Foreign({ cause }) })
 }
 
 effect function writeJson(file: string, value: unknown, options?: { spaces?: number }) {
@@ -95,8 +98,8 @@ module edge {
   }
 
   /** @throws {never} */
-  export function readJsonPromise<T = unknown>(file: string): Promise<T> {
-    return runDetached(onNode(readJson<T>(file)))
+  export function readJsonPromise<T = unknown>(file: string, options?: { readonly cleanNames?: boolean }): Promise<T> {
+    return runDetached(onNode(readJson<T>(file, options)))
   }
 }
 import { onNode, readJsonPromise } from edge
