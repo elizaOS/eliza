@@ -169,7 +169,8 @@ export effect function openClockKeeper(options: ClockKeeperOptions) {
     const ringing = ringingNotices(try alarms.get(), try timers.get())
     const before = try Ref.getAndSet(shown, ringing)
     for (const [key, notice] of ringing) {
-      if (!before.has(key)) try options.notices.post(key, notice)
+      const shown = before.get(key)
+      if (shown === undefined || shown.kind !== notice.kind || shown.id !== notice.id || shown.title !== notice.title || shown.body !== notice.body) try options.notices.post(key, notice)
     }
     for (const key of before.keys()) {
       if (!ringing.has(key)) try options.notices.withdraw(key)
