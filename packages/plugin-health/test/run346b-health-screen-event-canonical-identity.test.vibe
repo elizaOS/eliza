@@ -1,0 +1,88 @@
+import { assert, describe, it } from "@effect/vitest"
+import { classifyScreenSignal, decodeHealthConnectorPayload, screenBreakdown } from "../src/index.vibe"
+
+describe("screen event canonical identity (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => {
+  it.effect("counts one screen event once however its identity is spelled", () => effect {
+    const ownerId = "owner-1"
+    const batch = try decodeHealthConnectorPayload(ownerId, "raw", {
+      screenEvents: [
+        { subjectId: ownerId, sourceId: "windows", fromMs: 1000, untilMs: 4000, platform: "windows", appId: "C:\\Windows\\System32\\LockApp.exe", foreground: true },
+        { subjectId: ownerId, sourceId: "windows", fromMs: 1000, untilMs: 4000, platform: "Windows", appId: "lockapp.exe", foreground: true },
+        { subjectId: ownerId, sourceId: "windows", fromMs: 1000, untilMs: 4000, platform: "windows", appId: "C:/Windows/System32/LOCKAPP.EXE", foreground: true },
+        { subjectId: ownerId, sourceId: "windows", fromMs: 5000, untilMs: 8000, platform: "windows", processName: "C:\\Windows\\System32\\dwm.exe", foreground: true },
+        { subjectId: ownerId, sourceId: "windows", fromMs: 5000, untilMs: 8000, platform: "windows", processName: "dwm.exe", foreground: true },
+        { subjectId: ownerId, sourceId: "windows", fromMs: 9000, untilMs: 10_000, platform: "windows", appId: "com.example.notes", classification: "Device Locked", foreground: true },
+        { subjectId: ownerId, sourceId: "windows", fromMs: 9000, untilMs: 10_000, platform: "windows", appId: "COM.EXAMPLE.NOTES", classification: "device_locked", foreground: true },
+      ],
+    })
+    assert.strictEqual(batch.screenEvents.length, 3)
+    assert.strictEqual(classifyScreenSignal(batch.screenEvents[0]), "DeviceLocked")
+    assert.strictEqual(classifyScreenSignal(batch.screenEvents[1]), "InactivityPlaceholder")
+    assert.strictEqual(classifyScreenSignal(batch.screenEvents[2]), "DeviceLocked")
+    assert.strictEqual(batch.observations.length, 0)
+    const breakdown = screenBreakdown(ownerId, { fromMs: 0, untilMs: 20_000 }, batch.screenEvents)
+    assert.strictEqual(breakdown.signalCounts.DeviceLocked, 2)
+    assert.strictEqual(breakdown.signalCounts.InactivityPlaceholder, 1)
+    assert.strictEqual(breakdown.excludedCount, 3)
+    assert.strictEqual(breakdown.activeMs, 0)
+  })
+
+  it.effect("keeps screen events whose canonical identities or spans differ", () => effect {
+    const ownerId = "owner-1"
+    const batch = try decodeHealthConnectorPayload(ownerId, "raw", {
+      screenEvents: [
+        { subjectId: ownerId, sourceId: "windows", fromMs: 1000, untilMs: 4000, platform: "windows", processName: "dwm.exe", foreground: true },
+        { subjectId: ownerId, sourceId: "windows", fromMs: 1000, untilMs: 4000, platform: "windows", processName: "editor", foreground: true },
+        { subjectId: ownerId, sourceId: "windows", fromMs: 1000, untilMs: 4000, platform: "windows", processName: "C:\\LockApp.exe\\notes.exe", foreground: true },
+        { subjectId: ownerId, sourceId: "windows", fromMs: 1000, untilMs: 4000, platform: "windows", processName: "LockApp.exe", foreground: true },
+        { subjectId: ownerId, sourceId: "windows", fromMs: 5000, untilMs: 8000, platform: "windows", appId: "com.example.notes", foreground: true },
+        { subjectId: ownerId, sourceId: "windows", fromMs: 5000, untilMs: 8000, platform: "macos", appId: "com.example.notes", foreground: true },
+        { subjectId: ownerId, sourceId: "windows", fromMs: 5000, untilMs: 8000, platform: "windows", appId: "com.example.notes", foreground: true },
+      ],
+    })
+    assert.strictEqual(batch.screenEvents.length, 6)
+    assert.strictEqual(classifyScreenSignal(batch.screenEvents[0]), "InactivityPlaceholder")
+    assert.strictEqual(classifyScreenSignal(batch.screenEvents[1]), "ForegroundUse")
+    assert.strictEqual(classifyScreenSignal(batch.screenEvents[2]), "ForegroundUse")
+    assert.strictEqual(classifyScreenSignal(batch.screenEvents[3]), "DeviceLocked")
+    const breakdown = screenBreakdown(ownerId, { fromMs: 0, untilMs: 20_000 }, batch.screenEvents)
+    assert.strictEqual(breakdown.signalCounts.ForegroundUse, 4)
+    assert.strictEqual(breakdown.signalCounts.DeviceLocked, 1)
+    assert.strictEqual(breakdown.signalCounts.InactivityPlaceholder, 1)
+    assert.strictEqual(breakdown.activeMs, 6000)
+    assert.strictEqual(breakdown.excludedCount, 2)
+  })
+
+  it.effect("reads platform past case and padding only, and app identity by the name it names", () => effect {
+    const ownerId = "owner-1"
+    const batch = try decodeHealthConnectorPayload(ownerId, "raw", {
+      screenEvents: [
+        { subjectId: ownerId, sourceId: "windows", fromMs: 1000, untilMs: 4000, platform: "a/11", appId: "com.example.notes", foreground: true },
+        { subjectId: ownerId, sourceId: "windows", fromMs: 1000, untilMs: 4000, platform: "b/11", appId: "com.example.notes", foreground: true },
+        { subjectId: ownerId, sourceId: "windows", fromMs: 5000, untilMs: 8000, platform: "windows", appId: "C:\\Tools\\notes.exe", foreground: true },
+        { subjectId: ownerId, sourceId: "windows", fromMs: 5000, untilMs: 8000, platform: "windows", appId: "D:\\Other\\notes.exe", foreground: true },
+      ],
+    })
+    // Platform keeps every segment: a/11 and b/11 are different platforms.
+    // App identity is the name the event names, so the same notes.exe
+    // event recorded from two directories counts once.
+    assert.strictEqual(batch.screenEvents.length, 3)
+  })
+
+  it.effect("keeps screen events whose identities differ only by where a separator falls", () => effect {
+    const ownerId = "owner-1"
+    const batch = try decodeHealthConnectorPayload(ownerId, "raw", {
+      screenEvents: [
+        { subjectId: ownerId, sourceId: "windows", fromMs: 1000, untilMs: 4000, platform: "windows", appId: "a|b", bundleId: "c", foreground: true },
+        { subjectId: ownerId, sourceId: "windows", fromMs: 1000, untilMs: 4000, platform: "windows", appId: "a", bundleId: "b|c", foreground: true },
+        { subjectId: ownerId, sourceId: "win|dows", fromMs: 5000, untilMs: 8000, platform: "windows", appId: "notes.exe", foreground: true },
+        { subjectId: ownerId, sourceId: "win", fromMs: 5000, untilMs: 8000, platform: "windows", appId: "dows|notes.exe", foreground: true },
+      ],
+    })
+    // A separator inside an identity or a source is content, not a field
+    // boundary: the first pair names different apps and bundles, and the
+    // second pair different sources and apps, so no event here
+    // deduplicates into another.
+    assert.strictEqual(batch.screenEvents.length, 4)
+  })
+})
