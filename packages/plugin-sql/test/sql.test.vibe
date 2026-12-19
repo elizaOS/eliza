@@ -246,7 +246,7 @@ it.effect(`createPostgresClient wraps pg Pool, pg Client, and connection strings
   })
 })
 
-it.effect(`Keep indexed columns in step with stored data when components, memories, logs and pairing rows are updated or upserted (spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open")`, effect () => {
+it.effect(`Keep indexed columns in step with stored data when components, memories, logs, pairing rows, tasks, agents and relationships are updated or upserted (spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open")`, effect () => {
   const WORLD_2 = "00000000-0000-0000-0000-000000000111" as UUID
   const ROOM_2 = "00000000-0000-0000-0000-000000000121" as UUID
   const COMP_1 = "00000000-0000-0000-0000-000000000140" as UUID
@@ -309,5 +309,48 @@ it.effect(`Keep indexed columns in step with stored data when components, memori
     ])
     assert.strictEqual((await adapter.getPairingAllowlists([{ agentId: AGENT_A, channel: "discord" }]))[0]?.entries.length, 1)
     assert.strictEqual((await adapter.getPairingAllowlists([{ agentId: AGENT_A, channel: "telegram" }]))[0]?.entries.length, 0)
+
+    const TASK_2 = "00000000-0000-0000-0000-000000000161" as UUID
+    await adapter.createTasks([
+      { id: TASK_1, agentId: AGENT_A, name: "first", createdAt: 100 },
+      { id: TASK_2, agentId: AGENT_A, name: "second", createdAt: 200 },
+    ])
+    await adapter.updateTasks([{ id: TASK_1, task: { createdAt: 300 } }])
+    assert.deepStrictEqual((await adapter.getTasks({ agentIds: [AGENT_A] })).map((t) => t.id), [TASK_2, TASK_1])
+    assert.strictEqual(Number((await adapter.getTasksByIds([TASK_1]))[0]?.createdAt), 300)
+
+    const connection = await adapter.getConnection()
+    const agentCreatedAtColumn = async () => {
+      const res = await connection.query<{ created_at: string | number }>(
+        "SELECT created_at FROM eliza_agents WHERE tenant_id = $1 AND agent_id = $2 AND id = $3",
+        ["tenant-1", AGENT_A, AGENT_A],
+      )
+      return Number(res.rows[0]?.created_at)
+    }
+    await adapter.createAgents([{ id: AGENT_A, name: "Agent", createdAt: 1000 }])
+    assert.strictEqual(await agentCreatedAtColumn(), 1000)
+    await adapter.updateAgents([{ agentId: AGENT_A, agent: { createdAt: 5000 } }])
+    assert.strictEqual(Number((await adapter.getAgents())[0]?.createdAt), 5000)
+    assert.strictEqual(await agentCreatedAtColumn(), 5000)
+    await adapter.upsertAgents([{ id: AGENT_A, name: "Agent", createdAt: 7000 }])
+    assert.strictEqual(await agentCreatedAtColumn(), 7000)
+    await adapter.upsertAgents([{ id: AGENT_A, name: "Agent renamed" }])
+    assert.strictEqual(await agentCreatedAtColumn(), Number((await adapter.getAgents())[0]?.createdAt))
+
+    const [rel1, rel2] = await adapter.createRelationships([
+      { sourceEntityId: ENTITY_1, targetEntityId: ENTITY_2 },
+      { sourceEntityId: ENTITY_2, targetEntityId: ENTITY_1 },
+    ])
+    const [storedRel1, storedRel2] = await adapter.getRelationshipsByIds([rel1!, rel2!])
+    await adapter.updateRelationships([
+      { ...storedRel1!, createdAt: new Date(3000).toISOString() },
+      { ...storedRel2!, createdAt: new Date(2000).toISOString() },
+    ])
+    const relColumns = await connection.query<{ id: string; created_at: string | number }>(
+      "SELECT id, created_at FROM eliza_relationships WHERE tenant_id = $1 AND agent_id = $2 ORDER BY created_at, id",
+      ["tenant-1", AGENT_A],
+    )
+    assert.deepStrictEqual(relColumns.rows.map((r) => [r.id, Number(r.created_at)]), [[rel2, 2000], [rel1, 3000]])
+    assert.deepStrictEqual((await adapter.getRelationships({})).map((r) => r.id), [rel2, rel1])
   }), orDie(tryPromise(() => adapter.close())))
 })
