@@ -1,0 +1,71 @@
+// spec/core/security.md, "A secret never appears in a log line"
+import { Effect } from "effect"
+import { assert, describe, it } from "@effect/vitest"
+import { redactTrailingArgs } from "../src/security/log-redaction.vibe"
+import {
+  collectPiiPromptLeaves,
+  PseudonymSession,
+  restorePseudonymsInValue,
+  substitutePseudonymsInValue,
+} from "../src/security/pii-pseudonymizer.vibe"
+import {
+  restoreSecretsInValue,
+  SecretSwapSession,
+  substituteSecretsInValue,
+} from "../src/security/secret-swap.vibe"
+import {
+  composeToolDiagnosticRedactor,
+  projectToolDiagnosticValue,
+} from "../src/security/tool-diagnostics.vibe"
+
+const SECRET = "sk-proj-abcdefghijklmnopqrstuvwxyz0123456789"
+const EMAIL = "alice@example.com"
+
+describe('object keys go through secret, PII, log and tool-diagnostic redaction (spec/core/security.md, "A secret never appears in a log line")', () => {
+  it("substitutes a secret held in an object key, not only in values", () => {
+    const session = new SecretSwapSession({ knownSecrets: { apiKey: SECRET } })
+    const out = Effect.runSync(
+      substituteSecretsInValue(session, { [SECRET]: "by-key", note: SECRET }),
+    ) as Record<string, unknown>
+    assert.notInclude(JSON.stringify(out), SECRET)
+    assert.strictEqual(Object.values(out).includes("by-key"), true)
+    assert.deepStrictEqual(
+      Effect.runSync(restoreSecretsInValue(session, out)),
+      { [SECRET]: "by-key", note: SECRET },
+    )
+  })
+
+  it("learns and substitutes PII held in an object key", () => {
+    const leaves = Effect.runSync(collectPiiPromptLeaves({ [EMAIL]: { visits: 3 } }))
+    assert.include(leaves.join("\n"), EMAIL)
+    const session = new PseudonymSession({ salt: "object-key" })
+    session.learnSpans(EMAIL, [{ kind: "email", value: EMAIL, start: 0, end: EMAIL.length }])
+    const out = Effect.runSync(
+      substitutePseudonymsInValue(session, { [EMAIL]: { visits: 3 } }),
+    ) as Record<string, unknown>
+    assert.notInclude(JSON.stringify(out), EMAIL)
+    assert.deepStrictEqual(Object.values(out), [{ visits: 3 }])
+    assert.deepStrictEqual(
+      Effect.runSync(restorePseudonymsInValue(session, out)),
+      { [EMAIL]: { visits: 3 } },
+    )
+  })
+
+  it("redacts secrets held in object keys in log values without dropping colliding keys", () => {
+    const [out] = redactTrailingArgs([
+      { [SECRET]: 1, "sk-proj-zyxwvutsrqponmlkjihgfedcba9876543210": 2 },
+    ]) as [Record<string, unknown>]
+    assert.notInclude(JSON.stringify(out), SECRET)
+    assert.notInclude(JSON.stringify(out), "zyxwvutsrqponmlkjihgfedcba")
+    assert.deepStrictEqual(Object.values(out).sort(), [1, 2])
+  })
+
+  it("redacts a secret held in an object key in tool diagnostics", () => {
+    const redact = composeToolDiagnosticRedactor({
+      redactSecrets: (text) => text.replaceAll(SECRET, "[REDACTED:SECRET]"),
+    })
+    const out = projectToolDiagnosticValue({ [SECRET]: "by-key" }, redact)
+    assert.notInclude(JSON.stringify(out), SECRET)
+    assert.deepStrictEqual(Object.values(out as Record<string, unknown>), ["by-key"])
+  })
+})

@@ -10,6 +10,7 @@ export type ToolDiagnosticTextRedactor = (text: string) => string
 module walk {
   import { ElizaError } from "../errors.vibe"
   import { isSensitiveKeyName } from "./redact.vibe"
+  import { uniqueOwnKey } from "../utils/type-guards.vibe"
   import { TOOL_DIAGNOSTIC_MASK, type ToolDiagnosticTextRedactor } from "./tool-diagnostics.vibe"
 
   const MAX_TOOL_DIAGNOSTIC_DEPTH = 8
@@ -144,13 +145,16 @@ module walk {
       projected.cause = projectData(value.cause, walk, depth + 1)
     }
     const target = projected as unknown as Record<string, unknown>
+    const usedKeys: Record<string, true> = {}
     for (const [key, entry] of Object.entries(value)) {
       if (key === "name" || key === "message" || key === "stack" || key === "cause") continue
+      const safeKey = uniqueOwnKey(usedKeys, walk.redactText(key))
+      defineOwnValue(usedKeys, safeKey, true)
       if (isPrivateToolField(key)) {
-        defineOwnValue(target, key, TOOL_DIAGNOSTIC_MASK)
+        defineOwnValue(target, safeKey, TOOL_DIAGNOSTIC_MASK)
         continue
       }
-      defineOwnValue(target, key, projectData(entry, walk, depth + 1))
+      defineOwnValue(target, safeKey, projectData(entry, walk, depth + 1))
     }
     return projected
   }
@@ -227,13 +231,14 @@ module walk {
     return changed ? projected : value
   }
 
-  function projectEntries(value: object, project: (key: string, entry: unknown) => unknown): unknown {
+  function projectEntries(value: object, walk: Walk, project: (key: string, entry: unknown) => unknown): unknown {
     let changed = false
     const projected: Record<string, unknown> = {}
     for (const [key, entry] of Object.entries(value)) {
       const next = project(key, entry)
-      if (next !== entry) changed = true
-      defineOwnValue(projected, key, next)
+      const safeKey = uniqueOwnKey(projected, walk.redactText(key))
+      if (next !== entry || safeKey !== key) changed = true
+      defineOwnValue(projected, safeKey, next)
     }
     return changed || Object.getPrototypeOf(value) !== Object.prototype ? projected : value
   }
@@ -297,14 +302,16 @@ module walk {
       let changed = false
       const projected: Record<string, unknown> = {}
       for (const [key, entry] of Object.entries(value)) {
+        const safeKey = uniqueOwnKey(projected, walk.redactText(key))
+        if (safeKey !== key) changed = true
         if (isPrivateToolField(key)) {
-          defineOwnValue(projected, key, TOOL_DIAGNOSTIC_MASK)
+          defineOwnValue(projected, safeKey, TOOL_DIAGNOSTIC_MASK)
           changed = true
           continue
         }
         const next = projectData(entry, walk, depth + 1)
         if (next !== entry) changed = true
-        defineOwnValue(projected, key, next)
+        defineOwnValue(projected, safeKey, next)
       }
       return changed || Object.getPrototypeOf(value) !== Object.prototype ? projected : value
     })
@@ -313,7 +320,7 @@ module walk {
   function projectDefinitionMap(value: unknown, walk: Walk, depth: number): unknown {
     if (!value || typeof value !== "object" || Array.isArray(value)) return projectData(value, walk, depth)
     return guarded(value, walk, depth, walk.defMapMemo, schemaCycle, () =>
-      projectEntries(value, (_name, schema) => isNameList(schema) ? schema : projectSchemaNode(schema, walk, depth + 1)))
+      projectEntries(value, walk, (_name, schema) => isNameList(schema) ? schema : projectSchemaNode(schema, walk, depth + 1)))
   }
 
   function isNameListMap(value: unknown): boolean {
@@ -324,7 +331,7 @@ module walk {
   export function projectSchemaNode(value: unknown, walk: Walk, depth: number): unknown {
     if (!value || typeof value !== "object" || Array.isArray(value)) return projectData(value, walk, depth)
     return guarded(value, walk, depth, walk.schemaMemo, schemaCycle, () =>
-      projectEntries(value, (key, entry) =>
+      projectEntries(value, walk, (key, entry) =>
         JSON_SCHEMA_DEFINITION_MAP_KEYS.has(key)
           ? projectDefinitionMap(entry, walk, depth + 1)
           : (key === "items" || JSON_SCHEMA_SCHEMA_ARRAY_KEYS.has(key)) && Array.isArray(entry)
@@ -344,7 +351,7 @@ module walk {
     return guarded(value, walk, depth, walk.toolMemo, toolSchemaCycle, () =>
       Array.isArray(value)
         ? projectItems(value, (entry) => projectToolDefinition(entry, walk, depth + 1))
-        : projectEntries(value, (key, entry) =>
+        : projectEntries(value, walk, (key, entry) =>
           TOOL_DEFINITION_SCHEMA_KEYS.has(key)
             ? projectSchemaNode(entry, walk, depth + 1)
             : key === "function"

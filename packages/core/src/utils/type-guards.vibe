@@ -85,3 +85,10 @@ export function defineOwnValue(target: object, key: PropertyKey, value: unknown)
     writable: true,
   })
 }
+
+export function uniqueOwnKey(target: object, key: string): string {
+  if (!Object.hasOwn(target, key)) return key
+  let suffix = 2
+  while (Object.hasOwn(target, `${key} (${suffix})`)) suffix += 1
+  return `${key} (${suffix})`
+}

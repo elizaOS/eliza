@@ -343,6 +343,7 @@ module walk {
     validArrayLength,
   } from "./pii-pseudonymizer.vibe"
   import { isRuntimeAbortSignal } from "./runtime-abort-signal.vibe"
+  import { uniqueOwnKey } from "../utils/type-guards.vibe"
 
   const AUTHORED_PII_SKIP_FIELDS: ReadonlySet<string> = new Set([
     "tools",
@@ -546,7 +547,7 @@ module walk {
         }
         const skipOpaqueImageValue = mediaType !== undefined &&
           inspectPiiWalk("imageField", () => opaqueImageField(mediaType, key, descriptor.value))
-        Object.defineProperty(next, key, {
+        Object.defineProperty(next, uniqueOwnKey(next, mapString(key)), {
           configurable: true,
           enumerable: true,
           value: skipOpaqueImageValue
