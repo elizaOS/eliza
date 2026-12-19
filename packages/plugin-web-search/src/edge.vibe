@@ -119,8 +119,8 @@ module node {
     try {
       const pending: unknown[] = [JSON.parse(text)]
       let visited = 0
-      while (pending.length > 0) {
-        const value = pending.pop()
+      while (visited < pending.length) {
+        const value = pending[visited]
         visited += 1
         if (visited > MAX_PROVIDER_JSON_NODES) {
           overflowed = true
@@ -168,7 +168,9 @@ module node {
         for (const url of recordUrls) sourceUrls.add(url)
         if (recordUrls.size === 1 && !recordContainsUnsafeUrl) {
           const [recordUrl] = recordUrls
-          sourceTextByUrl.set(recordUrl, JSON.stringify(scalarRecord))
+          if (!sourceTextByUrl.has(recordUrl)) {
+            sourceTextByUrl.set(recordUrl, JSON.stringify(scalarRecord))
+          }
         }
       }
     } catch {
