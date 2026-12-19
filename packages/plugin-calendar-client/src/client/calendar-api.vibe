@@ -138,15 +138,28 @@ function calendarsAnswer(reply: { readonly calendars: readonly CalendarSummary[]
 function nextAnswer(context: CalendarNextEventContext, options: CalendarFeedRequest): CalendarNextEventContext {
   const event = context?.event
   const names = event?.attendees?.flatMap((attendee) => attendee.displayName ?? attendee.email ?? [])
-  answered(event === null
+  // The read scope and the sources are what an answer names even when it
+  // holds no event: pin the window that was asked for, and refuse sources
+  // naming another calendar, grant, or side. An empty answer to a named
+  // calendar/grant/side must still name it through its sources — an
+  // all-null context computed for someone else names nothing asked for.
+  const sources = context?.calendarSources
+  const scopeNamesAsk = context?.readScope?.selection === "next_event"
+    && sameInstant(options.timeMin, context.readScope.timeMin) && sameInstant(options.timeMax, context.readScope.timeMax)
+    && Array.isArray(sources) && sources.every((source) =>
+      (options.calendarId === undefined || source.key?.calendarId === options.calendarId)
+      && (options.grantId === undefined || source.key?.grantId === options.grantId)
+      && (options.side === undefined || source.key?.side === options.side))
+  answered(scopeNamesAsk && (event === null
     ? context.startsAt === null && context.startsInMinutes === null && context.attendeeCount === 0
       && Array.isArray(context.attendeeNames) && context.attendeeNames.length === 0 && context.location === null
+      && ((options.calendarId === undefined && options.grantId === undefined && options.side === undefined) || sources.length > 0)
     : event !== undefined && eventMatches(event, options) && context.startsAt === event.startAt
       && context.attendeeCount === event.attendees?.length
       && Array.isArray(context.attendeeNames) && context.attendeeNames.length === names?.length
       && context.attendeeNames.every((name, index) => name === names[index])
       && context.startsInMinutes === Math.round((Date.parse(event.startAt) - Date.parse(context.timeReference?.asOf)) / 60_000)
-      && context.location === (event.location === "" ? null : event.location), "the next event")
+      && context.location === (event.location === "" ? null : event.location)), "the next event")
   return context
 }
 
@@ -173,9 +186,14 @@ function changeAnswer(reply: CalendarChangeReply, operation: CalendarMutationOpe
     && (calendarId === undefined || receipt.source?.calendarId === calendarId), "the changed event")
   if ("deleted" in reply) {
     answered(reply.deleted === true && receipt.event === null
-      && (reply.event === null ? receipt.target === null : reply.event.id === receipt.target?.id), "the deleted event")
+      && (reply.event === null ? receipt.target === null
+        : typeof reply.event?.id === "string" && reply.event.id !== "" && reply.event.id === receipt.target?.id), "the deleted event")
   } else {
-    answered(reply.event !== null && reply.event.id === receipt.event?.id
+    // Both echoed ids must be named strings: an id-less event echo matching
+    // an id-less receipt echo (undefined === undefined) names nothing, and a
+    // receipt-only reply with no event key is refused the same uniform way.
+    answered(typeof reply.event?.id === "string" && reply.event.id !== ""
+      && typeof receipt.event?.id === "string" && reply.event.id === receipt.event.id
       && (eventId !== undefined || reply.event.id === receipt.eventId), "the changed event")
   }
   return reply
