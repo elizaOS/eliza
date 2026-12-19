@@ -15,7 +15,7 @@ import {
   safeSlackHttpsUrl,
   slackMessagePermalink,
 } from "./rich.vibe"
-import { SlackLost, slackMethod, slackReadMethod, slackTsMicros, slackTsOf, slackUploadBytes, type SlackFailure, type SlackWeb } from "./web.vibe"
+import { SlackLost, SlackRefused, slackMethod, slackReadMethod, slackTsMicros, slackTsOf, slackUploadBytes, type SlackFailure, type SlackWeb } from "./web.vibe"
 
 export const OptString = Schema.optionalKey(Schema.NullOr(Schema.String))
 const ChannelText = Schema.optionalKey(Schema.NullOr(Schema.Struct({ value: OptString })))
@@ -392,9 +392,11 @@ function seenOf(message: SlackMessageRecord, owner: string): SlackSeen {
   return { ts: slackTsMicros(message.ts), fromOwner: message.user === owner, mentionsOwner: slackMentions(message.text ?? "", owner), system: slackIsSystem(message.subtype) }
 }
 
-const cursorPage = (cursor: string | undefined) => {
-  const offset = cursor === undefined ? 0 : Number(cursor)
-  return Number.isSafeInteger(offset) && offset >= 0 ? offset : 0
+/** The offset a conversations cursor names, or undefined when it names none: a malformed cursor is refused, not read as page one. */
+export const slackCursorPage = (cursor: string | undefined): number | undefined => {
+  if (cursor === undefined) return 0
+  const offset = Number(cursor)
+  return Number.isSafeInteger(offset) && offset >= 0 && String(offset) === cursor ? offset : undefined
 }
 
 export interface SlackUploadFileInput {
@@ -863,7 +865,8 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
         views.push(view)
       }
       if (caches.get(accountId) !== cache || cache.conversationsEpoch !== epoch) throw new SlackLost({ stage: "interrupted" })
-      const offset = cursorPage(cursor)
+      const offset = slackCursorPage(cursor)
+      if (offset === undefined) throw new SlackRefused({ code: "invalid_cursor" })
       const shown = views.slice(offset, offset + pageSize)
       return { conversations: shown, ...(offset + pageSize < views.length ? { nextCursor: String(offset + pageSize) } : {}) }
     },

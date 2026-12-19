@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { slackCursorPage } from "../src/user/workspace.vibe"
+
+it("a malformed conversations cursor names no page instead of repeating the first", () => {
+  assert.strictEqual(slackCursorPage(undefined), 0)
+  assert.strictEqual(slackCursorPage("0"), 0)
+  assert.strictEqual(slackCursorPage("50"), 50)
+  for (const bad of ["abc", "-1", "1.5", "", " 50", "050", "99999999999999999999"]) {
+    assert.strictEqual(slackCursorPage(bad), undefined, bad)
+  }
+})
