@@ -72,22 +72,28 @@ export interface GrantMonth {
   readonly fullEndsAt: number
 }
 
-const lifetimeMonthsAhead = 3
+const grantMonthsAhead = 3
 
-function grantMonths(grant: GrantTerm, now: number): ReadonlyArray<GrantMonth> {
+export function grantMonths(grant: GrantTerm, now: number): ReadonlyArray<GrantMonth> {
   const monthAt = (month: number): GrantMonth => {
     const fullEndsAt = addUtcMonths(grant.effectiveFrom, month + 1)
     return { month, startsAt: addUtcMonths(grant.effectiveFrom, month), endsAt: grant.effectiveUntil === null ? fullEndsAt : Math.min(fullEndsAt, grant.effectiveUntil), fullEndsAt }
   }
+  const from = new Date(grant.effectiveFrom)
+  const at = new Date(now)
+  let current = Math.max(0, (at.getUTCFullYear() - from.getUTCFullYear()) * 12 + at.getUTCMonth() - from.getUTCMonth())
+  if (current > 0 && addUtcMonths(grant.effectiveFrom, current) > now) current -= 1
   if (grant.effectiveUntil === null) {
-    const from = new Date(grant.effectiveFrom)
-    const at = new Date(now)
-    let current = Math.max(0, (at.getUTCFullYear() - from.getUTCFullYear()) * 12 + at.getUTCMonth() - from.getUTCMonth())
-    if (current > 0 && addUtcMonths(grant.effectiveFrom, current) > now) current -= 1
-    return Array.from({ length: lifetimeMonthsAhead }, (_, offset) => monthAt(current + offset))
+    return Array.from({ length: grantMonthsAhead }, (_, offset) => monthAt(current + offset))
   }
+  // Cap finite grants like lifetime ones: opening every remaining month
+  // up front creates one period row per month of the whole term (and the
+  // hourly sweep re-reads each one), however far out effectiveUntil is.
+  // Later months open on later sweeps as they come within the window.
+  // Starting at the current month drops no backfill: elapsed windows
+  // were already skipped by the endsAt > now filter below.
   const months: GrantMonth[] = []
-  for (let month = 0; addUtcMonths(grant.effectiveFrom, month) < grant.effectiveUntil; month += 1) {
+  for (let month = current; months.length < grantMonthsAhead && addUtcMonths(grant.effectiveFrom, month) < grant.effectiveUntil; month += 1) {
     const window = monthAt(month)
     if (window.endsAt > now) months.push(window)
   }

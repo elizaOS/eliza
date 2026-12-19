@@ -1,0 +1,30 @@
+import { assert, describe, it } from "@effect/vitest"
+import { grantMonths } from "../src/billing/allowance.vibe"
+
+const grant = (effectiveFrom: number, effectiveUntil: number | null) => ({
+  id: "g1", planKey: "pro" as never, effectiveFrom, effectiveUntil,
+})
+const jan = Date.UTC(2026, 0, 15)
+
+describe("grantMonths finite window", () => {
+  it.effect("opens only the months inside a finite grant ending within the window", effect () => {
+    const months = grantMonths(grant(jan, Date.UTC(2026, 2, 20)), jan)
+    try Effect.try(() => assert.deepStrictEqual(months.map((m) => m.month), [0, 1, 2]))
+    try Effect.try(() => assert.strictEqual(months[2].endsAt, Date.UTC(2026, 2, 20)))
+  })
+
+  it.effect("caps a far-out finite grant at three months ahead", effect () => {
+    const months = grantMonths(grant(jan, Date.UTC(2028, 0, 15)), jan)
+    try Effect.try(() => assert.deepStrictEqual(months.map((m) => m.month), [0, 1, 2]))
+  })
+
+  it.effect("starts a future grant at its first month", effect () => {
+    const months = grantMonths(grant(Date.UTC(2026, 5, 15), Date.UTC(2027, 5, 15)), jan)
+    try Effect.try(() => assert.deepStrictEqual(months.map((m) => m.month), [0, 1, 2]))
+  })
+
+  it.effect("opens no elapsed month when the first sweep runs late", effect () => {
+    const months = grantMonths(grant(jan, Date.UTC(2027, 0, 15)), Date.UTC(2026, 6, 20))
+    try Effect.try(() => assert.deepStrictEqual(months.map((m) => m.month), [6, 7, 8]))
+  })
+})
