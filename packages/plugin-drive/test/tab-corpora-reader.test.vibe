@@ -1,0 +1,73 @@
+// spec/drive/index.md, "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval"
+import { assert, describe, it } from "@effect/vitest"
+import { readDriveCorpora, readDriveTab } from "../src/agent/read-actions.vibe"
+
+describe("One reader for the Drive tab a call names, however it is spelled", () => {
+  it("reads the seven canonical tabs", () => {
+    assert.strictEqual(readDriveTab("home"), "home")
+    assert.strictEqual(readDriveTab("starred"), "starred")
+    assert.strictEqual(readDriveTab("shared"), "shared")
+    assert.strictEqual(readDriveTab("files"), "files")
+    assert.strictEqual(readDriveTab("recent"), "recent")
+    assert.strictEqual(readDriveTab("trash"), "trash")
+    assert.strictEqual(readDriveTab("storage"), "storage")
+  })
+
+  it("reads the plain names for each tab", () => {
+    assert.strictEqual(readDriveTab("favourites"), "starred")
+    assert.strictEqual(readDriveTab("shared with me"), "shared")
+    assert.strictEqual(readDriveTab("my drive"), "files")
+    assert.strictEqual(readDriveTab("all files"), "files")
+    assert.strictEqual(readDriveTab("recently used"), "recent")
+    assert.strictEqual(readDriveTab("bin"), "trash")
+    assert.strictEqual(readDriveTab("quota"), "storage")
+  })
+
+  it("folds case, padding, separators, trailing stops and fullwidth spellings", () => {
+    assert.strictEqual(readDriveTab(" Starred "), "starred")
+    assert.strictEqual(readDriveTab("shared-with-me"), "shared")
+    assert.strictEqual(readDriveTab("Trash."), "trash")
+    assert.strictEqual(readDriveTab("ｒｅｃｅｎｔ"), "recent")
+  })
+
+  it("names nothing for a word that names no tab, keeping the home fallback", () => {
+    assert.strictEqual(readDriveTab("frobnicate"), undefined)
+    assert.strictEqual(readDriveTab("constructor"), undefined)
+    assert.strictEqual(readDriveTab("sta\u200brred"), undefined)
+    assert.strictEqual(readDriveTab(""), undefined)
+    assert.strictEqual(readDriveTab(null), undefined)
+    assert.strictEqual(readDriveTab(undefined), undefined)
+  })
+})
+
+describe("One reader for the Drive corpus a call names, however it is spelled", () => {
+  it("reads the three canonical corpora", () => {
+    assert.strictEqual(readDriveCorpora("user"), "user")
+    assert.strictEqual(readDriveCorpora("drive"), "drive")
+    assert.strictEqual(readDriveCorpora("allDrives"), "allDrives")
+  })
+
+  it("reads the plain names for each corpus", () => {
+    assert.strictEqual(readDriveCorpora("my drive"), "user")
+    assert.strictEqual(readDriveCorpora("personal"), "user")
+    assert.strictEqual(readDriveCorpora("shared drive"), "drive")
+    assert.strictEqual(readDriveCorpora("all drives"), "allDrives")
+    assert.strictEqual(readDriveCorpora("everywhere"), "allDrives")
+  })
+
+  it("folds case, padding, separators, trailing stops and fullwidth spellings", () => {
+    assert.strictEqual(readDriveCorpora(" AllDrives "), "allDrives")
+    assert.strictEqual(readDriveCorpora("all-drives"), "allDrives")
+    assert.strictEqual(readDriveCorpora("User."), "user")
+    assert.strictEqual(readDriveCorpora("ｄｒｉｖｅ"), "drive")
+  })
+
+  it("names nothing for a word that names no corpus, keeping the default corpus", () => {
+    assert.strictEqual(readDriveCorpora("frobnicate"), undefined)
+    assert.strictEqual(readDriveCorpora("constructor"), undefined)
+    assert.strictEqual(readDriveCorpora("all\u200bdrives"), undefined)
+    assert.strictEqual(readDriveCorpora(""), undefined)
+    assert.strictEqual(readDriveCorpora(null), undefined)
+    assert.strictEqual(readDriveCorpora(undefined), undefined)
+  })
+})
