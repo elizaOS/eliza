@@ -22,6 +22,9 @@ export effect function findEquivalentFact(
     if (!isActiveMemoryEvidence(candidate)) continue
     if (!candidate.id || candidate.id === memory.id) continue
     if ((candidate.entityId ?? null) !== (memory.entityId ?? null)) continue
+    if ((candidate.agentId ?? null) !== (memory.agentId ?? null)) continue
+    if ((candidate.worldId ?? null) !== (memory.worldId ?? null)) continue
+    if ((candidate.metadata?.scope ?? "private") !== (memory.metadata?.scope ?? "private")) continue
     if (candidate.content.text?.trim() === key) return candidate
   }
   return null
