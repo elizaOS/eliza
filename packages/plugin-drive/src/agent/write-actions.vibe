@@ -49,6 +49,19 @@ function workspaceBatch(json: string): { readonly value: typeof workspaceEdits.T
   return issue ? { refused: issue.detail, ...toldOwner(issue.detail) } : decoded
 }
 
+/** Why these sheet tab titles cannot be added to a fresh spreadsheet, or undefined when they can. */
+export function sheetTabTitlesRefusal(titles: readonly string[]): string | undefined {
+  const seen = new Set<string>(["sheet1"])
+  for (const raw of titles) {
+    const tab = raw.trim()
+    if (tab === "" || tab.length > 100 || /[:\\/?*[\]]/.test(tab) || seen.has(tab.toLowerCase())) {
+      return `sheetTitles must be unique tab titles of 1-100 characters without : \\ / ? * [ ] and must not repeat the default "Sheet1" tab; got "${tab}".`
+    }
+    seen.add(tab.toLowerCase())
+  }
+  return undefined
+}
+
 function invalidIdRefusal(field: string): Refused {
   return { refused: `Invalid ${field}: must match ^[A-Za-z0-9_-]{1,256}$.` }
 }
@@ -259,10 +272,12 @@ export const driveEditAction = defineAction(driveEdit, {
       const folderId = givenText(asked.folderId)
       if (folderId !== undefined && !isValidDriveId(folderId)) return invalidIdRefusal("folderId")
       if (asked.title.trim() === "") return { refused: "title must not be empty." }
-      const sheetTitles = givenTexts(asked.sheetTitles)
+      const sheetTitles = givenTexts(asked.sheetTitles)?.map((t) => t.trim())
+      const tabRefusal = sheetTitles === undefined ? undefined : sheetTabTitlesRefusal(sheetTitles)
+      if (tabRefusal !== undefined) return { refused: tabRefusal }
       const gate = await gateDriveWrite(tools, "OpMake", asked, {
         operation: "create_sheet", highRisk: false, targetLabel: asked.title.trim(), summary: `Create Google Sheet "${sanitizeDriveLabel(asked.title)}"`,
-        details: { title: asked.title, ...(folderId ? { folderId } : {}) },
+        details: { title: asked.title, ...(folderId ? { folderId } : {}), ...(sheetTitles?.length ? { sheetTitles } : {}) },
       })
       if (gate.kind === "stop") return gate.result
       const outcome = await gate.run(effect (client, scope, acknowledge) => {
@@ -271,8 +286,7 @@ export const driveEditAction = defineAction(driveEdit, {
         }, scope)
         acknowledge()
         if (sheetTitles && sheetTitles.length > 0) {
-          const requests = sheetTitles.filter((t) => t.trim() !== "").map((t) => buildSheetAddTab(t.trim()))
-          if (requests.length > 0) try client.batchUpdateSheet(created.id, requests, scope)
+          try client.batchUpdateSheet(created.id, sheetTitles.map(buildSheetAddTab), scope)
         }
         return created
       })
