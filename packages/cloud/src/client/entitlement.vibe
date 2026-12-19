@@ -139,6 +139,7 @@ export async function verifyEntitlement(token: string, expected: EntitlementExpe
   if (claims.exp <= claims.iat || claims.exp - claims.iat > maxEntitlementLifetimeSeconds) throw invalid("LifetimeTooLong")
   if (claims.iat * millisPerSecond > expected.now + clockSkewSeconds * millisPerSecond) throw invalid("IssuedInFuture")
   if (claims.exp * millisPerSecond <= expected.now) throw invalid("Expired")
+  if (claims.plan_allowance !== null && claims.plan_allowance.remaining > claims.plan_allowance.granted) throw invalid("BadClaims")
   return claims
 }
 
