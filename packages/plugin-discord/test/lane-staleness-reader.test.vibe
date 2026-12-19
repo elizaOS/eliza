@@ -1,0 +1,74 @@
+// spec/discord/voice.md, "Story: Manage Discord voice claims, lane playback, and live transcription without leaks"; spec/discord/index.md, "A stale response is tagged, suppressed, or left alone by its policy"
+import { assert, describe, it } from "@effect/vitest"
+import { readDiscordStalenessBehavior } from "../src/types.vibe"
+import { normalizeDiscordAudioLane, readDiscordAudioLane } from "../src/voice.vibe"
+
+describe("One reader for the audio lane a call names, however it is spelled", () => {
+  it("reads the four canonical lanes", () => {
+    assert.strictEqual(readDiscordAudioLane("tts"), "tts")
+    assert.strictEqual(readDiscordAudioLane("music"), "music")
+    assert.strictEqual(readDiscordAudioLane("sfx"), "sfx")
+    assert.strictEqual(readDiscordAudioLane("ambient"), "ambient")
+  })
+
+  it("reads the plain names for each lane", () => {
+    assert.strictEqual(readDiscordAudioLane("speech"), "tts")
+    assert.strictEqual(readDiscordAudioLane("text-to-speech"), "tts")
+    assert.strictEqual(readDiscordAudioLane("song"), "music")
+    assert.strictEqual(readDiscordAudioLane("soundtrack"), "music")
+    assert.strictEqual(readDiscordAudioLane("sound effects"), "sfx")
+    assert.strictEqual(readDiscordAudioLane("fx"), "sfx")
+    assert.strictEqual(readDiscordAudioLane("ambience"), "ambient")
+    assert.strictEqual(readDiscordAudioLane("background music"), "ambient")
+  })
+
+  it("folds case, padding, separators, trailing stops and fullwidth spellings", () => {
+    assert.strictEqual(readDiscordAudioLane(" Music "), "music")
+    assert.strictEqual(readDiscordAudioLane("Ambient."), "ambient")
+    assert.strictEqual(readDiscordAudioLane("ｍｕｓｉｃ"), "music")
+  })
+
+  it("names nothing for a word that names no lane, keeping the tts fallback", () => {
+    assert.strictEqual(readDiscordAudioLane("frobnicate"), undefined)
+    assert.strictEqual(readDiscordAudioLane("audio"), undefined)
+    assert.strictEqual(readDiscordAudioLane("sound"), undefined)
+    assert.strictEqual(readDiscordAudioLane("mus\u200bic"), undefined)
+    assert.strictEqual(readDiscordAudioLane("constructor"), undefined)
+    assert.strictEqual(normalizeDiscordAudioLane("frobnicate"), "tts")
+    assert.strictEqual(normalizeDiscordAudioLane(null), "tts")
+    assert.strictEqual(normalizeDiscordAudioLane(undefined), "tts")
+  })
+})
+
+describe("One reader for the staleness behaviour an operator names, however it is spelled", () => {
+  it("reads the three canonical behaviours", () => {
+    assert.strictEqual(readDiscordStalenessBehavior("tag"), "tag")
+    assert.strictEqual(readDiscordStalenessBehavior("skip"), "skip")
+    assert.strictEqual(readDiscordStalenessBehavior("ignore"), "ignore")
+  })
+
+  it("reads the words the spec uses and the plain synonyms for each", () => {
+    assert.strictEqual(readDiscordStalenessBehavior("tagged"), "tag")
+    assert.strictEqual(readDiscordStalenessBehavior("mark"), "tag")
+    assert.strictEqual(readDiscordStalenessBehavior("suppressed"), "skip")
+    assert.strictEqual(readDiscordStalenessBehavior("drop"), "skip")
+    assert.strictEqual(readDiscordStalenessBehavior("left alone"), "ignore")
+    assert.strictEqual(readDiscordStalenessBehavior("leave alone"), "ignore")
+  })
+
+  it("folds case, padding, separators, trailing stops and fullwidth spellings", () => {
+    assert.strictEqual(readDiscordStalenessBehavior(" Skip "), "skip")
+    assert.strictEqual(readDiscordStalenessBehavior("Ignore."), "ignore")
+    assert.strictEqual(readDiscordStalenessBehavior("ｓｋｉｐ"), "skip")
+  })
+
+  it("names nothing for a word that names no behaviour", () => {
+    assert.strictEqual(readDiscordStalenessBehavior("frobnicate"), undefined)
+    assert.strictEqual(readDiscordStalenessBehavior("off"), undefined)
+    assert.strictEqual(readDiscordStalenessBehavior("none"), undefined)
+    assert.strictEqual(readDiscordStalenessBehavior("sk\u200bip"), undefined)
+    assert.strictEqual(readDiscordStalenessBehavior("constructor"), undefined)
+    assert.strictEqual(readDiscordStalenessBehavior(undefined), undefined)
+    assert.strictEqual(readDiscordStalenessBehavior(42), undefined)
+  })
+})

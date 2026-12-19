@@ -17,6 +17,7 @@ import {
   parseBoolSetting,
   parseIntSetting,
   parseStringListSetting,
+  readDiscordStalenessBehavior,
   type DiscordAccountConfig,
   type DiscordDmPolicy,
   type DiscordGroupPolicy,
@@ -81,11 +82,7 @@ export function resolveDiscordGroupPolicy(raw?: unknown): DiscordGroupPolicy {
 }
 
 export function resolveDiscordStalenessBehavior(raw?: unknown): DiscordStalenessBehavior {
-  if (typeof raw !== "string") return "tag"
-  const normalized = raw.trim().toLowerCase()
-  if (normalized === "skip") return "skip"
-  if (normalized === "ignore") return "ignore"
-  return "tag"
+  return readDiscordStalenessBehavior(raw) ?? "tag"
 }
 
 export function getMultiAccountConfig(runtime: IAgentRuntime): DiscordMultiAccountConfig {
