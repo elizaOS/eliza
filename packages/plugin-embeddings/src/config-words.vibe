@@ -41,6 +41,9 @@ export function readEmbeddingSwitch(value: unknown): boolean | undefined {
   if (value === 1) return true
   if (value === 0) return false
   if (typeof value !== "string") return undefined
+  // A leading sign is not a separator: "-1" names neither side, exactly
+  // like numeric -1, instead of folding into the "1" table word.
+  if (/^[+-]\d/.test(cleanConfigText(value))) return undefined
   const folded = foldConfigWord(value)
   return folded.length > 0 && Object.hasOwn(SWITCH_WORDS, folded)
     ? SWITCH_WORDS[folded]
