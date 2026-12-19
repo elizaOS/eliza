@@ -110,7 +110,9 @@ function formatCompleteActionResultText(
   reference?: string,
 ): string {
   const trimmed = text.trim()
-  return reference ? `${trimmed}\n\nFull output: ${reference}` : trimmed
+  if (!reference) return trimmed
+  const suffix = `Full output: ${reference}`
+  return trimmed === suffix || trimmed.endsWith(`\n\n${suffix}`) ? trimmed : `${trimmed}\n\n${suffix}`
 }
 
 export function collectActionResultSizeWarnings(
