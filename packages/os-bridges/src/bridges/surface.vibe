@@ -12,6 +12,7 @@ export function surfaceBridgeText(value: string): string {
 
 const surfaceBridgeValueIdFields = new Set(["owner", "session", "process", "storage", "reason", "presentation", "kind", "source"])
 export function surfaceBridgeValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (depth > 100) throw new Error("Value nested too deeply to clean")
   if (typeof value === "string") {
     if (surfaceBridgeValueIdFields.has(field)) return surfaceBridgeText(value)
     return value
@@ -178,12 +179,23 @@ schema HelperReturnFailed { code: string }
 schema HelperWindowClosed { reason: "website-opened" | "permission-revoked" }
 
 export function sameRealm(realm: SurfaceOwnerOptions, event: SurfaceOwnerOptions): boolean {
-  return surfaceBridgeText(event.owner) === surfaceBridgeText(realm.owner) && surfaceBridgeText(event.session) === surfaceBridgeText(realm.session) && event.epoch === realm.epoch
+  // Realm ids are issued canonically: a non-canonical realm never matches,
+  // so two issued realms differing only by invisible characters cannot
+  // collide. A canonical realm still hears a notice whose owner/session
+  // spelling carries invisible characters.
+  return surfaceBridgeText(realm.owner) === realm.owner && surfaceBridgeText(realm.session) === realm.session &&
+    surfaceBridgeText(event.owner) === realm.owner && surfaceBridgeText(event.session) === realm.session && event.epoch === realm.epoch
 }
 
 function heard<A>(shape: Schema.Codec<A>, deliver: (value: A) => void): (raw: unknown) => void {
   return (raw) => {
-    const decoded = Schema.decodeUnknownOption(shape)(surfaceBridgeValue(raw))
+    let cleaned: unknown
+    try {
+      cleaned = surfaceBridgeValue(raw)
+    } catch {
+      return // cleaned-key collision / over-deep: drop like a failed decode
+    }
+    const decoded = Schema.decodeUnknownOption(shape)(cleaned)
     if (Option.isSome(decoded)) deliver(decoded.value)
   }
 }
