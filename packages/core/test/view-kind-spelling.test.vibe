@@ -1,0 +1,36 @@
+// spec/core/views.md, "Story: Deliver a completed action to the intended view"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  isViewKindEnabled,
+  isViewVisible,
+  resolveViewKind,
+} from "../src/views/declarations.vibe"
+
+describe("resolveViewKind", () => {
+  it("reads a view kind however its case or padding is spelled", () => {
+    assert.strictEqual(
+      resolveViewKind({ viewKind: " Developer " as never }),
+      "developer",
+    )
+    assert.strictEqual(
+      resolveViewKind({ viewKind: "PREVIEW" as never }),
+      "preview",
+    )
+    assert.strictEqual(
+      isViewVisible(
+        { viewKind: " Developer " as never },
+        { developer: true, preview: false },
+      ),
+      true,
+    )
+  })
+
+  it("still defaults an unnamed or unknown kind to release", () => {
+    assert.strictEqual(resolveViewKind(undefined), "release")
+    assert.strictEqual(resolveViewKind({ viewKind: "bogus" as never }), "release")
+    assert.strictEqual(
+      isViewKindEnabled("bogus" as never, { developer: true, preview: true }),
+      false,
+    )
+  })
+})
