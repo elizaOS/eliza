@@ -2,7 +2,7 @@
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { defineAction, type FiledOn, type Handled, type Memory, type Plugin, type Refused } from "@elizaos/core"
 import type { Sender } from "../gen/_machine.ts"
-import { isoEpochDay, statedNetworkWindow } from "./dates.vibe"
+import { isoEpochDay, localEpochDay, statedNetworkWindow } from "./dates.vibe"
 import type { MaybeText } from "../gen/core__actionInput.effect.vibe"
 import { initial, machineOver, effectiveNetworkAvailability, networkRelay, networkSetState, networkUpdates, networkUpdatesFor, networkWindow, Schemas, validNetworkAvailability, type Availability, type AvailabilityCue, type AvailabilityRequest, type MemberTurn, type NetworkAction, type NetworkOutcome, type NetworkRelayInput, type NetworkSetStateInput } from "../gen/network.effect.vibe"
 import * as From from "./senders.auth.vibe"
@@ -128,7 +128,7 @@ export function createNetworkEdgePlugin(options: { readonly service: NetworkServ
   effect function setState(input: NetworkSetStateInput, by: typeof From.host) {
     const evidence = given(input.evidence)?.trim() || host.text
     const at = try Clock.currentTimeMillis
-    const localDay = isoEpochDay(new Intl.DateTimeFormat("en-CA", { timeZone: host.timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at))
+    const localDay = localEpochDay(host.timeZone, at)
     const request: AvailabilityRequest = { requested: availabilityOf[input.state], suggested: { begins: isoEpochDay(given(input.starts)), ends: isoEpochDay(given(input.until)) }, today: localDay, words: { bodyUnits: turn.messageUnits, quoteUnits: units(evidence), quoteOffset: host.text.indexOf(evidence), cue: cue(evidence), statedWindow: localDay < 0 ? { begins: -1, ends: -1 } : statedNetworkWindow(host.text, localDay) } }
     const note = given(input.note)
     if ((note?.length ?? 0) > 280 || !validNetworkAvailability(request)) return failed("Those dates or that availability do not match the member's request.")
