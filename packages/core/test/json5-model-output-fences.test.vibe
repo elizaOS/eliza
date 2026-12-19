@@ -214,3 +214,37 @@ it.effect("Read whole model responses with formal and compact fences (spec/core/
     unlabeled: '{"ok": true}',
   })
 })
+
+it.effect("parseJsonObject repairs Python-style literals in model output (spec/core/execution.md, \"Story: Settle an action before publishing its callback\")", effect () => {
+  assert.deepStrictEqual({
+    trueLiteral: parseJsonObject('{"ok":True}'),
+    falseAndNone: parseJsonObject('{"a":False,"b":None}'),
+    nested: parseJsonObject('{"a":[True,None,{"b":False}]}'),
+    prose: parseJsonObject('Result: {"ok":True} done'),
+    escapeAndLiteral: parseJsonObject('{"a":"\\x","b":True}'),
+    arrayWrapped: parseJsonObject('[{"ok":True}]'),
+    literalInString: parseJsonObject('{"a":"True"}'),
+    literalAsKey: parseJsonObject('{"True":1}'),
+    escapedQuoteString: parseJsonObject('{"a":"b\\"True"}'),
+    suffixedLiteral: parseJsonObject('{"a":Truex}'),
+    prefixedLiteral: parseJsonObject('{"a":xTrue}'),
+    partialLiteral: parseJsonObject('{"a":tru}'),
+    undefinedLiteral: parseJsonObject('{"a":undefined}'),
+    missingValue: parseJsonObject('{"a":}'),
+  }, {
+    trueLiteral: { ok: true },
+    falseAndNone: { a: false, b: null },
+    nested: { a: [true, null, { b: false }] },
+    prose: { ok: true },
+    escapeAndLiteral: { a: "\\x", b: true },
+    arrayWrapped: { ok: true },
+    literalInString: { a: "True" },
+    literalAsKey: { True: 1 },
+    escapedQuoteString: { a: 'b"True' },
+    suffixedLiteral: null,
+    prefixedLiteral: null,
+    partialLiteral: null,
+    undefinedLiteral: null,
+    missingValue: null,
+  })
+})
