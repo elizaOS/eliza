@@ -74,7 +74,9 @@ import {
   resolveDiscordCommandAuthorized,
   resolveDiscordGuildEntry,
   resolveDiscordManageServerDestination,
+  resolveDiscordRuntimeEntityId,
   resolveDiscordShouldRequireMention,
+  resolveElizaOwnerEntityId,
   resolveGuildManagementGates,
   shouldEnable,
   transformCommandToDiscordApi,
@@ -632,6 +634,47 @@ describe("Route Discord messages and commands through the account that received 
     const asciiName = ascii?.name ?? ""
     try Effect.try(() => assert.strictEqual(asciiName, "y".repeat(100)))
     try Effect.try(() => assert.strictEqual(asciiName, asciiName.toWellFormed()))
+  })
+
+  it.effect("Attributes an /ask turn from the configured Discord owner to the owner entity (spec/discord/index.md, \"Account DM and guild rules decide admission before an agent turn\")", () => effect {
+    const runtime = try makeRuntime({
+      ELIZA_DISCORD_OWNER_USER_IDS_JSON: '["123456789012345678"]',
+    })
+    const seen: string[] = []
+    runtime.messageService = {
+      handleMessage: async (_runtime: unknown, memory: Memory, callback?: (reply: { text: string }) => Promise<unknown[]>) => {
+        seen.push(memory.entityId)
+        if (callback) await callback({ text: "answer" })
+        return undefined
+      },
+    } as never
+    const ownerAsk = try promise(() => handleSlashCommand("ask", {
+      runtime,
+      accountId: "default",
+      userId: "123456789012345678",
+      username: "owner",
+      channelId: "222222222222222222",
+      role: "OWNER",
+      options: { message: "hello" },
+      reply: async () => undefined,
+    }))
+    const guestAsk = try promise(() => handleSlashCommand("ask", {
+      runtime,
+      accountId: "default",
+      userId: "222222222222222222",
+      username: "guest",
+      channelId: "222222222222222222",
+      role: "USER",
+      options: { message: "hello" },
+      reply: async () => undefined,
+    }))
+    try Effect.try(() => {
+      assert.strictEqual(ownerAsk.reply, "answer")
+      assert.strictEqual(guestAsk.reply, "answer")
+      assert.strictEqual(seen[0], resolveElizaOwnerEntityId(runtime))
+      assert.strictEqual(seen[1], resolveDiscordRuntimeEntityId(runtime, "222222222222222222", "default"))
+      assert.notStrictEqual(seen[0], seen[1])
+    })
   })
 })
 

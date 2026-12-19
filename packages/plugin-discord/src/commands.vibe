@@ -16,6 +16,7 @@ import {
   type Event as PairEvent,
   type PairingGateState,
 } from "../gen/discord__guildManagement.effect.vibe"
+import { resolveDiscordRuntimeEntityId } from "./access.vibe"
 import {
   boundedJsonProbe,
   defaultDiscordStateDir,
@@ -596,7 +597,7 @@ function registerBuiltInSlashCommands(): void {
           const scope = `discord:${ctx.accountId}`
           const incoming: Memory = {
             id: createUniqueUuid(ctx.runtime, `${scope}:ask:${ctx.userId}:${Date.now()}`),
-            entityId: createUniqueUuid(ctx.runtime, `${scope}:user:${ctx.userId}`),
+            entityId: resolveDiscordRuntimeEntityId(ctx.runtime, ctx.userId, ctx.accountId),
             roomId: createUniqueUuid(ctx.runtime, `${scope}:channel:${ctx.channelId}`),
             worldId: createUniqueUuid(ctx.runtime, `${scope}:world:${ctx.guildId ?? ctx.userId}`),
             agentId: ctx.runtime.agentId,
