@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { readBoundedXReplyData } from "../src/client.vibe"
+
+it("readBoundedXReplyData parses a small reply, keeps plain text, and refuses an oversized one", async () => {
+  assert.deepStrictEqual(await readBoundedXReplyData(new Response('{"ok":true}')), { ok: true })
+  assert.strictEqual(await readBoundedXReplyData(new Response("plain")), "plain")
+  let refused = false
+  try {
+    await readBoundedXReplyData(new Response("x".repeat(4_194_305)))
+  } catch {
+    refused = true
+  }
+  assert.strictEqual(refused, true)
+})
