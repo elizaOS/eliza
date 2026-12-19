@@ -13,4 +13,10 @@ it("An agent event reads past its spelling", () => {
   const client = agentClient(plugin as never)
   void client.addListener("stream\u2066Data" as never, ((event: { state?: string }) => { heard.push(event.state ?? "") }) as never)
   assert.strictEqual(listeners.has("streamData"), true)
+  // A cleaned-key collision is dropped via the failure path, not thrown
+  // out of the listener; deep nesting is bounded the same way.
+  listeners.get("streamData")!({ state: "running", ["sta\u200bte"]: "stopped" })
+  let deep: Record<string, unknown> = { kind: "x" }
+  for (let i = 0; i < 150; i++) deep = { nested: deep }
+  assert.throws(() => agentBridgeValue(deep))
 })

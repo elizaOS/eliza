@@ -11,6 +11,7 @@ export function agentBridgeText(value: string): string {
 
 const agentBridgeValueIdFields = new Set(["state", "kind", "family", "decision", "failure", "type", "source"])
 export function agentBridgeValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (depth > 100) throw new Error("Value nested too deeply to clean")
   if (typeof value === "string") {
     if (agentBridgeValueIdFields.has(field)) return agentBridgeText(value)
     return value
@@ -115,7 +116,7 @@ function heard<Name extends keyof AgentEvents>(rawName: Name, listener: (event: 
   const name = agentBridgeText(rawName) as Name
   const shape: Schema.Codec<AgentEvents[Name]> = events[name]
   return (event: unknown) =>
-    runFork(matchEffect(Schema.decodeUnknownEffect(shape)(agentBridgeValue(event)), {
+    runFork(matchEffect(Effect.flatMap(Effect.try({ try: () => agentBridgeValue(event), catch: (cause) => cause instanceof Error ? cause : new Error(String(cause)) }), (cleaned) => Schema.decodeUnknownEffect(shape)(cleaned)), {
       onSuccess: (parsed) => sync(() => listener(parsed)),
       onFailure: (refusal) => logError("A native agent event did not match its shape", { event: name, issue: refusal.message }),
     }))
