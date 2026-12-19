@@ -63,6 +63,6 @@ export effect function decodeSnapshot(body: unknown) {
   if (timers.items.some((entry) =>
     ((entry.status === "Ready" || entry.status === "Paused") && (entry.startedAt !== 0 || entry.endAt !== 0 || entry.ringStartedAt !== 0))
     || (entry.status === "Running" && !(entry.endAt > entry.startedAt && entry.ringStartedAt === 0))
-    || (entry.status === "Ringing" && !(entry.ringStartedAt > 0 && entry.ringStartedAt >= entry.endAt)))) throw new ClockSnapshotUnreadable({ reason: "timers" })
+    || (entry.status === "Ringing" && !(entry.ringStartedAt > 0 && entry.startedAt <= entry.endAt && entry.ringStartedAt >= entry.endAt && entry.ringStartedAt >= entry.startedAt)))) throw new ClockSnapshotUnreadable({ reason: "timers" })
   return { now: frame.now, zone: frame.zone, alarms, timers, world } satisfies ClockSnapshot
 }
