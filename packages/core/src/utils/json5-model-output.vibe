@@ -15,7 +15,297 @@ function unparsable(cause: unknown): UnparsableModelJson {
 }
 
 function parseJson5(source: string) {
-  return Effect.try({ try: (): unknown => JSON5.parse(source.trim()), catch: unparsable })
+  return Effect.try({ try: (): unknown => parseJson5WithRepairs(source.trim()), catch: unparsable })
+}
+
+// Models writing JSON by hand sometimes drop the colon between
+// an object key and its value, emitting {"a" 1} or
+// {name "x"}, and JSON5 rejects every such payload, so
+// parseJSONObjectFromText returned null for payloads whose only
+// defect is a missing colon. The repair inserts ":" between a
+// key (a quoted string or an identifier) and the value token
+// that follows it when only whitespace or comments separate
+// them, at any nesting depth. The value must start with a
+// string, an object, an array, a strict JSON5 number (signs,
+// hex, Infinity and NaN included) or one of true, false, null,
+// Infinity, NaN; a bare identifier value, a shorthand member
+// ({a}, {a, b:1}), a second value token ({a 1 2}), a sign
+// separated from its digits, a numeric key, a leading-zero or
+// JavaScript-flavoured number (01, 0b1010, 1_000, 1n), an
+// alternate separator (= or ;), a missing comma, a truncated
+// payload, a Python literal (True, None), an unterminated
+// string or comment, a raw line terminator inside a string, a
+// zero-width character, or a backtick, curly quote or
+// guillemet delimiter outside strings and comments all refuse,
+// keeping this firing partition disjoint from the sibling
+// JSON5 repairs. Keys and values inside strings and comments
+// are content and are preserved, array elements are never
+// treated as keys, and a key already followed by ":" is left
+// alone. The repair runs only after the raw parse fails, so
+// any source JSON5 already accepts keeps its exact value.
+function parseJson5WithRepairs(source: string): unknown {
+  try {
+    return JSON5.parse(source)
+  } catch (error) {
+    for (const candidate of repairedJson5Sources(source)) {
+      try {
+        return JSON5.parse(candidate)
+      } catch {
+        // fall through to the next repair candidate
+      }
+    }
+    throw error
+  }
+}
+
+function repairedJson5Sources(source: string): string[] {
+  const candidates: string[] = []
+  const missingColons = repairJson5MissingColons(source)
+  if (missingColons !== source) candidates.push(missingColons)
+  return candidates
+}
+
+function repairJson5MissingColons(raw: string): string {
+  const stack: { object: boolean; state: string }[] = []
+  let output = ""
+  let changed = false
+  let rootClosed = false
+
+  const isWhitespace = (char: string): boolean =>
+    char === " " || char === "\t" || char === "\n" || char === "\r"
+    || char === "\v" || char === "\f" || char === "\u00a0"
+    || char === "\ufeff" || char === "\u2028" || char === "\u2029"
+  const isDigit = (char: string): boolean =>
+    char !== undefined && char >= "0" && char <= "9"
+  const isIdentStart = (char: string): boolean =>
+    char !== "" && !isWhitespace(char)
+    && (/^[A-Za-z_$]$/.test(char) || char.charCodeAt(0) >= 0x80)
+  const isIdentChar = (char: string): boolean =>
+    char !== "" && !isWhitespace(char)
+    && (/^[0-9A-Za-z_$]$/.test(char) || char.charCodeAt(0) >= 0x80)
+  const isZeroWidth = (char: string): boolean =>
+    char === "\u200b" || char === "\u200c" || char === "\u200d"
+    || char === "\u2060"
+  const isForeignDelimiter = (char: string): boolean =>
+    char === "`" || char === "\u201c" || char === "\u201d"
+    || char === "\u2018" || char === "\u2019"
+    || char === "\u00ab" || char === "\u00bb"
+
+  const scanStringEnd = (start: number): number => {
+    const quote = raw[start]
+    let escaped = false
+    for (let index = start + 1; index < raw.length; index++) {
+      const char = raw[index]
+      if (escaped) {
+        escaped = false
+        if (char === "\r" && raw[index + 1] === "\n") index++
+      } else if (char === "\\") {
+        escaped = true
+      } else if (char === quote) {
+        return index
+      } else if (char === "\n" || char === "\r" || char === "\u2028" || char === "\u2029") {
+        return -1
+      }
+    }
+    return -1
+  }
+
+  // End index (exclusive) of the strict JSON5 number starting at
+  // `start`, or -1 when the token is not a JSON5 number (a leading
+  // zero, a separator underscore, a 0b/0o radix, a glued identifier
+  // character, a bare sign or dot, an empty exponent).
+  const scanNumberEnd = (start: number): number => {
+    let index = start
+    if (raw[index] === "+" || raw[index] === "-") index++
+    if (raw.startsWith("Infinity", index)) return index + 8
+    if (raw.startsWith("NaN", index)) return index + 3
+    if (raw[index] === "0" && (raw[index + 1] === "x" || raw[index + 1] === "X")) {
+      let end = index + 2
+      while (end < raw.length && /^[0-9A-Fa-f]$/.test(raw[end] ?? "")) end++
+      if (end === index + 2) return -1
+      return isIdentChar(raw[end] ?? "") || raw[end] === "_" ? -1 : end
+    }
+    let digits = 0
+    let leadingZero = false
+    while (index < raw.length && isDigit(raw[index])) {
+      if (digits === 0 && raw[index] === "0") leadingZero = true
+      index++
+      digits++
+    }
+    if (leadingZero && digits > 1) return -1
+    if (raw[index] === ".") {
+      index++
+      while (index < raw.length && isDigit(raw[index])) {
+        index++
+        digits++
+      }
+    }
+    if (digits === 0) return -1
+    if (raw[index] === "e" || raw[index] === "E") {
+      let end = index + 1
+      if (raw[end] === "+" || raw[end] === "-") end++
+      let exponentDigits = 0
+      while (end < raw.length && isDigit(raw[end])) {
+        end++
+        exponentDigits++
+      }
+      if (exponentDigits === 0) return -1
+      index = end
+    }
+    return isIdentChar(raw[index] ?? "") || raw[index] === "_" ? -1 : index
+  }
+
+  const startsNumber = (index: number): boolean => {
+    const char = raw[index]
+    if (isDigit(char)) return true
+    if (char === ".") return isDigit(raw[index + 1])
+    if (char === "+" || char === "-") {
+      const next = raw[index + 1]
+      return isDigit(next)
+        || (next === "." && isDigit(raw[index + 2]))
+        || raw.startsWith("Infinity", index + 1)
+        || raw.startsWith("NaN", index + 1)
+    }
+    return false
+  }
+
+  const completeValue = (): boolean => {
+    const parent = stack[stack.length - 1]
+    if (!parent) {
+      rootClosed = true
+      return true
+    }
+    if (parent.state !== "value") return false
+    parent.state = "afterValue"
+    return true
+  }
+
+  const literals: string[] = ["true", "false", "null", "Infinity", "NaN"]
+
+  for (let index = 0; index < raw.length; index++) {
+    const char = raw[index] ?? ""
+    if (isWhitespace(char)) {
+      output += char
+      continue
+    }
+    if (isZeroWidth(char) || isForeignDelimiter(char)) return raw
+    if (char === "/" && (raw[index + 1] === "/" || raw[index + 1] === "*")) {
+      let end
+      if (raw[index + 1] === "/") {
+        end = index + 2
+        while (
+          end < raw.length
+          && raw[end] !== "\n" && raw[end] !== "\r"
+          && raw[end] !== "\u2028" && raw[end] !== "\u2029"
+        ) end++
+      } else {
+        end = raw.indexOf("*/", index + 2)
+        if (end < 0) return raw
+        end += 2
+      }
+      output += raw.slice(index, end)
+      index = end - 1
+      continue
+    }
+    if (rootClosed) return raw
+    const top = stack[stack.length - 1]
+    if (!top) {
+      if (char === "{") stack.push({ object: true, state: "key" })
+      else if (char === "[") stack.push({ object: false, state: "value" })
+      else return raw
+      output += char
+      continue
+    }
+    if (top.object && top.state === "colon") {
+      if (char === ":") {
+        top.state = "value"
+        output += char
+        continue
+      }
+      // A value token directly after the key: the colon is missing.
+      // Anything else (a comma, a closing brace, an alternate
+      // separator, a bare identifier) is a different defect or
+      // shorthand, and refuses.
+      const startsValue = char === "\"" || char === "'"
+        || char === "{" || char === "["
+        || startsNumber(index)
+        || literals.some((literal) =>
+          raw.startsWith(literal, index)
+          && !isIdentChar(raw[index + literal.length] ?? ""))
+      if (!startsValue) return raw
+      output += ":"
+      changed = true
+      top.state = "value"
+      // fall through: consume the value token below
+    }
+    if (char === "\"" || char === "'") {
+      const end = scanStringEnd(index)
+      if (end < 0) return raw
+      if (top.object && top.state === "key") top.state = "colon"
+      else if (top.state === "value") top.state = "afterValue"
+      else return raw
+      output += raw.slice(index, end + 1)
+      index = end
+      continue
+    }
+    if (char === "{" || char === "[") {
+      if (top.state !== "value") return raw
+      stack.push(char === "{" ? { object: true, state: "key" } : { object: false, state: "value" })
+      output += char
+      continue
+    }
+    if (char === "}") {
+      if (!top.object || (top.state !== "key" && top.state !== "afterValue")) return raw
+      stack.pop()
+      if (!completeValue()) return raw
+      output += char
+      continue
+    }
+    if (char === "]") {
+      if (top.object || (top.state !== "value" && top.state !== "afterValue")) return raw
+      stack.pop()
+      if (!completeValue()) return raw
+      output += char
+      continue
+    }
+    if (char === ",") {
+      if (top.state !== "afterValue") return raw
+      top.state = top.object ? "key" : "value"
+      output += char
+      continue
+    }
+    if (top.object && top.state === "key" && isIdentStart(char)) {
+      let end = index + 1
+      while (end < raw.length && isIdentChar(raw[end] ?? "")) end++
+      output += raw.slice(index, end)
+      index = end - 1
+      top.state = "colon"
+      continue
+    }
+    if (top.state !== "value") return raw
+    if (startsNumber(index)) {
+      const end = scanNumberEnd(index)
+      if (end < 0) return raw
+      output += raw.slice(index, end)
+      index = end - 1
+      top.state = "afterValue"
+      continue
+    }
+    let matched = false
+    for (const literal of literals) {
+      if (raw.startsWith(literal, index) && !isIdentChar(raw[index + literal.length] ?? "")) {
+        output += literal
+        index += literal.length - 1
+        top.state = "afterValue"
+        matched = true
+        break
+      }
+    }
+    if (!matched) return raw
+  }
+
+  if (stack.length > 0 || !rootClosed) return raw
+  return changed ? output : raw
 }
 
 function isContainer(value: unknown, allowArray: boolean): value is JsonContainer {
