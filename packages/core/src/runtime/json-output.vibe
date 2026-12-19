@@ -21,9 +21,18 @@ export function parseJsonObject<T extends object>(raw: string): T | null {
     return parsedCandidate
   }
 
+  const escapesCandidate = repairJsonStringEscapes(candidate)
+  const fullwidthCandidate = repairJsonFullwidthPunctuation(candidate)
   return (
     parseFirstObjectRegion<T>(candidate)
-      ?? parseFirstObjectRegion<T>(repairJsonStringEscapes(candidate))
+      ?? parseFirstObjectRegion<T>(escapesCandidate)
+      ?? parseFirstObjectRegion<T>(fullwidthCandidate)
+      ?? (fullwidthCandidate !== candidate
+        ? parseFirstObjectRegion<T>(repairJsonStringEscapes(fullwidthCandidate))
+        : null)
+      ?? (escapesCandidate !== candidate
+        ? parseFirstObjectRegion<T>(repairJsonFullwidthPunctuation(escapesCandidate))
+        : null)
   )
 }
 
@@ -33,13 +42,22 @@ function parseObjectCandidateWithRepairs<T extends object>(
   text: string,
   extent: ObjectExtent = "region",
 ): T | null {
+  const escapes = repairJsonStringEscapes(text)
+  const fullwidth = repairJsonFullwidthPunctuation(text)
   return (
     parseObjectCandidate<T>(text, extent)
       ?? parseObjectCandidate<T>(
         repairJsonStringEscapes(text, { trailingBackslashQuotes: false }),
         extent,
       )
-      ?? parseObjectCandidate<T>(repairJsonStringEscapes(text), extent)
+      ?? parseObjectCandidate<T>(escapes, extent)
+      ?? parseObjectCandidate<T>(fullwidth, extent)
+      ?? (fullwidth !== text
+        ? parseObjectCandidate<T>(repairJsonStringEscapes(fullwidth), extent)
+        : null)
+      ?? (escapes !== text
+        ? parseObjectCandidate<T>(repairJsonFullwidthPunctuation(escapes), extent)
+        : null)
   )
 }
 
@@ -187,6 +205,112 @@ export function extractJsonObjectSpans(
   return spans
 }
 
+function repairJsonFullwidthPunctuation(raw: string): string {
+  let output = ""
+  let changed = false
+  let inStraightString = false
+  let inFullwidthString = false
+  let escaped = false
+
+  for (let index = 0; index < raw.length; index++) {
+    const char = raw[index] ?? ""
+
+    if (inStraightString) {
+      output += char
+      if (escaped) {
+        escaped = false
+      } else if (char === "\\") {
+        escaped = true
+      } else if (char === "\"") {
+        inStraightString = false
+      }
+      continue
+    }
+
+    if (inFullwidthString) {
+      if (escaped) {
+        if (isValidJsonEscape(raw, index)) {
+          output += `\\${char}`
+          if (char === "u") {
+            output += raw.slice(index + 1, index + 5)
+            index += 4
+          }
+        } else {
+          output += `\\\\${escapeRawJsonStringChar(char)}`
+        }
+        escaped = false
+        continue
+      }
+      if (char === "\\") {
+        escaped = true
+        continue
+      }
+      if (char === "\uFF02") {
+        output += "\""
+        inFullwidthString = false
+        continue
+      }
+      if (char === "\"") {
+        output += "\\\""
+        continue
+      }
+      output += escapeRawJsonStringChar(char)
+      continue
+    }
+
+    if (char === "\"") {
+      inStraightString = true
+      output += char
+      continue
+    }
+    if (char === "\uFF02") {
+      inFullwidthString = true
+      changed = true
+      output += "\""
+      continue
+    }
+    const mapped = fullwidthPunctuationOf(char)
+    if (mapped !== undefined) {
+      changed = true
+      output += mapped
+      continue
+    }
+    output += char
+  }
+
+  if (inFullwidthString) {
+    return raw
+  }
+  return changed ? output : raw
+}
+
+function fullwidthPunctuationOf(char: string): string | undefined {
+  switch (char) {
+    case "\uFF5B":
+      return "{"
+    case "\uFF5D":
+      return "}"
+    case "\uFF3B":
+      return "["
+    case "\uFF3D":
+      return "]"
+    case "\uFF1A":
+      return ":"
+    case "\uFF0C":
+      return ","
+    case "\u3001":
+      return ","
+    case "\uFF0E":
+      return "."
+    case "\uFF0D":
+      return "-"
+    default:
+      return char >= "\uFF10" && char <= "\uFF19"
+        ? String(char.charCodeAt(0) - 0xff10)
+        : undefined
+  }
+}
+
 function repairJsonStringEscapes(
   raw: string,
   {
@@ -260,6 +384,7 @@ function looksLikeJsonDelimiterAfterString(
       continue
     }
     return char === "," || char === "}" || char === "]"
+      || char === "\uFF0C" || char === "\u3001" || char === "\uFF5D" || char === "\uFF3D"
   }
   return true
 }
