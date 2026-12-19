@@ -169,3 +169,27 @@ it.effect('Swabble refuses start without microphone grant or owner consent and b
     missingRecognizer: undefined,
   })
 })
+
+it.effect('Swabble refuses start under wake gate thresholds that cannot hold (spec/nativeSwabble/index.md, "Wake observations and transcripts are bound to a current microphone lease")', effect () => {
+  const grantedLease: WakeLease = { leaseId: "listener-1", enabled: true, microphoneGranted: true, ownerEnabled: true }
+  const refusedConfigs = [
+    { triggers: ["eliza"], minPostTriggerGap: -1 },
+    { triggers: ["eliza"], minPostTriggerGap: Number.NaN },
+    { triggers: ["eliza"], minCommandLength: 0 },
+    { triggers: ["eliza"], minCommandLength: 1.5 },
+  ]
+  const outcomes: string[] = []
+  for (const config of refusedConfigs) {
+    const fake = createFakeSwabble()
+    const outcome = startWakeListening(grantedLease, { config }, fake.port) catch (error) => error instanceof SwabbleLeaseRefused ? "refused" : "unexpected"
+    outcomes.push(`${outcome}:${fake.calls.length}`)
+  }
+  const boundary = createFakeSwabble()
+  const started = try startWakeListening(grantedLease, { config: { triggers: ["eliza"], minPostTriggerGap: 0, minCommandLength: 1 } }, boundary.port)
+
+  try equal({ outcomes, started: started.started, calls: boundary.calls }, {
+    outcomes: ["refused:0", "refused:0", "refused:0", "refused:0"],
+    started: true,
+    calls: ["start:eliza"],
+  })
+})
