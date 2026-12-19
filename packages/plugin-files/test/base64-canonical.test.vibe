@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { decodeDataUrl } from "../src/documents/pdf-interpretation.vibe"
+
+it("a rendered page image is decoded only from canonical base64, never from a truncated payload", () => {
+  const png = decodeDataUrl("data:image/png;base64,iVBORw0KGgo=")
+  assert.ok(png !== undefined)
+  assert.strictEqual(png.length, 8)
+  for (const bad of ["A", "AAAAA", "AB=", "ABC==", "", "iVBORw0KGgo"]) {
+    assert.strictEqual(decodeDataUrl(`data:image/png;base64,${bad}`), undefined)
+  }
+  assert.strictEqual(decodeDataUrl("data:text/plain;base64,AAAA"), undefined)
+})
