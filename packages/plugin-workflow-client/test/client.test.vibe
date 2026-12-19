@@ -8,7 +8,7 @@ import {
   workflowIntentKey, workflowIntentOwnerPrefix, workflowIntentStore, workflowNoticeOffers, workflowNoticeReads, workflowOccurrenceNotRun,
   workflowRecovery, workflowResultNoticeIdentity, workflowRunDeepLink, workflowSpecDigest,
   type DigestResult, type PhoneStep, type PhoneWorkflowSpec, type WorkflowNoticeRoute, type WorkflowRequest,
-  WorkflowIntentConflict, WorkflowIntentUnreadable,
+  WorkflowIntentConflict, WorkflowIntentUnreadable, type WorkflowIntentArchive, type WorkflowIntentBackend,
 } from "../src/index.vibe"
 
 it.effect('Compact oversized step outputs, plan parallel DAG waves without crossing barriers, and route model tiers (spec/workflow/budget.md, "Step context compaction bounds every prompt input to the configured window"; spec/workflow/budget.md, "Parallel DAG waves batch only ready non-barrier steps"; spec/workflow/budget.md, "Fast evaluations and short step drafts route to the fast model tier")', effect () => {
@@ -372,4 +372,38 @@ it.effect('Exercise workflow-client HTTP protocol, intent store custody, and ope
       helpers: ["missed", "Workflow needs clarification: add a step", true],
     }))
   }
+})
+
+it.effect('A load overtaken by an admitted intent re-reads instead of answering with the snapshot from before it (spec/workflow/intents.md, "Story: Preserve the owner\u2019s pending action across transport uncertainty")', effect () => {
+  const owner = { origin: "agent:local", ownerId: "owner-run474", agentId: "agent-a" }
+  const gate = try Deferred.make<void>()
+  const entered = try Deferred.make<void>()
+  let entries: Record<string, string> = {}
+  let reads = 0
+  const backend: WorkflowIntentBackend = {
+    read: () => effect {
+      reads += 1
+      const snapshot: WorkflowIntentArchive = { entries: { ...entries } }
+      if (reads === 1) {
+        try Deferred.succeed(entered, undefined)
+        try Deferred.await(gate)
+      }
+      return snapshot
+    },
+    edit: (update) => effect {
+      const after = update({ entries: { ...entries } })
+      if (after instanceof WorkflowIntentConflict) throw after
+      entries = { ...after.entries }
+      return { entries: { ...entries } }
+    },
+  }
+  const store = try workflowIntentStore(owner, backend)
+  const key = store.key("wf-run474")
+  const loading = try Effect.forkChild(store.load())
+  try Deferred.await(entered)
+  const admitted = try store.admit(key, { workflowId: "wf-run474", version: "v1" })
+  try Deferred.succeed(gate, undefined)
+  const loaded = try Fiber.join(loading)
+  assert.equal(loaded[key], admitted)
+  assert.equal(try store.read(key), admitted)
 })
