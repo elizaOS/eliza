@@ -84,8 +84,10 @@ class UsageStatsReader(context: Context) {
             appContext.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
         val events = usageStatsManager.queryEvents(windowStart, now)
         val event = UsageEvents.Event()
-        // Resumed activities per package, and when the package came to the front.
-        val resumed = mutableMapOf<String, MutableSet<String>>()
+        // Resumed activity instances per package (counted by class, since two
+        // instances of one activity class can be resumed at once), and when
+        // the package came to the front.
+        val resumed = mutableMapOf<String, MutableMap<String, Int>>()
         val since = mutableMapOf<String, Long>()
         val seen = mutableSetOf<String>()
         val foregroundMs = mutableMapOf<String, Long>()
@@ -103,9 +105,10 @@ class UsageStatsReader(context: Context) {
             val at = event.timeStamp.coerceIn(windowStart, now)
             when (event.eventType) {
                 @Suppress("DEPRECATION") UsageEvents.Event.MOVE_TO_FOREGROUND -> {
-                    val activities = resumed.getOrPut(pkg) { mutableSetOf() }
+                    val activities = resumed.getOrPut(pkg) { mutableMapOf() }
                     if (activities.isEmpty()) since[pkg] = at
-                    activities.add(event.className ?: "")
+                    val activity = event.className ?: ""
+                    activities[activity] = (activities[activity] ?: 0) + 1
                     seen.add(pkg)
                     lastUsed[pkg] = at
                     lastEventAt = at
@@ -118,8 +121,12 @@ class UsageStatsReader(context: Context) {
                             foregroundMs[pkg] = (foregroundMs[pkg] ?: 0L) + (at - windowStart)
                         }
                     } else {
-                        activities.remove(event.className ?: "")
-                        if (activities.isEmpty()) close(pkg, at)
+                        val activity = event.className ?: ""
+                        val count = activities[activity]
+                        if (count != null) {
+                            if (count <= 1) activities.remove(activity) else activities[activity] = count - 1
+                            if (activities.isEmpty()) close(pkg, at)
+                        }
                     }
                     seen.add(pkg)
                     lastUsed[pkg] = at
