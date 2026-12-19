@@ -16,13 +16,22 @@ export function voiceModeText(value: string): string {
 }
 
 
+const voiceModeIdFields = new Set(["type", "mode", "duplex", "answer", "stopReport"])
 export function voiceModeRecord(value: unknown): unknown {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return value
+  if (Array.isArray(value)) return value.map((item) => voiceModeRecord(item))
+  if (typeof value !== "object" || value === null) return value
+  const proto = Object.getPrototypeOf(value)
+  if (proto !== Object.prototype && proto !== null) return value
   const plain: Record<string, unknown> = {}
   for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
     const clean = voiceModeText(key)
     if (Object.prototype.hasOwnProperty.call(plain, clean)) throw new Error(`Two fields clean to the same name: ${clean}`)
-    plain[clean] = typeof item === "string" && ["type", "mode", "duplex", "answer"].includes(clean) ? voiceModeText(item) : item
+    // Keys are cleaned at every depth (a profile member spelled
+    // "shortGap\u200bMs" reads as shortGapMs); only identifier values are
+    // cleaned, other values (spoken text, notes) round-trip verbatim.
+    const cleaned = typeof item === "string" && voiceModeIdFields.has(clean) ? voiceModeText(item) : voiceModeRecord(item)
+    if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+    else plain[clean] = cleaned
   }
   return plain
 }
@@ -80,7 +89,7 @@ export function voiceModeRecord(value: unknown): unknown {
     get phase() { return shownPhase(this.state) }
 
     start(mode: InputMode, duplex: Duplex, profile: VoiceProfile = defaultVoiceProfile): void {
-      this.#send({ type: "start", mode: voiceModeText(mode) as InputMode, duplex: voiceModeText(duplex) as Duplex, profile })
+      this.#send({ type: "start", mode: voiceModeText(mode) as InputMode, duplex: voiceModeText(duplex) as Duplex, profile: voiceModeRecord(profile) as VoiceProfile })
     }
 
     stop(): void {
