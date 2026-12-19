@@ -1,0 +1,52 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { detectPii } from "../src/index.vibe"
+
+it.effect('detectPii spans a dot-separated SSN and an uncued ITIN (spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work")', effect () => {
+  assert.deepStrictEqual(
+    detectPii("id 123.45.6789 end"),
+    [
+      {
+        kind: "ssn",
+        value: "123.45.6789",
+        start: 3,
+        end: 14,
+      },
+    ],
+  )
+  assert.deepStrictEqual(
+    detectPii("id 900-70-1234 end"),
+    [
+      {
+        kind: "ssn",
+        value: "900-70-1234",
+        start: 3,
+        end: 14,
+      },
+    ],
+  )
+  assert.deepStrictEqual(
+    detectPii("id 912.85.4321 end"),
+    [
+      {
+        kind: "ssn",
+        value: "912.85.4321",
+        start: 3,
+        end: 14,
+      },
+    ],
+  )
+  assert.deepStrictEqual(
+    detectPii("id 123-45-6789 end"),
+    [
+      {
+        kind: "ssn",
+        value: "123-45-6789",
+        start: 3,
+        end: 14,
+      },
+    ],
+  )
+  assert.deepStrictEqual(detectPii("id 900-69-1234 end"), [])
+  assert.deepStrictEqual(detectPii("id 666-12-3456 end"), [])
+})
