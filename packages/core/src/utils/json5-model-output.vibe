@@ -15,7 +15,179 @@ function unparsable(cause: unknown): UnparsableModelJson {
 }
 
 function parseJson5(source: string) {
-  return Effect.try({ try: (): unknown => JSON5.parse(source.trim()), catch: unparsable })
+  return Effect.try({ try: (): unknown => parseJson5WithRepairs(source.trim()), catch: unparsable })
+}
+
+// Models sometimes emit invisible zero-width characters between JSON5
+// tokens (a U+200B before a value, a word joiner after a brace) or end
+// the payload with a statement-style semicolon ({"a":1};). JSON5 rejects
+// both, so parseJSONObjectFromText returned null for payloads whose only
+// defect is invisible or a trailing semicolon. The runtime parser
+// already repairs zero-width characters for parseJsonObject; this gives
+// the JSON5 path the same treatment, plus trailing semicolons. Repairs
+// run only after the raw parse fails, so any source JSON5 already
+// accepts keeps its exact value: zero-width characters inside strings
+// and comments are content and are preserved, a zero-width run between
+// two token characters aborts the repair instead of merging tokens, and
+// semicolons are stripped only after the value (allowing trailing
+// comments), never inside it.
+function parseJson5WithRepairs(source: string): unknown {
+  try {
+    return JSON5.parse(source)
+  } catch (error) {
+    for (const candidate of repairedJson5Sources(source)) {
+      try {
+        return JSON5.parse(candidate)
+      } catch {
+        // fall through to the next repair candidate
+      }
+    }
+    throw error
+  }
+}
+
+function repairedJson5Sources(source: string): string[] {
+  const candidates: string[] = []
+  const zeroWidth = repairJson5ZeroWidthChars(source)
+  if (zeroWidth !== source) candidates.push(zeroWidth)
+  const semicolon = stripJson5TrailingSemicolons(source)
+  if (semicolon !== source) candidates.push(semicolon)
+  if (zeroWidth !== source) {
+    const combined = stripJson5TrailingSemicolons(zeroWidth)
+    if (combined !== zeroWidth) candidates.push(combined)
+  }
+  return candidates
+}
+
+function isZeroWidthChar(char: string): boolean {
+  return char === "\u200B"
+    || char === "\u200C"
+    || char === "\u200D"
+    || char === "\u2060"
+    || char === "\uFEFF"
+}
+
+function isJson5TokenChar(char: string): boolean {
+  return /^[0-9A-Za-z._$]$/.test(char)
+    || (char !== "" && char.charCodeAt(0) >= 0x80 && !isZeroWidthChar(char))
+}
+
+function json5CommentSpans(raw: string): { start: number; end: number }[] {
+  const comments: { start: number; end: number }[] = []
+  let quote = ""
+  let escaped = false
+  for (let index = 0; index < raw.length; index++) {
+    const char = raw[index] ?? ""
+    if (quote !== "") {
+      if (escaped) {
+        escaped = false
+      } else if (char === "\\") {
+        escaped = true
+      } else if (char === quote) {
+        quote = ""
+      }
+      continue
+    }
+    if (char === "\"" || char === "'") {
+      quote = char
+      continue
+    }
+    if (char === "/" && raw[index + 1] === "/") {
+      const newline = raw.indexOf("\n", index)
+      const end = newline === -1 ? raw.length : newline
+      comments.push({ start: index, end })
+      index = end - 1
+      continue
+    }
+    if (char === "/" && raw[index + 1] === "*") {
+      const close = raw.indexOf("*/", index + 2)
+      const end = close === -1 ? raw.length : close + 2
+      comments.push({ start: index, end })
+      index = end - 1
+    }
+  }
+  return comments
+}
+
+function repairJson5ZeroWidthChars(raw: string): string {
+  const comments = json5CommentSpans(raw)
+  let output = ""
+  let changed = false
+  let quote = ""
+  let escaped = false
+  let previous = ""
+  let commentIndex = 0
+
+  for (let index = 0; index < raw.length; index++) {
+    const char = raw[index] ?? ""
+    if (quote !== "") {
+      output += char
+      previous = char
+      if (escaped) {
+        escaped = false
+      } else if (char === "\\") {
+        escaped = true
+      } else if (char === quote) {
+        quote = ""
+      }
+      continue
+    }
+    while (commentIndex < comments.length && (comments[commentIndex]?.end ?? 0) <= index) {
+      commentIndex++
+    }
+    const comment = comments[commentIndex]
+    if (comment && index >= comment.start && index < comment.end) {
+      output += char
+      previous = char
+      continue
+    }
+    if (char === "\"" || char === "'") {
+      quote = char
+      output += char
+      previous = char
+      continue
+    }
+    if (isZeroWidthChar(char)) {
+      let runEnd = index + 1
+      while (runEnd < raw.length && isZeroWidthChar(raw[runEnd] ?? "")) {
+        runEnd++
+      }
+      const after = runEnd < raw.length ? (raw[runEnd] ?? "") : ""
+      if (isJson5TokenChar(previous) && isJson5TokenChar(after)) {
+        return raw
+      }
+      changed = true
+      index = runEnd - 1
+      continue
+    }
+    output += char
+    previous = char
+  }
+
+  return changed ? output : raw
+}
+
+function stripJson5TrailingSemicolons(raw: string): string {
+  const comments = json5CommentSpans(raw)
+  let end = raw.length
+  let semicolons = 0
+  for (;;) {
+    while (end > 0 && /\s/.test(raw[end - 1] ?? "")) {
+      end--
+    }
+    if (end > 0 && raw[end - 1] === ";") {
+      end--
+      semicolons++
+      continue
+    }
+    const comment = comments.find((span) => span.end === end)
+    if (comment) {
+      end = comment.start
+      continue
+    }
+    break
+  }
+  return semicolons > 0 ? raw.slice(0, end) : raw
 }
 
 function isContainer(value: unknown, allowArray: boolean): value is JsonContainer {
