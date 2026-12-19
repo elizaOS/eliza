@@ -1,0 +1,20 @@
+import { assert, it } from "@effect/vitest"
+import { outOf, stampObserved, storyPathText, watched } from "../../stories/emit.ts"
+
+it("A story path reads past its spelling", () => {
+  assert.strictEqual(storyPathText(" src/App\u2066.tsx "), "src/App.tsx")
+  assert.strictEqual(outOf("/proj\u2069"), "/proj/generated/stories")
+  const watch = watched("/proj\u206a")
+  assert.strictEqual(watch("src/App\ufe0f.tsx"), true)
+  assert.strictEqual(watch("tsconfig\u2066.json"), true)
+  assert.strictEqual(watch("notes\u2069.txt"), false)
+  const stamps = stampObserved(["/nope\u206a/missing.tsx"])
+  assert.strictEqual(stamps.get("/nope/missing.tsx"), "missing")
+  let collided = false
+  try {
+    stampObserved(["/proj/src/App\u2066.tsx", "/proj/src/App.tsx"])
+  } catch {
+    collided = true
+  }
+  assert.strictEqual(collided, true)
+})
