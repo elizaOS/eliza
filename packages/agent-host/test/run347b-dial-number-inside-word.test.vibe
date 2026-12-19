@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { writesDialNumber } from "../src/device-actions/proposal/telephony/dial-number.vibe"
+
+it("No dial number reads out of the middle of a word", () => {
+  assert.strictEqual(writesDialNumber("call abc5551234xyz please", "5551234"), false)
+  assert.strictEqual(writesDialNumber("call_5551234_now", "5551234"), false)
+  assert.strictEqual(writesDialNumber("call 5551234 please", "5551234"), true)
+})
