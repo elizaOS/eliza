@@ -1,0 +1,24 @@
+// spec/core/embeddingSpace.md, "Story: Keep stored vectors in their verified representation"
+import { assert, it } from "@effect/vitest"
+import {
+  copyEmbeddingVectorSpaceOrThrow,
+  getEmbeddingVectorSpaceIdentity,
+  identifyEmbeddingVectorOrThrow,
+} from "../src/embedding-vector-space.vibe"
+
+it("copying a null embedding identity still refuses a transformed vector", () => {
+  const source = identifyEmbeddingVectorOrThrow([1, 2], null)
+  const transformed = [1, 3]
+  let refused = false
+  try {
+    copyEmbeddingVectorSpaceOrThrow(source, transformed)
+  } catch {
+    refused = true
+  }
+  assert.strictEqual(refused, true)
+  assert.strictEqual(getEmbeddingVectorSpaceIdentity(transformed), undefined)
+
+  const identical = [1, 2]
+  copyEmbeddingVectorSpaceOrThrow(source, identical)
+  assert.strictEqual(getEmbeddingVectorSpaceIdentity(identical), null)
+})

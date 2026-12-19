@@ -53,10 +53,6 @@ export effect function copyEmbeddingVectorSpace(
 ): void!ElizaError {
   const spaceId = getEmbeddingVectorSpaceIdentity(source)
   if (spaceId === undefined) return
-  if (spaceId === null && Array.isArray(target)) {
-    try identifyEmbeddingVector(target, null)
-    return
-  }
   if (
     !Array.isArray(source)
     || !Array.isArray(target)
