@@ -349,7 +349,11 @@ export effect function resolveActionArgs<
       return {
         ok: true,
         subaction: plannerSubaction,
-        params: plannerParams as TParams,
+        params: pickKnownParams(
+          plannerSubaction,
+          subactions,
+          plannerParams,
+        ) as TParams,
       }
     }
   }
