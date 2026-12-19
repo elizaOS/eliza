@@ -260,6 +260,10 @@ it.effect(`Parse scanned time ranges with shared meridiem and single-digit hours
     assert.deepEqual(suggestScanEvent("Brunch\nOctober 10, 2026\n11 - 1 PM"), { title: "Brunch", date: "2026-10-10", time: "11:00", minutes: 120, location: "" })
     assert.deepEqual(suggestScanEvent("Midnight\nOctober 10, 2026\n12:00 - 1:30 AM"), { title: "Midnight", date: "2026-10-10", time: "00:00", minutes: 90, location: "" })
     assert.deepEqual(suggestScanEvent("Mixed\nOctober 10, 2026\n13:00 - 2:00 PM"), { title: "Mixed", date: "2026-10-10", time: "13:00", minutes: 60, location: "" })
+    assert.deepEqual(suggestScanEvent("Workshop\nOctober 10, 2026\n9:30 - 13:00"), { title: "Workshop", date: "2026-10-10", time: "09:30", minutes: 210, location: "" })
+    assert.deepEqual(suggestScanEvent("Workshop\nOctober 10, 2026\n9:30 - 11:00"), { title: "Workshop", date: "2026-10-10", time: "09:30", minutes: 90, location: "" })
+    assert.deepEqual(suggestScanEvent("Night Owl\nOctober 10, 2026\n0:30"), { title: "Night Owl", date: "2026-10-10", time: "00:30", minutes: 60, location: "" })
+    assert.equal(suggestScanEvent("Ambiguous\nOctober 10, 2026\n9:30").time, "")
     assert.deepEqual(suggestScanEvent("Midnight\nOctober 10, 2026\n00:00 - 1:30 AM"), { title: "Midnight", date: "2026-10-10", time: "00:00", minutes: 90, location: "" })
     assert.deepEqual(["13 - 2:00 PM", "10 PM - 1 AM", "10 - 1 AM", "6 - 8 PM\n6 - 9 PM"].map((printed) =>
       suggestScanEvent(`Event\nOctober 10, 2026\n${printed}`).time), ["", "", "", ""])

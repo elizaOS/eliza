@@ -66,6 +66,25 @@ module edge {
     return `${day.getUTCFullYear()}-${pad(day.getUTCMonth() + 1)}-${pad(day.getUTCDate())}`
   }
 
+  function bareClockMinutes(text: string): number | undefined {
+    const bare = /^(\d{1,2}):([0-5]\d)$/.exec(text)
+    if (bare === null) return undefined
+    const hour = Number(bare[1])
+    return hour <= 23 ? hour * 60 + Number(bare[2]) : undefined
+  }
+
+  function bareProves24Hour(text: string): boolean {
+    const minutes = bareClockMinutes(text)
+    if (minutes === undefined) return false
+    const hour = Math.floor(minutes / 60)
+    return hour === 0 || hour >= 13 || /^\d{2}:/.test(text)
+  }
+
+  function paddedBare(text: string): string | undefined {
+    const minutes = bareClockMinutes(text)
+    return minutes === undefined ? undefined : `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`
+  }
+
   function clockTime(text: string): string | undefined {
     const clock = /^(\d{1,2})(?::([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?)$/i.exec(text)
     if (clock !== null) {
@@ -73,7 +92,7 @@ module edge {
       if (hour < 1 || hour > 12) return undefined
       return `${pad((hour % 12) + (/^p/i.test(clock[3] ?? "") ? 12 : 0))}:${clock[2] || "00"}`
     }
-    return /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(text) ? text : undefined
+    return bareProves24Hour(text) ? paddedBare(text) : undefined
   }
 
   type TimeWindow = { time: string; minutes?: number; inferredStartMeridiem?: "AM" | "PM" }
@@ -85,12 +104,12 @@ module edge {
     if (range.length !== 2) return undefined
     const rawStart = (range[0] ?? "").trim()
     const rawEnd = (range[1] ?? "").trim()
-    const end = clockTime(rawEnd)
+    const end = clockTime(rawEnd) ?? (bareProves24Hour(rawStart) ? paddedBare(rawEnd) : undefined)
     if (end === undefined) return undefined
     const minute = (clock: string) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3))
     const endMeridiem = meridiem.exec(rawEnd)?.[0]
     const sameHalf = endMeridiem === undefined || meridiem.test(rawStart) ? undefined : clockTime(`${rawStart} ${endMeridiem}`)
-    const first = sameHalf ?? clockTime(rawStart)
+    const first = sameHalf ?? clockTime(rawStart) ?? (bareProves24Hour(rawEnd) ? paddedBare(rawStart) : undefined)
     if (first === undefined) return undefined
     const endMinute = minute(end)
     const start = sameHalf === undefined ? minute(first) : startWithTrailingMeridiem(minute(first), endMinute)
