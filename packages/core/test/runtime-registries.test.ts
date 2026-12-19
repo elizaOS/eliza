@@ -58,6 +58,18 @@ it("preserves all members when two identity groups join", () => {
   expect(identities.groups().size).toBe(2);
 });
 
+// spec/core/identityGroups.md, "Every registered identity belongs to one registered canonical root"
+it("treats NaN as a member instead of looping in find", () => {
+  const numbers = new UnionFind([Number.NaN, 1, 2]);
+  expect(numbers.find(Number.NaN)).toBe(Number.NaN);
+  expect(numbers.connected(Number.NaN, Number.NaN)).toBe(true);
+  expect(numbers.connected(Number.NaN, 1)).toBe(false);
+  numbers.union(Number.NaN, 1);
+  expect(numbers.connected(Number.NaN, 1)).toBe(true);
+  expect(numbers.componentOf(Number.NaN)).toEqual([Number.NaN, 1]);
+  expect(numbers.groups().size).toBe(2);
+});
+
 // spec/core/environment.md, "Story: Cache environment reads with explicit invalidation"
 it("retains a cached absence but uses each caller's fallback until invalidation", () => {
   const key = "ELIZA_TEST_RUNTIME_REGISTRY_VALUE";
