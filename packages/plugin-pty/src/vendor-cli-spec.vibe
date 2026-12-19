@@ -81,7 +81,7 @@ module node {
       }
       return path.resolve(override)
     }
-    const pathValue = env.PATH ?? env.Path ?? ""
+    const pathValue = [env.PATH, env.Path, env.path].find((value) => value !== undefined && value.trim() !== "") ?? ""
     for (const dir of pathValue.split(path.delimiter)) {
       if (!dir) continue
       const candidate = path.join(dir, binName)

@@ -15,6 +15,7 @@ import {
   ptyRoutes,
   ptySessionAction,
   resetDevCloudEnvAuthorityForTests,
+  resolveClaudeCliBin,
   resolveIdleTimeoutMs,
   type PtyRouteContext,
   type PtyRouteInput,
@@ -358,6 +359,15 @@ describe("PtySessionStore and PtyConsoleBridge", () => {
   afterEach(() => {
     for (const [key, value] of savedEnv) fsTools.setEnv(key, value)
     savedEnv.clear()
+  })
+
+  it('resolves the vendor CLI from the Path entry an empty PATH hides (spec/pty/policy.md, "Story: Gate interactive and vendor PTY access")', () => {
+    const resolved = resolveClaudeCliBin({
+      env: { PATH: "", Path: "/opt/vendor-bin" },
+      exists: (candidate) => candidate.endsWith("claude"),
+    })
+    expect(resolved.endsWith("claude")).toBe(true)
+    expect(resolved.includes("vendor-bin")).toBe(true)
   })
 
   it('spawns with minimal allowed env, isolates secrets, and forwards vendor credentials (spec/pty/policy.md, "Story: Gate interactive and vendor PTY access")', async () => {
