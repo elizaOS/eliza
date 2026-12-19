@@ -1,0 +1,30 @@
+// spec/telegram/agent.md, "Whether the owner's Telegram is signed in is offered to the owner alone, and only where the owner alone hears it"
+import { assert, describe, it } from "@effect/vitest"
+import { telegramAccountProvider } from "../src/account/agent.vibe"
+
+describe("Telegram account provider unread totals (spec/telegram/agent.md, \"Whether the owner's Telegram is signed in is offered to the owner alone, and only where the owner alone hears it\")", () => {
+  it.effect("marks first-page unread and mention sums as at least when more unread chats remain", () => effect {
+    const provider = telegramAccountProvider({
+      configured: true,
+      effect signedIn() { return true },
+      effect chats() {
+        return { chats: [{}, {}], cursor: "pinned/50", unread: 120, mentions: 7, found: 2, folders: [], now: 0 }
+      },
+    } as never)
+    const shown = (try tryPromise(() => provider.get(undefined as never, undefined as never, undefined as never))) as { readonly text: string }
+    assert.include(shown.text, "2 or more recent chats with unread messages (at least 120 unread, at least 7 mentions)")
+  })
+
+  it.effect("keeps exact unread and mention sums unhedged when the page is whole", () => effect {
+    const provider = telegramAccountProvider({
+      configured: true,
+      effect signedIn() { return true },
+      effect chats() {
+        return { chats: [{}], cursor: "", unread: 5, mentions: 2, found: 1, folders: [], now: 0 }
+      },
+    } as never)
+    const shown = (try tryPromise(() => provider.get(undefined as never, undefined as never, undefined as never))) as { readonly text: string }
+    assert.include(shown.text, "1 recent chats with unread messages (5 unread, 2 mentions)")
+    assert.notInclude(shown.text, "at least")
+  })
+})
