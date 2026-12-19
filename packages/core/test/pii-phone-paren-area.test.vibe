@@ -1,0 +1,40 @@
+// spec/core/secretSession.md, "A map coordinate never becomes a contact reference"
+import { assert, it } from "@effect/vitest"
+import { detectPii } from "../src/index.vibe"
+
+it.effect('detectPii spans an international phone number with a parenthesized area code (spec/core/secretSession.md, "A map coordinate never becomes a contact reference")', effect () => {
+  assert.deepStrictEqual(
+    detectPii("call +44 (20) 7946 0958 end"),
+    [
+      {
+        kind: "phone",
+        value: "+44 (20) 7946 0958",
+        start: 5,
+        end: 23,
+      },
+    ],
+  )
+  assert.deepStrictEqual(
+    detectPii("call +49 (30) 901820 end"),
+    [
+      {
+        kind: "phone",
+        value: "+49 (30) 901820",
+        start: 5,
+        end: 20,
+      },
+    ],
+  )
+  assert.deepStrictEqual(
+    detectPii("call +44 20 7946 0958 end"),
+    [
+      {
+        kind: "phone",
+        value: "+44 20 7946 0958",
+        start: 5,
+        end: 21,
+      },
+    ],
+  )
+  assert.deepStrictEqual(detectPii("call +44 (20) now"), [])
+})
