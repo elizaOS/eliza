@@ -23,7 +23,7 @@ module node {
 
   function wallMinute(date: string, time: string): number | undefined {
     const day = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(date)
-    const clock = /^([01]\d|2[0-3]):([0-5]\d)$/u.exec(time)
+    const clock = /^([01]?\d|2[0-3]):([0-5]\d)$/u.exec(time)
     if (day === null || clock === null) return undefined
     const wall = Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3]), Number(clock[1]), Number(clock[2]))
     return matchesCalendarDay(wall, day[0]) ? wall : undefined
@@ -144,7 +144,7 @@ module node {
   }
 }
 
-const clockText = /^([01]\d|2[0-3]):([0-5]\d)$/u
+const clockText = /^([01]?\d|2[0-3]):([0-5]\d)$/u
 
 export function minuteOf(text: string): number | undefined {
   const clock = clockText.exec(text.trim())
