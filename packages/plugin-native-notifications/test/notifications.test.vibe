@@ -29,10 +29,11 @@ function makeRow(index: number, overrides: Partial<NoticeRow> = {}): NoticeRow {
 
 function createFakeNotificationsBridge(options: {
   readonly mirror?: Partial<MirrorStatus>
+  readonly mirrorAfterList?: Partial<MirrorStatus>
   readonly rows?: readonly NoticeRow[]
 } = {}) {
   const calls = { list: 0, open: 0, dismiss: 0 }
-  const mirrorStatus: MirrorStatus = {
+  let mirrorStatus: MirrorStatus = {
     revision: "mirror-rev-1",
     enabled: true,
     accessGranted: true,
@@ -68,7 +69,11 @@ function createFakeNotificationsBridge(options: {
     clearNotificationHistory: async () => ({}),
     list: async () => {
       calls.list += 1
-      return { items: [...(options.rows ?? [])], scope: "owner" }
+      const listed = { items: [...(options.rows ?? [])], scope: "owner" }
+      if (options.mirrorAfterList !== undefined) {
+        mirrorStatus = { ...mirrorStatus, ...options.mirrorAfterList }
+      }
+      return listed
     },
     open: async () => {
       calls.open += 1
@@ -164,5 +169,26 @@ it.effect(`Mirror withholds rows when paused or locked and refuses partial outpu
     overLimitReturnedRows: 0,
     atLimitOutcome: "MirrorRows",
     atLimitReturnedRows: 100,
+  })
+})
+
+it.effect('A mirror paused while its rows are being listed withholds those rows instead of publishing them under the earlier status (spec/nativeNotifications/index.md, "The mirror withholds rows when collection or the current owner's display is unavailable")', effect () => {
+  const pausedDuringList = createFakeNotificationsBridge({
+    rows: [makeRow(1, { title: "Bank alert", text: "2FA code 999111" })],
+    mirrorAfterList: { paused: true },
+  })
+  const result = try listMirroredNotifications({ unlocked: true, foreground: true }, pausedDuringList.client)
+  try equal({
+    outcome: result.outcome,
+    items: result.items.length,
+    scope: result.scope,
+    totalRows: result.totalRows,
+    listCalls: pausedDuringList.calls.list,
+  }, {
+    outcome: "MirrorWithheld",
+    items: 0,
+    scope: "",
+    totalRows: 0,
+    listCalls: 1,
   })
 })
