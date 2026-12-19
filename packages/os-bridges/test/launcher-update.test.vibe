@@ -447,6 +447,7 @@ it.effect("Only a complete manifest of well-formed releases is understood (spec/
       // spec/os/launcherUpdate/index.md, "A manifest is complete when it is one well-formed release, or an index of 1 to 16 well-formed releases, no two with the same variant and signer"
       sixteen: try checked(index([release(2, signer), ...others.slice(1)])),
       seventeen: try checked(index([release(2, signer), ...others])),
+      huge: try checked(index(Array.from({ length: 2000 }, (_, at) => release(2, (at + 1).toString(16).padStart(64, "0"))))),
       // spec/os/launcherUpdate/index.md, "Only the answer to the newest check is taken: a complete manifest replaces the offer, a withdrawn one removes it, and anything else keeps it"
       digestAlone: try checked({ manifestSha256: manifestDigest }),
       withdrawn: try checked({}),
@@ -457,6 +458,7 @@ it.effect("Only a complete manifest of well-formed releases is understood (spec/
       controlName: { note: "Ready", applies: true, name: "" },
       sixteen: { note: "Ready", applies: true, name: "2.0" },
       seventeen: { note: "CouldNotCheck", applies: true, name: "2.0" },
+      huge: { note: "CouldNotCheck", applies: true, name: "2.0" },
       digestAlone: { note: "CouldNotCheck", applies: true, name: "2.0" },
       withdrawn: { note: "NothingNew", applies: false, name: "" },
     })
