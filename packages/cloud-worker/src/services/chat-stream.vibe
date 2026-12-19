@@ -96,10 +96,11 @@ export function meteredChatStream({ upstream, publicModelId, quoted, holdKey, pr
     if (payload === undefined || !Array.isArray(payload.choices)) throw new ProviderInvalidResponse()
     const { usage, ...delta } = payload
     const served = { ...delta, model: publicModelId }
-    if (usage != null && reported === undefined) {
-      providerUsage = usage
+    if (usage != null) {
+      if (providerUsage === undefined) providerUsage = usage
       const billed = try billedFromUsage(usage)
       if (billed.tag === "Reported") {
+        providerUsage = usage
         reported = billed.counts
         if (includeUsage) usageFrame = chunkFrame(JSON.stringify({ ...served, choices: [], usage }))
       }
