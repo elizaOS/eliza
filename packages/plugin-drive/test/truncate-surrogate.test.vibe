@@ -1,0 +1,12 @@
+// spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action"
+import { assert, it } from "@effect/vitest"
+import { truncateUtf8 } from "../src/index.vibe"
+
+it("Keep truncated Drive text well-formed when the byte cap lands inside a surrogate pair (spec/drive/index.md, \"Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action\")", () => {
+  assert.deepStrictEqual(truncateUtf8("a\u{1F600}b", 4), { text: "a", truncated: true })
+  assert.deepStrictEqual(truncateUtf8("\u{1F600}x", 3), { text: "", truncated: true })
+  assert.deepStrictEqual(truncateUtf8("a\u{1F600}b", 5), { text: "a\u{1F600}", truncated: true })
+  assert.deepStrictEqual(truncateUtf8("abcdef", 3), { text: "abc", truncated: true })
+  assert.deepStrictEqual(truncateUtf8("abc", 3), { text: "abc", truncated: false })
+  assert.strictEqual(truncateUtf8("a\u{1F600}b", 4).text.isWellFormed(), true)
+})
