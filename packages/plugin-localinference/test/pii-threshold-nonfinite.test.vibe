@@ -1,0 +1,37 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { curatedModels, scanPiiLocally } from "../src/index.vibe"
+import { InferenceEngine, type PiiScanRequest } from "../src/engine.vibe"
+import type { LocalModelsApi } from "../src/models.vibe"
+
+it.effect("scan with the default and bounded thresholds when a configured PII threshold is not finite or outside the probability range, while ordinary thresholds pass through", effect () => {
+  const requests: PiiScanRequest[] = []
+  const detector = { model: curatedModels.model4, directory: "", files: [] }
+  const models = {
+    withPii: (work: unknown) => work,
+    piiDetectorModel: effect () => detector,
+    piiRouterModel: effect () => undefined,
+  } as unknown as LocalModelsApi
+  const engine = {
+    effect scanPii(request: PiiScanRequest) {
+      requests.push(request)
+      return { routed: true, spans: [] }
+    },
+  } as unknown as InferenceEngine.Shape
+  provide InferenceEngine = engine {
+    try scanPiiLocally(models, "call me", { nerThreshold: Number.NaN, routeThreshold: Number.POSITIVE_INFINITY })
+    try scanPiiLocally(models, "call me", { nerThreshold: 2, routeThreshold: -1 })
+    try scanPiiLocally(models, "call me", { nerThreshold: 0.5, routeThreshold: 0.25 })
+    try scanPiiLocally(models, "call me", {})
+  }
+  try Effect.try(() => {
+    assert.strictEqual(requests[0]?.nerThreshold, 0.35)
+    assert.strictEqual(requests[0]?.routeThreshold, undefined)
+    assert.strictEqual(requests[1]?.nerThreshold, 1)
+    assert.strictEqual(requests[1]?.routeThreshold, 0)
+    assert.strictEqual(requests[2]?.nerThreshold, 0.5)
+    assert.strictEqual(requests[2]?.routeThreshold, 0.25)
+    assert.strictEqual(requests[3]?.nerThreshold, 0.35)
+    assert.strictEqual(requests[3]?.routeThreshold, undefined)
+  })
+})
