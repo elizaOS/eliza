@@ -81,9 +81,16 @@ effect function exportWorkspaceTextFallback(
   file: DriveFile,
   exportMime: string,
   scope: DriveScopeContext,
-): { readonly file: DriveFile; readonly bodyText: string; readonly revisionId: string }!DriveFailure {
+): { readonly file: DriveFile; readonly bodyText: string; readonly revisionId: string; readonly sourceTruncated: boolean }!DriveFailure {
   const exported = try client.exportFile(file.id, exportMime, { sourceMimeType: file.mimeType }, scope)
-  return { file, bodyText: decodeBase64Utf8(exported.dataBase64), revisionId: file.headRevisionId ?? "" }
+  return { file, bodyText: decodeBase64Utf8(exported.dataBase64), revisionId: file.headRevisionId ?? "", sourceTruncated: false }
+}
+
+function defaultSheetWindow(values: readonly (readonly (string | number | boolean | null)[])[]): { readonly rows: readonly (readonly (string | number | boolean | null)[])[]; readonly truncated: boolean } {
+  const hasCell = (cell: string | number | boolean | null) => cell !== null && cell !== ""
+  const truncated = (values.length > 50 && (values[50]?.some(hasCell) ?? false))
+    || values.some((row) => row.length > 26 && row.slice(26).some(hasCell))
+  return { rows: values.slice(0, 50).map((row) => row.slice(0, 26)), truncated }
 }
 
 effect function readSheetValues(
@@ -91,12 +98,21 @@ effect function readSheetValues(
   file: DriveFile,
   requestedRange: string | undefined,
   scope: DriveScopeContext,
-): { readonly file: DriveFile; readonly bodyText: string; readonly revisionId: string }!DriveFailure {
+): { readonly file: DriveFile; readonly bodyText: string; readonly revisionId: string; readonly sourceTruncated: boolean }!DriveFailure {
   const sheet = try client.getSheet(file.id, { includeGridData: false }, scope)
   const firstTitle = sheet.sheets[0]?.title ?? "Sheet1"
-  const range = requestedRange ?? `'${firstTitle.replaceAll("'", "''")}'!A1:Z50`
-  const values = try client.getSheetValues(file.id, range, { valueRenderOption: "FORMATTED_VALUE" }, scope)
-  return { file, bodyText: formatSheetValuesAsText(values), revisionId: file.headRevisionId ?? "" }
+  const quotedTitle = `'${firstTitle.replaceAll("'", "''")}'`
+  if (requestedRange !== undefined) {
+    const values = try client.getSheetValues(file.id, requestedRange, { valueRenderOption: "FORMATTED_VALUE" }, scope)
+    return { file, bodyText: formatSheetValuesAsText(values), revisionId: file.headRevisionId ?? "", sourceTruncated: false }
+  }
+  const values = try client.getSheetValues(file.id, `${quotedTitle}!A1:AA51`, { valueRenderOption: "FORMATTED_VALUE" }, scope)
+  if (values.majorDimension !== "ROWS") {
+    return { file, bodyText: formatSheetValuesAsText(values), revisionId: file.headRevisionId ?? "", sourceTruncated: sheet.sheets.length > 1 }
+  }
+  const window = defaultSheetWindow(values.values)
+  const bodyText = formatSheetValuesAsText({ range: `${quotedTitle}!A1:Z50`, majorDimension: "ROWS", values: window.rows })
+  return { file, bodyText, revisionId: file.headRevisionId ?? "", sourceTruncated: window.truncated || sheet.sheets.length > 1 }
 }
 
 function clampLimit(requested: number | undefined, fallback = 25): number {
@@ -189,7 +205,7 @@ async function handleReadFileBody(
     if (file.mimeType === DRIVE_MIME_TYPES.doc) {
       const docResult = try Effect.result(client.getDoc(file.id, scope))
       if (Result.isSuccess(docResult)) {
-        return { file, bodyText: extractDocPlainText(docResult.success), revisionId: docResult.success.revisionId }
+        return { file, bodyText: extractDocPlainText(docResult.success), revisionId: docResult.success.revisionId, sourceTruncated: false }
       }
       if (!shouldFallbackToWorkspaceExport(docResult.failure)) throw docResult.failure
       return try exportWorkspaceTextFallback(client, file, DRIVE_MIME_TYPES.plainText, scope)
@@ -203,26 +219,27 @@ async function handleReadFileBody(
     if (file.mimeType === DRIVE_MIME_TYPES.slide) {
       const deckResult = try Effect.result(client.getSlide(file.id, scope))
       if (Result.isSuccess(deckResult)) {
-        return { file, bodyText: extractSlideTextAndNotes(deckResult.success), revisionId: deckResult.success.revisionId }
+        return { file, bodyText: extractSlideTextAndNotes(deckResult.success), revisionId: deckResult.success.revisionId, sourceTruncated: false }
       }
       if (!shouldFallbackToWorkspaceExport(deckResult.failure)) throw deckResult.failure
       return try exportWorkspaceTextFallback(client, file, DRIVE_MIME_TYPES.plainText, scope)
     }
     if (isReadableTextMime(file.mimeType)) {
-      if (file.size === 0) return { file, bodyText: "", revisionId: file.headRevisionId ?? "" }
+      if (file.size === 0) return { file, bodyText: "", revisionId: file.headRevisionId ?? "", sourceTruncated: false }
       const binary = try client.getFileContent(file.id, { acknowledgeAbuse: false, rangeStart: 0, rangeEnd: maxBytes - 1, previewKind: "agent_text" }, scope)
-      return { file, bodyText: decodeBase64Utf8(binary.dataBase64), revisionId: file.headRevisionId ?? "" }
+      return { file, bodyText: decodeBase64Utf8(binary.dataBase64), revisionId: file.headRevisionId ?? "", sourceTruncated: binary.partial || binary.totalBytes > maxBytes || (file.size !== null && file.size > maxBytes) }
     }
     return {
       file,
       bodyText: `Binary file "${sanitizeDriveLabel(file.name, 120)}" (${file.mimeType}, ${file.size === null ? "unknown size" : formatStorageBytes(file.size)}) cannot be extracted as plain text. Open it in the Drive viewer.`,
       revisionId: file.headRevisionId ?? "",
+      sourceTruncated: false,
     }
   }))
   if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
   if (outcome.kind === "failed") return refusedFromReadFailure("read_file", outcome.error)
-  const { file, bodyText, revisionId } = outcome.value
-  const framed = wrapUntrustedDriveData(`file:${file.id}:${file.name}`, bodyText, maxBytes)
+  const { file, bodyText, revisionId, sourceTruncated } = outcome.value
+  const framed = wrapUntrustedDriveData(`file:${file.id}:${file.name}`, bodyText, maxBytes, sourceTruncated)
   return {
     text: framed.text,
     data: {
