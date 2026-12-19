@@ -1,0 +1,12 @@
+// spec/scheduling/index.md, "Every trigger kind evaluates due state and next fire time deterministically"
+import { assert, it } from "@effect/vitest"
+import { evaluateTrigger } from "../src/index.vibe"
+
+it("an impossible trigger time has no next fire instead of firing at infinity (spec/scheduling/index.md)", () => {
+  const now = Date.UTC(2026, 5, 1, 12, 0, 0)
+  assert.strictEqual(evaluateTrigger({ kind: "interval", intervalMs: Number.POSITIVE_INFINITY, lastFiredAt: now }, now).nextFireAtMs, null)
+  assert.strictEqual(evaluateTrigger({ kind: "once", atMs: Number.POSITIVE_INFINITY, lastFiredAt: 0 }, now).nextFireAtMs, null)
+  assert.strictEqual(evaluateTrigger({ kind: "relative_to_anchor", anchorName: "wake", anchorTimeMs: now, offsetMs: Number.POSITIVE_INFINITY }, now).nextFireAtMs, null)
+  assert.strictEqual(evaluateTrigger({ kind: "during_window", windowStartMs: Number.POSITIVE_INFINITY, windowEndMs: Number.POSITIVE_INFINITY }, now).nextFireAtMs, null)
+  assert.strictEqual(evaluateTrigger({ kind: "once", atMs: now + 60_000, lastFiredAt: 0 }, now).nextFireAtMs, now + 60_000)
+})
