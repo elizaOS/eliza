@@ -679,7 +679,8 @@ export effect function observeVision(
 
 function owner(runtime: IAgentRuntime, message: Memory): boolean {
   const configured = validateUuid(resolveCanonicalOwnerId(runtime))
-  return configured !== null && configured === message.entityId
+  const actor = validateUuid(message.entityId)
+  return configured !== null && actor !== null && configured.toLowerCase() === actor.toLowerCase()
 }
 
 type Observed = Handled<readonly []> | Refused
