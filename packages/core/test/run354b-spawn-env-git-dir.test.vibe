@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { isBlockedSpawnEnvKey, sanitizeSpawnEnv } from "../src/security/spawn-env-policy.vibe"
+
+it("No child spawns under a git directory its environment names", () => {
+  for (const key of ["GIT_DIR", "git_work_tree", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR"]) assert.strictEqual(isBlockedSpawnEnvKey(key), true)
+  assert.deepStrictEqual(sanitizeSpawnEnv({ GIT_DIR: "/elsewhere/.git", LANG: "en_US.UTF-8" }), { LANG: "en_US.UTF-8" })
+})
