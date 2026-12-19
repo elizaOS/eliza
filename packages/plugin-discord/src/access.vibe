@@ -436,7 +436,7 @@ export class DmChannelRegistry {
 
 export function parseDiscordOwnerUserIds(raw: unknown): string[] {
   if (Array.isArray(raw)) {
-    return Array.from(new Set(raw.map(String).map((s) => s.trim()).filter(isValidSnowflake)))
+    return Array.from(new Set(raw.filter((s): s is string => typeof s === "string").map((s) => s.trim()).filter(isValidSnowflake)))
   }
   if (typeof raw !== "string" || raw.trim() === "") return []
   const trimmed = raw.trim()
@@ -444,7 +444,7 @@ export function parseDiscordOwnerUserIds(raw: unknown): string[] {
     try {
       const parsed: unknown = JSON.parse(trimmed)
       if (Array.isArray(parsed)) {
-        return Array.from(new Set(parsed.map(String).map((s) => s.trim()).filter(isValidSnowflake)))
+        return Array.from(new Set(parsed.filter((s): s is string => typeof s === "string").map((s) => s.trim()).filter(isValidSnowflake)))
       }
     } catch {
       return []

@@ -1,0 +1,12 @@
+// spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"
+import { assert, it } from "@effect/vitest"
+import { parseDiscordOwnerUserIds } from "../src/access.vibe"
+
+it("a Discord owner id given as a JSON number is refused instead of being rounded to a different snowflake, while string ids still parse", () => {
+  assert.deepStrictEqual(parseDiscordOwnerUserIds([123456789012345678]), [])
+  assert.deepStrictEqual(parseDiscordOwnerUserIds("[123456789012345678]"), [])
+  assert.deepStrictEqual(parseDiscordOwnerUserIds(["123456789012345678"]), ["123456789012345678"])
+  assert.deepStrictEqual(parseDiscordOwnerUserIds('["123456789012345678", "234567890123456789"]'), ["123456789012345678", "234567890123456789"])
+  assert.deepStrictEqual(parseDiscordOwnerUserIds("123456789012345678, 234567890123456789"), ["123456789012345678", "234567890123456789"])
+  assert.deepStrictEqual(parseDiscordOwnerUserIds([" 123456789012345678 ", "123456789012345678", "not-an-id"]), ["123456789012345678"])
+})
