@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { createIn, emptyNotesDocument } from "../src/collection.vibe"
+
+const at = { ms: 1_700_000_000_000, iso: "2023-11-14T22:13:20.000Z" }
+
+it.effect("a creation id naming an object member replays a plain match instead of duplicating the note", effect () => {
+  const first = try createIn(emptyNotesDocument, { content: "Groceries\n- milk" }, "note-1", at)
+  assert.ok(first.next !== undefined)
+  const replay = try createIn(first.next, { content: "Groceries\n- milk", creationId: "constructor" }, "note-2", at)
+  assert.strictEqual(replay.value.replayed, true)
+  assert.strictEqual(replay.value.note.id, "note-1")
+  const fresh = try createIn(first.next, { content: "Trip\npack the tent", creationId: "toString" }, "note-3", at)
+  assert.strictEqual(fresh.value.replayed, false)
+  assert.strictEqual(fresh.value.note.id, "note-3")
+})
