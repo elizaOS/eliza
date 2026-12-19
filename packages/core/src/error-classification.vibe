@@ -6,7 +6,7 @@ export function formatUncaughtError(error: unknown): string {
 }
 
 function hasInsufficientCreditsSignal(input: string): boolean {
-  return /\b(insufficient(?:[_\s]+(?:credits?|quota))|insufficient_quota|out of credits|payment required|statuscode:\s*402)\b/i
+  return /\b(insufficient(?:[-_\s]+(?:credits?|quota))|insufficient_quota|out of credits|payment required|statuscode:\s*402)\b/i
     .test(
       input,
     )
