@@ -1247,4 +1247,56 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.strictEqual(asciiSummary, `DISCORD_MESSAGE(send ch=1): ${"a".repeat(132)}`)
     })
   })
+  it.effect("Admits a slash command in a thread whose parent channel is allowlisted, like a message there (spec/discord/index.md, \"Account DM and guild rules decide admission before an agent turn\")", () => effect {
+    addCommand({
+      name: "threadcap",
+      description: "Test thread parent allowlist",
+      minRole: "GUEST",
+      execute: async () => "thread-ok",
+    })
+    const runtime = try makeRuntime({ DISCORD_APPLICATION_ID: "123456789012345678" })
+    const testSecretToken = Redacted.make(try Effect.try(() => Schema.decodeUnknownSync(Schemas.SecretDiscordToken)("test-token")))
+    const config = {
+      accountId: "default",
+      token: testSecretToken,
+      channelIds: new Set(["222222222222222222"]),
+      guildIds: new Set(["900000000000000001"]),
+      directSenderIds: new Set<string>(),
+      dmMode: "DiscordDmPairing" as const,
+      groupMode: "DiscordGroupAllowlist" as const,
+      requireMention: false,
+      replyMode: "DiscordIgnoreStale" as const,
+      replyThreshold: 3,
+      allowAutoThreads: false,
+    }
+    const replies: { readonly id: string; readonly content: string }[] = []
+    const admission = try createDiscordAdmissionMachine()
+    const step = try admission.send({ type: "connectDiscord", accountId: "default" }, From.gateway)
+    const makeThreadInteraction = (id: string, parentId: string) => ({
+      id,
+      commandName: "threadcap",
+      guildId: "900000000000000001",
+      channelId: "333333333333333333",
+      channel: { isThread: () => true, parentId },
+      user: { id: "123456789012345678", username: "tester", displayName: "Tester" },
+      options: { data: [] },
+      replied: false,
+      deferred: false,
+      isChatInputCommand: () => true,
+      reply: async (arg: { readonly content: string }) => {
+        replies.push({ id, content: arg.content })
+      },
+      followUp: async (arg: { readonly content: string }) => {
+        replies.push({ id, content: arg.content })
+      },
+    })
+    try dispatchDiscordInteraction(runtime, config, admission, step.state.epoch, makeThreadInteraction("int-thread-allowed-parent", "222222222222222222") as never)
+    try dispatchDiscordInteraction(runtime, config, admission, step.state.epoch, makeThreadInteraction("int-thread-other-parent", "444444444444444444") as never)
+    removeCommand("threadcap")
+    try Effect.try(() => {
+      assert.strictEqual(replies.find((r) => r.id === "int-thread-allowed-parent")?.content, "thread-ok")
+      assert.strictEqual(replies.find((r) => r.id === "int-thread-other-parent")?.content, "Not authorized to run commands here.")
+    })
+  })
+
 })
