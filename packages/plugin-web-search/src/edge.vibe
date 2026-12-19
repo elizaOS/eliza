@@ -238,12 +238,15 @@ module node {
       }
     }
     const ordered = [...dedup.values()]
-    const cap = compactSnippetLimit(ordered.length, maxSnippets)
+    const limit = Number.isFinite(maxSnippets) ? Math.max(0, Math.floor(maxSnippets)) : MAX_COMPACT_SNIPPETS
+    const cap = compactSnippetLimit(ordered.length, limit)
     const results =
-      cap > 0
+      limit === 0
+        ? []
+        : cap > 0
         ? ordered.slice(0, cap)
         : evidence.sourceUrls.length > 0
-          ? evidence.sourceUrls.slice(0, compactSnippetLimit(evidence.sourceUrls.length, maxSnippets)).map((url) => ({
+          ? evidence.sourceUrls.slice(0, compactSnippetLimit(evidence.sourceUrls.length, limit)).map((url) => ({
               url,
               snippet: compactText(text, MAX_SNIPPET_CHARS),
             }))
@@ -253,7 +256,7 @@ module node {
       query,
       count: results.length,
       totalUrls: evidence.sourceUrls.length,
-      truncated: ordered.length > cap || text.length > MAX_SNIPPET_CHARS * Math.max(1, results.length),
+      truncated: ordered.length > cap || (limit === 0 && evidence.sourceUrls.length > 0) || text.length > MAX_SNIPPET_CHARS * Math.max(1, results.length),
       results,
     }
   }
