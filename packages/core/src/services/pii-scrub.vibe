@@ -1,7 +1,7 @@
 // spec/core/privacy.md, "Admission checks shutdown again after the asynchronous marker lookup"; spec/core/privacy.md, "A marker follows successful scrub and persisted pseudonym assignments"; spec/core/privacy.md, "Stop waits for lazy startup and active work before disposing the queue"; spec/core/privacyService.md, "Each marker lookup captures its own result before queue admission"; spec/core/privacyService.md, "Each processor attempt preserves its own marker and retry ownership"; spec/core/privacyService.md, "Stop captures lazy startup, flushes eligible work and finalizes its own promise"; spec/core/corpusPseudonyms.md, "Scrub items that assemble the pseudonym map do so one at a time, so every pseudonym they mint stays in the stored map"
 import { mapStagePermits } from "../../gen/core__corpusPseudonyms.effect.vibe"
 import { formatError } from "../utils/errors.vibe"
-import { toError, Foreign, foreign, runDetached, thrownValue } from "../edge.vibe"
+import { toError, Foreign, foreign, foreignSync, runDetached, thrownValue } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
 import { serviceContractKey, serviceOf } from "../kinds/service.vibe"
 import {
@@ -22,6 +22,7 @@ import { isScrubDone, markScrubDone } from "../security/pii-scrub-markers.vibe"
 import { PiiScrubFabricationError, scrubWithEscalation } from "../security/pii-scrub-seam.vibe"
 import type { PiiScrubRequestPayload } from "../types/events.vibe"
 import { EventType } from "../types/events.vibe"
+import type { PiiPseudonymAssignment } from "../types/model.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 import { Service } from "../types/service.vibe"
 import { BatchQueue, disposeBatchQueue, startBatchQueue } from "../utils/batch-queue.vibe"
@@ -38,8 +39,68 @@ interface PiiScrubQueueItem {
   itemRef?: string
 }
 
+interface PiiScrubFailureContext {
+  content: string
+  rulesetVersion: string
+  jobId?: string
+  itemRef?: string
+}
+
 const SRC = "plugin:basic-capabilities:service:pii-scrub"
 const SCRUB_DRAIN_TASK = "PII_SCRUB_DRAIN"
+const INVISIBLE_OR_CONTROL = /[\p{White_Space}\p{Cc}\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u3164\uffa0]/gu
+
+function hasVisibleText(value: unknown): value is string {
+  return typeof value === "string" && value.replace(INVISIBLE_OR_CONTROL, "").length > 0
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function snapshotCandidateSpans(raw: unknown): readonly string[] | null {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw)) return null
+  const out: string[] = []
+  for (let i = 0; i < raw.length; i++) {
+    if (!(i in raw)) return null
+    const entry = raw[i]
+    if (typeof entry !== "string") return null
+    out.push(entry)
+  }
+  return out
+}
+
+function snapshotPseudonymAssignments(raw: unknown): readonly PiiPseudonymAssignment[] | undefined | null {
+  if (raw === undefined) return undefined
+  if (!Array.isArray(raw)) return null
+  const out: PiiPseudonymAssignment[] = []
+  for (let i = 0; i < raw.length; i++) {
+    if (!(i in raw)) return null
+    const entry = raw[i]
+    if (!isRecord(entry)) return null
+    const entityClusterId = entry.entityClusterId
+    const surrogate = entry.surrogate
+    const kind = entry.kind
+    if (!hasVisibleText(entityClusterId) || !hasVisibleText(surrogate) || !hasVisibleText(kind)) {
+      return null
+    }
+    out.push({ entityClusterId, surrogate, kind })
+  }
+  return out
+}
+
+function parseQueuePriority(raw: unknown): "high" | "normal" | "low" | null {
+  if (raw === undefined) return "low"
+  if (raw === "high" || raw === "normal" || raw === "low") return raw
+  return null
+}
+
+function parseInferencePriority(raw: unknown): "interactive" | "background" | null {
+  if (raw === undefined) return "background"
+  if (raw === "interactive" || raw === "background") return raw
+  return null
+}
 
 type DrainStartFailure = Effect.Error<ReturnType<typeof startBatchQueue<PiiScrubQueueItem>>>
 type StopFailure = Effect.Error<ReturnType<typeof disposeBatchQueue<PiiScrubQueueItem>>>
@@ -74,6 +135,9 @@ function messageOf(failure: unknown): string {
 }
 
 function initializeScrub(scrub: Scrub): void {
+  if (scrub.batchQueue !== null || scrub.stopInFlight !== null) return
+  scrub.stopping = false
+  scrub.drainStart = null
   const { runtime } = scrub
   runtime.logger.info({ src: SRC, agentId: runtime.agentId }, "Initializing PII scrub service")
   scrub.batchQueue = new BatchQueue<PiiScrubQueueItem>({
@@ -95,10 +159,12 @@ function initializeScrub(scrub: Scrub): void {
 }
 
 effect function startDrain(scrub: Scrub, queue: BatchQueue<PiiScrubQueueItem>) {
+  if (scrub.stopping || scrub.batchQueue !== queue) return
   const existing = scrub.drainStart
   if (existing) return try Deferred.await(existing)
   const { runtime } = scrub
   const started = try Deferred.make<void, DrainStartFailure>()
+  if (scrub.stopping || scrub.batchQueue !== queue) return
   scrub.drainStart = started
   const outcome = try exit(startBatchQueue(queue, runtime))
   if (Exit.isSuccess(outcome)) {
@@ -110,19 +176,72 @@ effect function startDrain(scrub: Scrub, queue: BatchQueue<PiiScrubQueueItem>) {
   return try outcome
 }
 
+effect function rejectInvalidRequest(
+  scrub: Scrub,
+  payload: Record<string, unknown>,
+  content: string,
+  reason: string,
+) {
+  const itemRef = typeof payload.itemRef === "string" ? payload.itemRef : undefined
+  const jobId = typeof payload.jobId === "string" ? payload.jobId : undefined
+  const rulesetVersion = typeof payload.rulesetVersion === "string" ? payload.rulesetVersion : ""
+  scrub.runtime.logger.warn(
+    { src: SRC, agentId: scrub.runtime.agentId, itemRef, jobId },
+    `${reason}, rejecting`,
+  )
+  try emitFailure(
+    scrub,
+    { content, rulesetVersion, jobId, itemRef },
+    new ElizaError(reason, { code: "PII_SCRUB_INVALID_REQUEST" }),
+  )
+}
+
 effect function handleScrubRequest(scrub: Scrub, payload: PiiScrubRequestPayload) {
   const { runtime } = scrub
   if (scrub.stopping || !scrub.batchQueue) return
+  if (!isRecord(payload)) {
+    runtime.logger.warn({ src: SRC, agentId: runtime.agentId }, "Malformed scrub request payload, skipping")
+    return
+  }
   const content = payload.content
   if (typeof content !== "string" || content.length === 0) {
     runtime.logger.debug({ src: SRC, agentId: runtime.agentId }, "Empty scrub content, skipping")
     return
   }
-  if (typeof payload.rulesetVersion !== "string" || payload.rulesetVersion.length === 0) {
-    runtime.logger.warn(
-      { src: SRC, agentId: runtime.agentId },
-      "Scrub request missing rulesetVersion, skipping (cannot key done-marker)",
-    )
+  if (!hasVisibleText(payload.rulesetVersion)) {
+    try rejectInvalidRequest(scrub, payload, content, "Scrub request missing or invalid rulesetVersion (cannot key done-marker)")
+    return
+  }
+  const candidateSpans = snapshotCandidateSpans(payload.candidateSpans)
+  if (candidateSpans === null) {
+    try rejectInvalidRequest(scrub, payload, content, "Scrub request has invalid candidateSpans")
+    return
+  }
+  if (payload.contextPack !== undefined && typeof payload.contextPack !== "string") {
+    try rejectInvalidRequest(scrub, payload, content, "Scrub request has invalid contextPack")
+    return
+  }
+  const pseudonymAssignments = snapshotPseudonymAssignments(payload.pseudonymAssignments)
+  if (pseudonymAssignments === null) {
+    try rejectInvalidRequest(scrub, payload, content, "Scrub request has invalid pseudonymAssignments")
+    return
+  }
+  const priority = parseQueuePriority(payload.priority)
+  if (priority === null) {
+    try rejectInvalidRequest(scrub, payload, content, "Scrub request has invalid priority")
+    return
+  }
+  const inferencePriority = parseInferencePriority(payload.inferencePriority)
+  if (inferencePriority === null) {
+    try rejectInvalidRequest(scrub, payload, content, "Scrub request has invalid inferencePriority")
+    return
+  }
+  if (payload.jobId !== undefined && typeof payload.jobId !== "string") {
+    try rejectInvalidRequest(scrub, payload, content, "Scrub request has invalid jobId")
+    return
+  }
+  if (payload.itemRef !== undefined && typeof payload.itemRef !== "string") {
+    try rejectInvalidRequest(scrub, payload, content, "Scrub request has invalid itemRef")
     return
   }
   if (try isScrubDone(runtime, content, payload.rulesetVersion)) {
@@ -132,15 +251,14 @@ effect function handleScrubRequest(scrub: Scrub, payload: PiiScrubRequestPayload
     )
     return
   }
-  const { candidateSpans = [] } = payload
   const item: PiiScrubQueueItem = {
     content,
     rulesetVersion: payload.rulesetVersion,
     candidateSpans,
     contextPack: payload.contextPack,
-    pseudonymAssignments: payload.pseudonymAssignments,
-    priority: payload.priority ?? "low",
-    inferencePriority: payload.inferencePriority ?? "background",
+    pseudonymAssignments,
+    priority,
+    inferencePriority,
     jobId: payload.jobId,
     itemRef: payload.itemRef,
   }
@@ -183,7 +301,7 @@ effect function scrubItem(scrub: Scrub, item: PiiScrubQueueItem) {
     modelId,
     tier0Only: !escalated,
   })
-  if (!confirmed) {
+  if (confirmed !== true) {
     throw new ElizaError("Scrub completion marker write was refused", {
       code: "PII_SCRUB_MARKER_WRITE_REFUSED",
     })
@@ -265,27 +383,42 @@ const knowledgeGraphServiceKey = serviceContractKey(
 function entityResolverFromRuntime(runtime: IAgentRuntime): PiiContextSources["resolveEntity"] {
   const kg = serviceOf(runtime, knowledgeGraphServiceKey)
   if (!kg) return undefined
-  return entityResolverFromStore(kg.getEntityStore())
+  const store = kg.getEntityStore()
+  if (typeof store !== "object" || store === null || typeof store.resolve !== "function") {
+    return undefined
+  }
+  return entityResolverFromStore(store)
 }
 
-effect function emitFailure(scrub: Scrub, item: PiiScrubQueueItem, error: Error) {
+effect function emitFailure(scrub: Scrub, item: PiiScrubFailureContext, error: Error) {
   const { runtime } = scrub
-  runtime.reportError("pii-scrub", error, {
-    jobId: item.jobId,
-    itemRef: item.itemRef,
-    rulesetVersion: item.rulesetVersion,
-  })
-  try foreign(() =>
+  foreignSync(() =>
+    runtime.reportError("pii-scrub", error, {
+      jobId: item.jobId,
+      itemRef: item.itemRef,
+      rulesetVersion: item.rulesetVersion,
+    })
+  ) catch () => {}
+  foreign(() =>
     runtime.emitEvent(EventType.PII_SCRUB_FAILED, {
       runtime,
       content: item.content,
       rulesetVersion: item.rulesetVersion,
       jobId: item.jobId,
       itemRef: item.itemRef,
-      error: error.message,
+      error: messageOf(error),
       source: "piiScrubService",
     })
-  )
+  ) catch effect () => {
+    foreignSync(() =>
+      runtime.reportError(
+        "PiiScrubService.notifyFailure",
+        new ElizaError("A scrub failure observer failed", {
+          code: "PII_SCRUB_FAILURE_OBSERVER_FAILED",
+        }),
+      )
+    ) catch () => {}
+  }
 }
 
 effect function stopScrub(scrub: Scrub) {
