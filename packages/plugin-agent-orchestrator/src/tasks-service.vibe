@@ -1,7 +1,7 @@
 // spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion"; spec/agentOrchestrator/index.md, "A task can pass its acceptance gate only with evidence for every required criterion"; spec/agentOrchestrator/verification.md, "Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly"
 module node {
   import { randomUUID } from "node:crypto"
-  import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+  import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
   import * as os from "node:os"
   import * as path from "node:path"
 
@@ -82,8 +82,20 @@ module node {
     persist(): void {
       mkdirSync(path.dirname(this.filePath), { recursive: true })
       const tmp = `${this.filePath}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`
-      writeFileSync(tmp, JSON.stringify([...this.docs.values()]), { encoding: "utf8", mode: 0o600, flag: "wx" })
-      renameSync(tmp, this.filePath)
+      try {
+        writeFileSync(tmp, JSON.stringify([...this.docs.values()]), { encoding: "utf8", mode: 0o600, flag: "wx" })
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+          rmSync(tmp, { force: true })
+        }
+        throw error
+      }
+      try {
+        renameSync(tmp, this.filePath)
+      } catch (error) {
+        rmSync(tmp, { force: true })
+        throw error
+      }
     }
   }
 }
