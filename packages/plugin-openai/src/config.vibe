@@ -79,18 +79,100 @@ export function getNumericSetting(runtime: IAgentRuntime, key: string, defaultVa
   return parsed
 }
 
+function foldConfigWord(value: string): string {
+  return value.normalize("NFKC").trim().toLowerCase().replace(/[-_\s'.!?]+/gu, "")
+}
+
+function readConfigWord<T extends string>(
+  table: Readonly<Record<string, T>>,
+  raw?: string | null,
+): T | undefined {
+  if (!raw) return undefined
+  const folded = foldConfigWord(raw)
+  return folded.length > 0 && Object.hasOwn(table, folded) ? table[folded] : undefined
+}
+
+// One table for every word an operator switches a boolean setting on or
+// off with (1, true, yes, on, enabled; 0, false, no, off, disabled). A
+// word that names neither reads as nothing and keeps the caller's
+// default below.
+const OPENAI_SWITCH_WORDS: Readonly<Record<string, "on" | "off">> = {
+  "1": "on", true: "on", yes: "on", on: "on",
+  enable: "on", enabled: "on",
+  activate: "on", activated: "on", activating: "on",
+  "0": "off", false: "off", no: "off", off: "off",
+  disable: "off", disabled: "off",
+  deactivate: "off", deactivated: "off",
+}
+
+export function readOpenAiSwitch(raw?: string | null): "on" | "off" | undefined {
+  return readConfigWord(OPENAI_SWITCH_WORDS, raw)
+}
+
 export function getBooleanSetting(runtime: IAgentRuntime, key: string, defaultValue: boolean): boolean {
   const value = getSetting(runtime, key)
   if (value === undefined) return defaultValue
-  const normalized = value.trim().toLowerCase()
-  return normalized === "true" || normalized === "1" || normalized === "yes"
+  const named = readOpenAiSwitch(value)
+  return named === undefined ? defaultValue : named === "on"
+}
+
+// One table for every word an operator names the OpenAI-compatible
+// provider with: the three canonical providers (openai, cerebras,
+// evolink) and the plain names for each (open ai, cerebras ai, evo
+// link). A word that names no provider reads as nothing and keeps the
+// hostname and key fallbacks below.
+const OPENAI_PROVIDER_WORDS: Readonly<Record<string, "openai" | "cerebras" | "evolink">> = {
+  openai: "openai",
+  cerebras: "cerebras", cerebrasai: "cerebras",
+  evolink: "evolink",
+}
+
+export function readOpenAiProvider(
+  raw?: string | null,
+): "openai" | "cerebras" | "evolink" | undefined {
+  return readConfigWord(OPENAI_PROVIDER_WORDS, raw)
 }
 
 function compatibleProvider(value: string | undefined): "openai" | "cerebras" | "evolink" | undefined {
-  const provider = value?.trim().toLowerCase()
-  return provider === "openai" || provider === "cerebras" || provider === "evolink"
-    ? provider
-    : undefined
+  return readOpenAiProvider(value)
+}
+
+// One table for every word a caller names a text-to-speech output
+// format with: the six canonical formats (mp3, opus, aac, flac, wav,
+// pcm) and the plain name for wav (wave). A word that names no format
+// reads as nothing and keeps the mp3 default.
+const OPENAI_TTS_FORMAT_WORDS: Readonly<
+  Record<string, "mp3" | "opus" | "aac" | "flac" | "wav" | "pcm">
+> = {
+  mp3: "mp3", opus: "opus", aac: "aac", flac: "flac",
+  wav: "wav", wave: "wav", pcm: "pcm",
+}
+
+export function readOpenAiTtsFormat(
+  raw?: string | null,
+): "mp3" | "opus" | "aac" | "flac" | "wav" | "pcm" | undefined {
+  return readConfigWord(OPENAI_TTS_FORMAT_WORDS, raw)
+}
+
+// One table for every word a caller names a transcription response
+// format with: the five canonical formats (json, text, srt,
+// verbose_json, vtt) and the plain names for each (plain text, subrip,
+// verbose json, webvtt). A word that names no format reads as nothing
+// and keeps the provider default.
+const OPENAI_TRANSCRIPTION_FORMAT_WORDS: Readonly<
+  Record<string, "json" | "text" | "srt" | "verbose_json" | "vtt">
+> = {
+  json: "json",
+  text: "text", plaintext: "text",
+  srt: "srt", subrip: "srt",
+  verbosejson: "verbose_json", verbose: "verbose_json",
+  vtt: "vtt", webvtt: "vtt",
+}
+
+export function readOpenAiTranscriptionFormat(
+  raw?: string | null,
+): "json" | "text" | "srt" | "verbose_json" | "vtt" | undefined {
+  return readConfigWord(OPENAI_TRANSCRIPTION_FORMAT_WORDS, raw)
 }
 
 function firstPartyHostOwner(baseURL: string): string {
