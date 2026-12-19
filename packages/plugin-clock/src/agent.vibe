@@ -57,16 +57,37 @@ function duration(ms: number): string {
   return [...parts, ...(seconds > 0 || parts.length === 0 ? [`${seconds}s`] : [])].join(" ")
 }
 
-const dayNames = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
+function foldDayWord(value: string): string {
+  return value.normalize("NFKC").trim().toLowerCase().replace(/[-_\s'.]+/gu, "")
+}
 
-function daysMaskOf(named: readonly string[]): { readonly mask: number } | { readonly unknown: readonly string[] } {
-  const days = named.map((day) => ({ day, index: dayNames.findIndex((full) => full === day.trim().toLowerCase() || full.slice(0, 3) === day.trim().toLowerCase()) }))
-  const unknown = days.filter((entry) => entry.index < 0).map((entry) => entry.day)
-  return unknown.length > 0 ? { unknown } : { mask: days.reduce((mask, entry) => mask | (1 << entry.index), 0) }
+// One table for every word a model names a repeat day or day group with:
+// bit 0 is sunday through bit 6 saturday, so weekdays, weekends and daily
+// are the masks of the days they name.
+const DAY_WORD_MASKS: Readonly<Record<string, number>> = {
+  sunday: 1, sundays: 1, sun: 1,
+  monday: 2, mondays: 2, mon: 2,
+  tuesday: 4, tuesdays: 4, tue: 4, tues: 4,
+  wednesday: 8, wednesdays: 8, wed: 8, weds: 8,
+  thursday: 16, thursdays: 16, thu: 16, thur: 16, thurs: 16,
+  friday: 32, fridays: 32, fri: 32,
+  saturday: 64, saturdays: 64, sat: 64,
+  weekday: 62, weekdays: 62, everyweekday: 62, workday: 62, workdays: 62,
+  weekend: 65, weekends: 65, everyweekend: 65,
+  daily: 127, everyday: 127, alldays: 127, everydayoftheweek: 127,
+}
+
+export function daysMaskOf(named: readonly string[]): { readonly mask: number } | { readonly unknown: readonly string[] } {
+  const days = named.map((day) => {
+    const folded = foldDayWord(day)
+    return { day, mask: folded.length > 0 && Object.hasOwn(DAY_WORD_MASKS, folded) ? DAY_WORD_MASKS[folded] : undefined }
+  })
+  const unknown = days.filter((entry) => entry.mask === undefined).map((entry) => entry.day)
+  return unknown.length > 0 ? { unknown } : { mask: days.reduce((mask, entry) => mask | (entry.mask ?? 0), 0) }
 }
 
 const unknownDays = (unknown: readonly string[]) =>
-  refused(`Not a day of the week: ${unknown.join(", ")}. Name each repeat day, sunday to saturday, or leave days out for an alarm that rings once.`)
+  refused(`Not a day of the week: ${unknown.join(", ")}. Name each repeat day, sunday to saturday, or weekdays, weekends or daily, or leave days out for an alarm that rings once.`)
 
 function labelOf(label: MaybeText, fallback: string): string | undefined {
   if (label.tag === "NoText") return fallback
