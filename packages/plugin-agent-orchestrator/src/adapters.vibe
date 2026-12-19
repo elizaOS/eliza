@@ -283,9 +283,11 @@ export function enforcePiProviderCredentialIsolation(
 ): Record<string, string> {
   const route = PI_PROVIDER_ROUTES[routeId]
   const isolated: Record<string, string> = {}
+  const credentialEnvs = new Set(PI_PROVIDER_CREDENTIAL_ENVS.map((key) => key.toLowerCase()))
   for (const [key, value] of Object.entries(sourceEnv)) {
     if (value === undefined) continue
-    if (PI_PROVIDER_CREDENTIAL_ENVS.includes(key) && key !== route.credentialEnv) continue
+    if (credentialEnvs.has(key.toLowerCase()) && key !== route.credentialEnv) continue
+    if (key.toLowerCase() === "openai_base_url" || key.toLowerCase() === "anthropic_base_url") continue
     isolated[key] = value
   }
   const secret = sourceEnv[route.credentialEnv]
