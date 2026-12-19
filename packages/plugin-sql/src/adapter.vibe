@@ -371,7 +371,7 @@ module node {
     return prev[n]
   }
 
-  function applyPatchOps(base: Record<string, unknown>, ops: readonly PatchOp[]): Record<string, unknown> {
+  function ownPatchValue(record: Record<string, unknown>, key: string): unknown { return Object.hasOwn(record, key) ? record[key] : undefined } function setOwnPatchValue(record: Record<string, unknown>, key: string, value: unknown): void { Object.defineProperty(record, key, { value, enumerable: true, writable: true, configurable: true }) } function applyPatchOps(base: Record<string, unknown>, ops: readonly PatchOp[]): Record<string, unknown> {
     const next: Record<string, unknown> = structuredClone(base)
     for (const op of ops) {
       const segments = op.path.split(".").filter((s) => s.length > 0)
@@ -379,20 +379,20 @@ module node {
       let target = next
       for (let i = 0; i < segments.length - 1; i += 1) {
         const key = segments[i]
-        const child = target[key]
-        if (child === null || typeof child !== "object" || Array.isArray(child)) target[key] = {}
-        target = target[key] as Record<string, unknown>
+        const child = ownPatchValue(target, key)
+        if (child === null || typeof child !== "object" || Array.isArray(child)) setOwnPatchValue(target, key, {})
+        target = ownPatchValue(target, key) as Record<string, unknown>
       }
       const leaf = segments[segments.length - 1]
-      if (op.op === "set") target[leaf] = op.value
+      if (op.op === "set") setOwnPatchValue(target, leaf, op.value)
       else if (op.op === "remove") delete target[leaf]
       else if (op.op === "increment") {
-        const current = typeof target[leaf] === "number" ? target[leaf] : 0
-        target[leaf] = current + (typeof op.value === "number" ? op.value : 1)
+        const currentValue = ownPatchValue(target, leaf); const current = typeof currentValue === "number" ? currentValue : 0
+        setOwnPatchValue(target, leaf, current + (typeof op.value === "number" ? op.value : 1))
       } else if (op.op === "push") {
-        const existing = Array.isArray(target[leaf]) ? [...target[leaf]] : []
+        const existingValue = ownPatchValue(target, leaf); const existing = Array.isArray(existingValue) ? [...existingValue] : []
         existing.push(op.value)
-        target[leaf] = existing
+        setOwnPatchValue(target, leaf, existing)
       }
     }
     return next
