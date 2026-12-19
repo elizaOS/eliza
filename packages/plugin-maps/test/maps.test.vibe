@@ -13,6 +13,7 @@ import { addressArea, createMapsPlugin, phonePositionProvider } from "../src/plu
 import { mapsNavigationRelay, type MapsDeviceNavigation } from "../src/relay.vibe"
 import { AgentSavedPlace, type AgentSavedPlaceStore } from "../src/saves.vibe"
 import { mapsService, type MapsCloudLink } from "../src/service.vibe"
+import { openChoice, pendingChoice } from "../src/routing.vibe"
 
 const ferry = { latitude: 37.7955, longitude: -122.3937 }
 const tower = { latitude: 37.8024, longitude: -122.4058 }
@@ -1669,4 +1670,15 @@ it.live(`Hear Maps answer in its own words and isolate navigation relays per run
     rerouteDisconnected: [false, "MAPS_DEVICE_UNAVAILABLE"],
     isolated: [200, 409],
   }))
+})
+
+it.live('Keep an open Maps question in its own conversation however a separator is split between room and owner (spec/maps/routing.md, "Only the owner\'s next turn answers an open question, with a listed place\'s id the model passes, within ten minutes")', effect () => {
+  const runtime = {} as IAgentRuntime
+  const askedAt = Date.now()
+  const choice = { operation: "place" as const, field: "placeId" as const, options: [{ providerPlaceId: "ferry" }] as never, params: {}, askedAt }
+  try Effect.try(() => openChoice(runtime, { id: "ask-1", roomId: "room|owner", entityId: "next" } as never, choice))
+  try Effect.try(() => assert.deepStrictEqual({
+    aliased: pendingChoice(runtime, { id: "turn-2", roomId: "room", entityId: "owner|next" } as never, askedAt + 1000),
+    own: pendingChoice(runtime, { id: "turn-3", roomId: "room|owner", entityId: "next" } as never, askedAt + 1000),
+  }, { aliased: undefined, own: choice }))
 })
