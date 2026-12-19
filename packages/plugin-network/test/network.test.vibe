@@ -101,6 +101,13 @@ describe(`Network calendar dates (spec/network/index.md, "A stated weekday or da
     try equal(win, { begins: -1, ends: -2 })
   })
 
+  it.effect(`reads a zone-less ISO datetime on its stated day, not the server time zone's day (spec/network/index.md, "A stated weekday or day of the month is read on the member's own calendar")`, effect () => {
+    try equal(on("2026-12-20T00:00:00"), on("2026-12-20"))
+    try equal(on("2026-12-20T23:59:59"), on("2026-12-20"))
+    try equal(on("2026-12-20T00:00:00+07:00"), on("2026-12-19"))
+    try equal(on("2026-12-20Tgarbage"), -2)
+  })
+
   it.effect(`A weekday placed in next week, in any of its wordings or letter cases, ends on that weekday of the next calendar week, and a bare weekday on its next occurrence (spec/network/index.md, "A stated weekday or day of the month is read on the member's own calendar")`, effect () => {
     const wednesday = "2026-10-14"
     const texts = [
