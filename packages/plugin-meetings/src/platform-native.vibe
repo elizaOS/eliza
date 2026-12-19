@@ -38,6 +38,7 @@ module node {
     | "already_joined"
     | "invalid_duration_cap"
     | "insufficient_credits"
+    | "service_stopping"
 
   export class MeetingJoinError extends Error {
     readonly code: MeetingJoinErrorCode
