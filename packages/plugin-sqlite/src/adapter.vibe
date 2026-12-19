@@ -627,10 +627,10 @@ module node {
       participants: Array<{ entityId: Core.UUID; roomId: Core.UUID; updates: Parameters<Core.IDatabaseAdapter["updateParticipants"]>[0][number]["updates"] }>,
     ): Promise<void> {
       const stmt = this.openDb().prepare(
-        "UPDATE eliza_participants SET user_state = COALESCE(?, user_state), metadata = COALESCE(?, metadata) WHERE room_id = ? AND entity_id = ?",
+        "UPDATE eliza_participants SET user_state = CASE WHEN ? THEN ? ELSE user_state END, metadata = COALESCE(?, metadata) WHERE room_id = ? AND entity_id = ?",
       )
       for (const item of participants) {
-        stmt.run(item.updates.roomState ?? null, item.updates.metadata !== undefined ? JSON.stringify(item.updates.metadata) : null, item.roomId, item.entityId)
+        stmt.run(item.updates.roomState !== undefined ? 1 : 0, item.updates.roomState ?? null, item.updates.metadata !== undefined ? JSON.stringify(item.updates.metadata) : null, item.roomId, item.entityId)
       }
     }
 
