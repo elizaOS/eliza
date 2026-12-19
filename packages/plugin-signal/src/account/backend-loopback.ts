@@ -29,6 +29,7 @@ import {
   MAX_CACHED_MESSAGES_PER_CHAT,
   MAX_RESPONSE_BYTES,
   MEDIA_TIMEOUT_MS,
+  applyOwnReaction,
   asDisappearingTimer,
   asRecord,
   defaultPrivacySettings,
@@ -1502,11 +1503,7 @@ function loopbackMessageMethods(
     },
     async react(chat, message, emoji, signal) {
       return mutateLoopbackMessage(ctx, chat, message, "Message reactions", "/react", { emoji }, (target) => {
-        const cleared = target.reactions.filter((r) => !r.chosen && r.emoji !== emoji)
-        return {
-          ...target,
-          reactions: emoji === "" ? target.reactions.filter((r) => !r.chosen) : [...cleared, { emoji, count: 1, chosen: true }],
-        }
+        return { ...target, reactions: applyOwnReaction(target.reactions, emoji) }
       }, signal)
     },
     async edit(chat, message, text, signal) {

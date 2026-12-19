@@ -7,6 +7,7 @@ import type {
   SignalChat,
   SignalDisappearingTimer,
   SignalPrivacySettings,
+  SignalReaction,
 } from "@elizaos/plugin-signal-client"
 import type { SignalTrouble } from "./api.vibe"
 import { SignalWireError } from "./wire.ts"
@@ -118,6 +119,21 @@ export function normalizeWireChatId(raw: string): string {
   if (BARE_UUID_RE.test(trimmed)) return `aci:${trimmed.toLowerCase()}`
   const cleaned = trimmed.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64)
   return `aci:${cleaned !== "" ? cleaned : "unknown"}`
+}
+
+export function applyOwnReaction(reactions: readonly SignalReaction[], emoji: string): SignalReaction[] {
+  const kept: SignalReaction[] = []
+  let targetCount = 0
+  for (const reaction of reactions) {
+    const others = reaction.chosen ? reaction.count - 1 : reaction.count
+    if (emoji !== "" && reaction.emoji === emoji) {
+      targetCount += Math.max(0, others)
+    } else if (others > 0) {
+      kept.push({ emoji: reaction.emoji, count: others, chosen: false })
+    }
+  }
+  if (emoji !== "") kept.push({ emoji, count: targetCount + 1, chosen: true })
+  return kept
 }
 
 export function troubleFromCause(cause: unknown): SignalTrouble {
