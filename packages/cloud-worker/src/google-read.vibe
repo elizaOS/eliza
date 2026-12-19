@@ -297,10 +297,17 @@ export effect function scanMailParts(root: MailPart | undefined, order: "breadth
 }
 
 export function attachmentSelection(params: URLSearchParams) {
-  const messageId = params.get("messageId")
-  const partId = params.get("partId")
-  const historyId = params.get("historyId")
-  return messageId && partId && historyId && partIdPattern.test(partId) && revision.test(historyId) ? { messageId, partId, historyId } : undefined
+  const single = (name: string) => {
+    const values = params.getAll(name)
+    return values.length === 1 ? values[0] : undefined
+  }
+  const messageId = single("messageId")
+  const partId = single("partId")
+  const historyId = single("historyId")
+  return messageId && partId && historyId && attachments.test(messageId)
+    && partId.length <= 32 && /^\d+(?:\.\d+)*$/.test(partId) && revision.test(historyId)
+    ? { messageId, partId, historyId }
+    : undefined
 }
 
 export effect function googleGmailAttachment<E, R>(api: GoogleReadApi<E, R>, selection: { messageId: string; partId: string; historyId: string }) {
