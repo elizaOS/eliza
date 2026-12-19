@@ -568,7 +568,7 @@ effect function collectStream(result: HttpClientResponse.HttpClientResponse, sin
     const choice = decoded.value.choices[0]
     if (choice === undefined) return
     finishReason = choice.finish_reason ?? finishReason
-    reasoning += choice.delta?.reasoning ?? choice.delta?.reasoning_content ?? ""
+    reasoning += choice.delta?.reasoning || choice.delta?.reasoning_content || ""
     for (const piece of choice.delta?.tool_calls ?? []) {
       if (piece.index > calls.length) throw providerIssue()
       const call = calls[piece.index] ?? { id: "", name: "", arguments: "" }
@@ -624,7 +624,7 @@ effect function send(endpoint: Endpoint, credential: Redacted.Redacted<string>, 
     toolCalls,
     finishReason: choice.finish_reason ?? undefined,
     usage: usageOf(decoded.usage),
-    reasoning: message.reasoning ?? message.reasoning_content ?? "",
+    reasoning: message.reasoning || message.reasoning_content || "",
   }, ask)
 }
 
