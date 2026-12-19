@@ -84,6 +84,8 @@ module node {
   export function socketScheduledMessagesReader(endpoint: ScheduledMessagesEndpoint): ScheduledMessagesReader {
     return async (window, current, signal) => {
       if (signal.aborted || !Number.isInteger(endpoint.port) || endpoint.port < 1 || endpoint.port > 65535) return unavailable
+      if (Redacted.value(endpoint.token).trim() === "") return unavailable
+      if (!Number.isSafeInteger(window.startAt) || !Number.isSafeInteger(window.endAt) || window.startAt >= window.endAt) return unavailable
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(10_000)])
       const socket = connect({ host: "127.0.0.1", port: endpoint.port, signal: deadline })
       const disconnected = new Promise<false>((resolve) => socket.once("close", () => resolve(false)))
