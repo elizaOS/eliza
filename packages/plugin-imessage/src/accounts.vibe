@@ -119,9 +119,13 @@ export function getMultiAccountConfig(runtime: IAgentRuntime): IMessageMultiAcco
 export function listIMessageAccountIds(runtime: IAgentRuntime): string[] {
   const accounts = getMultiAccountConfig(runtime).accounts
   if (!accounts || typeof accounts !== "object") return [DEFAULT_ACCOUNT_ID]
-  const ids = Object.keys(accounts).filter(Boolean)
-  if (ids.length === 0) return [DEFAULT_ACCOUNT_ID]
-  return ids.slice().sort((a, b) => a.localeCompare(b))
+  const ids = new Set<string>()
+  for (const key of Object.keys(accounts)) {
+    if (!key.trim()) continue
+    ids.add(normalizeAccountId(key))
+  }
+  if (ids.size === 0) return [DEFAULT_ACCOUNT_ID]
+  return [...ids].sort((a, b) => a.localeCompare(b))
 }
 
 export function resolveDefaultIMessageAccountId(runtime: IAgentRuntime): string {
@@ -131,7 +135,11 @@ export function resolveDefaultIMessageAccountId(runtime: IAgentRuntime): string 
 function getAccountConfig(runtime: IAgentRuntime, accountId: string): IMessageAccountConfig | undefined {
   const accounts = getMultiAccountConfig(runtime).accounts
   if (!accounts || typeof accounts !== "object") return undefined
-  return accounts[accountId]
+  const normalized = normalizeAccountId(accountId)
+  for (const [key, config] of Object.entries(accounts)) {
+    if (key.trim() && normalizeAccountId(key) === normalized) return config
+  }
+  return undefined
 }
 
 function filterDefined<T extends object>(obj: T): Partial<T> {
@@ -215,7 +223,15 @@ export function resolveIMessageGroupConfig(
 ): IMessageGroupConfig | undefined {
   const multiConfig = getMultiAccountConfig(runtime)
   const accountConfig = getAccountConfig(runtime, accountId)
-  return accountConfig?.groups?.[groupId] ?? multiConfig.groups?.[groupId]
+  const wanted = groupId.trim()
+  const findGroup = (groups: Record<string, IMessageGroupConfig> | undefined) => {
+    if (!groups) return undefined
+    for (const [key, config] of Object.entries(groups)) {
+      if (key.trim() === wanted) return config
+    }
+    return undefined
+  }
+  return findGroup(accountConfig?.groups) ?? findGroup(multiConfig.groups)
 }
 
 export function isIMessageMentionRequired(params: {
