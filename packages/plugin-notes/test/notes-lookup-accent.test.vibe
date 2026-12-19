@@ -1,0 +1,18 @@
+// spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked"
+import { assert, it } from "@effect/vitest"
+import { lookupMatches, sameTitle, titleAppearsAsNamedPhrase } from "../src/lookup.vibe"
+
+it("a note is found by the unaccented spelling of its accented title", () => {
+  const notes = [
+    { title: "Café menu", body: "espresso", color: "yellow" },
+    { title: "Résumé draft", body: "work history", color: "yellow" },
+    { title: "Shopping", body: "eggs", color: "yellow" },
+  ] as never
+  assert.strictEqual(sameTitle("Café menu", "cafe menu"), true)
+  assert.strictEqual(sameTitle("Résumé draft", "RESUME  DRAFT"), true)
+  assert.strictEqual(lookupMatches(notes, "title", "cafe menu").length, 1)
+  assert.strictEqual(lookupMatches(notes, "query", "resume").length, 1)
+  assert.strictEqual(titleAppearsAsNamedPhrase("open the cafe menu please", "Café menu"), true)
+  assert.strictEqual(sameTitle("Café menu", "cafe menus"), false)
+  assert.strictEqual(lookupMatches(notes, "title", "cafe menus").length, 0)
+})
