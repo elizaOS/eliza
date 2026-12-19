@@ -12,12 +12,12 @@ export interface DesktopCapability {
   readonly note?: string
 }
 
-const DESKTOP_COVERED: Readonly<Record<OsName, OsCoverage>> = {
+const DESKTOP_COVERED: Readonly<Record<OsName, OsCoverage>> = Object.freeze({
   windows: "covered",
   linux: "covered",
   macos: "covered",
   aosp: "na",
-}
+})
 
 export const CAPABILITY_MATRIX: readonly DesktopCapability[] = [
   { id: "screenshot", elizaVerb: "COMPUTER_USE", status: "have", os: { ...DESKTOP_COVERED, aosp: "covered" } },
@@ -44,6 +44,12 @@ export const CAPABILITY_MATRIX: readonly DesktopCapability[] = [
   { id: "clipboard", elizaVerb: "CLIPBOARD", status: "have", os: DESKTOP_COVERED },
   { id: "autonomous_agent_loop", elizaVerb: "COMPUTER_USE_AGENT", status: "have", os: { ...DESKTOP_COVERED, aosp: "covered" } },
 ]
+
+for (const cap of CAPABILITY_MATRIX) {
+  Object.freeze(cap.os)
+  Object.freeze(cap)
+}
+Object.freeze(CAPABILITY_MATRIX)
 
 export interface CapabilityValidationProblem {
   readonly capabilityId: string
