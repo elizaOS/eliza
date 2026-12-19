@@ -177,13 +177,13 @@ export function searchRegistryEntries<T extends RegistrySearchable>(
 ): Array<{ entry: T; score: number }> {
   const normalizedQuery = query.trim().toLowerCase()
   if (!normalizedQuery || limit <= 0) return []
-  const terms = normalizedQuery.split(/\s+/).filter((term) => term.length > 1)
+  const terms = [...new Set(normalizedQuery.split(/\s+/).filter((term) => term.length > 1))]
   const results: Array<{ entry: T; score: number }> = []
   for (const entry of entries) {
     const name = entry.name.toLowerCase()
     const description = entry.description.toLowerCase()
     const aliases = extraNames(entry).map((value) => value.toLowerCase())
-    const topics = entry.topics.map((topic) => topic.toLowerCase())
+    const topics = [...new Set(entry.topics.map((topic) => topic.toLowerCase()))]
     let score = 0
     if (
       name === normalizedQuery
@@ -201,8 +201,8 @@ export function searchRegistryEntries<T extends RegistrySearchable>(
     for (const topic of topics) {
       if (topic.includes(normalizedQuery)) score += 25
     }
-    for (const term of extraTerms(entry)) {
-      if (term.toLowerCase().includes(normalizedQuery)) score += 25
+    for (const term of new Set(extraTerms(entry).map((value) => value.toLowerCase()))) {
+      if (term.includes(normalizedQuery)) score += 25
     }
     for (const term of terms) {
       if (name.includes(term) || aliases.some((alias) => alias.includes(term))) {
