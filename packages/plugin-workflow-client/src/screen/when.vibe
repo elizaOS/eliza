@@ -25,6 +25,10 @@ module words {
     if (minute === "0" && hour === "*" && date === "*" && weekday === "*") return "Every hour"
     if (!/^\d+$/.test(minute) || !/^\d+$/.test(hour) || date !== "*" || Number(minute) > 59 || Number(hour) > 23) return undefined
     const time = clockWords(Number(hour), Number(minute))
+    const namedWeekday = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"].indexOf(weekday.toLowerCase())
+    if (namedWeekday >= 0) return `Every ${dayNames[namedWeekday] ?? ""} at ${time}`
+    if (/^mon-fri$/i.test(weekday)) return `Every weekday at ${time}`
+    if (/^(sat,sun|sun,sat)$/i.test(weekday)) return `Every weekend at ${time}`
     if (weekday === "*") return `Every day at ${time}`
     if (weekday === "1-5") return `Every weekday at ${time}`
     if (weekday === "0,6") return `Every weekend at ${time}`
