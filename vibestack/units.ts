@@ -256,10 +256,12 @@ export function instantiated(root: string, spec: Spec, model: Model, held: Held,
   return nextModel;
 }
 
+const GENERATED_SUFFIXES = [".ts", ".qnt", ".run.qnt", ".guard.run.qnt", ".witness.qnt", ".refusal.run.qnt", ".sim.qnt", ".reflect.qnt", ".conformance.ts", ".effect.ts", ".store.ts", ".react.ts", ".effect.vibe", ".kinds.ts", ".proof.dfy"];
 /** Takes back what a generation staged for a spec that turned out not to be valid, so that its last modules stay. */
 export function unstaged(root: string, name: string, staged: Map<string, string>) {
   const dir = path.join(root, "gen");
-  for (const file of [...staged.keys()]) if (path.dirname(file) === dir && path.basename(file).startsWith(`${name}.`)) staged.delete(file);
+  for (const file of [...staged.keys()])
+    if (path.dirname(file) === dir && GENERATED_SUFFIXES.some((suffix) => path.basename(file) === `${name}${suffix}`)) staged.delete(file);
 }
 
 interface PackageFaceInfo { pkg: ReturnType<typeof manifest>; ns: string; hasReact: boolean }
