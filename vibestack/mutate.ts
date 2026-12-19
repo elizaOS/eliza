@@ -232,6 +232,11 @@ function extractConjunctSpans(qnt: string, span: { start: number; end: number })
   ));
 }
 
+export function boundedConcurrencyLimit(limit: number, itemCount: number): number {
+  const cap = Math.max(1, Math.floor(itemCount));
+  return !Number.isFinite(limit) ? Math.min(4, cap) : Math.max(1, Math.min(cap, Math.floor(limit)));
+}
+
 async function runWithConcurrency<T, R>(items: readonly T[], limit: number, worker: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = new Array(items.length);
   let cursor = 0;
@@ -241,7 +246,7 @@ async function runWithConcurrency<T, R>(items: readonly T[], limit: number, work
       results[idx] = await worker(items[idx]);
     }
   };
-  const n = Math.max(1, Math.min(limit, items.length));
+  const n = boundedConcurrencyLimit(limit, items.length);
   await allDone(Array.from({ length: n }, () => run()));
   return results;
 }
