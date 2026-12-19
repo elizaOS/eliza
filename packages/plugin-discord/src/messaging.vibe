@@ -188,12 +188,13 @@ export function chunkDiscordTextWithMode(text: string, opts: ChunkDiscordTextOpt
     return chunkDiscordText(text, opts)
   }
   const maxChars = opts.maxChars ?? DEFAULT_MAX_CHARS
-  if (!isValidChunkLimit(maxChars)) return []
-  const paragraphs = toWellFormedUnicode(text).split(/\n\n+/)
+  const maxLines = opts.maxLines ?? DEFAULT_MAX_LINES
+  if (!isValidChunkLimit(maxChars) || !Number.isInteger(maxLines) || maxLines < 1) return []
+  const paragraphs = toWellFormedUnicode(text).split(/\n\n+/).filter((para) => para.trim().length > 0)
   const out: string[] = []
   let current = ""
   for (const para of paragraphs) {
-    if (para.length > maxChars) {
+    if (para.length > maxChars || para.split("\n").length > maxLines) {
       if (current) {
         out.push(...chunkDiscordText(current, opts))
         current = ""
@@ -202,14 +203,14 @@ export function chunkDiscordTextWithMode(text: string, opts: ChunkDiscordTextOpt
       continue
     }
     const candidate = current ? `${current}\n\n${para}` : para
-    if (candidate.length <= maxChars) {
+    if (candidate.length <= maxChars && candidate.split("\n").length <= maxLines) {
       current = candidate
     } else {
       if (current) out.push(current)
       current = para
     }
   }
-  if (current) out.push(current)
+  if (current.trim().length > 0) out.push(current)
   return out
 }
 
