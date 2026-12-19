@@ -62,6 +62,8 @@ describe("One reader for a TASKS operation, however it is spelled", () => {
     assert.strictEqual(readTaskControl("frobnicate"), undefined)
     assert.strictEqual(readIssueAction("frobnicate"), undefined)
     assert.strictEqual(parseApprovalPreset("frobnicate"), "standard")
+    assert.strictEqual(parseApprovalPreset("auto"), "standard")
+    assert.strictEqual(parseApprovalPreset("automatic"), "standard")
     assert.strictEqual(parseApprovalPreset(undefined), "standard")
   })
 })

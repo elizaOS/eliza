@@ -188,7 +188,7 @@ const approvalPresetAliases: Readonly<Record<string, ApprovalPreset>> = {
   readonly: "readonly",
   standard: "standard", default: "standard", normal: "standard",
   permissive: "permissive",
-  autonomous: "autonomous", auto: "autonomous", automatic: "autonomous",
+  autonomous: "autonomous",
   verifier: "verifier", verify: "verifier",
 }
 
