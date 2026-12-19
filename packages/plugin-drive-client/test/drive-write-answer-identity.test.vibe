@@ -1,0 +1,87 @@
+// spec/drive/index.md, "Story: Connect and read Google Drive incrementally without leaking across accounts"; spec/cloud/services/google/drive.md, "Story: List, search, read, stream and export Drive files safely within bounds"
+import { assert, it } from "@effect/vitest"
+import {
+  DRIVE_RESUMABLE_CHUNK_MAX,
+  DRIVE_RESUMABLE_CHUNK_QUANTUM,
+  managedDriveClient,
+  type ManagedDriveTransport,
+} from "../src/index.vibe"
+
+const story = 'spec/cloud/services/google/drive.md, "Story: List, search, read, stream and export Drive files safely within bounds"'
+
+it.effect(`Drive write, collaboration, workspace, thumbnail, and upload answers name what was asked for (${story})`, effect () => {
+  let answer: unknown = { ok: true }
+  const transport: ManagedDriveTransport = {
+    effect request() {
+      return answer
+    },
+  }
+  const client = managedDriveClient(transport)
+  const file = { id: "file_1", name: "Roadmap", mimeType: "application/vnd.google-apps.document" }
+
+  answer = { file: { ...file, id: "file_2" } }
+  assert.equal((try Effect.flip(client.updateFile("file_1", { starred: true })))._tag, "DriveProtocolFailed")
+  assert.equal((try Effect.flip(client.updateFileContent("file_1", { mimeType: "text/plain", dataBase64: "aGk=" })))._tag, "DriveProtocolFailed")
+  answer = { file }
+  assert.equal((try client.updateFile("file_1", { starred: true })).id, "file_1")
+
+  answer = { sessionToken: "tok", totalBytes: 6_000_001, chunkQuantum: DRIVE_RESUMABLE_CHUNK_QUANTUM, maxChunkBytes: DRIVE_RESUMABLE_CHUNK_MAX }
+  assert.equal((try Effect.flip(client.beginResumableUpload({ name: "Big", mimeType: "video/mp4", totalBytes: 6_000_000 })))._tag, "DriveProtocolFailed")
+  answer = { sessionToken: "  ", totalBytes: 6_000_000, chunkQuantum: DRIVE_RESUMABLE_CHUNK_QUANTUM, maxChunkBytes: DRIVE_RESUMABLE_CHUNK_MAX }
+  assert.equal((try Effect.flip(client.beginResumableUpload({ name: "Big", mimeType: "video/mp4", totalBytes: 6_000_000 })))._tag, "DriveProtocolFailed")
+  answer = { sessionToken: "tok", totalBytes: 6_000_000, chunkQuantum: DRIVE_RESUMABLE_CHUNK_QUANTUM, maxChunkBytes: DRIVE_RESUMABLE_CHUNK_MAX }
+  assert.equal((try client.beginResumableUpload({ name: "Big", mimeType: "video/mp4", totalBytes: 6_000_000 })).totalBytes, 6_000_000)
+
+  const chunk = { sessionToken: "tok", offset: 0, totalBytes: 600_000, chunkBytes: DRIVE_RESUMABLE_CHUNK_QUANTUM }
+  answer = { complete: true, uploadedBytes: 600_000, file: null }
+  assert.equal((try Effect.flip(client.uploadResumableChunk(chunk)))._tag, "DriveProtocolFailed")
+  answer = { complete: false, uploadedBytes: 600_001 }
+  assert.equal((try Effect.flip(client.uploadResumableChunk(chunk)))._tag, "DriveProtocolFailed")
+  answer = { complete: false, uploadedBytes: DRIVE_RESUMABLE_CHUNK_QUANTUM, file }
+  assert.equal((try Effect.flip(client.uploadResumableChunk(chunk)))._tag, "DriveProtocolFailed")
+  answer = { complete: false, uploadedBytes: DRIVE_RESUMABLE_CHUNK_QUANTUM }
+  assert.equal((try client.uploadResumableChunk(chunk)).uploadedBytes, DRIVE_RESUMABLE_CHUNK_QUANTUM)
+  answer = { complete: true, uploadedBytes: 600_000, file }
+  assert.equal((try client.uploadResumableChunk(chunk)).file?.id, "file_1")
+
+  answer = { permission: { id: "perm_2", type: "user", role: "reader", emailAddress: "a@example.com" } }
+  assert.equal((try Effect.flip(client.updatePermission("file_1", "perm_1", { role: "writer" })))._tag, "DriveProtocolFailed")
+  answer = { accessProposals: [{ proposalId: "prop_1", fileId: "file_2", requesterEmailAddress: "a@example.com" }], nextPageToken: null }
+  assert.equal((try Effect.flip(client.listAccessProposals("file_1")))._tag, "DriveProtocolFailed")
+  answer = { comment: { id: "comment_2", content: "hi" } }
+  assert.equal((try Effect.flip(client.updateComment("file_1", "comment_1", { content: "hi" })))._tag, "DriveProtocolFailed")
+  answer = { reply: { id: "reply_2", content: "hi" } }
+  assert.equal((try Effect.flip(client.updateReply("file_1", "comment_1", "reply_1", "hi")))._tag, "DriveProtocolFailed")
+  answer = { revision: { id: "rev_2" } }
+  assert.equal((try Effect.flip(client.getRevision("file_1", "rev_1")))._tag, "DriveProtocolFailed")
+  answer = { revision: { id: "rev_1" } }
+  assert.equal((try client.getRevision("file_1", "rev_1")).id, "rev_1")
+
+  answer = { documentId: "file_2", replies: [] }
+  assert.equal((try Effect.flip(client.batchUpdateDoc("file_1", "rev_1", [{}])))._tag, "DriveProtocolFailed")
+  answer = { presentationId: "deck_2", replies: [] }
+  assert.equal((try Effect.flip(client.batchUpdateSlide("deck_1", "rev_1", [{}])))._tag, "DriveProtocolFailed")
+  answer = { spreadsheetId: "sheet_2", range: "Sheet1!A1:B2", values: [["a"]] }
+  assert.equal((try Effect.flip(client.getSheetValues("sheet_1", "Sheet1!A1:B2")))._tag, "DriveProtocolFailed")
+  answer = { range: "Sheet1!A1:B2", values: [["a"]] }
+  assert.deepEqual((try client.getSheetValues("sheet_1", "Sheet1!A1:B2")).values, [["a"]])
+  answer = { spreadsheetId: "sheet_2", updatedRange: "Sheet1!A1", updatedRows: 1, updatedColumns: 1, updatedCells: 1 }
+  assert.equal((try Effect.flip(client.updateSheetValues("sheet_1", { range: "Sheet1!A1", values: [["a"]] })))._tag, "DriveProtocolFailed")
+  answer = { spreadsheetId: "sheet_1", updates: { spreadsheetId: "sheet_2", updatedRange: "Sheet1!A2", updatedRows: 1, updatedColumns: 1, updatedCells: 1 } }
+  assert.equal((try Effect.flip(client.appendSheetValues("sheet_1", { range: "Sheet1!A1", values: [["a"]] })))._tag, "DriveProtocolFailed")
+  answer = { spreadsheetId: "sheet_2", clearedRange: "Sheet1!A1" }
+  assert.equal((try Effect.flip(client.clearSheetValues("sheet_1", "Sheet1!A1")))._tag, "DriveProtocolFailed")
+  answer = { spreadsheetId: "sheet_2", replies: [] }
+  assert.equal((try Effect.flip(client.batchUpdateSheet("sheet_1", [{}])))._tag, "DriveProtocolFailed")
+  answer = { spreadsheetId: "sheet_1", replies: [] }
+  assert.equal((try client.batchUpdateSheet("sheet_1", [{}])).spreadsheetId, "sheet_1")
+
+  const thumbnail = {
+    fileId: "deck_1", pageObjectId: "slide_1", size: 4, mimeType: "image/png",
+    width: 160, height: 90, dataBase64: "aGk=", sha256: "a".repeat(64), issuedAt: 1, expiresAt: 2,
+  }
+  answer = { ...thumbnail, pageObjectId: "slide_2" }
+  assert.equal((try Effect.flip(client.getSlideThumbnail("deck_1", "slide_1")))._tag, "DriveProtocolFailed")
+  answer = thumbnail
+  assert.equal((try client.getSlideThumbnail("deck_1", "slide_1")).pageObjectId, "slide_1")
+})
