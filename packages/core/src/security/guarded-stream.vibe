@@ -49,6 +49,8 @@ const OPENER_PATTERNS: readonly RegExp[] = [
   /\b(?:Proxy-)?Authorization(?:\s*[:=](?:\s*(?:(?:Basic|Bearer)\s+)?[A-Za-z0-9._~+/\-=]*)?|\s*)$/i,
 
   /\bBearer(?:\s+[A-Za-z0-9._~+/\-=]*)?$/i,
+
+  /\b(?:ssn|s\.s\.n\.|social(?:\s+security(?:\s+(?:number|no\.?|#))?)?|itin|tax(?:payer)?(?:\s*(?:id|identification)(?:\s+(?:number|no\.?|#))?)?)(?:\s+is(?:\s+[\d.-]*)?|\s*[:=#-]\s*[\d.-]*|\s*)$/i,
 ]
 
 const AUTHORIZATION_HEADER_TAIL = /\b(?:Proxy-)?Authorization(?:[ \t]*(?::|=)[^\r\n]*|[ \t]*)$/i
@@ -82,15 +84,22 @@ function isAsciiWhitespace(code: number): boolean {
     || code === 11
   )
 }
-function isSpaceOrTab(code: number): boolean {
-  return code === 32 || code === 9
-}
 function isUpperAlnum(code: number): boolean {
   return isDigit(code) || (code >= 65 && code <= 90)
 }
 
 function isGroupSeparator(code: number): boolean {
   return code === 32 || code === 9 || code === 45
+}
+
+function isPhoneSeparator(code: number): boolean {
+  return code === 32 || code === 9 || code === 45 || code === 46
+}
+
+function phoneSeparatorEnd(p: string, i: number, cut: number): number {
+  if (i > 0 && isPhoneSeparator(p.charCodeAt(i - 1))) return i - 1
+  if (i > 0 && i < cut && p.charCodeAt(i - 1) === 41) return i
+  return i === cut ? i : -1
 }
 
 export function findSafeCut(p: string, maxTokenLength: number, tokenKeys: () => readonly string[]): number {
@@ -200,7 +209,7 @@ function phoneRunStart(p: string, cut: number): number {
   let groups = 0
   let hasParen = false
   for (;;) {
-    const sepEnd = separatorEnd(p, i, cut)
+    const sepEnd = phoneSeparatorEnd(p, i, cut)
     if (sepEnd < 0) break
     let k = sepEnd
     let paren = false
@@ -212,7 +221,7 @@ function phoneRunStart(p: string, cut: number): number {
         j -= 1
         digits += 1
       }
-      if (digits >= 2 && j > 0 && p.charCodeAt(j - 1) === 40) {
+      if (digits >= 1 && j > 0 && p.charCodeAt(j - 1) === 40) {
         k = j - 1
         paren = true
       }
@@ -220,7 +229,7 @@ function phoneRunStart(p: string, cut: number): number {
     if (!paren) {
       let j = sepEnd
       let digits = 0
-      while (j > 0 && isDigit(p.charCodeAt(j - 1)) && digits < 7) {
+      while (j > 0 && isDigit(p.charCodeAt(j - 1)) && digits < 8) {
         j -= 1
         digits += 1
       }
@@ -233,18 +242,32 @@ function phoneRunStart(p: string, cut: number): number {
     if (paren) hasParen = true
     runStart = k
     i = k
-    if (cut - runStart > GROUPED_RUN_SCAN_LIMIT) return cut
+    if (cut - runStart > GROUPED_RUN_SCAN_LIMIT) return hasParen ? 0 : cut
   }
   if (groups === 0 || !hasParen) return cut
 
   let s = runStart
-  while (s > 0 && isSpaceOrTab(p.charCodeAt(s - 1))) s -= 1
-  if (s > 0 && p.charCodeAt(s - 1) === 49) {
-    let t = s - 1
-    if (t > 0 && p.charCodeAt(t - 1) === 43) t -= 1
+  while (s > 0 && isPhoneSeparator(p.charCodeAt(s - 1))) s -= 1
+  const ccEnd = s
+  let ccDigits = 0
+  while (s > 0 && isDigit(p.charCodeAt(s - 1)) && ccDigits < 3) {
+    s -= 1
+    ccDigits += 1
+  }
+  if (ccDigits > 0) {
+    if (s > 0 && p.charCodeAt(s - 1) === 43) {
+      const t = s - 1
+      if (t === 0 || !isAlnum(p.charCodeAt(t - 1))) runStart = t
+    } else if (
+      ccDigits === 1
+      && p.charCodeAt(s) === 49
+      && (s === 0 || !isAlnum(p.charCodeAt(s - 1)))
+    ) {
+      runStart = s
+    }
+  } else if (ccEnd > 0 && p.charCodeAt(ccEnd - 1) === 43) {
+    const t = ccEnd - 1
     if (t === 0 || !isAlnum(p.charCodeAt(t - 1))) runStart = t
-  } else if (s > 0 && p.charCodeAt(s - 1) === 43) {
-    runStart = s - 1
   }
   return runStart
 }
@@ -255,7 +278,7 @@ function bip39RunStart(p: string, cut: number): number {
   let sawWord = false
   for (;;) {
     let j = i
-    while (j > 0 && isSpaceOrTab(p.charCodeAt(j - 1))) j -= 1
+    while (j > 0 && isAsciiWhitespace(p.charCodeAt(j - 1))) j -= 1
     if (j === i && i !== cut) break
     let k = j
     while (k > 0 && isAsciiAlpha(p.charCodeAt(k - 1))) k -= 1

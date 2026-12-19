@@ -1,0 +1,140 @@
+// spec/core/guardedStream.md, "Story: Retain incomplete sensitive text across stream chunks"; spec/core/guardedStream.md, "Appending and releasing conserve every source character"
+import { assert, it } from "@effect/vitest"
+import { GuardedStreamScanner, PseudonymSession, SecretSwapSession, detectPii } from "../src/index.vibe"
+import { findSafeCut } from "../src/security/guarded-stream.vibe"
+
+const FRAGMENT_LENGTH = 8
+
+const scan = (chunks: readonly string[]) => effect {
+  const scanner = new GuardedStreamScanner({
+    secretSession: new SecretSwapSession({ stableKey: "guarded-stream-bounds" }),
+    piiSession: new PseudonymSession(),
+  })
+  let safe = ""
+  let visible = ""
+  for (const chunk of chunks) {
+    const output = try Effect.try(() => scanner.push(chunk))
+    safe += output.safe
+    visible += output.visible
+  }
+  const tail = try Effect.try(() => scanner.flush())
+  return { safe: safe + tail.safe, visible: visible + tail.visible }
+}
+
+const tokenChunks = (text: string) => text.split(/(?<=\s)/).filter((part) => part.length > 0)
+
+const splitPlans = (text: string) => {
+  const plans: { name: string; chunks: string[] }[] = []
+  for (let cut = 1; cut < text.length; cut += 1) {
+    plans.push({ name: `split at ${cut}`, chunks: [text.slice(0, cut), text.slice(cut)] })
+  }
+  plans.push({ name: "token boundaries", chunks: tokenChunks(text) })
+  if (text.length <= 140) {
+    plans.push({ name: "character by character", chunks: Array.from(text) })
+  }
+  return plans
+}
+
+const assertNoFragmentReleased = (safe: string, sensitive: readonly string[], context: string) => {
+  for (const value of sensitive) {
+    assert.strictEqual(safe.includes(value), false, `${context}: whole sensitive value reached safe output (${JSON.stringify(safe)})`)
+    for (let start = 0; start + FRAGMENT_LENGTH <= value.length; start += 1) {
+      const fragment = value.slice(start, start + FRAGMENT_LENGTH)
+      assert.strictEqual(safe.includes(fragment), false, `${context}: fragment ${JSON.stringify(fragment)} reached safe output (${JSON.stringify(safe)})`)
+    }
+  }
+}
+
+it.effect("GuardedStreamScanner retains international (0), compact-paren, hyphenated, and dotted phone formats across chunk boundaries (spec/core/guardedStream.md, \"Story: Retain incomplete sensitive text across stream chunks\")", effect () => {
+  const phones = [
+    { label: "UK E.164 with spaced (0)", text: "+44 (0) 20 7946 0958" },
+    { label: "UK E.164 with compact prefix before (0)", text: "+44(0) 20 7946 0958" },
+    { label: "France E.164 with spaced (0)", text: "+33 (0) 1 42 68 53 00" },
+    { label: "NANP compact after area code paren", text: "+1 (415)555-0134" },
+    { label: "NANP compact around area code paren", text: "+1(415)555-0134" },
+    { label: "NANP hyphenated country code and paren", text: "+1-(415)-555-0134" },
+    { label: "NANP dotted country code and paren", text: "+1.(415).555.0134" },
+    { label: "NANP mixed space and dot after paren", text: "+1 (415) 555.0134" },
+  ]
+
+  for (const sample of phones) {
+    const text = `Here it is:\n${sample.text}\nthanks`
+    const matches = try Effect.try(() => detectPii(text))
+    const phoneMatches = matches.filter((match) => match.kind === "phone")
+    assert.isAtLeast(phoneMatches.length, 1, `${sample.label}: detectPii must classify the unchunked phone`)
+
+    for (const plan of splitPlans(text)) {
+      const output = try scan(plan.chunks)
+      assertNoFragmentReleased(output.safe, phoneMatches.map((match) => match.value), `${sample.label}, ${plan.name}`)
+      assert.strictEqual(output.safe.includes("__ELIZA_"), true, `${sample.label}, ${plan.name}: expected placeholder in ${JSON.stringify(output.safe)}`)
+      assert.strictEqual(output.visible, text, `${sample.label}, ${plan.name}: visible output must restore phone`)
+    }
+  }
+
+  const longPhoneRun = `Here it is:\n${"111.".repeat(140)}(415) 555-0134 `
+  const cut = findSafeCut(longPhoneRun, 0, () => [])
+  assert.strictEqual(cut, 0, "overlong parenthesized phone-like run past GROUPED_RUN_SCAN_LIMIT must fail closed to 0")
+
+  const plainDecimals = `Values: ${"1.23 ".repeat(140)}done `
+  assert.strictEqual(findSafeCut(plainDecimals, 0, () => []), plainDecimals.length, "non-parenthesized decimals past scan limit must not be held")
+})
+
+it.effect("GuardedStreamScanner retains multi-line BIP-39 seed phrases across chunk boundaries (spec/core/guardedStream.md, \"Story: Retain incomplete sensitive text across stream chunks\")", effect () => {
+  const multilineSeeds = [
+    {
+      label: "12-word LF two-line mnemonic",
+      text: "abandon abandon abandon abandon abandon abandon\nabandon abandon abandon abandon abandon about",
+    },
+    {
+      label: "12-word CRLF three-line mnemonic",
+      text: "abandon abandon abandon abandon\r\nabandon abandon abandon abandon\r\nabandon abandon abandon about",
+    },
+  ]
+
+  for (const sample of multilineSeeds) {
+    const text = `Here it is:\n${sample.text}\nthanks`
+    const matches = try Effect.try(() => detectPii(text))
+    const seedMatches = matches.filter((match) => match.kind === "seed-phrase")
+    assert.isAtLeast(seedMatches.length, 1, `${sample.label}: detectPii must classify multi-line seed phrase`)
+
+    for (const plan of splitPlans(text)) {
+      const output = try scan(plan.chunks)
+      assertNoFragmentReleased(output.safe, seedMatches.map((match) => match.value), `${sample.label}, ${plan.name}`)
+      assert.strictEqual(output.safe.includes("__ELIZA_"), true, `${sample.label}, ${plan.name}: expected placeholder in ${JSON.stringify(output.safe)}`)
+    }
+  }
+})
+
+it.effect("GuardedStreamScanner retains cued SSN, ITIN, and Taxpayer ID openers across chunk boundaries without holding benign prose (spec/core/guardedStream.md, \"Story: Retain incomplete sensitive text across stream chunks\")", effect () => {
+  const cuedSamples = [
+    { label: "cued 9-digit SSN", text: "SSN: 123456789", sensitive: "123456789" },
+    { label: "cued SSN with is", text: "SSN is 123456789", sensitive: "123456789" },
+    { label: "cued dotted SSN", text: "S.S.N.: 123.45.6789", sensitive: "123.45.6789" },
+    { label: "cued Social Security Number", text: "Social Security Number: 123456789", sensitive: "123456789" },
+    { label: "cued ITIN (area >= 900)", text: "ITIN: 900-12-3456", sensitive: "900-12-3456" },
+    { label: "cued Taxpayer ID with spaces", text: "Taxpayer ID # 900 12 3456", sensitive: "900 12 3456" },
+    { label: "cued multiline Social Security No.", text: "Social Security No.:\n123456789", sensitive: "123456789" },
+  ]
+
+  for (const sample of cuedSamples) {
+    const text = `Here it is:\n${sample.text}\nthanks`
+    const matches = try Effect.try(() => detectPii(text))
+    const ssnMatches = matches.filter((match) => match.kind === "ssn")
+    assert.isAtLeast(ssnMatches.length, 1, `${sample.label}: detectPii must classify unchunked cued SSN`)
+
+    for (const plan of splitPlans(text)) {
+      const output = try scan(plan.chunks)
+      assertNoFragmentReleased(output.safe, [sample.sensitive], `${sample.label}, ${plan.name}`)
+      assert.strictEqual(output.safe.includes("__ELIZA_"), true, `${sample.label}, ${plan.name}: expected placeholder in ${JSON.stringify(output.safe)}`)
+      assert.strictEqual(output.visible, text, `${sample.label}, ${plan.name}: visible output must restore SSN`)
+    }
+  }
+
+  const proseScanner = new GuardedStreamScanner({
+    secretSession: new SecretSwapSession({ stableKey: "guarded-stream-bounds-prose" }),
+    piiSession: new PseudonymSession(),
+  })
+  const prose = "The social committee discussed tax policy and item (0) yesterday "
+  const streamed = try Effect.try(() => proseScanner.push(prose))
+  assert.strictEqual(streamed.visible, prose, "benign prose mentioning social, tax, and (0) must stream without holding")
+})
